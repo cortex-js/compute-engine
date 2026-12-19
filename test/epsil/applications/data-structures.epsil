@@ -59,9 +59,10 @@ function isEmpty(c: T) -> boolean where T is Sized { size(c) == 0 }
 /// A total order: compare gives a negative, zero or positive integer.
 protocol Ordered { function compare(self: Self, other: Self) -> integer }
 
-// workaround (CE-3142): conformed for `number`, not `integer`: a key computed
-// as `lcg(...) % 500` is typed `number`, and the `where T is Ordered` check
-// reads the static type.
+// workaround: conformed for `number`, not `integer`. Compiled code proves
+// only `number` for the keys of the tree and of the sorted map, so with an
+// `integer` implementation the functions that compare keys (`insert`,
+// `contains`, `lowerBound`, …) would not compile.
 type number is Ordered {
   function compare(self, other: number) -> integer { sign(self - other) }
 }
@@ -127,7 +128,7 @@ function siftUp(h: BinaryHeap, i: integer) {
   let j = i
   while j > 1 and h.cells[j] < h.cells[floor(j / 2)] {
     let p = floor(j / 2)
-    // workaround (CE-3140): `(h.cells[j], h.cells[p]) := (…)` asks for the scope effect.
+    // workaround (CE-3602): `(h.cells[j], h.cells[p]) := (…)` does not compile.
     let t = h.cells[j]
     h.cells[j] = h.cells[p]
     h.cells[p] = t

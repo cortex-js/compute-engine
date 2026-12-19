@@ -1699,6 +1699,23 @@ uses the real lane because the empty list gives `NaN`. For instance,
 flattened pairs of integer endpoints. The result alone gives a caller
 no proof of a present integer.
 
+On JavaScript outside bigint mode, a literal set in brackets or as a
+pipe stage filters a flat list of strings or real numbers in input order.
+A numeric pipe topic gives a boolean. An interval can have open or closed
+finite numeric endpoints. Set size is bounded by `SCALARIZE_LIMIT`.
+Numeric membership requires proof that the input and the literals
+compare as machine numbers. For example, `[1/3][set(0.3333333333333333)]`
+declines because rounding would keep an element the interpreter drops.
+Filtering the characters of a scalar string also stays with the interpreter.
+
+A literal field name selects a column of like dictionaries. A nonempty
+literal list of distinct field names projects one dictionary or every
+row, in selector order. A full span or an in-bounds prefix of these rows
+can compile. A prefix that needs a bounds check compiles only for a
+final column projection. A short input throws there because the
+interpreter gives `Missing` for the entire projection. An enclosing
+discharge must be able to observe that absence and therefore declines.
+
 A bracket span on a flat list of real numbers or integers has a list
 result even when its length depends on the input. JavaScript resolves
 signed integer endpoints and a nonzero integer step once. The count
@@ -5711,8 +5728,12 @@ places of the `Apply`: with `f(u) = (u·L)\{u > 0\}`, `D(f(x), x)`, `f'(x)`
 and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. On JavaScript,
 `If(c, L + K)` and `Which(c, L + K)` with a scalar condition and two real
 input lists use an input length for the list of `NaN`. Only the selected
-sum checks that the lengths agree. A length that the
-restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
+sum checks that the lengths agree. The input length also suffices for
+`Which(c, Range(1, n) * L)` and `Which(c, L * Range(1, n))`. The range
+`Range(1, Length(L), 1)` has exactly the input length, even for an empty
+list. Omitting the step would count down from 1 to 0 in that case.
+A length that the restricted value makes itself
+(`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
 restriction of one point gives the point of `NaN`; written as an `If`, the
 interpreter gives that point too, and written as a `Which`
 (`\{x < 0: (x, 1)\}`), it gives `Missing`, so the point of `NaN` is then read
@@ -5972,10 +5993,18 @@ the passes of a loop and between the arms of an `if`. Each write gives a new
 value and no read can see an array change, so any read of `L` is allowed. The type is
 the declared one or that of the value (a declared empty list `[]` is the
 empty list of that type, and `let L = []` of no stated type an empty list of
-integers, CE-1918); a written value of another rank, another length
+integers by default, CE-1918); a written value of another rank, another length
 of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
+
+A counted loop that appends strings can instead give `let lines = []`
+its element type. In the text application, `lines = [...lines, current]`
+appends a string. The loop carries the list and its length. The final
+conditional can return either `[...lines, current]` or `lines`. Every
+write must join the local or lists of strings. A character in place of
+a string can change sort order and still declines. Returning a raw
+input list through a branch still declines.
 
 On JavaScript outside bigint and interval modes, `ReplaceAt` also copies
 a list of numeric tuples. The replacement must be a tuple of the same
@@ -6018,8 +6047,10 @@ keys and `Keys(d)` their list in dictionary order. Both evaluate the
 dictionary once. A run-time string key can select a field of a nonempty
 dictionary literal whose values are all strings or all machine integers
 and reals. Only own keys count. An absent key gives `undefined` for strings
-or `NaN` for numbers. A missing constant key, a numeric index (`d[1]`),
-arithmetic and `Map` decline. A `for k in keys(d)` is a pass
+or `NaN` for numbers, including for an absent constant string key.
+A pipe into such a dictionary looks up one string or maps the lookup
+over a list of strings. A dictionary of functions follows the branch
+rules instead. A numeric index (`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its
 field (Tycho's `figureStyled`, CE-1920). `{->}` has no pass. With a
 `break` or a `continue` in the body, or in a `parallel for`, the loop

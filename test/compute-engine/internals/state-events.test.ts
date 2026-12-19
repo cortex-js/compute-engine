@@ -12,14 +12,14 @@
  * operation.
  */
 
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 import {
   axisMaskOf,
   callableAxisSelects,
   type StateEvent,
   type AxisMask,
-} from '../../../src/compute-engine/engine-configuration-lifecycle';
-import { withScratchScope } from '../../../src/compute-engine/scratch-scopes';
+} from '../../../src/compute-engine/engine-configuration-lifecycle.js';
+import { withScratchScope } from '../../../src/compute-engine/scratch-scopes.js';
 
 const ce = new ComputeEngine();
 
@@ -239,6 +239,30 @@ describe('axisMaskOf: the parity dispatch table, row by row', () => {
 
   for (const [name, event, expected] of ROWS)
     test(name, () => expect(axisMaskOf(event)).toEqual(expected));
+});
+
+test('object stores advance both evaluation versions on every event', () => {
+  const evaluation = ce._evaluationVersion;
+  const persistent = ce._persistentEvaluationVersion;
+  const any = ce._anyVersion;
+  const type = ce._typeVersion;
+  const other = () => [
+    ce._semanticVersion,
+    ce._worldVersion,
+    ce._definitionVersion,
+    ce._callableVersion,
+  ];
+  const before = other();
+  const event = { kind: 'object-store' } as const;
+  const diagnostic = axisMaskOf(event).any;
+  for (let i = 1; i <= 3; i++) {
+    ce._noteStateEvent(event);
+    expect(ce._evaluationVersion).toBe(evaluation + i);
+    expect(ce._persistentEvaluationVersion).toBe(persistent + i);
+    expect(ce._anyVersion).toBe(any + (diagnostic ? i : 0));
+    expect(ce._typeVersion).toBe(type + (diagnostic ? i : 0));
+    expect(other()).toEqual(before);
+  }
 });
 
 describe('choke-point pin: no direct axis writes outside the lifecycle', () => {

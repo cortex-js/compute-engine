@@ -214,6 +214,11 @@ records is a dictionary, so a single string looks up a key in it.
 A missing field keeps its place, with `NaN` for a numeric field and
 `missing` otherwise.
 
+JavaScript can compile a column or a nonempty list of literal field names
+when the rows share a known dictionary layout. If you project a column
+from a prefix such as `rows[..3]["name"]`, make sure there are enough rows.
+A short prefix can cause a compilation decline or a run-time range error.
+
 ### Collections as pipe stages
 
 A set tests a single value for membership. On a sequence it filters,
@@ -229,6 +234,16 @@ a sequence of keys. Each string is one key.
 let prices = {pear: 2, apple: 3}
 ["pear", "kiwi"] |> prices
 // ➔ [2, NaN]
+```
+
+JavaScript can combine a string set filter, a price lookup and a sum in
+one pass. Filter out refunds before looking up the prices so a missing
+price won't make the total `NaN`.
+
+```epsil-live
+let prices = {adult: 12, child: 6}
+["child", "refund", "adult", "adult"][set("child", "adult")] |> prices |> sum
+// ➔ 30
 ```
 
 A nonempty dictionary of functions or a tuple of functions sends the

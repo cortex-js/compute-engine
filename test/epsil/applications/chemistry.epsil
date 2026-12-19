@@ -554,9 +554,9 @@ let yEnd = rk4(consecutive, [1, 0, 0], 0, 3, 150)
 checkNear("RK4 B(3)", yEnd[2], 0.5428024599093277, 1e-8)
 checkNear("RK4 mass balance", sum(yEnd), 1, 1e-12)
 // B is largest at t = ln(k1/k2)/(k1 - k2) (calculus: dB/dt = 0).
-// workaround (CE-3400): `solve` leaves this equation unevaluated, because the
-// rates are decimal numbers; the closed form is checked against the zero of the
-// symbolic derivative.
+// `solve(D(bAnalytic(t), t) == 0, t)` gives the three families of complex
+// roots of the equation; this is the real one, checked against the zero of
+// the symbolic derivative.
 let tMax = ln(k1 / k2) / (k1 - k2)
 checkNear("t of B max", tMax, 3.054302439580517, 1e-12)
 checkNear("dB/dt at t max", derivative(bAnalytic)(tMax), 0, 1e-12)

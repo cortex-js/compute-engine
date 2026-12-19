@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can collect lines of text in a loop.** A list that starts
+  empty can grow as the loop appends strings. A final condition can
+  return the list with or without one more line.
+
 - **JavaScript can format more literal amounts.** A helper that splits an exact
   count of cents into whole units and a remainder can now compile when every
   call supplies a suitable literal.
@@ -13,6 +17,10 @@
   error.
 
 ### Improvements
+
+- **Compile Epsil membership, lookup and field projections in JavaScript.**
+  A pipeline can filter ticket names, look up prices and sum them in one
+  pass. Ranked records can supply a column of names in finishing order.
 
 - **Compile Epsil orderings in JavaScript.** Use `by` with one or more numeric
   keys in pipes, brackets, `sort` and `ordering`. Reversing an ordering
@@ -33,6 +41,13 @@
 - **Compile restrictions on arithmetic with several lists.** JavaScript can now
   compile `If(c, L + K)` and `Which(c, L + K)` for input lists of runtime
   length. It checks that the lengths match only when `c` is true.
+  A range can appear on either side of a product with an input list.
+  The compiler also recognizes the length of `Range(1, Length(L), 1)`.
+
+- **Read a single element of a conditional list without building it.**
+  For real input lists, JavaScript can compute just the requested element
+  in `At(Which(c, L * Cos(K)), j)`. A sum, product, minimum or maximum of
+  the same list can run without allocating an intermediate array.
 
 ### Performance
 
@@ -46,6 +61,10 @@
   take 0.27 s; with a boolean in place of the record, 0.76 s and now 0.26 s;
   with a tagged value, 3.3 s and now 0.84 s. The time of a list of tagged
   values still grows with the square of the length.
+
+- **Array-heavy JavaScript calls spend less time processing store events.**
+  In a 21-point heat solver, ten Crank–Nicolson steps took 33% less time on
+  V8 and 18% less on JavaScriptCore. Results on larger grids varied.
 
 - **Compiled JavaScript can reuse work arrays between loop iterations.** A
   function that overwrites a private real array in a complete scan can reuse its

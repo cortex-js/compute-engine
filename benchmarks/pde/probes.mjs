@@ -20,9 +20,8 @@ export function probe(kind, make, text) {
     });
   }
   if (kind === 'checks' || kind === 'combined') {
-    text = edit(text, /_at\((v\d+), (\w+)\)/g, 2, '$1[$2 - 1]');
-    text = edit(text, /\[(\w+) > 0 \? \1 - 1 : v\d+\._cells.length \+ \1\]/g, 13, '[$1 - 1]');
-    if (heat) text = edit(text, /_agree\(\w+, \w+\)/g, 2, '0');
+    text = guardProbe('indices', text);
+    if (heat) text = guardProbe('agree', text);
   }
   if (kind === 'locals' || kind === 'combined') {
     // Optimistic control for the remaining host-visible fallback.
@@ -81,4 +80,35 @@ export function scratchProbe(kind, sys) {
     return a;
   });
   return Object.create(sys, { arrays: { value: { ...sys.arrays, make } } });
+}
+
+// These inputs have positive indices and compatible dimensions. Apply
+// each edit to the compiler output with the ordinary makers and scratch.
+export function guardProbe(kind, text) {
+  if (kind === 'lists' || kind === 'indices')
+    text = edit(text, /_at\((v\d+), (\w+)\)/g, 2, '$1[$2 - 1]');
+  if (kind === 'cells' || kind === 'indices')
+    text = edit(text, /\[(\w+) > 0 \? \1 - 1 : v\d+\._cells.length \+ \1\]/g, 13, '[$1 - 1]');
+  if (kind === 'agree')
+    text = edit(text, /_agree\(\w+, \w+\)/g, 2, '0');
+  return text;
+}
+
+// Isolated benchmark bundles only. The omissions would break host hooks,
+// budgets and state tracking in a general runner.
+export function omitProbe(mode, source) {
+  if (mode === '--omit-guards')
+    return edit(source, /(function privateRealCells\([^{}]*?\) \{)\s*if \(\s*ce\.arrayAllocation[^;{}]*\)\s*return undefined;/g, 1, '$1');
+  if (mode === '--omit-tracking')
+    return edit(source, /  nextSerial\(ce\);\n  noteObjectConstructed\(ce\);\n  return \{ _cells: cells,/g, 1,
+      '  return { _cells: cells,');
+  if (mode === '--omit-before')
+    return edit(source, /before\?\.\(\);\s*if \(local\)/g, 1, 'if (local)');
+  if (mode === '--omit-after')
+    return edit(source, /sync\?\.after\(\);\s*return cells;/g, 1, 'return cells;');
+  if (mode === '--omit-event')
+    return edit(source, /ce\._noteStateEvent\(\{ kind: 'object-store' \}\);/g, 1, '');
+  if (mode === '--omit-boundary')
+    return omitProbe('--omit-after', omitProbe('--omit-before', source));
+  throw Error('Unknown omission');
 }

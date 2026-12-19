@@ -1967,7 +1967,7 @@ parameter before it, the count of a `Filter` and of a `Range` an instruction.
 Two lists with the same length value have one length (`D + Map(f, D)`,
 `Range(1, n) + Range(1, n)`, after `cse`); the verifier checks that a length
 value is visible where a type names it. The arms of an `If` or a `Which` that
-are flat lists of reals, integers or booleans of two lengths (two length values,
+are flat lists of reals, integers, booleans or strings of two lengths (two length values,
 a stated length beside a length value, two stated lengths) give a list of the
 length of the arm taken: the `if` has that length as a result before the list,
 each arm yields its own, and the verifier reads the list yield of an arm against
@@ -2271,6 +2271,17 @@ stays. A `listlen` is put only where its build is removed, so a build that stays
 keeps its own guard. Only the passes put `listlen`, and only on JavaScript, so
 GLSL, the interval mode and the bigint mode have no spelling of it.
 
+On JavaScript, `conditionalReads` runs after the first round of common
+subexpression elimination and loop invariant motion. When a flat real list
+has one reader immediately after its conditional (apart from constants),
+the pass copies the scalar read or reduction into both arms. This lets
+`forward` eliminate the arrays for `At(Which(c, L * Cos(K)), j)` and
+`Sum(Which(c, L * Cos(K)))`. The joined length remains available to the
+empty checks of `Min` and `Max`. Arms that widen integers to reals keep
+the original read. For a pure element-wise operation on a list of bounded
+runtime length, `forward` also uses `atElement` for a single scalar read,
+including negative indices and the out-of-bounds case.
+
 On JavaScript, `forward` can also look through a small numeric list helper that
 ends in a pure build. For example, in `west(u) + east(u)` the helpers drop two
 entries from opposite ends of `u`. If their only reader is one build, it can
@@ -2509,6 +2520,14 @@ entry and on the back edge. A change of width declines, including an unrelated
 growing vector of that width. For a callback field, `mappedLists` identifies the
 specific mapped result. A threading operation can also prove a list result. The
 shape alone cannot distinguish a range.
+
+`emptyListKind()` can select a whole string list for an untyped `[]`
+when a counted loop appends a literal list of strings. This uses the
+same representation as a list built from a string set. The initial
+build has length zero. Each write must join strings (`assign()` checks
+the operands to preserve string ordering). The ordinary rules of
+`stringListRefusal()` still apply at branches and loop boundaries.
+A loop over dictionary keys can still use elements known at emission.
 
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
@@ -2778,8 +2797,10 @@ list of numbers or a list of points has, where the condition is false, the list
 of NaN (of points of NaN) of the length of the arm; a length made in the arm
 (`If(0 < x, Range(1, Floor(x)))`) is not visible in the other arm, and declines.
 For a broadcast such as `If(c, L + K)`, `uncheckedLength()` recovers the
-input length for the false arm. The check that the lengths agree stays in
-the true arm. The length of an input list is also available when a user function
+input length for the false arm. If the first operand has a local length,
+`agreedInput()` finds an input length among the operands of the same
+broadcast check. The check stays in the true arm. The length of an input
+list is also available when a user function
 first reads the input in the arm: it is then a parameter of the body
 (`capture()`, `Lowering.inputLengths`; CE-3032). The interpreter's value there
 is `Missing`, which `IsMissing`, `Coalesce`, `AssertPresent`, `Length` and
@@ -4517,6 +4538,16 @@ a sort key, 2 for a comparator of `Sort`), or more whose parameters after the
 canonical form completes with the defaults, when that call resolves to the same
 definition (`operatorLiteral()`); of another arity, at the root, as the combiner
 of a `Reduce`, a shadowed name and a `chain` row (`Less`) decline as before.
+On JavaScript, `membership()` lowers a small literal set to equalities
+and an interval to endpoint comparisons. The numeric search proof
+prevents rounding from changing the selected positions. A scalar
+numeric topic returns the test. A list uses the ordinary filter region.
+A uniform data dictionary uses `records.at` for each string key. The
+`filters` pass can forward a kept `text.elem` into a second `text.elem`
+because the first read already conditioned the string. This lets a
+filter, price lookup and sum share a loop. A field projection reads
+known fields and builds the requested layout with `dictionaryOf`.
+
 For a literal tuple or dictionary of supported list functions,
 `pipeBranches()` lowers the topic once. Each branch reads the same list
 value through the ordinary reductions and accessors. The `fuseLoops`
@@ -5508,7 +5539,7 @@ tuple, the discharges of `absent()`.
   `dictionaryOf()` of `lower-records.ts`; CE-1925). A local declared
   `let pairs = []` that a write gives a `List` literal with an element that a
   list local written whole cannot hold (a string, a record, a tuple with an
-  element that is not a number; `knownListLocal()`) holds such a list
+  element that is not a number) normally holds such a list
   (`Binding.known`): each write rebinds it to the list of the write, of any
   length. A loop cannot carry it (`counted()` declines), except a loop over the
   keys of a dictionary literal, whose passes are then lowered with no loop. An

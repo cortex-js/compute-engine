@@ -204,12 +204,12 @@ describe('Selector contracts', () => {
     expect(ce.box(['At', ['List',xs,xs], ['Range',1,2], 'Keep']).effects).toEqual(['random']);
   });
 
-  test('a known predicate compiles as Filter and a set declines', () => {
+  test('a known predicate and a literal set compile as filters', () => {
     const ce = new ComputeEngine();
     const predicate = ce.box(['At', ['Range',1,10], 'IsPrime']);
     expect(compile(predicate, {fallback: false}).run({})).toEqual([2,3,5,7]);
     const membership = ce.box(['At', ['List',1,2,3], ['Set',1,3]]);
-    expect(() => compile(membership, {fallback: false})).toThrow(/Set/);
+    expect(compile(membership, {fallback: false}).run({})).toEqual([1, 3]);
   });
 
   test('explain the element slot and offer the predicate as a value', () => {

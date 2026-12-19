@@ -594,11 +594,23 @@ export function listLowering(
       (ints
         ? integer(z >= a ? 1 : -1)
         : cx.apply(e, op('rangestep'), [lo, hi]));
-    const length = ints
-      ? integer(
-          Number(brangeCount(BigInt(a), BigInt(z), BigInt(cx.constant(step)!)))
-        )
-      : cx.apply(e, op('rangecount'), [lo, hi, step]);
+    // Range(1, Length(L), 1) also has the right length for an empty L.
+    // An omitted step would count down from 1 to 0 in that case.
+    const indices =
+      checks &&
+      cx.inputLengths.has(hi) &&
+      cx.constant(lo) === 1 &&
+      given !== undefined &&
+      cx.constant(given) === 1;
+    const length = indices
+      ? hi
+      : ints
+        ? integer(
+            Number(
+              brangeCount(BigInt(a), BigInt(z), BigInt(cx.constant(step)!))
+            )
+          )
+        : cx.apply(e, op('rangecount'), [lo, hi, step]);
     const at = (k: V) =>
       cx.apply(e, 'Add', [lo, cx.apply(e, 'Multiply', [k, step])]);
     const unitFromOne =
@@ -2978,6 +2990,60 @@ export function listLowering(
     if (checks) xs.forEach(check);
   };
   const doubles = (x: Expression) => compareAsDoubles(x, false);
+
+  // Literal selectors test the element once per input position. Use the
+  // search proof on both sides: an exact third and its nearest double
+  // must not become equal, even at a closed interval endpoint.
+  const membership = (e: Fn, topic: Expression, stage: Fn): V => {
+    const before = b.changes();
+    const l = cx.value(topic)!;
+    const t = type(l);
+    const list = t.shape.length === 1;
+    const text = t.lane === 'string';
+    if (
+      cx.tuples.has(l) ||
+      t.shape.length > 1 ||
+      (!list && (text || e.operator !== 'Pipe')) ||
+      (!text && !isSubLane(t.lane, 'real')) ||
+      b.changes() !== before
+    )
+      decline(e, 'membership requires a pure flat list or a numeric topic');
+    const interval = stage.operator === 'Interval';
+    const open = (x: Expression): x is Fn =>
+      isFunction(x, 'Open') && cx.isLibrary(x) && x.nops === 1;
+    if (interval && (text || stage.nops !== 2))
+      decline(e, 'expected a numeric interval with two bounds');
+    if (stage.nops > SCALARIZE_LIMIT)
+      decline(e, 'too many literal set members');
+    const literal = list
+      ? literals.get(l)
+      : isSymbol(topic) ? bindingOf(topic.symbol)?.exact : undefined;
+    if (
+      !text &&
+      !doubles(topic) &&
+      !(literal && searchLiteral(literal, list))
+    )
+      decline(e, 'membership may compare an exact value with its double');
+    const members = stage.ops.map((x) => {
+      const y = interval && open(x) ? x.op1 : x;
+      if (text && isString(y)) return b.constant(y.string, 'string');
+      if (!text && searchLiteral(y, false)) return cx.scalar(y);
+      decline(e, 'membership requires literal values of the topic type');
+    });
+    const contains = (x: V) => {
+      if (interval)
+        return cx.apply(e, 'And', [
+          cx.apply(e, open(stage.op1) ? 'Less' : 'LessEqual', [members[0], x]),
+          cx.apply(e, open(stage.op2) ? 'Less' : 'LessEqual', [x, members[1]]),
+        ]);
+      return members.reduce<V>(
+        (found, y) => cx.apply(e, 'Or', [found, cx.apply(e, 'Equal', [x, y])]),
+        b.constant(false, 'boolean')
+      );
+    };
+    return list ? over(e, listSource(l), '', contains, true, e) : contains(l);
+  };
+
   const searchProof = (x: Expression, list: boolean) => {
     if (!isSymbol(x) || !x.valueDefinition) return undefined;
     const binding = bindingOf(x.symbol);
@@ -5697,6 +5763,18 @@ export function listLowering(
     checks,
     agree,
     agreedLength,
+    // The false arm of a restriction can read any input whose length
+    // the selected broadcast checks, even when its first list is local.
+    agreedInput(length: V): V | undefined {
+      const d = b.defs.get(length);
+      if (d?.op !== 'add.int') return undefined;
+      const check = agreed.find(
+        (a) => a.zero === d.args[1] && a.members.has(length)
+      );
+      if (check)
+        for (const v of check.members) if (cx.inputLengths.has(v)) return v;
+      return undefined;
+    },
     broadcastLength,
     conflictingLengths,
     knownLength,
@@ -5707,6 +5785,7 @@ export function listLowering(
     build,
     mapLists,
     shortest,
+    membership,
     mask,
     over,
     comprehension,

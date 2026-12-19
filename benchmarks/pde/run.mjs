@@ -1,10 +1,12 @@
 import { ComputeEngine, compile } from '../../src/compute-engine.ts';
 import { executeEpsil } from '../../src/epsil.ts';
-import { copyProbe, probe, scratchProbe } from './probes.mjs';
+import { copyProbe, guardProbe, probe, scratchProbe } from './probes.mjs';
 import { localMaker, privateFills } from './local.mjs';
 
 function variant(kind, program, ce, sys, text) {
   if (kind === 'ce') return [sys, text];
+  if (['lists', 'cells', 'indices', 'agree'].includes(kind))
+    return [sys, guardProbe(kind, text)];
   if (['fresh', 'zero', 'steps', 'poison'].includes(kind)) {
     if (text.match(/_scratch\?\.\[\d+\]/g)?.length !== 2)
       throw Error('Expected two scratch slots');
@@ -44,6 +46,10 @@ export function run(source, mode, log) {
     if (name === 'thetaMethod' && (mode === '--scratch' || mode === '--check')) {
       variants.push('fresh', 'zero', 'steps');
       if (mode === '--check') variants.push('poison');
+    }
+    if (mode === '--guards' || mode === '--check') {
+      variants.push('lists', 'cells', 'indices');
+      if (name === 'thetaMethod') variants.push('agree');
     }
     kernels[name] = {};
     for (const kind of variants) {
@@ -218,6 +224,22 @@ function controls(ce, kernels) {
       if (!expected.every((v, i) => Math.abs(y[i]-v) < 1e-12))
         throw Error('Different input changed retained output');
     }
+  }
+  // A store event before each logical allocation and one on return.
+  const note = ce._noteStateEvent;
+  let stores = 0;
+  ce._noteStateEvent = function (event) {
+    if (event.kind === 'object-store') stores++;
+    return note.call(this, event);
+  };
+  try {
+    kernels.thomas.ce(-1, 4, -1, [1, 2, 3]);
+    if (stores !== 4) throw Error('Expected four Thomas store events');
+    stores = 0;
+    kernels.thetaMethod.ce([0, 1, 0], 4, 10, 0.5);
+    if (stores !== 31) throw Error('Expected 31 heat store events');
+  } finally {
+    ce._noteStateEvent = note;
   }
   let created = 0;
   ce.arrayCreated = () => created++;

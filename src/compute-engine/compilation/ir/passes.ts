@@ -38,6 +38,8 @@
  *   comparison of a sort (`CALLBACK_REGIONS`).
  * - `matrixRows`: rows of one length that only reads of a row or of an
  *   element read are a build of rank 2, which `forward` reads.
+ * - `conditionalReads`: move a single element read or reduction into each
+ *   arm of a list conditional so `forward` can eliminate the temporary list.
  * - `forward`: a build or filter with no effect and no failure that one
  *   instruction reads is read where it is, with no list. GLSL runs the statically bounded cases
  *   before scalarization.
@@ -258,6 +260,16 @@ export function runPasses(
             options.idleInfiniteIntegrals === true
           )
         ) || changed;
+    // Let invariant lists leave an enclosing loop before a varying
+    // index makes their conditional depend on the loop.
+    if (
+      round === 0 &&
+      options.forward &&
+      has(
+        (i) => i.k === 'if' && i.outs.some((v) => p.types[v].shape.length === 1)
+      )
+    )
+      changed = run('conditional list reads', conditionalReads) || changed;
     if (rowsBuilt) changed = run('matrix rows', matrixRows) || changed;
     if (options.forward)
       changed =
@@ -1781,6 +1793,104 @@ function copyBody(p: Program, r: Region, k: V): { body: Instr[]; y: V } {
   return copyFlat(p, r, new Map([[r.params[0], k]]));
 }
 
+/**
+ * Put a single scalar read or a small reduction inside the conditional that
+ * makes its list. Then `forward` can read each build directly. Keep the
+ * length result for other readers, including the empty test of Min and Max.
+ * Only constants can separate the two, so the index and all effects keep
+ * their evaluation order. Each arm gets a copy of the reader, never of
+ * the producer.
+ */
+const conditionalReads: Pass = (p, rows) => {
+  const { uses, def } = useIndex(p);
+  let changed = false;
+  const walk = (r: Region) => {
+    const body: Instr[] = [];
+    for (let j = 0; j < r.body.length; j++) {
+      const i = r.body[j];
+      regionsOf(i).forEach(walk);
+      body.push(i);
+      if (i.k !== 'if' || !i.outs.length) continue;
+      const last = i.outs.length - 1;
+      const list = i.outs[last];
+      const t = p.types[list];
+      if (t.shape.length !== 1 || t.lane !== 'real' || uses.get(list) !== 1)
+        continue;
+      const arms = [i.then, i.else];
+      // The joined list may widen an integer arm to real. A read inside
+      // that arm would have a different result type.
+      if (arms.some((a) => p.types[a.yields[last]].lane !== 'real')) continue;
+      if (
+        !arms.some((a) => {
+          const d = def.get(a.yields[last]);
+          return (
+            (d?.k === 'region' && d.op === 'build') ||
+            (d?.k === 'op' && threads(rows, d.op))
+          );
+        })
+      )
+        continue;
+      let k = j + 1;
+      while (r.body[k]?.k === 'const') k++;
+      const start = k;
+      const read = r.body[k];
+      if (read?.k !== 'op') continue;
+      const loop = r.body[k + 1];
+      let out: V;
+      if (read.op === 'at' && read.args[0] === list) {
+        out = read.out;
+      } else if (
+        read.op === 'sub.int' &&
+        typeof t.shape[0] !== 'number' &&
+        read.args[0] === t.shape[0].v &&
+        uses.get(read.out) === 1 &&
+        loop?.k === 'loop' &&
+        loop.hi === read.out &&
+        loop.outs.length === 1 &&
+        !loop.parallel &&
+        !loop.passes &&
+        !loop.window &&
+        loop.exit === undefined
+      ) {
+        const [elem, step] = loop.body.body;
+        if (
+          loop.body.body.length !== 2 ||
+          elem.k !== 'op' ||
+          elem.op !== 'elem' ||
+          elem.args[0] !== list ||
+          elem.args[1] !== loop.body.params[0] ||
+          step.k !== 'op' ||
+          !['add', 'mul', 'min', 'max'].includes(step.op)
+        )
+          continue;
+        out = loop.outs[0];
+        k++;
+      } else continue;
+      if (p.types[out].shape.length || p.types[out].lane !== 'real') continue;
+      const reader = {
+        params: [],
+        body: r.body.slice(start, k + 1),
+        yields: [out],
+      };
+      for (const a of arms) {
+        const map = new Map(i.outs.map((v, h) => [v, a.yields[h]] as const));
+        const copy = copyFlat(p, reader, map);
+        a.body.push(...copy.body);
+        a.yields[last] = copy.y;
+      }
+      i.outs[last] = out;
+      body.pop();
+      for (let h = j + 1; h < start; h++) body.push(r.body[h]);
+      body.push(i);
+      j = k;
+      changed = true;
+    }
+    r.body = body;
+  };
+  p.functions.forEach((f) => walk(f.body));
+  return { changed, resolve: (v) => v };
+};
+
 /** Copy a region, with its loops and nested builds, retaining its renaming
  *  so a later copy can use the same outer values. */
 function copyFlat(p: Program, r: Region, m: Map<V, V>) {
@@ -2577,7 +2687,7 @@ const forward = (
       if (
         readers?.length !== 1 ||
         read?.i.k !== 'op' ||
-        read.i.op !== 'elem' ||
+        (read.i.op !== 'elem' && (staticOnly || read.i.op !== 'at')) ||
         read.i.args[0] !== i.out
       )
         continue;
@@ -2591,6 +2701,11 @@ const forward = (
       if (typeof n === 'number' || !bounded.has(n.v)) continue;
       if (p.types[read.i.out].lane !== p.types[i.out].lane) continue;
       const loops = between(read, site).filter((x) => x.k !== 'if');
+      if (read.i.op === 'at') {
+        if (!loops.length && p.types[i.out].lane === 'real')
+          scalar.set(read.i, i);
+        continue;
+      }
       const [build] = loops;
       if (
         loops.length === 1 &&
@@ -2669,15 +2784,24 @@ const forward = (
     }
     const op = scalar.get(i);
     if (op !== undefined && i.k === 'op') {
-      const out: Instr[] = [];
-      const args = op.args.map((v) => {
-        if (p.types[v].shape.length === 0) return v;
-        const elem = fresh(p, elementType(p.types[v]));
-        out.push({ k: 'op', out: elem, op: 'elem', args: [v, i.args[1]] });
-        return elem;
-      });
-      out.push({ k: 'op', out: i.out, op: op.op, args });
-      return out;
+      const element = (j: V, y: V) => {
+        const body: Instr[] = [];
+        const args = op.args.map((v) => {
+          if (p.types[v].shape.length === 0) return v;
+          const elem = fresh(p, elementType(p.types[v]));
+          body.push({ k: 'op', out: elem, op: 'elem', args: [v, j] });
+          return elem;
+        });
+        body.push({ k: 'op', out: y, op: op.op, args });
+        return { body, y };
+      };
+      const n = p.types[op.out].shape[0];
+      const k = i.args[1];
+      if (i.op === 'at' && typeof n !== 'number')
+        return atElement(p, i.out, n.v, k, constants.get(k), (j) =>
+          element(j, fresh(p, p.types[i.out]))
+        );
+      return element(k, i.out).body;
     }
     const planned = plan.get(i);
     if (planned === undefined || i.k !== 'op') return undefined;
@@ -3254,7 +3378,15 @@ const filters = (
       continue;
     }
     // A reduction: the loop `l` whose body reads the element at its index.
-    if (lists.length !== 1 || !op(read.i, 'elem')) continue;
+    // A second text.elem only repeats normalization when the filter
+    // already read its value with text.elem. Never forward raw host text.
+    const producer = def.get(value);
+    if (
+      lists.length !== 1 ||
+      !(op(read.i, 'elem') ||
+        (op(read.i, 'text.elem') && producer && op(producer, 'text.elem')))
+    )
+      continue;
     const [l, ...ifs] = between(read, site);
     if (!staticOnly && l?.k === 'region') {
       if (ifs.every((y) => y.k === 'if')) imageFilter(x, region, l, read.i);

@@ -3,12 +3,15 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 // oxlint-disable-next-line no-restricted-imports -- This benchmark bundles CE for the standalone JSC shell.
 import { build } from 'esbuild';
+import { omitProbe } from './probes.mjs';
 
 const file = readFileSync('test/epsil/applications/pde-and-structures.epsil', 'utf8');
 const source = ['interior', 'lefts', 'rights', 'withBoundary', 'thomas', 'thetaMethod']
   .map(name => file.match(new RegExp('^function ' + name + '\\((?:.*}|[^]*?^})', 'm'))[0])
   .join('\n').replaceAll(': list)', ': list<real>)').replaceAll(': list,', ': list<real>,');
 const mode = process.argv[2] ?? '';
+const omit = mode.startsWith('--omit-');
+const runMode = omit ? '--baseline' : mode;
 const bundle = (await build({
   entryPoints: ['benchmarks/pde/run.mjs'], bundle: true, write: false,
   format: 'iife', globalName: 'pde', target: 'es2022',
@@ -17,6 +20,8 @@ const bundle = (await build({
     setup(builder) {
       builder.onLoad({ filter: /\/ir\/print-js\.ts$/ }, ({ path }) => {
         const text = readFileSync(path, 'utf8');
+        if (omit)
+          return { loader: 'ts', contents: omitProbe(mode, text) };
         const marker = 'twoStageRunner(sys, preambleOnce, [],';
         if (text.split(marker).length !== 2) throw Error('JS runner changed');
         return { loader: 'ts', contents: text.replace(marker,
@@ -36,7 +41,7 @@ for (const engine of [process.execPath, jsc]) {
     globalThis.navigator = { userAgent: '' };
   ` : '';
   const script = shim + bundle +
-    `\npde.run(${JSON.stringify(source)}, ${JSON.stringify(mode)}, console.log);`;
+    `\npde.run(${JSON.stringify(source)}, ${JSON.stringify(runMode)}, console.log);`;
   if (!existsSync(engine)) {
     console.warn('Unavailable', engine);
     continue;

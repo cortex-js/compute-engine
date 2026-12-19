@@ -49,7 +49,7 @@ export function demanded(p, body) {
   return selected;
 }
 
-function selectedLoops(p, visit) {
+function selectedLoops(p, visit, builds = false) {
   function walk(r, loop) {
     for (const i of r.body) {
       visit(i, r, loop);
@@ -60,7 +60,8 @@ function selectedLoops(p, visit) {
           !i.parallel &&
           !i.passes &&
           i.exit === undefined;
-        walk(child, eligible ? i : undefined);
+        const build = builds && i.k === 'region' && i.op === 'build';
+        walk(child, eligible || build ? i : undefined);
       }
     }
   }
@@ -106,17 +107,23 @@ function arms(p, fx) {
 // The caller reconstructs its own ordered recipe. A new formal replaces
 // the expensive root in the existing helper. DCE drops unused operands.
 function summarize(p, fx) {
+  const beam = globalThis.policy === 'beam';
   const sites = new Map();
-  selectedLoops(p, (i, r, loop) => {
-    if (i.k !== 'call') return;
-    if (!sites.has(i.fn)) sites.set(i.fn, []);
-    sites.get(i.fn).push({ i, r, loop });
-  });
+  selectedLoops(
+    p,
+    (i, r, loop) => {
+      if (i.k !== 'call') return;
+      if (!sites.has(i.fn)) sites.set(i.fn, []);
+      sites.get(i.fn).push({ i, r, loop });
+    },
+    beam
+  );
   let count = 0;
   for (const f of p.functions) {
     const calls = sites.get(f.name);
     const { body, params } = f.body;
     if (
+      (beam && !f.name.endsWith('_beam')) ||
       !calls ||
       calls.length > 8 ||
       f.name === p.entry ||
@@ -127,9 +134,11 @@ function summarize(p, fx) {
       calls.some((s) => !s.loop || s.i.args.some((v) => !scalar(p.types[v]))) ||
       !body.every(
         (x) =>
-          (x.k === 'op' || x.k === 'const') &&
-          scalar(p.types[x.out]) &&
-          fx.speculatable(x)
+          (beam && x.k === 'if' && fx.speculatable(x)) ||
+          ((x.k === 'op' || x.k === 'const') &&
+            (scalar(p.types[x.out]) ||
+              (beam && p.types[x.out].lane === 'boolean')) &&
+            fx.speculatable(x))
       )
     )
       continue;
@@ -138,7 +147,7 @@ function summarize(p, fx) {
     for (const x of body) {
       if (x.k === 'const') dependencies.set(x.out, new Set());
       else if (
-        arithmetic.has(x.op) &&
+        (arithmetic.has(x.op) || (beam && x.op === 'div.q')) &&
         x.args.every((v) => dependencies.has(v))
       ) {
         const deps = new Set(x.args.flatMap((v) => [...dependencies.get(v)]));
@@ -160,7 +169,7 @@ function summarize(p, fx) {
       if (needed.has(body[k].out))
         for (const v of body[k].args ?? []) needed.add(v);
     const recipe = body.filter((x) => needed.has(x.out));
-    if (recipe.length * calls.length > 32) continue;
+    if (recipe.length * calls.length > (beam ? 48 : 32)) continue;
     for (const { i, r } of calls) {
       const names = new Map(params.map((v, k) => [v, i.args[k]]));
       const code = recipe.map((x) => {
