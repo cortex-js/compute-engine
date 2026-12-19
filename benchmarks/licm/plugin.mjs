@@ -14,7 +14,7 @@ export const plugin = {
       }
       change(
         'n > Math.min(INLINE_SIZE, budget.left)',
-        "n > Math.min(globalThis.policy==='inline128' ? 128 : INLINE_SIZE, budget.left)"
+        "n > Math.min(globalThis.policy==='inline128' || (globalThis.policy==='target' && /_(beam|cdfOf)$/.test(i.fn)) ? 128 : INLINE_SIZE, budget.left)"
       );
       change(
         'if (!passChecksOn())',
@@ -24,7 +24,7 @@ export const plugin = {
         'if (options.invariants)',
         `
       if (options.invariants && round===0 &&
-          (globalThis.policy==='arms' || globalThis.policy==='summary'))
+          (globalThis.policy==='arms' || globalThis.policy==='summary' || globalThis.policy==='beam'))
         changed = run('experiment',experiment) || changed;
       if (options.invariants && globalThis.policy!=='off')`
       );

@@ -578,6 +578,10 @@ local consumer of frame dependencies before and after optimization. Run
 and experiments with summaries for large helpers. Under the box lock run
 `node --import tsx benchmarks/licm/driver.mjs check` for the controls.
 
+[Surviving helper calls](licm/SITES.md) screens optimized Epsil application
+and Tycho Showcase programs for repeated math. Run the structural controls
+with `node --import tsx benchmarks/licm/sites-check.mjs`.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
