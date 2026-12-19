@@ -3932,14 +3932,12 @@ function listProductTypes(
       )
     );
   }
-  // An open length of a tensor (`-1`, `matrix`) can be 0: the interpreter
-  // pairs the rows of `[[], []]` with a vector of length 2 (`[[], []]`), as it
-  // pairs the rows of a plain list.
-  if (
-    factors.some((axes) =>
-      axes.slice(1).some((n) => n === undefined || n === -1)
-    )
-  ) {
+  // The rows of a plain list can have different lengths, and the interpreter
+  // then pairs them with the elements of the other factors. The rows of a
+  // tensor whose length is not stated (`-1`, `matrix`) have one length, also
+  // when it is 0: `[[], []]` is a matrix with no column, and its product with
+  // a vector is the matrix product (`emptyColumnsProduct()`).
+  if (factors.some((axes) => axes.slice(1).some((n) => n === undefined))) {
     // A number paired with a row scales it, and does not change its shape.
     const rows = factors
       .map((axes) => axes.slice(1))

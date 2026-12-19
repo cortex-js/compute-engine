@@ -3648,10 +3648,12 @@ function mulImpl(
   // Tensor (matrix/vector) operands follow matrix-product / scalar-scaling
   // semantics rather than the scalar Product machinery. A matrix held by a
   // symbol is a matrix too (`isMatrixProductOfValues()`): the broadcast
-  // below would multiply each entry.
+  // below would multiply each entry. A matrix with no column is a matrix too
+  // (`emptyColumnsProduct()`).
   if (
     !unresolvedFactor &&
-    (xs.some((x) => isTensorValue(x)) || isMatrixProductOfValues(xs))
+    (xs.some((x) => isTensorValue(x) || emptyRowsCount(x) !== undefined) ||
+      isMatrixProductOfValues(xs))
   ) {
     const r = mulTensors(ce, xs, false, expand, operandsAreValues);
     if (r) return r;
@@ -4284,10 +4286,11 @@ export function mulNEvaluated(
   }
   // The `Multiply` evaluate handler passes a symbol as it is here, so a
   // matrix held by a symbol is read by `isMatrixProductOfValues()` (see
-  // `mulImpl`).
+  // `mulImpl`), and so is a matrix with no column.
   if (
     !unresolvedFactor &&
-    (xs.some((x) => isTensorValue(x)) || isMatrixProductOfValues(xs))
+    (xs.some((x) => isTensorValue(x) || emptyRowsCount(x) !== undefined) ||
+      isMatrixProductOfValues(xs))
   ) {
     const r = mulTensors(ce, xs, true);
     if (r) return r;
@@ -4434,7 +4437,10 @@ export function mulNEvaluated(
         isBroadcastableCollection,
         true
       );
-    if (!unresolvedFactor && xs.some((x) => isTensorValue(x))) {
+    if (
+      !unresolvedFactor &&
+      xs.some((x) => isTensorValue(x) || emptyRowsCount(x) !== undefined)
+    ) {
       const rt = mulTensors(ce, xs, true);
       if (rt) return rt;
     }
@@ -5036,10 +5042,12 @@ function mulTensors(
   // A matrix whose shape is known: a matrix value, or a lazy collection of
   // vectors or matrices. A list whose rows are lazy collections counts too,
   // although its rows can have different lengths: its shape is checked once
-  // it is read (a ragged list is not a tensor value, and is broadcast).
+  // it is read (a ragged list is not a tensor value, and is broadcast). A
+  // matrix with no column (`[[], []]`) counts too (`emptyColumnsProduct()`).
   const knownMatrix = evaluated.some(
     (x, i) =>
       (isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2) ||
+      emptyRowsCount(x) !== undefined ||
       lazyRanks[i] !== undefined
   );
   // A lazy collection is read as the `List` of its elements, so the rules
@@ -5068,8 +5076,12 @@ function mulTensors(
   }
   // The matrices once the lazy collections are read: a `Range` beside one
   // is a vector.
+  // A matrix with no column (`[[], []]`) is a matrix too
+  // (`emptyColumnsProduct()`).
   const hasMatrix = operands.some(
-    (x) => isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2
+    (x) =>
+      (isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2) ||
+      emptyRowsCount(x) !== undefined
   );
   for (const [i, _op] of xs.entries()) {
     let x = operands[i];
@@ -5124,6 +5136,17 @@ function mulTensors(
       scalars.push(x);
     }
   }
+
+  // A matrix with no column (`[[], []]`) is not a tensor value, and the
+  // broadcast below would pair its rows with the elements of a vector:
+  // `[[], []]·[1, 2]` was `[[], []]`. Its product with vectors and matrices
+  // is the matrix product (`emptyColumnsProduct()`).
+  const emptyColumns = emptyColumnsProduct(
+    ce,
+    values.filter((x) => !scalars.includes(x)),
+    tensors
+  );
+  if (emptyColumns !== undefined) return emptyColumns;
 
   // No tensors survived evaluation: let the caller fall through to the generic
   // (broadcast / tuple / Product) path.
@@ -5336,6 +5359,73 @@ function mulTensors(
     );
   }
   return product;
+}
+
+/** The number of rows of `x` when it is a list of one or more empty lists
+ * (`[[], []]`, a matrix with no column), and `undefined` otherwise. */
+function emptyRowsCount(x: Expression): number | undefined {
+  if (!isFunction(x, 'List') || x.nops === 0) return undefined;
+  return x.ops.every((row) => isFunction(row, 'List') && row.nops === 0)
+    ? x.nops
+    : undefined;
+}
+
+/**
+ * The product of the factors `factors`, in their order, when one of them is a
+ * matrix with no column (`emptyRowsCount()`) and each other one is a vector
+ * or a matrix value in `tensors` (a value that packs: a list of points is
+ * broadcast); `undefined` otherwise, also when there is one factor only.
+ *
+ * The factors are multiplied left to right as in `mulTensors()`: two vectors
+ * element by element, and a step with a matrix as the matrix product. Two
+ * extents that must agree and do not give the `incompatible-dimensions` error
+ * `<left> vs <right>`, the error of `MatrixMultiply` for the same step:
+ * `[[], []]·[1, 2]` is `0 vs 2`. The extents of the other factors are 1 or
+ * more, so a step after the matrix with no column never agrees, and the
+ * product without an error is that of a vector or a matrix by the matrix with
+ * no column, the last factor: `[1, 2]·[[], []]` is `[]`, and
+ * `[[1, 2], [3, 4], [5, 6]]·[[], []]` is `[[], [], []]`. A scalar factor
+ * leaves an empty list empty.
+ */
+function emptyColumnsProduct(
+  ce: ComputeEngine,
+  factors: ReadonlyArray<Expression>,
+  tensors: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (factors.length < 2) return undefined;
+  if (factors.every((x) => emptyRowsCount(x) === undefined)) return undefined;
+  const shapes: number[][] = [];
+  for (const x of factors) {
+    const rows = emptyRowsCount(x);
+    if (rows !== undefined) {
+      shapes.push([rows, 0]);
+      continue;
+    }
+    const shape = tensors.includes(x) ? tensorShape(x) : null;
+    if (shape === null || shape.length > 2) return undefined;
+    shapes.push(shape);
+  }
+  let dims = shapes[0];
+  for (const d of shapes.slice(1)) {
+    // The extent of the left factor that meets the first extent of the right
+    // factor, and the shape of the product of the step.
+    const left = dims.length === 2 ? dims[1] : dims[0];
+    const next =
+      dims.length === 1 && d.length === 1
+        ? dims
+        : dims.length === 2
+          ? [dims[0], ...d.slice(1)]
+          : d.slice(1);
+    if (left !== d[0])
+      return ce.error('incompatible-dimensions', `${left} vs ${d[0]}`);
+    dims = next;
+  }
+  // The product is empty: `[]`, or a list of empty rows.
+  if (dims.length === 1) return ce.function('List', []);
+  return ce.function(
+    'List',
+    Array.from({ length: dims[0] }, () => ce.function('List', []))
+  );
 }
 
 /**

@@ -80,6 +80,14 @@
 
 ### Resolved Issues
 
+- **A list of empty rows is a matrix with no column in a product**
+  (CE-3535). `[[], []] * [1, 2]` gave `[[], []]`, and now gives the error
+  `incompatible-dimensions` ("0 vs 2"), as `[[1], [2]] * [1, 2]` gives
+  "1 vs 2". `[1, 2] * [[], []]` gives `[]`, and
+  `[[1, 2], [3, 4]] * [[], []]` gives `[[], []]`, where each cell was an
+  error. The type of the product of a `matrix` and a `list<number>` is now
+  `list<number>`, without the arm `list<vector>`.
+
 - **The determinant of a matrix of many distinct square roots has every
   digit right, and is fast** (CE-3557). The determinant of the 8×8 matrix of
   `√1009`, `√1010`, …, `√1072` took about 25 seconds and gave

@@ -1311,18 +1311,20 @@ describe('a nested list beside a list of another rank (CE-3447)', () => {
       ],
     ],
     ['Add', 'vector', 'list<vector<2>>', 'list<vector<2>>', [[[1, 2], square]]],
-    // A matrix whose number of columns is not stated can have empty rows,
-    // which are paired with the numbers of the vector.
+    // A matrix whose number of columns is not stated can have empty rows: it
+    // is then a matrix with no column, and its product with a vector of
+    // length 2 is an error (CE-3535), not a list of rows.
+    ['Multiply', 'matrix', 'list<number>', 'list<number>', [[square, [1, 2]]]],
     [
       'Multiply',
+      'list<number>',
       'matrix',
       'list<number>',
-      'list<number> | list<vector>',
       [
-        [square, [1, 2]],
+        [[1, 2], square],
         [
-          [[], []],
           [1, 2],
+          [[], []],
         ],
       ],
     ],
