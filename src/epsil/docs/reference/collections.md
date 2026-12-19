@@ -195,6 +195,12 @@ m[.., 2]
 // ➔ [2, 5, 8]
 ```
 
+When compiling to JavaScript, you can sum a suffix of a numeric list
+with `xs[2..] |> sum` or a column of numeric pairs with
+`pairs[.., 2] |> sum`. Both can run in one loop. A short row keeps its
+place in a projected column and contributes `NaN` for a missing number.
+Use the interpreter for assignments through a span.
+
 ### Fields and projections
 
 One string reads a field. On a sequence of records or dictionaries, the

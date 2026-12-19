@@ -10,6 +10,11 @@
 
 ### Improvements
 
+- **Compile Epsil spans and numeric columns.** JavaScript can read
+  `xs[..k]`, reverse a list with `xs[..1 by -1]` and extract a column
+  with `pairs[.., 2]`. A sum can consume the selected values in one
+  loop. A short prefix of a large range computes only the terms it reads.
+
 - **Compile several summaries of one list together.** In Epsil,
   `xs[_ > 0] |> (min, mean, max)` can now compute all three results in
   one pass over a real list. JavaScript also accepts named results such

@@ -20,6 +20,18 @@ Filtered extrema and mean can share one loop. A pure map followed by
 [compilation model](../COMPILATION-MODEL.md) for current limits.
 The tables below record the measurements before these changes.
 
+## Implemented in increment 3
+
+JavaScript reads numeric spans and full columns of numeric tuples,
+matrices and ragged rows. The existing build and reduction passes fuse
+`xs[2..] |> sum` and `pairs[.., 2] |> sum` into one loop each.
+`(1..k)[..2]` reads just the requested terms. Static prefixes and
+reversals of a three-element vector compile on all three targets.
+
+All five workflows still decline on all three targets. On JavaScript,
+stereo now reads the left channel and reaches the first span assignment
+(increment 6). The other four first declines are unchanged.
+
 ## Baseline
 
 Compiler at `dc627b566`. Each row describes the specific inputs below.

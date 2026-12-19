@@ -92,7 +92,7 @@ describe('IR slice: GLSL text', () => {
       'rows.count', 'rows.len', 'rows.get', 'rows.get.int', 'rows.get.pair',
       // The length of the rows of a matrix input, and the run-time checks
       // of two lengths of the matrix operators.
-      'rows.width', 'rows.agree', 'rows.square',
+      'span.count', 'rows.width', 'rows.agree', 'rows.square',
       // A matrix input of the entry, a list of rank 2, read as its rows.
       'rows.of',
       // A positional list of numeric rows read from a record (CE-3248).

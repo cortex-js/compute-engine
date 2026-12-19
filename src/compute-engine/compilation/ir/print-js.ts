@@ -549,6 +549,7 @@ export const JS: Syntax = deepFreeze({
     // The host's array of arrays, as it is.
     'rows.of': '$0',
     'rows.record': '$0',
+    'span.count': { text: '_spanCount($0, $1, $2)', helpers: ['_spanCount'] },
     'rows.agree': { text: '_agree($0, $1)', helpers: ['_agree'] },
     'rows.square': { text: '_square($0, $1)', helpers: ['_square'] },
     'range.first': { text: '_first($0, $1)', helpers: ['_first'] },
@@ -826,6 +827,8 @@ export const JS: Syntax = deepFreeze({
     _rowr:
       'const _rowr = (g, i) => { const k = i > 0 ? i - 1 : g.length + i; return Number.isInteger(i) && i !== 0 && k >= 0 && k < g.length ? k : -1; };',
     _lenr: 'const _lenr = (g, k, absent) => (k < 0 ? absent : g[k].length);',
+    _spanCount:
+      'const _spanCount = (n, step, limit) => { if (!step || !(n <= limit)) throw new RangeError("A span requires a nonzero step and at most " + limit + " positions"); return n; };',
     // Two lengths that an operation reads at each index (an element-wise
     // operation, a call mapped over lists, `Dot`, the inner lengths of
     // `MatrixMultiply`), and the two lengths of the matrix of `Trace`: the

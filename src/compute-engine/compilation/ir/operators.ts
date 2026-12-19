@@ -764,6 +764,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // readers of the lane `rows` read it (README, "Matrices").
   row(undefined,      1,          [[['list'], 'rows', 'rows.of']], list),
   row(undefined,      1,          [[['record'], 'rows', 'rows.record']], list),
+  // Check a dynamic bracket walk once before allocating or reducing it.
+  row(undefined,      3,          [[[I, I, I], I, 'span.count']], { ...list, effect: 'may-fail' }),
   // Two lengths that an operation reads, which the lowering does not prove
   // equal (`lower-lists.ts`, `agree()`): of two flat lists of an
   // element-wise operation, of a call mapped over lists or of `Dot`, the

@@ -5072,7 +5072,133 @@ function lowerOnce(
     return region('choice', [count], [], () => [], e)[1];
   };
 
+  /** A bracket span walks one-based positions. Unlike Range, its default
+   *  step is always +1. Resolve negative endpoints once, then map positions
+   *  before the beginning to zero so At cannot wrap them a second time. */
+  const spanWalk = (e: Fn, span: Fn, n: V): Source & { full: boolean } => {
+    const int = (x: number) => b.constant(x, 'integer');
+    const zero = int(0);
+    const one = int(1);
+    const [start, end, stride] = span.ops.map((x) => {
+      if (isSymbol(x, 'Nothing')) return undefined;
+      const v = scalar(x);
+      const c = constant(v);
+      if (type(v).lane !== 'integer' || (c !== undefined && !Number.isSafeInteger(c)))
+        decline(x, 'a span requires integer bounds and step');
+      return v;
+    });
+    const step = stride ?? one;
+    const by = constant(step);
+    if (by === 0) decline(span, 'a zero span step');
+    const add = (x: V, y: V) => lists.int(e, 'Add', x, y);
+    const signed = (x: V, negative: () => V, positive: V): V => {
+      const c = constant(x);
+      if (c !== undefined) return c < 0 ? negative() : positive;
+      if (!javascript) decline(span, 'a dynamic signed span operand');
+      return branch(e, apply(e, 'Less', [x, zero]), negative, () => positive, true)!;
+    };
+    const endpoint = (x: V) => signed(x, () => add(n, add(x, one)), x);
+    const first = start === undefined ? signed(step, () => n, one) : endpoint(start);
+    const last = end === undefined ? n : endpoint(end);
+    const full = start === undefined && end === undefined && by === 1;
+    const a = constant(first);
+    const z = constant(last);
+    const limit = e.engine.maxCollectionSize;
+    let length: V;
+    if (a !== undefined && z !== undefined && by !== undefined) {
+      const count = Math.max(0, Math.floor((z - a) / by) + 1);
+      if (count > limit || !Number.isSafeInteger(count))
+        decline(span, 'too many positions in a span');
+      length = int(count);
+    } else {
+      if (!javascript) decline(span, 'a span of dynamic length');
+      const count = full
+        ? n
+        : apply(e, ofOp('rangecount'), [first, last, step]);
+      length = apply(e, ofOp('span.count'), [
+        count,
+        step,
+        int(Math.min(limit, Number.MAX_SAFE_INTEGER)),
+      ]);
+    }
+    return {
+      length,
+      full,
+      at: (k) => {
+        const offset = by === 1 ? k : apply(e, 'Multiply', [k, step]);
+        return lists.int(e, 'Max', zero, add(first, offset));
+      },
+    };
+  };
+
+  const spanRead = (e: Fn, span: Fn): V => {
+    const before = b.changes();
+    const base = e.ops[0];
+    // A prefix of a large Range must not allocate the entire range.
+    const l = isFunction(base, 'Range') && isLibrary(base)
+      ? undefined
+      : wholeRows(base);
+    const column = e.nops === 3;
+    const lane = l === undefined ? undefined : rowsElements.get(l);
+    if (l === undefined) {
+      if (column) decline(e, 'a column of a range');
+    } else {
+      const t = type(l);
+      const numeric = isSubLane(t.lane, 'real');
+      if (column) {
+        const rows = t.lane === 'rows' && lane !== undefined;
+        const grid = numeric && t.shape.length === 2 &&
+          (!tuples.has(l) || tuples.get(l) === 1);
+        if (!rows && !grid) decline(e, 'a column requires numeric rows or points');
+      } else if (!numeric || t.shape.length !== 1 || tuples.has(l))
+        decline(e, 'a span requires a flat numeric list');
+    }
+    const source = l === undefined ? lists.source(base) : lists.listSource(l);
+    // A mutable list local is already eager. Its read makes a snapshot
+    // before the bounds run. A lazy base might skip observable work.
+    if (
+      b.changes() !== before &&
+      !(isSymbol(base) && lookup(base.symbol)?.binding.role === 'list')
+    )
+      decline(e, 'a span over a base with an effect');
+    const walk = spanWalk(e, span, source.length);
+    if (column && !walk.full) decline(span, 'a column with a partial row span');
+    const j = column ? scalar(e.ops[2]) : undefined;
+    if (j !== undefined && !isSubLane(type(j).lane, 'real'))
+      decline(e, 'a column requires a numeric index');
+    const one = b.constant(1, 'integer');
+    const read = (k: V): V => {
+      if (j !== undefined && l !== undefined)
+        return lane === undefined
+          ? at(e, source.at(k), j)
+          : cellAt(l, lane, lists.int(e, 'Add', k, one), j);
+      if (walk.full) return source.at(k);
+      const i = walk.at(k);
+      if (l !== undefined) return at(e, l, i);
+      // Range has no backing list. Only compute a term inside its bounds.
+      const inside = apply(e, 'And', [
+        apply(e, 'LessEqual', [one, i]),
+        apply(e, 'LessEqual', [i, source.length]),
+      ]);
+      return branch(
+        e, inside,
+        () => source.at(lists.int(e, 'Subtract', i, one)),
+        () => b.constant(NaN, 'real'),
+        true
+      )!;
+    };
+    return lists.over(e, { length: walk.length, at: read }, '', (x) => x, false, e);
+  };
+
   const atCall = (e: Fn): V => {
+    const span = e.ops[1];
+    if (
+      (e.nops === 2 || e.nops === 3) &&
+      isFunction(span, '_IndexSpan') &&
+      span.nops === 3 &&
+      isLibrary(span)
+    )
+      return spanRead(e, span);
     // Two scalar indices read a cell even when the rows differ in
     // length. A collection index selects several elements instead.
     if (javascript && e.nops === 3) {

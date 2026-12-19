@@ -1692,6 +1692,23 @@ uses the real lane because the empty list gives `NaN`. For instance,
 flattened pairs of integer endpoints. The result alone gives a caller
 no proof of a present integer.
 
+A bracket span on a flat list of real numbers or integers has a list
+result even when its length depends on the input. JavaScript resolves
+signed integer endpoints and a nonzero integer step once. The count
+is checked against the compilation engine's `maxCollectionSize` before
+the walk, including when a reduction consumes it. Static violations
+decline and a dynamic violation throws. Out-of-range positions give
+`NaN`. A complete unstepped range still gathers its literal indices.
+For example, `xs[2..-1]` is empty and `xs[2..-1 by 1]` reads a suffix.
+
+A full row span and a scalar numeric index project one column of a
+numeric matrix or list of numeric tuples. JavaScript also accepts rows
+of unequal length, resolving negative column indices per row. A partial
+row span with a column index, a lazy source with observable effects and
+span assignments decline. The interval and shader targets require a
+static walk and their usual supported shapes. For example, with
+`vec: list<real^3>`, both accept `vec[..2]` and `vec[..1 by -1]`.
+
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
 Compiled code does not test the shape of an input today: with
