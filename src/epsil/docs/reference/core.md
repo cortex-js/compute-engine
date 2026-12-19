@@ -1834,7 +1834,7 @@ Subtype("integer", "number")
 
 MathJSON `Symbol` · `(broadcastable<any>*) -> unknown`
 
-Construct a new symbol with a name formed by concatenating the arguments
+Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise
 
 ```epsil
 symbol("x", 2)

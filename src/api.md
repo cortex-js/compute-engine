@@ -3596,9 +3596,10 @@ _isLiteralData(): boolean
 
 Internal. Is this node written-out DATA: a canonical `List` or `Tuple`
 bound to the standard library whose every element is a number literal,
-a failed cell, or such a `List` or `Tuple` in turn? A failed cell is an
-`Error` node with no symbol in it, and is data too. Such a node holds no
-symbol and evaluates to itself. The answer is computed once per node.
+a string literal, a failed cell, or such a `List` or `Tuple` in turn? A
+failed cell is an `Error` node with no symbol in it, and is data too.
+Such a node holds no symbol and evaluates to itself. The answer is
+computed once per node.
 
 </MemberCard>
 
@@ -24041,6 +24042,7 @@ type TypeResolver = {
   forward: (name) => TypeReference | undefined;
   resolve: (name) => TypeReference | undefined;
   conformsTo: (type, protocol) => boolean;
+  mayConform: (type, protocol) => boolean;
   protocolKey: (name) => string | undefined;
 };
 ```
