@@ -11064,6 +11064,7 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
+    matches.checkFields(entryOf(p).body.params.length === 0 && !hosts.length);
     checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);

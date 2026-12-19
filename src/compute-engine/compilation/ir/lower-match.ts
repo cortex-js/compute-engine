@@ -740,6 +740,9 @@ export function matchLowering(
     });
   };
 
+  // Remember the first projection that relies on the constructor proof.
+  let numberField: Expression | undefined;
+
   // Each test runs inside the preceding success branch. A failed nested
   // pattern or guard has one continuation, the rest of the cases.
   const variantMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
@@ -797,7 +800,13 @@ export function matchLowering(
         }
         p.ops.forEach((q, k) => {
           if (isSymbol(q, '_')) return;
-          const field = layout.operands[k];
+          let field = layout.operands[k];
+          if (!field && layout.fields[k].type === 'number') {
+            // constructVariant accepts only real scalar operands here.
+            // Check after lowering that no value came from the host.
+            numberField ??= q;
+            field = scalarType('real');
+          }
           if (!field) decline(q, 'a pattern field without a settled type');
           visit(q, field, () => {
             const key = layout.kind === 'tagged' ? layout.keys[k] : String(k);
@@ -1005,5 +1014,9 @@ export function matchLowering(
     return chain(0);
   };
 
-  return { numeric, matchesType, element, match };
+  const checkFields = (closed: boolean) => {
+    if (numberField && !closed)
+      decline(numberField, 'a pattern field without a settled type');
+  };
+  return { numeric, matchesType, element, match, checkFields };
 }

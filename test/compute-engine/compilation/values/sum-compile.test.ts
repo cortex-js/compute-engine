@@ -1,9 +1,9 @@
-import { createJavaScriptRuntime } from '../../../../src/runtime';
-import { implicitCompile } from '../../../../src/compute-engine/implicit-compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { OPERATORS, verify } from '../../../../src/compute-engine/compilation/ir';
+import { createJavaScriptRuntime } from '../../../../src/runtime.js';
+import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { OPERATORS, verify } from '../../../../src/compute-engine/compilation/ir/index.js';
 import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 /** An engine with `src` executed, asserting it declared cleanly. */
@@ -497,5 +497,38 @@ describe('CE-3236 common fields of declared sums', () => {
     expect(() => fn('list<element>', ['Field', at, "'a'"])).toThrow();
     const read = fn('list<element>', ['Field', ['AssertPresent', at], "'a'"]).run!;
     expect(read([{ _tag: 'resistor', name: 'R', a: 3, b: 0, r: 10 }])).toBe(3);
+  });
+});
+
+describe('number fields of closed constructor patterns', () => {
+  const ce = engine(`
+    type boundary = natural | clamped(left: number, right: number)
+    function slope(b: boundary) -> number {
+      match b { natural() => 0; clamped(a, z) => a - z }
+    }
+    function headSlope(bs: list<boundary>) -> number {
+      slope(AssertPresent(bs[1]))
+    }
+  `);
+
+  test.each([false, true])('only constructed values, folding %s', (constantFold) => {
+    for (const value of [['natural'], ['clamped', 1.5, -2]]) {
+      const call = ce.box(['slope', value] as MathJsonExpression);
+      const js = compile(call, { fallback: false, constantFold });
+      expect(js.freeSymbols).toEqual([]);
+      expect(js.run!({})).toBe(call.evaluate().re);
+    }
+  });
+
+  test.each([
+    ['slope', 'boundary'],
+    ['headSlope', 'list<boundary>'],
+  ])('declines the host input of %s', (name, type) => {
+    const literal = ce.box([
+      'Function', [name, 'arg'], ['Typed', 'arg', `'${type}'`],
+    ]);
+    expect(() => compile(literal, { fallback: false })).toThrow(
+      /pattern field without a settled type/
+    );
   });
 });
