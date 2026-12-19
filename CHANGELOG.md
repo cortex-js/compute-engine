@@ -10,6 +10,17 @@
 
 ### Resolved Issues
 
+- **The error of `Count` with a function that does not give `True` or `False`
+  names `Count`, the element and the value.** It named a `Filter` that the
+  program does not have. `count(["a"], x => x < 0)` in Epsil gave the message
+  `Filter predicate must return "True" or "False".`, and now gives
+  ``The function of `Count` must give `True` or `False`, but it gave `"a" < 0`
+  for `"a"`.`` When the type of the function shows the problem, as for
+  `count([1, 2], x => x + 1)`, the message gives the types: ``expected
+  `boolean`, got `number` ``. The message for a function of `Count`, `CountIf`,
+  `Filter`, `Find` and similar operators also no longer reports a local
+  function, or a parameter that holds a function, as an unknown symbol.
+
 - **A function defined as a definite integral, a limit or a series, called with
   two lists, gives one value for each pair.** With `F := (x, p) ↦ ∫_0^x p·t² dt`,
   `F([1, 2], [10, 100])` was `[1/3 * [10,100], 8/3 * [10,100]]`, and is now

@@ -7719,29 +7719,32 @@ export function validateArguments(
  * that don't have a definition, suggest an alternative name.
  */
 function spellcheckSymbols(expr: Expression): Record<string, string> {
-  const { symbols, operators } = getKnownNames(expr.engine);
+  const { symbols, operators } = getKnownNames(
+    expr.engine.context.lexicalScope
+  );
   const suggestions: Record<string, string> = {};
 
-  // `bound` holds the parameters of the enclosing function literals. A
-  // parameter is a known name in the body of its literal, although it is not
-  // in the scope of the engine: `Filter(xs, y ↦ y > 0)` reported
-  // ``Unknown symbol `y`. Did you mean `x`?``.
-  const visit = (expr: Expression, bound: ReadonlySet<string>): void => {
+  // `known` holds every name with a definition at the node: the names of the
+  // current scope, the names of the scope of each enclosing node, and the
+  // parameters of the enclosing function literals. A name is known in every
+  // position, whatever the kind of its definition: a local function and a
+  // parameter that holds a function are values, and the body calls them as
+  // operators.
+  const visit = (expr: Expression, known: ReadonlySet<string>): void => {
     if (isSymbol(expr) && !expr.symbol.startsWith('_')) {
-      if (bound.has(expr.symbol)) return;
-      if (!(expr.symbol in suggestions) && !symbols.includes(expr.symbol)) {
+      if (!(expr.symbol in suggestions) && !known.has(expr.symbol)) {
         const match = fuzzyStringMatch(expr.symbol, symbols);
         if (match) suggestions[expr.symbol] = match;
       }
     } else if (isFunction(expr) && !expr.operator.startsWith('_')) {
       const operator = expr.operator;
-      if (!(operator in suggestions) && !operators.includes(operator)) {
+      if (!(operator in suggestions) && !known.has(operator)) {
         const match = fuzzyStringMatch(operator, operators);
         if (match) suggestions[operator] = match;
       }
-      let inner = bound;
+      let inner = known;
       if (operator === 'Function') {
-        const names = new Set(bound);
+        const names = new Set(known);
         for (const operand of expr.ops.slice(1)) {
           // A parameter with a default value, `["Optional", param, d]`,
           // binds the name of `param`.
@@ -7751,24 +7754,31 @@ function spellcheckSymbols(expr: Expression): Record<string, string> {
         }
         inner = names;
       }
+      // The scope where a function literal was made is not always on the
+      // chain of the current scope: a function can return a literal that
+      // calls a local function.
+      if (expr.localScope !== undefined) {
+        const local = getKnownNames(expr.localScope);
+        inner = new Set([...inner, ...local.symbols, ...local.operators]);
+      }
       for (const op of expr.ops) visit(op, inner);
     }
   };
 
-  visit(expr, new Set());
+  visit(expr, new Set([...symbols, ...operators]));
   return suggestions;
 }
 
 /** Collect, in a single walk of the scope chain, the names of all known
- * symbols (value defs) and operators (operator defs) visible in the current
- * scope. A name bound to both appears in both lists. */
-function getKnownNames(ce: ComputeEngine): {
+ * symbols (value defs) and operators (operator defs) visible in `scope`. A
+ * name bound to both appears in both lists. */
+function getKnownNames(scope: Scope): {
   symbols: string[];
   operators: string[];
 } {
   const symbols: string[] = [];
   const operators: string[] = [];
-  let currentScope: Scope | null = ce.context.lexicalScope;
+  let currentScope: Scope | null = scope;
   while (currentScope) {
     for (const [key, def] of currentScope.bindings) {
       if (isValueDef(def)) symbols.push(key);
