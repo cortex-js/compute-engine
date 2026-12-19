@@ -80,6 +80,21 @@
 
 ### Resolved Issues
 
+- **`solve` removes a root outside the range of the type of the unknown**
+  (CE-3489). After `let u: real<0..>`, `solve(u^2 == 4, u)` gave `[2, -2]`,
+  and now gives `[2]`. The same holds for `integer<0..>`, for an upper bound
+  and for an open bound (`real<0<..>`). The bounds apply as an assumption
+  does (`assume(u >= 0)`): when the comparison of a root with a bound is not
+  decided, there is no answer and `solve` stays unevaluated
+  (`solve(u^2 == a, u)`), and so it does when a bound removes a root of a
+  periodic equation whose family has other roots inside the bounds
+  (`solve(cos(u) == 1, u)` for `u: real<0<..>`). A base type with a range
+  removes a root as the base type does: `solve(2u == 3, u)` for
+  `u: integer<0..>` gave `[3/2]`, and now gives `[]`, and `solve(u^3 == 8, u)`
+  gave the two complex roots with `2`, and now gives `[2]`. This holds also
+  for a range that an assumption makes (`n: integer` with `assume(n > 0)`)
+  and for a system of equations, which still does not apply the bounds.
+
 - **A list of empty rows is a matrix with no column in a product**
   (CE-3535). `[[], []] * [1, 2]` gave `[[], []]`, and now gives the error
   `incompatible-dimensions` ("0 vs 2"), as `[[1], [2]] * [1, 2]` gives

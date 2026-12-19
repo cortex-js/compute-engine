@@ -243,7 +243,9 @@ function explainSolveUnivariate(
   }
 
   // An empty list is the answer only when `solve()` gives it too
-  // (`emptyRootsAnswer()`): else `solve()` returns `null`.
+  // (`emptyRootsAnswer()`): else `solve()` returns `null`. When a test of a
+  // candidate was not decided (the type `real` at `±√a`), the reason is
+  // `undecided`.
   if (filtered.length === 0) {
     const answer = emptyRootsAnswer(ce, canonical, x, stats, false);
     if (answer === undefined)
@@ -252,7 +254,7 @@ function explainSolveUnivariate(
         initial,
         x,
         trace,
-        'no-roots',
+        stats.undecided ? 'undecided' : 'no-roots',
         verbosity
       );
     filtered = isFunction(answer) ? [...answer.ops] : [];
@@ -500,7 +502,7 @@ function explainSolveOr(
           canonical,
           x,
           trace,
-          'no-roots',
+          stats.undecided ? 'undecided' : 'no-roots',
           verbosity
         );
       filtered = isFunction(answer) ? [...answer.ops] : [];

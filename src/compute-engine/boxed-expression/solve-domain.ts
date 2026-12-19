@@ -39,6 +39,7 @@ import {
   withValueShield,
 } from './utils.js';
 import {
+  declaredRange,
   filterRootsByType,
   findUnivariateRoots,
   hasHostSolveRules,
@@ -5748,9 +5749,32 @@ const FILTERABLE_ASSUMPTION_OPS = new Set([
 /**
  * The assumptions in effect that constrain only `unknown`, with an operator
  * of `FILTERABLE_ASSUMPTION_OPS` (see `filterRootsByAssumptions()`).
+ *
+ * The finite bounds of a declared range (`declaredRange()`) are in the list
+ * too, as inequalities: a `u` declared `real<0..>` gives `u ≥ 0`, and one
+ * declared `real<..<3>` gives `u < 3`. A root outside the range is then
+ * removed as a root outside an assumption is.
  */
 function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
   const relevant: Expression[] = [];
+  const range = declaredRange(ce, unknown);
+  if (range !== undefined) {
+    const u = ce.symbol(unknown);
+    if (range.lower !== undefined && Number.isFinite(range.lower))
+      relevant.push(
+        ce.function(range.lowerOpen === true ? 'Greater' : 'GreaterEqual', [
+          u,
+          ce.number(range.lower),
+        ])
+      );
+    if (range.upper !== undefined && Number.isFinite(range.upper))
+      relevant.push(
+        ce.function(range.upperOpen === true ? 'Less' : 'LessEqual', [
+          u,
+          ce.number(range.upper),
+        ])
+      );
+  }
   for (const [a, records] of contextAssumptions(ce).entries()) {
     if (!isFactTrue(records)) continue;
     const op = a.operator;
