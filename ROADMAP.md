@@ -1163,8 +1163,9 @@ function type. These decline, each with a function of the corpus:
   (`orthogonal`) would not compile either: it declines on "a computed list in
   a parallel assignment" when its function is a plain parameter. So the
   useful case is a list of records written as a literal, each with a known
-  function, called by a branch on the index. Recommended: design that case, or
-  close the entry.
+  function, called by a branch on the index. It would compile `gillespie` and
+  not `solveIVP`, which has other declines. Plan, not approved:
+  `docs/plans/2026-12-18-ce3496-4-function-fields.md`.
 
 A function that a function returns and a list of functions stay declines.
 
