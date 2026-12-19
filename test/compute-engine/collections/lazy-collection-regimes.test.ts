@@ -1026,10 +1026,12 @@ describe('conditional-handler memo staleness gates', () => {
   test('a self-referential binding memoizes neither direction', () => {
     // The settled-only gate: the cycle guard answers this PROVISIONALLY and
     // route-dependently, so freezing either answer would make the result
-    // depend on which route ran first.
+    // depend on which route ran first. `ce.assign()` stores the value as it
+    // is; an `Assign` statement would read `xs` in it as a symbol with no
+    // value (CE-3509), and the binding would not refer to itself.
     const ce = new ComputeEngine();
     ce.declare('xs', 'collection');
-    ce.box(['Assign', 'xs', ['Insert', 'xs', 1, 1]]).evaluate();
+    ce.assign('xs', ce.box(['Insert', 'xs', 1, 1]));
 
     const value = (ce.symbol('xs') as any).valueDefinition.value;
     expect(value.operator).toBe('Insert');
