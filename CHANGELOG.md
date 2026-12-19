@@ -81,6 +81,11 @@
 
 ### Resolved Issues
 
+- **A function that copies a variable into a local follows a replacement
+  constant** (CE-3595). After `let x = 3` and `function g() { let a = x; a }`,
+  a later `const x = [1, 2]` lets a list variable accept `g()`. With a
+  subsequent `let x = 5`, the same call returns `5`.
+
 - **A sum with an element of a list of unknown type is not typed as a
   number.** With `d(a) := a[1] + 1`, the type of `x ↦ d([x, x])` was
   `(x: unknown) -> number`, but `d([[1, 2], [3, 4]])` is the list `[2, 3]`. It

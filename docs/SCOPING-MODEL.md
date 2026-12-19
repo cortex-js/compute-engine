@@ -960,6 +960,14 @@ Fresh Program boxing uses the current caller bindings. This captures binding
 identity, not an immutable value snapshot. These rules do not change host
 `ce.assign()` or promise snapshots of earlier caller scopes.
 
+When a later Program replaces a variable, a function whose result follows
+its literal derives that result again. Its unannotated locals take their
+contracts from their canonical initializers in declaration order, with
+the same widening as at definition. This keeps the literal and its original
+constant captures. In `function g() { let x = x + 1; x }` the initializer
+reads the outer variable even after a later declaration replaces it.
+An invalid use of a changed local keeps the previous local contracts.
+
 Checking uses the canonical bindings and types. Its separate diagnostic flow
 can retain a reaching literal or function value at a particular use without
 changing a declaration or simulating assignment. Uncertain writes, branches or

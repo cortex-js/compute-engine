@@ -587,6 +587,15 @@ export function readsActivationHalf(def: BoxedBaseDefinition): boolean {
   );
 }
 
+// A block initializer reads the outer name in a temporary frame. A
+// mutable program variable there follows later declarations in its home
+// scope. A program initializer itself keeps its prior binding.
+const blockInitializerFrames = new WeakSet<Scope>();
+
+export function markBlockInitializerFrame(frame: Scope): void {
+  blockInitializerFrames.add(frame);
+}
+
 /**
  * The definition that an occurrence of `name`, bound to `own` when it was
  * boxed in the scope `home`, reads: the first binding of `name` up the chain
@@ -623,7 +632,20 @@ export function homeChainBinding(
     if (s === refusedIn?.parent) return first ?? { def: own, scope: undefined };
     const found = s.bindings.get(name);
     if (found === undefined) continue;
-    if (found === own) return first ?? { def: own, scope: s };
+    if (found === own) {
+      // Skip both the borrowed binding and the local it hides (let x = x).
+      if (
+        'value' in own &&
+        own.value._programVariable &&
+        !own.value.isConstant &&
+        blockInitializerFrames.has(s) &&
+        s.parent
+      ) {
+        s = s.parent;
+        continue;
+      }
+      return first ?? { def: own, scope: s };
+    }
     if (
       first === undefined &&
       !(BORROWED_OPERATOR_SCOPES.get(s)?.has(name) === true) &&

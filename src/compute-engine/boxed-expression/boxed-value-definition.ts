@@ -1039,6 +1039,7 @@ export class _BoxedValueDefinition
       _signatureSkeleton: this._signatureSkeleton,
       // Finalization is restored with the contract it protects.
       _fixedInitializationType: this._fixedInitializationType,
+      _mappedNumberInitializer: this._mappedNumberInitializer,
       _widenedDictionaryContract: this._widenedDictionaryContract,
       _requiresInitialization: this._requiresInitialization,
       _initializedByDeclaration: this._initializedByDeclaration,
@@ -1077,6 +1078,7 @@ export class _BoxedValueDefinition
       _placeholderSkeleton: Type | undefined;
       _signatureSkeleton: Type | undefined;
       _fixedInitializationType: boolean;
+      _mappedNumberInitializer: Expression | undefined;
       _widenedDictionaryContract: boolean;
       _requiresInitialization: boolean;
       _initializedByDeclaration: boolean;
@@ -1084,6 +1086,7 @@ export class _BoxedValueDefinition
     };
     this._type = s._type;
     this._fixedInitializationType = s._fixedInitializationType;
+    this._mappedNumberInitializer = s._mappedNumberInitializer;
     this._widenedDictionaryContract = s._widenedDictionaryContract;
     this._requiresInitialization = s._requiresInitialization;
     this._initializedByDeclaration = s._initializedByDeclaration;
@@ -2758,24 +2761,39 @@ export function initializeLocalContract(
   ce: ComputeEngine,
   name: string,
   type: Type,
-  constant = false
-): void {
+  constant = false,
+  changed?: Set<BoxedValueDefinition>
+): BoxedValueDefinition | undefined {
   const binding = ce.context.lexicalScope.bindings.get(name);
   if (!binding || !('value' in binding) || binding.value._blockLocal !== true)
-    return;
+    return undefined;
   const target = binding.value;
-  if (target._fixedInitializationType) return;
+  if (target._fixedInitializationType && !changed) return undefined;
+  if (changed && target._programVariable) return undefined;
+  const next = constant ? type : widenLocalType(ce, type);
+  const widened = !constant && isWidenedDictionary(type, next);
+  if (changed) {
+    const old = target.type;
+    if (
+      (old.type === next ||
+        (old.toString() === typeToString(next) && old.is(next))) &&
+      !!target._widenedDictionaryContract === widened
+    )
+      return undefined;
+    // A local constant can be typed only during initialization. Record its
+    // fixed contract before reopening it for the new initializer type.
+    beforeDefinitionWrite(target);
+    target._fixedInitializationType = false;
+  }
   // A local that holds one function literal for the whole block keeps the
   // signature of the literal for its named calls: the widened type
   // `function` gives no parameter names.
   if (typeof type === 'object' && type.kind === 'signature')
     recordSingleFunctionSignature(target, type);
-  const next = constant ? type : widenLocalType(ce, type);
   const wasCallable = containsSignatureArm(target.type.type);
   target._setType(() => ce.type(next));
   target._fixedInitializationType = true;
-  target._widenedDictionaryContract =
-    !constant && isWidenedDictionary(type, next);
+  target._widenedDictionaryContract = widened;
   // A precise constant arrow records inferred parameter requirements, not
   // authored annotations; calls keep the existing inferred-call admission.
   target.inferredType = constant && ce.type(next).matches('function');
@@ -2784,4 +2802,6 @@ export function initializeLocalContract(
     callableBefore: wasCallable,
     callableAfter: containsSignatureArm(next),
   });
+  changed?.add(target);
+  return target;
 }

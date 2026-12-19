@@ -1,3 +1,4 @@
+import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import { isMultiPosition, selectionWrite } from './selection-write.js';
 import {
   declarationScope,
@@ -41,7 +42,6 @@ import {
   applicable,
   evaluateStatements,
   evaluateStatementsAsync,
-  rederiveReadersOfRedeclared,
   resolveEscapingLambda,
   resultOverRunLocals,
 } from '../function-utils.js';

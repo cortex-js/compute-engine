@@ -1299,7 +1299,10 @@ export function capturedSymbols(
     if (e !== body && e.isScoped && e.localScope !== undefined)
       for (const b of e.localScope.bindings.values())
         if ('value' in b) nested.add(b.value);
-    for (const op of e.ops) visit(op);
+    // A declaration target is not a read. In `let x = x + 1` the first
+    // read of x is the outer binding in the initializer.
+    for (let i = e.operator === 'Declare' ? 1 : 0; i < e.nops; i++)
+      visit(e.ops[i]);
   };
   visit(body);
   for (const [name, occurrence] of occurrences) {

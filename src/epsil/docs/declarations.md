@@ -576,8 +576,13 @@ a new contract; assignment writes a value under the existing contract. A
 function of an earlier program that reads a variable declared again reads the
 new binding, and its result type follows the new type, unless the
 function states its result type: after `let x = 3` and `function g() { x }`, a
-later `let x = [1, 2]` gives `g` the type `() -> list<number>`. A function
-keeps the value of a `const` that it read when it was made.
+later `let x = [1, 2]` gives `g` the type `() -> list<number>`.
+
+This also works when the function copies the variable into a local with
+an inferred type. Suppose one cell defines `let x = 3` and
+`function g() { let a = x; a }`. A later `const x = [1, 2]` makes `g()`
+return `[1, 2]`, and a subsequent `let x = 5` makes it return `5`. A
+function keeps the value of a `const` that it read when it was made.
 
 [Type declarations](/epsil/types/) are the exception: types (and their
 constructors) are **global** — a `type` statement is only allowed at the top
