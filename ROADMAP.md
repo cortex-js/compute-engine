@@ -1141,6 +1141,83 @@ the interpreter's values; the number of lines removed from the compilation
 directory; the corpus declines before and after (not measured when this entry
 was written), and 0 changed values.
 
+### CE-3496. Function arguments of user functions: the cases that still decline
+
+**Status:** ready; capability, L. Approved 2026-12-18. A plan document comes
+first: the limits below are those of `docs/COMPILATION-MODEL.md`, "Function
+values". **Witness:** corpus; in the benchmark of the Epsil application
+programs (`benchmarks/epsil-applications.mts`, at
+`b66b44a9bf859ddae4e99db651f243f1de2765a9`), 40 of 733 functions, with 10.1% of
+the interpreter time, decline because a function is passed as a value.
+
+On JavaScript a user function that calls a parameter compiles as a copy for
+each function it receives, so the passes see the body of the argument where
+the callee calls it. This holds when the parameter has no type annotation and
+the argument is a function literal with no annotation that reads no name of
+its caller: `apply(g, x)` called as `apply(t => 2t, c)` compiles, also through
+two levels of calls, with two call sites and with a loop in the callee. These
+decline, each with a function of the corpus:
+
+- **CE-3496.1** A parameter with a function type (`g: (real) -> real`): "a
+  function value that is not the program or the literal of a `Map`, a `Filter`
+  or an `Apply`". The annotation turns a function that compiles into one that
+  declines (27 functions, 3.0% of the interpreter time, have this message).
+- **CE-3496.2** A literal that reads a local or a parameter of its caller
+  (`x => x * x - c`): "a call of parameter `g` without a closed, unannotated
+  function of matching arity" (`quantitative-finance/bisect`,
+  `chemistry/bisect`).
+- **CE-3496.3** A named user function as the argument inside a user function:
+  "a call through the captured function" (`ode-solvers/stages`, `sdirkStep`
+  and `solveFixed`, `search-and-puzzles/astar`).
+- **CE-3496.4** A call of a function held in a field of a record, outside the
+  case that the document accepts (`ev.g(t, y)` in `ode-solvers/solveIVP`, 3.6%
+  of the interpreter time: "`Apply` of a value that is not a function literal
+  of one parameter per argument").
+
+A function that a function returns and a list of functions stay declines.
+
+Measure: the number of the 40 functions that compile, with the interpreter's
+values, and the size of the emitted code of a callee with many call sites.
+
+### CE-3498. Fuse the list operations that still build a list they do not need
+
+**Status:** ready; performance, M. Approved 2026-12-18. **Witness:** corpus
+for the source forms (counts in the Epsil application programs), plausible for
+the gain: each case is read in the emitted JavaScript of a function of one
+line, and the programs have short lists.
+
+`sum(map(f, xs))`, `sum(filter(xs, p))`, `map(f, map(g, xs))`, `sum(xs * ys)`,
+`norm(xs - ys)`, `any` and `first(filter(xs, p))` compile to one loop with no
+list. These cases do not:
+
+- **CE-3498.1** A filter then a map (`[x * x for x in xs if x > 0]`) fills one
+  array with the elements kept, then a second with their images. One loop that
+  stores the image does the same. 22 functions in 13 programs have a
+  comprehension with an `if`.
+- **CE-3498.2** A build whose body holds a loop is not read where it is
+  (`forwardable()` in `compilation/ir/passes.ts` excludes it).
+  `sum(map(row => sum(row), A))` keeps the list of the sums of the rows, and
+  `trace(dot(A, B))`, `diagonal(dot(A, B))` and `dot(A, B)[i][j]` compute the
+  whole product.
+- **CE-3498.3** An element-wise operation in the body of a loop or as an
+  argument of `dot` is a list: `[sum(row^2) for row in A]` copies each row and
+  builds its squares, and `dot(xs - 1, 2 * ys)` builds `2 * ys`.
+- **CE-3498.4** `take`, `drop` and a slice are copies:
+  `drop(xs, 1) - take(xs, n - 1)` makes three arrays where one is needed. 64
+  functions in 19 programs use one of them.
+- **CE-3498.5** Two reductions of one list that are not both sums run two
+  loops (`max(xs) - min(xs)`), and `sum([1 for x in xs if p(x)])` counts, then
+  adds 1 that many times in a second loop.
+- **CE-3498.6** A comprehension of several generators with a condition
+  (`[i * j for i in 1..n, j in 1..n if i < j]`) or with a bound that reads an
+  earlier index (`j in i + 1..n`) declines: 7 functions, 0.34% of the
+  interpreter time. 16 functions in 9 programs have a comprehension of several
+  generators.
+
+Measure, for each sub-item: the arrays and the loops of the emitted code of its
+example before and after, the time of the example at 1,000 and 4,000 elements
+under the box lock, and 0 changed values in the benchmark of the programs.
+
 ## LaTeX parsing and serialization
 
 ### CE-297. The lenient grammar makes reading choices that a host cannot detect
