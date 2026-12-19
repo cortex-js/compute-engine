@@ -21,6 +21,14 @@
 
 ### Behavior Changes
 
+- **A `where T is P` constraint accepts a type that has a subtype that
+  conforms, and the value decides when the call runs** (CE-3142). When only
+  `integer` conforms to `Ordered`, a call with `7.5` gave
+  `protocol-constraint-unsatisfied`. A function that calls `compare` now gives
+  `protocol-implementation-missing`, and a function that calls no member of
+  `Ordered` accepts `7.5`. A type with no conforming subtype, such as
+  `string`, is refused as before.
+
 - **Epsil: `(a[1], a[2]) = (a[2], a[1])` with a bare `=` is an error**
   (CE-3140), as `(a, b) = (b, a)` is. It compared the two tuples and discarded
   the result. Write `:=` to assign, or `==` to compare.
@@ -36,6 +44,15 @@
   `[6,11]` and is now `[2,7]`.
 
 ### Resolved Issues
+
+- **A `let` variable that holds an integer is accepted by a `where T is P`
+  constraint that `integer` meets** (CE-3142). When `integer` conforms to
+  `Ordered` and `smaller(a: T, b: T) -> T where T is Ordered` calls `compare`,
+  `let x = 7` and then `smaller(x, 3)` gave the error
+  `protocol-constraint-unsatisfied`, because the type of `x` is `number`. It
+  now gives `3`. The same holds for `let xs = [7, 12]` with
+  `smaller(xs[1], xs[2])`, and for a conformance of `list<T>` that depends on
+  `T`.
 
 - **A `filter` of a dictionary whose function has an effect is computed once**
   (CE-3469), when it is assigned, passed to a function or to `print`, or is

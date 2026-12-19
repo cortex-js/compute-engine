@@ -83,6 +83,8 @@ import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   conditionalTargetBindings,
   conditionalTargetInstance,
+  conditionalTargetMayApply,
+  targetMayFit,
   widestConditionalTarget,
 } from '../common/type/conditional-conformance.js';
 import {
@@ -1419,15 +1421,23 @@ function edgeComparisonTarget(edge: ConformanceRecord): Type {
 }
 
 /** Does the edge apply to `receiver`, or to some subtype of it? Used only by
- * static advisory
- * verdicts, never to select an implementation. */
+ * static advisory verdicts, never to select an implementation. The
+ * `where T is P` check asks the same question through
+ * `TypeResolver.mayConform`, and the two must agree. */
 function edgeCouldApply(
   ce: ProtocolReadView,
   edge: ConformanceRecord,
   receiver: Type
 ): boolean {
   if (edgeTargetAt(ce, edge, receiver) !== null) return true;
-  return isSubtype(edgeComparisonTarget(edge), receiver);
+  if (edge.where === undefined) return targetMayFit(edge.target, receiver);
+  return conditionalTargetMayApply(
+    edge.target,
+    edge.where,
+    receiver,
+    conformsToOracle(ce),
+    (type, protocol) => ce._typeResolver.mayConform?.(type, protocol) ?? false
+  );
 }
 
 //

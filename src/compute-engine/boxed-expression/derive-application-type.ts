@@ -1438,15 +1438,17 @@ function overloadResultType(
     arm: FunctionSignature;
     instance: FunctionSignature;
     generic: boolean;
+    undecidedConformance: boolean;
+    subtypes: boolean;
   }[] = [];
   const threadableAt = (i: number) =>
     isThreadableAt(options.threadable, i) && actuals[i].liftable === true;
-  let decided = true;
   for (const arm of arms) {
     const { min, max } = arityBounds(arm);
     if (n < min || n > max) continue;
-    const instance = instantiateArmOverActuals(arm, actuals, ctx);
-    if (instance === undefined) continue;
+    const solved = instantiateArmOverActuals(arm, actuals, ctx);
+    if (solved === undefined) continue;
+    const { instance, undecidedConformance } = solved;
     let takes = true;
     let subtypes = true;
     for (let i = 0; i < n && takes; i++) {
@@ -1471,10 +1473,22 @@ function overloadResultType(
       if (provablyDisjoint(t, param)) takes = false;
     }
     if (!takes) continue;
-    if (!subtypes) decided = false;
-    taken.push({ arm, instance, generic: isGenericSignature(arm) });
+    taken.push({
+      arm,
+      instance,
+      generic: isGenericSignature(arm),
+      undecidedConformance,
+      subtypes,
+    });
   }
   if (taken.length === 0) return undefined;
+  // An arm that only a subtype of the operand's type satisfies does not
+  // compete with an arm without it, as on the boxed route
+  // (`resolveOverload`, `overload.ts`). It stays in the join below, and an
+  // operand that leaves it open makes the join.
+  const conforming = taken.filter((c) => !c.undecidedConformance);
+  const preferred = conforming.length > 0 ? conforming : taken;
+  const decided = taken.every((c) => c.subtypes);
   const resultOf = (arm: FunctionSignature): Type =>
     instantiatedResultTypeOverActuals(arm, actuals, {
       ...options,
@@ -1497,8 +1511,8 @@ function overloadResultType(
     // that admits one only through its carrier, as on the boxed route
     // (`armsAdmittingKindsByType`, `overload.ts`).
     const byType = options.lazy
-      ? taken
-      : taken.filter((c) =>
+      ? preferred
+      : preferred.filter((c) =>
           armAdmitsKindsByType(
             engine,
             c.instance,
@@ -1506,7 +1520,7 @@ function overloadResultType(
             threadableAt
           )
         );
-    const ranked = byType.length > 0 ? byType : taken;
+    const ranked = byType.length > 0 ? byType : preferred;
     let selected = ranked[0];
     for (const candidate of ranked.slice(1))
       if (outranks(candidate, selected)) selected = candidate;
@@ -1533,17 +1547,22 @@ function overloadResultType(
  * route does (`instantiateArm`, `overload.ts`). A variable that the solve
  * leaves open is read as its declared bound. `undefined` when the operands
  * violate a bound of the arm, which the call then cannot take. A ground arm
- * is returned unchanged.
+ * is returned unchanged. `undecidedConformance` is the one of the solve
+ * (`TypeInferenceResult`).
  */
 function instantiateArmOverActuals(
   arm: FunctionSignature,
   actuals: ReadonlyArray<SolveActual>,
   ctx: Parameters<typeof solveArmOverActuals>[2]
-): FunctionSignature | undefined {
-  if (!isGenericSignature(arm)) return arm;
+): { instance: FunctionSignature; undecidedConformance: boolean } | undefined {
+  if (!isGenericSignature(arm))
+    return { instance: arm, undecidedConformance: false };
   const solved = solveArmOverActuals(arm, actuals, ctx);
   if (solved.failures.length > 0) return undefined;
-  return instantiateSolvedArm(arm, solved);
+  return {
+    instance: instantiateSolvedArm(arm, solved),
+    undecidedConformance: solved.undecidedConformance === true,
+  };
 }
 
 /** Whether `arm` has a `where` clause. */

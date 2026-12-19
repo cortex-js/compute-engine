@@ -1,4 +1,7 @@
+import { typeToString } from '../../../../src/common/type/serialize';
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { deriveApplicationType } from '../../../../src/compute-engine/boxed-expression/derive-application-type';
+import { describeType } from '../../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
@@ -194,6 +197,201 @@ describe('P19: an UNDECIDABLE solution passes (open world, P35)', () => {
     expect(ce.box(['mystery', { str: 'a' }]).toString()).toContain(
       'protocol-constraint-unsatisfied'
     );
+  });
+});
+
+describe('a solution with a conforming SUBTYPE passes (CE-3142)', () => {
+  // The type of an unannotated `let` is widened (`let x = 7` is a `number`).
+  // The constraint then admits the call, and the dispatch on the values
+  // decides, as `g(x)` does at a parameter declared `integer`.
+  const ORDERED = `protocol Ordered { function compare(self: Self, other: Self) -> integer }
+type integer is Ordered { function compare(self, other: integer) -> integer { self - other } }
+function smaller(a: T, b: T) -> T where T is Ordered { a if compare(a, b) < 0 else b }
+`;
+  const LISTS = `type list<T> is Ordered where T is Ordered {
+  function compare(self, other: Self) -> integer { compare(self[1], other[1]) }
+}
+`;
+  const ordered = (source: string) =>
+    value(new ComputeEngine(), ORDERED + source);
+
+  test('the witness, as written', () => {
+    expect(
+      value(
+        new ComputeEngine(),
+        `protocol Ordered { function compare(self: Self, other: Self) -> integer }
+type integer is Ordered { function compare(self, other: integer) -> integer { self - other } }
+function smaller(a: T, b: T) -> T where T is Ordered { a if compare(a, b) < 0 else b }
+let xs = [7, 12] % 5
+smaller(xs[1], xs[2])`
+      )
+    ).toBe('2');
+  });
+
+  test.each([
+    ['let x = 7\nsmaller(x, 3)', '3'],
+    ['let xs = [7, 12]\nsmaller(xs[1], xs[2])', '7'],
+    ['const xs = [7, 12] % 5\nsmaller(xs[1], xs[2])', '2'],
+    ['let xs: list<integer> = [7, 12] % 5\nsmaller(xs[1], xs[2])', '2'],
+    ['let x = 7\nx = 2\nsmaller(x, 3)', '2'],
+    // `abs(x)` is a `real<0..>`, which `integer` is not a subtype of.
+    ['let x = -7\nsmaller(abs(x), 3)', '3'],
+    ['let x: real<0..> = 7\ncompare(x, 3)', '4'],
+    ['let xs = [7, 12]\nmap(v => smaller(v, 8), xs)', '[7,8]'],
+  ])('%s', (source, expected) => {
+    expect(ordered(source)).toBe(expected);
+  });
+
+  test('a value with no implementation is an error of the dispatch', () => {
+    for (const source of [
+      'let x = 7.5\nsmaller(x, 3)',
+      'let x = 7\nx = 7.5\nsmaller(x, 3)',
+    ])
+      expect(errorCode(ordered(source))).toBe(
+        'protocol-implementation-missing'
+      );
+  });
+
+  test('a type with no conforming subtype is still refused', () => {
+    for (const source of [
+      'let s = "a"\nsmaller(s, "b")',
+      'smaller(True, False)',
+      'let s = ["a"]\nsmaller(s[1], s[1])',
+    ])
+      expect(errorCode(ordered(source))).toBe(
+        'protocol-constraint-unsatisfied'
+      );
+  });
+
+  test('every protocol of the slot needs a conforming subtype', () => {
+    const r = ordered(
+      'protocol Q { }\nfunction h(y: T) -> T where T is Ordered & Q { y }\nlet x = 7\nh(x)'
+    );
+    expect(errorCode(r)).toBe('protocol-constraint-unsatisfied');
+    expect(r).toContain('`Q`');
+  });
+
+  test('a conditional conformance is read the same way', () => {
+    const lists = (source: string) => ordered(LISTS + source);
+    expect(lists('let xs = [7, 12]\nlet ys = [3, 4]\nsmaller(xs, ys)')).toBe(
+      '[3,4]'
+    );
+    // The static check of a bare call of the member asks the same question.
+    expect(lists('let xs = [7, 12]\nlet ys = [3, 4]\ncompare(xs, ys)')).toBe(
+      '4'
+    );
+    expect(errorCode(lists('let xs = ["a"]\nsmaller(xs, xs)'))).toBe(
+      'protocol-constraint-unsatisfied'
+    );
+    expect(errorCode(lists('let xs = [7.5]\nsmaller(xs, xs)'))).toBe(
+      'protocol-implementation-missing'
+    );
+  });
+
+  test('a declared bound of a conditional conformance is read the same way', () => {
+    expect(
+      value(
+        new ComputeEngine(),
+        `protocol Sized { function size(self: Self) -> integer }
+type list<T> is Sized where T: integer { function size(self) -> integer { length(self) } }
+function k(a: T) -> integer where T is Sized { size(a) }
+let xs = [1, 2]
+k(xs)`
+      )
+    ).toBe('2');
+  });
+
+  test('an argument at an invariant position has no conforming subtype', () => {
+    const ce = new ComputeEngine();
+    run(
+      ce,
+      `${ORDERED}type array<T> is Ordered where T is Ordered {
+  function compare(self, other: Self) -> integer { compare(self[1], other[1]) }
+}
+${LISTS}`
+    );
+    const mayConform = (t: string) =>
+      ce._typeResolver.mayConform!(ce.type(t).type, 'Ordered');
+    expect(mayConform('array<integer>')).toBe(true);
+    expect(mayConform('array<number>')).toBe(false);
+    expect(mayConform('list<number>')).toBe(true);
+    expect(mayConform('list<list<number>>')).toBe(true);
+    expect(mayConform('list<string>')).toBe(false);
+    // A wider collection family holds the lists that conform.
+    expect(mayConform('collection<number>')).toBe(true);
+    expect(mayConform('collection<string>')).toBe(false);
+    // A range holds the integers that are in it.
+    expect(mayConform('real<0..>')).toBe(true);
+    expect(mayConform('list<real<0..>>')).toBe(true);
+    // An alias is read as its definition.
+    ce.declareType('atLeastZero', 'real<0..>', { alias: true });
+    ce.declareType('manyNumbers', 'collection<number>', { alias: true });
+    expect(mayConform('atLeastZero')).toBe(true);
+    expect(mayConform('manyNumbers')).toBe(true);
+    // `conformsTo` keeps its answer: a `number` does not conform.
+    expect(ce.conformsTo('number', 'Ordered')).toBe(false);
+    expect(ce.conformsTo('list<number>', 'Ordered')).toBe(false);
+  });
+
+  test('an overload arm that takes every value is preferred', () => {
+    for (const signature of [
+      '((T) -> string where T is Hashable) & ((number) -> boolean)',
+      '((number) -> boolean) & ((T) -> string where T is Hashable)',
+    ]) {
+      const ce = new ComputeEngine();
+      ce.declareProtocol('Hashable', {});
+      conform(ce, 'integer', ['Hashable']);
+      ce.declare('pick', { signature });
+      ce.declare('n', 'number');
+      ce.declare('i', 'integer');
+      expect(ce.box(['pick', 'n']).type.toString()).toBe('boolean');
+      expect(ce.box(['pick', 'i']).type.toString()).toBe('string');
+    }
+  });
+
+  test('the result type keeps an arm that another operand leaves open', () => {
+    const ce = new ComputeEngine();
+    ce.declareProtocol('Hashable', {});
+    conform(ce, 'integer', ['Hashable']);
+    ce.declare('pick', {
+      signature:
+        '((T, boolean) -> string where T is Hashable) & ((number, string) -> boolean)',
+    });
+    ce.declare('wide', {
+      signature:
+        '((T, boolean) -> string where T is Hashable) & ((number, boolean | string) -> boolean)',
+    });
+    ce.declare('n', 'number');
+    ce.declare('u', 'any');
+    ce.declare('b', 'boolean | string');
+    // The route of the expression, and the route that reads only types.
+    for (const [op, second] of [
+      ['pick', 'u'],
+      ['wide', 'b'],
+    ]) {
+      expect(ce.box([op, 'n', second]).type.toString()).toBe(
+        'boolean | string'
+      );
+      const derived = deriveApplicationType(
+        ce,
+        op,
+        ['n', second].map((s) => describeType(ce.box(s).type.type))
+      );
+      expect(typeToString(derived!)).toBe('boolean | string');
+    }
+  });
+
+  test('an overload set with no such arm admits the call', () => {
+    const ce = new ComputeEngine();
+    ce.declareProtocol('Hashable', {});
+    conform(ce, 'integer', ['Hashable']);
+    ce.declare('pick', {
+      signature: '((T) -> string where T is Hashable) & ((boolean) -> boolean)',
+    });
+    ce.declare('n', 'number');
+    const call = ce.box(['pick', 'n']);
+    expect(call.isValid).toBe(true);
+    expect(call.type.toString()).toBe('string');
   });
 });
 
