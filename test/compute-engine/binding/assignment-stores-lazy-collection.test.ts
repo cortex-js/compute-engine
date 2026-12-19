@@ -687,6 +687,71 @@ describe('the length of the source does not change the elements', () => {
   });
 });
 
+// A host that boxes the statement does not declare `v`: the read of `v` is a
+// symbol with no value, as in a list literal, not the collection itself
+// (CE-3509).
+describe('a host assignment to an undeclared name that the collection reads', () => {
+  test.each(['PositiveInfinity', 3])('the source 1..%s', (hi) => {
+    const ce = new ComputeEngine();
+    ce.box([
+      'Assign',
+      'v',
+      ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, hi]],
+    ]).evaluate();
+    expect(ce.box(['At', 'v', 1]).evaluate().toString()).toBe('v + 1');
+    expect(ce.box(['At', 'v', 3]).evaluate().toString()).toBe('v + 3');
+  });
+
+  test.each(['PositiveInfinity', 3])(
+    'a name that the host declares with no value, the source 1..%s',
+    (hi) => {
+      const ce = new ComputeEngine();
+      ce.declare('v', 'any');
+      ce.box([
+        'Assign',
+        'v',
+        ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, hi]],
+      ]).evaluate();
+      expect(ce.box(['At', 'v', 1]).evaluate().toString()).toBe('v + 1');
+    }
+  );
+
+  test('a collection in a tuple of a tuple pattern', () => {
+    const ce = new ComputeEngine();
+    ce.box([
+      'Assign',
+      ['Tuple', 'a', 'b'],
+      [
+        'Tuple',
+        [
+          'Map',
+          ['Function', ['Add', 'x', 'a'], 'x'],
+          ['Range', 1, 'PositiveInfinity'],
+        ],
+        2,
+      ],
+    ]).evaluate();
+    expect(ce.box(['At', 'a', 2]).evaluate().toString()).toBe('a + 2');
+    expect(ce.box('b').evaluate().toString()).toBe('2');
+  });
+
+  test('a name that has a value reads that value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'any');
+    ce.assign('v', 10);
+    ce.box([
+      'Assign',
+      'v',
+      [
+        'Map',
+        ['Function', ['Add', 'x', 'v'], 'x'],
+        ['Range', 1, 'PositiveInfinity'],
+      ],
+    ]).evaluate();
+    expect(ce.box(['At', 'v', 1]).evaluate().toString()).toBe('11');
+  });
+});
+
 describe('a cancellation while the collection is listed', () => {
   // A cancellation is not an enumeration failure: it propagates, and the
   // assignment does not happen. Before, the listing caught it, stored the

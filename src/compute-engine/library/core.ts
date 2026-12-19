@@ -5842,7 +5842,11 @@ function randomListType(
  * `target` is the operand that names the variables that the statement writes,
  * a symbol or a tuple pattern: in a collection that stays lazy, a read of one
  * that has no value yet is an error, as in one that is listed
- * (`viewOverSavedValues`).
+ * (`viewOverSavedValues`). A target that has no definition is declared when
+ * a lazy collection of the value reads it (`declareReadTargets()`): its read
+ * is then a symbol with no value. The declaration stays when the statement
+ * then fails (a tuple pattern of another length), as a later read of the
+ * name declares it too.
  */
 function assignedValue(
   ce: ComputeEngine,
@@ -5850,21 +5854,68 @@ function assignedValue(
   target?: Expression
 ): Expression {
   // Only a value that holds a lazy collection uses the targets.
-  const uninitialized = new Set<BoxedValueDefinition>();
+  const targets: AssignTargets = {
+    uninitialized: new Set(),
+    undeclared: new Set(),
+  };
   if (isFunction(value) || isDictionaryNode(value)) {
     const names = isFunction(target, 'Tuple')
       ? tuplePatternNames(target)
       : [sym(target)];
     for (const name of names) {
-      const binding = name ? ce.lookupDefinition(name) : undefined;
-      if (isValueDef(binding) && isUninitialized(binding.value))
-        uninitialized.add(binding.value);
+      if (name === undefined) continue;
+      const binding = ce.lookupDefinition(name);
+      if (binding === undefined) targets.undeclared.add(name);
+      else if (isValueDef(binding) && isValuelessTarget(binding.value))
+        targets.uninitialized.add(binding.value);
     }
   }
-  return snapshotRunVariables(
-    ce,
-    listedAssignedValue(ce, value, uninitialized)
-  );
+  return snapshotRunVariables(ce, listedAssignedValue(ce, value, targets));
+}
+
+/** The variables that an assignment writes, as `assignedValue()` reads them
+ * in a lazy collection of the value. */
+type AssignTargets = {
+  /** The variables that the assignment gives their first value. */
+  uninitialized: Set<BoxedValueDefinition>;
+  /** The names that have no definition yet: `ce.assign()` declares them when
+   * it stores the value. */
+  undeclared: Set<string>;
+};
+
+/**
+ * Declare each name of `targets.undeclared` that the lazy collection `value`
+ * reads, as `ce.assign()` declares it, and add it to
+ * `targets.uninitialized`. Without a definition, the read of `v` in
+ * `v := Map(x ↦ x + v, 1..oo)` is not seen as the read of a variable: the
+ * collection is stored as it is, and its callback then reads the collection
+ * itself, with no end (CE-3509). With it, a finite collection is listed with
+ * `v` as a symbol with no value, and the view of an infinite one reads a
+ * symbol `v` that never has a value (`viewOverSavedValues()`): both give
+ * `v + 1` as the first element, as `v := [x + v for x in 1..3]` written as a
+ * list does.
+ */
+function declareReadTargets(
+  ce: ComputeEngine,
+  value: Expression,
+  targets: AssignTargets
+): void {
+  for (const name of targets.undeclared) {
+    if (!value.has(name)) continue;
+    targets.undeclared.delete(name);
+    if (ce.lookupDefinition(name) === undefined)
+      ce._declareSymbolValue(name, { type: 'unknown', inferred: true });
+    const binding = ce.lookupDefinition(name);
+    if (isValueDef(binding) && isValuelessTarget(binding.value))
+      targets.uninitialized.add(binding.value);
+  }
+}
+
+/** Whether a read of the variable `def`, which an assignment writes, has no
+ * value now: an error (`isUninitialized()`), or a variable with no value,
+ * such as one that a host declares with no value (CE-3509). */
+function isValuelessTarget(def: BoxedValueDefinition): boolean {
+  return isUninitialized(def) || (!def.isConstant && def.value === undefined);
 }
 
 // The constructor of an object type and `ArrayFrom` store each field and
@@ -5900,7 +5951,7 @@ function constructedRule(
 function listedAssignedValue(
   ce: ComputeEngine,
   value: Expression,
-  uninitialized: ReadonlySet<BoxedValueDefinition>,
+  targets: AssignTargets,
   memo: Map<Expression, Expression> = new Map()
 ): Expression {
   // Only a node that the walk can change has a memo entry: a literal (a list,
@@ -5916,7 +5967,7 @@ function listedAssignedValue(
     return value;
   const hit = memo.get(value);
   if (hit !== undefined) return hit;
-  const result = listedAssignedValueUncached(ce, value, uninitialized, memo);
+  const result = listedAssignedValueUncached(ce, value, targets, memo);
   memo.set(value, result);
   return result;
 }
@@ -5954,11 +6005,11 @@ function isWalkedDictionary(
 function listedAssignedValueUncached(
   ce: ComputeEngine,
   value: Expression,
-  uninitialized: ReadonlySet<BoxedValueDefinition>,
+  targets: AssignTargets,
   memo: Map<Expression, Expression>
 ): Expression {
   const listed = (e: Expression): Expression =>
-    listedAssignedValue(ce, e, uninitialized, memo);
+    listedAssignedValue(ce, e, targets, memo);
   if (isWalkedLiteral(value)) {
     const ops = value.ops;
     const next = ops.map(listed);
@@ -5979,6 +6030,8 @@ function listedAssignedValueUncached(
     );
   }
   if (!value.isValid || !value.isLazyCollection) return value;
+  declareReadTargets(ce, value, targets);
+  const { uninitialized } = targets;
   // A collection that has an effect is listed too, so that the effect
   // happens once, here, and not again at each read (CE-3190).
   if (!readsVariable(ce, value, uninitialized) && !hasListingEffect(value))

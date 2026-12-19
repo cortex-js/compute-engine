@@ -330,6 +330,9 @@ import {
 /** `list<any>`, parsed once when the module loads, so the list tests below
  * do not parse the string on each call. */
 const LIST_OF_ANY_TYPE = parseType('list<any>');
+const LIST_OF_LISTS_TYPE = parseType('list<list<any>>');
+const LIST_OF_LISTS_OF_LISTS_TYPE = parseType('list<list<list<any>>>');
+const EMPTY_LIST_TYPE = parseType('list<never>');
 const DERIVATIVE_ORDER = parseType('integer<0..>');
 
 /**
@@ -4548,6 +4551,159 @@ function integrateListIntegrand(
   });
 }
 
+/** Whether `b` is a non-empty list whose elements are all lists. */
+function isListOfLists(ce: ComputeEngine, b: Expression): boolean {
+  const list = asWrittenList(ce, b);
+  return (
+    isFunction(list, 'List') &&
+    list.nops > 0 &&
+    list.ops.every((row) => isFunction(asWrittenList(ce, row), 'List'))
+  );
+}
+
+/**
+ * The integral of a scalar integrand with a bound whose value is a list of
+ * lists (a matrix): one integral for each row of the bound, so that each
+ * number of the bound gives one integral, at the same position.
+ * `∫₀^{[[1,2],[3,4]]} t dt` is `[[1/2, 2], [9/2, 8]]`. Without this, the
+ * exact route put the whole matrix in the antiderivative `t²/2`, where the
+ * power of a square matrix is the matrix power.
+ *
+ * Each bound is evaluated once. The rows are paired with the elements of
+ * the other list bounds, as list bounds are paired, and their numbers must
+ * agree, or the value is the `incompatible-dimensions` error. Each row then
+ * goes through the route of a list bound, or through this function again
+ * when it is a list of lists too.
+ *
+ * Return `undefined` when no bound is typed as a list of lists or is a
+ * symbol whose value is one. When no bound value is a list of lists, the
+ * integral is evaluated with the values of its bounds, or, when no bound
+ * changed (a symbol declared `matrix` with no value), stays unevaluated
+ * (`null`).
+ */
+function integrateNestedListBound(
+  ce: ComputeEngine,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): Expression | null | undefined {
+  // A bound typed as a list of lists, or a symbol whose value is one (a
+  // symbol declared `any` holding a matrix is typed `any`). The empty list
+  // is typed `list<never>`, a subtype of every list type: it stays a list
+  // bound.
+  const isNested = (b: Expression) =>
+    sym(b) !== 'Nothing' &&
+    ((isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
+      !isSubtype(b.type.type, EMPTY_LIST_TYPE)) ||
+      (isSymbol(b) && b.value !== undefined && isListOfLists(ce, b.value)));
+  if (
+    !limits.some(
+      (l) => isFunction(l, 'Limits') && (isNested(l.op2) || isNested(l.op3))
+    )
+  )
+    return undefined;
+
+  // A bound of a limit can read the variables of the limits before it (the
+  // first limit is the outermost integral): a same-named global assignment
+  // (`x := 5`) must not substitute into `Limits(y, 0, x)` after
+  // `Limits(x, …)`. Each bound is evaluated with the values of those
+  // variables hidden, and only those: a bound of the first limit reads the
+  // enclosing scope, where `x` can hold a matrix (`Limits(x, 0, x)`). A
+  // limit that names no variable binds the variable that
+  // `implicitIntegrationVariable()` gives it, as in the scalar route.
+  const outer: string[] = [];
+  const bounds: (Expression[] | undefined)[] = [];
+  for (const [i, l] of limits.entries()) {
+    if (!isFunction(l, 'Limits')) {
+      bounds.push(undefined);
+    } else {
+      const hidden = [...outer];
+      bounds.push(
+        withValueShield(ce, hidden, () =>
+          [l.op2, l.op3].map((b) =>
+            sym(b) === 'Nothing'
+              ? b
+              : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
+          )
+        )
+      );
+    }
+    if (isFunction(l)) {
+      const v = sym(l.op1);
+      if (v && v !== 'Nothing') outer.push(v);
+      if (v === 'Nothing') {
+        const implicit = implicitIntegrationVariable(integrand, limits, i);
+        if (implicit) outer.push(implicit);
+      }
+    }
+  }
+
+  // The integrals below are evaluated with the values of every integration
+  // variable hidden, and of each parameter of a function-literal integrand,
+  // as in `integrateListIntegrand()`: their bounds are values now, and a
+  // bound that reads an outer variable keeps it.
+  if (isFunction(integrand, 'Function'))
+    for (const p of integrand.ops.slice(1))
+      outer.push(...functionLiteralParameterNames(p));
+  return withValueShield(ce, outer, () =>
+    integrateRows(ce, integrand, limits, bounds, numericApproximation)
+  );
+}
+
+/** The integrals of `integrateNestedListBound()` with the values `bounds`
+ * of the bounds of `limits`: one for each row of a bound that is a list of
+ * lists. */
+function integrateRows(
+  ce: ComputeEngine,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  bounds: ReadonlyArray<Expression[] | undefined>,
+  numericApproximation: boolean
+): Expression | null {
+  const values = bounds.flatMap((b) => b ?? []);
+  if (!values.some((b) => isListOfLists(ce, b))) {
+    // No bound value is a list of lists (a symbol declared `matrix` with
+    // no value): the integral goes on with the values of its bounds, so
+    // that each bound is evaluated once. When no bound changed, it stays
+    // unevaluated.
+    const original = limits.flatMap((l) =>
+      isFunction(l, 'Limits') ? [l.op2, l.op3] : []
+    );
+    if (values.every((b, i) => b.isSame(original[i]))) return null;
+    const evaluated = limits.map((l, k) => {
+      const b = bounds[k];
+      return isFunction(l, 'Limits') && b !== undefined
+        ? ce.function('Limits', [l.op1, ...b])
+        : l;
+    });
+    const integral = ce.function('Integrate', [integrand, ...evaluated]);
+    return numericApproximation ? integral.N() : integral.evaluate();
+  }
+
+  let count: number | undefined;
+  for (const b of values) {
+    if (!isFunction(b, 'List')) continue;
+    if (count !== undefined && count !== b.nops)
+      return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
+    count = b.nops;
+  }
+
+  const results: Expression[] = [];
+  for (let i = 0; i < count!; i++) {
+    const rowLimits = limits.map((l, k) => {
+      const b = bounds[k];
+      if (!isFunction(l, 'Limits') || b === undefined) return l;
+      const [lo, hi] = b.map((x) =>
+        isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
+      );
+      return ce.function('Limits', [l.op1, lo, hi]);
+    });
+    const integral = ce.function('Integrate', [integrand, ...rowLimits]);
+    results.push(numericApproximation ? integral.N() : integral.evaluate());
+  }
+  return ce.function('List', results);
+}
+
 /**
  * The library operators through which `threadedListParts()` maps a list
  * operand: each of them applied to one list and scalars is the list of its
@@ -5198,16 +5354,32 @@ function integrateTupleIntegrand(
     limits.map((l, k) => {
       const b = bounds[k];
       if (!isFunction(l, 'Limits') || b === undefined) return l;
-      const [lo, hi] = b.map((x) => (isFunction(x, 'List') ? x.ops[i] : x));
+      const [lo, hi] = b.map((x) =>
+        isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
+      );
       return ce.function('Limits', [l.op1, lo, hi]);
     });
 
   if (count === undefined)
     return ce.function('Tuple', value.ops.map(integrate(limitsAt(0))));
 
+  // A bound that is a list of lists (a matrix): its element `i` is a list
+  // too, and the integral of the whole tuple up to it is a list of tuples,
+  // one for each number of the bound.
   const results: Expression[] = [];
-  for (let i = 0; i < count; i++)
-    results.push(ce.function('Tuple', value.ops.map(integrate(limitsAt(i)))));
+  for (let i = 0; i < count; i++) {
+    const at = limitsAt(i);
+    const nested = at.some(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        (isFunction(l.op2, 'List') || isFunction(l.op3, 'List'))
+    );
+    results.push(
+      nested
+        ? integrate(at)(value)
+        : ce.function('Tuple', value.ops.map(integrate(at)))
+    );
+  }
   return ce.function('List', results);
 }
 
@@ -9449,26 +9621,44 @@ volumes
               ...(shape.scalar ? ['number' as Type] : []),
             ]
           : [integralTypeOf(integrandType)];
-        const hasListBound = ops.slice(1).some((op) => {
+        const boundTypes = ops.slice(1).flatMap((op) => {
           const limit = op.structureOf?.();
-          return (
-            limit?.kind === 'application' &&
-            limit.head === 'Limits' &&
-            limit.children
-              .slice(1)
-              .some((bound) => isSubtype(bound.type, LIST_OF_ANY_TYPE))
-          );
+          return limit?.kind === 'application' && limit.head === 'Limits'
+            ? limit.children.slice(1).map((bound) => bound.type)
+            : [];
         });
+        const hasListBound = boundTypes.some((t) =>
+          isSubtype(t, LIST_OF_ANY_TYPE)
+        );
+        // A bound that is a list of lists (a matrix) gives one integral for
+        // each of its numbers (`integrateNestedListBound`): a list of lists
+        // of integrals. A deeper nesting is typed as a list of any.
+        // The empty list, typed `list<never>`, is a subtype of every list
+        // type: it is a list bound.
+        const nonEmpty = boundTypes.filter(
+          (t) => !isSubtype(t, EMPTY_LIST_TYPE)
+        );
+        const nestedBound = nonEmpty.some((t) =>
+          isSubtype(t, LIST_OF_LISTS_TYPE)
+        );
+        const perBound = (elements: Type): Type =>
+          !hasListBound
+            ? elements
+            : !nestedBound
+              ? { kind: 'list', elements }
+              : nonEmpty.some((t) => isSubtype(t, LIST_OF_LISTS_OF_LISTS_TYPE))
+                ? 'list'
+                : { kind: 'list', elements: { kind: 'list', elements } };
         // A tuple integrand with a list bound is one tuple per element of
         // the bound (`integrateTupleIntegrand`). A list integrand pairs its
-        // elements with the elements of the bound and keeps its own type.
+        // elements with the elements of the bound and keeps its own type,
+        // unless the bound is a list of lists: each element of the
+        // integrand is then integrated up to a list.
         const results = listTypes.map((listType): Type => {
           if (typeof listType === 'object' && listType.kind === 'tuple')
-            return hasListBound
-              ? { kind: 'list', elements: listType }
-              : listType;
-          if (listType !== 'number') return listType;
-          return hasListBound ? { kind: 'list', elements: 'number' } : 'number';
+            return perBound(listType);
+          if (listType !== 'number') return nestedBound ? 'list' : listType;
+          return perBound('number');
         });
         return BoxedType.forResult(
           results.length === 1 ? results[0] : widen(...results),
@@ -9789,6 +9979,17 @@ volumes
               // stays unevaluated, under `evaluate()` and `N()` alike.
               if (holdsKindValue(body)) return undefined;
               if (isNumber(body) && body.isNaN === true) {
+                // A bound that is a list of lists (a matrix) gives one `NaN`
+                // for each of its numbers, at the same position: each row
+                // goes through the list bound below, which checks the
+                // lengths at each level.
+                const perRow = integrateNestedListBound(
+                  ce,
+                  ops[0],
+                  ops.slice(1),
+                  numericApproximation ?? false
+                );
+                if (perRow !== undefined) return perRow ?? undefined;
                 // A list bound gives one integral per element (see the `type`
                 // handler), so the answer is a list of the same length, and two
                 // list bounds of different lengths are an error, as for any other
@@ -9843,6 +10044,15 @@ volumes
                 numericApproximation ?? false
               );
               if (perElement !== undefined) return perElement;
+
+              // A bound that is a matrix: one integral for each number of it.
+              const perRow = integrateNestedListBound(
+                ce,
+                ops[0],
+                ops.slice(1),
+                numericApproximation ?? false
+              );
+              if (perRow !== undefined) return perRow ?? undefined;
 
               // The integration variable(s) are bound by `Integrate`: a same-named
               // global assignment (`x := 5`) must not substitute into the
