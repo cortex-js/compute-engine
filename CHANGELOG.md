@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **A document row that calls a value row named as a library operator gives
+  the same result in either order of the rows** (CE-3513). With a function row
+  `V(i) = D(i) + 1` and a value row `D = If(True, f, f)`, where `f` is a
+  function literal, `V(3)` gave `2` (the library derivative) when `V` was above
+  `D`, and the row error of `V` when it was below. The type of the value of `D`
+  now decides in both orders: a value that is a function, or a row `D` with an
+  error, gives the row error of `V`; any other value calls the library
+  operator. In the same way, a value row `W = Hold(x)`, where a row `Hold`
+  computes a function, is now a field over the axis `x` in either order.
+
 - **A divergent infinite sum is `+oo` or `-oo` also without compilation**
   (CE-3531). With `ce.jit = 'off'`, which the engine sets by itself on a page
   whose content security policy forbids generated code,
