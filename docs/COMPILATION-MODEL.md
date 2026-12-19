@@ -1692,6 +1692,23 @@ uses the real lane because the empty list gives `NaN`. For instance,
 flattened pairs of integer endpoints. The result alone gives a caller
 no proof of a present integer.
 
+On JavaScript outside bigint mode, a literal set in brackets or as a
+pipe stage filters a flat list of strings or real numbers in input order.
+A numeric pipe topic gives a boolean. An interval can have open or closed
+finite numeric endpoints. Set size is bounded by `SCALARIZE_LIMIT`.
+Numeric membership requires proof that the input and the literals
+compare as machine numbers. For example, `[1/3][set(0.3333333333333333)]`
+declines because rounding would keep an element the interpreter drops.
+Filtering the characters of a scalar string also stays with the interpreter.
+
+A literal field name selects a column of like dictionaries. A nonempty
+literal list of distinct field names projects one dictionary or every
+row, in selector order. A full span or an in-bounds prefix of these rows
+can compile. A prefix that needs a bounds check compiles only for a
+final column projection. A short input throws there because the
+interpreter gives `Missing` for the entire projection. An enclosing
+discharge must be able to observe that absence and therefore declines.
+
 A bracket span on a flat list of real numbers or integers has a list
 result even when its length depends on the input. JavaScript resolves
 signed integer endpoints and a nonzero integer step once. The count
@@ -5998,8 +6015,10 @@ keys and `Keys(d)` their list in dictionary order. Both evaluate the
 dictionary once. A run-time string key can select a field of a nonempty
 dictionary literal whose values are all strings or all machine integers
 and reals. Only own keys count. An absent key gives `undefined` for strings
-or `NaN` for numbers. A missing constant key, a numeric index (`d[1]`),
-arithmetic and `Map` decline. A `for k in keys(d)` is a pass
+or `NaN` for numbers, including for an absent constant string key.
+A pipe into such a dictionary looks up one string or maps the lookup
+over a list of strings. A dictionary of functions follows the branch
+rules instead. A numeric index (`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its
 field (Tycho's `figureStyled`, CE-1920). `{->}` has no pass. With a
 `break` or a `continue` in the body, or in a `parallel for`, the loop

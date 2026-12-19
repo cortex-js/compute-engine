@@ -114,6 +114,7 @@ import {
   sameFields,
   SEVERAL_SPACES,
   elementType,
+  dictionaryLane,
   isRecord,
   withShape,
   fitsHeldCell,
@@ -1316,9 +1317,10 @@ function lowerOnce(
     if (inputs.get(name)?.declared !== true && cx.inFunction === undefined)
       inputs.set(name, { type: t, declared: false });
   };
-  // The root `Tuple`, or the last operand of a root `Block` that is one.
-  let rootTuple: Expression | undefined = root;
-  while (isFunction(rootTuple, 'Block')) rootTuple = rootTuple.ops.at(-1);
+  // The final expression of the program, possibly inside a block.
+  let rootResult: Expression | undefined = root;
+  while (isFunction(rootResult, 'Block')) rootResult = rootResult.ops.at(-1);
+  let rootTuple = rootResult;
   if (
     !isFunction(rootTuple) ||
     !['Tuple', ...DECOMPOSITION_HEADS].includes(rootTuple.operator)
@@ -4666,6 +4668,38 @@ function lowerOnce(
         return apply(e, 'Boole', [same]);
       }
       case 'Pipe': {
+        if (javascript && e.nops === 2) {
+          const stage = e.op2;
+          if (membershipStage(stage))
+            return lists.membership(e, pipeOperand(e.op1), stage);
+          // A data dictionary maps whole string keys. Leave a dictionary
+          // of functions to the branches below.
+          const bound = isSymbol(stage)
+            ? lookup(stage.symbol)?.binding.v
+            : undefined;
+          if (
+            (isDictionary(stage) &&
+              stage.values.some((x) =>
+                x.type.matches('number') || x.type.matches('string')
+              )) ||
+            (bound !== undefined && dictionaryLane(type(bound)))
+          ) {
+            const keys = value(pipeOperand(e.op1))!;
+            const dict = value(pipeOperand(stage))!;
+            const t = type(keys);
+            if (
+              !dictionaryLane(type(dict)) ||
+              t.lane !== 'string' ||
+              t.shape.length > 1 ||
+              tuples.has(keys)
+            )
+              decline(e, 'dictionary lookup requires string keys and uniform data');
+            const read = (key: V) => records.at(e, dict, key);
+            return t.shape.length
+              ? lists.over(e, lists.listSource(keys), '', read, false, e)
+              : read(keys);
+          }
+        }
         if (
           e.nops === 2 &&
           (isFunction(e.op2, 'Tuple') || isDictionary(e.op2))
@@ -5155,7 +5189,11 @@ function lowerOnce(
         const grid = numeric && t.shape.length === 2 &&
           (!tuples.has(l) || tuples.get(l) === 1);
         if (!rows && !grid) decline(e, 'a column requires numeric rows or points');
-      } else if (!numeric || t.shape.length !== 1 || tuples.has(l))
+      } else if (
+        (!numeric && !(javascript && t.head === 'Dictionary')) ||
+        t.shape.length !== 1 ||
+        tuples.has(l)
+      )
         decline(e, 'a span requires a flat numeric list');
     }
     const source = l === undefined ? lists.source(base) : lists.listSource(l);
@@ -5168,6 +5206,29 @@ function lowerOnce(
       decline(e, 'a span over a base with an effect');
     const walk = spanWalk(e, span, source.length);
     if (column && !walk.full) decline(span, 'a column with a partial row span');
+    if (l !== undefined && type(l).head === 'Dictionary' && !walk.full) {
+      // A missing row makes a subsequent column projection Missing as a
+      // whole. Check a dynamic prefix once, only for a final projection
+      // where no discharge can observe that absence.
+      if (!isSymbol(span.op1, 'Nothing') || !isSymbol(span.ops[2], 'Nothing'))
+        decline(span, 'only a prefix of a list of records');
+      const n = constant(source.length);
+      const k = constant(walk.length);
+      if (n !== undefined && k !== undefined) {
+        if (k > n) decline(span, 'a record prefix with absent rows');
+      } else {
+        if (
+          !isFunction(rootResult, 'At') ||
+          rootResult.op1 !== e ||
+          !isString(rootResult.op2)
+        )
+          decline(span, 'a dynamic record prefix outside a final column projection');
+        const length = apply(e, ofOp('span.count'), [
+          walk.length, b.constant(1, 'integer'), source.length,
+        ]);
+        return lists.over(e, { length, at: source.at }, '', (x) => x, false, e);
+      }
+    }
     const j = column ? scalar(e.ops[2]) : undefined;
     if (j !== undefined && !isSubLane(type(j).lane, 'real'))
       decline(e, 'a column requires a numeric index');
@@ -5194,6 +5255,14 @@ function lowerOnce(
     };
     return lists.over(e, { length: walk.length, at: read }, '', (x) => x, false, e);
   };
+
+  const pipeOperand = (x: Expression) => {
+    const scope = scopes.at(-1);
+    return scope ? ce._inScope(scope, () => x.canonical) : x.canonical;
+  };
+
+  const membershipStage = (x: Expression): x is Fn =>
+    (isFunction(x, 'Set') || isFunction(x, 'Interval')) && isLibrary(x);
 
   const atCall = (e: Fn): V => {
     const span = e.ops[1];
@@ -5223,6 +5292,8 @@ function lowerOnce(
       }
     }
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
+    if (javascript && membershipStage(e.op2))
+      return lists.membership(e, e.op1, e.op2);
     const lookupField = objects.lookup(e);
     if (lookupField !== undefined) return lookupField;
     const cell = arrays.rowCell(e);
@@ -5307,6 +5378,30 @@ function lowerOnce(
     const rows = lists.chunks(listOperand(e.ops[0]));
     if (rows !== undefined && typeof rows !== 'number') return readRow(e, rows);
     const l = rows ?? value(listOperand(e.ops[0]))!;
+    if (javascript && type(l).head === 'Dictionary') {
+      const index = e.op2;
+      // A plain empty list is a gather of zero positions.
+      const keys =
+        isFunction(index, 'List') &&
+        isLibrary(index) &&
+        index.nops > 0 &&
+        index.ops.every(isString)
+          ? index.ops.map((x) => x.string)
+          : undefined;
+      const name = isString(index) ? index.string : undefined;
+      if (keys || (name !== undefined && type(l).shape.length === 1)) {
+        if (keys && new Set(keys).size !== keys.length)
+          decline(e, 'duplicate projected field');
+        const project = (row: V) => {
+          const read = (key: string) =>
+            records.at(e, row, b.constant(key, 'string'));
+          return keys ? records.dictionaryOf(e, keys, keys.map(read)) : read(name!);
+        };
+        return isRecord(type(l))
+          ? project(l)
+          : lists.over(e, lists.listSource(l), '', project, false, e);
+      }
+    }
     const i = value(e.ops[1])!;
     const t = type(l);
     // A list of indexes into a list of numbers: the list of the `At` of
@@ -8989,8 +9084,8 @@ function lowerOnce(
 
   /** Literal branches receive the whole topic, even when a single stage
    *  would map or filter. Lower it once and let the usual loop passes
-   *  combine independent reductions. A dictionary of prices, a stored
-   *  function or a shadowed name needs the interpreter's dispatch. */
+   *  combine independent reductions. Stored functions and shadowed
+   *  names need the interpreter's dispatch. */
   const pipeBranches = (e: Fn): V => {
     const stage = e.op2;
     const branches = isDictionary(stage)

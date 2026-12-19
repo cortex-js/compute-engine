@@ -3254,7 +3254,15 @@ const filters = (
       continue;
     }
     // A reduction: the loop `l` whose body reads the element at its index.
-    if (lists.length !== 1 || !op(read.i, 'elem')) continue;
+    // A second text.elem only repeats normalization when the filter
+    // already read its value with text.elem. Never forward raw host text.
+    const producer = def.get(value);
+    if (
+      lists.length !== 1 ||
+      !(op(read.i, 'elem') ||
+        (op(read.i, 'text.elem') && producer && op(producer, 'text.elem')))
+    )
+      continue;
     const [l, ...ifs] = between(read, site);
     if (!staticOnly && l?.k === 'region') {
       if (ifs.every((y) => y.k === 'if')) imageFilter(x, region, l, read.i);

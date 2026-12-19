@@ -140,13 +140,12 @@ describe('Projections and typed stages', () => {
     expect(compile(expr, {fallback: false}).run!({})).toEqual([1, 3]);
   });
 
-  test('the compiler declines unsupported containers and projections', () => {
+  test('the compiler filters by a set and projects named fields', () => {
     const ce = new ComputeEngine();
-    for (const expr of [
-      ce.box(['Pipe', ['List',1,2], ['Set',1]]),
-      ce.box(['At', {dict: {a: 1, b: 2}}, ['List', "'a'"]]),
-    ])
-      expect(() => compile(expr, {fallback: false})).toThrow(/compile/i);
+    const filtered = ce.box(['Pipe', ['List', 1, 2], ['Set', 1]]);
+    const projected = ce.box(['At', { dict: { a: 1, b: 2 } }, ['List', "'a'"]]);
+    expect(compile(filtered, { fallback: false }).run!({})).toEqual([1]);
+    expect(compile(projected, { fallback: false }).run!({})).toEqual({ a: 1 });
   });
 
   test.each([

@@ -44,6 +44,17 @@ The first JavaScript decline is the prefix of records in
 `finishers[rank][..3]["runner"]`. All five complete workflows still
 decline on all three targets. The other first declines are unchanged.
 
+## Implemented in increment 5
+
+JavaScript runs `ticket-sales.epsil` and `qualifying.epsil` with fallback
+disabled. They give `(4, 39)` and `["Li", "Bo", "Ana"]` respectively.
+A string set filter followed by a price lookup and sum uses one traversal
+of a dynamic list. Numeric membership needs proof that rounding preserves
+comparisons. See the [compilation model](../COMPILATION-MODEL.md) for
+the limits on dictionary layouts and prefixes. The other three workflows
+still stop at a list-valued trip, a span assignment and symbolic
+differentiation. All five still decline on GLSL and interval JavaScript.
+
 ## Baseline
 
 Compiler at `dc627b566`. Each row describes the specific inputs below.

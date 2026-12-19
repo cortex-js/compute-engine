@@ -14,6 +14,10 @@
 
 ### Improvements
 
+- **Compile Epsil membership, lookup and field projections in JavaScript.**
+  A pipeline can filter ticket names, look up prices and sum them in one
+  pass. Ranked records can supply a column of names in finishing order.
+
 - **Compile Epsil orderings in JavaScript.** Use `by` with one or more numeric
   keys in pipes, brackets, `sort` and `ordering`. Reversing an ordering
   preserves ties. A single pure key followed by `first` can find the winner in

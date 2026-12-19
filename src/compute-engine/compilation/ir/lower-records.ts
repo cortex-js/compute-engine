@@ -603,7 +603,7 @@ export function recordLowering(
    *  and whose head is `Dictionary` (`IRType.head`). The keys of a
    *  dictionary are strings, so each one is known when the code is emitted.
    *  A read of a key (`d.k`, `d["k"]`) is the field of that name; a key
-   *  that the literal does not have declines. A tagged dictionary (a
+   *  absent from the literal can use the uniform lookup. A tagged dictionary (a
    *  string `__tag`, the form of a host's handler, CE-1904) with the keys
    *  `re` and `im` declines, as the result convention would read it as a
    *  complex number, and its empty `List()` is the empty list of reals.
@@ -978,7 +978,7 @@ export function recordLowering(
     // position.
     if (t.head === 'Dictionary') {
       const key = b.constants.get(i);
-      if (typeof key === 'string') return named(e, r, key);
+      if (typeof key === 'string' && t.names?.includes(key)) return named(e, r, key);
       const lane = dictionaryLane(t);
       if (lane && type(i).lane === 'string' && !type(i).shape.length)
         return b.op('lookup.' + lane, [r, i], scalarType(lane));

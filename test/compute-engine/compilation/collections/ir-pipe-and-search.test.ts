@@ -12,13 +12,14 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { executeEpsil } from '../../../../src/epsil.js';
+import { executeEpsil, parseEpsil, resolveLibraryNames } from '../../../../src/epsil.js';
 import { compile } from '../../../../src/compile.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
+  isString,
 } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
@@ -62,6 +63,7 @@ function failure(f: () => unknown): string | undefined {
 /** The interpreter's value: a list is an array, a boolean a boolean. */
 function read(e: Expression): unknown {
   if (isNumber(e)) return e.re;
+  if (isString(e)) return e.string;
   if (e.symbol === 'True' || e.symbol === 'False') return e.symbol === 'True';
   if (isFunction(e, 'List') || isFunction(e, 'Tuple')) return e.ops.map(read);
   // A lazy collection (a `Map`, a `Filter`).
@@ -541,5 +543,120 @@ describe('the forms the interpreter reads another way decline', () => {
     const r = js(['KroneckerDelta', ['Divide', 'x', 'x'], ['Divide', 'x', 'x']]);
     expect(r.run({ x: 0 })).toBe(1);
     expect(r.run({ x: 2 })).toBe(1);
+  });
+});
+
+describe('Epsil membership, lookup and projections on JavaScript', () => {
+  function program(source: string) {
+    const engine = new ComputeEngine();
+    engine.declare('keys', 'list<string>');
+    engine.declare('key', 'string');
+    engine.declare('xs', 'list<real>');
+    engine.declare('x', 'real');
+    return engine.box(resolveLibraryNames(parseEpsil(source)[0], source, engine));
+  }
+
+  const workflow = (name: string) =>
+    readFileSync('test/epsil/corpus/workflows/' + name + '.epsil', 'utf8');
+
+  test.each([
+    ['ticket-sales', [4, 39]],
+    ['qualifying', ['Li', 'Bo', 'Ana']],
+  ] as const)('runs the complete %s workflow', (name, expected) => {
+    const expr = program(workflow(name));
+    const result = compile(expr, IR);
+    expect(read(expr.evaluate({ materialization: true }))).toEqual(expected);
+    expect(result.run!({})).toEqual(expected);
+  });
+
+  test('a short prefix cannot yield a partial column', () => {
+    const expr = program(workflow('qualifying').replace('..3', '..6'));
+    const result = compile(expr, IR);
+    expect(expr.evaluate().symbol).toBe('Missing');
+    expect(() => result.run!({})).toThrow(/span/);
+    expect(() => compile(program('isMissing([{a:1}][..2]["a"])'), IR)).toThrow();
+  });
+
+  test('set filters retain order and repeats, including normalized text', () => {
+    for (const source of ['keys[set("é","pear")]', 'keys |> set("é","pear")']) {
+      const result = compile(program(source), IR);
+      expect(result.run!({ keys: ['pear', 'Pear', 'e\u0301', 'pear'] }))
+        .toEqual(['pear', 'é', 'pear']);
+      expect(result.run!({ keys: [] })).toEqual([]);
+    }
+  });
+
+  test('a set filter, price lookup and sum share one traversal', () => {
+    const expr = program('keys[set("é","pear")] |> { "é": 3, pear: 2 } |> sum');
+    const result = compile(expr, IR);
+    expect(result.run!({ keys: ['pear', 'e\u0301', 'refund', 'pear'] })).toBe(7);
+    expect(result.run!({ keys: [] })).toBe(0);
+    expect(result.code).not.toContain('.push(');
+    expect(result.code.match(/_SYS\.tel\(/g)).toHaveLength(1);
+  });
+
+  test('uses literals behind locals and computes prices and fields', () => {
+    const filtered = compile(program('let a = [3,4,3]\na |> set(3,5)'), IR);
+    expect(filtered.run!({})).toEqual([3, 3]);
+    const scalar = compile(program('let n = 3\nn |> set(3,5)'), IR);
+    expect(scalar.run!({})).toBe(true);
+    const price = compile(program('keys |> {pear:x^2}'), IR);
+    expect(price.run!({ keys: ['pear', 'pear'], x: 3 })).toEqual([9, 9]);
+    const record = compile(program('let p = {age:x, score:3}\np[["score","age"]]'), IR);
+    expect(record.run!({ x: 7 })).toEqual({ score: 3, age: 7 });
+  });
+
+  test('dictionary lookup treats a string as one key and checks own keys', () => {
+    const prices = '{pear:2, apple:3}';
+    const one = compile(program('key |> ' + prices), IR);
+    expect(one.run!({ key: 'pear' })).toBe(2);
+    expect(one.run!({ key: 'constructor' })).toBeNaN();
+    expect(compile(program('"unknown" |> ' + prices), IR).run!({})).toBeNaN();
+    const many = compile(program('keys |> ' + prices), IR);
+    expect(many.run!({ keys: ['apple', 'pear', 'none', 'apple'] }))
+      .toEqual([3, 2, NaN, 3]);
+    expect(many.run!({ keys: [] })).toEqual([]);
+    expect(compile(program('keys |> {a:"one"}'), IR).run!({ keys: ['a', 'b'] }))
+      .toEqual(['one', undefined]);
+    expect(compile(program('[1,2] |> {lo:min,hi:max}'), IR).run!({}))
+      .toEqual({ lo: 1, hi: 2 });
+  });
+
+  test('projects each row in requested field order', () => {
+    const rows = '[{name:"Ada",age:36},{name:"Grace",age:85}]';
+    const run = (s: string) => compile(program(s), IR).run!({});
+    expect(run(rows + '["age"]')).toEqual([36, 85]);
+    const result = run(rows + '[["age","name"]]') as object[];
+    expect(result).toEqual([{ age: 36, name: 'Ada' }, { age: 85, name: 'Grace' }]);
+    expect(result.map(Object.keys)).toEqual([['age', 'name'], ['age', 'name']]);
+    expect(run('{a:1,b:2}[["b","c"]]')).toEqual({ b: 2, c: NaN });
+    expect(() => run(rows + '[["name","name"]]')).toThrow();
+  });
+
+  test.each([
+    ['xs[set(1,3)]', [3, 1, 3]],
+    ['xs |> set()', []],
+    ['xs |> interval(open(0),3)', [3, 1, 3]],
+    ['xs[interval(0,open(3))]', [0, 1]],
+    ['xs[interval(3,0)]', []],
+  ] as const)('%s filters numeric inputs', (source, expected) => {
+    const result = compile(program(source), IR);
+    expect(result.run!({ xs: [3, -1, 0, 1, 3, 4] })).toEqual(expected);
+  });
+
+  test('numeric topics produce booleans', () => {
+    const set = compile(program('x |> set(1,3)'), IR);
+    expect(set.run!({ x: 1 })).toBe(true);
+    expect(set.run!({ x: 1 + Number.EPSILON })).toBe(false);
+    expect(compile(program('x |> interval(1,3)'), IR).run!({ x: 3 })).toBe(true);
+  });
+
+  test.each([
+    '[1/3][set(0.3333333333333333)]',
+    '[0.3333333333333333][interval(1/3,1)]',
+    '[0.1+0.2][set(0.3)]',
+    '"cat" |> set("c","cat")',
+  ])('declines %s where simple membership would be wrong', (source) => {
+    expect(() => compile(program(source), IR)).toThrow(/membership/);
   });
 });

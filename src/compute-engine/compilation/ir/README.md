@@ -4514,6 +4514,16 @@ a sort key, 2 for a comparator of `Sort`), or more whose parameters after the
 canonical form completes with the defaults, when that call resolves to the same
 definition (`operatorLiteral()`); of another arity, at the root, as the combiner
 of a `Reduce`, a shadowed name and a `chain` row (`Less`) decline as before.
+On JavaScript, `membership()` lowers a small literal set to equalities
+and an interval to endpoint comparisons. The numeric search proof
+prevents rounding from changing the selected positions. A scalar
+numeric topic returns the test. A list uses the ordinary filter region.
+A uniform data dictionary uses `records.at` for each string key. The
+`filters` pass can forward a kept `text.elem` into a second `text.elem`
+because the first read already conditioned the string. This lets a
+filter, price lookup and sum share a loop. A field projection reads
+known fields and builds the requested layout with `dictionaryOf`.
+
 For a literal tuple or dictionary of supported list functions,
 `pipeBranches()` lowers the topic once. Each branch reads the same list
 value through the ordinary reductions and accessors. The `fuseLoops`
