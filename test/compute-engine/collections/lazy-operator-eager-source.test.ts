@@ -21,6 +21,7 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const SRC = ['At', 't', 1];
 
@@ -165,6 +166,95 @@ describe('A LAZY OPERATOR EVALUATES AN EAGER SOURCE ONCE', () => {
     expect(calls).toBe(1);
     expect(json(ce.box(['ArgMax', ['src', 1]]).evaluate())).toBe('1');
     expect(calls).toBe(2);
+  });
+});
+
+// CE-3419: `Most` and the rotations need the count of their source. For a
+// chain of library list operators (`Sort(Unique(…))`) the count is the count
+// of its value.
+describe('CE-3419: A VIEW OVER A CHAIN OF EAGER LIST OPERATORS', () => {
+  test.each([
+    ['map(c => c, most(sort(unique([3, 1, 2]))))', '[1,2]'],
+    ['map(c => c, rotateLeft(sort(unique([3, 1, 2])), 1))', '[2,3,1]'],
+    ['map(c => c, rotateRight(sort(unique([3, 1, 2])), 1))', '[3,1,2]'],
+    ['map(c => c, reverse(sort(unique([3, 1, 2]))))', '[3,2,1]'],
+    ['map(c => c, most(sort(unique([5]))))', '[]'],
+    ['map(c => c, most(sort(unique(map(x => x^2, [3, 1, 2])))))', '[1,4]'],
+    ['filter(most(sort(unique([3, 1, 2]))), c => c > 1)', '[2]'],
+    ['length(map(c => c, most(sort(unique([3, 1, 2])))))', '2'],
+  ])('%s', (source, expected) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe(expected);
+  });
+
+  test('boxed, on both routes', async () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Map',
+      ['Function', 'c', 'c'],
+      ['Most', ['Sort', ['Unique', ['List', 3, 1, 2]]]],
+    ]);
+    expect(e.evaluate().toString()).toBe('[1,2]');
+    expect((await e.evaluateAsync()).toString()).toBe('[1,2]');
+  });
+
+  test('a count calls no host function below the chain', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('src', {
+      signature: '(integer) -> list<integer>',
+      pure: true,
+      evaluate: () => {
+        calls += 1;
+        return ce.box(['List', 3, 1, 2]);
+      },
+    });
+    const view = ce.box(['Most', ['Sort', ['Unique', ['src', 1]]]]);
+    expect(view.count).toBeUndefined();
+    expect(calls).toBe(0);
+    // Neither does a chain that applies it by its name.
+    const mapped = ce.box([
+      'Most',
+      ['Sort', ['Unique', ['Map', 'src', ['List', 1, 2]]]],
+    ]);
+    expect(mapped.count).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  test('a finiteness read does not evaluate the chain below a view', () => {
+    // The count of `Most` evaluates its source, and the count of the outer
+    // `Sort` is the count of `Most`.
+    const ce = new ComputeEngine();
+    const unique = ce.box(['Unique', ['List', 3, 1, 2]]);
+    const evaluate = jest.spyOn(
+      unique.operatorDefinition!,
+      'evaluate' as never
+    );
+    for (const source of [unique, ce.function('Sort', [unique])]) {
+      const view = ce.function('Reverse', [
+        ce.function('Sort', [ce.function('Most', [source])]),
+      ]);
+      expect(view.isFiniteCollection).toBe(true);
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(view.count).toBe(2);
+      expect(evaluate).toHaveBeenCalled();
+      evaluate.mockClear();
+    }
+  });
+
+  test('a count draws no random number', () => {
+    const ce = new ComputeEngine();
+    const source = ['Unique', ['RandomShuffle', ['List', 3, 1, 2]]];
+    expect(ce.box(['Most', ['Sort', source]] as never).count).toBeUndefined();
+  });
+
+  test('the count of a source with no value is unknown', () => {
+    const ce = new ComputeEngine();
+    ce.declare('xs', 'list<integer>');
+    const e = ce.box(['Most', ['Sort', ['Unique', 'xs']]]);
+    expect(e.count).toBeUndefined();
+    expect(e.isFiniteCollection).toBeUndefined();
   });
 });
 

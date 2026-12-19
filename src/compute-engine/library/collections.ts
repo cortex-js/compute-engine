@@ -361,6 +361,7 @@ import {
   roundedToWorkingPrecision,
 } from '../boxed-expression/utils.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { callsUserFunction } from '../boxed-expression/opens-scope.js';
 import { runStepsSync, type Steps } from '../../common/cooperative-steps.js';
 import { _mapAutoCompileStats } from '../map-auto-compile-stats.js';
 import { flatten } from '../boxed-expression/flatten.js';
@@ -4888,7 +4889,8 @@ function mapSource(xs: Expression): Expression {
  * - it is pure, so the evaluation consumes no random draw;
  * - none of its own operands is an unevaluated function application, other
  *   than a string operator that meets these requirements too
- *   (`Sort(Unique("cab"))`).
+ *   (`Sort(Unique("cab"))`), or a list operator that meets them and calls no
+ *   user function at any depth (`Sort(Unique([3, 1, 2]))`).
  *
  * The last two requirements bound the cost. A recursive list builder
  * (`F(n) = Join([n], F(n + 1))`, or `Join([n], Sort(F(n + 1)))`) would
@@ -4900,18 +4902,31 @@ function eagerViewSource(xs: Expression): Expression {
   return mapSource(xs);
 }
 
-/** Whether `eagerViewSource()` evaluates `xs`, which is not a collection. */
-function isEagerViewSource(xs: Expression): boolean {
+/**
+ * Whether `eagerViewSource()` evaluates `xs`, which is not a collection.
+ *
+ * `accepted` holds the operands already accepted, and `read` the nodes
+ * already found to call no user function, so that an operand that several
+ * nodes share is read once.
+ */
+function isEagerViewSource(
+  xs: Expression,
+  accepted = new Set<Expression>(),
+  read = new Set<Expression>()
+): boolean {
   if (!isFunction(xs)) return false;
   const def = xs.operatorDefinition;
   if (def === undefined || def.isUserFunctionDefinition) return false;
   if (!xs.isPure) return false;
-  return xs.ops.every(
-    (op) =>
-      !isFunction(op) ||
-      op.isCollection ||
-      (op.type.matches('string') && isEagerViewSource(op))
-  );
+  return xs.ops.every((op) => {
+    if (!isFunction(op) || op.isCollection || accepted.has(op)) return true;
+    const isList = op.type.matches('list<any>');
+    if (!isList && !op.type.matches('string')) return false;
+    if (isList && callsUserFunction(op, read)) return false;
+    if (!isEagerViewSource(op, accepted, read)) return false;
+    accepted.add(op);
+    return true;
+  });
 }
 
 /**
@@ -4930,16 +4945,22 @@ function isEagerViewSource(xs: Expression): boolean {
  *   it is finite when every collection-typed operand is a finite collection
  *   (`Sort(xs)`, `Unique(Range(1, n))`, `Tally(Join(a, b))`), provided the
  *   operator is pure and none of its operands is an unevaluated function
- *   application (the requirements of {@link eagerViewSource});
+ *   application (the requirements of {@link eagerViewSource}). This rule is
+ *   read before the previous one when no operand is an unevaluated
+ *   application;
  * - an eager source with an operand that is a collection of unknown
  *   finiteness is of unknown finiteness, and is not evaluated;
+ * - an eager source with an operand that is an unevaluated list operator
+ *   (`Sort(Unique(xs))`) is not evaluated either: the rule on the operands
+ *   read the finiteness of that operator, and evaluating the source at each
+ *   level of a nested expression would make the query quadratic in its depth;
  * - otherwise the source is evaluated, see {@link eagerViewSource}.
  *
- * The rule before the last one keeps the cost of the query linear in the
- * size of a graph of shared operands. With `z` a `Zip(…, x·z′)` of a
- * symbol `A` that has no value, the finiteness of `Zip(z, x·z)` would
- * evaluate `x·z`, and with it each `Zip` below it once for every path to
- * it: 2^L evaluations for L levels. The rule gives no answer where the
+ * The rule on an operand of unknown finiteness keeps the cost of the query
+ * linear in the size of a graph of shared operands. With `z` a
+ * `Zip(…, x·z′)` of a symbol `A` that has no value, the finiteness of
+ * `Zip(z, x·z)` would evaluate `x·z`, and with it each `Zip` below it once
+ * for every path to it: 2^L evaluations for L levels. The rule gives no answer where the
  * evaluation could give one: when the operand is of unknown finiteness only
  * because the guards of {@link eagerViewSource} refused to evaluate its own
  * source, `Sort(Reverse(Sort(F(3))))`, with `F` a user function that returns
@@ -4948,10 +4969,23 @@ function isEagerViewSource(xs: Expression): boolean {
 function finitenessOfSource(xs: Expression): boolean | undefined {
   const finite = xs.isFiniteCollection;
   if (finite !== undefined || xs.isCollection || !isFunction(xs)) return finite;
+  // The count of a source can be the count of a view in it, which evaluates
+  // the source of that view (`Sort(Most(Unique(ys)))`). So the operands answer
+  // first. An operand that is an unevaluated application is read after the
+  // count: the count answers at once for a nested `A + x·A`, whose shared
+  // operands would otherwise be read once for every path to them.
+  const operandsFirst = xs.ops.every(
+    (op) => !isFunction(op) || op.isCollection
+  );
+  if (operandsFirst && eagerOperandsAreFinite(xs)) return true;
   if (isFiniteCount(xs.count)) return true;
-  if (eagerOperandsAreFinite(xs)) return true;
+  if (!operandsFirst && eagerOperandsAreFinite(xs)) return true;
   if (
-    xs.ops.some((op) => op.isCollection && op.isFiniteCollection === undefined)
+    xs.ops.some((op) =>
+      op.isCollection
+        ? op.isFiniteCollection === undefined
+        : isFunction(op) && op.type.matches('list<any>')
+    )
   )
     return undefined;
   return eagerViewSource(xs).isFiniteCollection;

@@ -40,6 +40,16 @@
 
 ### Resolved Issues
 
+- **`map` over all but the last element of a sorted list without duplicates
+  gives a list** (CE-3419). In Epsil, a program that ends with
+  `map(c => c, most(sort(unique([3, 1, 2]))))` stayed unevaluated and now gives
+  `[1, 2]`. The same holds for `rotateLeft` and `rotateRight` in place of
+  `most`: `map(c => c, rotateLeft(sort(unique([3, 1, 2])), 1))` gives
+  `[2, 3, 1]`. The call still stays unevaluated when the list comes from a
+  `map` of a function defined in the program, as in `unique(map(f, [1, 2]))`.
+  Give the source a name in that case: `let v = most(sort(unique(…)))`, then
+  `map(c => c, v)`.
+
 - **A document row that calls a value named `D` or `Sin` gives the same result
   above and below the row that defines the value.** With
   `createDocumentEnvironment()` and the value row `D`, whose value is the
