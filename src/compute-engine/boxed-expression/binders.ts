@@ -760,6 +760,15 @@ export function parameterActivationValue(
   ce: ComputeEngine,
   sym: Expression & { symbol: string }
 ): Expression | undefined {
+  return parameterActivation(ce, sym)?.value;
+}
+
+/** The definition, in the frame of the running call, of the parameter that
+ * `sym` denotes, or `undefined` when `sym` is not a parameter. */
+export function parameterActivation(
+  ce: ComputeEngine,
+  sym: Expression & { symbol: string }
+): BoxedValueDefinition | undefined {
   // An operand that a held operator received unbound has no binding of its
   // own, and `valueDefinitionInContext` then skips an activation to return the
   // next binding of the name, so a global of the same name (created by any
@@ -772,8 +781,7 @@ export function parameterActivationValue(
     sym.valueDefinition === undefined
       ? binderBindingOf(ce, sym.symbol)
       : valueDefinitionInContext(ce, sym.symbol, sym.valueDefinition);
-  if (def === undefined || !isActivation(def)) return undefined;
-  return def.value;
+  return def !== undefined && isActivation(def) ? def : undefined;
 }
 
 /**

@@ -1,0 +1,507 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+
+// A function whose body is a definite integral, a limit or a series, called
+// with a list for its input and a list for a coefficient: element `i` of the
+// value is the value of the call with the two scalars of position `i`
+// (`library/parameter-lists.ts`).
+
+type Json = unknown;
+
+const X = ['List', 1, 2];
+const P = ['List', 10, 100];
+const PT = ['Multiply', 'p', 't'];
+
+const integral = (body: Json, lower: Json = 0, upper: Json = 'x') => [
+  'Integrate',
+  body,
+  ['Limits', 't', lower, upper],
+];
+const limit = (body: Json, point: Json = 'x') => [
+  'Limit',
+  ['Function', body, 't'],
+  point,
+];
+
+/** The value of `F(...args)` with `F := (x, p) ↦ body`. */
+function value(body: Json, args: Json[], numeric = false) {
+  const ce = new ComputeEngine();
+  ce.assign('F', ce.box(['Function', body, 'x', 'p'] as never));
+  const call = ce.box(['F', ...args] as never);
+  return numeric ? call.N() : call.evaluate();
+}
+
+/** The real numbers that the elements of `list` hold. A quadrature gives a
+ * `Measurement`, which is read through its estimate. */
+function numbers(list: ReturnType<typeof value>): number[] {
+  expect(list.isIndexedCollection).toBe(true);
+  return [...list.each()].map((x) => {
+    const n = x.N();
+    const estimate = n.operator === 'Measurement' ? n.ops![0] : n;
+    return estimate.re;
+  });
+}
+
+function expectPairs(body: Json, exact = true) {
+  for (const numeric of exact ? [false, true] : [true]) {
+    const pairs: [Json[], Json[][]][] = [
+      [
+        [X, P],
+        [
+          [1, 10],
+          [2, 100],
+        ],
+      ],
+      [
+        [1, P],
+        [
+          [1, 10],
+          [1, 100],
+        ],
+      ],
+      [
+        [X, 10],
+        [
+          [1, 10],
+          [2, 10],
+        ],
+      ],
+    ];
+    for (const [args, scalars] of pairs) {
+      const got = numbers(value(body, args, numeric));
+      const expected = scalars.map(
+        (a) => numbers(value(['List', body], a, numeric))[0]
+      );
+      expect(got.length).toBe(2);
+      got.forEach((x, i) => {
+        expect(Number.isFinite(expected[i])).toBe(true);
+        expect(Math.abs(x - expected[i])).toBeLessThanOrEqual(
+          1e-9 * Math.max(1, Math.abs(expected[i]))
+        );
+      });
+    }
+  }
+}
+
+describe('A function defined as a definite integral or a limit pairs its lists (CE-3411)', () => {
+  test('the issue as written', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'F',
+      ce.box([
+        'Function',
+        [
+          'Integrate',
+          ['Multiply', ['Power', 't', 2], 'p'],
+          ['Limits', 't', 0, 'x'],
+        ],
+        'x',
+        'p',
+      ])
+    );
+    expect(
+      ce
+        .box(['F', ['List', 1, 2], ['List', 10, 100]])
+        .evaluate()
+        .toString()
+    ).toBe('[10/3,800/3]');
+    const both = numbers(ce.box(['F', ['List', 1, 2], ['List', 10, 100]]).N());
+    expect(both.length).toBe(2);
+    expect(both[0]).toBeCloseTo(10 / 3, 10);
+    expect(both[1]).toBeCloseTo(800 / 3, 10);
+    const one = numbers(ce.box(['F', 1, ['List', 10, 100]]).N());
+    expect(one.length).toBe(2);
+    expect(one[0]).toBeCloseTo(10 / 3, 10);
+    expect(one[1]).toBeCloseTo(100 / 3, 10);
+
+    ce.assign(
+      'G',
+      ce.box([
+        'Function',
+        ['Limit', ['Function', ['Multiply', 'p', 't'], 't'], 'x'],
+        'x',
+        'p',
+      ])
+    );
+    expect(
+      ce
+        .box(['G', ['List', 1, 2], ['List', 10, 100]])
+        .evaluate()
+        .toString()
+    ).toBe('[10,200]');
+  });
+
+  test.each<[string, Json]>([
+    ['a coefficient', integral(PT)],
+    ['the list at the lower bound', integral(PT, 'x', 0)],
+    ['the list in both bounds', integral(PT, 'x', ['Multiply', 2, 'x'])],
+    ['both lists in a bound', integral(PT, 0, ['Multiply', 'x', 'p'])],
+    ['the input in the integrand', integral(['Multiply', 'x', PT])],
+    ['a function of the coefficient', integral(['Sin', PT])],
+    [
+      'a conditional closed form',
+      integral(['Power', 't', ['Divide', 'p', 10]]),
+    ],
+    [
+      'a nested integral',
+      [
+        'Integrate',
+        ['Integrate', ['Multiply', PT, 'u'], ['Limits', 'u', 0, 't']],
+        ['Limits', 't', 0, 'x'],
+      ],
+    ],
+    [
+      'two limits',
+      [
+        'Integrate',
+        ['Multiply', PT, 'u'],
+        ['Limits', 't', 0, 'x'],
+        ['Limits', 'u', 0, 1],
+      ],
+    ],
+    ['a limit', limit(PT)],
+    ['a removable point', limit(['Divide', ['Sin', PT], 't'])],
+    [
+      'a limit of an integral',
+      limit(['Integrate', ['Multiply', 'p', 'u'], ['Limits', 'u', 0, 't']]),
+    ],
+  ])('%s', (_name, body) => expectPairs(body));
+
+  test.each<[string, Json]>([
+    [
+      'no closed form',
+      integral(['Exp', ['Negate', ['Multiply', 'p', ['Power', 't', 2]]]]),
+    ],
+  ])('a numeric value: %s', (_name, body) => expectPairs(body, false));
+
+  test('an integral added to its coefficient', () => {
+    const body = ['Add', integral(PT), 'p'];
+    expect(value(body, [X, P]).toString()).toBe('[15,300]');
+    expect(value(body, [1, P]).toString()).toBe('[15,150]');
+    expect(numbers(value(body, [X, P], true))).toEqual([15, 300]);
+  });
+
+  test('a piecewise integrand', () => {
+    const body = integral(['If', ['Less', 't', 1], PT, 't']);
+    const [first, second] = numbers(value(body, [X, P], true));
+    expect(first).toBeCloseTo(5, 10);
+    expect(second).toBeCloseTo(51.5, 10);
+  });
+
+  test('an integral with no closed form is a list of integrals', () => {
+    const body = integral([
+      'Exp',
+      ['Negate', ['Multiply', 'p', ['Power', 't', 2]]],
+    ]);
+    expect(value(body, [X, P]).toString()).toBe(
+      '[int_(0)^(1)(e^(-10t^2) dt),int_(0)^(2)(e^(-100t^2) dt)]'
+    );
+  });
+
+  test('a list longer than the limit of an eager broadcast', () => {
+    const count = 205;
+    const list = (f: (i: number) => number) => [
+      'List',
+      ...Array.from({ length: count }, (_, i) => f(i)),
+    ];
+    const args = [list((i) => i), list((i) => i + 1)];
+    for (const [body, f] of [
+      [integral(PT), (i: number) => (i * i * (i + 1)) / 2],
+      [limit(PT), (i: number) => i * (i + 1)],
+    ] as [Json, (i: number) => number][])
+      expect(numbers(value(body, args))).toEqual(
+        Array.from({ length: count }, (_, i) => f(i))
+      );
+  });
+
+  test('a range is read as a list', () => {
+    const ranges = [
+      ['Range', 1, 2],
+      ['Range', 3, 4],
+    ];
+    expect(value(integral(PT), ranges).toString()).toBe('[3/2,8]');
+    expect(value(limit(PT), ranges).toString()).toBe('[3,8]');
+    expect(numbers(value(integral(PT), ranges, true))).toEqual([
+      expect.closeTo(1.5, 9),
+      expect.closeTo(8, 9),
+    ]);
+    expect(value(limit(PT), ranges, true).toString()).toBe('[3,8]');
+  });
+
+  test('an empty list does not hide a length mismatch', () => {
+    const empty = ['List'];
+    const series = ['Series', ['Multiply', 'p', 't'], 't', 'x', 2];
+    for (const numeric of [false, true])
+      for (const body of [integral(PT), limit(PT), series]) {
+        expect(value(body, [empty, P], numeric).toString()).toBe(
+          'Error("incompatible-dimensions", "2 vs 0")'
+        );
+        expect(value(body, [X, empty], numeric).toString()).toBe(
+          'Error("incompatible-dimensions", "0 vs 2")'
+        );
+        expect(value(body, [empty, empty], numeric).toString()).toBe('[]');
+      }
+  });
+
+  test('a row of a matrix takes one element of the coefficient', () => {
+    const rows = ['List', ['List', 1, 2], ['List', 3, 4]];
+    expect(value(integral('p'), [rows, P]).toString()).toBe(
+      '[[10,20],[300,400]]'
+    );
+    const areas = value(integral(PT), [rows, P], true);
+    expect(areas.ops!.map((row) => numbers(row))).toEqual([
+      [expect.closeTo(5, 9), expect.closeTo(20, 9)],
+      [expect.closeTo(450, 9), expect.closeTo(800, 9)],
+    ]);
+    // The rows need not have the length of the coefficient.
+    const wide = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    for (const numeric of [false, true])
+      expect(value(limit(PT), [wide, P], numeric).toString()).toBe(
+        '[[10,20,30],[400,500,600]]'
+      );
+  });
+
+  test('a matrix with an operator that reads the whole coefficient', () => {
+    const rows = ['List', ['List', 1, 2], ['List', 3, 4]];
+    const wide = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    const at = limit(['Multiply', ['At', 'p', 1], 't']);
+    expect(value(at, [rows, P], true).toString()).toBe('[[10,20],[30,40]]');
+    expect(value(at, [wide, P], true).toString()).toBe(
+      '[[10,20,30],[40,50,60]]'
+    );
+    const max = limit(['Multiply', ['Max', 'p'], 't']);
+    expect(value(max, [rows, P], true).toString()).toBe(
+      '[[100,200],[300,400]]'
+    );
+    // `p` is read whole by `Max` and element by element by the product.
+    const ratio = ['Divide', PT, ['Max', 'p']];
+    expect(value(limit(ratio), [rows, P], true).toString()).toBe(
+      '[[0.1,0.2],[3,4]]'
+    );
+    const areas = value(integral(ratio), [wide, P], true);
+    expect(areas.ops!.map((row) => numbers(row))).toEqual(
+      [
+        [0.05, 0.2, 0.45],
+        [8, 12.5, 18],
+      ].map((row) => row.map((n) => expect.closeTo(n, 9)))
+    );
+  });
+
+  test('a user function in the integrand, with a matrix at the bound', () => {
+    const ce = new ComputeEngine();
+    const rows = ['List', ['List', 1, 2], ['List', 3, 4]];
+    ce.assign('h', ce.box(['Function', ['Multiply', 'q', 'u'], 'q', 'u']));
+    ce.assign(
+      'F',
+      ce.box(['Function', integral(['h', 'p', 't']), 'x', 'p'] as never)
+    );
+    const areas = ce.box(['F', rows, P] as never).N();
+    expect(areas.ops!.map((row) => numbers(row))).toEqual(
+      [
+        [5, 20],
+        [450, 800],
+      ].map((row) => row.map((n) => expect.closeTo(n, 9)))
+    );
+  });
+
+  test('the sorted elements of a range', () => {
+    const body = integral(['Multiply', ['Sort', 'p'], 't']);
+    const range = ['Range', 1, 2];
+    for (const numeric of [false, true])
+      expect(numbers(value(body, [range, range], numeric))).toEqual([
+        expect.closeTo(0.5, 9),
+        expect.closeTo(4, 9),
+      ]);
+  });
+
+  test('a limit that reads a global list and has no value stays a limit', () => {
+    const ce = new ComputeEngine();
+    ce.assign('M', ce.box(['List', 3, 4]));
+    const body = limit(['Multiply', 'M', ['Floor', 't']], ['List', 1.5, 2.5]);
+    expect(ce.box(body as never).evaluate().operator).toBe('Limit');
+  });
+
+  test('a list of its own that an operator gives is paired past 100 elements', () => {
+    const n = 205;
+    const p = Array.from({ length: n }, (_, i) => ['Rational', n - i, 7]);
+    const x = Array.from({ length: n }, (_, i) => i + 1);
+    const body = integral(['Multiply', ['Sort', 'p'], 't']);
+    const got = numbers(
+      value(body, [
+        ['List', ...x],
+        ['List', ...p],
+      ])
+    );
+    expect(got.length).toBe(n);
+    // `Sort(p)` is `[1/7, 2/7, …]`.
+    got.forEach((v, i) => expect(v).toBeCloseTo((i + 1) ** 3 / 14, 4));
+  });
+
+  test('a tuple integrand gives one tuple for each bound', () => {
+    const body = ['Multiply', 'p', ['Tuple', 't', 1]];
+    expect(value(integral(body), [X, P]).toString()).toBe(
+      '[(5, 10),(200, 200)]'
+    );
+    expect(value(limit(body), [X, P]).toString()).toBe('[(10, 10),(200, 100)]');
+  });
+
+  test('a list that a symbol outside the function holds is paired too', () => {
+    const call = (body: Json, m: Json, args: Json[]) => {
+      const ce = new ComputeEngine();
+      ce.assign('M', ce.box(m as never));
+      ce.assign('F', ce.box(['Function', body, 'x', 'p'] as never));
+      return ce.box(['F', ...args] as never);
+    };
+    const body = ['Multiply', 'M', 'p', 't'];
+    const M = ['List', 3, 4];
+    expect(call(integral(body), M, [X, P]).evaluate().toString()).toBe(
+      '[15,800]'
+    );
+    expect(numbers(call(integral(body), M, [X, P]).N())).toEqual([
+      expect.closeTo(15, 9),
+      expect.closeTo(800, 9),
+    ]);
+    expect(call(limit(body), M, [X, P]).evaluate().toString()).toBe('[30,800]');
+    expect(call(limit(body), M, [X, P]).N().toString()).toBe('[30,800]');
+    // With no list in a parameter.
+    expect(call(limit(body), M, [X, 2]).N().toString()).toBe('[6,16]');
+    expect(call(limit(body), ['List', 3, 4, 5], [X, P]).N().toString()).toBe(
+      'Error("incompatible-dimensions", "3 vs 2")'
+    );
+  });
+
+  test('a list that a local variable holds is paired', () => {
+    const body = (last: Json) => [
+      'Block',
+      ['Declare', 'q', "'unknown'"],
+      ['Assign', 'q', ['Multiply', 2, 'p']],
+      last,
+    ];
+    const QT = ['Multiply', 'q', 't'];
+    expect(value(body(integral(QT)), [X, P]).toString()).toBe('[10,400]');
+    expect(value(body(limit(QT)), [X, P]).toString()).toBe('[20,400]');
+  });
+
+  test('a symbolic element does not stop the others', () => {
+    const at = (p: Json) => value(limit(PT), [X, p]).toString();
+    expect(at(['List', 'x', 3])).toBe('[x,6]');
+    expect(at(['List', 3, 'x'])).toBe('[3,2x]');
+    const symbolic = value(integral(PT), [X, ['List', 'x', 3]], true);
+    expect(symbolic.ops![0].operator).toBe('Integrate');
+    expect(symbolic.ops![1].ops![0].re).toBeCloseTo(6, 9);
+  });
+
+  test('lists of different lengths are an error, as for the formula', () => {
+    const args = [['List', 1, 2, 3], P];
+    const error = 'Error("incompatible-dimensions", "2 vs 3")';
+    expect(value(['Multiply', 'x', 'p'], args).toString()).toBe(error);
+    for (const numeric of [false, true]) {
+      expect(value(integral(PT), args, numeric).toString()).toBe(error);
+      expect(value(limit(PT), args, numeric).toString()).toBe(error);
+    }
+  });
+
+  test('a result without the coefficient does not hide a mismatch', () => {
+    const zeros = ['List', 0, 0, 0];
+    const error = 'Error("incompatible-dimensions", "2 vs 3")';
+    for (const body of [integral(PT), limit(PT)]) {
+      expect(value(body, [zeros, P]).toString()).toBe(error);
+      expect(value(body, [['List', 0, 0], P]).toString()).toBe('[0,0]');
+    }
+  });
+
+  test('an operator that reads a whole list keeps it', () => {
+    const first = ['At', 'p', 1];
+    expect(value(integral(['Multiply', first, 't']), [X, P]).toString()).toBe(
+      '[5,20]'
+    );
+    // `p` is read whole by `At` and element by element by the product.
+    expect(
+      value(integral(['Multiply', first, 'p', 't']), [X, P]).toString()
+    ).toBe('[50,2000]');
+    expect(
+      value(integral(['Multiply', ['Sort', 'p'], 't']), [
+        X,
+        ['List', 100, 10],
+      ]).toString()
+    ).toBe('[5,200]');
+    expect(value(limit(['Multiply', first, 't']), [X, P]).toString()).toBe(
+      '[10,20]'
+    );
+    // A list that the formula writes holds the whole list `p`.
+    expect(value(limit(['List', 'p', 't']), [X, P]).toString()).toBe(
+      '[[10,100],[1,2]]'
+    );
+  });
+
+  test('a symbol in a list is not captured', () => {
+    // `t` is also the integration variable, and `x` and `p` the parameters.
+    expect(value(integral(PT), [X, ['List', 't', 1]]).toString()).toBe(
+      '[1/2 * t,2]'
+    );
+    expect(value(integral(PT), [X, ['List', 'x', 'p']]).toString()).toBe(
+      '[1/2 * x,2p]'
+    );
+  });
+
+  test('the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('F', ce.box(['Function', integral(PT), 'x', 'p'] as never));
+    const call = ce.box(['F', X, P] as never);
+    expect((await call.evaluateAsync()).toString()).toBe('[5,200]');
+  });
+
+  test('LaTeX', () => {
+    const ce = new ComputeEngine();
+    ce.parse('F(x,p):=\\int_0^x p t^2 dt').evaluate();
+    expect(ce.parse('F([1,2],[10,100])').evaluate().toString()).toBe(
+      '[10/3,800/3]'
+    );
+  });
+});
+
+describe('A limit at a list of points is one limit for each point (CE-3411)', () => {
+  test.each<[Json, Json, string]>([
+    [['Divide', ['Sin', 't'], 't'], ['List', 0, 1], '[1,sin(1)]'],
+    [
+      ['Divide', ['Subtract', ['Power', 't', 2], 1], ['Subtract', 't', 1]],
+      ['List', 1, 2],
+      '[2,3]',
+    ],
+    [['Divide', 1, 't'], ['List', 'PositiveInfinity', 2], '[0,1/2]'],
+    // With no limit, the element stays unevaluated.
+    [['Divide', 1, 't'], ['List', 0, 1], '[lim_(t -> 0) {1 / t},1]'],
+  ])('%j at %j', (body, points, expected) => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(limit(body, points) as never);
+    expect(expr.evaluate().toString()).toBe(expected);
+  });
+
+  test('a coefficient does not hide an undefined element', () => {
+    const body = ['Divide', ['Subtract', ['Power', 'p', 't'], 1], 't'];
+    const points = ['List', 0, 1];
+    const at = (x: Json, p: Json) => value(limit(body), [x, p]);
+    expect(at(points, 3).ops![0].isSame(at(0, 3))).toBe(true);
+    expect(at(points, 3).ops![1].isSame(at(1, 3))).toBe(true);
+    expect(at(0, 3).N().re).toBeCloseTo(Math.log(3), 9);
+  });
+});
+
+describe('A function defined as a series pairs its lists (CE-3411)', () => {
+  test.each([false, true])('numeric: %s', (numeric) => {
+    const body = ['Series', ['Multiply', 'p', ['Power', 't', 2]], 't', 'x', 2];
+    const at = (...args: Json[]) => value(['Subtract', body, 0], args, numeric);
+    const list = value(body, [X, P], numeric);
+    expect(list.nops).toBe(2);
+    for (const [i, args] of [
+      [0, [1, 10]],
+      [1, [2, 100]],
+    ] as [number, Json[]][])
+      for (const t of [0, 3])
+        expect(list.ops![i].subs({ t }).N().re).toBeCloseTo(
+          at(...args)
+            .subs({ t })
+            .N().re,
+          9
+        );
+  });
+});

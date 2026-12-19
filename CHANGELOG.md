@@ -10,6 +10,21 @@
 
 ### Resolved Issues
 
+- **A function defined as a definite integral, a limit or a series, called with
+  two lists, gives one value for each pair.** With `F := (x, p) ↦ ∫_0^x p·t² dt`,
+  `F([1, 2], [10, 100])` was `[1/3 * [10,100], 8/3 * [10,100]]`, and is now
+  `[10/3, 800/3]`, the values of `F(1, 10)` and `F(2, 100)`. `N()` gave a 2×2
+  matrix and now gives two numbers. With the limit of `p·t` as `t` approaches
+  `x`, the same call was `[[10,100], 2 * [10,100]]`, and is now `[10, 200]`.
+  Lists of different lengths are an `incompatible-dimensions` error. With one
+  list, `F(1, [10, 100])` was `1/3 * [10,100]` and is now `[10/3, 100/3]`.
+  `N()` reads a range at a bound, such as `Range(1, 3)`, as a list.
+
+- **A limit at a list of points is computed at each point.** The limit of
+  `sin(t)/t` at `[0, 1]` was `[NaN, sin(1)]`, and is now `[1, sin(1)]`. Where
+  the limit does not exist, the element stays unevaluated: for `1/t` at
+  `[0, 1]`, the first element was `~oo`.
+
 - **`isEqual()` of two sets compares the values of their elements.** An element
   that was not evaluated made two equal sets different:
   `ce.parse('\\{\\cos 0, 2\\}').isEqual(ce.parse('\\{1, 2\\}'))` was `false`,
