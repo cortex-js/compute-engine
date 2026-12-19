@@ -606,6 +606,20 @@ include allocation. Compilation and the first call are outside timing.
 generated later for a grid. The paired samples, small products and rotated
 neighbors serve as controls.
 
+## Epsil tridiagonal and heat solvers
+
+[The PDE benchmark](pde/README.md) compares current CE, a private IR-based
+allocation prototype and handwritten JS on ordinary arrays, with a fresh list
+per call. Run from the repository root. The timing modes require the box lock.
+The driver uses Node and, when installed, the macOS JavaScriptCore shell.
+
+```sh
+node benchmarks/pde/driver.mjs --check
+node benchmarks/pde/driver.mjs --dump
+node benchmarks/pde/driver.mjs --baseline
+node benchmarks/pde/driver.mjs
+```
+
 ## Tycho CPU heatmap sampling
 
 Run from the CE root with a trusted Tycho checkout (`TYCHO`, default
