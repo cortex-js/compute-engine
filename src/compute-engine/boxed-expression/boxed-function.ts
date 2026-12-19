@@ -38,6 +38,7 @@ import {
   inSerializationScope,
   isLibraryCall,
   isLibraryOperator,
+  callsLibraryReplacement,
   libraryFn,
   libraryFunction,
   markLibraryCall,
@@ -4980,7 +4981,8 @@ export class BoxedFunction
       return [num.abs(), denom.abs()];
     }
 
-    if (operator === 'Multiply')
+    // A call of a user function `Multiply` is not a product
+    if (operator === 'Multiply' && !callsLibraryReplacement(this, 'Multiply'))
       return new Product(this.engine, this.ops!).asNumeratorDenominator();
 
     if (operator === 'Add') {
@@ -5263,6 +5265,7 @@ export class BoxedFunction
     // most one factor can be negative
     if (
       this.operator === 'Multiply' &&
+      !callsLibraryReplacement(this, 'Multiply') &&
       (indexIsOdd ||
         this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
     ) {

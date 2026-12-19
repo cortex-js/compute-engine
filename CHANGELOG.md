@@ -65,6 +65,26 @@
 
 ### Resolved Issues
 
+- **After a program defines its own function `Multiply`, a product that the
+  arithmetic methods build is the library product** (CE-3437). With
+  `q = ce.parse("\\sqrt{2}x")` made before
+  `ce.assign("Multiply", ce.parse("(a, b) \\mapsto a + b"))`,
+  `q.add(q).subs({ x: 10 }).N()` gave `13.41` (`10 + 2 + √2`): the product
+  `2√2·x` was a call of the user function. It now gives `28.28`. The same
+  applies to the products of `add()`, `mul()`, `neg()` and `pow()`, and to
+  an exact radical number such as `2√2` boxed from its value. In such a
+  scope these products serialize as calls of the library operator
+  (`["Apply", ["Module", "Multiply"], …]`). A call `Multiply(2, 3)` that the
+  program writes is still a call of the user function: `neg()`, `pow()` and
+  `root()` keep it whole (`root()` split it into factors before), and
+  `mul()` and `add()` no longer pass the result to the user function a
+  second time (`Multiply(2, 3).mul(5)` with `(a, b) \mapsto a` gave `5` and
+  now gives `10`). An extension made with
+  `ce.declare("Multiply", …, { extend: true })` that changes a handler or a
+  flag is treated as a user function for the products that the methods
+  build, as it already was for `Divide`. A call of it that the program
+  writes stays a call of the extension.
+
 - **A pattern `["Subtract", "_a", "_b"]` matches `x - 2y` and `x - 3`**
   (CE-3427). `match()` puts such a pattern in canonical form,
   `["Add", "_a", ["Negate", "_b"]]`, and that form did not match a term with

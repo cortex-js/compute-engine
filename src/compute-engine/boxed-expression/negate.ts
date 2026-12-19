@@ -4,7 +4,11 @@ import type {
 } from '../global-types.js';
 import { isNumber, isFunction, isContinuationOperand } from './type-guards.js';
 import { sortAddTerms, sortProductOperands } from './order.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import {
+  callsLibraryReplacement,
+  isLibraryOperator,
+  libraryFn,
+} from '../library-shadowing.js';
 import {
   couldBeNumericTuple,
   hasAccessibleComponents,
@@ -145,8 +149,13 @@ export function negate(expr: Expression): Expression {
     }
 
     // Distribute over multiplication
-    // Negate(Multiply(a, b)) -> Multiply(Negate(a), b)
-    if (expr.operator === 'Multiply') return negateProduct(ce, expr.ops);
+    // Negate(Multiply(a, b)) -> Multiply(Negate(a), b). A call of a user
+    // function `Multiply` is not a product: it is negated whole.
+    if (
+      expr.operator === 'Multiply' &&
+      !callsLibraryReplacement(expr, 'Multiply')
+    )
+      return negateProduct(ce, expr.ops);
 
     // Distribute over division
     // Negate(Divide(a, b)) -> Divide(Negate(a), b)
@@ -226,7 +235,7 @@ export function negateProduct(
       }
     }
   }
-  if (done) return ce._fn('Multiply', sortProductOperands(result));
+  if (done) return libraryFn(ce, 'Multiply', sortProductOperands(result));
 
   // else If there is a literal number, negate it
   if (!done) {
@@ -240,7 +249,9 @@ export function negateProduct(
     }
   }
 
-  if (done) return ce._fn('Multiply', sortProductOperands(result));
+  if (done) return libraryFn(ce, 'Multiply', sortProductOperands(result));
 
-  return ce._fn('Negate', [ce._fn('Multiply', sortProductOperands([...args]))]);
+  return ce._fn('Negate', [
+    libraryFn(ce, 'Multiply', sortProductOperands([...args])),
+  ]);
 }

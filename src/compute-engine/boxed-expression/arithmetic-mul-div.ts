@@ -1393,7 +1393,7 @@ export class Product {
         return coef.isPositiveInfinity
           ? ce.NegativeInfinity
           : ce.PositiveInfinity;
-      return ce._fn('Multiply', [infinity, rest]);
+      return libraryFn(ce, 'Multiply', [infinity, rest]);
     }
 
     // If the coef is -1, temporarily set it to 1 (only an exact -1: a float
@@ -1507,7 +1507,7 @@ export class Product {
           coef.isPositiveInfinity ? ce.NegativeInfinity : ce.PositiveInfinity,
           ce.One,
         ];
-      return [ce._fn('Multiply', [infinity, rest]), ce.One];
+      return [libraryFn(ce, 'Multiply', [infinity, rest]), ce.One];
     }
 
     // If the coef is -1, temporarily set it to 1 (only an exact -1: a float
@@ -1670,7 +1670,7 @@ function termsAsExpression(
     const base =
       t.length <= 1
         ? t[0]
-        : ce._fn('Multiply', sortProductOperands(t, matrixContext));
+        : libraryFn(ce, 'Multiply', sortProductOperands(t, matrixContext));
     if (isOne(exponent)) return base;
     // Numeric rational powers may expose an exact coefficient plus a proper
     // radical (`2^(5/3) -> 2*2^(2/3)`). Route them through evaluation so
@@ -1685,7 +1685,7 @@ function termsAsExpression(
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
 
-  return ce._fn('Multiply', sortProductOperands(result, matrixContext));
+  return libraryFn(ce, 'Multiply', sortProductOperands(result, matrixContext));
 }
 
 /**
@@ -2739,7 +2739,7 @@ export function canonicalMultiply(
   if (ops.some(holdsKindValue))
     return ops.length === 1
       ? ops[0]
-      : ce._fn('Multiply', sortProductOperands(ops));
+      : libraryFn(ce, 'Multiply', sortProductOperands(ops));
 
   // Two or more tuples (points/vectors) have no implicit product (dot/cross);
   // reject `tuple · tuple` at canonicalization. Counted by tuple-ness
@@ -3104,7 +3104,7 @@ export function canonicalMultiply(
     return ys[0];
   }
 
-  return ce._fn('Multiply', sortProductOperands(ys));
+  return libraryFn(ce, 'Multiply', sortProductOperands(ys));
 }
 
 // Tensor-aware product ordering (matrix products are non-commutative) is
@@ -3486,7 +3486,7 @@ export function mul(...xs: ReadonlyArray<Expression>): Expression {
   // written (`walksImpureCollection()`). The `Multiply` evaluate handler
   // calls `mulFactoredArray()`, which walks it at each evaluation.
   if (xs.length > 1 && walksImpureCollection(xs))
-    return xs[0].engine.function('Multiply', xs);
+    return libraryFunction(xs[0].engine, 'Multiply', xs);
   return mulImpl(xs, true);
 }
 
@@ -3725,7 +3725,7 @@ function mulImpl(
     // `Multiply(0, 2.5, w)` keeps it. The zero itself is excluded from them: a
     // float zero is inexact too, and `0.0.mul(w)` was `0 · 0 · w`.
     if (held.length > 0)
-      return ce.function('Multiply', [
+      return libraryFunction(ce, 'Multiply', [
         zero,
         ...xs.filter((x) => x !== zero && isNumber(x) && !x.isExact),
         ...held,
@@ -4153,8 +4153,8 @@ function exactCoefficientOutOfRange(
     return undefined;
   const rest =
     op === 'Divide'
-      ? ce.function('Divide', [ce.One, x.ops[1]])
-      : ce.function('Multiply', x.ops.slice(1));
+      ? libraryFunction(ce, 'Divide', [ce.One, x.ops[1]])
+      : libraryFunction(ce, 'Multiply', x.ops.slice(1));
   return [nv.bignumReAt(ce.precision), rest];
 }
 
@@ -4202,7 +4202,7 @@ export function mulAroundNotationalProducts(
   const result = flattenKeepingNotationalProducts(factors, 'Multiply');
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
-  return ce._fn('Multiply', result);
+  return libraryFn(ce, 'Multiply', result);
 }
 
 export function mulN(...xs: ReadonlyArray<Expression>): Expression {
@@ -4694,7 +4694,7 @@ function mulTuples(
   if (!hasAccessibleComponents(tuple) || !isFunction(tuple)) {
     const factors = xs.filter((x) => !isLiteral(x, 1));
     if (factors.length === 1) return factors[0];
-    return ce._fn('Multiply', sortProductOperands(factors));
+    return libraryFn(ce, 'Multiply', sortProductOperands(factors));
   }
 
   // Combine the scalar factors (commutative). `scalars` is non-empty because
@@ -5044,7 +5044,7 @@ function mulTensors(
   for (const [i, x] of evaluated.entries()) {
     if (lazyRanks[i] !== undefined) {
       const list = lazyCollectionAsList(x);
-      if (list === undefined) return ce._fn('Multiply', xs);
+      if (list === undefined) return libraryFn(ce, 'Multiply', xs);
       // The list can hold absent cells, read as `NaN` as above.
       operands.push(absentCellsAsNaN(ce, list));
     } else if (knownMatrix && isLazyCollectionOfUnknownElements(x)) {
@@ -5064,7 +5064,7 @@ function mulTensors(
       // read as a vector, and is not broadcast either (that would change the
       // operation): the product stays unevaluated.
       const list = numericCollectionAsList(x);
-      if (list === undefined) return ce._fn('Multiply', xs);
+      if (list === undefined) return libraryFn(ce, 'Multiply', xs);
       x = list;
     }
     values.push(x);
@@ -5172,7 +5172,7 @@ function mulTensors(
         `${tensors[0].shape[0]} vs ${other.shape[0]}`
       );
     }
-    return ce._fn('Multiply', xs);
+    return libraryFn(ce, 'Multiply', xs);
   }
 
   // Combine the scalar factors (these are commutative). Through `multiply`,
@@ -5241,13 +5241,14 @@ function mulTensors(
       if (product.shape[0] !== nextTensor.shape[0])
         return (
           broadcastLengthMismatch(ce, [product, nextTensor]) ??
-          ce._fn('Multiply', xs)
+          libraryFn(ce, 'Multiply', xs)
         );
       // Pack both vector operands once for the element-wise fold. A pack
       // failure falls back to an inert product.
       const productTensor = packTensor(ce, product);
       const nextTensorPacked = packTensor(ce, nextTensor);
-      if (!productTensor || !nextTensorPacked) return ce._fn('Multiply', xs);
+      if (!productTensor || !nextTensorPacked)
+        return libraryFn(ce, 'Multiply', xs);
       if (i === 1) collectAbsentCells(product);
       collectAbsentCells(nextTensor);
       // Each element is a float when its own element of the list is a float
@@ -5302,7 +5303,7 @@ function mulTensors(
     // A partial fold that didn't reduce (e.g. a scalar dot-product result
     // followed by another matrix): stay inert.
     if (!next.isValid || next.operator === 'MatrixMultiply')
-      return ce._fn('Multiply', xs);
+      return libraryFn(ce, 'Multiply', xs);
     product = next;
     absentCells = undefined;
   }
@@ -5540,7 +5541,7 @@ function scaleTensor(
 
   // Pack once for the whole scaling. A pack failure leaves the scaling inert.
   const packed = packTensor(ce, tensor);
-  if (!packed) return ce._fn('Multiply', [scalar, tensor]);
+  if (!packed) return libraryFn(ce, 'Multiply', [scalar, tensor]);
   // Each element is a float when its own element of the list is a float
   // (`elementFloatMask()`).
   const floats = elementFloatMask(tensor, packed);
@@ -5589,5 +5590,5 @@ function scaleTensor(
           : multiply(scalar, x)
       )
     );
-  return ce._fn('Multiply', [scalar, tensor]);
+  return libraryFn(ce, 'Multiply', [scalar, tensor]);
 }

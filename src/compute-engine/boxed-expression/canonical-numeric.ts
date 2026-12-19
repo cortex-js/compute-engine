@@ -17,7 +17,10 @@ import { isExpression, isFunction, isNumber } from './type-guards.js';
 import { registerNumericCanonicalHandler } from './numeric-canonical-registry.js';
 import { readJuxtaposition } from './invisible-operator.js';
 import { productMayHaveMatrix } from './matrix-operand.js';
-import { shadowsLibraryNameInOperand } from '../library-shadowing.js';
+import {
+  shadowsLibraryNameInOperand,
+  withCallsBoundByName,
+} from '../library-shadowing.js';
 import { logOperandMayThread } from './logarithm.js';
 
 /**
@@ -404,7 +407,10 @@ export function canonicalNumericOperator(
 
   if (name === 'Add') return canonicalAdd(ce, ops);
   if (name === 'Negate') return canonicalNegate(ops[0]);
-  if (name === 'Multiply') return canonicalMultiply(ce, ops);
+  // The canonical form of a written call stays a call of the definition it
+  // is bound to, also an extension of the library `Multiply`
+  if (name === 'Multiply')
+    return withCallsBoundByName('Multiply', () => canonicalMultiply(ce, ops));
   if (name === 'Divide') {
     if (ops.length === 2)
       return canonicalDivide(...(ops as [Expression, Expression]));
