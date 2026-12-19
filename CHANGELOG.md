@@ -28,6 +28,12 @@
 
 ### Resolved Issues
 
+- **The error for a default value `missing` or `nothing` names forms that a
+  function definition accepts.** For `f(n: integer, start: list = missing)`, it
+  said to leave the parameter optional, which Epsil has no syntax for. It now
+  says to write a constant such as `0` or `[]`, or to define a second function
+  without the parameter.
+
 - **A function can read `x[1]`, call `norm(x)` and then replace an element of
   `x` when the parameter `x` has no type.** In Epsil, with
   `let a = norm(x) if x[1] >= 0 else 1` and then `replaceAt(x, 1, a)` in the

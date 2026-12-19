@@ -1555,7 +1555,7 @@ export function canonicalFunctionLiteralArguments(
       return ce.error(
         [
           'expected-a-literal-default',
-          `\`${name}\` is not a default value; leave the parameter optional instead`,
+          `\`${name}\` is not a default value; write a constant such as \`0\` or \`[]\`, or define a second function without this parameter`,
         ],
         x.toString()
       );
