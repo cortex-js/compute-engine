@@ -3274,6 +3274,10 @@ export function functionLowering(
         // A list of elements of no stated type: a flat list of numbers or
         // booleans, or a list of points, of the lengths that it states.
         const axis = cx.tuples.get(body);
+        // A declared number leaves its numeric lane open, never its
+        // shape. A point also has a numeric lane (CE-3457).
+        if (r === 'number' && !sig.inferredResult && axis === 0)
+          decline(literal, `a point returned by \`${e.operator}\` for a number`);
         // An unconstrained result lets the lowered body settle a list,
         // just as it settles a point. For example, p / norm(p)^2 with
         // p: any has the shape of the list bound to p. A number result

@@ -121,6 +121,11 @@
   compared with no rounding: `(1 + 10⁻⁴⁰, 2)` was equal to `(1, 2)`, and is now
   different.
 
+- **CE-3455, CE-3457** An element of a row produced by a comprehension
+  and a coordinate of a sum of lists or points can be indexed even when
+  the input element type is unknown. Compiled functions now decline a
+  point returned where a number was declared.
+
 - **`Solve` and `NSolve` give the error `read-before-initialization` when the
   equation reads a variable that a `let` declares without a value**, as `D` and
   `Integrate` do. In Epsil, after `let a: real`, `solve(u == a, u)` gave `[]`,

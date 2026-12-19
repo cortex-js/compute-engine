@@ -7752,11 +7752,24 @@ function canonicalLoopLike(
     // type comes from the collection. A body use that contradicts it is
     // an error (`bindIndexAuthoritatively`,
     // `library/utils.ts`).
-    ce._withoutFacts(() =>
-      bindFromElement(currentElementType(), (binding, type) =>
+    ce._withoutFacts(() => {
+      const element = currentElementType();
+      // A collection supplies the index even when its element type is
+      // unknown. A use such as x^2 cannot require that x be a scalar.
+      if (
+        (element === 'unknown' || element === 'any') &&
+        isSymbol(idxCanonical)
+      ) {
+        const def = bindScope.bindings.get(idxCanonical.symbol);
+        if (def && isValueDef(def) && def.value.type.isUnknown) {
+          def.value._fixedInitializationType = true;
+          def.value.inferredType = false;
+        }
+      }
+      bindFromElement(element, (binding, type) =>
         bindIndexAuthoritatively(ce, binding, type)
-      )
-    );
+      );
+    });
     // An optional GUARD, `Element(x, xs, cond)` — the three-operand indexing
     // set `Sum` and `Product` also take. It is canonicalized here, after the
     // index is declared, so its occurrences of the index bind to this loop's

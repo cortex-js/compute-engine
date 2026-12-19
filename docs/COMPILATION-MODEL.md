@@ -5064,6 +5064,11 @@ keeps the shape of today. `interval-js` and the `bigint` mode
 decline a record (user decision), and so does GLSL, but for a vector ("On
 GLSL" below).
 
+When the static type of a constructor argument leaves its shape open,
+lowering can prove the field declaration from the shape of the argument,
+as for a local. A numeric lane alone cannot prove a scalar shape. A point
+returned from a function declared to return `number` also declines.
+
 A list field whose length is not a constant has a carried length (approved
 by the user on 2026-11-27, plan
 `docs/plans/2026-11-27-records-objects-and-held-lengths.md`): the array of

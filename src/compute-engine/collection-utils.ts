@@ -4418,6 +4418,8 @@ export type PossiblyCollectionTypedOptions = {
  * list (`blockLocalTypeMayHoldList`)? A `Block` creates such a binding for a
  * `let` or for an assignment that introduces a local (`_blockLocal`).
  *
+ * An iteration variable can also have its type fixed to `unknown` by
+ * the collection that supplies its values (`canonicalLoopLike`).
  * A parameter of a function literal that the body assigns, with no type
  * annotation, is read as such a local too (`isAssignedParameter`): its type
  * is `unknown` for good (the canonical `Function`, `function-utils.ts`), and
@@ -4430,7 +4432,7 @@ export function isTopTypedBlockLocal(expr: Expression): boolean {
   if (!isSymbol(expr)) return false;
   const def = expr.valueDefinition;
   if (def === undefined) return false;
-  if (def._blockLocal === true)
+  if (def._blockLocal === true || def._fixedInitializationType)
     return blockLocalTypeMayHoldList(
       expr.type.type,
       def._fixedInitializationType === true

@@ -593,9 +593,9 @@ export type OperandStructure =
        * generic value, its type is simply not known yet: the handlers that
        * ask whether an operand may hold a list read it. */
       local?: boolean;
-      /** Present (`true`) beside `local` when the statement that gives the
-       * local its value has fixed its type. No use infers the type of such a
-       * local, so one typed `unknown` can hold a list. */
+      /** Present beside `local` when initialization has fixed its type,
+       * or alone for an iteration variable of unknown element type.
+       * A use cannot infer a scalar type for either binding. */
       settledLocal?: true;
       /** Present (`true`) when the symbol is a parameter of a function
        * literal, with no type annotation, that the body of the literal

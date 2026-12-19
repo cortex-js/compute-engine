@@ -397,7 +397,8 @@ type OperandStructureMirror =
    * `let` or a block-introducing assignment, still waiting for the statement
    * that gives it a value. Present only when true. `settledLocal`: that
    * statement has fixed the type of the local, so no use infers it. Present
-   * only when true, beside `local`. `assignedParameter`: the
+   * beside `local` or alone for an iteration variable of unknown element
+   * type. `assignedParameter`: the
    * symbol is a parameter of a function literal, with no type annotation,
    * that the body of the literal assigns. Present only when true.
    * `parameter`: the symbol is a parameter of a function literal. Present

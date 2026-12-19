@@ -504,8 +504,13 @@ number | tuple`: `f(x) + f(y)`, `2h(x) - 1`, and `2 · w` with
 `list<list<list<any> | number | tuple> | number | tuple>`. The type holds a
 point that comes through such an operand: if `f` returns `(1, 2)`,
 `f(x) + f(y)` is the point `(2, 4)`. `Sum` and `Product` over a list whose
-elements are typed `unknown` are typed `broadcastable<number>`. This is the rule
-that a use of an unknown symbol follows: the use requires a number of the
+elements are typed `unknown` are typed `broadcastable<number>`. When the
+elements already have the open form above, the reduction keeps the list
+and tuple alternatives and widens the scalar cells to `number`. The index of
+a comprehension over a `list<unknown>` gets its value from the list. A use
+in arithmetic cannot infer that it is scalar (CE-3455, CE-3457).
+
+Arithmetic on a free symbol of unknown type requires a number of the
 symbol. The result of a signature declared with the result `unknown` is
 computed from the body with a parameter declared `any` read as `unknown`, so
 the signature follows this rule too: with `g: (x: T) -> tuple<T, T>` and

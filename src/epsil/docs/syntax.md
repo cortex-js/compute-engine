@@ -615,6 +615,11 @@ collection may use an earlier binding:
 // ➔ [3]
 ```
 
+If the element type is unknown, the body can still operate on rows.
+For example, `[x^2 for x in s]` squares each entry of each row when
+`s` contains lists. You can index a row of the result, or a coordinate
+of a sum of rows, without declaring the row type.
+
 The binding is a name or a tuple destructuring pattern, with the same grammar
 as the `for` statement. The bound names are visible in the guard, in the later
 clauses and in the body, and nowhere outside the brackets. An element is kept

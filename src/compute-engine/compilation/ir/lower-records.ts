@@ -38,7 +38,12 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
-import { laneProves, listProves } from './declared-type.js';
+import {
+  laneProves,
+  listProves,
+  localProof,
+  loweredTypeOf,
+} from './declared-type.js';
 import { readVariantField } from './lower-variants.js';
 import { arrayCells } from './lower-arrays.js';
 import { inputType, tupleAxis, tupleOrInputType } from './lower-functions.js';
@@ -450,8 +455,9 @@ export function recordLowering(
       // A value of no stated type or of type `any` (a parameter that holds
       // the type of its argument, `held()` of `lower-functions.ts`): its
       // lane proves the field's type, in the function lowered for it.
-      const open = !isSubtype(op.type.type, d) && isUntyped(op.type.type);
-      if (!open && !isSubtype(op.type.type, d))
+      const proof = localProof(op.type.type, d);
+      const untyped = proof !== 'proven' && isUntyped(op.type.type);
+      if (!untyped && proof === 'incompatible')
         decline(
           op,
           `${what}: a value of type \`${engineTypeToString(op.type.type)}\`, which does not prove \`${engineTypeToString(d)}\``
@@ -459,7 +465,8 @@ export function recordLowering(
       // A list of a settled lane and no stated length (`list<real>`): the
       // field has the lane, and the length of the operand (`make()`); an
       // empty list is the empty list of the lane.
-      const list = open || opaque ? undefined : settledList(d, cx.wide);
+      const list =
+        proof !== 'proven' || opaque ? undefined : settledList(d, cx.wide);
       if (list !== undefined) {
         if (
           isFunction(op, 'List') &&
@@ -491,6 +498,16 @@ export function recordLowering(
       } finally {
         copied = outer;
       }
+      // A broadcast can leave the shape open. As for a local, keep
+      // every settled part of the static type when reading the shape.
+      if (!untyped && proof === 'open') {
+        const actual = loweredTypeOf(op.type.type, type(v), tuples.get(v));
+        if (actual === undefined || !isSubtype(actual, d))
+          decline(
+            op,
+            `${what}: the lowered value does not prove \`${engineTypeToString(d)}\``
+          );
+      }
       // The copy of a `mixed` opaque field (`field()`): the type of the
       // record it is read from, of the same field, proves it.
       if (opaque && type(v).opaque === 'mixed') {
@@ -501,7 +518,7 @@ export function recordLowering(
       // or its proven static type does (`IRType.proven`; CE-1923).
       const proven = type(v).proven;
       if (
-        open &&
+        untyped &&
         !laneProves(type(v), tuples.has(v), d) &&
         !listProves(type(v), tuples.has(v), d) &&
         !(proven !== undefined && isSubtype(proven, d))
