@@ -3043,7 +3043,10 @@ them of a run-time length, is such a list (with `P: list<integer>` at
 `[[5, 6], [2]]`; a literal whose rows all have constant lengths compiles as
 before), and so are `Join`, `ListJoin` and `Append` of such lists and rows
 (at `g = [[1, 2, 3], [4]]` and `n = 2`, `Append(g, Range(1, n))` gives
-`[[1, 2, 3], [4], [1, 2]]`) and a `Fold` from `List()` whose step gives one:
+`[[1, 2, 3], [4], [1, 2]]`; a literal operand of `Join` whose lists have
+constant lengths, equal, different or zero, gives its lists as rows:
+`Join(g, [[]])` gives `[[1, 2, 3], [4], []]`, #638) and a `Fold` from `List()`
+whose step gives one:
 `Fold((a, i) ↦ Join(a, [Range(1, i)]), [], Range(1, n))` at `n = 3` gives
 `[[1], [1, 2], [1, 2, 3]]`. A `Loop`, a `Reduce`
 and a `Fold` carry such a list, and a local that holds one can be written
@@ -4981,11 +4984,13 @@ arm is a list of lists of numbers (`if n < 0 { [] } else { [[1], [2]] }`, an
 input of type `list<list<integer>>`, or a `Map` whose rows are lists) is a list
 of no row on `javascript` (CE-2569). A literal whose rows have different
 lengths (`[[1, 2], [3]]`) in the other arm still declines. A literal of flat
-lists of numbers of different lengths in one arm (`[[], []]`,
-`[[1], [2, 3]]`), where the other arm is such a list of lists (an input of type
-`list<list<integer>>`), gives its lists as the rows (#638); a literal of rows
-of one length (`[[1, 2], [3, 4]]`) in that arm still declines ("arms of two
-types"). The value is read as
+lists of numbers in one arm, of one length or of different lengths
+(`[[1, 2], [3, 4]]`, `[[], []]`, `[[1], [2, 3]]`), where the other arm is a
+list of lists of run-time length (an input of type `list<list<integer>>`, a
+`Map` whose rows are lists), gives its lists as the rows (#638): with
+`m: list<list<integer>>` at `m = [[5], [6, 7]]`,
+`If(n < 1, [[1, 2], [3, 4]], m)` gives `[[1, 2], [3, 4]]` at `n = 0` and
+`[[5], [6, 7]]` at `n = 2`. The value is read as
 a list of lists of run-time length, so an operation on it as a matrix
 (`If(…) + 1`) declines. A function
 whose body is such a conditional, with a literal of rows of one length in the

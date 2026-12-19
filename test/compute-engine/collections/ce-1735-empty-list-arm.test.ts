@@ -162,19 +162,53 @@ describe('#638: lists that hold lists, with another list of run-time length', ()
         expect(f.run!({ n })).toEqual(evaluated(json, n));
     });
 
-  // The literal of empty lists beside a parameter of rows is of rows.
-  const rows = [
+  // Beside a parameter of rows, a literal of flat lists of numbers is of
+  // rows, whatever the lengths of its lists: as an arm of an `If` and as an
+  // operand of `Join`.
+  const withRows = (body: unknown) => [
     'Apply',
-    [
-      'Function',
-      ['If', ['Less', 'n', 1], ['List', ['List'], ['List']], 'm'],
-      ['Typed', 'm', "'list<list<integer>>'"],
-    ],
+    ['Function', body, ['Typed', 'm', "'list<list<integer>>'"]],
     ['List', ['List', 1], ['List', 2, 3]],
   ];
-  test.each([0, 2])('If(n < 1, List(List(), List()), m) at n = %i', (n) => {
-    const f = compile(ce.box(rows as never), strict);
+  const small = ['Less', 'n', 1];
+  const beside: [string, unknown][] = [
+    [
+      'If(n < 1, List(List(), List()), m)',
+      ['If', small, ['List', ['List'], ['List']], 'm'],
+    ],
+    [
+      'If(n < 1, List(List(1, 2), List(3, 4)), m)',
+      ['If', small, ['List', ['List', 1, 2], ['List', 3, 4]], 'm'],
+    ],
+    [
+      'If(n < 1, m, List(List(n, 2)))',
+      ['If', small, 'm', ['List', ['List', 'n', 2]]],
+    ],
+    ['Join(m, List(List()))', ['Join', 'm', ['List', ['List']]]],
+    [
+      'Join(List(List(1), List(2, n)), m)',
+      ['Join', ['List', ['List', 1], ['List', 2, 'n']], 'm'],
+    ],
+    [
+      'Join(m, List(List(), List()), m)',
+      ['Join', 'm', ['List', ['List'], ['List']], 'm'],
+    ],
+  ];
+  test.each(beside)('%s is the interpreted list', (_, body) => {
+    const json = withRows(body);
+    const f = compile(ce.box(json as never), strict);
     expect(f.success).toBe(true);
-    expect(f.run!({ n })).toEqual(evaluated(rows, n));
+    for (const n of [0, 2]) expect(f.run!({ n })).toEqual(evaluated(json, n));
+  });
+
+  // A literal that is not of flat lists of numbers is not of rows.
+  test.each([
+    ['a number and a list', ['List', 1, ['List']]],
+    ['a list of strings', ['List', ['List', "'a'"], ['List']]],
+    ['a point', ['List', ['Tuple', 1, 2]]],
+  ])('Join of rows and a literal of %s declines', (_, literal) => {
+    expect(() =>
+      compile(ce.box(withRows(['Join', 'm', literal]) as never), strict)
+    ).toThrow(/not a list of lists of numbers/);
   });
 });

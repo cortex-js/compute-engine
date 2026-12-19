@@ -1336,7 +1336,9 @@ lane, `[a, b]`); a literal whose rows all have constant lengths keeps its list
 of rank 2 or its record of lists ("Records"). `Join` and `ListJoin` of lists of
 lists, one of them of the lane, are the rows of the operands in order
 (`rowsJoin()`, the operation `rows.join`, `[...$0, ...$1]`), a list of rank 2 of
-numbers read as its rows (a `rows.build` of them); `Append(a, r_1, …)` of such a
+numbers read as its rows (a `rows.build` of them) and a literal that is a record
+of flat lists of numbers (`[[]]`, `[[1], [2, 3]]`) as the `list` instruction of
+them (`besideRows()`, #638); `Append(a, r_1, …)` of such a
 list `a` and flat lists is `a` joined with the literal of the `r_i`. A `Reduce`
 or a `Fold` from `List()` whose static type is a list of lists of numbers first
 tries an accumulator of the lane from an empty list of rows, the lane of its
@@ -2029,7 +2031,10 @@ and interval modes: the empty list is the list of no row (`rowsList()`), and the
 list of rank 2 is its rows (`asRows()`; CE-2569,
 `If(n < 0, List(), [[1], [2]])`). A literal of rows of different constant
 lengths (`[[1, 2], [3]]`) is a record of lists, not a list of rank 2, and still
-declines. The joined value has no row length, so a reader of a matrix
+declines beside an empty list. Beside a value of the lane `rows`, a list of
+rank 2 is its rows and such a literal gives its lists as the rows
+(`besideRows()` of `lower-lists.ts`; #638, `If(n < 1, [[1, 2], [3, 4]], m)`
+with `m: list<list<integer>>`). The joined value has no row length, so a reader of a matrix
 (`If(…) + 1`) declines; a user function whose result type the engine infers from
 such a body (`list<vector<integer^1>>`) reads its body as a matrix and declines,
 and one declared `list<list<integer>>` compiles. On GLSL and in the interval

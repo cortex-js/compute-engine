@@ -139,6 +139,15 @@
   `list<list<integer>>` parameter) declined the same way, and now takes the
   lists of the literal as rows.
 
+- **A literal of lists of numbers compiles beside a list of lists of run-time
+  length on JavaScript** (#638). With `g: list<list<integer>>`,
+  `If(n < 1, List(List(1, 2), List(3, 4)), g)` declined with "arms of two
+  types", and `Join(g, List(List()))` and `Join(g, List(List(1), List(2, 3)))`
+  declined with "an operand of `Join` of a list of lists of run-time length
+  that is not a list of lists of numbers". They now compile and give what
+  `evaluate()` gives: at `g = [[5], [6, 7]]`, `[[5], [6, 7], []]` for the first
+  `Join`.
+
 - **A function that copies a variable into a local follows a new declaration of
   the variable** (CE-3549). In a session, after `let x = 3` and
   `function g() { let a = x; a }`, a later program with `let x = [1, 2]`,

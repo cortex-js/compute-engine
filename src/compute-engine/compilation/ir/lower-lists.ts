@@ -1788,6 +1788,32 @@ export function listLowering(
     return out;
   };
 
+  /** The lists of the `List` literal `v` of flat lists of reals or integers
+   *  that is a record of them (rows of different constant lengths, or of no
+   *  element: `[[1], [2, 3]]`, `[[]]`); `undefined` for another value. */
+  const literalRows = (v: V): readonly V[] | undefined => {
+    const elements =
+      type(v).lane === 'record' && !cx.tuples.has(v)
+        ? cx.knownElements.get(v)
+        : undefined;
+    return elements?.every(
+      (m) =>
+        type(m).shape.length === 1 &&
+        !cx.tuples.has(m) &&
+        (type(m).lane === 'integer' || type(m).lane === 'real')
+    )
+      ? elements
+      : undefined;
+  };
+
+  /** The value `v` beside a value of the lane `rows` (an arm of a
+   *  conditional, an operand of `Join`; #638): `asRows()` of it, or the
+   *  lists of such a literal as rows; `undefined` for another value. */
+  const besideRows = (e: Fn, v: V): V | undefined => {
+    const rows = literalRows(v);
+    return rows === undefined ? asRows(e, v) : rowsList(e, [...rows]);
+  };
+
   /** The value `v` at a parameter of a matrix type of no stated dimensions
    *  (`isFreeMatrix()` of `lower-functions.ts`), whose rows must have one
    *  length: a value of the lane `rows` with that fact (`rowWidths`) is
@@ -1857,7 +1883,7 @@ export function listLowering(
           return undefined;
         const rows: V[] = [];
         for (const [i, v] of vs.entries()) {
-          const x = asRows(e, v);
+          const x = besideRows(e, v);
           if (x === undefined) {
             refused = [
               e.ops[i],
@@ -5799,6 +5825,8 @@ export function listLowering(
     rowsArgument,
     isRowsArgument,
     asRows,
+    literalRows,
+    besideRows,
     matrixRows,
     joinLists,
     isIterate,
