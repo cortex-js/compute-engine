@@ -140,6 +140,20 @@ describe('CE-3437: a product built after a user Multiply is defined', () => {
     ).toEqual(-6);
   });
 
+  test('a product of a list with a cell that embeds an error does not call the user Multiply', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.assign('Multiply', () => {
+      calls += 1;
+      return ce.number(77);
+    });
+    const cell = ['If', ['Less', 0, 'x'], ['Error', "'bad'"], 0];
+    const p = ce.number(2).mul(ce.box(['List', cell, 1] as any));
+    for (const v of [p.evaluate(), p.N(), await p.evaluateAsync()])
+      expect(v.toString()).toMatch(/^\[Error\("bad"\),2\]$/);
+    expect(calls).toBe(0);
+  });
+
   test('without a user Multiply, the product is not changed', () => {
     const ce = new ComputeEngine();
     const q = ce.parse('\\sqrt{2}x');

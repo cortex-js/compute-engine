@@ -90,6 +90,73 @@
 
 ### Resolved Issues
 
+- **A sum with an element of a list of unknown type is not typed as a
+  number.** With `d(a) := a[1] + 1`, the type of `x ↦ d([x, x])` was
+  `(x: unknown) -> number`, but `d([[1, 2], [3, 4]])` is the list `[2, 3]`. It
+  is now `(x: unknown) -> any`, as for `d(a) := a[1] + a[2]`. A symbol of
+  unknown type is still read as a number: the type of `x + 1` is `number`.
+
+- **A read of several positions of a finite filter takes its elements from
+  one walk again.** For a filter whose predicate draws a random number and
+  calls host code that states no purity, `At(xs, [2, 1, 3])` walked the filter
+  once for each position, so the elements could come from different walks
+  and the host code ran again for each one. It now reads every position from
+  one walk, and after the memo refuses a complete walk of the filter, a later
+  read walks it only up to the largest position it reads.
+
+- **Compiled code declines a local declared `real`, `integer`, `boolean` or
+  `complex` whose value is a tuple, a record or a union.** The interpreter
+  reports `incompatible-type` for such a value; compiled code bound it.
+
+- **After a program defines its own function `Add`, `Negate`, `Power`, `Sqrt`
+  or `Root`, a sum, negation, power or root that the arithmetic methods build
+  is the library operator** (CE-3559). With `q = ce.parse("x+1")` made before
+  `ce.assign("Add", ce.parse("(a, b) \\mapsto a b"))`,
+  `q.add(ce.parse("y")).subs({ x: 10, y: 5 }).N()` gave `NaN`: the sum was a
+  call of the user function with three arguments. It now gives `16`. The same
+  applies to `neg()`, `pow()`, `sqrt()` and `root()`, and to the canonical
+  forms that they make. In such a scope these calls serialize as calls of the
+  library operator (`["Apply", ["Module", "Add"], …]`). A call `Add(2, x)` or
+  `Negate(x)` that the program writes is still a call of the user function,
+  and `add()`, `neg()` and `root()` read it as one value (they read its
+  operands as terms or factors before). The engine code outside the arithmetic methods (for example
+  the derivative table) can still build a call of the user function: CE-3599.
+
+- **The `evaluate` of `expr.operatorDefinition` is typed with `inherited`**
+  (#716, #717, contributed by [enumeratio](https://github.com/enumeratio)). The
+  `options` of `ce.box(["Gamma", "x"]).operatorDefinition.evaluate` had no
+  `inherited` or `inheritedAsync`, so a handler typed from it could not read
+  `options.inherited` (#712) without a cast. They now have the type of
+  `EvaluateHandlerOptions`, as for a declared `evaluate`.
+
+- **`ReplaceAt` with an empty list as the replacement compiles to
+  JavaScript** (#638, #718, contributed by
+  [enumeratio](https://github.com/enumeratio)).
+  `ReplaceAt(List(1, 0, 0), 2, List())` and, with `L: list<integer>`,
+  `ReplaceAt(L, i, List())` were declined with "a replacement of unknown
+  representation". They now compile and give what `evaluate()` gives:
+  `[1, [], 0]` for the first.
+
+- **A list literal of elements of two types compiles beside a list of
+  run-time length on JavaScript** (#638, #719, contributed by
+  [enumeratio](https://github.com/enumeratio)).
+  `Join(List(1, List()), Range(1, n))` declined with "arms of two types" where
+  the interpreter's value at `n = 2` is `[1, [], 1, 2]`; the elements of the
+  literal are now elements of the join. An `If` with a literal of flat lists of
+  numbers of different lengths in one arm (`List(List(), List())`,
+  `List(List(1), List(2, 3))`) and a list of lists in the other (a
+  `list<list<integer>>` parameter) declined the same way, and now takes the
+  lists of the literal as rows.
+
+- **A literal of lists of numbers compiles beside a list of lists of run-time
+  length on JavaScript** (#638). With `g: list<list<integer>>`,
+  `If(n < 1, List(List(1, 2), List(3, 4)), g)` declined with "arms of two
+  types", and `Join(g, List(List()))` and `Join(g, List(List(1), List(2, 3)))`
+  declined with "an operand of `Join` of a list of lists of run-time length
+  that is not a list of lists of numbers". They now compile and give what
+  `evaluate()` gives: at `g = [[5], [6, 7]]`, `[[5], [6, 7], []]` for the first
+  `Join`.
+
 - **A function that copies a variable into a local follows a new declaration of
   the variable** (CE-3549). In a session, after `let x = 3` and
   `function g() { let a = x; a }`, a later program with `let x = [1, 2]`,
@@ -125,15 +192,12 @@
   singular matrix. This case is not yet an error: CE-3553 stays open for that
   decision.
 
-- **A lazy collection whose element holds the collection itself is an error, not
-  a hang** (CE-3507). In Epsil, after `function f(x) { x + v }`, `let v: any`
-  and `v = map(f, 1..oo)`, the read `v[1]` never finished, and is now the error
-  `read-before-initialization`. The same applies when the read of `v` is in a
-  `let` function that calls itself, in a collection that a tuple holds, or in a
-  call `v(x)`. An element that reads `v[x - 1]` or `length(v)` still gives its
-  value. An element that is `v` itself is the error too: with
-  `function f(x) { if x == 1 { v } else { x } }`, `v[1][2]` gave `2` and is now
-  the error.
+- **Expanding a recursive lazy collection stops at the recursion limit**
+  (CE-3507, CE-3591). In Epsil, after `function f(x) { x + v }`, `let v: any`
+  and `v = map(f, 1..oo)`, displaying `v[1]` used to hang, even if `v` had
+  a previous value. It now reports `recursion-depth-exceeded`. A read that
+  finishes still works. With `function f(x) { if x == 1 { v } else { x } }`,
+  `v[1][2]` gives `2`.
 
 ## 0.229.0 _2026-12-19_
 

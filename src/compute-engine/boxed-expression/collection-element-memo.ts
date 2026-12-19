@@ -230,7 +230,7 @@ interface ElementMemoCache {
 const elementMemoCaches = new WeakMap<Expression, ElementMemoCache>();
 
 /** The impure instances whose complete walk the memo refused
- * (`impureElementFromCompleteWalk()`), with the stamps that validate the
+ * (`impureCompleteWalk()`), with the stamps that validate the
  * refusal, the same as those of a cache entry. The memo refuses a walk for
  * its content: an element that holds a mutable object, more elements than
  * `ELEMENT_MEMO_CAP`, an element function that also runs host code that
@@ -2582,12 +2582,29 @@ export function elementMemoComputeCell(
  *   again.
  *
  * Answers `undefined`, with no element computed, for an index past the end
- * of the kept walk: the walk is complete, so there is no such element.
+ * of the kept walk: the walk is complete, so there is no such element. That
+ * answer depends on the walk too, so it also records the object stamps of
+ * the walk.
  */
 function impureElementFromCompleteWalk(
   expr: Expression,
   index: number
 ): Expression | undefined | null {
+  const elements = impureCompleteWalk(expr);
+  if (elements === null) return null;
+  if (index > elements.length) return undefined;
+  return elements[index - 1];
+}
+
+/**
+ * The elements of the complete walk of the impure instance `expr` that the
+ * memo keeps, making that walk when the memo holds none, or `null` when no
+ * complete walk is kept: the cases and the refusal record of
+ * `impureElementFromCompleteWalk()`, which reads its element from these.
+ */
+export function impureCompleteWalk(
+  expr: Expression
+): ReadonlyArray<Expression> | null {
   if (expr.isFiniteCollection !== true || !elementMemoCanKeep(expr))
     return null;
   if (refusedWalkIsRecorded(expr)) return null;
@@ -2625,13 +2642,12 @@ function impureElementFromCompleteWalk(
     if (guard.moved('sequenceStop')) return null;
     return recordRefusedWalk(expr);
   }
-  if (index > kept.elements.length) return undefined;
   mergeObjectDeps(kept.objectDeps);
-  return kept.elements[index - 1];
+  return kept.elements;
 }
 
 /** Record that the memo refused the complete walk of `expr` that
- * `impureElementFromCompleteWalk()` made, validated as a cache entry is
+ * `impureCompleteWalk()` made, validated as a cache entry is
  * (`validEntryOf()`), and answer `null` for that caller. No record is made
  * when the dependencies of the instance cannot be followed: the next read
  * then makes no walk either (`elementMemoCanKeep()`). `records` is

@@ -405,10 +405,12 @@ export function canonicalNumericOperator(
   if (!ops.every((x) => x.isValid))
     return ce._fn(name, ops, { metadata, canonical: true });
 
-  if (name === 'Add') return canonicalAdd(ce, ops);
-  if (name === 'Negate') return canonicalNegate(ops[0]);
   // The canonical form of a written call stays a call of the definition it
-  // is bound to, also an extension of the library `Multiply`
+  // is bound to, also an extension of the library operator
+  if (name === 'Add')
+    return withCallsBoundByName('Add', () => canonicalAdd(ce, ops));
+  if (name === 'Negate')
+    return withCallsBoundByName('Negate', () => canonicalNegate(ops[0]));
   if (name === 'Multiply')
     return withCallsBoundByName('Multiply', () => canonicalMultiply(ce, ops));
   if (name === 'Divide') {
@@ -418,9 +420,12 @@ export function canonicalNumericOperator(
   }
   if (name === 'Exp') return canonicalPower(ce.E, ops[0]);
   if (name === 'Square') return canonicalPower(ops[0], ce.number(2));
-  if (name === 'Power') return canonicalPower(ops[0], ops[1]);
-  if (name === 'Root') return canonicalRoot(ops[0], ops[1]);
-  if (name === 'Sqrt') return canonicalRoot(ops[0], 2);
+  if (name === 'Power')
+    return withCallsBoundByName('Power', () => canonicalPower(ops[0], ops[1]));
+  if (name === 'Root')
+    return withCallsBoundByName('Root', () => canonicalRoot(ops[0], ops[1]));
+  if (name === 'Sqrt')
+    return withCallsBoundByName('Sqrt', () => canonicalRoot(ops[0], 2));
 
   // Ln or Log
   if (ops.length > 0) {

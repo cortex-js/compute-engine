@@ -71,7 +71,7 @@ import {
 } from '../effects-registry.js';
 import {
   elementMemoAt,
-  elementMemoCanKeep,
+  impureCompleteWalk,
   memoDepsStillValid,
   snapshotMemoDeps,
 } from '../boxed-expression/collection-element-memo.js';
@@ -21275,12 +21275,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // count of `map(bump, filter(xs, p))` applies only `p`, and its
           // `at()` applies `bump` to the element it reads only.
           // An instance that is finite and whose element memo can keep its
-          // walk (`elementMemoCanKeep()`) is not read this way: its `at()`
-          // reads one complete walk that the memo keeps, so every read by
-          // position gives an element of the same draw set
-          // (`docs/RANDOMNESS-MODEL.md` §6). The walk here stops at the
-          // largest position, and the memo keeps no partial walk of an
-          // impure instance, so each read would draw again.
+          // walk (`elementMemoCanKeep()`) is read from the complete walk that
+          // the memo keeps, made by `impureCompleteWalk()` when the memo holds
+          // none: the memo keeps no partial walk of an impure instance, and
+          // the complete walk serves every later read and walk, so each read
+          // by position gives an element of the same draw set
+          // (`docs/RANDOMNESS-MODEL.md` §6). When no complete walk is kept
+          // (the memo refused it, which is recorded so that the next read
+          // does not walk to the end again, or the walk stopped at the
+          // iteration limit), the gather reads its elements from one walk to
+          // the largest position, where one `at()` for each position would
+          // walk again for each.
           //
           // A position that the walk does not give is outside the collection,
           // and the walk then gave every element: `walked` keeps their count
@@ -21295,11 +21300,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             key === undefined &&
             !apartComprehension &&
             impureCountIsReadByWalk(expr) &&
-            countWalkEvaluatesElements(expr) &&
-            !(expr.isFiniteCollection === true && elementMemoCanKeep(expr));
+            countWalkEvaluatesElements(expr);
           const gatherByOneWalk = (positions: ReadonlySet<number>) => {
             if (!walkCounts)
               return impureComprehensionElementsAt(expr, positions);
+            let last = 0;
+            for (const k of positions) if (k > last) last = k;
+            const kept = last > 0 ? impureCompleteWalk(expr) : null;
+            if (kept !== null) {
+              // A short walk of a source that cannot be enumerated now is
+              // not a listing, as in `impureComprehensionElementsAt()`.
+              if (kept.length < last && expr.isEnumerableCollection !== true)
+                return undefined;
+              const found = new Map<number, Expression>();
+              for (const k of positions)
+                if (k <= kept.length) found.set(k, kept[k - 1]);
+              if (kept.length < last)
+                walked = {
+                  count: kept.length,
+                  first: kept.slice(0, MAX_ABSENCE_MARKER_PROBE),
+                };
+              return found;
+            }
             const seen: WalkedElements = { count: 0, first: [] };
             const found = impureComprehensionElementsAt(
               expr,
@@ -21313,8 +21335,6 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             // The walk gave every element only when it ended before the
             // largest position. A walk that stopped there, or that did not
             // start (`[[0]]`), is not a listing.
-            let last = 0;
-            for (const k of positions) if (k > last) last = k;
             if (seen.count < last) walked = seen;
             return found;
           };

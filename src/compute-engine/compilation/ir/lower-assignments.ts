@@ -566,6 +566,18 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     );
   };
 
+  /** Whether `x` is a list of no element, whatever builds it: the array
+   *  `[]`, as the interpreter's `List()` (the replacement `List()` of
+   *  `ReplaceAt` is a build of no element, not a `list`). */
+  const hasNoElements = (x: V): boolean => {
+    const [n] = type(x).shape;
+    return (
+      type(x).shape.length === 1 &&
+      n !== undefined &&
+      (typeof n === 'number' ? n : constant(n.v)) === 0
+    );
+  };
+
   /** The list `l` with its element at the index `index` replaced by the
    *  value `make(old)`, where `old()` reads the element that it replaces
    *  (`replaceAt()`; `AddTo(At(L, i), v)` of a list local written whole,
@@ -631,7 +643,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         if (
           e.operator !== 'ReplaceAt' ||
           tuples.has(x) ||
-          (type(x).shape.length > 0 && b.producers.get(x)?.k !== 'list')
+          (type(x).shape.length > 0 &&
+            b.producers.get(x)?.k !== 'list' &&
+            !hasNoElements(x))
         )
           decline(e, 'a replacement of unknown representation');
         return x;

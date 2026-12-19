@@ -538,6 +538,20 @@ describe('A LOCAL OF A SCALAR TYPE OVER A LOCAL OF NO KNOWN TYPE (CE-3348)', () 
       expect((compile(e) as any).success).toBe(false);
     }
   );
+
+  test.each<[string, MathJsonExpression]>([
+    ['real', ['Tuple', 1, "'x'"]],
+    ['integer', ['Tuple', 1, "'x'"]],
+    ['boolean', ['Tuple', 'True', "'x'"]],
+  ])(
+    'a tuple declines for a local declared %s, as the interpreter refuses it',
+    (type, element) => {
+      const ce = new ComputeEngine();
+      const e = ce.box(program(element, type, 'a'));
+      expect(e.evaluate().toString()).toContain('incompatible-type');
+      expect((compile(e) as any).success).toBe(false);
+    }
+  );
 });
 
 describe('A STATED TYPE THAT THE VALUE SATISFIES (CE-2726)', () => {

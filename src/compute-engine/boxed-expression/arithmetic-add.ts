@@ -72,7 +72,11 @@ import {
   isAbsentScalarTerm,
   MAX_SIZE_EAGER_COLLECTION,
 } from '../collection-utils.js';
-import { libraryFn, libraryFunction } from '../library-shadowing.js';
+import {
+  callsLibraryReplacement,
+  libraryFn,
+  libraryFunction,
+} from '../library-shadowing.js';
 import { machinePairBroadcast } from './machine-broadcast.js';
 
 import type { NumericValue } from '../numeric-value/types.js';
@@ -150,7 +154,7 @@ export function canonicalAdd(
   if (ops.some((x) => hasAdditiveContinuation(x))) {
     const terms: Expression[] = [];
     for (const op of ops) additiveTerms(op, false, terms);
-    return ce._fn('Add', terms);
+    return libraryFn(ce, 'Add', terms);
   }
 
   // Make canonical, flatten, and lift nested expressions (associative)
@@ -160,13 +164,14 @@ export function canonicalAdd(
   // (e.g. `x + (1 + 2 + … + n)`); if a placeholder surfaced, stay inert and
   // skip the fold/sort below. (Operand order for the nested case is not
   // guaranteed to match the source.)
-  if (ops.some((x) => isContinuationOperand(x))) return ce._fn('Add', ops);
+  if (ops.some((x) => isContinuationOperand(x)))
+    return libraryFn(ce, 'Add', ops);
 
   // A sum with a residue class is only flattened and sorted: only the residue
   // rules of the evaluate handler know its ring. The folds below would read
   // `c + ∞` as `∞` (see `holdsKindValue()`).
   if (ops.some(holdsKindValue))
-    return ops.length === 1 ? ops[0] : ce._fn('Add', sortAddTerms(ops));
+    return ops.length === 1 ? ops[0] : libraryFn(ce, 'Add', sortAddTerms(ops));
 
   // A numeric tuple (point/vector in ℝⁿ) cannot be added to a scalar. Reject
   // `scalar + tuple` at canonicalization when provable: some operand is a
@@ -405,8 +410,9 @@ export function canonicalAdd(
 
   if (xs.length === 1) return lone(xs[0]);
 
-  // Commutative: sort
-  return ce._fn('Add', sortAddTerms(xs));
+  // Commutative: sort. The sum is a call of the library `Add`, also in a
+  // scope where a user function `Add` shadows it (`libraryFn()`).
+  return libraryFn(ce, 'Add', sortAddTerms(xs));
 }
 
 /**
@@ -756,7 +762,7 @@ export function add(...xs: ReadonlyArray<Expression>): Expression {
   // (`walksImpureCollection()`). The `Add` evaluate handler calls
   // `addArray()`, which walks it at each evaluation.
   if (xs.length > 1 && walksImpureCollection(xs))
-    return xs[0].engine.function('Add', xs);
+    return libraryFunction(xs[0].engine, 'Add', xs);
   return addArray(xs);
 }
 
@@ -769,12 +775,14 @@ export function add(...xs: ReadonlyArray<Expression>): Expression {
  */
 export function addArray(xs: ReadonlyArray<Expression>): Expression {
   console.assert(xs.length > 0);
-  if (xs.some(isInvalidNonCollection)) return xs[0].engine._fn('Add', xs);
+  if (xs.some(isInvalidNonCollection))
+    return libraryFn(xs[0].engine, 'Add', xs);
 
   // Ellipsis fold barrier: a direct `ContinuationPlaceholder` operand makes
   // this a notational sum; stay inert (do not fold via `Terms`).
   if (xs.some((x) => isContinuationOperand(x)))
-    return xs[0].engine._fn(
+    return libraryFn(
+      xs[0].engine,
       'Add',
       xs.map((x) => x.canonical)
     );
@@ -897,11 +905,13 @@ export function addNEvaluated(
   numeric?: ReadonlyArray<boolean>
 ): Expression {
   console.assert(xs.length > 0);
-  if (xs.some(isInvalidNonCollection)) return xs[0].engine._fn('Add', xs);
+  if (xs.some(isInvalidNonCollection))
+    return libraryFn(xs[0].engine, 'Add', xs);
 
   // Ellipsis fold barrier: stay inert for a notational sum.
   if (xs.some((x) => isContinuationOperand(x)))
-    return xs[0].engine._fn(
+    return libraryFn(
+      xs[0].engine,
       'Add',
       xs.map((x) => x.canonical)
     );
@@ -1087,7 +1097,7 @@ function addTuples(
   // Compute now only when every tuple exposes its components; otherwise stay
   // symbolic (e.g. `z + (1,2)` with `z` a tuple-typed symbol).
   if (!ops.every((x) => hasAccessibleComponents(x) && isFunction(x)))
-    return ce._fn('Add', ops);
+    return libraryFn(ce, 'Add', ops);
 
   const n = isFunction(ops[0]) ? ops[0].nops : 0;
   const components: Expression[] = [];
@@ -1281,6 +1291,15 @@ function addTensors(
   return build(0);
 }
 
+/**
+ * True when `x` is a sum whose terms the sum of `Terms` can read: a call
+ * `Add(…)` that is not a call of a user function `Add`
+ * (`callsLibraryReplacement()`). A call of a user `Add` is one term.
+ */
+function isLibrarySum(x: Expression): x is Expression & { ops: Expression[] } {
+  return isFunction(x, 'Add') && !callsLibraryReplacement(x, 'Add');
+}
+
 //
 // Terms class — represents a sum of terms with coefficients
 //
@@ -1373,7 +1392,7 @@ export class Terms {
         coef.isNegativeInfinity ||
         coef.isComplexInfinity ||
         coef.isNaN;
-      if (isFunction(rest, 'Add') && !notFinite) {
+      if (isLibrarySum(rest) && !notFinite) {
         for (const x of rest.ops) if (addTerm(x, coef)) return true;
         return false;
       }
@@ -1478,7 +1497,7 @@ export class Terms {
     // A sum with a coefficient that is not finite is kept whole:
     // `−∞·(x + 1)` is `+∞` at `x = −2`, where `−∞·x − ∞` is `∞ − ∞`.
     if (
-      isFunction(term, 'Add') &&
+      isLibrarySum(term) &&
       !(
         coef.isPositiveInfinity ||
         coef.isNegativeInfinity ||
@@ -1493,7 +1512,10 @@ export class Terms {
       return;
     }
 
-    if (isFunction(term, 'Negate')) {
+    if (
+      isFunction(term, 'Negate') &&
+      !callsLibraryReplacement(term, 'Negate')
+    ) {
       this._add(coef.neg(), term.op1);
       return;
     }

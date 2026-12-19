@@ -1,3 +1,4 @@
+import { recursionLimitError } from '../engine-runtime-state.js';
 import type {
   Expression,
   EvaluateOptions,
@@ -62,6 +63,25 @@ import {
  * work of the whole snapshot is bounded by `max`.
  */
 export type SnapshotBudget = { used: number; max: number };
+
+/**
+ * Count the views on the way to a nested element. In `x + v`, where
+ * `v = map(f, 1..oo)` and `f(x) = x + v`, each element adds another
+ * Map over the same source. Reading it runs the whole chain again.
+ * The callbacks return before we expand the element, so their ordinary
+ * recursion check never sees this nesting (CE-3507, CE-3591).
+ */
+export function listingDepth(view: Expression, depth: number): number {
+  if (depth === 0) return 1;
+  // Keep the native stack bounded even when user recursion is unlimited.
+  const limit = Math.min(view.engine.recursionLimit, 256);
+  while (isFunction(view, 'Map') && isFunction(view.op2, 'Map')) {
+    if (++depth >= limit) throw recursionLimitError();
+    view = view.op2;
+  }
+  if (depth >= limit) throw recursionLimitError();
+  return depth + 1;
+}
 
 /**
  * True when the `count` of the collection `x` is known without a walk of its
@@ -525,7 +545,8 @@ export function listedElement(
   budget: SnapshotBudget,
   allowImpure = true,
   admitKeyed = false,
-  admitRange = false
+  admitRange = false,
+  depth = 0
 ): Expression {
   if (!x.isValid || !x.isLazyCollection) return x;
   if (isFunction(x, 'Which') || isFunction(x, 'If')) return x;
@@ -543,6 +564,7 @@ export function listedElement(
   // `evaluateAsync` handler stays lazy: the walk below is synchronous and
   // would store the applications unevaluated (`holdsAsyncOnlyOperator`).
   if (holdsAsyncOnlyOperator(x)) return x;
+
   const elements: Expression[] = [];
   let isSet = false;
   let isKeyed = false;
@@ -582,6 +604,7 @@ export function listedElement(
     // not in the list, when `leavesOutUndecidedElements(x)`. Only the steps
     // of the walk of `x` are measured: a child that stays a view keeps its
     // place.
+    const childDepth = listingDepth(x, depth);
     const complete = withUndecidedElements(() => {
       let walks = incompleteWalkCount();
       let leavesOut: boolean | undefined;
@@ -596,7 +619,10 @@ export function listedElement(
           budget.used += 1;
         }
         elements.push(
-          listedElement(ce, y, budget, allowImpure && reserved !== undefined)
+          listedElement(
+            ce, y, budget, allowImpure && reserved !== undefined,
+            false, false, childDepth
+          )
         );
         walks = incompleteWalkCount();
       }

@@ -7857,6 +7857,9 @@ function lowerOnce(
       // literal, a build; CE-2569): both of the lane `rows`, the empty list
       // as a value of no row, on a target with run-time lengths.
       if (t === undefined && options.runtimeLengths && !interval && !bigint) {
+        // A literal of lists (`List(List(), List())`) is a record of its
+        // lists; as an arm beside rows, its lists are the rows
+        // (`literalRows()`).
         const rows = (v: V) =>
           type(v).lane === 'rows'
             ? rowsElements.has(v)
@@ -7867,11 +7870,16 @@ function lowerOnce(
           b.reopen(r, () =>
             emptyLists.has(v)
               ? lists.rowsList(node as Fn, [])
-              : type(v).lane === 'rows'
-                ? v
-                : lists.asRows(node as Fn, v)!
+              : lists.besideRows(node as Fn, v)!
           );
-        if ((emptyLists.has(x) && rows(y)) || (emptyLists.has(y) && rows(x))) {
+        // A value that is rows only beside a list of lists: an empty list,
+        // such a literal, or a value of the lane `rows`, beside which a
+        // list of rank 2 is its rows (`If(n < 1, [[1, 2], [3, 4]], m)`).
+        const convertible = (v: V) =>
+          emptyLists.has(v) ||
+          lists.literalRows(v) !== undefined ||
+          (type(v).lane === 'rows' && rows(v));
+        if ((convertible(x) && rows(y)) || (convertible(y) && rows(x))) {
           [x, y] = [asRows(a.region, x), asRows(c.region, y)];
           t = joinType(type(x), type(y));
         }
@@ -9806,6 +9814,18 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
+        // A local declared of a scalar type holds no record, sum or folded
+        // tree: the interpreter refuses such a value.
+        if (
+          typeName !== 'unknown' &&
+          (type(v).variant ||
+            ['record', 'nothing', 'sum', 'held'].includes(type(v).lane))
+        )
+          decline(
+            s,
+            `a value of type \`${typeToString(type(v), -1)}\` for a local declared \`${typeName}\``,
+            UNSETTLED_SHAPE
+          );
         // A record (README, "Records") that no later statement writes is a
         // constant. One that the later statements write with whole values
         // only (`out = Figure(…)`, `rebuiltOnly()`) is a local, of the type
@@ -11395,6 +11415,7 @@ function lowerOnce(
       return r.yields[0];
     },
     tuples,
+    knownElements,
     tupleProofs: new Map(),
     bodies,
   };

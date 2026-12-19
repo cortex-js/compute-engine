@@ -261,6 +261,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   float: `PDF(GammaDistribution(a, b), x)` at `a = 0.5`, `b = 10^30`,
   `x = 10^-10` gives `NaN`; the `javascript` target gives
   `5.641895835477569e-11`.
+- `plausible?` — `javascript`, `n: integer`: a local declared with a union
+  that has a bounded arm keeps a written value outside the bound.
+  `Apply(Function(Block(Declare(u, 'integer<0..5> | string', 3), Assign(u, Max(4, n) + 3), u), n), 3)`
+  gives `7`; the interpreter gives `incompatible-type`. A written local of a
+  union keeps its sum type and its writes are checked by lane, not by range,
+  and the static proof of the records, lists and sums branch of `statement()`
+  (`src/compute-engine/compilation/ir/lower.ts`) does not widen the type.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -2181,6 +2188,14 @@ can be wider than the value: with `a, b: real`, a body that gives `[a, b]` or
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
 this choice, and `Join` can concatenate lists with compatible elements.
+The replacement list of such a `ReplaceAt` is a list literal or a list of no
+element: with `L = [1, 2, 3]`, `ReplaceAt(L, 2, [])` gives `[1, [], 3]` (#638).
+A replacement list of a run-time length (`Range(1, n)`) declines ("a
+replacement of unknown representation"). `Join` takes each element of a list
+literal of elements of two types as an element of the result:
+`Join([1, []], Range(1, n))` gives `[1, [], 1, 2]` at `n = 2` (#638). Such a
+literal nested in another (`[1, [2, []]]`) still declines ("arms of two
+types").
 An empty-seed fold that appends one such conditional per step compiles
 when the item is pure and independent of the accumulator. Building a
 deeper tree from the previous element still declines.
@@ -3028,7 +3043,10 @@ them of a run-time length, is such a list (with `P: list<integer>` at
 `[[5, 6], [2]]`; a literal whose rows all have constant lengths compiles as
 before), and so are `Join`, `ListJoin` and `Append` of such lists and rows
 (at `g = [[1, 2, 3], [4]]` and `n = 2`, `Append(g, Range(1, n))` gives
-`[[1, 2, 3], [4], [1, 2]]`) and a `Fold` from `List()` whose step gives one:
+`[[1, 2, 3], [4], [1, 2]]`; a literal operand of `Join` whose lists have
+constant lengths, equal, different or zero, gives its lists as rows:
+`Join(g, [[]])` gives `[[1, 2, 3], [4], []]`, #638) and a `Fold` from `List()`
+whose step gives one:
 `Fold((a, i) ↦ Join(a, [Range(1, i)]), [], Range(1, n))` at `n = 3` gives
 `[[1], [1, 2], [1, 2, 3]]`. A `Loop`, a `Reduce`
 and a `Fold` carry such a list, and a local that holds one can be written
@@ -4965,7 +4983,14 @@ and so do GLSL and `interval-js`. A `[]` in one arm of a conditional whose other
 arm is a list of lists of numbers (`if n < 0 { [] } else { [[1], [2]] }`, an
 input of type `list<list<integer>>`, or a `Map` whose rows are lists) is a list
 of no row on `javascript` (CE-2569). A literal whose rows have different
-lengths (`[[1, 2], [3]]`) in the other arm still declines. The value is read as
+lengths (`[[1, 2], [3]]`) in the other arm still declines. A literal of flat
+lists of numbers in one arm, of one length or of different lengths
+(`[[1, 2], [3, 4]]`, `[[], []]`, `[[1], [2, 3]]`), where the other arm is a
+list of lists of run-time length (an input of type `list<list<integer>>`, a
+`Map` whose rows are lists), gives its lists as the rows (#638): with
+`m: list<list<integer>>` at `m = [[5], [6, 7]]`,
+`If(n < 1, [[1, 2], [3, 4]], m)` gives `[[1, 2], [3, 4]]` at `n = 0` and
+`[[5], [6, 7]]` at `n = 2`. The value is read as
 a list of lists of run-time length, so an operation on it as a matrix
 (`If(…) + 1`) declines. A function
 whose body is such a conditional, with a literal of rows of one length in the

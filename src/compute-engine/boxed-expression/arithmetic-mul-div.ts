@@ -3711,7 +3711,8 @@ function mulImpl(
   // evaluation of the cell product gives the error. `mul()` is not changed:
   // `Expand` and `Factor` multiply such a factor by a coefficient that can be
   // `1`, and the fold removes the `1`.
-  if (!expand && xs.some(isInvalidNonCanonical)) return ce._fn('Multiply', xs);
+  if (!expand && xs.some(isInvalidNonCanonical))
+    return libraryFn(ce, 'Multiply', xs);
 
   // A zero factor beside a factor that reads a variable with an assigned
   // value is not folded to `0`: the product must keep the value the variable
@@ -4336,7 +4337,7 @@ export function mulNEvaluated(
     }
   }
   // An invalid factor that is not canonical (see `mulImpl`)
-  if (xs.some(isInvalidNonCanonical)) return ce._fn('Multiply', xs);
+  if (xs.some(isInvalidNonCanonical)) return libraryFn(ce, 'Multiply', xs);
   // An exact integer or rational literal is remembered here and, when every
   // factor is a number literal, folded into the product's coefficient as is
   // in the scalar assembly at the end: its product with a float factor is

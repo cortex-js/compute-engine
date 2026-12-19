@@ -70,7 +70,14 @@ export function loweredTypeOf(
   mark: number | undefined
 ): Type | undefined {
   if (t !== undefined && statesShape(t)) return t;
-  if (v.opaque === 'mixed' || v.mayMiss) return undefined;
+  // A field that names a function holds an index, not a number.
+  if (
+    v.opaque === 'mixed' ||
+    v.mayMiss ||
+    v.functions !== undefined ||
+    v.engine !== undefined
+  )
+    return undefined;
   const r = t === undefined ? undefined : resolveTypeAlias(t);
   const s = typeof r === 'object' ? r : undefined;
   // The static type of the elements of a list, also of one of a stated
