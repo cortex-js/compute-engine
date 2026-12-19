@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can compile objects with real-valued state.** A controller
+  or filter can keep its running total in a `real` or `number` field.
+  Reading a complex or symbolic value in such a field throws a `TypeError`.
+
 - **JavaScript can compile a call with an engine object as a direct
   argument.** For a queue with an integer size and a numeric array,
   repeated calls see earlier updates. Two arguments referring to the
@@ -21,6 +25,11 @@
 - **JavaScript can compile more direct calls to local helpers.** A helper
   can initialize a local value on each call or use a nested predicate
   such as `v => v <= t` to count observations below a threshold.
+  It can capture numeric scalar or vector parameters of the enclosing
+  function. Earlier locals in the same block must still be numeric scalars
+  written only at declaration. In a comprehension with one unfiltered
+  `Range` clause, the bounds use the outer scope and the index binds only
+  in the element expression.
 
 ### Behavior Changes
 

@@ -148,3 +148,90 @@ describe('Direct engine object operands', () => {
       expect(() => compile(x, { fallback: false })).toThrow(/Could not compile/);
   });
 });
+
+describe('Real state in JavaScript objects', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const setup = executeEpsil(engine, `
+    type State = object{total: real, previous: number}
+    function step(s: State, x: real) {
+      s.total = s.total + x / 2
+      let y = s.total + s.previous
+      s.previous = x
+      y
+    }
+    function series(n: integer) {
+      let s = State(total: 0, previous: 1)
+      for k in 1..n { step(s, k) }
+      s.total + s.previous
+    }
+    function readPrevious(s: State) { s.previous }
+    function readTotal(s: State) { s.total }
+    function setPrevious(s: State, x: number) { s.previous = x }
+    function invert(s: State, x: real) { s.total = 1 / x; s.total }
+    function testDiv(x: real) {
+      let s = State(total: 1 / x, previous: 0)
+      1 / s.total
+    }
+    function put(s: State, x: number) { s.previous = x; s.previous }
+    let special = State(total: 0, previous: 1)
+    let a = State(total: 0, previous: 1)
+    let b = State(total: 0, previous: 1)
+    let other = State(total: 3, previous: 0)
+  `);
+
+  test.each([true, false])('numeric updates with constantFold=%s', (constantFold) => {
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const options = { fallback: false, constantFold };
+    const s = engine.expr(constantFold ? 'a' : 'b').evaluate();
+    const call = engine.function('step', [s, engine.number(3)]);
+    const step = compile(call, options);
+    expect(step.run!({})).toBe(2.5);
+    expect(step.run!({})).toBe(6);
+    expect(engine.function('readTotal', [s]).evaluate().re).toBe(3);
+    expect(engine.function('readPrevious', [s]).evaluate().re).toBe(3);
+
+    const fn = engine.expr(['Function', ['series', 'n'], ['Typed', 'n', "'integer'"]]);
+    const series = compile(fn, options);
+    for (const n of [3, 4, 10]) {
+      const expected = n * (n + 1) / 4 + n;
+      expect(engine.expr(['series', n]).evaluate().re).toBe(expected);
+      expect(series.run!(n)).toBe(expected);
+    }
+  });
+
+  test('a later complex value is never projected onto the real axis', () => {
+    const s = engine.expr('other').evaluate();
+    const read = engine.function('readPrevious', [s]);
+    const code = compile(read, { fallback: false });
+    expect(code.run!({})).toBe(0);
+    engine.function('setPrevious', [s, engine.number({ re: 2, im: 3 })]).evaluate();
+    expect(read.evaluate().im).toBe(3);
+    expect(() => code.run!({})).toThrow(TypeError);
+  });
+
+  test('a real field rejects an infinite initializer before its reciprocal', () => {
+    const call = engine.expr(['testDiv', 0]);
+    const code = compile(call, { fallback: false, constantFold: false });
+    expect(() => code.run!({})).toThrow(TypeError);
+  });
+
+  test('a number field preserves nonfinite stores across compiled calls', () => {
+    const s = engine.expr('special').evaluate();
+    const options = { fallback: false, constantFold: false };
+    const read = compile(engine.function('readPrevious', [s]), options);
+    for (const x of [NaN, Infinity, -Infinity]) {
+      const call = engine.function('put', [s, engine.number(x)]);
+      expect(compile(call, options).run!({})).toBe(x);
+      expect(read.run!({})).toBe(x);
+    }
+  });
+
+  test('an infinite store leaves a real field unchanged', () => {
+    const s = engine.expr('other').evaluate();
+    const call = engine.function('invert', [s, engine.Zero]);
+    const code = compile(call, { fallback: false, constantFold: false });
+    expect(() => code.run!({})).toThrow(TypeError);
+    expect(engine.function('readTotal', [s]).evaluate().re).toBe(3);
+  });
+});

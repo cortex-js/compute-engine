@@ -555,8 +555,13 @@ The positional payload feeds an effectful `obj.new`. A direct object
 operand of the entry call instead supplies its pinned layout and a live
 reference in `ArrayUse.objectRefs`. The `obj.ref` index is constant. Only
 boxed integer and number arrays are admitted in those fields, so their
-reads and writes go through the engine. Field reads and integer
-stores are effectful too. The array restrictions apply to these operations.
+reads and writes go through the engine. A `real` or `number` field takes
+the real lane even if its initial value has the integer lane. `obj.real`
+checks the current boxed value at each read. Both `obj.new` and
+`obj.store.real` consult the pinned declaration for a non-finite value.
+Only `number` accepts it.
+All field reads and stores are effectful. The array restrictions apply to
+these operations.
 Before returning the program, `objects.check` walks every function and region to
 restrict object uses to field operations and calls between helpers and to reject
 escaping references.
@@ -4302,11 +4307,14 @@ literal itself keys the callback body. For a unary `Map` over numbers,
 Lower the list in the caller and the pure callback in an isolated frame.
 
 For a local helper, `localHelper()` checks the block's declarations and links
-direct calls by definition identity to a literal and its scalar bindings. A
-numeric parameter of the enclosing function must match the captured definition
-stored in the binding, even if the call shadows its name. `Apply` binds the
-arguments in order and isolates the body from the caller's names. A call can
-read a binding absent from its operands, so `facts()` excludes the call and its
+direct calls by definition identity to a literal and its captured bindings.
+Captured locals must be numeric scalars written only at declaration. A numeric
+scalar or vector parameter of the enclosing function must match the captured
+definition stored in the binding, even if the call shadows its name.
+For a comprehension with one unfiltered `Range` clause, `readsOnlyAllowedNames()`
+checks the bounds in the outer scope and binds the index only in the element.
+`Apply` binds arguments in order and isolates the body from the caller's names.
+A call can read a binding absent from its operands, so `facts()` excludes it and its
 parents from reuse across unrolled iterations. For a join of comprehensions of
 local calls, `localCallSource()` allows a tentative lowering as rows. The IR
 must still prove that every operand supplies numeric rows.

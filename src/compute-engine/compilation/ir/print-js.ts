@@ -26,6 +26,7 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../../global-types.js';
+import { objectLayoutOfType } from '../../../common/type/subtype.js';
 import type { GridLoop } from '../broadcast.js';
 import { isCancellationError } from '../../interval/run-support.js';
 import type { CompiledColor } from '../types.js';
@@ -380,6 +381,8 @@ export const JS: Syntax = deepFreeze({
     'obj.ref': '_SYS.arrays.objectRefs[$0]',
     'obj.new': '_SYS.arrays.objects[$1]($0)',
     'obj.array': '$0._field($1)',
+    'obj.real': '_SYS.arrays.readRealField($0, $1)',
+    'obj.store.real': '_SYS.arrays.storeRealField($0, $1, $2)',
     'obj.integer': '$0._field($1).re',
     'obj.store': '_SYS.arrays.storeField($0, $1, $2)',
     'arr.get.number': '_SYS.arrays.readNumber($0, $1)',
@@ -1167,12 +1170,31 @@ export function runtimeOf(
                 const slots = new Map<string, Expression>();
                 layout.names.forEach((field, k) => {
                   const x = values[k];
+                  if (
+                    typeof x === 'number' &&
+                    !Number.isFinite(x) &&
+                    objectLayoutOfType(pinned.type)?.elements[field] !== 'number'
+                  )
+                    throw new TypeError('Expected a finite real.');
                   slots.set(field, typeof x === 'number' ? ce.number(x) : x);
                 });
                 return ce._object(name, slots, undefined, pinned);
               }
           ) ?? []
         ),
+        readRealField(o: ObjectInterface, name: string) {
+          const x = o._field(name);
+          if (!isNumber(x) || x.isComplex)
+            throw new TypeError('Expected a real numeric field.');
+          return x.re;
+        },
+        storeRealField(o: ObjectInterface, name: string, x: number) {
+          // Only number admits infinities and NaN.
+          if (!Number.isFinite(x) && o._fieldType(name) !== 'number')
+            throw new TypeError('Expected a finite real.');
+          o._store(name, ce.number(x));
+          return x;
+        },
         storeField(o: ObjectInterface, name: string, x: number) {
           // An out-of-range integer array read can produce NaN.
           if (!Number.isInteger(x)) throw new TypeError('Expected an integer.');

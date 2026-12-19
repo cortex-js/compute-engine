@@ -9036,7 +9036,7 @@ function lowerOnce(
   };
 
   // A direct call of a local literal can use Apply. Only capture scalars
-  // bound once in this block or numeric parameters. A same-named index
+  // bound once in this block or numeric scalar or vector parameters. An index
   // at the call site must not replace one of these bindings.
   const localHelper = (
     block: Fn,
@@ -9079,7 +9079,7 @@ function lowerOnce(
             if (
               arg?.parameter !== x.valueDefinition ||
               arg.role !== 'index' ||
-              type(arg.v).shape.length !== 0 ||
+              type(arg.v).shape.length > 1 ||
               !isSubLane(type(arg.v).lane, 'real')
             )
               return false;

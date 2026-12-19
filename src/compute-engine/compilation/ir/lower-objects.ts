@@ -9,7 +9,7 @@ import type {
 import type { Expression, ObjectInterface } from '../../global-types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
-import { argsOf, entryOf, regionsOf, scalarType } from './ir.js';
+import { argsOf, entryOf, isSubLane, regionsOf, scalarType } from './ir.js';
 import type { Program, Region, V } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
 import { arrayType, type arrayLowering } from './lower-arrays.js';
@@ -26,6 +26,15 @@ export function objectReference(
     typeof t.def === 'object' &&
     t.def.kind === 'object'
   );
+}
+
+// Default JavaScript needs real values, even for a number field.
+// A boxed field can change between runs, so obj.real
+// checks the value at the read, as for an array<number> cell.
+function scalarField(t: Type): 'integer' | 'real' | undefined {
+  if (t === 'integer') return 'integer';
+  if (t === 'real' || t === 'number') return 'real';
+  return undefined;
 }
 
 export function objectLowering(
@@ -53,8 +62,9 @@ export function objectLowering(
       const f = type(v);
       if (f.mayMiss || f.opaque || f.engine !== undefined)
         decline(e, 'an object field without a concrete value');
-      if (d === 'integer' && f.lane === 'integer' && !f.shape.length)
-        return scalarType('integer');
+      const lane = scalarField(d);
+      if (lane && !f.shape.length && isSubLane(f.lane, lane))
+        return scalarType(lane);
       const cell = arrayCellType(d);
       if (
         (cell === 'integer' || cell === 'number') &&
@@ -95,7 +105,8 @@ export function objectLowering(
     const names = Object.keys(t.def.elements);
     const fields = names.map((name) => {
       const d = t.def.elements[name];
-      if (d === 'integer') return scalarType('integer');
+      const lane = scalarField(d);
+      if (lane) return scalarType(lane);
       const cell = arrayCellType(d);
       if (cell === 'integer' || cell === 'number')
         return arrayType({
@@ -123,7 +134,7 @@ export function objectLowering(
         : layout.fields[layout.names.indexOf(name)];
     if (!field || name === undefined) decline(e, 'an unknown object field');
     return b.op(
-      field.lane === 'array' ? 'obj.array' : 'obj.integer',
+      'obj.' + field.lane,
       [v, b.constant(name, 'string')],
       field
     );
@@ -149,15 +160,17 @@ export function objectLowering(
     )!;
     const name = target.ops[1].string;
     const layout = type(v).object;
-    if (layout?.fields[layout.names.indexOf(name)]?.lane !== 'integer')
-      decline(e, 'a store outside an integer field of a local object');
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (!field || (field.lane !== 'integer' && field.lane !== 'real'))
+      decline(e, 'a store outside a numeric field of an object');
     const x = cx.value(e.ops[1])!;
-    if (type(x).lane !== 'integer' || type(x).shape.length)
-      decline(e, 'a non-integer store to an integer field');
+    const t = type(x);
+    if (!isSubLane(t.lane, field.lane) || t.shape.length || t.mayMiss)
+      decline(e, `a value incompatible with the ${field.lane} field`);
     return b.op(
-      'obj.store',
+      field.lane === 'integer' ? 'obj.store' : 'obj.store.real',
       [v, b.constant(name, 'string'), x],
-      scalarType('integer')
+      field
     );
   };
 

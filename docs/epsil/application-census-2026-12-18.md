@@ -531,3 +531,135 @@ now identify individual fields.
   They decline earlier because the top-level call asks for the value
   of a procedure returning `Nothing`. A compiled helper can still call
   such a procedure for its effects, as in the heap operations above.
+
+## Real object fields and captured list parameters after b66b44a9b
+
+Two changes apply across applications. A local or live object can hold
+scalar `real` and `number` fields. A directly called local helper can
+read a numeric vector parameter of its enclosing function. The compiler
+checks the parameter's definition at the declaration of the helper.
+A single unfiltered range inside the helper can bind its index in the
+element expression. The range bounds still use the outer bindings.
+This admits a sum over a filter without admitting escaping functions.
+
+The same paired replay ran on separate trees at `b66b44a9b` under the
+box lock, with the earlier substitutions, Node 26.13.0, default precision,
+three children and no timing passes. We also ran an intermediate replay
+with just the object changes. The final replay includes the constructor
+guard added after review.
+
+| 733 selected calls | Baseline | Object changes | Combined |
+| --- | ---: | ---: | ---: |
+| Closed compilations | 261 | 264 | 266 |
+| Declines | 472 | 469 | 467 |
+| Ordinary matches | 226 | 227 | 229 |
+| Separate call-entry matches | 13 | 15 | 15 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 | 16 / 6 |
+| Typed compilations | 113 | 114 | 114 |
+
+Starting loads on 18 cores were 10.6/8.5/7.3, 10.0/9.2/7.9 and
+5.6/7.2/7.5. All 789 selections including check helpers retained their
+ordinals, argument hashes, signatures and both sets of direct callees.
+There were 690 matches to the historical pins. Only the invocation
+count of `channel` varied between baseline and final (1,904 and 1,861).
+Logs and program results agreed. Automatic execution passed 1,595 checks
+and the interpreter passed 1,594 with CE-3226. All 26 whole programs
+still declined. No earlier compilation was lost. The six flags remained
+the four generator cases (CE-3234), `floorKey` and `subPoint`.
+
+### Evidence for the new calls
+
+- `runPid(50)`, invocation 1, still has the signature
+  `(steps: integer) state -> list<unknown>`. The wrapper was
+  `Function(Block(runPid(arg_1)), Typed(arg_1, "integer"))`. It took one
+  positional integer and had no free symbols. The SHA-256 of the selected
+  call was `f2a222706300aaebb1e08f58a4369593134780becb194b870c6bdf6a3134a326`.
+  We ran the typed wrapper and separately compiled closed calls at 1, 2,
+  10, 21, 50 and 91 steps with folding on and off, without fallback.
+  Each returned exactly the requested number of samples.
+  For an independent check, start at output zero, integral zero and
+  previous error one. Set `a = exp(-0.1)`. For each error `e = 1 - y`,
+  add `e / 10` to the integral, set `u = 2e + integral + e - previous`,
+  save `e` and update `y = a*y + (1-a)*u`. Against 65-digit decimal
+  arithmetic, the largest absolute error across the interpreter and
+  four compiled runs (875 samples) was 2.23 × 10⁻¹⁶ or less.
+- `pidStep` invocation 8 returned 1.0474271865297753 and left the
+  integral at 0.4593813960889869. `stepSection` invocation 16 returned
+  0.002211707222771227 and left the two delays at −0.05162149232212791
+  and −0.00975800017830131. We checked the controller and biquad
+  equations separately from the call-entry comparison above. Both
+  folding settings matched the interpreter on every field and cell
+  for all 15 live calls. Neither object parameter is a typed gain.
+- `pade` invocation 1 captured the Taylor coefficients. The numerator
+  and denominator of the [3/3] approximant of the exponential both
+  have absolute coefficients 1, 1/2, 1/10 and 1/120, with alternating
+  signs in the denominator.
+- `dwtStep` invocation 5 captured the input signal. We recomputed all
+  16 coefficients by periodic convolution at even offsets with the D4
+  filter and its reversed, alternating-sign detail filter. Across both
+  folding settings and the interpreter the largest absolute error was
+  below 3 × 10⁻¹⁵ for D4 and 5 × 10⁻¹⁶ for the Padé coefficients.
+  Both calls still decline at a bare `list` input in the typed wrapper.
+
+### Joint opportunities
+
+| Declining calls only | Baseline | Combined |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 253 / 173 / 151 | 250 / 170 / 148 |
+| All edges / callers / callees | 300 / 181 / 177 | 297 / 178 / 174 |
+| No declining callee, selected / all | 299 / 291 | 297 / 289 |
+| Distinct suffixes / shared by programs | 220 / 31 | 216 / 32 |
+
+Of the 48 field and 27 function-value declines, 71 remain. Of those,
+38 have no declining selected callee, or 35 over all invocations.
+Together they call 21 distinct declining functions outside the group
+over all invocations. The fifth gain, `runPid`, had declined at a
+constructor. It needed both construction and the calls to `pidStep`.
+
+Function-value diagnostics fell to 24 in 11 programs, including 18
+with no declining callee. Two compiled. The third, `wavedec`, now
+reaches the join of detail rows with lengths known only at run time.
+
+In isolated compilation probes we bypassed the capture restriction
+for specific helpers to find the next decline. We did not run that
+code or count it. `needlemanWunsch` then reached a loop writing a list
+with statically known elements. `fitGnb` reached a restriction on the
+use of rows. `lambert` reached a non-scalar tuple result. Only the
+coefficient lookup and the filter sum had a common path through the
+existing list operations. Neither requires returning a function.
+
+### Boundaries
+
+The declaration fixes a scalar field's lane even when the initializer
+is zero. Construction and assignment reject non-finite values for
+`real`. The same values can be stored in `number`. Reading a complex
+or symbolic field cannot silently return its real part. In `sosfilt`
+the delay constructor now lowers, but a lazy comprehension that creates
+mutable objects still declines. Eager allocation could change when
+objects are created and which references the program shares.
+
+The remaining 46 field declines span five programs. These are the first
+unsupported fields, so resolving one need not resolve the call.
+
+| Program | Calls | First unsupported fields |
+| --- | ---: | --- |
+| Monkey interpreter | 24 | `consts` (10), `toks` (9), `store` (5) |
+| Data structures | 12 | `edges` (6), `slotOf` (2), `parent` (2), `bits` (2) |
+| Text and data | 8 | `cs`, a list of characters |
+| Machine learning | 1 | `W1`, a list of rows |
+| Quantum computing | 1 | `ops`, a list without a declared element type |
+
+The dictionary fields in the trie, cache and Monkey environments have
+different value types. The trie also needs lists, and the environments
+can link to other environments. The bounded integer arrays in union-find
+and the Bloom filter use machine storage. JavaScript's `arraySync()`
+tracks array arguments, direct references and allocations. It does
+not discover a replacement array by following an object field.
+Reusing raw cell reads would skip that synchronization.
+
+`simpleGraph` and `Graph` still compile. We separately checked the
+`simpleGraph` result against the tagged interpreter dictionary and
+the two source lists of pairs. Both folding modes preserved the vertex
+count, undirected flag, edge order, endpoints and unit weights on the
+karate club (34 vertices, 78 edges) and Petersen (10 vertices, 15 edges)
+graphs. These checks add no new compilations.

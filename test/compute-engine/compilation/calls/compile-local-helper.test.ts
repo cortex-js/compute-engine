@@ -281,6 +281,43 @@ describe('Bindings inside a local helper', () => {
     }
   });
 
+  test('the range sees the parameter and the element sees the index', () => {
+    const ce = program(`function prefixSums(x: list) {
+      let prefix = j => sum([x[j] for j in 1..j])
+      [prefix(x) for x in 1..3]
+    }`);
+    const call = ce.box(['prefixSums', ['List', 1, 2, 4]]);
+    const expected = [1, 3, 7];
+    expect([...call.evaluate().each()].map((v) => v.re)).toEqual(expected);
+    for (const constantFold of [true, false])
+      expect(compile(call, { ...options, constantFold }).run!()).toEqual(expected);
+  });
+
+  test('a helper reads the enclosing list through its own range index', () => {
+    const ce = application('signal-processing', 'dwtStep');
+    const call = ce.box(['dwtStep', ['List', 1, 3, 7, 2], ['List', 1, 2]]);
+    const expected = [[7, 11], [-1, 12]];
+    expect(
+      [...call.evaluate().each()].map((row) => [...row.each()].map((x) => x.re))
+    ).toEqual(expected);
+    for (const constantFold of [true, false]) {
+      const js = compile(call, { ...options, constantFold });
+      expect(js.freeSymbols).toEqual([]);
+      expect(js.run!()).toEqual(expected);
+    }
+  });
+
+  test('a coefficient lookup captures the series even inside nested loops', () => {
+    const ce = application('interpolation-quadrature', 'pade');
+    const call = ce.box(['pade', ['List', 1, 1, 0.5], 1, 1]);
+    const expected = [[1, 0.5], [1, -0.5]];
+    expect(
+      [...call.evaluate().each()].map((row) => [...row.each()].map((x) => x.re))
+    ).toEqual(expected);
+    for (const constantFold of [true, false])
+      expect(compile(call, { ...options, constantFold }).run!()).toEqual(expected);
+  });
+
   test('each endpoint gets its own slope estimate', () => {
     const ce = application('interpolation-quadrature', 'pchipSlopes');
     const call = ce.box([
@@ -293,6 +330,7 @@ describe('Bindings inside a local helper', () => {
   });
 
   test.each([
+    'let n=2; let f=x=>sum([x*j for j in 1..n]); n=3; f(1)',
     'let f=x=>{let y=random(); x+y}; f(1)',
     'let f=x=>{let y=x; y=3; y}; f(1)',
     'let a=2; let f=x=>count([1,2], v=>v<a); a=3; f(1)',

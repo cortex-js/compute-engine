@@ -308,6 +308,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         if (
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
+          i.op === 'obj.real' ||
+          i.op === 'obj.store.real' ||
           i.op === 'obj.store'
         ) {
           const layout = type(i.args[0]).object;
@@ -316,11 +318,18 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             layout && key !== undefined
               ? layout.fields[layout.names.indexOf(key)]
               : undefined;
+          const store = i.op === 'obj.store' || i.op === 'obj.store.real';
+          const lane =
+            i.op === 'obj.array'
+              ? 'array'
+              : i.op === 'obj.integer' || i.op === 'obj.store'
+                ? 'integer'
+                : 'real';
           if (
             !field ||
+            field.lane !== lane ||
             !equal(field, type(i.out)) ||
-            field.lane !== (i.op === 'obj.array' ? 'array' : 'integer') ||
-            (i.op === 'obj.store' && !equal(field, type(i.args[2])))
+            (store && !isSubType(type(i.args[2]), field))
           )
             fail('invalid object field access');
           return;
