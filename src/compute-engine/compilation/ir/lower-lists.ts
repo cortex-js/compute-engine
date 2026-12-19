@@ -594,11 +594,23 @@ export function listLowering(
       (ints
         ? integer(z >= a ? 1 : -1)
         : cx.apply(e, op('rangestep'), [lo, hi]));
-    const length = ints
-      ? integer(
-          Number(brangeCount(BigInt(a), BigInt(z), BigInt(cx.constant(step)!)))
-        )
-      : cx.apply(e, op('rangecount'), [lo, hi, step]);
+    // Range(1, Length(L), 1) also has the right length for an empty L.
+    // An omitted step would count down from 1 to 0 in that case.
+    const indices =
+      checks &&
+      cx.inputLengths.has(hi) &&
+      cx.constant(lo) === 1 &&
+      given !== undefined &&
+      cx.constant(given) === 1;
+    const length = indices
+      ? hi
+      : ints
+        ? integer(
+            Number(
+              brangeCount(BigInt(a), BigInt(z), BigInt(cx.constant(step)!))
+            )
+          )
+        : cx.apply(e, op('rangecount'), [lo, hi, step]);
     const at = (k: V) =>
       cx.apply(e, 'Add', [lo, cx.apply(e, 'Multiply', [k, step])]);
     const unitFromOne =
@@ -5734,6 +5746,18 @@ export function listLowering(
     checks,
     agree,
     agreedLength,
+    // The false arm of a restriction can read any input whose length
+    // the selected broadcast checks, even when its first list is local.
+    agreedInput(length: V): V | undefined {
+      const d = b.defs.get(length);
+      if (d?.op !== 'add.int') return undefined;
+      const check = agreed.find(
+        (a) => a.zero === d.args[1] && a.members.has(length)
+      );
+      if (check)
+        for (const v of check.members) if (cx.inputLengths.has(v)) return v;
+      return undefined;
+    },
     broadcastLength,
     conflictingLengths,
     knownLength,

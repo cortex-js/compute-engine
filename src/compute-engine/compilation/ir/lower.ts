@@ -8777,7 +8777,11 @@ function lowerOnce(
         const [size, m] = t.shape;
         const local = (n: Length) =>
           typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v);
-        const n = local(size) ? uncheckedLength(size) : size;
+        let n = local(size) ? uncheckedLength(size) : size;
+        if (local(n) && typeof size !== 'number') {
+          const input = lists.agreedInput(size.v);
+          if (input !== undefined) n = { v: input };
+        }
         // The interpreter's value is `Missing`, which a discharge, `Length`
         // or `Rest` reads as absent; a list is never absent in compiled
         // code (`absent()`), so the list of NaN is the value only where no

@@ -37,6 +37,13 @@
 - **Compile restrictions on arithmetic with several lists.** JavaScript can now
   compile `If(c, L + K)` and `Which(c, L + K)` for input lists of runtime
   length. It checks that the lengths match only when `c` is true.
+  A range can appear on either side of a product with an input list.
+  The compiler also recognizes the length of `Range(1, Length(L), 1)`.
+
+- **Read a single element of a conditional list without building it.**
+  For real input lists, JavaScript can compute just the requested element
+  in `At(Which(c, L * Cos(K)), j)`. A sum, product, minimum or maximum of
+  the same list can run without allocating an intermediate array.
 
 ### Performance
 

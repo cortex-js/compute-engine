@@ -16,6 +16,8 @@ import { ComputeEngine } from '../../../src/compute-engine';
 const ce = new ComputeEngine();
 ce.declare('x', 'real');
 ce.declare('L', 'list<real>');
+ce.declare('K', 'list<real>');
+ce.declare('j', 'integer');
 ce.declare('P', 'list<tuple<real, real>>');
 ce.declare('V', 'list<real^3>');
 
@@ -172,7 +174,6 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
   });
 
   test('an If can reuse the length of an input in a broadcast', () => {
-    ce.declare('K', 'list<real>');
     const { run } = js(['If', positive, ['Add', 'L', 'K']]);
     expect(run!({ x: 1, L: [1, 2], K: [3, 4] } as never)).toEqual([4, 6]);
     expect(run!({ x: 0, L: [], K: [] } as never)).toEqual([]);
@@ -250,5 +251,97 @@ describe('CE-1564: If with no else of a list arm on GLSL', () => {
     expect(r.code).toMatch(
       /= vec3\(uintBitsToFloat\(0x7fc00000u\), uintBitsToFloat\(0x7fc00000u\), uintBitsToFloat\(0x7fc00000u\)\);/
     );
+  });
+});
+
+describe('JavaScript reads of restricted lists', () => {
+  const restricted = ['Which', positive, ['Multiply', 'L', ['Cos', 'K']]];
+  const inputs = { x: 1, L: [2, 3, 4], K: [0, 0, 0] };
+
+  test.each(['If', 'Which'])('%s accepts a range on either side', (op) => {
+    const range = ['Range', 1, 'j'];
+    for (const args of [
+      [range, 'L'],
+      ['L', range],
+    ]) {
+      const { run } = js([op, positive, ['Multiply', ...args]]);
+      expect(run!({ ...inputs, j: 3 } as never)).toEqual([2, 6, 12]);
+      expect(run!({ ...inputs, j: 2, x: 0 } as never)).toEqual([NaN, NaN, NaN]);
+      expect(() => run!({ ...inputs, j: 2 } as never)).toThrow(
+        /incompatible-dimensions/
+      );
+    }
+  });
+
+  test('a positive unit step gives the input length even for an empty list', () => {
+    const indices = ['Which', positive, ['Range', 1, ['Length', 'L'], 1]];
+    const { run } = js(indices);
+    expect(run!(inputs as never)).toEqual([1, 2, 3]);
+    expect(run!({ ...inputs, x: 0 } as never)).toEqual([NaN, NaN, NaN]);
+    expect(run!({ ...inputs, L: [] } as never)).toEqual([]);
+    expect(js(['First', indices]).run!(inputs as never)).toBe(1);
+    expect(js(['Sum', indices]).run!(inputs as never)).toBe(6);
+    expect(js(['Range', 1, ['Length', 'L']]).run!({ L: [] } as never)).toEqual([
+      1, 0,
+    ]);
+  });
+
+  test('a scalar index computes a single element and keeps the length check', () => {
+    const { code, run } = js(['At', restricted, 'j']);
+    expect(code).not.toMatch(/new Array|for \(/);
+    expect(run!({ ...inputs, j: 2 } as never)).toBe(3);
+    expect(run!({ ...inputs, j: -1 } as never)).toBe(4);
+    for (const j of [0, -4, 4])
+      expect(run!({ ...inputs, j } as never)).toBeNaN();
+    expect(run!({ ...inputs, j: 1, K: [], x: 0 } as never)).toBeNaN();
+    expect(() => run!({ ...inputs, j: 1, K: [] } as never)).toThrow(
+      /incompatible-dimensions/
+    );
+  });
+
+  test('a unary operation reads the selected element of either list', () => {
+    const expr = ['If', positive, ['Cos', 'L'], ['Sin', 'K']];
+    const { code, run } = js(['At', expr, -1]);
+    expect(code).not.toMatch(/new Array|for \(/);
+    expect(run!(inputs as never)).toBe(Math.cos(4));
+    expect(run!({ ...inputs, x: 0, K: [1] } as never)).toBe(Math.sin(1));
+    expect(run!({ ...inputs, x: 0, K: [] } as never)).toBeNaN();
+  });
+
+  test('a varying index leaves an invariant sort outside the loop', () => {
+    const expr = ['If', positive, ['Multiply', 2, 'L'], ['Sort', 'L']];
+    const { code } = js(['Sum', ['At', expr, 'i'], ['Limits', 'i', 1, 1000]]);
+    expect(code).toContain('_sort(');
+    expect(code.lastIndexOf('for (')).toBeGreaterThan(code.indexOf('_sort('));
+  });
+
+  test('an effectful list keeps every draw before the next one', () => {
+    const draws = ['Map', ['Function', ['Random'], 'z'], 'L'];
+    const seeded = (list: unknown) =>
+      js(['WithRandomSeed', 123, ['List', ['First', list], ['Random']]]);
+    expect(seeded(['Which', positive, draws]).run!(inputs as never)).toEqual(
+      seeded(draws).run!(inputs as never)
+    );
+  });
+
+  test('two reductions of one list share its element computation', () => {
+    const { code, run } = js(['Add', ['Sum', restricted], ['Max', restricted]]);
+    expect(code.match(/Math\.cos\(/g)).toHaveLength(1);
+    expect(run!(inputs as never)).toBe(13);
+  });
+
+  test.each([
+    ['First', 2, NaN],
+    ['Last', 4, NaN],
+    ['Sum', 9, 0],
+    ['Product', 24, 1],
+    ['Min', 2, NaN],
+    ['Max', 4, NaN],
+  ])('%s reads the selected arm without an array', (op, value, empty) => {
+    const { code, run } = js([op, restricted]);
+    expect(code).not.toContain('new Array');
+    expect(run!(inputs as never)).toBe(value);
+    expect(run!({ ...inputs, x: 0 } as never)).toBeNaN();
+    expect(run!({ ...inputs, L: [], K: [] } as never)).toBe(empty);
   });
 });

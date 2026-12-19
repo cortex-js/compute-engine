@@ -5708,8 +5708,12 @@ places of the `Apply`: with `f(u) = (u·L)\{u > 0\}`, `D(f(x), x)`, `f'(x)`
 and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. On JavaScript,
 `If(c, L + K)` and `Which(c, L + K)` with a scalar condition and two real
 input lists use an input length for the list of `NaN`. Only the selected
-sum checks that the lengths agree. A length that the
-restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
+sum checks that the lengths agree. The input length also suffices for
+`Which(c, Range(1, n) * L)` and `Which(c, L * Range(1, n))`. The range
+`Range(1, Length(L), 1)` has exactly the input length, even for an empty
+list. Omitting the step would count down from 1 to 0 in that case.
+A length that the restricted value makes itself
+(`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
 restriction of one point gives the point of `NaN`; written as an `If`, the
 interpreter gives that point too, and written as a `Which`
 (`\{x < 0: (x, 1)\}`), it gives `Missing`, so the point of `NaN` is then read

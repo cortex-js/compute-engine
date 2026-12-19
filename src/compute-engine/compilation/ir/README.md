@@ -2271,6 +2271,17 @@ stays. A `listlen` is put only where its build is removed, so a build that stays
 keeps its own guard. Only the passes put `listlen`, and only on JavaScript, so
 GLSL, the interval mode and the bigint mode have no spelling of it.
 
+On JavaScript, `conditionalReads` runs after the first round of common
+subexpression elimination and loop invariant motion. When a flat real list
+has one reader immediately after its conditional (apart from constants),
+the pass copies the scalar read or reduction into both arms. This lets
+`forward` eliminate the arrays for `At(Which(c, L * Cos(K)), j)` and
+`Sum(Which(c, L * Cos(K)))`. The joined length remains available to the
+empty checks of `Min` and `Max`. Arms that widen integers to reals keep
+the original read. For a pure element-wise operation on a list of bounded
+runtime length, `forward` also uses `atElement` for a single scalar read,
+including negative indices and the out-of-bounds case.
+
 On JavaScript, `forward` can also look through a small numeric list helper that
 ends in a pure build. For example, in `west(u) + east(u)` the helpers drop two
 entries from opposite ends of `u`. If their only reader is one build, it can
@@ -2775,8 +2786,10 @@ list of numbers or a list of points has, where the condition is false, the list
 of NaN (of points of NaN) of the length of the arm; a length made in the arm
 (`If(0 < x, Range(1, Floor(x)))`) is not visible in the other arm, and declines.
 For a broadcast such as `If(c, L + K)`, `uncheckedLength()` recovers the
-input length for the false arm. The check that the lengths agree stays in
-the true arm. The length of an input list is also available when a user function
+input length for the false arm. If the first operand has a local length,
+`agreedInput()` finds an input length among the operands of the same
+broadcast check. The check stays in the true arm. The length of an input
+list is also available when a user function
 first reads the input in the arm: it is then a parameter of the body
 (`capture()`, `Lowering.inputLengths`; CE-3032). The interpreter's value there
 is `Missing`, which `IsMissing`, `Coalesce`, `AssertPresent`, `Length` and
