@@ -238,3 +238,121 @@ a separate probe preserving the integer type let `Edge` compile.
 The next decline was the `list<Edge>` argument of `Graph`. The
 matching programs have further obstacles in recursive augmentation
 and `SetFrom` of pairs. None is included in the counts above.
+
+## Lists of declared records and bindings inside helpers
+
+The next baseline is `83022ae64`. It already had one more closed match
+and one more typed compilation than the preceding table. The paired
+change adds seven closed calls in four applications and one verified
+typed call. All 26 whole sources still decline in the CLI.
+
+| Default JavaScript | Baseline | With both changes |
+| --- | ---: | ---: |
+| Closed successes | 237 | 244 |
+| Closed declines | 496 | 489 |
+| Automatic matches | 217 | 222 |
+| Automatic skips | 14 | 16 |
+| Flagged | 6 | 6 |
+| Typed compilations | 112 | 113 |
+
+We used the [paired replay](application-census-2026-12-17.md#reproduction-and-exceptions)
+on isolated copies of the same commit under one box lock, with the
+18 substitutions above and invocation one for check helpers. Node
+26.13.0 ran three children at a time at default precision, with no
+warmup or timing loop. The command for each child was
+`node --import tsx benchmarks/audit18.mts --child PROGRAM no-timing FILE SIDE`
+using a scratch copy of the application harness. Starting loads on 18
+cores were 6.1/6.0/6.1 and 6.40/6.23/6.14. At release the load was
+7.1/6.5/6.3.
+
+All 789 selections agreed on ordinal, argument hash, signature, direct
+callees and the union of callees across invocations. Only the call
+count of `channel` varied (1,883 and 1,839). Excluding 56 check helpers
+left 733 calls, 690 matching the historical pins. Results, logs and CLI
+declines agreed across the pair. Automatic execution passed 1,595 checks.
+With the JIT off, 1,594 passed and chemistry failed one (CE-3226).
+No successful compilation was lost. The four random generator flags
+(CE-3234), `floorKey` and `subPoint` were unchanged.
+
+### Which changes worked together
+
+All seven were first invocations. Each ran without fallback or free
+symbols and gave the same JavaScript value with constant folding on
+and off. Together they accounted for 43.255 ms of baseline interpreter
+self time. This gives no estimate of speedup.
+
+| Evidence needed at the call | Closed gains | Typed gains |
+| --- | --- | --- |
+| Same nominal element declaration | `Graph`, `area`, `centroid`, `inertia` | 0 |
+| That declaration and integer tuple components | `simpleGraph` | 0 |
+| Fresh local in each helper call | `pchipSlopes` | 0 |
+| Predicate parameter in its own scope | `ks2` | 1 |
+
+The automatic comparator skipped both graph results. We checked each
+against the interpreter's tagged dictionary and the original karate
+edge list. Both returned 34 vertices, an undirected graph and all 78
+ordered endpoint pairs with weight one. Keeping the integer lane alone
+still leaves `Graph` declining. The specialization uses both width and
+lane at a declared list parameter. An untyped function called first on
+points and then on a scalar keeps its earlier decline.
+
+For the I-beam, subtracting the two side voids from the enclosing
+rectangle gives area 200 × 300 − 190 × 260 = 10,600. Symmetry gives
+centroid 150 and the second moment is (200 × 300³ − 190 × 260³) / 12
+= 515140000/3. JavaScript returned 171713333.3333333. The declared
+element identity comes from the actual constructors. Host record lists
+and the open `pairs: list` annotation alone do not supply it.
+
+The endpoint helper in `pchipSlopes` gave slopes
+`[0, 0, 1.5, 0, 0, 1.5]`. Fourteen additional cases agreed with
+the clipped one-sided estimates and the weighted harmonic mean on
+interior intervals, including plateaus, reversals and unequal spacing.
+The original parameters are bare lists.
+
+The `ks2` call retained SHA-256
+`da04ed3c60390a632d69374ed7b536cf7d4a276567f5f561ad14a4ac4fcdae35`.
+The wrapper had exactly the two formals of the declaration, each
+`list<real>`. The actual vectors had 10 and 12 real entries. We checked
+both JavaScript arrays element by element against the recorded literals,
+reading decimal objects such as `{num: "6.0"}` as numbers. Both typed
+runners had no free symbols and gave 0.75, the interpreter's 3/4.
+A separate sweep combined equal observations before updating integer
+counts on a common denominator. Both folding modes agreed with the sweep
+and interpreter on all 64 ordered pairs of eight samples.
+
+### Remaining joint opportunities
+
+| Decline graph, excluding self calls | Before | After |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 281 / 188 / 166 | 273 / 183 / 163 |
+| All edges / callers / callees | 332 / 199 / 192 | 320 / 190 / 189 |
+| No declining callee, selected / all | 308 / 297 | 306 / 299 |
+| Distinct suffixes / shared by programs | 212 / 33 | 206 / 32 |
+
+Grouping by the text after the last colon and space, the leading
+families now cover 74 boxed values in 14 applications, 25 function
+values in 12, 13 pattern fields in six, 12 dynamic keys in four and
+11 incompatible arms in seven. Together they cover 135 calls in 21
+applications. Only 81 have no declining selected callee, or 78 over
+all invocations. The first two families alone cover 99 calls in 19
+applications, with 55 and 52 such leaves. Across all invocations these
+99 call 25 distinct declining functions outside the two families.
+An observed dependency need not be the next compiler refusal.
+
+- The boxed group still has 68 objects supplied by callers and six
+  characters. A snapshot of an object would lose writes through aliases.
+  The character sites are `argMaxBy`, `readCount`, `readItems`,
+  `rleEncode`, `eliminate` and `matchStar`. A scratch probe passing
+  character literals through the string lane exposed exact membership,
+  a writable list of runs and a possibly absent text read in
+  `readCount`, `rleEncode` and `matchStar` respectively. We discarded
+  that probe without running its output.
+- Returning a closure (`kde`, `standardScaler`) still needs a function
+  value at the boundary. Bypassing capture checks in a separate diagnostic
+  probe left `pade` and `dwtStep` reading list parameters of unknown
+  layout. Neither probe contributes a gain.
+- `kuhnMatching` now reaches the binding of the local augmentation
+  function. `flowMatching` still needs a set of pairs. `solveTruss`
+  reaches a possibly out-of-range index. `reaction` still declines
+  on its list of species with different atom dictionaries, and the
+  structural records in `groupMeans` carry no nominal identity.

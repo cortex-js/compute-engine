@@ -129,6 +129,7 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
+  withWrittenScope,
   viewOverSavedValues,
   type ApplyOptions,
   type SavedView,
@@ -12599,7 +12600,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve([x + y == 3, x - y == 1], [x, y])',
         'Solve(x^(2a) - 3x^a + 2 == 0, x)',
       ],
-      canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
+      canonical: (ops, { engine: ce, scope }) =>
+        withWrittenScope(canonicalSolve(ce, ops), scope),
       ...formulaEvaluation(
         (ops, { engine }) => solvePrepared(engine, ops),
         undefined,
@@ -12727,10 +12729,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // The operands are those of `Solve`, so they are canonicalized by the
       // same function. `canonicalSolve()` builds a `Solve` expression, and only
       // its head is changed here.
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         const solve = canonicalSolve(ce, ops);
         if (!isFunction(solve, 'Solve')) return solve;
-        return ce._fn('NSolve', solve.ops);
+        return withWrittenScope(ce._fn('NSolve', solve.ops), scope);
       },
       // The numeric value of each solution is the `N` of the exact solution:
       // there is no numeric root finder that gives ALL the solutions of an
@@ -13645,6 +13647,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // `Subscript(x, 3.5)` for `k := 2.5`, `Subscript(x, -2)` for
           // `k := -3`.
           const evaluated = subscript.evaluate({ numericApproximation });
+          // The index of an enclosing sum that has no value yet: a symbolic
+          // integral or derivative hides it while it works out its result.
+          // The name `y_i` would not read the index later. The node stays as
+          // written: with a node rebuilt on the evaluated index, the sum of an
+          // integral is an `incompatible-type` error.
+          if (
+            isSymbol(evaluated) &&
+            isEnclosingBinderVariable(ce, evaluated.symbol)
+          )
+            return undefined;
           const part =
             (isString(evaluated) ? evaluated.string : undefined) ??
             writtenSymbolName(evaluated) ??

@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can compile calls that pass a list of named tuples or records
+  to a parameter declared with the same element type.** For example, a call
+  that builds a list of edges with `[Edge(u, v, 1) for (u, v) in pairs]`
+  and passes it to `edges: list<Edge>` previously declined. It now compiles
+  even when `pairs: list` receives integer pairs, preserving both integers.
+
+- **JavaScript can compile more direct calls to local helpers.** A helper
+  can initialize a local value on each call or use a nested predicate
+  such as `v => v <= t` to count observations below a threshold.
+
 ### Behavior Changes
 
 - **`Equal` of two sets stays unevaluated when a free variable decides it.**
@@ -90,6 +102,40 @@
   `sin(t)/t` at `[0, 1]` was `[NaN, sin(1)]`, and is now `[1, sin(1)]`. Where
   the limit does not exist, the element stays unevaluated: for `1/t` at
   `[0, 1]`, the first element was `~oo`.
+
+- **An equation that `Solve` or `NSolve` cannot solve takes the values of the
+  function, block or iteration it leaves** (CE-3474). With
+  `f(a) = solve(cos(x) == a*x, x)`, `f(1)` and `f(2)` both gave the equation
+  `cos(x) = a*x`, and now give `cos(x) = x` and `cos(x) = 2x`. An unknown with
+  the name of something in the argument is renamed, so `f(x + 1)` is an equation
+  in `x_1`. The same applies to a `JacobianMatrix` in a branch that is not
+  decided yet.
+
+- **A subscript reads the index of a sum in an integral, a derivative or a
+  limit** (CE-3478). The sum over `i` from 1 to 2 of the integral of `x * y_i`
+  from 0 to 1 gave `y_i`, and now gives `y_1/2 + y_2/2`.
+
+- **A derivative with a symbolic order, or a formula with an `evaluate(...)`,
+  in a branch that is not decided takes the values of its function**
+  (CE-3482). With `f(a, n) = if u > 0 { D(a*x^5, [x, n]) } else { 0 }`,
+  `f(2, 3)` gave `60*a*x^2` once `u` was 1, and now gives `120*x^2`.
+
+- **An integral, limit or series whose whole formula is one local gives the
+  value of the local** (CE-3484). `do { let p = x^2; integrate(p, (x, 0, 1)) }`
+  gave `p`, which has no value outside the block, and now gives `x^2`.
+
+- **An assignment in a `for` loop stores the value of the loop variable in an
+  integral that stays symbolic** (CE-3476). A loop that collected integrals gave
+  the same integral for each turn.
+
+- **A function passed as an argument keeps its own `x` when a formula calls
+  it** (CE-3486). With `f(g) = integrate(g(x), (x, 0, 1))`, `f(t => t + x)` gave
+  `1` and now gives `x + 1/2`. `D`, `Limit` and `Series` had the same defect.
+
+- **A derivative, series or indefinite integral in a branch that is not decided
+  no longer gives a result in `x_1`** (CE-3488). With
+  `f(a) = if u > 0 { D(a*h(x), x) } else { 0 }`, `f(x)` gave `x*h'(x_1)` once `u`
+  was 1, and now gives `x*h'(x)`.
 
 - **`isEqual()` of two sets compares the values of their elements.** An element
   that was not evaluated made two equal sets different:

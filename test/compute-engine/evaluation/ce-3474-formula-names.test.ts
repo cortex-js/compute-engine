@@ -84,6 +84,51 @@ describe('CE-3474: an unsolved equation takes the values of its scope', () => {
     expect(printed(source)).toBe(expected);
   });
 
+  test.each([
+    [
+      'a parameter that holds the equation',
+      `function f(eq) { ${branch('solve(eq, x)')} }\nf(x^2 - 4)`,
+      '[2,-2]',
+    ],
+    [
+      'a local that holds the equation',
+      `do { let eq = x^2 - 4; ${branch('solve(eq, x)')} }`,
+      '[2,-2]',
+    ],
+    [
+      'a parameter that holds a system',
+      `function f(eq) { ${branch('solve(eq, [x, y])')} }\nf([x + y == 3, x - y == 1])`,
+      '[(2, 1)]',
+    ],
+    [
+      'a domain condition, with a parameter named like the unknown',
+      `function f(x) { ${branch('Solve(x^2 == 4, Element(x, RealNumbers, x > 0))')} }\nf(3)`,
+      '[2]',
+    ],
+    [
+      'a parameter in a domain condition',
+      `function f(a) { ${branch('Solve(t^2 == 4, Element(t, RealNumbers, t > a))')} }\nf(0)`,
+      '[2]',
+    ],
+    [
+      'a renamed unknown in a domain condition',
+      `function f(a) { ${branch('Solve(x^2 == a, Element(x, RealNumbers, x > 0))')} }\nf(x)`,
+      'Solve("x_1"^2 == x, Element("x_1", "RealNumbers", 0 < "x_1"))',
+    ],
+    [
+      'a nested derivative in the unknown',
+      `function f(a) { ${branch('solve(D(x^3, x) == a, x)')} }\nf(3*x^2)`,
+      '[|x|,-|x|]',
+    ],
+    [
+      'a domain condition next to a name that supplies the equation',
+      `let eq = x^2 - 4\nfunction f(x) { ${branch('Solve(eq, Element(x, RealNumbers, x > 0))')} }\nf(3)`,
+      '[2]',
+    ],
+  ])('%s', (_, source, expected) => {
+    expect(later(source).toString()).toBe(expected);
+  });
+
   test('the index of a sum', () => {
     const { value } = run('sum(solve(h(x) == m, x)[1], (m, 0, 2))');
     expect(value.has('m')).toBe(false);
@@ -128,6 +173,40 @@ describe('CE-3482: a formula with a pending request takes the values', () => {
     ],
   ])('%s', (_, source, expected) => {
     expect(later(source, { x: 1 }).re).toBeCloseTo(expected, 8);
+  });
+
+  // The request supplies a formula in the written variable, so the variable
+  // cannot be renamed apart from the first argument.
+  test('a request that supplies a part of the formula', () => {
+    const source = `function f(a, b, n) { ${branch('D(a*evaluate(b), [x, n])')} }\nf(x, x^3, 1)`;
+    expect(later(source, { x: 2 }).re).toBeCloseTo(24, 8);
+  });
+
+  test('a bound that holds the variable', () => {
+    const source = `function f(a, b) { ${branch('integrate(a*evaluate(b)*x, (x, 0, x))')} }\nf(x, 2)`;
+    expect(later(source, { x: 2 }).re).toBeCloseTo(8, 8);
+  });
+
+  test.each([
+    ['D(a*D(x^5, x), [x, n])', 320],
+    ['D(a*D(x^5, [x, 2]), [x, n])', 480],
+    ['D(a*integrate(x^2, x), [x, n])', 8],
+    ['D(a*integrate(x^2, (x, 0, x)), [x, n])', 8],
+  ])('a renamed variable in the nested formula of %s', (formula, expected) => {
+    const source = `function f(a, n) { ${branch(formula)} }\nf(x, 1)`;
+    expect(later(source, { x: 2 }).re).toBeCloseTo(expected, 8);
+  });
+
+  test('the unknown of a nested solver is not a parameter', () => {
+    const source = `function f(x, n) { ${branch('D(solve(x^2 == t, x)[1], [t, n])')} }\nf(3, 1)`;
+    expect(printed(source)).toBe(
+      'If(0 < u, {D(At(Solve(x^2 == t, x), 1), t)}, {0})'
+    );
+  });
+
+  test('a symbol with the name of an internal placeholder', () => {
+    const source = `function f(a) { ${branch('D(a*KeptFormulaPart0*x*evaluate(2), x)')} }\nf(7)`;
+    expect(later(source).toString()).toBe('14 * "KeptFormulaPart0"');
   });
 
   test('a global with the name of a parameter of the caller stays', () => {

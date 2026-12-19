@@ -1923,7 +1923,12 @@ export function pointVariableNames(
     // A higher-order specification of a `D`, `Set(x, n)`, is read from its
     // syntax, as the canonical handler of `D` reads it: the order `n` is not
     // a variable, and a replacement in it is a correct substitution.
-    if (expr.operator === 'D' && isFunction(v, 'Set') && v.nops === 2)
+    // A pending derivative keeps the spelling `[x, n]`.
+    if (
+      expr.operator === 'D' &&
+      (isFunction(v, 'Set') || isFunction(v, 'List')) &&
+      v.nops === 2
+    )
       v = v.op1;
     if (isSymbol(v)) (result ??= new Set()).add(v.symbol);
   }

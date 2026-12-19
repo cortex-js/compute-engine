@@ -292,7 +292,8 @@ export function quotationArgument(request: Call): Expression {
  * once the call has ended. With no variable written, `D(y*t)` keeps both
  * names, since replacing one would choose the other. The unknowns of a
  * solver and the variables of a Jacobian have no scope, so a rewrite of the
- * formula could replace or capture them. */
+ * formula could replace or capture them: `closeFormula()`
+ * (`function-utils.ts`) rewrites these formulas, and the pending ones. */
 function bindsWrittenVariable(expr: Expression, head: FormulaHead): boolean {
   return (
     isFunction(expr) &&
@@ -302,6 +303,63 @@ function bindsWrittenVariable(expr: Expression, head: FormulaHead): boolean {
   );
 }
 
+/** The operands that write the unknowns of a `Solve` or an `NSolve`, or the
+ * variables of a `JacobianMatrix`, read from the syntax, so that the call can
+ * be raw. An empty list for every other node. */
+export function solverVariables(expr: Expression): readonly Expression[] {
+  const head = expr.operator;
+  if (!isFunction(expr) || !(head === 'JacobianMatrix' || isSolverHead(head)))
+    return [];
+  return expr.ops
+    .slice(1)
+    .flatMap((spec) => variableItems(head, spec))
+    .map((item) => (isSolverHead(head) && solverDomain(item)?.op1) || item);
+}
+
+/** The variables of a formula that no scope binds: the unknowns of a `Solve`
+ * or an `NSolve`, the variables of a `JacobianMatrix`, and the written
+ * variable of a pending formula, which gets its scope when its requests have
+ * run. An empty list is for a pending formula that is a function literal,
+ * which binds its own variable.
+ *
+ * `undefined` for every other node, and when the variables are not known: an
+ * `evaluate(...)` supplies one that `nameOf` does not know, or none is
+ * written. The names of the formula then stay, since replacing one could
+ * choose the variable. */
+export function unscopedFormulaVariables(
+  expr: Expression,
+  nameOf: (variable: Expression) => string | undefined = (variable) =>
+    isSymbol(variable) ? variable.symbol : undefined
+): readonly string[] | undefined {
+  const head = expr.operator;
+  if (
+    !isFormulaHead(head) ||
+    !isFunction(expr) ||
+    !expr.isCanonical ||
+    constructed.has(expr) ||
+    !isLibraryOperator(expr)
+  )
+    return undefined;
+  const names: string[] = [];
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (const variable of solverVariables(expr)) {
+      const name = nameOf(variable);
+      if (name === undefined) return undefined;
+      names.push(name);
+    }
+  } else {
+    if (!pendingFormula(expr)) return undefined;
+    for (const i of formulaSpecs(head, expr.ops)) {
+      const spec = expr.ops[i];
+      const name = nameOf(isFormulaClause(head, spec) ? spec.op1 : spec);
+      if (name === undefined) return undefined;
+      names.push(name);
+    }
+    if (names.length === 0 && isFunction(expr.op1, 'Function')) return names;
+  }
+  return names.length === 0 ? undefined : names;
+}
+
 /** A binding rewrite sees the computations that a future constructor will
  * run, never the names it will quote. Already constructed values retain
  * their syntax, even if a splice inserted another escape.
@@ -309,13 +367,20 @@ function bindsWrittenVariable(expr: Expression, head: FormulaHead): boolean {
  * `undefined` means that the caller walks the operand as any other. That is
  * the answer for the formula of a prepared node (`bindsWrittenVariable()`),
  * so the caller must rename the variable of the formula when a value that it
- * inserts holds that name (`atCapturingPoint()`, `function-utils.ts`). */
+ * inserts holds that name (`atCapturingPoint()`, `function-utils.ts`).
+ *
+ * `rewriteValue` gets, with the condition of a solver domain, the unknowns:
+ * in `Element(x, RealNumbers, x > a)`, the `x` of the condition is the
+ * unknown. */
 export function rewriteQuotedOperand(
   expr: Expression,
   index: number,
   operand: Expression,
   rewrite: (request: Expression) => Expression,
-  rewriteValue = rewrite
+  rewriteValue: (
+    value: Expression,
+    unknowns?: readonly string[]
+  ) => Expression = rewrite
 ): Expression | undefined {
   const head = quotationHeadAt(expr, index);
   if (!head) return undefined;
@@ -349,7 +414,15 @@ export function rewriteQuotedOperand(
           if (!domain) return mapName(item);
           const args = [
             mapName(domain.op1),
-            ...domain.ops.slice(1).map((x) => rewriteValue(x)),
+            rewriteValue(domain.op2),
+            ...domain.ops.slice(2).map((x) =>
+              rewriteValue(
+                x,
+                solverVariables(expr)
+                  .filter((v) => isSymbol(v))
+                  .map((v) => v.symbol)
+              )
+            ),
           ];
           return args.every((arg, i) => arg === domain.ops[i])
             ? item

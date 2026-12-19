@@ -52,6 +52,7 @@ import {
   limitsHaveInfinitelyManyTerms,
 } from '../symbolic/simplify-sum.js';
 import { atCapturingPoint } from '../function-utils.js';
+import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { implicitCompileNumeric } from '../implicit-compile.js';
 import {
   bignumPreferred,
@@ -5390,6 +5391,7 @@ export function substituteBinderValues(
     return ce.function('Subscript', [op.op1, value]);
   }
 
+  const closed = new Set<Expression>();
   // A number has no name that a binder could capture.
   const capturable = Object.values(subs).some(
     (value) =>
@@ -5464,18 +5466,19 @@ export function substituteBinderValues(
         form: app.isCanonical ? 'canonical' : 'raw',
       });
     },
-    capturable
-      ? (node, shadowed) =>
-          atCapturingPoint(
+    (node, shadowed) =>
+      capturable || isFormulaHead(node.operator)
+        ? atCapturingPoint(
             node,
             shadowed,
             (sym) => {
               const value = replace(sym, undefined);
               return value === sym ? undefined : value;
             },
-            calledValue
+            calledValue,
+            closed
           )
-      : undefined,
+        : undefined,
     undefined,
     { capture: true }
   );

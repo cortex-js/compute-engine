@@ -50,6 +50,20 @@ half(5)   // Error(ErrorCode("incompatible-type", "integer", "rational<2.5..2.5>
 A returned value whose type could still be the return type passes the
 check: with `function h(n) -> integer { n / 2 }`, `h(x)` gives `1/2 * x`.
 
+When compiling to JavaScript, a function can pass a list of named
+tuples or records to a parameter such as `edges: list<Edge>`. The compiler
+must be able to trace the elements to the same `Edge` declaration.
+It can do this for a list built inside the program, including a
+comprehension. A list supplied by the host with only that annotation
+still declines. A parameter declared simply `list` can also receive
+integer pairs and preserve their integer components when unpacked.
+
+A local helper called directly with plain parameters can initialize
+its own locals once per call. Its initializers and result must be pure.
+In `let ecdf = (s, t) => count(s, v => v <= t) / length(s)`, each
+invocation of the predicate binds its own `v` and reads the current
+helper argument `t`.
+
 ### Default values {#default-values}
 
 A parameter can have a **default value**, written `= value` after its name

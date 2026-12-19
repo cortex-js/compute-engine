@@ -1,6 +1,7 @@
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
   captureFormulaRequest,
+  isFormulaHead,
   pendingFormula,
   preserveConstruction,
   rewriteQuotedOperand,
@@ -1121,7 +1122,9 @@ export function rewriteWithBinders(
     visitBinder !== undefined &&
     !skipRootBinds &&
     isFunction(expr) &&
-    (!expr.isCanonical || boundVariableNames(expr).length > 0)
+    (!expr.isCanonical ||
+      isFormulaHead(expr.operator) ||
+      boundVariableNames(expr).length > 0)
       ? visitBinder(expr, shadowed)
       : undefined;
 
@@ -1251,7 +1254,13 @@ export function rewriteWithBinders(
               ? captureFormulaRequest(request, next)
               : next;
           },
-          (value) => rewrite(value, shadowed)
+          (value, unknowns) =>
+            rewrite(
+              value,
+              unknowns === undefined
+                ? shadowed
+                : new Set([...(shadowed ?? []), ...unknowns])
+            )
         );
         if (quoted !== undefined) return quoted;
         if (i === 1 && isLibraryOperator(expr, 'Rule'))

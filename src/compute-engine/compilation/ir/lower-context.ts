@@ -1303,7 +1303,8 @@ export function readsOnlyAllowedNames(
   ce: IComputeEngine,
   x: Expression,
   parameters?: ReadonlySet<object>,
-  constant?: (x: Expression & { symbol: string }) => boolean
+  constant?: (x: Expression & { symbol: string }) => boolean,
+  nestedParameters = false
 ): boolean {
   const system = ce.contextStack[0]?.lexicalScope.bindings;
   const walk = (x: Expression): boolean => {
@@ -1318,6 +1319,23 @@ export function readsOnlyAllowedNames(
     }
     if (isFunction(x)) {
       const d = system?.get(x.operator);
+      // A predicate inside a local helper can bind its own parameters.
+      // Extend the allowed definitions only while walking that body.
+      if (nestedParameters && isFunction(x, 'Function')) {
+        if (
+          !x.nops ||
+          !d ||
+          !('operator' in d) ||
+          d.operator !== x.operatorDefinition
+        )
+          return false;
+        const inner = new Set(parameters);
+        for (const p of x.ops.slice(1)) {
+          if (!isSymbol(p) || !p.valueDefinition) return false;
+          inner.add(p.valueDefinition);
+        }
+        return readsOnlyAllowedNames(ce, x.op1, inner, constant, true);
+      }
       return (
         d !== undefined &&
         'operator' in d &&

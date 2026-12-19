@@ -20,17 +20,17 @@
  * `optimize` on and off.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
 import {
   isDictionary,
   isFunction,
   isNumber,
   isString,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 
 const PRELUDE = `
   type P = tuple<k: integer, x: real>
@@ -39,6 +39,18 @@ const PRELUDE = `
   function circle(p: real, r: real) { Fig("circle", [p, r]) }
   function poly(g: list<real>) { Fig("polygon", g) }
   function area(f: broadcastable<Fig>) { f.geom[1] * length(f.geom) }
+
+  type Edge = tuple<u: integer, v: integer, w: number>
+  type Graph = record{n: integer, directed: boolean, edges: list<Edge>}
+  function Graph(n: integer, directed: boolean, edges: list<Edge>) {
+    {n, directed, edges}
+  }
+  function simpleGraph(n: integer, pairs: list) -> Graph {
+    Graph(n, false, [Edge(u, v, 1) for (u, v) in pairs])
+  }
+  function totalX(ps: list<P>) { sum([p.x for p in ps]) }
+  function kinds(fs: list<Fig>) { [f.kind for f in fs] }
+  function pointWidths(ps: list) { [length(p) for p in ps] }
 
   function figs(t: real) { [P(k, t * k) for k in 1..3] }
   function figsN(n: integer) { [P(k, k / 2) for k in 1..n] }
@@ -206,6 +218,31 @@ const G = [{ g: [3, 4.5] }, { g: [-1, 2, 7] }, { g: [] }];
 
 describe('a list of records is a value of the program', () => {
   const ce = engine();
+
+  test('a declared element type binds the whole list, including empty builds', () => {
+    expectAgrees(ce, ['totalX', ['figsN', 'n']], N);
+    expectAgrees(ce, ['kinds', ['circles', 'g']], G);
+    expectDeclines(ce, ['totalX', ['circles', 'g']], /type|invalid|scalar/);
+  });
+
+  test('integer endpoints survive a list parameter and a graph constructor', () => {
+    const pairs = ['List', ['Tuple', 1, 'n'], ['Tuple', 2, 3]];
+    expectAgrees(ce, ['simpleGraph', 3, pairs], [{ n: 2 }, { n: 3 }]);
+    expectDeclines(
+      ce,
+      ['simpleGraph', 3, ['List', ['Tuple', 1.5, 'n']]],
+      /integer|invalid/
+    );
+  });
+
+  test('calls with different point widths and lanes share no assumptions', () => {
+    const calls = [['n', 2], ['t', 3], [4, 5, 'n']].map((xs) => [
+      'pointWidths',
+      ['List', ['Tuple', ...xs]],
+    ]);
+    expectAgrees(ce, ['Tuple', ...calls], [{ n: 1, t: 0.5 }]);
+    expectAgrees(ce, ['Tuple', ...calls.reverse()], [{ n: 1, t: 0.5 }]);
+  });
 
   test('a comprehension of a named tuple, as the entry result', () => {
     expectAgrees(ce, ['figs', 't'], [{ t: 2 }, { t: -0.5 }]);
