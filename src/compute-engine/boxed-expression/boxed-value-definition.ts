@@ -1,6 +1,7 @@
 import { recordTypeProvenance } from './type-provenance.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { inStaticTypingView } from '../static-typing-view.js';
+import { noteSelectionWrite } from './selection-versions.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { valueIsHidden } from './hidden-values.js';
 import type {
@@ -910,6 +911,7 @@ export class _BoxedValueDefinition
     // An activated definition has no value outside its activations, as its
     // read gives: a write with no activation on the links changes nothing.
     if (record === undefined && isActivatedDefinition(this)) return;
+    noteSelectionWrite(this, record);
     // No-op dispatch guard (design §4, step 5): re-writing the IDENTICAL
     // value object is a state-identical write, and suppression is TOTAL —
     // no event, no axis advance, no `_writeVersion` (a spurious local bump

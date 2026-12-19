@@ -132,7 +132,7 @@ describe('a pipe whose stage is a user name', () => {
   });
 
   test('that is not defined is not typed', () => {
-    check(ce, ['Pipe', 3, 'g'], 'unknown');
+    check(ce, ['Pipe', 3, 'laterFn'], 'unknown');
   });
 
   test('a parameter that has the name of a global is not typed by the global', () => {

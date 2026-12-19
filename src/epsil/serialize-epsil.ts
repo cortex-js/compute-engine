@@ -1,4 +1,4 @@
-import { needsAtCall, selectorBody } from './selector-syntax.js';
+import { needsAtCall, selectorBody, endsInnerBracket } from './selector-syntax.js';
 import {
   operand,
   operands,
@@ -306,6 +306,35 @@ export function serializeEpsil(
     const isPairKey = atPairKey;
     atPairKey = false;
     if (expr === null) return new EmptyBlock(fmt);
+    // Restore the boundary between an intermediate scalar read and
+    // the last bracket. A span is only legal inside brackets.
+    const assignment = operator(expr) === 'Assign';
+    if (assignment || operator(expr) === 'AddTo') {
+      const path = operand(expr, assignment ? 2 : 1);
+      if (path && operator(path) === (assignment ? 'ReplaceAt' : 'At')) {
+        const args = operands(path);
+        let base = args[0];
+        const positions = args.slice(1, assignment ? -1 : undefined);
+        if ((!assignment || (symbol(base) && symbol(base) === symbol(operand(expr, 1)))) &&
+            positions.some((p) => endsInnerBracket(p) ||
+              (assignment && (operator(p) === '_IndexSpan' || selectorBody(p) !== null)))) {
+          let group: MathJsonExpression[] = [];
+          for (const p of positions) {
+            group.push(operator(p) === '_ScalarIndex' ? operand(p, 1)! : p);
+            if (endsInnerBracket(p)) {
+              base = ['At', base, ...group];
+              group = [];
+            }
+          }
+          const rhs = assignment ? args[args.length - 1] : operand(expr, 2)!;
+          const subtract = !assignment && operator(rhs) === 'Negate';
+          const head = assignment ? 'Assign' : subtract ? 'SubtractFrom' : 'AddTo';
+          const write: MathJsonExpression = [head, ['At', base, ...group],
+            subtract ? operand(rhs, 1)! : rhs];
+          return serializeOperator(write) ?? serializeGenericFunction(write);
+        }
+      }
+    }
     // `["AddTo", t, ["Negate", e]]` is what `t -= e` parses to.
     if (operator(expr) === 'AddTo' && operator(operand(expr, 2)) === 'Negate')
       return serializeExpression([
@@ -1023,6 +1052,18 @@ export function serializeEpsil(
     //
     // At (indexing), 1-based: `["At", xs, i]` → `xs[i]`
     //
+    _IndexSpan: (expr: MathJsonExpression): FormattingBlock => {
+      const [lo, hi, step] = operands(expr);
+      const bound = (x: MathJsonExpression): FormattingBlock => {
+        if (symbol(x) === 'Nothing') return fmt.line('');
+        const value = serializeExpression(x);
+        return (operatorInfo(x)?.precedence ?? Infinity) <= 65
+          ? fmt.line('(', value, ')') : value;
+      };
+      return fmt.line(bound(lo), '..', bound(hi),
+        symbol(step) === 'Nothing' ? '' : fmt.line(' by ', bound(step)));
+    },
+
     At: (expr: MathJsonExpression): FormattingBlock => {
       const base = operand(expr, 1);
       const indices = operands(expr).slice(1);

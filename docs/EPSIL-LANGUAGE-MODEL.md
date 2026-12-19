@@ -28,7 +28,31 @@ unadorned `_` does the same unless the pipe supplies it. An explicit
 A predicate on a known sequence or set lowers to `Filter`. A set selector
 evaluates once before the membership test is built. When the source or the
 selector is undecided, `At` dispatches on its value. A predicate or set
-retains one level for later comma selectors. These forms are reads only.
+retains one level for later comma selectors. For assignments the same selectors
+identify destinations in a mutable list or matrix.
+
+## Orderings, spans and typed stages
+
+`By` holds its keys and yields an `expression<By>`. Each key has its
+own slot. A nested reversal changes direction while the final tie-breaker
+remains input position. A bracket span uses the internal `_IndexSpan`
+marker. Resolve bounds once against each dimension, leaving ordinary
+complete ranges as ranges. Lists of field names project records in key order.
+
+Pipe dispatch also accepts sets, dictionary lookups, orderings, compatible
+units and nonempty containers of unary functions. The latter share one
+prepared input and visit branches serially. A lookup preserves missing
+positions. Function stages retain their own whole-input and element rules.
+
+## Writes through selections
+
+`Assign(xs, ReplaceAt(xs, positions…, value))` and
+`AddTo(At(xs, positions…), value)` capture destinations before the value.
+Retained dimensions give the replacement shape. Commit a single validated
+copy and detect intervening stores in the same activation, even when the
+stored object is identical. A parallel positional update validates the
+whole contribution shape before emitting scalar reductions. Predicates
+and sets would read the accumulator and are refused.
 
 ## Quantity literals
 

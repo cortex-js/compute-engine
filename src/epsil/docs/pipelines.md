@@ -87,6 +87,16 @@ keeps its members in input order.
 // ➔ [1, 4]
 ```
 
+A set can also be a stage. Give it one reading and it tests membership,
+so `250 |> interval(0, 100)` gives `false`. Give it a list and it keeps
+the members. Here is the sensor example again with the valid range named.
+
+```epsil-live
+let valid = interval(0, 100)
+[12, 250, 18, -4, 15] |> valid |> mean
+// ➔ 15
+```
+
 A lone `_` in brackets can take the piped index. Here the input is 2,
 so the result is the **second** number.
 
@@ -112,6 +122,82 @@ If a test needs both the list and an element, give the list a name.
 For the last element use `xs |> x => x[length(x)]`. In
 `xs |> _[length(_)]`, the inner slot introduces a predicate and
 `length` returns a number. See [Selecting elements](/epsil/reference/collections/#selecting-elements).
+
+## Sort, then select a field
+
+Each key of `by` describes one element. Here `_.age` asks for a person's
+age. The next stage takes the names of the sorted people.
+
+```epsil-live
+let people = [{name: "Ada", age: 36}, {name: "Alan", age: 41}]
+people |> by(_.age) |> _["name"]
+// ➔ ["Ada", "Alan"]
+```
+
+To put the largest value first and preserve ties, reverse the **ordering**.
+Alice and Carol have the same score and keep their original order.
+
+```epsil-live
+let rows = [("Alice", 2), ("Bob", 1), ("Carol", 2)]
+rows |> reverse(by(_[2]))
+// ➔ [("Alice", 2), ("Carol", 2), ("Bob", 1)]
+```
+
+Reversing the **result** also reverses the ties.
+
+```epsil-live
+let rows = [("Alice", 2), ("Bob", 1), ("Carol", 2)]
+rows |> by(_[2]) |> reverse
+// ➔ [("Carol", 2), ("Alice", 2), ("Bob", 1)]
+```
+
+See [reusable orderings](/epsil/reference/collections/#reusable-orderings)
+for multiple keys and custom comparisons. Use [spans](/epsil/reference/collections/#spans)
+to take a prefix, a suffix or every other element.
+To change several values in place, see
+[Updating a selection](/epsil/reference/collections/#updating-a-selection).
+
+## Look up keys and convert measurements
+
+A dictionary maps each key to its value. A missing price keeps its position
+in the result, so the second entry still refers to the kiwi.
+
+```epsil-live
+let prices = {pear: 2, apple: 3}
+["pear", "kiwi"] |> prices
+// ➔ [2, NaN]
+```
+
+A unit after the pipe converts a quantity. To give a number its first
+unit, write the unit directly after the number.
+
+```epsil-live
+2 feet |> inches
+// ➔ 24 in
+```
+
+## Ask several questions of one input
+
+What are the lowest, highest and average readings? A tuple of functions
+gives the whole input to each function, from left to right.
+
+```epsil-live
+[12, 18, 15] |> (min, max, mean)
+// ➔ (12, 18, 15)
+```
+
+Give each result a name with a dictionary of functions.
+
+```epsil-live
+[12, 18, 15] |> {low: min, high: max}
+// ➔ {"low": 12, "high": 18}
+```
+
+Each branch must be a function. To take a prefix, write `xs => take(xs, 3)`.
+The input is evaluated once. A finite lazy input that fits the
+[materialization cap](/epsil/reference/collections/#the-materialization-cap)
+is listed once and shared. A larger pure input can be read again by each
+branch. If a branch fails, the later branches do not run.
 
 ## Rewrite a formula
 

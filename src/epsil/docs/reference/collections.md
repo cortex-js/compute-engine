@@ -144,6 +144,196 @@ m[1..3, _ > 5]
 // ➔ [[], [6], [7, 8, 9]]
 ```
 
+### Spans
+
+Omit the first position to start at the beginning, the last to continue
+to the end, or both to keep every position. A negative bound counts
+from the end. The last position is `-1`.
+
+```epsil
+let xs = [10, 20, 30, 40, 50, 60]
+xs[-2..]
+// ➔ [50, 60]
+```
+
+Write `by` after the endpoint to choose a nonzero integer step. The walk
+includes the endpoint if it lands on it. A negative step with an omitted
+start begins at the last position.
+
+```epsil
+let xs = [10, 20, 30, 40, 50, 60]
+xs[2..6 by 2]
+// ➔ [20, 40, 60]
+```
+
+```epsil
+let xs = [10, 20, 30, 40, 50, 60]
+xs[..1 by -1]
+// ➔ [60, 50, 40, 30, 20, 10]
+```
+
+With **both bounds and no stride**, the expression inside the brackets
+is an ordinary ascending range. So `xs[2..-1]` is empty, while
+`xs[2..-1 by 1]` counts from the second position to the last, like
+`xs[2..]`. To store a range with a step, write `Range(2, 6, 2)`.
+
+A span keeps out-of-range positions as absent values. Use [slice](#slice)
+to clip the selection instead. For an infinite input choose a bounded
+prefix such as `(1..oo)[..4]` or use [drop](#drop) for a suffix.
+
+```epsil
+[10, 20, 30][..4]
+// ➔ [10, 20, 30, NaN]
+```
+
+A comma selects within each retained row. Each row supplies its own
+length when a bound counts from the end.
+
+```epsil
+let m = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+m[.., 2]
+// ➔ [2, 5, 8]
+```
+
+### Fields and projections
+
+One string reads a field. On a sequence of records or dictionaries, the
+same selector reads that field from every row in order.
+
+```epsil-live
+let rows = [{name: "Ada", age: 36}, {name: "Grace", age: 85}]
+rows["name"]
+// ➔ ["Ada", "Grace"]
+```
+
+A list of field names builds a dictionary in the requested order. On a
+sequence the result has one dictionary per row.
+
+```epsil-live
+let rows = [{name: "Ada", age: 36}, {name: "Grace", age: 85}]
+rows[["age", "name"]]
+// ➔ [{"age": 36, "name": "Ada"}, {"age": 85, "name": "Grace"}]
+```
+
+Use distinct names. Keep positions and names in separate selectors.
+A plain `[]` gathers zero positions. An empty `list<string>` selects no
+fields and gives an empty dictionary for each row. A dictionary of
+records is a dictionary, so a single string looks up a key in it.
+A missing field keeps its place, with `NaN` for a numeric field and
+`missing` otherwise.
+
+### Collections as pipe stages
+
+A set tests a single value for membership. On a sequence it filters,
+keeping repetitions and input order. A dictionary looks up a key or
+a sequence of keys. Each string is one key.
+
+```epsil-live
+[3, 4, 3] |> set(3, 5)
+// ➔ [3, 3]
+```
+
+```epsil-live
+let prices = {pear: 2, apple: 3}
+["pear", "kiwi"] |> prices
+// ➔ [2, NaN]
+```
+
+A nonempty dictionary of functions or a tuple of functions sends the
+whole input to each branch. Write an explicit function such as
+`xs => take(xs, 3)` when a branch needs more arguments. To look up a
+function by its key, use `d[k]`.
+
+```epsil-live
+1..10 |> {low: min, high: max, total: sum}
+// ➔ {"low": 1, "high": 10, "total": 55}
+```
+
+Branches run in order and stop at the first propagated error. A bounded
+lazy input within the [materialization cap](#the-materialization-cap)
+is listed once for all branches. A larger pure input can be read again
+by each branch. For a source with effects, bound it and use `listFrom`
+first if its size cannot be established.
+
+### Reusable orderings
+
+`by` describes how to order elements. Use the same ordering in a pipe,
+in brackets, or as the second argument of `sort` or `ordering`. The
+`ordering` function returns the original positions in sorted order.
+
+```epsil
+ordering([3, 1, 2], by(_))
+// ➔ [2, 3, 1]
+```
+
+Each key has its own `_` for the current element. Epsil computes all
+keys once per present element, left to right, in input order. The first
+key that differs decides the order. Reverse one key with
+`by(_.department, reverse(by(_.name)))` or reverse the whole ordering.
+
+Reversing an ordering keeps ties in input order. Reversing the sorted
+list also reverses the ties.
+
+```epsil
+let rows = [("Alice", 2), ("Bob", 1), ("Carol", 2)]
+rows |> reverse(by(_[2]))
+// ➔ [("Alice", 2), ("Carol", 2), ("Bob", 1)]
+```
+
+```epsil
+let rows = [("Alice", 2), ("Bob", 1), ("Carol", 2)]
+rows |> by(_[2]) |> reverse
+// ➔ [("Carol", 2), ("Alice", 2), ("Bob", 1)]
+```
+
+A single two-argument function compares elements. A true result or a
+negative number puts the first element first. To break ties with another
+key, wrap the comparison in its own `by`. Missing elements always come
+last. A `NaN` key also goes last in either direction.
+
+```epsil
+[3, NaN, 1] |> reverse(by(_))
+// ➔ [3, 1, NaN]
+```
+
+### Updating a selection
+
+A selection in the last bracket can update a mutable list or matrix.
+Use a scalar to give every selected element the same value. Use a list
+to give them different values in selection order.
+
+```epsil-live
+let xs = [3, -1, 4, -1, 5, -9]
+xs[_ < 0] = 0
+xs[[1, 3, 5]] = [10, 20, 30]
+xs
+// ➔ [10, 0, 20, 0, 30, 0]
+```
+
+An integer removes one level of nesting. A span, a list of positions,
+a mask, a set or a predicate retains one. Match the replacement to
+each retained level, including empty or uneven rows.
+
+```epsil-live
+let m = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+m[.., 2] = 0
+m[1..2, 1..2] = [[1, 0], [0, 1]]
+m
+// ➔ [[1, 0, 3], [0, 1, 6], [7, 0, 9]]
+```
+
+Choose each destination once. On a three-element list, positions 1 and
+-3 name the same element. Reading both is legal, writing both is an error.
+The selectors run before the right-hand side, so `xs[[1, 2]] = xs[[2, 1]]`
+swaps two old values. With `+=` or `-=` each predicate sees the old value
+once. If a position, shape or value fails validation, no selected element
+changes. If a callback or another task writes the target during the update,
+that write stands and the selection update fails.
+
+Earlier brackets must select one position each. Use `m[.., 2]` to update
+a column. A sorted value and a field projection are read-only.
+See [parallel loops](/epsil/control-flow/#parallel-loops) for accumulation.
+
 ## Nested collections
 
 The elements of a collection are its **top-level** elements. A matrix (a list
@@ -474,11 +664,15 @@ arrayFrom(repeat(0, 4), "integer<0..255>")
 
 ### At
 
-`(value: any, index: (boolean | character | function | indexed_collection<any> | number | set | string)+) -> unknown`
+`(value: any, index: (boolean | character | expression<By> | function | indexed_collection<any> | number | set | string)+) -> unknown`
 
-Read an element by index or select elements with a predicate or set.
+Read an element by index, select elements with a predicate or set, or sort with an ordering from `by`.
+
+A list of distinct field names projects a dictionary. On a sequence of rows, a field name or projection applies to each row.
 
 A unary boolean function keeps the elements for which it returns True. A set keeps its members in input order, including duplicates. Both use Filter on sequences, strings and sets. A tuple, dictionary or record accepts neither selector.
+
+In brackets, `xs[2..]` reads a suffix and `xs[..1 by -1]` counts down from the end. A span retains out-of-range positions.
 
 In Epsil, `xs[_ > 2]` tests each element. An explicit At call introduces no placeholder scope.
 
@@ -502,6 +696,17 @@ An index that is provably not an integer (`2.5`, `3/2`, `5 + √17`), as a scala
 ```epsil
 [10, 20, 30][-1]
 // ➔ 30
+```
+
+### by
+
+MathJSON `By` · `((expression<By> | function)+) -> expression<By>`
+
+Build a reusable ordering from keys, orderings or one two-argument comparison.
+
+```epsil
+by(length)
+// ➔ By(length)
 ```
 
 ### chunk
@@ -1470,12 +1675,12 @@ Open(x): the endpoint x of an Interval, marked as excluded. A marker with no val
 
 ### ordering
 
-MathJSON `Ordering` · `(xs: indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<integer> where T: any`
+MathJSON `Ordering` · `((xs: indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<integer> where T: any) & ((xs: indexed_collection<T>, order: expression<By>) -> list<integer> where T: any)`
 
 - `xs` — The collection to sort. Sample: `[30, 10, 20]`.
-- `order` — A key function of one element, or a comparison of two elements (true or a negative number when the first comes first); by default the elements in ascending order. Sample: `x => -x`.
+- `order` — An ordering built with `by`, a key function of one element, or a comparison of two elements (true or a negative number when the first comes first). The default is ascending order. Sample: `x => -x`.
 
-Return the indexes that would sort the collection.
+Return the one-based positions in sorted order. A reusable ordering from `by` preserves input order for ties.
 
 ```epsil
 ordering([30, 10, 20])
@@ -1745,7 +1950,7 @@ repeat(0, 3)
 
 ### replaceAt
 
-MathJSON `ReplaceAt` · `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)`
+MathJSON `ReplaceAt` · `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>) & ((xs: list<any>, index: function | list<any> | set, any+) -> list<any>) & ((xs: list<any>, index: integer, function | list<any> | set, any+) -> list<any>)`
 
 - `xs` — The collection; a string gives a list of its characters. A dictionary or a record gives a dictionary. Sample: `[1, 2, 3]`.
 - `index` — The 1-based position of the element to replace; a negative index counts from the end. With more positions, the position in the outermost level. Sample: `2`.
@@ -1753,6 +1958,8 @@ MathJSON `ReplaceAt` · `((xs: indexed_collection<T>, index: integer, element: T
 - `key` — The key of the entry to write in a dictionary or a record; an entry is added when there is none. Sample: `"b"`.
 
 Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.
+
+On a list or matrix, a list of positions, a mask, a set or a predicate can select multiple elements. Supply a scalar or match the shape at every retained level. Repeated or absent destinations are errors.
 
 A negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.
 
@@ -1824,11 +2031,11 @@ rest([7, 8, 9])
 
 ### reverse
 
-MathJSON `Reverse` · `((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)`
+MathJSON `Reverse` · `((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any) & ((O) -> O where O: expression<By>)`
 
-- argument 1 — The collection to reverse; a string gives the string of its characters in reverse order. Sample: `[1, 2, 3]`.
+- argument 1 — The ordering or sequence to reverse. A string gives its characters in reverse order. Sample: `[1, 2, 3]`.
 
-Reverse the order of the elements of an indexed collection.
+Reverse a sequence, or reverse an ordering while preserving ties and keeping absent values last.
 
 ```epsil
 reverse([1, 2, 3])
@@ -1964,12 +2171,12 @@ slice([10, 20, 30, 40, 50], 2, 4)
 
 ### sort
 
-MathJSON `Sort` · `((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any)`
+MathJSON `Sort` · `((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any) & ((T, order: expression<By>) -> T where T: string) & ((indexed_collection<T>, order: expression<By>) -> list<T> where T: any)`
 
 - argument 1 — The collection to sort; a string gives the string of its characters in order. Sample: `[3, 1, 2]`.
-- `order` — A key function of one element, whose values are sorted in ascending order, or a comparison of two elements that returns `True` or a negative number when the first goes first; by default, ascending order, with tuples ordered by their first components that differ. Sample: `x => -x`.
+- `order` — An ordering built with `by`, a key function of one element, or a comparison of two elements that returns `True` or a negative number when the first goes first. The default is ascending order, with tuples ordered by their first components that differ. Sample: `x => -x`.
 
-Return the elements of the collection sorted according to the given comparison function.
+Sort the collection by a key, a comparison function or a reusable ordering from `by`.
 
 ```epsil
 sort([3, 1, 2])

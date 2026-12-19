@@ -95,6 +95,7 @@ import {
   homeDefinition,
   mayStoreIntoReceiverOfType,
   protocolAccessorEffects,
+  pipeBranches,
 } from './effects-of.js';
 import { typeAcceptsValue } from './value-membership.js';
 import {
@@ -3854,6 +3855,11 @@ class Walker {
     for (let i = start; i < ops.length; i++) {
       if (def !== undefined && !def.invokesAt(i)) continue;
       const op = ops[i];
+      if (head === 'Pipe' && i === 1 && !start) {
+        const branches = pipeBranches(op);
+        if (branches.length)
+          this.projectOperands(head, [ops[0], ...branches], 1);
+      }
       const literal = isFunction(op, 'Function');
       const name = sym(op);
 
@@ -3877,7 +3883,8 @@ class Walker {
             // evidence of invocation. Project predicates identified by
             // their local type as well as the bindings checked above.
             (start !== 0 ? acceptsCallable(def)
-              : head === 'At' ? i > 0 && isCallableType(op.type.type)
+              : head === 'At' || head === 'ReplaceAt'
+                ? i > 0 && (head === 'At' || i < ops.length - 1) && isCallableType(op.type.type)
               : acceptsCallableAt(def, i))
           ))
       )

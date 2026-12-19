@@ -1582,6 +1582,21 @@ L
 // ➔ [9, 5, 7]
 ```
 
+Contributions to the same element from different passes add up.
+Here each middle position receives one contribution from each of two passes.
+
+```epsil-live
+let xs = [0, 0, 0, 0]
+parallel for i in 1..3 { xs[[i, i + 1]] += [1, 1] }
+xs
+// ➔ [1, 2, 2, 1]
+```
+
+Use positions, spans or masks for `+=` and `-=`. Each update must name
+distinct destinations and supply a scalar or a matching shape. A predicate
+or set would read the accumulator to decide which elements to change,
+so the checker reports `parallel-accumulator-read`.
+
 To make the result the same for any order of the passes, the body follows
 these rules. `epsil check` reports each one with its own code:
 

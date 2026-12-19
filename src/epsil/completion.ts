@@ -1,3 +1,4 @@
+import { strideSlot } from './selector-syntax.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { protocolEdges } from '../compute-engine/conformance-store.js';
@@ -546,6 +547,10 @@ export function epsilCompletions(
 
   const i = before.length;
   const prev = before[i - 1];
+  if ('by'.startsWith(prefix) && prev?.end < start && strideSlot(before, i))
+    return { range, replaceEnd, items: finish([{
+      label: 'by', kind: 'keyword', detail: 'Span step (nonzero integer)', rank: 1, tier: 0,
+    }], prefix) };
   const inUnit =
     tokens[i]?.type === 'SYMBOL' &&
     tokens[i].start === start &&
@@ -801,6 +806,15 @@ export function epsilCompletions(
     piped && path !== undefined
       ? operand(path.nodes[path.nodes.length - 2], 1)
       : null;
+  if (piped && left && prefix && (operator(left) === 'Quantity' ||
+      (operator(left) === 'Apply' && operator(operand(left, 1)) === 'Module' &&
+       symbol(operand(operand(left, 1), 1)) === 'quantity') ||
+      staticTypeOf(context, left) === 'quantity')) {
+    for (const label of new Set([...unitRegistrySymbols(), ...Object.keys(UNIT_ALIASES)]))
+      if (label.startsWith(prefix) && unitName(label) && !context.visible.has(label) &&
+          ce.lookupDefinition(label) === undefined)
+        items.push({ label, kind: 'value', detail: 'unit conversion', rank: 1, tier: 0 });
+  }
   // `callables` are the signatures of the function, for the slot of the
   // piped value: without them, no snippet after `|>`.
   const snippetOf = (
@@ -860,6 +874,8 @@ export function epsilCompletions(
     if (type === expectedType) return 'match';
     const t = parseTypeString(ce, type);
     if (t === undefined || admitted === undefined) return 'maybe';
+    if (pipe && typeof t === 'object' && ['dictionary', 'record', 'tuple', 'set'].includes(t.kind))
+      return 'match';
     const fit = fitValue(ce, t, admitted, { pipe, openArity });
     if (isFunctionType(admitted) || !isFunctionType(t)) return fit;
     const arms = signatureArms(t);
@@ -3051,11 +3067,12 @@ function expectedTypeAt(context: Context, k: number): string | undefined {
   const index = context.indices[k];
   const head = operator(parent);
 
+  if (head === '_IndexSpan') return 'integer';
   if (head === 'At' && index > 0) {
     const source = index === 1 ? staticTypeOf(context, operand(parent, 1)) : undefined;
     const element = source && collectionElementType(source);
     const param = element ? typeToString(element) : 'unknown';
-    return `number | string | character | boolean | indexed_collection | set | ((${param}) any -> boolean)`;
+    return `number | string | character | boolean | indexed_collection | set | expression<By> | ((${param}) any -> boolean)`;
   }
 
   if (head === 'Pipe') {

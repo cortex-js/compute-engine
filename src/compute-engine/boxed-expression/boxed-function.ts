@@ -25466,6 +25466,10 @@ function isHeldSourceOfView(
 ): boolean {
   if (!isHeldEagerSource(op)) return false;
   if (isTypedAsCollection(op)) return true;
+  // Reverse also accepts an ordering. Only its collection overload is
+  // a view, so it still needs to settle a held source such as u + v.
+  if (view.operator === 'Reverse' && index === 0)
+    return !op.type.matches('expression<By>');
   const def = view.operatorDefinition;
   if (def === undefined) return false;
   // Any other lazy view (`Rest`, `Take`, `Reverse`, `Join`, `Sort`, ...):

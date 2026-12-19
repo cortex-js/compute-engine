@@ -167,6 +167,23 @@ happen instead of inside-out:
 // ➔ [3, 2, 1]
 ```
 
+The value on the right determines what the stage does.
+
+| Stage | What it does |
+| --- | --- |
+| `f` or `x => expression` | Call a function on the whole input or on each element |
+| `take(_, 2)` | Put the whole input in the indicated position |
+| `x -> 1` or a list of rules | Rewrite the formula |
+| `by(_.age)` | Sort by a key, preserving ties |
+| `set(2, 3, 5)` | Test a scalar for membership or filter a sequence |
+| `{pear: 2, apple: 3}` | Look up a key or each key of a sequence |
+| `(min, max)` or `{low: min, high: max}` | Call each function with the whole input |
+| `inches` or `km/h` | Convert a compatible quantity if no binding shadows the unit |
+
+A nonempty dictionary whose values are all functions runs those functions.
+To retrieve a function instead, use brackets. In `by`, each key binds its
+own element slot. A local function named `by` follows normal call rules.
+
 A **rule stage** rewrites the whole formula. Write `->` to replace
 matches and `=>` to apply a function. A list of rules makes one pass,
 in order. Each new pipe starts another pass.
@@ -270,7 +287,7 @@ function is used the same way:
 // ➔ [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
 ```
 
-A tuple, a string, a set and a dictionary are always one value: only a list,
+For a **function stage**, a tuple, a string, a set and a dictionary are each one value. Only a list,
 a range or another indexed collection is taken one element at a time. When
 the type of the piped value is not known before the program runs (a
 parameter with no declared type), its value decides when the pipe is

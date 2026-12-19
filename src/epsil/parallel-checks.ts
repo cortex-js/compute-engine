@@ -171,6 +171,13 @@ export function parallelLoopDiagnostics(
     } else {
       for (const { name, node: write } of result.outerWrites)
         report(write, ['parallel-outer-write', name]);
+      for (const update of result.accumulators) {
+        const target = operands(update.node)[0];
+        if (context.selecting.has(rangeKey(update.node)) ||
+            (operator(target) === 'At' && operands(target).slice(1).some((p) =>
+              operator(p) === 'Function' || operator(p) === 'Set')))
+          report(update.node, ['parallel-accumulator-read', update.name]);
+      }
       const accumulators = new Set(result.accumulators.map((w) => w.name));
       for (const { name, node: read } of result.outerReads)
         if (accumulators.has(name))
@@ -202,6 +209,8 @@ export function parallelLoopDiagnostics(
 /** What rule 4 reads from a boxed statement, for each parallel node, by the
  * source range of the node (`rangeKey()`). */
 type ParallelContexts = {
+  /** Positions whose selector needs the old elements to choose destinations. */
+  selecting: Set<string>;
   /** The types of the names that the clauses bind. A destructuring pattern
    * gives no type. */
   clauses: ReadonlyMap<string, ReadonlyMap<string, Type>>;
@@ -220,10 +229,14 @@ type Scope = Parameters<ComputeEngine['_inScope']>[0];
 function parallelContexts(boxed: Expression | undefined): ParallelContexts {
   const clauses = new Map<string, Map<string, Type>>();
   const scopes = new Map<string, Scope>();
-  if (boxed === undefined) return { clauses, scopes };
+  const selecting = new Set<string>();
+  if (boxed === undefined) return { clauses, scopes, selecting };
   const visit = (e: Expression, scope: Scope): void => {
     if (!e.isCanonical) return;
     const range = e.sourceOffsets;
+    if (range && isFunction(e, 'AddTo') && isFunction(e.op1, 'At') &&
+        e.op1.ops.slice(1).some((p) => p.type.matches('function | set')))
+      selecting.add(range[0] + ':' + range[1]);
     if (
       range !== undefined &&
       (isFunction(e, 'ParallelLoop') || isFunction(e, 'ParallelComprehension'))
@@ -248,7 +261,7 @@ function parallelContexts(boxed: Expression | undefined): ParallelContexts {
     clauses.clear();
     scopes.clear();
   }
-  return { clauses, scopes };
+  return { clauses, scopes, selecting };
 }
 
 /** The key of the source range of a raw node in `ParallelContexts`, or

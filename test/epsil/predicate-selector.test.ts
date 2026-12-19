@@ -170,11 +170,11 @@ describe('Selector contracts', () => {
     expect(result.value.operator).toBe('At');
   });
 
-  test('a selector is not an assignment position', () => {
+  test('a predicate in the final bracket selects assignment positions', () => {
     const src = 'let xs = [1,2,3]\nxs[_ > 1] = 0\nxs';
     const result = executeEpsil(new ComputeEngine(), src);
-    expect(result.diagnostics.some((d) => d.severity === 'error')).toBe(true);
-    expect(result.value.toString()).toBe('[1,2,3]');
+    expect(result.diagnostics.some((d) => d.severity === 'error')).toBe(false);
+    expect(result.value.toString()).toBe('[1,0,0]');
   });
 
   test('the async predicate runs when the view is consumed', async () => {

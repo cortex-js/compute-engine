@@ -1,3 +1,4 @@
+import { isMultiPosition, selectionWrite } from './selection-write.js';
 import {
   declarationScope,
   withProgramTypeNames,
@@ -7811,6 +7812,22 @@ function canonicalLoopLike(
     }
   }
 
+  if (head === 'ParallelLoop') {
+    // Mark only updates of a binding outside the pass. A pass-local list
+    // has ordinary sequential semantics, including predicate writes.
+    const visit = (node: Expression): void => {
+      if (!isFunction(node) || node.operator === 'Function') return;
+      if (isFunction(node, 'AddTo') && isFunction(node.op1, 'At') &&
+          isSymbol(node.op1.op1)) {
+        const name = node.op1.op1;
+        const outer = ce.lookupDefinition(name.symbol);
+        if (outer && 'value' in outer && sameBindingDef(outer.value, name.valueDefinition))
+          parallelUpdates.add(node.op1);
+      }
+      for (const child of node.ops) visit(child);
+    };
+    visit(canonicalBody);
+  }
   return ce._fn(head, [canonicalBody, ...canonicalIterators], {
     scope: loopScope,
   });
@@ -8193,6 +8210,8 @@ function evaluateAddTo(
  * with `evaluate()`, and the asynchronous handler with `evaluateAsync()`, in
  * the same order.
  */
+const parallelUpdates = new WeakSet<Expression>();
+
 function* addToSteps(
   ce: ComputeEngine,
   target: Expression | undefined,
@@ -8233,6 +8252,13 @@ function* addToSteps(
     // positions are evaluated: the base of a store is read first, as for
     // `Assign` (`cellAssignSteps()`, `library/core.ts`).
     const held = list.value;
+    if (held !== undefined && !isDictionary(held) && target.ops.slice(1).some(isMultiPosition)) {
+      const parallel = parallelUpdates.has(target);
+      const result = yield* selectionWrite(held, target.ops.slice(1), value, true, list, parallel);
+      if (parallel) return result;
+      if (!result.isValid) return result;
+      return yield ce._fn('Assign', [list, result]);
+    }
     const array = held !== undefined && isMutableArray(held) ? held : undefined;
     const positions: Expression[] = [];
     for (const p of target.ops.slice(1)) {
