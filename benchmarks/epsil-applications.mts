@@ -17,7 +17,8 @@
  *    function can decline in one form only: an operand such as `pt(3, 6)`
  *    declines by itself, and a parameter of the type `any` says too little.
  * 3. The slowest call runs again, interpreted and compiled (the `closed`
- *    form), and the two values are compared. An object operand is a live
+ *    form), and the two values are compared. Replay functions that draw
+ *    random numbers from the same seed. An object operand is a live
  *    reference. Its state at entry is gone, so skip replay and timing.
  *
  * Take the box lock for a run with timing. `--no-timing` gives the verdicts
@@ -71,6 +72,9 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
   const { executeEpsil } = await import('../src/epsil');
   const { compile } = await import(
     '../src/compute-engine/compilation/compile-expression'
+  );
+  const { withRandomSeedFrame } = await import(
+    '../src/compute-engine/boxed-expression/utils'
   );
   const { sumVariantInfo } = await import('../src/compute-engine/sum-representation');
   const { typeToString } = await import('../src/common/type/serialize');
@@ -315,18 +319,23 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
     }
 
     silently(() => {
+      // Two independent draws can coincide. Give each replay its own
+      // frame, including enumeration of a lazy interpreter result.
+      const random = op.drawsRandom;
+      const replay = (run: () => unknown) =>
+        random ? withRandomSeedFrame(ce, 2024, run) : run();
+      const interpret = () => toJs(call.evaluate());
       let reference: any;
       try {
         const t = performance.now();
-        const value = call.evaluate();
-        reference = toJs(value);
+        reference = replay(interpret);
         row.interpretedMs = performance.now() - t;
-        if (!same(reference, toJs(call.evaluate()))) row.value = 'stateful';
+        if (!same(reference, replay(interpret))) row.value = 'stateful';
       } catch {
         row.value = 'not compared';
       }
       try {
-        const value = compiled.run({});
+        const value = replay(() => compiled.run({}));
         row.value ??= same(reference, value)
           ? 'same'
           : `different: interpreted ${JSON.stringify(reference)?.slice(0, 120)}, compiled ${JSON.stringify(value)?.slice(0, 120)}`;
