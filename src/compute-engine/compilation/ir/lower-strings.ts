@@ -161,12 +161,63 @@ function binaryDigit(
   return apply('mod', [n, mod.args[1]]);
 }
 
+/** A literal amount whose scaled value is already an integer on
+ *  both sides. In particular, 1.005 * 100 is not such a product.
+ *  Below 2^52 the error in division by k is less than 1/k, the
+ *  minimum gap between a nonintegral quotient and the next integer. */
+export function exactScale(x: Expression, k: number): boolean {
+  if (!isNumber(x) || x.im !== 0) return false;
+  const scaled = Math.abs(x.re) * k;
+  return (
+    Number.isInteger(scaled) &&
+    scaled < 2 ** 52 &&
+    x.abs().mul(k).isSame(scaled)
+  );
+}
+
+/** The integer and fractional parts of a scaled amount. Follow the IR
+ *  through local bindings without evaluating any operand again. */
+function scaledPart(
+  v: V,
+  b: Lowering['b'],
+  frames: Lowering['frames']
+): boolean {
+  const op = b.defs.get(v);
+  const part = op?.op === 'floor' ? b.defs.get(op.args[0]) : op;
+  if (!part || part.op !== (op?.op === 'floor' ? 'div.q' : 'mod.int'))
+    return false;
+  const k = b.constants.get(part.args[1]);
+  if (typeof k !== 'number' || !Number.isSafeInteger(k) || k <= 0) return false;
+  const round = b.defs.get(part.args[0]);
+  if (round?.op !== 'round') return false;
+  const mul = b.defs.get(round.args[0]);
+  if (
+    (mul?.op !== 'mul' && mul?.op !== 'mul.int') ||
+    mul.args.length !== 2 ||
+    mul.args[0] !== part.args[1]
+  )
+    return false;
+  const abs = b.defs.get(mul.args[1]);
+  if (abs?.op !== 'abs' && abs?.op !== 'abs.int') return false;
+  for (const frame of frames)
+    for (const { numericLiteral: proof } of frame.names.values()) {
+      if (!proof || proof.parameter !== abs.args[0]) continue;
+      // A search may already have accepted other literal arguments
+      // through a back edge without checking their scaled values.
+      if (proof.search || !proof.argument || !exactScale(proof.argument, k))
+        return false;
+      (proof.scales ??= new Set()).add(k);
+      return true;
+    }
+  return false;
+}
+
 /** `String(a, b, …)` (CE-2080): the texts of its operands, joined by the
  *  rows of `String`. A text operand is its text. A number literal is the
  *  interpreter's text of it, a constant (`toString()`: `"1/3"`). An
- *  integer (by static type or `binaryDigit`) or an input that the host gives
- *  as a number (`isInput`, a parameter of the entry) is the text of its
- *  double (`text.num`), which is the interpreter's text of the integer or
+ *  integer (by static type, `scaledPart` or `binaryDigit`) or an input that the
+ *  host gives as a number (`isInput`, a parameter of the entry) is the text
+ *  of its double (`text.num`), the interpreter's text of the integer or
  *  of the machine number that the host gives. Another number declines: the
  *  interpreter keeps an exact value that is not an integer, and writes it
  *  as a fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
@@ -175,6 +226,7 @@ export function stringOf(
   e: Fn,
   cx: {
     b: Lowering['b'];
+    frames: Lowering['frames'];
     numbers: boolean;
     value: (x: Expression) => V;
     /** The lane of `v`, `undefined` for a list. */
@@ -205,6 +257,7 @@ export function stringOf(
     )
       return cx.apply('text.num', [v]);
     if (lane === 'integer') {
+      if (scaledPart(v, cx.b, cx.frames)) return cx.apply('text.num', [v]);
       const bit = binaryDigit(x, v, cx);
       if (bit !== undefined) return cx.apply('text.num', [bit]);
     }

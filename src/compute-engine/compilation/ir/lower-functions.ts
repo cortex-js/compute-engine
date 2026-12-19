@@ -19,6 +19,7 @@ import {
   solveArm,
 } from '../../boxed-expression/generic-instantiation.js';
 import { declaredHolds, listProves } from './declared-type.js';
+import { exactScale } from './lower-strings.js';
 import { variantType } from './lower-variants.js';
 import { isIntegerDictionaryField, objectReference } from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
@@ -1515,7 +1516,7 @@ type UserFunction = {
    *  (CE-1652, step 5). */
   paramsListed: Listed[];
   precision: Binding['precision'][];
-  search: Binding['search'][];
+  numericLiterals: Binding['numericLiteral'][];
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
@@ -3077,7 +3078,11 @@ export function functionLowering(
               isFunction(arg, 'List') &&
               cx.isLibrary(arg))
         )
-          binding.search = { argument: arg, used: false };
+          binding.numericLiteral = {
+            parameter: v,
+            argument: arg,
+            search: false,
+          };
         if (
           definition &&
           type(v).lane === 'integer' &&
@@ -3095,7 +3100,7 @@ export function functionLowering(
       own: (ir.lifted = ir.body.params.length),
       paramsListed,
       precision: own.map(([, binding]) => binding.precision),
-      search: own.map(([, binding]) => binding.search),
+      numericLiterals: own.map(([, binding]) => binding.numericLiteral),
       real,
       result,
       record: record || params.some((p) => p.lane === 'record'),
@@ -4482,14 +4487,19 @@ export function functionLowering(
       const p = fn.params[i];
       // Check all calls, even those mapped over an earlier argument.
       // A recursive call can precede the search that needs the proof.
-      const search = fn.search[i];
-      if (search && search.argument !== op) {
-        if (search.used && !lists.searchLiteral(op, p.shape.length === 1))
+      const literal = fn.numericLiterals[i];
+      if (literal && literal.argument !== op) {
+        // The same body serves later calls and recursive back edges.
+        if (literal.scales)
+          for (const scale of literal.scales)
+            if (!exactScale(op, scale))
+              decline(op, 'a call without an exact scaled integer');
+        if (literal.search && !lists.searchLiteral(op, p.shape.length === 1))
           decline(
             op,
             'a call without literal double arguments for a numeric search'
           );
-        if (!search.used) search.argument = undefined;
+        if (!literal.search) literal.argument = undefined;
       }
       values.push(
         early?.[i] ??

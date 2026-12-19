@@ -996,8 +996,19 @@ literal is the interpreter's text of it, a constant. An integer or an input of
 the entry uses `text.num`, `_SYS.tnum`, the text of the double, `+oo` and `-oo`
 for the infinities. Besides a static integer type, `binaryDigit()` accepts the
 scalar `mod.int(floor(div(m, pow(2, k))), 2)` for integer operands. It reuses
-their values in a right shift by `max(k, -1)` before taking the remainder),
-`StringJoin(s, sep)` of a string `s` (its characters joined by `sep`), and
+their values in a right shift by `max(k, -1)` before taking the remainder).
+
+`scaledPart()` follows the argument of `text.num` back through
+`floor(div.q(n, k))` or `mod.int(n, k)` to `n = round(abs(x) * k)`.
+The scale is the same positive safe integer constant throughout.
+`exactScale()` checks the literal argument of the original parameter
+against the engine product. The product must be an integer below 2^52
+in both representations. The bound keeps division from rounding up
+across the next integer. A shared body checks each scale at subsequent
+calls. A recursive call before the proof can invalidate the literal.
+
+The string lane also supports `StringJoin(s, sep)` of a string `s`
+(its characters joined by `sep`), and
 `Equal` and `NotEqual` of two strings (`text.eq`, `text.ne`: `===` of two
 conditioned texts, the interpreter's equality of strings and characters;
 `KroneckerDelta` is `Boole` of it). `Less`, `LessEqual`, `Greater` and

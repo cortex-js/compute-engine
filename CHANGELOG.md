@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can format more literal amounts.** A helper that
+  splits an exact count of cents into whole units and a remainder
+  can now compile when every call supplies a suitable literal.
+
 - **JavaScript can update integer dictionaries on live objects.** An
   assignment can add, replace or delete an entry without changing the
   original dictionary. A compiled cache can now evict a key and reuse

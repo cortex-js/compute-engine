@@ -614,9 +614,14 @@ export type Binding = {
    *  (`bindHelper()` of `lower.ts`; CE-3496). `v` names the literal. Each
    *  call reads the captures of the literal again. */
   helper?: { readonly literal: Fn; readonly owner: Frame };
-  /** A literal argument usable in a flat numeric search. The same
-   *  function body can serve several calls, including recursive ones. */
-  search?: { argument?: Expression; used: boolean };
+  /** Literal evidence for numeric search and formatting. Keep the
+   *  original parameter even when an assignment rebinds the name. */
+  numericLiteral?: {
+    parameter: V;
+    argument?: Expression;
+    search: boolean;
+    scales?: Set<number>;
+  };
   /** Proof shared by all calls to this specialization, including back edges. */
   precision?: { definition: object; valid: boolean; used: boolean };
   /** An inferred integer local to lower again as real on a real write. */

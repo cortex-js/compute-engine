@@ -1337,3 +1337,88 @@ modes its closed result agreed with the interpreter's tagged record
 and the source pairs for the karate and Petersen graphs, including
 all 78 and 15 edges respectively, their order and unit weights.
 The typed `pairs: list` still leaves the element shape unknown.
+
+## Formatting a scaled amount, December 19
+
+We compared all 26 unchanged applications at `f684dbe6c` under one
+box lock with three children, Node 26.13.0, default precision, the
+same substitutions as above and no timing passes. Load at acquisition
+was 4.0/5.2/5.9 on 18 cores. Of 789 rows, 682 still matched historical
+pins. All ordinals, argument hashes, signatures and caller edges agreed
+within the pair. Only the count of `channel` varied (1,856 to 1,900).
+Both automatic and interpreted execution passed 1,595 checks on each
+side. All 26 whole programs declined.
+
+| 733 selected calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 299 | 300 |
+| Closed declines | 434 | 433 |
+| Ordinary matches | 237 | 238 |
+| Typed compilations | 120 | 120 |
+
+The sole gain was `fixed2(38.25)`, call 1 in text and data. Both
+folding settings gave `"38.25"` without fallback or free symbols.
+Of 247 amounts tested separately, 213 compiled and matched both the
+interpreter and an independent formatter using integer cents. The
+other 34 declined in both modes. We used every cent from −120 to 120
+and six larger amounts. Neither the benchmark signature nor a real
+input declaration proves that multiplication gives an exact count.
+
+### Why the two formatters differ
+
+The first probe accepted the integer lane alone. It printed `"1.00"`
+at 1.005 where the interpreter printed `"1.01"`. The double product
+falls just below 100.5. The compiler now checks that the scaled
+magnitude is already the same integer below 2^52 on both sides.
+It follows the rounded local to the quotient and remainder, checking
+each call sharing the helper. Even 0.29 declines because the machine
+product is just below 29.
+
+The pinned `money(999.995, "$")` uses a separate half-even helper
+and multiplies its result by 100. It lacks the proof above. Temporarily
+admitting the whole part exposed `Partition` of a computed list of
+characters. The last group may be short and the input count is not
+known at compile time. The existing variable-width path requires a
+bounded source of numbers or booleans. Neither relaxation shipped.
+
+### Joint opportunities
+
+Direct edges between declines fell from 210 to 208 (151 callers,
+128 callees, 282 leaves). Across all invocations 250 fell to 248
+(157 callers, 151 callees, 276 leaves). Both `report` and `filterValue`
+call `fixed2`. The former still needs tabular input support and the
+latter reaches `Join` on strings. Eight string conversions remain in
+five programs, six without a declining callee. A probe admitting integer
+pattern fields reached a recursive map in Monkey's `inspect` and a
+pipeline in the Markdown renderer.
+
+Of 205 diagnostic suffixes, 40 span programs. Loops that write a list
+with statically known elements still account for nine calls in five
+programs, eight of them leaves. Six function-value declines remain in
+five programs. No first diagnostic names unsupported boxed values or
+lists of declared records. `simpleGraph` remains closed and outside
+ordinary comparison. The benchmark still skips 37 live objects and
+16 other uncompared results.
+
+### Comparing calls that draw random numbers
+
+The unseeded baseline reported `[37,63]` against `[35,65]` for
+`gillespie`. Its two interpreter draws happened to agree, so the
+benchmark missed the stateful call. On both revisions the decay
+example gave `[39,61]`, `[36,64]` and `[40,60]` at seeds 7, 2024 and
+11 respectively in the interpreter and both folding modes.
+
+The benchmark now gives each comparison of a function known to draw
+random numbers its own frame seeded with 2024. It uses the engine's
+`drawsRandom` flag, which covers inferred effects too. Timing samples
+still use live draws. We first reran chemistry and quantitative finance
+under the lock (load 19.0/21.6/14.4), then repeated the full pair with
+the final detector. The only invocation count that varied in the final
+pair was `channel` (1,941 to 1,791). All other counts above held.
+
+`gillespie` and `normals` now matched in both runs. The inferred draw
+in `mcCall` already had an explicit inner seed and still matched.
+A control substituting a wrong compiled result was detected. Including
+the two previously stateful calls gives 239 and 240 matches respectively,
+with the same seven existing flags. The table above excludes those
+two calls from ordinary matches.

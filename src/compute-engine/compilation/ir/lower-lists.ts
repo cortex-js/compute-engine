@@ -2964,7 +2964,7 @@ export function listLowering(
   const searchProof = (x: Expression, list: boolean) => {
     if (!isSymbol(x) || !x.valueDefinition) return undefined;
     const binding = bindingOf(x.symbol);
-    const proof = binding?.search;
+    const proof = binding?.numericLiteral;
     if (
       !proof?.argument ||
       binding?.parameter !== x.valueDefinition ||
@@ -2977,7 +2977,7 @@ export function listLowering(
     const list = searchProof(l, true);
     const value = searchProof(needle, false);
     if (!list || !value) return false;
-    list.used = value.used = true;
+    list.search = value.search = true;
     return true;
   };
 

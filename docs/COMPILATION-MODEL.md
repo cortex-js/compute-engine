@@ -3322,6 +3322,15 @@ two would overflow. Any negative position gives an even quotient and
 therefore the digit zero. Other computed operands of type `real | nan`
 still need a proof that they can be formatted.
 
+JavaScript also accepts the whole part and remainder in a helper
+that sets `cents = round(abs(x) * 100)` and formats
+`floor(cents / 100)` and `Mod(cents, 100)`. Every call sharing the
+body must supply a real number literal whose scaled magnitude gives
+the same integer below 2^52 in both the engine and JavaScript.
+For example, 38.25 gives 3825 cents. The double product at 1.005
+falls below the tie, so the call declines. A real input declaration
+alone cannot prove the product.
+
 An operation that reads every digit of its operand is different. A double
 beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
 that produced it: `2^60 + 1` is held as `2^60`. The remainder or the common
