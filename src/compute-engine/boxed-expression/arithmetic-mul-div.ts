@@ -1667,11 +1667,16 @@ function termsAsExpression(
 ): Expression {
   let result = terms.map(({ terms, exponent }) => {
     const t = flatten(terms, 'Multiply');
-    const base =
+    let base =
       t.length <= 1
         ? t[0]
         : libraryFn(ce, 'Multiply', sortProductOperands(t, matrixContext));
     if (isOne(exponent)) return base;
+    // Numeric factors that share an exponent (`∛2·∛5`) multiply under it. The
+    // product is folded here, or the result `∛(2·5)` holds an unevaluated
+    // product that the next pass folds to `∛10`: the form would depend on the
+    // number of passes.
+    if (t.length > 1 && t.every((x) => isNumber(x))) base = base.evaluate();
     // Numeric rational powers may expose an exact coefficient plus a proper
     // radical (`2^(5/3) -> 2*2^(2/3)`). Route them through evaluation so
     // same-base tallying produces the canonical exact form, not an improper
