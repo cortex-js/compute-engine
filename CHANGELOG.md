@@ -38,6 +38,14 @@
 
 ### Resolved Issues
 
+- **A list literal of elements of two types compiles beside a list of
+  run-time length.** `Join(List(1, List()), Range(1, n))` declined with "arms of
+  two types" where the interpreter's value at `n = 2` is `[1, [], 1, 2]`; the
+  elements of the literal are now elements of the join. The `If` whose then arm
+  is `List(List(), List())` and whose else arm is a `list<list<integer>>`
+  parameter declined the same way, and now takes the empty lists of the literal
+  as rows. (#638, contributed by [enumeratio](https://github.com/enumeratio))
+
 - **A `let` variable that holds an integer is accepted by a `where T is P`
   constraint that `integer` meets** (CE-3142). When `integer` conforms to
   `Ordered` and `smaller(a: T, b: T) -> T where T is Ordered` calls `compare`,

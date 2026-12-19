@@ -7611,6 +7611,22 @@ function lowerOnce(
       // literal, a build; CE-2569): both of the lane `rows`, the empty list
       // as a value of no row, on a target with run-time lengths.
       if (t === undefined && options.runtimeLengths && !interval && !bigint) {
+        // A literal of lists (`List(List(), List())`) is a record of its
+        // lists; as an arm beside rows, its lists are the rows.
+        const literalRows = (v: V): readonly V[] | undefined => {
+          const elements =
+            type(v).lane === 'record' && !tuples.has(v)
+              ? knownElements.get(v)
+              : undefined;
+          return elements?.every(
+            (m) =>
+              type(m).shape.length === 1 &&
+              !tuples.has(m) &&
+              (type(m).lane === 'integer' || type(m).lane === 'real')
+          )
+            ? elements
+            : undefined;
+        };
         const rows = (v: V) =>
           type(v).lane === 'rows'
             ? rowsElements.has(v)
@@ -7621,11 +7637,15 @@ function lowerOnce(
           b.reopen(r, () =>
             emptyLists.has(v)
               ? lists.rowsList(node as Fn, [])
-              : type(v).lane === 'rows'
-                ? v
-                : lists.asRows(node as Fn, v)!
+              : literalRows(v) !== undefined
+                ? lists.rowsList(node as Fn, [...literalRows(v)!])
+                : type(v).lane === 'rows'
+                  ? v
+                  : lists.asRows(node as Fn, v)!
           );
-        if ((emptyLists.has(x) && rows(y)) || (emptyLists.has(y) && rows(x))) {
+        const convertible = (v: V) =>
+          emptyLists.has(v) || literalRows(v) !== undefined;
+        if ((convertible(x) && rows(y)) || (convertible(y) && rows(x))) {
           [x, y] = [asRows(a.region, x), asRows(c.region, y)];
           t = joinType(type(x), type(y));
         }
@@ -10947,6 +10967,7 @@ function lowerOnce(
       return r.yields[0];
     },
     tuples,
+    knownElements,
     tupleProofs: new Map(),
     bodies,
   };
