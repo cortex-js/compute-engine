@@ -306,6 +306,16 @@ describe('ReplaceAt as a value (CE-1487)', () => {
     ]);
   });
 
+  test('an empty list replaces an element, as the interpreter does', () => {
+    agreesJson(['ReplaceAt', ['List', 1, 0, 0], 2, ['List']], {}, [{}]);
+    agreesJson(['ReplaceAt', ['List', 1, 0, 0], -1, ['List']], {}, [{}]);
+    agreesJson(
+      ['ReplaceAt', ['Join', ['List', 1, 0], ['Range', 1, 'n']], 2, ['List']],
+      { n: 'integer' },
+      [{ n: 3 }, { n: 0 }]
+    );
+  });
+
   test('a constant index 0 or not an integer declines', () => {
     const ce = new ComputeEngine();
     for (const [n, t] of Object.entries(H)) ce.declare(n, t);

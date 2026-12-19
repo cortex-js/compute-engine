@@ -38,6 +38,13 @@
 
 ### Resolved Issues
 
+- **`ReplaceAt` with an empty list as the replacement compiles to
+  JavaScript** (#638, contributed by [enumeratio](https://github.com/enumeratio)).
+  `ReplaceAt(List(1, 0, 0), 2, List())` and
+  `ReplaceAt(Join(List(1, 0), Range(1, n)), 2, List())` were declined with
+  "a replacement of unknown representation". They now compile and give what
+  `evaluate()` gives: `[1, [], 0]` for the first.
+
 - **A `let` variable that holds an integer is accepted by a `where T is P`
   constraint that `integer` meets** (CE-3142). When `integer` conforms to
   `Ordered` and `smaller(a: T, b: T) -> T where T is Ordered` calls `compare`,
