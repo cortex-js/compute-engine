@@ -9,6 +9,7 @@
  *   read; the product of two matrices is computed only at the elements read.
  * - CE-3498.3: an element-wise operation in the body of a loop, or of the
  *   second operand of `Dot`, is computed at the element read.
+ * - CE-3498.4: a slice (`Take`, `Drop`, `xs[a..b]`) is read where it is.
  *
  * Each program is compared with the interpreter.
  */
@@ -324,5 +325,73 @@ describe('CE-3498.3: an element-wise operation in the body of a loop', () => {
       expect(() => dot.run!({ A: [1, 2, 3], B: [5] })).toThrow(RangeError);
       expect(dot.run!({ A: [1, 2], B: [5, -1] })).toBe(body === 1 ? 3 : 5);
     }
+  });
+});
+
+describe('CE-3498.4: a slice read by one consumer is no copy', () => {
+  const XS = [4, -1, 2.5, 8, 0.5];
+  const withN = (ns: number[]): Inputs[] => ns.map((n) => ({ xs: XS, n }));
+
+  test('the difference of two slices is one loop', () => {
+    expect(
+      check('drop(xs, 1) - take(xs, n - 1)', withN([5]))
+    ).toEqual([1, 1]);
+    expect(check('xs[2..n] - xs[1..n - 1]', withN([2, 3, 5]))).toEqual([1, 1]);
+  });
+
+  test.each([
+    'sum(drop(xs, 1)^2)',
+    'sum(take(xs, n))',
+    'sum(take(xs, n) * take(xs, n))',
+    'sum(drop(xs, n))',
+  ])('%s makes no list', (src) =>
+    expect(check(src, withN([-7, -2, -1, 0, 1, 3, 5, 9]))).toEqual([0, 1])
+  );
+
+  test('a slice read by several reductions is no copy', () => {
+    const src = 'let t = drop(xs, 1); sum(t) / length(t) + max(t)';
+    expect(check(src, [{ xs: XS }, { xs: [1, 2] }])[0]).toBe(0);
+  });
+
+  test('a slice that is the result, or that a list reads, is a copy', () => {
+    expect(check('drop(xs, 1)', [{ xs: XS }, { xs: [] }])).toEqual([1, 1]);
+    expect(
+      check('let t = drop(xs, 1); (t, sum(t))', [{ xs: XS }])[0]
+    ).toBe(1);
+  });
+
+  test('a list that is not a view and is read twice is computed once', () => {
+    const src =
+      'let t = map(x => x * x + 1, xs); sum(t) + t[1] + sum(map(x => x * t[2], xs))';
+    expect(check(src, [{ xs: XS }])[0]).toBe(1);
+  });
+
+  test('slices of two lengths are refused', () => {
+    for (const src of ['drop(xs, 1) - take(xs, n)', 'xs[2..n] - xs[1..n]']) {
+      const ce = new ComputeEngine();
+      ce.declare('xs', 'list<real>');
+      ce.declare('n', 'integer');
+      const { run } = compile(
+        ce.box(resolveLibraryNames(parseEpsil(src)[0], src, ce)),
+        { to: 'javascript', fallback: false } as any
+      );
+      expect(() => run!({ xs: XS, n: 2 } as any)).toThrow(
+        /incompatible-dimensions/
+      );
+    }
+  });
+
+  test('a slice of 2^32 elements is refused as the copy refused it', () => {
+    const ce = new ComputeEngine();
+    ce.declare('xs', 'list<real>');
+    ce.declare('n', 'integer');
+    const src = 'xs[2..n] - xs[1..n - 1]';
+    const { run } = compile(
+      ce.box(resolveLibraryNames(parseEpsil(src)[0], src, ce)),
+      { to: 'javascript', fallback: false } as any
+    );
+    expect(() => run!({ xs: XS, n: 2 ** 32 + 1 } as any)).toThrow(
+      /a list of more than/
+    );
   });
 });

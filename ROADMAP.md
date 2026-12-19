@@ -1190,9 +1190,6 @@ line, and the programs have short lists.
 `norm(xs - ys)`, `any` and `first(filter(xs, p))` compile to one loop with no
 list. These cases do not:
 
-- **CE-3498.4** `take`, `drop` and a slice are copies:
-  `drop(xs, 1) - take(xs, n - 1)` makes three arrays where one is needed. 64
-  functions in 19 programs use one of them.
 - **CE-3498.5** Two reductions of one list that are not both sums run two
   loops (`max(xs) - min(xs)`), and `sum([1 for x in xs if p(x)])` counts, then
   adds 1 that many times in a second loop.

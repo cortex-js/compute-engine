@@ -1511,7 +1511,9 @@ const ARRAY_LENGTHS = new Set([
  *  length does not refuse: a length parameter (of a list that exists), the
  *  length of the list of a call and of a row (`ARRAY_LENGTHS`), the
  *  count of a filter, a constant, the value of a `listlen` (which refuses
- *  the others), and the least of two of them. The guard of a loop of `n`
+ *  the others), and the least or the largest of two values that the signs
+ *  and bounds of their operands keep in that range (`Min(Abs(k), n)` and
+ *  `Max(n - k, 0)`, the counts of `Take` and `Drop`). The guard of a loop of `n`
  *  passes refuses more than 2^32 passes, where a build of `n` elements
  *  refuses 2^32, so a list of another length that `forward` or `filters`
  *  reads at its place has a `listlen` of its length where the build was,
@@ -1520,6 +1522,11 @@ const ARRAY_LENGTHS = new Set([
 function boundedLengths(p: Program): Set<V> {
   const bounded = new Set<V>();
   const zeros = new Set<V>();
+  // The values at least 0, and those below 2^32 (possibly negative).
+  const natural = new Set<V>();
+  const small = new Set<V>();
+  const isNatural = (v: V) => bounded.has(v) || natural.has(v);
+  const isSmall = (v: V) => bounded.has(v) || small.has(v);
   const walk = (r: Region) =>
     r.body.forEach((i) => {
       if (
@@ -1542,12 +1549,21 @@ function boundedLengths(p: Program): Set<V> {
         )
       )
         bounded.add(i.outs[0]);
-      if (
-        i.k === 'op' &&
-        i.op === 'min.int' &&
-        i.args.every((a) => bounded.has(a))
-      )
-        bounded.add(i.out);
+      if (i.k === 'op' && p.types[i.out].lane === 'integer') {
+        const { out, op, args } = i;
+        if (op === 'abs' || op === 'abs.int') natural.add(out);
+        if (op === 'min.int') {
+          if (args.every(isNatural)) natural.add(out);
+          if (args.some(isSmall)) small.add(out);
+        }
+        if (op === 'max.int') {
+          if (args.some(isNatural)) natural.add(out);
+          if (args.every(isSmall)) small.add(out);
+        }
+        if (op === 'sub.int' && isSmall(args[0]) && isNatural(args[1]))
+          small.add(out);
+        if (natural.has(out) && small.has(out)) bounded.add(out);
+      }
       // The value 0 of a check of lengths, and a length plus it (the
       // length of a build that `agreedLength()` of `lower-lists.ts` makes).
       if (lengthCheck(i)) zeros.add(outsOf(i)[0]);
@@ -1633,6 +1649,25 @@ const forwardable = (
     r.body.every((x) => copied(x) && total(x))
   );
 };
+
+/** The body `r` of a build reads one element of another list at an index
+ *  that is its own plus or minus a value (`Take`, `Drop`, a row of a list of
+ *  rows): to compute the element again costs as much as to read it. */
+function isView(r: Region): boolean {
+  const read = r.body.at(-1);
+  return (
+    read?.k === 'op' &&
+    ['elem', 'rows.get', 'rows.get.int'].includes(read.op) &&
+    read.out === r.yields[0] &&
+    r.body
+      .slice(0, -1)
+      .every(
+        (x) =>
+          x.k === 'const' ||
+          (x.k === 'op' && (x.op === 'add.int' || x.op === 'sub.int'))
+      )
+  );
+}
 
 const isGather = (i: Instr): i is Instr & { k: 'region' } =>
   i.k === 'region' &&
@@ -2179,7 +2214,9 @@ const fuseLoops: Pass = (p, rows) => {
  *   elsewhere, the value of `at`.
  * The build, unread, is then removed by `dce`. A list read twice, or by
  * another instruction (a call, a list, a yield: the result, an argument of
- * a function of the host), stays.
+ * a function of the host), stays, except that each `elem` of a view of
+ * another list (`isView()`) is a read of that list, at any number of reads
+ * and any index.
  *
  * A build of a length that the program does not know to be below 2^32 (a
  * count known at run time, `Map(f, Range(1, n))`) refuses 2^32 elements,
@@ -2203,29 +2240,56 @@ const forward = (
   const index = siteIndex(p);
   const { constants, def, sites, only, between } = index;
   const total = totality(p, fx, bounded, def);
+  /** The checks of two lengths that the value 0 `z` reads (`agree()` of
+   *  `lower-lists.ts`): one, or a sum of them. */
+  const checks = (z: V): (Instr & { k: 'op' })[] => {
+    const d = def.get(z);
+    if (d?.k !== 'op') return [];
+    if (d.op === 'rows.agree') return [d];
+    if (d.op !== 'add.int') return [];
+    const [a, b] = d.args.map(checks);
+    return a.length > 0 && b.length > 0 ? [...a, ...b] : [];
+  };
+  /** The lengths `m` and `n` are equal where `m` and the values `zeros` are
+   *  computed: by the checks that they read. */
+  const equal = (m: V, n: V, zeros: readonly V[] = []): boolean => {
+    const pairs = zeros.flatMap(checks).map((c) => c.args);
+    const same = new Set([m]);
+    for (const v of same) {
+      const d = def.get(v);
+      if (d?.k === 'op' && d.op === 'listlen') same.add(d.args[0]);
+      if (d?.k === 'op' && d.op === 'add.int') {
+        const made = checks(d.args[1]);
+        if (made.length > 0) {
+          same.add(d.args[0]);
+          pairs.push(...made.map((c) => c.args));
+        }
+      }
+      // A pair can join a value that the walk has read: read it again.
+      for (let grown = true; grown;) {
+        grown = false;
+        for (const [a, b] of pairs)
+          if (same.has(a) !== same.has(b)) {
+            same.add(a).add(b);
+            grown = true;
+          }
+      }
+    }
+    return same.has(n);
+  };
   /** The value `m` is at most `n`: `n`, the least of values one of which
-   *  is `n`, or a constant at most the constant `n`. */
+   *  is `n`, a constant at most the constant `n`, or a length that a check
+   *  proved equal to `n`. */
   const atMost = (m: V, n: V): boolean => {
     const d = def.get(m);
     const [a, b] = [constants.get(m), constants.get(n)];
     return (
       m === n ||
       (d?.k === 'op' && d.op === 'min.int' && d.args.includes(n)) ||
-      (typeof a === 'number' && typeof b === 'number' && a <= b)
+      (typeof a === 'number' && typeof b === 'number' && a <= b) ||
+      equal(m, n)
     );
   };
-  /** The lengths `m` and `n` are equal where the loop `x` runs: one of its
-   *  initial values is the check that compares them (`Dot`). */
-  const agreed = (x: Instr & { k: 'loop' }, m: V, n: V): boolean =>
-    x.init.some((v) => {
-      const d = def.get(v);
-      return (
-        d?.k === 'op' &&
-        d.op === 'rows.agree' &&
-        d.args.includes(m) &&
-        d.args.includes(n)
-      );
-    });
   // Whether the read `i`, inside the instructions `between` from the region
   // of its build of `n` elements, computes each element at most once per
   // run of the build, at an index below `n`: a loop from 0 to `m - 1`, or a
@@ -2277,7 +2341,7 @@ const forward = (
       ((last?.k === 'op' &&
         last.op === 'sub.int' &&
         constants.get(last.args[1]) === 1 &&
-        (atMost(last.args[0], n) || agreed(x, last.args[0], n))) ||
+        (atMost(last.args[0], n) || equal(last.args[0], n, x.init))) ||
         (typeof hi === 'number' && typeof top === 'number' && hi < top))
     );
   };
@@ -2291,6 +2355,9 @@ const forward = (
   // The new last index of each such loop, set once every read is planned,
   // so that `reads()` reads the loops as they were.
   const lasts = new Map<Instr & { k: 'loop' }, V>();
+  // The checks of lengths that read the `listlen` of a length, set with
+  // `lasts`.
+  const guarded: { check: Instr & { k: 'op' }; n: V; g: V }[] = [];
   const guard = (
     i: Instr & { k: 'region' },
     site: { region: Region; around: Instr[] },
@@ -2307,13 +2374,26 @@ const forward = (
       const { body } = site.region;
       const from = body.indexOf(i);
       const to = body.indexOf(x);
-      return x === path[0] &&
-        x.args[0] === n &&
-        from >= 0 &&
-        to > from &&
-        body.slice(from + 1, to).every((y) => fx.of(y) === 'pure')
-        ? undefined
-        : false;
+      if (x !== path[0] || from < 0 || to <= from) return false;
+      if (x.args[0] === n)
+        return body.slice(from + 1, to).every((y) => fx.of(y) === 'pure')
+          ? undefined
+          : false;
+      // The length of `x` reads the check that compares `n` with another
+      // length (`xs[2..n] - xs[1..n - 1]`): the check reads the `listlen`.
+      const length = def.get(x.args[0]);
+      const check =
+        length?.k === 'op' && length.op === 'add.int'
+          ? checks(length.args[1]).find(
+              (c) => c.args.includes(n) && body.indexOf(c) > from
+            )
+          : undefined;
+      if (check === undefined) return false;
+      const code: Instr[] = [];
+      const g = guardFor(p, n, code);
+      guards.set(i, code);
+      guarded.push({ check, n, g });
+      return g;
     }
     if (read.i.op === 'at') {
       // A constant index that is 0 or not an integer gives NaN with no read
@@ -2403,6 +2483,28 @@ const forward = (
     if (staticOnly && !bounded.has(i.args[0])) continue;
     const readers = only(i.outs[0]) ?? [];
     const [read] = readers;
+    // A view read several times: each read is one read of the other list.
+    if (
+      !staticOnly &&
+      readers.length > 1 &&
+      bounded.has(i.args[0]) &&
+      isView(i.regions[0]) &&
+      readers.every(
+        (s) =>
+          s.i.k === 'op' &&
+          s.i.op === 'elem' &&
+          s.i.args[0] === i.outs[0] &&
+          !between(s, site).some(
+            (x) =>
+              (x.k === 'loop' && x.parallel) ||
+              (x.k === 'region' && x.op === 'parallel.build')
+          )
+      )
+    ) {
+      for (const s of readers)
+        plan.set(s.i, { source: i.regions[0], n: i.args[0] });
+      continue;
+    }
     if (
       read === undefined ||
       read.i.k !== 'op' ||
@@ -2429,6 +2531,8 @@ const forward = (
       plan.set(read.i, { source: i.regions[0], n: n ?? i.args[0] });
   }
   for (const [x, hi] of lasts) x.hi = hi;
+  for (const { check, n, g } of guarded)
+    check.args = check.args.map((v) => (v === n ? g : v));
   if (plan.size === 0 && scalar.size === 0)
     return budget && budget.left > 0 && p.functions.length > 1
       ? forwardViews(p, fx, total, index, budget)
