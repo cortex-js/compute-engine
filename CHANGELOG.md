@@ -80,6 +80,14 @@
 
 ### Resolved Issues
 
+- **`expand` reads the length, the maximum and the minimum of a list**
+  (CE-3505). With `p(xs, t) = (t - length(xs)) * (t - 1)`,
+  `expand(p([1, 2], x))` gave `x^2 - x - x * Length([1,2]) + Length([1,2])`,
+  and now gives `x^2 - 3x + 2`; `coefficientList`, `factor` and `solve` read
+  it too. The same holds for `max(xs)`, `min(xs)` and a range (`1..2`). A call
+  with a variable in it stays: `max(x, 1)`. `PiecewiseExpand(Max([1, 2]))` now
+  gives `2`.
+
 - **A limit with a coefficient that has a value gives a value** (CE-3497).
   With `G(x) := lim_{t→∞} t/(t+x)`, `G(2)` stayed unevaluated and its `N()`
   was `NaN`; it is now `1`. With `x := 2`, `lim_{t→∞} t/(t+x)` is `1`, and

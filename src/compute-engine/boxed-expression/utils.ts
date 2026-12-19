@@ -2003,7 +2003,9 @@ function mapOperandsUnderBinders(
  * A read by position of another collection (`At(Range(1, 2), 1)`, a
  * comprehension, `Reverse([1, 2])`) has no element written out to hand back.
  * When no variable can occur in it, its evaluation cannot substitute one, and
- * the read is replaced by its value (`closedReadValue()`).
+ * the read is replaced by its value (`closedReadValue()`). So is a call of
+ * `Length`, `Max` or `Min` in which no variable can occur
+ * (`Length(Range(1, 2))`).
  *
  * Every other read is left as it is: an index out of range, an absent key,
  * and a `Field` of a value that is not a dictionary (a nominal type, a
@@ -2049,11 +2051,28 @@ function reduceStructuralReads(
 }
 
 /**
- * The value of a read by position (`At`, `First`, `Last`) that no variable
+ * The reads of a collection that `closedReadValue()` evaluates: the reads by
+ * position, and the length, the maximum and the minimum. `Max` and `Min` are
+ * not in `CLOSED_FORM_HEADS`, because that set also evaluates a call with a
+ * variable in it.
+ */
+const CLOSED_READ_HEADS = new Set([
+  'At',
+  'First',
+  'Last',
+  'Length',
+  'Max',
+  'Min',
+]);
+
+/**
+ * The value of a read of a collection (`CLOSED_READ_HEADS`) that no variable
  * can occur in: each free symbol is a constant whose value is a number
  * (`Pi`), and each call is a call of a library operator. `undefined` for every
  * other expression, for a read with an effect or a random value, and when the
  * value is not a number expression (an absent element, a list of elements).
+ * With `p(xs, t) = (t - length(xs))·(t - 1)`, `Expand(p([1, 2], x))` reads
+ * `Length([1, 2])` as `2`. `Max(x, 1)` keeps its form: `x` is a variable.
  *
  * A call of a host operator or of a user function that is not inlined can
  * give a formula in a variable that the caller must keep: with `x := 5` and
@@ -2068,8 +2087,7 @@ function closedReadValue(
   binderNames: ReadonlySet<string>
 ): Expression | undefined {
   const operator = expr.operator;
-  if (operator !== 'At' && operator !== 'First' && operator !== 'Last')
-    return undefined;
+  if (!CLOSED_READ_HEADS.has(operator)) return undefined;
   if (!isFunction(expr) || !callsOnlyLibraryOperators(expr)) return undefined;
   if (!isTransitivelyPure(expr)) return undefined;
 
@@ -2080,7 +2098,10 @@ function closedReadValue(
   });
   if (!closed) return undefined;
   // `selectedElement()` refuses a complex index too.
-  if (expr.ops.some((op, i) => i > 0 && isNumber(op) && op.isComplex))
+  if (
+    operator === 'At' &&
+    expr.ops.some((op, i) => i > 0 && isNumber(op) && op.isComplex)
+  )
     return undefined;
 
   let value: Expression;

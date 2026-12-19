@@ -171,6 +171,57 @@ describe('CE-2386: a held operand that reads an element', () => {
     });
   });
 
+  describe('CE-3505: the length, the maximum and the minimum of a collection', () => {
+    const text = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value?.toString();
+
+    test('the witness', () => {
+      expect(
+        text(
+          'p(xs, t) = (t - length(xs)) * (t - 1)\n(expand(p([1, 2], x)), coefficientList(p([1, 2], x), x))'
+        )
+      ).toBe('(x^2 - 3x + 2, [1,-3,2])');
+    });
+
+    test.each([
+      ['length', '1..2', 'x^2 - 3x + 2'],
+      ['max', '[1, 2]', 'x^2 - 3x + 2'],
+      ['max', '1..2', 'x^2 - 3x + 2'],
+      ['min', '[1, 2]', 'x^2 - 2x + 1'],
+    ])('expand with %s(%s)', (f, list, expected) => {
+      expect(
+        text(`p(xs, t) = (t - ${f}(xs)) * (t - 1)\nexpand(p(${list}, x))`)
+      ).toBe(expected);
+    });
+
+    test.each([
+      ['expand(x * (length("abc") + 1))', '4x'],
+      ['expand(x * max(pi, 3))', 'pi * x'],
+      ['expand(x * (length([[1, 2], [3, 4]]) + 1))', '3x'],
+      ['expand(x * sum([n for n in 1..length([1, 2, 3])]))', '6x'],
+      [
+        'p(xs, t) = (t - length(xs)) * (t - 1)\nsolve(p([1, 2], x) == 0, x)',
+        '[2,1]',
+      ],
+    ])('%s', (source, expected) => {
+      expect(text(source)).toBe(expected);
+    });
+
+    test.each([
+      // A variable occurs in the call.
+      ['expand(x * max(x, 1))', 'x * max(x, 1)'],
+      ['expand(x * (length([x, 1]) + 1))', 'x + x * Length([x,1])'],
+      ['expand(x * (max(1..n) + 1))', 'x * max(1..n) + x'],
+      // An evaluation here would draw one value, not one for each use.
+      [
+        'expand(x * max([random() for k in 1..2]))',
+        'x * max(Comprehension(Random(), Element(k, 1..2)))',
+      ],
+    ])('stays as it is: %s', (source, expected) => {
+      expect(text(source)).toBe(expected);
+    });
+  });
+
   test('D reads an entry under another function and preserves absence', () => {
     expect(
       run('let e = {"k": x^2, "m": Missing}\nD(sin(evaluate(e.k)), x)')
