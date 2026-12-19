@@ -142,6 +142,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'nothing',
           'array',
           'object',
+          'characterList',
+          'integerDictionary',
           'held',
           'variant',
           'sum',
@@ -284,6 +286,12 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'obj.ref') {
+          const ref = p.arrays?.objectRefs?.[constant(i.args[0]) ?? -1];
+          if (!ref || ref.layout !== type(i.out).object)
+            fail('invalid object reference');
+          return;
+        }
         if (i.op === 'obj.new') {
           const payload = type(i.args[0]);
           const layout = type(i.out).object;
@@ -300,8 +308,12 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           return;
         }
         if (
+          i.op === 'obj.characterList' ||
+          i.op === 'obj.integerDictionary' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
+          i.op === 'obj.real' ||
+          i.op === 'obj.store.real' ||
           i.op === 'obj.store'
         ) {
           const layout = type(i.args[0]).object;
@@ -310,11 +322,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             layout && key !== undefined
               ? layout.fields[layout.names.indexOf(key)]
               : undefined;
+          const store = i.op === 'obj.store' || i.op === 'obj.store.real';
+          const lane = store
+            ? i.op === 'obj.store' ? 'integer' : 'real'
+            : i.op.slice('obj.'.length);
           if (
             !field ||
+            field.lane !== lane ||
             !equal(field, type(i.out)) ||
-            field.lane !== (i.op === 'obj.array' ? 'array' : 'integer') ||
-            (i.op === 'obj.store' && !equal(field, type(i.args[2])))
+            (store && !isSubType(type(i.args[2]), field))
           )
             fail('invalid object field access');
           return;

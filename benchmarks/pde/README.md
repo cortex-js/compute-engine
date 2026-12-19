@@ -1,0 +1,323 @@
+# JavaScript for Thomas and Crank–Nicolson
+
+## Reading the results
+
+The original comparison below used CE before it incorporated private zero
+fills. To reproduce those numbers with the historical compiler, use commit
+`8fb17f213`. For private zero fills alone use `4a8d8a541`. Commit `8561f1c38`
+also forwards shifted lists. Current `ce` and `--baseline` additionally
+carry previous stores in locals for private real arrays.
+The `local` control still bypasses the engine's bookkeeping
+to estimate its cost. It shares the compiler's IR analysis. The historical
+`fuse` edit has been retired. All heat variants now use the compiler's
+forwarding, including `combined`.
+
+## Carrying previous stores in locals
+
+On 18 December 2026, run `node benchmarks/pde/driver.mjs --baseline`
+under one box lock on isolated checkouts in the order 8561f1c38, change,
+change, 8561f1c38. The load went from 12.6 / 11.8 / 14.6 to
+12.4 / 11.8 / 14.6 on 18 cores. The machine, engines and sampling
+procedure are as below. Each cell gives two fresh process medians in µs.
+Hand comes from the two runs of the change.
+
+| Engine | Kernel | n | 8561f1c38 | Carried | Hand |
+|---|---|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.6701 / 0.699 | 0.6458 / 0.6946 | 0.113 / 0.11 |
+| V8 | thomas | 256 | 2.697 / 2.654 | 2.421 / 2.577 | 1.642 / 1.636 |
+| V8 | thomas | 4097 | 36.08 / 36 | 31.2 / 30.59 | 27.25 / 26.87 |
+| V8 | thomas | 32768 | 286.1 / 283.3 | 224.1 / 223.5 | 211.6 / 211.4 |
+| V8 | thetaMethod | 21 | 6.514 / 6.608 | 6.102 / 6.69 | 1.018 / 1.019 |
+| V8 | thetaMethod | 256 | 32.78 / 31.46 | 28.22 / 27.07 | 14.93 / 15 |
+| V8 | thetaMethod | 4097 | 410.8 / 408.6 | 357.4 / 359.7 | 241.1 / 243.1 |
+| V8 | thetaMethod | 32768 | 3410 / 3279 | 2716 / 2777 | 1924 / 1930 |
+| JSC | thomas | 21 | 0.4517 / 0.5664 | 0.3516 / 0.354 | 0.1257 / 0.1263 |
+| JSC | thomas | 256 | 2.178 / 2.109 | 2.012 / 2.002 | 1.694 / 1.655 |
+| JSC | thomas | 4097 | 32.5 / 32.5 | 30.63 / 31.41 | 28.44 / 28.36 |
+| JSC | thomas | 32768 | 278.7 / 273.7 | 191.9 / 196.9 | 206.3 / 208.1 |
+| JSC | thetaMethod | 21 | 3.105 / 3.086 | 2.852 / 2.773 | 1.05 / 1.06 |
+| JSC | thetaMethod | 256 | 24.77 / 25 | 25 / 25.16 | 14.45 / 14.53 |
+| JSC | thetaMethod | 4097 | 380 / 376.2 | 317.5 / 307.5 | 237.5 / 235 |
+| JSC | thetaMethod | 32768 | 2510 / 2710 | 2390 / 2380 | 1870 / 1870 |
+
+The forward sweep now takes the preceding cp and dp from locals, and
+the reverse sweep takes x from a third local. The stores still run.
+Each array gets one test before its loop. When the engine supplied
+a boxed array, each read still fetches the current cell. This matters
+when the host retains an array and changes a cell between iterations.
+
+At 32768 points Thomas took 21–22% less time on V8 and 28–31% less
+on JSC. Heat took 15–20% less on V8 and 5–12% less on JSC. At 4097
+the reductions for heat were 12–13% on V8 and 16–18% on JSC. The small
+cases varied. Heat on V8 at 21 was faster once and slower once. JSC
+at 256 took about 1% longer in both heat runs. Two runs cannot resolve
+small changes reliably. At 21 the remaining heat gap was 6.0–6.6× hand
+on V8 and 2.6–2.7× on JSC. At 32768 it was 1.41–1.44× and 1.27–1.28×.
+
+A separate pair of runs of `node benchmarks/pde/driver.mjs` at 8561f1c38
+measured the historical unconditional edit. Load went from 7.6 / 11.0 / 15.1
+to 8.5 / 10.9 / 15.0 under the lock. At 4097, V8 Thomas took 36.19 / 35.71
+µs with `local` and 29.94 / 29.38 with `locals`. JSC took 24.84 / 24.69
+and 24.69 / 24.84. Those controls bypass some allocation bookkeeping.
+The paired compiler runs measure the whole guarded change, including
+any JIT effects. The difference between experiments cannot isolate
+the price of a guard.
+
+## Forwarding shifted lists
+
+On 18 December 2026, run `node benchmarks/pde/driver.mjs --baseline`
+under one box lock on isolated checkouts in the order 4a8d8a541, change,
+change, 4a8d8a541. Both checkouts include private zero fills. The load
+went from 9.8 / 9.3 / 12.3 to 8.8 / 9.1 / 12.1 on 18 cores. The machine,
+engines and sampling procedure are as below. Each cell gives two fresh
+process medians in µs. Hand comes from the two runs of the change.
+
+| Engine | Kernel | n | 4a8d8a541 | Forwarded | Hand |
+|---|---|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.6512 / 0.6814 | 0.6496 / 0.6674 | 0.1099 / 0.1127 |
+| V8 | thomas | 256 | 2.593 / 2.613 | 2.619 / 2.714 | 1.617 / 1.695 |
+| V8 | thomas | 4097 | 35.16 / 35.2 | 35.33 / 35.13 | 26.47 / 26.11 |
+| V8 | thomas | 32768 | 275.4 / 283.8 | 277.4 / 269.9 | 210.4 / 206.9 |
+| V8 | thetaMethod | 21 | 6.71 / 6.676 | 6.286 / 5.858 | 1.024 / 0.9739 |
+| V8 | thetaMethod | 256 | 33.74 / 33.43 | 31.97 / 29.61 | 15.26 / 15.03 |
+| V8 | thetaMethod | 4097 | 481.1 / 484.6 | 422.1 / 405.6 | 240.1 / 239.4 |
+| V8 | thetaMethod | 32768 | 3682 / 3579 | 3285 / 3258 | 1898 / 1929 |
+| JSC | thomas | 21 | 0.4541 / 0.4614 | 0.4517 / 0.5029 | 0.1233 / 0.127 |
+| JSC | thomas | 256 | 2.295 / 2.148 | 2.695 / 2.07 | 1.66 / 1.611 |
+| JSC | thomas | 4097 | 31.56 / 32.5 | 31.09 / 30.94 | 27.89 / 28.36 |
+| JSC | thomas | 32768 | 275 / 275 | 285 / 272.5 | 229.4 / 210 |
+| JSC | thetaMethod | 21 | 3.848 / 3.73 | 3.203 / 2.91 | 1.079 / 1.035 |
+| JSC | thetaMethod | 256 | 30.39 / 29.37 | 29.53 / 23.91 | 15.16 / 14.34 |
+| JSC | thetaMethod | 4097 | 433.7 / 432.5 | 373.8 / 378.7 | 223.8 / 231.9 |
+| JSC | thetaMethod | 32768 | 2980 / 2940 | 2610 / 2880 | 1860 / 1860 |
+
+In each heat step the RHS build reads the neighbors directly. This removes
+three list traversals per step, or 30 over ten steps. The compiler keeps
+the length guards, both broadcast checks and the final padding call.
+It still builds singleton boundary lists and tests the position of each
+neighbor. Standalone Thomas emits identical JS and serves as a noise control.
+
+At 4097 points heat takes 12–16% less time on V8 and 12–14% less on JSC.
+At 21 the remaining ratios to hand are 6.0–6.1× and 2.8–3.0× respectively.
+At 32768 they are 1.69–1.73× and 1.40–1.55×. The small gain in the
+second JSC run at 32768 is within the variation of the controls. The
+results measure the whole change. The earlier diagnostic edit also
+removed guards and simplified boundary tests. These runs do not separate
+their costs or establish a JIT explanation for the difference.
+
+## Private zero fills
+
+On 18 December 2026, under one box lock, run
+`node benchmarks/pde/driver.mjs --baseline` on the parent (8fb17f213),
+then the change twice, then the parent again. Each invocation uses fresh
+processes. This mode installs no printer overrides. The emitted JS was
+byte-identical. The runtime changed how it supplies the three arrays.
+Load went from 10.3 / 16.7 / 13.7 to 9.0 / 16.2 / 13.6 on 18 cores.
+The machine, engines and sampling procedure are the same as below.
+Each cell gives the two medians in µs. Hand is the handwritten control
+from the two runs of the change.
+
+| Engine | Kernel | n | Parent | Private zero fills | Hand |
+|---|---|---:|---:|---:|---:|
+| V8 | thomas | 21 | 2.845 / 2.804 | 0.6394 / 0.6776 | 0.1036 / 0.1064 |
+| V8 | thomas | 256 | 5.215 / 5.326 | 2.655 / 2.542 | 1.645 / 1.565 |
+| V8 | thomas | 4097 | 47.31 / 48.46 | 35.07 / 35.08 | 26.25 / 25.34 |
+| V8 | thomas | 32768 | 336.3 / 342.7 | 276.1 / 300.1 | 207.2 / 219.2 |
+| V8 | thetaMethod | 21 | 27.35 / 26.58 | 6.542 / 6.546 | 1.034 / 0.9573 |
+| V8 | thetaMethod | 256 | 62.22 / 60.41 | 33.65 / 33.04 | 14.7 / 14.21 |
+| V8 | thetaMethod | 4097 | 625.4 / 603.6 | 512.1 / 474.1 | 242.8 / 227.6 |
+| V8 | thetaMethod | 32768 | 4277 / 4406 | 4213 / 3550 | 2026 / 1827 |
+| JSC | thomas | 21 | 1.396 / 1.543 | 0.4224 / 0.4028 | 0.1251 / 0.116 |
+| JSC | thomas | 256 | 3.037 / 3.262 | 2.158 / 1.973 | 1.621 / 1.572 |
+| JSC | thomas | 4097 | 32.19 / 31.88 | 30.47 / 24.14 | 27.58 / 26.8 |
+| JSC | thomas | 32768 | 273.7 / 276.3 | 261.2 / 205.6 | 200.6 / 195.6 |
+| JSC | thetaMethod | 21 | 13.75 / 14.53 | 3.789 / 3.574 | 0.9863 / 1.03 |
+| JSC | thetaMethod | 256 | 39.06 / 40.78 | 30.39 / 29.92 | 13.67 / 14.34 |
+| JSC | thetaMethod | 4097 | 431.3 / 437.5 | 402.5 / 426.2 | 226.9 / 236.9 |
+| JSC | thetaMethod | 32768 | 2750 / 3030 | 2720 / 2700 | 1770 / 1855 |
+
+At 21 points ten heat steps run 4.1–4.2× faster on V8 and 3.6–4.1×
+faster on JSC. They still take 6.3–6.8× and 3.5–3.8× the handwritten time
+respectively. At 32768 the heat gains vary considerably between runs.
+Neither engine shows a reliable large speedup there.
+
+## Reproduction
+
+Use the [benchmark commands](../README.md#epsil-tridiagonal-and-heat-solvers).
+Run the last command twice for fresh processes. Each timed row reports
+microseconds per call, batch counts, individual samples and a checksum.
+`--baseline` bundles the unmodified compiler. `--dump` prints its functions
+and call sites. The other modes install an esbuild hook in the temporary
+bundle at the point where the JS printer loads a literal. It gives the
+experiment the optimized program, runtime and emitted preamble. The CE
+control returns them unchanged. All methods run in one process per engine
+per invocation. No installed package or build output enters the comparison.
+
+The driver extracts six definitions from
+[pde-and-structures.epsil](../../test/epsil/applications/pde-and-structures.epsil)
+and narrows list parameters to `list<real>` in memory. It disables auto-JIT
+and compiles typed positional wrappers once with fallback disabled.
+The inputs are ordinary dense JS number arrays. All public outputs are
+fresh ordinary lists. The handwritten control recomputes the coefficients,
+reuses typed work buffers and copies out with push. It assumes valid inputs.
+Thomas uses diagonals (−1, 4, −1). Heat takes ten steps with r = 4, θ = ½
+and zero endpoints, solving on n − 2 interior points.
+
+Each method checks every row of the tridiagonal system or every point of
+the first discrete sine mode. With s = 8 sin²(π / (2(n − 1))), the latter
+has gain ((1 − s)/(1 + s))¹⁰. The tolerance is 2e−11 × max(1, |reference|).
+Checks compare inputs with saved copies and mutate one result across a
+second call. `--check` also retains results across changed inputs and tests
+creation and refusal hooks installed after compilation.
+
+Batches double to at least 4 ms or 2²⁰ calls. Three warm rounds precede nine
+rotating measured rounds. Each call consumes the middle output. The tables
+give medians in µs, including argument handling and output construction.
+Large heat batches can be one call. GC and tiering are part of the observations.
+
+## What the printer emitted at 8fb17f213
+
+The Thomas function calls `_SYS.arrays.make[k](0, n)` three times. The
+compiler already recognizes Repeat as a fill. There is no list of n zeros.
+The JS runtime constructs a boxed Repeat, evaluates ArrayFrom, tracks the
+array for synchronization and ultimately allocates and fills typed storage.
+Stores increment versions. Array subscripts select positive or negative
+indexing, and RHS list reads use `_at`. Two chunked loops read the preceding
+values back from storage. A third copies x to a new list.
+
+Heat copies the initial interior in two passes. Each step pads the current
+solution, copies its two shifted views, checks length agreement twice,
+builds the arithmetic RHS in one loop and calls Thomas. Thus ten steps make
+30 CE arrays and ten solution lists. There is a final padding pass.
+
+## Experiment boundaries
+
+[The prototype](local.mjs) counts direct length, cell read and cell write uses
+against all uses of a zero-filled real array, including yields. Every instance
+of the maker site must qualify. That decision uses target-independent IR.
+JS can then supply a fresh zeroed Float64Array with the three fields used by
+the existing printer. The maker checks for hooks and an allocation budget at
+run time and delegates unusual counts or fills to CE. It keeps entry checks,
+loop ticks, versions, list copies and recurrence order. Production integration
+would need to settle object bookkeeping (construction serials, object tracking
+and synchronization) and test reentry, limits and cancellation. This harness
+does not change the public compiler.
+
+[Diagnostic probes](probes.mjs) each start from that prototype.
+
+- **clear** caches all three buffers per site across steps and calls, clearing
+  them on reuse. **reuse** skips clearing because every cell is overwritten.
+  The caches assume synchronous calls without reentry or hooks.
+- **checks** assumes in-bounds positive indices and matching broadcast
+  lengths. Entry validation, chunk ticks and version increments remain.
+- **locals** forwards the last cp, dp and x stores unconditionally.
+  On current source the edit removes the selection of the boxed read.
+  It keeps the arrays and all stores for later reads.
+- **direct** removes the final ListFrom pass. Thomas writes a fresh ordinary
+  list directly. Heat keeps typed x internally. This also changes storage
+  representation and removes the copy loop's ticks.
+- **fuse** (historical) computes shifted neighbors in the RHS loop with conditional zero
+  endpoints. It removes the padded list, two copies and their length checks.
+- **combined** applies reuse, checks, locals, direct and, historically for heat, fuse.
+
+These edits depend on this emitted text and fail when expected patterns
+change. The historical fuse edit skipped guards that the compiler preserves.
+The deltas include JIT and memory effects and cannot be added together.
+
+## Standalone baseline
+
+18 December 2026, b66b44a9b, Apple M5 Max, macOS 27.2.1. Node 26.13.0
+(V8 14.6.202.34-node.40) and JavaScriptCore 22625.2.8.11.9 ran the same
+esbuild browser bundle with JS numbers (binary64). The JSC shell supplies
+a minimal console and navigator shim. The first run compared just the two
+methods before the prototype was added. The box lock reported load averages
+of 6.0 / 5.6 / 6.2 at both acquisition and release on 18 cores.
+
+| Kernel | n | V8 CE | V8 hand | JSC CE | JSC hand |
+|---|---:|---:|---:|---:|---:|
+| Thomas | 21 | 2.789 | 0.111 | 1.572 | 0.09216 |
+| Thomas | 256 | 5.408 | 1.618 | 3.33 | 1.602 |
+| Thomas | 4097 | 50.83 | 27.19 | 34.38 | 28.12 |
+| Thomas | 32768 | 359.6 | 209 | 295 | 210 |
+| Heat | 21 | 27.17 | 1.013 | 15.08 | 1.04 |
+| Heat | 256 | 63.25 | 14.67 | 41.41 | 14.18 |
+| Heat | 4097 | 625.2 | 238.7 | 473.7 | 235 |
+| Heat | 32768 | 4490 | 1900 | 2980 | 1825 |
+
+## Comparisons within each process
+
+The first experiment ran under the lock with load going from
+12.5 / 8.8 / 7.4 to 11.2 / 8.6 / 7.3. The shared checkout included
+concurrent changes to object field handling. The printed functions and
+entry points matched a clean b66b44a9b checkout byte for byte.
+The repeat ran at 10.9 / 9.3 / 7.9 to 10.0 / 9.2 / 7.9. The source and
+test fingerprints were stable within each timing run. No competing Jest
+processes were detected. Cells give run one / repeat. Use the in-process
+CE and hand controls for each column comparison. V8 heat at 256 in the
+repeat had a particularly wide range (73–153 µs for CE).
+
+### V8 thomas
+
+| n | hand | ce | local | clear | reuse | checks | locals | direct | combined |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 21 | 0.1094 / 0.1111 | 2.837 / 2.974 | 0.5987 / 0.6201 | 0.369 / 0.376 | 0.3446 / 0.3462 | 0.4519 / 0.4786 | 0.4973 / 0.4927 | 0.4127 / 0.4344 | 0.1811 / 0.1803 |
+| 256 | 1.614 / 1.62 | 5.657 / 5.862 | 3.544 / 3.567 | 3.106 / 3.194 | 3.088 / 3.195 | 2.02 / 2.038 | 2.156 / 2.264 | 2.349 / 2.433 | 1.43 / 1.45 |
+| 4097 | 26.28 / 26.82 | 52.77 / 52.65 | 51.26 / 52.84 | 49.06 / 50.19 | 48.18 / 48.58 | 36.7 / 38.14 | 29.05 / 29.71 | 41.45 / 41.61 | 22.17 / 22.86 |
+| 32768 | 218.7 / 228.2 | 394.9 / 397.5 | 387.4 / 405.4 | 379.1 / 470.8 | 375.2 / 436.7 | 229.8 / 231.9 | 217 / 246.2 | 278.9 / 294.5 | 172.8 / 176.9 |
+
+### V8 thetaMethod
+
+| n | hand | ce | local | clear | reuse | checks | locals | direct | fuse | combined |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 21 | 1.001 / 1.039 | 28.23 / 36.08 | 5.788 / 6.183 | 3.513 / 3.997 | 3.269 / 3.745 | 4.523 / 5.103 | 4.447 / 5.524 | 5.067 / 5.508 | 4.115 / 5.101 | 1.409 / 1.49 |
+| 256 | 14.65 / 15.23 | 65.28 / 90.74 | 43.42 / 50.11 | 39.33 / 43.68 | 38.23 / 40.9 | 27.16 / 29.9 | 28.81 / 32.75 | 29.87 / 32.73 | 27.54 / 29.62 | 17.35 / 18.16 |
+| 4097 | 238.8 / 244.2 | 655.4 / 706.7 | 653.3 / 705.4 | 644 / 676.7 | 632.5 / 652.7 | 453 / 467.8 | 423.8 / 443.3 | 444.3 / 471.4 | 393.2 / 396.4 | 284.2 / 287.4 |
+| 32768 | 1941 / 1946 | 5028 / 5031 | 4821 / 5210 | 5153 / 5210 | 4739 / 4859 | 3232 / 3284 | 3272 / 3300 | 3526 / 3590 | 3055 / 3284 | 2247 / 2256 |
+
+### JavaScriptCore thomas
+
+| n | hand | ce | local | clear | reuse | checks | locals | direct | combined |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 21 | 0.08972 / 0.09033 | 1.66 / 1.582 | 0.3003 / 0.3052 | 0.2734 / 0.2832 | 0.2661 / 0.2856 | 0.2515 / 0.249 | 0.2332 / 0.2246 | 0.2576 / 0.2161 | 0.1965 / 0.1917 |
+| 256 | 1.631 / 1.641 | 3.34 / 3.35 | 1.943 / 1.919 | 1.719 / 1.733 | 1.665 / 1.689 | 1.875 / 1.855 | 1.826 / 1.821 | 1.729 / 1.665 | 1.465 / 1.47 |
+| 4097 | 28.05 / 28.2 | 27.03 / 27.19 | 23.75 / 23.75 | 24.3 / 24.38 | 22.81 / 23.05 | 23.36 / 23.44 | 24.06 / 24.06 | 22.66 / 23.44 | 21.02 / 21.09 |
+| 32768 | 204.4 / 205 | 232.5 / 231.9 | 196.3 / 192.5 | 195 / 191.9 | 188.1 / 188.1 | 218.8 / 220 | 184.4 / 183.8 | 180.6 / 206.9 | 166.3 / 166.3 |
+
+### JavaScriptCore thetaMethod
+
+| n | hand | ce | local | clear | reuse | checks | locals | direct | fuse | combined |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 21 | 1.035 / 1.035 | 15 / 15.23 | 2.656 / 2.871 | 2.617 / 2.793 | 2.5 / 2.588 | 2.314 / 2.334 | 2.246 / 2.305 | 2.422 / 2.441 | 1.699 / 1.758 | 1.523 / 1.504 |
+| 256 | 14.3 / 14.26 | 44.06 / 43.44 | 28.28 / 28.67 | 26.48 / 26.72 | 25.94 / 26.02 | 28.52 / 28.12 | 27.81 / 27.97 | 29.37 / 28.67 | 21.33 / 20.78 | 19.45 / 18.91 |
+| 4097 | 232.5 / 231.9 | 427.5 / 425 | 403.8 / 392.5 | 386.3 / 382.5 | 382.5 / 382.5 | 462.5 / 452.5 | 357.5 / 353.7 | 427.5 / 415 | 357.5 / 350 | 287.5 / 290 |
+| 32768 | 1855 / 1855 | 2910 / 2930 | 2700 / 2660 | 2740 / 2650 | 2750 / 2680 | 3310 / 3010 | 3010 / 2620 | 2970 / 3050 | 2630 / 2390 | 2370 / 2340 |
+
+## Interpretation of the original experiments
+
+The first recommendation was **local**, the IR non-escape test and fresh storage for private
+zero fills. It leaves all 30 typed allocations in heat, yet cuts elapsed
+time at 21 points by 79–83% across the paired runs. Thomas alone shows
+the same pattern. This identifies the cost of the CE construction path
+as a group. The comparisons cannot split boxing, synchronization, redundant
+zero filling and GC. Pooling across calls adds lifetime and reentry problems
+and much less benefit. For example, at 21 points on V8, reuse saves another
+2.4–2.5 µs in heat. On JSC it saves under 0.3 µs. Skipping the clear alone
+saves at most 0.26 µs there across both engines.
+
+The local prototype still costs 5.8–6.0× handwritten heat on V8 and
+2.6–2.8× on JSC at 21 points. At 32768 the ratios are 2.5–2.7× and
+1.4–1.5×. The large V8 results show little reliable benefit from local
+allocation alone. The next candidate was IR fusion of single-use shifted
+views into a pointwise consumer when bounds and effects permit it.
+At 4097 points the diagnostic edit cuts local heat time by 40–44% on V8 and 11–12% on JSC.
+The effect includes fewer allocations and checks.
+
+At 4097, forwarding recurrence values cuts V8 Thomas from 51–53 to 29–30 µs
+and barely changes JSC Thomas. Dropping repeated checks or the solution
+copy helps V8 heat but slows JSC heat at that size. A faster or slower
+machine-code loop after a change is plausible. No JIT trace or allocator
+profile establishes why. The combined fixture leaves heat 41–47% slower
+than hand at 21 and 16–28% slower at 32768. It beats the handwritten
+Thomas control at the three larger sizes, where it writes the public
+list directly and the control still copies. Those outcomes rely on the
+fixture assumptions and do not predict the speed of a general compiler.

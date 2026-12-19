@@ -128,6 +128,7 @@ The message gives the reason:
 
 The last element is \`xs[-1]\` — negative indices count from the end, which is usually what a 0-index habit is reaching for.`,
 
+  'unmatched-pipe-rule': 'A pipe stage written with `->` replaces matches in the whole formula. To square each number, write `[1, 2, 3] |> x => x^2`.',
   'mapsto-arrow-expected': `\`->\` and \`=>\` are different operators: \`->\` pairs a key with a value (the key must be a string, as in a dictionary entry) and also writes function TYPES in annotations (\`(number) -> number\`), while \`=>\` is the mapsto arrow that builds a function value.
 
 So \`(x) -> x^2\` reads as a key-value pair with a malformed key, not a function literal. Write \`(x) => x^2\` for the function; the fixit in the diagnostic applies exactly that rewrite.

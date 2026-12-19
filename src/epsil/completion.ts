@@ -424,6 +424,7 @@ type LibraryIndex = {
   common: string[];
 };
 
+const RULE_STAGE_TYPE = parseType('expression<Rule> | collection<expression<Rule>>');
 const LIBRARY_ENTRIES = new WeakMap<ComputeEngine, LibraryIndex>();
 
 /**
@@ -1236,22 +1237,26 @@ export function epsilCompletions(
       (entry) => !visible.has(entry.label) && !defined.has(entry.label)
     ),
   ]) {
+    const ruleStage =
+      piped && entry.kind === 'library-function' && entry.label === 'Rule';
     const fit: Fit | undefined =
-      expectedType === undefined
-        ? undefined
-        : admitted === undefined
-          ? 'maybe'
-          : entry.arms !== undefined
-            ? fitOfFunction(
-                ce,
-                entry.arms.map(callableOf),
-                entry.broadcastable === true,
-                admitted,
-                { union: entry.union === true, pipe, openArity }
-              )
-            : entry.type !== undefined
-              ? fitValue(ce, entry.type, admitted, { pipe, openArity })
-              : 'maybe';
+      ruleStage
+        ? 'match'
+        : expectedType === undefined
+          ? undefined
+          : admitted === undefined
+            ? 'maybe'
+            : entry.arms !== undefined
+              ? fitOfFunction(
+                  ce,
+                  entry.arms.map(callableOf),
+                  entry.broadcastable === true,
+                  admitted,
+                  { union: entry.union === true, pipe, openArity }
+                )
+              : entry.type !== undefined
+                ? fitValue(ce, entry.type, admitted, { pipe, openArity })
+                : 'maybe';
     const library = entry.kind.startsWith('library-');
     const spelling = escapeSymbol(entry.label);
     items.push({
@@ -1266,11 +1271,13 @@ export function epsilCompletions(
         ? { uses: LIBRARY_NAME_COUNTS.get(entry.label) }
         : {}),
       ...(spelling === entry.label ? {} : { insertText: spelling }),
-      ...snippetOf(
-        spelling,
-        libraryParameters(entry),
-        entry.arms?.map(callableOf)
-      ),
+      ...(ruleStage && !called
+        ? { snippet: callSnippet(spelling, libraryParameters(entry) ?? []) }
+        : snippetOf(
+            spelling,
+            libraryParameters(entry),
+            entry.arms?.map(callableOf)
+          )),
       ...(entry.detail === undefined ? {} : { detail: entry.detail }),
       ...(entry.documentation === undefined
         ? {}
@@ -5477,6 +5484,8 @@ function fitValue(
   options?: { pipe?: boolean; openArity?: boolean; tupleBroadcast?: boolean }
 ): Fit {
   type = resolveTypeAlias(type);
+  if (options?.pipe && subtypeOf(ce, type, RULE_STAGE_TYPE) === true)
+    return 'match';
   expected = resolveTypeAlias(expected);
   const arms = signatureArms(type);
   const mixed = arms !== undefined && functionArmsOf(expected) !== undefined;
@@ -6509,7 +6518,9 @@ function libraryEntries(ce: ComputeEngine): LibraryIndex {
   if (cached !== undefined) return cached;
   const entries: LibraryEntry[] = [];
   const counts = new Map<string, number>();
-  for (const [spelling, name] of epsilLibraryNames()) {
+  // Rule has a constructor spelling but no lowercase alias.
+  const names = [...epsilLibraryNames(), ['Rule', 'Rule'] as const];
+  for (const [spelling, name] of names) {
     const entry = describeName(ce, name);
     if (entry === undefined) continue;
     const isFunction = entry.kind === 'function' || entry.kind === 'opaque';

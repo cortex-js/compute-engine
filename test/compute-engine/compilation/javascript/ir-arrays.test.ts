@@ -12,6 +12,7 @@ import { ComputeEngine } from '../../../../src/compute-engine.js';
 import type { Expression } from '../../../../src/compute-engine.js';
 import type { ArrayInterface } from '../../../../src/compute-engine/types-expression.js';
 import { isFunction, isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import { peekNextSerial } from '../../../../src/compute-engine/boxed-expression/boxed-object.js';
 import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 import { createJavaScriptRuntime } from '../../../../src/runtime.js';
@@ -515,6 +516,133 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     fn.mockRestore();
     expect(listed).toEqual([]);
     expect(interpreted(ce, 'mk', 1000)).toBe(5);
+  });
+
+  describe('private real cell recurrences', () => {
+    function scan(seed: string, body: string, range = '2..n') {
+      const { ce } = engine(`let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[${seed}] = 3
+        for k in ${range} { ${body} }
+        listFrom(a)
+      }`);
+      return { ce, ...compiled(ce, 'f') };
+    }
+
+    test('forward and backward scans keep the stored cells across chunks', () => {
+      const forward = scan('1', 'a[k] = a[k - 1] + 2');
+      const reverse = scan('n', 'a[k] = a[k + 1] + 2', 'Range(n - 1, 1, -1)');
+      for (const { result } of [forward, reverse])
+        expect(result.code).toContain('_prev_boxed');
+      for (const n of [1, 2, 2051]) {
+        const expected = Array.from({ length: n }, (_, k) => 3 + 2 * k);
+        expect(forward.run(n)).toEqual(expected);
+        expect(reverse.run(n)).toEqual(expected.reverse());
+      }
+      expect(() =>
+        forward.ce.withStepBudget({ steps: 1 }, () => forward.run(4097))
+      ).toThrow(/step/i);
+    });
+
+    test.each([
+      ['1', '2..n', 'k - 1', [3, 5, 7], [10, 20, 22]],
+      ['n', 'Range(n - 1, 1, -1)', 'k + 1', [7, 5, 3], [22, 20, 30]],
+    ] as const)('a late hook can change the preceding cell in %s / %s', (
+      seed, range, previous, plain, hooked
+    ) => {
+      const { ce } = engine('');
+      let saved: Arr | undefined;
+      ce.declare('touchCell', {
+        signature: '(integer) -> nothing',
+        evaluate: ([k]) => {
+          saved?._store(k.re, ce.number(10 * k.re));
+          return ce.symbol('Nothing');
+        },
+      });
+      executeEpsil(ce, `let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[${seed}] = 3
+        for k in ${range} { touchCell(${previous}); a[k] = a[${previous}] + 2 }
+        listFrom(a)
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_prev_boxed');
+      expect(run(3)).toEqual(plain);
+      ce.arrayCreated = (a) => void (saved = a);
+      expect(run(3)).toEqual(hooked);
+      ce.arrayCreated = undefined;
+      expect(run(3)).toEqual(plain);
+    });
+
+    test.each([
+      ['2', 'a[k] = a[k - 1] + 2', [0, 2, 4]],
+      ['1', 'a[k - 1] = 7; a[k] = a[k - 1] + 2', [7, 7, 9]],
+      ['1', 'a[k] = a[k - 2] + 2', [3, NaN, 5]],
+    ] as const)('keeps the reads for seed %s and body %s', (seed, body, expected) => {
+      const { result, run } = scan(seed, body);
+      expect(result.code).not.toContain('_prev_boxed');
+      expect(run(3)).toEqual(expected);
+    });
+  });
+
+  test('private real zero fills have fresh storage and honor late hooks', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      let a = arrayFrom(repeat(0.0, n), "real")
+      a[1] = a[1] + 1
+      listFrom(a)
+    }`);
+    const run = compiled(ce, 'f').run;
+    const serial = peekNextSerial(ce);
+    const make = jest.spyOn(ce, '_array');
+    try {
+      const first = run(3) as number[];
+      first[1] = 9;
+      expect(run(3)).toEqual([1, 0, 0]);
+      expect(first).toEqual([1, 9, 0]);
+      expect(make).not.toHaveBeenCalled();
+      expect(peekNextSerial(ce)).toBe(serial + 2);
+      ce.arrayCreated = (a) => void a._store(1, ce.number(7));
+      expect(run(2)).toEqual([8, 0]);
+      expect(make).toHaveBeenCalledTimes(1);
+      ce.arrayCreated = undefined;
+      ce.arrayAllocation = () => false;
+      expect(() => run(2)).toThrow(/array-allocation-refused/);
+      ce.arrayAllocation = undefined;
+      expect(run(1)).toEqual([1]);
+    } finally {
+      make.mockRestore();
+    }
+  });
+
+  test('real zero fills respect budgets, empty lengths and allocation limits', () => {
+    const { ce } = engine(
+      `let f = (n: integer) => length(arrayFrom(repeat(0.0, n), "real"))`
+    );
+    const run = compiled(ce, 'f').run;
+    expect([run(0), run(-1), run(4)]).toEqual([0, 0, 4]);
+    expect(() => run(2 ** 28 + 1)).toThrow(/array-allocation-refused/);
+    ce._deadlineFrame = {
+      at: Infinity,
+      spans: [],
+      allocation: { left: 1000, limit: 1000 },
+    };
+    try {
+      expect(run(600)).toBe(600);
+      expect(() => run(600)).toThrow(/allocation limit/i);
+    } finally {
+      ce._deadlineFrame = undefined;
+    }
+  });
+
+  test('a real zero fill passed to a host remains an engine array', () => {
+    const { ce, drawn } = engine(`let show = (n: integer) => do {
+      let a = arrayFrom(repeat(0.0, n), "real")
+      a[1] = 7
+      draw(a)
+    }`);
+    compiled(ce, 'show').run(3);
+    expect(isMutableArray(drawn[0])).toBe(true);
+    expect((drawn[0] as Arr)._read(1).re).toBe(7);
   });
 
   test('ArrayFrom of a Repeat of no cells, compiled', () => {

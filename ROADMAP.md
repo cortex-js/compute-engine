@@ -1141,6 +1141,67 @@ the interpreter's values; the number of lines removed from the compilation
 directory; the corpus declines before and after (not measured when this entry
 was written), and 0 changed values.
 
+### CE-3496. Function arguments of user functions: the cases that still decline
+
+**Status:** waits for user (design); capability, L. Plan:
+`docs/plans/2026-12-18-ce3496-function-arguments.md`, whose measurements correct
+the counts below: most functions with the message of CE-3496.1 have a local
+helper, not an annotated parameter. The limits below are those of
+`docs/COMPILATION-MODEL.md`, "Function values". **Witness:** corpus; in the benchmark of the Epsil application
+programs (`benchmarks/epsil-applications.mts`, at
+`b66b44a9bf859ddae4e99db651f243f1de2765a9`), 40 of 733 functions, with 10.1% of
+the interpreter time, decline because a function is passed as a value.
+
+On JavaScript a user function that calls a parameter compiles as a copy for
+each function it receives, so the passes see the body of the argument where
+the callee calls it. This holds when the parameter has no type annotation and
+the argument is a function literal with no annotation that reads no name of
+its caller: `apply(g, x)` called as `apply(t => 2t, c)` compiles, also through
+two levels of calls, with two call sites and with a loop in the callee. These
+decline, each with a function of the corpus:
+
+- **CE-3496.1** A parameter with a function type (`g: (real) -> real`): "a
+  function value that is not the program or the literal of a `Map`, a `Filter`
+  or an `Apply`". The annotation turns a function that compiles into one that
+  declines (27 functions, 3.0% of the interpreter time, have this message).
+- **CE-3496.2** A literal that reads a local or a parameter of its caller
+  (`x => x * x - c`): "a call of parameter `g` without a closed, unannotated
+  function of matching arity" (`quantitative-finance/bisect`,
+  `chemistry/bisect`).
+- **CE-3496.3** A named user function as the argument inside a user function:
+  "a call through the captured function" (`ode-solvers/stages`, `sdirkStep`
+  and `solveFixed`, `search-and-puzzles/astar`).
+- **CE-3496.4** A call of a function held in a field of a record, outside the
+  case that the document accepts (`ev.g(t, y)` in `ode-solvers/solveIVP`, 3.6%
+  of the interpreter time: "`Apply` of a value that is not a function literal
+  of one parameter per argument").
+
+A function that a function returns and a list of functions stay declines.
+
+Measure: the number of the 40 functions that compile, with the interpreter's
+values, and the size of the emitted code of a callee with many call sites.
+
+### CE-3498. Comprehensions of several generators that depend on each other
+
+**Status:** waits for user (design); capability, M. **Witness:** corpus; 6
+functions of the Epsil application programs, 0.2% of the interpreter time
+(`npx tsx benchmarks/epsil-applications.mts --no-timing`, at
+`ef76bd3f54ee880008ec11e2fc9712f9c02bdbe4`).
+
+These decline on every target: a range or a list that reads an earlier index
+(`[i * j for i in 1..n, j in i + 1..n]`; `sparse-matrices/toCOO` and `kron`,
+`number-theory/reducedForms`), a condition after a generator that is not the
+last one, and a pattern in one of several generators
+(`for (v, d) in pairs, i in 1..n`; `sparse-matrices/diags`).
+
+One loop over the number of rows times the longest range gives the right values,
+and was rejected: `[1 for i in 1..n, j in 1..floor(n / i)]` then runs `n^2`
+passes for about `n * ln(n)` elements, and throws at `n = 70000`.
+
+The design to write: a build that appends from nested loops, an operation that
+the IR does not have. The rows of `FlatMap` are the nearest one, but they hold
+real numbers and integers only, and most of the corpus cases make tuples.
+
 ## LaTeX parsing and serialization
 
 ### CE-297. The lenient grammar makes reading choices that a host cannot detect

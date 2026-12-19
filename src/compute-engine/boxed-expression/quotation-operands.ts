@@ -1,3 +1,5 @@
+import { parseType } from '../../common/type/parse.js';
+import { provablyDisjoint } from '../../common/type/subtype.js';
 import type { Expression } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
@@ -19,6 +21,10 @@ import {
   quotationRequests,
 } from './quotation.js';
 import { isFunction, isSymbol } from './type-guards.js';
+
+export const PIPE_RULE_TYPE = parseType(
+  'expression<Rule> | collection<expression<Rule>>'
+);
 
 interface QuotationReads extends Iterable<Expression> {
   /** A symbolic formula also contributes mathematical free variables. */
@@ -46,6 +52,7 @@ export function activeQuotationOperands(
     head !== 'CanonicalForm' &&
     head !== 'Rule' &&
     head !== 'ReplaceAll' &&
+    head !== 'Pipe' &&
     !isFormulaHead(head) &&
     head !== 'Apply'
   )
@@ -86,6 +93,37 @@ export function activeQuotationOperands(
     // The deferred replacement and guard still close over names in the
     // enclosing scope, even though constructing a rule runs neither.
     return ruleReads(expr, start, false, reference);
+  }
+  if (head === 'Pipe') {
+    // A dynamic provider can run a replacement or a guard we cannot see.
+    // A named function keeps its ordinary application effects.
+    const stage = expr.ops[start + 1];
+    if (!stage) return undefined;
+    if (isSymbol(stage)) {
+      const def = stage.valueDefinition;
+      if (
+        def &&
+        !def.type.matches('function') &&
+        !provablyDisjoint(def.type.type, PIPE_RULE_TYPE)
+      )
+        return replacementReads(expr.ops, start, reference);
+    }
+    if (isFunction(stage)) {
+      if (isLibraryOperator(stage, 'Rule') || isLibraryOperator(stage, 'List'))
+        return replacementReads(expr.ops, start, reference);
+      const def = expr.engine.lookupDefinition(stage.operator);
+      if (def && 'operator' in def && !isLibraryOperator(stage)) {
+        const sig = def.operator.signature.type;
+        if (
+          typeof sig === 'object' &&
+          sig.kind === 'signature' &&
+          (sig.args?.length ?? 0) <= stage.nops &&
+          !provablyDisjoint(sig.result, PIPE_RULE_TYPE)
+        )
+          return replacementReads(expr.ops, start, reference);
+      }
+    }
+    return undefined;
   }
   if (head === 'ReplaceAll')
     return replacementReads(expr.ops, start, reference);

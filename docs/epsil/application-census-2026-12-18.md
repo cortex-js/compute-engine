@@ -356,3 +356,611 @@ An observed dependency need not be the next compiler refusal.
   reaches a possibly out-of-range index. `reaction` still declines
   on its list of species with different atom dictionaries, and the
   structural records in `groupMeans` carry no nominal identity.
+
+## Indexed writes through a copy of a parameter after 4ea51aebd
+
+| 733 selected calls | Baseline | With indexed writes |
+| --- | ---: | ---: |
+| Closed compilations | 244 | 248 |
+| Declines | 489 | 485 |
+| Interpreter matches | 222 | 226 |
+| Uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 113 | 113 |
+
+We repeated the paired replay above in separate worktrees at the same
+commit, using the same pins, substitutions, precision and three children
+per side. Each side held the box lock. Starting loads were 4.7/5.6/6.8
+and 6.4/6.1/6.9 on 18 cores (the second lock also covered area tests).
+The final load was 9.2/7.7/7.4. All 789 selections, including the 56
+check helpers, matched by ordinal, argument hash, signature and both
+callee sets. There were 690 historical matches. Only the invocation
+count of `channel` varied (1,925 and 1,887).
+
+The 26 results, logs and whole-program declines matched. Automatic
+execution passed 1,595 checks and the interpreter passed 1,594 with the
+one known chemistry failure (CE-3226). No compilation was lost. The same
+six flags remain, including the four generator cases (CE-3234).
+`simpleGraph` still compiles and remains outside the harness comparison.
+
+### Four newly checked calls
+
+An open parameter can leave `y[i] = v` as an indexed assignment at
+boxing. The call supplies a list type for the initial value of `y`.
+The local owns a copy. Tracking cell writes separately preserves the
+identity of mutable arrays across loops, including the fresh boolean
+table used in a sieve. The triangular solvers also need one ordered
+read per term in a comprehension consumed immediately by a sum. A saved
+comprehension or an additional effect still declines.
+
+| Function | Invocation | Independent check | Maximum absolute error |
+| --- | ---: | --- | ---: |
+| `forwardSub` | 1 | residual of the unit lower system | 0 |
+| `backSub` | 1 | residual of the upper system | 1.12e-16 or less |
+| `lowerSolve` | 1 | residual of the lower system | 0 |
+| `sorSweep` | 22 | one sequential update in compressed row order | 5.56e-17 or less |
+
+With folding on and off, all four had no free symbols. The largest
+absolute difference from the interpreter was below 9.3e-15. For the
+sparse check we updated each component by adding the relaxation factor
+times the difference between the unrelaxed solution and the old entry.
+A second check used the four application function bodies with known
+integer solutions at sizes 1, 2, 3, 5 and 8. We formed each right-hand
+side by matrix multiplication and used a lower triangular system with
+unit relaxation for the sweep. All 40 runs recovered the solution.
+
+None supplies a typed gain. The first three wrappers lack a concrete
+matrix type for argument one and the last needs a `CSR` input. In
+`luSolve`, the permuted right-hand side still proves only
+`indexed_collection<number>`. In `sor`, the argument of the protocol
+method `apply` lacks proof of `list<number>`. The refusals in
+`singularValuesJacobi` and `cond2` now point to the matrix local
+`W` whose rows are replaced, outside the rank-one update rule.
+
+### Joint opportunities after the sweep
+
+| Decline graph, excluding self calls | Before | After |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 273 / 183 / 163 | 269 / 181 / 160 |
+| All edges / callers / callees | 320 / 190 / 189 | 316 / 188 / 186 |
+| No declining callee, selected / all | 306 / 299 | 304 / 297 |
+| Distinct suffixes / shared by programs | 206 / 32 | 206 / 31 |
+
+The five largest groups above still cover 135 calls in 21 programs,
+with 81 selected leaves and 78 over all invocations. Boxed values
+and function values still account for 74 and 25. Their combined 99
+calls have 55 selected leaves and 52 over all invocations, with 25
+distinct declining callees outside the two groups across invocations.
+A local list copy gives no proof that copying an external object
+would preserve its aliases or that a returned closure can be represented.
+
+## Live object arguments after a9837cff8
+
+A closed JavaScript call can hold a direct engine object by reference.
+Its nominal type fixes the fields. The compiled code reads the current
+values, even after the interpreter replaces an array. The same object
+in two argument positions stays shared. The compiler accepts the same
+integer fields and boxed integer or number arrays as for local objects.
+It never substitutes the contents at compilation time. A non-integer
+store throws before changing the integer field. In particular, reading
+outside an integer array cannot write `NaN` into the caller's object.
+
+| 733 selected calls | Baseline | Live references |
+| --- | ---: | ---: |
+| Closed compilations | 248 | 261 |
+| Declines | 485 | 472 |
+| Ordinary harness matches | 226 | 226 |
+| Separate call-entry matches | 0 | 13 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 113 | 113 |
+
+The paired replay used the same pins and substitutions as above, in
+separate worktrees at the same commit under the box lock. Node 26.13.0
+ran three children at a time at default precision, without warmup or
+timing repetitions. Starting loads on 18 cores were 13.1/9.7/8.0 and
+7.5/8.1/7.8. All 789 selections including helpers matched on ordinal,
+argument hash, signature and both callee sets. There were 690 historical
+matches. Only the count for `channel` varied (1,909 and 1,830).
+
+Results, logs and all 26 whole-program declines agreed. Automatic
+execution passed 1,595 checks. The interpreter passed 1,594 with the
+known chemistry failure (CE-3226). No previous compilation was lost
+and no flag changed. The four generator flags (CE-3234), `floorKey`
+and `subPoint` remain. No typed gain follows from a closed call that
+already supplies the identity of the object.
+
+### How to compare a live argument
+
+The historical hash identifies the retained call. It does not establish
+the state of a mutable operand when the call began. A heap may have
+been emptied by the time the program finishes. The ordinary benchmark
+therefore reports a compilation verdict and skips comparisons and
+repeated timings for direct object arguments. It reports 29 uncompared
+calls including these 13.
+
+For the separate check, the scratch harness saved the slots and boxed
+array cells **before** the selected invocation. It built fresh objects
+of the pinned types from that state, preserving shared references within
+each copy. One copy went to the interpreter and one to each compilation
+with folding off and on. We checked the starting field hash again after
+compilation, required no free symbols and compared both the returned
+value and every final field and array cell with the harness comparator.
+All 26 comparisons passed. The application programs were unchanged.
+
+| Program | Function, invocation and interpreted result |
+| --- | --- |
+| Data structures | `heapPop` 11 → 10, `slot` 44 → 3, `peekFront` 1 → 1, `peekBack` 55 → 32 |
+| Data structures | `popFront` 1 → 8, `popBack` 10 → 10, `prefixSum` 1 → 223, `rangeMin` 17 → 2 |
+| Graph algorithms | `before` 1324 → true, `heapPop` 84 → (59, 16), `findRoot` 1 → 9, `union` 45 → false |
+| Optimization | `nextUniform` 356 → 1507797950/2147483647 |
+
+### What remains of the 99 calls
+
+| Decline graph, excluding self calls | Before | After |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 269 / 181 / 160 | 253 / 173 / 151 |
+| All edges / callers / callees | 316 / 188 / 186 | 300 / 181 / 177 |
+| No declining callee, selected / all | 304 / 297 | 299 / 291 |
+| Distinct suffixes / shared by programs | 206 / 31 | 220 / 31 |
+
+Of the original 99 calls in 19 programs, 86 still decline in 18
+programs. Of those, 48 have no declining selected callee, or 45 over
+all invocations. Across all invocations they call 23 distinct declining
+functions outside the group. The suffix count rose because diagnostics
+now identify individual fields.
+
+- Of the 74 boxed values, the same six characters still decline. Of
+  the 68 objects, 13 compiled and 48 need other field types in seven
+  applications. The Monkey interpreter alone has 24 such cases involving
+  tokens, constants and environment dictionaries. Other examples include
+  the character list in `Cursor`, bounded integer arrays in `UnionFind`
+  and `BloomFilter`, and the scalar state of `pidStep` and `stepSection`.
+  Three calls use a generic hash map. `isEmpty` reaches its type
+  parameter and `anneal` reaches a field of `converged`.
+- `adaptiveSimpson` and `counted` now reach function values, bringing
+  that group from 25 to 27 calls in 12 applications. Twenty have no
+  declining callee by either measure. The other seven include
+  `wavedec` calling `dwtStep` and `gillespie` calling `channel`.
+  Returning a closure (`counted`, `kde`, both scalers and
+  `multiplicative`) and returning a record with a function field
+  (`channel`, `event`, `separable`) require a representation at the
+  result boundary. A direct local helper need not escape. In `coe2rv`
+  the helper reads an orbital record and calls user-defined rotations.
+  A scratch compilation allowing those captures and calls still declined
+  on the result type `tuple<unknown, unknown>`. We discarded the probe.
+- Another 27 calls with object arguments were outside the original 99.
+  They decline earlier because the top-level call asks for the value
+  of a procedure returning `Nothing`. A compiled helper can still call
+  such a procedure for its effects, as in the heap operations above.
+
+## Real object fields and captured list parameters after b66b44a9b
+
+Two changes apply across applications. A local or live object can hold
+scalar `real` and `number` fields. A directly called local helper can
+read a numeric vector parameter of its enclosing function. The compiler
+checks the parameter's definition at the declaration of the helper.
+A single unfiltered range inside the helper can bind its index in the
+element expression. The range bounds still use the outer bindings.
+This admits a sum over a filter without admitting escaping functions.
+
+The same paired replay ran on separate trees at `b66b44a9b` under the
+box lock, with the earlier substitutions, Node 26.13.0, default precision,
+three children and no timing passes. We also ran an intermediate replay
+with just the object changes. The final replay includes the constructor
+guard added after review.
+
+| 733 selected calls | Baseline | Object changes | Combined |
+| --- | ---: | ---: | ---: |
+| Closed compilations | 261 | 264 | 266 |
+| Declines | 472 | 469 | 467 |
+| Ordinary matches | 226 | 227 | 229 |
+| Separate call-entry matches | 13 | 15 | 15 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 | 16 / 6 |
+| Typed compilations | 113 | 114 | 114 |
+
+Starting loads on 18 cores were 10.6/8.5/7.3, 10.0/9.2/7.9 and
+5.6/7.2/7.5. All 789 selections including check helpers retained their
+ordinals, argument hashes, signatures and both sets of direct callees.
+There were 690 matches to the historical pins. Only the invocation
+count of `channel` varied between baseline and final (1,904 and 1,861).
+Logs and program results agreed. Automatic execution passed 1,595 checks
+and the interpreter passed 1,594 with CE-3226. All 26 whole programs
+still declined. No earlier compilation was lost. The six flags remained
+the four generator cases (CE-3234), `floorKey` and `subPoint`.
+
+### Evidence for the new calls
+
+- `runPid(50)`, invocation 1, still has the signature
+  `(steps: integer) state -> list<unknown>`. The wrapper was
+  `Function(Block(runPid(arg_1)), Typed(arg_1, "integer"))`. It took one
+  positional integer and had no free symbols. The SHA-256 of the selected
+  call was `f2a222706300aaebb1e08f58a4369593134780becb194b870c6bdf6a3134a326`.
+  We ran the typed wrapper and separately compiled closed calls at 1, 2,
+  10, 21, 50 and 91 steps with folding on and off, without fallback.
+  Each returned exactly the requested number of samples.
+  For an independent check, start at output zero, integral zero and
+  previous error one. Set `a = exp(-0.1)`. For each error `e = 1 - y`,
+  add `e / 10` to the integral, set `u = 2e + integral + e - previous`,
+  save `e` and update `y = a*y + (1-a)*u`. Against 65-digit decimal
+  arithmetic, the largest absolute error across the interpreter and
+  four compiled runs (875 samples) was 2.23 × 10⁻¹⁶ or less.
+- `pidStep` invocation 8 returned 1.0474271865297753 and left the
+  integral at 0.4593813960889869. `stepSection` invocation 16 returned
+  0.002211707222771227 and left the two delays at −0.05162149232212791
+  and −0.00975800017830131. We checked the controller and biquad
+  equations separately from the call-entry comparison above. Both
+  folding settings matched the interpreter on every field and cell
+  for all 15 live calls. Neither object parameter is a typed gain.
+- `pade` invocation 1 captured the Taylor coefficients. The numerator
+  and denominator of the [3/3] approximant of the exponential both
+  have absolute coefficients 1, 1/2, 1/10 and 1/120, with alternating
+  signs in the denominator.
+- `dwtStep` invocation 5 captured the input signal. We recomputed all
+  16 coefficients by periodic convolution at even offsets with the D4
+  filter and its reversed, alternating-sign detail filter. Across both
+  folding settings and the interpreter the largest absolute error was
+  below 3 × 10⁻¹⁵ for D4 and 5 × 10⁻¹⁶ for the Padé coefficients.
+  Both calls still decline at a bare `list` input in the typed wrapper.
+
+### Joint opportunities
+
+| Declining calls only | Baseline | Combined |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 253 / 173 / 151 | 250 / 170 / 148 |
+| All edges / callers / callees | 300 / 181 / 177 | 297 / 178 / 174 |
+| No declining callee, selected / all | 299 / 291 | 297 / 289 |
+| Distinct suffixes / shared by programs | 220 / 31 | 216 / 32 |
+
+Of the 48 field and 27 function-value declines, 71 remain. Of those,
+38 have no declining selected callee, or 35 over all invocations.
+Together they call 21 distinct declining functions outside the group
+over all invocations. The fifth gain, `runPid`, had declined at a
+constructor. It needed both construction and the calls to `pidStep`.
+
+Function-value diagnostics fell to 24 in 11 programs, including 18
+with no declining callee. Two compiled. The third, `wavedec`, now
+reaches the join of detail rows with lengths known only at run time.
+
+In isolated compilation probes we bypassed the capture restriction
+for specific helpers to find the next decline. We did not run that
+code or count it. `needlemanWunsch` then reached a loop writing a list
+with statically known elements. `fitGnb` reached a restriction on the
+use of rows. `lambert` reached a non-scalar tuple result. Only the
+coefficient lookup and the filter sum had a common path through the
+existing list operations. Neither requires returning a function.
+
+### Boundaries
+
+The declaration fixes a scalar field's lane even when the initializer
+is zero. Construction and assignment reject non-finite values for
+`real`. The same values can be stored in `number`. Reading a complex
+or symbolic field cannot silently return its real part. In `sosfilt`
+the delay constructor now lowers, but a lazy comprehension that creates
+mutable objects still declines. Eager allocation could change when
+objects are created and which references the program shares.
+
+The remaining 46 field declines span five programs. These are the first
+unsupported fields, so resolving one need not resolve the call.
+
+| Program | Calls | First unsupported fields |
+| --- | ---: | --- |
+| Monkey interpreter | 24 | `consts` (10), `toks` (9), `store` (5) |
+| Data structures | 12 | `edges` (6), `slotOf` (2), `parent` (2), `bits` (2) |
+| Text and data | 8 | `cs`, a list of characters |
+| Machine learning | 1 | `W1`, a list of rows |
+| Quantum computing | 1 | `ops`, a list without a declared element type |
+
+The dictionary fields in the trie, cache and Monkey environments have
+different value types. The trie also needs lists, and the environments
+can link to other environments. The bounded integer arrays in union-find
+and the Bloom filter use machine storage. JavaScript's `arraySync()`
+tracks array arguments, direct references and allocations. It does
+not discover a replacement array by following an object field.
+Reusing raw cell reads would skip that synchronization.
+
+`simpleGraph` and `Graph` still compile. We separately checked the
+`simpleGraph` result against the tagged interpreter dictionary and
+the two source lists of pairs. Both folding modes preserved the vertex
+count, undirected flag, edge order, endpoints and unit weights on the
+karate club (34 vertices, 78 edges) and Petersen (10 vertices, 15 edges)
+graphs. These checks add no new compilations.
+
+## Live integer dictionaries after 4a8d8a541
+
+The trie and LRU cache use `dictionary<integer>`. The first replay
+with direct lookup and partial layouts compiled `get` and `lruOrder`.
+A string probe also compiled `child`, but the selected call passed a
+boxed character. Only the final replay with a proof about the parameter's
+uses compiled that call.
+
+| Selected call | Invocation | Independent check |
+| --- | ---: | --- |
+| `child` | 961 | Node 6 and the character “e” select the edge `6:e` with value 7. |
+| `get` | 93 | Key 12 has no slot. The result is −1 and the links stay unchanged. |
+| `lruOrder` | 1 | Following the links from the least recent key gives 7, 15, 11, 4, 2, 8, 18, 14. |
+
+The comparison used the same pins and substitutions under the box lock
+with Node 26.13.0 at default precision, three children and no timing
+passes. The two first trees started at `4a8d8a541`, the last at
+`ef76bd3f5` with identical compiler and application sources before this
+patch. Starting loads were 8.8/9.1/12.1, 6.1/8.1/11.3 and 26.3/21.9/16.2
+on 18 cores. These runs measure coverage only.
+
+For the trie and cache we saved immutable dictionary and list values
+at call entry, alongside the existing scalar and array snapshots.
+We checked the starting state, result and final fields on fresh copies
+with folding on and off, without fallback or free symbols. Our first
+baseline check compared serialized decimals and doubles. That flagged
+`pidStep` and `stepSection`. Replaying all five programs with live
+matches and comparing numbers numerically confirmed that the largest
+difference in those fields was below 6.26 × 10⁻¹⁷.
+
+| 733 selected calls | Baseline | Dictionary lookup | With character proof |
+| --- | ---: | ---: | ---: |
+| Closed compilations | 266 | 268 | 269 |
+| Closed declines | 467 | 465 | 464 |
+| Ordinary matches | 229 | 229 | 229 |
+| Separate call-entry matches | 15 | 17 | 18 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 | 16 / 6 |
+| Typed compilations | 114 | 114 | 114 |
+
+The 789 selections including check helpers agreed on ordinal, argument
+hash, signature and both callee sets. We retained 690 historical pins.
+Only the invocation count of `channel` varied (1,867 at baseline and
+1,904 at the end). The program results, logs and all 26 whole-program
+declines agreed. Automatic execution passed 1,595 checks, the interpreter
+1,594 with CE-3226. No compilation was lost. The same six flags remain
+(four generator cases under CE-3234, `subPoint` and `floorKey`).
+The three new calls supply the actual object as an operand. None
+establishes a typed entry point for an object parameter.
+
+### Joint opportunities
+
+| Declining calls only | Baseline | Final |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 250 / 170 / 148 | 246 / 168 / 147 |
+| All edges / callers / callees | 297 / 178 / 174 | 291 / 175 / 173 |
+| No declining callee, selected / all | 297 / 289 | 296 / 289 |
+| Distinct suffixes / shared by programs | 216 / 32 | 222 / 33 |
+
+Of the original 46 field declines, 43 remain. The 13 whose first
+unsupported field was a dictionary included six trie calls, two cache
+calls and five Monkey calls. Ten still decline, five with no declining
+selected callee, or four over all invocations. Over all invocations the
+group calls four declining functions outside it. Function-value declines
+remain at 24. The six earlier boxed-character declines also remain.
+
+### What a dictionary lookup needs
+
+A live object has already been constructed. We can leave fields outside
+the supported layout alone and decline when an operation tries to use
+one. This matters for the trie, which also stores two lists. A local
+constructor still has to supply every field. The lookup reads the
+current dictionary before evaluating the key. A present entry must
+be a boxed integer. The code represents an absent key as `NaN`, so
+`IsMissing` and `Coalesce` can distinguish it from a stored zero.
+We checked missing, zero, positive and negative entries across repeated
+runs with interpreter replacements. A symbolic integer threw instead of
+taking the missing branch.
+
+In a separate replay, we used the unchanged cache functions and the
+application's 150 operations. We generated the 300 draws independently
+with integer arithmetic from seed 77. The interpreter ran `set` on
+two fresh caches of capacity eight. One used interpreted `get`, the
+other used a compiled call per key, reused after insertions and
+evictions. We compared every field and array cell after each operation
+and compared compiled `lruOrder` with a JavaScript `Map` maintained in
+recency order. Both folding settings gave 46 hits and 57 misses and
+ended at `[7, 15, 11, 4, 2, 8, 18, 14]` from least to most recent.
+The compiled trie lookup for the first letter of “ab” returned zero
+on an empty trie and 2 after the interpreter inserted the word.
+
+### Why the other accesses still decline
+
+- The trie's `walk` passes an object read into a fold over characters.
+  The callback restriction still applies. `countPrefix` also needs
+  indexing into the `below` list. Adding words and updating the cache
+  require dictionary replacement, which this change does not compile.
+- Monkey uses `dictionary<any>` for two different purposes. In an
+  isolated probe, the unchanged `envGet` read an integer locally and
+  a string through an outer environment. `resolve` returned the named
+  tuple `sym("a", "GLOBAL", 0)`. The current contents of a dictionary
+  cannot prove the type of a later lookup. `define` also reads
+  `outer` and `defineFree` appends to the list of free symbols. Both
+  replace the stored dictionary. Treating it as an integer table would
+  fail even on these small examples.
+
+### Why a boxed character needs a use check
+
+Converting every boxed character literal to text was unsafe. A host
+predicate that distinguishes a character from a string returned true
+in the interpreter and false after JavaScript reboxed its argument.
+Both direct and forwarded calls now decline. A named function can
+receive the text of a character at an unannotated parameter if every
+read feeds a string interpolation or supplies the key of an integer
+dictionary field. A nested function or any other use prevents that
+conversion. The selected `child` call uses interpolation. Separate
+key checks included a composed and decomposed accent, a multi-code-point
+emoji and the strings `__proto__` and `constructor`.
+
+## Character lists on direct cursor arguments after 8561f1c38
+
+Eight calls in `text-and-data` first declined on the `cs` field of
+`Cursor`. Two had no declining callees. The list is already a sequence
+of boxed characters. Counting them and indexing one cell need neither
+a copy nor another pass over the text. Joining a range visits only
+the selected cells. Reading the field before the index matters because
+the index expression can have effects.
+
+We ran the same 26 programs on two trees based on `8561f1c38`, using
+the same pins and substitutions, Node 26.13.0, default precision, three
+children and no timing passes. Both runs held the box lock. The starting
+loads were 8.6/10.9/14.9 and 10.4/11.4/14.2 on 18 cores. For a cursor
+we saved the immutable list and the position at call entry. Each replay
+started with an independent object. The proof compares the result,
+the full list and the final position with folding off and on, fallback
+disabled and no free symbols.
+
+| Selected call | Invocation | Independent check on saved input |
+| --- | ---: | --- |
+| `atEnd` | 349 | Position 152 of 176 gives false and stays at 152. |
+| `peek` | 453 | Position 74 holds “o” and stays at 74. |
+| `advance` | 135 | Position 74 holds “o” and advances to 75. |
+| `readWord` | 3 | Positions 104 through 107 spell “true”. The result is true and the next position is 108. |
+
+| 733 selected calls | Baseline | Cursor reads |
+| --- | ---: | ---: |
+| Closed compilations | 269 | 273 |
+| Closed declines | 464 | 460 |
+| Ordinary matches | 229 | 229 |
+| Separate call-entry matches | 18 | 22 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 114 | 114 |
+
+All 789 selections including check helpers agreed on ordinal, call
+hash, signature and both callee sets, with 690 historical pins.
+Only the invocation count of `channel` varied (1,858 and 1,914).
+All 26 results, logs and whole-program declines agreed. Automatic
+execution passed 1,595 checks and the interpreter passed 1,594
+(CE-3226). The four CE-3234 flags, `subPoint` and `floorKey` were
+unchanged. No success was lost. Each new call supplies the object
+directly. A typed `Cursor` parameter still declines.
+
+### Boundaries
+
+- A single missing cell gives `undefined`. A missing position in a
+  joined range raises an error before the cursor advances. The
+  `readWord` probe agreed on result or failure and final position for
+  224 combinations of four inputs, seven positions, four words and
+  two folding settings. It included empty inputs, negative indexes,
+  decomposed accents and a multi-code-point emoji.
+- A character may pass through a branch and a helper return. Sending it
+  to a host function as a string would lose its type. The compiler tracks
+  these uses and declines both direct and forwarded host arguments.
+- `readNumber` needs `IsMatch`. The Unicode escape in `readString`
+  advances the cursor in a lazy comprehension. Eager evaluation could
+  change which positions it reads.
+- The standalone `skipSpace` and `expect` calls ask for a `Nothing`
+  result. Calling `skipSpace` for its effects and returning the position
+  in a separate probe exposed another decline at membership in a list
+  of whitespace strings.
+  Both `parseArray` and `parseObject` now reach that membership test.
+
+### Joint opportunities
+
+| Declining calls only | Baseline | Cursor reads |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 246 / 168 / 147 | 231 / 163 / 143 |
+| All edges / callers / callees | 291 / 175 / 173 | 276 / 170 / 169 |
+| No declining callee, selected / all | 296 / 289 | 297 / 290 |
+| Distinct suffixes / shared by programs | 222 / 33 | 222 / 34 |
+
+Function values still account for 24 calls across 11 programs, 18
+without a declining callee over all invocations. Unsettled pattern
+fields account for 13 across six programs, ten without a declining
+callee. Nonconstant dictionary keys account for 12 across four
+programs, eight without a declining callee.
+
+Grouping the function-specific messages for a `Nothing` result gives
+30 calls across seven programs, 20 without a declining callee over all
+invocations. In separate probes we used each heap's `heapPush`, the
+graph heap's `heapSwap` and the binary heap's `siftUp` and `siftDown`
+as statements and returned the size. After pushing 4 and 2 and
+exercising the helpers, both heaps agreed with the interpreter on
+size and every cell after each operation. These probes earn no gains.
+The original root calls still need a result convention for `Nothing`.
+
+## Direct procedures on live objects after 0c0255e83
+
+The earlier heap probes needed a wrapper to put the procedure call
+in statement position. A JavaScript function literal ending in such
+a call already returns `NaN` for `Nothing`. A direct user procedure
+call with an engine object among its arguments can use the same
+convention when the call is the entire expression. The compiler still
+checks the body before lowering it as a statement. This exception does
+not extend to a host call, a dispatched method, a standalone loop or
+a procedure used as a list element.
+
+### How we checked mutations
+
+We saved the fields at the selected invocation, including a copy of
+every mutable array, and again immediately after the procedure ran.
+A separate interpreter replay had to give `Nothing` and the original
+post-call state. Each JavaScript replay used a fresh copy, no fallback
+and no free symbols. Compiling had to leave the copy unchanged. Running
+had to give `Number.isNaN(result)` and the interpreter's final fields,
+with folding both off and on. We also calculated the expected changes
+from the initial fields and arguments independently.
+
+| Program | Call and invocation | Check on the selected input |
+| --- | --- | --- |
+| Data structures | `heapPush` 55 | The size rises from 54 to 55 and cell 55 receives 809. |
+| Data structures | `siftUp` 55 | Cell 55 already satisfies the heap order. No cell changes. |
+| Data structures | `siftDown` 41 | Starting at the root changes six cells. |
+| Data structures | `unlink` 1 and `linkFront` 1 | Each operation on slot 2 changes one predecessor and one successor. |
+| Data structures | `addAt` 65 | Subtracting 9 at position 64 changes only the last Fenwick cell. |
+| Data structures | `setValue` 10 | Setting position 55 to 31 changes one leaf. Recomputing all minima confirms the ancestors. |
+| Graph algorithms | `heapPush` 305 | Inserting key 1/7 and item 22 changes three key and item pairs. The size rises from 34 to 35. |
+| Graph algorithms | `heapSwap` 101 | Slots 1 and 8 exchange both keys and items. |
+| Monkey interpreter | `advance` 1,185 | The position moves from 23 to 24. The tokens and errors stay unchanged. |
+
+The selected `siftUp` needed no swaps. In a separate probe with cells
+[2, 4, 6, 1], sifting from position 4 gave [1, 2, 6, 4]. An update at
+position 1 in an eight-element Fenwick tree and a new minimum at
+position 7 in an eight-element segment tree each changed four cells.
+Both folding settings agreed with the interpreter. Compiling a push
+onto an empty heap left it empty. Running the same code twice inserted
+two entries.
+
+### Paired census
+
+We ran two pairs under the box lock on all 26 unchanged programs, with
+Node 26.13.0, default precision, three children, the same pins and
+substitutions, and no timing passes. The first pair at `0c0255e83`
+started at loads 25.0/22.1/17.8 and 10.7/17.3/16.5 on 18 cores.
+It went from 273 to 283 closed compilations. The snapshot helper had
+no support for the parser's list of tokens, so that run proved only
+nine new results. The second pair at `292ea868f` saved the parser's
+immutable lists and ran under one lock starting at 4.8/10.0/13.8.
+The intervening list changes already compiled `cooFromDense` with
+a matching result. The table isolates the procedure change.
+
+| 733 selected calls | Updated baseline | Direct procedures |
+| --- | ---: | ---: |
+| Closed compilations | 274 | 284 |
+| Closed declines | 459 | 449 |
+| Ordinary matches | 230 | 230 |
+| Separate call-entry matches | 22 | 32 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 114 | 114 |
+
+All 789 selections including check helpers agreed on invocation,
+argument hash, signature and both callee sets. There were 690 historical
+pins. Only `channel` varied in call count (1,911 and 1,920 in the first
+pair, 1,847 and 1,928 in the second). Results, logs and all 26
+whole-program declines agreed. Automatic execution passed 1,595 checks
+and the interpreter passed 1,594 (CE-3226). No success was lost. The
+four generator flags (CE-3234, also CE-3500 for the two `lcg` calls),
+`floorKey` and `subPoint` did not change. No typed gain follows from
+compiling a call with an existing object.
+
+### Joint opportunities
+
+| Declining calls only | Updated baseline | Direct procedures |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 231 / 163 / 143 | 219 / 158 / 137 |
+| All edges / callers / callees | 276 / 170 / 169 | 261 / 165 / 162 |
+| No declining callee, selected / all | 296 / 289 | 291 / 284 |
+| Distinct suffixes / shared by programs | 222 / 34 | 196 / 35 |
+
+Of the 30 original procedure declines, ten now compile and 17 reach
+another limit. Three still ask for `Nothing` without a direct object
+argument. Among the 17, the three deque procedures reach the lazy
+comprehension in `grow`, which also replaces the ring array.
+`unite` and `add` need object fields containing arrays of ranged
+integers. `train` reads and replaces lists of real numbers.
+`skipSpace` and `expect` both reach membership in a list of strings.
+
+Across the corpus, nine declines in five programs now report an
+effectful comprehension. Nine in two programs report a store outside
+a numeric object field. These are different stores, including a trie
+list, a cache dictionary and Monkey's stack state.

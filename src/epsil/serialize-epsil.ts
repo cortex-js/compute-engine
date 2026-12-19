@@ -1121,6 +1121,21 @@ export function serializeEpsil(
         operator(callee) === 'Module' && nops(callee) === 1
           ? symbol(operand(callee, 1))
           : null;
+      // In a rule literal the qualified constructor occupies the arrow,
+      // between the operands. An explicit std::Rule precedes both.
+      if (
+        name === 'Rule' &&
+        nops(expr) === 3 &&
+        callee &&
+        typeof callee === 'object' &&
+        'sourceOffsets' in callee &&
+        typeof expr === 'object' &&
+        'sourceOffsets' in expr &&
+        callee.sourceOffsets &&
+        expr.sourceOffsets &&
+        callee.sourceOffsets[0] > expr.sourceOffsets[0]
+      )
+        return serializeOperator(['KeyValuePair', ...operands(expr).slice(1)])!;
       if (name === null && member === null)
         return serializeOperator(expr) ?? serializeGenericFunction(expr);
       return fmt.line(

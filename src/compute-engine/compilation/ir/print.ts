@@ -14,6 +14,7 @@ import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
   argsOf,
+  cellRecurrences,
   argumentIndex,
   entryOf,
   outsOf,
@@ -53,6 +54,10 @@ export type RegionSpelling = (r: {
   open: string[];
   between?: (yields: string[]) => string[];
   close: (yields: string[]) => string[];
+  /** Of a filter whose body ends with the `if` that computes the element
+   *  where it is kept: the statement that stores it, in that arm, and the
+   *  lines after the body, in place of `close`. */
+  kept?: { store: (element: string) => string; close: string[] };
 };
 
 export type Syntax = {
@@ -105,6 +110,12 @@ export type Syntax = {
    *  lengths, `body` gives the text of one element from its index
    *  variables. Absent: the target has no element-wise operations. */
   map?(lengths: string[], body: (index: string[]) => string): string;
+  /** Select the carried store only when the allocation stayed private. */
+  cells?: {
+    sites: ReadonlySet<number>;
+    guard(array: string, previous: string): string;
+    read(previous: string, fallback: string): string;
+  };
   /** A private list with its first element at the end of storage. */
   prefix?: {
     start(seed: string): string;
@@ -339,6 +350,7 @@ export function printProgram(
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
+  const previous = new Map<V, string>();
   const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
   const onceText = new Map<V, readonly [string, string]>();
@@ -623,6 +635,11 @@ export function printProgram(
       case 'call':
         return syntax.call(i.fn, i.args.map(use), i.args.map(type));
       case 'op': {
+        const carried = i.op === 'arr.get' && previous.get(i.out);
+        if (carried)
+          return syntax.cells!.read(
+            carried, spell(i.op, (k) => use(i.args[k]), i)
+          );
         // In a reversed list the same one-based read counts from the
         // opposite end. Zero and out-of-range indices still miss.
         if ((i.op === 'at' || i.op === 'atu') && reversed.has(i.args[0]))
@@ -705,6 +722,20 @@ export function printProgram(
     waiting && wait?.waits.has(i.fn) === true
       ? awaited(syntax.call(`${i.fn}$async`, i.args.map(use)))
       : text(i);
+
+  /** The last instruction of the body `r` of a filter, when it is the `if`
+   *  that computes the element under the condition of the filter and only
+   *  the filter reads its value (`imageFilter()` of `passes.ts`). */
+  const keptImage = (r: Region): (Instr & { k: 'if' }) | undefined => {
+    const i = r.body.at(-1);
+    return i?.k === 'if' &&
+      i.outs.length === 1 &&
+      i.cond === r.yields[0] &&
+      i.outs[0] === r.yields[1] &&
+      index.uses.get(i.outs[0]) === 1
+      ? i
+      : undefined;
+  };
 
   /** `waiting`: the asynchronous text (`wait`), at a waiting position. */
   const body = (
@@ -813,6 +844,15 @@ export function printProgram(
         nested(i.else, i.outs.map(name), false, waiting, i.outs);
         line('}');
       } else if (i.k === 'loop') {
+        const cells = syntax.cells
+          ? cellRecurrences(i, r, index, syntax.cells.sites)
+          : [];
+        for (const { array, read, seed } of cells) {
+          const local = `${name(read)}_prev`;
+          previous.set(read, local);
+          line(syntax.cells!.guard(use(array), local));
+          line(syntax.declare(type(seed), local, use(seed), true));
+        }
         const plan = syntax.prefix && prefixPlan(i, p, index);
         if (plan) {
           reversed.set(i.body.params[2], plan.takes);
@@ -924,6 +964,8 @@ export function printProgram(
             waiting && !i.parallel,
             i.outs
           );
+        for (const { read, store } of cells)
+          line(`${previous.get(read)} = ${use(store)};`, depth + 1);
         line('}');
         if (short?.close !== undefined) line(short.close);
         if (plan)
@@ -986,6 +1028,20 @@ export function printProgram(
           ...(i.regions.length > 1 ? { closed: true } : {}),
         });
         s.open.forEach((x) => line(x));
+        const image = s.kept && keptImage(inner);
+        if (image !== undefined) {
+          const before = inner.body.slice(0, -1);
+          lines.push(...body({ ...inner, body: before }, depth + 1));
+          line(`if (${use(image.cond)}) {`, depth + 1);
+          const facts = guards(image.cond).filter((v) => !guarded.has(v));
+          facts.forEach((v) => guarded.add(v));
+          lines.push(...body(image.then, depth + 2));
+          line(s.kept!.store(use(image.then.yields[0])), depth + 2);
+          facts.forEach((v) => guarded.delete(v));
+          line('}', depth + 1);
+          s.kept!.close.forEach((x) => line(x));
+          continue;
+        }
         lines.push(...body(inner, depth + 1));
         const last = i.regions[i.regions.length - 1];
         if (last !== inner) {

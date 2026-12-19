@@ -293,6 +293,27 @@ let p = Hold(x^2)
 // ➔ (25, 9)
 ```
 
+A [rule stage](/epsil/operators/#pipe) matches a compound formula as
+written, including calls, member access and indexing. A bare name supplies
+its value if bound, including a function parameter. An unbound name
+supplies the symbol. A previous pipe supplies its result. Parentheses
+around the input or stage make no difference.
+
+```epsil-live
+let x = 5
+let r = Rule(x, 3)
+(x^2 + 1 |> r, Evaluate(x^2 + 1) |> r)
+// ➔ (10, 26)
+```
+
+This holds for a literal rule, the built-in `Rule`, a nonempty list of
+known rules and a stage whose type guarantees a rule or a collection of
+rules. A stage of type `expression<Rule> | function` is dynamic. Epsil
+evaluates the input first, then the stage, and applies a returned rule
+to that value. To match the formula even with a dynamic stage, write
+`replaceAll(formula, stage)`. To match a bound name itself, use
+`replaceAll(name, rule)`.
+
 Building a rule prepares its pattern once. Storing it copies the values
 its right side reads. A wildcard such as `_x` takes its value from the match.
 

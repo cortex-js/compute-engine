@@ -551,8 +551,37 @@ A new value at a control flow join inherits neither.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.
-The positional payload feeds an effectful `obj.new`. Field reads and integer
-stores are effectful too. The array restrictions apply to these operations.
+The positional payload feeds an effectful `obj.new`. A direct object
+operand of the entry call instead supplies its pinned layout and a live
+reference in `ArrayUse.objectRefs`. The `obj.ref` index is constant. Only
+boxed integer and number arrays are admitted in those fields, so their
+reads and writes go through the engine. A `real` or `number` field takes
+the real lane even if its initial value has the integer lane. `obj.real`
+checks the current boxed value at each read. Both `obj.new` and
+`obj.store.real` consult the pinned declaration for a non-finite value.
+Only `number` accepts it.
+
+The direct argument layout lists just the supported fields of the pinned
+declaration. A field omitted here declines at a read or write. For a
+`dictionary<integer>`, only a direct lookup is allowed. The effectful
+`obj.integerDictionary` reads the boxed dictionary before evaluating
+the key. The `integerDictionary` lane stays inside this operation and
+`dict.integer`, which returns an integer or `NaN` for an absent key.
+This producer proves the absence representation even when the inferred
+type of the lookup is `number`.
+
+For a direct argument's `list<character>` field, `obj.characterList`
+reads the current boxed list before the index expression. Only
+`chars.length`, `chars.at` and `chars.join` use this lane. Length and
+indexing cost constant time. The join reads the selected cells in order
+and uses the usual text normalization. A single cell can be missing,
+and a present character would lose its type if reboxed as a string.
+Before optimization, `objects.check` follows the cell through branches
+and helper returns to restrict its uses to results, text equality or
+inequality and missing tests.
+
+All field reads and stores are effectful. The array restrictions apply to
+these operations.
 Before returning the program, `objects.check` walks every function and region to
 restrict object uses to field operations and calls between helpers and to reject
 escaping references.
@@ -2144,31 +2173,46 @@ only where the program needs the list: the result of the program, an argument of
 a function of the host (`hostCall()` of `lower.ts`), an element of a list or a
 tuple, a view read more than once (a local read twice), and a reader that the
 pass `forward` of `passes.ts` does not rewrite. On JavaScript outside bigint and
-interval modes it takes a build whose body is pure (operations, conditionals and
-calls with no effect and no failure) and that one instruction reads: an `elem`
+interval modes it takes a build whose body has no effect and cannot fail
+(`totality()`: pure operations, conditionals and calls, and the loops, builds
+and filters of such a body whose count is known to be below 2^32, so that their
+guards accept it; not a `Loop`, whose passes are counted) and that one
+instruction reads: an `elem`
 at the index of the one loop, build or filter between them (the loop of `Sum`,
 `Product`, `Max`, `Min`, `Mean`, `Reduce`; a `Map` or a `Filter` of the `Map`)
 when that loop runs from 0 within the length of the build (the loop of `Dot`
-over the length of its other operand does not, and keeps the array), or an
+reads its second operand over the length of the first, which the check
+`rows.agree` that is its initial value has compared; a build whose length reads
+such a check reads both lists, as `xs[2..n] - xs[1..n - 1]` does), or an
 `elem` that runs once for each run of the build (only conditionals between
 them), is the body at that index; an `At` of a real element that runs once
 (`First`, `Last`, `At` of a constant or a run-time index) is the body at the
 index where it is in range, by the rule of `At`, and NaN elsewhere. Its second
-half, `filters`, takes a filter of a pure body: when no instruction reads its
+half, `filters`, takes a filter of such a body: when no instruction reads its
 list, a loop that counts the elements kept (`Length`, `All`); when one
 instruction reads the first element (`First`, `Find`) or none does (`Any`), and
 only `0 < count` reads the count, a loop that stops at the first element kept;
 when one loop of the same region reduces the list (`Sum`, `Product`, `Mean`,
 `Max`, `Min`, `Reduce`), that loop over the source, its body in the arm where an
-element is kept, counting them where the count is read after it. On GLSL the
+element is kept, counting them where the count is read after it; when one build
+of the same count reads the list at its index (`Map` of a `Filter`, a
+comprehension with a condition), one filter that stores the element of the build
+(CE-3498). That element is computed in an arm under the condition of the filter,
+which the printer joins with the store (`kept` of a `RegionSpelling`). A list or
+a record, which has no constant for the other arm, is written in the body, where
+it is printed at the store, and only when it needs no loop, conditional or call.
+An instruction between the two that the build reads goes before the filter, so
+it must be pure and read neither the list nor the count:
+`map(x => x / length(v), v)` keeps the list `v`. On GLSL the
 static pass also handles a count alone when the source has a known, bounded
 length. It leaves searches with an early exit alone. `first(map(x => x * 2, L))`
 is `2 * L[0]` where `L` has an element, and
 `sum(filter(map(x => x * 2, L), c => c > 2))` is one loop over `L`. The guard of
 a build refuses 2^32 elements, where the guard of a loop accepts 2^32 passes, so
 the program must refuse the length of the view where the build was. A length
-that the program knows to be below 2^32 (the length of an input or of another
-list that exists, a constant, the count of a filter, a `listlen`) needs nothing.
+that the program knows to be below 2^32 (the length of an input, of a row
+(`ARRAY_LENGTHS`), of the list of a call or of another list that exists, a
+constant, the count of a filter, a `listlen`) needs nothing.
 Another one (a count known at run time: `Range(1, n)`, `Tabulate(f, n)`,
 `Repeat(x, n)`, `At(L, Range(a, b))`) is read through the operation `listlen`,
 put before the build (`guardFor()`): its value is the count, and it throws the
@@ -2176,7 +2220,10 @@ put before the build (`guardFor()`): its value is the count, and it throws the
 `dce` keeps it where it is read: an `at` reads its value as the length, a loop
 to the count less 1 runs to it less 1 (a loop changes once: of two such builds
 that `Dot` reads, the second keeps its array), and the pass `filters` puts it
-where the filter was. A build or a filter of the same count that reads the
+where the filter was. The check of two lengths reads the `listlen` of each in
+the same way. The counts of `Take` and `Drop` (`Min(Abs(k), n)`,
+`Max(n - k, 0)`) are known to be below 2^32 from the signs and the bounds of
+their operands. A build or a filter of the same count that reads the
 build, after it in its region with only pure instructions between them, refuses
 the count itself, so no `listlen` is put (`Map(g, Map(f, Range(1, n)))`, the
 indices of a gather). An `elem` outside a loop reads no length, and no `listlen`
@@ -2186,6 +2233,18 @@ read of the length, so its build stays. A `listlen` is put only where its build
 is removed, so a build that stays keeps its own guard. Only the passes put
 `listlen`, and only on JavaScript, so GLSL, the interval mode and the bigint
 mode have no spelling of it.
+
+On JavaScript, `forward` can also look through a small numeric list helper
+that ends in a pure build. For example, in `west(u) + east(u)` the helpers
+drop two entries from opposite ends of `u`. If their only reader is one
+build, it can read the two positions of `u` directly. A second round can
+then forward `u = pad(xs, a, b)` into those two reads. The pass accepts
+one or two in-bounds `elem` reads in that build, at its index or with a
+slice offset. A checked `At` or another reader keeps the list. The count
+must depend on the helper length. A `listlen` at the call site keeps the
+original length guard, including when padding would overflow before a
+slice shortened the list. Broadcast checks stay in the count. The copies
+share the inlining budget and the remaining build keeps its chunk ticks.
 
 Before these passes, `readMap` and `build` lower a direct JavaScript read of a
 numeric or boolean Map at a constant position in bounds to the source and one
@@ -2198,7 +2257,18 @@ For other reads a callback with an effect (a draw, a call of a function of the
 host) or that can fail (`AssertPresent`) keeps the array, and so do a reader at
 an index the pass cannot prove is visited at most once and an `At` of integers
 or booleans (its value out of range, NaN or `undefined`, is not a value of the
-lane). A full reverse traversal of a bounded build can forward its element
+lane). One body is read at any number of places and at any index: a view
+(`isView()`), which reads one element of another list at its own index plus or
+minus a value (`Drop(L, 1)`, a row of a list of rows). Each of its reads is then
+one read of the other list, so `let t = drop(xs, 1); sum(t) + max(t)` makes no
+list. A matrix that the program makes is a value of the lane `rows`, which
+`forward` does not read. Where its rows have one length known before it (the
+product of two matrices) and only reads of a row, of a length or of an element
+read it, the pass `matrixRows` makes it a build of rank 2 first: the index of a
+row is then arithmetic on the number of rows, by the rule of `At`, and
+`Trace(Dot(A, B))`, `Diagonal(Dot(A, B))` and `Dot(A, B)[i][j]` compute only the
+elements they read. The checks of the dimensions stay. A full reverse traversal
+of a bounded build can forward its element
 computation while preserving the reduction's reverse order.
 
 On JavaScript outside bigint and interval modes, a pure element-wise operation
@@ -2235,7 +2305,12 @@ constant index keeps the target's decline.
 
 On JavaScript and GLSL, independent scalar reductions over the same bounds can
 share a loop and the per-index calculations that CSE finds in it. Each
-accumulator still receives its terms in order. On JavaScript a loop whose single
+accumulator still receives its terms in order. On JavaScript a pure scalar
+conditional between the two loops, such as the NaN that `Max` of an empty list
+gives, does not separate them: `Max(L) - Min(L)` runs one loop. A loop that adds
+one integer constant at each pass, from 0 to a length less 1, is the product of
+the constant and the length (`constantSums()`), so `Sum` of a comprehension of
+ones with a condition only counts. On JavaScript a loop whose single
 result is a fixed-length list of reals can update its private accumulator in
 place when the next value is a pure element-wise operation.
 
@@ -2312,8 +2387,15 @@ interval modes, whose numbers are lowered another way.
 
 A list local written in place (JavaScript; CE-1462): a `Block` local whose value
 is a list of reals, integers or booleans of rank 1 and that the block writes
-with `Assign(L, ReplaceAt(L, i, v))` or `AddTo(At(L, i), e)` (`L[i] += e`) has
-the binding role `list`. Its declaration copies the value (`copy`,
+with `Assign(L, ReplaceAt(L, i, v))`, `Assign(At(L, i), v)` or
+`AddTo(At(L, i), e)` (`L[i] += e`) has the binding role `list`. An open
+parameter can leave the indexed target intact at boxing. The held
+argument's list type then proves the local can use `listWrite()`. An
+array binding still goes to the array store. A direct comprehension
+operand of `Sum` can have a single `getat` in the unfiltered build body.
+The sum consumes it before the next write and the read stays ordered.
+
+The declaration copies the value (`copy`,
 `$0.slice()`), so the local owns its array, also when the value is an input
 (`let L = H`) or a list computed once. Its writes change that array: `wix` is
 the index from 0 of the index `i` of a list of `n` elements (from the end when
@@ -2394,8 +2476,8 @@ shape alone cannot distinguish a range.
 
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
-no flat-list `ReplaceAt(L, …)` value, no `AddTo`, no write in a function
-literal, no declaration again), is a `local` binding with `whole`
+no flat-list `ReplaceAt(L, …)` value, no indexed target, no `AddTo`, no write
+in a function literal, no declaration again), is a `local` binding with `whole`
 (`wholeLocal()`): a list of reals, integers or booleans of rank 1, or a list of
 points of reals or integers (marked a tuple on its inner axis), of the declared
 type or of the type of its value; a declared `List()` is an empty build of that
@@ -2465,10 +2547,14 @@ product, the last index the fastest
 (`Comprehension(10k + j, Element(k, Range(1, 2)), Element(j, Range(1, 3)))` is
 `[11, 12, 13, 21, 22, 23]`): one build over the product of the lengths, whose
 index `k` gives the index of clause `j` as `Floor(k / s_j) mod n_j`, with `s_j`
-the product of the lengths after it. A clause whose list reads an earlier index
-(`Element(j, Range(1, k))`), a clause with a condition, and an effect in a
-clause list or in the body decline (the interpreter evaluates a list once for
-each element of the clauses before it).
+the product of the lengths after it. On JavaScript, outside the bigint and the
+interval modes, the last clause can have a condition (CE-3498): a `filter` of
+the index of the product, then the build over the indices kept, which the pass
+`filters` makes one loop. A condition of an earlier clause, a clause whose list
+reads an earlier index (`Element(j, Range(1, k))`), and an effect in a clause or
+in the body decline. For the first two a loop over the product would run more
+passes than the interpreter, which skips the clauses after a false condition and
+evaluates a list once for each element of the clauses before it.
 
 On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
 scalar sums into an `iterate` (CE-2926). In
@@ -3525,7 +3611,9 @@ over `[2, 4]` is `partial` over `[0, 3]` (the hull with `empty` keeps the mark
 ## Batch preparation
 
 When `frameInputs` is given, the strict JS adapter can request a second emission
-for synchronous broadcasts. The existing two-axis grid path has priority. The
+for synchronous broadcasts. Intersect the hints with the optimized entry
+parameters before checking the batch shape. An empty intersection permits
+index-only tables. The existing two-axis grid path has priority. The
 first eligible batch of at least two cells builds the plan after shape
 validation. The plan and scratch buffer belong to this compilation. A nested
 broadcast uses the original function, and a finally block releases the buffer on
@@ -4291,11 +4379,14 @@ literal itself keys the callback body. For a unary `Map` over numbers,
 Lower the list in the caller and the pure callback in an isolated frame.
 
 For a local helper, `localHelper()` checks the block's declarations and links
-direct calls by definition identity to a literal and its scalar bindings. A
-numeric parameter of the enclosing function must match the captured definition
-stored in the binding, even if the call shadows its name. `Apply` binds the
-arguments in order and isolates the body from the caller's names. A call can
-read a binding absent from its operands, so `facts()` excludes the call and its
+direct calls by definition identity to a literal and its captured bindings.
+Captured locals must be numeric scalars written only at declaration. A numeric
+scalar or vector parameter of the enclosing function must match the captured
+definition stored in the binding, even if the call shadows its name.
+For a comprehension with one unfiltered `Range` clause, `readsOnlyAllowedNames()`
+checks the bounds in the outer scope and binds the index only in the element.
+`Apply` binds arguments in order and isolates the body from the caller's names.
+A call can read a binding absent from its operands, so `facts()` excludes it and its
 parents from reuse across unrolled iterations. For a join of comprehensions of
 local calls, `localCallSource()` allows a tentative lowering as rows. The IR
 must still prove that every operand supplies numeric rows.
@@ -5507,8 +5598,11 @@ tuple, the discharges of `absent()`.
   declines (`define()` of `lower-functions.ts`). The value of a call of it is
   read only where such a host call's is (`nothingPlace()` of `lower.ts`: the
   value of the root function literal, or the last operand of a `Block` or the
-  operand of a `Typed` that is), NaN there; elsewhere it declines
-  (`possible-nothing`), also when the call is a dispatched protocol method. A
+  operand of a `Typed` that is). JavaScript also admits a user procedure
+  at the root with a direct engine object argument. The result is NaN
+  in both cases. The root exception is local to user calls so it cannot
+  admit another consumer of the value, a host call or a dispatched
+  protocol method. Other reads decline (`possible-nothing`). A
   function of the host takes, beside a scalar of the lane `real`, `integer`,
   `boolean` or `string`, a list or a tuple of such scalars and a record of a
   named tuple type or of a head whose fields are such values or `Nothing`
@@ -5625,7 +5719,30 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
   `_SYS.arrays.refs[k]`, bound in `runtimeOf()` as `_SYS.hosts` is, with the
   name in `captures`;
 - `ArrayFrom`: a call of `_SYS.arrays.make[k]`, which evaluates the engine's
-  `ArrayFrom` with the binding of the node.
+  `ArrayFrom` with the binding of the node. For a private zero fill of
+  literal type `"real"`, `privateRealCells()` can supply fresh storage
+  directly. `privateZeroFills()` compares all uses of each result with
+  direct receiver uses of `arr.get`, `arr.set` and `arr.len`. A yield,
+  alias or call rules out the maker site across all copies. JavaScript
+  checks for hooks and budgets at construction time. The private storage
+  has the same construction serial cost and store notifications as a boxed
+  array. It cannot become stale, so only the other arrays need synchronization.
+
+For those private fills, `cellRecurrences()` recognizes a scan over the
+array's own count `n`. A store to cell 1 seeds the traversal `2..n`,
+and a store to cell `n` seeds `Range(n - 1, 1, -1)`. In a flat serial
+loop with a single store to that array at `k`, a read of the preceding
+cell before the store can use the value of the last store. Both indices
+are in range when the private allocation succeeds. A singleton has no
+iterations. The proof relies on real cells storing the full machine value.
+
+The effectful read remains in the IR. The JavaScript printer tests once
+before the loop whether the maker returned a boxed array (it has `_store`).
+The boxed case reads the cell at the original point, since a creation
+hook can retain the array and a host call can change it. On the private
+path the read takes a local initialized from the seed and updated at
+the end of each iteration, across chunk boundaries. Both paths keep all
+stores, version increments and ticks.
 
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`

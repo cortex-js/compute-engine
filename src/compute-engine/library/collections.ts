@@ -1429,7 +1429,7 @@ function arrayFromTypeOperand(
 
 /** The largest storage of one array that `ArrayFrom` allocates when the
  * host gives no allocation function (`ce.arrayAllocation`): 2 GiB. */
-const DEFAULT_MAX_ARRAY_BYTES = 2 ** 31;
+export const DEFAULT_MAX_ARRAY_BYTES = 2 ** 31;
 
 /**
  * The permission to allocate the storage of an array of `count` cells of
@@ -1493,7 +1493,7 @@ function bytesPerCell(t: Type): number {
 
 /** The error of an allocation that the host refused, or that JavaScript
  * could not make. */
-function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
+export function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
   return ce.error([
     'array-allocation-refused',
     `the storage of an array of ${count} cells could not be allocated`,

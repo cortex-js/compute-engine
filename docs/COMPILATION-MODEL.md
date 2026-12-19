@@ -2624,8 +2624,9 @@ compiles in mode `strict` (the local is a real, NaN for `x > 0`), and
 declines with `lane-mismatch` in mode `complex`, where `√(-x)` is complex.
 
 **`Nothing` in a value position declines.** `Nothing` is the value of an
-empty block or of a statement with no value, and the compiled result has no
-form for it. So these decline on every
+empty block or of a statement with no value. A direct JavaScript procedure
+call on a live object can report completion with `NaN` (see below).
+That exception does not give a value to a block or loop. These decline on every
 target where their value is used (the root, the last statement of a block
 whose value is used, the body of a function, an operand): an empty block, a
 block whose last statement is a declaration with no value
@@ -3630,9 +3631,11 @@ several spaces or of a colour input, and `ColorFromColorspace` decline.
 
 **Frame inputs.** `frameInputs` is an optional array of names. In strict
 JavaScript, a synchronous `broadcast()` of an expression may share pure
-numeric work across a batch when each named input is a scalar number in
-the validated layout. A grid index is varying even though the host gives
-its length as a number. Absent names, varying inputs, unsupported shapes
+numeric work across a batch. The compiler ignores hints outside the entry
+parameters, including unused names and names read only through `vars`.
+Every remaining name must have a scalar number in the validated layout.
+A grid index is varying even though the host gives its length as a number.
+Missing parameter values, varying hinted inputs, unsupported shapes
 and modes, and nested batches all retain ordinary evaluation. A prepared
 call keeps the same iteration budget per cell. A new batch always reads the current numbers.
 An empty hint permits tables indexed only by a bounded loop variable.
@@ -4418,9 +4421,9 @@ A direct call of a local helper in JavaScript can use the same lowering
 as `Apply`. The block must initialize the helper once with a pure literal
 with plain parameters and no result annotation. Every use must call it
 with the right number of arguments. In addition to parameters and system
-names, the body can read numeric scalar parameters of the enclosing
-function and earlier real or integer locals of the same block. Each
-local must be written only at its declaration. For example, with
+names, the body can read numeric scalar or vector parameters of the
+enclosing function. Earlier locals in the same block must be real or
+integer scalars written only at declaration. For example, with
 `let offset = n + 1` and `let shift = x => x + offset`, the comprehension
 `[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
 caller's bindings. The body sees the bindings at the declaration.
@@ -4430,6 +4433,9 @@ initializers can precede a pure result. Each initializer sees the earlier
 bindings. A nested literal such as the predicate in `count(s, v => v <= t)`
 introduces its own plain parameters only within its body. The capture
 rules still apply to `t` if it comes from outside the helper.
+For a comprehension with one unfiltered `Range` clause, the compiler
+checks the bounds in the outer scope. Only the element expression
+sees the new index.
 
 When a function joins comprehensions that call local helpers, the
 inferred result can be `list<unknown>`. JavaScript can return numeric
@@ -4938,7 +4944,11 @@ compiled once for each list of argument types. `listFrom(args)`,
 `length(args)`, `length(listFrom(args))` (CE-1971) and `args[k]` of a
 constant `k` read it; another reader
 declines, and so does a rest parameter beside other parameters. A function of
-result `nothing` is read only where a function of the host of that result is.
+result `nothing` normally has the same restrictions as a host function
+of that result. JavaScript also accepts a user procedure as the entire
+expression when an operand is a live engine object. The call runs for
+its effects and returns `NaN`, as for a function literal ending in the
+same call. An enclosing expression that reads the value still declines.
 A function of the host takes a list, a tuple or a record ("Records" below:
 one of a named tuple type, the arguments of a rest parameter, or a `Tuple` or
 `List` literal of several types), and receives the engine's value, as the
@@ -5702,7 +5712,23 @@ same. A view whose length is a count known only at run time
 `Range(1, n)`) is read the same way, and where the code reads the count, it
 refuses a count of 2^32 or more where the list was, with the `RangeError` of
 the list: `Sum(Map(f, Range(1, n)))` and the gather `Sum(At(L, Range(a, b)))`
-are one loop. Outside the direct reads above, a view keeps its array where
+are one loop.
+On JavaScript, outside the bigint mode (CE-3498), a `Map` of a `Filter`, such as
+`[x * x for x in xs if x > 0]`, fills one list in one loop. A callback that
+holds a loop is applied where its value is read: `sum(map(row => sum(row), A))`
+builds no list, and `trace(dot(A, B))`, `diagonal(dot(A, B))` and
+`dot(A, B)[i][j]` compute only the elements of the product that they read.
+An element-wise operation on a row, or in the second operand of `Dot`, is
+computed at the element read: `[sum(row^2) for row in A]` builds only its
+result, and `dot(xs - 1, 2 * ys)` builds no list.
+A slice whose elements are read one by one is no copy:
+`drop(xs, 1) - take(xs, n - 1)` builds only its result.
+Two reductions of one list run one loop, `max(xs) - min(xs)` too.
+A comprehension of several generators can have a condition after the last one
+(`[i * j for i in 1..n, j in 1..n if i < j]`). A condition after an earlier
+generator declines, and so does a list that reads an earlier index
+(`j in i + 1..n`). Write the second as a condition: `j in 1..n if j > i`.
+Outside the direct reads above, a view keeps its array where
 its callback has an effect or can fail, at another reader
 (`Sum` of a `Reverse`), and for `At` of a `Map` of integers or booleans
 (`compilation/ir/README.md`, "Lists").
@@ -5723,9 +5749,10 @@ appropriate expression-instance boundary.
 ### List updates
 
 On `javascript` a block local whose value is a list of reals, integers or
-booleans of rank 1 can be written with `L = ReplaceAt(L, i, v)` and
-`L[i] += e` (`AddTo(At(L, i), e)`). The code writes the element of the
-array in place, with these rules:
+booleans of rank 1 can be written with `L[i] = v`, `L = ReplaceAt(L, i, v)`
+or `L[i] += e` (`AddTo(At(L, i), e)`). When the type of the parameter in
+`let L = c` is open, the call can supply the proof that `c` is a list.
+The code writes the element of the array in place, with these rules:
 
 - The local owns its array: the declaration copies its value, so an input
   (`let L = H`) or a constant (`let L = C`) is not changed.
@@ -5738,6 +5765,10 @@ array in place, with these rules:
   declines, since the function could run after a later write. A copy has an
   effect, so an operation that declines an operand with an effect
   (`reverse(L)`) declines on such a read.
+- In `sum([2 * L[j] for j in 1..i - 1])` the sum consumes the comprehension
+  before the next write. Each term can read one numeric element of the
+  local as its only effect. The same comprehension stored for later still
+  declines because the interpreter can read the elements after a write.
 - The element type is the declared type of the local (`let L: list<real> =
   …`) or the type of its value. A real written to a list of integers of no
   declared type (`let L = [0 for k in 1..n]`, then `L[k] = 0.5`) puts the
@@ -6145,9 +6176,49 @@ creates a fresh engine object. A local alias and a helper argument
 refer to the same object. A field assignment evaluates the receiver
 once before evaluating the new value.
 
-Every stored field needs a value of one of those three types. The
-compiler must prove an integer at construction and on each integer
-write. Array cells can change through the shared array reference.
+A closed call can also supply an existing engine object directly as
+an operand. The compiled call keeps the reference and its scoped type
+for its lifetime. Each read sees the current field, including an array
+that the interpreter replaced between runs. Two arguments can refer to
+the same object. Passing an object through a free name or as a parameter
+of the entry function still declines.
+
+Both forms support `integer`, `real`, `number`, `array<integer>`
+or `array<number>`. An integer field requires proof of an integer at
+construction and on each write. The two other scalar fields use the real
+lane, including when initialized with an integer. A read of either
+requires a numeric literal with zero imaginary part and throws a
+`TypeError` for a symbolic or complex value. Initializing or updating
+a `real` field with a non-finite value throws before changing the object.
+A `number` field admits infinities and `NaN`.
+
+A direct object argument can have additional fields. The compiler
+declines if the call accesses an unsupported field. A constructor
+still needs proof for every field. A named function can receive a
+boxed character at an unannotated parameter used only in string
+interpolation or keys of integer dictionary fields. Passing the character
+on to a host function still declines to preserve its type.
+A string or character key can read a direct argument's
+`dictionary<integer>` field. The dictionary is read
+before the key, once per access. A missing key yields `NaN` for
+`IsMissing` and `Coalesce`. A present value must be a boxed integer
+or the read throws a `TypeError`. JavaScript reads integers as doubles,
+so values outside the safe integer range may be rounded. Interpolating an
+integer into a key uses the same text as `String` of the double,
+including any rounding or exponential notation. The lookup can use a
+string that a call proves for an unannotated parameter in an interpolation.
+Returning, storing or replacing the dictionary itself still declines.
+
+A direct argument's `list<character>` field supports `Length`, an integer
+index and `StringJoin` of a range of integer indexes. The field must hold
+a concrete `List` and each cell read must be a character. Other values
+throw a `TypeError`. A single missing cell gives `undefined`. A join
+that needs a missing cell throws before any subsequent store.
+A character read can reach the result, a missing test or text equality
+or inequality through a conditional or helper return. Passing it to
+a host function, returning the list and writing the field decline.
+
+Array cells can change through the shared array reference.
 Replacing the array field, using a computed property, passing a host
 object or returning the object from the entry function declines.
 Objects in containers, callbacks and parallel loops also decline.
@@ -6303,8 +6374,13 @@ another thread or a timer, is unspecified.
 - A parameter declared `array<T>` of a user function called by its name, a
   field of a record, a block local, and the two arms of an `If` of one cell
   type. An array is one shape whatever its length.
-- `ArrayFrom(xs, type)` calls the engine to make the array. The allocation
-  and creation hooks see earlier writes. The compiled function reloads its
+- `ArrayFrom(xs, type)` calls the engine to make the array. For
+  `ArrayFrom(Repeat(0, n), "real")` with a positive integer count within
+  the default allocation limit, JavaScript can allocate fresh zeroed storage
+  directly when every use is a cell read, cell store or length. This requires
+  that no allocation or creation hook, deadline frame or allocation budget
+  is active when the array is made. The allocation and creation hooks see
+  earlier writes. The compiled function reloads its
   array bindings afterward. An expression entry that allocates an array
   and also reads a mutable array binding declines. A root function literal
   can carry the binding across the allocation. The restrictions for host

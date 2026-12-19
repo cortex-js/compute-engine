@@ -268,6 +268,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The pattern \`${args[0]}\` matches every value, so this \`while let\` ends only on a \`break\` in its body. Write \`while true\`, with a \`let\` in the body`;
     case 'conditional-if-line-start':
       return `An \`if\` at the start of a line begins a new statement. For a conditional expression, \`a if c else b\`, keep \`if\` on the line of the value before it`;
+    case 'unmatched-pipe-rule':
+      return `This rule cannot match \`${args[0]}\` in the input. To write a function, use \`=>\``;
     case 'mapsto-arrow-expected':
       // With arguments, the static checker found a rule (`x -> x^2`) passed
       // at a function parameter of a call: the callee and the 1-based

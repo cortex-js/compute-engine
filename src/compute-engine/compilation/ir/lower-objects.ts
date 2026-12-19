@@ -1,17 +1,18 @@
-/** JavaScript objects live inside one run. Only an engine constructor
- *  creates a reference. Helpers receive that same reference. */
+/** JavaScript helpers share an engine object by reference, whether the
+ *  call supplies it directly or a constructor creates it during a run. */
 import { arrayCellType } from '../../../common/type/array-storage.js';
 import type {
   ObjectType,
   Type,
   TypeReference,
 } from '../../../common/type/types.js';
+import type { Expression, ObjectInterface, StringInterface } from '../../global-types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
-import { argsOf, entryOf, regionsOf, scalarType } from './ir.js';
+import { argsOf, entryOf, isSubLane, regionsOf, scalarType } from './ir.js';
 import type { Program, Region, V } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
-import type { arrayLowering } from './lower-arrays.js';
+import { arrayType, type arrayLowering } from './lower-arrays.js';
 
 export function objectReference(
   t: Type
@@ -24,6 +25,46 @@ export function objectReference(
     !t.typeParams &&
     typeof t.def === 'object' &&
     t.def.kind === 'object'
+  );
+}
+
+// Default JavaScript needs real values, even for a number field.
+// A boxed field can change between runs, so obj.real
+// checks the value at the read, as for an array<number> cell.
+function scalarField(t: Type): 'integer' | 'real' | undefined {
+  if (t === 'integer') return 'integer';
+  if (t === 'real' || t === 'number') return 'real';
+  return undefined;
+}
+
+function characterList(t: Type | undefined): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'list' &&
+    t.elements === 'character' &&
+    !t.dimensions?.length
+  );
+}
+
+function integerDictionary(t: Type | undefined): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'dictionary' &&
+    t.values === 'integer'
+  );
+}
+
+export function isIntegerDictionaryField(
+  cx: Lowering,
+  f: Expression
+): f is Fn & { readonly op2: Expression & StringInterface } {
+  return (
+    isFunction(f, 'Field') &&
+    cx.isLibrary(f) &&
+    f.nops === 2 &&
+    isString(f.op2) &&
+    objectReference(f.op1.type.type) &&
+    integerDictionary(f.op1.type.type.def.elements[f.op2.string])
   );
 }
 
@@ -52,8 +93,9 @@ export function objectLowering(
       const f = type(v);
       if (f.mayMiss || f.opaque || f.engine !== undefined)
         decline(e, 'an object field without a concrete value');
-      if (d === 'integer' && f.lane === 'integer' && !f.shape.length)
-        return scalarType('integer');
+      const lane = scalarField(d);
+      if (lane && !f.shape.length && isSubLane(f.lane, lane))
+        return scalarType(lane);
       const cell = arrayCellType(d);
       if (
         (cell === 'integer' || cell === 'number') &&
@@ -77,6 +119,52 @@ export function objectLowering(
     });
   };
 
+  const ref = (e: Expression & ObjectInterface): V => {
+    const t = e.type.type;
+    // A name can be rebound. Only a literal operand of the entry call
+    // identifies the same object for the lifetime of this program.
+    if (
+      !javascript ||
+      e.engine !== cx.root.engine ||
+      !isFunction(cx.root) ||
+      !cx.root.ops.includes(e) ||
+      !objectReference(t) ||
+      t.name !== e.typeName
+    )
+      decline(e, 'an object outside a direct JavaScript call');
+    arrays.site(e);
+    // A direct argument already owns its storage. Keep only fields the
+    // program can access. An access to any other field still declines.
+    const names: string[] = [];
+    const fields = [];
+    for (const name of Object.keys(t.def.elements)) {
+      const d = t.def.elements[name];
+      const lane = scalarField(d);
+      const cell = arrayCellType(d);
+      if (lane) fields.push(scalarType(lane));
+      else if (cell === 'integer' || cell === 'number')
+        fields.push(
+          arrayType({
+            cell,
+            type: cell,
+            lane: cell === 'integer' ? 'integer' : 'real',
+          })
+        );
+      else if (characterList(d)) fields.push(scalarType('characterList'));
+      else if (integerDictionary(d))
+        fields.push(scalarType('integerDictionary'));
+      else continue;
+      names.push(name);
+    }
+    const layout = { key: recordKey(t), names, fields };
+    const index = arrays.objectRefs.push({ value: e, layout }) - 1;
+    return b.op('obj.ref', [b.constant(index, 'integer')], {
+      lane: 'object',
+      shape: [],
+      object: layout,
+    });
+  };
+
   const read = (e: Fn, v: V, name: string | undefined): V => {
     arrays.site(e);
     const layout = type(v).object!;
@@ -84,12 +172,90 @@ export function objectLowering(
       name === undefined
         ? undefined
         : layout.fields[layout.names.indexOf(name)];
-    if (!field || name === undefined) decline(e, 'an unknown object field');
+    if (
+      !field ||
+      name === undefined ||
+      field.lane === 'characterList' ||
+      field.lane === 'integerDictionary'
+    )
+      decline(e, `an unsupported object field \`${name}\``);
     return b.op(
-      field.lane === 'array' ? 'obj.array' : 'obj.integer',
+      'obj.' + field.lane,
       [v, b.constant(name, 'string')],
       field
     );
+  };
+
+  // Keep the boxed list private. Reading a cell must not copy the list or
+  // split the concatenated text into a different set of graphemes.
+  const characters = (f: Expression): V | undefined => {
+    if (
+      !javascript ||
+      !isFunction(f, 'Field') ||
+      !cx.isLibrary(f) ||
+      f.nops !== 2 ||
+      !isString(f.op2) ||
+      !objectReference(f.op1.type.type) ||
+      !characterList(f.op1.type.type.def.elements[f.op2.string])
+    ) return undefined;
+    arrays.site(f);
+    const v = cx.value(f.op1)!;
+    const layout = type(v).object;
+    const name = f.op2.string;
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (field?.lane !== 'characterList')
+      decline(f, 'an unproven character list field');
+    return b.op('obj.characterList', [v, b.constant(name, 'string')], field);
+  };
+
+  let readsCharacter = false;
+  const lookup = (e: Fn): V | undefined => {
+    const xs = characters(e.op1);
+    if (xs !== undefined) {
+      const i = cx.value(e.op2)!;
+      if (type(i).shape.length || type(i).lane !== 'integer')
+        decline(e, 'a character list index other than an integer');
+      readsCharacter = true;
+      return b.op('chars.at', [xs, i], scalarType('string'));
+    }
+    const f = e.op1;
+    if (!javascript || !isIntegerDictionaryField(cx, f)) return undefined;
+    const name = f.op2.string;
+    arrays.site(f);
+    const v = cx.value(f.op1)!;
+    const layout = type(v).object;
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (field?.lane !== 'integerDictionary')
+      decline(e, 'an unproven integer dictionary field');
+    // Read before the key. Evaluating it can replace the field.
+    const dict = b.op(
+      'obj.integerDictionary',
+      [v, b.constant(name, 'string')],
+      field
+    );
+    const key = cx.value(e.op2)!;
+    if (type(key).shape.length || type(key).lane !== 'string')
+      decline(e, 'a dictionary key other than a string');
+    return b.op('dict.integer', [dict, key], scalarType('integer'));
+  };
+
+  const join = (e: Fn): V | undefined => {
+    const at = e.op1;
+    if (
+      e.nops !== 1 ||
+      !isFunction(at, 'At') ||
+      !cx.isLibrary(at) ||
+      at.nops !== 2 ||
+      !isFunction(at.op2, 'Range') ||
+      !cx.isLibrary(at.op2)
+    ) return undefined;
+    const xs = characters(at.op1);
+    if (xs === undefined) return undefined;
+    const indexes = cx.value(at.op2)!;
+    const t = type(indexes);
+    if (t.lane !== 'integer' || t.shape.length !== 1)
+      decline(at, 'a character slice without integer indexes');
+    return b.op('chars.join', [xs, indexes], scalarType('string'));
   };
 
   const store = (e: Fn): V => {
@@ -112,23 +278,38 @@ export function objectLowering(
     )!;
     const name = target.ops[1].string;
     const layout = type(v).object;
-    if (layout?.fields[layout.names.indexOf(name)]?.lane !== 'integer')
-      decline(e, 'a store outside an integer field of a local object');
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (!field || (field.lane !== 'integer' && field.lane !== 'real'))
+      decline(e, 'a store outside a numeric field of an object');
     const x = cx.value(e.ops[1])!;
-    if (type(x).lane !== 'integer' || type(x).shape.length)
-      decline(e, 'a non-integer store to an integer field');
+    const t = type(x);
+    if (!isSubLane(t.lane, field.lane) || t.shape.length || t.mayMiss)
+      decline(e, `a value incompatible with the ${field.lane} field`);
     return b.op(
-      'obj.store',
+      field.lane === 'integer' ? 'obj.store' : 'obj.store.real',
       [v, b.constant(name, 'string'), x],
-      scalarType('integer')
+      field
     );
   };
 
   // An object may cross a call between compiled functions. It never
   // enters a container, a host call, a callback slot or the entry result.
-  const check = (p: Program): void => {
-    if (!arrays.objects.length) return;
+  const check = (p: Program, assignmentCount: number): void => {
+    if (!arrays.objects.length && !arrays.objectRefs.length) return;
     const object = (v: V) => type(v).lane === 'object';
+    // A character read gives text or undefined. Follow it through branch
+    // and helper results, including recursion. A host argument, for example,
+    // would rebox the text as a string and lose the character's identity.
+    const pending = new Set<V>();
+    const blocked = new Set<V>();
+    const links = new Map<V, V[]>();
+    const bodies = new Map(p.functions.map((f) => [f.name, f.body]));
+    const link = (r: Region, outs: readonly V[]) =>
+      r.yields.forEach((v, k) => {
+        if (type(v).lane !== 'string') return;
+        if (!links.has(v)) links.set(v, []);
+        links.get(v)!.push(outs[k]);
+      });
     const walk = (r: Region) => {
       for (const i of r.body) {
         if (
@@ -140,16 +321,42 @@ export function objectLowering(
             cx.root,
             'a local object used outside a field access or helper call'
           );
+        if (readsCharacter) {
+          if (i.k === 'op' && i.op === 'chars.at') pending.add(i.out);
+          if (i.k === 'call') link(bodies.get(i.fn)!, i.outs);
+          if (
+            i.k !== 'op' ||
+            (i.op !== 'text.eq' && i.op !== 'text.ne' && i.op !== 'text.isundef')
+          )
+            for (const v of argsOf(i)) blocked.add(v);
+          if (i.k === 'if') {
+            link(i.then, i.outs);
+            link(i.else, i.outs);
+          }
+        }
         for (const inner of regionsOf(i)) {
+          if (readsCharacter && i.k !== 'if')
+            for (const v of inner.yields) blocked.add(v);
           if (inner.yields.some(object))
             decline(cx.root, 'a local object leaving a nested region');
           walk(inner);
         }
       }
     };
-    if (entryOf(p).body.yields.some(object))
+    const yields = entryOf(p).body.yields;
+    if (assignmentCount > 0)
+      for (const v of yields.slice(-assignmentCount)) blocked.add(v);
+    if (yields.some(object))
       decline(cx.root, 'a local object as a compiled result');
     for (const fn of p.functions) walk(fn.body);
+    for (const v of pending) {
+      if (blocked.has(v))
+        decline(
+          cx.root,
+          'a character field read outside a result, comparison or missing test'
+        );
+      for (const out of links.get(v) ?? []) pending.add(out);
+    }
   };
-  return { construct, read, store, check };
+  return { construct, ref, read, characters, lookup, join, store, check };
 }

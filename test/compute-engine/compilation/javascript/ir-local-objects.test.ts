@@ -87,3 +87,384 @@ test('no object inputs or other targets', () => {
   for (const mode of ['bigint', 'complex'] as const)
     expect(compile(call, { mode }).success).toBe(false);
 });
+
+describe('Direct engine object operands', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const program = executeEpsil(engine, `
+    type Queue = object{size: integer, items: array<number>}
+    function put(x: number, q: Queue, alias: Queue) {
+      q.size = q.size + 1
+      alias.items[alias.size] = x
+    }
+    function unused(n: integer) -> nothing { let x = n }
+    function contents(q: Queue) { (q.size, q.items[1], q.items[2]) }
+    function emptyQueue() { Queue(size: 0, items: arrayFrom([0, 0], "number")) }
+    function takeOne(q: Queue, alias: Queue) {
+      let n = q.size
+      q.items[n] = q.items[n] + 1
+      q.size = n - 1
+      (alias.items[n], alias.size)
+    }
+    function readTop(q: Queue) { q.items[q.size] }
+    function change(q: Queue) { q.items = arrayFrom([7], "number"); q.size = 1 }
+    function returnQueue(q: Queue) { q }
+    type Entry = object{items: array<integer>, size: integer}
+    function badRead(q: Entry) { q.size = q.items[q.size]; q.size }
+    function entrySize(q: Entry) { q.size }
+    let entry = Entry(items: arrayFrom([1], "integer"), size: 0)
+    type TextBox = object{text: string}
+    function readText(b: TextBox) { length(b.text) }
+    let box = TextBox(text: "abc")
+    let q1 = Queue(size: 2, items: arrayFrom([3, 5], "number"))
+    let q2 = Queue(size: 2, items: arrayFrom([3, 5], "number"))
+  `);
+
+  test.each([false, true])('direct procedures with folding %s', (constantFold) => {
+    const fresh = () => engine.function('emptyQueue', []).evaluate();
+    const q = fresh();
+    const reference = fresh();
+    const put = (x: typeof q) => engine.function('put', [engine.number(7), x, x]);
+    const options = { fallback: false, constantFold };
+    const code = compile(put(q), options);
+    const state = (x: typeof q) =>
+      engine.function('contents', [x]).evaluate().json;
+    expect(state(q)).toEqual(['Tuple', 0, 0, 0]);
+    for (const size of [1, 2]) {
+      expect(put(reference).evaluate().isSame(engine.Nothing)).toBe(true);
+      expect(code.run!({})).toBeNaN();
+      expect(state(q)).toEqual(state(reference));
+      expect(state(q)).toEqual(['Tuple', size, 7, size === 1 ? 0 : 7]);
+    }
+    expect(() => compile(engine.function('List', [put(q)]), options))
+      .toThrow(/whose value Nothing is read/);
+    expect(() => compile(engine.function('unused', [engine.One]), options))
+      .toThrow(/whose value Nothing is read/);
+  });
+
+  test('a declared procedure that returns a number still declines', () => {
+    const invalid = executeEpsil(engine, 'function wrong(q: Queue) -> nothing { q.size }');
+    expect(invalid.diagnostics.some((d) => d.code === 'incompatible-type')).toBe(true);
+    const call = engine.function('wrong', [engine.expr('q1').evaluate()]);
+    expect(() => compile(call, { fallback: false })).toThrow(
+      /whose value is not Nothing/
+    );
+  });
+
+  test.each([false, true])('shared fields with folding %s', (constantFold) => {
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const q = engine.expr(constantFold ? 'q1' : 'q2').evaluate();
+    const options = { fallback: false, constantFold };
+    const top = compile(engine.function('readTop', [q]), options);
+    const take = compile(engine.function('takeOne', [q, q]), options);
+    expect(top.run!({})).toBe(5);
+    expect(take.run!({})).toEqual([6, 1]);
+    expect(top.run!({})).toBe(3);
+    expect(engine.function('readTop', [q]).evaluate().re).toBe(3);
+    engine.function('change', [q]).evaluate();
+    expect(top.run!({})).toBe(7);
+    expect(take.run!({})).toEqual([8, 0]);
+  });
+
+  test('an out-of-range read leaves the integer field unchanged', () => {
+    const entry = engine.expr('entry').evaluate();
+    const call = engine.function('badRead', [entry]);
+    const size = engine.function('entrySize', [entry]);
+    expect(call.evaluate().operator).toBe('Error');
+    expect(size.evaluate().re).toBe(0);
+    for (const constantFold of [false, true]) {
+      const code = compile(call, { fallback: false, constantFold });
+      expect(() => code.run!({})).toThrow(TypeError);
+      expect(size.evaluate().re).toBe(0);
+    }
+  });
+
+  test('declines an escaping reference and an unsupported layout', () => {
+    const call = engine.function('returnQueue', [engine.expr('q1').evaluate()]);
+    const text = engine.function('readText', [engine.expr('box').evaluate()]);
+    for (const x of [call, text])
+      expect(() => compile(x, { fallback: false })).toThrow(/Could not compile/);
+  });
+});
+
+describe('Real state in JavaScript objects', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const setup = executeEpsil(engine, `
+    type State = object{total: real, previous: number}
+    function step(s: State, x: real) {
+      s.total = s.total + x / 2
+      let y = s.total + s.previous
+      s.previous = x
+      y
+    }
+    function series(n: integer) {
+      let s = State(total: 0, previous: 1)
+      for k in 1..n { step(s, k) }
+      s.total + s.previous
+    }
+    function readPrevious(s: State) { s.previous }
+    function readTotal(s: State) { s.total }
+    function setPrevious(s: State, x: number) { s.previous = x }
+    function invert(s: State, x: real) { s.total = 1 / x; s.total }
+    function testDiv(x: real) {
+      let s = State(total: 1 / x, previous: 0)
+      1 / s.total
+    }
+    function put(s: State, x: number) { s.previous = x; s.previous }
+    let special = State(total: 0, previous: 1)
+    let a = State(total: 0, previous: 1)
+    let b = State(total: 0, previous: 1)
+    let other = State(total: 3, previous: 0)
+  `);
+
+  test.each([true, false])('numeric updates with constantFold=%s', (constantFold) => {
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const options = { fallback: false, constantFold };
+    const s = engine.expr(constantFold ? 'a' : 'b').evaluate();
+    const call = engine.function('step', [s, engine.number(3)]);
+    const step = compile(call, options);
+    expect(step.run!({})).toBe(2.5);
+    expect(step.run!({})).toBe(6);
+    expect(engine.function('readTotal', [s]).evaluate().re).toBe(3);
+    expect(engine.function('readPrevious', [s]).evaluate().re).toBe(3);
+
+    const fn = engine.expr(['Function', ['series', 'n'], ['Typed', 'n', "'integer'"]]);
+    const series = compile(fn, options);
+    for (const n of [3, 4, 10]) {
+      const expected = n * (n + 1) / 4 + n;
+      expect(engine.expr(['series', n]).evaluate().re).toBe(expected);
+      expect(series.run!(n)).toBe(expected);
+    }
+  });
+
+  test('a later complex value is never projected onto the real axis', () => {
+    const s = engine.expr('other').evaluate();
+    const read = engine.function('readPrevious', [s]);
+    const code = compile(read, { fallback: false });
+    expect(code.run!({})).toBe(0);
+    engine.function('setPrevious', [s, engine.number({ re: 2, im: 3 })]).evaluate();
+    expect(read.evaluate().im).toBe(3);
+    expect(() => code.run!({})).toThrow(TypeError);
+  });
+
+  test('a real field rejects an infinite initializer before its reciprocal', () => {
+    const call = engine.expr(['testDiv', 0]);
+    const code = compile(call, { fallback: false, constantFold: false });
+    expect(() => code.run!({})).toThrow(TypeError);
+  });
+
+  test('a number field preserves nonfinite stores across compiled calls', () => {
+    const s = engine.expr('special').evaluate();
+    const options = { fallback: false, constantFold: false };
+    const read = compile(engine.function('readPrevious', [s]), options);
+    for (const x of [NaN, Infinity, -Infinity]) {
+      const call = engine.function('put', [s, engine.number(x)]);
+      expect(compile(call, options).run!({})).toBe(x);
+      expect(read.run!({})).toBe(x);
+    }
+  });
+
+  test('an infinite store leaves a real field unchanged', () => {
+    const s = engine.expr('other').evaluate();
+    const call = engine.function('invert', [s, engine.Zero]);
+    const code = compile(call, { fallback: false, constantFold: false });
+    expect(() => code.run!({})).toThrow(TypeError);
+    expect(engine.function('readTotal', [s]).evaluate().re).toBe(3);
+  });
+});
+
+describe('String keys in live integer dictionaries', () => {
+  test('a host call cannot receive a character reboxed as a string', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('isCharHost', {
+      signature: '(any) -> boolean',
+      pure: false,
+      evaluate: ([x]) => x._kind === 'character' ? engine.True : engine.False,
+    });
+    const setup = executeEpsil(engine, `
+      function checkHost(x) { isCharHost(x) }
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    for (const name of ['isCharHost', 'checkHost']) {
+      const call = engine.function(name, [engine.character('x')]);
+      expect(call.evaluate().symbol).toBe('True');
+      expect(() => compile(call, { fallback: false, constantFold: false }))
+        .toThrow(/Could not compile/);
+    }
+  });
+
+  test('a symbolic entry throws, integer keys and local construction decline', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('z', 'integer');
+    const setup = executeEpsil(engine, `
+      type Index = object{slots: dictionary<integer>}
+      let table = Index(slots: {"symbol": z})
+      function getKey(t: Index, s: string) { t.slots[s] ?? -1 }
+      function getNumber(t: Index, k: integer) { t.slots[k] ?? -1 }
+      function localIndex(s: string) {
+        let t = Index(slots: {"a": 1})
+        t.slots[s] ?? -1
+      }
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const table = engine.expr('table').evaluate();
+    const options = { fallback: false, constantFold: false };
+    const read = engine.function('getKey', [table, engine.string('symbol')]);
+    expect(read.evaluate().symbol).toBe('z');
+    const code = compile(read, options);
+    expect(() => code.run!({})).toThrow(TypeError);
+    const numeric = engine.function('getNumber', [table, engine.One]);
+    const local = engine.function('localIndex', [engine.string('a')]);
+    expect(local.evaluate().re).toBe(1);
+    for (const call of [numeric, local])
+      expect(() => compile(call, options)).toThrow(/Could not compile/);
+  });
+
+  test.each([true, false])('lookups with constantFold=%s', (constantFold) => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const setup = executeEpsil(engine, `
+      type Index = object{slots: dictionary<integer>, labels: list<string>, size: integer}
+      function child(t: Index, node: integer, c) {
+        t.slots["{node}:{c}"] ?? -1
+      }
+      function find(t: Index, k: integer) {
+        let s = t.slots["{k}"]
+        if isMissing(s) { -1 } else { s }
+      }
+      function put(t: Index, k: string, v: integer) {
+        t.slots = replaceAt(t.slots, k, v)
+      }
+      function byKey(t: Index, k) { t.slots[k] ?? -1 }
+      function sizeOf(t: Index) { t.size }
+      function labelsOf(t: Index) { t.labels }
+      function slotsOf(t: Index) { t.slots }
+      let table = Index(slots: {}, labels: ["x"], size: 3)
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const table = engine.expr('table').evaluate();
+    const options = { fallback: false, constantFold };
+    const children = [engine.string('x'), engine.character('x')].map((c) =>
+      engine.function('child', [table, engine.One, c])
+    );
+    const find = engine.function('find', [table, engine.number(12)]);
+    const reads = children.map((child) => compile(child, options));
+    const get = compile(find, options);
+    for (const expected of [-1, 0, 11, -3]) {
+      if (expected !== -1)
+        for (const key of ['1:x', '12'])
+          engine.function('put', [
+            table, engine.string(key), engine.number(expected),
+          ]).evaluate();
+      for (const child of children) expect(child.evaluate().re).toBe(expected);
+      expect(find.evaluate().re).toBe(expected);
+      for (const read of reads) expect(read.run!({})).toBe(expected);
+      expect(get.run!({})).toBe(expected);
+    }
+    const key = engine.character('👩‍🔬');
+    const byKey = engine.function('byKey', [table, key]);
+    const lookup = compile(byKey, options);
+    expect(lookup.run!({})).toBe(-1);
+    engine.function('put', [table, engine.string('👩‍🔬'), engine.One]).evaluate();
+    expect(byKey.evaluate().re).toBe(1);
+    expect(lookup.run!({})).toBe(1);
+    const size = engine.function('sizeOf', [table]);
+    expect(compile(size, options).run!({})).toBe(3);
+    for (const name of ['labelsOf', 'slotsOf']) {
+      const call = engine.function(name, [table]);
+      expect(() => compile(call, options)).toThrow(/Could not compile/);
+    }
+    const write = engine.function('put', [table, engine.string('x'), engine.One]);
+    expect(() => compile(write, options)).toThrow(/Could not compile/);
+  });
+});
+
+describe('a character list on a direct object argument', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  engine.declare('inspectCell', {
+    signature: '(any) -> boolean',
+    pure: false,
+    evaluate: ([x]) => x._kind === 'character' ? engine.True : engine.False,
+  });
+  const program = executeEpsil(engine, `
+    type Cursor = object{cs: list<character>, pos: integer}
+    function cursor(s: string, i: integer) { Cursor(cs: characters(s), pos: i) }
+    function atEnd(c: Cursor) { c.pos > length(c.cs) }
+    function peek(c: Cursor) { "" if atEnd(c) else c.cs[c.pos] }
+    function advance(c: Cursor) {
+      let ch = peek(c)
+      c.pos = c.pos + 1
+      ch
+    }
+    function position(c: Cursor) { c.pos }
+    function resetText(c: Cursor, s: string) { c.cs = characters(s) }
+    function missingCell(c: Cursor) { isMissing(peek(c)) }
+    function matches(c: Cursor) { peek(c) == "é" }
+    function inspectPeek(c: Cursor) { inspectCell(peek(c)) }
+    function inspectDirect(c: Cursor) { inspectCell(c.cs[c.pos]) }
+    function allCells(c: Cursor) { c.cs }
+    function readWord(c: Cursor, w: string) {
+      let n = length(w)
+      let ok = stringJoin(c.cs[c.pos..(c.pos + n - 1)]) == w
+      c.pos = c.pos + n
+      ok
+    }
+  `);
+  const cursor = (text: string, i: number) =>
+    engine.function('cursor', [engine.string(text), engine.number(i)]).evaluate();
+
+  test.each([true, false])('reads with constantFold=%s', (constantFold) => {
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const options = { fallback: false, constantFold };
+    const c = cursor('e\u0301👩‍🔬', -3);
+    const reference = cursor('e\u0301👩‍🔬', -3);
+    const run = (name: string) =>
+      compile(engine.function(name, [c]), options).run!;
+    const advance = run('advance');
+    const missing = run('missingCell');
+    const matches = run('matches');
+    const end = run('atEnd');
+    const position = run('position');
+    for (const expected of [undefined, 'é', '👩‍🔬', undefined, 'é', '👩‍🔬', '']) {
+      expect(missing({})).toBe(expected === undefined);
+      expect(matches({})).toBe(expected === 'é');
+      expect(end({})).toBe(expected === '');
+      const value = engine.function('advance', [reference]).evaluate();
+      expect(value.symbol === 'Missing' ? undefined : value.string).toBe(expected);
+      expect(advance({})).toBe(expected);
+      expect(position({})).toBe(engine.function('position', [reference]).evaluate().re);
+    }
+    const replace = engine.function('resetText', [c, engine.string('abcde')]);
+    replace.evaluate();
+    expect(advance({})).toBe('d');
+    for (const name of ['inspectPeek', 'inspectDirect', 'allCells']) {
+      const call = engine.function(name, [c]);
+      if (name !== 'allCells') expect(call.evaluate().symbol).toBe('True');
+      expect(() => compile(call, options)).toThrow(/Could not compile/);
+    }
+    expect(() => compile(replace, options)).toThrow(/Could not compile/);
+    expect(compile(engine.function('peek', [cursor('', 1)]), options).run!({})).toBe('');
+  });
+
+  test.each([true, false])('joins with constantFold=%s', (constantFold) => {
+    const c = cursor('a👩‍🔬ab', 1);
+    const reference = cursor('a👩‍🔬ab', 1);
+    const word = engine.string('a👩‍🔬');
+    const interpreted = engine.function('readWord', [reference, word]);
+    const options = { fallback: false, constantFold };
+    const read = compile(engine.function('readWord', [c, word]), options);
+    const pos = compile(engine.function('position', [c]), options);
+    for (const expected of [true, false]) {
+      expect(interpreted.evaluate().symbol).toBe(expected ? 'True' : 'False');
+      expect(read.run!({})).toBe(expected);
+      expect(pos.run!({})).toBe(engine.function('position', [reference]).evaluate().re);
+    }
+    expect(interpreted.evaluate().operator).toBe('Error');
+    expect(() => read.run!({})).toThrow(/Missing character/);
+    expect(pos.run!({})).toBe(5);
+  });
+});

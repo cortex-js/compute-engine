@@ -312,11 +312,16 @@ function nameAt(
 ): NameAt | undefined {
   offset = Math.max(0, Math.min(offset, source.length));
   const tokens = codeTokens(source, 0, source.length);
-  const index = nameTokenAt(tokens, offset);
+  const arrow = tokens.findIndex(
+    (t) =>
+      (t.text === '->' || t.text === '→') &&
+      t.start <= offset && offset < t.end
+  );
+  const index = arrow >= 0 ? arrow : nameTokenAt(tokens, offset);
   if (index < 0 || isUnitToken(source, tokens, index)) return undefined;
   const token = tokens[index];
   const verbatim = token.type === 'VERBATIM_SYMBOL';
-  const name = token.value ?? token.text;
+  const name = arrow >= 0 ? 'Rule' : token.value ?? token.text;
   const text = source.slice(token.start, token.end);
 
   let ast: MathJsonExpression | null = null;
@@ -330,6 +335,10 @@ function nameAt(
   } catch {
     // A `#error` pragma throws: no tree, so no name of the source.
   }
+  // Only an arrow lowered to a qualified constructor carries a Module
+  // at this position. Pair arrows and type arrows have no library hover.
+  if (arrow >= 0 && !startsNode(ast, token.start, new Set(['Module'])))
+    return undefined;
   const members: ReadonlyMap<string, ProtocolFunctionMember> =
     ast === null ? new Map() : protocolFunctionMembers(ast);
   // The scope model of the library-name resolution pass: a variable that a
@@ -359,10 +368,11 @@ function nameAt(
           : text,
     verbatim,
     qualified:
-      scope?.type === 'OPERATOR' &&
-      scope.text === '::' &&
-      module?.type === 'SYMBOL' &&
-      module.text === 'std',
+      arrow >= 0 ||
+      (scope?.type === 'OPERATOR' &&
+        scope.text === '::' &&
+        module?.type === 'SYMBOL' &&
+        module.text === 'std'),
     source,
     ast,
     group,

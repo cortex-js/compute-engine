@@ -26,12 +26,15 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../../global-types.js';
+import { objectLayoutOfType } from '../../../common/type/subtype.js';
 import type { GridLoop } from '../broadcast.js';
 import { isCancellationError } from '../../interval/run-support.js';
 import type { CompiledColor } from '../types.js';
 import { interpretedColorValue } from '../compiler-tables.js';
 import {
   isFunction,
+  isCharacter,
+  isDictionary,
   isMutableArray,
   isNumber,
   isString,
@@ -49,6 +52,7 @@ import {
   entryOf,
   isRecord,
   loopPasses,
+  privateZeroFills,
   recursiveFunctions,
   regionsOf,
   useIndex,
@@ -64,7 +68,13 @@ import {
   type V,
 } from './ir.js';
 import { CompiledRecord } from './compiled-record.js';
-import { evaluateArrayFrom } from '../../library/collections.js';
+import { nextSerial } from '../../boxed-expression/boxed-object.js';
+import { noteObjectConstructed } from '../../boxed-expression/object-deps.js';
+import {
+  arrayAllocationRefused,
+  DEFAULT_MAX_ARRAY_BYTES,
+  evaluateArrayFrom,
+} from '../../library/collections.js';
 import {
   keyName,
   liveRecordScope,
@@ -217,6 +227,10 @@ const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
         '}',
         `const ${c} = ${count(out)};`,
       ],
+      kept: {
+        store: (y: string) => `${out}.push(${y});`,
+        close: ['}', `const ${c} = ${count(out)};`],
+      },
     }),
     // A list of lists of run-time length (the lane `rows`): an array whose
     // element `k` is the array of the row `k`.
@@ -377,8 +391,17 @@ export const JS: Syntax = deepFreeze({
     // round to an integer).
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
+    'obj.ref': '_SYS.arrays.objectRefs[$0]',
     'obj.new': '_SYS.arrays.objects[$1]($0)',
+    'obj.characterList': '_SYS.arrays.characterList($0._field($1))',
+    'chars.length': '$0.length',
+    'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
+    'chars.at': '_SYS.arrays.characterAt($0, $1)',
+    'obj.integerDictionary': '$0._field($1)',
+    'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'obj.array': '$0._field($1)',
+    'obj.real': '_SYS.arrays.readRealField($0, $1)',
+    'obj.store.real': '_SYS.arrays.storeRealField($0, $1, $2)',
     'obj.integer': '$0._field($1).re',
     'obj.store': '_SYS.arrays.storeField($0, $1, $2)',
     'arr.get.number': '_SYS.arrays.readNumber($0, $1)',
@@ -1104,7 +1127,8 @@ export function runtimeOf(
   assigns?: readonly Assigned[],
   pending?: ReturnType<typeof assignmentState>,
   sync?: ArraySync,
-  record?: RecordPlan
+  record?: RecordPlan,
+  privateFills?: ReadonlySet<number>
 ): SysHelpers {
   if (ce === undefined) {
     if (hosts !== undefined)
@@ -1158,6 +1182,7 @@ export function runtimeOf(
     Object.defineProperty(sys, 'arrays', {
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
+        objectRefs: Object.freeze(arrays.objectRefs?.map((r) => r.value) ?? []),
         objects: Object.freeze(
           arrays.objects?.map(
             ({ name, pinned, layout }) =>
@@ -1165,13 +1190,59 @@ export function runtimeOf(
                 const slots = new Map<string, Expression>();
                 layout.names.forEach((field, k) => {
                   const x = values[k];
+                  if (
+                    typeof x === 'number' &&
+                    !Number.isFinite(x) &&
+                    objectLayoutOfType(pinned.type)?.elements[field] !== 'number'
+                  )
+                    throw new TypeError('Expected a finite real.');
                   slots.set(field, typeof x === 'number' ? ce.number(x) : x);
                 });
                 return ce._object(name, slots, undefined, pinned);
               }
           ) ?? []
         ),
+        characterList(x: Expression) {
+          if (!isFunction(x, 'List')) throw new TypeError('Expected a list.');
+          return x.ops;
+        },
+        characterSlice(xs: readonly Expression[], indexes: readonly number[]) {
+          return indexes.map((i) => {
+            const x = this.characterAt(xs, i);
+            if (x === undefined) throw new RangeError('Missing character.');
+            return x;
+          });
+        },
+        characterAt(xs: readonly Expression[], i: number) {
+          const x = xs[i < 0 ? xs.length + i : i - 1];
+          if (x === undefined) return undefined;
+          if (!isCharacter(x)) throw new TypeError('Expected a character.');
+          return x.string;
+        },
+        lookupInteger(d: Expression, key: string) {
+          if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
+          const x = d.get(key);
+          if (x === undefined) return NaN;
+          if (!isNumber(x) || !x.isInteger)
+            throw new TypeError('Expected an integer.');
+          return x.re;
+        },
+        readRealField(o: ObjectInterface, name: string) {
+          const x = o._field(name);
+          if (!isNumber(x) || x.isComplex)
+            throw new TypeError('Expected a real numeric field.');
+          return x.re;
+        },
+        storeRealField(o: ObjectInterface, name: string, x: number) {
+          // Only number admits infinities and NaN.
+          if (!Number.isFinite(x) && o._fieldType(name) !== 'number')
+            throw new TypeError('Expected a finite real.');
+          o._store(name, ce.number(x));
+          return x;
+        },
         storeField(o: ObjectInterface, name: string, x: number) {
+          // An out-of-range integer array read can produce NaN.
+          if (!Number.isInteger(x)) throw new TypeError('Expected an integer.');
           o._store(name, ce.number(x));
           return x;
         },
@@ -1210,10 +1281,22 @@ export function runtimeOf(
           return x;
         },
         make: Object.freeze(
-          arrays.makers.map((m) => {
+          arrays.makers.map((m, k) => {
             const make = arrayMaker(ce, m);
+            const type = isFunction(m.call) ? m.call.ops[1] : undefined;
+            const local =
+              privateFills?.has(k) && isString(type) && type.string === 'real';
             return (...args: unknown[]) => {
               before?.();
+              if (local) {
+                const cells = privateRealCells(ce, args[0], args[1]);
+                if (cells !== undefined) {
+                  // No host can retain or mark this array stale. Other
+                  // arrays still synchronize at the usual boundary.
+                  sync?.after();
+                  return cells;
+                }
+              }
               const a = make(...args);
               // The allocation function and `ce.arrayCreated` of the host
               // ran: the new array and the arrays of the code, as after a
@@ -1538,6 +1621,42 @@ export function arrayNote(ce: ComputeEngine): () => void {
   };
 }
 
+/**
+ * A private array needs only the fields read by arr.get, arr.set and
+ * arr.len. Keep the engine's construction order and object tracking. Hooks
+ * can change between calls, and a budget also covers asynchronous runs.
+ */
+function privateRealCells(ce: ComputeEngine, fill: unknown, n: unknown) {
+  if (
+    ce.arrayAllocation !== undefined ||
+    ce.arrayCreated !== undefined ||
+    ce._deadlineFrame !== undefined ||
+    ce._allocationFrame !== undefined ||
+    !Object.is(fill, 0) ||
+    typeof n !== 'number' ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > DEFAULT_MAX_ARRAY_BYTES / Float64Array.BYTES_PER_ELEMENT
+  )
+    return undefined;
+  let cells: Float64Array;
+  try {
+    cells = new Float64Array(n);
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    throw arrayConstructionError(arrayAllocationRefused(ce, n));
+  }
+  nextSerial(ce);
+  noteObjectConstructed(ce);
+  return { _cells: cells, _count: n, _version: 0 };
+}
+
+function arrayConstructionError(r: Expression | undefined): Error {
+  return new Error(
+    `\`ArrayFrom\` of compiled code gives ${r?.toString() ?? 'no value'}, not an array`
+  );
+}
+
 /** The construction `m` (`ArrayFrom(xs, type)` of the program) of the
  *  engine: the construction of the interpreter (`evaluateArrayFrom()`)
  *  over the engine's value of the source that the code gives (a `List` of
@@ -1575,9 +1694,7 @@ function arrayMaker(
             );
     const r = evaluateArrayFrom(ce, source, type, staticType);
     if (r === undefined || !isMutableArray(r))
-      throw new Error(
-        `\`ArrayFrom\` of compiled code gives ${r?.toString() ?? 'no value'}, not an array`
-      );
+      throw arrayConstructionError(r);
     return r;
   };
 }
@@ -2183,6 +2300,19 @@ export function printJavaScript(
   // Not under an `entry` wrapper (the bigint mode): a value computed once
   // is outside its catch of a pole.
   const once = onceLists(p, rows, syntax.entry === undefined);
+  const privateFills = p.arrays?.makers.length ? privateZeroFills(p) : undefined;
+  if (privateFills?.size)
+    syntax = {
+      ...syntax,
+      cells: {
+        sites: privateFills,
+        // A hook or budget gives a BoxedArray, which always has _store.
+        guard: (array, previous) =>
+          `const ${previous}_boxed = '_store' in ${array};`,
+        read: (previous, fallback) =>
+          `(${previous}_boxed ? ${fallback} : (+${previous}))`,
+      },
+    };
   const printed = printProgram(
     p,
     budget === undefined
@@ -2270,7 +2400,8 @@ export function printJavaScript(
         p.assigns,
         pending,
         sync,
-        p.record
+        p.record,
+        privateFills
       );
       const raw = (
         literal

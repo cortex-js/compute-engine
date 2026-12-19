@@ -550,9 +550,16 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
   // Object identity, reads and mutations are observable through aliases.
+  row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
   row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
-  row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer']], { ...list, effect: 'effectful' }),
-  row(undefined,      3,          [[['object', S, I], I, 'obj.store']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'characterList', 'obj.characterList']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['characterList'], I, 'chars.length']], list),
+  row(undefined,      2,          [[['characterList', I], S, 'chars.at']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['characterList', 'list'], S, 'chars.join']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['object', S], 'integerDictionary', 'obj.integerDictionary']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['integerDictionary', S], I, 'dict.integer']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer'], [['object', S], R, 'obj.real']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, I], I, 'obj.store'], [['object', S, R], R, 'obj.store.real']], { ...list, effect: 'effectful' }),
   // The engine reads and stores boxed cells at either index lane.
   row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),
@@ -1429,6 +1436,10 @@ export function resultType(
   if (result === 'rows') return { lane: result, shape: [] };
   // One cell of a row of integer pairs is a point of two coordinates.
   if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
+  if (signature[2] === 'chars.join')
+    return types[1].lane === I && types[1].shape.length === 1
+      ? { lane: S, shape: [] }
+      : undefined;
   if (result === 'element') return elementType(types[args.indexOf('list')]);
   if (result === 'real-element' || result === 'numeric-element') {
     const lane =

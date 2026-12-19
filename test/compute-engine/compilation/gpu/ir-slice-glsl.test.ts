@@ -67,7 +67,10 @@ describe('IR slice: GLSL text', () => {
       // The store and the read of a slot of the record of compiled code
       // around a call of the host (CE-1988).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('slots.')),
-      'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int', 'tuple.int', 'obj.new', 'obj.array', 'obj.integer', 'obj.store',
+      'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int', 'tuple.int',
+      'obj.new', 'obj.ref', 'obj.array', 'obj.integer', 'obj.real', 'obj.store', 'obj.store.real',
+      'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
+      'obj.integerDictionary', 'dict.integer',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',
       'count.round', 'linspace.count', 'linspace',

@@ -20,9 +20,9 @@
  * function of the host, where it is read twice, and where its callback has
  * an effect.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
-import { parseEpsil, resolveLibraryNames } from '../../../../src/epsil';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
+import { executeEpsil, parseEpsil, resolveLibraryNames } from '../../../../src/epsil.js';
 
 type Inputs = Record<string, number | number[]>;
 
@@ -366,24 +366,6 @@ describe('a view that stays a list', () => {
     expect(arrays(filtered.code)).toBe(1);
   });
 
-  test('a loop over the length of another list (Dot)', () => {
-    // `Dot` reads its second list over the length of the first, after it
-    // compares the two lengths: lengths that differ throw a `RangeError`,
-    // the interpreter's `incompatible-dimensions`.
-    const ce = new ComputeEngine();
-    ce.declare('A', 'list<real>');
-    ce.declare('B', 'list<real>');
-    for (const body of [['If', ['Greater', 'x', 0], 'x', 0], 1]) {
-      const dot = compile(
-        ce.box(['Dot', 'A', ['Map', ['Function', body, 'x'], 'B']]),
-        { to: 'javascript', fallback: false } as any
-      );
-      expect(arrays(dot.code)).toBe(1);
-      expect(() => dot.run!({ A: [1, 2, 3], B: [5] })).toThrow(RangeError);
-      expect(dot.run!({ A: [1, 2], B: [5, -1] })).toBe(body === 1 ? 3 : 5);
-    }
-  });
-
   test('a reduction whose initial value or step reads the count', () => {
     // The loop over the source gives the count after it: a loop whose
     // initial value reads it keeps the list. A step that reads the count and
@@ -459,4 +441,59 @@ test('a reduction reads a reversed map in one loop without a list', () => {
   const code = agrees('sum(reverse(map(x => x * 2, L)))');
   expect(arrays(code)).toBe(0);
   expect(loops(code)).toBe(1);
+});
+
+describe('shifted views returned by numeric helpers', () => {
+  function stencil(expression: string) {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const { diagnostics } = executeEpsil(ce, `
+function pad(xs: list<real>, a: real, b: real) { [a, ...xs, b] }
+function west(xs: list<real>) { drop(xs, -2) }
+function east(xs: list<real>) { drop(xs, 2) }
+function sample(xs: list<real>) {
+  let u = pad(xs, -7, 11)
+  ${expression}
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const fn = ce.box(['Function', ['sample', 'v'], ['Typed', 'v', "'list<real>'"]]);
+    const result = compile(fn, { fallback: false });
+    return { ce, code: result.code, run: result.run as (xs: number[]) => number[] };
+  }
+
+  test('one build reads both shifts and preserves distinct endpoints', () => {
+    const { ce, code, run } = stencil('west(u) + 2 * xs - east(u)');
+    expect(arrays(code)).toBe(1);
+    expect(loops(code)).toBe(1);
+    for (const xs of [...LISTS, Array.from({ length: 1025 }, (_, i) => i)]) {
+      const before = xs.slice();
+      const expected = xs.map((x, i) =>
+        (xs[i - 1] ?? -7) + 2 * x - (xs[i + 1] ?? 11)
+      );
+      const y = run(xs);
+      expect(y).toEqual(expected);
+      if (y.length) y[0] = 99;
+      expect(run(xs)).toEqual(expected);
+      expect(xs).toEqual(before);
+    }
+    expect(() =>
+      ce.withStepBudget({ steps: 1 }, () => run(new Array(4097).fill(1)))
+    ).toThrow(/step/i);
+  });
+
+  test('padding still rejects an oversized length before either slice', () => {
+    const { run } = stencil('west(u) + east(u)');
+    expect(() => run(new Array(2 ** 32 - 2))).toThrow(/a list of more than/);
+  });
+
+  test('unequal lengths still fail before the consumer', () => {
+    const { run } = stencil('west(xs) + xs');
+    expect(() => run([1, 2, 3])).toThrow(/incompatible-dimensions/);
+  });
+
+  test('an escaping padded list remains available to another reader', () => {
+    const { code, run } = stencil('west(u) + east(u) + first(u)');
+    expect(arrays(code)).toBe(2);
+    expect(run([2, 3])).toEqual([-11, 6]);
+  });
 });

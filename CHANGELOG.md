@@ -2,17 +2,66 @@
 
 ### New Features
 
-- **JavaScript can compile calls that pass a list of named tuples or records
-  to a parameter declared with the same element type.** For example, a call
-  that builds a list of edges with `[Edge(u, v, 1) for (u, v) in pairs]`
-  and passes it to `edges: list<Edge>` previously declined. It now compiles
-  even when `pairs: list` receives integer pairs, preserving both integers.
+- **JavaScript can compile a comprehension of several generators with a
+  condition after the last one.** For example,
+  `[i * j for i in 1..n, j in 1..n if i < j]` previously declined.
 
-- **JavaScript can compile more direct calls to local helpers.** A helper
-  can initialize a local value on each call or use a nested predicate
-  such as `v => v <= t` to count observations below a threshold.
+- **JavaScript can compile a direct procedure call on an engine object.** A call
+  such as `heapPush(h, 2)` updates the supplied heap and returns `NaN` for
+  `Nothing`. Each run sees the previous run's changes.
+
+- **Compiled JavaScript can read a cursor's `list<character>` field.** A
+  function called with an engine object can count characters, read one character
+  or join a range. It sees the current list on every run.
+
+- **JavaScript can look up string keys in a live object's `dictionary<integer>`
+  field.** A compiled call sees a replacement dictionary on the next run. Other
+  fields can have unsupported types if the call leaves them alone.
+
+- **JavaScript can compile objects with real-valued state.** A controller or
+  filter can keep its running total in a `real` or `number` field. Reading a
+  complex or symbolic value in such a field throws a `TypeError`.
+
+- **JavaScript can compile a call with an engine object as a direct argument.**
+  For a queue with an integer size and a numeric array, repeated calls see
+  earlier updates. Two arguments referring to the same queue continue to share
+  it.
+
+- **JavaScript can compile more solvers that update a local copy of a list.**
+  After `let y = c`, a function can use
+  `y[i] = c[i] - sum([2 * y[j] for j in 1..i - 1])` to read earlier entries
+  while leaving the numeric list `c` unchanged.
+
+- **JavaScript can compile calls that pass a list of named tuples or records to
+  a parameter declared with the same element type.** For example, a call that
+  builds a list of edges with `[Edge(u, v, 1) for (u, v) in pairs]` and passes
+  it to `edges: list<Edge>` previously declined. It now compiles even when
+  `pairs: list` receives integer pairs, preserving both integers.
+
+- **JavaScript can compile more direct calls to local helpers.** A helper can
+  initialize a local value on each call or use a nested predicate such as
+  `v => v <= t` to count observations below a threshold. It can capture numeric
+  scalar or vector parameters of the enclosing function. Earlier locals in the
+  same block must still be numeric scalars written only at declaration. In a
+  comprehension with one unfiltered `Range` clause, the bounds use the outer
+  scope and the index binds only in the element expression.
+
+### Performance
+
+- **Compiled JavaScript builds fewer temporary lists** (CE-3498).
+  `[x * x for x in xs if x > 0]` fills one list in one loop, and
+  `trace(dot(A, B))` computes only the diagonal of the product.
+  `[sum(row^2) for row in A]` builds only its result.
+  `drop(xs, 1) - take(xs, n - 1)` builds one list instead of three.
+  `max(xs) - min(xs)` runs one loop instead of two.
 
 ### Behavior Changes
+
+- **Epsil pipes accept replacement rules.** `x^2 + 2x + 1 |> x -> 1` now gives
+  `4`. Earlier versions reported a wrong-arrow error. Write `=>` for a function
+  stage. `[1, 2, 3] |> x -> x^2` now warns and returns the unchanged list. A
+  rule list makes one pass over the formula. MathJSON `Pipe` lowers a known rule
+  stage to `ReplaceAll`.
 
 - **`Equal` of two sets stays unevaluated when a free variable decides it.**
   `{x, 1} = {y, 1}` and `{x, 1} = {2, 1}` evaluated to `False`, although the
@@ -53,11 +102,15 @@
   `map(c => c, most(sort(unique([3, 1, 2]))))` stayed unevaluated and now gives
   `[1, 2]`. The same holds for `rotateLeft` and `rotateRight` in place of
   `most`: `map(c => c, rotateLeft(sort(unique([3, 1, 2])), 1))` gives
-  `[2, 3, 1]`. The call still stays unevaluated when the list comes from a
-  `map` of a function defined in the program, as in `unique(map(f, [1, 2]))`.
-  Give the source a name in that case: `let v = most(sort(unique(…)))`, then
+  `[2, 3, 1]`. The call still stays unevaluated when the list comes from a `map`
+  of a function defined in the program, as in `unique(map(f, [1, 2]))`. Give the
+  source a name in that case: `let v = most(sort(unique(…)))`, then
   `map(c => c, v)`.
 
+- **JavaScript batches can reuse calculations even when some named sliders are
+  unused** (CE-3490). Supply the same `frameInputs` list to several formulas.
+  Each compile ignores names outside its parameters, including names read only
+  through `vars`.
 - **A document row that calls a value named `D` or `Sin` gives the same result
   above and below the row that defines the value.** With
   `createDocumentEnvironment()` and the value row `D`, whose value is the
@@ -82,8 +135,8 @@
   now gives `[5, 4]`. The assignment `v[1] = a` after `let v = x` works too.
 
 - **Arithmetic on a symbol made from a string is accepted.** In Epsil,
-  `symbol("x") + 1` gave the error ``expected `number`, got `symbol` ``, and
-  now gives `x + 1`. Functions, derivatives and integrals accept it too:
+  `symbol("x") + 1` gave the error ``expected `number`, got `symbol` ``, and now
+  gives `x + 1`. Functions, derivatives and integrals accept it too:
   `D(symbol("x")^2, x)` is `2x`. A name that is computed, as in
   `symbol("x{k}") + 1`, is still an error.
 
@@ -99,22 +152,23 @@
   names `Count`, the element and the value.** It named a `Filter` that the
   program does not have. `count(["a"], x => x < 0)` in Epsil gave the message
   `Filter predicate must return "True" or "False".`, and now gives
-  ``The function of `Count` must give `True` or `False`, but it gave `"a" < 0`
-  for `"a"`.`` When the type of the function shows the problem, as for
-  `count([1, 2], x => x + 1)`, the message gives the types: ``expected
-  `boolean`, got `number` ``. The message for a function of `Count`, `CountIf`,
-  `Filter`, `Find` and similar operators also no longer reports a local
-  function, or a parameter that holds a function, as an unknown symbol.
+  ``The function of `Count` must give `True` or `False`, but it gave `"a" < 0` for `"a"`.``
+  When the type of the function shows the problem, as for
+  `count([1, 2], x => x + 1)`, the message gives the types:
+  ``expected `boolean`, got `number` ``. The message for a function of `Count`,
+  `CountIf`, `Filter`, `Find` and similar operators also no longer reports a
+  local function, or a parameter that holds a function, as an unknown symbol.
 
 - **A function defined as a definite integral, a limit or a series, called with
-  two lists, gives one value for each pair.** With `F := (x, p) ↦ ∫_0^x p·t² dt`,
-  `F([1, 2], [10, 100])` was `[1/3 * [10,100], 8/3 * [10,100]]`, and is now
-  `[10/3, 800/3]`, the values of `F(1, 10)` and `F(2, 100)`. `N()` gave a 2×2
-  matrix and now gives two numbers. With the limit of `p·t` as `t` approaches
-  `x`, the same call was `[[10,100], 2 * [10,100]]`, and is now `[10, 200]`.
-  Lists of different lengths are an `incompatible-dimensions` error. With one
-  list, `F(1, [10, 100])` was `1/3 * [10,100]` and is now `[10/3, 100/3]`.
-  `N()` reads a range at a bound, such as `Range(1, 3)`, as a list.
+  two lists, gives one value for each pair.** With
+  `F := (x, p) ↦ ∫_0^x p·t² dt`, `F([1, 2], [10, 100])` was
+  `[1/3 * [10,100], 8/3 * [10,100]]`, and is now `[10/3, 800/3]`, the values of
+  `F(1, 10)` and `F(2, 100)`. `N()` gave a 2×2 matrix and now gives two numbers.
+  With the limit of `p·t` as `t` approaches `x`, the same call was
+  `[[10,100], 2 * [10,100]]`, and is now `[10, 200]`. Lists of different lengths
+  are an `incompatible-dimensions` error. With one list, `F(1, [10, 100])` was
+  `1/3 * [10,100]` and is now `[10/3, 100/3]`. `N()` reads a range at a bound,
+  such as `Range(1, 3)`, as a list.
 
 - **A limit at a list of points is computed at each point.** The limit of
   `sin(t)/t` at `[0, 1]` was `[NaN, sin(1)]`, and is now `[1, sin(1)]`. Where
@@ -133,10 +187,10 @@
   limit** (CE-3478). The sum over `i` from 1 to 2 of the integral of `x * y_i`
   from 0 to 1 gave `y_i`, and now gives `y_1/2 + y_2/2`.
 
-- **A derivative with a symbolic order, or a formula with an `evaluate(...)`,
-  in a branch that is not decided takes the values of its function**
-  (CE-3482). With `f(a, n) = if u > 0 { D(a*x^5, [x, n]) } else { 0 }`,
-  `f(2, 3)` gave `60*a*x^2` once `u` was 1, and now gives `120*x^2`.
+- **A derivative with a symbolic order, or a formula with an `evaluate(...)`, in
+  a branch that is not decided takes the values of its function** (CE-3482).
+  With `f(a, n) = if u > 0 { D(a*x^5, [x, n]) } else { 0 }`, `f(2, 3)` gave
+  `60*a*x^2` once `u` was 1, and now gives `120*x^2`.
 
 - **An integral, limit or series whose whole formula is one local gives the
   value of the local** (CE-3484). `do { let p = x^2; integrate(p, (x, 0, 1)) }`
@@ -146,14 +200,14 @@
   integral that stays symbolic** (CE-3476). A loop that collected integrals gave
   the same integral for each turn.
 
-- **A function passed as an argument keeps its own `x` when a formula calls
-  it** (CE-3486). With `f(g) = integrate(g(x), (x, 0, 1))`, `f(t => t + x)` gave
-  `1` and now gives `x + 1/2`. `D`, `Limit` and `Series` had the same defect.
+- **A function passed as an argument keeps its own `x` when a formula calls it**
+  (CE-3486). With `f(g) = integrate(g(x), (x, 0, 1))`, `f(t => t + x)` gave `1`
+  and now gives `x + 1/2`. `D`, `Limit` and `Series` had the same defect.
 
 - **A derivative, series or indefinite integral in a branch that is not decided
   no longer gives a result in `x_1`** (CE-3488). With
-  `f(a) = if u > 0 { D(a*h(x), x) } else { 0 }`, `f(x)` gave `x*h'(x_1)` once `u`
-  was 1, and now gives `x*h'(x)`.
+  `f(a) = if u > 0 { D(a*h(x), x) } else { 0 }`, `f(x)` gave `x*h'(x_1)` once
+  `u` was 1, and now gives `x*h'(x)`.
 
 - **`isEqual()` of two sets compares the values of their elements.** An element
   that was not evaluated made two equal sets different:
@@ -179,16 +233,17 @@
 
 - **`isEqual()` of two points compares their exact coordinates.** A coordinate
   computed from a fraction made two equal points different: with `y` assigned
-  `1/3`, `ce.box(['Tuple', ['Multiply', 3, 'y'], 2]).isEqual(ce.box(['Tuple', 1, 2]))`
+  `1/3`,
+  `ce.box(['Tuple', ['Multiply', 3, 'y'], 2]).isEqual(ce.box(['Tuple', 1, 2]))`
   was `false`, and is now `true`. The same applies to a symbol that holds a
   point and to a scaled point such as `y·(3, 6)`. Two exact coordinates are
   compared with no rounding: `(1 + 10⁻⁴⁰, 2)` was equal to `(1, 2)`, and is now
   different.
 
-- **CE-3455, CE-3457** An element of a row produced by a comprehension
-  and a coordinate of a sum of lists or points can be indexed even when
-  the input element type is unknown. Compiled functions now decline a
-  point returned where a number was declared.
+- **CE-3455, CE-3457** An element of a row produced by a comprehension and a
+  coordinate of a sum of lists or points can be indexed even when the input
+  element type is unknown. Compiled functions now decline a point returned where
+  a number was declared.
 
 - **`Solve` and `NSolve` give the error `read-before-initialization` when the
   equation reads a variable that a `let` declares without a value**, as `D` and
@@ -217,8 +272,8 @@
   collection computed by a function with an effect, or that draws random
   numbers, is not read, and the expression stays unevaluated.
 
-- **An index over a row of two integers takes the elements of the row.** The
-  row was read as a range in a nested `Sum`, `Product`, quantifier or set
+- **An index over a row of two integers takes the elements of the row.** The row
+  was read as a range in a nested `Sum`, `Product`, quantifier or set
   comprehension. The sum, for `r` in `[[1, 5], [2, 9]]`, of the sum of `x` for
   `x` in `r` was `59`, and is now `17`. With the same list, "there is an `r`
   that has an element equal to 3" was `True`, and is now `False`.
@@ -333,9 +388,8 @@
 - **A copy with one field changed of a variable with no declared type is
   accepted where a record is expected** (CE-3358). After
   `type alias bond = record{face: number, coupon: number}`,
-  `price(b: bond) = b.face * b.coupon` and
-  `let b5 = {face: 100, coupon: 0.05}`, `price(b5)` gave `5`, but
-  `price({...b5, coupon: 2})` gave
+  `price(b: bond) = b.face * b.coupon` and `let b5 = {face: 100, coupon: 0.05}`,
+  `price(b5)` gave `5`, but `price({...b5, coupon: 2})` gave
   ``error: Expected `bond`, got `dictionary<number>` ``. It now gives `200`. The
   fields of the copy are checked when the call runs, as they are for `b5`. A
   written field that the record does not have (`{...b5, z: 2}`) is still refused
@@ -1126,6 +1180,20 @@
   example, `(0, ReleaseHold(Hold(2 + 3)))` gives `(0, 5)`.
 
 ### Performance
+
+- **Compiled JavaScript can reuse the previous value in an array scan.** Forward
+  and backward loops over private real arrays can keep the last store in a local
+  variable. Arrays visible to a host callback still read the current cell.
+
+- **Compiled JavaScript can read neighboring list elements in one loop.** A heat
+  solver that pads a list and drops two entries from opposite ends can now
+  compute both neighbors without constructing three temporary lists per step.
+  Length checks and the final output list are preserved.
+
+- **Compiled JavaScript creates temporary real arrays faster.** A solver that
+  uses `arrayFrom(repeat(0.0, n), "real")` for local scratch space can allocate
+  zeroed storage directly. Each call still gets fresh storage, and allocation
+  and creation hooks still run when installed.
 
 - **Reuse calculations across JavaScript samples.** With
   `compile(expr, { frameInputs: ['t'] })`, synchronous `broadcast()` can compute

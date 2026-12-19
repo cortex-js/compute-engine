@@ -1319,6 +1319,34 @@ export function readsOnlyAllowedNames(
     }
     if (isFunction(x)) {
       const d = system?.get(x.operator);
+      // A comprehension binds its index in the element only. Check
+      // the range in the outer scope, before admitting that index.
+      if (
+        nestedParameters &&
+        isFunction(x, 'Comprehension') &&
+        x.nops === 2
+      ) {
+        const clause = x.op2;
+        const element = system?.get('Element');
+        if (
+          !d ||
+          !('operator' in d) ||
+          d.operator !== x.operatorDefinition ||
+          !isFunction(clause, 'Element') ||
+          !element ||
+          !('operator' in element) ||
+          element.operator !== clause.operatorDefinition ||
+          clause.nops !== 2 ||
+          !isSymbol(clause.op1) ||
+          !clause.op1.valueDefinition ||
+          !isFunction(clause.op2, 'Range') ||
+          !walk(clause.op2)
+        )
+          return false;
+        const inner = new Set(parameters);
+        inner.add(clause.op1.valueDefinition);
+        return readsOnlyAllowedNames(ce, x.op1, inner, constant, true);
+      }
       // A predicate inside a local helper can bind its own parameters.
       // Extend the allowed definitions only while walking that body.
       if (nestedParameters && isFunction(x, 'Function')) {

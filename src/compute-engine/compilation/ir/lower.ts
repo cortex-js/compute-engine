@@ -70,6 +70,7 @@ import {
   isDictionary,
   isFunction,
   isMutableArray,
+  isObject,
   isNumber,
   isString,
   isSymbol,
@@ -477,6 +478,7 @@ const LOOPS = new Set([
 type Facts = {
   names: Set<string>;
   writes: Set<string>;
+  indexedWrites?: Set<string>;
   loop: boolean;
   slice: boolean;
   size: number;
@@ -1785,6 +1787,7 @@ function lowerOnce(
       return {
         ...leaf(new Set(parts.flatMap((t) => [...t.names])), false),
         writes: new Set(parts.flatMap((t) => [...t.writes])),
+        indexedWrites: new Set(parts.flatMap((t) => [...(t.indexedWrites ?? [])])),
         loop: parts.some((t) => t.loop),
         localCall: parts.some((t) => t.localCall),
       };
@@ -1815,14 +1818,17 @@ function lowerOnce(
       answered: answer !== undefined,
       localCall: javascript && e.valueDefinition?._blockLocal === true,
     };
-    if (h === 'Assign' && isSymbol(e.ops[0])) info.writes.add(e.ops[0].symbol);
-    // `(a, b) := …` writes each name; `AddTo(s, e)` writes `s`, and
-    // `AddTo(At(L, i), e)` writes `L`.
     if (h === 'Assign' && isFunction(e.ops[0], 'Tuple'))
       for (const x of e.ops[0].ops) if (isSymbol(x)) info.writes.add(x.symbol);
-    const sum = h === 'AddTo' ? e.ops[0] : undefined;
-    const target = isFunction(sum, 'At') ? sum.ops[0] : sum;
-    if (isSymbol(target)) info.writes.add(target.symbol);
+    const lhs = h === 'AddTo' || h === 'Assign' ? e.ops[0] : undefined;
+    const target = isFunction(lhs, 'At') ? lhs.ops[0] : lhs;
+    // An indexed assignment can update a list local or store into an
+    // array. A store does not rebind the array across loop iterations.
+    if (isSymbol(target)) {
+      if (h === 'Assign' && isFunction(lhs, 'At'))
+        info.indexedWrites = new Set([target.symbol]);
+      else info.writes.add(target.symbol);
+    }
     // A call of a user function reads and writes the variables of the
     // engine that its body does (`stateOf()`, CE-1776); a call of a
     // protocol method, those of each implementation that it can select
@@ -1854,13 +1860,22 @@ function lowerOnce(
       info.size = Math.min(CLOSED_SIZE + 1, info.size + t.size);
       t.names.forEach((n) => info.names.add(n));
       t.writes.forEach((n) => info.writes.add(n));
+      t.indexedWrites?.forEach((n) => (info.indexedWrites ??= new Set()).add(n));
     }
     if (h === 'Block')
       for (const op of e.ops)
         if (isFunction(op, 'Declare'))
-          for (const n of patternNames(op.ops[0])) info.writes.delete(n);
+          for (const n of patternNames(op.ops[0])) {
+            info.writes.delete(n);
+            info.indexedWrites?.delete(n);
+          }
     known.set(e, info);
     return info;
+  };
+
+  const writesList = (x: Expression, name: string): boolean => {
+    const f = facts(x);
+    return f.writes.has(name) || f.indexedWrites?.has(name) === true;
   };
 
   /** Apply the row `head`, or the row of the library head of that name, to
@@ -3448,6 +3463,7 @@ function lowerOnce(
     if (isDictionary(e)) return records.dictionary(e);
     // An array that a value of a name holds: a reference of the program.
     if (isMutableArray(e)) return arrays.ref(e);
+    if (isObject(e)) return objects.ref(e);
     if (!isFunction(e))
       decline(
         e,
@@ -3519,16 +3535,20 @@ function lowerOnce(
     }
     if (user !== undefined || fns.recursive(e)) {
       if (user !== undefined) reachBody(user.literal.ops[0]);
-      // A function whose declared result is `nothing` (`draw(...args) ->
-      // nothing`): its value is read only where a call of a function of
-      // the host of that result is (`nothingPlace()`); its body is lowered
-      // as a statement (`define()` of `lower-functions.ts`; CE-1652,
-      // step 5).
+      // A direct JavaScript call on a live object can run for its
+      // effects. As for a root function literal, define() checks the
+      // procedure body and returns NaN for Nothing. No enclosing
+      // expression can consume that sentinel.
       const nothing =
         user !== undefined
           ? fns.declaresNothing(e, user)
           : fns.recursiveNothing(e);
-      if (nothing && want && !nothingPlace(e))
+      if (
+        nothing &&
+        want &&
+        !nothingPlace(e) &&
+        !(javascript && e === root && e.ops.some(isObject))
+      )
         decline(
           e,
           `a call of \`${e.operator}\`, whose value Nothing is read`,
@@ -3598,6 +3618,10 @@ function lowerOnce(
     checkIntegerDomains(e);
     const closed = closedValue(e);
     if (closed !== undefined) return closed;
+    if (e.operator === 'StringJoin') {
+      const joined = objects.join(e);
+      if (joined !== undefined) return joined;
+    }
     if (COLOR_HEADS.has(e.operator)) return colors.operator(e);
     switch (e.operator) {
       case 'If': {
@@ -4773,6 +4797,8 @@ function lowerOnce(
   // level of a nested expression. So a case with many locals is a function of
   // its own (`compile-deep-nesting.test.ts`).
   const lengthCall = (e: Fn): V => {
+    const xs = e.nops === 1 ? objects.characters(e.op1) : undefined;
+    if (xs !== undefined) return b.op('chars.length', [xs], scalarType('integer'));
     // The count of the cells of an array.
     const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
     if (array !== undefined) return arrays.length(e, array);
@@ -4994,6 +5020,8 @@ function lowerOnce(
       }
     }
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
+    const lookupField = objects.lookup(e);
+    if (lookupField !== undefined) return lookupField;
     const cell = arrays.rowCell(e);
     if (cell !== undefined) return cell;
     // A string is indexed by grapheme cluster, as in Characters(s).
@@ -6796,6 +6824,7 @@ function lowerOnce(
     const kept = readsKeptActivation(e);
     const v = kept ? undefined : own(e);
     if (isMutableArray(v)) return namedArray(e, name);
+    if (isObject(v)) decline(e, 'a name holding a mutable object');
     if (v !== undefined) return captured(e, name, v);
     const local = kept ? capturedLocal(e) : undefined;
     if (local !== undefined) return captured(e, name, local, true);
@@ -8556,6 +8585,9 @@ function lowerOnce(
         typeof ot === 'object' && ot.kind === 'tuple'
           ? ot.elements.map((x) => x.type)
           : [ot];
+      // A string key in a dictionary of integers returns an integer or
+      // the absence marker, even if At has the static type number.
+      if (b.defs.get(v)?.op === 'dict.integer') return nan(v);
       if (kinds.some((k) => typesOverlap(k, 'imaginary')))
         decline(
           node,
@@ -9019,7 +9051,7 @@ function lowerOnce(
   };
 
   // A direct call of a local literal can use Apply. Only capture scalars
-  // bound once in this block or numeric parameters. A same-named index
+  // bound once in this block or numeric scalar or vector parameters. An index
   // at the call site must not replace one of these bindings.
   const localHelper = (
     block: Fn,
@@ -9062,7 +9094,7 @@ function lowerOnce(
             if (
               arg?.parameter !== x.valueDefinition ||
               arg.role !== 'index' ||
-              type(arg.v).shape.length !== 0 ||
+              type(arg.v).shape.length > 1 ||
               !isSubLane(type(arg.v).lane, 'real')
             )
               return false;
@@ -9469,7 +9501,7 @@ function lowerOnce(
             )) {
               if (
                 type(v).shape.length > 0 &&
-                e.ops.slice(i + 1).some((y) => facts(y).writes.has(n))
+                e.ops.slice(i + 1).some((y) => writesList(y, n))
               ) {
                 if (
                   !x ||
@@ -9506,7 +9538,7 @@ function lowerOnce(
           // (`listLocal()`); its declared type can be a list type.
           const written = e.ops
             .slice(i + 1)
-            .some((x) => facts(x).writes.has(name.symbol));
+            .some((x) => writesList(x, name.symbol));
           if (
             javascript &&
             !declared &&
@@ -9827,8 +9859,10 @@ function lowerOnce(
             // list (`let L = 1..3` is a `range`).
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
+            const proof = cx.heldParams.has(v) ? type(v).proven : undefined;
             if (
               listType === undefined &&
+              !(typeof proof === 'object' && proof.kind === 'list') &&
               (!value.type.matches('list') || value.type.matches('range'))
             )
               decline(
@@ -10930,7 +10964,7 @@ function lowerOnce(
     lookup,
     writable,
     stageWrite,
-    facts,
+    writesList,
     knownElements,
     isEmptyList,
     emptyKnown,
@@ -11005,7 +11039,7 @@ function lowerOnce(
         parallel,
         `a ${parallelKind} in a program that gives the host a function literal that reads \`${recordSlots[0].name}\`, a local of the compiled code (the record of compiled code)`
       );
-    objects.check(p);
+    objects.check(p, assigns.length);
     const used = arrays.use();
     if (used !== undefined) {
       // An array is a reference of the engine, which a pool loop and the

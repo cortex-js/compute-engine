@@ -1,4 +1,4 @@
-import { activeQuotationOperands } from '../boxed-expression/quotation-operands.js';
+import { activeQuotationOperands, PIPE_RULE_TYPE } from '../boxed-expression/quotation-operands.js';
 import {
   hasQuotationRequests,
   isFormulaHead,
@@ -1250,6 +1250,74 @@ function declaredTypeOfSymbol(
   return def.value.type?.type;
 }
 
+const SINGLE_RULE_TYPE = parseType('expression<Rule>');
+const PIPE_RULES_TYPE = parseType('collection<expression<Rule>>');
+
+function isRuleCall(stage: Expression): boolean {
+  return (
+    (isFunction(stage, 'Rule') && isLibraryOperator(stage)) ||
+    (isFunction(stage, 'Apply') &&
+      isFunction(stage.op1, 'Module') &&
+      stage.op1.nops === 1 &&
+      isSymbol(stage.op1.op1, 'Rule'))
+  );
+}
+
+/** Recognize the constructor before considering placeholders or missing
+ * arguments. Other calls keep their ordinary topic insertion. */
+function knownRuleStage(
+  ce: ComputeEngine,
+  stage: Expression,
+  single = false
+): boolean {
+  if (isRuleCall(stage)) return true;
+  if (isFunction(stage, 'List') && isLibraryOperator(stage))
+    return (
+      !single &&
+      stage.nops > 0 &&
+      stage.ops.every((item) => knownRuleStage(ce, item, true))
+    );
+  if (!isSymbol(stage) && !isFunction(stage)) return false;
+  if (
+    isFunction(stage) &&
+    (stage.operator === 'Function' || freeAnonymousSlots(stage).size > 0)
+  )
+    return false;
+  // A derived call type may already have narrowed a declared union by
+  // inspecting the function body. Its written contract takes precedence.
+  const binding = isFunction(stage)
+    ? ce.lookupDefinition(stage.operator)
+    : undefined;
+  const signature =
+    binding && 'operator' in binding ? binding.operator.signature.type : undefined;
+  const arms = signatureArms(signature);
+  if (arms && isFunction(stage) && implicitTopicArityFits(arms, stage.nops))
+    return false;
+  const type =
+    (binding && 'operator' in binding && !isLibraryOperator(stage)
+      ? functionResult(signature)
+      : undefined) ?? heldOperandType(typeHandlerContext(ce), describe(stage));
+  return (
+    type !== 'unknown' &&
+    type !== 'never' &&
+    type !== 'error' &&
+    isSubtype(type, single ? SINGLE_RULE_TYPE : PIPE_RULE_TYPE)
+  );
+}
+
+// ReplaceAll owns quotation, effects and traversal. Only a name or a
+// preceding pipe requests a value before matching.
+function ruleStageCall(
+  ce: ComputeEngine,
+  input: Expression,
+  provider: Expression
+): Expression {
+  const target = isSymbol(input) || isFunction(input, 'Pipe')
+    ? libraryFunction<Expression>(ce, 'Evaluate', [input])
+    : input;
+  return libraryFunction(ce, 'ReplaceAll', [target, provider]);
+}
+
 /** A `Pipe` right operand that is statically refutable as a function: a bare
  * number, string, or boolean (`True`/`False`) literal. Such an operand can
  * never become applicable, so `Pipe` rejects it early. A general symbol is NOT
@@ -2481,7 +2549,8 @@ type PipeStep =
   | {
       kind: 'evaluateStage';
       stage: Expression;
-      next: (value: Expression) => PipeFinalStep;
+      topic?: Expression;
+      next: (value: Expression, topic: Expression) => PipeFinalStep;
     }
   | {
       /** The types do not decide how the stage takes the piped value
@@ -2494,6 +2563,7 @@ type PipeStep =
 
 /** A step of a pipe (`PipeStep`) that does not evaluate the stage first. */
 type PipeFinalStep =
+  | { kind: 'rewrite'; steps: OperandSteps<Expression | undefined> }
   | { kind: 'value'; value: Expression | undefined }
   | {
       kind: 'evaluate';
@@ -2556,6 +2626,15 @@ function pipeStep(
   numericApproximation: boolean | undefined,
   evaluated: boolean
 ): PipeStep {
+  // Function bodies can be boxed before the enclosing declaration of a
+  // captured name has acquired its inferred type. Read the binding's type,
+  // never the value supplied by an activation.
+  if (knownRuleStage(ce, rawStage))
+    return {
+      kind: 'evaluate',
+      expr: ruleStageCall(ce, x, rawStage),
+      embeddedError: true,
+    };
   // A bare formula stage has the same topic slot as an explicit _.
   if (
     isSymbol(rawStage) &&
@@ -2664,6 +2743,17 @@ function pipeStep(
   // `unknown`) leaves the pipe unevaluated, as a stage that is an
   // undefined symbol does: it can evaluate once the function is
   // defined.
+  const dynamic = (): PipeStep => ({
+    kind: 'evaluateStage',
+    stage: f,
+    topic: evaluated ? undefined : x,
+    next: (callee, topic) =>
+      isSymbol(f) && (isFunction(callee, 'Function') || isSymbol(callee))
+        ? pipeFunctionStep(ce, topic, callee, numericApproximation, true)
+        : pipeEvaluatedStageStep(ce, topic, callee, numericApproximation),
+  });
+  if (isSymbol(f) && f.valueDefinition && !f.type.matches('function'))
+    return dynamic();
   if (!isSymbol(f) && !isFunction(f, 'Function')) {
     const lifted = canonicalFunctionLiteral(f);
     // A stage whose free unknowns became parameters is applied as
@@ -2678,12 +2768,7 @@ function pipeStep(
     // unevaluated, where `apply()` would answer an inert `Apply`.
     const held = lifted === f && !isFunction(f, 'Function') && f.type.isUnknown;
     if ((isFunction(lifted, 'Function') && lifted.nops === 1) || held)
-      return {
-        kind: 'evaluateStage',
-        stage: f,
-        next: (callee) =>
-          pipeEvaluatedStageStep(ce, x, callee, numericApproximation),
-      };
+      return dynamic();
   }
   // The name of a function takes the piped value as a unary function
   // literal does. A stage that is the VALUE of an expression (the step
@@ -2706,6 +2791,17 @@ function pipeEvaluatedStageStep(
   callee: Expression,
   numericApproximation: boolean | undefined
 ): PipeFinalStep {
+  if (isFunction(callee, 'Error')) return { kind: 'value', value: callee };
+  if (
+    isRuleCall(callee) ||
+    ((isFunction(callee, 'List') || isFunction(callee, 'Set')) &&
+      callee.nops > 0 &&
+      callee.ops.every(isRuleCall)) ||
+    (callee.isLazyCollection &&
+      isSubtype(callee.type.type, PIPE_RULES_TYPE) &&
+      isWalkableFiniteCollection(callee))
+  )
+    return { kind: 'rewrite', steps: replaceAllSteps(x, [callee], true) };
   if (isRefutablePipeTarget(callee))
     return {
       kind: 'value',
@@ -2714,7 +2810,6 @@ function pipeEvaluatedStageStep(
   if (
     !isSymbol(callee) &&
     !isFunction(callee, 'Function') &&
-    !isFunction(callee, 'Error') &&
     !callee.type.matches('function')
   ) {
     const t = callee.type.type;
@@ -3190,6 +3285,8 @@ export function pipeFunctionCall(
   topic: Expression,
   stage: Expression
 ): { route: PipeRoute; call: Expression | undefined } {
+  if (isSymbol(stage) && knownRuleStage(ce, stage))
+    return { route: 'undecided', call: undefined };
   const route = pipeFunctionRoute(ce, topic, stage, false);
   if (route === 'undecided') return { route, call: undefined };
   if (route === 'filter')
@@ -3248,6 +3345,20 @@ export function pipeFunctionStageAsCall(
  * while the `Filter` or the `Map` is built and evaluated: the pipe gives the
  * value that it gives in the scope where it was boxed.
  */
+function pipeFunctionStep(
+  ce: ComputeEngine,
+  x: Expression,
+  callee: Expression,
+  numericApproximation: boolean | undefined,
+  evaluated: true
+): PipeFinalStep;
+function pipeFunctionStep(
+  ce: ComputeEngine,
+  x: Expression,
+  callee: Expression,
+  numericApproximation: boolean | undefined,
+  evaluated: boolean
+): PipeStep;
 function pipeFunctionStep(
   ce: ComputeEngine,
   x: Expression,
@@ -9575,15 +9686,21 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // `|>`/`~>` operators arrive left-associated (`Pipe(Pipe(a, f), g)`) and
     // reduce naturally, inner stage first.
     Pipe: {
-      description:
-        'Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `Filter(x, f)` when `f` returns a boolean, `Map(f, x)` otherwise.',
+      description: [
+        'Pass a value to a function or rewrite a formula with rules.',
+        '`Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements,',
+        'the pipe applies `Filter(x, f)` when `f` returns a boolean and `Map(f, x)` otherwise.',
+        'A known rule stage matches the written formula, taking the value of',
+        'a bare name or a preceding pipe. A dynamic stage takes the evaluated input.',
+      ],
       // A lazy stage owns its input. For a symbolic formula, pipeStep
       // makes the topic a value request in the formula slot.
       lazy: true,
       // An application route, like `Apply`: it decides what an `Error` topic
       // means (rung 2 — `apply()` bubbles it) instead of freezing with it.
       inspectsErrors: true,
-      signature: '(value, function) -> unknown',
+      signature:
+        '(value, function | expression<Rule> | collection<expression<Rule>>) -> unknown',
       examples: ['Pipe([3, 1, 2], Sort)', '16 |> Sqrt', '1..20 |> IsPrime'],
       // A pipe whose stage is applied to each element of the piped value has
       // the type of that `Filter` or `Map` (`pipeElementwiseType`). Otherwise
@@ -9611,6 +9728,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         ),
       canonical: (ops, { engine: ce }) => {
         if (ops.length !== 2) return ce._fn('Pipe', checkArity(ce, ops, 2));
+        const provider = bindHeldName(ce, ops[1]) ?? ops[1];
+        if (knownRuleStage(ce, provider))
+          return ruleStageCall(ce, ops[0], provider);
         // Reject early only a statically-refutable rhs: a bare number, string,
         // or boolean literal can never become applicable, so wrap it in an
         // `incompatible-type` error (mirroring non-lazy signature validation).
@@ -9645,13 +9765,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // canonicalized too, so its own literal stage carries its signature
         // when this pipe's type reads the inner pipe's type. The evaluate
         // handler treats a chained topic as plumbing already.
-        const topic = isFunction(ops[0], 'Pipe')
+        let topic = isFunction(ops[0], 'Pipe')
           ? ops[0].canonical
           : (bindHeldNames(ce, ops[0]) ?? ops[0]);
+        // An inner rule pipe lowers to ReplaceAll. Preserve the boundary
+        // even if a later declaration supplies the outer stage's type.
+        if (isFunction(ops[0], 'Pipe') && isFunction(topic, 'ReplaceAll'))
+          topic = bindHeldNames(ce, ops[0]) ?? ops[0];
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
         // A stage `f` is bound as the call `f(x)` binds it, so the type
         // handler types the pipe as that call (`pipeNamedStageType`).
-        const stage = bindHeldName(ce, ops[1]) ?? ops[1];
+        const stage = provider;
         if (topic !== ops[0] || stage !== ops[1])
           return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
@@ -9681,7 +9805,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Under `N()` the value of a chained pipe is approximate, and it is
         // that value whose type selects the route of the stage when the
         // static types do not (`pipeFunctionStep`).
-        const chained = isFunction(x, 'Pipe');
+        const chained = isFunction(ops[0], 'Pipe');
         if (chained) x = x.evaluate({ numericApproximation });
         else {
           // A piped value whose placement in a call of a protocol member
@@ -9695,10 +9819,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
 
         let step = pipeStep(ce, x, rawStage, numericApproximation, chained);
-        if (step.kind === 'evaluateStage')
-          step = step.next(step.stage.evaluate());
-        else if (step.kind === 'evaluateTopic')
+        if (step.kind === 'evaluateStage') {
+          const topic = step.topic?.evaluate() ?? x;
+          if (isFunction(topic, 'Error')) return topic;
+          step = step.next(step.stage.evaluate(), topic);
+        } else if (step.kind === 'evaluateTopic')
           step = step.next(step.topic.evaluate());
+        if (step.kind === 'rewrite') return runOperandSteps(step.steps);
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate') {
           const { expr } = step;
@@ -9728,7 +9855,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         let x = ops[0]?.canonical;
         const rawStage = ops[1];
         if (x === undefined || rawStage === undefined) return undefined;
-        const chained = isFunction(x, 'Pipe');
+        const chained = isFunction(ops[0], 'Pipe');
         if (chained) {
           const inner = x;
           x = await inner.evaluateAsync(awaitedOperandOptions(options));
@@ -9750,14 +9877,22 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           pipeStep(ce, topic, rawStage, numericApproximation, chained)
         );
         if (step.kind === 'evaluateStage') {
-          const { stage, next } = step;
+          const { stage, next, topic: pending } = step;
+          const input = pending
+            ? await inContext(() =>
+                pending.evaluateAsync(
+                  awaitedOperandOptions(options, { numericApproximation: false })
+                )
+              )
+            : topic;
+          if (isFunction(input, 'Error')) return input;
           // The stage is evaluated exactly, as `evaluate` does.
           const callee = await inContext(() =>
             stage.evaluateAsync(
               awaitedOperandOptions(options, { numericApproximation: false })
             )
           );
-          step = inContext(() => next(callee));
+          step = inContext(() => next(callee, input));
         } else if (step.kind === 'evaluateTopic') {
           const { topic: piped, next } = step;
           // The piped value is evaluated exactly, as `evaluate` does.
@@ -9767,6 +9902,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             )
           );
           step = inContext(() => next(value));
+        }
+        if (step.kind === 'rewrite') {
+          const { steps } = step;
+          return inContext(() => runOperandStepsAsync(steps, options));
         }
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate') {
@@ -12196,6 +12335,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Rule: {
       description: [
         'Rule(match, replace, predicate): a pattern replacement rule.',
+        'In Epsil, `expr |> lhs -> rhs` means `expr |> Rule(lhs, rhs)`.',
+        'Use the call form for a guard or to store a rule.',
         'Inside the pattern, `Evaluate` inserts a value and `ReleaseHold`',
         'splices syntax once when the rule is built. The replacement waits for a match.',
         'With a predicate, `ReplaceAll` replaces a match only when the',
@@ -12751,8 +12892,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: [
         'ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,',
         'then evaluate the result (Mathematica `expr /. rules`).',
-        'A rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `To`;',
-        'in Epsil `->` builds a dictionary entry, which is not a rule). Several',
+        'Write `Rule(lhs, rhs)` here. LaTeX also accepts `lhs -> rhs` (parsed as `To`).',
+        'In Epsil, `->` builds a rule only as a pipe stage or in its rule list.',
+        'A stored key-value pair cannot supply a rule. Several',
         'rules may be given as extra arguments or as a `List`/`Set` of rules;',
         'they are applied simultaneously in a single pass.',
         'A rule whose left side is a sum or a product, with no term or factor',
@@ -16917,12 +17059,13 @@ function* readRule(x: Expression): OperandSteps<Expression> {
  * The target has already been prepared in the caller's scope. */
 function* replaceAllSteps(
   prepared: Expression,
-  providers: readonly Expression[]
+  providers: readonly Expression[],
+  evaluated = false
 ): OperandSteps<Expression | undefined> {
   const target = prepared.canonical;
   const ruleOps: Expression[] = [];
   for (const provider of providers) {
-    const op = yield* readRule(provider);
+    const op = evaluated ? provider : yield* readRule(provider);
     if (isFunction(op, 'Error')) return op;
     const members =
       isFunction(op, 'List') ||
