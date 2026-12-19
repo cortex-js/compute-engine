@@ -1081,7 +1081,8 @@ function findSelections(
   const bound = new Set(operands(ast)
     .filter(x => ['Declare', 'DefineFunction', 'Assign'].includes(operator(x)))
     .map(x => symbol(operand(x, 1))));
-  const library = (name: string) => !bound.has(name) && ce._isLibraryFunction(name);
+  const library = (name: string | null) =>
+    !!name && !bound.has(name) && ce._isLibraryFunction(name);
   type Path = Candidate['path'];
   const offer = (x: MathJsonExpression, path: Path, fixed: string, expected?: unknown) => {
     const range = (x as Node).sourceOffsets;
@@ -1140,7 +1141,7 @@ function findSelections(
     if (head === 'Pipe' && args.length === 2) {
       // A rule can inspect the topic as written. Only change the topic
       // when the stage is known to consume its value.
-      if (library(symbol(args[1]) ?? '') || operator(args[1]) === 'By')
+      if (library(symbol(args[1])) || operator(args[1]) === 'By')
         visit(args[0], child(0), names);
       // A By key has its own slot, even in a stage.
       if (operator(args[1]) === 'By') visit(args[1], child(1), names);
@@ -1165,7 +1166,7 @@ function findSelections(
     const arg = args[1];
     if (head === 'Sort') {
       if (operator(arg) !== 'By' || !library('By')) return;
-    } else if (operator(arg) !== 'Function' && !library(symbol(arg) ?? '')) return;
+    } else if (operator(arg) !== 'Function' && !library(symbol(arg))) return;
     const slot = selectionSlot(text, arg);
     const receiver = operator(args[0]) === 'Range' ? '(' + base + ')' : base;
     offer(x, path, receiver + '[' + (slot?.fixed ?? selector) + ']', {

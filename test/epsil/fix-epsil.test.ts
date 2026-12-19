@@ -236,6 +236,17 @@ describe('fixEpsil: pipes', () => {
     expect(pipes(source)).toBe(fix(source));
   });
 
+  test('a stage or selector expression has no library name to look up', () => {
+    const lookup = jest.spyOn(ce, '_isLibraryFunction');
+    try {
+      pipes('[1, 2] |> by(x => -x)');
+      pipes('filter([1, 2], choosePredicate())');
+      expect(lookup).not.toHaveBeenCalledWith('');
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   test('the editor offers the same selection rewrite within the range', () => {
     const source = 'filter(1..7, isPrime)\nfilter(1..8, isPrime)';
     expect(epsilIdioms(source, {ce, range: [2,3]})).toEqual([{
