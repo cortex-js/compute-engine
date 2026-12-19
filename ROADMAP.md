@@ -1179,26 +1179,26 @@ A function that a function returns and a list of functions stay declines.
 Measure: the number of the 40 functions that compile, with the interpreter's
 values, and the size of the emitted code of a callee with many call sites.
 
-### CE-3498. Fuse the list operations that still build a list they do not need
+### CE-3498. Comprehensions of several generators that depend on each other
 
-**Status:** ready; performance, M. Approved 2026-12-18. **Witness:** corpus
-for the source forms (counts in the Epsil application programs), plausible for
-the gain: each case is read in the emitted JavaScript of a function of one
-line, and the programs have short lists.
+**Status:** waits for user (design); capability, M. **Witness:** corpus; 6
+functions of the Epsil application programs, 0.2% of the interpreter time
+(`npx tsx benchmarks/epsil-applications.mts --no-timing`, at
+`ef76bd3f54ee880008ec11e2fc9712f9c02bdbe4`).
 
-`sum(map(f, xs))`, `sum(filter(xs, p))`, `map(f, map(g, xs))`, `sum(xs * ys)`,
-`norm(xs - ys)`, `any` and `first(filter(xs, p))` compile to one loop with no
-list. These cases do not:
+These decline on every target: a range or a list that reads an earlier index
+(`[i * j for i in 1..n, j in i + 1..n]`; `sparse-matrices/toCOO` and `kron`,
+`number-theory/reducedForms`), a condition after a generator that is not the
+last one, and a pattern in one of several generators
+(`for (v, d) in pairs, i in 1..n`; `sparse-matrices/diags`).
 
-- **CE-3498.6** A comprehension of several generators with a condition
-  (`[i * j for i in 1..n, j in 1..n if i < j]`) or with a bound that reads an
-  earlier index (`j in i + 1..n`) declines: 7 functions, 0.34% of the
-  interpreter time. 16 functions in 9 programs have a comprehension of several
-  generators.
+One loop over the number of rows times the longest range gives the right values,
+and was rejected: `[1 for i in 1..n, j in 1..floor(n / i)]` then runs `n^2`
+passes for about `n * ln(n)` elements, and throws at `n = 70000`.
 
-Measure, for each sub-item: the arrays and the loops of the emitted code of its
-example before and after, the time of the example at 1,000 and 4,000 elements
-under the box lock, and 0 changed values in the benchmark of the programs.
+The design to write: a build that appends from nested loops, an operation that
+the IR does not have. The rows of `FlatMap` are the nearest one, but they hold
+real numbers and integers only, and most of the corpus cases make tuples.
 
 ## LaTeX parsing and serialization
 

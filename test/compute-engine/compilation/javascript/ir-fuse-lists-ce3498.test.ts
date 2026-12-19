@@ -12,6 +12,8 @@
  * - CE-3498.4: a slice (`Take`, `Drop`, `xs[a..b]`) is read where it is.
  * - CE-3498.5: two reductions of one list are one loop, also `Max` and `Min`;
  *   a sum of a constant is a product.
+ * - CE-3498.6: a comprehension of several generators with a condition after
+ *   the last one is one filter of the product.
  *
  * Each program is compared with the interpreter.
  */
@@ -420,4 +422,40 @@ describe('CE-3498.5: the reductions of one list', () => {
     expect(
       check('let m = max(xs); sum([x / m for x in xs])', LISTS.slice(2))[1]
     ).toBe(2));
+});
+
+describe('CE-3498.6: several generators with a condition after the last', () => {
+  const NS: Inputs[] = [0, 1, 2, 3, 7].map((n) => ({ n }));
+  test.each([
+    '[i * j for i in 1..n, j in 1..n if i < j]',
+    '[100 * i + 10 * j + k for i in 1..n, j in 1..2, k in 1..n if i < k]',
+    '[(i, j) for i in 1..n, j in 1..n if i < j]',
+    '[i < 2 for i in 1..n, j in 1..n if i != j]',
+  ])('%s: one loop, one array', (src) =>
+    expect(check(src, NS)).toEqual([1, 1])
+  );
+
+  test('a reduction makes no list', () =>
+    expect(check('sum([i * j for i in 1..n, j in 1..n if i < j])', NS)).toEqual(
+      [0, 1]
+    ));
+
+  test('a source that is a list', () =>
+    expect(
+      check('[x * j for x in xs, j in 1..n if x > 0 and j != 2]', [
+        { xs: [1, -2, 3], n: 3 },
+        { xs: [], n: 2 },
+      ])
+    ).toEqual([1, 1]));
+
+  // A loop over the product of the lengths would run more passes than the
+  // interpreter: n^2 for about n ln(n) elements.
+  test.each([
+    '[1 for i in 1..n, j in 1..floor(n / i)]',
+    '[i * j for i in 1..n, j in i + 1..n]',
+    '[i * j for i in 1..n if i == 1, j in 1..n]',
+    '[i * x for i in 1..n, x in drop([1, 2, 3], i)]',
+  ])('%s declines', (src) =>
+    expect(() => check(src, NS)).toThrow(/several clauses/)
+  );
 });

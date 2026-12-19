@@ -2154,14 +2154,24 @@ export function listLowering(
    *  lists reads an index (`README.md`, "Lists"): one build over the
    *  product of the lengths, whose index `k` gives the index of the clause
    *  `j` as `Floor(k / s_j) mod n_j`, `s_j` the product of the lengths after
-   *  it (exact for a total below 2^53). */
+   *  it (exact for a total below 2^53). A condition of the last clause
+   *  (CE-3498) is a filter of `k`, then the build over the indices kept,
+   *  which the pass `filters` makes one loop: the interpreter tests the
+   *  same elements. A condition of an earlier clause declines: the
+   *  interpreter skips the clauses after it, and a loop over the product
+   *  would not. */
   const product = (e: Fn): V => {
     const names: string[] = [];
     const before = b.changes();
+    const last = e.ops[e.nops - 1];
+    const condition =
+      checks && isFunction(last, 'Element') && last.nops === 3
+        ? last.ops[2]
+        : undefined;
     const sources = e.ops.slice(1).map((c) => {
       if (
         !isFunction(c, 'Element') ||
-        c.nops !== 2 ||
+        c.nops !== (c === last && condition !== undefined ? 3 : 2) ||
         !isSymbol(c.ops[0]) ||
         (names.length > 0 && c.ops[1].has(names))
       )
@@ -2177,30 +2187,50 @@ export function listLowering(
       (s, x, j) => (j === 0 ? s : [mul(x.length, s[0]), ...s]),
       [integer(1)]
     );
-    const prefix = prefixSum(e, sources[sources.length - 1]);
+    const total = mul(sources[0].length, strides[0]);
     let column: V;
+    /** The value of `f` with each index at the index `k` of the product. */
+    const at = (k: V, f: () => V): V =>
+      cx.withFrame(true, (frame) => {
+        sources.forEach((s, j) => {
+          const q = cx.apply(e, 'Floor', [
+            cx.apply(e, 'Divide', [k, strides[j]]),
+          ]);
+          const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
+          column = s.at(i);
+          frame.names.set(names[j], { v: column, role: 'index' });
+        });
+        return f();
+      });
+    const element = () => {
+      const y = cx.value(e.ops[0])!;
+      if (lengthValues(type(y)).length > 0)
+        decline(e, 'a list of lists of run-time length');
+      return y;
+    };
+    if (condition !== undefined) {
+      const keep = () => {
+        const v = cx.value(condition)!;
+        if (type(v).lane !== 'boolean' || type(v).shape.length > 0)
+          decline(condition, 'a predicate that is not a boolean');
+        return v;
+      };
+      const all = { length: total, at: (k: V) => k };
+      const kept = over(e, all, '', (k) => at(k, keep), true, e);
+      const v = over(
+        e,
+        listSource(kept),
+        '',
+        (k) => at(k, element),
+        false,
+        e
+      );
+      if (b.changes() > before) decline(e, productEffect);
+      return v;
+    }
+    const prefix = prefixSum(e, sources[sources.length - 1]);
     const k = b.newValue(scalarType('integer'));
-    const [v] = cx.region(
-      'build',
-      [mul(sources[0].length, strides[0])],
-      [k],
-      () =>
-        cx.withFrame(true, (frame) => {
-          sources.forEach((s, j) => {
-            const q = cx.apply(e, 'Floor', [
-              cx.apply(e, 'Divide', [k, strides[j]]),
-            ]);
-            const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
-            column = s.at(i);
-            frame.names.set(names[j], { v: column, role: 'index' });
-          });
-          const y = cx.value(e.ops[0])!;
-          if (lengthValues(type(y)).length > 0)
-            decline(e, 'a list of lists of run-time length');
-          return [y];
-        }),
-      e
-    );
+    const [v] = cx.region('build', [total], [k], () => [at(k, element)], e);
     prefix?.(column!, v);
     if (b.changes() > before) decline(e, productEffect);
     return v;

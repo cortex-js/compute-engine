@@ -236,6 +236,7 @@ describe('IR profile, batch G17: a Comprehension of several clauses', () => {
     ['a tuple body over lists', ['Comprehension', ['Tuple', 'k', ['Multiply', 'x', 'j']], ['Element', 'k', 'A'], ['Element', 'j', 'C']]],
     ['Sum of a comprehension', ['Sum', ['Comprehension', ['Multiply', 'k', 'j'], ['Element', 'k', 'A'], ['Element', 'j', 'B']]]],
     ['a Range of an input', ['Comprehension', ['Power', 'k', 'j'], ['Element', 'k', ['Range', 1, 'n']], ['Element', 'j', ['Range', 0, 2]]]],
+    ['a condition of the last clause (CE-3498)', ['Comprehension', ['Add', ['Multiply', 10, 'k'], 'j'], ['Element', 'k', ['Range', 1, 'n']], ['Element', 'j', ['Range', 1, 3], ['Less', 'j', 'k']]]],
     ['a later index named in an earlier list (that list reads the input)', ['Comprehension', 'k', ['Element', 'k', ['Range', 1, 'n']], ['Element', 'n', ['Range', 1, 2]]]],
   ])('%s', (_, json) => {
     check(json, LISTS.map((p, i) => ({ ...p, n: [0, 1, 4][i] })));
@@ -244,7 +245,7 @@ describe('IR profile, batch G17: a Comprehension of several clauses', () => {
   // prettier-ignore
   test.each([
     ['a list that reads an earlier index', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['Range', 1, 'k']]], /that reads no index/],
-    ['a clause with a condition', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['Range', 1, 3], ['Less', 'j', 'k']]], /that reads no index/],
+    ['an earlier clause with a condition', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3], ['Less', 1, 'k']], ['Element', 'j', ['Range', 1, 3]]], /that reads no index/],
     ['a draw in the body', ['Comprehension', ['Add', 'k', ['Random']], ['Element', 'k', 'A'], ['Element', 'j', 'B']], /with an effect/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);
