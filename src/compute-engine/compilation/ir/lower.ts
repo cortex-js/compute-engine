@@ -3916,6 +3916,10 @@ function lowerOnce(
         const k = { First: 1, Second: 2, Third: 3, Last: -1 }[e.operator]!;
         const p = part(e, e.ops[0], k);
         if (p !== undefined) return p;
+        if (k === 1 && isFunction(e.op1, 'Sort') && isLibrary(e.op1)) {
+          const first = lists.firstBy(e.op1, readRow);
+          if (first !== undefined) return first;
+        }
         const selected = readMap(e, k);
         if (selected !== undefined) return selected;
         const i = b.constant(k, 'integer');
@@ -9489,6 +9493,36 @@ function lowerOnce(
     return true;
   };
 
+  // An ordering can stay in the lexical binding when every use is a
+  // sort and the key functions cannot capture a name at the use site.
+  const closedOrder = (x: Expression): boolean => {
+    if (isFunction(x, 'Reverse') && x.nops === 1 && isLibrary(x))
+      return closedOrder(x.op1);
+    return isFunction(x, 'By') && x.nops > 0 && isLibrary(x) &&
+      x.ops.every((part) =>
+        isFunction(part, 'Function')
+          ? part.nops === 2 && closedLiteral(part)
+          : closedOrder(part)
+      );
+  };
+
+  const onlyOrderReads = (x: Expression, name: string): boolean => {
+    if (isSymbol(x)) return x.symbol !== name;
+    if (isDictionary(x)) return x.values.every((v) => onlyOrderReads(v, name));
+    if (!isFunction(x)) return true;
+    if (
+      (x.operator === 'Sort' || x.operator === 'Ordering') &&
+      x.nops === 2 &&
+      isLibrary(x)
+    ) {
+      let order = x.op2;
+      while (isFunction(order, 'Reverse') && order.nops === 1 && isLibrary(order))
+        order = order.op1;
+      if (isSymbol(order, name)) return onlyOrderReads(x.op1, name);
+    }
+    return x.operator !== name && x.ops.every((v) => onlyOrderReads(v, name));
+  };
+
   // A materialized set can use its canonical list inside this block only
   // if every read lists its elements or tests membership. Check the later statements
   // including initializers, captures and assignment targets.
@@ -9861,6 +9895,27 @@ function lowerOnce(
           const written = e.ops
             .slice(i + 1)
             .some((x) => writesList(x, name.symbol));
+          if (
+            javascript &&
+            !declared &&
+            !written &&
+            i + 1 < e.nops &&
+            (isFunction(value, 'By') || isFunction(value, 'Reverse')) &&
+            closedOrder(value) &&
+            e.ops.slice(i + 1).every((x) => onlyOrderReads(x, name.symbol))
+          ) {
+            const binding: Binding = {
+              v: b.op('nothing', [], {
+                lane: 'nothing',
+                shape: [],
+                engine: indexOfValue(value),
+              }),
+              role: 'constant',
+            };
+            lists.orderings.set(binding, value);
+            frame.names.set(name.symbol, binding);
+            return void (result = undefined);
+          }
           if (
             javascript &&
             !declared &&

@@ -137,13 +137,15 @@ describe('By orderings', () => {
     ]);
   });
 
-  test('box, type, evaluate and decline unsupported compilation', () => {
+  test('box, type, evaluate and compile a numeric ordering', () => {
     const ce = new ComputeEngine();
     const o = ce.box(['By', ['Function', ['Negate', '_']]]);
     expect(o.type.toString()).toBe('expression<By>');
     const sorted = ce.box(['Sort', ['List', 1, 3, 2], o]);
     expect(sorted.evaluate().toString()).toBe('[3,2,1]');
-    expect(() => compile(sorted, { fallback: false })).toThrow();
+    expect(compile(sorted, { fallback: false }).run!({})).toEqual([3, 2, 1]);
+    const positions = ce.box(['Ordering', ['List', 1, 3, 2], o]);
+    expect(compile(positions, { fallback: false }).run!({})).toEqual([2, 3, 1]);
   });
 
   test('the editor describes the key and proposes the constructor', () => {

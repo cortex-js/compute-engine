@@ -1709,6 +1709,23 @@ span assignments decline. The interval and shader targets require a
 static walk and their usual supported shapes. For example, with
 `vec: list<real^3>`, both accept `vec[..2]` and `vec[..1 by -1]`.
 
+JavaScript can sort by a literal `By` with up to 64 pure real or
+integer keys, including a key read from a tuple or a record. The
+result has the input element shape. `Ordering` with the same keys
+gives one-based indices. Nested `Reverse` changes the direction of
+each affected key. Equal keys keep their input order, including ties
+between NaN keys. `Missing` elements come after all keyed elements.
+When a program spells `Missing`, a literal numeric list can establish
+the absent positions. An unresolved alias or computed list can decline.
+
+A local such as `let rank = by(abs(_))` can be reused when its
+functions are closed, the binding stays unchanged and all reads use
+the ordering in a sort or permutation. A single key followed by
+`first` can use a scan. An empty input gives the ordinary absent first
+element. When every key is NaN, the earliest element wins.
+Two-argument comparators inside `By`, keys with effects, nonnumeric
+keys, shaders, interval and bigint modes decline.
+
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
 Compiled code does not test the shape of an input today: with
@@ -5291,7 +5308,7 @@ These decline:
   records given to a function of the host other than a literal list (the interpreter can hold
   a comprehension as a lazy collection; `draw([P(1, t), P(2, t)])` gives the
   host the `List` of the records);
-- every other operator on a list of records (`Sort`, `Max`, arithmetic);
+- a sort of records without a supported key, `Max` and arithmetic on records;
 - a field of rank 2 or more whose inner length is a run-time value, also in
   a tagged dictionary, which the return-only tagged result of CE-1904
   admitted; no test and no handler of Tycho used one.

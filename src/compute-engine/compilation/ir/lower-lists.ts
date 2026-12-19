@@ -8,6 +8,7 @@
 
 import { hasListingEffect } from '../../boxed-expression/listed-element.js';
 import {
+  isAbsentSymbol,
   isFunction,
   isNumber,
   isString,
@@ -209,7 +210,7 @@ const ARITY: Readonly<Record<string, readonly number[]>> = Object.freeze({
   PopulationCovariance: [2],
   Correlation: [2],
   Sort: [1, 2],
-  Ordering: [1],
+  Ordering: [1, 2],
   Unique: [1],
   Any: [1, 2],
   All: [1, 2],
@@ -3273,6 +3274,202 @@ export function listLowering(
     return found(e, kept);
   };
 
+  const orderings = new WeakMap<Binding, Fn>();
+
+  /** Flatten a literal ordering as orderedIndices() does. Reversing a
+   *  numeric key negates it before sorting, preserving ties and NaN last.
+   *  Comparators have a different call schedule and stay interpreted. */
+  const byKeys = (e: Fn) => {
+    if (!checks || e.nops !== 2) return undefined;
+    const keys: ((x: V) => V)[] = [];
+    const add = (part: Expression, reverse: boolean): void => {
+      if (isFunction(part, 'Reverse') && cx.isLibrary(part) && part.nops === 1)
+        return add(part.op1, !reverse);
+      if (isFunction(part, 'By') && cx.isLibrary(part) && part.nops > 0) {
+        for (const child of part.ops) add(child, reverse);
+        return;
+      }
+      if (callbackArity(part) !== 1)
+        decline(part, 'a compiled `By` requires unary keys');
+      const { names, body } = literalOf(e, part, 1);
+      keys.push((x) => {
+        const v = applied(names, [x], body);
+        if (!real(v)) decline(part, 'a `By` key that is not a real number');
+        return reverse ? cx.apply(e, 'Negate', [v]) : v;
+      });
+    };
+    let order = e.op2;
+    let reverse = false;
+    while (
+      isFunction(order, 'Reverse') &&
+      cx.isLibrary(order) &&
+      order.nops === 1
+    ) {
+      order = order.op1;
+      reverse = !reverse;
+    }
+    if (isSymbol(order)) {
+      const binding = bindingOf(order.symbol);
+      const local = binding && orderings.get(binding);
+      if (!local) return undefined;
+      order = local;
+    } else if (!isFunction(order, 'By') || !cx.isLibrary(order))
+      return undefined;
+    add(order, reverse);
+    // Each key adds a pair of nested branches to the comparison region.
+    if (keys.length > SCALARIZE_LIMIT)
+      decline(e, `an ordering of more than ${SCALARIZE_LIMIT} keys`);
+    return keys;
+  };
+
+  /** Strict numeric order, including NaN after every present key. */
+  const precedes = (e: Fn, x: V, y: V) =>
+    cx.apply(e, 'Or', [
+      cx.apply(e, 'Less', [x, y]),
+      cx.apply(e, 'And', [
+        cx.apply(e, op('isnan'), [y]),
+        cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [x])]),
+      ]),
+    ]);
+
+  /** The earliest minimum of one key. The first position wins even if
+   *  every key is NaN. An empty input uses the ordinary out-of-range read. */
+  const firstBy = (
+    e: Fn,
+    readRow: (e: Fn, rows: Rows, i: V) => V
+  ): V | undefined => {
+    const keys = byKeys(e);
+    if (!keys || keys.length !== 1) return undefined;
+    const rows = cx.rowsLaneOf(e.op1) === undefined ? undefined : chunks(e.op1);
+    const s =
+      rows === undefined
+        ? source(e.op1)
+        : typeof rows === 'number'
+          ? listSource(rows)
+          : rows.source();
+    const missing = missingPositions(e, s);
+    if (missing !== undefined)
+      return cx.at(e, ordered(e, s, keys, missing), integer(1));
+    const k = b.newValue(scalarType('integer'));
+    const best = b.newValue(scalarType('integer'));
+    const score = b.newValue(scalarType('real'));
+    const zero = integer(0);
+    const one = integer(1);
+    const nan = b.constant(NaN, 'real');
+    const effects = b.changes();
+    const body = b.region([k, best, score], () => {
+      const key = keys[0](s.at(k));
+      const take = precedes(e, key, score);
+      return [
+        cx.branch(e, take, () => k, () => best, true)!,
+        cx.apply(e, op('select'), [take, key, score]),
+      ];
+    });
+    if (b.changes() > effects) decline(e, 'a `By` key with an effect');
+    const i = b.newValue(type(best));
+    b.emit({
+      k: 'loop',
+      outs: [i, b.newValue(type(score))],
+      lo: zero,
+      hi: int(e, 'Subtract', s.length, one),
+      init: [zero, nan],
+      body,
+    });
+    const index = int(e, 'Add', i, one);
+    if (rows !== undefined && typeof rows !== 'number')
+      return readRow(e, rows, index);
+    if (s.list !== undefined) return cx.at(e, s.list, index);
+    if (!real(elementOf(s))) decline(e, 'a nonnumeric ordered source');
+    return when(e, 'Equal', s.length, zero, () => nan, () => s.at(i));
+  };
+
+  /** Both a unary Sort callback and a single By key use the stable
+   *  one-based permutation of the keys. */
+  const keyOrder = (e: Fn, s: Source, keys: V): V => {
+    const order = cx.apply(e, op('ordering'), [keys]);
+    if (e.operator === 'Ordering') return order;
+    const indices = listSource(order);
+    return reindexed(e, s, s.length, (k) =>
+      int(e, 'Subtract', indices.at(k), integer(1))
+    );
+  };
+
+  // Missing elements receive no key and follow even present elements
+  // with a NaN key. Preserve the literal's bitmap before both become
+  // NaN on the real lane. An alias may itself stand for Missing.
+  let writtenMissing: boolean | undefined;
+  const missingPositions = (e: Fn, s: Source): V | undefined => {
+    const l = s.list === undefined ? undefined : literals.get(s.list);
+    writtenMissing ??= cx.root.has('Missing');
+    if (!writtenMissing && !l?.has('Missing')) return undefined;
+    if (
+      !l ||
+      !literalList(cx, l) ||
+      l.ops.some(
+        (x) => !isAbsentSymbol(x) && !isNumber(x) && !isSymbol(x, 'NaN')
+      )
+    )
+      decline(e, 'an ordering with unresolved `Missing` positions');
+    if (!l.ops.some(isAbsentSymbol)) return undefined;
+    return cx.list(e, l.ops.map((x) => integer(isAbsentSymbol(x) ? 1 : 0)));
+  };
+
+  const ordered = (
+    e: Fn,
+    s: Source,
+    keys: ((x: V) => V)[],
+    missing = missingPositions(e, s)
+  ): V => {
+    // Computing one column at a time is observable for an effectful key.
+    const effects = b.changes();
+    const mask = missing === undefined ? undefined : listSource(missing);
+    const columns = keys.map((key) => {
+      const read = (x: V, k: V) =>
+        mask === undefined
+          ? key(x)
+          : when(
+              e,
+              'Equal',
+              mask.at(k),
+              integer(1),
+              () => b.constant(NaN, 'real'),
+              () => key(x)
+            );
+      return over(e, s, '', read, false, e);
+    });
+    if (b.changes() > effects) decline(e, 'a `By` key with an effect');
+    if (missing !== undefined) columns.unshift(missing);
+    if (columns.length === 1) return keyOrder(e, s, columns[0]);
+    const i = b.newValue(scalarType('integer'));
+    const j = b.newValue(scalarType('integer'));
+    const compare = (k: number): V => {
+      if (k === columns.length) return integer(0);
+      const column = listSource(columns[k]);
+      const x = column.at(i);
+      const y = column.at(j);
+      const greaterOrEqual = () =>
+        cx.branch(
+          e,
+          precedes(e, y, x),
+          () => integer(1),
+          () => compare(k + 1),
+          true
+        )!;
+      return cx.branch(
+        e,
+        precedes(e, x, y),
+        () => integer(-1),
+        greaterOrEqual,
+        true
+      )!;
+    };
+    const [order] = cx.region('sortby', [s.length], [i, j], () => [compare(0)], e);
+    const indices = listSource(order);
+    if (e.operator === 'Ordering')
+      return over(e, indices, '', (k) => int(e, 'Add', k, integer(1)), false, e);
+    return reindexed(e, s, s.length, indices.at);
+  };
+
   /** `Sort(L, f)`. Of a function of one parameter, a sort key: the
    *  elements of `L` in the order of `Ordering(Map(f, L))`, the
    *  interpreter's sort by the keys, computed once per element in order
@@ -3307,6 +3504,17 @@ export function listLowering(
     const at = (order: V) => (k: V) =>
       b.op('elem', [order, k], elementType(type(order)));
     if (params.length === 1) {
+      if (checks && s.list !== undefined && literals.has(s.list)) {
+        const missing = missingPositions(e, s);
+        if (missing !== undefined) {
+          const key = (x: V) => {
+            const v = applied(params, [x], body);
+            if (!real(v)) decline(e, '`Sort` by a key that is not a real number');
+            return v;
+          };
+          return ordered(e, s, [key], missing);
+        }
+      }
       const keys = over(e, s, params[0], f.ops[0], false, f);
       const t = type(keys);
       if (
@@ -3315,10 +3523,7 @@ export function listLowering(
         !isSubLane(t.lane, 'real')
       )
         decline(e, '`Sort` by a key that is not a real number');
-      const order = cx.apply(e, op('ordering'), [keys]);
-      return reindexed(e, s, s.length, (k) =>
-        cx.apply(e, 'Subtract', [at(order)(k), integer(1)])
-      );
+      return keyOrder(e, s, keys);
     }
     const [i, j] = [
       b.newValue(scalarType('integer')),
@@ -5251,7 +5456,12 @@ export function listLowering(
         e.ops.map((x) => reals(e, cx.value(x)!))
       );
     if (STATISTICS.has(h)) return statistic(e);
-    if (h === 'Sort' && e.nops === 2) return sortBy(e);
+    if ((h === 'Sort' || h === 'Ordering') && e.nops === 2) {
+      const keys = byKeys(e);
+      if (keys) return ordered(e, source(e.op1), keys);
+      if (h === 'Sort') return sortBy(e);
+      decline(e, '`Ordering` without a literal `By` as its second argument');
+    }
     // A list of strings (CE-1574), for `Sort` and `Unique`.
     const texts = (l: V) =>
       type(l).lane === 'string' && type(l).shape.length === 1;
@@ -5463,6 +5673,8 @@ export function listLowering(
     source,
     chunks,
     listSource,
+    firstBy,
+    orderings,
     int,
     built,
     checks,

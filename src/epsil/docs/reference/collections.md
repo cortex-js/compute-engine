@@ -302,6 +302,21 @@ last. A `NaN` key also goes last in either direction.
 // ➔ [3, 1, NaN]
 ```
 
+To find the first element with the largest magnitude, reverse the
+ordering and ask for `first`. The tie between `3` and `-3` goes to `3`.
+
+```epsil
+let xs = [3, -3, 2, -2]
+let rank = by(abs(_))
+xs |> reverse(rank) |> first
+// ➔ 3
+```
+
+JavaScript can compile this example to one scan. It can also sort by
+several pure numeric keys. For example, `xs |> by(abs(_), -_)`
+puts the larger number first within each magnitude. Use the interpreter
+for a two-argument comparison inside `by`.
+
 ### Updating a selection
 
 A selection in the last bracket can update a mutable list or matrix.

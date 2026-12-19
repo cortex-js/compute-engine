@@ -2889,6 +2889,16 @@ interpreter's value for every length, also 0:
   `ordering`, the JavaScript helpers `_median` (the interpreter's `median()`,
   NaN when an element is NaN), `_sort` and `_ordering` (NaN last, stable, as the
   interpreter's); `Sort` of a tuple or of several operands declines.
+  A literal `By` in `Sort` or `Ordering` flattens into unary numeric
+  keys on JavaScript. Negating a reversed key keeps NaN last. One key
+  uses `ordering`. Multiple keys use `sortby` over precomputed columns,
+  comparing in order until a key differs. Only pure keys admit this
+  schedule. A literal's `Missing` positions form a leading column and
+  skip key evaluation. For `First(Sort(L, By(f)))`, `firstBy` can carry
+  the best index and key in a loop. A strict improvement replaces both.
+  The starting index is zero and the starting key NaN, so all-NaN
+  keys leave the first element in place. A closed ordering used only
+  for sorting is attached to its lexical binding in `orderings`.
   `Sort(L, f)` of a function of one parameter (a literal, a user function, a
   library operator of one operand) sorts by the key: the elements of `L` in the
   order of `Ordering(Map(f, L))`, each key computed once, in order, as the

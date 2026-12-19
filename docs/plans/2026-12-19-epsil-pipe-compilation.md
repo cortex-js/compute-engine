@@ -32,6 +32,18 @@ All five workflows still decline on all three targets. On JavaScript,
 stereo now reads the left channel and reaches the first span assignment
 (increment 6). The other four first declines are unchanged.
 
+## Implemented in increment 4
+
+JavaScript accepts `by(_)`, `by(-_)`, numeric keys on tuples and records,
+nested `reverse`, multiple keys and closed local orderings. A single
+pure key followed by `first` can use one scan. An ordering with a
+two-argument comparator still needs the interpreter.
+
+The ranking stage of `qualifying.epsil` now produces Li, Bo, Ana, Jo.
+The first JavaScript decline is the prefix of records in
+`finishers[rank][..3]["runner"]`. All five complete workflows still
+decline on all three targets. The other first declines are unchanged.
+
 ## Baseline
 
 Compiler at `dc627b566`. Each row describes the specific inputs below.

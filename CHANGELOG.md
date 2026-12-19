@@ -10,6 +10,11 @@
 
 ### Improvements
 
+- **Compile Epsil orderings in JavaScript.** Use `by` with one or more
+  numeric keys in pipes, brackets, `sort` and `ordering`. Reversing an
+  ordering preserves ties. A single pure key followed by `first` can
+  find the winner in one scan without sorting.
+
 - **Compile Epsil spans and numeric columns.** JavaScript can read
   `xs[..k]`, reverse a list with `xs[..1 by -1]` and extract a column
   with `pairs[.., 2]`. A sum can consume the selected values in one
