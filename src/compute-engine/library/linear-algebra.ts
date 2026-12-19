@@ -130,6 +130,12 @@ import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
 import { angularChainFactor } from '../symbolic/angular-unit.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { cellProduct, holdsFewRadicals } from '../tensor/tensor-fields.js';
+import {
+  type RealRadical,
+  hasInexactRootProduct,
+  hasZeroDeterminant,
+  radicalDeterminant,
+} from '../numerics/radical-determinant.js';
 
 /**
  * A determinant computed with a float entry holds exact and float constants
@@ -3821,7 +3827,10 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: (ops, { engine: ce }) => {
+      evaluate: (
+        ops,
+        { engine: ce, numericApproximation, precision, expression }
+      ) => {
         // An absent cell of a matrix of numbers is `NaN` (`absentCellsAsNaN`):
         // the determinant of `[[2, Missing], [3, 4]]` is `NaN`, and its trace,
         // which reads the diagonal only, is 6.
@@ -3856,12 +3865,83 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             if (vdm !== undefined) return vdm;
           }
 
+          // A matrix of exact real numbers with a square root. Under `N()`
+          // the operand has been rounded, so its exact cells are those of the
+          // exact value of the operand when that is cheap to get (a literal
+          // matrix, `Matrix(…)`, `Transpose(…)`, a symbol) and has no side
+          // effect.
+          let exactMatrix: Expression | undefined = op1;
+          if (numericApproximation) {
+            const source =
+              isFunction(expression) && expression.nops === 1
+                ? expression.op1
+                : undefined;
+            exactMatrix =
+              source !== undefined &&
+              (isSymbol(source) ||
+                (isFunction(source) &&
+                  ['List', 'Matrix', 'Transpose'].includes(source.operator))) &&
+              isTransitivelyPure(source)
+                ? source.evaluate()
+                : undefined;
+          }
+          const n = shape[0];
+          const radicals = radicalCells(ce, exactMatrix, n);
+          const digits =
+            (numericApproximation ? precision : undefined) ?? ce.precision;
+          // A determinant of 0 by the structure of the matrix. The exact
+          // elimination does not always collect its terms to 0: for an 8×8
+          // matrix of roots with a row that is √2 times another one, it gave a
+          // sum of 1710 terms after about 3 s.
+          if (radicals !== undefined && hasZeroDeterminant(radicals.cells, n))
+            return ce.Zero;
+          // When a term of the determinant is a product of two roots with no
+          // exact value, the elimination of `determinant()` rounds it at the
+          // working precision, the terms can cancel every digit, and the
+          // exact sums of the cofactor expansion grow: the 8×8 matrix of
+          // `√1009 … √1072` took about 25 s, for a determinant of about
+          // −5.37·10⁻¹¹⁹ that it gave as −4.3·10⁻¹².  With few radicands the
+          // exact elimination stays small, and can still give an exact value
+          // (`[[√1009, √2, 0], [0, √1009, 0], [0, 0, √1013]]` is `1009√1013`):
+          // it runs first, and the float term test below catches a rounding.
+          if (
+            radicals !== undefined &&
+            radicals.radicands > MAX_EXACT_FIRST_RADICANDS &&
+            hasInexactRootProduct(radicals.cells, n)
+          )
+            return radicalDeterminantValue(ce, radicals.cells, n, digits);
+
+          // Under `N()`, the elimination of the rounded cells loses the digits
+          // that the terms cancel, also when each product of roots is exact.
+          // A value that the error bound cannot show (a determinant of 0, or
+          // one on a tie of the last digit) is that of the exact elimination
+          // when it is exact and fast: with at most two radicands.
+          if (numericApproximation && radicals !== undefined) {
+            const value = radicalDeterminantValue(
+              ce,
+              radicals.cells,
+              n,
+              digits
+            );
+            if (value !== undefined || radicals.many) return value;
+            const exactTensor = packTensor(ce, exactMatrix!);
+            const exactDet = exactTensor?.determinant();
+            if (exactDet === undefined) return undefined;
+            if (exactTensor!.field.isZero(exactDet)) return ce.Zero;
+            const exact = exactTensor!.field.expression(exactDet);
+            return hasInexactLiteral(exact) ? undefined : exact.N();
+          }
+
           const det = op1Tensor.determinant();
           // `determinant()` returns a raw field value (e.g. a JS number for a
           // numeric matrix); box it so the operator yields a usable expression.
-          return det === undefined
-            ? undefined
-            : foldInexactTerms(op1Tensor.field.expression(det));
+          if (det === undefined) return undefined;
+          const result = foldInexactTerms(op1Tensor.field.expression(det));
+          // A product of three or more roots can have no exact value too
+          // (`√101·√103·√107`): the exact elimination then has a float term.
+          if (radicals?.many && hasInexactLiteral(result))
+            return radicalDeterminantValue(ce, radicals.cells, n, digits);
+          return result;
         }
 
         return undefined;
@@ -9907,8 +9987,71 @@ function asRealNumber(value: unknown): number | undefined {
 }
 
 /**
- * Convert a boxed vector/matrix tensor into a numeric matrix.
+ * The most distinct radicands of a matrix for which the determinant tries the
+ * exact elimination first, also when a product of two of its roots has no
+ * exact value (`Determinant` handler).
  */
+const MAX_EXACT_FIRST_RADICANDS = 4;
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact real number, a
+ * rational multiple of a square root (`radicalDeterminant()`), and one of
+ * them is irrational. `many` is true when the matrix holds more than two
+ * distinct radicands (`holdsFewRadicals()`): with at most two,
+ * `AbstractTensor.determinant()` keeps every product exact. `radicands` is the
+ * number of distinct radicands. `undefined` for any other matrix.
+ */
+function radicalCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): { cells: RealRadical[]; many: boolean; radicands: number } | undefined {
+  if (matrix === undefined || !isTensorValue(matrix)) return undefined;
+  const shape = matrix.shape;
+  if (shape.length !== 2 || shape[0] !== n || shape[1] !== n) return undefined;
+  const tensor = packTensor(ce, matrix);
+  if (tensor?.dtype !== 'expression') return undefined;
+  const data = tensor.data as Expression[];
+  const cells: RealRadical[] = [];
+  for (const x of data) {
+    if (!isNumber(x) || x.isExact !== true) return undefined;
+    const v = x.numericValue;
+    if (typeof v === 'number') {
+      if (!Number.isSafeInteger(v)) return undefined;
+      cells.push({ num: BigInt(v), den: 1n, radical: 1n });
+    } else if (v instanceof ExactNumericValue && !v.isComplex) {
+      const [num, den] = v.rational;
+      cells.push({
+        num: BigInt(num),
+        den: BigInt(den),
+        radical: BigInt(v.radical),
+      });
+    } else return undefined;
+  }
+  if (cells.every((x) => x.radical === 1n || x.num === 0n)) return undefined;
+  const radicands = new Set(
+    cells.filter((x) => x.num !== 0n && x.radical !== 1n).map((x) => x.radical)
+  ).size;
+  return { cells, many: !holdsFewRadicals(data), radicands };
+}
+
+/**
+ * The determinant of the n×n matrix of `cells` (`radicalCells()`) as a
+ * float of `digits` digits, or `undefined` when the error bound of
+ * `radicalDeterminant()` stays above the last digit.
+ */
+function radicalDeterminantValue(
+  ce: ComputeEngine,
+  cells: readonly RealRadical[],
+  n: number,
+  digits: number
+): Expression | undefined {
+  const det = radicalDeterminant(cells, n, digits);
+  if (det === undefined) return undefined;
+  if (det.isZero()) return ce.Zero;
+  return ce.number(ce._numericValue(det));
+}
+
 /**
  * If `tensor` is an n×n Vandermonde matrix, return its determinant in closed
  * form as the difference product ∏_{i<j}(nodeⱼ − nodeᵢ); otherwise return

@@ -14,6 +14,21 @@
 
 ### Behavior Changes
 
+- **A determinant of 0 of some matrices of square roots stays unevaluated**
+  (CE-3557). For a matrix of square roots whose determinant is computed as a
+  float with an error bound (see Resolved Issues), a determinant of 0 that
+  the bound cannot show stays `Determinant(…)`, where it was a small number:
+  `Determinant([[√1009, 0, √1009], [0, √1013, √1013], [√1019, √1019, 2√1019]])`,
+  whose third column is the sum of the first two. A matrix with a zero row or
+  column, or with two rows or two columns that are a multiple of each other
+  by a number such as `⅔` or `√2`, has the determinant `0`: the determinant
+  of `[[√1009, √1013], [√2018, √2026]]` was `-2.7e-22`. A matrix of more than
+  four distinct square roots, two of which have a product with no exact
+  value, gives a float also when its determinant has an exact form: the
+  block-diagonal matrix of `[[√1009, √1013], [√1013, √1009]]`,
+  `[[√1019, √1021], [√1021, √1019]]` and `[[√1031, √1033], [√1033, √1031]]`
+  gave `-16`, and now gives the float `-16`.
+
 - **The `mul()` method and a dot product keep the product of two square roots
   exact when it has no single root with a radicand up to 10⁶** (CE-3435).
   `ce.parse('\\sqrt{1009}').mul(ce.parse('\\sqrt{1013}'))` returned the
@@ -64,6 +79,19 @@
   is now an error, as it is for `tuple<x: real, y: real>`.
 
 ### Resolved Issues
+
+- **The determinant of a matrix of many distinct square roots has every
+  digit right, and is fast** (CE-3557). The determinant of the 8×8 matrix of
+  `√1009`, `√1010`, …, `√1072` took about 25 seconds and gave
+  `-4.27e-12` with `evaluate()` and `1.41e-106` with `N()`. Both now give
+  `-5.36594723493025794636e-119` at once, and `N(…, 50)` gives 50 digits.
+  When a term of the determinant is a product of square roots with no exact
+  value, the determinant is a float computed with more digits until an error
+  bound shows that every digit is right. `N()` of the determinant of a
+  matrix of numbers and square roots, written as a list of lists, a
+  `Matrix`, a `Transpose` or a symbol, is computed in the same way: for the
+  7×7 matrix of `√(2 + i + j)` it gave `1.60016803758200289643e-26`, and now
+  gives `1.60016803758195381413e-26`.
 
 - **`Solve` over an interval or a range with a symbolic bound no longer keeps
   a root that is outside the numeric bound** (CE-3487).

@@ -206,3 +206,215 @@ describe('DETERMINANT WITH A FLOAT ENTRY FOLDS ITS CONSTANTS (CE-145.1)', () => 
     ).toBe('x^2 - 6.5 * x + 1.5');
   });
 });
+
+// A product of two roots with no exact value (`√1009·√1013`) was rounded to
+// the working precision, and the terms of the determinant cancelled every
+// digit. The determinant is now an elimination in ball arithmetic, with more
+// digits until its error bound is below the last digit. The reference values
+// are from a Gaussian elimination with 600 digits (Python `decimal`).
+describe('DETERMINANT OF A MATRIX OF MANY RADICALS (CE-3557)', () => {
+  const ce = new ComputeEngine();
+  const roots = (k: number) => [
+    'List',
+    ...Array.from({ length: k }, (_, i) => [
+      'List',
+      ...Array.from({ length: k }, (_, j) => ['Sqrt', 1009 + i * k + j]),
+    ]),
+  ];
+
+  test('the witness of CE-3557, with evaluate() and with N()', () => {
+    const k = 8;
+    const M = [
+      'List',
+      ...Array.from({ length: k }, (_, i) => [
+        'List',
+        ...Array.from({ length: k }, (_, j) => ['Sqrt', 1009 + i * k + j]),
+      ]),
+    ];
+    expect(ce.box(['Determinant', M]).evaluate().toString()).toBe(
+      '-5.36594723493025794636e-119'
+    );
+    expect(ce.box(['Determinant', M]).N().toString()).toBe(
+      '-5.36594723493025794636e-119'
+    );
+  });
+
+  test('N(…, 50) has 50 digits', () => {
+    expect(
+      ce
+        .box(['N', ['Determinant', roots(8)], 50])
+        .evaluate()
+        .toString()
+    ).toBe('-5.3659472349302579463552516972163899805451499811002e-119');
+  });
+
+  test('larger matrices', () => {
+    expect(
+      ce
+        .box(['Determinant', roots(10)])
+        .evaluate()
+        .toString()
+    ).toBe('-5.45215491159179088922e-183');
+    expect(
+      ce
+        .box(['Determinant', roots(16)])
+        .N()
+        .toString()
+    ).toBe('-9.37089989108393092075e-437');
+  });
+
+  test('a 2×2 matrix of three radicands', () => {
+    const m = [
+      'List',
+      ['List', ['Sqrt', 1009], ['Sqrt', 1010]],
+      ['List', ['Sqrt', 1010], ['Sqrt', 1011]],
+    ];
+    expect(ce.box(['Determinant', m]).evaluate().toString()).toBe(
+      '-0.000495049626274323007102'
+    );
+  });
+
+  test('a matrix of a symbol', () => {
+    const engine = new ComputeEngine();
+    engine.assign('A', engine.box(roots(8)));
+    expect(engine.box(['Determinant', 'A']).N().toString()).toBe(
+      '-5.36594723493025794636e-119'
+    );
+  });
+
+  test('N() of a computed operand reads its exact cells', () => {
+    expect(
+      ce
+        .box(['Determinant', ['Matrix', roots(8)]])
+        .N()
+        .toString()
+    ).toBe('-5.36594723493025794636e-119');
+    expect(
+      ce
+        .box(['Determinant', ['Transpose', roots(8)]])
+        .N()
+        .toString()
+    ).toBe('-5.36594723493025794636e-119');
+  });
+
+  test('N() of a matrix of roots whose products are exact', () => {
+    // `evaluate()` keeps this determinant exact; the elimination of the
+    // rounded cells gave 1.60016803758200289643e-26.
+    const hankel = [
+      'List',
+      ...Array.from({ length: 7 }, (_, i) => [
+        'List',
+        ...Array.from({ length: 7 }, (_, j) => ['Sqrt', 2 + i + j]),
+      ]),
+    ];
+    expect(ce.box(['Determinant', hankel]).N().toString()).toBe(
+      '1.60016803758195381413e-26'
+    );
+  });
+
+  test('an inexact product of roots in a product with a zero factor', () => {
+    const m = [
+      'List',
+      ['List', ['Sqrt', 2], ['Sqrt', 1009], 0],
+      ['List', 0, 1, ['Sqrt', 1013]],
+      ['List', 0, 0, 1],
+    ];
+    expect(ce.box(['Determinant', m]).evaluate().toString()).toBe('sqrt(2)');
+  });
+
+  test('a product of three roots with no exact value', () => {
+    // Each product of two of these roots is exact (`√101·√103 = √10403`).
+    const m = [
+      'List',
+      ['List', ['Sqrt', 101], 1, 2],
+      ['List', 3, ['Sqrt', 103], 1],
+      ['List', 1, 2, ['Sqrt', 107]],
+    ];
+    expect(ce.box(['Determinant', m]).evaluate().toString()).toBe(
+      '996.615720978523098116'
+    );
+  });
+
+  test('rows that are rational multiples of each other, or a zero column', () => {
+    const multiple = [
+      'List',
+      ['List', ['Sqrt', 1009], ['Sqrt', 1013], ['Sqrt', 1019]],
+      [
+        'List',
+        ['Multiply', ['Rational', -2, 3], ['Sqrt', 1009]],
+        ['Multiply', ['Rational', -2, 3], ['Sqrt', 1013]],
+        ['Multiply', ['Rational', -2, 3], ['Sqrt', 1019]],
+      ],
+      ['List', 1, 2, 3],
+    ];
+    expect(ce.box(['Determinant', multiple]).evaluate().json).toBe(0);
+    expect(ce.box(['Determinant', multiple]).N().json).toBe(0);
+    const zeroColumn = [
+      'List',
+      ['List', ['Sqrt', 1009], 0, ['Sqrt', 1019]],
+      ['List', ['Sqrt', 1021], 0, ['Sqrt', 1031]],
+      ['List', 1, 0, 3],
+    ];
+    expect(ce.box(['Determinant', zeroColumn]).evaluate().json).toBe(0);
+  });
+
+  test('a row that is √2 times another, or no product without a 0', () => {
+    const sqrt2 = [
+      'List',
+      ['List', ['Sqrt', 1009], ['Sqrt', 1013]],
+      ['List', ['Sqrt', 2018], ['Sqrt', 2026]],
+    ];
+    expect(ce.box(['Determinant', sqrt2]).evaluate().json).toBe(0);
+    expect(ce.box(['Determinant', sqrt2]).N().json).toBe(0);
+    // Rows 0 to 2 have non-zero cells in columns 0 and 1 only.
+    const structural = [
+      'List',
+      ...Array.from({ length: 8 }, (_, i) => [
+        'List',
+        ...Array.from({ length: 8 }, (_, j) =>
+          i < 3 && j > 1 ? 0 : ['Sqrt', 1009 + 8 * i + j]
+        ),
+      ]),
+    ];
+    expect(ce.box(['Determinant', structural]).evaluate().json).toBe(0);
+  });
+
+  test('a determinant of 0 that the bound cannot prove declines', () => {
+    // The third column is the sum of the first two.
+    const m = [
+      'List',
+      ['List', ['Sqrt', 1009], 0, ['Sqrt', 1009]],
+      ['List', 0, ['Sqrt', 1013], ['Sqrt', 1013]],
+      ['List', ['Sqrt', 1019], ['Sqrt', 1019], ['Multiply', 2, ['Sqrt', 1019]]],
+    ];
+    expect(ce.box(['Determinant', m]).evaluate().operator).toBe('Determinant');
+    expect(ce.box(['Determinant', m]).N().operator).toBe('Determinant');
+  });
+
+  test('few radicands: the exact elimination runs first', () => {
+    const m = [
+      'List',
+      ['List', ['Sqrt', 1009], ['Sqrt', 2], 0],
+      ['List', 0, ['Sqrt', 1009], 0],
+      ['List', 0, 0, ['Sqrt', 1013]],
+    ];
+    expect(ce.box(['Determinant', m]).evaluate().toString()).toBe(
+      '1009sqrt(1013)'
+    );
+  });
+
+  test('N() of a value on a tie of the last digit', () => {
+    // The determinant is 5/4; no error bound rounds it to 2 digits.
+    const m = [
+      'List',
+      ['List', ['Sqrt', 2], 0],
+      ['List', 0, ['Multiply', ['Rational', 5, 8], ['Sqrt', 2]]],
+    ];
+    expect(
+      ce
+        .box(['N', ['Determinant', m], 2])
+        .evaluate()
+        .toString()
+    ).toBe('1.2');
+  });
+});
