@@ -19,14 +19,24 @@
   a matrix column. In a parallel loop, `xs[[i, i + 1]] += [1, 1]` adds
   both contributions when successive iterations overlap.
 
-- **JavaScript can draw random pairs for a simulation.** A local
-  list of pairs drawn over one range consumes both draws per step
-  at the declaration. Later reads reuse the same samples.
+- **JavaScript can select between lists of points of different lengths.**
+  Each point must have the same number of coordinates. A recursive
+  function can return one point at a leaf and several at a branch.
+- **JavaScript can look up a computed string key in a dictionary.**
+  A literal can hold a table of strings or a table of integers and
+  reals. An absent key stays missing, including names inherited from
+  the JavaScript object prototype.
+- **A compiled JavaScript pattern can read a scalar `number` field**
+  when the program builds its own variants and has no inputs or host
+  calls.
 
-- **JavaScript can grow a ring buffer in a compiled call.** A procedure
-  can copy the occupied cells in logical order into a fresh
-  `array<number>` field. Other references to the old array keep its
-  original cells.
+- **JavaScript can draw random pairs for a simulation.** A local list of pairs
+  drawn over one range consumes both draws per step at the declaration. Later
+  reads reuse the same samples.
+
+- **JavaScript can grow a ring buffer in a compiled call.** A procedure can copy
+  the occupied cells in logical order into a fresh `array<number>` field. Other
+  references to the old array keep its original cells.
 
 - **JavaScript can compile a function that reads a name of its caller.** In
   `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
@@ -81,30 +91,28 @@
   channel of a `color` cell. The interpreter's values do not change.
 
 - **In a Document, a value row that only names an input with no stated type is
-  read as that input again** (CE-3520). With the rows `c = a` and
-  `d = c + c^2`, the type of `d` was
-  `list<list<any> | number | tuple> | number | tuple` in 0.228.0. It is now
-  `number`, as in 0.227.0 and as for `d = a + a^2`.
+  read as that input again** (CE-3520). With the rows `c = a` and `d = c + c^2`,
+  the type of `d` was `list<list<any> | number | tuple> | number | tuple` in
+  0.228.0. It is now `number`, as in 0.227.0 and as for `d = a + a^2`.
 
 - **The options `symbolic` and `inputs` apply to a function that the expression
   names and does not call.** With `let gain: real = 2` and
-  `function scaleBy(x) { x * gain }`, `compile()` of `sum(map(scaleBy, [1, 2, 3]))`
-  with `symbolic: ['gain']` used the stored value and gave `12` for `gain = 5`.
-  It now gives `30`.
+  `function scaleBy(x) { x * gain }`, `compile()` of
+  `sum(map(scaleBy, [1, 2, 3]))` with `symbolic: ['gain']` used the stored value
+  and gave `12` for `gain = 5`. It now gives `30`.
 
 ## 0.228.0 _2026-12-18_
 
 ### New Features
 
 - **JavaScript `broadcastAsync()` reuses calculations within each chunk**
-  (CE-3492). With `frameInputs: ['t']`, a worker or the calling thread
-  can compute `sin(t)` once for the chunk and reuse it at every point.
-  The same hint works for index tables in bounded sums.
+  (CE-3492). With `frameInputs: ['t']`, a worker or the calling thread can
+  compute `sin(t)` once for the chunk and reuse it at every point. The same hint
+  works for index tables in bounded sums.
 
 - **JavaScript can compile a comprehension of several generators with a
   condition after the last one.** For example,
   `[i * j for i in 1..n, j in 1..n if i < j]` previously declined.
-
 
 - **JavaScript can compile a direct procedure call on an engine object.** A call
   such as `heapPush(h, 2)` updates the supplied heap and returns `NaN` for
@@ -146,11 +154,11 @@
   comprehension with one unfiltered `Range` clause, the bounds use the outer
   scope and the index binds only in the element expression.
 
-- **A Document host that samples one point at a time can get `callSiteTypes`
-  for an argument that reads a field axis** (CE-3076). Set the new option
-  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
-  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
-  gave no type for the parameter of `f`. With the option, it gives
+- **A Document host that samples one point at a time can get `callSiteTypes` for
+  an argument that reads a field axis** (CE-3076). Set the new option
+  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and `v`
+  declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)` gave no
+  type for the parameter of `f`. With the option, it gives
   `tuple<real, real, real>`. In a formula row, an argument stays without a type
   when one of its axes is declared as a list or is not declared. In a field
   definition, each axis is a `real`. The default is unchanged.
