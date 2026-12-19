@@ -284,3 +284,82 @@ describe('CE-3480 BIG OPERATOR OVER A COLLECTION HELD BY A VARIABLE', () => {
     expect(held(value)(SUM)).toEqual(SUM);
   });
 });
+
+// The undecided result of a call gets the arguments in place of the
+// parameters, and the value of a block local in place of the local. A list of
+// two integers put in the clause of a `Sum` in this way is read by its
+// elements, not as a written range.
+describe('CE-3493 UNDECIDED CALL OVER ITS LIST PARAMETER', () => {
+  test('The witness of the issue', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'f',
+      ce.box([
+        'Function',
+        ['Sum', 'x', ['Element', 'x', 'r', ['Greater', 'x', 't']]],
+        'r',
+      ])
+    );
+    const u = ce.box(['f', ['List', 1, 5]]).evaluate();
+    ce.assign('t', 0);
+    expect(u.evaluate().json).toBe(6);
+    expect(ce.box(['f', ['List', 1, 5]]).evaluate().json).toBe(6);
+  });
+
+  const later = (body: unknown, arg: unknown) => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.box(['Function', body, 'r'] as any));
+    const u = ce.box(['f', arg] as any).evaluate();
+    ce.assign('t', 0);
+    return u.evaluate().json;
+  };
+  const inR = ['Element', 'x', 'r', ['Greater', 'x', 't']];
+
+  test.each([
+    ['a product', ['Product', 'x', inR], ['List', 2, 5], 10],
+    [
+      'a sum beside another use of the list',
+      ['Add', ['Length', 'r'], ['Sum', 'x', inR]],
+      ['List', 1, 5],
+      8,
+    ],
+    // Over the range 1..5, x + t = 3 has a solution.
+    [
+      'a quantifier',
+      ['Exists', ['Element', 'x', 'r'], ['Equal', ['Add', 'x', 't'], 3]],
+      ['List', 1, 5],
+      'False',
+    ],
+    ['a list of three elements', ['Sum', 'x', inR], ['List', 1, 5, 7], 13],
+    // A list written in the body is a range, also when an element is the
+    // parameter.
+    [
+      'a list written in the clause',
+      ['Sum', 'x', ['Element', 'x', ['List', 1, 'r'], ['Greater', 'x', 't']]],
+      5,
+      15,
+    ],
+  ])('%s', (_, body, arg, expected) => {
+    expect(later(body, arg)).toBe(expected);
+  });
+
+  test('a block local that holds the list', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'f',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 'q', "'list'"],
+          ['Assign', 'q', 'r'],
+          ['Sum', 'x', ['Element', 'x', 'q', ['Greater', 'x', 't']]],
+        ],
+        'r',
+      ] as any)
+    );
+    const u = ce.box(['f', ['List', 1, 5]]).evaluate();
+    ce.assign('t', 0);
+    expect(u.evaluate().json).toBe(6);
+  });
+});

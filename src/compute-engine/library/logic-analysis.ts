@@ -12,6 +12,10 @@ import {
 import { isSymbol, isFunction, sym } from '../boxed-expression/type-guards.js';
 import { rewriteWithBinders } from '../boxed-expression/binders.js';
 import {
+  isPairList,
+  readDomainsByElements,
+} from '../boxed-expression/element-domains.js';
+import {
   checkDeadlineEvery,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
@@ -38,83 +42,6 @@ export type ExtractDomainResult =
       reason: string;
     }
   | { status: 'error'; reason: string };
-
-/** The operators that read a written list of two integers in an `Element`
- * clause as a range (`extractFiniteDomainWithReason`). A `Comprehension` or a
- * `Loop` reads every list by its elements. */
-const RANGE_CLAUSE_OPERATORS = new Set([
-  'Sum',
-  'Product',
-  'ForAll',
-  'Exists',
-  'ExistsUnique',
-  'NotForAll',
-  'NotExists',
-  'Set',
-]);
-
-/** True for a list that a clause of `RANGE_CLAUSE_OPERATORS` can read as a
- * range when it is written in the clause (`[1, 5]`). */
-export function isPairList(value: Expression): boolean {
-  return isFunction(value, 'List') && value.nops === 2;
-}
-
-/**
- * The application `app` of one of `RANGE_CLAUSE_OPERATORS`, with the operands
- * `ops`, and with `Evaluate(domain)` in place of the domain of each `Element`
- * clause that `isValue` accepts. `isValue` gets the domain in `app` and the
- * domain in `ops`. `Evaluate` is a call, so its value is read by its elements
- * and not as a range. The result is `undefined` when no domain is replaced.
- *
- * The clause of a set-builder can be inside a `Condition` and an `And`.
- */
-export function readDomainsByElements(
-  app: Expression,
-  ops: ReadonlyArray<Expression>,
-  isValue: (before: Expression, after: Expression) => boolean
-): Expression | undefined {
-  if (!isFunction(app) || !RANGE_CLAUSE_OPERATORS.has(app.operator))
-    return undefined;
-  const ce = app.engine;
-
-  const rebuild = (node: Expression, xs: ReadonlyArray<Expression>) =>
-    node.isCanonical
-      ? ce._fn(node.operator, xs)
-      : ce.function(node.operator, xs, {
-          form: node.isStructural ? 'structural' : 'raw',
-        });
-
-  const clause = (before: Expression, after: Expression): Expression => {
-    if (!isFunction(before) || !isFunction(after, before.operator))
-      return after;
-    if (before.operator === 'Element') {
-      if (after.nops < 2 || !isValue(before.op2, after.op2)) return after;
-      const [index, domain, ...rest] = after.ops;
-      const read = after.isCanonical
-        ? ce._fn('Evaluate', [domain])
-        : ce.function('Evaluate', [domain], { form: 'raw' });
-      return rebuild(after, [index, read, ...rest]);
-    }
-    if (before.operator !== 'Condition' && before.operator !== 'And')
-      return after;
-    if (before.nops !== after.nops) return after;
-    const next = after.ops.map((op, i) => clause(before.ops[i], op));
-    return next.every((op, i) => op === after.ops[i])
-      ? after
-      : rebuild(after, next);
-  };
-
-  const next = ops.map((op, i) => clause(app.ops[i], op));
-  if (next.every((op, i) => op === ops[i])) return undefined;
-  return ce.function(app.operator, next, {
-    form: app.isCanonical
-      ? 'canonical'
-      : app.isStructural
-        ? 'structural'
-        : 'raw',
-    scope: app.localScope,
-  });
-}
 
 /**
  * `expr` with `value` in place of the variable `variable`, whose value it is.

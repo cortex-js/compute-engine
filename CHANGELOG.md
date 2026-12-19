@@ -95,6 +95,14 @@
 
 ### Resolved Issues
 
+- **A sum over a list parameter that stays unevaluated keeps the list**
+  (CE-3493). With `f = r ↦ Sum(x, Element(x, r, x > t))` and `t` with no
+  value, `f([1, 5])` stays unevaluated. After `t := 0`, its value gave `15`,
+  the sum of the range 1..5, and is now `6`, the sum of 1 and 5. The same
+  applies to a `Product`, a quantifier and a set-builder, and to a block
+  local that holds the list. A list of two integers written in the clause is
+  still a range.
+
 - **Epsil: a `filter` of a dictionary is a dictionary, also when the
   variable is declared `any`, and a key of it can be read** (CE-3529). After
   `let d: any = {a: 1, b: 6}`, `filter(d, e => e[2] > 3)` is `{"b" -> 6}`; it

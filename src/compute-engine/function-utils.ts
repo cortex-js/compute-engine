@@ -241,6 +241,10 @@ import {
   type ProvisionalDependent,
 } from './boxed-expression/provisional-application.js';
 import { isLibraryOperator, isShadowOf } from './library-shadowing.js';
+import {
+  isSubstitutedPairList,
+  readDomainsByElements,
+} from './boxed-expression/element-domains.js';
 import { isScratchBinding } from './scratch-scopes.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import {
@@ -6308,12 +6312,16 @@ export function snapshotRunVariables(
         ? ce.function('Apply', [head, ...next], { form })
         : next.every((op, i) => op === ops[i])
           ? e
-          : // The rebuilt application keeps the callable its head was bound
+          : // Where a variable was the domain of an `Element` clause, its
+            // value is read by its elements, not as a written range
+            // (`substituteElement()`).
+            (readDomainsByElements(e, next, isSubstitutedPairList) ??
+            // The rebuilt application keeps the callable its head was bound
             // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
             // different, inner `h` (`withCallableBinding`).
             withCallableBinding(e, () =>
               ce.function(e.operator, next, { form, scope: e.localScope })
-            );
+            ));
     if (result !== e) preserveConstruction(e, result);
     let entry = memo.get(e);
     if (entry === undefined) memo.set(e, (entry = new Map()));
@@ -7202,6 +7210,12 @@ function bindingKeyedSubs(
   ): Expression | undefined => {
     const replaced = visitApplication(app, ops, shadowed);
     if (replaced !== undefined) return replaced;
+    // Where a parameter was the domain of an `Element` clause, its value is
+    // read by its elements, not as a written range (`substituteElement()`):
+    // with `f = r ↦ Sum(x, Element(x, r, x > t))`, the undecided result of
+    // `f([1, 5])` sums 1 and 5 once `t` has a value, not 1 to 5.
+    const read = readDomainsByElements(app, ops, isSubstitutedPairList);
+    if (read !== undefined) return read;
     if (isCalculusNodeWithVariable(app)) {
       const written = writtenNode(app);
       if (kept?.has(app) || kept?.has(written)) return undefined;
