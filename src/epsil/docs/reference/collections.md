@@ -102,6 +102,48 @@ Membership works on every collection:
 // ➔ true
 ```
 
+### Selecting elements
+
+Use a predicate in brackets to keep the elements that pass a test. Each
+`_` in the test denotes the same element. A named predicate or an explicit
+function of one argument works too.
+
+```epsil
+[10, 20, 30, 40][_ > 20]
+// ➔ [30, 40]
+```
+
+```epsil
+(1..10)[isPrime]
+// ➔ [2, 3, 5, 7]
+```
+
+A set tests membership. The input determines the order and duplicates.
+An integer range still selects positions, and a list of booleans is a mask.
+
+```epsil
+[3, 4, 3][set(3, 5)]
+// ➔ [3, 3]
+```
+
+Predicates and sets use [filter](#filter) on lists, ranges, strings and
+sets. Filtering an infinite range stays lazy. A string yields a string.
+Tuples, dictionaries and records do not accept these selectors.
+
+```epsil
+"banana"[_ != "a"]
+// ➔ "bnn"
+```
+
+A comma applies the next selector to each retained row. A second pair
+of brackets applies it to the result as a whole.
+
+```epsil
+let m = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+m[1..3, _ > 5]
+// ➔ [[], [6], [7, 8, 9]]
+```
+
 ## Nested collections
 
 The elements of a collection are its **top-level** elements. A matrix (a list
@@ -432,9 +474,13 @@ arrayFrom(repeat(0, 4), "integer<0..255>")
 
 ### At
 
-`(value: any, index: (boolean | character | indexed_collection<any> | number | string)+) -> unknown`
+`(value: any, index: (boolean | character | function | indexed_collection<any> | number | set | string)+) -> unknown`
 
-Access an element of an indexed collection.
+Read an element by index or select elements with a predicate or set.
+
+A unary boolean function keeps the elements for which it returns True. A set keeps its members in input order, including duplicates. Both use Filter on sequences, strings and sets. A tuple, dictionary or record accepts neither selector.
+
+In Epsil, `xs[_ > 2]` tests each element. An explicit At call introduces no placeholder scope.
 
 If the index is negative, it is counted from the end.
 

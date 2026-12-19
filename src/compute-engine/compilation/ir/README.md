@@ -577,6 +577,15 @@ reboxed as a string. Before optimization, `objects.check` follows the cell
 through branches and helper returns to restrict its uses to results, text
 equality or inequality and missing tests.
 
+A statement can replace a boxed number array with the result of
+`arr.from.list`. The effectful `obj.store.array` calls the object's
+`_store` after allocation. A previous read of the field keeps the
+original reference. For a comprehension of numeric cells,
+`lists.assignedComprehension` checks the next statement for a consuming
+`ArrayFrom` and excludes later references. The emitted build and any
+index helper must pass the read-only check. Their reads stay effectful
+so the optimizer cannot move them past the store.
+
 All field reads and stores are effectful. The array restrictions apply to these
 operations. Before returning the program, `objects.check` walks every function
 and region to restrict object uses to field operations and calls between helpers
@@ -2515,8 +2524,13 @@ of `L` by `cond`, then a build of `body` over the elements kept. The
 interpreter's list is lazy: it evaluates the condition and the body of an
 element only when the element is read (`Length` reads none), so a condition or a
 body with an effect declines (`Length(Comprehension(Random(), Element(z, D)))`
-draws nothing in the interpreter). The exception is one stable read of a local
-boolean table in the condition (see `checkGuards()` below). A call of a user
+draws nothing in the interpreter). A condition can make one stable read of a
+local boolean table (see `checkGuards()` below). On JavaScript,
+`assignedComprehension` also recognizes the cell copy described under
+`obj.store.array` and a pair of zero-argument draws. For the latter,
+`hasListingEffect` establishes that the interpreter lists the assigned
+collection (CE-3190). The unguarded range build must contain both
+draws. Repeated reads reuse the pairs. A call of a user
 function that has no effect, also of a recursive one (`may-fail`), is not one:
 the instructions of the function's body, among them its recursive call, whose
 effect is not known while the body is lowered, are not counted as the caller's
@@ -4370,38 +4384,57 @@ declines after about 9 s. There is no forward-mode lowering and no vector
 stencil (a body that is a list or a point). On JavaScript, a call through a
 parameter can use the function value recorded by `engineArgument()`. The
 parameter definition must match the call head. The argument identifies a literal
-or a named definition whose body reads only its own bare parameters, system
-bindings and finite real constants verified by `callbackConstant()`. A declared
-signature or a result annotation requires a separate check and declines. The
-argument index (`IRType.engine`) is part of the caller's lane key. A name
-captured inside a user function has a distinct index from the same definition
-supplied at entry. Only the latter can be called through the parameter. The
-literal itself keys the callback body. For a unary `Map` over numbers,
+or a named definition. `capturesOf()` checks what its body reads: its own names,
+system bindings, finite real constants verified by `callbackConstant()`, user
+functions that it calls, and, for a literal, the locals and parameters of the
+code around it, its captures. `Lowering.closures` keeps the captures of each
+function value with the value of each one at the call, and `call()` passes them
+as arguments after its own, at parameters of no stated type (`passedCaptures()`,
+`withCaptures()`): in the call that receives the function value, in the call of
+the function itself, and in each call that passes it on. So the lane key holds
+their types, and the printed code has no function value. The literals of a call
+are lowered after its other arguments, which can write a captured name. A
+literal is first lowered for calls only. When it reaches a function of the host,
+`NeedsHostFunctions` lowers the program again with each such literal also given
+to the engine, with the checks of `hostArgument()`. The argument index
+(`IRType.engine`) is part of the caller's lane key. `callbackTypes()` gives the
+type that each argument of the call is checked against: the narrower of the one
+that the parameter states and the one that the literal states. The literal keys
+the callback body, with these types when the parameter narrows them
+(`typedKeys`). A result annotation declines. A named function whose signature
+is inferred, and that reads only its own names, constants and other functions,
+is called as its literal. `namedCall()` rewrites a call of any other named
+function, of the library too, as a direct call of it. For a unary `Map` over numbers,
 `resolveCallback()` uses the same identity check on the function parameter.
 Lower the list in the caller and the pure callback in an isolated frame.
 
-For a local helper, `localHelper()` checks the block's declarations and links
-direct calls by definition identity to a literal and its captured bindings.
-Captured locals must be numeric scalars written only at declaration. A numeric
-scalar or vector parameter of the enclosing function must match the captured
-definition stored in the binding, even if the call shadows its name. For a
-comprehension with one unfiltered `Range` clause, `readsOnlyAllowedNames()`
-checks the bounds in the outer scope and binds the index only in the element.
-`Apply` binds arguments in order and isolates the body from the caller's names.
-A call can read a binding absent from its operands, so `facts()` excludes it and
-its parents from reuse across unrolled iterations. For a join of comprehensions
-of local calls, `localCallSource()` allows a tentative lowering as rows. The IR
+A local function of a block (`localFunction()`) is bound by `bindHelper()` to the
+index of its literal. `resolveCallback()` lowers a call of it as a call of the
+literal, and `helperArgument()` passes it on. Both read its captures at that
+place (`helperCaptures()`), with the frames inside the declaring block put aside,
+so that a name is the one of that block. `readsLate()` makes `call()` lower such
+an argument after the others, as a literal. `facts()` gives a call of it, and the
+name as an operand, the reads and writes of its literal, and excludes it and its
+parents from reuse. For a join of comprehensions of
+local calls, `localCallSource()` allows a tentative lowering as rows. The IR
 must still prove that every operand supplies numeric rows.
 
-For a raw nominal record argument, `callbackField()` checks each receiving
-parameter's uses. Only selection by a literal field name is allowed, with direct
-`Apply` at matching arity for the function field. The field carries the index of
-a pure literal in `IRType.engine`. The same `callbackConstant()` check applies
-to the constants it reads. The specialization key and `sameFields()` distinguish
-those indices even though the run-time slot is `nothing`. The check keeps the
-placeholder inside the call. `Apply` evaluates its operands in the caller and
+In a raw nominal record argument, a function field carries the index of
+a pure literal in `IRType.engine` (`closedLiteral()`). The same
+`callbackConstant()` check applies to the constants it reads. The specialization key and `sameFields()` distinguish
+those indices even though the run-time slot is `nothing`. `Apply` evaluates its operands in the caller and
 lowers the selected body in an isolated frame, including when it maps over a
 list.
+
+A parameter that holds a literal can also be the value of a field
+(`fieldFunction()`), as in a constructor function. `withFunctions()` makes the
+records of a list literal one type: a field whose functions differ has the lane
+`integer`, holds the index `engine` of its function, and lists the possible ones
+in `IRType.functions`. `applyCall()` reads that index and emits nested branches,
+each the `Apply` of one literal. The arguments are lowered in each arm, and one
+arm runs. `records.field()` declines any other read of such a field.
+`functionFieldRefusal()` runs after the passes and refuses a program that gives
+such a record to the host or to an operator that does not only read it.
 
 The usual user call lowering evaluates operands in order and gives the callback
 a fresh frame. A recursive call that bypasses lane selection must still pass the

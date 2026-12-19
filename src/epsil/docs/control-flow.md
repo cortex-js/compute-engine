@@ -58,8 +58,9 @@ comprehension. A list supplied by the host with only that annotation
 still declines. A parameter declared simply `list` can also receive
 integer pairs and preserve their integer components when unpacked.
 
-A local helper called directly with plain parameters can initialize
-its own locals once per call. Its initializers and result must be pure.
+A local helper, `let f = x => …` or a `function f(x) { … }` inside a
+function, can read the names around it and can be passed to another function.
+Compiled code declines a helper that calls itself or assigns a name around it.
 In `let ecdf = (s, t) => count(s, v => v <= t) / length(s)`, each
 invocation of the predicate binds its own `v` and reads the current
 helper argument `t`.

@@ -313,6 +313,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
           i.op === 'obj.real' ||
+          i.op === 'obj.store.array' ||
           i.op === 'obj.store.real' ||
           i.op === 'obj.store'
         ) {
@@ -322,12 +323,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             layout && key !== undefined
               ? layout.fields[layout.names.indexOf(key)]
               : undefined;
-          const store = i.op === 'obj.store' || i.op === 'obj.store.real';
-          const lane = store
-            ? i.op === 'obj.store'
-              ? 'integer'
-              : 'real'
-            : i.op.slice('obj.'.length);
+          const store = i.op.startsWith('obj.store');
+          const lane = i.op === 'obj.store' ? 'integer' : i.op.split('.').at(-1);
           if (
             !field ||
             field.lane !== lane ||

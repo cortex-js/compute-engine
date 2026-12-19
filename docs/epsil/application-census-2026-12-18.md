@@ -964,3 +964,117 @@ Across the corpus, nine declines in five programs now report an
 effectful comprehension. Nine in two programs report a store outside
 a numeric object field. These are different stores, including a trie
 list, a cache dictionary and Monkey's stack state.
+
+## Assigned comprehensions after a6e46eff2
+
+Nine closed calls across five programs reached the same diagnostic.
+Two different evaluation rules account for five of them.
+
+- In the deque, the list reads mutable cells in logical order. Its
+  declaration and its only use in the next statement see the same
+  cells. The next statement replaces the field with a fresh array.
+  Aliases of the old ring retain its previous contents. A write in
+  the index helper, a delayed copy or a later read of the list declines.
+- In quantitative finance, the interpreter lists the assigned pairs
+  of draws at declaration (CE-3190). Each iteration must draw twice
+  even if the last sample is discarded. An inline comprehension can
+  still be lazy. The compiler checks both the source expression and
+  the two draws in the emitted loop.
+
+### Evidence for the five calls
+
+We saved the deque at entry and after the original call, replayed
+the interpreter and ran each compilation on a separate copy. With
+folding on and off, compilation left the input untouched, no free
+symbols remained, and the result represented `Nothing`. All cells,
+the front and the count matched the original, the replay and an
+independent rotation and insertion calculation.
+
+| Call and ordinal | Change |
+| --- | --- |
+| `grow` 1 | Append four zeros to [1, 2, 3, 4]. Keep front 1 and count 4. |
+| `pushBack` 62 | Overwrite stale cell 1 with 57. The count rises from 0 to 1. |
+| `pushFront` 1 | Store 6 in cell 8. The front wraps from 1 to 8 and the count rises from 5 to 6. |
+
+Another 88 runs covered all four front positions, full growth and both
+pushes at occupancies zero through four, with both folding settings.
+Each checked the old array reference as well as the new state.
+
+For `normals` and `mcCall`, we compiled the exact application definitions
+as closed calls and as the benchmark's typed functions, including
+the `unknown` parameters of `mcCall`. We disabled fallback and tested
+both folding settings. All 36 executions had no free symbols. We
+started the interpreter and JavaScript in separate frames with seed
+2024 and compared every component, the draw count and the following
+draw. The largest absolute difference was below 9 × 10⁻¹⁵.
+
+- `normals` at 1, 2, 5, 6 and 2,000 samples used 2, 2, 6, 6 and 2,000
+  draws. Its ordinary unseeded census row is stateful.
+- `mcCall` at 2, 5, 6 and 2,000 samples left the outer frame unchanged.
+  At the selected arguments the interpreter gave a price of
+  5.814694298236843 and a standard error of 0.2340539470126332.
+  JavaScript gave 5.814694298236844 and 0.23405394701263563.
+  The seeded draw order warning remains.
+
+### Remaining effects
+
+Allowing fresh rows of ranged integers in a disposable probe moved
+`lcs` to incompatible branch types at list concatenation. In
+`matrixChain`, the recursive local function `paren` captures the split
+table and still declines. We discarded the probe. `sosfilt` needs
+a separate mutable delay object per section. In `readString`, each
+Unicode escape advances a cursor four times and can encounter missing
+input. Neither case has the evaluation rule of the deque or the
+random pairs.
+
+### Paired census and joint opportunities
+
+We ran the 26 applications under the box lock with Node 26.13.0,
+default precision, three children, the existing pins and substitutions
+and no timing passes. The baseline at `3964207bd` and the candidate
+on `287d54cc8` differed otherwise only in planning documents. Starting
+loads were 2.4/10.2/17.5 and 3.1/5.7/10.9 on 18 cores. These runs
+gave 285 and 290 closed compilations. After `eb9fedd8b` changed only
+the optimization application we reran that program on both sides
+under the lock at 3.8/5.1/8.2. Its `outer` compiled in both forms on
+both sides. After review we preserved compatible annotations on the
+two kinds of local (CE-2726) and repeated all 26 candidate runs on
+`eb9fedd8b` starting at 5.0/9.1/12.3. The updated counts below
+exclude the gain for `outer` from the delta.
+
+| 733 selected calls | Baseline | Assigned comprehensions |
+| --- | ---: | ---: |
+| Closed compilations | 286 | 291 |
+| Closed declines | 447 | 442 |
+| Ordinary matches | 231 | 232 |
+| Separate call-entry matches | 32 | 35 |
+| Separately seeded stateful calls | 0 | 1 |
+| Other uncompared / flagged | 16 / 7 | 16 / 7 |
+| Typed compilations | 116 | 118 |
+
+Across all 789 rows the selected ordinals, argument hashes, signatures
+and direct and nested call sets matched. Both sides retained 690
+historical pins. Only the number of calls to chemistry's `channel`
+varied (1,847 and 1,871). Logs matched. All 26 whole programs still
+declined. Automatic execution passed 1,595 checks and the interpreter
+passed 1,594 on both sides (CE-3226).
+
+No flag changed between sides. Compared with the previous investigation,
+the baseline also flagged `observedOrder` at invocation 21, Dormand-Prince
+5(4) with 16 steps. The interpreter gave 4.790000626817823 and JavaScript
+gave 4.790050552986543, the documented precision case in CE-3252.
+The four generator flags, `subPoint` and `floorKey` remain.
+
+Direct edges between declines fell from 217 to 215 (155 callers,
+133 callees, 287 leaves). Including nested calls, 259 edges fell to
+256 (161 callers, 157 callees, 281 leaves). Of 206 distinct diagnostic
+suffixes, 37 occur in several programs. Pattern fields without a
+settled type affect 13 calls in six programs, including ten leaves.
+Dynamic dictionary reads affect 12 in four, including eight leaves.
+These counts overlap through callees and give no guaranteed gains.
+
+`simpleGraph` and `Graph` remain closed compilations outside ordinary
+comparison. No first decline reports an unsupported boxed value or
+a list of declared records. Seven reports in six programs still cite
+a function value, including the two scalers, `multiplicative`,
+`counted`, `orthogonal` and `kde` as leaves.

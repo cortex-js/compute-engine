@@ -71,6 +71,7 @@ import {
 import {
   argsOf,
   entryOf,
+  holdsFunction,
   isRecord,
   lengthValues,
   mapDirectArgs,
@@ -332,6 +333,10 @@ export function admits(
     const m = nothingRefusal(p);
     if (m !== undefined) return m;
   }
+  if (p.types.some(holdsFunction)) {
+    const m = functionFieldRefusal(p);
+    if (m !== undefined) return m;
+  }
   if (entry.tuple === true && profile.syntax.retTuple === undefined)
     return { head: 'Tuple', cause: 'a `Tuple` of elements of several shapes' };
   if (!profile.recursion) {
@@ -386,6 +391,45 @@ function nothingRefusal(p: Program): Refusal | undefined {
     if (m !== undefined) return m;
   }
   return undefined;
+}
+
+/** The operators that read a record with a function in a field, or a list of
+ *  them, without giving the field to anything else. */
+const FUNCTION_FIELD_READS = new Set(['field', 'field.len', 'elem', 'at']);
+
+/**
+ * A record with a field that names a function (`IRType.engine`, `functions`)
+ * holds no value of the engine there: it is an element of a list, a field, a
+ * value that a branch, a loop or a call of a user function moves, or the
+ * operand of a read. Any other use of it, and a result of the entry, refuses.
+ */
+function functionFieldRefusal(p: Program): Refusal | undefined {
+  const entry = entryOf(p);
+  const held = (v: V) => holdsFunction(p.types[v]);
+  const refusal: Refusal = {
+    cause:
+      'a record with a function in a field, other than to read its fields or to give it to a user function',
+  };
+  const walk = (r: Region): Refusal | undefined => {
+    for (const i of r.body) {
+      if (
+        i.k === 'op' &&
+        !FUNCTION_FIELD_READS.has(i.op) &&
+        i.args.some(held)
+      )
+        return refusal;
+      for (const x of regionsOf(i)) {
+        const m = walk(x);
+        if (m !== undefined) return m;
+      }
+    }
+    return undefined;
+  };
+  for (const f of p.functions) {
+    const m = walk(f.body);
+    if (m !== undefined) return m;
+  }
+  return entry.body.yields.some(held) ? refusal : undefined;
 }
 
 /**

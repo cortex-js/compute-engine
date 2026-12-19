@@ -170,6 +170,73 @@ argument of a check was computed twice without them. `circuits-and-control` call
 compiled functions, because `IntegerString` with a width does not compile
 (CE-3398).
 
+## Measured again, December 18, 2026
+
+Same machine and script, at `eb9fedd8b02a790df0f64ca93efe1c06708120d3`, in a
+worktree with no uncommitted work. The machine was loaded when the run started
+(load average 23 on 18 cores) and not at its end (5), so the times of the first
+programs are less sure than the others.
+
+| Measure | December 17 | December 18 |
+| --- | --- | --- |
+| Functions that compile, as called | 222 of 733 | 285 of 733 |
+| Part of the interpreter time that they cover | 34.7% | 38.1% |
+| Median gain of the functions that were timed | 15,300 | 14,700 |
+| Time of the 26 programs, interpreted | 131.7 s | 130.4 s |
+
+64 functions compile that declined on December 17. 32 of them take an object,
+among them the heaps, the trie, the deque and the cache of `data-structures`, the heap and
+the union-find of `graph-algorithms`, the cursor of `text-and-data`. The script
+gives a verdict for these and no time, because the program may have changed the
+object since the call. Among the 32 others: `verlet` and `observedOrder` of
+`ode-solvers`, `crr` of `quantitative-finance`, `maxFlow`, `dijkstra` and
+`floydWarshall` of `graph-algorithms`, `forwardSub`, `backSub` and `lowerSolve`
+of `linear-algebra`, `sorSweep` and `cooFromDense` of `sparse-matrices`, `ks2`
+of `statistics`, and `dwtStep` of `signal-processing`.
+
+One function that compiled declines, `partialTrace` of `quantum-computing`: its
+slowest call is another one than on December 17.
+
+The work of this day on lists that the compiled code does not need to build
+(ROADMAP CE-3498) does not show in the times: for the 127 functions that
+compile on both days with the same call, the median of the compiled time is
+the same (ratio 0.99). The lists of these programs are short. One function is
+much faster, `thetaMethod` of `pde-and-structures` (0.036 ms, now 0.006 ms);
+the change that did it was not looked for.
+
+The values that differ:
+
+- The two `lcg` return zeros after the first number (CE-3500). On December 17
+  they returned other numbers (CE-3234).
+- `mtInit` and `mtFirst` throw `incompatible-type`, as
+  `docs/COMPILATION-MODEL.md` says for a `NaN` stored in an `array<integer>`.
+- Three absent results are `null` in place of `undefined` (`raySphere`,
+  `lookup`, `floorKey`).
+- `observedOrder` gives 4.79005, and the interpreter 4.79000. The function
+  takes the logarithm of a ratio of two errors, and the smaller error is
+  1.4e-11 on a value near 0.37: the rounding of a double shows at the fifth
+  digit, and the interpreter computes with 21 digits. The check of the program
+  allows 0.25.
+
+What stops the other functions, by part of the interpreter time of the 26
+programs. The functions that decline hold 61.9% of it.
+
+| Cause | Part | Functions |
+| --- | --- | --- |
+| A `for` loop whose value is read (`compileNode` of `monkey-interpreter`) | 9.9% | 1 |
+| A function passed or stored as a value, or read from a field of a record | 7.4% | 29 |
+| A value that is a variant, or a local of a variant or record type | 7.1% | 43 |
+| An operator with no compiled form (`ReplaceAll` 7, `Eigenvalues` 3, `RuntimeError` 3, …) | 6.1% | 27 |
+| A field of an object that the compiler does not read | 5.9% | 26 |
+| An array as the result, or an array of expressions | 3.5% | 16 |
+| A recursive call with a record parameter or result (`fftRadix2`) | 3.5% | 4 |
+| A list parameter with no element type | 2.7% | 39 |
+
+In the programs, `outer` of `optimization` declares its parameters
+`list<real>`. With `list`, the type of the product of two elements is now a
+number or a list, because a list with no element type can hold lists, and the
+function declined.
+
 ## Limits
 
 - One call of each function was measured, the slowest.

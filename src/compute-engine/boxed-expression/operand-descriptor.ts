@@ -48,7 +48,10 @@ import {
 } from './function-literal.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { declaredBinderNamesOf } from './binding-sites.js';
-import { isAssignedParameter } from './declared-local.js';
+import {
+  isAssignedParameter,
+  isOpenIterationVariable,
+} from './declared-local.js';
 import { recordedCaseBody } from './match-case-types.js';
 import {
   isCapturedValuelessSymbol,
@@ -473,7 +476,7 @@ function structureOfExpression(
         node.local = true;
         if (def._fixedInitializationType === true) node.settledLocal = true;
       } else if (isAssignedParameter(def)) node.assignedParameter = true;
-      else if (def._fixedInitializationType) node.settledLocal = true;
+      else if (isOpenIterationVariable(def)) node.settledLocal = true;
       if (isFunctionLiteralParameter(def)) node.parameter = true;
       if (isRestParameterDef(def)) node.restParameter = true;
       if (isFreeSymbol(op)) node.free = true;

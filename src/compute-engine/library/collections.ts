@@ -1191,6 +1191,56 @@ const AT_SIGNATURE = parseType(
   '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown'
 );
 
+// A selector at a later dimension cannot make a set indexable.
+const AT_SELECTION_SIGNATURE = parseType(
+  '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>|function|set)+) -> unknown'
+);
+
+const SELECTION_SOURCE = parseType('indexed_collection | set');
+const BOOLEAN_PREDICATE = parseType('(any) any -> boolean');
+
+/** A predicate and a set both preserve the selected dimension. */
+export function isFilterSelectorType(t: Type): boolean {
+  if (typeof t === 'string') return t === 'function' || t === 'set';
+  if (t.kind === 'union') return t.types.every(isFilterSelectorType);
+  return isSubtype(t, 'function') || isSubtype(t, SET_SHAPE_TYPE);
+}
+
+function mayFilter(t: Type): boolean {
+  return typeof t === 'object' && t.kind === 'union'
+    ? t.types.some(isFilterSelectorType)
+    : isFilterSelectorType(t);
+}
+
+/** A set arrives here as a value, once, before the predicate is built.
+ * Delegate traversal, effects and the kind of the result to Filter. */
+function filterSelection(
+  ce: ComputeEngine,
+  source: Expression,
+  selector: Expression
+): Expression {
+  if (
+    isDictionary(source) ||
+    source.type.matches('dictionary') ||
+    source.type.matches('tuple') ||
+    isArrayType(source.type.type)
+  )
+    return ce.typeError(SELECTION_SOURCE, source.type, source);
+  if (isFunction(selector, 'Function')) {
+    const shape = describeOperand(selector).structureOf?.();
+    const element = collectionElementType(source.type.type);
+    if (shape?.kind === 'function-literal' && isIdentityLiteral(shape) &&
+        element && element !== 'never' && provablyDisjoint(element, 'boolean'))
+      return ce.typeError(BOOLEAN_PREDICATE, selector.type, selector);
+  }
+  const predicate = isSubtype(selector.type.type, SET_SHAPE_TYPE)
+    ? libraryFunction<Expression>(ce, 'Function', [
+        libraryFunction<Expression>(ce, 'Element', [ce.symbol('_'), selector]),
+      ])
+    : selector;
+  return libraryFunction(ce, 'Filter', [source, predicate]);
+}
+
 // True when `expr`'s type is a *union* with at least one member compatible with
 // an indexable base — a broadcast-aware inference such as `integer |
 // vector<3>` (from `2·h(3,4)-1` with `h` a list-returning lambda), or a declared
@@ -8064,6 +8114,7 @@ function elementRequirementOfAt(
   const [xs, index] = ops;
   if (isRingConstant(xs)) return undefined;
   const indexType = index.type.type;
+  if (mayFilter(indexType)) return undefined;
   // The index kind selects the arm when it is provable: a numeric index or a
   // gather/mask reads an indexed collection, a string key reads a keyed one.
   // Otherwise (a symbolic index whose kind is still open) both arms are
@@ -19757,7 +19808,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   At: {
     examples: ['[10, 20, 30][2]', '[10, 20, 30][-1]'],
     description: [
-      'Access an element of an indexed collection.',
+      'Read an element by index or select elements with a predicate or set.',
+      'A unary boolean function keeps the elements for which it returns True. A set keeps its members in input order, including duplicates. Both use Filter on sequences, strings and sets. A tuple, dictionary or record accepts neither selector.',
+      'In Epsil, `xs[_ > 2]` tests each element. An explicit At call introduces no placeholder scope.',
       'If the index is negative, it is counted from the end.',
       'Multiple indices can be provided to access nested collections (e.g., matrices): each index reads the value that the index before it selected. After a collection of indices, the next indices read each selected element, so `[[1, 2], [3, 4], [5, 6]][2..3, 1]` is the column `[3, 5]`.',
       'If the index is a finite collection of booleans, returns the elements where the mask is True (a mask is a filter over the positions up to the shorter of the mask and the collection; a `Missing` or `NaN` member keeps nothing).',
@@ -19773,7 +19826,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // base` pins. A collection-typed declaration here would refuse the
     // deferred bases at the boxing validation seam.
     signature:
-      '(value: any, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown',
+      '(value: any, index: (number|string|character|boolean|indexed_collection<any>|function|set)+) -> unknown',
     // `At` accepts absence into any position (base or index) and absorbs it at
     // runtime (§3.A/§3.C): declared `handle`, stripping ALL positions. This
     // subsumes the P1 operator-local carve-out — the general `missingStrip`
@@ -19849,11 +19902,31 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           context.engine._typeResolver
         );
 
+      // The same variable can supply an integer or a set. No single
+      // result shape follows until the selector is known.
+      const selecting = ops[1] && isFilterSelectorType(ops[1].type);
+      if (ops[1] && !selecting && mayFilter(ops[1].type))
+        return context.engine.type('unknown');
+      if (selecting && ops.length === 2) {
+        const source = ops[0].type;
+        if (
+          isSubtype(source, 'tuple') ||
+          isSubtype(source, DICTIONARY_SHAPE_TYPE) ||
+          isArrayType(source) ||
+          (context.engine.strict &&
+            provablyDisjoint(source, SET_SHAPE_TYPE) &&
+            atRefusesBase(ops[0], context.engine))
+        )
+          return context.engine.type('error');
+        return BoxedType.forResult(filterResultType(source), context.engine._typeResolver);
+      }
+
       // A base that the canonical handler refuses (`atRefusesBase`). The
       // handler refuses it only when the engine is strict.
       if (
         ops.length >= 2 &&
         context.engine.strict &&
+        !(selecting && !provablyDisjoint(ops[0].type, SET_SHAPE_TYPE)) &&
         atRefusesBase(ops[0], context.engine)
       )
         return context.engine.type('error');
@@ -20231,15 +20304,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // an indexed collection too), and the index is not a string.
           if (
             i + 1 < ops.length &&
-            isGatherIndex(ops[i]) &&
-            !isSubtype(ops[i].type, 'string') &&
-            (isArrayType(current.type) ||
-              isSubtype(current.type, INDEXED_COLLECTION_OR_TUPLE_TYPE))
+            (isFilterSelectorType(ops[i].type) ||
+              (isGatherIndex(ops[i]) &&
+                !isSubtype(ops[i].type, 'string') &&
+                (isArrayType(current.type) ||
+                  isSubtype(current.type, INDEXED_COLLECTION_OR_TUPLE_TYPE))))
           ) {
             // The element of the selected list, read with the next indices.
             const element = collectionElementType(type) ?? 'any';
             const rest = chained(describeType(element, false), i + 1);
             if (rest === 'error') return 'error';
+            if (isSubtype(type, SET_SHAPE_TYPE))
+              return { kind: 'set', elements: rest };
             return { kind: 'list', elements: rest } as ListType;
           }
           const children = [current, ops[i]];
@@ -20289,10 +20365,44 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `handle`/`missingStrip: 'all'`, so validation strips a `missing` arm
       // from every position (§3.B): a `Missing`/`T | missing` base or index is
       // admitted, its absence carried by the (absorbing) evaluate handler.
+      if (ops.length === 2 && ops[1].isValid && isFilterSelectorType(ops[1].type.type)) {
+        const source = ops[0].type.type;
+        // Filter accepts dictionaries, while selectors do not. Defer the
+        // choice when a parameter could still supply a dictionary. A call
+        // producing a predicate must run once before Filter sees its result.
+        if (
+          isSubtype(source, DICTIONARY_SHAPE_TYPE) ||
+          isSubtype(source, 'tuple') ||
+          isArrayType(source) ||
+          ((isSymbol(ops[1]) || isFunction(ops[1], 'Function')) &&
+            ops[1].type.matches('function') &&
+            isSubtype(source, SELECTION_SOURCE))
+        )
+          return filterSelection(ce, ops[0], ops[1]);
+      }
+
+      // A deferred selector must still be a predicate, even when there
+      // are no rows. Check the element type in Filter once the row is known.
+      let selection = false;
+      for (let i = 1; i < ops.length; i++) {
+        const op = ops[i];
+        if (isNumber(op)) continue;
+        const type = op.type.type;
+        if (!mayFilter(type)) continue;
+        selection = true;
+        if (!op.type.matches('function')) continue;
+        const arity = callbackArityError(op, 'Filter', PER_ELEMENT_SUPPLY);
+        const result = functionResult(op.type.type);
+        if (arity || (result && provablyDisjoint(result, 'boolean'))) {
+          const patched = [...ops];
+          patched[i] = arity ?? ce.typeError(BOOLEAN_PREDICATE, op.type, op);
+          return ce._fn('At', patched);
+        }
+      }
       const adjusted = validateArguments(
         ce,
         ops,
-        AT_SIGNATURE,
+        selection ? AT_SELECTION_SIGNATURE : AT_SIGNATURE,
         false,
         false,
         () => true
@@ -20310,6 +20420,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (!adjusted && !refusesIndex) return ce._fn('At', ops);
 
       const patched = [...(adjusted ?? ops)];
+      // A set can be filtered but cannot be read by position.
+      if (selection && mayFilter(ops[1].type.type) &&
+          isSubtype(ops[0].type.type, SET_SHAPE_TYPE))
+        patched[0] = ops[0];
       if (refusesIndex) {
         for (let i = 1; i < ops.length; i++) {
           if (patched[i].isValid && isInertOpaqueHead(ops[i]))
@@ -20472,10 +20586,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             return t === undefined ? undefined : collectionElementType(t);
           };
           const cells: Expression[] = [];
+          const budget = { used: 0, max: ce.maxCollectionSize };
+          const filtersRows = ops.slice(next).some((op) =>
+            isFilterSelectorType(op.type.type)
+          );
           for (const p of picked) {
             const v = read(p, next, elementReadType);
             if (v === undefined || isFunction(v, 'Error')) return v;
-            cells.push(v);
+            cells.push(v.isLazyCollection && filtersRows
+              ? listedElement(ce, v, budget, true, true)
+              : v);
           }
           return ce._fn('List', cells);
         };
@@ -20536,6 +20656,25 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               index,
               readType()
             );
+
+          if (!isNumber(opAtIndex) && isFilterSelectorType(opAtIndex.type.type)) {
+            if (isSymbol(opAtIndex) && !opAtIndex.type.matches('function') &&
+                !isSubtype(opAtIndex.type.type, SET_SHAPE_TYPE))
+              return undefined;
+            if (isSymbol(expr) && !expr.isCollection &&
+                !provablyDisjoint(expr.type.type, DICTIONARY_SHAPE_TYPE))
+              return undefined;
+            const filtered = filterSelection(ce, expr, opAtIndex);
+            if (!filtered.isValid) return filtered.errors[0] ?? filtered;
+            if (index + 1 === ops.length) return filtered.evaluate();
+            // A comma descends into every retained row. Keep the map
+            // lazy even for an unbounded source.
+            const body = libraryFunction<Expression>(ce, 'At', [
+              ce.symbol('_'), ...ops.slice(index + 1),
+            ]);
+            const row = libraryFunction<Expression>(ce, 'Function', [body]);
+            return libraryFunction<Expression>(ce, 'Map', [row, filtered]).evaluate();
+          }
 
           // A string key, or a CHARACTER key read as its text: a character and
           // the one-character string with the same content are the same value,
@@ -28183,7 +28322,7 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * `isEqual` says they are equal. It answers `undefined` when no element
  * matches and some element is undecided: a pair of numbers, or an `isSame`
  * pair that is not `isSameValue()`, for which `isEqual` is undecided, or a
- * pair that is not two numbers or two strings. It answers `false`
+ * pair outside numbers, text and booleans. It answers `false`
  * otherwise.
  *
  * Here, the `isSame` test reads only the elements that have the hash of the
@@ -28250,7 +28389,11 @@ function indexedLiteralSetContains(
   // A string target is refuted by a string element that is not `isSame`,
   // and undecided against any other element. Any other target is undecided
   // against every element that is not `isSame`.
-  if (isString(target)) return index.hasNonString ? undefined : false;
+  if (isString(target) && !index.hasNonString) return false;
+  // Character/string equality can cross hash buckets.
+  if (isCharacter(target) || isString(target) ||
+      isSymbol(target, 'True') || isSymbol(target, 'False'))
+    return literalSetContains(expr.ops, target);
   return undefined;
 }
 
@@ -28390,8 +28533,12 @@ function literalSetContains(
       const eq = target.isEqual(op);
       if (eq === true) return true;
       if (eq !== false) indeterminate = true;
-    } else if (isString(target) && isString(op)) {
-      // Two distinct string literals (isSame was false): refuted
+    } else if ((isString(target) || isCharacter(target)) &&
+               (isString(op) || isCharacter(op))) {
+      if (target.string === op.string) return true;
+    } else if ((isSymbol(target, 'True') || isSymbol(target, 'False')) &&
+               (isSymbol(op, 'True') || isSymbol(op, 'False'))) {
+      // The two distinct boolean constants.
     } else {
       indeterminate = true;
     }

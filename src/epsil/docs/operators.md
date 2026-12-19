@@ -293,6 +293,30 @@ In an **operator-written** stage (`_^2`, `_ + 1`) it is the parameter of
 the function literal. In a **rule** pattern, `_` matches anything and
 `_x` names a capture.
 
+In a [selector](/epsil/reference/collections/#selecting-elements), a compound
+test binds its own `_`. In the next example the first `_` is the list
+and the second is one element.
+
+```epsil-live
+[1, 2, 3, 4] |> _[_ > 2]
+// ➔ [3, 4]
+```
+
+A lone `_` in brackets still takes the piped value when a pipe binds it,
+even inside a call. Outside a pipe, `flags[_]` keeps the true elements
+of a boolean collection. Write `flags[x => x]` for that test inside a pipe.
+
+```epsil-live
+2 |> abs([-4, -9][_])
+// ➔ 9
+```
+
+An explicit `At` call introduces no placeholder scope. In
+`xs |> At(_, length(_))` both slots refer to the list. To read its last
+element with brackets, write `xs |> x => x[length(x)]`. Earlier versions
+also accepted `xs |> _[length(_)]` for this purpose. Now the inner
+expression is a predicate and a length is not a boolean.
+
 A pipe hands a function stage exactly **one** value, so a stage that declares more
 than one parameter is a `pipe-stage-arity` error rather than a partial
 application — a leftover function is never what a pipeline was written to

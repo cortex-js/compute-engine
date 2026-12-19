@@ -296,18 +296,31 @@ function leak(m: model) { (m.force(2), m) }
 function relay(m: model) { sample(m, 3) }`
     );
     const m = run('model("spring", x => -x)');
-    for (const name of ['identityModel', 'fieldOnly', 'leak', 'relay'])
+    for (const name of ['identityModel', 'fieldOnly', 'leak'])
       expect(() => compile(ce.function(name, [m]), options)).toThrow();
     const call = ce.function('Tuple', [ce.function('sample', [m, ce.One]), m]);
     expect(() => compile(call, options)).toThrow();
+    // A user function can pass the record on (CE-3496.4).
+    const relay = ce.function('relay', [m]);
+    expect(relay.evaluate().re).toBe(-3);
+    expect(compile(relay, options).run!()).toBe(-3);
   });
 
-  test('a mutable capture, a draw, an annotation and a wrong arity decline', () => {
+  test('an annotated parameter compiles (CE-3496.4)', () => {
+    const { ce, run } = program(model);
+    const call = ce.function('sample', [
+      run('model("spring", (x: real) => -x)'),
+      ce.number(2.5),
+    ]);
+    expect(call.evaluate().re).toBe(-2.5);
+    expect(compile(call, options).run!()).toBe(-2.5);
+  });
+
+  test('a mutable capture, a draw and a wrong arity decline', () => {
     const { ce, run } = program(model + 'let gain = 2');
     for (const f of [
       'x => gain*x',
       'x => random()',
-      '(x: real) => -x',
       '(x,t) => -x',
     ]) {
       const call = ce.function('sample', [

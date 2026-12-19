@@ -1,13 +1,6 @@
 ## [Unreleased]
 
-- **A Document host that samples one point at a time can get `callSiteTypes`
-  for an argument that reads a field axis** (CE-3076). Set the new option
-  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
-  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
-  gave no type for the parameter of `f`. With the option, it gives
-  `tuple<real, real, real>`. In a formula row, an argument stays without a type
-  when one of its axes is declared as a list or is not declared. In a field
-  definition, each axis is a `real`. The default is unchanged.
+### New Features
 
 - **Epsil: a destructuring assignment can write elements and fields**
   (CE-3140). `(a[1], a[2]) := (a[2], a[1])` swaps two elements of a list or
@@ -107,6 +100,52 @@
   host, is now solved too, with either setting. These solutions are slower than
   compiled ones.
 
+- **JavaScript can draw random pairs for a simulation.** A local
+  list of pairs drawn over one range consumes both draws per step
+  at the declaration. Later reads reuse the same samples.
+
+- **JavaScript can grow a ring buffer in a compiled call.** A procedure
+  can copy the occupied cells in logical order into a fresh
+  `array<number>` field. Other references to the old array keep its
+  original cells.
+
+- **JavaScript can compile a function that reads a name of its caller.** In
+  `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
+  `c`, and the call previously declined. The literal can read locals and
+  parameters, and it can call user functions.
+
+- **JavaScript can compile a call through a parameter of a function type.** For
+  example, `function slope(g: (real) -> real, x: real) { (g(x + 1) - g(x)) }`
+  compiles in `slope(t => t * t, 3)`. The literal can annotate its parameters.
+  Inside a user function the argument can also be the name of a function, as in
+  `slope(sin, x)` or `solve(decay, 0, 1)`.
+
+- **JavaScript can compile more local functions.** A function such as
+  `let score = (i, j) => if a[i] == b[j] { 1 } else { -1 }` can read lists,
+  strings and tuples of the code around it, and locals that change between two
+  calls. It can also be written `function score(i, j) { … }`, passed to another
+  function, and called by another local function.
+
+- **JavaScript can compile a list of records that hold different functions.**
+  For example, `map(c => c.rate(x), channels)` compiles when `channels` is
+  `[channel(x => 0.5 * x, 1), channel(x => x^2, 2)]` and `channel` is a
+  constructor function that stores its first argument in the field `rate`.
+  Each function can read only its parameters and constants. The field can have a
+  signature as its type, and a user function can pass the record on.
+
+### Resolved Issues
+
+- **In a Document, a value row that only names an input with no stated type is
+  read as that input again** (CE-3520). With the rows `c = a` and
+  `d = c + c^2`, the type of `d` was
+  `list<list<any> | number | tuple> | number | tuple` in 0.228.0. It is now
+  `number`, as in 0.227.0 and as for `d = a + a^2`.
+
+- **The options `symbolic` and `inputs` apply to a function that the expression
+  names and does not call.** With `let gain: real = 2` and
+  `function scaleBy(x) { x * gain }`, `compile()` of `sum(map(scaleBy, [1, 2, 3]))`
+  with `symbolic: ['gain']` used the stored value and gave `12` for `gain = 5`.
+  It now gives `30`.
 
 ## 0.228.0 _2026-12-18_
 
@@ -162,6 +201,15 @@
   comprehension with one unfiltered `Range` clause, the bounds use the outer
   scope and the index binds only in the element expression.
 
+- **A Document host that samples one point at a time can get `callSiteTypes`
+  for an argument that reads a field axis** (CE-3076). Set the new option
+  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
+  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
+  gave no type for the parameter of `f`. With the option, it gives
+  `tuple<real, real, real>`. In a formula row, an argument stays without a type
+  when one of its axes is declared as a list or is not declared. In a field
+  definition, each axis is a `real`. The default is unchanged.
+
 ### Performance
 
 - **Compiled JavaScript builds fewer temporary lists** (CE-3498).
@@ -172,6 +220,11 @@
   `max(xs) - min(xs)` runs one loop instead of two.
 
 ### Behavior Changes
+
+- **Epsil brackets accept predicates and sets.** `[3, 4, 3][set(3, 5)]` keeps
+  both threes. In `xs |> _[_ > 2]` the inner `_` denotes one element. To read
+  the last element, change `xs |> _[length(_)]` to `xs |> x => x[length(x)]`. A
+  lone slot in `2 |> xs[_]` still takes the piped index.
 
 - **Epsil pipes accept replacement rules.** `x^2 + 2x + 1 |> x -> 1` now gives
   `4`. Earlier versions reported a wrong-arrow error. Write `=>` for a function

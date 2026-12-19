@@ -1,6 +1,9 @@
 import { factsOf } from '../common/type/facts.js';
 import { isLibraryOperator, libraryFn } from './library-shadowing.js';
-import { isAssignedParameter } from './boxed-expression/declared-local.js';
+import {
+  isAssignedParameter,
+  isOpenIterationVariable,
+} from './boxed-expression/declared-local.js';
 import {
   widenAll,
   broadcastCellType,
@@ -4418,8 +4421,9 @@ export type PossiblyCollectionTypedOptions = {
  * list (`blockLocalTypeMayHoldList`)? A `Block` creates such a binding for a
  * `let` or for an assignment that introduces a local (`_blockLocal`).
  *
- * An iteration variable can also have its type fixed to `unknown` by
- * the collection that supplies its values (`canonicalLoopLike`).
+ * An iteration variable whose type is fixed to `unknown` by the collection
+ * that supplies its values is read as such a local too
+ * (`isOpenIterationVariable`, set by `canonicalLoopLike`).
  * A parameter of a function literal that the body assigns, with no type
  * annotation, is read as such a local too (`isAssignedParameter`): its type
  * is `unknown` for good (the canonical `Function`, `function-utils.ts`), and
@@ -4432,7 +4436,7 @@ export function isTopTypedBlockLocal(expr: Expression): boolean {
   if (!isSymbol(expr)) return false;
   const def = expr.valueDefinition;
   if (def === undefined) return false;
-  if (def._blockLocal === true || def._fixedInitializationType)
+  if (def._blockLocal === true || isOpenIterationVariable(def))
     return blockLocalTypeMayHoldList(
       expr.type.type,
       def._fixedInitializationType === true

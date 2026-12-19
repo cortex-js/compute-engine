@@ -3824,7 +3824,13 @@ class Walker {
             this.localLiterals.has(name) ||
             name === this.selfName ||
             this.isFunctionValued(name) ||
-            (start === 0 ? acceptsCallableAt(def, i) : acceptsCallable(def))
+            // At also takes ordinary indices in every selector position.
+            // An unresolved local index (e.g. histogram[c]) gives no
+            // evidence of invocation. Project predicates identified by
+            // their local type as well as the bindings checked above.
+            (start !== 0 ? acceptsCallable(def)
+              : head === 'At' ? i > 0 && isCallableType(op.type.type)
+              : acceptsCallableAt(def, i))
           ))
       )
         continue;

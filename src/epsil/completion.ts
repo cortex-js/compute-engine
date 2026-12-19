@@ -809,6 +809,10 @@ export function epsilCompletions(
     callables?: readonly Callable[]
   ): { snippet?: string } => {
     if (called || passed || required === undefined) return {};
+    if (path && operator(path.nodes[path.nodes.length - 2]) === 'At' &&
+        path.indices[path.indices.length - 1] > 0 &&
+        callables?.some((arm) => arm.result === 'boolean' && arm.params.length === 1))
+      return {};
     let fields: readonly Parameter[] | undefined = required;
     if (piped) {
       const topic =
@@ -3047,6 +3051,13 @@ function expectedTypeAt(context: Context, k: number): string | undefined {
   const index = context.indices[k];
   const head = operator(parent);
 
+  if (head === 'At' && index > 0) {
+    const source = index === 1 ? staticTypeOf(context, operand(parent, 1)) : undefined;
+    const element = source && collectionElementType(source);
+    const param = element ? typeToString(element) : 'unknown';
+    return `number | string | character | boolean | indexed_collection | set | ((${param}) any -> boolean)`;
+  }
+
   if (head === 'Pipe') {
     if (index !== 1) return undefined;
     const left = staticTypeOf(context, operand(parent, 1));
@@ -4455,7 +4466,7 @@ function admittedTypeAt(
       effects: 'any',
     };
   else if (
-    ['KeyValuePair', 'List', 'Assign', 'Program', '', 'If', 'Element'].includes(
+    ['At', 'KeyValuePair', 'List', 'Assign', 'Program', '', 'If', 'Element'].includes(
       head
     ) ||
     GRAMMAR_CONSTRUCTS.has(head)

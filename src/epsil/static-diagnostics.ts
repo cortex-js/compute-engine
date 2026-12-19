@@ -2399,6 +2399,15 @@ function canonicalizationDiagnostics(
           call: located.call,
           boxedError: firstTwin(error),
         });
+        if (
+          (code === 'callback-arity' || code === 'incompatible-type') &&
+          operator(located.call ?? statement) === 'At' &&
+          (frame?.name === 'Filter' || code === 'callback-arity' ||
+            diagnostic.args?.[0]?.includes('-> boolean'))
+        )
+          notes.push({
+            message: 'A selector takes one element and returns a boolean. Use `xs |> f` to map a function over the elements.',
+          });
         const firstDeclaration =
           code === 'variable-redeclaration'
             ? declarationRefusalSite(firstTwin(error))

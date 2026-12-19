@@ -302,8 +302,8 @@ export function withVarsValuesHidden<T>(
 
 /**
  * The value definitions, each with its name, that the occurrences of the
- * names `names` read in `expr`, in the bodies of the functions that `expr` calls and in the values
- * of the names that it reads. A node and a definition are visited once. The
+ * names `names` read in `expr`, in the bodies of the functions that `expr`
+ * calls or names and in the values of the names that it reads. A node and a definition are visited once. The
  * value of a name of `names` is not followed, unless it is a function
  * literal: the compilation does not read it.
  */
@@ -357,6 +357,12 @@ function reachedInputDefinitions(
         )._resolutionScope?.() === undefined;
       if (local) continue;
       if (names.has(e.symbol)) namesRead?.add(e.symbol);
+      // A function named as an operand (`Map(f, L)`): the code can call it.
+      const f = e.operatorDefinition;
+      if (f !== undefined && !seen.has(f)) {
+        seen.add(f);
+        push(f._lambdaLiteral);
+      }
       // The definition that the occurrence reads, which is not its own for a
       // name that had none when it was boxed (`_readDefinition()`).
       const read = (

@@ -279,7 +279,7 @@ export function protocolLowering(cx: Lowering, javascript: boolean) {
     // The stores of the record of compiled code of the function literals
     // among the arguments, after the last one (CE-1988).
     const stores = cx.recordStores();
-    const values = args.map((op, i) => {
+    const lowerArgument = (op: Expression, i: number): V => {
       if (i === 0) return self;
       // A function value at a parameter of no stated type or of type
       // `any`, which the implementation passes on (`held()` of
@@ -369,7 +369,13 @@ export function protocolLowering(cx: Lowering, javascript: boolean) {
         );
       if (captured !== undefined) cx.b.captures.add(captured);
       return v;
-    });
+    };
+    // A function literal reads its captures after the other arguments, which
+    // can write them, as in `call()` of `lower-functions.ts`.
+    const first = args.map((op, i) =>
+      cx.readsLate(op) ? undefined : lowerArgument(op, i)
+    );
+    const values = args.map((op, i) => first[i] ?? lowerArgument(op, i));
     stores();
     return { call: ce._fn(member, args) as Fn, binding, values };
   };

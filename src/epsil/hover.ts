@@ -1,3 +1,4 @@
+import { isSelectorSlot } from './selector-syntax.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
@@ -223,6 +224,16 @@ export function epsilHover(
   const at = nameAt(ce, source, offset, options);
   if (at === undefined) return null;
   const { range, written, group, ast } = at;
+
+  if (at.name === '_' && isSelectorSlot(ast, range[0]))
+    return {
+      range,
+      name: '_',
+      kind: 'variable',
+      detail: 'Element of the collection',
+      description: ['The predicate runs on each element. A true result keeps that element.'],
+      reference: 'https://epsil.dev/reference/collections/#at',
+    };
 
   if (group?.kind === 'import') return importHover(ce, at, group, options);
 

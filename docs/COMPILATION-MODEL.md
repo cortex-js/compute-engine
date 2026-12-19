@@ -21,7 +21,9 @@ when it compiles. A difference that this list does not name is a defect.
   The RK4 weights sum to 1 exactly. A double dot product with a vector
   of ones can leave a residual of −1.1102230246251565e−16 after
   subtracting 1. Testing that residual for equality to zero can give
-  order 0 in place of 4.
+  order 0 in place of 4. An observed order is a quotient of two errors
+  near the rounding of a double: for Dormand–Prince compiled code gives
+  4.79005 and the interpreter 4.79000.
 - A value where the interpreter stops at `ce.iterationLimit`. With no
   `iterationBudget`, a compiled `Loop` counts no passes and gives its value
   where the interpreter throws `iteration-limit-exceeded` (see "A limit on
@@ -615,7 +617,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   at `D = [1, 2, 3]` gives `[3, 0.4613875814927787]`; the interpreter gives
   `(3, 0.9834569781146947)`. Its `Map` is a lazy view and `Length` draws
   nothing, where the compiled `Map` builds every element. The result carries
-  the warning `seeded-draw-order`. A `Comprehension` with an effect declines.
+  the warning `seeded-draw-order`. An inline comprehension of draws declines.
 - `javascript` (crafted: the host changes a setting after the compilation),
   `hostSum` a function of the host: the code passes `hostSum(1..6)` a `List`
   when `ce.maxCollectionSize` was at least 6 at the compilation; the
@@ -2232,6 +2234,14 @@ where the interpreter has one. A matrix as the source, multiple sources
 and other targets decline.
 
 ### Lists of numeric tuples
+
+On JavaScript, a local declaration such as
+`let pairs = [(random(), random()) for k in 1..n]` draws twice per
+iteration at the declaration, even if the list is never read (CE-3190).
+The local must stay unchanged after the declaration. The range must
+have no effects and the comprehension must have no guard. An inline
+comprehension of draws can be lazy and still declines. Seeded code
+retains the `seeded-draw-order` warning.
 
 JavaScript follows transparent aliases of a list and its tuple element for
 a local written whole and for a function result. The list has a variable
@@ -4398,46 +4408,69 @@ defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
 
 On JavaScript, a user function can call a parameter directly when the
-argument identifies a function literal or a named user function
-with an inferred signature. A named callback must be
-supplied at the entry. A free function name passed as an argument inside
-a user function is a capture and declines. For example,
-`function invoke(f, x) { f(x) }` accepts
-`invoke(t => t*t, 3)`. The callback takes one unannotated name per argument
-and can read those parameters, system definitions and the numeric
-constants described below. An explicit
-result annotation or a signature on the receiving parameter declines.
+argument identifies a function literal, a user function or a library
+function. For example, `function invoke(f, x) { f(x) }` accepts
+`invoke(t => t*t, 3)`, `invoke(h, 3)` for a function `h` of the program, and
+`invoke(sin, 3)`, also when the call is in a user function. A call through the
+parameter of a function given by its name is a call of that function: its
+signature and its default values are those of a direct call. It can read a
+variable of the program that the compiled program does not assign. A function
+that reads or writes an assigned variable declines at such a call. A literal can read its parameters, system
+definitions and the numeric constants described below, and can call user
+functions. A literal with an explicit result annotation declines.
 Arguments are evaluated once, in order, even unused ones. Passing
 a callback through another such parameter preserves its identity. Calls
 with different callbacks specialize separately. A callback chosen at run
-time, a variable holding a function, or a callback that captures a local
-declines.
+time, or a variable holding a function, declines.
+
+The receiving parameter can have a function type, and a literal can annotate
+its parameters (CE-3496). In `function slope(g: (real) -> real, x: real)`, the
+call `g(x)` needs an argument that is a `real`. Where both the parameter and
+the literal state a type, the narrower one applies. A call whose argument is
+not proved to have that type declines, because the interpreter gives an
+`incompatible-type` error: `(integer) -> real` called at 2.5. A number type of
+the result is not checked, as in the interpreter. An argument that is not a
+known function declines.
+
+A callback written as a literal can also read the locals and the parameters
+of the code around it, its captures (CE-3496). In
+`function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the call passes
+`c` to the copy of `bisect` made for this literal, as an argument after its
+own. The code holds no function value. A capture has any type that a
+parameter of no stated type takes. It is read after every argument of the call
+is evaluated, so `invoke(t => t + d, do { d = 10; c })` reads the new `d`. Two
+calls with one literal whose captures have the same types call the same copy;
+each other literal makes a copy of the function that receives it. A name is the
+one of the place where the literal is written, also where the function that
+receives it has a local of that name. These decline:
+
+- a callback that assigns a capture, or a program that writes in place a list
+  that a callback reads (`xs[1] = 5`, with `t => t + xs[1]`);
+- a callback that reads a variable of the program that is not a constant;
+- a recursive function that passes itself a callback that holds the one it
+  received (`w(t => f(t) + n, n - 1)` in `w(f, n)`): each level would be
+  another function.
 
 For a single list of real or integer elements, `Map` can use such a
 parameter as a pure unary callback. The list expression sees the
 caller's bindings. Each callback sees its own argument and its defining
-scope. A typed callback parameter, an impure body or an unknown callback
-still declines.
+scope. An impure body or an unknown callback still declines.
 
-A direct call of a local helper in JavaScript can use the same lowering
-as `Apply`. The block must initialize the helper once with a pure literal
-with plain parameters and no result annotation. Every use must call it
-with the right number of arguments. In addition to parameters and system
-names, the body can read numeric scalar or vector parameters of the
-enclosing function. Earlier locals in the same block must be real or
-integer scalars written only at declaration. For example, with
-`let offset = n + 1` and `let shift = x => x + offset`, the comprehension
-`[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
-caller's bindings. The body sees the bindings at the declaration.
+A local function of a block follows the same rule (CE-3496): `let f = x => …`,
+or a `function f(x) { … }` inside a function, that no other statement writes.
+It can be called, given to a user function, given to `map`, and called by
+another local function. Each call reads the captures at that call, so in
+`let d = 1; let f = t => t + d; d = 5; f(1)` the value is 6. A name is the one
+of the block that declares the function: in
+`let size = t; let f = x => size * x; [f(size) for size in 1..3]`, the body
+reads the `size` of the block and the argument reads the index. These decline:
 
-Inside the helper, a sequence of simple local declarations with pure
-initializers can precede a pure result. Each initializer sees the earlier
-bindings. A nested literal such as the predicate in `count(s, v => v <= t)`
-introduces its own plain parameters only within its body. The capture
-rules still apply to `t` if it comes from outside the helper.
-For a comprehension with one unfiltered `Range` clause, the compiler
-checks the bounds in the outer scope. Only the element expression
-sees the new index.
+- a local function that calls itself, or that assigns a name of the code
+  around it;
+- one declared with a type, a result annotation or a default value;
+- one read as a value (`let g = f`), or given to a function of the host;
+- one that reads a list that the block writes in place, or a variable of the
+  program that is not a constant.
 
 When a function joins comprehensions that call local helpers, the
 inferred result can be `list<unknown>`. JavaScript can return numeric
@@ -4445,18 +4478,45 @@ rows if lowering proves their element types. This does not prove that
 the rows have equal lengths, as a matrix operation may require.
 
 JavaScript also accepts an already constructed nominal record passed
-directly to a user function at a typed parameter. A field declared
-`function` can hold a pure function literal with unannotated parameters
-and no result annotation. It may read its parameters, system definitions
+to a user function, alone or in a list. A field of the type `function`, or of
+a signature type, can hold a pure function literal with no result annotation.
+It may read its parameters, system definitions
 and the same stored numeric constants as a callback passed directly.
-Each use of the record parameter must select a statically named field.
 Each function field must be called directly at its stated arity.
 For example, `function sample(m: model, x) { m.force(x) }` can use a
 record with `force` equal to `q => -2*q`. The caller evaluates the
 arguments once in order. Its locals cannot shadow the callback's bindings.
-A record input supplied at run time, a copy of the record and a read of
+A record input supplied at run time and a read of
 the function as a value still decline. This case gives no JavaScript
 representation to a function that leaves the compiled call.
+
+A program can also make such a record with a constructor function, as
+in `function channel(g: (real) -> real, k: integer) { {g, k} }`. The record
+can be held in a local, given to and returned by a user function,
+and put in a list. In a list written as a literal, such as
+`[channel(x => x + 1, 1), channel(x => x^2, 2)]`, each record can hold another
+function: the code stores the index of the function, and a call
+(`map(c => c.g(u), channels)`, `channels[j].g(u)`) is a branch on that index.
+The arguments are evaluated once. These decline:
+
+- a function that reads a name of the code around it, that calls a user
+  function, or that binds a name other than its parameters
+  (`x => { let t = 2 * x; t * t }`, `x => sum(map(i => i * x, 1..3))`), and
+  one given by its name (`channel(sin, 1)`);
+- a function field read other than as the head of a call, two such records
+  compared, and one given to a function of the host or returned to the host;
+- functions whose results have two shapes, or that take another number of
+  arguments than the call gives;
+- more than 16 different functions in one field of a list, because each call
+  holds the body of every one, and calls in the arguments of other ones
+  (`c.g(c.g(x))`) with more than 256 branches in all;
+- two lists of different functions in the arms of a conditional.
+
+A list that a variable of the program holds is read when the code is compiled,
+as any list that the program does not assign (`symbolDeps` names the variable).
+
+With an index out of range (`channels[3].g(u)` of two records), the operand is
+absent and the value is unspecified: it can be the one of the last function.
 
 A callback may read a finite real number stored in a constant such as
 `const gain = 2` in `invoke(x => gain * x, 3)`. The lexical occurrence
@@ -6221,8 +6281,20 @@ or inequality through a conditional or helper return. Passing it to
 a host function, returning the list and writing the field decline.
 
 Array cells can change through the shared array reference.
-Replacing the array field, using a computed property, passing a host
-object or returning the object from the entry function declines.
+An assignment statement can replace an `array<number>` field with
+a fresh `ArrayFrom` of a numeric list. An alias of the original array
+still refers to that array. Assigning another object's array directly,
+using a computed property, passing a host object or returning the
+object from the entry function declines.
+
+A ring buffer can copy its cells before replacing the field. A local
+comprehension with one unguarded range can read a boxed numeric cell
+at each position if the next statement consumes that local as the
+source of the replacement or as the first operand of a `ListJoin`
+that supplies it. The other operands must be safe to evaluate without
+changing the source. A straight-line index helper can read fields and
+array lengths. A write in the helper, an intervening statement or a
+later use of the local prevents this optimization.
 Objects in containers, callbacks and parallel loops also decline.
 Other targets still decline object construction and mutation.
 

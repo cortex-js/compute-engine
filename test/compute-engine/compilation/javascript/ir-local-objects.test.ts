@@ -468,3 +468,99 @@ describe('a character list on a direct object argument', () => {
     expect(pos.run!({})).toBe(5);
   });
 });
+
+describe('copying a ring before replacing its storage', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const program = executeEpsil(engine, `
+    type Ring = object{cells: array<number>, front: integer, n: integer}
+    function ring() { Ring(cells: arrayFrom([3,4,1,2], "number"), front: 3, n: 4) }
+    function slot(d: Ring, i: integer) {
+      (d.front + i - 2) % length(d.cells) + 1
+    }
+    function grow(d: Ring) {
+      let xs = [d.cells[slot(d, i)] for i in 1..d.n]
+      d.cells = arrayFrom([...xs, ...repeat(0, d.n)], "number")
+      d.front = 1
+    }
+    function typedGrow(d: Ring) {
+      let xs: list<number> = [d.cells[slot(d, i)] for i in 1..d.n]
+      d.cells = arrayFrom([...xs, ...repeat(0, d.n)], "number")
+      d.front = 1
+    }
+    function push(d: Ring, x: number) {
+      if d.n == length(d.cells) { grow(d) }
+      d.n = d.n + 1
+      d.cells[slot(d, d.n)] = x
+    }
+    function contents(d: Ring) { listFrom(d.cells) }
+    function oldCells(d: Ring) {
+      let old = d.cells
+      grow(d)
+      listFrom(old)
+    }
+    function nextIndex(d: Ring, i: integer) { d.front = i; i }
+    function changesIndex(d: Ring) {
+      let xs = [d.cells[nextIndex(d, i)] for i in 1..d.n]
+      d.cells = arrayFrom(xs, "number")
+    }
+    function delayed(d: Ring) {
+      let xs = [d.cells[i] for i in 1..d.n]
+      d.cells[1] = 0
+      d.cells = arrayFrom(xs, "number")
+    }
+    function reused(d: Ring) {
+      let xs = [d.cells[i] for i in 1..d.n]
+      d.cells = arrayFrom(xs, "number")
+      d.cells[1] = 0
+      sum(xs)
+    }
+    function share(d: Ring, other: Ring) { d.cells = other.cells }
+  `);
+  const fresh = () => engine.function('ring', []).evaluate();
+
+  test.each([false, true])('grows only when full, folding %s', (constantFold) => {
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const options = { fallback: false, constantFold };
+    const a = fresh();
+    const b = fresh();
+    const push = (x: typeof a) => engine.function('push', [x, engine.number(7)]);
+    const code = compile(push(a), options);
+    const read = compile(engine.function('contents', [a]), options);
+    expect(read.run!({})).toEqual([3, 4, 1, 2]);
+    for (let i = 0; i < 6; i++) {
+      expect(push(b).evaluate().isSame(engine.Nothing)).toBe(true);
+      expect(code.run!({})).toBeNaN();
+      expect(read.run!({})).toEqual(
+        [...engine.function('contents', [b]).evaluate().each()].map((x) => x.re)
+      );
+    }
+    const d = fresh();
+    const old = compile(engine.function('oldCells', [d]), options);
+    expect(old.run!({})).toEqual([3, 4, 1, 2]);
+    expect(engine.function('contents', [d]).evaluate().json).toEqual([
+      'List', 1, 2, 3, 4, 0, 0, 0, 0,
+    ]);
+  });
+
+  test.each([false, true])('CE-2726 typed copy, folding %s', (constantFold) => {
+    const d = fresh();
+    const grow = engine.function('typedGrow', [d]);
+    compile(grow, { fallback: false, constantFold }).run!({});
+    expect(engine.function('contents', [d]).evaluate().json).toEqual([
+      'List', 1, 2, 3, 4, 0, 0, 0, 0,
+    ]);
+  });
+
+  test.each(['changesIndex', 'delayed', 'reused', 'share'])(
+    'declines %s without changing the ring',
+    (name) => {
+      const d = fresh();
+      const call = engine.function(name, name === 'share' ? [d, fresh()] : [d]);
+      expect(() => compile(call, { fallback: false })).toThrow(/Could not compile/);
+      expect(engine.function('contents', [d]).evaluate().json).toEqual([
+        'List', 3, 4, 1, 2,
+      ]);
+    }
+  );
+});

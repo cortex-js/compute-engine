@@ -192,3 +192,22 @@ export function markAssignedParameter(def: object): void {
 export function isAssignedParameter(def: object): boolean {
   return ASSIGNED_PARAMETERS.has(def);
 }
+
+/** The variables that `markOpenIterationVariable()` recorded. */
+const OPEN_ITERATION_VARIABLES = new WeakSet<object>();
+registerDefinitionSideTable(OPEN_ITERATION_VARIABLES);
+
+/** Record that `def` is the index of a comprehension or a loop over a
+ * collection of unknown element type. Its type is `unknown` for good, and
+ * the collection can give it a list. `_fixedInitializationType` alone does
+ * not say this: a value row of a Document has that flag too, and a row of
+ * type `unknown` is read as a free symbol (`c = a`). */
+export function markOpenIterationVariable(def: object): void {
+  beforeDefinitionWrite(def);
+  OPEN_ITERATION_VARIABLES.add(def);
+}
+
+/** Whether `markOpenIterationVariable()` recorded `def`. */
+export function isOpenIterationVariable(def: object): boolean {
+  return OPEN_ITERATION_VARIABLES.has(def);
+}

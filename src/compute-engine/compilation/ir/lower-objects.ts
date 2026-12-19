@@ -258,7 +258,7 @@ export function objectLowering(
     return b.op('chars.join', [xs, indexes], scalarType('string'));
   };
 
-  const store = (e: Fn): V => {
+  const store = (e: Fn, want: boolean): V => {
     const target = e.ops[0];
     if (
       !javascript ||
@@ -279,6 +279,22 @@ export function objectLowering(
     const name = target.ops[1].string;
     const layout = type(v).object;
     const field = layout?.fields[layout.names.indexOf(name)];
+    // A fresh boxed array replaces the field. Existing aliases still
+    // refer to the old array. Keep the assignment in statement position.
+    if (
+      !want &&
+      field?.array?.type === 'number' &&
+      isFunction(e.op2, 'ArrayFrom') &&
+      cx.isLibrary(e.op2)
+    ) {
+      const x = cx.value(e.op2)!;
+      if (
+        type(x).array?.type !== 'number' ||
+        b.defs.get(x)?.op !== 'arr.from.list'
+      )
+        decline(e, 'an array field replacement without a fresh number array');
+      return b.op('obj.store.array', [v, b.constant(name, 'string'), x], field);
+    }
     if (!field || (field.lane !== 'integer' && field.lane !== 'real'))
       decline(e, 'a store outside a numeric field of an object');
     const x = cx.value(e.ops[1])!;

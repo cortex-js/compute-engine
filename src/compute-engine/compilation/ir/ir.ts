@@ -247,8 +247,14 @@ export type IRType = {
    *  shape `[]`; CE-1911): the index of a function expression in the
    *  lowering. Each value specializes the receiving function separately,
    *  also when held in a record field. Only a call can use the value
-   *  (`engineArgument()` and `callbackField()` of `lower.ts`). */
+   *  (`engineArgument()` and `closedLiteral()` of `lower.ts`). */
   readonly engine?: number;
+  /** A field of the lane `integer` that holds the index (`engine`) of one of
+   *  these functions, in increasing order: the records of a list whose
+   *  functions differ (`withFunctions()` of `lower-records.ts`; CE-3496).
+   *  Only a call reads it, as a branch on the index (`applyCall()` of
+   *  `lower.ts`). */
+  readonly functions?: readonly number[];
   /** A value of the lane `sum` (scalar or flat list; CE-2563, `README.md`, "Sum
    *  values"): the types of which its value is one, known only when the
    *  code runs. Two or more, in the order of `sumOf()`, each an arm that
@@ -274,7 +280,8 @@ export type SumKind =
   | `nominal:${string}`;
 
 export function sumArm(t: FieldType): SumKind | undefined {
-  if (t.opaque !== undefined || t.engine !== undefined) return undefined;
+  if (t.opaque !== undefined || t.engine !== undefined || holdsFunction(t))
+    return undefined;
   if (t.fields !== undefined) {
     if (
       !isRecord(t) ||
@@ -299,6 +306,14 @@ export function sumArm(t: FieldType): SumKind | undefined {
       : undefined;
   if (t.lane === 'real' || t.lane === 'integer') return 'number';
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
+}
+
+/** A record, or a list of records, with a field that names a function. */
+export function holdsFunction(t: FieldType): boolean {
+  return (t.fields ?? []).some(
+    (f) =>
+      f.engine !== undefined || f.functions !== undefined || holdsFunction(f)
+  );
 }
 
 /** Every possible value is a present positional tuple or flat list. */
@@ -1115,6 +1130,7 @@ export function sameFields(
       (x, k) =>
         m[k] === n[k] &&
         x.engine === g[k].engine &&
+        x.functions?.join() === g[k].functions?.join() &&
         (x.opaque || g[k].opaque
           ? sameOpaque(x, g[k], constants)
           : x.lane === g[k].lane &&
@@ -1453,6 +1469,8 @@ export function typeToString(
   if (t.constant !== undefined) return JSON.stringify(t.constant);
   if (t.array !== undefined) return `array<${t.array.cell}>`;
   if (t.engine !== undefined) return `function value ${t.engine}`;
+  if (t.functions !== undefined)
+    return `function values ${t.functions.join(', ')}`;
   if (t.lane === 'sum') {
     const arms = (t.arms ?? []).map((a) => typeToString(a, axis)).join(' | ');
     return t.shape.length === 0 ? arms : `list<${arms}>`;
