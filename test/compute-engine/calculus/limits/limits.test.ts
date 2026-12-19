@@ -600,6 +600,51 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
     expect(limit((x) => 1 + x ** 0.1, 0)).toBeCloseTo(1, 9);
   });
 
+  // Every double from 2^53 up is an even integer, so ⌊x⌋ is even on each
+  // sample there, and the samples near 1 come only from there.
+  test('CE-3515 an oscillation that only the samples above 2^53 hide gives NaN', () => {
+    expect(
+      ce
+        .parse(
+          '\\lim_{x\\to\\infty}(-1)^{\\lfloor x\\rfloor}(1+\\frac{1}{\\sqrt{x}})'
+        )
+        .N().re
+    ).toBeNaN();
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    const f = (x: number) => parity(x) * (1 + 1 / Math.sqrt(Math.abs(x)));
+    expect(limit(f, Infinity)).toBeNaN();
+    expect(limit(f, -Infinity, -1)).toBeNaN();
+    expect(
+      limit((x) => 1 + 0.1 * parity(x) + 1 / Math.sqrt(x), Infinity)
+    ).toBeNaN();
+    // A large error near x = 1 does not hide the oscillation.
+    expect(
+      limit((x) => parity(x) * (1 + 1000 / Math.sqrt(x)), Infinity)
+    ).toBeNaN();
+    expect(
+      limit((x) => 1 + 0.1 * parity(x) + 100 / Math.sqrt(x), Infinity)
+    ).toBeNaN();
+    expect(limit((x) => 1 + 1e-3 * parity(x) + 100 / x, Infinity)).toBeNaN();
+    expect(
+      limit((x) => x - Math.floor(x) + 1 / Math.sqrt(x), Infinity)
+    ).toBeNaN();
+  });
+
+  // The samples of `1 + x^(-1/5)` come within 1e-4 of 1 only above 2^53.
+  test('CE-3515 a slow power keeps its limit at ∞', () => {
+    expect(limit((x) => 1 + x ** -0.2, Infinity)).toBeCloseTo(1, 9);
+    expect(limit((x) => 1 + 10 * x ** -0.1, Infinity)).toBeCloseTo(1, 9);
+    // The error decreases by 1.9^4 at each sample near 2^53.
+    expect(limit((x) => (2 ** 60 / x) ** 4, Infinity)).toBe(0);
+    // A damped oscillation of ⌊x⌋ keeps its limit.
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    expect(limit((x) => 1 + (2 + parity(x)) * x ** -0.1, Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+    expect(limit((x) => 3 - (-x) ** -0.2, -Infinity, -1)).toBeCloseTo(3, 9);
+  });
+
   test('a function with a large scale keeps its limit', () => {
     expect(limit((x) => 2 ** 200 * x, 0)).toBe(0);
   });

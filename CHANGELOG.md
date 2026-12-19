@@ -95,6 +95,16 @@
 
 ### Resolved Issues
 
+- **A numeric limit at ∞ of a function of the parity of `x` is `NaN`**
+  (CE-3515). `ce.parse('\\lim_{x\\to\\infty}(-1)^{\\lfloor x\\rfloor}(1+\\frac{1}{\\sqrt{x}})').N()`
+  gave `1.0000000000000002`, but the function has no limit: every double from
+  2^53 up is an even integer, so the samples near 1 came only from there. A
+  limit at ∞ whose samples come near the estimate only above 2^53 now needs
+  the distance of its samples from the estimate not to drop at 2^53. A slow
+  power such as `1 + x^(-1/10)` keeps its limit. An oscillation that is small
+  next to a slow term is not seen yet: the limit of
+  `1 + 10^{-5}(-1)^{\lfloor x\rfloor} + x^{-1/4}` is still `1.00001` (CE-3575).
+
 - **`expand` reads the length, the maximum and the minimum of a list**
   (CE-3505). With `p(xs, t) = (t - length(xs)) * (t - 1)`,
   `expand(p([1, 2], x))` gave `x^2 - x - x * Length([1,2]) + Length([1,2])`,
