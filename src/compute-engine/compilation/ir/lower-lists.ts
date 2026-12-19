@@ -2362,12 +2362,24 @@ export function listLowering(
     if (e.nops === 0) decline(e, '`ListJoin` with no operand');
     const rows = rowsJoin(e);
     if (rows !== undefined) return rows;
-    const parts = e.ops.map((x) => {
-      if (!isTupleOrTupleUnionShapedType(x.type.type))
-        return source(cx.listOperand(x), true, false, expected);
+    let spliced = false;
+    const parts = e.ops.flatMap((x): readonly (Source | V)[] => {
+      if (!isTupleOrTupleUnionShapedType(x.type.type)) {
+        const s = source(cx.listOperand(x), true, false, expected);
+        // A literal of elements of two types is a record of them: each is
+        // an element of the join.
+        const elements =
+          typeof s === 'number' &&
+          type(s).lane === 'record' &&
+          !cx.tuples.has(s)
+            ? cx.knownElements.get(s)
+            : undefined;
+        spliced ||= elements !== undefined;
+        return elements ?? [s];
+      }
       const v = cx.value(x)!;
       if (cx.tuples.get(v) !== 0) decline(x, 'a tuple that is not one point');
-      return v;
+      return [v];
     });
     // A part whose element is a row of a run-time length (`chunks()`): the
     // row is made in the arm that reads it.
@@ -2382,11 +2394,16 @@ export function listLowering(
         e,
         '`ListJoin` of a string (the interpreter spreads its characters)'
       );
-    return joined(e, parts);
+    return joined(e, parts, spliced);
   };
 
-  /** Concatenate the lists and single elements in operand order. */
-  const joined = (e: Fn, parts: readonly (Source | V)[]): V => {
+  /** Concatenate the lists and single elements in operand order. With `sum`,
+   *  elements of two types (an integer and a list) make a list of sums. */
+  const joined = (
+    e: Fn,
+    parts: readonly (Source | V)[],
+    sum = false
+  ): V => {
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
     const ends: V[] = [];
@@ -2404,7 +2421,7 @@ export function listLowering(
           : x.at(j === 0 ? k : cx.apply(e, 'Subtract', [k, ends[j - 1]]));
       if (j === parts.length - 1) return read();
       const inside = cx.apply(e, 'Less', [k, ends[j]]);
-      return cx.branch(e, inside, read, () => at(k, j + 1), true)!;
+      return cx.branch(e, inside, read, () => at(k, j + 1), true, sum)!;
     };
     return built(e, ends[ends.length - 1], (k) => at(k, 0));
   };

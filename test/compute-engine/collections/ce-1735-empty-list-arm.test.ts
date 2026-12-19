@@ -124,3 +124,57 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
     ).toThrow(/an empty list/);
   });
 });
+
+// A list literal of elements of two types (`List(1, List())`) is a record
+// of its elements. Joined to a list of run-time length, its elements are
+// spliced in, and the result is a list of integers and lists (#638).
+describe('#638: lists that hold lists, with another list of run-time length', () => {
+  // The interpreter's value as nested arrays.
+  const plain = (json: unknown): unknown =>
+    Array.isArray(json) && json[0] === 'List' ? json.slice(1).map(plain) : json;
+  const evaluated = (json: unknown, n: number) =>
+    plain(
+      ce
+        .box(['ListFrom', json] as never)
+        .subs({ n })
+        .evaluate().json
+    );
+
+  const joins: [string, unknown][] = [
+    [
+      'Join(List(1, List()), Range(1, n))',
+      ['Join', ['List', 1, ['List']], RANGE],
+    ],
+    [
+      'Join(Range(1, n), List(1, List()))',
+      ['Join', RANGE, ['List', 1, ['List']]],
+    ],
+    [
+      'Join(List(1, List(2)), Range(1, n), List(List()))',
+      ['Join', ['List', 1, ['List', 2]], RANGE, ['List', ['List']]],
+    ],
+  ];
+  for (const [name, json] of joins)
+    test(`${name} is the interpreted list`, () => {
+      const f = compile(ce.box(json as never), strict);
+      expect(f.success).toBe(true);
+      for (const n of [0, 1, 3])
+        expect(f.run!({ n })).toEqual(evaluated(json, n));
+    });
+
+  // The literal of empty lists beside a parameter of rows is of rows.
+  const rows = [
+    'Apply',
+    [
+      'Function',
+      ['If', ['Less', 'n', 1], ['List', ['List'], ['List']], 'm'],
+      ['Typed', 'm', "'list<list<integer>>'"],
+    ],
+    ['List', ['List', 1], ['List', 2, 3]],
+  ];
+  test.each([0, 2])('If(n < 1, List(List(), List()), m) at n = %i', (n) => {
+    const f = compile(ce.box(rows as never), strict);
+    expect(f.success).toBe(true);
+    expect(f.run!({ n })).toEqual(evaluated(rows, n));
+  });
+});

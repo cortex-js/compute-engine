@@ -2614,7 +2614,10 @@ numbers, or all of points. On GLSL it declines (a build). `Join` of operands
 whose static types are lists is the same build (`Join(L, M)`, `Join(L, x)`,
 whose scalar the canonical form puts in a `List`); an operand of another type
 declines, since the interpreter's `Join` appends a tuple as one element, and of
-sets is a set, of strings a string.
+sets is a set, of strings a string. On `javascript`, an operand that is a list
+literal of elements of two types (`[1, []]`, a record of its elements) gives
+each element as one element of the build, whose elements are then sums
+(`join()` of `lower-lists.ts`, #638).
 
 On JavaScript, `Zeros`, `Ones`, `Fill`, `IdentityMatrix`, `ZeroMatrix` and
 `OnesMatrix` (`CONSTANT_MATRIX_HEADS`, `constantMatrix()` of

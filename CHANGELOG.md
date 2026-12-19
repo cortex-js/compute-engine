@@ -62,6 +62,32 @@
 
 ### Resolved Issues
 
+- **The `evaluate` of `expr.operatorDefinition` is typed with `inherited`**
+  (#716, #717, contributed by [enumeratio](https://github.com/enumeratio)). The
+  `options` of `ce.box(["Gamma", "x"]).operatorDefinition.evaluate` had no
+  `inherited` or `inheritedAsync`, so a handler typed from it could not read
+  `options.inherited` (#712) without a cast. They now have the type of
+  `EvaluateHandlerOptions`, as for a declared `evaluate`.
+
+- **`ReplaceAt` with an empty list as the replacement compiles to
+  JavaScript** (#638, #718, contributed by
+  [enumeratio](https://github.com/enumeratio)).
+  `ReplaceAt(List(1, 0, 0), 2, List())` and, with `L: list<integer>`,
+  `ReplaceAt(L, i, List())` were declined with "a replacement of unknown
+  representation". They now compile and give what `evaluate()` gives:
+  `[1, [], 0]` for the first.
+
+- **A list literal of elements of two types compiles beside a list of
+  run-time length on JavaScript** (#638, #719, contributed by
+  [enumeratio](https://github.com/enumeratio)).
+  `Join(List(1, List()), Range(1, n))` declined with "arms of two types" where
+  the interpreter's value at `n = 2` is `[1, [], 1, 2]`; the elements of the
+  literal are now elements of the join. An `If` with a literal of flat lists of
+  numbers of different lengths in one arm (`List(List(), List())`,
+  `List(List(1), List(2, 3))`) and a list of lists in the other (a
+  `list<list<integer>>` parameter) declined the same way, and now takes the
+  lists of the literal as rows.
+
 - **A function that copies a variable into a local follows a new declaration of
   the variable** (CE-3549). In a session, after `let x = 3` and
   `function g() { let a = x; a }`, a later program with `let x = [1, 2]`,

@@ -2164,6 +2164,14 @@ can be wider than the value: with `a, b: real`, a body that gives `[a, b]` or
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
 this choice, and `Join` can concatenate lists with compatible elements.
+The replacement list of such a `ReplaceAt` is a list literal or a list of no
+element: with `L = [1, 2, 3]`, `ReplaceAt(L, 2, [])` gives `[1, [], 3]` (#638).
+A replacement list of a run-time length (`Range(1, n)`) declines ("a
+replacement of unknown representation"). `Join` takes each element of a list
+literal of elements of two types as an element of the result:
+`Join([1, []], Range(1, n))` gives `[1, [], 1, 2]` at `n = 2` (#638). Such a
+literal nested in another (`[1, [2, []]]`) still declines ("arms of two
+types").
 An empty-seed fold that appends one such conditional per step compiles
 when the item is pure and independent of the accumulator. Building a
 deeper tree from the previous element still declines.
@@ -4948,7 +4956,12 @@ and so do GLSL and `interval-js`. A `[]` in one arm of a conditional whose other
 arm is a list of lists of numbers (`if n < 0 { [] } else { [[1], [2]] }`, an
 input of type `list<list<integer>>`, or a `Map` whose rows are lists) is a list
 of no row on `javascript` (CE-2569). A literal whose rows have different
-lengths (`[[1, 2], [3]]`) in the other arm still declines. The value is read as
+lengths (`[[1, 2], [3]]`) in the other arm still declines. A literal of flat
+lists of numbers of different lengths in one arm (`[[], []]`,
+`[[1], [2, 3]]`), where the other arm is such a list of lists (an input of type
+`list<list<integer>>`), gives its lists as the rows (#638); a literal of rows
+of one length (`[[1, 2], [3, 4]]`) in that arm still declines ("arms of two
+types"). The value is read as
 a list of lists of run-time length, so an operation on it as a matrix
 (`If(…) + 1`) declines. A function
 whose body is such a conditional, with a literal of rows of one length in the
