@@ -95,6 +95,13 @@
 
 ### Resolved Issues
 
+- **A tuple with a `filter` whose test is undecided holds the values of its
+  collections** (CE-3519). In Epsil,
+  `(map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q))` with `q` that
+  has no value gave the calls `(Map(…), Filter(…))`, and is now `([2,7], [])`
+  with the `undecided-predicate` warning, as the list literal of the same
+  elements gives.
+
 - **A host assignment of a lazy collection that reads the name it assigns
   ends** (CE-3509). After
   `ce.box(['Assign', 'v', ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, 'PositiveInfinity']]]).evaluate()`

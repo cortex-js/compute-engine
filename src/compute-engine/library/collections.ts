@@ -156,6 +156,7 @@ import {
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
+  failedWalkErrorSince,
   incompleteWalkCount,
   noteIncompleteWalk,
   noteUndecidedElement,
@@ -583,6 +584,31 @@ function listedRepeatElements(
   );
   takeBackIncompleteWalks(walks);
   return listed ?? elements;
+}
+
+/**
+ * The evaluated operands `ops` of a `Tuple`, with each finite lazy
+ * collection replaced by the list (or the set) of its elements, as a list
+ * literal does (`listedLiteralElements()`), or `undefined` when no operand
+ * is replaced.
+ *
+ * An operand whose walk misses elements stays a view, and an element that a
+ * `Filter` cannot decide is left out, as in a list literal (CE-3519). The
+ * incomplete walks of the listing are taken back, because otherwise the
+ * evaluator would discard the result of the handler. Unlike
+ * `listedRepeatElements()`, this keeps a walk that failed (a comprehension
+ * whose domain is an error value, `noteFailedWalk()`): the evaluator then
+ * gives its error as the value of the tuple, as it did before CE-3519.
+ */
+function listedTupleElements(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
+): Expression[] | undefined {
+  const walks = incompleteWalkCount();
+  const listed = listedLiteralElements(ce, ops, numericApproximation ?? false);
+  if (failedWalkErrorSince(walks) === undefined) takeBackIncompleteWalks(walks);
+  return listed;
 }
 
 /**
@@ -14951,16 +14977,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     //
     // A tuple literal is a value, as a list literal is: each operand that
     // evaluates to a finite lazy collection is replaced by the list (or the
-    // set) of its elements (`listedLiteralElements`). The operands arrive
+    // set) of its elements (`listedTupleElements`). The operands arrive
     // evaluated, because `Tuple` is not `lazy`. When no operand is listed,
     // the handler declines and the tuple is built from its evaluated
     // operands.
     evaluate: (ops, { engine, numericApproximation }) => {
-      const listed = listedLiteralElements(
-        engine,
-        ops,
-        numericApproximation ?? false
-      );
+      const listed = listedTupleElements(engine, ops, numericApproximation);
       return listed === undefined ? undefined : tupleOf(engine, listed);
     },
     eq: defaultCollectionEq,
