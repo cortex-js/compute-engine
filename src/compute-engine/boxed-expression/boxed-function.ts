@@ -3709,7 +3709,9 @@ export class BoxedFunction
   }
 
   toNumericValue(): [NumericValue, Expression] {
-    console.assert(this.isCanonical || this.isStructural);
+    // An invalid tree is not canonical (`.canonical` returns it as it is),
+    // and `Expand` and `Factor` read it.
+    console.assert(this.isCanonical || this.isStructural || !this.isValid);
 
     const ce = this.engine;
 

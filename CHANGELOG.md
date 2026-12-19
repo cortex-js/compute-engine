@@ -65,6 +65,15 @@
 
 ### Resolved Issues
 
+- **`Expand` and `Factor` of an expression that holds an error no longer
+  throw or print a failed assertion** (CE-3439). With
+  `c = If(0 < x, Error("bad"), 0)`, `Factor(2·(-c) + 2)` threw
+  `Not canonical`; it now gives `2(1 - c)`. `Expand(2·(x + c))` and
+  `Factor(2c + 2)` gave `2x + 2c` and `2(c + 1)` and printed
+  `Assertion failed` in the console; they give the same values and print
+  nothing. `Expand((x + c)/2)` and `Factor(-c - 1)` threw too, and now
+  give a value.
+
 - **After a program defines its own function `Multiply`, a product that the
   arithmetic methods build is the library product** (CE-3437). With
   `q = ce.parse("\\sqrt{2}x")` made before

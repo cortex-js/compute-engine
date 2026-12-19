@@ -2288,7 +2288,9 @@ export function reduceTransformerOperand(
 ): Expression {
   const resolved = reduceStructuralIndex(
     resolveBoundSymbols(
-      inlineLambdaApplications(reduceParseHeads(expr)),
+      inlineLambdaApplications(
+        reduceParseHeads(canonicalValidOperandsOfInvalidTree(expr))
+      ),
       protect
     )
   );
@@ -2313,6 +2315,55 @@ export function hasShieldableValue(
 }
 
 const EMPTY_NAME_SET: ReadonlySet<string> = new Set<string>();
+
+/** The operators of an invalid tree whose operands the arithmetic of the
+ * transformers reads (`canonicalValidOperandsOfInvalidTree()`). None of them
+ * has a scope of its own. */
+const ARITHMETIC_TREE_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+]);
+
+/**
+ * `expr`, with each valid operand of an invalid arithmetic node in its
+ * canonical form.
+ *
+ * `.canonical` returns an invalid tree as it is, with every node raw, so the
+ * operand of a lazy transformer (`Expand(2·(-2x + If(0 < x, Error("bad"),
+ * 0)))`) holds valid subtrees that are not canonical (`-2x`), and the
+ * arithmetic of the transformer asserts that a valid operand is canonical.
+ * The invalid nodes stay raw: the arithmetic keeps each one as written
+ * (`negateTerm()`). The walk goes down only through the operators of
+ * `ARITHMETIC_TREE_OPERATORS`: an operand of another operator is not read by
+ * the arithmetic, and a scoped operator canonicalizes its body in its own
+ * scope.
+ */
+function canonicalValidOperandsOfInvalidTree(expr: Expression): Expression {
+  if (
+    expr.isCanonical ||
+    expr.isStructural ||
+    expr.isValid ||
+    !isFunction(expr) ||
+    !ARITHMETIC_TREE_OPERATORS.has(expr.operator)
+  )
+    return expr;
+  let changed = false;
+  const ops = expr.ops.map((op) => {
+    const result = op.isValid
+      ? op.canonical
+      : canonicalValidOperandsOfInvalidTree(op);
+    if (result !== op) changed = true;
+    return result;
+  });
+  if (!changed) return expr;
+  return expr.engine._fn(expr.operator, ops, { canonical: false });
+}
 
 /**
  * The refusal of an absent operand of an expression transformer (`Expand`,

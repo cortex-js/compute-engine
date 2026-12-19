@@ -416,7 +416,9 @@ export class Product {
    * Otherwise, terms and their exponent are tallied.
    */
   mul(term: Expression, exp?: Rational, inversePower = false) {
-    console.assert(term.isCanonical || term.isStructural);
+    // An invalid tree is not canonical (`.canonical` returns it as it is),
+    // and `Expand` and `Factor` read it: it is a factor as written.
+    console.assert(term.isCanonical || term.isStructural || !term.isValid);
     if (this._hasMatrix === false && isMatrixFactor(term))
       this._hasMatrix = true;
     // Only a NUMBER LITERAL whose value is `NaN` makes the coefficient `NaN`.
@@ -1408,11 +1410,9 @@ export class Product {
 
     // If the coef is -1, negate the expression and reset the coef
     if (isNegativeOne) {
-      const result = termsAsExpression(
-        ce,
-        this._matrixContext,
-        groupedTerms
-      ).neg();
+      const result = negateTerm(
+        termsAsExpression(ce, this._matrixContext, groupedTerms)
+      );
       this.coefficient = ce._numericValue(-1);
       return result;
     }
@@ -3111,6 +3111,20 @@ export function canonicalMultiply(
 // shared with the serializer and `negateProduct`: see `sortProductOperands`
 // and `isTensorProductOperand` in `./order` (CORRECTNESS_FINDINGS P0-26).
 
+/**
+ * The negation of `x`, also when `x` is an invalid tree. `.canonical`
+ * returns an invalid tree as it is, so the operand that `Expand` and
+ * `Factor` read can hold one (`2·(x + If(0 < x, Error("bad"), 0))`), and
+ * `.neg()` refuses an expression that is not canonical. The negation of
+ * such a tree is `Negate(x)` as written: it stays invalid, as `x` is.
+ */
+export function negateTerm(x: Expression): Expression {
+  if (!isInvalidNonCanonical(x)) return x.neg();
+  // `-(-a)` is `a`, as `.neg()` gives for a valid tree.
+  if (isFunction(x, 'Negate') && isLibraryOperator(x, 'Negate')) return x.op1;
+  return x.engine._fn('Negate', [x], { canonical: false });
+}
+
 function unnegate(op: Expression): [Expression, sign: number] {
   let sign = 1;
   while (isFunction(op, 'Negate') && isLibraryOperator(op, 'Negate')) {
@@ -3145,9 +3159,9 @@ function expandProduct(
   const ce = lhs.engine;
 
   if (isFunction(lhs, 'Negate'))
-    return expandProduct(lhs.op1, rhs, matrixContext).neg();
+    return negateTerm(expandProduct(lhs.op1, rhs, matrixContext));
   if (isFunction(rhs, 'Negate'))
-    return expandProduct(lhs, rhs.op1, matrixContext).neg();
+    return negateTerm(expandProduct(lhs, rhs.op1, matrixContext));
 
   // In a product with a matrix, a quotient whose denominator can be a matrix
   // is kept as one factor: the quotient is element-wise, so `(A/g(x))·A` is
