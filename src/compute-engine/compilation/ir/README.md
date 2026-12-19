@@ -5834,11 +5834,25 @@ account for the other two. No other read can see an unwritten cell. Both
 assignments must have unused results, so the printer can apply the same numeric
 conversion as a real cell at each store.
 
-JavaScript passes a third argument to the maker at that allocation only. The
+JavaScript passes `true` as the third maker argument for direct output. The
 private path allocates a fresh ordinary array of the required length, fills it
 with the scan and returns it directly. A hook or budget selects the boxed path,
 which still copies the cells and charges the copy ticks. The IR retains the full
 copy for that path.
+
+`scanScratch()` recognizes private real work arrays in a named function
+called directly by a serial loop. A top-level fill and a complete scan
+must run in the same function. Through the end of the scan the only read
+of the array may be the preceding cell, even in nested regions. Later
+reads therefore see the current call's stores. A direct result list is
+never a work array.
+
+The JavaScript caller reserves a slot per eligible fill at each repeated
+call site before the loop. A reentrant call gets its own slots. The maker
+receives a slot as its fourth argument and can reuse its typed storage
+when the length matches. Every logical construction still checks for
+hooks and budgets and keeps its serial and object tracking. A call without
+slots allocates normally.
 
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`

@@ -6,12 +6,94 @@ The original comparison below used CE before it incorporated private zero
 fills. To reproduce those numbers with the historical compiler, use commit
 `8fb17f213`. For private zero fills alone use `4a8d8a541`. Commit `8561f1c38`
 also forwards shifted lists. Commit `c42e1cf78` carries previous stores
-in locals for private real arrays. Current `ce` and `--baseline` also
-write complete private scans directly into the returned ordinary list.
+in locals for private real arrays. Commit `420f826a5` writes complete
+private scans directly into the returned ordinary list. Current `ce`
+and `--baseline` also reuse private work buffers within one heat call.
 The `local` control still bypasses the engine's bookkeeping
 to estimate its cost. It shares the compiler's IR analysis. The historical
 `fuse` edit has been retired. All heat variants now use the compiler's
 forwarding, including `combined`.
+
+## Reuse within one call
+
+On 19 December 2026, compare `eb9d844d9` with the scratch change alone.
+Run `node benchmarks/pde/driver.mjs --baseline` in isolated checkouts,
+in the order parent, change, change, parent, change, parent, parent,
+change. Repeat with parent and change exchanged. Each series held the
+box lock. The one-minute load went from 9.2 to 6.9 and from 5.4 to 5.9
+on 18 cores. Both engines used the same Apple M5 Max, Node 26.13.0 and
+JavaScriptCore shell, binary64 inputs, three warmup rounds and nine
+measured rounds as below. Each time is the median of eight process medians
+in µs. Hand is from the runs of the change. Negative means less elapsed time.
+
+| Engine | Kernel | n | Parent | Reuse | Hand | Change | Reuse / hand |
+|---|---|---:|---:|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.5036 | 0.5212 | 0.1033 | +3.5% | 5.05× |
+| V8 | thomas | 256 | 1.899 | 1.912 | 1.532 | +0.7% | 1.25× |
+| V8 | thomas | 4097 | 24.42 | 24.4 | 24.52 | -0.1% | 0.99× |
+| V8 | thomas | 32768 | 180.8 | 178.9 | 194.3 | -1.1% | 0.92× |
+| V8 | thetaMethod | 21 | 4.61 | 3.278 | 0.9764 | -28.9% | 3.36× |
+| V8 | thetaMethod | 256 | 22.01 | 20.27 | 14.38 | -7.9% | 1.41× |
+| V8 | thetaMethod | 4097 | 292.2 | 300.4 | 235.5 | +2.8% | 1.28× |
+| V8 | thetaMethod | 32768 | 2304 | 2269 | 1831 | -1.5% | 1.24× |
+| JSC | thomas | 21 | 0.3271 | 0.3137 | 0.1091 | -4.1% | 2.88× |
+| JSC | thomas | 256 | 1.692 | 1.694 | 1.504 | +0.1% | 1.13× |
+| JSC | thomas | 4097 | 24.8 | 24.8 | 26.21 | +0.0% | 0.95× |
+| JSC | thomas | 32768 | 185.7 | 186.8 | 190 | +0.6% | 0.98× |
+| JSC | thetaMethod | 21 | 2.481 | 2.393 | 0.9814 | -3.5% | 2.44× |
+| JSC | thetaMethod | 256 | 20.31 | 18.83 | 13.36 | -7.3% | 1.41× |
+| JSC | thetaMethod | 4097 | 278.1 | 258.1 | 217.8 | -7.2% | 1.19× |
+| JSC | thetaMethod | 32768 | 2070 | 2020 | 1742 | -2.4% | 1.16× |
+
+For each call site in a serial loop, the caller supplies separate slots
+for completely overwritten private real arrays. The two forward scans
+in Thomas qualify. The solution list stays fresh. The ten heat steps
+now allocate two typed buffers instead of twenty at a fixed length.
+The maker still runs twenty times for those buffers, including its
+checks and logical construction. The storage dies with the loop.
+
+V8 heat took less time in all eight pairs at 21 and 256 points. At
+4097 points it took more time in six pairs. Standalone Thomas receives
+no slot and its printed code is unchanged, but it uses the changed
+maker. At 21 points it took about 18 ns more on V8 in the median
+and was slower in all eight pairs. The timing cannot isolate the cost
+of the extra maker argument and branch from code generation effects.
+
+### Allocation and clearing controls
+
+Run `node benchmarks/pde/driver.mjs --scratch` four times under the
+first lock after the paired comparison (load 6.9 to 5.4). The three
+heat controls wrap the same production makers. Fresh withholds the
+slot, Zero clears every previously allocated buffer before giving the
+slot to the maker, and Steps supplies the slot unmodified. Each time
+is the median of four process medians in µs. Compare within this table
+because the wrapper and the number of variants change the timing.
+
+| Engine | n | Fresh | Zero | Steps |
+|---|---:|---:|---:|---:|
+| V8 | 21 | 4.945 | 3.684 | 3.561 |
+| V8 | 256 | 22.69 | 20.83 | 20.44 |
+| V8 | 4097 | 317 | 311.5 | 300.9 |
+| V8 | 32768 | 2388 | 2382 | 2284 |
+| JSC | 21 | 2.587 | 2.573 | 2.554 |
+| JSC | 256 | 20.27 | 18.75 | 18.98 |
+| JSC | 4097 | 273.8 | 270 | 260.6 |
+| JSC | 32768 | 2020 | 2015 | 1990 |
+
+At 21 points on V8, reuse with clearing saves 1.26 µs and skipping
+the clear saves another 0.12 µs. On JSC both differences are small.
+The large-grid results depend on the comparison. In two earlier series
+against `688def762`, 32768-point JSC heat took 7.7% and 9.6% more time
+with reuse. The wrapped controls there favored reuse (1990 versus
+1930 µs). An intervening change removed zero additions from emitted
+index expressions. The measurements establish neither the cause of
+the reversal nor a size threshold. No engine or size cutoff is used.
+
+`CE_IR_CHECKS=1 node benchmarks/pde/driver.mjs --check` also fills
+reused storage with NaN between steps, checks two distinct work
+buffers over ten steps and checks for fresh slots on the next call.
+The residual, eigenmode, immutability and retained-result checks run
+for the controls too.
 
 ## Direct output from a complete scan
 

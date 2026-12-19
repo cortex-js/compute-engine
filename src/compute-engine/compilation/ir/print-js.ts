@@ -998,12 +998,11 @@ export const JS: Syntax = deepFreeze({
   retTuple: (values) => `return [${values.join(', ')}];`,
   record: recordResult,
   call: (fn, args) => `${fn}(${args.join(', ')})`,
-  fn: (name, params, _result, body) =>
-    [
-      `const ${name} = (${params.map((p) => p.name).join(', ')}) => {`,
-      ...body,
-      '};',
-    ].join('\n'),
+  fn: (name, params, _result, body, scratch) => {
+    const args = params.map((p) => p.name);
+    if (scratch) args.push('_scratch');
+    return [`const ${name} = (${args.join(', ')}) => {`, ...body, '};'].join('\n');
+  },
 });
 
 const bigint = (n: string): string => `BigInt(${n})`;
@@ -1363,7 +1362,8 @@ export function runtimeOf(
                   ce,
                   args[0],
                   args[1],
-                  args[2] === true
+                  args[2] === true,
+                  args[3] as Scratch | undefined
                 );
                 if (cells !== undefined) {
                   // No host can retain or mark this array stale. Other
@@ -1696,6 +1696,8 @@ export function arrayNote(ce: ComputeEngine): () => void {
   };
 }
 
+type Scratch = { cells?: Float64Array };
+
 /**
  * A private array needs only the fields read by arr.get, arr.set and
  * arr.len. Keep the engine's construction order and object tracking. Hooks
@@ -1705,7 +1707,8 @@ function privateRealCells(
   ce: ComputeEngine,
   fill: unknown,
   n: unknown,
-  output: boolean
+  output: boolean,
+  scratch?: Scratch
 ) {
   if (
     ce.arrayAllocation !== undefined ||
@@ -1723,7 +1726,14 @@ function privateRealCells(
   try {
     // scanOutput proves both the seed and every later write before
     // ListFrom. With hooks or a budget the boxed path still copies.
-    cells = output ? new Array<number>(n) : new Float64Array(n);
+    if (output) cells = new Array<number>(n);
+    // Keep the logical construction even on a hit. Only the backing
+    // store survives, and only until this invocation leaves the loop.
+    else if (scratch?.cells?.length === n) cells = scratch.cells;
+    else {
+      cells = new Float64Array(n);
+      if (scratch) scratch.cells = cells;
+    }
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     throw arrayConstructionError(arrayAllocationRefused(ce, n));
@@ -2389,8 +2399,12 @@ export function printJavaScript(
       ...syntax,
       cells: {
         sites: privateFills,
-        list: (fill, count, site) =>
-          `_SYS.arrays.make[${site}](${fill}, ${count}, true)`,
+        reserve: (name, count) =>
+          `const ${name} = [${Array(count).fill('{ cells: undefined }').join(', ')}];`,
+        make: (fill, count, site, slot) =>
+          slot === undefined
+            ? `_SYS.arrays.make[${site}](${fill}, ${count}, true)`
+            : `_SYS.arrays.make[${site}](${fill}, ${count}, false, _scratch?.[${slot}])`,
         number: (value) => `(+(${value}))`,
         finish: (array) =>
           `if (!('_store' in ${array})) return ${array}._cells;`,

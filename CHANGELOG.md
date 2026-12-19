@@ -16,6 +16,13 @@
   as `xs |> {count: length, total: sum}`. Taking a fixed prefix of a
   pure map before summing it can avoid building the entire mapped list.
 
+### Performance
+
+- **Compiled JavaScript can reuse work arrays between loop iterations.**
+  A function that overwrites a private real array in a complete scan can
+  reuse its storage when the length stays the same. Each call to the
+  enclosing function still gets its own buffers.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features

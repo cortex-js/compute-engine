@@ -2122,3 +2122,45 @@ export function scanOutput(
   }
   return undefined;
 }
+
+/** Private buffers of a function called directly in a serial loop.
+ *  Each top-level fill runs at most once per call. Its scan must finish
+ *  before any read other than the preceding cell in that scan. */
+export function scanScratch(
+  p: Program,
+  index: UseIndex,
+  sites: ReadonlySet<number>
+): Map<string, V[]> {
+  const repeated = new Set<string>();
+  for (const f of p.functions)
+    for (const i of f.body.body)
+      if (i.k === 'loop' && !i.parallel && !i.window)
+        for (const call of i.body.body)
+          if (call.k === 'call') repeated.add(call.fn);
+
+  const slots = new Map<string, V[]>();
+  for (const f of p.functions) {
+    if (!f.source || !repeated.has(f.name)) continue;
+    const output = scanOutput(f, index, sites)?.array;
+    const fills = new Set<V>();
+    // Count all reads through the end of the scan, including reads
+    // in nested regions. Later reads see only this call's stores.
+    const soleRead = new Map<V, V | null>();
+    const buffers: V[] = [];
+    const reads = (i: Instr) => {
+      if (i.k === 'op' && i.op === 'arr.get')
+        soleRead.set(i.args[0], soleRead.has(i.args[0]) ? null : i.out);
+      for (const r of regionsOf(i)) r.body.forEach(reads);
+    };
+    for (const i of f.body.body) {
+      if (i.k === 'op' && i.op === 'arr.from.fill') fills.add(i.out);
+      reads(i);
+      if (i.k !== 'loop') continue;
+      for (const { array, read } of cellRecurrences(i, f.body, index, sites))
+        if (fills.has(array) && array !== output && soleRead.get(array) === read)
+          buffers.push(array);
+    }
+    if (buffers.length) slots.set(f.name, buffers);
+  }
+  return slots;
+}

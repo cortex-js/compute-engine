@@ -1,10 +1,15 @@
 import { ComputeEngine, compile } from '../../src/compute-engine.ts';
 import { executeEpsil } from '../../src/epsil.ts';
-import { copyProbe, probe } from './probes.mjs';
+import { copyProbe, probe, scratchProbe } from './probes.mjs';
 import { localMaker, privateFills } from './local.mjs';
 
 function variant(kind, program, ce, sys, text) {
   if (kind === 'ce') return [sys, text];
+  if (['fresh', 'zero', 'steps', 'poison'].includes(kind)) {
+    if (text.match(/_scratch\?\.\[\d+\]/g)?.length !== 2)
+      throw Error('Expected two scratch slots');
+    return [scratchProbe(kind, sys), text];
+  }
   if (['copy', 'plainCopy', 'typed', 'index', 'ticks'].includes(kind))
     return [sys, copyProbe(kind, text)];
   const sites = privateFills(program);
@@ -35,6 +40,10 @@ export function run(source, mode, log) {
     if (mode === '--copies' || mode === '--check') {
       variants.push('copy', 'plainCopy', 'index', 'ticks');
       if (name === 'thetaMethod') variants.push('typed');
+    }
+    if (name === 'thetaMethod' && (mode === '--scratch' || mode === '--check')) {
+      variants.push('fresh', 'zero', 'steps');
+      if (mode === '--check') variants.push('poison');
     }
     kernels[name] = {};
     for (const kind of variants) {

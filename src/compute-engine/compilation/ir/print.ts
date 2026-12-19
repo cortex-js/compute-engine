@@ -22,6 +22,7 @@ import {
   regionsOf,
   sameShape,
   scanOutput,
+  scanScratch,
   useIndex,
   type IRFunction,
   type IRType,
@@ -114,7 +115,9 @@ export type Syntax = {
   /** Carry stores and return complete scans only for private allocations. */
   cells?: {
     sites: ReadonlySet<number>;
-    list(fill: string, count: string, site: string): string;
+    reserve(name: string, count: number): string;
+    /** A direct result list, or a work buffer in the given slot. */
+    make(fill: string, count: string, site: string, slot?: number): string;
     number(value: string): string;
     finish(array: string): string;
     guard(array: string, previous: string): string;
@@ -197,7 +200,8 @@ export type Syntax = {
     name: string,
     params: { name: string; type: IRType }[],
     result: IRType,
-    body: string[]
+    body: string[],
+    scratch?: boolean
   ): string;
 };
 
@@ -355,6 +359,12 @@ export function printProgram(
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
   let output: ReturnType<typeof scanOutput>;
+  const scratch =
+    syntax.cells && !wait
+      ? scanScratch(p, index, syntax.cells.sites)
+      : undefined;
+  const buffers = new Map<Instr, string>();
+  let slots: V[] | undefined;
   const previous = new Map<V, string>();
   const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
@@ -637,15 +647,23 @@ export function printProgram(
           ),
           type(i.out)
         );
-      case 'call':
-        return syntax.call(i.fn, i.args.map(use), i.args.map(type));
+      case 'call': {
+        const args = i.args.map(use);
+        const buffer = buffers.get(i);
+        if (buffer) args.push(buffer);
+        return syntax.call(i.fn, args, i.args.map(type));
+      }
       case 'op': {
-        if (output && i.op === 'arr.from.fill' && i.out === output.array)
-          return syntax.cells!.list(
-            use(i.args[0]),
-            use(i.args[1]),
-            use(i.args[2])
-          );
+        if (i.op === 'arr.from.fill') {
+          const slot = slots?.indexOf(i.out) ?? -1;
+          if (slot >= 0 || output?.array === i.out)
+            return syntax.cells!.make(
+              use(i.args[0]),
+              use(i.args[1]),
+              use(i.args[2]),
+              slot >= 0 ? slot : undefined
+            );
+        }
         if (output && i.op === 'arr.set' && i.args[0] === output.array)
           return spell(
             i.op,
@@ -863,6 +881,16 @@ export function printProgram(
         nested(i.else, i.outs.map(name), false, waiting, i.outs);
         line('}');
       } else if (i.k === 'loop') {
+        if (scratch?.size && !i.parallel && !i.window) {
+          for (const call of i.body.body) {
+            if (call.k !== 'call') continue;
+            const count = scratch.get(call.fn)?.length;
+            if (!count) continue;
+            const buffer = `${name(i.body.params[0])}_scratch${buffers.size}`;
+            line(syntax.cells!.reserve(buffer, count));
+            buffers.set(call, buffer);
+          }
+        }
         const cells = syntax.cells
           ? cellRecurrences(i, r, index, syntax.cells.sites)
           : [];
@@ -1102,6 +1130,7 @@ export function printProgram(
   };
 
   const returned = (f: IRFunction): string[] => {
+    slots = scratch?.get(f.name);
     output = syntax.cells && scanOutput(f, index, syntax.cells.sites);
     decided = cyclic?.has(f.name) ?? false;
     const ys = f.body.yields;
@@ -1161,7 +1190,13 @@ export function printProgram(
         type: type(v),
       }));
       if (wait === undefined)
-        return syntax.fn(f.name, params, f.results[0], returned(f));
+        return syntax.fn(
+          f.name,
+          params,
+          f.results[0],
+          returned(f),
+          scratch?.has(f.name)
+        );
       return [
         `const ${f.name}$async = async (${params.map((x) => x.name).join(', ')}) => {`,
         'try {',
