@@ -206,6 +206,7 @@ import {
   fieldAssignmentVerdict,
   fieldStoreRefusal,
   immutableCellAssignmentError,
+  isFilterSelectorType,
   objectLayoutOwnsField,
   objectFieldStoreTarget,
   storeObjectField,
@@ -18698,6 +18699,9 @@ function canonicalCellAssign(
   // The last position names one cell: a range or a list of indexes, which
   // a read takes, is `incompatible-type` here, as for a list variable.
   const ops = positions.map((p) => p.canonical);
+  for (const position of ops)
+    if (position.isValid && isFilterSelectorType(position.type.type))
+      return ce.typeError('integer', position.type, position);
   const last = ops[ops.length - 1];
   if (
     last.isValid &&

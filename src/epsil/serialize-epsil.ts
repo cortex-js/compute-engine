@@ -1,3 +1,4 @@
+import { needsAtCall, selectorBody } from './selector-syntax.js';
 import {
   operand,
   operands,
@@ -1027,6 +1028,9 @@ export function serializeEpsil(
       const indices = operands(expr).slice(1);
       if (base === null || indices.length === 0)
         return serializeGenericFunction(expr);
+      // A call introduces no selector scope. Rewriting At(_, _ > 2)
+      // with brackets would change the second slot to an element.
+      if (needsAtCall(expr)) return serializeGenericFunction(expr);
       // Parenthesize a base that is itself an operator expression, so the
       // postfix `[…]` binds to the whole thing.
       const baseBlock =
@@ -1039,7 +1043,7 @@ export function serializeEpsil(
           '[',
           fmt.separator(','),
           ']',
-          indices.map((x) => serializeExpression(x))
+          indices.map((x) => serializeExpression(selectorBody(x) ?? x))
         )
       );
     },

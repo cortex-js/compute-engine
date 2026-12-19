@@ -18,6 +18,18 @@ A dynamic stage reads its input first and uses the resulting value as the
 prepared target if the stage returns rules. Both paths use the same ordered
 replacement traversal and the same guard and wildcard semantics.
 
+## Predicate and set selectors
+
+Adjacent brackets lower to `At`. A free `_` inside a compound selector
+introduces a unary `Function` before lowering the enclosing pipe. An
+unadorned `_` does the same unless the pipe supplies it. An explicit
+`At` call introduces no binder. Preserve that distinction when formatting.
+
+A predicate on a known sequence or set lowers to `Filter`. A set selector
+evaluates once before the membership test is built. When the source or the
+selector is undecided, `At` dispatches on its value. A predicate or set
+retains one level for later comma selectors. These forms are reads only.
+
 ## Quantity literals
 
 In an expression, a number followed by horizontal space and a unit

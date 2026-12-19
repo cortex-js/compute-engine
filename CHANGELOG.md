@@ -123,6 +123,11 @@
 
 ### Behavior Changes
 
+- **Epsil brackets accept predicates and sets.** `[3, 4, 3][set(3, 5)]` keeps
+  both threes. In `xs |> _[_ > 2]` the inner `_` denotes one element. To read
+  the last element, change `xs |> _[length(_)]` to `xs |> x => x[length(x)]`. A
+  lone slot in `2 |> xs[_]` still takes the piped index.
+
 - **Epsil pipes accept replacement rules.** `x^2 + 2x + 1 |> x -> 1` now gives
   `4`. Earlier versions reported a wrong-arrow error. Write `=>` for a function
   stage. `[1, 2, 3] |> x -> x^2` now warns and returns the unchanged list. A

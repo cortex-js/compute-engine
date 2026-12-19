@@ -1,3 +1,4 @@
+import { selectorBody } from './selector-syntax.js';
 import { MathJsonExpression, MathJsonSymbol } from '../math-json/types.js';
 import {
   LITERAL_PARAM_PREFIX,
@@ -742,6 +743,9 @@ export class Parser {
    * With nested groups, `((a))`, the outer group is recorded last and wins.
    */
   private readonly parenthesizedSpans = new WeakMap<object, [number, number]>();
+  // A lone slot in brackets can take the topic of an enclosing stage.
+  private inPipeOperand = false;
+  private readonly pipeSlots = new WeakSet<object>();
   // A grouped name before an arrow may still turn out to be a rule stage.
   private pendingArrows?: Map<MathJsonExpression, MathJsonExpression>;
   private readonly pairArrows = new WeakMap<object, [number, number]>();
@@ -1351,11 +1355,32 @@ export class Parser {
       this.baseOffset + end,
     ];
 
-    if (Array.isArray(value))
+    if (Array.isArray(value)) {
+      // The parameter list can follow the body (Function(body, _)).
+      // An explicit parameter named _ owns its uses in brackets.
+      if (value[0] === 'Function' && value.length > 2 &&
+          value.slice(2).some((p) => symbol(p) === '_' ||
+            (operator(p) === 'Typed' && symbol(operand(p, 1)) === '_')))
+        restoreBoundSlots(value[1]);
+      if (value[0] === 'Loop' || value[0] === 'ParallelLoop' ||
+          value[0] === 'Comprehension' || value[0] === 'ParallelComprehension') {
+        // Each index binds its guard, later clauses and the body, but
+        // not the collection that supplies its values.
+        for (let i = 2; i < value.length; i++) {
+          const clause = nodeArgs(value[i]);
+          if (!clause || clause[0] !== 'Element' || symbol(clause[1]) !== '_')
+            continue;
+          for (const guard of clause.slice(3)) restoreBoundSlots(guard);
+          for (const later of value.slice(i + 1)) restoreBoundSlots(later);
+          restoreBoundSlots(value[1]);
+          break;
+        }
+      }
       return {
         fn: value as [MathJsonSymbol, ...MathJsonExpression[]],
         sourceOffsets,
       };
+    }
 
     if (typeof value === 'number')
       return { num: value.toString(), sourceOffsets };
@@ -8240,10 +8265,13 @@ export class Parser {
           ? new Map<MathJsonExpression, MathJsonExpression>()
           : undefined;
       if (pending) this.pendingArrows = pending;
+      const inPipe = this.inPipeOperand;
+      if (pending) this.inPipeOperand = true;
       let right =
         def.name === 'MapsTo'
           ? this.inLoopContext(0, () => this.parseExpression(rightMin))
           : this.parseExpression(rightMin);
+      this.inPipeOperand = inPipe;
       if (pending) this.pendingArrows = enclosing;
       if (right === null && this.diagnostics.length > reported) break;
       if (right === null) {
@@ -10266,9 +10294,44 @@ export class Parser {
           'warning'
         );
     return this.wrap(
-      ['At', base, ...values] as MathJsonExpression[],
+      ['At', base, ...values.map((v) => this.selector(v))],
       start,
       end
+    );
+  }
+
+  /** A bracket binds its own element before a surrounding pipe sees
+   * the expression. A lone slot in a stage still takes the whole topic.
+   * Only the unnumbered slot introduces this shorthand. */
+  private selector(value: MathJsonExpression): MathJsonExpression {
+    if (this.inPipeOperand && symbol(value) === '_') {
+      if (typeof value === 'object') this.pipeSlots.add(value);
+      return value;
+    }
+    const slots: { sym: string }[] = [];
+    let hasTopic = false;
+    if (operator(value) === 'Function') return value;
+    mentionsWildcard(value, undefined, (node) => {
+      if (typeof node === 'object' && 'sym' in node && node.sym === '_') {
+        if (this.pipeSlots.has(node)) hasTopic = true;
+        else slots.push(node);
+      }
+      return false;
+    });
+    if (slots.length === 0) return value;
+    const fn: MathJsonExpression[] = ['Function', value];
+    if (hasTopic) {
+      // In xs[_ > ys[_]] the inner slot can belong to a pipe. Name
+      // the element so the predicate leaves the topic free.
+      let name = 'selectorElement';
+      while (this.source.includes(name)) name += 'X';
+      for (const slot of slots) slot.sym = name;
+      fn.push(name);
+    }
+    return this.wrap(
+      fn,
+      this.localStart(value) ?? this.previousEnd(),
+      this.localEnd(value) ?? this.previousEnd()
     );
   }
 
@@ -12851,6 +12914,16 @@ function collectParamNames(p: MathJsonExpression, out: Set<string>): void {
   }
 }
 
+function restoreBoundSlots(node: MathJsonExpression): void {
+  const args = nodeArgs(node);
+  if (!args) return;
+  for (let i = 1; i < args.length; i++) {
+    if (args[0] === 'At' && i > 1)
+      args[i] = selectorBody(args[i]) ?? args[i];
+    restoreBoundSlots(args[i]);
+  }
+}
+
 /** Whether a node mentions a FREE shorthand-lambda placeholder — the bare
  * `_` or a positional `_1`…`_9` — in its operands. Heads are not inspected.
  * A nested `Function` literal is read as `freeAnonymousSlots` in
@@ -12866,14 +12939,15 @@ function collectParamNames(p: MathJsonExpression, out: Set<string>): void {
  * is not read: `[0 for _ in 1..2]` mentions no placeholder. */
 function mentionsWildcard(
   node: MathJsonExpression,
-  bound?: ReadonlySet<string>
+  bound?: ReadonlySet<string>,
+  accept?: (slot: MathJsonExpression) => boolean
 ): boolean {
   const s = symbol(node);
   if (s !== null)
     return (
       (s === '_' ||
         (s.length === 2 && s[0] === '_' && s[1] >= '1' && s[1] <= '9')) &&
-      !bound?.has(s)
+      !bound?.has(s) && (accept === undefined || accept(node))
     );
   const args = nodeArgs(node);
   if (args === undefined) return false;
@@ -12881,9 +12955,12 @@ function mentionsWildcard(
     if (args.length < 3) return false;
     const names = new Set(bound);
     for (let i = 2; i < args.length; i++) collectParamNames(args[i], names);
-    return mentionsWildcard(args[1], names);
+    return mentionsWildcard(args[1], names, accept);
   }
   const head = symbol(args[0]);
+  // A pipe stage inside a selector owns its call placeholders.
+  if (head === 'Pipe' && accept)
+    return mentionsWildcard(args[1], bound, accept);
   if (
     head === 'Loop' ||
     head === 'Comprehension' ||
@@ -12894,10 +12971,10 @@ function mentionsWildcard(
     for (let i = 2; i < args.length; i++) {
       const clause = nodeArgs(args[i]);
       if (clause === undefined || symbol(clause[0]) !== 'Element') {
-        if (mentionsWildcard(args[i], names)) return true;
+        if (mentionsWildcard(args[i], names, accept)) return true;
         continue;
       }
-      if (clause[2] !== undefined && mentionsWildcard(clause[2], names))
+      if (clause[2] !== undefined && mentionsWildcard(clause[2], names, accept))
         return true;
       const index = clause[1];
       const s = index === undefined ? null : symbol(index);
@@ -12905,16 +12982,16 @@ function mentionsWildcard(
       else if (
         index !== undefined &&
         operator(index) !== 'Tuple' &&
-        mentionsWildcard(index, names)
+        mentionsWildcard(index, names, accept)
       )
         return true;
       for (let j = 3; j < clause.length; j++)
-        if (mentionsWildcard(clause[j], names)) return true;
+        if (mentionsWildcard(clause[j], names, accept)) return true;
     }
-    return args[1] !== undefined && mentionsWildcard(args[1], names);
+    return args[1] !== undefined && mentionsWildcard(args[1], names, accept);
   }
   for (let i = 1; i < args.length; i++)
-    if (mentionsWildcard(args[i], bound)) return true;
+    if (mentionsWildcard(args[i], bound, accept)) return true;
   return false;
 }
 
