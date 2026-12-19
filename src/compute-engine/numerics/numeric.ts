@@ -1095,18 +1095,119 @@ export function limit(
   // x = 1, for the limit at 0) or outside the domain (`√(1/2 − x)` at x = 1),
   // so the samples closer to the target can still be good. The estimate from
   // these samples has less support, so it must pass `approachesGradually()`.
+  // Every other estimate must pass `isConfirmed()`, which is less strict.
+  //
+  // The ladders and the confirmations share many samples, and a sample can be
+  // expensive (an interpreted function, a long sum): each is computed once.
+  const samples = new Map<number, number>();
+  const sampled = (t: number): number => {
+    let y = samples.get(t);
+    if (y === undefined) {
+      y = f(t);
+      samples.set(t, y);
+    }
+    return y;
+  };
   let afterNoValue = false;
   for (const scale of [1, 8, 64]) {
-    const result = limitFromStart(f, x, dir, scale, deadline);
+    const result = limitFromStart(sampled, x, dir, scale, deadline);
+    const { value, horizon } = result;
     if (
-      !Number.isNaN(result.value) &&
-      (!afterNoValue || approachesGradually(f, x, dir, result.value, deadline))
+      !Number.isNaN(value) &&
+      (afterNoValue
+        ? approachesGradually(sampled, x, dir, value, deadline)
+        : isConfirmed(sampled, x, dir, scale, value, horizon, deadline))
     )
-      return result.value;
+      return value;
     if (result.noValueNearStart) afterNoValue = true;
-    else if (result.horizon) return NaN;
+    else if (horizon) return NaN;
   }
   return NaN;
+}
+
+/**
+ * The ratio between the distances to the target of two consecutive samples in
+ * `isConfirmed()` and `approachesGradually()`. No power of it is a power of 8,
+ * so these samples are not those of `extrapolate()`.
+ */
+const CONFIRMATION_FACTOR = 1.9;
+
+/** The number of consecutive samples that must be near the estimate. */
+const CONFIRMATION_RUN = 5;
+
+/**
+ * True when samples at other distances than those of `extrapolate()` confirm
+ * the estimate `value`, which `limitFromStart()` found from `scale`.
+ *
+ * This test rejects an estimate that comes from an oscillation with the same
+ * phase at each power of 8 (`(x+1)·cos(πx)/x` at ∞), or from a convergence too
+ * slow for the extrapolation (`10 + 1/(ln x − 1)` at 0).
+ *
+ * Several consecutive samples near the estimate confirm it. "Near" is relative
+ * to the variation of the function (the largest distance between a sample and
+ * the estimate), because an oscillation can be small next to the value:
+ * `10⁵ + (x+1)·cos(πx)/x`.
+ *
+ * Rounding, an overflow or an iteration budget can leave too few near samples
+ * for a correct estimate. An extrapolation from a start that is not a power of
+ * 8 then confirms it. Two extrapolations of a logarithmic convergence agree on
+ * the same wrong value, so without a horizon this also needs a sample close to
+ * the estimate. The samples go as far as those of `extrapolate()`: a small
+ * power (`1 + x^0.1` at 0) comes close to its limit, but a smaller one
+ * (`1 + x^0.05`) is rejected, as a logarithm is.
+ */
+function isConfirmed(
+  f: (x: number) => number,
+  x: number,
+  dir: number,
+  scale: number,
+  value: number,
+  horizon: boolean,
+  deadline?: number | DeadlineFrame
+): boolean {
+  const SAMPLES = 195; // 1.9^194 is about 8^60, the last sample of the ladder
+  const close = 1e-4 * Math.max(1, Math.abs(value));
+  const rounding = 1e-12 * Math.abs(value);
+  const side = dir > 0 ? 1 : -1;
+
+  let variation = 0;
+  let nearCount = 0;
+  let noValueCount = 0;
+  let hasValue = false;
+  let hasCloseSample = false;
+  for (let k = 0; k < SAMPLES; k++) {
+    checkDeadline(deadline);
+    const distance = Math.pow(CONFIRMATION_FACTOR, k);
+    const y = f(Number.isFinite(x) ? x + side / distance : side * distance);
+    if (!Number.isFinite(y)) {
+      nearCount = 0;
+      // After an overflow or an exhausted iteration budget, the samples closer
+      // to the target have no value either, and each one can be expensive.
+      noValueCount += 1;
+      if (hasValue && noValueCount === CONFIRMATION_RUN) break;
+      continue;
+    }
+    hasValue = true;
+    noValueCount = 0;
+    const error = Math.abs(y - value);
+    variation = Math.max(variation, error);
+    // For a function with a large scale (`2^200·x` at 0), no sample is close,
+    // but the error becomes very small next to the variation.
+    if (error <= Math.max(close, 1e-6 * variation)) hasCloseSample = true;
+    // Before a horizon the samples can stop early: a sum of n² terms with a
+    // budget of 10⁶ stops at n = 1000, where an error of 1/n is still 1e-3.
+    // This larger tolerance does not see an oscillation below 2% of the
+    // variation.
+    const near = horizon ? 2e-2 * variation : Math.min(1e-3 * variation, close);
+    nearCount = error <= Math.max(near, rounding) ? nearCount + 1 : 0;
+    if (nearCount === CONFIRMATION_RUN) return true;
+  }
+
+  if (!hasCloseSample && !horizon) return false;
+  // The start moves by a factor with no rational power, so that a function of
+  // a power of x does not have the same phase again.
+  const shifted = limitFromStart(f, x, dir, (scale * Math.E) / 2, deadline);
+  return Math.abs(shifted.value - value) <= 1e-6 * Math.max(1, Math.abs(value));
 }
 
 /**
@@ -1132,9 +1233,7 @@ function approachesGradually(
   value: number,
   deadline?: number | DeadlineFrame
 ): boolean {
-  const FACTOR = 1.9; // no power of it is a power of 8
   const SAMPLES = 120;
-  const CONSECUTIVE = 5;
   const size = Math.max(1, Math.abs(value));
   const near = 1e-5 * size;
   // After a cancellation, the samples equal the estimate to the last digits.
@@ -1146,7 +1245,7 @@ function approachesGradually(
   let count = 0;
   for (let k = 0; k < SAMPLES; k++) {
     checkDeadline(deadline);
-    const distance = Math.pow(FACTOR, k);
+    const distance = Math.pow(CONFIRMATION_FACTOR, k);
     const y = f(Number.isFinite(x) ? x + side / distance : side * distance);
     // The samples before the first value are outside the domain.
     if (!Number.isFinite(y) && previous === undefined) continue;
@@ -1155,7 +1254,7 @@ function approachesGradually(
       const entering = previous !== undefined && previous > near;
       if (entering && error <= rounding) return false;
       count += 1;
-      if (count === CONSECUTIVE) return true;
+      if (count === CONFIRMATION_RUN) return true;
     } else count = 0;
     previous = error;
   }
