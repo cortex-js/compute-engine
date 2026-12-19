@@ -3650,12 +3650,6 @@ export interface FunctionInterface {
    * heads.
    */
   _isValueData(): boolean;
-  /**
-   * Internal. Give the type that the first computation of `type` answers,
-   * for a new node of written-out data whose maker knows its type from
-   * parts that it already typed. See `BoxedFunction._seedType()`.
-   */
-  _seedType(type: Type): void;
   readonly op1: Expression;
   readonly op2: Expression;
   readonly op3: Expression;

@@ -634,9 +634,7 @@ checkNear(
   1e-9,
 )
 checkNear("PageRank sums to one", sum(rank), 1, 1e-12)
-check("PageRank order", sort(1..6, (a, b) => rank[a] > rank[b]), [
-  3, 1, 2, 4, 5, 6,
-])
+check("PageRank order", ordering(rank, reverse(by(_))), [3, 1, 2, 4, 5, 6])
 check(
   "the link matrix is column stochastic",
   sum(transpose(toDense(linkMatrix(links, 6)))[1]),

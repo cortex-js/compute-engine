@@ -72,6 +72,7 @@ describe('IR slice: GLSL text', () => {
       'obj.store.array',
       'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
       'obj.integerDictionary', 'dict.integer',
+      'lookup.integer', 'lookup.real', 'lookup.string',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',
       'count.round', 'linspace.count', 'linspace',

@@ -130,6 +130,196 @@ m[1..3, _ > 5]
 // ➔ [[], [6], [7, 8, 9]]
 ```
 
+### Spans
+
+Omit the first position to start at the beginning, the last to continue
+to the end, or both to keep every position. A negative bound counts
+from the end. The last position is `-1`.
+
+```epsil
+let xs = [10, 20, 30, 40, 50, 60]
+xs[-2..]
+// ➔ [50, 60]
+```
+
+Write `by` after the endpoint to choose a nonzero integer step. The walk
+includes the endpoint if it lands on it. A negative step with an omitted
+start begins at the last position.
+
+```epsil
+let xs = [10, 20, 30, 40, 50, 60]
+xs[2..6 by 2]
+// ➔ [20, 40, 60]
+```
+
+```epsil
+let xs = [10, 20, 30, 40, 50, 60]
+xs[..1 by -1]
+// ➔ [60, 50, 40, 30, 20, 10]
+```
+
+With **both bounds and no stride**, the expression inside the brackets
+is an ordinary ascending range. So `xs[2..-1]` is empty, while
+`xs[2..-1 by 1]` counts from the second position to the last, like
+`xs[2..]`. To store a range with a step, write `Range(2, 6, 2)`.
+
+A span keeps out-of-range positions as absent values. Use [slice](#slice)
+to clip the selection instead. For an infinite input choose a bounded
+prefix such as `(1..oo)[..4]` or use [drop](#drop) for a suffix.
+
+```epsil
+[10, 20, 30][..4]
+// ➔ [10, 20, 30, NaN]
+```
+
+A comma selects within each retained row. Each row supplies its own
+length when a bound counts from the end.
+
+```epsil
+let m = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+m[.., 2]
+// ➔ [2, 5, 8]
+```
+
+### Fields and projections
+
+One string reads a field. On a sequence of records or dictionaries, the
+same selector reads that field from every row in order.
+
+```epsil-live
+let rows = [{name: "Ada", age: 36}, {name: "Grace", age: 85}]
+rows["name"]
+// ➔ ["Ada", "Grace"]
+```
+
+A list of field names builds a dictionary in the requested order. On a
+sequence the result has one dictionary per row.
+
+```epsil-live
+let rows = [{name: "Ada", age: 36}, {name: "Grace", age: 85}]
+rows[["age", "name"]]
+// ➔ [{"age": 36, "name": "Ada"}, {"age": 85, "name": "Grace"}]
+```
+
+Use distinct names. Keep positions and names in separate selectors.
+A plain `[]` gathers zero positions. An empty `list<string>` selects no
+fields and gives an empty dictionary for each row. A dictionary of
+records is a dictionary, so a single string looks up a key in it.
+A missing field keeps its place, with `NaN` for a numeric field and
+`missing` otherwise.
+
+### Collections as pipe stages
+
+A set tests a single value for membership. On a sequence it filters,
+keeping repetitions and input order. A dictionary looks up a key or
+a sequence of keys. Each string is one key.
+
+```epsil-live
+[3, 4, 3] |> set(3, 5)
+// ➔ [3, 3]
+```
+
+```epsil-live
+let prices = {pear: 2, apple: 3}
+["pear", "kiwi"] |> prices
+// ➔ [2, NaN]
+```
+
+A nonempty dictionary of functions or a tuple of functions sends the
+whole input to each branch. Write an explicit function such as
+`xs => take(xs, 3)` when a branch needs more arguments. To look up a
+function by its key, use `d[k]`.
+
+```epsil-live
+1..10 |> {low: min, high: max, total: sum}
+// ➔ {"low": 1, "high": 10, "total": 55}
+```
+
+Branches run in order and stop at the first propagated error. A bounded
+lazy input within the [materialization cap](#the-materialization-cap)
+is listed once for all branches. A larger pure input can be read again
+by each branch. For a source with effects, bound it and use `listFrom`
+first if its size cannot be established.
+
+### Reusable orderings
+
+`by` describes how to order elements. Use the same ordering in a pipe,
+in brackets, or as the second argument of `sort` or `ordering`. The
+`ordering` function returns the original positions in sorted order.
+
+```epsil
+ordering([3, 1, 2], by(_))
+// ➔ [2, 3, 1]
+```
+
+Each key has its own `_` for the current element. Epsil computes all
+keys once per present element, left to right, in input order. The first
+key that differs decides the order. Reverse one key with
+`by(_.department, reverse(by(_.name)))` or reverse the whole ordering.
+
+Reversing an ordering keeps ties in input order. Reversing the sorted
+list also reverses the ties.
+
+```epsil
+let rows = [("Alice", 2), ("Bob", 1), ("Carol", 2)]
+rows |> reverse(by(_[2]))
+// ➔ [("Alice", 2), ("Carol", 2), ("Bob", 1)]
+```
+
+```epsil
+let rows = [("Alice", 2), ("Bob", 1), ("Carol", 2)]
+rows |> by(_[2]) |> reverse
+// ➔ [("Carol", 2), ("Alice", 2), ("Bob", 1)]
+```
+
+A single two-argument function compares elements. A true result or a
+negative number puts the first element first. To break ties with another
+key, wrap the comparison in its own `by`. Missing elements always come
+last. A `NaN` key also goes last in either direction.
+
+```epsil
+[3, NaN, 1] |> reverse(by(_))
+// ➔ [3, 1, NaN]
+```
+
+### Updating a selection
+
+A selection in the last bracket can update a mutable list or matrix.
+Use a scalar to give every selected element the same value. Use a list
+to give them different values in selection order.
+
+```epsil-live
+let xs = [3, -1, 4, -1, 5, -9]
+xs[_ < 0] = 0
+xs[[1, 3, 5]] = [10, 20, 30]
+xs
+// ➔ [10, 0, 20, 0, 30, 0]
+```
+
+An integer removes one level of nesting. A span, a list of positions,
+a mask, a set or a predicate retains one. Match the replacement to
+each retained level, including empty or uneven rows.
+
+```epsil-live
+let m = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+m[.., 2] = 0
+m[1..2, 1..2] = [[1, 0], [0, 1]]
+m
+// ➔ [[1, 0, 3], [0, 1, 6], [7, 0, 9]]
+```
+
+Choose each destination once. On a three-element list, positions 1 and
+-3 name the same element. Reading both is legal, writing both is an error.
+The selectors run before the right-hand side, so `xs[[1, 2]] = xs[[2, 1]]`
+swaps two old values. With `+=` or `-=` each predicate sees the old value
+once. If a position, shape or value fails validation, no selected element
+changes. If a callback or another task writes the target during the update,
+that write stands and the selection update fails.
+
+Earlier brackets must select one position each. Use `m[.., 2]` to update
+a column. A sorted value and a field projection are read-only.
+See [parallel loops](/epsil/control-flow/#parallel-loops) for accumulation.
+
 ## Nested collections
 
 The elements of a collection are its **top-level** elements. A matrix (a list

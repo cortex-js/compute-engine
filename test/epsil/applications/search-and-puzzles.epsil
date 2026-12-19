@@ -396,7 +396,7 @@ let first4 = solveSudoku(b4, open4)
 check(
   "shidoku search",
   (
-    take(first4, 2),
+    first4[..2],
     all(b4.units, u => sort([first4[s] for s in u]) == characters("1234")),
   ),
   (["1", "2"], true),

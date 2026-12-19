@@ -6,7 +6,8 @@
 //   npx tsx scripts/repros/2026-12-18-ce3494-append-in-loop-quadratic.mts
 // WAITING while the time of a line marked "witness" is multiplied by about 4
 // when n doubles. Control: the times of the lines marked "control" are
-// multiplied by about 2.
+// multiplied by about 2. Since 2026-12-19 the interpreted witness lines are
+// multiplied by 2 to 2.5 at these lengths; the compiled ones still by 4.
 import { compile } from '../../src/compile';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil';

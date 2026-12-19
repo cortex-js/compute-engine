@@ -285,7 +285,13 @@ the passes, `dropDividendChecks()` gives back `mod` or `remainder` where an
 interval analysis bounds the dividend: a constant, the index of a loop or a
 build, a length, an input of a declared range, and sums, products, quotients by
 a constant, remainders, roundings and extrema of such values. A remainder that
-the lowering makes itself (the index of `RotateLeft`) has no check. On GLSL
+the lowering makes itself (the index of `RotateLeft`) has no check. Then
+`checkStoredRemainders()` gives a test (`arr.stored`, which throws for NaN) to
+each store, in a channel of a `color` cell, of a value computed from a remainder
+that kept its check: the typed array stores 0 for NaN. It follows the remainder
+through operations, locals, branches, loops, calls, lists and regions, not
+through a cell of an array or a field of an object. A store in another integer
+cell has the test of `dropCellChecks()` (below). On GLSL
 `mod()` of a value beyond 2^24 is the remainder of the float, unspecified. The
 remedy for the host is the `bigint` mode.
 
@@ -1057,15 +1063,14 @@ digit list and base do. An untyped helper receiving a whole numeric list keeps
 its lane and the actual static type of the list separately. `StringJoin(L)` and
 `StringJoin(L, sep)` of a list are `text.joinl` and `text.joinl.sep`
 (`_SYS.tjoinl`: each element conditioned, then joined). Each read of an element
-conditions it: `text.elem` (`_SYS.tel`, from 0) is the element of
+preserves an absent element and conditions a present string. `text.elem` (`_SYS.tel`, from 0) is the element of
 `listSource()`, which every list operator reads at an index in range (the
 comment of `listSource()` names each caller), and `text.at` (`_SYS.tat`) is
 `At`, `First` and `Last` (`at()` of `lower.ts`) of an index that is not a
 constant in range of a constant length: from 1, from the end when negative,
 `undefined` when the index is 0, not an integer or out of range. So an input
 list is passed as the host gave it, with no walk and no copy at the entry; a
-string for it throws (`plan.lists`). No string helper takes `undefined`: a value
-of `text.at` is used only by `text.isundef`, as the operand 1 of `text.present`,
+string for it throws (`plan.lists`). A value of `text.at` is used only by `text.isundef`, as the operand 1 of `text.present`,
 as the yield of the `else` arm of an `if` whose condition is `text.isundef` of
 it (`Coalesce`), or as a result of the entry. For `At(s, i)` on a string, the
 source of `text.at` is the list from `text.chars`, as for
@@ -1953,7 +1958,15 @@ list (a build of no element) of the lane of the conditional's engine type when
 that type is a flat list of integers or reals (`If(n < 1, [], Range(1, n))`, of
 type `list<integer>`; arms that are all `List()`, of type `list<never>`, take
 the integer lane); so is `List()` at a parameter of `Apply` declared such a list
-(`Typed(xs, 'list<integer>')`). A `List()` in the value of a free name
+(`Typed(xs, 'list<integer>')`).
+
+JavaScript also carries the outer count for lists of numeric points
+with a common fixed width. Both arms must mark axis 1 as the tuple.
+For a point beside an explicit `Missing` outside a sum, `branch()`
+can build the missing point from NaNs after `nanForAbsent()` checks
+the readers. This applies to a single point, never a list of points.
+
+A `List()` in the value of a free name
 (`captured()`) takes the lane of its place in the type of the name
 (`contextualLane()` in `lower.ts`, CE-1808). The place can be a flat list of no
 stated length, of integers, reals, booleans or strings
@@ -4899,6 +4912,11 @@ field of variable length reads its own length on that path. An indexed read can
 miss, so the match requires evidence of presence. The absence marker is
 `undefined`. A nullary variant can use `null`.
 
+A pattern can read a scalar field declared `number` as real when every
+value comes from the compiled program. `constructVariant` checks each
+operand. After lowering the entire entry, `checkFields` rejects this
+projection if the program has any entry parameters or host calls.
+
 `readVariantField()` resolves the source name in each reachable raw declaration
 before comparing storage keys. A positional key cannot prove a source name.
 `variant.common` carries the receiver type at the proof, the shared key and the
@@ -5369,8 +5387,12 @@ tuple, the discharges of `absent()`.
   `If` whose arms have two sets of keys declines ("arms of two types").
   `Field(d, "w")` (`d.w`) and `At(d, "w")` (`d["w"]`) give the field of that
   name. `Keys` builds a list of the names and `Length` counts the fields. `At`
-  of an index that is not a constant key (`d[1]`), `First` and `Last` of a
-  dictionary decline, as does a key that the literal does not have, and a
+  of a run-time string uses `dictionaryLane` to prove that every field of
+  a nonempty dictionary literal is a scalar with a common representation
+  (strings, integers or reals). The verifier checks this proof again.
+  `_lookup` reads an own key and returns the lane's absence marker on a
+  miss. A numeric index (`d[1]`), `First` and `Last` of a dictionary
+  decline, as does a missing constant key and a
   dictionary with the key `__proto__` (an object literal of the result would set
   the prototype). `MatchesType` of a dictionary is not decided by its IR type
   (`valueTypeOf()` gives `undefined`). A parameter of no stated type or `any`
@@ -5776,6 +5798,19 @@ case reads the cell at the original point, since a creation hook can retain the
 array and a host call can change it. On the private path the read takes a local
 initialized from the seed and updated at the end of each iteration, across chunk
 boundaries. Both paths keep all stores, version increments and ticks.
+
+`scanOutput()` recognizes a complete scan followed by a final `ListFrom`.
+It counts five uses of the private array. The seed, the read of the
+preceding cell and the store account for three. The count and indexed
+read in the final copy account for the other two. No other read can see
+an unwritten cell. Both assignments must have unused results, so the
+printer can apply the same numeric conversion as a real cell at each store.
+
+JavaScript passes a third argument to the maker at that allocation only.
+The private path allocates a fresh ordinary array of the required length,
+fills it with the scan and returns it directly. A hook or budget selects
+the boxed path, which still copies the cells and charges the copy ticks.
+The IR retains the full copy for that path.
 
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`

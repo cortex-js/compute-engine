@@ -82,6 +82,7 @@ export type DiagnosticCode =
   | 'protocol-property-not-callable' // %0 = member name, %1 = protocol name — a protocol PROPERTY (`readonly`/`readwrite`) member called as a function (`area(c)`). The two member kinds have different spellings: a `function` member is called (`span(b)`), a property is read with a dot (`b.area`). Only properties reach this — a function member in call position is exactly right
   | 'chained-assignment' // `a = b = 5` or `a := b := 5` — an assignment is a statement, not a value, so assignments do not chain. In `a = b = 5` the inner `=` compares. Write two statements, `b := 5; a := b`, or `a := (b == 5)` if the comparison was meant
   | 'assignment-to-library-function' // %0 = function name — `Sin(x) := 5` or `Sin(x) = 5`: a definition in math style whose name is a function of a library; at the top level it would replace that function for every later computation on the engine, and it is refused in a block too. The statement `function Sin(x) { … }` defines a function of that name on purpose, and a math-style definition after it is accepted: in its block it adds to that function, and in a block inside it it defines a local function
+  | 'selection-write'
   | 'assignment-to-list-element' // `d["a"][1] = 1` — an assignment to an element with a string key among several positions. The assignment `xs[i] = v` is `xs = replaceAt(xs, i, v)`, and `d["k"] = v` is `d = replaceAt(d, "k", v)`, which writes the entry of a key in one dictionary only
   | 'add-to-target' // `p.x += 1`, `f(x) += 1`, `xs["a"] += 1` — the target of `+=` is not a variable or an element at integer positions (`s += e`, `L[i] += e`, `p.pixels[i] += e`)
   | 'parallel-clause-not-first' // `[e for x in xs, parallel for y in ys]` — only the FIRST clause of a comprehension can be `parallel`; the other clauses run in order inside each pass
@@ -124,6 +125,9 @@ export type DiagnosticCode =
   | 'range-pattern-bounds' // a range pattern bound is not a numeric literal
   | 'range-pattern-step' // a stepped / non-binary range in pattern position
   | 'range-pattern-empty' // %0 = lo, %1 = hi — an empty range pattern (lo > hi)
+  | 'infinite-span'
+  | 'span-in-expression'
+  | 'invalid-span'
   | 'range-empty' // (warning) %0 = lo, %1 = hi — `lo..hi` with literal bounds and lo > hi has no element
   | 'invalid-escape-sequence' // %0 = escape sequence char
   | 'invalid-unicode-codepoint-string' // %0 = the escape as written

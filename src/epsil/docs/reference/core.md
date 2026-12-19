@@ -1317,9 +1317,15 @@ perpendicular(l, m)
 
 ### Pipe
 
-`(value, collection<expression<Rule>> | expression<Rule> | function) -> unknown`
+`(value, collection<expression<Rule>> | dictionary | expression<By> | expression<Rule> | function | set | tuple) -> unknown`
 
 Pass a value to a function or rewrite a formula with rules.
+
+A set tests membership or filters a sequence. A dictionary looks up one or more keys.
+
+A tuple or nonempty dictionary of functions passes the whole input to each in order.
+
+An unbound unit expression converts a quantity to that unit.
 
 `Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements, the pipe applies `filter(x, f)` when `f` returns a boolean and `map(f, x)` otherwise.
 

@@ -809,9 +809,9 @@ describe('Pipe', () => {
   // pipe defers (stays symbolic) and reduces once the symbol is assigned.
   test('a symbol rhs defers and reduces after assignment', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Pipe', 5, 'g']).evaluate().toString()).toBe('g(5)');
-    ce.assign('g', ce.parse('x \\mapsto x + 1'));
-    expect(ce.box(['Pipe', 5, 'g']).evaluate().toString()).toBe('6');
+    expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe('laterFn(5)');
+    ce.assign('laterFn', ce.parse('x \\mapsto x + 1'));
+    expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe('6');
   });
 });
 

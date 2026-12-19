@@ -1,3 +1,4 @@
+import type { Token } from './tokens.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { nops, operand, operands, operator, symbol } from '../math-json/utils.js';
 
@@ -60,4 +61,59 @@ export function isSelectorSlot(
     }
     return isSelectorSlot(op, offset, bound && head !== 'Function');
   });
+}
+
+/** A stride keyword can follow a completed upper bound in an index.
+ * Skip nested expressions so a range in a call is not a selector. */
+export function strideSlot(tokens: readonly Token[], at: number): boolean {
+  let depth = 0;
+  let range = false;
+  for (let i = at - 1; i >= 0; i--) {
+    const t = tokens[i];
+    if (t.type.startsWith('CLOSE_')) depth++;
+    else if (t.type.startsWith('OPEN_')) {
+      if (!depth)
+        return range && t.type === 'OPEN_BRACKET' && i > 0 &&
+          !t.precededByWhitespace;
+      depth--;
+    } else if (!depth && !range) {
+      if (t.type === 'COMMA') return false;
+      if (t.text === '..' || t.text === '‥') range = i < at - 1;
+      if (t.text === 'by' && i > 0 && tokens[i - 1].text !== '..')
+        return false;
+    }
+  }
+  return false;
+}
+
+/** A built-in ordering has one slot scope per key, even inside a selector. */
+export function isOrderingSlot(
+  node: MathJsonExpression | null,
+  offset: number,
+  isBuiltin: (name: string, start: number) => boolean,
+  bound = false
+): boolean {
+  if (!node) return false;
+  if (symbol(node) === '_') return bound && start(node) === offset;
+  const head = operator(node);
+  if (!head) return false;
+  const key = (head === 'by' || head === 'By') && isBuiltin(head, start(node) ?? 0);
+  return operands(node).some((op, i) =>
+    isOrderingSlot(op, offset, isBuiltin,
+      key || (bound && head !== 'Function' && !(head === 'Pipe' && i > 0)))
+  );
+}
+
+
+/** A closing bracket inside an assignment path, before the parser
+ * flattens it into ReplaceAt or AddTo. Keep the parsed MathJSON shape
+ * for scalar writes. Resolution guards that boundary and the formatter
+ * reproduces it. */
+const innerEnds = new WeakSet<object>();
+export function endInnerBracket(last: MathJsonExpression): void {
+  if (typeof last === 'object') innerEnds.add(last);
+}
+
+export function endsInnerBracket(p: MathJsonExpression): boolean {
+  return (typeof p === 'object' && innerEnds.has(p)) || operator(p) === '_ScalarIndex';
 }

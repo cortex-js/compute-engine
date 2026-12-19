@@ -1078,3 +1078,178 @@ comparison. No first decline reports an unsupported boxed value or
 a list of declared records. Seven reports in six programs still cite
 a function value, including the two scalers, `multiplicative`,
 `counted`, `orthogonal` and `kde` as leaves.
+
+## Computed dictionary keys and numeric patterns after 781fd2d41
+
+Commit `a5d4629e7` contains the pattern change for `splineMoments`.
+The combined results below also include a separately tested dictionary
+candidate. Both `molarMass` and `fromRoman` depend on that candidate.
+
+We compared the same 26 programs at `c92834b4c` with and without both
+compiler changes. The intervening work on functions in record fields
+already compiled the stateful `gillespie` call. Both runs used the box
+lock, Node 26.13.0, default precision, three children, the previous
+pins and substitutions and no timing passes. Starting loads on 18
+cores were 4.0/5.3/11.0 and 7.8/14.5/14.2.
+
+| 733 selected calls | Baseline | Both changes |
+| --- | ---: | ---: |
+| Closed compilations | 292 | 295 |
+| Closed declines | 441 | 438 |
+| Ordinary matches | 232 | 235 |
+| Separate call-entry matches | 35 | 35 |
+| Stateful / other uncompared / flagged | 2 / 16 / 7 | 2 / 16 / 7 |
+| Typed compilations | 118 | 119 |
+
+All 789 rows retained their ordinals, hashes, signatures and direct
+and nested calls. Both runs matched 690 historical pins. Only the call
+count of chemistry's `channel` changed (1,895 to 1,910). The logs and
+the seven existing flags matched. Automatic execution passed 1,595
+checks and the interpreter passed 1,594 (CE-3226). All 26 whole
+programs still declined. The later work on CE-3500 in a separate
+session was outside both runs.
+
+### Evidence for each gain
+
+We disabled fallback, required no free symbols and ran each selected
+call with constant folding off and on. All results matched the
+interpreter under the census comparator.
+
+| Program and call | Result |
+| --- | --- |
+| Chemistry, `molarMass` 1 | The calcium hydroxide sample gave 74.09200000000001. Both the mass table and atom counts use computed keys. |
+| Interpolation and quadrature, `splineMoments` 1 | The natural spline gave [0, −30/7, 36/7, −30/7, 0] to machine precision. The clamped case with endpoint slopes 1 and −1 separately gave [2.5, −5, 5.5, −5, 2.5]. |
+| Text and data, `fromRoman` 109 | `MMMCMXCVII` gave 3,997 in the closed call and in the benchmark's typed function with a string parameter. |
+
+Only `fromRoman` adds a typed compilation. We also compared the typed
+function with the interpreter and a separate Roman numeral encoder
+on 119 cases, including the application's step of 37 and subtractive
+pairs. Eight sequences agreed for the typed `reverseComplement`
+definition and a separate base substitution and reversal. That
+shorthand definition has no census row and adds no gain.
+
+### What the two rules settle
+
+A nonempty dictionary literal can have a common scalar representation
+even when the key is unknown. A lookup uses only own keys and gives
+the corresponding absence marker on a miss. Mixed values, nested
+tables, lists and terms still decline. Of 12 original dictionary
+declines, two compile and two reach a loop that writes a list local
+(`findOrfs` and `configuration`). Eight remain in three programs, four
+of them leaves. The two hidden Markov model functions now pass the
+start probabilities but need a second lookup in an emission table.
+
+For a scalar field declared `number`, the constructor already requires a
+real operand. We allow the projection in a pattern only after checking
+that the entire program has no entry parameters or host calls. An
+arbitrary input could hold a complex value. A probe specializing the
+function on the constructor tag was unnecessary for the spline.
+Four of 13 pattern-field declines remain in three programs. Of the
+other nine, one compiles, `describe` and `dumps` reach string conversion,
+`stamps`, `simp1` and `simplifyTree` reach alternative patterns, and
+`deriv` reaches an explicit error. The other two reach a closure
+and a symbolic result.
+
+### Joint opportunities
+
+Direct edges between declines fell from 214 to 211 (153 callers,
+130 callees, 285 leaves). Including nested calls, 255 edges fell to
+252 (159 callers, 154 callees, 279 leaves). The candidate has 206
+diagnostic suffixes, 40 shared across programs. Incompatible branches
+lead with 11 calls in seven programs. String conversion and loops
+that write a list whose elements must be known at compile time each
+account for nine in five. These groups can overlap through callees.
+
+`simpleGraph` remains a closed compilation outside ordinary comparison.
+No first decline reports an unsupported boxed value or a list of
+declared records. Six function-value declines remain in five programs,
+all leaves.
+
+## Numeric point results and computed keys, December 19
+
+At `4e6f22450` we compared all 26 programs before and after the
+dictionary change above and two changes to numeric points. We used
+the box lock, three children, Node 26.13.0, default precision, the
+same pinned calls and substitutions, and no timing passes. The loads
+on 18 cores at acquisition were 4.5/12.1/10.1 and 29.2/17.6/12.3.
+
+| 733 selected calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 293 | 297 |
+| Closed declines | 440 | 436 |
+| Ordinary matches | 233 | 237 |
+| Typed compilations | 118 | 120 |
+
+All 789 rows kept their ordinals, hashes, signatures and call edges.
+Both runs matched 690 historical pins. The call count for chemistry's
+`channel` varied from 1,902 to 1,892. The same seven calls were flagged.
+The two `lcg` calls now throw on both sides after CE-3500. The 35
+call-entry checks agreed, with two stateful and 16 other uncompared
+calls. Automatic execution passed 1,595 checks and the interpreter
+passed 1,594 (CE-3226). All 26 whole programs still declined.
+
+### Four gains in four programs
+
+Every new closed call ran without fallback or free symbols, with
+folding disabled and enabled. The same checks passed for the two new
+typed functions with the benchmark signatures and the pinned inputs.
+
+- `codeLengths` in compression and codecs, call 113, returned all
+  13 symbol and depth pairs in order. The typed function also agreed
+  with the interpreter and an independent walk on seven trees of
+  1 to 23 leaves at starting depths 0, 1 and 5.
+- `rayTriangle` in computational geometry, call 1, gave
+  `(1, 0.25, 0.25)`. A separate miss gave a point of three NaNs.
+  The typed input alias `V3` still declines.
+- `molarMass` and `fromRoman` repeated the dictionary results above.
+  Only `fromRoman` adds a typed dictionary result.
+
+During review, a missing string lookup inside a list threw on
+normalization when read at a variable index. The zero-based and
+one-based accessors now share the rule that an absent element stays
+absent. Tests cover a list literal and a map, including negative indices.
+
+### What “arms of two types” covers
+
+Two of the 11 calls now compile. A recursive match can choose between
+lists of points with different counts because each point has the same
+width. A function returning a point or an explicit `missing` can use
+NaN coordinates when the caller cannot observe the width of the miss.
+
+Five of the nine remaining diagnostics come from selecting an element
+inside `ListJoin`. In chemistry, `balance`, `massDefect` and
+`reactionSum` reach `allSpecies`. Joining two species with the same
+atom keys succeeded in isolation. Changing just the atom key from
+hydrogen to oxygen made the nested dictionaries disagree on layout.
+In `ibwt` and `isolate`, the untyped empty accumulator starts as
+integers and later receives strings or pairs.
+
+The other four need different proofs. A list of NaNs in
+`twoColouring` would still be present. A probe admitting the missing
+string arm in `combine` reached a potentially out-of-range string read.
+`circleFrom` returns a nested tuple and `kraus` chooses between lists
+of matrices. Neither has the fixed-width point layout used here.
+
+Direct edges between declines fell from 213 to 210 (153 callers,
+129 callees, 283 leaves). Including nested calls, 254 fell to 251
+(159 callers, 153 callees, 277 leaves). Of 206 diagnostic suffixes,
+40 span programs. Stores outside numeric object fields account for
+10 calls in three programs. String conversion and loops writing a list
+whose elements must be known at compile time each account for nine in
+five. `simpleGraph` remains closed and uncompared. Six function-value
+declines remain in five programs, all leaves. No first diagnostic
+reports an unsupported boxed value or a list of declared records.
+
+### Repeat after the application update
+
+Commit `31a21a9dc` changed 18 application files in another session.
+We repeated both runs on that revision under one lock (starting load
+32.8/20.4/14.7). The fourth `sortBy` call no longer exists. We reran
+text and data on both sides with call 1 under the lock (6.5/11.3/12.1).
+This and a changed `child` hash left 688 historical pins. All 789
+rows matched within the new pair on ordinal, hash, signature and
+edges. Only the `channel` count varied (1,885 to 1,846). The table,
+four gains, typed proofs, flags, whole-program results and edge
+counts above held. There are now 205 diagnostic suffixes, 40 shared
+across programs. A potentially out-of-range index also accounts for
+nine calls across six programs.

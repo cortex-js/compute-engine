@@ -5929,19 +5929,22 @@ export function snapshotRunVariables(
   value: Expression,
   only?: { scope: Scope; locals: ReadonlyArray<string> }
 ): Expression {
-  // Written-out data (`_isLiteralData()`, decided once per node) holds no
-  // symbol, and a list with a numeric store holds numbers only: a read of
-  // its operands would box each one. A loop that appends to a list stores a
-  // new list at each turn, whose elements were all decided at the turns
-  // before (CE-3494).
+  // A list with a numeric store holds numbers only, and a read of its
+  // operands would box each one.
   if (
     (!isFunction(value) && !isDictionary(value)) ||
     isConstructedQuotation(value) ||
     value.isLazyCollection ||
-    (isFunction(value) &&
-      (value._numericStore !== undefined || value._isLiteralData()))
+    (isFunction(value) && value._numericStore !== undefined)
   )
     return value;
+  // A list or a tuple of numbers, strings, booleans and tagged values of
+  // such data (`_isValueData()`, decided once per node) names no variable
+  // of the run: its only symbols are the library constants `True` and
+  // `False`, and its only heads are the constructors of nominal types. The
+  // walk below visits every element, and a loop that appends to a list
+  // (`out = [...out, v]`) stores the whole list at each turn (CE-3494).
+  if (isFunction(value) && value._isValueData()) return value;
   const writesOf = namesWrittenBy();
   // Check nested computations too. A write local to one deferred body
   // can affect later operands in that body alone.
@@ -6116,14 +6119,21 @@ export function snapshotRunVariables(
       // The values of a dictionary are read like the operands of a list;
       // its keys are strings. Memoized like an application: a dictionary
       // shared under several keys is rewritten once.
-      let changed = false;
-      const entries = e.keys.map((k) => {
-        const v = e.get(k)!;
-        const next = walk(v, shadowed);
-        if (next !== v) changed = true;
-        return ce.function('KeyValuePair', [ce.string(k), next]);
-      });
-      const rebuilt = changed ? ce.function('Dictionary', entries) : e;
+      // The entries are built only when a value changed: a list of
+      // records is stored whole at each turn of a loop that appends to it,
+      // and boxing a pair for each field of each record was most of the
+      // walk (CE-3494).
+      const keys = e.keys;
+      const values = keys.map((k) => e.get(k)!);
+      const next = values.map((v) => walk(v, shadowed));
+      const rebuilt = next.some((v, i) => v !== values[i])
+        ? ce.function(
+            'Dictionary',
+            keys.map((k, i) =>
+              ce.function('KeyValuePair', [ce.string(k), next[i]])
+            )
+          )
+        : e;
       let entry = memo.get(e);
       if (entry === undefined) memo.set(e, (entry = new Map()));
       entry.set(key, rebuilt);

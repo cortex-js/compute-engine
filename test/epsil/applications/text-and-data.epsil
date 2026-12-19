@@ -376,7 +376,6 @@ function fromCsv(rows: list<list<string>>, numeric: list<string>) {
 
 let sales = fromCsv(raw, ["units", "price"])
 
-select(t, cols) = [{c: r[c] for c in cols} for r in t]
 withColumn(t, name, f) = [{...r, [name]: f(r)} for r in t]
 column(t, name) = [r[name] for r in t]
 distinct(xs) = reduce(xs, (seen, x) => seen if x in seen else [...seen, x], [])
@@ -487,25 +486,21 @@ check("group by region", byRegion, [
   {region: "North", revenue: 75},
   {region: "South", revenue: 63},
 ])
-check(
-  "filter + select",
-  select(filter(sales, r => r.units >= 9), ["rep", "units"]),
-  [
-    {rep: "Smith, J", units: 10},
-    {rep: "Smith, J", units: 12},
-    {rep: "Lee", units: 9},
-  ],
-)
+check("filter + select", sales[_.units >= 9][["rep", "units"]], [
+  {rep: "Smith, J", units: 10},
+  {rep: "Smith, J", units: 12},
+  {rep: "Lee", units: 9},
+])
 // An inner join drops East (no manager) and West (no sales): 6 rows remain.
 let joined = innerJoin(withRevenue, regions, "region")
 check("join rows", length(joined), 6)
-check("join managers", distinct(column(joined, "manager")), ["Ana", "Bo"])
+check("join managers", distinct(joined["manager"]), ["Ana", "Bo"])
 check("pivot units", pivot(sales, "region", "quarter", "units"), [
   {region: "East", Q1: 3, Q2: 6},
   {region: "North", Q1: 10, Q2: 20},
   {region: "South", Q1: 12, Q2: 9},
 ])
-check("sort desc then asc", column(sortBy(sales, ["-units", "rep"]), "units"), [
+check("sort desc then asc", sales[by(-_.units, _.rep)]["units"], [
   12, 10, 9, 8, 7, 6, 5, 3,
 ])
 check(
@@ -651,7 +646,7 @@ let ws = words(text)
 let freq = frequencies(ws)
 // Python: Counter(re.findall(r"[a-z']+", text.lower()))
 check("word count", length(ws), 48)
-check("top words", take(freq, 4), [
+check("top words", freq[..4], [
   {word: "it", n: 8},
   {word: "of", n: 8},
   {word: "the", n: 8},

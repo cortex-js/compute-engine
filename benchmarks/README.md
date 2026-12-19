@@ -570,6 +570,10 @@ timings require the shared lock.
 Run `node benchmarks/frame/capture.mjs --broadcast` under the same lock
 to compare the public synchronous API with and without `frameInputs`.
 
+[Placement study](frame/PLACEMENT.md) compares stock loop motion with a
+local consumer of frame dependencies before and after optimization. Run
+`node --import tsx benchmarks/frame/placement.mjs check` for the controls.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
@@ -609,7 +613,7 @@ neighbors serve as controls.
 ## Epsil tridiagonal and heat solvers
 
 [The PDE benchmark](pde/README.md) compares compiled and handwritten JS,
-including allocation, loop fusion and recurrence experiments. Each call
+including allocation, loop fusion, recurrence and output copy experiments. Each call
 takes ordinary arrays and returns a fresh list. Run from the repository
 root. The timing modes require the box lock.
 The driver uses Node and, when installed, the macOS JavaScriptCore shell.
@@ -618,6 +622,7 @@ The driver uses Node and, when installed, the macOS JavaScriptCore shell.
 node benchmarks/pde/driver.mjs --check
 node benchmarks/pde/driver.mjs --dump
 node benchmarks/pde/driver.mjs --baseline
+node benchmarks/pde/driver.mjs --copies
 node benchmarks/pde/driver.mjs
 ```
 

@@ -366,7 +366,7 @@ let W = Graph(40, true, randomEdges(7, 40, 120, 20))
 let wAdj = adjacency(W)
 check("W edge count", length(W.edges), 116)
 let (wDist, wPrev) = dijkstra(wAdj, 1)
-let reached = filter(wDist, d => d < oo)
+let reached = wDist[_ < oo]
 // NetworkX single_source_dijkstra_path_length(W, 1).
 check("dijkstra reached", length(reached), 39)
 check("dijkstra total", sum(reached), 1909)
@@ -379,8 +379,8 @@ check(
 let lonely = indexOf(wDist, oo)
 check("dijkstra unreachable", shortestRoute(wAdj, 1, lonely), unreachable())
 // The hop count of BFS on the same digraph: NetworkX shortest_path_length.
-let wHops = filter(bfs(wAdj, 1)[1], h => h >= 0)
-check("W bfs hops", (sum(wHops), max(wHops)), (209, 11))
+let wHops = bfs(wAdj, 1)[1][_ >= 0]
+check("W bfs hops", wHops |> (sum, max), (209, 11))
 
 // Bellman-Ford agrees with Dijkstra on nonnegative weights.
 check("bellman-ford = dijkstra", bellmanFord(W, 1), distances(wDist))
@@ -560,12 +560,12 @@ function tarjanSCC(adj: list) -> list<list<integer>> {
 let S = Graph(30, true, randomEdges(3, 30, 40, 1))
 let sccs = tarjanSCC(adjacency(S))
 check("scc count", length(sccs), 16)
-check("scc sizes", sort(map(c => length(c), sccs)), [...repeat(1, 15), 15])
-check("scc largest", first(sort(sccs, (a, b) => length(a) > length(b))), [
+check("scc sizes", sccs |> map(length) |> sort, [...repeat(1, 15), 15])
+check("scc largest", sccs |> reverse(by(length)) |> first, [
   3, 4, 5, 7, 8, 10, 11, 13, 15, 16, 17, 23, 24, 25, 29,
 ])
 // W has one vertex that cannot be reached from the rest (NetworkX: sizes 1, 39).
-check("scc W", sort(map(c => length(c), tarjanSCC(wAdj))), [1, 39])
+check("scc W", tarjanSCC(wAdj) |> map(length) |> sort, [1, 39])
 // A DAG has only singleton components.
 check("scc of a DAG", length(tarjanSCC(adjacency(D12))), 12)
 
@@ -728,7 +728,7 @@ check("CLRS min cut", (fc.cut, fc.sourceSide), (23, [1, 2, 3, 5]))
 let fr = maxFlow(Graph(20, true, randomEdges(21, 20, 80, 15)), 1, 20)
 // NetworkX maximum_flow_value 5; minimum_cut source side: all but 14 and 20.
 check("random max flow = min cut", (fr.value, fr.cut), (5, 5))
-check("random cut side", fr.sourceSide, filter(1..20, v => v != 14 and v != 20))
+check("random cut side", fr.sourceSide, (1..20)[_ != 14 and _ != 20])
 
 // The same CLRS network with capacities given in mixed units of volume
 // flow: the values are those of figure 24.6, in litres per second.

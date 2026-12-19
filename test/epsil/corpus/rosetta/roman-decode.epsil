@@ -1,7 +1,7 @@
 // Decode a Roman numeral: a letter below its right neighbor is subtracted.
 let value = {I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000}
 decode(s) = do {
-  let vs = map(c => value[String(c)], characters(s))
+  let vs = characters(s) |> value
   let n = length(vs)
   sum(map(i => -vs[i] if i < n and vs[i] < vs[i + 1] else vs[i], 1..n))
 }

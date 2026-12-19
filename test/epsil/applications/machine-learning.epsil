@@ -117,11 +117,11 @@ check("argmax petal length", (longest.x[3], longest.kind), (6.6, virginica()))
 // ---------------------------------------------------------------------------
 
 // Every fifth flower is held out: 6 test rows, 24 training rows
-let testIdx = filter(1..30, i => i % 5 == 0)
-let trainIdx = filter(1..30, i => i % 5 != 0)
-let Xtr = [iris[i].x for i in trainIdx]
+let testIdx = (1..30)[_ % 5 == 0]
+let trainIdx = (1..30)[_ % 5 != 0]
+let Xtr = iris[trainIdx]["x"]
 let ytr = [classIndex(iris[i].kind) for i in trainIdx]
-let Xte = [iris[i].x for i in testIdx]
+let Xte = iris[testIdx]["x"]
 let yte = [classIndex(iris[i].kind) for i in testIdx]
 
 /// A fitted scaler is a closure over the training means and deviations
@@ -491,7 +491,7 @@ function kmeans(Z: list<list<real>>, init: list<list<real>>) {
   {centres, labels, inertia, rounds}
 }
 
-let Xall = map(f => f.x, iris)
+let Xall = iris["x"]
 let Zall = map(standardScaler(Xall), Xall)
 let km = kmeans(Zall, [Zall[1], Zall[11], Zall[21]])
 // numpy: Lloyd from rows 0, 10, 20; it stops after 6 assignment rounds

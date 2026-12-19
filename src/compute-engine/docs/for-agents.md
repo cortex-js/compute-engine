@@ -236,6 +236,33 @@ canceled; // ➔ true
 `fn` must be synchronous. For asynchronous code, use
 `expr.evaluateAsync({ signal })` with an `AbortSignal`.
 
+## Selecting and Ordering Data
+
+In MathJSON, `At` gathers one-based positions in the order supplied.
+`ReplaceAt` returns a copy and requires distinct destinations. Give
+`Sort` and `Ordering` the same `By` value to get the sorted values and
+their original positions. Reverse the ordering to preserve ties.
+
+```js
+const numbers = ['List', 3, -1, 2];
+const order = ['By', 'Abs'];
+ce.box(['At', numbers, ['List', 3, 1]]).evaluate(); // ➔ [2,3]
+ce.box(['ReplaceAt', numbers, ['List', 1, 3], 0]).evaluate(); // ➔ [0,-1,0]
+ce.box(['Sort', numbers, order]).evaluate(); // ➔ [-1,2,3]
+ce.box(['Ordering', numbers, order]).evaluate(); // ➔ [2,3,1]
+```
+
+For [Epsil pipelines](/epsil/pipelines/), import `executeEpsil` from
+`@cortex-js/compute-engine/epsil`. Here the interval filters the readings
+and each function receives the same filtered sequence.
+
+```js
+import { executeEpsil } from '@cortex-js/compute-engine/epsil';
+
+const readings = executeEpsil(ce, '[12, 250, 18, -4, 15] |> interval(0, 100) |> (min, mean, max)');
+readings.value; // ➔ (12, 15, 18)
+```
+
 ## Reading the Arguments of an Epsil Hold Function
 
 An operator that the host declares receives evaluated operands. Declare it

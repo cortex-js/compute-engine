@@ -283,7 +283,7 @@ let quinticRoots = map(iv => refine(quintic, iv, 1e-12), isolate(quintic))
 check("quintic real roots", length(quinticRoots), 3)
 checkNear("quintic root", quinticRoots[2], 0.508499484657333, 1e-11)
 // The library's numeric roots agree.
-let libraryReal = sort(filter(nSolve(x^5 - 4x + 2 == 0, x), r => im(r) == 0))
+let libraryReal = nSolve(x^5 - 4x + 2 == 0, x)[im(_) == 0] |> sort
 checkNear("nSolve agrees", libraryReal[1], quinticRoots[1], 1e-9)
 
 // ---------------------------------------------------------------------------

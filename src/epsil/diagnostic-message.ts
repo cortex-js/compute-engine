@@ -204,6 +204,12 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `A \`${args[0]}\` value compared with a plain tuple gives \`${args[1]}\`. To compare the fields, write a \`${args[0]}\` value on both sides`;
     case 'range-pattern-empty':
       return `The range pattern \`${args[0]}..${args[1]}\` is empty: its first bound is greater than its second, so this case never matches`;
+    case 'infinite-span':
+      return 'This span needs a finite length. Use `drop` or write an explicit positive end';
+    case 'span-in-expression':
+      return 'Write a span directly inside brackets, as in `xs[2..6 by 2]`. For a range value, write `Range(2, 6, 2)`';
+    case 'invalid-span':
+      return args[0] === 'step' ? 'A span step must be a nonzero integer' : 'A span bound must be an integer';
     case 'range-empty':
       return `The range \`${args[0]}..${args[1]}\` is empty: a range written with \`..\` counts up. To count down, write \`Range(${args[0]}, ${args[1]}, -1)\``;
     case 'floor-division-comment':
@@ -337,6 +343,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return 'Invalid type annotation';
     case 'assignment-to-library-function':
       return `\`${args[0]}\` is a function of the library, so \`${args[0]}(…) = …\` cannot define it. To define a function of this name, write \`function ${args[0]}(…) { … }\``;
+    case 'selection-write':
+      return String(args[0]);
     case 'assignment-to-list-element':
       return `This element cannot be assigned: a string key is one of several positions. Assign with one key, or with positions that are all numbers`;
     case 'asymmetric-operator-whitespace':

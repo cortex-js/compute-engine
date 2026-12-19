@@ -1,7 +1,7 @@
 // An isogram has no repeated letter; spaces and hyphens are ignored and
 // case does not matter.
 isIsogram(s) = do {
-  let letters = filter(characters(toLowerCase(s)), c => c != " " and c != "-")
+  let letters = characters(toLowerCase(s))[_ != " " and _ != "-"]
   length(unique(letters)) == length(letters)
 }
 map(isIsogram, [

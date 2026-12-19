@@ -1,4 +1,4 @@
-import { selectorBody } from './selector-syntax.js';
+import { selectorBody, endInnerBracket } from './selector-syntax.js';
 import { MathJsonExpression, MathJsonSymbol } from '../math-json/types.js';
 import {
   LITERAL_PARAM_PREFIX,
@@ -549,6 +549,11 @@ export class Parser {
 
   /** Stack of open-bracket tokens, for bracket-level panic recovery. */
   private brackets: Token[] = [];
+  private readonly indexOpens = new WeakSet<Token>();
+
+  private inIndex(): boolean {
+    return this.indexOpens.has(this.brackets[this.brackets.length - 1]);
+  }
 
   /** The local start offsets of the `(` tokens that open a CALL argument
    * list (`f(…)`, `c.m(…)`), as opposed to a grouping or a lambda parameter
@@ -8253,6 +8258,11 @@ export class Parser {
       for (let i = 0; i < op.tokenCount; i++) this.advance();
       const opEnd = this.previousEnd();
 
+      if (def.name === 'Range' && this.inIndex() &&
+          (this.check('CLOSE_BRACKET') || this.check('COMMA'))) {
+        left = this.indexSpan(left, null, null, this.outerStart(left) ?? opStart);
+        break;
+      }
       const rightMin =
         def.assoc === 'right' ? def.precedence : def.precedence + 1;
       // A mapsto's right operand is a LAMBDA BODY, so it is a
@@ -8812,6 +8822,14 @@ export class Parser {
     // the whitespace before its operand (the token after the operator run).
     const leftWS = token.precededByWhitespace;
     const rightWS = this.peek(tokenCount).precededByWhitespace;
+    // In a selector '.. by -1' has an upper bound named by minus one.
+    // There is no bound before by, so it cannot introduce a stride.
+    if (this.inIndex() && (
+      (def.name === 'Range' && (this.peek().text === 'by' ||
+        this.peek().type === 'COMMA' || this.peek().type === 'CLOSE_BRACKET')) ||
+      (token.text === '-' && this.tokens[this.pos - 1]?.text === 'by' &&
+        this.tokens[this.pos - 2]?.text === '..')
+    )) return { def, tokenCount, asymmetric: false };
     if (leftWS === rightWS) return { def, tokenCount, asymmetric: false };
     if (leftWS && !rightWS) return null; // `a +b`: expression ends here
     return { def, tokenCount, asymmetric: true }; // `a+ b`
@@ -9181,6 +9199,22 @@ export class Parser {
       );
     }
 
+    if ((def.name === 'Assign' || def.name === 'AddTo' || def.name === 'SubtractFrom') &&
+        operator(left) === 'At') {
+      // Flattening the path into ReplaceAt would lose the distinction
+      // between a row of a selection and a selection in each row.
+      let base = operand(left, 1);
+      while (base && operator(base) === 'At') {
+        const last = operands(base).at(-1);
+        if (last) endInnerBracket(last);
+        if (operands(base).slice(1).some((p) =>
+            ['List', 'Range', 'Function', '_IndexSpan', 'Set', 'set'].includes(operator(p)))) {
+          this.error(['selection-write', 'Only the last bracket may select several elements. Put the positions in one bracket, separated by commas.'], start, end);
+          return this.wrap({ sym: 'Nothing' }, start, end);
+        }
+        base = operand(base, 1);
+      }
+    }
     if (def.name === 'Assign') {
       this.checkAssignTarget(left);
       const element = this.elementAssignment(left, right, start, end);
@@ -9274,7 +9308,8 @@ export class Parser {
   ): MathJsonExpression {
     const lo = rangeBoundValue(left);
     const hi = rangeBoundValue(right);
-    if (lo !== undefined && hi !== undefined && lo > hi) {
+    if (lo !== undefined && hi !== undefined && lo > hi &&
+        !(this.inIndex() && this.strideWord())) {
       const text = (bound: MathJsonExpression): string =>
         this.source.slice(
           this.localStart(bound) ?? start,
@@ -9283,6 +9318,9 @@ export class Parser {
       this.diagnostics.push({
         severity: 'warning',
         message: ['range-empty', lo, hi],
+        ...(this.inIndex() && hi === -1 && lo > 0 ? {
+          notes: [{ message: `For the suffix write \`xs[${lo}..]\`.` }],
+        } : {}),
         range: [this.baseOffset + start, this.baseOffset + end],
         fixits: [
           [
@@ -10334,7 +10372,18 @@ export class Parser {
   /** An index clause `[ i ]` applied to `base` → `["At", base, i]` (1-based). */
   private parseIndex(base: MathJsonExpression): MathJsonExpression {
     const start = this.outerStart(base) ?? this.current.start;
+    this.indexOpens.add(this.current);
     const { values, end } = this.parseBracketedList('CLOSE_BRACKET', ']');
+    // A bounded positive prefix works without the size of the source.
+    const limit = operator(base) === 'Range' ? operand(base, 2) : null;
+    if (limit && rangeBoundValue(limit) === Infinity &&
+        values.length > 0 && operator(values[0]) === '_IndexSpan') {
+      const [lo, hi, step] = operands(values[0]);
+      if (symbol(hi) === 'Nothing' || (rangeBoundValue(lo) ?? 0) < 0 ||
+          (rangeBoundValue(hi) ?? 0) < 0 ||
+          (symbol(lo) === 'Nothing' && (rangeBoundValue(step) ?? 1) < 0))
+        this.error('infinite-span', this.localStart(values[0]) ?? start, end);
+    }
     // A literal index 0 is the zero-based-indexing reflex; `At` is 1-based
     // and `xs[0]` evaluates to NaN. Advisory only — the parse is unchanged.
     for (const v of values)
@@ -10347,6 +10396,42 @@ export class Parser {
         );
     return this.wrap(
       ['At', base, ...values.map((v) => this.selector(v))],
+      start,
+      end
+    );
+  }
+
+  private strideWord(): boolean {
+    return this.current.type === 'SYMBOL' && this.current.text === 'by' &&
+      this.current.precededByWhitespace &&
+      !['CLOSE_BRACKET', 'CLOSE_PAREN', 'COMMA', 'EOF'].includes(this.peek().type);
+  }
+
+  private parseStride(): MathJsonExpression | null {
+    const keyword = this.advance();
+    const step = this.parseExpression(0);
+    if (step === null) this.error(['expression-expected'], keyword.start, keyword.end);
+    return step;
+  }
+
+  private indexSpan(
+    lower: MathJsonExpression | null,
+    upper: MathJsonExpression | null,
+    step: MathJsonExpression | null,
+    start: number
+  ): MathJsonExpression {
+    const end = this.previousEnd();
+    for (const part of [lower, upper, step]) {
+      if (!part) continue;
+      const n = rangeBoundValue(part);
+      if ((n !== undefined && (!Number.isInteger(n) || (part === step && n === 0))) ||
+          isStringNode(part) || ['Range', 'Tuple', 'List'].includes(operator(part)) ||
+          ['True', 'False', 'nothing', 'Nothing', 'NaN', 'missing'].includes(symbol(part) ?? ''))
+        this.error(['invalid-span', part === step ? 'step' : 'bound'],
+          this.outerStart(part) ?? start, this.outerEnd(part) ?? end);
+    }
+    return this.wrap(
+      ['_IndexSpan', lower ?? 'Nothing', upper ?? 'Nothing', step ?? 'Nothing'],
       start,
       end
     );
@@ -10523,6 +10608,8 @@ export class Parser {
     const last = unitEnd(this.source, this.tokens, this.pos);
     const number = this.parseNumber();
     if (this.pos > last) return number;
+    if (this.strideWord() && this.brackets.some((b) => this.indexOpens.has(b)))
+      return number;
 
     // In `{a: 1 b: 2}`, leave the next key to the list parser so
     // it can suggest the missing comma, even when the key names a unit.
@@ -11574,7 +11661,30 @@ export class Parser {
         }
         if (allowNamedArgs)
           this.callArgumentStarts.set(open.start, this.current.start);
-        let expr = this.parseExpression(0, dictionary);
+        const spanStart = this.current.start;
+        let expr: MathJsonExpression | null;
+        if (this.inIndex() && ['..', '‥'].includes(this.current.text) &&
+            this.current.type === 'OPERATOR') {
+          this.advance();
+          const upper = this.check('COMMA') || this.check(closeType)
+            ? null : this.parseExpression(0);
+          const step = upper && this.strideWord() ? this.parseStride() : null;
+          expr = this.indexSpan(null, upper, step, spanStart);
+        } else {
+          expr = this.parseExpression(0, dictionary);
+          if (expr && operator(expr) === 'Range' && this.strideWord() &&
+              (this.inIndex() || this.brackets.some((b) => this.indexOpens.has(b)))) {
+            const step = this.parseStride();
+            // Only the parser's a..b has an implicit step without offsets.
+            // A grouped range or Range(a,b,s) is already a complete value.
+            const implicit = operand(expr, 3);
+            if (!this.inIndex() || implicit === null ||
+                this.localStart(implicit) !== undefined ||
+                (typeof expr === 'object' && this.redundantlyParenthesized.has(expr)))
+              this.error(['span-in-expression'], spanStart, this.previousEnd());
+            expr = this.indexSpan(operand(expr, 1), operand(expr, 2), step, spanStart);
+          }
+        }
         if (expr === null) {
           this.reportUnexpected(this.current);
           this.recoverInBracket();
@@ -12988,7 +13098,7 @@ function restoreBoundSlots(node: MathJsonExpression): void {
  * A loop binds the symbol index of each `Element` clause in the condition
  * of the clause, the later clauses and the body, and a destructuring index
  * is not read: `[0 for _ in 1..2]` mentions no placeholder. */
-function mentionsWildcard(
+export function mentionsWildcard(
   node: MathJsonExpression,
   bound?: ReadonlySet<string>,
   accept?: (slot: MathJsonExpression) => boolean

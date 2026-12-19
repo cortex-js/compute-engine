@@ -665,6 +665,8 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     // only stores or selects the value (an `Assign` value, an `If` branch)
     // contributes the production effects above and no latent set.
     if (!def.invokesAt(i)) continue;
+    if (i === 1 && expr.operator === 'Pipe' && isLibraryOperator(expr))
+      effects = unionComputedEffects(effects, pipeBranchEffects(ops[i]));
     effects = unionComputedEffects(
       effects,
       subtractEffects(latentEffectsOf(op), discharge)
@@ -921,6 +923,8 @@ export function shallowApplicationEffects(expr: Expression): ComputedEffects {
   for (let i = 0; i < ops.length; i++) {
     if (effects === 'any') return 'any';
     if (!def.invokesAt(i)) continue;
+    if (i === 1 && expr.operator === 'Pipe' && isLibraryOperator(expr))
+      effects = unionComputedEffects(effects, pipeBranchEffects(ops[i]));
     effects = unionComputedEffects(
       effects,
       subtractEffects(latentEffectsOf(ops[i]), def.discharges?.[i])
@@ -1891,6 +1895,22 @@ function valueHeadEffects(
   if (def === undefined || !('value' in def)) return NOT_CALLABLE;
   const effects = valueBindingEffects(def.value);
   return effects === UNIMPLEMENTED ? 'any' : effects;
+}
+
+/** A literal pipe fan-out invokes the functions stored in the stage.
+ * Reading a dictionary with a nonfunction field is a lookup instead. */
+export function pipeBranches(stage: Expression): readonly Expression[] {
+  if (isFunction(stage, 'Tuple')) return stage.ops;
+  if (isDictionary(stage) && stage.values.every((v) => v.type.matches('function')))
+    return stage.values;
+  return [];
+}
+
+function pipeBranchEffects(stage: Expression): ComputedEffects {
+  let effects: ComputedEffects;
+  for (const branch of pipeBranches(stage))
+    effects = unionComputedEffects(effects, latentEffectsOf(branch));
+  return effects;
 }
 
 /**

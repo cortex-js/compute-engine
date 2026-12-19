@@ -565,7 +565,7 @@ checkNear(
 )
 checkRel("Pearson p", corrP(rxy, 12), 2.0157001343474175e-18, 1e-5)
 // scipy.stats.spearmanr(a[:8], before): rho = 2/21 exactly (no ties)
-let rho = spearman(take(a, 8), before)
+let rho = spearman(a[..8], before)
 check("Spearman rho is exact", rho, 2 / 21)
 checkNear("Spearman p", corrP(rho, 8), 0.8225054302036114, 1e-12)
 

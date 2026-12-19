@@ -101,11 +101,7 @@ checkSym("D x^x", D(x^x, x), x^x * (ln(x) + 1))
 checkSym("D arctan", D(arctan(x), x), 1 / (1 + x^2))
 checkSym("D ln sin", D(ln(sin(x)), x), cos(x) / sin(x))
 // Third derivative of x^3 e^x is e^x (x^3 + 9x^2 + 18x + 6); at 0 it is 6.
-check(
-  "D third order at 0",
-  replaceAll(evaluate(D(x^3 * exp(x), x, x, x)), Rule(x, 0)),
-  6,
-)
+check("D third order at 0", evaluate(D(x^3 * exp(x), x, x, x)) |> x -> 0, 6)
 checkSym("D mixed partial", D(x^2 * sin(y), x, y), 2x * cos(y))
 
 // Each element of vars supplies the symbol for one partial derivative.
@@ -201,7 +197,7 @@ check("series ln coefficients", lnCoefficients, [
 let cosSeries = normal(series(cos(x), x, 0, 6))
 check(
   "taylor coefficient",
-  replaceAll(evaluate(D(evaluate(cosSeries), x, x, x, x)), Rule(x, 0)),
+  evaluate(D(evaluate(cosSeries), x, x, x, x)) |> x -> 0,
   1,
 )
 
@@ -345,8 +341,8 @@ function fourierCoefficients(f, n: integer) {
 
 // f(x) = x: a_n = 0, b_n = 2 (-1)^(n+1) / n.
 let sawtooth = map(n => fourierCoefficients(x, n), 1..4)
-check("sawtooth b", map(c => c.b, sawtooth), [2, -1, 2 / 3, -1 / 2])
-check("sawtooth a", map(c => c.a, sawtooth), [0, 0, 0, 0])
+check("sawtooth b", sawtooth["b"], [2, -1, 2 / 3, -1 / 2])
+check("sawtooth a", sawtooth["a"], [0, 0, 0, 0])
 // f(x) = x^2: a_0 = 2 pi^2 / 3, a_n = 4 (-1)^n / n^2.
 check("parabola a0", integrate(x^2, (x, -pi, pi)) / pi, 2pi^2 / 3)
 check("parabola a", map(n => fourierCoefficients(x^2, n).a, 1..4), [
@@ -497,8 +493,8 @@ check(
 // y = e^(-t) (cos 2t + sin 2t).
 let yg = generalSolution(2, 5)
 // Build the system from the values of both initial conditions.
-let atZero = replaceAll(evaluate(yg), Rule(t, 0))
-let slopeAtZero = replaceAll(evaluate(D(evaluate(yg), t)), Rule(t, 0))
+let atZero = yg |> t -> 0
+let slopeAtZero = evaluate(D(evaluate(yg), t)) |> t -> 0
 let conditions = [atZero == 1, slopeAtZero == 1]
 let consts = solve(conditions, [C1, C2])
 let (k1, k2) = consts[1]

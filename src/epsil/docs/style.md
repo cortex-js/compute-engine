@@ -119,7 +119,7 @@ loop evaluates to nothing and exists to update state. A value that is a
 transformation of a collection is a pipeline.
 
 ```epsil
-1..10 |> filter(_, k => k % 3 == 0) |> map(k => k^2, _)
+(1..10)[_ % 3 == 0] |> _^2
 // ➔ [9, 36, 81]
 ```
 
@@ -127,6 +127,11 @@ transformation of a collection is a pipeline.
 fold((acc, k) => acc + 1/k, 0, 1..10)
 // ➔ 7381/2520
 ```
+
+**Use brackets for a short selection.** In the first example, the test in
+brackets keeps the multiples of three. The next stage squares each one.
+For a longer test, name the predicate and write `xs[predicate]`. This makes
+the element test explicit even if the function could take a whole list.
 
 **Mark the piped slot with `_`.** `xs |> f` gives the value to the function
 `f`, whole or one element at a time as the type of `f` says (see
@@ -140,7 +145,7 @@ variables at that moment. A collection literal snapshots its elements at
 once. When a later step will change a variable the pipeline reads, aggregate
 or index first.
 
-See [Pipelines](/epsil/control-flow/#pipelines) and
+See [Pipelines](/epsil/pipelines/) and
 [Collections: literals are values, pipelines are generators](/epsil/evaluation/#collections-literals-are-values-pipelines-are-generators).
 
 ## Building a list one element at a time

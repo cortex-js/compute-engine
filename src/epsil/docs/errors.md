@@ -91,6 +91,18 @@ A few operators read the callback's arity as a choice between two modes and acce
 
 A pipe stage is checked on the same grounds but reports `pipe-stage-arity`, because the remedy there is different.
 
+## `invalid-projection`
+
+A projection takes different field names in the requested order. Write `people[["age", "name"]]` for two fields or `people[[2, 1]]` for two positions.
+
+## `invalid-pipe-branch`
+
+Each branch takes the whole input. Write `xs |> (sum, ys => take(ys, 3))`. Materialize a bounded input first if it has effects.
+
+## `unitless-pipe`
+
+A unit after a pipe converts a quantity. Attach a unit to a number with a space, as in `2 feet`. Then convert it with `2 feet |> inches`.
+
 ## `pipe-stage-arity`
 
 A pipe stage declares a number of parameters it can never be called with — `[100, 200] |> (x, y, z) => x + y + z`. A pipe passes its stage exactly one value, so only a stage that accepts one argument can be applied.
@@ -336,6 +348,18 @@ An operator was written with whitespace on one side only — `a+ b`. An operator
 
 The spacing rule is what lets line breaks alone separate statements: the parser decides where an expression ends from the spacing, so a program without semicolons still parses exactly one way. The same abutment idea splits postfix from prefix `!`: `x!` (abutting) is Factorial, while `x !y` ends the expression `x` and starts the prefix Not `!y`.
 
+## `infinite-span`
+
+Use `drop` for a suffix of an infinite sequence or write a bounded prefix such as `xs[..10]`.
+
+## `span-in-expression`
+
+Only a selector can omit a bound or use a stride. Use `Range(start, end, step)` to construct a range anywhere.
+
+## `invalid-span`
+
+Bounds are integer positions. A stride advances by a nonzero integer, for example `xs[..1 by -1]` reads the elements in reverse order.
+
 ## `range-empty`
 
 A range written with `..` has two literal bounds, and the first is greater than the second: `5..1`. The range `a..b` counts up from `a` by 1, so this one has no element: a `for` loop over it does not run, and a slice with it is the empty list.
@@ -419,6 +443,10 @@ A definition in math style, `Sin(x) := 5` or `Sin(x) = 5`, has the name of a fun
 To define a function of your own, give it another name: `mySin(x) := 5`. A name with an initial lowercase letter, `sin(x) := 5`, is a name of the program: it hides the library function `Sin` only where the program writes `sin`. To replace the library function on purpose, write a `function` statement: `function Sin(x) { 5 }`. A math-style definition after that statement in the same block adds to that function: `function Sin(x) { 5 }` then `Sin(0) := 7`. In a block inside it, the definition is accepted too, and defines a local function that hides it.
 
 `At(xs, k) := v` is not a definition: it assigns to the element `k` of the list `xs`, as `xs[k] := v` does.
+
+## `selection-write`
+
+A selection can update several elements of a list or matrix. Give all positions in the last bracket. Each destination must exist and occur only once, including positions counted from the end. Supply a scalar or a replacement with the same shape as the selection. The target must stay unchanged while the assignment runs.
 
 ## `assignment-to-list-element`
 

@@ -11,7 +11,8 @@ export function probe(kind, make, text) {
   if (['reuse', 'clear', 'combined'].includes(kind)) {
     make = make.map(original => {
       let scratch;
-      return (x, n) => {
+      return (x, n, output) => {
+        if (output) return original(x, n, output);
         if (scratch?._count !== n) scratch = original(x, n);
         else if (kind === 'clear') scratch._cells.fill(0);
         return scratch;
@@ -28,12 +29,28 @@ export function probe(kind, make, text) {
     text = edit(text, /\(v\d+_prev_boxed \? \(\+v\d+\._cells\[[^\]]+\]\) : \(\+(v\d+_prev)\)\)/g,
       3, '$1');
   }
-  if (kind === 'direct' || kind === 'combined') {
-    // Standalone Thomas must return an ordinary array. Inside heat, x can
-    // stay typed because the RHS is complete before the next solve starts.
-    if (!heat) make[2] = (_, n) => ({ _cells: new Array(n), _count: n, _version: 0 });
-    text = edit(text, /const v\d+ = (v\d+)\._count;\n[^]*?return v\d+;/g, 1,
-      'return $1._cells;');
-  }
   return [make, text];
+}
+
+// Isolate output storage while keeping the production allocation path.
+// The ticks control is for unbudgeted calls only.
+export function copyProbe(kind, text) {
+  const fill = /(_SYS\.arrays\.make\[\d+\]\(0, v\d+), true\)/g;
+  const fast = /  if \(!\('_store' in (v\d+)\)\) return \1\._cells;\n/g;
+  if (kind !== 'plainCopy') text = edit(text, fill, 1, '$1)');
+  if (kind === 'typed') {
+    // Only the heat fixture consumes the list internally with indexed reads.
+    if (!text.includes('_thetaMethod =')) throw Error('Cannot expose a typed array');
+    return text;
+  }
+  text = edit(text, fast, 1, '');
+  if (kind === 'copy' || kind === 'plainCopy') return text;
+  return edit(text, /const v\d+ = (v\d+)\._count;\n[^]*?return v\d+;/g, 1,
+    (copy, array) => {
+      if (kind === 'ticks')
+        return edit(copy, /_SYS\.tick\([^)]+\), /g, 1, '');
+      const k = copy.match(/for \(let (v\d+)_b/)[1];
+      return edit(copy, /\(\+v\d+\._cells\[[^\]]+\]\)/g, 1,
+        '(+' + array + '._cells[' + k + '])');
+    });
 }

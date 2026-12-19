@@ -16,6 +16,7 @@ import type { Type } from '../../../common/type/types.js';
 import {
   argsOf,
   entryOf,
+  outsOf,
   regionsOf,
   useIndex,
   type Instr,
@@ -567,4 +568,130 @@ function rangeAnalysis(p: Program): {
   };
 
   return { rangeOf, def, finiteParams };
+}
+
+/** The stores of the byte of a channel of a `color` cell. The value is the
+ *  last operand. The other stores of an integer in a typed array have the
+ *  test of `dropCellChecks()`. */
+const CHANNEL_STORES = new Set(['arr.setcb', 'arr.setcb.r']);
+
+/**
+ * Gives a test to each store, in a channel of a `color` cell, of a value that
+ * the program computes from a remainder that kept its check. The typed array
+ * stores 0 for NaN, so the store would turn the NaN of a lost dividend into a
+ * finite number that the interpreter does not give. The test (`arr.stored`)
+ * throws, as the store in an `array<integer>` does. Any other NaN channel is
+ * stored as 0, with no test. The tests of the channels of one cell are made
+ * before its first byte is written (before its `arr.touch`), so a store that
+ * throws writes nothing. Run after `dropDividendChecks()`.
+ *
+ * The remainder is followed through arithmetic, locals, branches, loops,
+ * calls, lists and regions. It is not followed through a cell of an array,
+ * a field of an object or a function of the host.
+ */
+export function checkStoredRemainders(p: Program): void {
+  const lost = new Set<V>();
+  const stores: [region: Region, store: Instr & { k: 'op' }][] = [];
+  const scan = (r: Region): void => {
+    for (const i of r.body) {
+      if (i.k === 'op' && i.op in UNCHECKED_DIVIDEND) lost.add(i.out);
+      if (i.k === 'op' && CHANNEL_STORES.has(i.op)) stores.push([r, i]);
+      regionsOf(i).forEach(scan);
+    }
+  };
+  for (const f of p.functions) scan(f.body);
+  if (lost.size === 0 || stores.length === 0) return;
+
+  /** The values that each value is computed from. */
+  const sources = new Map<V, V[]>();
+  const from = (v: V, xs: readonly V[]): void => {
+    const known = sources.get(v);
+    if (known === undefined) sources.set(v, [...xs]);
+    else known.push(...xs);
+  };
+  const functions = new Map(p.functions.map((f) => [f.name, f.body]));
+  const walk = (r: Region): void => {
+    for (const i of r.body) {
+      switch (i.k) {
+        case 'list':
+          from(i.out, i.args);
+          break;
+        case 'op':
+          from(i.out, i.args);
+          // An element written in place is an element of its list.
+          if (i.op === 'set') from(i.args[0], [i.args[2]]);
+          break;
+        case 'if':
+          i.outs.forEach((o, k) =>
+            from(o, [i.then.yields[k], i.else.yields[k]])
+          );
+          break;
+        case 'loop':
+          i.outs.forEach((o, k) => {
+            from(o, [i.init[k], i.body.yields[k]]);
+            from(i.body.params[k + 1], [i.init[k], i.body.yields[k]]);
+          });
+          break;
+        case 'call': {
+          const { params, yields } = functions.get(i.fn)!;
+          for (const o of i.outs) from(o, yields);
+          i.args.forEach((a, k) => from(params[k], [a]));
+          break;
+        }
+        case 'region': {
+          // The values of a region and the parameters of its bodies: from
+          // every operand and every value that a body gives.
+          const all = [...i.args, ...i.regions.flatMap((x) => x.yields)];
+          for (const o of i.outs) from(o, all);
+          for (const x of i.regions) for (const v of x.params) from(v, all);
+          break;
+        }
+      }
+      regionsOf(i).forEach(walk);
+    }
+  };
+  for (const f of p.functions) walk(f.body);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [v, xs] of sources)
+      if (!lost.has(v) && xs.some((x) => lost.has(x))) {
+        lost.add(v);
+        changed = true;
+      }
+  }
+
+  const tests = new Map<Instr, Instr>();
+  for (const [, store] of stores) {
+    const k = store.args.length - 1;
+    const v = store.args[k];
+    if (!lost.has(v)) continue;
+    const tested = p.types.push(p.types[v]) - 1;
+    tests.set(store, { k: 'op', out: tested, op: 'arr.stored', args: [v] });
+    store.args[k] = tested;
+  }
+  if (tests.size === 0) return;
+  for (const r of new Set(stores.map(([region]) => region))) {
+    const body: Instr[] = [];
+    /** Where the store of the bytes of a cell of each array starts. */
+    const touched = new Map<V, number>();
+    for (const i of r.body) {
+      const test = tests.get(i);
+      if (test !== undefined && test.k === 'op' && i.k === 'op') {
+        // Not before the instruction that computes the value.
+        const computed = body.findIndex((x) =>
+          outsOf(x).includes(test.args[0])
+        );
+        const at = Math.max(
+          touched.get(i.args[0]) ?? body.length,
+          computed + 1
+        );
+        body.splice(at, 0, test);
+        for (const [a, k] of touched) if (k >= at) touched.set(a, k + 1);
+      }
+      if (i.k === 'op' && i.op === 'arr.touch')
+        touched.set(i.args[0], body.length);
+      body.push(i);
+    }
+    r.body = body;
+  }
 }

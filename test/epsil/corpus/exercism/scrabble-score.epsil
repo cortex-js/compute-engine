@@ -27,6 +27,6 @@ let values = {
   q: 10,
   z: 10,
 }
-score(word) = sum(map(c => values[String(c)], characters(toLowerCase(word))))
+score(word) = toLowerCase(word) |> characters |> values |> sum
 (score("cabbage"), score("OxyphenButazone"), score("a"))
 // ➔ (14, 41, 1)

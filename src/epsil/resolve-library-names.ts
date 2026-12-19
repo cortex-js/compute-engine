@@ -1,3 +1,5 @@
+import { mentionsWildcard } from './parser.js';
+import { selectorBody, endsInnerBracket } from './selector-syntax.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   isNumberExpression,
@@ -915,6 +917,8 @@ export function resolveLibraryNames(
   // A spelling (`quantity`) whose MathJSON name has a program binding
   // anywhere is not a unit head: the call can reach that binding.
   const unitHeads = new Set<string>();
+  const byHeads = new Set<number>();
+  let keyCount = 0;
   const boundInProgram = new Set(
     groups.filter((g) => g.kind !== 'free').map((g) => g.name)
   );
@@ -924,6 +928,8 @@ export function resolveLibraryNames(
   for (const group of groups) {
     if (group.kind !== 'free') continue;
     if (variants.has(group.name)) continue;
+    if (group.name === 'By' && !shadowsLibraryName(ce, 'By'))
+      for (const occurrence of group.occurrences) byHeads.add(occurrence.start);
     if (unitFunction(group.name)) {
       const memberFrom = members.get(group.name)?.from;
       for (const occurrence of group.occurrences)
@@ -953,7 +959,7 @@ export function resolveLibraryNames(
         unitHeads.add(keyOf(occurrence.start, group.name));
     }
   }
-  if (targets.size === 0 && unitHeads.size === 0 && !source.includes('::'))
+  if (targets.size === 0 && unitHeads.size === 0 && !source.includes('::') && !source.includes(']'))
     return ast;
 
   const offsetsOf = (node: object): [number, number] | undefined =>
@@ -1059,7 +1065,41 @@ export function resolveLibraryNames(
             continue;
           }
         }
+        const before = keyCount;
         rewrite(args[index], inSlot);
+        // Resolve by binding before introducing a key scope. In a call
+        // of a user-defined by, a slot belongs to the surrounding pipe
+        // or selector. A library ordering binds each key separately.
+        if (op === 'By' && (head !== op || byHeads.has(offsets?.[0] ?? -1)) &&
+            operator(args[index]) !== 'Function' &&
+            mentionsWildcard(args[index], undefined, (slot) => symbol(slot) === '_')) {
+          args[index] = {fn: ['Function', args[index]]};
+          keyCount++;
+        }
+        if ((op === 'At' || (op === 'ReplaceAt' && i < fn.length - 1)) && i > 1 && before !== keyCount) {
+          // The parser provisionally gave the selector all free slots.
+          const body = selectorBody(args[index]);
+          if (body && !mentionsWildcard(body)) args[index] = body;
+        }
+      }
+      // The parser flattens m[i][j] into the same positional write as
+      // m[i,j]. A computed i in the first spelling must still be scalar.
+      // Guard it at resolution, when the raw parser tree is no longer
+      // needed by the editor. Ordinary numeric positions fold away.
+      if (op === 'Assign' || op === 'AddTo') {
+        const path = fn[op === 'Assign' ? 2 : 1];
+        if (typeof path === 'object' && 'fn' in path &&
+            path.fn[0] === (op === 'Assign' ? 'ReplaceAt' : 'At')) {
+          const args = path.fn;
+          let prefix = false;
+          for (let j = args.length - (op === 'Assign' ? 3 : 2); j >= 2; j--) {
+            const left = args[j];
+            if (endsInnerBracket(left)) prefix = true;
+            if (prefix && !isNumberExpression(left) && operator(left) !== '_ScalarIndex')
+              args[j] = {fn: ['_ScalarIndex', left], sourceOffsets:
+                typeof left === 'object' ? offsetsOf(left) : undefined};
+          }
+        }
       }
       return;
     }

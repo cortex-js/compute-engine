@@ -1,6 +1,7 @@
 import { recordTypeProvenance } from './type-provenance.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { inStaticTypingView } from '../static-typing-view.js';
+import { noteSelectionWrite } from './selection-versions.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { valueIsHidden } from './hidden-values.js';
 import type {
@@ -910,6 +911,7 @@ export class _BoxedValueDefinition
     // An activated definition has no value outside its activations, as its
     // read gives: a write with no activation on the links changes nothing.
     if (record === undefined && isActivatedDefinition(this)) return;
+    noteSelectionWrite(this, record);
     // No-op dispatch guard (design §4, step 5): re-writing the IDENTICAL
     // value object is a state-identical write, and suppression is TOTAL —
     // no event, no axis advance, no `_writeVersion` (a spurious local bump
@@ -2589,14 +2591,19 @@ function holdsFunctionLiteral(x0: Expression | null | undefined): boolean {
   if (x0 == null) return false;
   const x = x0 as {
     operator?: string;
-    ops?: ReadonlyArray<{ operator?: string }> | null;
+    ops?: ReadonlyArray<{ _kind?: string; operator?: string }> | null;
     _numericStore?: readonly number[];
   };
   if (x.operator === 'Function') return true;
   // A store-backed list (`ce.list()`) holds numbers only: no `Function`
   // literal inside, and reading its `ops` would box every element.
   if (x._numericStore !== undefined) return false;
-  return x.ops?.some((o) => o.operator === 'Function') ?? false;
+  // Only an application can be a `Function` literal. The operator of a
+  // number is computed from its value, at each read.
+  return (
+    x.ops?.some((o) => o._kind === 'function' && o.operator === 'Function') ??
+    false
+  );
 }
 
 /**

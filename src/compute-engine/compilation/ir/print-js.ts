@@ -399,6 +399,9 @@ export const JS: Syntax = deepFreeze({
     'chars.at': '_SYS.arrays.characterAt($0, $1)',
     'obj.integerDictionary': '$0._field($1)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
+    'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.string': { text: '_lookup($0, $1, undefined)', helpers: ['_lookup'] },
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
     'obj.store.array': '_SYS.arrays.storeArrayField($0, $1, $2)',
@@ -453,6 +456,7 @@ export const JS: Syntax = deepFreeze({
     'arr.setcb.r':
       '($0._clamped[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1] = $3)',
     'cbyte': 'Math.floor(255 * $0 + 0.5)',
+    'arr.stored': { text: '_stored($0)', helpers: ['_stored'] },
     'arr.touch': '($0._version++)',
     'arr.len': '$0._count',
     'arr.swap': { text: '_aswap($0, $1)', helpers: ['_aswap'] },
@@ -848,10 +852,18 @@ export const JS: Syntax = deepFreeze({
     // significant first; 0 of no digit.
     _fromdigits:
       'const _fromdigits = (l, b) => { let r = 0; for (const d of l) r = r * b + d; return r; };',
+    // Only own keys belong to a dictionary. An absent index must not
+    // select a field named "undefined".
+    _lookup:
+      'const _lookup = (d, k, missing) => k !== undefined && Object.hasOwn(d, k) ? d[k] : missing;',
     // `AssertPresent`: the interpreter's value is the error
     // `expected-present`.
     _present:
       "const _present = (m, x) => { if (m) throw new Error('expected-present: AssertPresent of an absent value'); return x; };",
+    // The value of a store in a channel of a `color` cell, whose typed array
+    // would store 0 for the NaN of a remainder whose dividend is lost.
+    _stored:
+      "const _stored = (x) => { if (x !== x) throw new Error('incompatible-type: NaN stored in a cell of integers'); return x; };",
     // A real count of `RotateLeft` or `RotateRight`: the interpreter's
     // value is the error `incompatible-type` where it is not an integer,
     // and unevaluated past the safe integers (`1e20`): both throw.
@@ -1311,7 +1323,9 @@ export function runtimeOf(
             return (...args: unknown[]) => {
               before?.();
               if (local) {
-                const cells = privateRealCells(ce, args[0], args[1]);
+                const cells = privateRealCells(
+                  ce, args[0], args[1], args[2] === true
+                );
                 if (cells !== undefined) {
                   // No host can retain or mark this array stale. Other
                   // arrays still synchronize at the usual boundary.
@@ -1648,7 +1662,12 @@ export function arrayNote(ce: ComputeEngine): () => void {
  * arr.len. Keep the engine's construction order and object tracking. Hooks
  * can change between calls, and a budget also covers asynchronous runs.
  */
-function privateRealCells(ce: ComputeEngine, fill: unknown, n: unknown) {
+function privateRealCells(
+  ce: ComputeEngine,
+  fill: unknown,
+  n: unknown,
+  output: boolean
+) {
   if (
     ce.arrayAllocation !== undefined ||
     ce.arrayCreated !== undefined ||
@@ -1661,9 +1680,11 @@ function privateRealCells(ce: ComputeEngine, fill: unknown, n: unknown) {
     n > DEFAULT_MAX_ARRAY_BYTES / Float64Array.BYTES_PER_ELEMENT
   )
     return undefined;
-  let cells: Float64Array;
+  let cells: Float64Array | number[];
   try {
-    cells = new Float64Array(n);
+    // scanOutput proves both the seed and every later write before
+    // ListFrom. With hooks or a budget the boxed path still copies.
+    cells = output ? new Array<number>(n) : new Float64Array(n);
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     throw arrayConstructionError(arrayAllocationRefused(ce, n));
@@ -2329,6 +2350,11 @@ export function printJavaScript(
       ...syntax,
       cells: {
         sites: privateFills,
+        list: (fill, count, site) =>
+          `_SYS.arrays.make[${site}](${fill}, ${count}, true)`,
+        number: (value) => `(+(${value}))`,
+        finish: (array) =>
+          `if (!('_store' in ${array})) return ${array}._cells;`,
         // A hook or budget gives a BoxedArray, which always has _store.
         guard: (array, previous) =>
           `const ${previous}_boxed = '_store' in ${array};`,

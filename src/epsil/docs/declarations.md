@@ -590,6 +590,10 @@ above.
 
 ## Compound assignment {#compound-assignment}
 
+Use `xs[_ < 0] += 10` to add ten to every negative element of a mutable
+list. A [selection write](/epsil/reference/collections/#updating-a-selection)
+can also supply one increment per selected element.
+
 `s += e` adds `e` to the variable `s`: it is `s = s + e`. `L[i] += e` adds `e`
 to an element of a list: it is `L[i] = L[i] + e`, with the positions that
 `L[i] = v` accepts (`m[j, i] += e`, `m[j][i] += e`). Each position is

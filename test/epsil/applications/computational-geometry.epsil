@@ -335,7 +335,7 @@ function closestPair(points: list<P>) {
 let (cd, cpair) = closestPair(pts)
 check(
   "closest pair",
-  (cd, sort([cpair[1], cpair[2]], (a, b) => a[1] < b[1])),
+  (cd, [cpair[1], cpair[2]][by(_[1])]),
   (1, [(19, 6), (20, 6)]),
 )
 check(
@@ -413,7 +413,7 @@ let V = sort([circumcenter(t[1], t[2], t[3]) for t in D], byXY)
 // Python fractions on scipy's triangles; scipy.spatial.Voronoi gives the
 // same 13 vertices in floating point (-4.653846, 9.346154) ...
 check("voronoi count", length(V), 13)
-check("voronoi first", take(V, 3), [
+check("voronoi first", V[..3], [
   (-121 / 26, 243 / 26),
   (13 / 2, 71 / 7),
   (13 / 2, 41 / 2),

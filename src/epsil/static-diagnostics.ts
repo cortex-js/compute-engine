@@ -276,6 +276,9 @@ const CANONICALIZATION_ERROR_CODES = new Set([
   // call form rather than a tuple pattern. Minted by `Pipe`'s canonical
   // handler, so it is settled before anything runs too.
   'pipe-stage-arity',
+  'invalid-projection',
+  'invalid-pipe-branch',
+  'unitless-pipe',
   // A product between two POINTS (`tuple · tuple`), which has no implicit
   // dot/cross reading. Minted by `canonicalMultiply` (and by `mulTuples` for a
   // product built without canonicalization), so it is settled before anything
@@ -2458,6 +2461,12 @@ function canonicalizationDiagnostics(
           notes.push({
             message: 'A selector takes one element and returns a boolean. Use `xs |> f` to map a function over the elements.',
           });
+        // A stride requires an upper bound. Here by was read as
+        // the start of a bound and resolved to the built-in function.
+        if (code === 'incompatible-type' && source.slice(from, to) === 'by' &&
+            /\[\s*\.\.\s*$/.test(source.slice(0, from)) &&
+            /^\s*-\s*1\s*\]/.test(source.slice(to)))
+          notes.push({ message: 'To reverse the sequence write `xs[..1 by -1]`.' });
         const firstDeclaration =
           code === 'variable-redeclaration'
             ? declarationRefusalSite(firstTwin(error))
@@ -6643,6 +6652,9 @@ export function describeError(error: MathJsonExpression): string {
       return payload.length === 0
         ? 'the callback takes the wrong number of parameters'
         : payload.join(' ');
+    case 'invalid-projection':
+    case 'invalid-pipe-branch':
+    case 'unitless-pipe':
     case 'pipe-stage-arity':
       // As `callback-arity`: a complete sentence quoting the stage, with the
       // caret on it.
@@ -7035,6 +7047,7 @@ function elementAssignmentsAsWritten(
   const node = [head, ...rewritten] as MathJsonExpression;
   if (isElementRebinding(node)) {
     const parts = operands(operand(node, 2));
+    if (parts.some((p) => operator(p) === '_ScalarIndex')) return node;
     return [
       'Assign',
       ['At', parts[0], ...parts.slice(1, -1)],
@@ -7137,6 +7150,55 @@ function listAppendDiagnostics(
   ): void => {
     const range = sourceOffsetsOfBoxed(x);
     const ops = opsOf(x);
+    if (range && (x.operator === 'AddTo' || x.operator === 'Assign')) {
+      const assign = x.operator === 'Assign';
+      const path = assign ? ops[1] : ops[0];
+      if (path && isFunction(path, assign ? 'ReplaceAt' : 'At') &&
+          (!assign || (isSymbol(ops[0]) && isSymbol(path.op1, ops[0].symbol)))) {
+        const selectors = path.ops.slice(1, assign ? -1 : undefined);
+        const report = (reason: string) =>
+          result.push({ range, severity: 'error', message: ['selection-write', reason] });
+        for (const p of selectors) {
+          if (isFunction(p, 'By') || (isFunction(p, 'List') && p.ops.some(isString))) {
+            report('Orderings and field projections are read-only');
+            break;
+          }
+          if (!p.type.matches('list | function | set')) continue;
+          if (isSymbol(path.op1)) {
+            const name = path.op1.symbol;
+            const writes = (e: typeof x): boolean => {
+              if (!isFunction(e)) return false;
+              if ((e.operator === 'Assign' || e.operator === 'AddTo') &&
+                  (isSymbol(e.op1, name) || (isFunction(e.op1, 'At') && isSymbol(e.op1.op1, name))))
+                return true;
+              if (e.operator === 'Function' && e.ops.slice(1).some((s) => isSymbol(s, name))) return false;
+              if (e.operator === 'Loop' || e.operator === 'ParallelLoop' ||
+                  e.operator === 'Comprehension') {
+                for (const clause of e.ops.slice(1)) {
+                  if (isFunction(clause, 'Element')) {
+                    if (writes(clause.op2)) return true;
+                    if (isSymbol(clause.op1, name)) return false;
+                  } else if (writes(clause)) return true;
+                }
+                return writes(e.op1);
+              }
+              if (e.operator === 'Block') {
+                for (const statement of e.ops) {
+                  if (isFunction(statement, 'Declare') && isSymbol(statement.op1, name)) break;
+                  if (writes(statement)) return true;
+                }
+                return false;
+              }
+              return e.ops.some(writes);
+            };
+            if (selectors.some(writes) || writes(ops[1])) {
+              report('An expression in this selection write also assigns ' + name);
+              break;
+            }
+          }
+        }
+      }
+    }
     if (x.operator === 'Apply' && range !== undefined) {
       const field = ops[0];
       const key = field?.operator === 'Field' ? opsOf(field)[1] : undefined;
@@ -7177,7 +7239,9 @@ function listAppendDiagnostics(
         target !== undefined &&
         value?.operator === 'List' &&
         opsOf(value).length === 1 &&
-        isList(target)
+        isList(target) &&
+        !(isFunction(target, 'At') && target.ops.slice(1).some((p) =>
+          p.type.matches('list | function | set')))
       ) {
         const element = text(opsOf(value)[0]);
         if (element !== undefined) {

@@ -475,6 +475,23 @@ one call among its arguments, and not when the pipeline would need parentheses
 around it, as inside a comparison. Two nested calls, such as
 `sum(filter(xs, p))`, stay as they are.
 
+The same `--pipes` option shortens selections when it can identify a list
+or a range and a suitable predicate or ordering.
+
+```shell
+$ echo 'let xs = [3, -1, 4]
+filter(xs, x => x > 0)' | npx epsil fix --pipes
+let xs = [3, -1, 4]
+xs[_ > 0]
+```
+
+A simple key such as `by(row => row.age)` becomes `by(_.age)`.
+An assignment such as `xs = replaceAt(xs, [1, 2], 0)` becomes
+`xs[[1, 2]] = 0`. The editor also offers these shortcuts individually.
+A dictionary or an unknown source keeps the explicit `filter` call.
+This matters because a dictionary accepts a string key in brackets and
+does not accept a predicate there.
+
 With `--loops`, `epsil fix` also writes a loop that builds a list or counts
 as the expression it stands for. A declaration followed by its loop becomes one
 declaration:

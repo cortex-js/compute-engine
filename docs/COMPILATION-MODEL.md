@@ -175,7 +175,10 @@ when it compiles. A difference that this list does not name is a defect.
   of a value outside the cell type writes what JavaScript writes in the
   typed array (a `Uint8Array` cell keeps the low 8 bits of 300), where the
   interpreter gives `incompatible-type`. Both are errors that the static
-  type does not show, and the code makes no test for them.
+  type does not show, and the code makes no test for them. One store has a
+  test, because the interpreter has a value there: the store of a remainder
+  whose dividend is lost ("Integer operations beyond the safe integer
+  range").
 
 **Not allowed.** For a program with inputs of their declared types, a finite
 number that differs from the interpreter's by more than the precision of the
@@ -558,6 +561,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `Add(x, k(1))` gives 21 at x = 10, where the interpreter gives `x + 11`
   (and `Add(x, Sum(k(1), Limits(x, 1, 3)))` 43, where it gives `3x + 13`).
   Without `inputs`, the compilation declines.
+- `plausible?` — `javascript`, `s: array<real>`, `a: array<integer<0..255>>`,
+  `n: integer`: the `NaN` of a remainder whose dividend is past 2^53 is not
+  followed through a cell of an array, a field of an object or a function
+  of the host. `do { s[1] = (1103515245 * n) % 256; a[1] = floor(s[1]); a[1] }`
+  at `n = 900000001` stores and gives 0; the interpreter gives 109.
 - `plausible?` — `javascript`, `s: integer`, `r` a recursive function of
   depth `i` (`r(i) := Which(i <= 0, 0, True, r(i - 1) + s)`): a
   `Comprehension` computes every element, where the interpreter computes
@@ -3310,8 +3318,12 @@ Any other dividend is the double that the code computed
 rational at `n < 0`). An array of integers holds no `NaN`: the store
 `a[i] = (1812433253 * a[i - 1]) % 4294967296` of a lost dividend throws
 `incompatible-type`, in an `array<integer>` and in machine cells of a ranged
-integer (`integer<0..32767>`), whose typed array would store `0`. On GLSL
-and on the interval target there is no test:
+integer (`integer<0..32767>`, a byte of a tuple cell), whose typed array would
+store `0`. A channel of a `color` cell is tested only when its value is
+computed from such a remainder, which the code follows through arithmetic,
+locals, branches, loops, calls of user functions and lists. The bytes of one
+cell are tested before the first one is written, so a store that throws leaves
+the cell as it was. On GLSL and on the interval target there is no test:
 the value is the remainder of the float or of the double, an unspecified
 value. On the JavaScript target, `GCD` and `LCM` of two
 integers, one of them of magnitude 2^53 or more, give `NaN`; an operand
@@ -5547,6 +5559,17 @@ so a chain of equality comparisons with a list still declines. A scalar
 condition can select between flat boolean masks of different lengths,
 including an empty mask. The selected length travels with the mask.
 
+On JavaScript, a conditional or a pattern match can select between
+lists of numeric points of different counts. Both arms must agree on
+the number of coordinates. The result carries the selected count,
+including through a recursive call.
+
+In a function that returns a numeric point or an explicit `Missing`,
+JavaScript can represent the missing arm of an `If` by a point of
+NaNs when no reader can observe its width or test for absence. This
+uses the same check as a partial `Which`. A list of NaNs would be
+present, so this rule does not extend to a list or `Missing`.
+
 On JavaScript, a pure two-argument comparator can sort a list of
 numeric tuples. It receives the two tuples, so it can order distances
 by the first coordinate and break ties with the second. A scalar
@@ -5903,12 +5926,15 @@ On JavaScript a dictionary literal is a record (`compilation/ir/README.md`,
 "Records"): its values are the fields and its keys the field names.
 `d.a` and `d["a"]` read the field `a`. `Length(d)` gives the number of
 keys and `Keys(d)` their list in dictionary order. Both evaluate the
-dictionary once. A missing key, an index that is not a constant key
-(`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
+dictionary once. A run-time string key can select a field of a nonempty
+dictionary literal whose values are all strings or all machine integers
+and reals. Only own keys count. An absent key gives `undefined` for strings
+or `NaN` for numbers. A missing constant key, a numeric index (`d[1]`),
+arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its
 field (Tycho's `figureStyled`, CE-1920). `{->}` has no pass. With a
 `break` or a `continue` in the body, or in a `parallel for`, the loop
-uses the ordinary list of strings and a run-time key cannot select a field.
+uses the ordinary list of strings and the run-time key rule above.
 A number read from a dictionary in this way, given to a
 parameter of type `any`, keeps its lane, as a boolean does, so `v is real`,
 `v is string` and `v is boolean` are decided; `v is integer` of a real declines. A string in a list literal
@@ -6221,7 +6247,10 @@ decline. A field needs a settled type to be constructed or extracted.
 Supported fields include real, integer, boolean, string, declared sums and
 flat lists of these. For example, a real value can initialize a `number`
 field, but projecting an arbitrary `number` field as a real declines because
-the host could supply a complex number. Generic applications require
+the host could supply a complex number. A pattern in a program with
+no entry parameters and no host calls can read a scalar `number` field
+as real. Each constructor in that program already checks that its
+operand fits the real lane. Generic applications require
 supported concrete scalar arguments. A result combining a declared sum
 with complex values that require normalization declines.
 

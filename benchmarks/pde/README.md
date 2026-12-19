@@ -5,12 +5,104 @@
 The original comparison below used CE before it incorporated private zero
 fills. To reproduce those numbers with the historical compiler, use commit
 `8fb17f213`. For private zero fills alone use `4a8d8a541`. Commit `8561f1c38`
-also forwards shifted lists. Current `ce` and `--baseline` additionally
-carry previous stores in locals for private real arrays.
+also forwards shifted lists. Commit `c42e1cf78` carries previous stores
+in locals for private real arrays. Current `ce` and `--baseline` also
+write complete private scans directly into the returned ordinary list.
 The `local` control still bypasses the engine's bookkeeping
 to estimate its cost. It shares the compiler's IR analysis. The historical
 `fuse` edit has been retired. All heat variants now use the compiler's
 forwarding, including `combined`.
+
+## Direct output from a complete scan
+
+On 18 December 2026, compare the compiler at `eb9fedd8b` with the change
+alone in isolated checkouts. Run `node benchmarks/pde/driver.mjs --baseline`
+in the order parent, change, change, parent under one box lock, then repeat
+under a second lock. Both runs checked for competing Jest workers. The
+load on 18 cores was 23.5 / 26.8 / 23.3 at the first start and
+19.1 / 25.6 / 23.0 at the end. The repeat went from 10.9 / 21.2 / 21.5
+to 10.6 / 20.8 / 21.4. Engine versions, double precision inputs and the
+batch procedure are as below. Each entry is the median of four fresh
+process medians in µs. Hand comes from the runs of the change.
+A negative change means less elapsed time.
+
+| Engine | Kernel | n | Parent | Direct | Hand | Change | Direct / hand |
+|---|---|---:|---:|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.6408 | 0.5205 | 0.107 | -18.8% | 4.86× |
+| V8 | thomas | 256 | 2.37 | 1.95 | 1.57 | -17.7% | 1.24× |
+| V8 | thomas | 4097 | 29.75 | 25.47 | 25.78 | -14.4% | 0.99× |
+| V8 | thomas | 32768 | 212.1 | 189.1 | 201.7 | -10.8% | 0.94× |
+| V8 | thetaMethod | 21 | 5.947 | 4.845 | 0.9802 | -18.5% | 4.94× |
+| V8 | thetaMethod | 256 | 27.03 | 22.84 | 14.37 | -15.5% | 1.59× |
+| V8 | thetaMethod | 4097 | 350.8 | 308.7 | 230.8 | -12.0% | 1.34× |
+| V8 | thetaMethod | 32768 | 2630 | 2358 | 1844 | -10.3% | 1.28× |
+| JSC | thomas | 21 | 0.343 | 0.3943 | 0.1248 | +14.9% | 3.16× |
+| JSC | thomas | 256 | 1.875 | 1.753 | 1.626 | -6.5% | 1.08× |
+| JSC | thomas | 4097 | 27.89 | 22.81 | 28.01 | -18.2% | 0.81× |
+| JSC | thomas | 32768 | 195 | 180 | 203.8 | -7.7% | 0.88× |
+| JSC | thetaMethod | 21 | 2.666 | 2.5 | 1.008 | -6.2% | 2.48× |
+| JSC | thetaMethod | 256 | 23.01 | 21.13 | 13.87 | -8.2% | 1.52× |
+| JSC | thetaMethod | 4097 | 296.3 | 279.4 | 232.5 | -5.7% | 1.20× |
+| JSC | thetaMethod | 32768 | 2190 | 2080 | 1808 | -5.0% | 1.15× |
+
+Thomas now writes x into the fresh ordinary list it returns. The scan
+fills every position, even when there is only the seed. The two forward
+work arrays stay typed. Ten heat steps save ten typed allocations and
+ten traversals, while still producing ten fresh solution lists. Hooks
+and budgets retain the boxed allocation and the original copy.
+
+At 21 points JSC Thomas regressed in three of four paired comparisons.
+The four parent medians were 0.3467, 0.3394, 0.4639 and 0.3125 µs.
+The corresponding direct medians were 0.3931, 0.3906, 0.4126 and
+0.3955 µs. The control below did not reproduce the regression. Small
+differences on this machine are sensitive to the run. These measurements
+do not establish a JIT cause or a threshold for switching strategies.
+
+### Separating storage and copying
+
+Run `node benchmarks/pde/driver.mjs --copies` twice on the change after
+each comparison, still under the lock. Load fell to 16.0 / 24.6 / 22.7
+and 10.0 / 20.0 / 21.1 respectively. Each cell gives the median of four
+process medians in µs. Each process runs all applicable variants. These
+diagnostic edits share the production maker, serial and tracking logic.
+
+- **Copy** restores a typed x and the conversion loop, retaining the
+  emitted numeric coercions on stores.
+- **Index** starts from Copy and uses a zero-based read in the conversion.
+- **Ticks** starts from Copy and removes only its conversion ticks.
+  This control runs without a budget.
+- **Plain copy** writes x into an ordinary array and still copies it.
+- **Direct** runs the compiler output unchanged.
+- **Typed** returns x as a Float64Array internally. Only heat can use it
+  because the fixture reads the intermediate list by index and pads the
+  final result into a fresh ordinary list.
+
+| Engine | Kernel | n | Copy | Index | Ticks | Plain copy | Direct | Typed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.6147 | 0.6052 | 0.6134 | 0.5533 | 0.5165 | — |
+| V8 | thomas | 256 | 2.256 | 2.107 | 2.194 | 2.262 | 1.93 | — |
+| V8 | thomas | 4097 | 27.73 | 26.34 | 27.62 | 30.93 | 24.84 | — |
+| V8 | thomas | 32768 | 218.9 | 200.4 | 218.9 | 217.7 | 185.7 | — |
+| V8 | thetaMethod | 21 | 5.476 | 5.448 | 5.623 | 4.886 | 4.72 | 5.498 |
+| V8 | thetaMethod | 256 | 25.54 | 23.95 | 24.98 | 25.12 | 22.54 | 25.02 |
+| V8 | thetaMethod | 4097 | 332.8 | 314.2 | 327.9 | 349.6 | 299.2 | 318.1 |
+| V8 | thetaMethod | 32768 | 2620 | 2409 | 2582 | 2909 | 2494 | 2496 |
+| JSC | thomas | 21 | 0.3113 | 0.3076 | 0.3162 | 0.3125 | 0.3028 | — |
+| JSC | thomas | 256 | 1.865 | 1.87 | 1.861 | 1.909 | 1.675 | — |
+| JSC | thomas | 4097 | 23.44 | 22.5 | 23.16 | 23.25 | 21.18 | — |
+| JSC | thomas | 32768 | 175.3 | 172.8 | 176.2 | 176.6 | 162.2 | — |
+| JSC | thetaMethod | 21 | 2.559 | 2.539 | 2.549 | 2.588 | 2.402 | 2.636 |
+| JSC | thetaMethod | 256 | 22.42 | 22.23 | 22.81 | 22.81 | 20.16 | 22.19 |
+| JSC | thetaMethod | 4097 | 287.4 | 286.9 | 293.8 | 300.6 | 271.9 | 306.9 |
+| JSC | thetaMethod | 32768 | 2245 | 2310 | 2290 | 2370 | 2105 | 2410 |
+
+For V8 heat at 4097, changing the copy index alone reduced the median
+from 333 to 314 µs. Removing just the ticks gave 328 µs. With ordinary
+storage the whole call took 350 µs with a copy and 299 µs without it. Switching
+to typed output gave 318 µs on V8 and 307 µs on JSC, where ordinary
+direct output took 272 µs. The same ordinary-list path works for both
+solvers and avoids an extra representation inside heat. The storage and
+copy deltas interact and cannot be added together.
 
 ## Carrying previous stores in locals
 
@@ -205,20 +297,22 @@ does not change the public compiler.
 
 [Diagnostic probes](probes.mjs) each start from that prototype.
 
-- **clear** caches all three buffers per site across steps and calls, clearing
-  them on reuse. **reuse** skips clearing because every cell is overwritten.
+- **clear** caches the two scratch buffers per site across steps and calls,
+  clearing them on reuse. Earlier runs cached all three before the result
+  became a public list. **reuse** skips clearing because every cell is overwritten.
   The caches assume synchronous calls without reentry or hooks.
 - **checks** assumes in-bounds positive indices and matching broadcast
   lengths. Entry validation, chunk ticks and version increments remain.
 - **locals** forwards the last cp, dp and x stores unconditionally.
   On current source the edit removes the selection of the boxed read.
   It keeps the arrays and all stores for later reads.
-- **direct** removes the final ListFrom pass. Thomas writes a fresh ordinary
+- **direct** (historical) removes the final ListFrom pass. Thomas writes a fresh ordinary
   list directly. Heat keeps typed x internally. This also changes storage
   representation and removes the copy loop's ticks.
 - **fuse** (historical) computes shifted neighbors in the RHS loop with conditional zero
   endpoints. It removes the padded list, two copies and their length checks.
-- **combined** applies reuse, checks, locals, direct and, historically for heat, fuse.
+- **combined** applies reuse, checks and locals. Historical versions also
+  applied direct and, for heat, fuse.
 
 These edits depend on this emitted text and fail when expected patterns
 change. The historical fuse edit skipped guards that the compiler preserves.

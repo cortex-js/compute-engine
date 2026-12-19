@@ -13,5 +13,5 @@ isKaprekar(n) = do {
     })
   }
 }
-filter(1..100, isKaprekar)
+(1..100)[isKaprekar]
 // ➔ [1, 9, 45, 55, 99]

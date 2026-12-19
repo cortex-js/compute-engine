@@ -515,6 +515,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // read names; and `Nothing`, the value of a field of the lane `nothing`.
   row(undefined,      2,          [[['record', I], 'record', 'field']], { threads: false }),
   row(undefined,      2,          [[['record', I], I, 'field.len']], { threads: false }),
+  row(undefined,      2,          [[['record', S], I, 'lookup.integer'], [['record', S], R, 'lookup.real'], [['record', S], S, 'lookup.string']], { threads: false }),
   row(undefined,      0,          [[[], 'nothing', 'nothing']], { threads: false }),
   // A list local written in place (`lower.ts`, `README.md`, "Lists"): the
   // array that the local owns, a copy of its value (`copy`); the index from
@@ -581,6 +582,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      3,          [[['array', R, I], I, 'arr.set.int.chk'], [['array', R, I], I, 'arr.set.int.chk.r']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], I, 'icell'], [[I], I, 'icell.ok']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['array'], I, 'arr.touch'], [['array'], I, 'arr.len']], { ...list, effect: 'effectful' }),
+  // The value of a store in a channel of a `color` cell, which fails where
+  // it is NaN (`checkStoredRemainders()`); JavaScript only.
+  row(undefined,      1,          [[[I], I, 'arr.stored']],      { ...list, effect: 'may-fail' }),
   // A `color` cell, four bytes R, G, B, A of sRGB (`lower-arrays.ts`): the
   // alpha byte of a cell, 255 where the index names no cell, so that the
   // colour read there is `Rgb(NaN, NaN, NaN)`, of the alpha 1, as the

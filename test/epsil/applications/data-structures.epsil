@@ -380,7 +380,7 @@ let ordered = inorder(tree)
 // Python: sorted(set(keys)): 90 keys, sum 22601, from 11 to 498.
 check(
   "avl in-order",
-  (length(ordered), sum(ordered), first(ordered), last(ordered)),
+  ordered |> (length, sum, first, last),
   (90, 22601, 11, 498),
 )
 check("avl sorted", all([ordered[i] < ordered[i + 1] for i in 1..89]), true)
@@ -389,7 +389,7 @@ check("avl invariant", isAVL(tree), true)
 // 1.4405 log2(n + 2) - 0.3277 = 9.07 (Knuth, TAOCP 6.2.3).
 check("avl height", 7 <= height(tree) <= 9, true)
 check("avl lookup", (contains(tree, 237), contains(tree, 200)), (true, false))
-let pruned = fold((t, k) => remove(t, k), tree, take(avlKeys, 5))
+let pruned = fold((t, k) => remove(t, k), tree, avlKeys[..5])
 // Python: sorted(set(keys) - set(keys[:5])): 85 keys, sum 21303.
 check(
   "avl delete",
@@ -591,7 +591,7 @@ check(
   map(p => countPrefix(tr, p), ["th", "the", "thr", "tri", "an", "z", ""]),
   [17, 8, 2, 4, 4, 0, 28],
 )
-check("trie words", take(wordsWithPrefix(tr, "the"), 5), [
+check("trie words", wordsWithPrefix(tr, "the")[..5], [
   "the", "them", "theme", "then", "there",
 ])
 check("trie words tri", wordsWithPrefix(tr, "tri"), [
@@ -691,11 +691,7 @@ check("deque size", (size(dq), length(dq.ring)), (4, 8))
 let swData = lcg(3, 80) % 100
 let swm = windowMax(swData, 5)
 // Python: [max(a[i:i+5]) for i in range(76)]: sum 6313, starting 65, 96, 96.
-check(
-  "window max",
-  (length(swm), sum(swm), take(swm, 3)),
-  (76, 6313, [65, 96, 96]),
-)
+check("window max", (length(swm), sum(swm), swm[..3]), (76, 6313, [65, 96, 96]))
 
 // ---------------------------------------------------------------------------
 // LRU cache: a dictionary to slots, and a doubly linked list over arrays

@@ -2,6 +2,68 @@
 
 ### New Features
 
+- **`epsil fix --pipes` can shorten selections and indexed updates.** For
+  example, `filter(1..10, isPrime)` becomes `(1..10)[isPrime]`, and
+  `xs = replaceAt(xs, [1, 2], 0)` becomes `xs[[1, 2]] = 0`.
+  The editor offers these changes individually.
+
+- **Epsil pipelines can sort, look up keys, test membership, convert units
+  and apply several functions to one input.** For example, `2 feet |> inches`
+  gives `24 in`, and `[12, 18, 15] |> (min, max, mean)` gives `(12, 18, 15)`.
+  Use `reverse(by(_.score))` to sort by descending score and keep ties in
+  their original order.
+
+- **Epsil brackets can select spans, project fields and update several
+  positions at once.** Use `xs[2..6 by 2]` for positions 2, 4 and 6,
+  `rows["name"]` for one field from every row and `m[.., 2] = 0` to clear
+  a matrix column. In a parallel loop, `xs[[i, i + 1]] += [1, 1]` adds
+  both contributions when successive iterations overlap.
+
+- **JavaScript can select between lists of points of different lengths.**
+  Each point must have the same number of coordinates. A recursive
+  function can return one point at a leaf and several at a branch.
+
+- **JavaScript can look up a computed string key in a dictionary.**
+  A literal can hold a table of strings or a table of integers and
+  reals. An absent key stays missing, including names inherited from
+  the JavaScript object prototype.
+
+- **A compiled JavaScript pattern can read a scalar `number` field**
+  when the program builds its own variants and has no inputs or host
+  calls.
+
+- **JavaScript can draw random pairs for a simulation.** A local list of pairs
+  drawn over one range consumes both draws per step at the declaration. Later
+  reads reuse the same samples.
+
+- **JavaScript can grow a ring buffer in a compiled call.** A procedure can copy
+  the occupied cells in logical order into a fresh `array<number>` field. Other
+  references to the old array keep its original cells.
+
+- **JavaScript can compile a function that reads a name of its caller.** In
+  `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
+  `c`, and the call previously declined. The literal can read locals and
+  parameters, and it can call user functions.
+
+- **JavaScript can compile a call through a parameter of a function type.** For
+  example, `function slope(g: (real) -> real, x: real) { (g(x + 1) - g(x)) }`
+  compiles in `slope(t => t * t, 3)`. The literal can annotate its parameters.
+  Inside a user function the argument can also be the name of a function, as in
+  `slope(sin, x)` or `solve(decay, 0, 1)`.
+
+- **JavaScript can compile more local functions.** A function such as
+  `let score = (i, j) => if a[i] == b[j] { 1 } else { -1 }` can read lists,
+  strings and tuples of the code around it, and locals that change between two
+  calls. It can also be written `function score(i, j) { … }`, passed to another
+  function, and called by another local function.
+
+- **JavaScript can compile a list of records that hold different functions.**
+  For example, `map(c => c.rate(x), channels)` compiles when `channels` is
+  `[channel(x => 0.5 * x, 1), channel(x => x^2, 2)]` and `channel` is a
+  constructor function that stores its first argument in the field `rate`.
+  Each function can read only its parameters and constants. The field can have a
+  signature as its type, and a user function can pass the record on.
+
 - **Epsil: a destructuring assignment can write elements and fields**
   (CE-3140). `(a[1], a[2]) := (a[2], a[1])` swaps two elements of a list or
   two cells of an array, and `(p.x, p.y) := (p.y, p.x)` swaps two fields of an
@@ -120,6 +182,34 @@
   tuple integrand gives one tuple for each number, and the type of such an
   integral is now a list of lists.
 
+- **A pipe can convert a computed quantity even when the calculation
+  appears numeric.** With `function freq(fs) { fs / 20 }`, the expression
+  `freq(8000 Hz) |> kHz` now gives `0.4 kHz` where it previously reported
+  `unitless-pipe`. A literal number still needs a unit.
+
+- **Compiled code: a store in an array of a ranged integer type throws for a
+  value that is not finite** (CE-3500). A random number generator that fills
+  an `arrayFrom(…, "integer<0..32767>")` with
+  `floor(x / 65536)` after `x = (1103515245 * x + 12345) % 2147483648` gave
+  `[19564, 0, 0, 0, 0]` in JavaScript for `lcg(7, 5)`, where the interpreter
+  gives `[19564, 9806, 10868, 22674, 32531]`: the remainder of a product past
+  2^53 is `NaN`, and the typed array stored `0`. The store now throws
+  `incompatible-type`, as the store in an `array<integer>` does. A byte of a
+  tuple cell has the same test. A channel of a `color` cell is tested when its
+  value is computed from such a remainder. The code leaves the test out where
+  it proves the value finite, for example a constant or the index of a loop.
+
+- **In a Document, a value row that only names an input with no stated type is
+  read as that input again** (CE-3520). With the rows `c = a` and `d = c + c^2`,
+  the type of `d` was `list<list<any> | number | tuple> | number | tuple` in
+  0.228.0. It is now `number`, as in 0.227.0 and as for `d = a + a^2`.
+
+- **The options `symbolic` and `inputs` apply to a function that the expression
+  names and does not call.** With `let gain: real = 2` and
+  `function scaleBy(x) { x * gain }`, `compile()` of
+  `sum(map(scaleBy, [1, 2, 3]))` with `symbolic: ['gain']` used the stored value
+  and gave `12` for `gain = 5`. It now gives `30`.
+
 - **A sum over a list parameter that stays unevaluated keeps the list**
   (CE-3493). With `f = r ↦ Sum(x, Element(x, r, x > t))` and `t` with no
   value, `f([1, 5])` stays unevaluated. After `t := 0`, its value gave `15`,
@@ -149,17 +239,6 @@
   now gives one value for each element of the list, and `N()` gives
   `[15,150]`. A product, `p\int_0^x p t dt`, gives `[50,5000]`, where it gave
   `[[50,500],[500,5000]]`.
-
-- **Compiled code: a store in an array of a ranged integer type throws for a
-  value that is not finite** (CE-3500). A random number generator that fills
-  an `arrayFrom(…, "integer<0..32767>")` with
-  `floor(x / 65536)` after `x = (1103515245 * x + 12345) % 2147483648` gave
-  `[19564, 0, 0, 0, 0]` in JavaScript for `lcg(7, 5)`, where the interpreter
-  gives `[19564, 9806, 10868, 22674, 32531]`: the remainder of a product past
-  2^53 is `NaN`, and the typed array stored `0`. The store now throws
-  `incompatible-type`, as the store in an `array<integer>` does. A byte of a
-  tuple cell has the same test. The code leaves the test out where it
-  proves the value finite, for example a constant or the index of a loop.
 
 - **Epsil: an element read of a `filter` over a function that writes a
   variable applies the function once for each element** (CE-3491). With
@@ -484,60 +563,25 @@
   host, is now solved too, with either setting. These solutions are slower than
   compiled ones.
 
-- **JavaScript can draw random pairs for a simulation.** A local
-  list of pairs drawn over one range consumes both draws per step
-  at the declaration. Later reads reuse the same samples.
-
-- **JavaScript can grow a ring buffer in a compiled call.** A procedure
-  can copy the occupied cells in logical order into a fresh
-  `array<number>` field. Other references to the old array keep its
-  original cells.
-
-- **JavaScript can compile a function that reads a name of its caller.** In
-  `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
-  `c`, and the call previously declined. The literal can read locals and
-  parameters, and it can call user functions.
-
-- **JavaScript can compile a call through a parameter of a function type.** For
-  example, `function slope(g: (real) -> real, x: real) { (g(x + 1) - g(x)) }`
-  compiles in `slope(t => t * t, 3)`. The literal can annotate its parameters.
-  Inside a user function the argument can also be the name of a function, as in
-  `slope(sin, x)` or `solve(decay, 0, 1)`.
-
-- **JavaScript can compile more local functions.** A function such as
-  `let score = (i, j) => if a[i] == b[j] { 1 } else { -1 }` can read lists,
-  strings and tuples of the code around it, and locals that change between two
-  calls. It can also be written `function score(i, j) { … }`, passed to another
-  function, and called by another local function.
-
-- **JavaScript can compile a list of records that hold different functions.**
-  For example, `map(c => c.rate(x), channels)` compiles when `channels` is
-  `[channel(x => 0.5 * x, 1), channel(x => x^2, 2)]` and `channel` is a
-  constructor function that stores its first argument in the field `rate`.
-  Each function can read only its parameters and constants. The field can have a
-  signature as its type, and a user function can pass the record on.
-
-### Resolved Issues
-
-- **In a Document, a value row that only names an input with no stated type is
-  read as that input again** (CE-3520). With the rows `c = a` and
-  `d = c + c^2`, the type of `d` was
-  `list<list<any> | number | tuple> | number | tuple` in 0.228.0. It is now
-  `number`, as in 0.227.0 and as for `d = a + a^2`.
-
 - **A list scaled by a symbol of type `unknown` has cells of type `number`**
   (CE-3522). In a Document with the rows `b = a` and `K = b·[1, 2, 3]`, the
   type of `K` was `vector<integer^3>`, so a host could read `K` as a list of
   whole numbers for any `a`. It is now `vector<3>`, as for `K = a·[1, 2, 3]`.
   The same applies to `b + [1, 2, 3]` and `b - [1, 2, 3]`.
 
-- **The options `symbolic` and `inputs` apply to a function that the expression
-  names and does not call.** With `let gain: real = 2` and
-  `function scaleBy(x) { x * gain }`, `compile()` of `sum(map(scaleBy, [1, 2, 3]))`
-  with `symbolic: ['gain']` used the stored value and gave `12` for `gain = 5`.
-  It now gives `30`.
-
 ### Performance
+
+- **Epsil: a loop that appends to a list with `out = [...out, v]` no longer
+  checks each element of the list again at each turn** (CE-3494). 2,000 turns
+  of `for k in 1..n { out = [...out, k * k] }` took 2.0 s, and now take
+  0.16 s; with a pair `(k, k * k)` in place of `k * k`, 7.6 s and now 0.3 s.
+  The time was multiplied by about 4 when the number of turns doubled, and
+  now by about 2. This applies when the elements are numbers, strings, or
+  tuples or lists of these, and the list has at most `ce.maxCollectionSize`
+  elements. A list of records gains less. Each turn still copies the list,
+  which is a small part of the time at these lengths. The compiled JavaScript
+  of such a loop still takes a time that grows with the square of the length
+  (CE-3585).
 
 - **Epsil: a second read of a `map` keeps the elements of the first read also
   when its function gives an unknown to an operator that holds its operands**
@@ -547,30 +591,18 @@
   `replaceAll(x^n, Rule(x, 2))` and `polynomialQuotient(x^n, x, x)`, and to a
   `const` or a parameter that holds the `map`.
 
-- **Epsil: a loop that appends to a list with `out = [...out, v]` no longer
-  checks each element of the list again at each turn** (CE-3494). 2,000 turns
-  of `for k in 1..n { out = [...out, k * k] }` took 2.0 s, and now take
-  0.16 s; with a pair `(k, k * k)` in place of `k * k`, 7.6 s and now 0.3 s.
-  The time was multiplied by about 4 when the number of turns doubled, and
-  now by about 2. This applies when the elements are numbers, strings, or
-  tuples or lists of these, and the list has at most `ce.maxCollectionSize`
-  elements. Each turn still copies the list, which is a small part of the
-  time at these lengths. The compiled JavaScript of such a loop still takes
-  a time that grows with the square of the length (CE-3585).
-
 ## 0.228.0 _2026-12-18_
 
 ### New Features
 
 - **JavaScript `broadcastAsync()` reuses calculations within each chunk**
-  (CE-3492). With `frameInputs: ['t']`, a worker or the calling thread
-  can compute `sin(t)` once for the chunk and reuse it at every point.
-  The same hint works for index tables in bounded sums.
+  (CE-3492). With `frameInputs: ['t']`, a worker or the calling thread can
+  compute `sin(t)` once for the chunk and reuse it at every point. The same hint
+  works for index tables in bounded sums.
 
 - **JavaScript can compile a comprehension of several generators with a
   condition after the last one.** For example,
   `[i * j for i in 1..n, j in 1..n if i < j]` previously declined.
-
 
 - **JavaScript can compile a direct procedure call on an engine object.** A call
   such as `heapPush(h, 2)` updates the supplied heap and returns `NaN` for
@@ -612,16 +644,20 @@
   comprehension with one unfiltered `Range` clause, the bounds use the outer
   scope and the index binds only in the element expression.
 
-- **A Document host that samples one point at a time can get `callSiteTypes`
-  for an argument that reads a field axis** (CE-3076). Set the new option
-  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
-  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
-  gave no type for the parameter of `f`. With the option, it gives
+- **A Document host that samples one point at a time can get `callSiteTypes` for
+  an argument that reads a field axis** (CE-3076). Set the new option
+  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and `v`
+  declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)` gave no
+  type for the parameter of `f`. With the option, it gives
   `tuple<real, real, real>`. In a formula row, an argument stays without a type
   when one of its axes is declared as a list or is not declared. In a field
   definition, each axis is a `real`. The default is unchanged.
 
 ### Performance
+
+- **Compiled JavaScript can write an array scan directly into its result list.**
+  A forward or backward scan that fills every cell of a private real array and
+  ends in `listFrom` can skip the copy. Each call still returns a fresh list.
 
 - **Compiled JavaScript builds fewer temporary lists** (CE-3498).
   `[x * x for x in xs if x > 0]` fills one list in one loop, and
