@@ -1,3 +1,15 @@
+## [Unreleased]
+
+- **A Document host that samples one point at a time can get `callSiteTypes`
+  for an argument that reads a field axis** (CE-3076). Set the new option
+  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
+  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
+  gave no type for the parameter of `f`. With the option, it gives
+  `tuple<real, real, real>`. In a formula row, an argument stays without a type
+  when one of its axes is declared as a list or is not declared. In a field
+  definition, each axis is a `real`. The default is unchanged.
+
+
 ## 0.228.0 _2026-12-18_
 
 ### New Features
@@ -11,14 +23,6 @@
   condition after the last one.** For example,
   `[i * j for i in 1..n, j in 1..n if i < j]` previously declined.
 
-- **A Document host that samples one point at a time can get `callSiteTypes`
-  for an argument that reads a field axis** (CE-3076). Set the new option
-  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
-  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
-  gave no type for the parameter of `f`. With the option, it gives
-  `tuple<real, real, real>`. In a formula row, an argument stays without a type
-  when one of its axes is declared as a list or is not declared. In a field
-  definition, each axis is a `real`. The default is unchanged.
 
 - **JavaScript can compile a direct procedure call on an engine object.** A call
   such as `heapPush(h, 2)` updates the supplied heap and returns `NaN` for
