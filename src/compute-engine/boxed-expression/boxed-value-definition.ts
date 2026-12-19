@@ -2146,7 +2146,18 @@ function isSelfReferentialValue(
   name: string,
   value: Expression | undefined | null
 ): boolean {
-  if (!value || isNumber(value) || !value.symbols.includes(name)) return false;
+  if (!value || isNumber(value)) return false;
+  // A list of data (`_isValueData()`, decided once per node) holds no symbol
+  // other than the constants `True` and `False`, and `symbols` visits every
+  // element: a loop that appends to a list stores it at each turn (CE-3494).
+  if (
+    isFunction(value) &&
+    value._isValueData() &&
+    name !== 'True' &&
+    name !== 'False'
+  )
+    return false;
+  if (!value.symbols.includes(name)) return false;
   return mentionsOutsideActivations(name, value);
 }
 

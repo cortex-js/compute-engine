@@ -8,9 +8,10 @@ import type { MathJsonExpression } from '../../../../src/math-json/types';
  * The type of a list that a spread literal makes from another list and some
  * more elements (`[...xs, v]`, `ListJoin(xs, [v])`) is computed from the walk
  * of the first list and the elements added (`joinedListLiteralType()` in
- * `library/collections.ts`), when the list is written-out data: numbers,
- * strings, and the lists and tuples of such data. It must be the type of the
- * same list written out, which the type handler of `List` gives.
+ * `library/collections.ts`), when the list is data: numbers, strings,
+ * booleans, records of data, and the lists and tuples of such data. It must
+ * be the type of the same list written out, which the type handler of `List`
+ * gives.
  *
  * A loop that appends with `out = [...out, v]` typed the whole list at each
  * turn (CE-3494).
@@ -38,6 +39,15 @@ const append = (
 };
 
 const str = (s: string): MathJsonExpression => ({ str: s });
+
+const record = (
+  fields: Record<string, MathJsonExpression>
+): MathJsonExpression => [
+  'Dictionary',
+  ...Object.entries(fields).map(
+    ([k, v]) => ['KeyValuePair', str(k), v] as MathJsonExpression
+  ),
+];
 
 // Each case: the elements of the first list, then the elements added.
 const CASES: [string, MathJsonExpression[], MathJsonExpression[]][] = [
@@ -100,16 +110,55 @@ const CASES: [string, MathJsonExpression[], MathJsonExpression[]][] = [
     [['Tuple', 2, ['List', 3]]],
   ],
   ['a row of pairs', [['List', ['Tuple', 1, 2]]], [['List', ['Tuple', 3, 4]]]],
-  // Not written-out data: the type handler of `List` gives these.
   ['a boolean after booleans', ['True'], ['False']],
   ['a boolean after numbers', [1], ['True']],
+  ['a number after booleans', ['True'], [1]],
+  ['a row of booleans', [['List', 'True']], [['List', 'False']]],
+  ['a pair with a boolean', [['Tuple', 1, 'True']], [['Tuple', 2, 'False']]],
+  ['a record after records', [record({ a: 1 })], [record({ a: 2 })]],
+  [
+    'a record with a real after records with an integer',
+    [record({ a: 1 })],
+    [record({ a: 0.5 })],
+  ],
+  ['a record with other keys', [record({ a: 1 })], [record({ b: str('x') })]],
+  ['a record with one more key', [record({ a: 1 })], [record({ a: 2, b: 3 })]],
+  [
+    'a record that holds a list',
+    [record({ a: 1, xs: ['List', 1, 2] })],
+    [record({ a: 2, xs: ['List', 3] })],
+  ],
+  [
+    'a record that holds a record',
+    [record({ a: record({ b: 1 }) })],
+    [record({ a: record({ b: 0.5 }) })],
+  ],
+  [
+    'a record that holds a boolean and a pair',
+    [record({ on: 'True', p: ['Tuple', 1, 2] })],
+    [record({ on: 'False', p: ['Tuple', 3, 4] })],
+  ],
+  ['a record after numbers', [1, 2], [record({ a: 1 })]],
+  ['a number after records', [record({ a: 1 })], [2]],
+  [
+    'a row of records',
+    [['List', record({ a: 1 })]],
+    [['List', record({ a: 2 })]],
+  ],
+  [
+    'a pair that holds a record',
+    [['Tuple', 1, record({ a: 1 })]],
+    [['Tuple', 2, record({ a: 2 })]],
+  ],
+  // Not data: the type handler of `List` gives these.
   ['a symbol after numbers', [1], ['x']],
   ['a number after a symbol', ['x'], [1]],
   ['a sum after numbers', [1], [['Add', 'x', 1]]],
+  ['a record that holds a symbol', [record({ a: 1 })], [record({ a: 'x' })]],
   [
-    'a record after records',
-    [['Dictionary', ['KeyValuePair', str('a'), 1]]],
-    [['Dictionary', ['KeyValuePair', str('a'), 2]]],
+    'a record after a record that holds a symbol',
+    [record({ a: 'x' })],
+    [record({ a: 1 })],
   ],
 ];
 
@@ -236,6 +285,25 @@ describe('the cost of the type of a list made by a spread literal', () => {
     expect(out.type.toString()).toBe('list<tuple<integer, integer>^20>');
   });
 
+  test.each([
+    ['booleans', (k: number): MathJsonExpression => (k % 2 ? 'True' : 'False')],
+    ['records', (k: number) => record({ x: k, y: k / 4 })],
+    [
+      'records that hold a list and a record',
+      (k: number) => record({ xs: ['List', k, k], r: record({ on: 'True' }) }),
+    ],
+  ])('a list of %s', (_name, element) => {
+    let out = append(list([]), [element(0)]);
+    void out.type;
+    for (let k = 1; k < 20; k++) {
+      out = append(out, [element(k)]);
+      expect(builtFor(out)).toBe(1);
+    }
+    expect(out.type.toString()).toBe(
+      list(Array.from({ length: 20 }, (_, k) => element(k))).type.toString()
+    );
+  });
+
   test('every element is described when no spread literal made the first list', () => {
     const first = list(['a', 'b', 'c'].map(str));
     expect(builtFor(append(first, [str('d')]))).toBe(4);
@@ -279,6 +347,8 @@ describe('a loop that appends to a list', () => {
     ['numbers', ['Multiply', 'k', 'k']],
     ['pairs', ['Tuple', 'k', ['Multiply', 'k', 'k']]],
     ['rows', ['List', 'k', ['Multiply', 'k', 'k']]],
+    ['booleans', ['Equal', ['Mod', 'k', 2], 0]],
+    ['records', record({ x: 'k', y: ['Multiply', 'k', 'k'] })],
   ] as [string, MathJsonExpression][])('%s', (_name, element) => {
     const [small, large] = [
       builtBy(loop(element), 40),
@@ -322,6 +392,12 @@ function f(n: integer) {
     ['booleans', '[true]', 'k % 2 == 0'],
     ['records', '[{x: 0, y: 0}]', '{x: k, y: k * k}'],
     ['records that hold a list', '[{x: 0, ys: [0, 0]}]', '{x: k, ys: [k, k]}'],
+    [
+      'records that hold a record, a pair and a boolean',
+      '[{r: {a: 0}, p: (0, 0), on: true}]',
+      '{r: {a: k}, p: (k, k * k), on: k % 2 == 0}',
+    ],
+    ['records of fractions', '[{x: 0}]', '{x: k * 3}'],
   ])('%s', (_name, first, element) => {
     const value = run(looped(first, element));
     expect(value).toEqual(run(listed(first, element)));
@@ -359,5 +435,103 @@ function f(n: integer) {
   } for s in out])
 }`)
     ).toEqual(['List', -1, 2, -3, 4, -5, 6]);
+  });
+});
+
+describe('a list that holds records of data is its own value', () => {
+  // Such a list was evaluated record by record, into a new list, at each
+  // read of the variable that held it (CE-3494).
+  const level = (x: Expression): number =>
+    (x as unknown as { _valueDataLevel(): number })._valueDataLevel();
+
+  test('the level of a record', () => {
+    expect(level(ce.box(record({ a: 1, b: str('s'), c: 0.5 })))).toBe(2);
+    expect(level(ce.box(record({ a: 'True', b: ['List', 1, 2] })))).toBe(2);
+    expect(level(ce.box(record({ a: record({ b: ['Tuple', 1, 2] }) })))).toBe(
+      2
+    );
+    // The approximation of an exact fraction is another number.
+    expect(level(ce.box(record({ a: ['Rational', 1, 3] })))).toBe(1);
+    expect(level(ce.box(record({ a: ['List', ['Rational', 1, 3]] })))).toBe(1);
+    expect(
+      level(ce.box(record({ a: record({ b: ['Rational', 1, 3] }) })))
+    ).toBe(1);
+    expect(level(ce.box(record({ a: 'x' })))).toBe(0);
+    expect(level(ce.box(record({ a: ['Add', 'x', 1] })))).toBe(0);
+    expect(level(ce.box(record({ a: ['List', 1, 'x'] })))).toBe(0);
+    expect(level(ce.box(record({ a: record({ b: 'x' }) })))).toBe(0);
+    expect(level(ce.box(record({ a: 'Nothing' })))).toBe(0);
+    expect(level(ce.box(record({})))).toBe(2);
+  });
+
+  test('the evaluation gives the list itself', () => {
+    const xs = list([record({ a: 1, on: 'True' }), record({ a: 0.5 })]);
+    expect(xs.evaluate()).toBe(xs);
+    expect(xs.N()).toBe(xs);
+    const nested = list([
+      ['List', record({ a: 1 })],
+      ['Tuple', record({})],
+    ]);
+    expect(nested.evaluate()).toBe(nested);
+  });
+
+  test('a numeric approximation of a list of records of fractions', () => {
+    const xs = list([record({ a: ['Rational', 1, 4] }), record({ a: 2 })]);
+    expect(xs.evaluate()).toBe(xs);
+    expect(xs.N().json).toEqual(
+      list([record({ a: 0.25 }), record({ a: 2 })]).json
+    );
+  });
+
+  test('a record that holds a symbol is evaluated at each read', () => {
+    ce.declare('u', { type: 'integer', value: 1 });
+    const xs = ce.box(['List', record({ a: 'u' }), record({ a: 2 })]);
+    expect(xs.evaluate().json).toEqual(
+      list([record({ a: 1 }), record({ a: 2 })]).json
+    );
+    ce.assign('u', 5);
+    expect(xs.evaluate().json).toEqual(
+      list([record({ a: 5 }), record({ a: 2 })]).json
+    );
+  });
+
+  test('a variable that holds a list of records', () => {
+    ce.declare('rs', { value: list([record({ a: ['Rational', 1, 4] })]) });
+    const rs = ce.box('rs');
+    expect(rs.evaluate().json).toEqual(
+      list([record({ a: ['Rational', 1, 4] })]).json
+    );
+    expect(rs.N().json).toEqual(list([record({ a: 0.25 })]).json);
+    // Twice: the second read of each route gives the same value.
+    expect(rs.evaluate().json).toEqual(
+      list([record({ a: ['Rational', 1, 4] })]).json
+    );
+    expect(rs.N().json).toEqual(list([record({ a: 0.25 })]).json);
+    ce.assign('rs', list([record({ a: 2 }), record({ a: 3 })]));
+    expect(rs.evaluate().json).toEqual(
+      list([record({ a: 2 }), record({ a: 3 })]).json
+    );
+  });
+
+  test('a variable named as a boolean constant', () => {
+    // A list of data holds no symbol other than `True` and `False`.
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    executeEpsil(
+      engine,
+      `function f(n: integer) {
+  let out = [true]
+  for k in 1..n { out = [...out, out[k] && k < 3] }
+  out
+}`
+    );
+    expect(engine.function('f', [4]).evaluate().json).toEqual([
+      'List',
+      'True',
+      'True',
+      'True',
+      'False',
+      'False',
+    ]);
   });
 });

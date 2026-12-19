@@ -275,6 +275,8 @@ interface StoredValueMemo {
  *  value's own bindings but has no cycle bookkeeping of `_dereference`. */
 type StoredValueRoute = 0 | 1 | 2;
 
+const NUMERIC_APPROXIMATION = { numericApproximation: true } as const;
+
 /** The last resolution of a symbol (`BoxedSymbol._resolution`). */
 type SymbolResolution = {
   version: number;
@@ -3367,9 +3369,16 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // list of 29 symbolic elements, took about 40 ms at each read after an
     // assignment to any other symbol. The walks below are of the same order
     // as one evaluation of the elements.
+    // A list of other data (`_isValueData()`: it holds booleans, records or
+    // tagged values) is not remembered either when it is its own value on
+    // this route: the walks below visited every element at each read of a
+    // list that a loop appends to (CE-3494). On a numeric route, such a
+    // list that holds an exact number is remembered: its approximation
+    // evaluates each record.
     if (
       (value.operator === 'List' || value.operator === 'Tuple') &&
-      value._isLiteralData()
+      (value._isLiteralData() ||
+        value._isValueData(route === 0 ? undefined : NUMERIC_APPROXIMATION))
     )
       return compute();
     const ce = this.engine;

@@ -36,6 +36,17 @@
 
 ### Performance
 
+- **Epsil: a loop that appends a record or a boolean to a list no longer
+  reads each element of the list again at each turn** (CE-3494). A list of
+  records whose values are numbers, strings, booleans, or lists, tuples and
+  records of these is now its own value: a read of the variable that holds it
+  no longer evaluates each record, and its type after an append is computed
+  from the elements added. In the interpreter, 2,000 turns of
+  `for k in 1..n { out = [...out, {x: k, y: k * k}] }` took 10.4 s, and now
+  take 0.27 s; with a boolean in place of the record, 0.76 s and now 0.26 s;
+  with a tagged value, 3.3 s and now 0.84 s. The time of a list of tagged
+  values still grows with the square of the length.
+
 - **Compiled JavaScript can reuse work arrays between loop iterations.** A
   function that overwrites a private real array in a complete scan can reuse its
   storage when the length stays the same. Each call to the enclosing function

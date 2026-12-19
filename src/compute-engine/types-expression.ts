@@ -3644,12 +3644,15 @@ export interface FunctionInterface {
   /**
    * Internal. Does this node evaluate to itself, with no effect: written-out
    * data (`_isLiteralData()`), such data with the constants `True` and
-   * `False` among its elements, or a tagged value of a nominal type whose
-   * operands are such values (`node(1, leaf(), leaf())`)? Such a node holds
-   * no symbol other than `True` and `False`, but it can hold user names as
-   * heads.
+   * `False` or dictionaries of such data among its elements, or a tagged
+   * value of a nominal type whose operands are such values
+   * (`node(1, leaf(), leaf())`)? Such a node holds no symbol other than
+   * `True` and `False`, but it can hold user names as heads. With `options`,
+   * the answer is for an evaluation with these options: under a numeric
+   * approximation, a list that holds an exact number that is not a machine
+   * number is not its own value.
    */
-  _isValueData(): boolean;
+  _isValueData(options?: Partial<EvaluateOptions>): boolean;
   readonly op1: Expression;
   readonly op2: Expression;
   readonly op3: Expression;
@@ -4054,6 +4057,17 @@ export interface DictionaryInterface {
   get keys(): string[];
   get entries(): [string, Expression][];
   get values(): Expression[];
+  /**
+   * @internal
+   *
+   * Is this dictionary its own value, as a list of data is
+   * (`FunctionInterface._isValueData()`)? `0` no, `1` under `evaluate()`,
+   * `2` under a numeric approximation too. It is when each value is a
+   * number, a string, the constant `True` or `False`, a list, a tuple or a
+   * tagged value that is such data, or such a dictionary. The answer is
+   * computed once per node.
+   */
+  _valueDataLevel(): 0 | 1 | 2;
 }
 
 /**

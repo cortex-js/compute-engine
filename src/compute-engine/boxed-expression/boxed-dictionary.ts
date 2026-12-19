@@ -45,6 +45,7 @@ import { widenValueTypes } from '../../common/type/widen-value.js';
 import { boundTypeSize } from '../../common/type/size-cap.js';
 import type { EffectLabel, Type } from '../../common/type/types.js';
 import { isFunction, isString, isSymbol, isNumber } from './type-guards.js';
+import { tagConstructorEpoch } from './tag-constructor-epoch.js';
 import { effectsOf, publicEffects } from './effects-of.js';
 import { isPureComputedEffects } from '../../common/type/effects.js';
 import {
@@ -71,6 +72,8 @@ function storedCellType(op: Expression): Type {
     : widenValueTypes(op.type.type);
 }
 
+const NUMERIC_APPROXIMATION = { numericApproximation: true } as const;
+
 /**
  * BoxedDictionary
  *
@@ -95,6 +98,10 @@ export class BoxedDictionary
   private _digest: string | undefined;
   private _hash: number | undefined;
   private _isValid: boolean | undefined;
+  /** The answer of `_valueDataLevel()`, and the `tagConstructorEpoch()` it
+   * was computed at. */
+  private _valueData: 0 | 1 | 2 | undefined;
+  private _valueDataEpoch = -1;
   /** A field can contain a call whose result type is still being derived. */
   private _type: CachedValue<BoxedType> = { value: null, generation: -1 };
   /** Set when the input was not a well-formed dictionary. Boxing checks this
@@ -557,6 +564,46 @@ export class BoxedDictionary
         break;
       }
     return this._isValid;
+  }
+
+  /**
+   * Is this dictionary its own value (`DictionaryInterface`)? The level is
+   * the lowest level of its values. A value that is a tagged value of a
+   * nominal type reads the definition of its constructor, so the answer is
+   * computed again when such a definition was replaced
+   * (`tagConstructorEpoch()`).
+   *
+   * A list that holds a record was not data: each read of a variable that
+   * held one evaluated each record and built a new list, whose type was
+   * computed again, and each store walked every field. A loop that appends
+   * a record to a list (`out = [...out, {x: k, y: k * k}]`) took 3 s for
+   * 1,000 turns (CE-3494).
+   */
+  _valueDataLevel(): 0 | 1 | 2 {
+    const epoch = tagConstructorEpoch();
+    if (this._valueData !== undefined && this._valueDataEpoch === epoch)
+      return this._valueData;
+    const ce = this.engine;
+    let level: 0 | 1 | 2 = 2;
+    for (const key in this._keyValues) {
+      const v = this._keyValues[key];
+      let l: 0 | 1 | 2;
+      if (isNumber(v)) l = v.N() === v ? 2 : 1;
+      else if (isString(v) || v === ce.True || v === ce.False) l = 2;
+      else if (v instanceof BoxedDictionary) l = v._valueDataLevel();
+      else if (isFunction(v))
+        l = v._isValueData(NUMERIC_APPROXIMATION)
+          ? 2
+          : v._isValueData()
+            ? 1
+            : 0;
+      else l = 0;
+      if (l < level) level = l;
+      if (level === 0) break;
+    }
+    this._valueData = level;
+    this._valueDataEpoch = epoch;
+    return level;
   }
 
   /** True if the dictionary has an entry with the key `key`. */

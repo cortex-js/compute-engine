@@ -6104,10 +6104,10 @@ export function snapshotRunVariables(
     (isFunction(value) && value._numericStore !== undefined)
   )
     return value;
-  // A list or a tuple of numbers, strings, booleans and tagged values of
-  // such data (`_isValueData()`, decided once per node) names no variable
-  // of the run: its only symbols are the library constants `True` and
-  // `False`, and its only heads are the constructors of nominal types. The
+  // A list or a tuple of numbers, strings, booleans, records and tagged
+  // values of such data (`_isValueData()`, decided once per node) names no
+  // variable of the run: its only symbols are the library constants `True`
+  // and `False`, and its only heads are the constructors of nominal types. The
   // walk below visits every element, and a loop that appends to a list
   // (`out = [...out, v]`) stores the whole list at each turn (CE-3494).
   if (isFunction(value) && value._isValueData()) return value;

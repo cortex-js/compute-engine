@@ -14,6 +14,7 @@ import {
 import { isProvablyNonIntegerIndex, spanPositions } from './index-span.js';
 import { qualifiedProtocolKey } from '../protocol-member-index.js';
 import { cacheOff } from '../../common/cache-switches.js';
+import { tagConstructorEpoch } from '../boxed-expression/tag-constructor-epoch.js';
 import { registerProvedAbsentDomain } from '../boxed-expression/proved-absent-domain.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 import { storedValue } from '../boxed-expression/stored-value-hook.js';
@@ -10888,6 +10889,9 @@ type JoinedListWalk = {
    * were made: the cell type of a number literal can depend on the
    * configuration of the engine. */
   epoch: number;
+  /** The `tagConstructorEpoch()` under which they were made: the type of a
+   * tagged value is read from the definition of its constructor. */
+  tagEpoch: number;
   /** The walk of the first `prefixCount` elements, which are the elements
    * of the first operand of the spread literal, when that walk is known. */
   prefix: LevelFold | undefined;
@@ -10908,10 +10912,15 @@ function noteJoinedList(
   first: Expression | undefined
 ): void {
   const epoch = ce._worldVersion;
+  const tagEpoch = tagConstructorEpoch();
   const known = first === undefined ? undefined : JOINED_LIST_WALKS.get(first);
-  const prefix = known?.epoch === epoch ? known.fold : undefined;
+  const prefix =
+    known?.epoch === epoch && known.tagEpoch === tagEpoch
+      ? known.fold
+      : undefined;
   JOINED_LIST_WALKS.set(list, {
     epoch,
+    tagEpoch,
     prefix,
     prefixCount: prefix === undefined ? 0 : prefix.count,
     fold: undefined,
@@ -10919,11 +10928,11 @@ function noteJoinedList(
 }
 
 /**
- * The type of `list`, a `List` of written-out data that a spread literal
- * made (`[...xs, v]`), or `undefined` when the type handler of `List` must
- * give it: `list` was not made by a spread literal, it is not written-out
- * data, or it holds a failed cell. Written-out data is numbers, strings,
- * and the lists and tuples of such data (`_isLiteralData()`).
+ * The type of `list`, a `List` of data that a spread literal made
+ * (`[...xs, v]`), or `undefined` when the type handler of `List` must give
+ * it: `list` was not made by a spread literal, it is not data, or it holds a
+ * failed cell. Data is numbers, strings, booleans, records of data, tagged
+ * values of data, and the lists and tuples of such data (`_isValueData()`).
  *
  * It is the type that the type handler of `List` gives, from the same walk
  * of the elements (`foldLevelD()`). The walk continues the walk of the list
@@ -10932,21 +10941,24 @@ function noteJoinedList(
  * loop that appends with `out = [...out, v]` typed the whole list at each
  * turn, and that was about a third of its time at 2,000 elements (CE-3494).
  *
- * The type of written-out data depends on no definition, no symbol and no
- * assumption, so a walk made earlier still holds, under the same world
- * version.
+ * The type of data depends on no symbol and no assumption, and on one kind
+ * of definition, the constructor of a tagged value, so a walk made earlier
+ * still holds under the same world version and the same
+ * `tagConstructorEpoch()`.
  */
 function joinedListLiteralType(list: Expression): BoxedType | undefined {
   const walk = JOINED_LIST_WALKS.get(list);
   if (walk === undefined || !isFunction(list, 'List')) return undefined;
-  // Written-out data is a canonical node bound to the library `List`.
-  if (!list.isValid || !list._isLiteralData()) {
+  // A list of data is a canonical node bound to the library `List`.
+  if (!list.isValid || !list._isValueData()) {
     JOINED_LIST_WALKS.delete(list);
     return undefined;
   }
   const ce = list.engine;
-  if (walk.epoch !== ce._worldVersion) {
+  const tagEpoch = tagConstructorEpoch();
+  if (walk.epoch !== ce._worldVersion || walk.tagEpoch !== tagEpoch) {
     walk.epoch = ce._worldVersion;
+    walk.tagEpoch = tagEpoch;
     walk.prefix = walk.fold = undefined;
     walk.prefixCount = 0;
   }

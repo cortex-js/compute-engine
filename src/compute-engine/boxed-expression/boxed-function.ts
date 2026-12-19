@@ -6656,11 +6656,13 @@ export class BoxedFunction
 
   /**
    * Is this node written-out data (`_isLiteralData()`), or such data in which
-   * some elements are the library constants `True` and `False`, or a tagged
-   * value of a nominal type whose operands are such values? Such a node
-   * also evaluates to itself and has no effect, but it holds symbols or user
-   * heads, so a walk that collects names must not skip it: use
-   * `_isLiteralData()` for that.
+   * some elements are the library constants `True` and `False`, a dictionary
+   * whose values are such data (`DictionaryInterface._valueDataLevel()`), or
+   * a tagged value of a nominal type whose operands are such values? Such a
+   * node also evaluates to itself and has no effect, but it holds symbols,
+   * user heads or dictionaries, so a walk that collects names, or that
+   * knows only lists and tuples, must not skip it: use `_isLiteralData()`
+   * for that.
    *
    * A list of booleans was not data, so the effects of the list were
    * computed again, with a visit of each element, at each turn of a loop
@@ -6761,6 +6763,13 @@ export class BoxedFunction
         if (op._dataEpoch !== undefined) tagged = true;
         level = Math.min(level, op._literalData!) as 0 | 1 | 2;
         value = Math.min(value, op._valueData!) as 0 | 1 | 2;
+      } else if (isDictionary(op)) {
+        // A dictionary of data is its own value, but not written-out data:
+        // the walks that skip written-out data do not know a dictionary.
+        // One of its values can be a tagged value.
+        level = 0;
+        value = Math.min(value, op._valueDataLevel()) as 0 | 1 | 2;
+        tagged = true;
       } else level = value = 0;
     }
     this._literalData = level;

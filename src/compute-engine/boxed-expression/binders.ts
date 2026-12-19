@@ -1637,10 +1637,10 @@ export function evaluateInOwnBindings(
   // is written-out data is computed once per node (`_isLiteralData`), and a
   // dictionary is never one, so the unsound shortcut described above is not
   // taken here. A node that is its own value (`_isValueData()`: such data
-  // with the constants `True` and `False`, or a tagged value of a nominal
-  // type over such values) holds no other symbol, and the scope does not
-  // change its value: the walk visited every node of a tree at each read
-  // (CE-3134).
+  // with the constants `True` and `False`, a dictionary whose values are
+  // such data, or a tagged value of a nominal type over such values) holds
+  // no other symbol, and the scope does not change its value: the walk
+  // visited every node of a tree at each read (CE-3134).
   if (isFunction(value) && value._isValueData()) return evaluated();
 
   const env = ownBindingEnvironment(ce, value);
