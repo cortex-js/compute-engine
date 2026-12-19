@@ -51,6 +51,8 @@ route (default 60000), `--out <dir>` changes the output directory. The script is
 
 ## Categories
 
+- `workflows/`: short programs that combine several language features in a
+  single task, such as ranking finishers or processing stereo samples.
 - `exercism/`: small algorithmic exercises on strings, collections and integers,
   written from the public Exercism problem statements (MIT) in our own words and
   code.

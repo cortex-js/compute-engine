@@ -1,0 +1,7 @@
+// Set the launch parameters once. Derive vertical speed before inserting
+// the time of the observation, so the derivative still sees the variable.
+let launch = [Rule(h, 2), Rule(v, 20), Rule(g, 10)]
+let height = h + v * t - g * t^2 / 2 |> launch
+let speed = D(evaluate(height), t)
+(height |> t -> 2, speed |> t -> 2, speed |> t -> 3)
+// ➔ (22, 0, -10)

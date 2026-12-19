@@ -1,0 +1,7 @@
+// Tickets cost whole dollars. Exclude refunds and keep repeated sales.
+let prices = {adult: 12, child: 6, senior: 9}
+let receipts = ["child", "refund", "adult", "senior", "adult"]
+let tickets = receipts[set("adult", "child", "senior")]
+let totals = tickets |> prices |> {count: length, revenue: sum}
+(totals.count, totals.revenue)
+// ➔ (4, 39)

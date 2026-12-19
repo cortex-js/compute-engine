@@ -1,0 +1,7 @@
+// Each trip moves one bike between stations. Shared endpoints accumulate
+// contributions from different trips. Ignore rides back to the same dock.
+let trips = [[1, 2], [1, 3], [2, 3], [4, 1], [1, 2], [4, 4]]
+let bikes = [4, 3, 2, 1]
+parallel for trip in trips[_[1] != _[2]] { bikes[trip] += [-1, 1] }
+(bikes, sum(bikes))
+// ➔ ([2, 4, 4, 0], 10)
