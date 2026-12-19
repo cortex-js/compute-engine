@@ -3608,15 +3608,22 @@ computed once per node.
 ##### FunctionInterface.\_isValueData() {#_isvaluedata}
 
 ```ts
-_isValueData(): boolean
+_isValueData(options?): boolean
 ```
 
 Internal. Does this node evaluate to itself, with no effect: written-out
 data (`_isLiteralData()`), such data with the constants `True` and
-`False` among its elements, or a tagged value of a nominal type whose
-operands are such values (`node(1, leaf(), leaf())`)? Such a node holds
-no symbol other than `True` and `False`, but it can hold user names as
-heads.
+`False` or dictionaries of such data among its elements, or a tagged
+value of a nominal type whose operands are such values
+(`node(1, leaf(), leaf())`)? Such a node holds no symbol other than
+`True` and `False`, but it can hold user names as heads. With `options`,
+the answer is for an evaluation with these options: under a numeric
+approximation, a list that holds an exact number that is not a machine
+number is not its own value.
+
+####### options?
+
+`Partial`\<`EvaluateOptions`\>
 
 </MemberCard>
 
