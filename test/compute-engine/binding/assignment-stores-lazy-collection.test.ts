@@ -584,6 +584,99 @@ describe('the length of the source does not change the elements', () => {
     }
   );
 
+  // `v` has no value when the statement runs, whatever the length of the
+  // source: an element that reads it is an error (CE-3386).
+  const READ_ERROR = 'Error(ErrorCode("read-before-initialization", "v"))';
+  const value = (src: string): string =>
+    String(executeEpsil(new ComputeEngine(), src).value);
+
+  test('an infinite collection that reads the variable it initializes', () => {
+    expect(value('let v = map(x => x + v, 1..oo)\nv[1]')).toBe(READ_ERROR);
+  });
+
+  test.each([
+    ['let v: any\nv = map(x => x + v, SOURCE)\nv[1]', READ_ERROR],
+    ['const v = map(x => x + v, SOURCE)\nv[1]', READ_ERROR],
+    ['do { let v = map(x => x + v, SOURCE); v[1] }', READ_ERROR],
+    ['function g() { let v = map(x => x + v, SOURCE); v[1] }\ng()', READ_ERROR],
+    ['let f = x => x + v\nlet v = map(f, SOURCE)\nv[1]', READ_ERROR],
+    ['let v = (map(x => x + v, SOURCE), 2)\nv[1][1]', READ_ERROR],
+    ['let v = filter(SOURCE, x => x > length(v))\nv[1]', READ_ERROR],
+    // A collection that has an effect.
+    [
+      'let t = 0\nlet v: any\nv = map(x => do { t = t + 1; x + v }, SOURCE)\nv[1]',
+      READ_ERROR,
+    ],
+    [
+      'let t = 0\nlet v: any\nlet f = x => x + v\nv = map(x => do { t = t + 1; f(x) }, SOURCE)\nv[1]',
+      READ_ERROR,
+    ],
+    // Only the elements that read `v` are errors.
+    [
+      'let v = map(x => if x < 3 { x } else { v[x - 1] }, SOURCE)\n(v[1], v[5])',
+      `(1, ${READ_ERROR})`,
+    ],
+    // A later value of `v` is not read.
+    [
+      'let v: any\nv = map(x => if x < 5 { x } else { v[1] }, SOURCE)\nlet w = v\nv = [10]\nlet k = 1\nlet u = map(x => x + k, w)\n(u[2], u[6], w[6])',
+      `(3, ${READ_ERROR}, ${READ_ERROR})`,
+    ],
+    // The `v` of the initializer is the outer variable.
+    ['let v = 5\ndo { let v = map(x => x + v, SOURCE); v[1] }', '6'],
+    // A parameter or a local of the function with the same name.
+    ['let v = map(v => v + 1, SOURCE)\nv[2]', '3'],
+    ['let v = map(x => do { let v = 3; x + v }, SOURCE)\nv[2]', '5'],
+  ])('%s', (src, expected) => {
+    for (const source of ['1..20', '1..oo'])
+      expect(value(src.replace('SOURCE', source))).toBe(expected);
+  });
+
+  test('two infinite collections that read each other', () => {
+    expect(
+      value(
+        'let v: any\nlet b = map(x => x + v, 1..oo)\nv = map(x => x + b[1], 1..oo)\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+  });
+
+  // The collection with an effect reads `b`, which reads `v`.
+  test('an indirect read in a collection that has an effect', () => {
+    expect(
+      value(
+        'let t = 0\nlet v: any\nlet b = map(x => x + v, 1..oo)\nv = map(x => do { t = t + 1; x + b[1] }, 1..oo)\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+    // Its other variables are still read when an element is computed.
+    expect(
+      value(
+        'let t = 0\nlet k = 1\nlet v: any\nlet f = x => x + k\nv = map(x => do { t = t + 1; if x > 5 { v[1] } else { f(x) } }, 1..oo)\nk = 10\n(v[1], v[6])'
+      )
+    ).toBe(`(11, ${READ_ERROR})`);
+    // So are those of a function that reads `v`.
+    expect(
+      value(
+        'let t = 0\nlet k = 1\nlet v: any\nlet f = x => if x > 5 { v[1] } else { x + k }\nv = map(x => do { t = t + 1; f(x) }, 1..oo)\nk = 10\n(v[1], v[6])'
+      )
+    ).toBe(`(11, ${READ_ERROR})`);
+  });
+
+  // The statement does not initialize `c`: the collection stays lazy.
+  test('a constant that a later statement declares', () => {
+    for (const source of ['1..3', '1..oo'])
+      expect(
+        value(`let a = map(x => x * c, ${source})\nconst c = 2\na[3]`)
+      ).toBe('6');
+  });
+
+  // The value that `v` has at the second assignment is saved.
+  test('a collection over a collection that read its own variable', () => {
+    expect(
+      value(
+        'let v: any\nv = map(x => if x < 5 { x } else { v[1] }, 1..oo)\nv = map(x => x + v[1], 1..oo)\n(v[1], v[2])'
+      )
+    ).toBe('(2, 3)');
+  });
+
   // Each turn would add a view over the view of the turn before.
   test('a long list that a loop replaces with a map of itself', () => {
     expect(

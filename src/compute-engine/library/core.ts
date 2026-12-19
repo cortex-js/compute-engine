@@ -5323,9 +5323,39 @@ function randomListType(
  * A variable of the run (a parameter of a call, a local of a block being
  * run) that the stored value still names is read when the value is stored
  * (`snapshotRunVariables`): a plain value is copied at the assignment.
+ *
+ * `target` is the operand that names the variables that the statement writes,
+ * a symbol or a tuple pattern: in a collection that stays lazy, a read of one
+ * that has no value yet is an error, as in one that is listed
+ * (`viewOverSavedValues`).
  */
-function assignedValue(ce: ComputeEngine, value: Expression): Expression {
-  return snapshotRunVariables(ce, listedAssignedValue(ce, value));
+function assignedValue(
+  ce: ComputeEngine,
+  value: Expression,
+  target?: Expression
+): Expression {
+  // Only a value that holds a lazy collection uses the targets.
+  const uninitialized = new Set<BoxedValueDefinition>();
+  if (isFunction(value) || isDictionaryNode(value)) {
+    const names = isFunction(target, 'Tuple')
+      ? tuplePatternNames(target)
+      : [sym(target)];
+    for (const name of names) {
+      const binding = name ? ce.lookupDefinition(name) : undefined;
+      if (isValueDef(binding) && isUninitialized(binding.value))
+        uninitialized.add(binding.value);
+    }
+  }
+  return snapshotRunVariables(
+    ce,
+    listedAssignedValue(ce, value, uninitialized)
+  );
+}
+
+/** Whether a read of the variable `def` is the error
+ * `read-before-initialization` now. */
+function isUninitialized(def: BoxedValueDefinition): boolean {
+  return def._requiresInitialization === true && def.storedValue === undefined;
 }
 
 // Close over reads in the deferred replacement and predicate while their
@@ -5351,6 +5381,7 @@ function constructedRule(
 function listedAssignedValue(
   ce: ComputeEngine,
   value: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>,
   memo: Map<Expression, Expression> = new Map()
 ): Expression {
   // Only a node that the walk can change has a memo entry: a literal (a list,
@@ -5366,7 +5397,7 @@ function listedAssignedValue(
     return value;
   const hit = memo.get(value);
   if (hit !== undefined) return hit;
-  const result = listedAssignedValueUncached(ce, value, memo);
+  const result = listedAssignedValueUncached(ce, value, uninitialized, memo);
   memo.set(value, result);
   return result;
 }
@@ -5404,11 +5435,14 @@ function isWalkedDictionary(
 function listedAssignedValueUncached(
   ce: ComputeEngine,
   value: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>,
   memo: Map<Expression, Expression>
 ): Expression {
+  const listed = (e: Expression): Expression =>
+    listedAssignedValue(ce, e, uninitialized, memo);
   if (isWalkedLiteral(value)) {
     const ops = value.ops;
-    const next = ops.map((op) => listedAssignedValue(ce, op, memo));
+    const next = ops.map(listed);
     if (next.every((op, i) => op === ops[i])) return value;
     // The scope of the statement can declare another operator under the name
     // of the constructor of a tagged value.
@@ -5416,7 +5450,7 @@ function listedAssignedValueUncached(
   }
   if (isWalkedDictionary(value)) {
     const values = value.values;
-    const next = values.map((v) => listedAssignedValue(ce, v, memo));
+    const next = values.map(listed);
     if (next.every((v, i) => v === values[i])) return value;
     return ce.function(
       'Dictionary',
@@ -5428,12 +5462,17 @@ function listedAssignedValueUncached(
   if (!value.isValid || !value.isLazyCollection) return value;
   // A collection that has an effect is listed too, so that the effect
   // happens once, here, and not again at each read (CE-3190).
-  if (!readsVariable(ce, value) && !hasListingEffect(value)) return value;
+  if (!readsVariable(ce, value, uninitialized) && !hasListingEffect(value))
+    return value;
   // A collection that stays lazy holds the values of its variable operands
   // and of the variables that its functions read.
   let saved: SavedView | undefined;
   const save = (): SavedView =>
-    (saved ??= viewOverSavedValues(ce, withOperandValues(ce, value)));
+    (saved ??= viewOverSavedValues(
+      ce,
+      withOperandValues(ce, value),
+      uninitialized
+    ));
   const kept = () => save().view;
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
@@ -5451,13 +5490,13 @@ function listedAssignedValueUncached(
   )
     return kept();
   try {
-    const listed = ce
+    const elements = ce
       .function(isSet ? 'SetFrom' : 'ListFrom', [value])
       .evaluate();
-    if (!isFunction(listed, isSet ? 'Set' : 'List')) return kept();
+    if (!isFunction(elements, isSet ? 'Set' : 'List')) return kept();
     // An element of the list can itself be a lazy collection that reads a
     // variable (the rows of a grid built with nested `Map`s).
-    return listedAssignedValue(ce, listed, memo);
+    return listed(elements);
   } catch (e) {
     // A cancellation (an abort, an iteration limit, the deadline of a
     // caller) is not an enumeration failure: it propagates, and the
@@ -5564,11 +5603,18 @@ function letFunctionLiteral(
  * view over the view of the turn before at each turn, and a walk of the
  * whole value at each turn costs the length of the list.
  */
-function readsVariable(ce: ComputeEngine, expr: Expression): boolean {
+function readsVariable(
+  ce: ComputeEngine,
+  expr: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>
+): boolean {
   const isVariable = (name: string): boolean => {
     const def = ce.lookupDefinition(name);
     if (def === undefined) return false;
-    if (isValueDef(def)) return !def.value.isConstant;
+    // The constant that the statement initializes has no value yet:
+    // `const v = map(x => x + v, 1..3)`.
+    if (isValueDef(def))
+      return !def.value.isConstant || uninitialized.has(def.value);
     return (
       (def as { _declaredByStatement?: boolean })._declaredByStatement === true
     );
@@ -18077,7 +18123,7 @@ function* assignSteps(
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    const val = assignedValue(ce, yield op2);
+    const val = assignedValue(ce, yield op2, op1);
     const err = bindTuplePattern(
       ce,
       op1,
@@ -18295,7 +18341,7 @@ function* assignSteps(
   const val =
     (isString(op2)
       ? narrowDeclaredCharacter(ce, declaredTypeOfSymbol(ce, symbolName), op2)
-      : undefined) ?? assignedValue(ce, yield op2);
+      : undefined) ?? assignedValue(ce, yield op2, symbol);
   // A property write in VALUE position — `x = ProtocolProperty(P, "n",
   // p, v)`, which a hand-built expression can spell — that was REFUSED
   // (a readonly property, a non-object receiver, a missing
@@ -18776,7 +18822,7 @@ function* declareValueSteps(
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
-      (hasValue ? assignedValue(ce, yield valueSource!) : undefined);
+      (hasValue ? assignedValue(ce, yield valueSource!, ops[0]) : undefined);
     if (
       value !== undefined &&
       isNumber(value) &&

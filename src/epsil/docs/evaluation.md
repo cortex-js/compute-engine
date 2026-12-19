@@ -457,6 +457,19 @@ first(big)
 // ➔ 4
 ```
 
+The variable that the statement initializes has no value yet, so an element
+that reads it is the error `read-before-initialization`, for a short
+collection as for one with no last element. In a collection with no last
+element, this includes a read in a function that is itself an element. Define
+a recursive sequence with a function:
+
+```epsil
+function fib(n) { if n < 3 { 1 } else { fib(n - 1) + fib(n - 2) } }
+let fibs = map(fib, 1..oo)
+fibs[6]
+// ➔ 8
+```
+
 A function that a `let` gives a name is a variable too, and is saved with the
 values of the variables that it reads. Three things are not saved:
 

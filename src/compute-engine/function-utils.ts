@@ -7010,8 +7010,20 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  *   later write of its content is seen;
  * - a function defined with `function` is not inspected by the assignment.
  *   It makes the result incomplete only when it reads a variable;
- * - a variable that has no value;
+ * - a variable that has no value, except one of `uninitialized`;
  * - a substitution that would let a binder capture a name of a value.
+ *
+ * `uninitialized` holds the variables that the assignment gives their first
+ * value. A read of one is replaced with a symbol of the same name that never
+ * has a value, so an element that reads it is the error
+ * `read-before-initialization`, as it is in a collection that the assignment
+ * lists. Left as it is, the read of `v` in `let v = map(x => x + v, 1..oo)`
+ * would be a read of the collection itself, with no end (CE-3386). This also
+ * applies to a collection that has an effect, and to a function or a collection
+ * that is the value of a variable that the function reads. It does not apply
+ * to a function defined with `function`, to a `let` function that calls itself,
+ * to a function or a collection held in a list or a tuple, or to a call `v(x)`
+ * (CE-3507).
  *
  * `complete` is also false when a value inserted in a function is itself a
  * lazy collection other than a range, or when the collections are nested
@@ -7020,12 +7032,48 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  */
 export function viewOverSavedValues(
   ce: ComputeEngine,
-  view: Expression
+  view: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>
 ): SavedView {
-  const saved = savedView(ce, view, new Set());
+  const run = { active: new Set<Expression>(), uninitialized, found: 0 };
+  const saved = savedView(ce, view, run);
   return saved.depth > MAX_SAVED_VIEW_DEPTH
     ? { view: saved.view, complete: false }
     : saved;
+}
+
+/** The state of one call of `viewOverSavedValues()`. */
+type SavedViewRun = {
+  /** The function literals in progress, so that a function that calls itself
+   * stops. */
+  active: Set<Expression>;
+  /** The variables that the assignment gives their first value. */
+  uninitialized: ReadonlySet<BoxedValueDefinition>;
+  /** The number of reads of `uninitialized` found, in any function. */
+  found: number;
+};
+
+/** The definitions that `neverInitializedSymbol()` made. */
+const NEVER_INITIALIZED = new WeakSet<BoxedValueDefinition>();
+
+/** The symbol `name` of the variable `def`, with a definition of its own that
+ * never gets a value: each read is the error `read-before-initialization`. */
+function neverInitializedSymbol(
+  ce: ComputeEngine,
+  name: string,
+  def: BoxedValueDefinition
+): Expression {
+  const own = new _BoxedValueDefinition(ce, name, {
+    type: def.type,
+    inferred: true,
+  });
+  own._requiresInitialization = true;
+  NEVER_INITIALIZED.add(own);
+  return ce._bindingSymbol(name, {
+    parent: null,
+    bindings: new Map([[name, { value: own }]]),
+    noAutoDeclare: true,
+  })!;
 }
 
 /** The complete result of `savedView()` for a collection that it made. A loop
@@ -7033,10 +7081,13 @@ export function viewOverSavedValues(
  * the turns before again. */
 const SAVED_DEPTH = new WeakMap<Expression, number>();
 
+/** `viewOverSavedValues()` for one collection. `uninitializedOnly` is the one of
+ * `overSavedValues()`. */
 function savedView(
   ce: ComputeEngine,
   view: Expression,
-  active: Set<Expression>
+  run: SavedViewRun,
+  uninitializedOnly = false
 ): SavedView & { depth: number } {
   if (!isFunction(view) || !view.isLazyCollection || isPlainRange(view))
     return { view, complete: true, depth: 0 };
@@ -7050,13 +7101,13 @@ function savedView(
   const sources = new Set<Expression>();
   const ops = view.ops.map((op) => {
     if (!hasEffect && isFunction(op, 'Function') && keepsActivation(op)) {
-      const callback = literalOverSavedValues(ce, op, active);
+      const callback = literalOverSavedValues(ce, op, run, uninitializedOnly);
       complete &&= callback.complete;
       sources.add(callback.expr);
       return callback.expr;
     }
     if (!op.isLazyCollection) return op;
-    const source = savedView(ce, op, active);
+    const source = savedView(ce, op, run, uninitializedOnly);
     complete &&= source.complete;
     depth = Math.max(depth, source.depth);
     sources.add(source.view);
@@ -7069,17 +7120,18 @@ function savedView(
   }
   depth += 1;
 
-  if (hasEffect) return { view: result, complete: false, depth };
+  if (hasEffect && run.uninitialized.size === 0)
+    return { view: result, complete: false, depth };
 
   const saved = inLazyViewContext(view, () =>
-    overSavedValues(ce, result, sources, active)
+    overSavedValues(ce, result, sources, run, hasEffect || uninitializedOnly)
   );
   if (saved.expr !== result) {
     // The collection keeps its activation only when it still reads it.
     if (readsActivatedName(saved.expr)) shareLazyViewRecord(view, saved.expr);
     result = saved.expr;
   }
-  complete &&= saved.complete;
+  complete &&= saved.complete && !hasEffect && !uninitializedOnly;
   if (complete) SAVED_DEPTH.set(result, depth);
   return { view: result, complete, depth };
 }
@@ -7088,16 +7140,17 @@ function savedView(
 function literalOverSavedValues(
   ce: ComputeEngine,
   literal: Expression,
-  active: Set<Expression>
+  run: SavedViewRun,
+  uninitializedOnly = false
 ): { expr: Expression; complete: boolean } {
-  if (active.has(literal)) return { expr: literal, complete: false };
-  active.add(literal);
+  if (run.active.has(literal)) return { expr: literal, complete: false };
+  run.active.add(literal);
   try {
     return inBodyScope(ce, literal, () =>
-      overSavedValues(ce, literal, new Set(), active)
+      overSavedValues(ce, literal, new Set(), run, uninitializedOnly)
     );
   } finally {
-    active.delete(literal);
+    run.active.delete(literal);
   }
 }
 
@@ -7131,14 +7184,16 @@ function isPlainRange(e: Expression): boolean {
 /**
  * `expr`, a lazy collection or a function literal, with each variable that
  * it reads replaced with its value in the current context. The nodes of
- * `kept` are not read. `active` holds the function literals in progress, so a
- * function that calls itself stops.
+ * `kept` are not read. With `uninitializedOnly`, only these are replaced: the
+ * variables of `run.uninitialized`, and a variable whose value, a function or a
+ * lazy collection, reads one of them.
  */
 function overSavedValues(
   ce: ComputeEngine,
   expr: Expression,
   kept: Set<Expression>,
-  active: Set<Expression>
+  run: SavedViewRun,
+  uninitializedOnly = false
 ): { expr: Expression; complete: boolean } {
   let complete = true;
   const subs: ParameterSub[] = [];
@@ -7148,16 +7203,29 @@ function overSavedValues(
   // The value to insert for a variable that holds `value`.
   const savedValue = (value: Expression): Expression => {
     if (isFunction(value, 'Function')) {
-      const literal = literalOverSavedValues(ce, value, active);
+      const literal = literalOverSavedValues(ce, value, run, uninitializedOnly);
       complete &&= literal.complete;
       return literal.expr;
     }
-    if (
-      (value.isLazyCollection && !isPlainRange(value)) ||
-      holdsSharedValue(value)
-    )
+    if (value.isLazyCollection && !isPlainRange(value)) {
       complete = false;
+      // The collection can read the variable that the assignment initializes.
+      if (run.uninitialized.size > 0)
+        return savedView(ce, value, run, uninitializedOnly).view;
+    } else if (holdsSharedValue(value)) complete = false;
     return value;
+  };
+
+  const save = (
+    own: BoxedValueDefinition | undefined,
+    name: string,
+    value: Expression,
+    binding: BoxedDefinition
+  ): void => {
+    const found = run.found;
+    const saved = savedValue(value);
+    if (uninitializedOnly && run.found === found) return;
+    subs.push([own, name, saved, false, binding]);
   };
 
   const read = (
@@ -7168,23 +7236,27 @@ function overSavedValues(
     if (binding === undefined || seen.has(binding)) return;
     if ('value' in binding) {
       seen.add(binding);
+      // The definition of the occurrence decides, not its name: the `v` of
+      // `map(x => x + v, 1..oo)` in `let v = 5; do { let v = map(…) }` is the
+      // outer variable.
+      const def = own ?? binding.value;
+      if (run.uninitialized.has(def)) {
+        // Not complete: the listing of a finite collection reports the error.
+        complete = false;
+        run.found += 1;
+        const symbol = neverInitializedSymbol(ce, name, def);
+        subs.push([def, name, symbol, false, binding]);
+        return;
+      }
       if (binding.value.isConstant) return;
       const value = binding.value.storedValue;
       // A symbol with no value stays a symbol, and so does one whose value
-      // names it (`t := t + 1` with `t` given no value first). The result is
-      // not complete: a read of `v` in `let v = map(x => x + v, 1..20_000)` is
-      // an error, which the listing reports.
-      if (value === undefined || value.has(name)) {
+      // names it (`t := t + 1` with `t` given no value first).
+      if (value === undefined || namesVariable(value, name)) {
         complete = false;
         return;
       }
-      subs.push([
-        own ?? binding.value,
-        name,
-        savedValue(value),
-        false,
-        binding,
-      ]);
+      save(own ?? binding.value, name, value, binding);
       return;
     }
     const literal = binding.operator._lambdaLiteral;
@@ -7194,7 +7266,7 @@ function overSavedValues(
       literal !== undefined
     ) {
       seen.add(binding);
-      subs.push([undefined, name, savedValue(literal), false, binding]);
+      save(undefined, name, literal, binding);
       return;
     }
     seen.add(binding);
@@ -7215,7 +7287,18 @@ function overSavedValues(
     if (own !== undefined && bound.has(own)) return;
     // An occurrence bound to a constant reads its own definition, also under
     // a local of the same name.
-    if (e.valueDefinition?.isConstant === true) return;
+    const bindingOfUse = e.valueDefinition;
+    if (
+      bindingOfUse?.isConstant === true &&
+      !run.uninitialized.has(bindingOfUse)
+    )
+      return;
+    // A read that an earlier assignment replaced stays an error. The variable
+    // of the same name can have a value now.
+    if (bindingOfUse !== undefined && NEVER_INITIALIZED.has(bindingOfUse)) {
+      complete = false;
+      return;
+    }
     const free = isFreeName(e) || isFreeCallHead(e);
     read(
       name,
@@ -7261,6 +7344,26 @@ function overSavedValues(
     if (!(e instanceof UnavoidableCapture)) throw e;
     return { expr, complete: false };
   }
+}
+
+/** Whether `value` names `name`, other than in a read that
+ * `neverInitializedSymbol()` replaced. */
+function namesVariable(value: Expression, name: string): boolean {
+  if (!value.has(name)) return false;
+  const visited = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (visited.has(e)) return false;
+    visited.add(e);
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      return (
+        e.symbol === name && (def === undefined || !NEVER_INITIALIZED.has(def))
+      );
+    }
+    if (isDictionary(e)) return e.values.some(visit);
+    return isFunction(e) && (e.operator === name || e.ops.some(visit));
+  };
+  return visit(value);
 }
 
 /** Whether the function literal `literal` reads a variable, with a value or not,

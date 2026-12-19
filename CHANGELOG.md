@@ -14,6 +14,18 @@
   given by a variable, as in `symbol(x)`, works as before. The variable of `D`,
   `integrate`, `solve` or `sum` must still be written as `x`.
 
+- **An infinite lazy collection whose function reads the variable that it
+  initializes gives an error.** In Epsil, `let v = map(x => x + v, 1..oo)` and
+  then `v[1]` never finished. It now gives the error
+  `read-before-initialization`, as the same program gives with `1..3`. A
+  recursive definition of this form is also an error now: `fibs[6]` gave `8`
+  with
+  `let fibs = map(n => if n < 3 { 1 } else { fibs[n-1] + fibs[n-2] }, 1..oo)`.
+  Define a recursive function and map it. Some reads that are not direct are not
+  found, and can still run without end: a read in a function declared with
+  `function`, in a function that calls itself, or in a function or a collection
+  held in a list or a tuple, and a call `v(x)`.
+
 ### Resolved Issues
 
 - **A function can read `x[1]`, call `norm(x)` and then replace an element of
