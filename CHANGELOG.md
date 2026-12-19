@@ -65,6 +65,18 @@
 
 ### Resolved Issues
 
+- **A lazy collection given to the constructor of an object or to
+  `arrayFrom` no longer changes when a variable that it reads is assigned
+  later** (CE-3485). With `let k = 3`,
+  `let o = T(f: filter(1..oo, c => c > k))`, then `k = 5`, `first(o.f)`
+  gave `6`. It now gives `4`, as it does when the field is assigned
+  (`o.f = filter(1..oo, c => c > k)`). The same applies to each cell of
+  `arrayFrom([filter(1..oo, c => c > k)], "any")`. A field and a cell are
+  now stored in the same way when the object or the array is made and when
+  they are written later: a finite lazy collection that reads a variable or
+  has an effect is replaced with the list of its elements, and its callback
+  runs once, when the object or the array is made.
+
 - **Epsil: `epsil check` checks the result and the declarations of a
   function in a conformance block** (CE-3527). In `type P2 is Q { function
   q(self: Self, k: string) -> integer { k } }`, the check gave no

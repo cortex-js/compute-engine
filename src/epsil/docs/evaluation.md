@@ -471,6 +471,10 @@ c.counts
 // ➔ [2, 3]
 ```
 
+The constructor of an object type stores each field in the same way, and
+`arrayFrom` each cell: with `type T = object{f: any}`, after `let k = 3`,
+`let o = T(f: filter(1..oo, c => c > k))` and `k = 5`, `first(o.f)` is `4`.
+
 The statement stores such a collection in one of two forms. A short one is
 stored as the list of its elements. One with no last element
 (`filter(1..oo, p)`), or whose source has more elements than the

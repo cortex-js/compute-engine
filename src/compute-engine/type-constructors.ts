@@ -41,6 +41,7 @@ import {
 } from './boxed-expression/utils.js';
 import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
 import { noteTagConstructorReplaced } from './boxed-expression/tag-constructor-epoch.js';
+import { storedValue } from './boxed-expression/stored-value-hook.js';
 import {
   functionLiteralParameters,
   functionLiteralReturnMarker,
@@ -483,8 +484,12 @@ export function mintTypeConstructor(
       // evaluated expression — the `.json` walk and the AsciiMath printer both
       // call methods on slot values and would throw on the hole.
       if (ops.length !== fields.length) return undefined;
+      // Each slot stores its value as a field store does (`storedValue()`):
+      // an endless `filter` that reads `k` keeps the value that `k` holds
+      // now, so a later `k = 5` does not change the field (CE-3485).
       const slots = new Map<string, Expression>();
-      for (let i = 0; i < fields.length; i++) slots.set(fields[i], ops[i]);
+      for (let i = 0; i < fields.length; i++)
+        slots.set(fields[i], storedValue(engine, ops[i]));
       // The application's own type is what gets PINNED on the value. For an
       // unparameterized type that is just the nominal reference, which
       // resolving the name would have produced anyway; for a PARAMETERIZED

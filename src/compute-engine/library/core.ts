@@ -179,6 +179,7 @@ import {
   listedHostArguments,
   producesKeyed,
 } from '../boxed-expression/listed-element.js';
+import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
 import { fromDigits } from '../numerics/strings.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
@@ -5448,6 +5449,11 @@ function randomListType(
  * literal keeps lazy, the two operands are two objects, and the callback
  * runs 6 times, as for `r := (p, q)` with `q` an equal view.
  *
+ * A store to a field or to a cell applies it to the value, and so do the
+ * constructor of an object type, to each field, and `ArrayFrom`, to each
+ * cell (`storedValue()`, CE-3485): an object or an array is shared, not
+ * copied, so the walk of an assignment does not enter it.
+ *
  * The host function `ce.assign()` is not changed: a host that defines one
  * name from another with an expression wants the live view.
  *
@@ -5482,6 +5488,10 @@ function assignedValue(
     listedAssignedValue(ce, value, uninitialized)
   );
 }
+
+// The constructor of an object type and `ArrayFrom` store each field and
+// each cell as a store to a field or a cell does (CE-3485).
+setStoredValueHook((ce, value) => assignedValue(ce as ComputeEngine, value));
 
 /** Whether a read of the variable `def` is the error
  * `read-before-initialization` now. */

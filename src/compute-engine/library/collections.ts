@@ -2,6 +2,7 @@ import { qualifiedProtocolKey } from '../protocol-member-index.js';
 import { cacheOff } from '../../common/cache-switches.js';
 import { registerProvedAbsentDomain } from '../boxed-expression/proved-absent-domain.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
+import { storedValue } from '../boxed-expression/stored-value-hook.js';
 import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
@@ -1706,8 +1707,12 @@ export function evaluateArrayFrom(
     isFunction(xs, 'Repeat') && xs.nops === 2 && xs.op1.isPure
       ? { fill: xs.op1, count: toInteger(xs.op2) }
       : undefined;
+  // Each cell stores its value as a store to a cell does (`storedValue()`):
+  // an endless `filter` that reads `k` keeps the value that `k` holds now,
+  // so a later `k = 5` does not change the cell (CE-3485). A copied array
+  // holds values that its own stores made.
   if (fill !== undefined && fill.count !== null && fill.count >= 1) {
-    source = { fill: fill.fill, count: fill.count };
+    source = { fill: storedValue(ce, fill.fill), count: fill.count };
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
@@ -1734,7 +1739,7 @@ export function evaluateArrayFrom(
     if (typeof known === 'number') checkAllocation(frame, known);
     const elements: Expression[] = [];
     for (const x of xs.each())
-      if ((elements.push(x) & 0x3ff) === 0)
+      if ((elements.push(storedValue(ce, x)) & 0x3ff) === 0)
         checkAllocation(frame, elements.length);
     source = { elements };
   }
