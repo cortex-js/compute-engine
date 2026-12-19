@@ -2624,8 +2624,9 @@ compiles in mode `strict` (the local is a real, NaN for `x > 0`), and
 declines with `lane-mismatch` in mode `complex`, where `√(-x)` is complex.
 
 **`Nothing` in a value position declines.** `Nothing` is the value of an
-empty block or of a statement with no value, and the compiled result has no
-form for it. So these decline on every
+empty block or of a statement with no value. A direct JavaScript procedure
+call on a live object can report completion with `NaN` (see below).
+That exception does not give a value to a block or loop. These decline on every
 target where their value is used (the root, the last statement of a block
 whose value is used, the body of a function, an operand): an empty block, a
 block whose last statement is a declaration with no value
@@ -4943,7 +4944,11 @@ compiled once for each list of argument types. `listFrom(args)`,
 `length(args)`, `length(listFrom(args))` (CE-1971) and `args[k]` of a
 constant `k` read it; another reader
 declines, and so does a rest parameter beside other parameters. A function of
-result `nothing` is read only where a function of the host of that result is.
+result `nothing` normally has the same restrictions as a host function
+of that result. JavaScript also accepts a user procedure as the entire
+expression when an operand is a live engine object. The call runs for
+its effects and returns `NaN`, as for a function literal ending in the
+same call. An enclosing expression that reads the value still declines.
 A function of the host takes a list, a tuple or a record ("Records" below:
 one of a named tuple type, the arguments of a rest parameter, or a `Tuple` or
 `List` literal of several types), and receives the engine's value, as the
@@ -5702,7 +5707,23 @@ same. A view whose length is a count known only at run time
 `Range(1, n)`) is read the same way, and where the code reads the count, it
 refuses a count of 2^32 or more where the list was, with the `RangeError` of
 the list: `Sum(Map(f, Range(1, n)))` and the gather `Sum(At(L, Range(a, b)))`
-are one loop. Outside the direct reads above, a view keeps its array where
+are one loop.
+On JavaScript, outside the bigint mode (CE-3498), a `Map` of a `Filter`, such as
+`[x * x for x in xs if x > 0]`, fills one list in one loop. A callback that
+holds a loop is applied where its value is read: `sum(map(row => sum(row), A))`
+builds no list, and `trace(dot(A, B))`, `diagonal(dot(A, B))` and
+`dot(A, B)[i][j]` compute only the elements of the product that they read.
+An element-wise operation on a row, or in the second operand of `Dot`, is
+computed at the element read: `[sum(row^2) for row in A]` builds only its
+result, and `dot(xs - 1, 2 * ys)` builds no list.
+A slice whose elements are read one by one is no copy:
+`drop(xs, 1) - take(xs, n - 1)` builds only its result.
+Two reductions of one list run one loop, `max(xs) - min(xs)` too.
+A comprehension of several generators can have a condition after the last one
+(`[i * j for i in 1..n, j in 1..n if i < j]`). A condition after an earlier
+generator declines, and so does a list that reads an earlier index
+(`j in i + 1..n`). Write the second as a condition: `j in 1..n if j > i`.
+Outside the direct reads above, a view keeps its array where
 its callback has an effect or can fail, at another reader
 (`Sum` of a `Reverse`), and for `At` of a `Map` of integers or booleans
 (`compilation/ir/README.md`, "Lists").
@@ -6182,6 +6203,15 @@ integer into a key uses the same text as `String` of the double,
 including any rounding or exponential notation. The lookup can use a
 string that a call proves for an unannotated parameter in an interpolation.
 Returning, storing or replacing the dictionary itself still declines.
+
+A direct argument's `list<character>` field supports `Length`, an integer
+index and `StringJoin` of a range of integer indexes. The field must hold
+a concrete `List` and each cell read must be a character. Other values
+throw a `TypeError`. A single missing cell gives `undefined`. A join
+that needs a missing cell throws before any subsequent store.
+A character read can reach the result, a missing test or text equality
+or inequality through a conditional or helper return. Passing it to
+a host function, returning the list and writing the field decline.
 
 Array cells can change through the shared array reference.
 Replacing the array field, using a computed property, passing a host

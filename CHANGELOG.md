@@ -2,6 +2,18 @@
 
 ### New Features
 
+- **JavaScript can compile a comprehension of several generators with a
+  condition after the last one.** For example,
+  `[i * j for i in 1..n, j in 1..n if i < j]` previously declined.
+
+- **JavaScript can compile a direct procedure call on an engine object.**
+  A call such as `heapPush(h, 2)` updates the supplied heap and returns
+  `NaN` for `Nothing`. Each run sees the previous run's changes.
+
+- **Compiled JavaScript can read a cursor's `list<character>` field.**
+  A function called with an engine object can count characters, read
+  one character or join a range. It sees the current list on every run.
+
 - **JavaScript can look up string keys in a live object's
   `dictionary<integer>` field.** A compiled call sees a replacement
   dictionary on the next run. Other fields can have unsupported types
@@ -35,6 +47,15 @@
   written only at declaration. In a comprehension with one unfiltered
   `Range` clause, the bounds use the outer scope and the index binds only
   in the element expression.
+
+### Performance
+
+- **Compiled JavaScript builds fewer temporary lists** (CE-3498).
+  `[x * x for x in xs if x > 0]` fills one list in one loop, and
+  `trace(dot(A, B))` computes only the diagonal of the product.
+  `[sum(row^2) for row in A]` builds only its result.
+  `drop(xs, 1) - take(xs, n - 1)` builds one list instead of three.
+  `max(xs) - min(xs)` runs one loop instead of two.
 
 ### Behavior Changes
 
