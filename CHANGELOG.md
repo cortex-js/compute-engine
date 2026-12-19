@@ -2,6 +2,14 @@
 
 ### Resolved Issues
 
+- **A function that copies a variable into a local follows a new declaration
+  of the variable** (CE-3549). In a session, after `let x = 3` and
+  `function g() { let a = x; a }`, a later program with `let x = [1, 2]`,
+  `let z = [1]` and `z = g()` was refused with `assignment-type-mismatch`, and
+  `g` kept the type `() -> number`. The program is now accepted, `z` is
+  `[1, 2]`, and `g` has the type `() -> list<number>`, as when `g` is defined
+  after the new `x`.
+
 - **A document row that calls a value row named as a library operator gives
   the same result in either order of the rows** (CE-3513). With a function row
   `V(i) = D(i) + 1` and a value row `D = If(True, f, f)`, where `f` is a
