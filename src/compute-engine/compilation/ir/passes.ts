@@ -251,7 +251,9 @@ export function runPasses(
             options.idleInfiniteIntegrals === true
           )
         ) || changed;
-    if (options.forward) changed = run('forward', forward) || changed;
+    if (options.forward)
+      changed =
+        run('forward', (q, r) => forward(q, r, undefined, budget)) || changed;
     if (gatherMaps)
       changed = run('fuse gather maps', fuseGatherMaps) || changed;
     if (options.forward) changed = run('filters', filters) || changed;
@@ -1608,7 +1610,12 @@ const fuseGatherMaps: Pass = (p, rows) => {
 /** The instructions of the body `r` of a build at the index `k`, each with
  *  new values, and the copy of its element. */
 function copyBody(p: Program, r: Region, k: V): { body: Instr[]; y: V } {
-  const m = new Map<V, V>([[r.params[0], k]]);
+  return copyFlat(p, r, new Map([[r.params[0], k]]));
+}
+
+/** Copy a region without loops or nested builds, retaining its renaming
+ *  so a later copy can use the same outer values. */
+function copyFlat(p: Program, r: Region, m: Map<V, V>) {
   const v = (x: V) => m.get(x) ?? x;
   const out = (x: V) => m.set(x, fresh(p, mapLengths(p.types[x], v))).get(x)!;
   const copy = (q: Region): Region => ({
@@ -1625,6 +1632,138 @@ function copyBody(p: Program, r: Region, k: V): { body: Instr[]; y: V } {
   });
   const { body, yields } = copy(r);
   return { body, y: yields[0] };
+}
+
+/**
+ * Forward a small numeric view returned by a helper into one build. The
+ * first round can project two slices, the next their common padded input.
+ * Only copy index arithmetic, branches and reads, never arbitrary callbacks.
+ */
+function forwardViews(
+  p: Program,
+  fx: ReturnType<typeof effects>,
+  index: ReturnType<typeof siteIndex>,
+  budget: { left: number }
+): ReturnType<Pass> {
+  const { sites, only, def, between, constants } = index;
+  const helpers = new Map(p.functions.map((f) => [f.name, f.body]));
+  const replacements = new Map<Instr, { body: Instr[]; y?: V }>();
+  const simple = (x: Instr): boolean =>
+    x.k === 'const' ||
+    x.k === 'if' ||
+    (x.k === 'list' && x.args.length === 1) ||
+    (x.k === 'op' &&
+      ['elem', 'add.int', 'sub.int', 'max.int', 'lt'].includes(x.op) &&
+      p.types[x.out].shape.length === 0);
+
+  // Only a liveness test for listlen. The lowering proves elem in bounds
+  // (lower-lists.ts, list source). A broadcast includes rows.agree in
+  // its count, and a Drop uses max(n - count, 0).
+  const usesLength = (count: V, length: V): boolean => {
+    const pending = new Set([count]);
+    for (const v of pending) {
+      if (v === length) return true;
+      const x = def.get(v);
+      if (
+        x?.k === 'op' &&
+        ['rows.agree', 'add.int', 'sub.int', 'max.int', 'listlen'].includes(x.op)
+      )
+        for (const a of x.args) pending.add(a);
+    }
+    return false;
+  };
+
+  for (const [call, site] of sites) {
+    if (call.k !== 'call' || call.outs.length !== 2) continue;
+    const [length, list] = call.outs;
+    const t = p.types[list];
+    if (t.shape.length !== 1 || (t.lane !== 'real' && t.lane !== 'integer'))
+      continue;
+    const reads = only(list);
+    if (!reads?.length || reads.length > 2) continue;
+    const consumer = between(reads[0], site)[0];
+    if (
+      !consumer ||
+      !forwardable(fx, consumer) ||
+      !usesLength(consumer.args[0], length)
+    )
+      continue;
+    const k = consumer.regions[0].params[0];
+    // elem is the lowering's in-range read. Accept its traversal index
+    // or the index shifted by Drop's start (zero or n - kept). Never
+    // replace checked At, which also admits indices outside the list.
+    const positions: { read: Instr; at: V }[] = [];
+    for (const read of reads) {
+      const { i } = read;
+      const path = between(read, site);
+      if (
+        path.length !== 1 || path[0] !== consumer ||
+        i.k !== 'op' || i.op !== 'elem' || i.args[0] !== list
+      )
+        break;
+      const at = i.args[1];
+      if (at !== k) {
+        const j = def.get(at);
+        if (j?.k !== 'op' || j.op !== 'add.int' || j.args[1] !== k) break;
+        const start = def.get(j.args[0]);
+        if (
+          constants.get(j.args[0]) !== 0 &&
+          !(start?.k === 'op' && start.op === 'sub.int' &&
+            start.args[0] === length && usesLength(consumer.args[0], start.args[1]))
+        )
+          break;
+      }
+      positions.push({ read: i, at });
+    }
+    if (positions.length !== reads.length) continue;
+    const region = site.region.body;
+    if (
+      region.slice(region.indexOf(call) + 1, region.indexOf(consumer))
+        .some((x) => !fx.crossable(x))
+    )
+      continue;
+    const g = helpers.get(call.fn)!;
+    const build = g.body.at(-1);
+    if (
+      !build || !forwardable(fx, build) || build.outs[0] !== g.yields[0] ||
+      !sameLane(p, list, build.outs[0]) ||
+      g.params.some(
+        (a, j) => p.types[a].shape.length > 0 && !sameLane(p, a, call.args[j])
+      )
+    )
+      continue;
+    const prefix = g.body.slice(0, -1);
+    const body = build.regions[0];
+    const result = body.body.at(-1);
+    const cost = prefix.length + size(body) * reads.length;
+    if (
+      cost > Math.min(INLINE_SIZE, budget.left) ||
+      !result || !(result.k === 'if' || (result.k === 'op' && result.op === 'elem')) ||
+      outsOf(result)[0] !== body.yields[0] || !sameLane(p, list, body.yields[0]) ||
+      !prefix.every((x) =>
+        simple(x) && x.k !== 'if' && !(x.k === 'op' && x.op === 'elem') &&
+        fx.speculatable(x)
+      ) ||
+      body.body.some((x) => some(x, (y) => !simple(y)))
+    )
+      continue;
+    budget.left -= cost;
+    const bindings = new Map(g.params.map((a, j) => [a, call.args[j]]));
+    const setup = copyFlat(p, { params: [], body: prefix, yields: build.args }, bindings);
+    setup.body.push({ k: 'op', op: 'listlen', out: length, args: [setup.y] });
+    replacements.set(call, { body: setup.body });
+    for (const { read, at } of positions) {
+      const m = new Map(bindings);
+      m.set(body.params[0], at);
+      replacements.set(read, copyFlat(p, body, m));
+    }
+  }
+  if (!replacements.size) return { changed: false, resolve: (v) => v };
+  return rewrite(p, (i, { subst }) => {
+    const copy = replacements.get(i);
+    if (copy?.y !== undefined && i.k === 'op') subst.set(i.out, copy.y);
+    return copy?.body;
+  });
 }
 
 /** A read of a value: the instruction, and the instructions around it. */
@@ -1949,12 +2088,14 @@ const fuseLoops: Pass = (p, rows) => {
 const forward = (
   p: Program,
   rows: readonly OperatorRow[],
-  mode?: 'static' | 'index'
+  mode?: 'static' | 'index',
+  budget?: { left: number }
 ): ReturnType<Pass> => {
   const staticOnly = mode !== undefined;
   const fx = effects(p, rows);
   const bounded = boundedLengths(p);
-  const { constants, def, sites, only, between } = siteIndex(p);
+  const index = siteIndex(p);
+  const { constants, def, sites, only, between } = index;
   /** The value `m` is at most `n`: `n`, the least of values one of which
    *  is `n`, or a constant at most the constant `n`. */
   const atMost = (m: V, n: V): boolean => {
@@ -2170,7 +2311,9 @@ const forward = (
   }
   for (const [x, hi] of lasts) x.hi = hi;
   if (plan.size === 0 && scalar.size === 0)
-    return { changed: false, resolve: (v) => v };
+    return budget && budget.left > 0 && p.functions.length > 1
+      ? forwardViews(p, fx, index, budget)
+      : { changed: false, resolve: (v) => v };
   const done = new Set<Instr>();
   return rewrite(p, (i, { subst }) => {
     const code = guards.get(i);

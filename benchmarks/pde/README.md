@@ -4,11 +4,56 @@
 
 The original comparison below used CE before it incorporated private zero
 fills. To reproduce those numbers with the historical compiler, use commit
-`8fb17f213`. On current source, `ce` and `--baseline` include the production
-optimization. The `local` control still bypasses the engine's bookkeeping
-to estimate its cost. It shares the compiler's IR analysis.
+`8fb17f213`. For private zero fills alone use `4a8d8a541`. On current source,
+`ce` and `--baseline` include both private zero fills and forwarding of
+shifted lists. The `local` control still bypasses the engine's bookkeeping
+to estimate its cost. It shares the compiler's IR analysis. The historical
+`fuse` edit has been retired. All heat variants now use the compiler's
+forwarding, including `combined`.
 
-## Compiler comparison
+## Forwarding shifted lists
+
+On 18 December 2026, run `node benchmarks/pde/driver.mjs --baseline`
+under one box lock on isolated checkouts in the order 4a8d8a541, change,
+change, 4a8d8a541. Both checkouts include private zero fills. The load
+went from 9.8 / 9.3 / 12.3 to 8.8 / 9.1 / 12.1 on 18 cores. The machine,
+engines and sampling procedure are as below. Each cell gives two fresh
+process medians in µs. Hand comes from the two runs of the change.
+
+| Engine | Kernel | n | 4a8d8a541 | Forwarded | Hand |
+|---|---|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.6512 / 0.6814 | 0.6496 / 0.6674 | 0.1099 / 0.1127 |
+| V8 | thomas | 256 | 2.593 / 2.613 | 2.619 / 2.714 | 1.617 / 1.695 |
+| V8 | thomas | 4097 | 35.16 / 35.2 | 35.33 / 35.13 | 26.47 / 26.11 |
+| V8 | thomas | 32768 | 275.4 / 283.8 | 277.4 / 269.9 | 210.4 / 206.9 |
+| V8 | thetaMethod | 21 | 6.71 / 6.676 | 6.286 / 5.858 | 1.024 / 0.9739 |
+| V8 | thetaMethod | 256 | 33.74 / 33.43 | 31.97 / 29.61 | 15.26 / 15.03 |
+| V8 | thetaMethod | 4097 | 481.1 / 484.6 | 422.1 / 405.6 | 240.1 / 239.4 |
+| V8 | thetaMethod | 32768 | 3682 / 3579 | 3285 / 3258 | 1898 / 1929 |
+| JSC | thomas | 21 | 0.4541 / 0.4614 | 0.4517 / 0.5029 | 0.1233 / 0.127 |
+| JSC | thomas | 256 | 2.295 / 2.148 | 2.695 / 2.07 | 1.66 / 1.611 |
+| JSC | thomas | 4097 | 31.56 / 32.5 | 31.09 / 30.94 | 27.89 / 28.36 |
+| JSC | thomas | 32768 | 275 / 275 | 285 / 272.5 | 229.4 / 210 |
+| JSC | thetaMethod | 21 | 3.848 / 3.73 | 3.203 / 2.91 | 1.079 / 1.035 |
+| JSC | thetaMethod | 256 | 30.39 / 29.37 | 29.53 / 23.91 | 15.16 / 14.34 |
+| JSC | thetaMethod | 4097 | 433.7 / 432.5 | 373.8 / 378.7 | 223.8 / 231.9 |
+| JSC | thetaMethod | 32768 | 2980 / 2940 | 2610 / 2880 | 1860 / 1860 |
+
+In each heat step the RHS build reads the neighbors directly. This removes
+three list traversals per step, or 30 over ten steps. The compiler keeps
+the length guards, both broadcast checks and the final padding call.
+It still builds singleton boundary lists and tests the position of each
+neighbor. Standalone Thomas emits identical JS and serves as a noise control.
+
+At 4097 points heat takes 12–16% less time on V8 and 12–14% less on JSC.
+At 21 the remaining ratios to hand are 6.0–6.1× and 2.8–3.0× respectively.
+At 32768 they are 1.69–1.73× and 1.40–1.55×. The small gain in the
+second JSC run at 32768 is within the variation of the controls. The
+results measure the whole change. The earlier diagnostic edit also
+removed guards and simplified boundary tests. These runs do not separate
+their costs or establish a JIT explanation for the difference.
+
+## Private zero fills
 
 On 18 December 2026, under one box lock, run
 `node benchmarks/pde/driver.mjs --baseline` on the parent (8fb17f213),
@@ -78,7 +123,7 @@ rotating measured rounds. Each call consumes the middle output. The tables
 give medians in µs, including argument handling and output construction.
 Large heat batches can be one call. GC and tiering are part of the observations.
 
-## What the printer emits
+## What the printer emitted at 8fb17f213
 
 The Thomas function calls `_SYS.arrays.make[k](0, n)` three times. The
 compiler already recognizes Repeat as a fill. There is no list of n zeros.
@@ -118,12 +163,12 @@ does not change the public compiler.
 - **direct** removes the final ListFrom pass. Thomas writes a fresh ordinary
   list directly. Heat keeps typed x internally. This also changes storage
   representation and removes the copy loop's ticks.
-- **fuse** computes shifted neighbors in the RHS loop with conditional zero
+- **fuse** (historical) computes shifted neighbors in the RHS loop with conditional zero
   endpoints. It removes the padded list, two copies and their length checks.
-- **combined** applies reuse, checks, locals, direct and, for heat, fuse.
+- **combined** applies reuse, checks, locals, direct and, historically for heat, fuse.
 
 These edits depend on this emitted text and fail when expected patterns
-change. Only the private allocation analysis is proposed as a general rule.
+change. The historical fuse edit skipped guards that the compiler preserves.
 The deltas include JIT and memory effects and cannot be added together.
 
 ## Standalone baseline
@@ -194,9 +239,9 @@ repeat had a particularly wide range (73–153 µs for CE).
 | 4097 | 232.5 / 231.9 | 427.5 / 425 | 403.8 / 392.5 | 386.3 / 382.5 | 382.5 / 382.5 | 462.5 / 452.5 | 357.5 / 353.7 | 427.5 / 415 | 357.5 / 350 | 287.5 / 290 |
 | 32768 | 1855 / 1855 | 2910 / 2930 | 2700 / 2660 | 2740 / 2650 | 2750 / 2680 | 3310 / 3010 | 3010 / 2620 | 2970 / 3050 | 2630 / 2390 | 2370 / 2340 |
 
-## Interpretation and recommendation
+## Interpretation of the original experiments
 
-Start with **local**, the IR non-escape test and fresh storage for private
+The first recommendation was **local**, the IR non-escape test and fresh storage for private
 zero fills. It leaves all 30 typed allocations in heat, yet cuts elapsed
 time at 21 points by 79–83% across the paired runs. Thomas alone shows
 the same pattern. This identifies the cost of the CE construction path
@@ -209,9 +254,9 @@ saves at most 0.26 µs there across both engines.
 The local prototype still costs 5.8–6.0× handwritten heat on V8 and
 2.6–2.8× on JSC at 21 points. At 32768 the ratios are 2.5–2.7× and
 1.4–1.5×. The large V8 results show little reliable benefit from local
-allocation alone. The next candidate is IR fusion of single-use shifted
+allocation alone. The next candidate was IR fusion of single-use shifted
 views into a pointwise consumer when bounds and effects permit it.
-At 4097 points this cuts local heat time by 40–44% on V8 and 11–12% on JSC.
+At 4097 points the diagnostic edit cuts local heat time by 40–44% on V8 and 11–12% on JSC.
 The effect includes fewer allocations and checks.
 
 At 4097, forwarding recurrence values cuts V8 Thomas from 51–53 to 29–30 µs

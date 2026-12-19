@@ -999,6 +999,11 @@
 
 ### Performance
 
+- **Compiled JavaScript can read neighboring list elements in one loop.**
+  A heat solver that pads a list and drops two entries from opposite ends
+  can now compute both neighbors without constructing three temporary lists
+  per step. Length checks and the final output list are preserved.
+
 - **Compiled JavaScript creates temporary real arrays faster.** A solver
   that uses `arrayFrom(repeat(0.0, n), "real")` for local scratch space
   can allocate zeroed storage directly. Each call still gets fresh storage,

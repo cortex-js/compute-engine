@@ -2206,6 +2206,18 @@ is removed, so a build that stays keeps its own guard. Only the passes put
 `listlen`, and only on JavaScript, so GLSL, the interval mode and the bigint
 mode have no spelling of it.
 
+On JavaScript, `forward` can also look through a small numeric list helper
+that ends in a pure build. For example, in `west(u) + east(u)` the helpers
+drop two entries from opposite ends of `u`. If their only reader is one
+build, it can read the two positions of `u` directly. A second round can
+then forward `u = pad(xs, a, b)` into those two reads. The pass accepts
+one or two in-bounds `elem` reads in that build, at its index or with a
+slice offset. A checked `At` or another reader keeps the list. The count
+must depend on the helper length. A `listlen` at the call site keeps the
+original length guard, including when padding would overflow before a
+slice shortened the list. Broadcast checks stay in the count. The copies
+share the inlining budget and the remaining build keeps its chunk ticks.
+
 Before these passes, `readMap` and `build` lower a direct JavaScript read of a
 numeric or boolean Map at a constant position in bounds to the source and one
 callback application. This works for an effectful callback because the effect

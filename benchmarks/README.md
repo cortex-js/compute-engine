@@ -608,8 +608,8 @@ neighbors serve as controls.
 
 ## Epsil tridiagonal and heat solvers
 
-[The PDE benchmark](pde/README.md) compares current CE, a private IR-based
-allocation prototype and handwritten JS on ordinary arrays, with a fresh list
+[The PDE benchmark](pde/README.md) compares compiled and handwritten JS,
+including allocation and loop fusion experiments on ordinary arrays, with a fresh list
 per call. Run from the repository root. The timing modes require the box lock.
 The driver uses Node and, when installed, the macOS JavaScriptCore shell.
 

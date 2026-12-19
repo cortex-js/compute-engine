@@ -29,7 +29,7 @@ export function run(source, mode, log) {
       ...args.map((x, i) => ['Typed', x, "'" + types[i] + "'"])]);
     const variants = mode === '--baseline' || mode === '--dump' ? ['ce'] : [
       'ce', 'local', 'clear', 'reuse', 'checks', 'locals', 'direct',
-      ...(name === 'thetaMethod' ? ['fuse'] : []), 'combined',
+      'combined',
     ];
     kernels[name] = {};
     for (const kind of variants) {
@@ -41,6 +41,12 @@ export function run(source, mode, log) {
       const kernel = compile(literal, { to: 'javascript', fallback: false });
       if (!kernel.success || (mode !== '--baseline' && !installed))
         throw Error('Compilation failed');
+      if (mode === '--check' && name === 'thetaMethod' && kind === 'ce') {
+        const step = kernel.preamble.match(/const u\d+_thetaMethod =[^]*?^};/m)?.[0];
+        if (!step || /u\d+_(lefts|rights)\(/.test(step) ||
+            step.match(/u\d+_withBoundary\(/g)?.length !== 1)
+          throw Error('Expected only the final padding call');
+      }
       kernels[name][kind] = kernel.run;
       if (mode === '--dump') log(kernel.preamble + '\n' + kernel.callCode);
     }

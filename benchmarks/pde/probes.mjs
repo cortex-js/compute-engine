@@ -36,12 +36,6 @@ export function probe(kind, make, text) {
       text = text.replace(read, carried);
     }
   }
-  if (heat && (kind === 'fuse' || kind === 'combined')) {
-    text = edit(text, /const v67 = u2_withBoundary[^]*?const v109 = .*;/g, 1,
-      'const v109 = v201;');
-    text = edit(text, /v83\[v123\]/g, 1, '(v123+1 < v201 ? v202[v123+1] : 0)');
-    text = edit(text, /v98\[v123\]/g, 1, '(v123 ? v202[v123-1] : 0)');
-  }
   if (kind === 'direct' || kind === 'combined') {
     // Standalone Thomas must return an ordinary array. Inside heat, x can
     // stay typed because the RHS is complete before the next solve starts.
