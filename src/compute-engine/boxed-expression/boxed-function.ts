@@ -659,6 +659,11 @@ import {
   noteNodeScope,
   recordLazyViewContext,
 } from './lazy-view-context.js';
+import {
+  isInitializingCollection,
+  ownElementError,
+  readsOwnInitialization,
+} from './uninitialized-read.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   absentScalarMarker,
@@ -9057,7 +9062,9 @@ export class BoxedFunction
         // An enumeration can be unbounded: respect the deadline of the
         // evaluation, as `each()` does.
         if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
-        return element;
+        // An element that holds its own collection holds itself with no end
+        // (CE-3507).
+        return ownElementError(this, element) ?? element;
       },
       owned
     );
@@ -9233,9 +9240,29 @@ export class BoxedFunction
    * A collection of the host has no `atSteps` handler: its element is read
    * with its `atAsync` handler, when it has one.
    *
+   * As in `at()`, an element that holds its own collection is an error
+   * (`ownElementError()`, CE-3507).
+   *
    * @internal
    */
   _atSteps(
+    index: number,
+    route: ApplyOptions
+  ):
+    | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
+    | undefined {
+    const steps = this._uncheckedAtSteps(index, route);
+    if (steps === undefined || !isInitializingCollection(this)) return steps;
+    return (function* (
+      view: BoxedFunction
+    ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+      const element = yield* steps;
+      return ownElementError(view, element) ?? element;
+    })(this);
+  }
+
+  /** `_atSteps()` with no test of the element. */
+  private _uncheckedAtSteps(
     index: number,
     route: ApplyOptions
   ):
@@ -9440,7 +9467,12 @@ export class BoxedFunction
   at(index: number): Expression | undefined {
     if (this.engine._opensOperation(false))
       return this.engine._withOperation(this, () => this.at(index));
-    return inLazyViewContext(this, () => this._atInReadingContext(index));
+    const element = inLazyViewContext(this, () =>
+      this._atInReadingContext(index)
+    );
+    // An element that holds its own collection holds itself with no end
+    // (CE-3507).
+    return ownElementError(this, element) ?? element;
   }
 
   private _atInReadingContext(index: number): Expression | undefined {
@@ -20996,10 +21028,13 @@ function applyFunctionLiteralWith(
   evaluatedOps?: Expression[],
   awaitBody = false
 ): Expression | Promise<Expression> {
+  // A head read in an element of the collection that initializes `def` reads
+  // the collection itself (CE-3507).
   if (
-    value === undefined &&
     def._requiresInitialization &&
-    def.storedValue === undefined &&
+    (value === undefined
+      ? def.storedValue === undefined
+      : readsOwnInitialization(def)) &&
     !valueIsHidden(def)
   ) {
     const binding = callableBindingInContext(expr.engine, expr.operator, {
@@ -24592,9 +24627,10 @@ function zipLiftingUnindexed(
 }
 
 /**
- * True when `expr`, an eager producer whose evaluation declined, has an
+ * True when `expr`, an application whose evaluation declined, has an
  * element at `position` (1-based, from either end) by the count that its
- * `elementCount` handler states.
+ * `elementCount` handler states, or else by the count of its static shape
+ * (below).
  *
  * `Sort([3, x, 1])` has 3 elements, but it cannot order `x`, so its
  * evaluation stays unevaluated and has no element to give. A read or a walk
@@ -24604,15 +24640,25 @@ function zipLiftingUnindexed(
  * (`Reverse`, `Most`, `Take`) walked no element, and
  * `Reverse(Sort([3, x, 1])) + 1` was `[]`.
  *
- * Only an `elementCount` handler is read. The count of an arithmetic
- * broadcast comes from its operands (`2P` for a point `P` with no value has
- * the count 2) and does not tell that elements were missed.
+ * An operator with no `elementCount` handler and with a result type that
+ * names a length is read by the count of its static shape (`staticShape`).
+ * `LinearSolve([[1, 2], [2, 4]], [1, 1])` has the type `vector<real^2>`,
+ * but the matrix is singular, so the call stays unevaluated. Without this,
+ * the list literal `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` was
+ * listed as `[1]`.
+ *
+ * The count of an arithmetic broadcast comes from its operands (`2P` for a
+ * point `P` with no value has the count 2) and does not tell that elements
+ * were missed, so it is not read.
  */
 function declinedWithElements(expr: BoxedFunction, position: number): boolean {
   if (position < 1) return false;
-  if (expr.operatorDefinition?.elementCount === undefined) return false;
+  const def = expr.operatorDefinition;
+  if (def === undefined) return false;
   // A count that is not a safe integer is a `bigint`, and finite.
-  const count = expr.count;
+  let count: number | bigint | undefined;
+  if (def.elementCount !== undefined) count = expr.count;
+  else if (def._mapsEveryOperand !== true) count = expr.staticShape?.count;
   if (typeof count === 'bigint') return BigInt(position) <= count;
   return count !== undefined && Number.isFinite(count) && position <= count;
 }

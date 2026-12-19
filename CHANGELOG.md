@@ -2,52 +2,99 @@
 
 ### New Features
 
-- **JavaScript can format more literal amounts.** A helper that
-  splits an exact count of cents into whole units and a remainder
-  can now compile when every call supplies a suitable literal.
+- **JavaScript can format more literal amounts.** A helper that splits an exact
+  count of cents into whole units and a remainder can now compile when every
+  call supplies a suitable literal.
 
-- **JavaScript can update integer dictionaries on live objects.** An
-  assignment can add, replace or delete an entry without changing the
-  original dictionary. A compiled cache can now evict a key and reuse
-  its slot. A procedure can also append a string to a
-  `list<string>` field, for example to record a parser error.
+- **JavaScript can update integer dictionaries on live objects.** An assignment
+  can add, replace or delete an entry without changing the original dictionary.
+  A compiled cache can now evict a key and reuse its slot. A procedure can also
+  append a string to a `list<string>` field, for example to record a parser
+  error.
 
 ### Improvements
 
-- **Compile Epsil orderings in JavaScript.** Use `by` with one or more
-  numeric keys in pipes, brackets, `sort` and `ordering`. Reversing an
-  ordering preserves ties. A single pure key followed by `first` can
-  find the winner in one scan without sorting.
+- **Compile Epsil orderings in JavaScript.** Use `by` with one or more numeric
+  keys in pipes, brackets, `sort` and `ordering`. Reversing an ordering
+  preserves ties. A single pure key followed by `first` can find the winner in
+  one scan without sorting.
 
-- **Compile Epsil spans and numeric columns.** JavaScript can read
-  `xs[..k]`, reverse a list with `xs[..1 by -1]` and extract a column
-  with `pairs[.., 2]`. A sum can consume the selected values in one
-  loop. A short prefix of a large range computes only the terms it reads.
+- **Compile Epsil spans and numeric columns.** JavaScript can read `xs[..k]`,
+  reverse a list with `xs[..1 by -1]` and extract a column with `pairs[.., 2]`.
+  A sum can consume the selected values in one loop. A short prefix of a large
+  range computes only the terms it reads.
 
 - **Compile several summaries of one list together.** In Epsil,
-  `xs[_ > 0] |> (min, mean, max)` can now compute all three results in
-  one pass over a real list. JavaScript also accepts named results such
-  as `xs |> {count: length, total: sum}`. Taking a fixed prefix of a
-  pure map before summing it can avoid building the entire mapped list.
+  `xs[_ > 0] |> (min, mean, max)` can now compute all three results in one pass
+  over a real list. JavaScript also accepts named results such as
+  `xs |> {count: length, total: sum}`. Taking a fixed prefix of a pure map
+  before summing it can avoid building the entire mapped list.
 
-- **Compile restrictions on arithmetic with several lists.** JavaScript
-  can now compile `If(c, L + K)` and `Which(c, L + K)` for input lists of
-  runtime length. It checks that the lengths match only when `c` is true.
+- **Compile restrictions on arithmetic with several lists.** JavaScript can now
+  compile `If(c, L + K)` and `Which(c, L + K)` for input lists of runtime
+  length. It checks that the lengths match only when `c` is true.
 
 ### Performance
 
-- **Compiled JavaScript can reuse work arrays between loop iterations.**
-  A function that overwrites a private real array in a complete scan can
-  reuse its storage when the length stays the same. Each call to the
-  enclosing function still gets its own buffers.
+- **Compiled JavaScript can reuse work arrays between loop iterations.** A
+  function that overwrites a private real array in a complete scan can reuse its
+  storage when the length stays the same. Each call to the enclosing function
+  still gets its own buffers.
 
 - **A compiled loop that appends to a list no longer copies the list at each
   turn** (CE-3585). In JavaScript, the time of
   `for k in 1..n { out = [...out, k * k] }` was multiplied by about 4 when `n`
   doubled, and now by about 2. With 4,000 turns it took 8.5 ms, and now takes
   0.009 ms. The loop still copies the list when the old list is read after the
-  append, or when the loop also keeps it in another variable or replaces it,
-  as `out = []` does.
+  append, or when the loop also keeps it in another variable or replaces it, as
+  `out = []` does.
+
+### Resolved Issues
+
+- **A function that copies a variable into a local follows a new declaration of
+  the variable** (CE-3549). In a session, after `let x = 3` and
+  `function g() { let a = x; a }`, a later program with `let x = [1, 2]`,
+  `let z = [1]` and `z = g()` was refused with `assignment-type-mismatch`, and
+  `g` kept the type `() -> number`. The program is now accepted, `z` is
+  `[1, 2]`, and `g` has the type `() -> list<number>`, as when `g` is defined
+  after the new `x`.
+
+- **A document row that calls a value row named as a library operator gives the
+  same result in either order of the rows** (CE-3513). With a function row
+  `V(i) = D(i) + 1` and a value row `D = If(True, f, f)`, where `f` is a
+  function literal, `V(3)` gave `2` (the library derivative) when `V` was above
+  `D`, and the row error of `V` when it was below. The type of the value of `D`
+  now decides in both orders: a value that is a function, or a row `D` with an
+  error, gives the row error of `V`; any other value calls the library operator.
+  In the same way, a value row `W = Hold(x)`, where a row `Hold` computes a
+  function, is now a field over the axis `x` in either order.
+
+- **A divergent infinite sum is `+oo` or `-oo` also without compilation**
+  (CE-3531). With `ce.jit = 'off'`, which the engine sets by itself on a page
+  whose content security policy forbids generated code,
+  `\sum_{k=1}^{\infty}\frac{1}{k}` and `\sum_{k=2}^{\infty}\frac{1}{k\ln(k)}`
+  stayed unevaluated, and now give `+oo`, as with compilation. The same applies
+  to a sum whose term does not compile, also with `ce.jit = 'auto'`. Without
+  compilation, this applies only to a sum whose lower bound is at most 100 and
+  whose term binds no variable (no nested sum or product).
+
+- **A list that spreads a call that stays unevaluated keeps the call**
+  (CE-3553). In Epsil, `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` (a
+  singular matrix) gave `[1]`, and is now
+  `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]`. The same applies to `join()`
+  and to other calls with a result of known length, such as `inverse()` of a
+  singular matrix. This case is not yet an error: CE-3553 stays open for that
+  decision.
+
+- **A lazy collection whose element holds the collection itself is an error, not
+  a hang** (CE-3507). In Epsil, after `function f(x) { x + v }`, `let v: any`
+  and `v = map(f, 1..oo)`, the read `v[1]` never finished, and is now the error
+  `read-before-initialization`. The same applies when the read of `v` is in a
+  `let` function that calls itself, in a collection that a tuple holds, or in a
+  call `v(x)`. An element that reads `v[x - 1]` or `length(v)` still gives its
+  value. An element that is `v` itself is the error too: with
+  `function f(x) { if x == 1 { v } else { x } }`, `v[1][2]` gave `2` and is now
+  the error.
 
 ## 0.229.0 _2026-12-19_
 

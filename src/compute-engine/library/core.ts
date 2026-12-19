@@ -165,6 +165,7 @@ import {
   lazyViewActivationOf,
   shareLazyViewRecord,
 } from '../boxed-expression/lazy-view-context.js';
+import { noteInitializingCollection } from '../boxed-expression/uninitialized-read.js';
 import {
   freeAnonymousSlots,
   functionLiteralArity,
@@ -5870,7 +5871,41 @@ function assignedValue(
         targets.uninitialized.add(binding.value);
     }
   }
-  return snapshotRunVariables(ce, listedAssignedValue(ce, value, targets));
+  const stored = snapshotRunVariables(
+    ce,
+    listedAssignedValue(ce, value, targets)
+  );
+  if (targets.uninitialized.size > 0)
+    noteInitializingTargets(ce, target, stored, targets.uninitialized);
+  return stored;
+}
+
+/**
+ * Mark each lazy collection of `stored` that the assignment gives to a
+ * variable of `uninitialized`: the whole value for a symbol target, and the
+ * matching element of a tuple for a leaf of a tuple pattern. A read of the
+ * variable that the saved view does not replace, in a function declared with
+ * `function` for example, gives the collection itself
+ * (`noteInitializingCollection()`, CE-3507).
+ */
+function noteInitializingTargets(
+  ce: ComputeEngine,
+  target: Expression | undefined,
+  stored: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>
+): void {
+  if (isFunction(target, 'Tuple')) {
+    if (isFunction(stored, 'Tuple') && stored.nops === target.nops)
+      target.ops.forEach((leaf, i) =>
+        noteInitializingTargets(ce, leaf, stored.ops[i], uninitialized)
+      );
+    return;
+  }
+  const name = sym(target);
+  if (name === undefined || !stored.isLazyCollection) return;
+  const binding = ce.lookupDefinition(name);
+  if (isValueDef(binding) && uninitialized.has(binding.value))
+    noteInitializingCollection(stored, binding.value, name);
 }
 
 /** The variables that an assignment writes, as `assignedValue()` reads them

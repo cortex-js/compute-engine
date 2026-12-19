@@ -1183,17 +1183,118 @@ export function prepareDocument(
         const raw = syntax.normalize(body);
         return syntax.lowerBody?.(raw, row) ?? raw;
       }
+      /** Does the settled row that declares `name` hold a function, or have an
+       * error? `undefined` when the row is not settled yet. The type of the
+       * value decides for a body whose form does not (`D = If(c, f, g)`). */
+      function settledCallable(name: string): boolean | undefined {
+        if (!bodies.has(name)) return undefined;
+        const { row } = declarations.get(name)!;
+        if (rowErrors.has(row.id)) return true;
+        if (fields.has(name)) return false;
+        const binding = scope.bindings.get(name);
+        return (
+          binding !== undefined &&
+          'value' in binding &&
+          binding.value.type.matches('function')
+        );
+      }
       /** The names that `expression` reads. `own` is the value row whose body
        * it is: the row has no value yet there, so a call of its name is a call
-       * of the library operator (`D = D(x^2, x)`). */
-      function rawReferences(expression: MathJsonExpression, own?: string) {
-        return draftReferences(ce.box(expression, { form: 'raw' }), {
+       * of the library operator (`D = D(x^2, x)`). A call of a value row that
+       * is not settled and whose form holds no function is added to
+       * `undecided`, unless a name bound in `expression` shadows it: the row
+       * is settled first when it does not read the caller, and its value then
+       * decides. */
+      function rawReferences(
+        expression: MathJsonExpression,
+        own?: string,
+        undecided?: Set<string>
+      ) {
+        const boxed = ce.box(expression, { form: 'raw' });
+        const calls = new Set<string>();
+        const refs = draftReferences(boxed, {
+          values: names.values,
+          callables: {
+            has: (name) => {
+              if (name === own || !declarations.has(name)) return false;
+              if (holdsFunction(name)) return true;
+              const settled = settledCallable(name);
+              if (settled !== undefined) return settled;
+              calls.add(name);
+              return false;
+            },
+          },
+        });
+        if (undecided === undefined || calls.size === 0) return refs;
+        // The same walk with these calls read as calls of the rows lists only
+        // the calls that no parameter or local binds (`V(D) = D(3)`).
+        const free = draftReferences(boxed, {
           values: names.values,
           callables: {
             has: (name) =>
-              name !== own && declarations.has(name) && holdsFunction(name),
+              calls.has(name) ||
+              (name !== own &&
+                declarations.has(name) &&
+                (holdsFunction(name) || settledCallable(name) === true)),
           },
         });
+        for (const name of calls) if (free.includes(name)) undecided.add(name);
+        return refs;
+      }
+      /** The names of rows that `name` can read, from the form of the rows
+       * only: a call of any row counts, and a subscripted name `E_1` reads
+       * the row `E`. A row already walked gives the references it recorded.
+       * A settled row reads no row that is not settled. */
+      const formReads = new Map<string, readonly string[]>();
+      function rowsReadByForm(name: string): readonly string[] {
+        const recorded = references.get(name);
+        if (recorded !== undefined)
+          return [...recorded, ...(undecidedCalls.get(name) ?? [])];
+        const known = formReads.get(name);
+        if (known !== undefined) return known;
+        const { row, head } = declarations.get(name)!;
+        const body = bodyForm(row);
+        let result: string[] = [];
+        if (body !== null) {
+          const expression: MathJsonExpression =
+            row.role === 'function' ? ['Function', body, ...head.params] : body;
+          const refs = draftReferences(ce.box(expression, { form: 'raw' }), {
+            values: names.values,
+            // A call of a settled row that holds no function calls the
+            // library operator, which can quote its operands.
+            callables: {
+              has: (callee) =>
+                declarations.has(callee) &&
+                (row.role !== 'value' || callee !== name) &&
+                (holdsFunction(callee) || settledCallable(callee) !== false),
+            },
+          });
+          const read = new Set<string>();
+          for (const ref of refs) {
+            if (declarations.has(ref)) read.add(ref);
+            for (const other of declarations.keys())
+              if (ref.startsWith(other + '_')) read.add(other);
+          }
+          result = [...read];
+        }
+        formReads.set(name, result);
+        return result;
+      }
+      /** Can the row `from` read the row `target`, through rows that are not
+       * settled? */
+      function readsRow(from: string, target: string): boolean {
+        const seen = new Set<string>();
+        const pending = [from];
+        while (pending.length > 0) {
+          const name = pending.pop()!;
+          if (name === target) return true;
+          // A recorded reference can name an input or a free symbol.
+          if (seen.has(name) || !declarations.has(name) || bodies.has(name))
+            continue;
+          seen.add(name);
+          pending.push(...rowsReadByForm(name));
+        }
+        return false;
       }
 
       function formals(
@@ -1265,16 +1366,37 @@ export function prepareDocument(
         const bases = indexedBases.get(row.id);
         return bases === undefined ? refs : [...new Set([...refs, ...bases])];
       }
+      const undecidedCalls = new Map<string, readonly string[]>();
       const graph = demandComponents(
         (name) => {
           const { row, head } = declarations.get(name)!;
           const rhs = readRow(row, head.params);
           const expression: MathJsonExpression =
             row.role === 'function' ? ['Function', rhs, ...head.params] : rhs;
-          const refs = rawReferences(
-            expression,
-            row.role === 'value' ? name : undefined
-          );
+          const own = row.role === 'value' ? name : undefined;
+          // A row whose form does not tell whether it holds a function is
+          // settled first when it cannot read this row, so that its value
+          // decides in either order of the rows. When it holds a function or
+          // has an error, the walk is made again: the call reads the row, and
+          // its operands are read as those of a call of a function, not as
+          // those of the library operator. They can hold more such calls.
+          const calls = new Set<string>();
+          const tried = new Set<string>();
+          let refs: readonly string[];
+          for (;;) {
+            refs = rawReferences(expression, own, calls);
+            undecidedCalls.set(name, [...calls]);
+            references.set(name, withIndexedBases(row, refs));
+            let settledFirst = false;
+            for (const call of calls) {
+              if (tried.has(call)) continue;
+              tried.add(call);
+              if (readsRow(call, name)) continue;
+              graph.prepare(call);
+              settledFirst ||= settledCallable(call) === true;
+            }
+            if (!settledFirst) break;
+          }
           if (row.role === 'value' && syntax.ownValueSubscripts !== undefined) {
             const prefix = name + '_';
             for (const reference of refs) {

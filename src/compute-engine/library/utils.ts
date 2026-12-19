@@ -2239,7 +2239,10 @@ function compiledSeriesTerm(
  *   the compiled body. When a sample is not a number (`6^k/3^k` at
  *   `k = 1000` is `∞/∞` in doubles), the nearer ladder `k = 10, 30, 100,
  *   300` is tried instead; a ladder whose samples have both signs or decay
- *   declines without a second try. The samples must be real, of one sign,
+ *   declines without a second try. A body that does not compile is sampled
+ *   with the interpreter, on the nearer ladder only, and only for
+ *   `n₀ ≤ 100` and a body that binds no variable (no nested `Sum`). A
+ *   sample that throws is not a number. The samples must be real, of one sign,
  *   and not decaying, or the symbolic limit (which can cost hundreds of
  *   milliseconds) is not run. The sign of the symbolic verdict must agree
  *   with the samples.
@@ -2271,11 +2274,31 @@ export function divergentInfiniteSum(
   // value beyond the double range or at a pole, `NaN` for a complex or
   // undefined value. Machine arithmetic keeps a sample cheap: `f(10⁶)` for
   // `f(k) = k!` is an overflow in doubles where the exact `.N()` is a
-  // million bignum multiplications. A body that does not compile is not
-  // certified.
+  // million bignum multiplications. A body that does not compile (no
+  // compilation target, or `ce.jit = 'off'`) is sampled with the
+  // interpreter, on the near ladder only, so that no sample is beyond
+  // `k = 301` and the cost of a term such as `k!` stays small: the value of
+  // `.N()` of the body with the index replaced by `k`, or `NaN` when that
+  // value is not a finite real number. A body that binds a variable (a
+  // nested `Sum`, a function literal) is not sampled with the interpreter:
+  // a nested sum whose bound grows with `k` costs a loop of `k³` terms in
+  // each sample of `Σ_k Σ_{j=1}^{k³} 1/j²`, and `subs()` would also replace
+  // a bound variable of the name of the index. A sample that throws (a
+  // compiled loop of more than 2³² iterations) is `NaN`, so that the series
+  // is not certified; a cancellation of the evaluation still propagates.
   const compiled = compiledSeriesTerm(ce, body, index);
-  if (compiled === undefined) return undefined;
-  const termAt = (k: number): number => compiled({ [index]: k });
+  if (compiled === undefined && (n0 > 100 || collectBinderNames(body).size > 0))
+    return undefined;
+  const termAt = (k: number): number => {
+    try {
+      return compiled !== undefined
+        ? compiled({ [index]: k })
+        : (numericValueOf(body.subs({ [index]: k }).N()) ?? NaN);
+    } catch (e) {
+      if (e instanceof Error && e.name === 'CancellationError') throw e;
+      return NaN;
+    }
+  };
 
   // Prefilter: `k·f(k)` at four large indices, and at the odd neighbour of
   // each (a period-2 body such as `(−1)^k` has one sign on even indices),
@@ -2312,8 +2335,10 @@ export function divergentInfiniteSum(
     return last >= first / 4 ? sign : 0;
   };
   const ladder = (weight?: (k: number) => number): number | 'nan' => {
+    const near = [10, 30, 100, 300];
+    if (compiled === undefined) return sampleSign(near, weight);
     const sign = sampleSign([1e3, 1e4, 1e5, 1e6], weight);
-    return sign === 'nan' ? sampleSign([10, 30, 100, 300], weight) : sign;
+    return sign === 'nan' ? sampleSign(near, weight) : sign;
   };
   const sign = ladder();
   if (sign === 'nan' || sign === 0) return undefined;

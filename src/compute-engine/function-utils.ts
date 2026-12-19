@@ -2149,7 +2149,135 @@ export function canonicalFunctionLiteralArguments(
     setProvisionalLiteral(block, provisional);
   }
 
+  // A body that declares a local with no stated type (`let a = x`) gives the
+  // local the type of its initializer now, and the literal keeps it: the raw
+  // operands are kept, so that the literal can be canonicalized again when a
+  // later program declares again a variable that the body reads
+  // (`rebuildLiteralWithInferredLocals()`). A re-canonicalization of the
+  // literal on its own operands keeps the record of the first one, as above.
+  const source = declaresInferredLocal(block)
+    ? (INFERRED_LOCAL_SOURCES.get(ops[0]) ?? {
+        ops,
+        scope: ce.context.lexicalScope,
+      })
+    : undefined;
+  if (source !== undefined) {
+    INFERRED_LOCAL_SOURCES.set(literal, source);
+    INFERRED_LOCAL_SOURCES.set(block, source);
+  }
+
   return literal;
+}
+
+/** The raw operands and the scope of each `Function` literal whose body
+ * declares a local with no stated type, and of its body
+ * (`canonicalFunctionLiteralArguments()`). */
+const INFERRED_LOCAL_SOURCES = new WeakMap<
+  object,
+  { ops: ReadonlyArray<Expression>; scope: Scope | undefined }
+>();
+
+/** True when `body`, a canonical body, holds a `Declare` with no type
+ * operand: a local whose type is inferred from its initializer
+ * (`let a = x`). A `Declare` with a stated type holds its type as a string
+ * operand. The walk reads each node one time: a body that shares its
+ * operands (`Max(e, e)` nested 30 deep) is not unfolded, and a collection
+ * held in a numeric store (`_numericStore`), which holds no `Declare`, is
+ * not read. */
+function declaresInferredLocal(body: Expression): boolean {
+  const pending: Expression[] = [body];
+  const seen = new Set<Expression>();
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (!isFunction(e) || e._numericStore !== undefined || seen.has(e))
+      continue;
+    seen.add(e);
+    if (e.operator === 'Declare' && !isString(e.op2)) return true;
+    for (const op of e.ops) pending.push(op);
+  }
+  return false;
+}
+
+/** The literal `literal` canonicalized again from its raw operands, in the
+ * scope it was made in, when its body declares a local with no stated type
+ * (`declaresInferredLocal()`); else `undefined`. The type of such a local is
+ * the type that its initializer has when the body is canonicalized, so a
+ * later declaration of a variable that the initializer reads changes it.
+ *
+ * A body keeps the value of a constant of a program that it read when it was
+ * made (`readsOf()`). A rebuild reads each name again, so a constant that
+ * the literal reads and that is now bound to another definition (a later
+ * `const c = 2`) is bound to its earlier definition in a scope under the
+ * scope of the literal, and the literal is canonicalized there. A variable
+ * that the body reads is read by name at each call, also after a constant
+ * replaced it, and a rebuild would keep the value of that constant: after
+ * `let x = 3` and `function g() { let a = x; a }`, a later `const x = 4`
+ * then `let x = 5` gives `g()` the value `5`, not `4`. So when the
+ * constants of the rebuilt literal are not those of the literal (a constant
+ * is still not the earlier one, or a variable is now a constant), the
+ * rebuild is discarded and `undefined` is returned: the literal keeps how it
+ * reads each name, and the result of the function is derived from it as
+ * before. */
+export function rebuildLiteralWithInferredLocals(
+  ce: ComputeEngine,
+  literal: Expression
+): Expression | undefined {
+  const source = INFERRED_LOCAL_SOURCES.get(literal);
+  if (source === undefined) return undefined;
+  const constants = programConstantsRead(literal);
+  const replaced = new Map<string, BoxedDefinition>();
+  for (const [name, def] of constants) {
+    let now: BoxedDefinition | undefined;
+    for (let s: Scope | null | undefined = source.scope; s; s = s.parent) {
+      now = s.bindings.get(name);
+      if (now !== undefined) break;
+    }
+    if (now === undefined || !('value' in now) || now.value !== def)
+      replaced.set(name, { value: def as BoxedValueDefinition });
+  }
+  // The scope of the earlier constants promotes every other declaration
+  // made while the body is canonicalized to the scope of the literal.
+  const scope: Scope | undefined =
+    replaced.size === 0
+      ? source.scope
+      : {
+          parent: source.scope ?? null,
+          bindings: replaced,
+          noAutoDeclare: true,
+        };
+  const rebuilt = ce._inScope(scope, () =>
+    canonicalFunctionLiteralArguments(ce, source.ops)
+  );
+  if (rebuilt === undefined) return undefined;
+  const after = programConstantsRead(rebuilt);
+  if (after.size !== constants.size) return undefined;
+  for (const [name, def] of constants)
+    if (after.get(name) !== def) return undefined;
+  return rebuilt;
+}
+
+/** The constants of a program that `expr` reads, by name: the definition
+ * that each occurrence was boxed with, as `readsOf()` finds them. The walk
+ * reads the operands of a function and the values of a dictionary, each
+ * node once. */
+function programConstantsRead(expr: Expression): Map<string, object> {
+  const out = new Map<string, object>();
+  const seen = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (seen.has(e)) continue;
+    seen.add(e);
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      if (def?.isConstant === true && def._programVariable === true)
+        out.set(e.symbol, def);
+    } else if (isFunction(e)) {
+      if (e._numericStore === undefined)
+        for (const op of e.ops) pending.push(op);
+    } else if (isDictionary(e)) for (const v of e.values) pending.push(v);
+  }
+  return out;
 }
 
 /** While a literal is boxed (the outermost one makes it): for the raw body
@@ -2677,8 +2805,45 @@ export function rederiveReadersOfRedeclared(
 type UserFunctionDefinition = BoxedOperatorDefinition & {
   name: string;
   _lambdaLiteral?: Expression;
-  _rederiveLambdaResult?: () => boolean;
+  _rederiveLambdaResult?: (rebuild?: () => void) => boolean;
 };
+
+/** Install on `def` its literal canonicalized again, when its body declares
+ * a local with no stated type (`rebuildLiteralWithInferredLocals()`): the
+ * type of the local follows the variables that its initializer reads now.
+ * After `let x = 3` and `function g() { let a = x; a }`, a later
+ * `let x = [1, 2]` gives `a`, and the result of `g`, the type
+ * `list<number>` (CE-3549). A rebuild that fails (a body that the new
+ * bindings make invalid, or that breaks a declared effects contract) keeps
+ * the literal that the definition holds, and its result is derived from that
+ * literal: `_update()` writes the signature and the literal before it checks
+ * the effects contract, so the fields it writes are put back from a
+ * snapshot (`_rederivationSnapshot()`), as in the repair of assigned
+ * functions. Any other error is thrown again, as there. */
+function rebuildInferredLocals(
+  ce: ComputeEngine,
+  def: UserFunctionDefinition
+): void {
+  const literal = def._lambdaLiteral;
+  if (literal === undefined) return;
+  const rebuilt = rebuildLiteralWithInferredLocals(ce, literal);
+  // A body that the new bindings make invalid (`sin(a)` with a string `a`)
+  // keeps the literal: `_update()` refuses an invalid body.
+  if (
+    rebuilt === undefined ||
+    rebuilt === literal ||
+    !isFunction(rebuilt) ||
+    !rebuilt.isValid
+  )
+    return;
+  const snapshot = def._rederivationSnapshot();
+  try {
+    installRebuiltLiteral(ce, def, rebuilt);
+  } catch (e) {
+    def._restoreRederivationSnapshot(snapshot);
+    if (!isEffectContractError(e) && !isTypeCompatibilityError(e)) throw e;
+  }
+}
 
 /** The operator definitions of `scope` that hold a function literal. */
 function userFunctionsOf(scope: Scope): UserFunctionDefinition[] {
@@ -2708,7 +2873,8 @@ function rederiveWave(
   for (let pass = 0; pass <= all.length && pending.length > 0; pass++) {
     const changed: string[] = [];
     for (const def of pending)
-      if (def._rederiveLambdaResult?.() === true) changed.push(def.name);
+      if (def._rederiveLambdaResult?.(() => rebuildInferredLocals(ce, def)))
+        changed.push(def.name);
     if (changed.length === 0) break;
     // The types cached with the earlier signatures (the type of a call in
     // the body of a caller) are computed again in the next pass.
@@ -7313,8 +7479,9 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  * applies to a collection that has an effect, and to a function or a collection
  * that is the value of a variable that the function reads. It does not apply
  * to a function defined with `function`, to a `let` function that calls itself,
- * to a function or a collection held in a list or a tuple, or to a call `v(x)`
- * (CE-3507).
+ * to a function or a collection held in a list or a tuple, or to a call `v(x)`:
+ * such a read gives the collection itself, and an element that holds it is
+ * the error (`noteInitializingCollection()`, CE-3507).
  *
  * `complete` is also false when a value inserted in a function is itself a
  * lazy collection other than a range, or when the collections are nested

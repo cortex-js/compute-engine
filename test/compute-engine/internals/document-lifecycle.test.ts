@@ -1170,6 +1170,10 @@ describe('row content errors are reported per row', () => {
       const revision = prepare(order);
       expect(revision.rowErrors.size).toBe(0);
       expect(value(revision, 'v(3)')).toEqual(['Sin', 3]);
+      // `E_1` in the body of `\sin` reads the list `E`, which is settled.
+      expect(ce.expr('Sin', { scope: revision.scope }).evaluate().json).toEqual(
+        ['Sin', 1]
+      );
       revision.dispose();
     }
   });
@@ -2547,6 +2551,133 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
         ).toEqual([expected, expected]);
       }
     );
+
+    // The witness of CE-3513: the form of the body of `D` does not tell that
+    // it holds a function, or the row has an error. The settled row decides.
+    test.each([
+      ['If', ['If', 'True', double, double], 'provisional heads D'],
+      ['Block', ['Block', double], 'provisional heads D'],
+    ] as [string, Json, string][])(
+      'a call of a row `D` that computes a function (%s) is a row error in either order',
+      (_, body, message) => {
+        const error = `["Error","'V: ${message}'"]`;
+        const expected = { errors: `[["V",${error}]]`, value: error };
+        expect(inBothOrders({ V: V('D'), D: [[], body] }, ['V', 3])).toEqual([
+          expected,
+          expected,
+        ]);
+      }
+    );
+
+    test('a call of a row `D` that has an error is a dependency error in either order', () => {
+      const dependency = `["Error",["ErrorCode","'invalid-document-dependency'","'D'"]]`;
+      const expected = {
+        errors: `[["D",["Error","'missing'"]],["V",${dependency}]]`,
+        value: dependency,
+      };
+      expect(
+        inBothOrders(
+          { V: [['i'], ['D', ['Power', 'i', 2], 'i']], D: [[], ['Sqrt']] },
+          ['V', 3]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a row `D` that reads the caller through another row is not settled first', () => {
+      const derivative: Json = ['D', ['Power', 'i', 2], 'i'];
+      const expected = { errors: '[]', value: '["List",6,2,2]' };
+      expect(
+        inBothOrders(
+          { V: [['i'], derivative], D: [[], 'E'], E: [[], ['V', 1]] },
+          ['List', ['V', 3], 'D', 'E']
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a row that reads the caller through a row with a free symbol', () => {
+      const expected = {
+        errors: '[]',
+        value: '["List",6,["Add","a",2],["Add","a",2]]',
+      };
+      expect(
+        inBothOrders(
+          {
+            E: [[], ['Add', ['V', 1], 'a']],
+            V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+            D: [[], 'E'],
+          },
+          ['List', ['V', 3], 'D', 'E']
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('the operands of a call of a row `Hold` that holds a function are read', () => {
+      // `Hold` quotes `x`; the function that the row holds reads it, so `W`
+      // is a field over `x` in either order.
+      const defs: Defs = {
+        W: [[], ['Hold', 'x']],
+        Hold: [[], ['If', 'True', double, double]],
+      };
+      for (const entries of [
+        Object.entries(defs),
+        Object.entries(defs).reverse(),
+      ]) {
+        const revision = prepare(Object.fromEntries(entries));
+        try {
+          expect(errors(revision)).toBe('[]');
+          expect(
+            revision.definitions.find((d) => d.name === 'W')?.fieldParameters
+          ).toEqual(['x']);
+          expect(revision.rowReferences.get('W')).toEqual(['Hold', 'x']);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call under the call of a row `Hold` that holds a function is read', () => {
+      const identity: Json = ['Function', 't', 't'];
+      const dependency = `["Error",["ErrorCode","'invalid-document-dependency'","'D'"]]`;
+      const expected = {
+        errors: `[["D",["Error","'missing'"]],["W",${dependency}]]`,
+        value: dependency,
+      };
+      expect(
+        inBothOrders(
+          {
+            W: [[], ['Hold', ['D', ['Power', 'x', 2], 'x']]],
+            Hold: [[], ['If', 'True', identity, identity]],
+            D: [[], ['Sqrt']],
+          },
+          'W'
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a settled row `D` that holds no function is not read by a call of `D`', () => {
+      const expected = { errors: '[]', value: '6' };
+      expect(
+        inBothOrders(
+          {
+            V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+            D: [[], ['If', 'True', 1, 2]],
+          },
+          ['V', 3]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a parameter that shadows a row `D` with an error is not a dependency', () => {
+      // A call of a parameter is refused as such, not as a read of `D`.
+      const error = `["Error","'V: provisional heads D'"]`;
+      const expected = {
+        errors: `[["D",["Error","'missing'"]],["V",${error}]]`,
+        value: error,
+      };
+      expect(
+        inBothOrders({ V: [['D'], ['D', 3]], D: [[], ['Sqrt']] }, ['V', double])
+      ).toEqual([expected, expected]);
+    });
 
     test('a call of a row `ErrorCode` waits for the row', () => {
       const expected = { errors: '[]', value: '7' };

@@ -582,3 +582,150 @@ describe('CE-3449: A VARIABLE DECLARED AGAIN BY A LATER PROGRAM', () => {
     expect(ce.box('x').type.toString()).toBe('number');
   });
 });
+
+describe('CE-3549: A LOCAL THAT COPIES A VARIABLE DECLARED AGAIN', () => {
+  // A local of a function body with no stated type (`let a = x`) has the type
+  // of its initializer. When a later program declares `x` again, the body is
+  // canonicalized again, so the local and the result of the function follow
+  // the new type of `x`.
+  const G = 'function g() { let a = x\n  a }';
+
+  test('the witness: the result of g follows the new type of x', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(ce, `let x = 3\n${G}`);
+    expect(first.diagnostics).toEqual([]);
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    expect(ce.box('z').value?.json).toEqual(['List', 1, 2]);
+  });
+
+  test.each([
+    ['a local', G],
+    [
+      'an annotated parameter',
+      'function g(n: integer) { let a = x\n  if n == 1 { a } else { 0 } }',
+    ],
+    ['a nested block', 'function g() { if true { let a = x\n a } else { x } }'],
+    [
+      'a local read by another local',
+      'function g() { let a = x\n let b = a\n b }',
+    ],
+  ])('the signature is the one of a fresh definition: %s', (_, definition) => {
+    const fresh = new ComputeEngine();
+    executeEpsil(fresh, `let x = [1, 2]\n${definition}`);
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${definition}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe(fresh.box('g').type.toString());
+  });
+
+  test('a variable declared with the result of g gets its type', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    const w = executeEpsil(ce, 'let w = g()\nw');
+    expect(w.diagnostics).toEqual([]);
+    expect(ce.box('w').type.toString()).toBe('list<number>');
+  });
+
+  test('a caller that copies the result of g into a local follows', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}\nfunction k() { let b = g()\n  b }`);
+    expect(ce.box('k').type.toString()).toBe('() -> number');
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = k()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('k').type.toString()).toBe('() -> list<number>');
+  });
+
+  test('a program that is only checked accepts the call and changes nothing', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const checked = checkEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()');
+    expect(checked.diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+    expect(ce.box('x').type.toString()).toBe('number');
+    const run = executeEpsil(ce, 'g()');
+    expect(run.value.json).toEqual(3);
+  });
+
+  test('a stated result type stays a contract', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() -> number { let a = x\n  a }');
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+  });
+
+  test('the function keeps the value of a constant replaced since', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(
+      ce,
+      'const c = 1\nlet x = 3\nfunction g() { let a = x\n  a + c }\ng()'
+    );
+    expect(first.value.json).toEqual(4);
+    executeEpsil(ce, 'const c = 2');
+    const third = executeEpsil(ce, 'let x = 4\ng()');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(5);
+  });
+
+  test('a constant replaced since does not stop the result from following', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'const c = 1\nlet x = 3\nfunction g() { let a = x\n  c\n  a }'
+    );
+    executeEpsil(ce, 'const c = 2');
+    const third = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    const fourth = executeEpsil(
+      ce,
+      'let x = 4\nfunction h() { let a = x\n  a + c }\nh()'
+    );
+    expect(fourth.value.json).toEqual(6);
+    const fifth = executeEpsil(
+      ce,
+      'let x = 5\nfunction k() { let a = x\n  a + c }\n[g(), k()]'
+    );
+    expect(fifth.diagnostics).toEqual([]);
+    expect(fifth.value.json).toEqual(['List', 5, 7]);
+  });
+
+  test('a variable replaced by a constant, then by a variable, is read at the call', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    expect(executeEpsil(ce, 'const x = 4\ng()').value.json).toEqual(4);
+    expect(executeEpsil(ce, 'let x = 5\ng()').value.json).toEqual(5);
+  });
+
+  test('a declaration that makes the body invalid keeps the function', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() { let a = x\n  sin(a) }');
+    const second = executeEpsil(ce, 'let x = "s"\nx');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual("'s'");
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+  });
+
+  test('a body that holds a large list canonicalizes', () => {
+    const ce = new ComputeEngine();
+    const n = 300000;
+    const items = Array.from({ length: n }, (_, i) => i);
+    const literal = ce.box(['Function', ['Block', ['List', ...items]], 'y']);
+    expect(literal.isValid).toBe(true);
+  });
+
+  test('a third declaration follows again', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    const third = executeEpsil(ce, 'let x = "ab"\nlet s = "c"\ns = g()\ns');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual("'ab'");
+    expect(ce.box('g').type.toString()).toBe('() -> string');
+  });
+});

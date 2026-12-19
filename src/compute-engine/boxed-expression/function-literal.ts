@@ -21,7 +21,13 @@ import {
 } from '../../common/type/utils.js';
 import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
-import { isFunction, isString, isSymbol, sym } from './type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isString,
+  isSymbol,
+  sym,
+} from './type-guards.js';
 import { mapTuplePatternPlaces, tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
@@ -534,6 +540,12 @@ export function markFunctionLiteralCaptures(body: Expression): void {
     seen.add(e);
     if (isSymbol(e)) {
       occurrences.push(e);
+      return;
+    }
+    // The value of a local with no stated type (`Declare(a, {value: x})`),
+    // as in `capturedSymbols()`.
+    if (isDictionary(e)) {
+      for (const v of e.values) visit(v);
       return;
     }
     if (!isFunction(e) || e._numericStore !== undefined) return;
@@ -1276,6 +1288,13 @@ export function capturedSymbols(
       if (!occurrences.has(e.symbol)) occurrences.set(e.symbol, e);
       return;
     }
+    // The value of a local with no stated type is in a dictionary of
+    // attributes (`Declare(a, {value: x})` for `let a = x`): the body reads
+    // `x` there (CE-3549).
+    if (isDictionary(e)) {
+      for (const v of e.values) visit(v);
+      return;
+    }
     if (!isFunction(e) || e._numericStore !== undefined) return;
     if (e !== body && e.isScoped && e.localScope !== undefined)
       for (const b of e.localScope.bindings.values())
@@ -1356,7 +1375,15 @@ function calledDefinitions(literal: Expression): readonly CapturedSymbol[] {
   const calls: Expression[] = [];
   const seen = new Set<Expression>();
   const visit = (e: Expression): void => {
-    if (seen.has(e) || !isFunction(e) || e._numericStore !== undefined) return;
+    if (seen.has(e)) return;
+    // A call in the value of a local with no stated type
+    // (`Declare(a, {value: g()})`), as in `capturedSymbols()`.
+    if (isDictionary(e)) {
+      seen.add(e);
+      for (const v of e.values) visit(v);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
     seen.add(e);
     if (e !== body && e.isScoped && e.localScope !== undefined)
       for (const b of e.localScope.bindings.values())
@@ -1539,7 +1566,15 @@ function numberCellBindings(literal: Expression): Set<object | string> {
   if (!isFunction(literal, 'Function')) return out;
   const seen = new Set<Expression>();
   const visit = (e: Expression): void => {
-    if (seen.has(e) || !isFunction(e) || e._numericStore !== undefined) return;
+    if (seen.has(e)) return;
+    // The value of a local with no stated type (`Declare(a, {value: [y]})`),
+    // as in `capturedSymbols()`.
+    if (isDictionary(e)) {
+      seen.add(e);
+      for (const v of e.values) visit(v);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
     seen.add(e);
     if (e.operator === 'List' && listReadsNumberCells(e))
       for (const op of e.ops) {

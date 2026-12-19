@@ -1560,11 +1560,55 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * literal that states only its effects (`function g() scope { x }`) has an
    * inferred result, and follows. A generic signature is not changed.
    *
+   * A local of the body with no stated type (`let a = x`) has the type that
+   * its initializer had when the body was canonicalized. Before the result
+   * is derived, `rebuild` installs the literal canonicalized again, so that
+   * such a local has the type of the new variable.
+   *
    * Returns `true` when the signature changed. The caller reports the
    * state event.
    * @internal
    */
-  _rederiveLambdaResult(): boolean {
+  _rederiveLambdaResult(rebuild?: () => void): boolean {
+    if (!this._resultFollowsLiteral()) return false;
+    const before = this._signature;
+    rebuild?.();
+    const literal = this._lambdaLiteral;
+    if (!isFunction(literal, 'Function') || !this._resultFollowsLiteral())
+      return typeToString(this._signature.type) !== typeToString(before.type);
+    if (this.inferredSignature) {
+      this._setSignature(() => this._inferredLambdaSignature(literal));
+      // The inferred arrow has no effects: the effects of the definition are
+      // put back on it, as after the install.
+      this._resyncEffects();
+    } else {
+      const result = functionResult(literal.type.type);
+      const t = this._signature.type;
+      if (
+        result === undefined ||
+        typeof t !== 'object' ||
+        t.kind !== 'signature'
+      )
+        return typeToString(t) !== typeToString(before.type);
+      this._setSignature(
+        () =>
+          new BoxedType(
+            withSignatureResult(t, result),
+            this.engine._typeResolver
+          )
+      );
+    }
+    // The types of the bindings that the body reads now, for the check of
+    // a later call (`capturedTypesWidened()`).
+    noteDefinitionCapturedTypes(this, literal);
+    return typeToString(this._signature.type) !== typeToString(before.type);
+  }
+
+  /** True when the result of the signature is derived from the function
+   * literal of this definition (`_rederiveLambdaResult()`): an inferred
+   * signature, or a signature derived from an annotated literal that states
+   * no result and no type parameter. */
+  private _resultFollowsLiteral(): boolean {
     const literal = this._lambdaLiteral;
     if (
       !this._isLambda ||
@@ -1573,38 +1617,13 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       this._signatureSkeleton !== undefined
     )
       return false;
-    const before = this._signature;
-    if (this.inferredSignature) {
-      this._setSignature(() => this._inferredLambdaSignature(literal));
-      // The inferred arrow has no effects: the effects of the definition are
-      // put back on it, as after the install.
-      this._resyncEffects();
-    } else if (
+    if (this.inferredSignature) return true;
+    return (
       this._derivedSignature &&
-      !before.isPolymorphic &&
+      !this._signature.isPolymorphic &&
       functionLiteralReturnType(literal) === undefined &&
       (functionLiteralDeclaredSignature(literal)?.typeParams?.length ?? 0) === 0
-    ) {
-      const result = functionResult(literal.type.type);
-      const t = before.type;
-      if (
-        result === undefined ||
-        typeof t !== 'object' ||
-        t.kind !== 'signature'
-      )
-        return false;
-      this._setSignature(
-        () =>
-          new BoxedType(
-            withSignatureResult(t, result),
-            this.engine._typeResolver
-          )
-      );
-    } else return false;
-    // The types of the bindings that the body reads now, for the check of
-    // a later call (`capturedTypesWidened()`).
-    noteDefinitionCapturedTypes(this, literal);
-    return typeToString(this._signature.type) !== typeToString(before.type);
+    );
   }
 
   /** `type`, after recording this function's home scope and the home scopes

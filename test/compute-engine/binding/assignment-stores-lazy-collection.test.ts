@@ -16,6 +16,7 @@ import { compile } from '../../../src/compile';
 import { CancellationError } from '../../../src/common/interruptible';
 import {
   executeEpsil,
+  executeEpsilAsync,
   parseEpsil,
   resolveLibraryNames,
 } from '../../../src/epsil';
@@ -675,6 +676,88 @@ describe('the length of the source does not change the elements', () => {
         'let v: any\nv = map(x => if x < 5 { x } else { v[1] }, 1..oo)\nv = map(x => x + v[1], 1..oo)\n(v[1], v[2])'
       )
     ).toBe('(2, 3)');
+  });
+
+  // The assignment does not replace these reads of `v`: each one gives the
+  // collection itself, and an element that holds it held itself with no end
+  // (CE-3507).
+  test.each([
+    // A function declared with `function`.
+    'function f(x) { x + v }\nlet k = 1\nlet v: any\nv = map(x => f(x) + k, 1..oo)\nv[1]',
+    'function f(x) { x + v }\nlet v: any\nv = map(f, 1..oo)\nv[1]',
+    'function f(x) { x + v }\nconst v = map(f, 1..oo)\nv[1]',
+    // A `let` function that calls itself.
+    'let g = (x, k) => if k == 0 { x } else { g(x, k - 1) + v }\nlet v = map(x => g(x, 1), 1..oo)\nv[1]',
+    // A collection held by a tuple.
+    'let v: any\nlet p = (map(x => x + v, 1..oo), 2)\nv = map(x => x + p[1][1], 1..oo)\nv[1]',
+    // The head of a call.
+    'let v = map(x => v(x), 1..oo)\nv[1]',
+  ])('an indirect read: %s', (src) => {
+    expect(value(src)).toBe(READ_ERROR);
+  });
+
+  test('the elements of a collection that holds itself', () => {
+    expect(
+      value('function f(x) { x + v }\nlet v: any\nv = map(f, 1..oo)\nfirst(v)')
+    ).toBe(READ_ERROR);
+    // A leaf of a tuple pattern.
+    expect(
+      value('function f(x) { x + v }\nlet (v, k) = (map(f, 1..oo), 2)\nv[1]')
+    ).toBe(READ_ERROR);
+    // A second variable that takes the collection does not take its mark.
+    expect(
+      value(
+        'function f(x) { x + v }\nlet v: any\nv = map(f, 1..oo)\nlet u: any\nu = v\nu = 5\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+    // The same, when the function reads the second variable.
+    expect(
+      value(
+        'function f(x) { x + v }\nlet u: any\nu = map(f, 1..oo)\nlet v: any\nv = u\nu = 5\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+    // A leaf of a nested pattern holds an instance of the collection.
+    expect(
+      value(
+        'function f(x) { x + v }\nlet ((v, k), j) = ((map(f, 1..oo), 2), 3)\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+    // An element that is the collection itself, in a finite collection too.
+    for (const source of ['1..3', '1..oo'])
+      expect(
+        value(
+          `function f(x) { if x == 1 { v } else { x } }\nlet v: any\nv = map(f, ${source})\n(v[2], v[1][2])`
+        )
+      ).toBe(`(2, ${READ_ERROR})`);
+  });
+
+  test('an indirect read on the asynchronous route', async () => {
+    const r = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function f(x) { x + v }\nlet k = 1\nlet v: any\nv = map(x => f(x) + k, 1..oo)\nv[1]'
+    );
+    expect(String(r.value)).toBe(READ_ERROR);
+  });
+
+  // A function declared with `function` reads `v` when an element is
+  // computed. An element of `v`, or its length, is a value.
+  test.each([
+    [
+      'function f(x) { if x == 1 { 1 } else { 2 * v[x - 1] } }\nlet v: any\nv = map(f, 1..oo)\nv[3]',
+      '4',
+    ],
+    ['function f(x) { length(v) }\nlet v: any\nv = map(f, 1..oo)\nv[1]', '+oo'],
+    // `v` holds another value when the element is computed.
+    [
+      'function f(x) { x + v }\nlet v: any\nv = map(f, 1..oo)\nlet w = v\nv = 5\nw[2]',
+      '7',
+    ],
+    [
+      'function f(x) { x + v[1] }\nlet v: any\nv = map(f, 1..oo)\nlet w = v\nv = [10]\nw[1]',
+      '11',
+    ],
+  ])('a read that is a value: %s', (src, expected) => {
+    expect(value(src)).toBe(expected);
   });
 
   // Each turn would add a view over the view of the turn before.

@@ -1,4 +1,5 @@
 import { engine as ce } from '../../utils';
+import { ComputeEngine } from '../../../src/compute-engine';
 import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 
 /**
@@ -591,6 +592,60 @@ describe('Divergent series (GitHub #326)', () => {
     expect(harmonic.isEqual(ce.NegativeInfinity)).toBe(false);
     expect(harmonic.isEqual(5)).toBe(false);
     expect(harmonic.isEqual(ce.parse('9.787706026045382'))).toBe(false);
+  });
+});
+
+/**
+ * Without compilation (`ce.jit = 'off'`, set by the engine itself on a page
+ * whose content security policy forbids generated code), the terms of the
+ * prefilter of `divergentInfiniteSum` are sampled with the interpreter, at
+ * `k ≤ 301` only (CE-3531).
+ */
+describe('Divergent series without compilation (CE-3531)', () => {
+  const interpreted = new ComputeEngine();
+  interpreted.jit = 'off';
+
+  test('the witness: the harmonic series is +∞', () => {
+    const sum = interpreted.parse('\\sum_{k=1}^{\\infty}\\frac{1}{k}');
+    expect(sum.evaluate().isSame(interpreted.PositiveInfinity)).toBe(true);
+    expect(sum.N().isSame(interpreted.PositiveInfinity)).toBe(true);
+  });
+
+  test('the witness: Σ 1/(k ln k) is +∞', () => {
+    const sum = interpreted.parse('\\sum_{k=2}^{\\infty}\\frac{1}{k\\ln(k)}');
+    expect(sum.evaluate().isSame(interpreted.PositiveInfinity)).toBe(true);
+    expect(sum.N().isSame(interpreted.PositiveInfinity)).toBe(true);
+  });
+
+  test('a negative divergent series is −∞', () => {
+    const sum = interpreted.parse('\\sum_{k=1}^{\\infty}-\\frac{1}{k}');
+    expect(sum.evaluate().isSame(interpreted.NegativeInfinity)).toBe(true);
+  });
+
+  test.each([
+    ['\\sum_{k=1}^{\\infty}(-1)^k', 'an oscillating series has no value'],
+    ['\\sum_{k=1}^{\\infty}\\frac{1}{k-3}', 'a division by zero at k = 3'],
+    ['\\sum_{k=2}^{\\infty}\\frac{1}{k\\ln(k)^2}', 'a convergent series'],
+    ['\\sum_{k=1}^{\\infty}k!', 'no symbolic limit for k·k!'],
+    ['\\sum_{k=101}^{\\infty}\\frac{1}{k}', 'a lower bound above 100'],
+    [
+      '\\sum_{k=1}^{\\infty}\\sum_{j=1}^{k^3}\\frac{1}{j^2}',
+      'a nested sum is not sampled (each sample would be a loop of k³ terms)',
+    ],
+  ])('%s stays symbolic (%s)', (latex) => {
+    expect(interpreted.parse(latex).evaluate().operator).toBe('Sum');
+  });
+});
+
+describe('a compiled sample that throws does not escape (CE-3531)', () => {
+  // At every sampled index (`k ≥ 10`), the compiled inner loop has at least
+  // 10¹⁰ iterations, more than the 2³² of a compiled loop, and the sample
+  // throws. The sample is not a number, and the series is not certified.
+  test('a nested sum with a bound that grows with k', () => {
+    const sum = ce.parse(
+      '\\sum_{k=1}^{\\infty}\\sum_{j=1}^{k^{10}}\\frac{1}{j^2}'
+    );
+    expect(sum.evaluate().operator).toBe('Sum');
   });
 });
 
