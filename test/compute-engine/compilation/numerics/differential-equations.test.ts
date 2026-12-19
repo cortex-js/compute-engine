@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil';
 import { engine } from '../../../utils';
 
 function dsolve(equation: unknown, dependent = 'y', independent = 'x') {
@@ -2254,6 +2255,152 @@ describe('NDSolveFunction (interpolating-function result surface)', () => {
       .evaluate();
     expect(bad.operator).toBe('InterpolatingFunction');
   });
+});
+
+describe('NDSolve with a right-hand side that the interpreter evaluates (CE-3226)', () => {
+  function run(source: string, jit: 'auto' | 'off', prepare?: Prepare) {
+    const ce = new ComputeEngine();
+    ce.jit = jit;
+    prepare?.(ce);
+    const { value, diagnostics } = executeEpsil(ce, source);
+    expect(diagnostics).toEqual([]);
+    return value;
+  }
+  type Prepare = (ce: ComputeEngine) => void;
+
+  /** The numbers of a nested list of numbers, in order. */
+  const numbers = (value: ReturnType<typeof run>): number[] =>
+    value.operator === 'List' ? value.ops.flatMap(numbers) : [value.re];
+
+  function expectCloseTo(actual: number[], expected: number[]) {
+    expect(actual.length).toBe(expected.length);
+    actual.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 9));
+  }
+
+  const grid = [0, 0.75, 1.5, 2.25, 3];
+
+  test.each(['auto', 'off'] as const)(
+    'the witness gives five points with jit %s',
+    (jit) => {
+      const value = run(
+        'ndSolve(D(a(t), t) == -0.5 * a(t), a, (t, 0, 3), 1, 4)',
+        jit
+      );
+      expect(value.nops).toBe(5);
+      expectCloseTo(
+        numbers(value),
+        grid.flatMap((t) => [t, Math.exp(-0.5 * t)])
+      );
+    }
+  );
+
+  test('a system of two equations', () => {
+    const value = run(
+      'ndSolve([D(a(t), t) == b(t), D(b(t), t) == -a(t)], [a, b], (t, 0, 3), [0, 1], 4)',
+      'off'
+    );
+    expectCloseTo(
+      numbers(value),
+      grid.flatMap((t) => [t, Math.sin(t), Math.cos(t)])
+    );
+  });
+
+  test('a second-order equation', () => {
+    const value = run(
+      'ndSolve(D(a(t), t, t) == -a(t), a, (t, 0, 3), [0, 1], 4)',
+      'off'
+    );
+    expectCloseTo(
+      numbers(value),
+      grid.flatMap((t) => [t, Math.sin(t)])
+    );
+  });
+
+  test('ndSolveFunction', () => {
+    const value = run(
+      'let h = ndSolveFunction(D(a(t), t) == -0.5 * a(t), a, (t, 0, 3), 1)\nh(1.5)',
+      'off'
+    );
+    expect(value.re).toBeCloseTo(Math.exp(-0.75), 9);
+  });
+
+  test('the solver does not read a value of the independent variable', () => {
+    const value = run(
+      'let t = 5\nndSolve(D(a(t), t) == t * a(t), a, (t, 0, 1), 1, 1)',
+      'off'
+    );
+    expectCloseTo(numbers(value), [0, 1, 1, Math.exp(0.5)]);
+  });
+
+  test('a right-hand side that calls a user function and reads a parameter', () => {
+    const value = run(
+      'g(u) = u^2 + 1\nf(k) = ndSolve(D(a(t), t) == k * g(a(t)), a, (t, 0, 1), 0, 1)\nf(0.5)',
+      'off'
+    );
+    expectCloseTo(numbers(value), [0, 0, 1, Math.tan(0.5)]);
+  });
+
+  test.each(['auto', 'off'] as const)(
+    'a right-hand side with an integral, which does not compile, with jit %s',
+    (jit) => {
+      const value = run(
+        'ndSolve(D(a(t), t) == integrate(s * t, (s, 0, 1)), a, (t, 0, 1), 1, 1)',
+        jit
+      );
+      expectCloseTo(numbers(value), [0, 1, 1, 1.25]);
+    }
+  );
+
+  test('a host function in the right-hand side', () => {
+    const value = run(
+      'ndSolve(D(a(t), t) == hostRate(a(t)), a, (t, 0, 1), 1, 1)',
+      'auto',
+      (ce) =>
+        ce.declare('hostRate', {
+          signature: '(number) -> number',
+          evaluate: ([u], { engine: ce }) => ce.number(-2 * u.re),
+        })
+    );
+    expectCloseTo(numbers(value), [0, 1, 1, Math.exp(-2)]);
+  });
+
+  // Each right-hand side has no real value at the first point.
+  test.each(['-qq * a(t)', 'sqrt(a(t) - 5)', 't < 2', '[1, 2]'])(
+    'stays inert for the right-hand side %s',
+    (rhs) => {
+      const value = run(
+        `ndSolve(D(a(t), t) == ${rhs}, a, (t, 0, 1), 1, 4)`,
+        'off'
+      );
+      expect(value.operator).toBe('NDSolve');
+    }
+  );
+
+  // `a(0)` is not the unknown at `t`: it is a call with no value.
+  test('stays inert, with no failed assertion, for a call with no definition', () => {
+    const spy = jest.spyOn(console, 'assert').mockImplementation(() => {});
+    try {
+      const value = run(
+        'ndSolve(D(a(t), t) == a(0) * t, a, (t, 0, 1), 1, 1)',
+        'off'
+      );
+      expect(value.operator).toBe('NDSolve');
+      expect(spy.mock.calls.filter(([condition]) => !condition)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test.each(['auto', 'off'] as const)(
+    'stays inert when the equation reads a name of the solver, with jit %s',
+    (jit) => {
+      const value = run(
+        'ndSolve(D(a(t), t) == ndsolveastate * a(t), a, (t, 0, 0.5), 1, 4)',
+        jit
+      );
+      expect(value.operator).toBe('NDSolve');
+    }
+  );
 });
 
 // `y' = y = 2x` is two equations. The solver reads one equation, so it

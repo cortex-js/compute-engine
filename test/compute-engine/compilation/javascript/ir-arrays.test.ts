@@ -2037,7 +2037,7 @@ let f = (n: integer) => do {
     expect(cells(ce, 'cs').slice(0, 4)).toEqual([71, 0, 0, 255]);
   });
 
-  test('no test where the program bounds the dividend, or has no remainder', () => {
+  test('no test of a lost remainder where the program bounds the dividend, or has no remainder', () => {
     const { ce } = engine(
       `let a = arrayFrom([1, 2, 3], "Byte")
 let bounded = (n: integer<0..1000>) => do { a[1] = (n * 7) % 5; a[1] }
@@ -2046,6 +2046,9 @@ let plain = (n: integer) => do { a[1] = n; a[1] }`
     for (const name of ['bounded', 'plain']) {
       const { result, run } = compiled(ce, name);
       expect(result.code).not.toMatch(/_stored/);
+      // The proof that a value is finite (`dropCellChecks()`) does not read
+      // the range of the declared type of `n`, so `bounded` keeps `_icell`.
+      if (name === 'plain') expect(result.code).not.toMatch(/_icell/);
       expect(run(9)).toBe(interpreted(ce, name, 9));
     }
   });

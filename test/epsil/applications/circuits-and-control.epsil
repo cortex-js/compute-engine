@@ -293,9 +293,7 @@ checkNear("AC: real part at 20 krad/s", re(h20k), -0.3275109170305677, 1e-9)
 function transient(es: list<element>, h: real, steps: integer) {
   let (mat, _, size) = allStamps(es, tran(h, []))
   let Ainv = inverse(N(matrixOf(mat, size)))
-  // workaround (CE-3346): without `: any` the later assignment of a solution is refused (the
-  // result type of `N(linearSolve(…))` is `value`)
-  let x: any = repeat(0, size)
+  let x = repeat(0, size)
   for k in 1..steps {
     let (_, rhs, _) = allStamps(es, tran(h, x))
     x = dot(Ainv, rhsOf(rhs, size))

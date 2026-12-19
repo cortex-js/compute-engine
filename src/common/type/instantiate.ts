@@ -1356,6 +1356,10 @@ export interface TypeInferenceResult {
   matched: boolean;
   /** Non-empty when a bound constraint failed. */
   failures: ReadonlyArray<TypeInferenceFailure>;
+  /** A `where T is P` constraint passed only because a subtype of the solved
+   * type conforms (`number` when `integer` conforms). The call is admitted,
+   * but a reader that chooses between arms prefers an arm without it. */
+  undecidedConformance?: true;
 }
 
 interface Bound {
@@ -1728,9 +1732,23 @@ export function solveTypeArguments(
     });
   }
 
-  checkProtocolConstraints(params, bindings, s, opts?.resolver, failures);
+  const undecidedConformance = checkProtocolConstraints(
+    params,
+    bindings,
+    s,
+    opts?.resolver,
+    failures
+  );
 
-  return { bindings, absorbed, unbound, matched: s.matched, failures };
+  const result: TypeInferenceResult = {
+    bindings,
+    absorbed,
+    unbound,
+    matched: s.matched,
+    failures,
+  };
+  if (undecidedConformance) result.undecidedConformance = true;
+  return result;
 }
 
 /**
@@ -1743,6 +1761,12 @@ export function solveTypeArguments(
  * already takes (P32/P35): conformance is monotone and a top or compound type
  * refutes nothing. Without an oracle nothing is checked at all; declaring such
  * a type was already refused (see {@link validatePolytypeArm}).
+ *
+ * A solution that does not conform but has a subtype that does passes too, as
+ * a `number` argument passes at an `integer` parameter: after `let x = 7`,
+ * `x` is a `number`, and the value decides when the call runs. Returns whether
+ * a constraint passed only for that reason
+ * ({@link TypeInferenceResult.undecidedConformance}).
  */
 function checkProtocolConstraints(
   params: readonly TypeParameter[],
@@ -1750,15 +1774,20 @@ function checkProtocolConstraints(
   s: SolverState,
   resolver: TypeResolver | undefined,
   failures: TypeInferenceFailure[]
-): void {
+): boolean {
   const conformsTo = resolver?.conformsTo;
-  if (conformsTo === undefined) return;
+  if (conformsTo === undefined) return false;
+  let undecided = false;
   for (const p of params) {
     if (p.protocols === undefined || p.protocols.length === 0) continue;
     const solution = bindings[p.name];
     if (solution === undefined || !isDecidedConstraintType(solution)) continue;
     for (const protocol of p.protocols) {
       if (conformsTo(solution, protocol)) continue;
+      if (resolver?.mayConform?.(solution, protocol) === true) {
+        undecided = true;
+        continue;
+      }
       // The slot holds the identity key of the protocol (`P#2`); a message
       // names it.
       const name = protocol.replace(/#\d+$/, '');
@@ -1774,6 +1803,7 @@ function checkProtocolConstraints(
       break; // One verdict per variable — the first unmet protocol.
     }
   }
+  return undecided;
 }
 
 /**
@@ -1785,6 +1815,11 @@ function checkProtocolConstraints(
  * `value`, `expression`) and a COMPOUND one (a union some arms of which may
  * conform, an intersection, a variable) leave the question open, so the call
  * is admitted and decided at run time.
+ *
+ * A decided type that does not conform can still have a subtype that does
+ * (`number` when `integer` conforms). Both sides admit such a call as well,
+ * here through `TypeResolver.mayConform` and in the dispatcher through
+ * `edgeCouldApply`.
  */
 export function isDecidedConstraintType(t: Type): boolean {
   if (typeof t === 'string')

@@ -682,9 +682,7 @@ function pade(c: list, m: integer, n: integer) {
   let coef = j => c[j + 1] if j >= 0 else 0
   let A = [[coef(m + k - j) for j in 1..n] for k in 1..n]
   let rhs = [-coef(m + k) for k in 1..n]
-  // workaround (CE-3346): linearSolve has the static type `value`, which a spread refuses
-  let solution: list = linearSolve(A, rhs)
-  let q = [1, ...solution]
+  let q = [1, ...linearSolve(A, rhs)]
   let p = [sum([q[j + 1] * coef(k - j) for j in 0..min(k, n)]) for k in 0..m]
   (p, q)
 }

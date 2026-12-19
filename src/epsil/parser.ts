@@ -9219,6 +9219,11 @@ export class Parser {
       this.checkAssignTarget(left);
       const element = this.elementAssignment(left, right, start, end);
       if (element !== null) return element;
+      if (operator(left) === 'Tuple') {
+        const pattern = this.assignmentPattern(left);
+        if (pattern === null) return this.wrap({ sym: 'Nothing' }, start, end);
+        left = pattern;
+      }
     }
 
     if (def.name === 'AddTo')
@@ -9397,6 +9402,53 @@ export class Parser {
       start,
       end
     );
+  }
+
+  /**
+   * The target of a destructuring assignment, `(a[1], p.x, n) := v`, with the
+   * positions of each nested index in order: the leaf `m[j][i]` is
+   * `At(m, j, i)`, the same cell as `m[j, i]`, as for the single assignment
+   * (`elementAssignment()`). `null`, with the diagnostic
+   * `assignment-to-list-element`, when a leaf has a string position among
+   * several positions.
+   */
+  private assignmentPattern(
+    pattern: MathJsonExpression
+  ): MathJsonExpression | null {
+    const start = this.outerStart(pattern) ?? 0;
+    const end = this.outerEnd(pattern) ?? this.previousEnd();
+    const leaves: MathJsonExpression[] = [];
+    for (const leaf of fnOps(pattern)!.slice(1)) {
+      if (operator(leaf) === 'Tuple') {
+        const nested = this.assignmentPattern(leaf);
+        if (nested === null) return null;
+        leaves.push(nested);
+        continue;
+      }
+      const element = indexTargetParts(leaf);
+      if (element === null) {
+        leaves.push(leaf);
+        continue;
+      }
+      this.checkAssignTarget(leaf);
+      const leafStart = this.outerStart(leaf) ?? start;
+      const leafEnd = this.outerEnd(leaf) ?? end;
+      if (
+        element.positions.length > 1 &&
+        element.positions.some(isStringNode)
+      ) {
+        this.error(['assignment-to-list-element'], leafStart, leafEnd);
+        return null;
+      }
+      leaves.push(
+        this.wrap(
+          ['At', element.base, ...element.positions],
+          leafStart,
+          leafEnd
+        )
+      );
+    }
+    return this.wrap(['Tuple', ...leaves], start, end);
   }
 
   /**
@@ -12489,11 +12541,12 @@ function isBindingTarget(expr: MathJsonExpression): boolean {
 
 /**
  * Whether a node is shaped exactly like a destructuring pattern: a `Tuple` of
- * at least two elements, each a bare symbol (`_` included) or a nested such
- * `Tuple`. This is the same grammar `parseDeclarationPattern` accepts for
- * `let (x, y) = …`, recognized here on an ORDINARY parenthesized tuple
- * expression — the pattern is not a binding target, so a bare `=` against one
- * resolves to a comparison and the intended write silently vanishes.
+ * at least two elements, each a bare symbol (`_` included), a cell or a field
+ * (`a[i]`, `p.x`) or a nested such `Tuple`. This is the target that a
+ * destructuring assignment accepts, recognized here on an ORDINARY
+ * parenthesized tuple expression — the pattern is not a binding target, so a
+ * bare `=` against one resolves to a comparison and the intended write
+ * silently vanishes.
  *
  * Deliberately narrow: a computed component (`(x + 1, y) = …`) is a plausible
  * tuple equation, not a mistyped destructuring, and stays silent.
@@ -12503,9 +12556,7 @@ function isDestructuringPatternShape(expr: MathJsonExpression): boolean {
   if (ops === null || ops[0] !== 'Tuple' || ops.length < 3) return false;
   return ops
     .slice(1)
-    .every(
-      (el) => symbolNameOf(el) !== null || isDestructuringPatternShape(el)
-    );
+    .every((el) => isBindingTarget(el) || isDestructuringPatternShape(el));
 }
 
 /** The bare symbol a binding target is rooted at (`p` for `p.a[2].b`), or

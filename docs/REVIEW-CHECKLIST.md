@@ -82,8 +82,9 @@ there.
   `isSame(ce.NaN)`. (`docs/ERROR-MODEL.md`.)
 - **Canonical folds read number literals only**, never the value assigned to a
   symbol (a fold of a value stays wrong after the symbol is reassigned).
-- **`.add()` / `.mul()` methods** turn two exact literals into a float, and
-  `.mul()` expands a product of sums. To build an exact or factored result, use
+- **`.add()` / `.mul()` methods**: `.add()` turns two exact literals with no
+  exact sum into a float; `.mul()` keeps an exact product with no exact value
+  as a `Multiply`, not a number literal, and expands a product of sums. To build an exact or factored result, use
   `ce.function('Add' | 'Multiply', …)`. `evaluate()` and `.N()` keep a product
   of sums factored; do not remove `mulFactored`.
 - **No `.simplify()` inside the simplification pipeline** (simplify rules,

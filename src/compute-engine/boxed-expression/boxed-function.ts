@@ -38,6 +38,7 @@ import {
   inSerializationScope,
   isLibraryCall,
   isLibraryOperator,
+  callsLibraryReplacement,
   libraryFn,
   libraryFunction,
   markLibraryCall,
@@ -318,6 +319,7 @@ import {
   isExpression,
   isNumber,
   isFunction,
+  isMutableArray,
   isDictionary,
   isString,
   isCharacter,
@@ -364,7 +366,10 @@ import {
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
-import { statementDeclaredNames } from './tuple-pattern.js';
+import {
+  statementDeclaredNames,
+  tuplePatternCellRoots,
+} from './tuple-pattern.js';
 import {
   armHasValueParam,
   exceedsSurplusArity,
@@ -391,12 +396,14 @@ import {
   type ArmInferenceContext,
   type SolveActual,
 } from './generic-instantiation.js';
-import type {
-  EffectLabel,
-  EffectSet,
-  FunctionSignature,
+import {
+  type EffectLabel,
+  type EffectSet,
+  type FunctionSignature,
+  type RecordType,
+  Type,
+  hasRecordField,
 } from '../../common/type/types.js';
-import { Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { parseType } from '../../common/type/parse.js';
 import { typeToString } from '../../common/type/serialize.js';
@@ -3703,7 +3710,9 @@ export class BoxedFunction
   }
 
   toNumericValue(): [NumericValue, Expression] {
-    console.assert(this.isCanonical || this.isStructural);
+    // An invalid tree is not canonical (`.canonical` returns it as it is),
+    // and `Expand` and `Factor` read it.
+    console.assert(this.isCanonical || this.isStructural || !this.isValid);
 
     const ce = this.engine;
 
@@ -4975,7 +4984,8 @@ export class BoxedFunction
       return [num.abs(), denom.abs()];
     }
 
-    if (operator === 'Multiply')
+    // A call of a user function `Multiply` is not a product
+    if (operator === 'Multiply' && !callsLibraryReplacement(this, 'Multiply'))
       return new Product(this.engine, this.ops!).asNumeratorDenominator();
 
     if (operator === 'Add') {
@@ -5258,6 +5268,7 @@ export class BoxedFunction
     // most one factor can be negative
     if (
       this.operator === 'Multiply' &&
+      !callsLibraryReplacement(this, 'Multiply') &&
       (indexIsOdd ||
         this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
     ) {
@@ -15895,7 +15906,10 @@ function* threadConditionalOperands(
  * out, and only the operator knows whether it maps over the cells.
  */
 function regroupRestrictedCells(ce: ComputeEngine, x: Expression): Expression {
-  if (!isFunction(x, 'List') || x.nops === 0) return x;
+  // A list with a numeric store holds no restricted cell, and a read of its
+  // operands would box each number.
+  if (!isFunction(x, 'List') || x.nops === 0 || x._numericStore !== undefined)
+    return x;
   let guard: Expression | undefined;
   const bodies: Expression[] = [];
   for (const op of x.ops) {
@@ -19935,7 +19949,10 @@ function declaredScalarConformance(
   declared: Type,
   broadcastable: boolean | ((index: number) => boolean),
   ops: ReadonlyArray<Expression>,
-  operator: string
+  operator: string,
+  /** Check the entries of the dictionaries too: the application of the
+   * literal does not, when its parameters have no annotation. */
+  checksDictionaryEntries = false
 ): Expression | undefined {
   if (typeof declared === 'string' || declared.kind !== 'signature')
     return undefined;
@@ -20001,7 +20018,8 @@ function declaredScalarConformance(
         !isSubtype(p, 'number') &&
         acceptsAbsentOrNaNValueAt(op, p)
       );
-    }
+    },
+    checksDictionaryEntries ? 'accept-nan' : undefined
   );
 }
 
@@ -20424,6 +20442,18 @@ function declaredArgumentUndecidedAt(
   // A parameter that holds only collection kinds is checked too: the call
   // of a user function checks its value (`list<real>` refuses `3`).
   if (p === undefined || unwitnessedParam(p)) return false;
+  // A dictionary whose type does not fit is admitted when its fields can
+  // (`dictionaryFieldsCouldFit()`, `validate.ts`). It waits while a field
+  // has no value: with `h(p: record{a: integer})` and `y` declared `number`
+  // with no value, `h({a: y})` stays, as `h1(y)` does for `h1(k: integer)`.
+  // A field declared `unknown` stands for a real number, as above. Only a
+  // field with no value can make the call wait, and only when its own type
+  // does not fit the field of the parameter: `h({a: NaN, b: y})` with `y`
+  // declared `real` is applied at `record{a: integer, b: real}`.
+  if (isDictionary(op)) {
+    const waits = dictionaryWaitsAt(op, p);
+    if (waits !== undefined) return waits;
+  }
   if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
     return false;
   const type = op.type.type;
@@ -20449,6 +20479,46 @@ function declaredArgumentUndecidedAt(
   if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
   if (!fits) return true;
   return inferred && (isSymbol(op) || isSubtype(type, 'number'));
+}
+
+/**
+ * Whether the call waits for the dictionary argument `d` at the parameter
+ * type `p` (`declaredArgumentUndecidedAt()`), or `undefined` when `p` has
+ * no record arm. The call waits when the type of `d` does not fit `p` and
+ * no record arm of `p` holds each field: a field holds when it reads no
+ * symbol with no value (its value is checked when the call runs), when its
+ * type fits the field of the arm, or when it is a dictionary for which a
+ * record field does not wait. `depth` limits the walk through a record type
+ * that names itself.
+ */
+function dictionaryWaitsAt(
+  d: Expression,
+  p: Type,
+  depth = 0
+): boolean | undefined {
+  if (!isDictionary(d)) return undefined;
+  const records = unionArms(p).filter(
+    (a): a is RecordType => typeof a === 'object' && a.kind === 'record'
+  );
+  if (records.length === 0 || depth > 8) return undefined;
+  if (isSubtype(unknownComponentsAsReal(d.type.type), p)) return false;
+  const holds = (x: Expression, t: Type): boolean =>
+    !hasNoValue(x) ||
+    isSubtype(unknownComponentsAsReal(x.type.type), t) ||
+    (isDictionary(x) && dictionaryWaitsAt(x, t, depth + 1) === false);
+  return !records.some((arm) =>
+    d.keys.every(
+      (key) => hasRecordField(arm, key) && holds(d.get(key)!, arm.elements[key])
+    )
+  );
+}
+
+/** Whether the field value `x`, at any depth, reads a symbol with no value
+ * (`unknowns`). A function, a set, `Missing` and `NaN` are values: no later
+ * assignment decides them. */
+function hasNoValue(x: Expression): boolean {
+  // `unknowns` lists the absent markers too.
+  return x.unknowns.some((name) => name !== 'Missing' && name !== 'Nothing');
 }
 
 /** The type `t` with each component of a tuple, each element of a list and
@@ -24721,13 +24791,16 @@ function genericRuntimeConformance(
     // (`absentAtNumericParameter()`).
     const declared = def._validationSignature ?? def.signature.type;
     if (absentAtNumericParameter(declared, ops)) return ce.Missing;
+    // The literal checks only the parameters it annotates, so a record
+    // parameter that only the declared signature states is checked here.
     return declaredScalarConformance(
       ce,
       def,
       declared,
       def._mapsEveryOperand === true,
       ops,
-      def.name
+      def.name,
+      true
     );
   }
   return runtimeConformanceError(
@@ -24741,7 +24814,13 @@ function genericRuntimeConformance(
     (i) => def.resolvedNanBehaviorAt(i),
     // The error names the call that refused the value: `Ln(w)` with
     // `w = "s"` gives the frame `Ln` argument 1, as `Ln("s")` does.
-    def.name
+    def.name,
+    undefined,
+    // The constructor of an object type or of a type alias, and a function of
+    // the host, take the value as it is. An operator of the standard library
+    // checks its collections itself, and a constructor function of the
+    // program checks its payload.
+    def._standardLibrary || isTagConstructor(def) ? undefined : 'check'
   );
 }
 
@@ -28857,8 +28936,9 @@ function* materializationLoop(
  * `Dedup(v)`, with `v: tuple<integer, missing> | dictionary<integer>`
  * holding a dictionary, select entries of that dictionary, and their value
  * is a dictionary of the kept entries, as the dictionary arm of their type
- * says. Their `elttype` handler reads the static type only, which states no
- * entry type for the union, so without this test the entries were listed
+ * says. Their `elttype` handler (`producesKeyed`) reads the value of the
+ * source only for a type that leaves the kind open, and a union with a keyed
+ * arm does not, so without this test the entries were listed
  * as a `Set` of tuples, which the type does not hold. A view whose static
  * type is keyed as a whole is decided by its `elttype` handler.
  */
@@ -29530,9 +29610,11 @@ function withoutNames(
 /**
  * The substitution for the target of the `Assign` node `expr`: `sub` without
  * the entries of the names that the target writes (`statementDeclaredNames()`)
- * whose replacement is not a name, or is the name of a constant (`Pi`). A
- * wildcard name (`_x`) keeps its entry. Returns `sub` itself when no entry is
- * removed.
+ * whose replacement is not a name, or is the name of a constant (`Pi`). The
+ * name of the list in a cell of a destructuring target, `l` in `(l[1], y) :=
+ * v`, is one of them, unless the replacement is an array, whose cell the
+ * statement writes. A wildcard name (`_x`) keeps its entry. Returns `sub`
+ * itself when no entry is removed.
  */
 function assignTargetSubstitution(
   expr: Expression,
@@ -29544,13 +29626,17 @@ function assignTargetSubstitution(
     const def = ce.lookupDefinition(x.symbol);
     return !(isValueDef(def) && def.value.isConstant);
   };
-  const kept = statementDeclaredNames(expr).filter(
-    (n) =>
-      !n.startsWith('_') &&
-      Object.hasOwn(sub, n) &&
-      sub[n] !== undefined &&
-      !isWritableName(ce.expr(sub[n]!, { form: 'raw' }))
-  );
+  const isKept = (n: string, mayBeArray: boolean): boolean => {
+    if (n.startsWith('_') || !Object.hasOwn(sub, n) || sub[n] === undefined)
+      return false;
+    const replacement = ce.expr(sub[n]!, { form: 'raw' });
+    if (mayBeArray && isMutableArray(replacement)) return false;
+    return !isWritableName(replacement);
+  };
+  const target = isFunction(expr) ? expr.ops[0] : undefined;
+  const kept = statementDeclaredNames(expr).filter((n) => isKept(n, false));
+  if (target !== undefined && isFunction(target, 'Tuple'))
+    kept.push(...tuplePatternCellRoots(target).filter((n) => isKept(n, true)));
   return withoutNames(sub, kept);
 }
 

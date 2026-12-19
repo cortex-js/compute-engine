@@ -662,8 +662,7 @@ checkNear("3D: von Mises from components", vonMises(p3), vmC, 1e-9)
 /// normal and shear parts
 function traction(S: list, n: list) {
   let t = dot(S, n)
-  // workaround (CE-3346): dot(t, n) with t from dot is refused (dot gives `value`)
-  let sn = sum(t * n)
+  let sn = dot(t, n)
   (t, sn, sqrt(sum(t * t) - sn^2))
 }
 

@@ -4068,16 +4068,46 @@ function containsNaNLeaf(expr: Expression): boolean {
  * (`π`), a symbol whose value is an exact number literal, or an exact
  * constant expression (`√2 + 1`, `isExactConstantExpression()`). A float
  * literal, a symbol whose value is a float, and an expression that is not a
- * pure constant (`f(2)`, `x + 1`) are not: their values are compared with no
- * tolerance (`cmp()`, `eq()`).
+ * pure constant (`x + 1`) are not: their values are compared with no
+ * tolerance (`cmp()`, `eq()`). Nor is a call of an operator that a standard
+ * library did not define (`h(3)` with `h := t ↦ 0.5t`): its operands do not
+ * show the numbers of its body or of its handler.
  */
 function isExactOperand(x: number | Expression): boolean {
   if (typeof x === 'number') return Number.isInteger(x);
   if (isNumber(x)) return x.isExact;
-  if (isSymbol(x)) return isExactSymbol(x);
+  if (isSymbol(x)) return isExactSymbol(x) && callsOnlyLibraryOperators(x);
   // A constant declared with a float value (`g := 9.81`) makes `g + 1` a
   // float.
-  return isExactConstantExpression(x) && hasOnlyExactValues(x);
+  return (
+    isExactConstantExpression(x) &&
+    hasOnlyExactValues(x) &&
+    callsOnlyLibraryOperators(x)
+  );
+}
+
+/**
+ * True when the operator of each function expression in `x`, and in the
+ * values of its symbols followed to any depth, has a definition that a
+ * standard library made (`_standardLibrary`). A symbol whose value is `h(3)`,
+ * also inside `c + 1`, gives `false`. `seen` holds the values that the walk
+ * read.
+ */
+function callsOnlyLibraryOperators(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isSymbol(x)) {
+    const v = x.value;
+    if (v === undefined || isNumber(v) || seen.has(v)) return true;
+    seen.add(v);
+    return callsOnlyLibraryOperators(v, seen);
+  }
+  if (!isFunction(x)) return true;
+  const def = x.operatorDefinition as
+    { _standardLibrary?: boolean } | undefined;
+  if (def?._standardLibrary !== true) return false;
+  return x.ops.every((op) => callsOnlyLibraryOperators(op, seen));
 }
 
 /**
@@ -4238,7 +4268,10 @@ function hasOnlyExactValues(x: Expression): boolean {
  * or a symbol whose value is an exact number or an exact constant
  * expression. A constant declared with a float value (`g := 9.81`) is not.
  * The definition of a function expression of `isExactOperand()` is the
- * same, see `hasOnlyExactValues()`.
+ * same, see `hasOnlyExactValues()`. `isExactOperand()` also requires that the
+ * value of the symbol calls only library operators
+ * (`callsOnlyLibraryOperators()`); a caller that evaluates the value exactly,
+ * body of a user function included, does not need that test.
  */
 export function isExactSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;

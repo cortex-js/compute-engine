@@ -2665,10 +2665,26 @@ function membershipKleene(
     let [lo, hi] = collection.ops;
     const step = collection.ops[2];
     if (step !== undefined && step.isSame(-1)) [lo, hi] = [hi, lo];
+    // A range with no step counts down when `hi < lo`: `Range(0, -3)` holds
+    // `-2`. Its bounds are swapped when it counts down, and the range is not
+    // decomposed when its direction is not known (`Range(0, a)`).
+    // When `hi = lo`, both directions give the same range.
+    let ordered = true;
+    if (step === undefined) {
+      if (hi.isLessEqual(lo) === true) [lo, hi] = [hi, lo];
+      else if (lo.isLessEqual(hi) !== true) ordered = false;
+    }
     // Non-unit steps do not decompose (assume keeps only the type there)
-    if (step === undefined || step.isSame(1) || step.isSame(-1)) {
+    if (ordered && (step === undefined || step.isSame(1) || step.isSame(-1))) {
+      // An integer between the bounds is an element only when the range
+      // starts at an integer: `Range(0.5, -1.5)` holds only `0.5`, `-0.5`
+      // and `-1.5`. A bound out of range decides `False` on any grid.
+      const [start, end] = collection.ops;
+      const anchor = start.isFinite === false ? end : start;
       const r = kleeneAnd([
-        typeWithFacts(x).matches('integer') ? true : undefined,
+        anchor.isInteger === true && typeWithFacts(x).matches('integer')
+          ? true
+          : undefined,
         boundKleene(x, 'GreaterEqual', lo),
         boundKleene(x, 'LessEqual', hi),
       ]);

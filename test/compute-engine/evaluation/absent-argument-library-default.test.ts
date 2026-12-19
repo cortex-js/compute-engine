@@ -229,15 +229,20 @@ describe('an expression transformer (CE-70)', () => {
       .box(['Expand', ['At', ['List', "'a'", "'b'"], ['Add', 'n', 1]]])
       .evaluate();
     expect(v.operator).toBe('Error');
+    // The reduction reads the length of a list too (CE-3505): the index is 5.
+    const L = ['List', "'a'", "'b'"];
+    const w = ce
+      .box(['Expand', ['At', L, ['Add', ['Length', L], 3]]])
+      .evaluate();
+    expect(w.operator).toBe('Error');
   });
 
   test('an operand absent only by its value is not refused', () => {
     // The operand is not evaluated, and its static type does not show the
-    // absence: the transformer gives it back.
+    // absence: the transformer gives it back. The reduction does not fold
+    // the index `Floor(Sqrt(30))`, which is 5.
     const L = ['List', "'a'", "'b'"];
-    const v = ce
-      .box(['Expand', ['At', L, ['Add', ['Length', L], 3]]])
-      .evaluate();
+    const v = ce.box(['Expand', ['At', L, ['Floor', ['Sqrt', 30]]]]).evaluate();
     expect(v.operator).toBe('At');
   });
 });

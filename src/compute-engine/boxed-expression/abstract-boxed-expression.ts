@@ -103,6 +103,7 @@ import {
 import {
   declarationReadsOuterNames,
   statementDeclaredNames,
+  tuplePatternPlaces,
   typedStatement,
 } from './tuple-pattern.js';
 import {
@@ -2726,10 +2727,14 @@ function addBlockLocals(
     const readFns = new Set<string>();
     if (writesInPlace(statement) && isFunction(statement)) {
       const written = statementDeclaredNames(op);
-      // A symbol or destructuring target is written, not read. Another
-      // target (`Assign(At(a, 1), v)`) reads the names it holds.
+      // A symbol target, or a name in a destructuring target, is written, not
+      // read. Another target (`Assign(At(a, 1), v)`), or another leaf of a
+      // destructuring target, reads the names it holds.
       const target = statement.ops[0];
-      if (!isSymbol(target) && !isFunction(target, 'Tuple'))
+      if (isFunction(target, 'Tuple'))
+        for (const place of tuplePatternPlaces(target))
+          getReferences(place, reads, readFns, memo, mode);
+      else if (!isSymbol(target))
         getReferences(target, reads, readFns, memo, mode);
       // The operands after the target, without the type of a `Declare`
       // (`declarationOperands()`).

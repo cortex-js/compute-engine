@@ -334,10 +334,10 @@ describe('Tycho row 425: the type of a reader of g(x) holds the value', () => {
     const ce = rowEngine();
     const expr = ce.box(['Dot', ['At', ['g', 'x'], 1], ['List', 1, 1]]);
     // `Dot` claims a number only for two operands that are provably rank-1
-    // numeric; an operand of unknown type gets the wide `value` of its
-    // signature. `g([1, 2])[1]` is `[1, 2]`.
+    // numeric; an operand of unknown rank gives the values of a product of
+    // numeric operands (CE-3346). `g([1, 2])[1]` is `[1, 2]`.
     expect(staticTypeAndValues(ce, expr, 'x', [['List', 1, 2]])).toEqual({
-      type: 'value',
+      type: 'matrix | number | vector',
       values: [['3', true]],
     });
   });
@@ -556,8 +556,7 @@ describe('Tycho row 425: compiled and interpreted values agree', () => {
   ): void {
     expect(result).not.toBe('declined');
     for (const [interpreted, compiled] of result as [string, string][]) {
-      if (ARITHMETIC_ON_A_READ.has(name) && interpreted === 'Missing')
-        continue;
+      if (ARITHMETIC_ON_A_READ.has(name) && interpreted === 'Missing') continue;
       expect(compiled).toBe(interpreted);
     }
   }
@@ -592,21 +591,27 @@ describe('Tycho row 425: compiled and interpreted values agree', () => {
     'Last(g(x))',
   ]);
   describe('x: real', () => {
-    test.each(cases.filter(([name]) => !declinedForReal.has(name)))('%s', (name, json, expected) => {
-      const ce = rowEngine('real');
-      const result = compiledAndInterpreted(
-        ce,
-        ce.box(json as any),
-        X_VALUES.slice(0, 1),
-        true
-      );
-      if (name === 'Sin(g(x)[5])') {
-        expect(ce.box(json as any).isValid).toBe(false);
-        expect(result).toBe('declined');
-        return;
+    test.each(cases.filter(([name]) => !declinedForReal.has(name)))(
+      '%s',
+      (name, json, expected) => {
+        const ce = rowEngine('real');
+        const result = compiledAndInterpreted(
+          ce,
+          ce.box(json as any),
+          X_VALUES.slice(0, 1),
+          true
+        );
+        if (name === 'Sin(g(x)[5])') {
+          expect(ce.box(json as any).isValid).toBe(false);
+          expect(result).toBe('declined');
+          return;
+        }
+        expectAgreement(
+          result,
+          expected === 'declined' ? 'compiles' : expected
+        );
       }
-      expectAgreement(result, expected === 'declined' ? 'compiles' : expected);
-    });
+    );
   });
 
   // For a list `x`, `g(x)` is a list of rows of numbers. The statistics
@@ -815,12 +820,18 @@ describe('Tycho row 425: the statistics of a list of rows of numbers', () => {
   // `Min` read each of its elements, as the interpreter does (the plan
   // `docs/plans/2026-11-25-matrix-of-run-time-size.md`, step 5); `Mean` and
   // `Median` of it are errors of the static type and decline.
-  test('Max and Min over list<vector<2>> are the interpreter\'s', () => {
+  test("Max and Min over list<vector<2>> are the interpreter's", () => {
     for (const op of ['Max', 'Min']) {
       const ce = new ComputeEngine();
       ce.declare('p', 'list<vector<2>>');
       const rows = compiledVsInterpreted(ce, ce.box([op, 'p']), 'p', [
-        [[[1, 2], [3, 4]], ['List', ['List', 1, 2], ['List', 3, 4]]],
+        [
+          [
+            [1, 2],
+            [3, 4],
+          ],
+          ['List', ['List', 1, 2], ['List', 3, 4]],
+        ],
         [[[-5, 2.5]], ['List', ['List', -5, 2.5]]],
       ]);
       expect(rows).not.toBe('declined');
@@ -1037,12 +1048,9 @@ describe('Tycho row 425: operands that are unions or may be absent', () => {
     const json = ['Repeat', 0, ['At', ['g', 'x'], 1]];
     expectUnsettledDecline(rowEngine(), rowEngine().box(json as any));
     const ce = rowEngine('real');
-    const result = compiledVsInterpreted(
-      ce,
-      ce.box(json as any),
-      'x',
-      [[1.5, 1.5]]
-    ) as [string, string][];
+    const result = compiledVsInterpreted(ce, ce.box(json as any), 'x', [
+      [1.5, 1.5],
+    ]) as [string, string][];
     expect(result[0][0]).toMatch(/incompatible-type/);
   });
 

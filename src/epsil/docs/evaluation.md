@@ -419,6 +419,14 @@ t.num
 // ➔ [2, 3]
 ```
 
+`repeat(v, n)` holds the elements of a finite collection `v` too, as the list
+literal of `n` copies of `v` does:
+
+```epsil
+repeat(map(x => x + 1, [1, 6]), 2)
+// ➔ [[2, 7], [2, 7]]
+```
+
 A spread inside a list literal, `[...xs, k]`, is a snapshot too: the literal
 holds the elements of each finite spread operand, also of a lazy one such as
 `take(xs, 2)`. Only an infinite spread (`[...1..oo]`) stays a lazy list. See
@@ -462,6 +470,10 @@ c.counts = [n + 1 for n in c.counts]
 c.counts
 // ➔ [2, 3]
 ```
+
+The constructor of an object type stores each field in the same way, and
+`arrayFrom` each cell: with `type T = object{f: any}`, after `let k = 3`,
+`let o = T(f: filter(1..oo, c => c > k))` and `k = 5`, `first(o.f)` is `4`.
 
 The statement stores such a collection in one of two forms. A short one is
 stored as the list of its elements. One with no last element
@@ -508,7 +520,8 @@ A collection that reads no variable and has no effect (`map(f, 1..1000000)`)
 stays lazy whatever its length: nothing can change it. The elements that a
 read computes are kept (up to 100 000 of them), so a second read of the same
 `let` or `const` does not call the function again. A `filter` over a
-dictionary also stays lazy, with the values of its variables.
+dictionary that has no effect also stays lazy, with the values of its
+variables. One that has an effect is stored as a dictionary.
 
 To store the elements of a part of an infinite collection, list them with
 `listFrom`:

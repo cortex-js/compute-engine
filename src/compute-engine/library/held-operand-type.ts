@@ -74,19 +74,63 @@ export function bindHeldName(
  * a `lazy` or `scoped` operator, and of a function literal, are not bound:
  * a lazy operator decides how its operands are read, and the variable of a
  * binder (the index of a `Sum`) is not the name of the enclosing scope.
+ *
+ * A symbol for which `keepHeld` is true stays held.
  */
 export function bindHeldNames(
   ce: ComputeEngine,
-  op: Expression
+  op: Expression,
+  keepHeld?: (name: string) => boolean
 ): Expression | undefined {
-  if (isSymbol(op)) return bindHeldName(ce, op);
+  if (isSymbol(op))
+    return keepHeld?.(op.symbol) ? undefined : bindHeldName(ce, op);
   if (!isFunction(op) || op.isCanonical) return undefined;
   const def = ce.lookupDefinition(op.operator);
   if (def === undefined || !('operator' in def)) return undefined;
-  if (def.operator.lazy || def.operator.scoped) return undefined;
+  if (def.operator.lazy) return undefined;
+  return bindArguments(ce, op, keepHeld);
+}
+
+/**
+ * The held call `op` with each name in its arguments bound as
+ * {@link bindHeldNames} binds a name, or `undefined` when no name is bound.
+ * Unlike {@link bindHeldNames}, the arguments of a `lazy` operator are
+ * bound too, but not those of a `scoped` operator, whose variables are not
+ * the names of the enclosing scope.
+ *
+ * A pipe stage that is a call (`xs |> Map(f)`) is held until the pipe
+ * completes it with the piped value, and the operators that take a callback
+ * (`Map`, `Filter`, `Reduce`) are `lazy`. The type handler reads the type
+ * of the stage where a parameter `f` is not in scope, and took the unbound
+ * `f` for an undeclared symbol. A bound `f` carries its own binding, the one
+ * that the completed call reads.
+ *
+ * A shorthand placeholder (`_`, `_1`, `_2`, …) stays held at any depth: it
+ * is the parameter of the stage, which the evaluation binds fresh, and a
+ * global of the same name with a value must not capture it.
+ */
+export function bindHeldArguments(
+  ce: ComputeEngine,
+  op: Expression
+): Expression | undefined {
+  return bindArguments(ce, op, (name) => /^_[0-9]*$/.test(name));
+}
+
+/** The arguments of the held call `op` bound by {@link bindHeldNames}, a
+ * symbol for which `keepHeld` is true left held, or `undefined` when no name
+ * is bound or the operator of `op` is `scoped`. */
+function bindArguments(
+  ce: ComputeEngine,
+  op: Expression,
+  keepHeld: ((name: string) => boolean) | undefined
+): Expression | undefined {
+  if (!isFunction(op) || op.isCanonical) return undefined;
+  const def = ce.lookupDefinition(op.operator);
+  if (def === undefined || !('operator' in def)) return undefined;
+  if (def.operator.scoped) return undefined;
   let changed = false;
   const ops = op.ops.map((x) => {
-    const bound = bindHeldNames(ce, x);
+    const bound = bindHeldNames(ce, x, keepHeld);
     if (bound === undefined) return x;
     changed = true;
     return bound;

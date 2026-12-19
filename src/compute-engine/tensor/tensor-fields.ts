@@ -8,7 +8,12 @@ import {
   TensorDataType,
   TensorField,
 } from '../global-types.js';
-import { isSymbol, isNumber } from '../boxed-expression/type-guards.js';
+import {
+  isSymbol,
+  isNumber,
+  isFunction,
+} from '../boxed-expression/type-guards.js';
+import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { stripNumericRanges } from '../../common/type/utils.js';
@@ -33,7 +38,8 @@ export function _setFieldAddN(fn: (...xs: Expression[]) => Expression): void {
 export function makeTensorField<DT extends keyof DataTypeMap>(
   ce: ComputeEngine,
   dtype: DT,
-  holdsFloat: boolean = false
+  holdsFloat: boolean = false,
+  cells?: ReadonlyArray<DataTypeMap[DT]>
 ): TensorField<DataTypeMap[DT]> {
   switch (dtype) {
     case 'float64':
@@ -51,9 +57,10 @@ export function makeTensorField<DT extends keyof DataTypeMap>(
     case 'bool':
     // case 'string':
     case 'expression':
-      return new TensorFieldExpression(ce) as unknown as TensorField<
-        DataTypeMap[DT]
-      >;
+      return new TensorFieldExpression(
+        ce,
+        cells as ReadonlyArray<Expression> | undefined
+      ) as unknown as TensorField<DataTypeMap[DT]>;
     case undefined:
       return new TensorFieldNumber(ce, holdsFloat) as unknown as TensorField<
         DataTypeMap[DT]
@@ -61,6 +68,62 @@ export function makeTensorField<DT extends keyof DataTypeMap>(
   }
 
   throw new Error(`Unknown dtype ${dtype}`);
+}
+
+/**
+ * The largest number of distinct radicands in the cells of a matrix for which
+ * the `expression` field multiplies two exact numbers exactly.
+ */
+const MAX_EXACT_RADICANDS = 2;
+
+/**
+ * True when the exact number literals of `cells`, at any depth, hold at most
+ * `MAX_EXACT_RADICANDS` distinct square roots. With `k` radicands, a product
+ * of cells is a sum of at most `2^k` products of roots, so a determinant or an
+ * inverse stays small. With more, a product of two roots can have no exact
+ * value (`√1009·√1013`) and the exact terms multiply: the determinant of an
+ * 8×8 matrix of distinct roots took about a minute, and a power of a 4×4
+ * matrix of distinct roots about 100 s.
+ */
+export function holdsFewRadicals(cells: ReadonlyArray<Expression>): boolean {
+  const radicands = new Set<number>();
+  const visit = (x: Expression): boolean => {
+    if (isNumber(x)) {
+      const value = x.numericValue;
+      if (value instanceof ExactNumericValue) {
+        if (value.radical > 1) radicands.add(value.radical);
+        if (value.imRadical > 1) radicands.add(value.imRadical);
+      }
+      return radicands.size <= MAX_EXACT_RADICANDS;
+    }
+    if (isFunction(x)) return x.ops.every(visit);
+    return true;
+  };
+  return cells.every(visit);
+}
+
+/**
+ * The product of two cells of a matrix. When `exactProducts` is false (see
+ * `holdsFewRadicals()`), the product of two exact numbers that has no exact
+ * value (`√1009·√1013`) is a float, not a product of the two numbers.
+ */
+export function cellProduct(
+  ce: ComputeEngine,
+  lhs: Expression,
+  rhs: Expression,
+  exactProducts: boolean
+): Expression {
+  if (
+    !exactProducts &&
+    isNumber(lhs) &&
+    isNumber(rhs) &&
+    lhs.isExact &&
+    rhs.isExact
+  )
+    return ce.number(
+      ce._numericValue(lhs.numericValue).mul(rhs.numericValue, ce.precision)
+    );
+  return lhs.mul(rhs);
 }
 
 /** @category Tensors */
@@ -209,11 +272,29 @@ export class TensorFieldExpression implements TensorField<Expression> {
 
   private ce: ComputeEngine;
 
-  constructor(ce: ComputeEngine) {
+  /** The cells of the tensor, read on the first product (`cellProduct()`) */
+  private cells: ReadonlyArray<Expression> | undefined;
+  private _exactProducts: boolean | undefined;
+
+  constructor(ce: ComputeEngine, cells?: ReadonlyArray<Expression>) {
     this.one = ce.One;
     this.zero = ce.Zero;
     this.nan = ce.NaN;
     this.ce = ce;
+    this.cells = cells;
+  }
+
+  /**
+   * When false, the product of two exact numbers that has no exact value
+   * (`√1009·√1013`) is a float. See `holdsFewRadicals()`.
+   */
+  private get exactProducts(): boolean {
+    if (this._exactProducts === undefined) {
+      this._exactProducts =
+        this.cells === undefined || holdsFewRadicals(this.cells);
+      this.cells = undefined;
+    }
+    return this._exactProducts;
   }
 
   cast(x: Expression, dtype: 'float64'): undefined | number;
@@ -352,7 +433,7 @@ export class TensorFieldExpression implements TensorField<Expression> {
   }
 
   mul(lhs: Expression, rhs: Expression): Expression {
-    return lhs.mul(rhs);
+    return cellProduct(this.ce, lhs, rhs, this.exactProducts);
   }
 
   muln(...xs: Expression[]): Expression {
@@ -361,7 +442,7 @@ export class TensorFieldExpression implements TensorField<Expression> {
     // relies on that expansion. Call sites pass at most a handful of
     // factors, so the per-step re-canonicalization stays cheap — do not
     // convert to a one-shot `Multiply` (it would keep products factored).
-    return xs.reduce((a, b) => a.mul(b), this.one);
+    return xs.reduce((a, b) => this.mul(a, b), this.one);
   }
 
   div(lhs: Expression, rhs: Expression): Expression {

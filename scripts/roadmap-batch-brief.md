@@ -70,6 +70,9 @@ Run `acquire … --wait` as a command of its own, with no pipe after it, because
 a pipe such as `| head -1` ends the wait before the lock is held.
 Before even a two-file Jest run, verify that acquisition finished with exit
 code 0 and use `-w 4`, because a background task ID only confirms launch.
+Run one probe that checks many cases at a time, never several in parallel, use
+one engine for many cases, and give a reviewer the same rule, because a
+synchronous loop that makes thousands of engines holds about 3 GB.
 Select the files that exercise the changed behavior, because a run of hundreds
 of loosely related files can hold the lock longer than the full suite.
 Release the lock only after the harness's completion notice of the run or the

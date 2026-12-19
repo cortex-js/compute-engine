@@ -204,14 +204,26 @@ describe('the cost of the type of a list made by a spread literal', () => {
   };
 
   test('only the elements added are described', () => {
-    let out = append(list([]), [1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(builtFor(out)).toBe(8);
+    let out = append(list([]), ['a', 'b', 'c', 'd'].map(str));
+    expect(builtFor(out)).toBe(4);
     for (let k = 0; k < 20; k++) {
-      out = append(out, [k]);
+      out = append(out, [str(`s${k}`)]);
       expect(builtFor(out)).toBe(1);
     }
-    out = append(out, [0.5, 1.5]);
+    out = append(out, [str('x'), str('y')]);
     expect(builtFor(out)).toBe(2);
+  });
+
+  test('no element of a list of machine numbers is described', () => {
+    // The join is a list with a numeric store (`machineNumberJoin()`),
+    // typed from its numbers.
+    let out = append(list([]), [1, 2, 3]);
+    expect(builtFor(out)).toBe(0);
+    for (let k = 0; k < 20; k++) {
+      out = append(out, [k]);
+      expect(builtFor(out)).toBe(0);
+    }
+    expect(builtFor(append(list([1, 2, 3]), [4]))).toBe(0);
   });
 
   test('a list of pairs', () => {
@@ -225,12 +237,13 @@ describe('the cost of the type of a list made by a spread literal', () => {
   });
 
   test('every element is described when no spread literal made the first list', () => {
-    expect(builtFor(append(list([1, 2, 3]), [4]))).toBe(4);
+    const first = list(['a', 'b', 'c'].map(str));
+    expect(builtFor(append(first, [str('d')]))).toBe(4);
   });
 
   test('the join reads the type of its first operand, so its walk is known', () => {
-    const first = append(list([]), [1, 2, 3]);
-    expect(builtFor(append(first, [4]))).toBe(1);
+    const first = append(list([]), ['a', 'b', 'c'].map(str));
+    expect(builtFor(append(first, [str('d')]))).toBe(1);
   });
 });
 
@@ -272,7 +285,8 @@ describe('a loop that appends to a list', () => {
       builtBy(loop(element), 160),
     ];
     // Four times the turns: about four times the descriptors, not sixteen.
-    expect(large).toBeLessThan(6 * small);
+    // A list of numbers builds none (`machineNumberJoin()`).
+    expect(large).toBeLessThanOrEqual(6 * small);
   });
 });
 

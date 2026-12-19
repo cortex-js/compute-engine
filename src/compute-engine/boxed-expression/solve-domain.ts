@@ -39,6 +39,7 @@ import {
   withValueShield,
 } from './utils.js';
 import {
+  declaredRange,
   filterRootsByType,
   findUnivariateRoots,
   hasHostSolveRules,
@@ -3661,6 +3662,87 @@ function exactSpacingRatio(
   return asRational(ratio);
 }
 
+/** The largest power of ten that `decimalValueOfLiteral()` writes. */
+const MAX_DECIMAL_EXPONENT = 10000;
+
+/**
+ * The exact rational value of the decimal that the real float literal `x`
+ * holds: the digits that `String()` prints for a machine float (`0.2` is
+ * `1/5`, not the binary value of the double), the significand and exponent
+ * of a big decimal. `undefined` for a value that is not a finite real
+ * number, or whose decimal exponent is larger than `MAX_DECIMAL_EXPONENT` in
+ * magnitude.
+ */
+function decimalValueOfLiteral(x: Expression): [bigint, bigint] | undefined {
+  // `isComplex` and not `im !== 0`: the machine value of a very small
+  // imaginary part (`1e-800`) is 0.
+  if (!isNumber(x) || x.isComplex !== false) return undefined;
+  const nv = x.numericValue;
+  const big = typeof nv === 'number' ? undefined : nv.bignumRe;
+  let n: bigint;
+  let e: number;
+  if (big !== undefined) {
+    if (!big.isFinite()) return undefined;
+    n = big.significand;
+    e = big.exponent;
+  } else {
+    const v = x.re;
+    if (!Number.isFinite(v)) return undefined;
+    const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(v));
+    if (m === null) return undefined;
+    const fraction = m[3] ?? '';
+    n = BigInt(m[2] + fraction) * (m[1] === '-' ? -1n : 1n);
+    e = Number(m[4] ?? 0) - fraction.length;
+  }
+  // A big decimal can have a very large exponent (`1e1000000000`): its
+  // power of ten would be a very large `bigint`.
+  if (Math.abs(e) > MAX_DECIMAL_EXPONENT) return undefined;
+  return e >= 0 ? [n * 10n ** BigInt(e), 1n] : [n, 10n ** BigInt(-e)];
+}
+
+/**
+ * `expr` with each float literal written as the exact rational value of its
+ * decimal (`decimalValueOfLiteral()`), or `undefined` when a float literal
+ * has no such value.
+ */
+function withExactDecimals(
+  ce: ComputeEngine,
+  expr: Expression
+): Expression | undefined {
+  if (isNumber(expr)) {
+    if (expr.isExact) return expr;
+    const r = decimalValueOfLiteral(expr);
+    return r === undefined ? undefined : ce.number(r);
+  }
+  if (!isFunction(expr) || !hasInexactLiteral(expr)) return expr;
+  const ops: Expression[] = [];
+  for (const op of expr.ops) {
+    const exact = withExactDecimals(ce, op);
+    if (exact === undefined) return undefined;
+    ops.push(exact);
+  }
+  return ce.function(expr.operator, ops);
+}
+
+/**
+ * The exact ratio `a / b` of two coefficients of the unknown in exponents,
+ * for `exponentialFactorFamilies()`, as `exactSpacingRatio()` gives it. A
+ * float literal in `a` or `b` (`e^(-0.5·t)`) is read as the decimal it
+ * holds: `0.2 / 0.5` is `2/5`. Two floats that differ give a ratio other
+ * than 1, also when they differ only in the last digit (`0.5` and
+ * `0.5000000000001`), so that two distinct rates are never merged.
+ */
+function exponentCoefficientRatio(
+  ce: ComputeEngine,
+  a: Expression,
+  b: Expression
+): ReturnType<typeof asRational> {
+  const exactA = withExactDecimals(ce, a);
+  const exactB = withExactDecimals(ce, b);
+  if (exactA === undefined || exactB === undefined) return undefined;
+  return exactSpacingRatio(ce, exactA, exactB);
+}
+
 /** Return `true` when the spacings `a` and `b` are the same exact value. */
 function sameSpacing(ce: ComputeEngine, a: Expression, b: Expression): boolean {
   if (a.isSame(b)) return true;
@@ -4409,6 +4491,12 @@ function exponentialNodes(
 const MAX_EXPONENTIAL_DEGREE = 64;
 
 /**
+ * The largest common denominator `L` of the ratios of the coefficients of
+ * the unknown in `exponentialFactorFamilies()`.
+ */
+const MAX_EXPONENT_DENOMINATOR = 64;
+
+/**
  * Return `true` when each power in `expr` whose base holds `u` has a
  * constant integer exponent of at most `MAX_EXPONENTIAL_DEGREE` in
  * magnitude.
@@ -4479,9 +4567,10 @@ function principalLog(ce: ComputeEngine, u: Expression): Expression {
  * `unknown` is only in powers `bᵍ` of one constant base `b` (`e`, or a
  * positive real number other than 1), each with an exponent `g = aᵢ·x + dᵢ`
  * linear in `unknown`, where the ratios of the coefficients `aᵢ` are
- * rational numbers. With `a₀` the coefficient of the first power (made
- * positive when its sign is known) and `L` the least common denominator of
- * the ratios `aᵢ/a₀`, each power is `b^dᵢ·uⁿⁱ`, with `u = b^(a₀·x/L)` and
+ * rational numbers (a float is read as the decimal it holds:
+ * `exponentCoefficientRatio()`). With `a₀` the coefficient of the first
+ * power (made positive when its sign is known) and `L` the least common
+ * denominator of the ratios `aᵢ/a₀`, each power is `b^dᵢ·uⁿⁱ`, with `u = b^(a₀·x/L)` and
  * the integer `nᵢ = L·aᵢ/a₀`. The factor is then a rational function
  * `N(u)/D(u)`, and each root `uⱼ` of the polynomial `N` where `uⱼ ≠ 0` and
  * `D(uⱼ) ≠ 0` gives the family `x = (Ln uⱼ + 2πik)·L/(a₀·ln b)`
@@ -4510,7 +4599,7 @@ function exponentialFactorFamilies(
   if (a0.isEqual(0) !== false) return undefined;
   const ratios: [number, number][] = [];
   for (const n of nodes) {
-    const r = exactSpacingRatio(ce, n.a, a0);
+    const r = exponentCoefficientRatio(ce, n.a, a0);
     if (r === undefined) return undefined;
     const [num, den] = [Number(r[0]), Number(r[1])];
     if (!Number.isSafeInteger(num) || !Number.isSafeInteger(den) || den === 0)
@@ -4521,7 +4610,7 @@ function exponentialFactorFamilies(
   let lcd = 1;
   for (const [, den] of ratios)
     lcd = (lcd * Math.abs(den)) / gcd(lcd, Math.abs(den));
-  if (lcd > 64) return undefined;
+  if (lcd > MAX_EXPONENT_DENOMINATOR) return undefined;
 
   // When each exponent is `aᵢ·(x + c)` for one constant `c`
   // (`2e^(3x + 1) = 5`), `u = b^(a₀·(x + c)/L)`, and the roots are written
@@ -5660,9 +5749,32 @@ const FILTERABLE_ASSUMPTION_OPS = new Set([
 /**
  * The assumptions in effect that constrain only `unknown`, with an operator
  * of `FILTERABLE_ASSUMPTION_OPS` (see `filterRootsByAssumptions()`).
+ *
+ * The finite bounds of a declared range (`declaredRange()`) are in the list
+ * too, as inequalities: a `u` declared `real<0..>` gives `u ≥ 0`, and one
+ * declared `real<..<3>` gives `u < 3`. A root outside the range is then
+ * removed as a root outside an assumption is.
  */
 function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
   const relevant: Expression[] = [];
+  const range = declaredRange(ce, unknown);
+  if (range !== undefined) {
+    const u = ce.symbol(unknown);
+    if (range.lower !== undefined && Number.isFinite(range.lower))
+      relevant.push(
+        ce.function(range.lowerOpen === true ? 'Greater' : 'GreaterEqual', [
+          u,
+          ce.number(range.lower),
+        ])
+      );
+    if (range.upper !== undefined && Number.isFinite(range.upper))
+      relevant.push(
+        ce.function(range.upperOpen === true ? 'Less' : 'LessEqual', [
+          u,
+          ce.number(range.upper),
+        ])
+      );
+  }
   for (const [a, records] of contextAssumptions(ce).entries()) {
     if (!isFactTrue(records)) continue;
     const op = a.operator;
@@ -5775,7 +5887,10 @@ function keepInDomain(
 
 /**
  * Whether the evaluated root `value` is an element of `domain`: `true` or
- * `false` when this is decided, `undefined` otherwise.
+ * `false` when this is decided, `undefined` otherwise. The answer is that of
+ * `domain.contains()`, of `contains()` for the numeric value, or else that
+ * of the `Element` operator: `-2` is not in `Interval(0, a)`, and `2` is not
+ * decided.
  */
 function domainMembership(
   domain: Expression,
@@ -5790,7 +5905,17 @@ function domainMembership(
   // is a finite real number; a truly symbolic value (with free variables) still
   // yields `NaN` and is not decided.
   const n = value.N();
-  if (Number.isFinite(n.re) && n.im === 0) return domain.contains(n);
+  if (Number.isFinite(n.re) && n.im === 0) {
+    const numeric = domain.contains(n);
+    if (numeric !== undefined) return numeric;
+  }
+  // The `Element` operator decides more than `contains()`: it compares the
+  // value with each bound of an `Interval` or a `Range` on its own, so `-2`
+  // is not in `Interval(0, a)` for each value of `a`, as it is below the
+  // lower bound.
+  const element = sym(value.engine._fn('Element', [value, domain]).evaluate());
+  if (element === 'True') return true;
+  if (element === 'False') return false;
   return undefined;
 }
 

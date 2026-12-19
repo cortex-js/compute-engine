@@ -22,7 +22,7 @@ import {
 import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
 import { isFunction, isString, isSymbol, sym } from './type-guards.js';
-import { tuplePatternNames } from './tuple-pattern.js';
+import { mapTuplePatternPlaces, tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
 import { isLibraryOperator } from '../library-shadowing.js';
@@ -1168,7 +1168,8 @@ export function withNoParameterMarker(
  * an anonymous slot replaced by `f(operand)`. A destructuring `Tuple`
  * pattern is kept as it is and `f` does not see it:
  * - the target of a `Declare` or an `Assign`, as in `let (a, _) = v` or
- *   `(a, _) := v`;
+ *   `(a, _) := v`, except each cell or field in the target of an `Assign`,
+ *   which `f` sees: the position in `(a[_], n) := v` is a slot;
  * - the index of an `Element` clause of a loop (`LOOP_OPERATORS`), as in
  *   `for (k, _) in v` or `[k for (k, _) in v]`. The clause is rebuilt raw
  *   when `f` changes its other operands.
@@ -1193,7 +1194,10 @@ export function mapSlotOperands(
     (e.operator === 'Declare' || e.operator === 'Assign') &&
     isFunction(e.ops[0], 'Tuple')
   )
-    return [e.ops[0], ...e.ops.slice(1).map(f)];
+    return [
+      e.operator === 'Assign' ? mapTuplePatternPlaces(e.ops[0], f) : e.ops[0],
+      ...e.ops.slice(1).map(f),
+    ];
   if (e.operator === 'MatchCase' && (e.nops === 2 || e.nops === 3))
     return [mapPinOperands(e.ops[0], f), ...e.ops.slice(1).map(f)];
   if (!LOOP_OPERATORS.has(e.operator)) return e.ops.map(f);

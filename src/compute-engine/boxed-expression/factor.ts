@@ -6,7 +6,7 @@ import { isNumber, isFunction, isSymbol } from './type-guards.js';
 import { isTensorValue } from './tensor-view.js';
 import { NumericValue } from '../numeric-value/types.js';
 
-import { Product, commonTerms, mul } from './arithmetic-mul-div.js';
+import { Product, commonTerms, mul, negateTerm } from './arithmetic-mul-div.js';
 import { add } from './arithmetic-add.js';
 import {
   polynomialDegree,
@@ -1733,7 +1733,7 @@ function factorUncached(expr: Expression): Expression {
     return expr.engine.function(h, [lhs.asExpression(), rhs.asExpression()]);
   }
 
-  if (isFunction(expr, 'Negate')) return factor(expr.op1).neg();
+  if (isFunction(expr, 'Negate')) return negateTerm(factor(expr.op1));
 
   if (isFunction(expr, 'Add')) {
     const ce = expr.engine;

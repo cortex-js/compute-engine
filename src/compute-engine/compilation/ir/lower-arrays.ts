@@ -601,9 +601,12 @@ export function arrayLowering(
         !(t.lane === 'integer' || (t.lane === 'real' && cells.lane === 'real'))
       )
         mismatch();
+      // A store in integer cells tests that the value is finite: a typed
+      // array stores 0 for NaN, the value of a lost remainder (`safemod`).
+      // `dropCellChecks()` removes the test where the value is bounded.
       return b.op(
         (t.lane === 'integer' && cells.lane === 'integer'
-          ? 'arr.set.int'
+          ? 'arr.set.int.chk'
           : 'arr.set') + (type(i).lane === 'integer' ? '' : '.r'),
         [a, i, v],
         scalarType(cells.lane === 'integer' ? 'integer' : 'real')
@@ -632,8 +635,13 @@ export function arrayLowering(
           )
         : undefined;
     if (parts === undefined) mismatch();
+    // Each part is tested before the first byte is written (`icell`), so
+    // a part that is not finite leaves the cell as it was.
+    const tested = parts!.map((x) =>
+      b.op('icell', [x], scalarType('integer'))
+    );
     b.op('arr.touch', [a], scalarType('integer'));
-    parts!.forEach((x, j) =>
+    tested.forEach((x, j) =>
       b.op(
         type(i).lane === 'integer' ? 'arr.setbyte' : 'arr.setbyte.r',
         [a, i, b.constant(j, 'integer'), x],

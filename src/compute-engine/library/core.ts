@@ -61,7 +61,10 @@ import {
 import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
+  isStoredPlace,
+  tuplePatternCellRoots,
   tuplePatternNames,
+  tuplePatternPlaces,
 } from '../boxed-expression/tuple-pattern.js';
 import {
   isInBodyOrBranch,
@@ -137,6 +140,7 @@ import {
   snapshotRunVariables,
   withWrittenScope,
   viewOverSavedValues,
+  rederiveReadersOfRedeclared,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -177,7 +181,10 @@ import {
   listingCountUpperBound,
   listedBroadcastCells,
   listedHostArguments,
+  producesKeyed,
+  producesSet,
 } from '../boxed-expression/listed-element.js';
+import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
 import { fromDigits } from '../numerics/strings.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
@@ -213,6 +220,7 @@ import {
   isFilterSelectorType,
   sortBy,
   objectLayoutOwnsField,
+  objectFieldRefusal,
   objectFieldStoreTarget,
   storeObjectField,
   literalRange,
@@ -264,6 +272,7 @@ import {
 import { canonicalMultiply } from '../boxed-expression/arithmetic-mul-div.js';
 import { withoutExactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
 import {
+  bindHeldArguments,
   bindHeldName,
   bindHeldNames,
   heldOperandType,
@@ -4360,12 +4369,15 @@ function bindStageParameter(
   memo: Map<OperandStructure, OperandDescriptor> = new Map()
 ): OperandDescriptor {
   const s = d.structureOf?.();
-  if (s?.kind === 'symbol')
-    return s.name === param
-      ? describeBoundSymbol(elementType, param)
-      : d.type === 'unknown'
-        ? describeType(heldOperandType(context, d))
-        : d;
+  if (s?.kind === 'symbol') {
+    if (s.name === param) return describeBoundSymbol(elementType, param);
+    if (d.type !== 'unknown') return d;
+    // A held symbol of no known type keeps its descriptor, whose structure
+    // says what it is: a bound parameter `f` of `Map(f, _)` is not an
+    // undeclared symbol (`callbackHasUnknownResult`).
+    const held = heldOperandType(context, d);
+    return held === 'unknown' ? d : describeType(held);
+  }
   if (s?.kind === 'application') {
     // An operator that binds a variable of the parameter's name (the index
     // `k` of `Sum(2k, Limits(k, 1, 3))`) shadows the parameter in its
@@ -5642,12 +5654,14 @@ function randomListType(
  *   filter of a billion numbers answers its first element at once. When they
  *   do not (the callback reads an array), it is listed;
  * - a collection that is not known to be finite;
- * - a lazy collection that is neither indexed (a list) nor typed as a set:
- *   a `Filter` over a dictionary is a dictionary, and listing it would
- *   store a list of key-value pairs, which no keyed read understands;
+ * - a lazy collection that is neither indexed (a list) nor typed as a set,
+ *   such as a `Filter` over a dictionary, when it has no effect. A view of a
+ *   dictionary or a record that has an effect is replaced by the dictionary
+ *   of its entries;
  * - a collection whose elements could not be listed: the enumeration threw
- *   (a predicate that does not answer a boolean) or did not answer a list or
- *   a set. The failure is reported when the collection is read, as before.
+ *   (a predicate that does not answer a boolean) or did not answer a list, a
+ *   set or a dictionary. The failure is reported when the collection is
+ *   read, as before.
  *
  * A lazy collection that is an element of a list, tuple or set literal
  * (`let r = [Map(h, xs)]`), a value of a dictionary
@@ -5679,6 +5693,11 @@ function randomListType(
  * collection: in `r := (p, p)`, with `p` a view of 3 elements that the
  * literal keeps lazy, the two operands are two objects, and the callback
  * runs 6 times, as for `r := (p, q)` with `q` an equal view.
+ *
+ * A store to a field or to a cell applies it to the value, and so do the
+ * constructor of an object type, to each field, and `ArrayFrom`, to each
+ * cell (`storedValue()`, CE-3485): an object or an array is shared, not
+ * copied, so the walk of an assignment does not enter it.
  *
  * The host function `ce.assign()` is not changed: a host that defines one
  * name from another with an expression wants the live view.
@@ -5714,6 +5733,10 @@ function assignedValue(
     listedAssignedValue(ce, value, uninitialized)
   );
 }
+
+// The constructor of an object type and `ArrayFrom` store each field and
+// each cell as a store to a field or a cell does (CE-3485).
+setStoredValueHook((ce, value) => assignedValue(ce as ComputeEngine, value));
 
 /** Whether a read of the variable `def` is the error
  * `read-before-initialization` now. */
@@ -5768,10 +5791,10 @@ function listedAssignedValue(
 /** Whether `listedAssignedValue` walks the operands of `value`: a valid
  * `List`, `Tuple` or `Set` literal that is not lazy (a set-builder is) and
  * has no numeric store, or a tagged value of a nominal type (`tf([1], [2])`
- * with `type tf = tuple<…>`). A list, a tuple or a tagged value that holds
- * only data (`_isValueData()`, an answer that the node keeps) has no lazy
- * part and is not walked: a program that grows a list or a tree of such
- * values assigns it at each step. */
+ * with `type tf = tuple<…>`). A literal or a tagged value that holds only
+ * data (`_isValueData()`, an answer that the node keeps) has no lazy part and
+ * is not walked: a program that grows a tree of such values, or appends to a
+ * list of tuples (CE-3494), assigns it at each step. */
 function isWalkedLiteral(
   value: Expression
 ): value is Expression & FunctionInterface {
@@ -5840,10 +5863,18 @@ function listedAssignedValueUncached(
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
   // from the VALUE (the type of a `Filter` over a local whose type was
-  // inferred `collection<any>` does not say `list`), and a set for a value
-  // typed as a set. Anything else is left lazy.
-  const isSet = !value.isIndexedCollection && value.type.matches('set<any>');
-  if (!isSet && !value.isIndexedCollection) return kept();
+  // inferred `collection<any>` does not say `list`), a set for a value that
+  // is a set (`producesSet()`: its type says so, or its type leaves the kind
+  // open and its source holds a set, as `Filter(d, p)` with `d` declared
+  // `any` and holding `Set(1, 6)`), and a dictionary for a view of a
+  // dictionary that has an effect. Anything else is left lazy.
+  const isSet = !value.isIndexedCollection && producesSet(value);
+  const isKeyed =
+    !isSet &&
+    !value.isIndexedCollection &&
+    hasListingEffect(value) &&
+    producesKeyed(value);
+  if (!isSet && !isKeyed && !value.isIndexedCollection) return kept();
   // A long collection stays lazy when the saved values decide its elements.
   // The bound reads the length of the source and runs no function.
   if (
@@ -5854,9 +5885,14 @@ function listedAssignedValueUncached(
     return kept();
   try {
     const elements = ce
-      .function(isSet ? 'SetFrom' : 'ListFrom', [value])
+      .function(isKeyed ? 'DictionaryFrom' : isSet ? 'SetFrom' : 'ListFrom', [
+        value,
+      ])
       .evaluate();
-    if (!isFunction(elements, isSet ? 'Set' : 'List')) return kept();
+    const isListed = isKeyed
+      ? isDictionaryNode(elements)
+      : isFunction(elements, isSet ? 'Set' : 'List');
+    if (!isListed) return kept();
     // An element of the list can itself be a lazy collection that reads a
     // variable (the rows of a grid built with nested `Map`s).
     return listed(elements);
@@ -6471,6 +6507,8 @@ function tuplePatternLeafTypes(
       continue;
     }
     const name = sym(leaf);
+    // A cell or a field of a destructuring assignment writes no name.
+    if (isStoredPlace(leaf)) continue;
     if (name === undefined) return undefined;
     if (name === '_' || name === 'Nothing') continue;
     if (leafType !== 'unknown') leaves.set(name, leafType);
@@ -6500,6 +6538,11 @@ function tuplePatternLeafTypes(
  * attempting the write, so earlier positions in the same pattern have already
  * been written and stay written. The walk stops at the first such position.
  *
+ * `places`, given by the destructuring assignment only, holds the resolved
+ * place of each leaf that is a cell or a field, in pattern order
+ * (`tuplePatternPlaces()`): the leaf is checked with `refusal()` and written
+ * with `write()`, at its position among the names.
+ *
  * Returns `null` when every position bound, otherwise the `Error` value.
  */
 function bindTuplePattern(
@@ -6507,20 +6550,43 @@ function bindTuplePattern(
   pattern: Expression,
   v: Expression,
   bindOne: (name: string, value: Expression) => Expression | null,
-  validateOne?: (name: string, value: Expression) => Expression | null
+  validateOne?: (name: string, value: Expression) => Expression | null,
+  places?: ReadonlyArray<AssignmentPlace>
 ): Expression | null {
-  const pairs: [name: string, value: Expression][] = [];
-  const err = collectTuplePattern(pattern, v, pairs);
+  const pairs: [name: string, value: Expression, place?: Expression][] = [];
+  const err = collectTuplePattern(pattern, v, pairs, places !== undefined);
   if (err) return err;
+  // The entries of the cells and fields come in the order of `places`.
+  let next = 0;
+  const leaves = pairs.map(([name, value, leaf]) => ({
+    name,
+    value,
+    place: leaf === undefined ? undefined : places![next++],
+  }));
   if (validateOne) {
-    for (const [name, value] of pairs) {
-      const e = validateOne(name, value);
+    const written = new Map<string, number>();
+    for (const { name, value, place } of leaves) {
+      const e = place
+        ? place.refusal(value, written)
+        : validateOne(name, value);
       if (e) return e;
+      const list = place === undefined ? { name, depth: 0 } : place.list;
+      if (list !== undefined)
+        written.set(
+          list.name,
+          Math.min(list.depth, written.get(list.name) ?? Infinity)
+        );
     }
   }
-  for (const [name, value] of pairs) {
-    const e = bindOne(name, value);
-    if (e) return e;
+  for (const { name, value, place } of leaves) {
+    if (place === undefined) {
+      const e = bindOne(name, value);
+      if (e) return e;
+      continue;
+    }
+    // A refused element write can be a `ReplaceAt` that holds the error.
+    const written = place.write(value);
+    if (written !== undefined && !written.isValid) return written;
   }
   return null;
 }
@@ -7880,6 +7946,17 @@ function symbolNameOf(ops: ReadonlyArray<Expression>): string {
         ''
     )
     .join('');
+}
+
+/**
+ * The text that an evaluated operand of `Symbol` adds to the name: the text
+ * of a string, the name of a symbol or the digits of an integer of any size.
+ * `undefined` for any other value.
+ */
+function namePartOf(x: Expression): string | undefined {
+  return (
+    sym(x) ?? (isString(x) ? x.string : undefined) ?? asBigint(x)?.toString()
+  );
 }
 
 export const CORE_LIBRARY: SymbolDefinitions[] = [
@@ -10043,9 +10120,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           topic = bindHeldNames(ce, ops[0]) ?? ops[0];
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
         // A stage `f` is bound as the call `f(x)` binds it, so the type
-        // handler types the pipe as that call (`pipeNamedStageType`).
-        const stage = isFunction(provider, 'Tuple') || isFunction(provider, 'Dictionary') ||
-          isDictionaryNode(provider) ? provider.canonical : provider;
+        // handler types the pipe as that call (`pipeNamedStageType`). The
+        // names in the arguments of a call stage are bound too
+        // (`bindHeldArguments`): in `(f) ↦ (xs |> Map(f))` the type handler
+        // took the unbound `f` for an undeclared symbol, so the map had the
+        // elements of `xs`.
+        const stage =
+          isFunction(provider, 'Tuple') ||
+          isFunction(provider, 'Dictionary') ||
+          isDictionaryNode(provider)
+            ? provider.canonical
+            : provider !== ops[1]
+              ? provider
+              : (bindHeldArguments(ce, ops[1]) ?? ops[1]);
         if (topic !== ops[0] || stage !== ops[1])
           return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
@@ -10884,7 +10971,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // (`(x, y) := v`) and is kept raw: canonicalizing it would fold a
         // single-letter target into the constant of that name (`(i, j) := …`
         // would write `ImaginaryUnit`).
+        // The cells and the fields of the pattern take the form that a single
+        // store gives them (`canonicalAssignmentPattern()`).
         let symbol = lhs;
+        if (isFunction(lhs, 'Tuple')) {
+          symbol = canonicalAssignmentPattern(ce, lhs);
+          if (symbol.operator === 'Error') return symbol;
+        }
         if (!deferStore && !isSymbol(symbol) && !isFunction(symbol, 'Tuple')) {
           // If the argument was not a symbol literal, see if we can evaluate it to a symbol
           symbol = checkType(ce, lhs, 'symbol');
@@ -10920,7 +11013,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         // The local that the assignment writes is an assigned local: a `let`
         // of it takes the widened type of its value (see `Declare`).
-        for (const name of targets) {
+        // So is the variable whose element a leaf of the pattern writes, as
+        // the `a` of the single store `Assign(a, ReplaceAt(a, i, v))`: an
+        // untyped parameter then keeps no type inferred from its uses.
+        for (const name of [...targets, ...tuplePatternCellRoots(symbol)]) {
           // A write can be the parameter's first reference. Resolve its
           // binding before recording the write, as a read of the name does.
           const parameter = ce._isFunctionLiteralParameter(name)
@@ -14099,7 +14195,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Symbol: {
       complexity: 500,
       description:
-        'Construct a new symbol with a name formed by concatenating the arguments',
+        'Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise',
       lazy: true,
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
@@ -14130,10 +14226,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, { engine: ce }) => {
         console.assert(ops.length > 0);
-        // This is the route of a name given by a symbol or by a list: a
+        // This is the route of a name that the program computes: a
         // written-out name is resolved at canonicalization, in the scope
-        // where the call is written. Here, we canonicalize the symbol in the
-        // current context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
+        // where the call is written. Each operand that is not a symbol is
+        // evaluated (`"x{k}"`, `String(nm)`): its error is the result, and a
+        // value that is not a string, a symbol or an integer is a type error.
+        // A symbol operand gives its value when that value is a string
+        // (`symbol(nm)` with `nm = "x"` is `x`), or an integer after the
+        // first operand (`symbol("x", k)` with `k = 2` is `x2`: a name does
+        // not start with a digit), and its own name otherwise. The symbol
+        // operand is not canonicalized, so reading its value does not
+        // declare it. The result symbol is made in the current context, so
+        // the name is resolved as if dynamically scoped:
         // let x = 5;
         // f := () => x
         // {
@@ -14148,7 +14252,36 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
-        return ce.symbol(symbolNameOf(ops));
+        let result = '';
+        for (const [i, x] of ops.entries()) {
+          const name = sym(x);
+          if (name === undefined) {
+            const value = x.evaluate();
+            if (isFunction(value, 'Error')) return value;
+            const text = namePartOf(value);
+            // Dropping the operand would make another symbol.
+            if (text === undefined)
+              return ce.typeError(
+                { kind: 'union', types: ['string', 'integer'] },
+                value.type,
+                value
+              );
+            result += text;
+            continue;
+          }
+          // The stored value can be another symbol, whose value is the text.
+          const value = ce._getSymbolValue(name)?.evaluate();
+          const text =
+            value === undefined
+              ? undefined
+              : isString(value)
+                ? value.string
+                : i > 0
+                  ? asBigint(value)?.toString()
+                  : undefined;
+          result += text ?? name;
+        }
+        return ce.symbol(result);
       },
     },
 
@@ -18552,7 +18685,18 @@ function* assignSteps(
   // no longer leaves an earlier one written. Assignment failure preserves
   // the prior values (unlike `let`, where the names stay unbound).
   //
+  // A leaf can also be a cell (`a[i]`) or a field (`p.x`). The receivers and
+  // the positions of these leaves are evaluated first, left to right, as
+  // the receiver of a single store is evaluated before its value: in
+  // `(i, a[i]) := (2, 5)`, the cell is the one at the old `i`.
+  //
   if (isFunction(op1, 'Tuple')) {
+    const places: AssignmentPlace[] = [];
+    for (const leaf of tuplePatternPlaces(op1)) {
+      const resolved = yield* placeSteps(ce, leaf, numericApproximation);
+      if (!('place' in resolved)) return resolved.refused;
+      places.push(resolved.place);
+    }
     // The whole right-hand side is prepared for storage
     // (`assignedValue`) once, before any target is written: the
     // assignment is simultaneous, so a leaf reads the variables of the
@@ -18593,55 +18737,21 @@ function* assignSteps(
           throw e;
         }
         return null;
-      }
+      },
+      places
     );
     return err ?? val;
   }
 
-  //
-  // A `Field` LHS that reached evaluation: a store into the object's own
-  // layout, a store through a protocol's `set` accessor, or a refusal.
-  //
-  //
-  // A `ProtocolProperty` LHS: the QUALIFIED property write
-  // `p.(Nameable.name) = v`, a store restricted to the protocol named.
-  //
-  if (isFunction(op1, 'ProtocolProperty') && op1.ops.length === 3) {
-    const parts = qualifiedWriteOperands(op1);
-    if (parts === undefined) return undefined;
-    // The receiver is evaluated exactly once, and BEFORE the value:
-    // ruling B8's left-to-right order, and the guarantee that a receiver
-    // carrying effects fires them once however the write resolves.
-    const receiver = parts.base.evaluate();
-    if (!receiver.isValid) return receiver;
-    // Everything that can refuse the write WITHOUT looking at the value
-    // is asked here, so a refused write costs the right-hand side
-    // nothing: `p.(P.name) = bump()` on a `readonly` property, or on a
-    // receiver nothing can be stored into, never calls `bump()`.
-    const refused =
-      protocolNamedPropertyRefusal(ce, parts.protocol, parts.name) ??
-      protocolPropertyWriteRefusal(
-        ce,
-        receiver,
-        parts.name,
-        qualifiedProtocolRecord(ce, parts.protocol, parts.name)
-      );
-    if (refused !== undefined) return refused;
-    const rhs = assignedValue(ce, yield op2);
-    if (!rhs.isValid) return rhs;
-    // The write itself is the four-operand operator, applied to operands
-    // that are already evaluated — so nothing fires twice — and it owns
-    // every remaining verdict (a missing implementation, ambiguity, the
-    // value-fit check, and staying symbolic for a receiver whose value is
-    // not an object yet).
-    return ce
-      .function('ProtocolProperty', [
-        ce.string(parts.protocol),
-        ce.string(parts.name),
-        receiver,
-        rhs,
-      ])
-      .evaluate({ numericApproximation });
+  // A property write, unqualified (`p.x = v`) or restricted to one protocol
+  // (`p.(Nameable.name) = v`).
+  if (
+    isFunction(op1, 'Field') ||
+    (isFunction(op1, 'ProtocolProperty') && op1.nops === 3)
+  ) {
+    const resolved = yield* propertyPlace(ce, op1, numericApproximation);
+    if (!('place' in resolved)) return resolved.refused;
+    return resolved.place.write(assignedValue(ce, yield op2));
   }
 
   // A store of a cell, `Assign(At(x, p…), v)` (`cellAssignSteps()`).
@@ -18653,81 +18763,6 @@ function* assignSteps(
       op2,
       numericApproximation
     );
-
-  if (isFunction(op1, 'Field')) {
-    // The RECEIVER is evaluated exactly once, here, and the same value is
-    // handed to every route tried below. A receiver is an arbitrary
-    // expression and may carry effects (`nextItem().field = v`), so each
-    // route deriving it from `op1` for itself would fire them once per
-    // route — including on the refusal path, which merely needs its type
-    // to phrase the error. Evaluating it BEFORE the value is also ruling
-    // B8's left-to-right order.
-    const receiver = op1.ops[0]?.evaluate();
-
-    // The property STORE comes first: an object's own stored fields are
-    // its layout's, and a name in the layout is a store even if some
-    // protocol also declares a property by that name. The value is
-    // evaluated only once the store route is committed, so a decline
-    // (`undefined`) costs the RHS nothing and leaves the protocol route below
-    // to evaluate it exactly once itself.
-    const target = objectFieldStoreTarget(op1, receiver);
-    // The field stores a snapshot (`assignedValue`), as a variable does.
-    if (target !== undefined)
-      return storeObjectField(ce, target, assignedValue(ce, yield op2));
-
-    // REFUSE BEFORE EVALUATING THE VALUE where the refusal is already
-    // certain. The store route has declined, so the only remaining
-    // candidate is a protocol property — and if no protocol declares
-    // this name at all, none ever will. Asking that cheap question here
-    // keeps the promise the store route makes one line above: a target
-    // no route can serve costs the right-hand side nothing, so
-    // `n.x = bump()` on a number does not fire `bump()` before reporting
-    // that `n` cannot be stored into. (The full resolution below cannot
-    // stand in for this check: it needs the CONCRETE value, so asking it
-    // first would be the very evaluation being avoided.)
-    const fieldName = isString(op1.ops[1]) ? op1.ops[1].string : undefined;
-    if (
-      fieldName !== undefined &&
-      protocolsWithProperty(ce, fieldName).length === 0
-    )
-      return fieldStoreRefusal(ce, op1, receiver);
-
-    // The COMPUTED property route: a name the object's layout has no slot
-    // for, answered by a protocol's `set` accessor.
-    //
-    // A refusal that does NOT depend on the value comes first, so it
-    // keeps the promise the store route makes above — a target no route
-    // can serve costs the right-hand side nothing. Writing a `readonly`
-    // property is that refusal: `b.name = bump()` must report it without
-    // firing `bump()`.
-    if (fieldName !== undefined && receiver !== undefined) {
-      const refused = protocolPropertyWriteRefusal(ce, receiver, fieldName);
-      if (refused !== undefined) return refused;
-    }
-
-    // Now the value, because the value-fit check inside
-    // `protocolPropertyStore` must see the CONCRETE value. The static type
-    // of a raw RHS is often wider than the property's declared type
-    // (`10 * i` in a loop body types `number` against an `integer`
-    // property), and the false refusal it produced was DISCARDED in
-    // statement position — a silent no-op write, diverging from the
-    // compiled tier, which performs it.
-    const rhs = assignedValue(ce, yield op2);
-    if (!rhs.isValid) return rhs;
-    if (fieldName !== undefined && receiver !== undefined) {
-      const set = protocolPropertyStore(ce, receiver, fieldName, rhs, {
-        numericApproximation,
-      });
-      if (set !== undefined) return set;
-    }
-
-    // Every route has declined: the receiver did not evaluate to an
-    // object, or it did and no protocol property of that name applies to
-    // it. The target cannot be stored into, and that is the value of the
-    // statement — falling through would evaluate the `Field` and return
-    // `undefined`, swallowing the refusal entirely.
-    return fieldStoreRefusal(ce, op1, receiver);
-  }
 
   // Regular symbol assignment
   // The LHS is held RAW on purpose: it is a NAME, not a reference. Read
@@ -18972,6 +19007,19 @@ function canonicalCellAssign(
         ce._fn('ReplaceAt', [root, ...positions, value], { canonical: false }),
       ]);
   }
+  return ce._fn('Assign', [
+    canonicalCell(ce, root, positions),
+    value.canonical,
+  ]);
+}
+
+/** The canonical form of the cell `At(root, …positions)` that an assignment
+ * stores into. */
+function canonicalCell(
+  ce: ComputeEngine,
+  root: Expression,
+  positions: ReadonlyArray<Expression>
+): Expression {
   // The last position names one cell: a range or a list of indexes, which
   // a read takes, is `incompatible-type` here, as for a list variable.
   const ops = positions.map((p) => p.canonical);
@@ -18985,7 +19033,49 @@ function canonicalCellAssign(
     isSubtype(last.type.type, INDEXED_COLLECTION_SHAPE_TYPE)
   )
     ops[ops.length - 1] = ce.typeError('integer', last.type, last);
-  return ce._fn('Assign', [ce.function('At', [root, ...ops]), value.canonical]);
+  return ce.function('At', [root, ...ops]);
+}
+
+/**
+ * The pattern of a destructuring assignment with each leaf that is a cell or
+ * a field (`isStoredPlace()`) in the form that a single store gives it: a
+ * cell is a canonical `At`, also of a list variable, and a property target
+ * stays as written. The names stay raw symbols, and so does the `Tuple`. The
+ * result is the pattern itself when it has no cell, and the static error of
+ * a leaf that cannot be assigned.
+ */
+function canonicalAssignmentPattern(
+  ce: ComputeEngine,
+  pattern: Expression & FunctionInterface
+): Expression {
+  const ops: Expression[] = [];
+  for (const leaf of pattern.ops) {
+    let op = leaf;
+    if (isFunction(leaf, 'Tuple')) op = canonicalAssignmentPattern(ce, leaf);
+    else if (isFunction(leaf, 'At') && leaf.nops >= 2) {
+      const name = sym(leaf.op1);
+      if (
+        name !== undefined &&
+        name !== 'Nothing' &&
+        isInBodyOrBranch() &&
+        !isDeclaredForAssignment(ce, name) &&
+        !ce._isShadowedParameter(name)
+      )
+        return ce.error(['assignment-to-undeclared-variable', name]);
+      if (!leaf.isCanonical)
+        op = canonicalCell(ce, leaf.op1, leaf.ops.slice(1));
+    } else if (isFunction(leaf, 'Field') && !objectLayoutOwnsField(ce, leaf)) {
+      const verdict = fieldAssignmentVerdict(ce, leaf);
+      if (verdict !== undefined && verdict !== 'defer') return verdict;
+    }
+    if (op.operator === 'Error') return op;
+    ops.push(op);
+  }
+  if (ops.every((op, i) => op === pattern.ops[i])) return pattern;
+  return ce._fn('Tuple', ops, {
+    canonical: false,
+    metadata: { sourceOffsets: pattern.sourceOffsets },
+  });
 }
 
 /**
@@ -19016,30 +19106,255 @@ function* cellAssignSteps(
   numericApproximation: boolean | undefined,
   rootValue?: Expression
 ): OperandSteps<Expression | undefined> {
+  const cell = yield* cellSteps(ce, root, positions, rootValue);
+  if ('refused' in cell) return cell.refused;
+  if ('array' in cell)
+    return storeCell(
+      ce,
+      cell.array,
+      cell.index,
+      assignedValue(ce, yield value)
+    );
+  return yield* assignSteps(
+    ce,
+    root,
+    ce._fn('ReplaceAt', [root, ...cell.indexes, value]),
+    numericApproximation
+  );
+}
+
+/**
+ * The cell that `At(x, p1, …, pk)` names as the target of a store
+ * (`cellAssignSteps()`): `x` (`root`), then each position, are evaluated
+ * once. The result is the array and the index of the cell, the evaluated
+ * positions of an element of the list variable `x`, or the error of a target
+ * that cannot be stored into.
+ */
+function* cellSteps(
+  ce: ComputeEngine,
+  root: Expression,
+  positions: ReadonlyArray<Expression>,
+  rootValue?: Expression
+): OperandSteps<
+  | { array: Expression & ArrayInterface; index: Expression }
+  | { indexes: Expression[] }
+  | { refused: Expression }
+> {
   const k = positions.length;
   let base = rootValue ?? (yield root);
-  if (base.operator === 'Error') return base;
+  if (base.operator === 'Error') return { refused: base };
   let metArray = isMutableArray(base);
   const indexes: Expression[] = [];
   for (let j = 0; j < k; j++) {
     const index = yield positions[j];
-    if (index.operator === 'Error') return index;
+    if (index.operator === 'Error') return { refused: index };
     indexes.push(index);
     if (j === k - 1) break;
     base = yield ce._fn('At', [base, index]);
-    if (base.operator === 'Error') return base;
+    if (base.operator === 'Error') return { refused: base };
     if (isMutableArray(base)) metArray = true;
   }
-  if (isMutableArray(base))
-    return storeCell(ce, base, indexes[k - 1], assignedValue(ce, yield value));
-  if (isSymbol(root) && !metArray)
-    return yield* assignSteps(
-      ce,
-      root,
-      ce._fn('ReplaceAt', [root, ...indexes, value]),
-      numericApproximation
-    );
-  return immutableCellAssignmentError(ce, base);
+  if (isMutableArray(base)) return { array: base, index: indexes[k - 1] };
+  if (isSymbol(root) && !metArray) return { indexes };
+  return { refused: immutableCellAssignmentError(ce, base) };
+}
+
+/**
+ * A cell or a field that an assignment stores into, with its receiver and its
+ * positions evaluated. `refusal()` gives the error that `write()` would give
+ * for a value, when it can be known without a write; `undefined` otherwise.
+ * `written` holds the variables that earlier leaves of the pattern write, each
+ * with the fewest positions of such a write (0 for the name itself).
+ * `write()` stores a value and gives the value of the assignment. `list` is
+ * the variable of a list element, with the number of its positions.
+ */
+type AssignmentPlace = {
+  list?: { name: string; depth: number };
+  refusal: (
+    value: Expression,
+    written: ReadonlyMap<string, number>
+  ) => Expression | undefined;
+  write: (value: Expression) => Expression | undefined;
+};
+
+/** A resolved place, or the result of an assignment to a target that cannot
+ * be stored into: an error, or `undefined` when the assignment stays
+ * symbolic. */
+type ResolvedPlace =
+  { place: AssignmentPlace } | { refused: Expression | undefined };
+
+/**
+ * The place of `leaf`, a leaf of a destructuring assignment that is a cell or
+ * a field (`isStoredPlace()`). Its receiver and its positions are evaluated
+ * here, once, and nothing is written. An element of a list variable `x` is
+ * written as the assignment `x := ReplaceAt(x, …)`, with the list that `x`
+ * holds at the write, so `(x[1], x[2]) := (x[2], x[1])` changes both elements.
+ */
+function* placeSteps(
+  ce: ComputeEngine,
+  leaf: Expression,
+  numericApproximation: boolean | undefined
+): OperandSteps<ResolvedPlace> {
+  if (!isFunction(leaf, 'At'))
+    return yield* propertyPlace(ce, leaf, numericApproximation);
+  const root = leaf.ops[0];
+  const cell = yield* cellSteps(ce, root, leaf.ops.slice(1));
+  if ('refused' in cell) return cell;
+  if ('array' in cell) {
+    const { array, index } = cell;
+    return {
+      place: {
+        refusal: (v) => cellStoreRefusal(ce, array, index, v),
+        write: (v) => storeCell(ce, array, index, v),
+      },
+    };
+  }
+  const name = sym(root)!;
+  const replaced = (list: Expression, v: Expression): Expression =>
+    ce._fn('ReplaceAt', [list, ...cell.indexes, v]);
+  return {
+    place: {
+      list: { name, depth: cell.indexes.length },
+      refusal: (v, written) => {
+        const list = root.evaluate();
+        try {
+          // The value that the variable holds fits its type: this finds a
+          // constant and an imported name.
+          assertAssignable(ce, name, list);
+        } catch (e) {
+          if (isTypeCompatibilityError(e))
+            return typeCompatibilityErrorValue(ce, e);
+          throw e;
+        }
+        // In `(l, l[3]) := v` the element is one of the new list: its position
+        // is checked at the write. In `(m[1], m[1][3]) := v` the row can be a
+        // new one. A write with as many positions as this one changes no
+        // length, so the position in `(l[1], l[5]) := v` is checked here.
+        if ((written.get(name) ?? Infinity) < cell.indexes.length)
+          return undefined;
+        // The `ReplaceAt` is not evaluated, so the list is not copied: its
+        // positions are checked. `ReplaceAt` adds a key to a dictionary, so
+        // a key has no bounds to check.
+        if (isDictionary(list)) return undefined;
+        const refused = elementRebindingFailure(ce, name, replaced(list, v));
+        if (refused !== undefined) return refused;
+        // `l["a"]`, with `l` a list.
+        const [index] = cell.indexes;
+        return cell.indexes.length === 1 &&
+          (index.type.matches('string') || index.type.matches('boolean'))
+          ? ce.typeError('integer', index.type, index)
+          : undefined;
+      },
+      write: (v) =>
+        runOperandSteps(
+          assignSteps(ce, root, replaced(root, v), numericApproximation)
+        ),
+    },
+  };
+}
+
+/**
+ * The place of the property target `target`: `Field(base, name)` (`p.x`), or
+ * `ProtocolProperty(P, name, base)` (`p.(P.x)`), a store restricted to the
+ * protocol `P`.
+ *
+ * The receiver is evaluated exactly once, here, before the value of the
+ * assignment, and the same value is given to every route below: a receiver
+ * is an arbitrary expression and may carry effects (`nextItem().field = v`).
+ * Everything that can refuse the write without the value is asked here too,
+ * so a refused write costs the right-hand side nothing: `p.name = bump()` on
+ * a `readonly` property, or on a receiver that nothing can be stored into,
+ * never calls `bump()`.
+ */
+function* propertyPlace(
+  ce: ComputeEngine,
+  target: Expression,
+  numericApproximation: boolean | undefined
+): OperandSteps<ResolvedPlace> {
+  const invalidValue = (v: Expression): Expression | undefined =>
+    v.isValid ? undefined : v;
+
+  if (isFunction(target, 'ProtocolProperty')) {
+    const parts = qualifiedWriteOperands(target);
+    if (parts === undefined) return { refused: undefined };
+    const receiver = yield parts.base;
+    if (!receiver.isValid) return { refused: receiver };
+    const refused =
+      protocolNamedPropertyRefusal(ce, parts.protocol, parts.name) ??
+      protocolPropertyWriteRefusal(
+        ce,
+        receiver,
+        parts.name,
+        qualifiedProtocolRecord(ce, parts.protocol, parts.name)
+      );
+    if (refused !== undefined) return { refused };
+    return {
+      place: {
+        refusal: invalidValue,
+        // The write is the four-operand operator, applied to operands that
+        // are already evaluated. It owns every remaining verdict: a missing
+        // implementation, ambiguity, the value-fit check, and staying
+        // symbolic for a receiver whose value is not an object yet.
+        write: (v) =>
+          invalidValue(v) ??
+          ce
+            .function('ProtocolProperty', [
+              ce.string(parts.protocol),
+              ce.string(parts.name),
+              receiver,
+              v,
+            ])
+            .evaluate({ numericApproximation }),
+      },
+    };
+  }
+
+  if (!isFunction(target, 'Field')) return { refused: undefined };
+  const base = target.ops[0];
+  const receiver = base === undefined ? undefined : yield base;
+
+  // The property store comes first: an object's own stored fields are its
+  // layout's, and a name in the layout is a store even if some protocol also
+  // declares a property by that name.
+  const field = objectFieldStoreTarget(target, receiver);
+  if (field !== undefined)
+    return {
+      place: {
+        refusal: (v) => objectFieldRefusal(ce, field, v),
+        write: (v) => storeObjectField(ce, field, v),
+      },
+    };
+
+  // The computed property route: a name that the object's layout has no slot
+  // for, answered by a protocol's `set` accessor. When no protocol declares
+  // the name, or when the receiver is not an object, no route can serve the
+  // target, and that refusal is the value of the statement.
+  const name = isString(target.ops[1]) ? target.ops[1].string : undefined;
+  if (
+    name === undefined ||
+    receiver === undefined ||
+    protocolsWithProperty(ce, name).length === 0
+  )
+    return { refused: fieldStoreRefusal(ce, target, receiver) };
+  const refused = protocolPropertyWriteRefusal(ce, receiver, name);
+  if (refused !== undefined) return { refused };
+  if (!isObject(receiver))
+    return { refused: fieldStoreRefusal(ce, target, receiver) };
+  return {
+    place: {
+      refusal: invalidValue,
+      // `protocolPropertyStore()` checks that the concrete value fits: the
+      // static type of a raw right-hand side is often wider than the declared
+      // type of the property (`10 * i` in a loop body types `number` against
+      // an `integer` property).
+      write: (v) =>
+        invalidValue(v) ??
+        protocolPropertyStore(ce, receiver, name, v, {
+          numericApproximation,
+        }) ??
+        fieldStoreRefusal(ce, target, receiver),
+    },
+  };
 }
 
 /**
@@ -19054,6 +19369,30 @@ function storeCell(
   index: Expression,
   v: Expression
 ): Expression {
+  return cellIndexRefusal(ce, base, index, v) ?? base._store(index.re, v) ?? v;
+}
+
+/** The error that `storeCell()` gives for the same operands, or `undefined`
+ * when it stores the value. Nothing is written. */
+function cellStoreRefusal(
+  ce: ComputeEngine,
+  base: Expression & ArrayInterface,
+  index: Expression,
+  v: Expression
+): Expression | undefined {
+  return (
+    cellIndexRefusal(ce, base, index, v) ?? base._storeRefusal(index.re, v)
+  );
+}
+
+/** The error of a value that is an error, or of an index that is not a
+ * real number. */
+function cellIndexRefusal(
+  ce: ComputeEngine,
+  base: Expression & ArrayInterface,
+  index: Expression,
+  v: Expression
+): Expression | undefined {
   if (!v.isValid) return v;
   if (index.isCollection) return ce.typeError('integer', index.type, index);
   if (!isNumber(index) || index.im !== 0)
@@ -19064,7 +19403,7 @@ function storeCell(
         : `an index in 1..${base.count} or -${base.count}..-1`,
       index.toString(),
     ]);
-  return base._store(index.re, v) ?? v;
+  return undefined;
 }
 
 /**
@@ -19109,6 +19448,7 @@ function* declareSteps(
       })
     )
       return;
+    const restored: string[] = [];
     for (const [name, binding] of previous) {
       if (binding === undefined) {
         // The scope gets no binding of the name, but the reads of the
@@ -19119,9 +19459,16 @@ function* declareSteps(
         const hoisted = ce.context.lexicalScope.bindings.get(name);
         if (hoisted !== undefined) markRefusedDeclaration(hoisted);
         ce.context.lexicalScope.bindings.delete(name);
-      } else ce.context.lexicalScope.bindings.set(name, binding);
+      } else {
+        ce.context.lexicalScope.bindings.set(name, binding);
+        restored.push(name);
+      }
       forgetConstantDeclaration(ce, name, ce.context.lexicalScope);
     }
+    // A user function that reads a restored name gets back the result type
+    // that the earlier binding gives (`rederiveReadersOfRedeclared()`).
+    if (restored.length > 0)
+      rederiveReadersOfRedeclared(ce, restored, ce.context.lexicalScope);
   };
   try {
     const result = yield* declareValueSteps(ce, ops, () => {

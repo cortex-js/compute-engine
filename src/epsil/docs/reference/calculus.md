@@ -293,6 +293,8 @@ Limit(f, a) does not write the variable: it is the first, in sorted order (an up
 
 Use Evaluate to insert a value or ReleaseHold to splice a held formula.
 
+When the limit has no closed form in these names, and each of them that has a value has a number as its value, the limit is computed with these values.
+
 The point and direction are values in the enclosing scope.
 
 The variable is bound: it never takes the value assigned to a symbol of the same name.

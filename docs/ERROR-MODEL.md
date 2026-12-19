@@ -2105,13 +2105,19 @@ for a real number, as a symbol with no declared type does:
 applied. A later value outside the parameter type (`q := ("a", "b")`) is not
 checked in that result. At `record{x: integer}`, the call with `r` stays, and
 after `r := {x: 2}` it gives the value of the body (CE-2270). A record with a key
-that the parameter does not have is still refused. Unlike a tuple component, a
-record field of a wider declared type does not defer: `r: record{x: real}` at
-`record{x: integer}` is an `incompatible-type` error, where
-`q: tuple<real, real>` at `tuple<integer, integer>` stays. A dictionary value is
-not checked field by field, as a tuple value is checked component by component,
-so such a deferral would also admit the value `{x: 1.5}` and apply the body to
-it.
+that the parameter does not have is still refused. A record field of a wider
+declared type defers, as a tuple component does: `r: record{x: real}` at
+`record{x: integer}` stays, as `q: tuple<real, real>` at
+`tuple<integer, integer>` does, and after `r := {x: 1.5}` the call is an
+`incompatible-type` error. The call of a user function checks the fields of a
+dictionary value when it runs. A dictionary literal is read field by field: with
+`L = [1, 2]`, `h({a: L[1]})` at `record{a: real}` is admitted, as `L[1]` is at
+`real`, and `{a: "s"}` is refused at once (CE-3299). A record argument that
+has a field with no value waits, as a scalar argument does: with `y` declared
+`number`, `h({a: y})` at `record{a: integer}` stays. An argument whose type
+has an arm that is not a record (`real | record{x: real}`) is refused. A host
+operator does not check the fields when it runs, so it still refuses a field of
+a wider type.
 
 A symbol is a value of the type `symbol`, so at a parameter that admits `symbol`
 the body is applied to it: with `f` declared `(symbol) -> symbol` and assigned

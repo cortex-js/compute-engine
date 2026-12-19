@@ -53,6 +53,7 @@ import {
   namesReadByCalledFunctions,
   valueDefinitionOfOccurrence,
   withValueShield,
+  shieldedNumericValues,
   isOperatorDef,
   isValueDef,
   awaitedOperandOptions,
@@ -4418,7 +4419,9 @@ function integrateListIntegrand(
 ): Expression | undefined {
   // The integrand is a `List` value, or, for a function literal, its body
   // is typed as a list. Checking the type first means that an integrand that
-  // is not a list is not evaluated here. The result type can also be a union
+  // is not typed as a list is evaluated here only when its body reads a
+  // parameter of the running call that holds a list and has no effect (see
+  // below). The result type can also be a union
   // of a list and scalars or absence markers (`listIntegrandShape()`): a
   // restriction `If(c, e)` of a list `e` is typed `list<number>`,
   // and `Which(c, [y, 2y], True, 0)` is typed `integer | vector<2>`. Both
@@ -4433,8 +4436,23 @@ function integrateListIntegrand(
     // parameter that receives it whole (`f(x, E)` with `f := (t, a) ↦ t^2 +
     // a`) is typed `any` when the walk of its body gives no type. Its value
     // decides, as for a union.
+    // A body that reads a parameter of the running call that holds a list
+    // can be a list too, whatever its type: the type of the body was
+    // computed when the function was defined, and a parameter `p` read as
+    // `p·t` was then typed `number`. With `F := (x, p) ↦ ∫₀ˣ p·t dt + p`,
+    // `F(1, [10, 100])` reads `p` as `[10, 100]`. The body is evaluated to
+    // find out, and its value is not used when it is not a list
+    // (`Length(p)·t`), so a body with an effect (`p·t + Random()`) is not
+    // evaluated for it.
     const result = functionResult(integrand.type.type);
-    if (result !== 'any' && listIntegrandShape(result) === undefined)
+    if (
+      result !== 'any' &&
+      listIntegrandShape(result) === undefined &&
+      !(
+        readsParameterList(ce, integrand.op1) &&
+        isTransitivelyPure(integrand.op1)
+      )
+    )
       return undefined;
   } else return undefined;
 
@@ -11900,6 +11918,9 @@ volumes
         'assignment does not change the variable. A function name such as',
         'Sin still denotes its function. Other names in the formula are literal.',
         'Use Evaluate to insert a value or ReleaseHold to splice a held formula.',
+        'When the limit has no closed form in these names, and each of them',
+        'that has a value has a number as its value, the limit is computed',
+        'with these values.',
         'The point and direction are values in the enclosing scope.',
         'The variable is bound: it never takes the value assigned to a',
         'symbol of the same name.',
@@ -12044,7 +12065,36 @@ volumes
           )
             return undefined;
           const namesToKeep = isSymbol(operand) ? [] : formulaSymbols(formula);
-          const limitAt = (x: Expression): Expression | undefined =>
+          const variable = isFunction(operand, 'Function')
+            ? functionLiteralParameterName(operand.op2)
+            : undefined;
+          // The coefficients of the formula are symbols in the closed form, so
+          // their values are hidden. When there is no closed form in the
+          // symbols and each hidden coefficient has a number as its value,
+          // the limit is computed again with the values in place, on the
+          // symbolic and the numeric route: with `G(x) := lim_{t→∞} t/(t+x)`,
+          // `G(2)` is 1.
+          const values = shieldedNumericValues(
+            engine,
+            namesToKeep.filter((name) => name !== variable),
+            'formula'
+          );
+          const limitAt = (x: Expression): Expression | undefined => {
+            if (values === undefined)
+              return limitOf(operand, x, numericApproximation);
+            const closedForm = limitOf(operand, x, false);
+            if (closedForm !== undefined) return closedForm;
+            return limitOf(
+              operand.subs(Object.fromEntries(values)),
+              x,
+              numericApproximation
+            );
+          };
+          const limitOf = (
+            operand: Expression,
+            x: Expression,
+            numericRoute: boolean | undefined
+          ): Expression | undefined =>
             withValueShield(
               engine,
               namesToKeep,
@@ -12138,7 +12188,7 @@ volumes
                 // ladder interruptible: an unbudgeted compiled Sum/Product with a
                 // variable-dependent bound runs an arbitrarily long loop that no
                 // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
-                if (numericApproximation) {
+                if (numericRoute) {
                   return numericLimitValue(engine, f, x, dir, true);
                 }
                 return undefined;
@@ -12157,9 +12207,6 @@ volumes
           // whole list in place of the variable would give `NaN` for the
           // limit of `sin(x)/x` at the element 0 of `[0, 1]`.
           const points = listElements(x);
-          const variable = isFunction(operand, 'Function')
-            ? functionLiteralParameterName(operand.op2)
-            : undefined;
           if (points && variable && formula.has(variable)) {
             const error = readsLists
               ? listLengthError(engine, operand, points.length)

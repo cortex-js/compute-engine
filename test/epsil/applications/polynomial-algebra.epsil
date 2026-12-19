@@ -688,10 +688,7 @@ check(
 // The generators reduce to 0 modulo the basis: they lie in the ideal.
 check(
   "generators in ideal",
-  // workaround (CE-3462): listFrom, else the check computes the list twice
-  listFrom(
-    map(g => mlength(mdivide(mpolyOf(g), gbLex, lexGreater)[2]), smallGens)
-  ),
+  map(g => mlength(mdivide(mpolyOf(g), gbLex, lexGreater)[2]), smallGens),
   [0, 0],
 )
 

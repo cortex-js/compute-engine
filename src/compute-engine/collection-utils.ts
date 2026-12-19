@@ -422,9 +422,11 @@ export function listFiniteUncountedCollection(
 
 /**
  * The elements of `xs`, a comprehension whose count is not read
- * (`countIsApartFromWalk()`), listed by one walk, for a read that needs its
- * count: a position from the end, a mask. The list gives the count and the
- * elements of one evaluation of the domains.
+ * (`countIsApartFromWalk()`), or a collection whose count is read by a walk
+ * and that is not pure (`impureCountIsReadByWalk()`), listed by one walk, for
+ * a read that needs its count: a position from the end, a mask. The list
+ * gives the count and the elements of one evaluation of the domains, or of
+ * one application of the callbacks.
  *
  * The answer is `undefined`, and the read stays unevaluated, when the
  * elements of `xs` cannot be enumerated (a domain whose form does not show
@@ -445,7 +447,12 @@ export function listImpureComprehension(
  * (`countIsApartFromWalk()`), at the positive `positions`, read by one walk,
  * for a gather of several positions. The gather reads all its positions from
  * the elements of one evaluation of the domains. The walk stops at the
- * largest position, and keeps only the elements at `positions`.
+ * largest position, and keeps only the elements at `positions`. A collection
+ * whose count is read by a walk and that is not pure
+ * (`impureCountIsReadByWalk()`) is read the same way, also at one position,
+ * because the count that would prove a miss is a second walk.
+ *
+ * `onElement` is called with each element of the walk, in order.
  *
  * A position that is not in the answer is outside `xs`: the walk ended
  * before it, and the elements of `xs` can be enumerated, so the walk gave
@@ -456,7 +463,8 @@ export function listImpureComprehension(
  */
 export function impureComprehensionElementsAt(
   xs: Expression,
-  positions: ReadonlySet<number>
+  positions: ReadonlySet<number>,
+  onElement?: (x: Expression) => void
 ): Map<number, Expression> | undefined {
   let last = 0;
   for (const k of positions) if (k > last) last = k;
@@ -467,6 +475,7 @@ export function impureComprehensionElementsAt(
     if (last > 0)
       for (const x of xs.each()) {
         i += 1;
+        onElement?.(x);
         if (positions.has(i)) found.set(i, x);
         if (i >= last) break;
       }

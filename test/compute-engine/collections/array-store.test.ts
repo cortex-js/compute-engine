@@ -356,7 +356,11 @@ m[2][1] += 9
 let L = [[1, 2], [3, 4]]
 L[2][1] += 9
 [listFrom(m[2]), L]`).json
-    ).toEqual(['List', ['List', 12, 4], ['List', ['List', 1, 2], ['List', 12, 4]]]);
+    ).toEqual([
+      'List',
+      ['List', 12, 4],
+      ['List', ['List', 1, 2], ['List', 12, 4]],
+    ]);
   });
 
   test('the effect of AddTo of a cell of an array is state', () => {
@@ -468,7 +472,11 @@ describe('A NAME WHOSE TYPE CANNOT BE AN ARRAY', () => {
       'd',
       [
         'ReplaceAt',
-        ['Error', ['ErrorCode', "'incompatible-type'", "'dictionary'", "'integer'"], 'd'],
+        [
+          'Error',
+          ['ErrorCode', "'incompatible-type'", "'dictionary'", "'integer'"],
+          'd',
+        ],
         "'x'",
         5,
       ],
@@ -618,5 +626,54 @@ function bump() scope { calls = calls + 1; 1 }`);
     expect(errorCode(r)).toBeUndefined();
     expect(ce.box('calls').evaluate().re).toBe(1);
     expect(ce.box(['At', 'L', 1, 1]).evaluate().re).toBe(2);
+  });
+});
+
+describe('A CELL OF A COMPOSITE TYPE WITH RANGED COMPONENTS (CE-3229)', () => {
+  const programOf = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    return { value, diagnostics };
+  };
+
+  test('a tuple, a list and a record in the range are cells', () => {
+    const a = programOf(
+      'arrayFrom([(1, 2)], "tuple<integer<0..9>, integer>")'
+    ).value;
+    expect(isMutableArray(a)).toBe(true);
+    expect(a.type.toString()).toBe('array<tuple<integer<0..9>, integer>>');
+    expect(a.toString()).toBe(
+      'arrayFrom([(1, 2)], "tuple<integer<0..9>, integer>")'
+    );
+    expect(
+      isMutableArray(
+        programOf('arrayFrom([[1, 2]], "list<integer<0..9>>")').value
+      )
+    ).toBe(true);
+    expect(
+      isMutableArray(
+        programOf(`type alias q = record{a: integer<0..9>}
+arrayFrom([{a: 1}], "q")`).value
+      )
+    ).toBe(true);
+  });
+
+  test('a component out of the range is refused', () => {
+    for (const source of [
+      'arrayFrom([(10, 2)], "tuple<integer<0..9>, integer>")',
+      'arrayFrom([[1, 20]], "list<integer<0..9>>")',
+      'type alias q = record{a: integer<0..9>}\narrayFrom([{a: 10}], "q")',
+    ])
+      expect(errorCode(programOf(source).value)).toBe('incompatible-type');
+  });
+
+  test('a store checks the components', () => {
+    const declared =
+      'let a = arrayFrom([(1, 2)], "tuple<integer<0..9>, integer>")\n';
+    expect(programOf(`${declared}a[1] = (3, 4)\na[1]`).value.toString()).toBe(
+      '(3, 4)'
+    );
+    const refused = programOf(`${declared}a[1] = (30, 4)\na[1]`);
+    expect(refused.value.toString()).toBe('(1, 2)');
+    expect(refused.diagnostics).toHaveLength(1);
   });
 });

@@ -428,3 +428,119 @@ describe('a sum with a product of two radicals that has no exact value', () => {
     expect(v.N().re).toBeCloseTo(Math.sqrt(1009 * 1013) + 1, 9);
   });
 });
+
+// The `mul()` method and the matrix kernels keep the product of two exact
+// numbers that has no exact value, as the `Multiply` operator does (CE-3435).
+describe('the mul() method with a product of two radicals that has no exact value', () => {
+  test('the witness: √1009.mul(√1013) and a dot product', () => {
+    const engine = new ComputeEngine();
+    const v = engine.parse('\\sqrt{1009}').mul(engine.parse('\\sqrt{1013}'));
+    expect(v.toString()).toBe('sqrt(1009) * sqrt(1013)');
+    expect(v.isSame(engine.parse('\\sqrt{1009}\\sqrt{1013}').evaluate())).toBe(
+      true
+    );
+    const dot = engine
+      .box(['Dot', ['List', ['Sqrt', 1009], 1], ['List', ['Sqrt', 1013], 1]])
+      .evaluate();
+    expect(dot.toString()).toBe('1 + sqrt(1009) * sqrt(1013)');
+    expect(dot.N().re).toBeCloseTo(Math.sqrt(1009 * 1013) + 1, 9);
+  });
+
+  test('a product with an exact value, or with a float, is a number', () => {
+    const root = (n: number) => ce.box(['Sqrt', n]);
+    expect(root(1009).mul(root(1009)).json).toBe(1009);
+    expect(root(2).mul(root(3)).json).toEqual(['Sqrt', 6]);
+    const f = root(1009).mul(ce.number(1.5));
+    expect(f.isNumberLiteral).toBe(true);
+    expect(f.re).toBeCloseTo(1.5 * Math.sqrt(1009), 9);
+  });
+
+  test('a non-finite product is a number, in both orders', () => {
+    // At machine precision, `10^{400}+1` is `+∞`, and `(10^{400}+1)i` is
+    // complex infinity.
+    const engine = new ComputeEngine({ precision: 'machine' });
+    const i = engine.box(['Complex', 0, 1]);
+    const inf = engine.parse('10^{400}+1').N();
+    expect(i.mul(inf).json).toBe('ComplexInfinity');
+    expect(inf.mul(i).json).toBe('ComplexInfinity');
+  });
+
+  test('a product of finite factors whose float overflows stays a product', () => {
+    const engine = new ComputeEngine({ precision: 'machine' });
+    const a = engine.box(['Multiply', ['Power', 10, 200], ['Sqrt', 1009]]);
+    const b = engine.box(['Multiply', ['Power', 10, 200], ['Sqrt', 1013]]);
+    const p = a.evaluate().mul(b.evaluate());
+    expect(p.operator).toBe('Multiply');
+  });
+
+  test('a numeric value as the factor', () => {
+    const v = ce.box(['Sqrt', 1009]).mul(ce._numericValue({ radical: 1013 }));
+    expect(v.toString()).toBe('sqrt(1009) * sqrt(1013)');
+  });
+
+  test('a user function named Multiply is not called', () => {
+    const engine = new ComputeEngine();
+    const a = engine.parse('\\sqrt{1009}');
+    const b = engine.parse('\\sqrt{1013}');
+    engine.assign('Multiply', engine.parse('(a, b) \\mapsto a + b'));
+    expect(a.mul(b).N().re).toBeCloseTo(Math.sqrt(1009 * 1013), 9);
+  });
+
+  test('the determinant of a matrix with two radicands stays exact', () => {
+    const m = [
+      'List',
+      ['List', ['Sqrt', 1009], 1],
+      ['List', 1, ['Sqrt', 1013]],
+    ] as const;
+    const det = ce.box(['Determinant', m]).evaluate();
+    expect(det.toString()).toBe('-1 + sqrt(1009) * sqrt(1013)');
+  });
+
+  test('a matrix with many radicands is computed numerically', () => {
+    // A product of cells is a sum of up to 2^k products of the k roots: the
+    // kernels compute two such roots as a float.
+    const k = 3;
+    const m = [
+      'List',
+      ...Array.from({ length: k }, (_, i) => [
+        'List',
+        ...Array.from({ length: k }, (_, j) => ['Sqrt', 1009 + i * k + j]),
+      ]),
+    ];
+    const det = ce.box(['Determinant', m]).evaluate();
+    expect(det.isNumberLiteral).toBe(true);
+    expect(det.isExact).toBe(false);
+  });
+
+  test('a matrix product with two radicands stays exact', () => {
+    const m = [
+      'List',
+      ['List', ['Sqrt', 1009], 1],
+      ['List', 1, ['Sqrt', 1013]],
+    ] as const;
+    const p = ce.box(['MatrixMultiply', m, m]).evaluate();
+    expect(p.toString()).not.toContain('.');
+    expect(p.N().toString()).toBe(
+      ce.box(['MatrixMultiply', m, m]).N().toString()
+    );
+  });
+
+  test('a power of a matrix with many radicands keeps no product of roots', () => {
+    // Exact products of the cells grew at each step of the power: the 8th
+    // power took about 100 s. The square shows the products that it computes:
+    // a product of two roots with an exact value (`√1009·√1011`) stays
+    // exact, and one with no exact value is a float.
+    const k = 4;
+    const m = [
+      'List',
+      ...Array.from({ length: k }, (_, i) => [
+        'List',
+        ...Array.from({ length: k }, (_, j) => ['Sqrt', 1009 + i * k + j]),
+      ]),
+    ];
+    const p = ce.box(['MatrixPower', m, 2]).evaluate();
+    const json = JSON.stringify(p.json);
+    expect(json).toContain('"num"');
+    expect(json).not.toMatch(/\["Sqrt",\d+\],\["Sqrt",\d+\]/);
+  });
+});

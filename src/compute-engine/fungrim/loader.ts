@@ -347,7 +347,8 @@ export function boxCompiledRule(
 // match a `Divide` or `Root` expression (via synthetic nodes rebuilt from
 // the expression's own operands plus the literals 1/-1), and a `Subtract`
 // pattern can match an `Add` expression. `Divide`, `Power` and `Subtract`
-// are therefore never required; every other named head and every
+// are therefore never required, nor is a `Negate` that gives the sign of a
+// term of a sum pattern (`requiredFeatures()`); every other named head and every
 // named symbol of the pattern must literally occur in a matching expression.
 // Number/string literals are never required (rational decomposition can
 // split them). Wildcards (`_…`) impose no requirement.
@@ -432,10 +433,16 @@ function featuresOf(expr: Expression): ReadonlySet<string> {
 }
 
 /** The features (named heads/symbols) that must appear somewhere in any
- *  expression the pattern can match with `useVariations: false`. */
+ *  expression the pattern can match with `useVariations: false`.
+ *
+ *  A sum or a difference pattern is matched as a sum of signed terms
+ *  (`matchSignedSum()` in match.ts): a `Negate`, `Add` or `Subtract` that
+ *  only gives the sign of a term (`_a - _b`, canonical `Add(_a, Negate(_b))`)
+ *  matches a term with a negative coefficient (`-2y`), so it is not
+ *  required. */
 function requiredFeatures(pattern: Expression): ReadonlyArray<string> {
   const out = new Set<string>();
-  const walk = (p: Expression): void => {
+  const walk = (p: Expression, signedTerm: boolean): void => {
     const sym = (p as { symbol?: string }).symbol;
     if (sym !== undefined) {
       if (!sym.startsWith('_')) out.add(FEATURE_SYM_PREFIX + sym);
@@ -444,11 +451,17 @@ function requiredFeatures(pattern: Expression): ReadonlyArray<string> {
     const ops = (p as { ops?: ReadonlyArray<Expression> }).ops;
     if (ops === undefined) return; // number/string literal: not required
     const op = p.operator;
-    if (!op.startsWith('_') && !CROSS_HEAD_PATTERN_OPS.has(op))
+    const sign = op === 'Add' || op === 'Subtract' || op === 'Negate';
+    if (
+      !op.startsWith('_') &&
+      !CROSS_HEAD_PATTERN_OPS.has(op) &&
+      !(signedTerm && sign)
+    )
       out.add(FEATURE_OP_PREFIX + op);
-    for (const x of ops) walk(x);
+    const inSum = op === 'Add' || op === 'Subtract' || (signedTerm && sign);
+    for (const x of ops) walk(x, inSum);
   };
-  walk(pattern);
+  walk(pattern, false);
   return [...out];
 }
 

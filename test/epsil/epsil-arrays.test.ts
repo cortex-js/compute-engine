@@ -358,9 +358,7 @@ let savedPixel = img[2]
 (img[2].g, img[2][2], savedPixel.g, img[3].g)`)
   ).toBe('(8, 8, 8, NaN)');
   const saved = ce.box('savedPixel').evaluate({ materialization: true });
-  expect(
-    ce.function('Field', [saved, ce.string('g')]).evaluate().json
-  ).toBe(8);
+  expect(ce.function('Field', [saved, ce.string('g')]).evaluate().json).toBe(8);
 });
 
 test('equal bytes can have different field layouts in the same evaluation', () => {
@@ -490,6 +488,289 @@ w[1][2] = 5`)
   });
 });
 
+// A cell and a field are leaves of a destructuring assignment. Each leaf is
+// written, and labelled, as the single store to it.
+describe('CE-3140: CELLS AND FIELDS IN A DESTRUCTURING ASSIGNMENT', () => {
+  test('a swap of two cells of an array that an object holds', () => {
+    expect(
+      show(`type Box = object{cells: array<number>}
+function swap12(b: Box) {
+  (b.cells[1], b.cells[2]) := (b.cells[2], b.cells[1])
+}
+let b = Box(cells: arrayFrom([1, 2], "number"))
+swap12(b)
+listFrom(b.cells)`)
+    ).toBe('[2,1]');
+    expect(ce.box('swap12').type.toString()).toContain('state');
+    expect(ce.box('swap12').type.toString()).not.toContain('scope');
+  });
+
+  test.each([
+    [
+      'two cells of an array',
+      `let a = arrayFrom([1, 2, 3], "number")
+(a[1], a[2]) := (a[2], a[1])
+listFrom(a)`,
+      '[2,1,3]',
+    ],
+    [
+      'two elements of a list',
+      `let a = [1, 2, 3]
+(a[1], a[2]) := (a[2], a[1])
+a`,
+      '[2,1,3]',
+    ],
+    [
+      'two fields of an object',
+      `type P = object{x: number, y: number}
+let p = P(x: 1, y: 2)
+(p.x, p.y) := (p.y, p.x)
+(p.x, p.y)`,
+      '(2, 1)',
+    ],
+    [
+      'the cell at the old index',
+      `let a = [1, 2, 3]
+let i = 1
+(i, a[i]) := (2, 5)
+(i, a)`,
+      '(2, [5,2,3])',
+    ],
+    [
+      'the list from before the write',
+      `let l = [1, 2, 3]
+let y = [0]
+(l[1], y) := (5, l)
+(l, y)`,
+      '([5,2,3], [1,2,3])',
+    ],
+    [
+      'nested patterns and a skipped position',
+      `let l = [1, 2, 3]
+let n = 0
+let a = arrayFrom([1, 2, 3], "number")
+((l[1], _), (n, a[-1])) := ((9, 8), (7, 6))
+(l, n, listFrom(a))`,
+      '([9,2,3], 7, [1,2,6])',
+    ],
+    [
+      'the two spellings of a cell of two positions',
+      `let m = [[1, 2], [3, 4]]
+(m[1][2], m[2, 1]) := (m[2][1], m[1][2])
+m`,
+      '[[1,3],[2,4]]',
+    ],
+    [
+      'an entry of a dictionary',
+      `let d = {a: 1, b: 2}
+let n = 0
+(d["a"], n) := (3, 4)
+(d["a"], d["b"], n)`,
+      '(3, 2, 4)',
+    ],
+    [
+      'the positions, the right side, then the writes',
+      `let log = arrayFrom([0, 0, 0, 0], "number")
+let c = 0
+function t(k) scope state { c += 1; log[c] = k; k }
+let a = arrayFrom([1, 2, 3], "number")
+(a[t(1)], a[t(2)]) := (t(3), t(4))
+(listFrom(log), listFrom(a))`,
+      '([1,2,3,4], [3,4,3])',
+    ],
+    [
+      'a list that the right side grows',
+      `let l = [1, 2]
+function g() scope { l = [1, 2, 3, 4]; (7, 8) }
+(l[1], l[2]) := g()
+l`,
+      '[7,8,3,4]',
+    ],
+    [
+      'an untyped parameter: an array is changed, a list is copied',
+      `function sw(a, i, j) { (a[i], a[j]) := (a[j], a[i]); a }
+let x = arrayFrom([1, 2, 3])
+let l = [4, 5, 6]
+sw(x, 1, 3)
+(listFrom(x), sw(l, 1, 2), l)`,
+      '([3,2,1], [5,4,6], [4,5,6])',
+    ],
+    [
+      'two cells of two positions of an untyped parameter',
+      `function sw(m) { (m[1][1], m[2][1]) := (m[2][1], m[1][1]); m }
+sw([[1, 2], [3, 4]])`,
+      '[[3,2],[1,4]]',
+    ],
+    [
+      'two rows of an untyped parameter that the body also indexes',
+      `function sw(m) { if m[1][1] > m[2][1] { (m[1], m[2]) := (m[2], m[1]) }; m }
+sw([[3, 2], [1, 4]])`,
+      '[[1,4],[3,2]]',
+    ],
+    [
+      'an element of the list that an earlier position assigns',
+      `let l: list<number> = [1, 2]
+(l, l[3]) := ([1, 2, 3], 9)
+l`,
+      '[1,2,9]',
+    ],
+    [
+      'an element of the row that an earlier position replaces',
+      `let m: list<list<number>> = [[1, 2]]
+(m[1], m[1][3]) := ([1, 2, 3], 9)
+m`,
+      '[[1,2,9]]',
+    ],
+  ])('%s', (_label, source, expected) => {
+    expect(show(source)).toBe(expected);
+  });
+
+  test.each([
+    [
+      'an index out of range',
+      `let a = arrayFrom([1, 2], "number")
+let n = 0
+(n, a[5]) := (1, 2)
+(n, listFrom(a))`,
+      'out-of-range',
+      '(0, [1,2])',
+    ],
+    [
+      'a value that a field refuses',
+      `type P = object{x: number, y: number}
+let p = P(x: 1, y: 2)
+let n = 0
+(p.x, n, p.y) := (5, 6, "bad")
+(p.x, n, p.y)`,
+      'incompatible-type',
+      '(1, 0, 2)',
+    ],
+    [
+      'a tuple of another length',
+      `let a = arrayFrom([1, 2], "number")
+(a[1], a[2]) := (1, 2, 3)
+listFrom(a)`,
+      'incompatible-type',
+      '[1,2]',
+    ],
+    [
+      'a field of a record',
+      `let r = {x: 1, y: 2}
+let n = 0
+(n, r.y) := (3, 4)
+(n, r.x, r.y)`,
+      'immutable-value-assignment',
+      '(0, 1, 2)',
+    ],
+    [
+      'an index out of range after an element of the same list',
+      `let l = [1, 2]
+(l[1], l[5]) := (3, 4)
+l`,
+      'out-of-range',
+      '[1,2]',
+    ],
+    [
+      'an index out of range in another row',
+      `let m = [[1, 2], [3, 4]]
+(m[1][1], m[2][3]) := (9, 8)
+m`,
+      'out-of-range',
+      '[[1,2],[3,4]]',
+    ],
+    [
+      'a string index of a list',
+      `let l = [1, 2]
+let n = 0
+(n, l["a"]) := (3, 4)
+(n, l)`,
+      'incompatible-type',
+      '(0, [1,2])',
+    ],
+  ])('%s writes nothing', (_label, source, code, expected) => {
+    const result = executeEpsil(ce, source);
+    expect(result.diagnostics.map((d) => d.message[3])).toEqual([code]);
+    expect(epsilValueText(result.value)).toBe(expected);
+  });
+
+  test('a name that no scope declares is refused', () => {
+    expect(codes('(zz[1], zz[2]) := (1, 2)')).toEqual([
+      'assignment-to-undeclared-variable',
+    ]);
+    expect(codes('function f() { (zz[1], zz[2]) := (1, 2) }')).toEqual([
+      'assignment-to-undeclared-variable',
+    ]);
+  });
+
+  test('a write of a constant list is reported once, a constant array is not', () => {
+    expect(codes('const l = [1, 2]\n(l[1], l[2]) := (3, 4)')).toEqual([
+      'constant-assignment',
+    ]);
+    expect(
+      codes('const a = arrayFrom([1, 2])\n(a[1], a[2]) := (3, 4)')
+    ).toEqual([]);
+  });
+
+  test('the effects of each leaf, as for the single store', () => {
+    // The specifiers with which a function of the body `body` is accepted.
+    const accepted = (body: string) =>
+      ['pure', 'scope', 'state', 'scope state'].filter(
+        (specifier) =>
+          executeEpsil(
+            new ComputeEngine(),
+            `type P = object{x: number}
+let l = [1, 2]
+function f(a: array<number>, v: list<number>, p: P) ${specifier} { ${body} }`
+          ).diagnostics.length === 0
+      );
+    const state = ['state', 'scope state'];
+    expect(accepted('(a[1], a[2]) := (a[2], a[1])')).toEqual(state);
+    expect(accepted('(p.x, _) := (1, 2)')).toEqual(state);
+    expect(accepted('(v[1], v[2]) := (v[2], v[1])')).toContain('pure');
+    expect(accepted('(l[1], a[2]) := (1, 2)')).toEqual(['scope state']);
+  });
+
+  test('the receiver of a field adds its effects', () => {
+    const program = (store: string) =>
+      `type P = object{x: number}
+let c = 0
+let p = P(x: 1)
+let n = 0
+function g() scope { c += 1; p }
+function h() state { ${store} }
+h()
+c`;
+    for (const store of ['g().x := 3', '(g().x, _) := (3, 4)']) {
+      const result = executeEpsil(new ComputeEngine(), program(store));
+      expect(result.diagnostics.length).toBeGreaterThan(0);
+      expect(epsilValueText(result.value)).toBe('0');
+    }
+  });
+
+  test('a write in a parallel for is refused', () => {
+    expect(
+      codes(`let a = arrayFrom([1, 2], "number")
+let s = 0
+parallel for i in 1..2 { (a[i], s) := (1, 2) }`)
+    ).toEqual(['parallel-outer-write', 'parallel-outer-write']);
+  });
+
+  test('the parsed form, and a pattern of a let', () => {
+    expect(parsed('(m[1][2], (p.x, _)) := v')).toEqual([
+      [
+        'Assign',
+        ['Tuple', ['At', 'm', 1, 2], ['Tuple', ['Field', 'p', "'x'"], '_']],
+        'v',
+      ],
+      [],
+    ]);
+    expect(parsed('(d["a"]["b"], n) := (3, 4)')[1]).toEqual([
+      'assignment-to-list-element',
+    ]);
+    expect(parsed('let (a[1], b) = (1, 2)')[1]).not.toEqual([]);
+  });
+});
+
 describe('THE EXAMPLES OF THE DOCUMENTATION', () => {
   test('the sieve of Eratosthenes', () => {
     expect(
@@ -603,12 +884,18 @@ describe('A CALL OF A FUNCTION THAT STORES TO A CELL', () => {
   const grid = 'let a = arrayFrom(repeat(0, 25), "integer<0..1>")';
 
   test.each([
-    ['a function of no argument', `${grid}\nfunction z() { a[2] = 1 }\n${literal}`],
+    [
+      'a function of no argument',
+      `${grid}\nfunction z() { a[2] = 1 }\n${literal}`,
+    ],
     [
       'a function of one argument',
       `${grid}\nfunction z(k: integer) { a[k] = 1 }\nlet t = (u: real) => do { z(2); 1 }`,
     ],
-    ['a compound assignment', `${grid}\nfunction z() { a[2] += 1 }\n${literal}`],
+    [
+      'a compound assignment',
+      `${grid}\nfunction z() { a[2] += 1 }\n${literal}`,
+    ],
     [
       'an array of no cell type operand',
       `let a = arrayFrom(repeat(0, 3))\nfunction z() { a[2] = 1 }\n${literal}`,

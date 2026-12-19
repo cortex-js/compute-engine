@@ -726,8 +726,32 @@ smallest("pear", "fig")
 
 Multiple protocols are an *and*, joined with `&`:
 `where T is Comparable & Hashable`. A call whose solved type does not
-conform is rejected — `smallest(True, False)` above reports
-`protocol-constraint-unsatisfied`, naming the protocol and the type.
+conform, and has no subtype that conforms, is rejected —
+`smallest(True, False)` above reports `protocol-constraint-unsatisfied`,
+naming the protocol and the type.
+
+A type that does not conform but has a subtype that does is accepted, and the
+values decide when the call runs. The type of a `let` variable is
+[widened](/epsil/declarations/), so `x` below is a `number`, and only
+`integer` conforms:
+
+```epsil-live
+protocol Ordered { function compare(self: Self, other: Self) -> integer }
+type integer is Ordered {
+  function compare(self, other: integer) -> integer { self - other }
+}
+function smaller(a: T, b: T) -> T where T is Ordered {
+  a if compare(a, b) < 0 else b
+}
+
+let x = 7
+smaller(x, 3)
+// ➔ 3
+```
+
+With `let x = 7.5`, the call `compare(a, b)` in the body finds no
+implementation and reports `protocol-implementation-missing`. A function that
+calls no member of the protocol does not report such a value.
 
 A protocol name is **not a type**: `function sort(xs: list<Comparable>)`
 is `protocol-in-type-position`, and the diagnostic shows the constrained

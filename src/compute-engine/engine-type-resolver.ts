@@ -7,7 +7,11 @@ import type {
 } from '../common/type/types.js';
 import { isSubtype } from '../common/type/subtype.js';
 import { TypeVariableError } from '../common/type/instantiate.js';
-import { conditionalTargetInstance } from '../common/type/conditional-conformance.js';
+import {
+  conditionalTargetInstance,
+  conditionalTargetMayApply,
+  targetMayFit,
+} from '../common/type/conditional-conformance.js';
 import { typeToDedupKey } from '../common/type/serialize.js';
 import {
   enterRecord,
@@ -348,6 +352,42 @@ export function createTypeResolver(host: TypeResolverHost): TypeResolver {
     }
   };
 
+  /**
+   * Whether `type` conforms, or a declared conformer is a subtype of it
+   * ({@link TypeResolver.mayConform}). The edges are the ones that
+   * `conformsTo` reads, with the same guard against a question that asks
+   * itself again. Unbound, as `conformsTo` is.
+   */
+  const mayConform = (type: Type, protocol: string): boolean => {
+    if (conformsTo(type, protocol)) return true;
+    const registry = host._protocolRegistry;
+    if (registry === undefined) return false;
+    const record = recordOfKey(registry, protocol) as
+      ProtocolRecord | undefined;
+    if (record === undefined) return false;
+    const key = `may ${typeToDedupKey(type)} ${recordKey(record)}`;
+    if (inFlight.has(key)) return false;
+    inFlight.add(key);
+    try {
+      return someProtocolEdge(
+        record,
+        host as Parameters<typeof someProtocolEdge>[1],
+        (edge) =>
+          edge.where === undefined
+            ? targetMayFit(edge.target, type)
+            : conditionalTargetMayApply(
+                edge.target,
+                edge.where,
+                type,
+                conformsTo,
+                mayConform
+              )
+      );
+    } finally {
+      inFlight.delete(key);
+    }
+  };
+
   return {
     // The record views too (an imported type, `bindRecordView()`).
     get names() {
@@ -424,6 +464,8 @@ export function createTypeResolver(host: TypeResolverHost): TypeResolver {
     },
 
     conformsTo,
+
+    mayConform,
 
     protocolKey(name: string) {
       // The table of resolved names first, as for a type name: stored text

@@ -10,7 +10,11 @@ import {
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
-import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFunction,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { canonicalBranch } from '../statement-position.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import type {
@@ -1125,7 +1129,7 @@ function boxFunctionInternal(
       )
         return first.isPure
           ? first.mul(ce.I)
-          : ce.function('Multiply', [first, ce.I]);
+          : libraryFunction(ce, 'Multiply', [first, ce.I]);
 
       const checked = components.map((op) =>
         op.isValid &&
@@ -1154,7 +1158,7 @@ function boxFunctionInternal(
       )
         return ce.function('Add', [
           real,
-          ce.function('Multiply', [imaginary, ce.I]),
+          libraryFunction(ce, 'Multiply', [imaginary, ce.I]),
         ]);
 
       ops = [real, imaginary];
@@ -6687,21 +6691,28 @@ function fromNumericValue(ce: ComputeEngine, value: NumericValue): Expression {
       terms.push(ce.number(exactValue.rational));
     } else {
       const rational = exactValue.rational;
-      // At least a radical, maybe a rational as well.
-      const radical = ce.function('Sqrt', [ce.number(exactValue.radical)]);
+      // At least a radical, maybe a rational as well. The value is a
+      // number, so each call is a call of the library operator, also in a
+      // scope where a user function shadows its name (`libraryFunction()`).
+      const radical = libraryFunction(ce, 'Sqrt', [
+        ce.number(exactValue.radical),
+      ]);
       if (isOne(rational)) terms.push(radical);
       else {
         const [n, d] = rational;
         if (d === 1) {
           if (n === 1) terms.push(radical);
-          else terms.push(ce.function('Multiply', [ce.number(n), radical]));
-        } else {
-          if (n === 1)
-            terms.push(ce.function('Divide', [radical, ce.number(d)]));
           else
             terms.push(
-              ce.function('Divide', [
-                ce.function('Multiply', [ce.number(n), radical]),
+              libraryFunction(ce, 'Multiply', [ce.number(n), radical])
+            );
+        } else {
+          if (n === 1)
+            terms.push(libraryFunction(ce, 'Divide', [radical, ce.number(d)]));
+          else
+            terms.push(
+              libraryFunction(ce, 'Divide', [
+                libraryFunction(ce, 'Multiply', [ce.number(n), radical]),
                 ce.number(d),
               ])
             );

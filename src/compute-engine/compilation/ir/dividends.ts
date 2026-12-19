@@ -262,14 +262,151 @@ const join = (rs: readonly Range[]): Range => hull(rs.flat());
  * the code computes.
  */
 export function dropDividendChecks(p: Program): void {
-  const checked: (Instr & { k: 'op' })[] = [];
-  /** The range of a parameter of a region, from what gives its value. */
-  const params = new Map<V, () => Range>();
+  const checked = operations(p, (op) => op in UNCHECKED_DIVIDEND);
+  if (checked.length === 0) return;
+  const { rangeOf } = rangeAnalysis(p);
+  for (const i of checked)
+    if (isSafe(rangeOf(i.args[0]))) i.op = UNCHECKED_DIVIDEND[i.op];
+}
+
+/** The operation with no test of each test of a value for integer cells. */
+const UNCHECKED_CELL: Readonly<Record<string, string>> = {
+  'arr.set.int.chk': 'arr.set.int',
+  'arr.set.int.chk.r': 'arr.set.int.r',
+  'icell': 'icell.ok',
+};
+
+/** The operations whose value is finite when each operand is finite and the
+ *  range of the value is (the sum of two values of a finite range can still
+ *  round to ±∞). */
+const FINITE_ON_FINITE = new Set([
+  ...['add', 'sub', 'mul', 'neg', 'abs', 'min', 'max'],
+  ...['floor', 'ceil', 'trunc', 'round', 'sign'],
+]);
+
+/**
+ * Removes the test of the value of each store in integer cells
+ * (`arr.set.int.chk`; `icell` of a byte of a tuple cell) where the program
+ * proves the value finite, through no cycle. The sources are a finite
+ * constant, the index of a loop whose start is finite, the index of a build,
+ * a length, an input of a declared real type (`integer` and `real` exclude
+ * ±∞), a parameter of the entry on the lane `integer`, `boole` and `icell`.
+ * An operation is one of `FINITE_ON_FINITE`, or a quotient or a remainder by
+ * a constant that is not 0, of finite operands, and its range
+ * (`rangeAnalysis()`) is finite. A read of a cell or of an element can be
+ * NaN (an index that names no cell), and so can a remainder whose dividend
+ * the double lost (`safemod`).
+ */
+export function dropCellChecks(p: Program): void {
+  const checked = operations(p, (op) => op in UNCHECKED_CELL);
+  if (checked.length === 0) return;
+  const { rangeOf, def, finiteParams } = rangeAnalysis(p);
+  const known = new Map<V, boolean>();
+  let depth = 0;
+  const finite = (v: V): boolean => {
+    const cached = known.get(v);
+    if (cached !== undefined) return cached;
+    if (depth >= MAX_DEPTH) return false;
+    const { lane, shape } = p.types[v];
+    if ((lane !== 'integer' && lane !== 'real') || shape.length > 0)
+      return false;
+    // A value that depends on itself is not proved (a carried name).
+    known.set(v, false);
+    depth += 1;
+    const i = def.get(v);
+    const result =
+      i === undefined ? (finiteParams.get(v)?.(finite) ?? false) : from(i, v);
+    depth -= 1;
+    known.set(v, result);
+    return result;
+  };
+  const constant = (v: V): number | undefined => {
+    const i = def.get(v);
+    return i?.k === 'const' && typeof i.value.value === 'number'
+      ? i.value.value
+      : undefined;
+  };
+  const from = (i: Instr, v: V): boolean => {
+    switch (i.k) {
+      case 'const':
+        return Number.isFinite(i.value.value);
+      case 'if': {
+        const k = i.outs.indexOf(v);
+        return finite(i.then.yields[k]) && finite(i.else.yields[k]);
+      }
+      case 'op': {
+        // `boole` is 0 or 1; `icell` throws for a value that is not finite.
+        if (
+          i.op === 'arr.len' ||
+          i.op === 'field.len' ||
+          i.op === 'rows.count' ||
+          i.op === 'boole' ||
+          i.op === 'icell'
+        )
+          return true;
+        // The operation on finite operands can round to ±∞.
+        const [lo, hi] = rangeOf(v);
+        if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+        const name = i.op.split('.')[0];
+        if (FINITE_ON_FINITE.has(name)) return i.args.every(finite);
+        if (name === 'div' || name === 'mod' || name === 'remainder') {
+          const c = constant(i.args[1]);
+          return (
+            c !== undefined &&
+            c !== 0 &&
+            Number.isFinite(c) &&
+            finite(i.args[0])
+          );
+        }
+        return false;
+      }
+      default:
+        return false;
+    }
+  };
+  for (const i of checked) {
+    const value = i.args[i.args.length - 1];
+    if (finite(value)) i.op = UNCHECKED_CELL[i.op];
+  }
+}
+
+/** The operations of `p` whose name passes `test`. */
+function operations(
+  p: Program,
+  test: (op: string) => boolean
+): (Instr & { k: 'op' })[] {
+  const found: (Instr & { k: 'op' })[] = [];
   const walk = (r: Region): void => {
     for (const i of r.body) {
-      if (i.k === 'op' && i.op in UNCHECKED_DIVIDEND) checked.push(i);
+      if (i.k === 'op' && test(i.op)) found.push(i);
+      regionsOf(i).forEach(walk);
+    }
+  };
+  for (const f of p.functions) walk(f.body);
+  return found;
+}
+
+/**
+ * The range of the values of `p` (`rangeOf()`): a value is NaN or in its
+ * range. With the definition of each value, and, for each parameter of a
+ * region or a function that is finite when its sources are
+ * (`finiteParams`), the test of those sources: the index of a loop, from
+ * its start; the index of a build; a length; an input of a declared real
+ * type; a parameter of the entry on the lane `integer`.
+ */
+function rangeAnalysis(p: Program): {
+  rangeOf: (v: V) => Range;
+  def: ReadonlyMap<V, Instr>;
+  finiteParams: ReadonlyMap<V, (finite: (v: V) => boolean) => boolean>;
+} {
+  /** The range of a parameter of a region, from what gives its value. */
+  const params = new Map<V, () => Range>();
+  const finiteParams = new Map<V, (finite: (v: V) => boolean) => boolean>();
+  const walk = (r: Region): void => {
+    for (const i of r.body) {
       if (i.k === 'loop') {
         const [index, ...carried] = i.body.params;
+        finiteParams.set(index, (finite) => finite(i.lo));
         params.set(index, () => {
           const [lo, start] = rangeOf(i.lo);
           const last = i.exit === undefined ? start + MAX_COUNT : Infinity;
@@ -284,32 +421,45 @@ export function dropDividendChecks(p: Program): void {
       if (
         i.k === 'region' &&
         (i.op === 'build' || i.op === 'parallel.build' || i.op === 'filter')
-      )
+      ) {
         params.set(i.regions[0].params[0], () => [0, MAX_COUNT]);
+        finiteParams.set(i.regions[0].params[0], () => true);
+      }
       regionsOf(i).forEach(walk);
     }
   };
   for (const f of p.functions) walk(f.body);
-  if (checked.length === 0) return;
 
   for (const f of p.functions)
     f.body.params.forEach((v, k) => {
-      if (f.lengthOf[k]) params.set(v, () => [0, MAX_COUNT]);
+      if (f.lengthOf[k]) {
+        params.set(v, () => [0, MAX_COUNT]);
+        finiteParams.set(v, () => true);
+      }
     });
   const entry = entryOf(p);
   entry.body.params.forEach((v, k) => {
     const input = p.inputs?.get(entry.paramNames[k]);
     const { lane } = p.types[v];
     if (
-      !entry.lengthOf[k] &&
-      (lane === 'integer' || lane === 'real') &&
-      input?.declared === true &&
-      typeof input.type === 'object' &&
-      input.type.kind === 'numeric'
-    ) {
+      entry.lengthOf[k] ||
+      (lane !== 'integer' && lane !== 'real') ||
+      input?.declared !== true
+    )
+      return;
+    if (typeof input.type === 'object' && input.type.kind === 'numeric') {
       const range = boundsOf(input.type);
       params.set(v, () => range);
     }
+    // `real` excludes ±∞, and a value outside the declared type is
+    // unspecified (NaN for `real`).
+    if (isSubtype(input.type, 'real')) finiteParams.set(v, () => true);
+  });
+  // A parameter of the entry on the lane `integer` (`(v: integer) => …`)
+  // has an integer type, which excludes NaN and ±∞.
+  entry.body.params.forEach((v, k) => {
+    if (!entry.lengthOf[k] && p.types[v].lane === 'integer')
+      finiteParams.set(v, () => true);
   });
 
   const { def } = useIndex(p);
@@ -417,31 +567,23 @@ export function dropDividendChecks(p: Program): void {
     }
   };
 
-  for (const i of checked)
-    if (isSafe(rangeOf(i.args[0]))) i.op = UNCHECKED_DIVIDEND[i.op];
+  return { rangeOf, def, finiteParams };
 }
 
-/** The stores of a number in a cell of integers of a typed array, each with
- *  the position of the value among its operands: a cell of one integer, a
- *  byte of a tuple cell, the byte of a channel of a `color` cell. */
-const INTEGER_CELL_STORES: Readonly<Record<string, number>> = {
-  'arr.set.int': 2,
-  'arr.set.int.r': 2,
-  'arr.setbyte': 3,
-  'arr.setbyte.r': 3,
-  'arr.setcb': 3,
-  'arr.setcb.r': 3,
-};
+/** The stores of the byte of a channel of a `color` cell. The value is the
+ *  last operand. The other stores of an integer in a typed array have the
+ *  test of `dropCellChecks()`. */
+const CHANNEL_STORES = new Set(['arr.setcb', 'arr.setcb.r']);
 
 /**
- * Gives a test to each store, in a cell of integers of a typed array, of a
- * value that the program computes from a remainder that kept its check.
- * Such a typed array stores 0 for NaN, so the store would turn the NaN of a
- * lost dividend into a finite number that the interpreter does not give.
- * The test (`arr.stored`) throws, as the store in an `array<integer>` does.
- * The tests of the bytes of one cell are made before its first byte is
- * written (before its `arr.touch`), so a store that throws writes nothing.
- * Run after `dropDividendChecks()`.
+ * Gives a test to each store, in a channel of a `color` cell, of a value that
+ * the program computes from a remainder that kept its check. The typed array
+ * stores 0 for NaN, so the store would turn the NaN of a lost dividend into a
+ * finite number that the interpreter does not give. The test (`arr.stored`)
+ * throws, as the store in an `array<integer>` does. Any other NaN channel is
+ * stored as 0, with no test. The tests of the channels of one cell are made
+ * before its first byte is written (before its `arr.touch`), so a store that
+ * throws writes nothing. Run after `dropDividendChecks()`.
  *
  * The remainder is followed through arithmetic, locals, branches, loops,
  * calls, lists and regions. It is not followed through a cell of an array,
@@ -453,7 +595,7 @@ export function checkStoredRemainders(p: Program): void {
   const scan = (r: Region): void => {
     for (const i of r.body) {
       if (i.k === 'op' && i.op in UNCHECKED_DIVIDEND) lost.add(i.out);
-      if (i.k === 'op' && i.op in INTEGER_CELL_STORES) stores.push([r, i]);
+      if (i.k === 'op' && CHANNEL_STORES.has(i.op)) stores.push([r, i]);
       regionsOf(i).forEach(scan);
     }
   };
@@ -520,7 +662,7 @@ export function checkStoredRemainders(p: Program): void {
 
   const tests = new Map<Instr, Instr>();
   for (const [, store] of stores) {
-    const k = INTEGER_CELL_STORES[store.op];
+    const k = store.args.length - 1;
     const v = store.args[k];
     if (!lost.has(v)) continue;
     const tested = p.types.push(p.types[v]) - 1;

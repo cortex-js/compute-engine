@@ -1100,7 +1100,7 @@ export function resolveOverload(
     };
   }
 
-  const candidates: ArmInstance[] = [];
+  let candidates: ArmInstance[] = [];
   // Every arity-admitted arm, for the undecided-operand result join (see
   // `OverloadResolution.undecidedResults`).
   const joinArms: JoinArm[] = [];
@@ -1159,6 +1159,15 @@ export function resolveOverload(
       ops: armOps,
     });
   }
+
+  // An arm that only a subtype of the operand's type satisfies (`T` solved to
+  // `number` at `where T is P`, when `integer` conforms) does not compete with
+  // an arm that takes the operand for every value: `(T) -> string where T is
+  // P` next to `(number) -> boolean` at a `number` operand. It stays in
+  // `joinArms`: when another operand leaves the arm open, the values can still
+  // choose it.
+  if (candidates.some((c) => !c.solution?.undecidedConformance))
+    candidates = candidates.filter((c) => !c.solution?.undecidedConformance);
 
   if (candidates.length === 0)
     return {

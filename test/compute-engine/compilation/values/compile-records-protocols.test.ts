@@ -110,9 +110,13 @@ const PRELUDE = `
   function moveUntyped(x) { x.translate((1, 2)) }
 `;
 
-function engine(prelude = PRELUDE): ComputeEngine {
+/** A diagnostic whose message matches `expected` is allowed: a static
+ * diagnostic does not stop the run. */
+function engine(prelude = PRELUDE, expected?: RegExp): ComputeEngine {
   const ce = new ComputeEngine();
-  const diagnostics = executeEpsil(ce, prelude).diagnostics;
+  const diagnostics = executeEpsil(ce, prelude).diagnostics.filter(
+    (d) => !expected?.test(JSON.stringify(d.message))
+  );
   if (diagnostics.length > 0)
     throw new Error(`prelude: ${JSON.stringify(diagnostics[0].message)}`);
   return ce;
@@ -484,8 +488,10 @@ describe('a protocol method declines', () => {
 
   test('a body that does not prove the declared result', () => {
     // The interpreter checks the value of the body against the result of
-    // the implementation: `incompatible-type`.
-    const ce2 = engine(`
+    // the implementation: `incompatible-type`. The static check reports the
+    // body too (CE-3527), and the program still runs.
+    const ce2 = engine(
+      `
       type P = tuple<x: real, y: real>
       protocol Checked {
         function check(self: Self) -> boolean
@@ -495,7 +501,9 @@ describe('a protocol method declines', () => {
         function check(self: P) -> boolean { self.x + 1 }
         function good(self: P) -> real { self.x + 1 }
       }
-    `);
+    `,
+      /static-type-error.*`self\.x \+ 1`.*declared result type `boolean`/
+    );
     const f = program(ce2, '(t: real) => P(t, 1).check()');
     expect(
       ce2

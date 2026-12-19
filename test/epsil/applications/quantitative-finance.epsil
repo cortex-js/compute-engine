@@ -497,11 +497,7 @@ let cov = [[vol[i] * vol[j] * corr[i][j] for j in 1..3] for i in 1..3]
 let covInv = inverse(cov)
 
 /// Portfolio variance w' Σ w.
-function portfolioVariance(w: list<number>) -> number {
-  // workaround: dot(w, dot(cov, w)) is refused, since dot's result type is `value` (CE-3346)
-  let sw: list<number> = dot(cov, w)
-  dot(w, sw)
-}
+function portfolioVariance(w: list<number>) -> number { dot(w, dot(cov, w)) }
 normalize(w) = w / sum(w)
 
 let ones = [1, 1, 1]

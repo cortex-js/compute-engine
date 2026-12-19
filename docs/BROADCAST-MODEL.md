@@ -516,6 +516,11 @@ however the factors are written: literals, symbols that hold matrices, or
 computed factors. A vector or a plain list times a vector or a plain list is
 the product of each entry. A number times a matrix scales each entry.
 `HadamardProduct` is the product of each entry of two matrices.
+A value of type `list<list<number>>` is a matrix only when its rows have one
+length. When they do not, the product with a vector pairs each row with one
+number: `[[1, 2], [3]] · [1, 2]` is `[[1, 2], [6]]`. So the static type of the
+product of a `list<list<number>>` and a vector is
+`list<list<number>> | list<number>`.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

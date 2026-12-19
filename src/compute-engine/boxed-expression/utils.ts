@@ -2003,7 +2003,9 @@ function mapOperandsUnderBinders(
  * A read by position of another collection (`At(Range(1, 2), 1)`, a
  * comprehension, `Reverse([1, 2])`) has no element written out to hand back.
  * When no variable can occur in it, its evaluation cannot substitute one, and
- * the read is replaced by its value (`closedReadValue()`).
+ * the read is replaced by its value (`closedReadValue()`). So is a call of
+ * `Length`, `Max` or `Min` in which no variable can occur
+ * (`Length(Range(1, 2))`).
  *
  * Every other read is left as it is: an index out of range, an absent key,
  * and a `Field` of a value that is not a dictionary (a nominal type, a
@@ -2049,11 +2051,28 @@ function reduceStructuralReads(
 }
 
 /**
- * The value of a read by position (`At`, `First`, `Last`) that no variable
+ * The reads of a collection that `closedReadValue()` evaluates: the reads by
+ * position, and the length, the maximum and the minimum. `Max` and `Min` are
+ * not in `CLOSED_FORM_HEADS`, because that set also evaluates a call with a
+ * variable in it.
+ */
+const CLOSED_READ_HEADS = new Set([
+  'At',
+  'First',
+  'Last',
+  'Length',
+  'Max',
+  'Min',
+]);
+
+/**
+ * The value of a read of a collection (`CLOSED_READ_HEADS`) that no variable
  * can occur in: each free symbol is a constant whose value is a number
  * (`Pi`), and each call is a call of a library operator. `undefined` for every
  * other expression, for a read with an effect or a random value, and when the
  * value is not a number expression (an absent element, a list of elements).
+ * With `p(xs, t) = (t - length(xs))·(t - 1)`, `Expand(p([1, 2], x))` reads
+ * `Length([1, 2])` as `2`. `Max(x, 1)` keeps its form: `x` is a variable.
  *
  * A call of a host operator or of a user function that is not inlined can
  * give a formula in a variable that the caller must keep: with `x := 5` and
@@ -2068,8 +2087,7 @@ function closedReadValue(
   binderNames: ReadonlySet<string>
 ): Expression | undefined {
   const operator = expr.operator;
-  if (operator !== 'At' && operator !== 'First' && operator !== 'Last')
-    return undefined;
+  if (!CLOSED_READ_HEADS.has(operator)) return undefined;
   if (!isFunction(expr) || !callsOnlyLibraryOperators(expr)) return undefined;
   if (!isTransitivelyPure(expr)) return undefined;
 
@@ -2080,7 +2098,10 @@ function closedReadValue(
   });
   if (!closed) return undefined;
   // `selectedElement()` refuses a complex index too.
-  if (expr.ops.some((op, i) => i > 0 && isNumber(op) && op.isComplex))
+  if (
+    operator === 'At' &&
+    expr.ops.some((op, i) => i > 0 && isNumber(op) && op.isComplex)
+  )
     return undefined;
 
   let value: Expression;
@@ -2288,7 +2309,9 @@ export function reduceTransformerOperand(
 ): Expression {
   const resolved = reduceStructuralIndex(
     resolveBoundSymbols(
-      inlineLambdaApplications(reduceParseHeads(expr)),
+      inlineLambdaApplications(
+        reduceParseHeads(canonicalValidOperandsOfInvalidTree(expr))
+      ),
       protect
     )
   );
@@ -2313,6 +2336,55 @@ export function hasShieldableValue(
 }
 
 const EMPTY_NAME_SET: ReadonlySet<string> = new Set<string>();
+
+/** The operators of an invalid tree whose operands the arithmetic of the
+ * transformers reads (`canonicalValidOperandsOfInvalidTree()`). None of them
+ * has a scope of its own. */
+const ARITHMETIC_TREE_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+]);
+
+/**
+ * `expr`, with each valid operand of an invalid arithmetic node in its
+ * canonical form.
+ *
+ * `.canonical` returns an invalid tree as it is, with every node raw, so the
+ * operand of a lazy transformer (`Expand(2·(-2x + If(0 < x, Error("bad"),
+ * 0)))`) holds valid subtrees that are not canonical (`-2x`), and the
+ * arithmetic of the transformer asserts that a valid operand is canonical.
+ * The invalid nodes stay raw: the arithmetic keeps each one as written
+ * (`negateTerm()`). The walk goes down only through the operators of
+ * `ARITHMETIC_TREE_OPERATORS`: an operand of another operator is not read by
+ * the arithmetic, and a scoped operator canonicalizes its body in its own
+ * scope.
+ */
+function canonicalValidOperandsOfInvalidTree(expr: Expression): Expression {
+  if (
+    expr.isCanonical ||
+    expr.isStructural ||
+    expr.isValid ||
+    !isFunction(expr) ||
+    !ARITHMETIC_TREE_OPERATORS.has(expr.operator)
+  )
+    return expr;
+  let changed = false;
+  const ops = expr.ops.map((op) => {
+    const result = op.isValid
+      ? op.canonical
+      : canonicalValidOperandsOfInvalidTree(op);
+    if (result !== op) changed = true;
+    return result;
+  });
+  if (!changed) return expr;
+  return expr.engine._fn(expr.operator, ops, { canonical: false });
+}
 
 /**
  * The refusal of an absent operand of an expression transformer (`Expand`,
@@ -3075,6 +3147,36 @@ export function withValueShield<T>(
     () => ce._withValueShieldKey(fn),
     mode
   );
+}
+
+/**
+ * The values that `withValueShield(ce, names, fn, mode)` hides, by name, when
+ * each of them is a number literal; `undefined` when no name is hidden or when
+ * a hidden value is not a number literal.
+ *
+ * A binder that computes a formula with its coefficients hidden can compute it
+ * again with these values in place when the formula has no closed form in the
+ * symbols.
+ */
+export function shieldedNumericValues(
+  ce: ComputeEngine,
+  names: Iterable<string>,
+  mode?: 'formula'
+): Map<string, Expression> | undefined {
+  const values = new Map<string, Expression>();
+  for (const name of names) {
+    if (values.has(name)) continue;
+    const def = assignedBindingOutsideBinders(ce, name, mode);
+    if (def === undefined || !('value' in def)) continue;
+    // A constant with a value provider is computed at the current precision:
+    // it is not a coefficient with a value of its own.
+    if (def.value._hasValueProvider) return undefined;
+    const value = def.value.value;
+    if (value === undefined || value === null || !isNumber(value))
+      return undefined;
+    values.set(name, value);
+  }
+  return values.size === 0 ? undefined : values;
 }
 
 /** The first binding of `name` up the current scope chain that is not the

@@ -530,6 +530,74 @@ describe('CE-3421: two points are compared by their exact coordinates', () => {
     expect(p.isEqual(ce.box(['Tuple', ['h', 3], 2]))).toBe(true);
   });
 
+  // CE-3483
+  test('two calls of functions with a float in their body', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('t \\mapsto 0.5t'));
+    ce.assign('h', ce.parse('t \\mapsto 0.5t + 0.0000000000001'));
+    expect(ce.box(['h', 3]).isEqual(ce.box(['f', 3]))).toBe(false);
+    expect(ce.box(['h', 3]).isEqual(1.5)).toBe(false);
+    expect(ce.box(['h', 3]).isEqual(ce.box(['h', 3]))).toBe(true);
+    expect(ce.box(['h', 3]).isGreater(ce.box(['f', 3]))).toBe(true);
+    expect(ce.box(['f', 3]).isLess(ce.box(['h', 3]))).toBe(true);
+    expect(
+      ce.box(['Add', ['h', 3], 1]).isEqual(ce.box(['Add', ['f', 3], 1]))
+    ).toBe(false);
+    expect(ce.box(['Equal', ['h', 3], ['f', 3]]).evaluate().symbol).toBe(
+      'False'
+    );
+    // A symbol whose value is such a call
+    ce.declare('c', { value: ce.box(['h', 3]) });
+    ce.declare('d', { value: ce.box(['f', 3]) });
+    expect(ce.box('c').isEqual(ce.box('d'))).toBe(false);
+    // A constant whose value is such a call, inside an expression
+    ce.declare('cc', { value: ce.box(['h', 3]), isConstant: true });
+    ce.declare('dc', { value: ce.box(['f', 3]), isConstant: true });
+    expect(ce.box(['Add', 'cc', 1]).isEqual(ce.box(['Add', 'dc', 1]))).toBe(
+      false
+    );
+    expect(
+      ce.box(['Multiply', 2, 'cc']).isEqual(ce.box(['Multiply', 2, 'dc']))
+    ).toBe(false);
+  });
+
+  test('a call of a host operator is compared by the value it gives', () => {
+    const ce = new ComputeEngine();
+    ce.declare('F', {
+      signature: '(integer) -> real',
+      evaluate: ([x]) => ce.number(Math.sqrt(x.re)),
+    });
+    ce.declare('G', {
+      signature: '(integer) -> real',
+      evaluate: ([x]) => ce.box(['Sqrt', x]),
+    });
+    // F gives a float: its square is not exactly 2
+    expect(ce.box(['Power', ['F', 2], 2]).isEqual(2)).toBe(false);
+    // G gives an exact value
+    expect(ce.box(['G', 2]).isEqual(ce.box(['Sqrt', 2]))).toBe(true);
+    expect(ce.box(['Power', ['G', 2], 2]).isEqual(2)).toBe(true);
+  });
+
+  test('a call of a function with an exact body keeps its exact value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('t \\mapsto \\frac{t}{2}'));
+    ce.assign('s', ce.parse('t \\mapsto \\sqrt{t}^2'));
+    expect(ce.box(['g', 3]).isEqual(ce.box(['Rational', 3, 2]))).toBe(true);
+    expect(ce.box(['s', 3]).isEqual(3)).toBe(true);
+    expect(ce.box(['s', 3]).isLessEqual(3)).toBe(true);
+    expect(ce.box(['s', 3]).isGreaterEqual(3)).toBe(true);
+    // A symbol whose value is such a call, in a collection under `.N()`
+    ce.assign('k', ce.parse('t \\mapsto \\frac{t}{3}'));
+    ce.declare('e', { value: ce.box(['k', 1]) });
+    const lists = ce.box([
+      'Equal',
+      ['List', ['Multiply', 3, 'e']],
+      ['List', 1],
+    ]);
+    expect(lists.N().symbol).toBe('True');
+    expect(lists.evaluate().symbol).toBe('True');
+  });
+
   test('a function whose value is a point with an integral', () => {
     const ce = engineWithThird();
     ce.assign(

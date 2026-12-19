@@ -885,6 +885,7 @@ function signatureTypes(
     if (
       solved.matched &&
       !solved.failures.length &&
+      !solved.undecidedConformance &&
       !solved.absorbed.size &&
       !solved.unbound.size &&
       !solved.resultBindings &&

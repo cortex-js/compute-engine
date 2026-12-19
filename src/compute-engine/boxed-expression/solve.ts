@@ -41,6 +41,8 @@ import {
 import { halfTurnAngle } from './trigonometry.js';
 import { noteUninitializedRead } from './uninitialized-read.js';
 import { parseType } from '../../common/type/parse.js';
+import type { NumericType, Type } from '../../common/type/types.js';
+import { resolveTypeAlias } from '../../common/type/utils.js';
 
 // The two types `isRealWhereNumber` tests a root against, parsed once when
 // the module loads.
@@ -5767,11 +5769,11 @@ function univariateRoots(
     // read as the unknown of the link `1 = Missing` of an assumption) may
     // not be declared (`Missing` is a result only, `docs/ERROR-MODEL.md`),
     // and an unknown of that type has no root: assume 'number' instead.
-    const varType = unknownType(ce, x).type;
-    ce.declare(
-      '_x',
-      typeof varType === 'string' && varType !== 'missing' ? varType : 'number'
-    );
+    // A range is read as its base type (`integer<0..>` as `integer`).
+    const varType = filteredUnknownType(ce, x);
+    const baseType =
+      typeof varType === 'object' ? varType.type : (varType ?? 'number');
+    ce.declare('_x', baseType !== 'missing' ? baseType : 'number');
 
     // Match the root templates against an expression in which the unknown is
     // the literal `_x` symbol. The substitution pre-binds the `_x` wildcard
@@ -6636,11 +6638,8 @@ function sortRoots(roots: Expression[]): Expression[] {
  * not such an unknown: it gets the complex roots too.
  */
 function isRealUnknown(ce: ComputeEngine, x: string): boolean {
-  const type = unknownType(ce, x);
-  const vt = type.type;
-  if (typeof vt !== 'string' || vt === 'number' || vt === 'unknown')
-    return false;
-  return type.matches('real');
+  if (filteredUnknownType(ce, x) === undefined) return false;
+  return unknownType(ce, x).matches('real');
 }
 
 /**
@@ -7621,6 +7620,13 @@ function isExactTree(e: Expression): boolean {
  * to hold all the roots, thus `stats.undecided` is set to `true` (see
  * `findUnivariateRoots()`): the empty or reduced list is then not an answer.
  *
+ * A type with a range (`real<0..>`, `integer<1..10>`, declared or made by
+ * an assumption) is tested as its base type here. The bounds of a declared
+ * range are tested with the assumptions on the unknown
+ * (`filterPeriodicRootsByAssumptions()`): a bound that removes the root `0`
+ * of `cos(x) = 1` for `x: real<0<..>` gives no answer, because the family
+ * `2πk` of that root has members inside the bounds.
+ *
  * `inexact` is `true` when the equation holds a float. Then for an
  * `integer` or `rational` type, `stats.undecided` is set, see below.
  */
@@ -7633,10 +7639,8 @@ export function filterRootsByType(
   inexact = false
 ): ReadonlyArray<Expression> {
   const varTypeObj = unknownType(ce, x);
-  const vt = varTypeObj.type;
   // Only filter for specific numeric subtypes
-  if (typeof vt !== 'string' || vt === 'number' || vt === 'unknown')
-    return roots;
+  if (filteredUnknownType(ce, x) === undefined) return roots;
 
   // Keep a root whose test is true. Remove a root whose test is false or
   // not decided, and record a test that is not decided.
@@ -7719,6 +7723,58 @@ export function filterRootsByType(
     stats.undecided = true;
 
   return filtered;
+}
+
+/**
+ * The declared type of the unknown `x` when it is a range over the reals
+ * (`real<0..>`, `integer<..<3>`), else `undefined`. A range of `complex`
+ * (when the parser admits one) has no order. The type with the assumptions
+ * (`unknownType()`) is not read: an assumption is applied as an assumption
+ * (`filterRootsByAssumptions()`).
+ */
+export function declaredRange(
+  ce: ComputeEngine,
+  x: string
+): NumericType | undefined {
+  const declared = ce.symbol(x).type;
+  const t = narrowType(declared.type);
+  return typeof t === 'object' && declared.matches('real') ? t : undefined;
+}
+
+/**
+ * The type of the unknown `x` (`unknownType()`) when the type filter of the
+ * roots tests it (`narrowType()`), else `undefined`.
+ *
+ * A range that only an assumption makes is not tested: for an `x` with no
+ * declared type, `assume(x > 0)` gives the type `real<0<..>`, and the roots
+ * of such an unknown are the roots for `number` that the assumption keeps
+ * (`filterRootsByAssumptions()`). With a declared type narrower than
+ * `number` (`n: integer` and `assume(n > 0)`), the range is tested as its
+ * base type.
+ */
+export function filteredUnknownType(
+  ce: ComputeEngine,
+  x: string
+): string | NumericType | undefined {
+  const t = narrowType(unknownType(ce, x).type);
+  if (typeof t !== 'object') return t;
+  return narrowType(ce.symbol(x).type.type) !== undefined ? t : undefined;
+}
+
+/**
+ * The type `t`, with its transparent aliases unfolded
+ * (`type alias Positive = real<0..>`), when it is a numeric type narrower
+ * than `number` (`integer`, `real`, `complex`) or a range (`real<0..>`).
+ * Else `undefined`: `number`, `unknown`, and a type that is not numeric. A
+ * type name that is not numeric (`string`) is returned as it is.
+ */
+function narrowType(t: Type): string | NumericType | undefined {
+  const resolved = resolveTypeAlias(t);
+  if (typeof resolved === 'string')
+    return resolved === 'number' || resolved === 'unknown'
+      ? undefined
+      : resolved;
+  return resolved.kind === 'numeric' ? resolved : undefined;
 }
 
 /**

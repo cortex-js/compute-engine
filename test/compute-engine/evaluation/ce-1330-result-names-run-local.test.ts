@@ -126,7 +126,9 @@ describe('a local named by the result of a call or a block', () => {
     expect(String(result.value ?? result.result)).toBe(expected);
   });
 
-  test('a closure in a list local that writes the local keeps the local', () => {
+  // CE-3341: the type of the local `fs` is `list<function>`, which keeps no
+  // effect. The effects of the call come from the value of `fs`.
+  test('a deferred call of a closure in a local list that writes a local is rejected', () => {
     const ce = new ComputeEngine();
     ce.declare('C', 'boolean');
     const r = ce
@@ -142,7 +144,93 @@ describe('a local named by the result of a call or a block', () => {
         ['If', 'C', ['Block', ['Apply', ['At', 'fs', 1]], 'k'], 0],
       ])
       .evaluate();
-    expect(r.toString()).toMatch(/\n\s*k\n/);
+    expect(r.toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "boolean"), C)'
+    );
+    ce.assign('C', true);
+    expect(r.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "boolean"), C)'
+    );
+  });
+
+  test.each([
+    [
+      'a closure in a local list',
+      'do { let k = 2; let fs = [() => { k += 1; 0 }]; if C { fs[1](); k } else { 0 } }',
+    ],
+    [
+      'a closure in a nested local list',
+      'do { let k = 2; let fs = [[() => { k += 1; 0 }]]; if C { fs[1][1](); k } else { 0 } }',
+    ],
+    [
+      'a closure in a field of a local record',
+      'do { let k = 2; let r = {f: () => { k += 1; 0 }}; if C { r.f(); k } else { 0 } }',
+    ],
+    [
+      'the first closure of a local list',
+      'do { let k = 2; let fs = [() => { k += 1; 0 }]; if C { First(fs)(); k } else { 0 } }',
+    ],
+    [
+      'the last closure of a local list',
+      'do { let k = 2; let fs = [() => 1, () => { k += 1; 0 }]; if C { Last(fs)(); k } else { 0 } }',
+    ],
+    [
+      'a closure of the rest of a local list',
+      'do { let k = 2; let fs = [() => 1, () => { k += 1; 0 }]; if C { Rest(fs)[1](); k } else { 0 } }',
+    ],
+    [
+      'a closure in a local list, at an index that is not a literal',
+      'do { let k = 2; let i = 1; let fs = [() => 1, () => { k += 1; 0 }]; if C { fs[i](); k } else { 0 } }',
+    ],
+    [
+      'a closure in a local list of a function',
+      'function f() { let k = 2; let fs = [() => { k += 1; 0 }]; if C { fs[1](); k } else { 0 } }\nf()',
+    ],
+  ])('a deferred call of %s that writes a local is rejected', (_, src) => {
+    const ce = new ComputeEngine();
+    ce.declare('C', 'boolean');
+    const result: any = executeEpsil(ce, src);
+    expect(result.diagnostics ?? []).toEqual([]);
+    expect(String(result.value ?? result.result)).toBe(
+      'Error(ErrorCode("incompatible-type", "boolean"), C)'
+    );
+  });
+
+  test('a deferred call of a pure closure in a local list is held', () => {
+    const ce = new ComputeEngine();
+    ce.declare('C', 'boolean');
+    const result: any = executeEpsil(
+      ce,
+      'do { let k = 2; let fs = [() => 1]; if C { fs[1]() + k } else { 0 } }'
+    );
+    expect(String(result.value ?? result.result)).toBe(
+      'If(C, {2 + Apply(At([() => 1], 1))}, {0})'
+    );
+    ce.assign('C', true);
+    expect((result.value ?? result.result).evaluate().toString()).toBe('3');
+  });
+
+  // A literal index or key selects its closure: a sibling that writes a
+  // local does not count. The held form still names `k` (CE-3545).
+  test.each([
+    [
+      'a local list with a writer at another index',
+      'let fs = [() => 1, () => { k += 1; 0 }]',
+      'fs[1]()',
+    ],
+    [
+      'a local record with a writer in another field',
+      'let r = {f: () => 1, g: () => { k += 1; 0 }}',
+      'r.f()',
+    ],
+  ])('a deferred call of a pure closure in %s is held', (_, decl, call) => {
+    const ce = new ComputeEngine();
+    ce.declare('C', 'boolean');
+    const result: any = executeEpsil(
+      ce,
+      `do { let k = 2; ${decl}; if C { ${call} + k } else { 0 } }`
+    );
+    expect(String(result.value ?? result.result)).toMatch(/^If\(C, /);
   });
 
   test('a value made outside the block keeps a global of the name of a local', () => {

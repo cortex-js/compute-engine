@@ -46,6 +46,18 @@ describe('SUBS KEEPS THE TARGET OF AN ASSIGN', () => {
     ]);
   });
 
+  test('The list of an element in a destructuring target (CE-3140)', () => {
+    const expr = ce.box(
+      ['Assign', ['Tuple', ['At', 'l', 'j'], 'r'], ['Tuple', 'j', 1]],
+      { form: 'raw' }
+    );
+    expect(expr.subs({ j: 2, l: ce.box(['List', 7, 8]) }).json).toEqual([
+      'Assign',
+      ['Tuple', ['At', 'l', 2], 'r'],
+      ['Tuple', 2, 1],
+    ]);
+  });
+
   test('Each name of a destructuring target', () => {
     const expr = ce.expr([
       'Assign',

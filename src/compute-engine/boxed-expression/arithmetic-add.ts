@@ -72,7 +72,7 @@ import {
   isAbsentScalarTerm,
   MAX_SIZE_EAGER_COLLECTION,
 } from '../collection-utils.js';
-import { libraryFunction } from '../library-shadowing.js';
+import { libraryFn, libraryFunction } from '../library-shadowing.js';
 import { machinePairBroadcast } from './machine-broadcast.js';
 
 import type { NumericValue } from '../numeric-value/types.js';
@@ -1627,7 +1627,7 @@ export class Terms {
           // radicals: `2√1009·√1013`
           if (isNumber(term))
             return libraryFunction(ce, 'Multiply', [coefSum, term]);
-          return ce._fn('Multiply', [coefSum, term].sort(order));
+          return libraryFn(ce, 'Multiply', [coefSum, term].sort(order));
         }
         const sum = coefs[0];
         if (sum.isNaN) return ce.NaN;
@@ -1683,7 +1683,10 @@ function zeroTimesList(
   term: Expression
 ): Expression | undefined {
   if (!isUnresolvedList(term)) return undefined;
-  return ce._fn('Multiply', [coef.isExact ? ce.Zero : ce.number(coef), term]);
+  return libraryFn(ce, 'Multiply', [
+    coef.isExact ? ce.Zero : ce.number(coef),
+    term,
+  ]);
 }
 
 function nvSum(

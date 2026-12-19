@@ -18,6 +18,7 @@ import {
   hidesLibraryBinding,
   isQualifiedName,
   libraryFn,
+  libraryFunction,
   markQualifiedName,
   moduleQualifier,
 } from '../library-shadowing.js';
@@ -880,7 +881,10 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       // A list with no value yet (`L: list<real>`) keeps the product too: it
       // is a list of zeros of the length of `L`.
       if (hasAssignedVariable(this) || isUnresolvedList(this))
-        return this.engine.function('Multiply', [this.engine.Zero, this]);
+        return libraryFunction(this.engine, 'Multiply', [
+          this.engine.Zero,
+          this,
+        ]);
       if (this.isNaN || this.isInfinity === true) return this.engine.NaN;
       return this.engine.Zero;
     }

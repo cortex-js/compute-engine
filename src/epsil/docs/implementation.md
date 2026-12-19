@@ -1654,6 +1654,10 @@ Destructuring assignment puts the pattern in the target position:
 ["Assign", ["Tuple", "a", "b"], ["Tuple", "b", "a"]]
 ```
 
+An element or a field in the pattern is an `At` or a `Field`:
+`(a[1], p.x) := t` is
+`["Assign", ["Tuple", ["At", "a", 1], ["Field", "p", "'x'"]], "t"]`.
+
 ### Type annotations
 
 The parser holds a type annotation as a MathJSON string, which the engine

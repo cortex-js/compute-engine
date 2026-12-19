@@ -151,6 +151,15 @@ describe('the rewrite the check boxes', () => {
     );
   });
 
+  test('a destructuring assignment to the symbol ends the proof', () => {
+    expect(
+      narrowed('if !isMissing(v) { (v, w) := (1, 2); f(v) } else { 0 }')
+    ).not.toContain('AssertPresent');
+    expect(
+      narrowed('if !isMissing(v) { (u, w) := (1, 2); f(v) } else { 0 }')
+    ).toContain('AssertPresent');
+  });
+
   test('wraps the right side of an assignment to the symbol', () => {
     expect(narrowed('if !isMissing(v) { v := f(v) } else { 0 }')).toContain(
       '{"fn":["Assign",{"sym":"v"},{"fn":["f",{"fn":["AssertPresent",{"sym":"v"}]}]}]}'
@@ -158,7 +167,9 @@ describe('the rewrite the check boxes', () => {
   });
 
   test('narrows a loop body and leaves the loop index alone', () => {
-    const out = narrowed('if !isMissing(v) { for w in ys { f(v) } } else { 0 }');
+    const out = narrowed(
+      'if !isMissing(v) { for w in ys { f(v) } } else { 0 }'
+    );
     expect(out).toContain('{"fn":["f",{"fn":["AssertPresent",{"sym":"v"}]}]}');
     expect(out).toContain('{"fn":["Element",{"sym":"w"},{"sym":"ys"}]}');
   });

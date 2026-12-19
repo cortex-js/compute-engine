@@ -176,6 +176,17 @@ function f(p: record{a: real}) { p.a + 1 }
 f({a: 0 / 0})   // NaN
 ```
 
+A field whose type is wider than the field of the parameter is checked when
+the call runs, as an argument of that type is: `L[1]` is a `number` (a read
+past the end gives `NaN`), and it is accepted at `real`, in a field too. A
+field whose value is of another type is then an `incompatible-type` error.
+
+```epsil
+function g(p: record{a: real}) { p.a }
+let L = [1, 2]
+g({a: L[1]})   // 1
+```
+
 A **return** annotation (`-> integer`) is recorded in the function's
 signature and shown by `about`. The value that a call returns is checked
 against it, and a value of another type is an `incompatible-type` error:
@@ -1132,6 +1143,9 @@ The rules of an object type:
 - An object type is nominal: two object types with the same fields are
   different types, and a record is not an object.
 - A field of an object cannot be optional.
+- A field of a record type checks its value when the object is made: with
+  `type t = object{c: record{x: number, r: number}}` and
+  `let a = {x: 1, q: 3}`, `t(c: a)` is the error `incompatible-type`.
 - A field is not a target of `+=` (`add-to-target`): write
   `a.balance = a.balance + 1`. A cell of an [array](/epsil/evaluation/#arrays)
   that a field holds is one: `s.pixels[i] += 1`.

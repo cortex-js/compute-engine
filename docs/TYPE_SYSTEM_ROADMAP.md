@@ -1986,7 +1986,10 @@ Grammar and attachment:
   all variables, the solved binding is substituted and the conformance
   registry is consulted. An unsatisfied constraint emits
   `protocol-constraint-unsatisfied`, naming the protocol and the solved
-  type. No *implementation* is chosen at solve time — calls in the body
+  type. A solved type that does not conform but has a subtype that does
+  (`number` when `integer` conforms) is admitted: the dispatch on the
+  values decides at run time. In an overload set, an arm that needs no such
+  admission is preferred. No *implementation* is chosen at solve time — calls in the body
   dispatch dynamically (see "Dispatching").
 
 ```epsil
@@ -4047,7 +4050,7 @@ proposed by Appendix B and are not implemented.
 | `protocol-signature-mismatch` | implementation signature not a subtype of the requirement |
 | `protocol-property-readonly-set` | `set` handler provided for a `readonly` property, or a write through the read-only protocol view (a stored field that satisfies the requirement can still be written directly — see the `readonly` entry in `ROADMAP.md`) |
 | `protocol-conditional-member-effects` | an effect specifier on a member of a CONDITIONAL conformance; refused at the declaration, since a conditional `Self` is a head pattern and a specifier has to be recorded against a concrete receiver |
-| `protocol-constraint-unsatisfied` | solved type variable fails an `is` constraint |
+| `protocol-constraint-unsatisfied` | solved type variable fails an `is` constraint, and no subtype of it conforms |
 | `protocol-in-type-position` | protocol name used where a type is expected |
 | `protocol-call-ambiguous` | bare call resolves to several applicable protocols |
 | `protocol-property-ambiguous` | property name resolves to several protocols |

@@ -46,9 +46,11 @@ import {
   zeroFactorValue,
 } from './maybe-zero.js';
 import {
+  callsLibraryReplacement,
   isLibraryOperator,
   isShadowedSymbol,
   libraryFn,
+  libraryFunction,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import { realExponentValue } from './imaginary-part.js';
@@ -964,6 +966,7 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
   if (
     isFunction(a, 'Multiply') &&
     a.isCanonical &&
+    !callsLibraryReplacement(a, 'Multiply') &&
     a.ops.every((op) => isNumber(op) && op.isExact && op.isFinite === true) &&
     isNumber(b) &&
     b.isExact &&
@@ -972,7 +975,8 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     const e = realExponentValue(b);
     if (typeof e === 'number' && Number.isInteger(e) && Math.abs(e) <= 64) {
       const ops = a.ops.map((op) => canonicalPower(op, b));
-      if (ops.every((op) => isNumber(op))) return ce.function('Multiply', ops);
+      if (ops.every((op) => isNumber(op)))
+        return libraryFunction<Expression>(ce, 'Multiply', ops);
     }
   }
 
@@ -1052,7 +1056,7 @@ export function canonicalRoot(
           const rootExpr = radExpr.isSame(1)
             ? ce.One
             : ce._fn('Root', [radExpr, ce.number(exp)], { canonical: true });
-          return ce.function('Multiply', [factorExpr, rootExpr]);
+          return libraryFunction(ce, 'Multiply', [factorExpr, rootExpr]);
         }
       }
     }
@@ -1390,7 +1394,7 @@ function eulerSplit(
 
   const theta =
     imagFactors.length === 1 ? imagFactors[0] : ce.function('Add', imagFactors);
-  const iTheta = ce.function('Multiply', [ce.I, theta]);
+  const iTheta = libraryFunction(ce, 'Multiply', [ce.I, theta]);
   // The angle is given to `pow()` as its raw exponent too, so that its
   // structure (`0.5·π`) is read before any numeric evaluation.
   const euler = pow(ce.E, iTheta, {
@@ -1411,7 +1415,7 @@ function eulerSplit(
   const magnitude = pow(ce.E, real, { numericApproximation });
   // Assemble with the canonical constructor: the `.mul()` method folds
   // exact literals to machine floats.
-  const result = ce.function('Multiply', [magnitude, euler]);
+  const result = libraryFunction(ce, 'Multiply', [magnitude, euler]);
   return numericApproximation ? result.N() : result;
 }
 
@@ -1994,7 +1998,10 @@ export function pow(
           const [num, den] = turns;
           let reduced = num % (2n * den);
           if (reduced < 0n) reduced += 2n * den;
-          angle = ce.function('Multiply', [ce.number([reduced, den]), ce.Pi]);
+          angle = libraryFunction(ce, 'Multiply', [
+            ce.number([reduced, den]),
+            ce.Pi,
+          ]);
           floatAngle = false;
         }
       }
@@ -2026,8 +2033,8 @@ export function pow(
               : undefined
             : !numericApproximation && shadowsLibraryName(ce, 'Pi')
               ? undefined
-              : ce.function('Divide', [
-                  ce.function('Multiply', [angle, halfTurnAngle(ce)]),
+              : libraryFunction(ce, 'Divide', [
+                  libraryFunction(ce, 'Multiply', [angle, halfTurnAngle(ce)]),
                   ce.Pi,
                 ]);
       // Euler's formula e^{iθ} = cos θ + i·sin θ — but only adopt it for a
@@ -2060,7 +2067,7 @@ export function pow(
         // (`e^{iπ/2}→i`, `e^{iπ}→-1`).
         return ce.function('Add', [
           cosVal,
-          ce.function('Multiply', [sinVal, ce.I]),
+          libraryFunction(ce, 'Multiply', [sinVal, ce.I]),
         ]);
       }
     } else if (numericApproximation) {
@@ -2184,8 +2191,9 @@ export function pow(
   if (isFunction(x, 'Exp') && isLibraryOperator(x, 'Exp'))
     return pow(ce.E, x.op1.mul(exp), { numericApproximation });
 
-  // (a*b)^c -> a^c * b^c — only valid when c is integer
-  if (isFunction(x, 'Multiply')) {
+  // (a*b)^c -> a^c * b^c — only valid when c is integer. A call of a user
+  // function `Multiply` is not a product: its power is not distributed.
+  if (isFunction(x, 'Multiply') && !callsLibraryReplacement(x, 'Multiply')) {
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
     // The factors of the product that may be matrices do not commute (the
@@ -2210,7 +2218,7 @@ export function pow(
             .reverse()
             .map((t) => pow(t, exp, { numericApproximation })),
         ];
-        return ce._fn('Multiply', ops);
+        return libraryFn(ce, 'Multiply', ops);
       }
     } else if (expIsInteger) {
       const ops = x.ops.map((x) => pow(x, exp, { numericApproximation }));
@@ -2218,9 +2226,9 @@ export function pow(
       // not exact (`√1009·√1013`). Their powers can be exact again
       // (`1009` and `1013`): they are folded by the canonical `Multiply`.
       if (ops.filter((op) => isNumber(op)).length > 1)
-        return ce.function('Multiply', ops);
+        return libraryFunction(ce, 'Multiply', ops);
       // return mul(...ops);  // don't call: infinite recursion
-      return ce._fn('Multiply', ops);
+      return libraryFn(ce, 'Multiply', ops);
     }
   }
 
@@ -2328,7 +2336,7 @@ export function pow(
               numericApproximation: false,
             });
             if (remainder === 0) return integerPart;
-            return ce.function('Multiply', [
+            return libraryFunction(ce, 'Multiply', [
               integerPart,
               pow(x, ce.number([remainder, q]), {
                 numericApproximation: false,

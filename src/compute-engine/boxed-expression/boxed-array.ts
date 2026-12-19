@@ -48,6 +48,7 @@ import {
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
 import { matchesForValueCheck } from './broadcast-cell-widening.js';
+import { valueHasType } from './value-membership.js';
 import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
@@ -498,7 +499,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
 
     const spec = this._spec;
     if (spec.storage === 'expression') {
-      if (!matchesForValueCheck(value, spec.cellType))
+      if (!valueHasType(value, spec.cellType.type))
         return this.engine.typeError(spec.cellType.type, value.type, value);
       const cells = this._cells as Expression[];
       if (isRedundantStore(cells[i], value)) return undefined;
@@ -531,6 +532,26 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     }
     this._afterChange();
     return undefined;
+  }
+
+  /** The error that `_store()` gives for the same operands, or `undefined`
+   * when it stores the value. Nothing is written. */
+  _storeRefusal(index: number, value: Expression): Expression | undefined {
+    if (cellOffset(index, this._count) < 0)
+      return outOfRange(this.engine, index, this._count);
+    if (!value.isValid) return value;
+    const spec = this._spec;
+    const fits =
+      spec.storage === 'expression'
+        ? valueHasType(value, spec.cellType.type)
+        : spec.color
+          ? colorBytes(value) !== undefined
+          : spec.tuple
+            ? tupleBytes(spec, value) !== undefined
+            : machineNumber(spec, value) !== undefined;
+    return fits
+      ? undefined
+      : this.engine.typeError(spec.cellType.type, value.type, value);
   }
 
   /**
@@ -1171,7 +1192,7 @@ function convertCell(
   }
   if (!value.isValid) return { error: value };
   if (spec.storage === 'expression') {
-    if (!matchesForValueCheck(value, spec.cellType))
+    if (!valueHasType(value, spec.cellType.type))
       return { error: ce.typeError(spec.cellType.type, value.type, value) };
     return {};
   }

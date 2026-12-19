@@ -582,14 +582,19 @@ function matchOnce(
       }
     }
 
-    // Special case: Match a sum against a pattern that is a difference
-    // The canonical form of `x - y` is `Add(x, Negate(y))`
+    // Special case: Match a sum against a pattern that is a difference.
+    // The canonical form of `x - y` is `Add(x, Negate(y))`, and the
+    // canonical form of the pattern `_a - _b` is `Add(_a, Negate(_b))`, but
+    // the canonical form of `x - 2y` is `Add(x, Multiply(-2, y))`: a
+    // `Negate` operand of a sum pattern is a subtracted term.
     if (
       result === null &&
       isFunction(expr, 'Add') &&
       (operator === 'Subtract' ||
         (operator === 'Add' &&
-          pattern.ops.some((op) => isFunction(op, 'Subtract')))) &&
+          pattern.ops.some(
+            (op) => isFunction(op, 'Subtract') || isFunction(op, 'Negate')
+          ))) &&
       headAdmits(operator, expr, options)
     )
       result = matchSignedSum(expr, pattern, substitution, options);

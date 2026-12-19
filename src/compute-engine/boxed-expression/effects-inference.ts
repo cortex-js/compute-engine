@@ -129,6 +129,7 @@ import {
 } from './function-literal.js';
 import { signatureResultType } from './callee-type-derivation.js';
 import { matchPatternReferences } from './pattern-utils.js';
+import { isStoredPlace, tuplePatternPlaces } from './tuple-pattern.js';
 import {
   notePartialEffects,
   startEffectsComputation,
@@ -3427,56 +3428,7 @@ class Walker {
     }
 
     if (head === 'Assign') {
-      // `Assign` spells two different operations. When the target is a `Field`
-      // whose receiver is declared to be a mutable object, it is a HEAP STORE:
-      // it overwrites a field of the object the caller handed in, so the
-      // mutation is observable to the caller and the function is not pure
-      // ("Changing a field is an effect", `docs/TYPE_SYSTEM_ROADMAP.md`
-      // Appendix B). It gets no confinement exemption — the confinement
-      // analysis proves that a write cannot outlive the call, which is never
-      // true of a store into someone else's object ("Confinement does not
-      // apply to `state`", `docs/EFFECTS-MODEL.md`). Everything else — a plain
-      // name, a destructuring target, a receiver whose declared type does not
-      // establish an object — stays on the `scope` path, where `assignTargets`
-      // judges the write on the base symbol.
-      // The store of a cell, `Assign(At(x, p…), v)`: `state` for an array
-      // base, both labels when the types do not decide (`cellStore()`).
-      if (this.cellStore(expr, ctx)) {
-        for (const op of expr.ops.slice(1)) this.visit(op, ctx);
-        return;
-      }
-      const store = this.propertyStoreTarget(expr);
-      if (store !== undefined) {
-        this.state.effects = unionEffectSets(this.state.effects, ['state']);
-        // …plus whatever the AUTHORED `set` accessor's body does, when the name
-        // is answered by a computed property rather than a stored slot. The
-        // unqualified `p.name = v` keeps its `Field` target through
-        // canonicalization, so this arm — not the `ProtocolProperty` one — is
-        // where a setter that draws, or writes an outer binding, has to be
-        // accounted for. Union over every protocol declaring the name, since
-        // which one answers is a runtime question; a field-backed accessor is a
-        // host callback and adds nothing (`protocolAccessorEffects`,
-        // `effects-of.ts`). Registry-derived, hence `consultsRegistry`: the set
-        // widens as conformances register, and the definition being stamped
-        // must re-derive rather than freeze what the registry said here.
-        //
-        // Skipped when the receiver's DECLARED layout owns the name: the slot
-        // store wins that precedence and no accessor runs, so unioning one in
-        // would attribute code that cannot execute. A QUALIFIED store never
-        // skips — it goes through the protocol view, whose accessor runs even
-        // for a field-backed property — and narrows the union to the protocol
-        // it names.
-        if (
-          store.protocol !== undefined ||
-          !this.layoutOwns(store.receiver, store.name)
-        ) {
-          this.state.consultsRegistry = true;
-          this.state.effects = unionEffectSets(
-            this.state.effects,
-            protocolAccessorEffects(this.ce, store.name, 'set', store.protocol)
-          );
-        }
-      } else this.scopeWrite(expr, ctx, /* confinable */ true);
+      this.assignTarget(expr, ctx);
       for (const op of expr.ops.slice(1)) this.visit(op, ctx);
       return;
     }
@@ -3489,7 +3441,7 @@ class Walker {
       // of an `At` target and the value are evaluated. A target whose base
       // can be an array is the store of a cell (`cellStore()`).
       if (!this.cellStore(expr, ctx)) {
-        this.scopeWrite(expr, ctx, /* confinable */ true);
+        this.scopeWrite(assignTargets(expr), ctx, /* confinable */ true);
         const target = expr.ops[0];
         if (isFunction(target, 'At'))
           for (const op of target.ops.slice(1)) this.visit(op, ctx);
@@ -4300,8 +4252,86 @@ class Walker {
   }
 
   /**
-   * The parts of this `Assign` if it is, or may be, a property STORE —
-   * `undefined` when it is not one.
+   * The contribution of the write that the `Assign` `expr` makes to its
+   * target. `target` is the target itself, or a leaf of a destructuring
+   * target: each cell and each field of `(a[1], p.x, n) := v` is labelled as a
+   * single store to it, and its names as a write of these names.
+   *
+   * `Assign` spells two different operations. When the target is a `Field`
+   * whose receiver is declared to be a mutable object, it is a HEAP STORE:
+   * it overwrites a field of the object the caller handed in, so the
+   * mutation is observable to the caller and the function is not pure
+   * ("Changing a field is an effect", `docs/TYPE_SYSTEM_ROADMAP.md`
+   * Appendix B). It gets no confinement exemption — the confinement
+   * analysis proves that a write cannot outlive the call, which is never
+   * true of a store into someone else's object ("Confinement does not
+   * apply to `state`", `docs/EFFECTS-MODEL.md`). Everything else — a plain
+   * name, a receiver whose declared type does not establish an object — stays
+   * on the `scope` path, where `assignTargets` judges the write on the base
+   * symbol.
+   */
+  private assignTarget(
+    expr: Expression & FunctionInterface,
+    ctx: WalkContext,
+    target: Expression | undefined = expr.ops[0]
+  ): void {
+    const places = isFunction(target, 'Tuple')
+      ? tuplePatternPlaces(target)
+      : [];
+    if (places.length > 0) {
+      for (const place of places) this.assignTarget(expr, ctx, place);
+      const names = patternLeaves(target!, (leaf) =>
+        isStoredPlace(leaf) ? [] : undefined
+      );
+      if (names.length > 0) this.scopeWrite(names, ctx, /* confinable */ true);
+      return;
+    }
+    // The store of a cell, `Assign(At(x, p…), v)`: `state` for an array
+    // base, both labels when the types do not decide (`cellStore()`).
+    if (this.cellStore(expr, ctx, target)) return;
+    // The receiver of a property is evaluated: `g().x = v` calls `g`.
+    if (isFunction(target, 'Field')) this.visit(target.ops[0], ctx);
+    if (isFunction(target, 'ProtocolProperty') && target.nops === 3)
+      this.visit(target.ops[2], ctx);
+    const store = this.propertyStoreTarget(target);
+    if (store === undefined) {
+      this.scopeWrite(writtenNames(target, true), ctx, /* confinable */ true);
+      return;
+    }
+    this.state.effects = unionEffectSets(this.state.effects, ['state']);
+    // …plus whatever the AUTHORED `set` accessor's body does, when the name
+    // is answered by a computed property rather than a stored slot. The
+    // unqualified `p.name = v` keeps its `Field` target through
+    // canonicalization, so this arm — not the `ProtocolProperty` one — is
+    // where a setter that draws, or writes an outer binding, has to be
+    // accounted for. Union over every protocol declaring the name, since
+    // which one answers is a runtime question; a field-backed accessor is a
+    // host callback and adds nothing (`protocolAccessorEffects`,
+    // `effects-of.ts`). Registry-derived, hence `consultsRegistry`: the set
+    // widens as conformances register, and the definition being stamped
+    // must re-derive rather than freeze what the registry said here.
+    //
+    // Skipped when the receiver's DECLARED layout owns the name: the slot
+    // store wins that precedence and no accessor runs, so unioning one in
+    // would attribute code that cannot execute. A QUALIFIED store never
+    // skips — it goes through the protocol view, whose accessor runs even
+    // for a field-backed property — and narrows the union to the protocol
+    // it names.
+    if (
+      store.protocol !== undefined ||
+      !this.layoutOwns(store.receiver, store.name)
+    ) {
+      this.state.consultsRegistry = true;
+      this.state.effects = unionEffectSets(
+        this.state.effects,
+        protocolAccessorEffects(this.ce, store.name, 'set', store.protocol)
+      );
+    }
+  }
+
+  /**
+   * The parts of the target of an `Assign` if it is, or may be, a property
+   * STORE — `undefined` when it is not one.
    *
    * Two target shapes spell the same write: `Field(receiver, "name")` is the
    * unqualified `p.name = v`, and `ProtocolProperty(P, "name", receiver)` is
@@ -4355,9 +4385,8 @@ class Walker {
    * must not disagree about the same assignment.
    */
   private propertyStoreTarget(
-    expr: Expression & FunctionInterface
+    target: Expression | undefined
   ): { receiver: Expression; name: string; protocol?: string } | undefined {
-    const target = expr.ops[0];
     // The QUALIFIED spelling `p.(P.name) = v` keeps its
     // `ProtocolProperty(P, "name", p)` target through canonicalization. It is
     // unconditionally a store: a protocol that declares a settable property
@@ -4450,9 +4479,9 @@ class Walker {
    */
   private cellStore(
     expr: Expression & FunctionInterface,
-    ctx: WalkContext
+    ctx: WalkContext,
+    target: Expression | undefined = expr.ops[0]
   ): boolean {
-    const target = expr.ops[0];
     if (!isFunction(target, 'At') || target.nops < 2) return false;
     const root = target.ops[0];
     const name = sym(root);
@@ -4474,19 +4503,19 @@ class Walker {
     if (expr.operator === 'AddTo' && !labels.state) return false;
     if (labels.state)
       this.state.effects = unionEffectSets(this.state.effects, ['state']);
-    if (labels.scope) this.scopeWrite(expr, ctx, /* confinable */ true);
+    if (labels.scope) this.scopeWrite([name], ctx, /* confinable */ true);
     if (name === undefined) this.visit(root, ctx);
     for (const op of target.ops.slice(1)) this.visit(op, ctx);
     return true;
   }
 
-  /** An `Assign`: `{scope}` unless provably confined. */
+  /** An `Assign` that writes the names `targets` (`assignTargets()`):
+   * `{scope}` unless provably confined. */
   private scopeWrite(
-    expr: Expression,
+    targets: readonly (string | undefined)[],
     ctx: WalkContext,
     confinable: boolean
   ): void {
-    const targets = assignTargets(expr);
     // Destructuring / compound targets are judged per target symbol; any
     // target the analysis cannot resolve ⇒ `scope`.
     // NOTE (2026-08-15): an "implicit local declaration" exemption — treating
@@ -5463,15 +5492,30 @@ function sameEffectSet(
  * (`let (a, (b, c)) = …` yields `a`, `b` and `c`), with no entry for a `_`
  * leaf; a pattern of `_` leaves only yields none. `undefined` marks a
  * component the analysis cannot resolve to a symbol (e.g.
- * `Assign(At(v, 1), …)`), which forces the conservative `scope`.
+ * `Assign(At(f(x), 1), …)`), which forces the conservative `scope`.
  */
 function assignTargets(expr: Expression): (string | undefined)[] {
   if (!isFunction(expr)) return [undefined];
-  const target = expr.ops[0];
+  return writtenNames(
+    expr.ops[0],
+    expr.operator === 'AddTo' || expr.operator === 'Assign'
+  );
+}
+
+/** The names that a write to `target` writes (`assignTargets()`). `stores`
+ * is true for the target of an `Assign` or an `AddTo`, which can be a cell,
+ * and for an `Assign`, a destructuring with cells and fields. */
+function writtenNames(
+  target: Expression | undefined,
+  stores: boolean
+): (string | undefined)[] {
   if (target === undefined) return [undefined];
   const name = sym(target);
   if (name !== undefined) return [name];
-  if (isDestructuringPattern(target)) return patternLeaves(target);
+  if (isDestructuringPattern(target))
+    return patternLeaves(target, (leaf) =>
+      stores && isStoredPlace(leaf) ? writtenNames(leaf, stores) : undefined
+    );
   // A `Field`-target write — `Assign(Field(p, "name"), v)` — is judged on its
   // BASE symbol. This path is reached only for a receiver whose declared type
   // is DECIDED and is not an object: `Walker.propertyStoreTarget` claims every
@@ -5503,10 +5547,7 @@ function assignTargets(expr: Expression): (string | undefined)[] {
   // list (`evaluateAddTo()`, `library/control-structures.ts`, and
   // `cellAssignSteps()`, `library/core.ts`); a store of a cell of an array
   // is labelled `state` by `Walker.cellStore`.
-  if (
-    (expr.operator === 'AddTo' || expr.operator === 'Assign') &&
-    isFunction(target, 'At')
-  ) {
+  if (stores && isFunction(target, 'At')) {
     const base = sym(target.ops[0]);
     if (base !== undefined) return [base];
   }
@@ -5529,13 +5570,17 @@ function isDestructuringPattern(expr: Expression): boolean {
  * symbol, `undefined` for any other leaf. A `_` leaf binds nothing and is
  * left out. As `tuplePatternNames()`, the run time recurses only into a
  * nested `Tuple`: a nested `List` is a leaf it refuses, so it gives
- * `undefined` here. */
-function patternLeaves(pattern: Expression): (string | undefined)[] {
+ * `undefined` here. `names(leaf)`, when it gives an array, replaces the entry
+ * of the leaf. */
+function patternLeaves(
+  pattern: Expression,
+  names: (leaf: Expression) => (string | undefined)[] | undefined
+): (string | undefined)[] {
   if (!isFunction(pattern)) return [undefined];
   return pattern.ops.flatMap((op) => {
-    if (isFunction(op, 'Tuple')) return patternLeaves(op);
+    if (isFunction(op, 'Tuple')) return patternLeaves(op, names);
     const name = sym(op);
-    return name === '_' ? [] : [name];
+    return name === '_' ? [] : (names(op) ?? [name]);
   });
 }
 

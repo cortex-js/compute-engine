@@ -68,7 +68,7 @@ import { moduleOfName } from './module-registry.js';
 export function shadowsLibraryName(
   ce: {
     lookupDefinition(name: string): unknown;
-    readonly contextStack: ReadonlyArray<{
+    readonly _evalContextStack: ReadonlyArray<{
       readonly lexicalScope: {
         readonly bindings: { get(name: string): unknown };
       };
@@ -80,7 +80,9 @@ export function shadowsLibraryName(
   name: string,
   options?: { customLibrary?: boolean; calculus?: boolean }
 ): boolean {
-  const library = ce.contextStack[0]?.lexicalScope.bindings.get(name);
+  // `_evalContextStack`, not `contextStack`, which copies the stack on each
+  // read: the arithmetic code asks this for each product it builds.
+  const library = ce._evalContextStack[0]?.lexicalScope.bindings.get(name);
   if (library === undefined) return false;
   if (options?.customLibrary !== false && ce._customLibraryOperators.has(name))
     return true;
@@ -120,6 +122,8 @@ export function shadowsLibraryNameInOperand(
  * arithmetic function builds (the reciprocal `Divide(1, y)` of `y.inv()`)
  * would be a call of the user function. In such a scope only, the call is a
  * marked library call (`ce._libraryCall()`); elsewhere `ce._fn()` builds it.
+ *
+ * Inside {@link withCallsBoundByName} for `name`, `ce._fn()` builds it.
  */
 export function libraryFn<T>(
   ce: Parameters<typeof shadowsLibraryName>[0] & {
@@ -133,9 +137,76 @@ export function libraryFn<T>(
   ops: ReadonlyArray<T>
 ): T {
   return (
-    (shadowsLibraryName(ce, name) ? ce._libraryCall(name, ops) : undefined) ??
+    (buildsLibraryCall(ce, name) ? ce._libraryCall(name, ops) : undefined) ??
     ce._fn(name, ops)
   );
+}
+
+/** The names for which {@link withCallsBoundByName} is running. */
+const namesBoundByName: string[] = [];
+
+/**
+ * Run `fn` with the calls of `name` that {@link libraryFn} and
+ * {@link libraryFunction} build bound by name in the current scope, as
+ * `ce._fn()` binds them. The library `canonical` handler of `name` runs
+ * this way: it canonicalizes a call that the program wrote, which is bound
+ * to the definition of `name` in the current scope. That definition can be
+ * an extension that keeps the library handler
+ * (`ce.declare(name, { evaluate }, { extend: true })`), and the canonical
+ * form must stay a call of it.
+ */
+export function withCallsBoundByName<T>(name: string, fn: () => T): T {
+  namesBoundByName.push(name);
+  try {
+    return fn();
+  } finally {
+    namesBoundByName.pop();
+  }
+}
+
+/** True when {@link libraryFn} builds a marked library call of `name`. */
+function buildsLibraryCall(
+  ce: Parameters<typeof shadowsLibraryName>[0],
+  name: string
+): boolean {
+  if (namesBoundByName.length > 0 && namesBoundByName.includes(name))
+    return false;
+  return shadowsLibraryName(ce, name);
+}
+
+/**
+ * True when `node` is a call `name(…)` bound to a definition that shadows
+ * the library operator `name` (the test of {@link shadowsLibraryName}, read
+ * from the definition of the node): a call of a user function `Multiply`
+ * that the program wrote, or of an extension that changed a handler or a
+ * flag. A rule of the library operator that rebuilds such a call (the
+ * distribution of a negation or of a power over the factors of a product)
+ * must leave it whole, because {@link libraryFn} would rebuild it as a call
+ * of the library operator. A call bound to a value definition
+ * (`ce.declare('Multiply', 'function')`) is a call of a user function; a
+ * node with no definition answers false.
+ */
+export function callsLibraryReplacement(
+  node: {
+    readonly operator: string;
+    readonly operatorDefinition: object | undefined;
+    readonly valueDefinition: unknown;
+    readonly engine: Parameters<typeof shadowsLibraryName>[0];
+  },
+  name: string
+): boolean {
+  if (node.operator !== name) return false;
+  const def = node.operatorDefinition;
+  if (def === undefined) return node.valueDefinition !== undefined;
+  // A library passed to the constructor (`libraries`) installs its
+  // definition in the system scope, in place of the standard one
+  // (`isLibraryOperator()`)
+  if (node.engine._customLibraryOperators.has(name)) return true;
+  const library = (
+    node.engine._evalContextStack[0]?.lexicalScope.bindings.get(name) as
+      { operator?: object } | undefined
+  )?.operator;
+  return library !== undefined && !keepsLibraryDefinition(def, library);
 }
 
 /**
@@ -156,7 +227,7 @@ export function libraryFunction<T>(
   ops: ReadonlyArray<T>
 ): T {
   return (
-    (shadowsLibraryName(ce, name) ? ce._libraryCall(name, ops) : undefined) ??
+    (buildsLibraryCall(ce, name) ? ce._libraryCall(name, ops) : undefined) ??
     ce.function(name, ops)
   );
 }
@@ -910,7 +981,7 @@ export function isShadowedSymbol(sym: {
   readonly valueDefinition: unknown;
   readonly engine: Parameters<typeof shadowsLibraryName>[0];
 }): boolean {
-  const library = sym.engine.contextStack[0]?.lexicalScope.bindings.get(
+  const library = sym.engine._evalContextStack[0]?.lexicalScope.bindings.get(
     sym.symbol
   );
   if (library === undefined) return false;
@@ -940,7 +1011,7 @@ export function shadowedLibraryNames(ce: {
       readonly bindings: { keys(): Iterable<string> };
     };
   };
-  readonly contextStack: ReadonlyArray<{
+  readonly _evalContextStack: ReadonlyArray<{
     readonly lexicalScope: {
       readonly bindings: { get(name: string): unknown };
     };
@@ -948,7 +1019,7 @@ export function shadowedLibraryNames(ce: {
   readonly _customLibraryOperators: ReadonlySet<string>;
   _isShadowedParameter(name: string): boolean;
 }): ReadonlySet<string> {
-  const system = ce.contextStack[0]?.lexicalScope;
+  const system = ce._evalContextStack[0]?.lexicalScope;
   if (system === undefined) return new Set();
   const result = new Set(ce._customLibraryOperators);
   type ScopeLike = typeof ce.context.lexicalScope;

@@ -17,6 +17,7 @@ import { parseType } from '../../../src/common/type/parse';
 import { reduceType, typesOverlap } from '../../../src/common/type/reduce';
 import { typeToString } from '../../../src/common/type/serialize';
 import type { Type } from '../../../src/common/type/types';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 
@@ -74,9 +75,9 @@ describe('RECORD TYPES ARE CLOSED', () => {
     expect(S('record{a: integer, b: string?}', 'dictionary<integer>')).toBe(
       false
     );
-    expect(
-      S('record{a: integer}', 'collection<tuple<string, integer>>')
-    ).toBe(true);
+    expect(S('record{a: integer}', 'collection<tuple<string, integer>>')).toBe(
+      true
+    );
     expect(
       S('record{a: integer, b: string}', 'collection<tuple<string, integer>>')
     ).toBe(false);
@@ -350,7 +351,10 @@ describe('READS OF A RECORD', () => {
       '"Missing"'
     );
     expect(
-      ce.box(['At', ['At', 'n', "'p'"], "'b'"]).evaluate().toString()
+      ce
+        .box(['At', ['At', 'n', "'p'"], "'b'"])
+        .evaluate()
+        .toString()
     ).toBe('"Missing"');
   });
 
@@ -489,5 +493,145 @@ describe('THE SECOND REVIEW OF CE-71', () => {
     expect(e.isFiniteCollection).toBe(true);
     expect(e.isEnumerableCollection).toBe(true);
     expect(e.count).toBe(1);
+  });
+});
+
+describe('A COMPOSITE VALUE IS JUDGED BY ITS COMPONENTS (CE-3229)', () => {
+  const run = (source: string, engine = new ComputeEngine()) => {
+    const { value, diagnostics } = executeEpsil(engine, source);
+    return { value: value.toString(), diagnostics };
+  };
+  const gives = (source: string, value: string) =>
+    expect(run(source)).toEqual({ value, diagnostics: [] });
+  const refused = (source: string) =>
+    expect(run(source).value).toMatch(/incompatible-type/);
+
+  const px = 'type alias px = record{a: integer<0..255>}\n';
+
+  test('a record literal at a parameter whose field has a range', () => {
+    gives(`${px}function f(p: px) { p.a }\nf({a: 2})`, '2');
+    gives(`${px}function f(p: px) { p.a }\nlet r = {a: 2}\nf(r)`, '2');
+    refused(`${px}function f(p: px) { p.a }\nf({a: 300})`);
+    refused(`${px}function f(p: px) { p.a }\nf({a: 2, b: 1})`);
+    refused(`${px}function f(p: px) { p.a }\nf({b: 2})`);
+  });
+
+  test('a declaration and a later assignment', () => {
+    gives(`${px}let r: px = {a: 2}\nr.a`, '2');
+    gives(`${px}let r: px = {a: 2}\nr = {a: 7}\nr.a`, '7');
+    const out = run(`${px}let r: px = {a: 300}\nr.a`);
+    expect(out.value).toMatch(/read-before-initialization/);
+    expect(out.diagnostics).not.toEqual([]);
+    const later = run(`${px}let r: px = {a: 2}\nr = {a: 300}\nr.a`);
+    expect(later.value).toBe('2');
+    expect(later.diagnostics).not.toEqual([]);
+  });
+
+  test('a field that holds a variable of a wider type', () => {
+    gives(
+      `type alias box = record{ps: list<list<integer>>}
+g(b: box) = length(b.ps)
+let ys = [[t for t in 1..4 if t != s] for s in 1..2]
+g({ps: ys})`,
+      '2'
+    );
+    const g = 'type alias box = record{ps: integer}\ng(b: box) = b.ps\n';
+    gives(`${g}let ys = 1\ng({ps: ys})`, '1');
+    gives(`${g}let ys = 1\ng({ps: ys + 1})`, '2');
+    gives(`${g}let ys = 1\nk() = g({ps: ys})\nys = 2\nk()`, '2');
+    refused(`${g}let ys = 1.5\ng({ps: ys})`);
+    refused(`${g}let ys = 1.5\ng({ps: ys + 1})`);
+    refused(`${g}let ys = 1\nk() = g({ps: ys})\nys = 1.5\nk()`);
+    refused(`${g}let ys: string = "a"\ng({ps: ys})`);
+    refused(`${g}g({ps: 1.5})`);
+  });
+
+  test('a record in a record, a list or a tuple', () => {
+    const q = 'type alias q = record{a: integer<0..9>}\n';
+    gives(`${q}g(b: record{c: q}) = b.c.a\ng({c: {a: 3}})`, '3');
+    refused(`${q}g(b: record{c: q}) = b.c.a\ng({c: {a: 30}})`);
+    gives(`${q}let b: list<q> = [{a: 3}]\nb[1].a`, '3');
+    gives(`${q}let d: dictionary<integer<0..9>> = {a: 1}\nd["a"]`, '1');
+    refused(
+      'f(p: list<record{a: integer}>) = p[1].a\nlet y = 1.5\nf([{a: y}])'
+    );
+    refused(
+      'f(p: tuple<record{a: integer}, integer>) = p[1].a\nlet y = 1.5\nf(({a: y}, 2))'
+    );
+  });
+
+  test('a union parameter, the clauses of a function, and a NaN field', () => {
+    const u = 'f(p: record{a: integer<0..9>} | string) = p\n';
+    gives(`${u}f({a: 3})`, '{"a" -> 3}');
+    refused(`${u}f({a: 30})`);
+    gives(
+      `f(p: record{a: integer<0..9>}) = "lo"
+f(p: record{a: integer<10..99>}) = "hi"
+(f({a: 2}), f({a: 20}))`,
+      '("lo", "hi")'
+    );
+    gives(
+      `f(p: dictionary<integer<0..9>>) = "lo"
+f(p: dictionary<integer<10..99>>) = "hi"
+(f({a: 2}), f({a: 20}))`,
+      '("lo", "hi")'
+    );
+    gives(
+      'f(p: record{a: real<0..9>, b: real}) = p.a\nf({a: 3.5, b: 0/0})',
+      '3.5'
+    );
+  });
+
+  test('a type test reads the components', () => {
+    gives(
+      `type alias q = record{a: integer<0..9>}
+let v = {a: 1}
+(v is q, {a: 10} is q, (2, 3) is tuple<integer<0..9>, integer>, (20, 3) is tuple<integer<0..9>, integer>)`,
+      '("True", "False", "True", "False")'
+    );
+  });
+
+  test('a tuple without names is not a value of a tuple type with names', () => {
+    const named = 'tuple<x: integer<0..9>, y: integer>';
+    gives(`(3, 4) is ${named}`, '"False"');
+    for (const source of [
+      `let t: ${named} = (3, 4)`,
+      `let t: list<${named}> = [(3, 4)]`,
+      `let t: record{p: ${named}} = {p: (3, 4)}`,
+      'let t: record{p: tuple<x: integer, y: integer>} = {p: (3, 4)}',
+    ])
+      expect(run(source).diagnostics).not.toEqual([]);
+    expect(run(`arrayFrom([(3, 4)], "${named}")`).value).toMatch(
+      /incompatible-type/
+    );
+    // A parameter accepts it, in a field as at the top.
+    gives(`f(p: ${named}) = p[1]\nf((3, 4))`, '3');
+    gives(`f(p: record{c: ${named}}) = p.c[1]\nf({c: (3, 4)})`, '3');
+  });
+
+  test('a stored composite that holds a variable is checked when it is read', () => {
+    const engine = new ComputeEngine();
+    engine.declare('a', 'real');
+    engine.assign('a', 2);
+    engine.declare('r', 'record{a: integer}');
+    engine.assign('r', engine.box(['Dictionary', ['Tuple', "'a'", 'a']]));
+    engine.declare('t', 'tuple<integer<0..9>, integer>');
+    engine.assign('t', engine.box(['Tuple', 'a', 3]));
+    expect(engine.box('r').evaluate().toString()).toBe('{"a" -> 2}');
+    engine.assign('a', 1.5);
+    expect(engine.box('r').evaluate().toString()).toMatch(/incompatible-type/);
+    expect(engine.box('t').evaluate().toString()).toMatch(/incompatible-type/);
+  });
+
+  test('the constructor and the fields of an object', () => {
+    const pt = `type pt = object{t: tuple<integer<0..9>, integer>, r: record{a: integer<0..9>}}
+let o = pt(t: (1, 2), r: {a: 3})\n`;
+    gives(
+      `${pt}o.t = (4, 5)\nlet before = o.r.a\no.r = {a: 6}\n(o.t, before, o.r.a)`,
+      '((4, 5), 3, 6)'
+    );
+    const refusedStore = run(`${pt}o.r = {a: 60}\no.r.a`);
+    expect(refusedStore.value).toBe('3');
+    expect(refusedStore.diagnostics).toHaveLength(1);
   });
 });

@@ -93,10 +93,14 @@ describe('A call with no closed form stays as it is', () => {
   const ce = new ComputeEngine();
 
   test('Max is not reduced: PiecewiseExpand rewrites it', () => {
-    expect(evaluate(ce, ['PiecewiseExpand', ['Max', ['List', 1, 2]]])).toEqual([
-      'Max',
-      ['List', 1, 2],
-    ]);
+    expect(
+      evaluate(ce, ['PiecewiseExpand', ['Max', ['List', 'y', 2]]])
+    ).toEqual(['Max', ['List', 'y', 2]]);
+    expect(
+      (evaluate(ce, ['PiecewiseExpand', ['Max', 'y', 2]]) as unknown[])[0]
+    ).toBe('Which');
+    // With no variable in it, the call is read (CE-3505).
+    expect(evaluate(ce, ['PiecewiseExpand', ['Max', ['List', 1, 2]]])).toBe(2);
   });
 
   test('Max of a symbol', () => {

@@ -114,6 +114,103 @@ sum(a) == sum(a)`)
   });
 });
 
+describe('CE-3469: A FILTER OF A DICTIONARY WITH AN EFFECT', () => {
+  const KEEP = `let c = 0
+function keep(v: integer) scope -> boolean { c = c + 1; v > 3 }
+`;
+  const VIEW = 'filter({a: 1, b: 6}, e => keep(e[2]))';
+
+  test('assigned to a variable: the witness', () => {
+    expect(
+      run(`let c = 0
+function keep(v: integer) scope -> boolean { c = c + 1; v > 3 }
+let u = filter({a: 1, b: 6}, e => keep(e[2]))
+(length(u), length(u), c)`)
+    ).toBe('(1, 1, 2)');
+  });
+
+  test('printed: the witness', () => {
+    const ce = new ComputeEngine();
+    const lines: string[] = [];
+    ce.effects = {
+      console: { log: (line) => void lines.push(line), readLine: () => '' },
+    };
+    expect(
+      run(
+        `let c = 0
+function keep(v: integer) scope -> boolean { c = c + 1; v > 3 }
+print(filter({a: 1, b: 6}, e => keep(e[2])))
+c`,
+        ce
+      )
+    ).toBe('2');
+    expect(lines).toEqual(['{"b" -> 6}']);
+  });
+
+  test('the stored value is a dictionary', () => {
+    expect(
+      run(`${KEEP}let u: dictionary<integer> = ${VIEW}
+u["y"] = 5
+(u["b"], keys(u), u, c)`)
+    ).toBe('(6, ["b","y"], {"b" -> 6, "y" -> 5}, 2)');
+  });
+
+  test('passed to a function', () => {
+    expect(
+      run(`${KEEP}function two(d) { (length(d), length(d), d["b"]) }
+(two(${VIEW}), c)`)
+    ).toBe('((1, 1, 6), 2)');
+  });
+
+  test.each([
+    ['an element of a list', `[${VIEW}]`, 'u[1]'],
+    ['a value of a dictionary', `{q: ${VIEW}}`, 'u.q'],
+    ['a join', `join(${VIEW}, {b: 9})`, 'u'],
+  ])('%s, assigned and passed to a function', (_, value, read) => {
+    expect(
+      run(`${KEEP}let u = ${value}
+(length(${read}), length(${read}), c)`)
+    ).toBe('(1, 1, 2)');
+    expect(
+      run(`${KEEP}function two(u) { (length(${read}), length(${read})) }
+(two(${value}), c)`)
+    ).toBe('((1, 1), 2)');
+  });
+
+  test('an element of a map has its own effects', () => {
+    expect(
+      run(`${KEEP}function two(u) { (length(u[1]), length(u[1])) }
+(two(map(k => ${VIEW}, 1..2)), c)`)
+    ).toBe('((1, 1), 4)');
+  });
+
+  test('a predicate with no answer keeps the filter, and runs once', () => {
+    expect(
+      run(`let c = 0
+let u = filter({a: 1, b: 6}, e => { c = c + 1; q > 3 })
+c`)
+    ).toBe('2');
+  });
+
+  test('a filter with no effect stays lazy', () => {
+    const ce = new ComputeEngine();
+    run('let u = filter({a: 1, b: 6}, e => e[2] > 3)', ce);
+    const u = ce.box('u').evaluate();
+    expect(u.isLazyCollection).toBe(true);
+    expect(u.operator).toBe('Filter');
+  });
+
+  test('the asynchronous route', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      `${KEEP}function two(d) { (length(d), length(d)) }
+let u = ${VIEW}
+(length(u), two(${VIEW}), c)`
+    );
+    expect(value.toString()).toBe('(1, (1, 1), 4)');
+  });
+});
+
 describe('CE-3190: A LAZY COLLECTION THAT STAYS LAZY', () => {
   test('a pure collection stays lazy when assigned', () => {
     const ce = new ComputeEngine();
@@ -233,9 +330,7 @@ t[1] == t[2]`)
 function two(xs) { (listFrom(xs), listFrom(xs)) }
 (t, two(map(bump, 1..2)), c)`
     );
-    expect(result.value.toString()).toBe(
-      '([[1,2],[3,4]], ([5,6], [5,6]), 6)'
-    );
+    expect(result.value.toString()).toBe('([[1,2],[3,4]], ([5,6], [5,6]), 6)');
   });
 });
 
@@ -289,8 +384,10 @@ describe('CE-3190: A COMPREHENSION WHOSE DOMAIN HAS AN EFFECT', () => {
 t == t`)
     ).toBe('"True"');
     const ce = new ComputeEngine();
-    const value = executeEpsil(ce, '[x for x in [random() for i in 1..3]]')
-      .value;
+    const value = executeEpsil(
+      ce,
+      '[x for x in [random() for i in 1..3]]'
+    ).value;
     expect(value.operator).toBe('List');
     expect(value.nops).toBe(3);
   });

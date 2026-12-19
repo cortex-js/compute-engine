@@ -108,6 +108,7 @@ import { parseType } from '../../common/type/parse.js';
 import { withoutNothing } from '../../common/type/omission.js';
 import { typeToString } from '../../common/type/serialize.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
+import { widenValueTypes } from '../../common/type/widen-value.js';
 import {
   absentCellsArePoints,
   cellsArePoints,
@@ -133,6 +134,7 @@ import {
   NamedElement,
   Type,
   hasRecordField,
+  RecordType,
   makeRecordType,
   requiredFieldKeys,
 } from '../../common/type/types.js';
@@ -160,6 +162,7 @@ import { isSetRefusingEvaluate } from './numeric-canonical-registry.js';
 import {
   isSymbol,
   isFunction,
+  isDictionary,
   isNumber,
   isString,
   isAbsentSymbol,
@@ -2952,7 +2955,10 @@ export function markAbsentPointCells(
  *   NOT exempt: its scalar arm is this check's to police (a string bin-spec
  *   used to be iterated character-by-character into NaN bin edges), and only
  *   a collection-SHAPED value at it is left to the handler — the per-value
- *   rule in `runtimeConformanceError`. `range` is not collection-kind here:
+ *   rule in `runtimeConformanceError`. One exception: a parameter that
+ *   describes the entries of a dictionary (`record{x: number}`) is checked
+ *   for a callee that does not check them itself (`dictionaryEntriesRefuted`).
+ *   `range` is not collection-kind here:
  *   no handler-owned gate polices a range parameter (D6.2 does not defer
  *   them), so a concrete wrong-kind value at one — a string at `Slice`'s
  *   span — is this check's to refuse.
@@ -3009,14 +3015,33 @@ function isCollectionKindArm(a: Type): boolean {
  *
  * A local with no declared type whose first value is a dictionary or a
  * record has a dictionary type (`widenedDictionaryLocalAdmission()`).
+ *
+ * A dictionary, and a list, a set or a tuple that holds one, is admitted when
+ * each of its components is a value of the type that `param` gives it
+ * (`admissionOf()`): the type of `{a: 2}` is `record{a: integer}`, which does
+ * not match `record{a: integer<0..9>}`. With `fieldsMayOverlap`, a record
+ * whose fields can fit is admitted at a record parameter
+ * (`dictionaryFieldsCouldFit()`).
  */
 function admittedByDeferredOverlap(
   op: Expression,
   param: Type,
-  entriesChecked: boolean
+  entriesChecked: boolean,
+  fieldsMayOverlap: boolean
 ): boolean {
+  if (
+    (isDictionary(op) ||
+      isFunction(op, 'List') ||
+      isFunction(op, 'Set') ||
+      isFunction(op, 'Tuple')) &&
+    // `admissionOf()` requires a ground type.
+    freeTypeVariables(param).size === 0
+  ) {
+    if (admissionOf(op, param) === 'admit') return true;
+  }
   const widened = widenedDictionaryLocalAdmission(op, param, entriesChecked);
   if (widened !== undefined) return widened;
+  if (fieldsMayOverlap && dictionaryFieldsCouldFit(op, param)) return true;
   if (!overlapsForDeferredValidation(op.type.type, param)) return false;
   if (pointComponentRefuted(op, param)) return false;
   if (!isSymbol(op)) return true;
@@ -3033,6 +3058,132 @@ function admittedByDeferredOverlap(
   return (
     isSubtype(heldType, param) || overlapsForDeferredValidation(heldType, param)
   );
+}
+
+/**
+ * Whether the record operand `op` can be a value of a record arm of `param`,
+ * although its type does not match: it has the keys of the arm, and each
+ * field can be a value of the type that the arm declares for it. With
+ * `L = [1, 2]`, the type of `{a: L[1]}` is `record{a: number}` (a read past
+ * the end is `NaN`), and it is admitted at `record{a: real}`, as `L[1]` is at
+ * `real`.
+ *
+ * The fields of a dictionary, or of the dictionary that a symbol holds, are
+ * read: `{a: 1.5}` is refused at `record{a: integer}`. Any other operand (a
+ * call, a symbol with no value) is judged by the types of its fields.
+ *
+ * The admission is provisional, so this function is used only for a callee
+ * that checks the fields when the call runs (`checksDictionaryEntries()`).
+ */
+function dictionaryFieldsCouldFit(op: Expression, param: Type): boolean {
+  const records = (t: Type) =>
+    paramArms(t).filter(
+      (a): a is RecordType => typeof a !== 'string' && a.kind === 'record'
+    );
+  const arms = records(param);
+  if (arms.length === 0) return false;
+  // `admissionOf()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  // An operand whose type has an arm that is not a record is refused, as
+  // `real | record{a: real}` is at `record{a: real}`: a type test in the
+  // caller narrows it.
+  const own = records(op.type.type);
+  if (own.length === 0 || own.length !== paramArms(op.type.type).length)
+    return false;
+  const held = isSymbol(op) ? op.valueDefinition?.value : undefined;
+  const value = held !== undefined && isDictionary(held) ? held : op;
+  if (isDictionary(value)) {
+    const keys = value.keys;
+    return arms.some(
+      (arm) =>
+        requiredFieldKeys(arm).every((k) => keys.includes(k)) &&
+        keys.every(
+          (k) =>
+            hasRecordField(arm, k) &&
+            fieldCouldFit(value.get(k)!, arm.elements[k])
+        )
+    );
+  }
+  return own.some((t) => arms.some((arm) => recordTypeCouldFit(t, arm)));
+}
+
+/** Whether the field value `x` of a dictionary can be a value of the type
+ * `t`, read as an argument at a parameter of type `t` is
+ * (`dictionaryFieldsCouldFit()`). */
+function fieldCouldFit(x: Expression, t: Type): boolean {
+  if (!x.isValid) return false;
+  if (x.type.matches(t) || acceptsAbsentOrNaNValueAt(x, t)) return true;
+  if (!fieldTypeDecidedLater(x.type.type, t)) return false;
+  // A lazy collection that is too long to be listed keeps its elements
+  // unread when the call runs, so its type alone decides.
+  if (holdsLazyCollection(x)) return false;
+  if (dictionaryEntriesRefuted(x, t, true, true)) return false;
+  return (
+    x.type.isUnknown ||
+    admittedByDeferredOverlap(x, t, true, true) ||
+    overlapAdmission(x, t)
+  );
+}
+
+/** Whether a record of type `t` can be a value of the record type `param`,
+ * judged by the types of the fields (`dictionaryFieldsCouldFit()`). `depth`
+ * limits the walk through a type alias that names itself in a field. */
+function recordTypeCouldFit(
+  t: RecordType,
+  param: RecordType,
+  depth = 0
+): boolean {
+  if (depth > 8) return false;
+  const couldFit = (ct: Type, pt: Type): boolean => {
+    if (isSubtype(ct, pt) || acceptsAbsentOrNaNTypeAt(ct, pt)) return true;
+    if (!fieldTypeDecidedLater(ct, pt)) return false;
+    if (resolveTypeAlias(ct) === 'unknown') return true;
+    return paramArms(ct).some((a) =>
+      paramArms(pt).some((b) => {
+        if (
+          typeof a !== 'string' &&
+          typeof b !== 'string' &&
+          a.kind === 'record' &&
+          b.kind === 'record'
+        )
+          return recordTypeCouldFit(a, b, depth + 1);
+        return runtimeCheckExemptParam(b)
+          ? overlapsForDeferredValidation(a, b)
+          : typesOverlap(a, b);
+      })
+    );
+  };
+  const required = requiredFieldKeys(t);
+  return (
+    requiredFieldKeys(param).every((k) => required.includes(k)) &&
+    Object.keys(t.elements).every(
+      (k) =>
+        hasRecordField(param, k) && couldFit(t.elements[k], param.elements[k])
+    )
+  );
+}
+
+/**
+ * Whether the value of a field of type `ct` can decide if it fits the type
+ * `pt`. It cannot when `ct` is `any` or the type of a call with no declared
+ * result: such a field is refused, as a tuple component typed `any` is
+ * (`payloadFieldsUndecided()`). It cannot either when the value can be absent
+ * and `pt` is not numeric: the argument itself is refused there
+ * (`refusesAbsentArgument()`).
+ */
+function fieldTypeDecidedLater(ct: Type, pt: Type): boolean {
+  if (resolveTypeAlias(ct) === 'unknown') return true;
+  if (isUndecidedFieldType(ct)) return false;
+  return (
+    isSubtype(pt, 'number') || !paramArms(ct).some((arm) => arm === 'missing')
+  );
+}
+
+/** Whether `x` is a lazy collection, or a list or a tuple that holds one. */
+function holdsLazyCollection(x: Expression): boolean {
+  if (isFunction(x, 'List') || isFunction(x, 'Tuple'))
+    return x.ops.some(holdsLazyCollection);
+  return isFunction(x) && x.isLazyCollection;
 }
 
 /**
@@ -3054,9 +3205,10 @@ function admittedByDeferredOverlap(
  *   `{...e, b -> 2}`. The keys written in the merge are known, so a key that
  *   a record parameter does not have is not admitted, and a written value is
  *   judged at the field of its key. A merge is read this way only at a
- *   parameter of a user function or of the constructor of a nominal type
- *   (`entriesChecked`): nothing checks the keys of the value before the
- *   `evaluate` handler of another operator gets it.
+ *   parameter of a callee that checks the entries when the call runs
+ *   (`entriesChecked`, `checksDictionaryEntries()`). Another operator refuses
+ *   the merge by its dictionary type when the call is boxed: a lazy operator
+ *   and one with a `canonical` handler do not check the keys of the value.
  *
  * A value type fits a field when the two types are comparable, when it says
  * nothing about the value (`unknown`, the value type of `let e = {}`), or when
@@ -3066,7 +3218,9 @@ function admittedByDeferredOverlap(
  * parameter refuses a missing field, a field that it does not have and a
  * value of another type, and a dictionary parameter refuses a value whose type
  * is disjoint from its value type (a dictionary that holds `1.5` is accepted
- * at `dictionary<integer>`, as the literal `{x: 1.5}` is).
+ * at `dictionary<integer>`, as the literal `{x: 1.5}` is). The call of the
+ * constructor of an object type or of a host operator checks it in the same
+ * way before the handler runs (`dictionaryEntriesRefuted()`).
  *
  * A local with a declared type, a constant and any other operand keep the
  * general admission: `let d: dictionary<real>` is refused at a
@@ -3734,10 +3888,204 @@ export function unwitnessedParam(t: Type): boolean {
   );
 }
 
+/**
+ * Whether a value of type `t` is, or can hold as an element, a dictionary
+ * whose entries `t` describes: a record, a dictionary, and a union, a list,
+ * a set or a tuple of one (`list<record{x: number}>`). A nominal type is not
+ * read: its value is tagged, and is not a dictionary.
+ */
+function describesDictionaryEntries(
+  t: Type,
+  seen: AliasDescent = undefined
+): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r === 'string') return r === 'record' || r === 'dictionary';
+  const visit = (x: Type) => describesDictionaryEntries(x, unfolded.seen);
+  switch (r.kind) {
+    case 'record':
+    case 'dictionary':
+      return true;
+    case 'union':
+      return r.types.some(visit);
+    case 'tuple':
+      return r.elements.some((x) => visit(x.type));
+    case 'list':
+    case 'set':
+    case 'collection':
+    case 'indexed_collection':
+      return visit(r.elements);
+    default:
+      return false;
+  }
+}
+
+/** Whether a list of `count` elements does not have the length `dimension`
+ * that a list type declares. An unknown length is not a number, or is
+ * negative. */
+function otherLength(
+  count: number,
+  dimension: number | null | undefined
+): boolean {
+  return (
+    typeof dimension === 'number' &&
+    Number.isFinite(dimension) &&
+    dimension >= 0 &&
+    count !== dimension
+  );
+}
+
+/**
+ * Whether the value `v` is certainly not of type `t`, reading the entries of
+ * each dictionary in `v`.
+ *
+ * - At a record type, a dictionary is refused when a required field is
+ *   missing, when it has a key that the record does not have, or when the
+ *   value of a field is refused.
+ * - At a `dictionary<V>` type, it is refused when the type of a value is
+ *   disjoint from `V`, as a user function refuses it: `{x: 1.5}` is accepted
+ *   at `dictionary<integer>`.
+ * - At a nominal type, it is refused: a value of that type is tagged.
+ * - A list, a set or a tuple is refused by its length and by an element that
+ *   is refused, when its type describes the entries of a dictionary or when it
+ *   is in one (`inField`): `{k: [1.5]}` is refused at
+ *   `record{k: list<integer>}`. The argument `[1.5]` itself is accepted at
+ *   `record{k: integer} | list<integer>`, as it is at `list<integer>`.
+ * - Any other value is judged by its value at a scalar type, and at a
+ *   collection or a function type only when the types are disjoint.
+ *
+ * An absent value is accepted, as it is in a dictionary written in the call,
+ * and so is an expression with no value whose type can fit. `NaN` is accepted
+ * at a numeric type when `acceptsNaN` is true (a user function accepts it),
+ * and as an element of a list, where it is what a read past the end of a list
+ * of numbers gives.
+ *
+ * The type of `v` is not compared as a whole: the types of an evaluated value
+ * are those of its literals, so the value of a variable declared
+ * `record{f: (number) -> number}` or `record{x: real<0..10>}` has a type that
+ * does not match its declaration.
+ */
+function dictionaryEntriesRefuted(
+  v: Expression,
+  t: Type,
+  acceptsNaN: boolean,
+  inField = false,
+  seen: AliasDescent = undefined
+): boolean {
+  if (!v.isValid || isAbsentSymbol(v)) return false;
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (acceptsNaN && v.isNaN === true && isSubtype(r, 'number')) return false;
+  if (typeof r === 'object') {
+    if (r.kind === 'union')
+      return r.types.every((arm) =>
+        dictionaryEntriesRefuted(v, arm, acceptsNaN, inField, unfolded.seen)
+      );
+    if (isDictionary(v)) {
+      if (r.kind === 'record') {
+        const keys = v.keys;
+        return (
+          requiredFieldKeys(r).some((k) => !keys.includes(k)) ||
+          keys.some(
+            (k) =>
+              !hasRecordField(r, k) ||
+              dictionaryEntriesRefuted(
+                v.get(k)!,
+                r.elements[k],
+                acceptsNaN,
+                true
+              )
+          )
+        );
+      }
+      if (r.kind === 'dictionary')
+        return v.values.some((x) =>
+          describesDictionaryEntries(r.values)
+            ? dictionaryEntriesRefuted(x, r.values, acceptsNaN, true)
+            : x.isValid &&
+              !isAbsentSymbol(x) &&
+              !(
+                acceptsNaN &&
+                x.isNaN === true &&
+                isSubtype(r.values, 'number')
+              ) &&
+              provablyDisjoint(widenValueTypes(x.type.type), r.values)
+        );
+    }
+    // The value of a nominal type is tagged, so a dictionary with the fields
+    // of its definition, or a list with its elements, is not one.
+    if (
+      r.kind === 'reference' &&
+      r.alias !== true &&
+      (isDictionary(v) ||
+        isFunction(v, 'List') ||
+        isFunction(v, 'Set') ||
+        isFunction(v, 'Tuple'))
+    )
+      return !isSubtype(v.type.type, r);
+    if (inField || describesDictionaryEntries(r)) {
+      if (r.kind === 'tuple' && isFunction(v, 'Tuple'))
+        return (
+          v.nops !== r.elements.length ||
+          v.ops.some((x, i) =>
+            dictionaryEntriesRefuted(x, r.elements[i].type, acceptsNaN, inField)
+          )
+        );
+      if (
+        ((r.kind === 'list' || r.kind === 'indexed_collection') &&
+          isFunction(v, 'List')) ||
+        (r.kind === 'set' && isFunction(v, 'Set')) ||
+        (r.kind === 'collection' &&
+          (isFunction(v, 'List') || isFunction(v, 'Set')))
+      ) {
+        if (r.kind === 'list' && r.dimensions) {
+          if (otherLength(v.nops, r.dimensions[0])) return true;
+          // The rows of a matrix have one length, also when its type does not
+          // state it.
+          if (r.dimensions.length > 1) {
+            const row = v.ops[0];
+            if (
+              row === undefined ||
+              (isFunction(row, 'List') &&
+                v.ops.some((x) => isFunction(x, 'List') && x.nops !== row.nops))
+            )
+              return true;
+          }
+        }
+        // The elements of a long list are read only when its type does not
+        // show that they fit.
+        if (isSubtype(v.type.type, r)) return false;
+        const element = collectionElementType(r);
+        if (element === undefined) return false;
+        // A `NaN` field of a record in a list is judged as one outside it.
+        const elementNaN = acceptsNaN || !describesDictionaryEntries(element);
+        return v.ops.some((x) =>
+          dictionaryEntriesRefuted(x, element, elementNaN, inField)
+        );
+      }
+      // A range has a count without a walk over its elements.
+      if (
+        r.kind === 'list' &&
+        r.dimensions &&
+        isFunction(v, 'Range') &&
+        v.count !== undefined &&
+        otherLength(Number(v.count), r.dimensions[0])
+      )
+        return true;
+    }
+  }
+  if (runtimeCheckExemptParam(r)) return provablyDisjoint(v.type.type, r);
+  return admissionOf(v, r) === 'refute';
+}
+
 /** One checkable parameter position: its (instantiated, ground) type, plus
  * whether the type has a collection-kind arm — a collection-SHAPED value at
- * such a position belongs to the handler's own gate, not to this check. */
-type RuntimeCheckParam = { t: Type; collectionArm: boolean };
+ * such a position belongs to the handler's own gate, not to this check —
+ * and whether the entries of a dictionary are read there
+ * (`dictionaryEntriesRefuted()`). */
+type RuntimeCheckParam = { t: Type; collectionArm: boolean; entries: boolean };
 
 /** One overload arm of a signature, with each exempt parameter position
  * blanked to `null` so the per-dispatch walk tests nothing there, and the
@@ -3758,6 +4106,8 @@ type RuntimeConformancePlan = {
   /** Identity guard: a definition whose signature was replaced gets a fresh
    * plan (the cache key is the definition object, which outlives it). */
   signature: BoxedType;
+  /** Whether the positions that describe a dictionary are checked. */
+  entries: boolean;
   /** `null` when no position of any arm is checkable — dispatch then skips
    * the walk entirely (the common case for `(any*)`-style signatures). */
   arms: RuntimeConformanceArm[] | null;
@@ -3767,10 +4117,15 @@ const runtimeConformancePlans = new WeakMap<object, RuntimeConformancePlan>();
 
 function runtimeConformanceArms(
   cacheKey: object,
-  signature: BoxedType
+  signature: BoxedType,
+  entriesChecked: boolean
 ): RuntimeConformanceArm[] | null {
   const cached = runtimeConformancePlans.get(cacheKey);
-  if (cached !== undefined && cached.signature === signature)
+  if (
+    cached !== undefined &&
+    cached.signature === signature &&
+    cached.entries === entriesChecked
+  )
     return cached.arms;
 
   const sig = signature.type;
@@ -3780,11 +4135,13 @@ function runtimeConformanceArms(
     else sigArms = overloadArms(sig) ?? null;
   }
 
-  const blank = (t: Type): RuntimeCheckParam | null =>
-    runtimeCheckExemptParam(t)
+  const blank = (t: Type): RuntimeCheckParam | null => {
+    const entries = entriesChecked && describesDictionaryEntries(t);
+    return runtimeCheckExemptParam(t) && !entries
       ? null
       : {
           t,
+          entries,
           // A record arm holds no `List` or `Tuple` value: with `g` declared
           // `(integer | record{a: integer}) -> integer`, `g(z)` with
           // `z := [1, 2]` is refused here, as `g([1, 2])` is when boxed.
@@ -3792,6 +4149,7 @@ function runtimeConformanceArms(
             (a) => isCollectionKindArm(a) && !isRecordArm(a)
           ),
         };
+  };
   let arms: RuntimeConformanceArm[] | null = null;
   if (sigArms !== null && sigArms.length > 0) {
     // A generic arm is checked with each type variable read at its bound
@@ -3827,7 +4185,11 @@ function runtimeConformanceArms(
     )
       arms = null;
   }
-  runtimeConformancePlans.set(cacheKey, { signature, arms });
+  runtimeConformancePlans.set(cacheKey, {
+    signature,
+    entries: entriesChecked,
+    arms,
+  });
   return arms;
 }
 
@@ -3909,10 +4271,22 @@ export function runtimeConformanceError(
   /** An operand that the caller admits at its position whatever the type
    * of the parameter says: the point of `NaN` coordinates at a point
    * parameter of a user function (`acceptsAbsentOrNaNValueAt()`). */
-  admits?: (op: Expression, index: number) => boolean
+  admits?: (op: Expression, index: number) => boolean,
+  /** Check the entries of the dictionaries at the parameters that describe
+   * them, which are exempt otherwise (`dictionaryEntriesRefuted()`). For a
+   * callee that nothing else checks: the type of a variable does not always
+   * state the keys of its value (`let a = {x: 1}` is a `dictionary<number>`),
+   * so the call was admitted without them
+   * (`widenedDictionaryLocalAdmission()`). `'accept-nan'` also accepts a
+   * `NaN` at a numeric field. */
+  dictionaryEntries?: 'check' | 'accept-nan'
 ): Expression | undefined {
   if (ops.length === 0) return undefined;
-  const allArms = runtimeConformanceArms(cacheKey, signature);
+  const allArms = runtimeConformanceArms(
+    cacheKey,
+    signature,
+    dictionaryEntries !== undefined
+  );
   if (allArms === null) return undefined;
   const arms = allArms.filter(
     (a) => ops.length >= a.minArity && ops.length <= a.maxArity
@@ -3927,13 +4301,26 @@ export function runtimeConformanceError(
     idx: number
   ): boolean => {
     if (!op.isValid) return false;
+    // Whether `dictionaryEntriesRefuted()` judges the operand: a dictionary,
+    // which has no `concreteValueOf()`, at any parameter, and any value at a
+    // parameter that describes the entries of a dictionary.
+    const readsEntries =
+      dictionaryEntries !== undefined &&
+      (isDictionary(op) ||
+        (param.entries &&
+          !isSymbol(op) &&
+          (!isFunction(op) ||
+            isFunction(op, 'List') ||
+            isFunction(op, 'Tuple') ||
+            isFunction(op, 'Set'))));
     // The concrete-value gate comes first: a symbolic operand (an
     // application that did not evaluate to a literal) is never refuted, and
     // the two gates below it read the operand's type — a derivation nothing
     // else needs for such an operand. Every gate here answers `false` on
     // its own, so their order does not change the answer.
     const v = concreteValueOf(op);
-    if (v === undefined && !isSymbol(op, 'Nothing')) return false;
+    if (v === undefined && !isSymbol(op, 'Nothing') && !readsEntries)
+      return false;
     if (
       (typeof broadcastable === 'function'
         ? broadcastable(idx)
@@ -3947,6 +4334,12 @@ export function runtimeConformanceError(
       if (policy === 'propagate' || policy === 'handle') return false;
     }
     if (admits?.(op, idx) === true) return false;
+    if (readsEntries)
+      return dictionaryEntriesRefuted(
+        op,
+        param.t,
+        dictionaryEntries === 'accept-nan'
+      );
     // A collection-shaped value at a parameter with a collection arm is the
     // handler's to judge (lenient spellings, element-wise gates).
     if (
@@ -4403,6 +4796,9 @@ function overlapAdmission(op: Expression, param: Type): boolean {
     return false;
   if (concreteValueOf(op) !== undefined)
     return admissionOf(op, param) === 'admit';
+  // A dictionary is judged by its entries: the type `record{a: real}` of
+  // `{a: 1.5}` overlaps `record{a: integer} | string`.
+  if (isDictionary(op) && admissionOf(op, param) === 'refute') return false;
   // A symbol that holds a point is judged by that point, as the point
   // literal is (`pointComponentRefuted`): `concreteValueOf()` follows a
   // symbol to a held number, not to a held tuple, so without this test the
@@ -4487,7 +4883,7 @@ export function checkType(
   if (admitsPlaceholderSignature(arg, type)) return arg;
 
   // Overlap-deferred validation (§D6.2) — see validateArguments.
-  if (admittedByDeferredOverlap(arg, type, false)) return arg;
+  if (admittedByDeferredOverlap(arg, type, false, false)) return arg;
 
   // R1 overlap admission — see `overlapAdmission`.
   if (overlapAdmission(arg, type)) return arg;
@@ -5319,14 +5715,18 @@ export interface ValidateArgumentsInternals {
   listElementCheck?: boolean;
   /** Whether the call checks the entries of a dictionary argument when it
    * runs, so that a dictionary merge whose keys are not known yet is admitted
-   * (`widenedDictionaryLocalAdmission`). Unset, the answer is false for a
-   * library or host operator, whose handler receives the value as it is, and
-   * true for the constructor of a nominal type, which checks its payload, and
-   * for a user function (`userFunction`). It is false for a function literal
+   * (`widenedDictionaryLocalAdmission`), and a dictionary with a field whose
+   * value is not known yet (`dictionaryFieldsCouldFit`). Unset, the answer is
+   * false for a library or host operator, whose handler receives the value as
+   * it is, and true for the constructor of a nominal type, which checks its
+   * payload, and for a user function (`userFunction`). It is false for a
+   * function literal
    * with a parameter that has no annotation and that the signature declares
    * as a dictionary or a record (a host declared the signature): the
-   * application of the literal checks only the annotations. A trial of an
-   * overload arm receives the answer of the call it is a trial for. */
+   * application of the literal checks only the annotations. The application
+   * of a function literal to its evaluated arguments sets it
+   * (`LITERAL_ARGUMENT_CHECKS`, `function-utils.ts`). A trial of an overload
+   * arm receives the answer of the call it is a trial for. */
   dictionaryEntryCheck?: boolean;
   /** Whether the check of `listElementCheck` also reads the elements of an
    * argument that is a `Range`, or a `Reverse`, `Take` or `Drop` view of a
@@ -5398,6 +5798,22 @@ function checksDictionaryEntries(
       )
     );
   });
+}
+
+/**
+ * Whether a record argument is admitted when its fields can fit
+ * (`dictionaryFieldsCouldFit()`): the call checks the fields when it runs,
+ * and this is not the first trial of an overload arm, which keeps the strict
+ * reading (`overlapAdmission()`). With one clause for `record{a: integer}`
+ * and one for `record{a: number}`, `{a: L[1]}` selects the second.
+ */
+function recordFieldsMayOverlap(
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  return (
+    (internals?.trial !== true || internals.overlapTrial === true) &&
+    checksDictionaryEntries(internals)
+  );
 }
 
 /**
@@ -6737,7 +7153,8 @@ export function validateArguments(
         admittedByDeferredOverlap(
           op,
           param,
-          checksDictionaryEntries(internals)
+          checksDictionaryEntries(internals),
+          recordFieldsMayOverlap(internals)
         ) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
@@ -7067,7 +7484,8 @@ export function validateArguments(
         admittedByDeferredOverlap(
           op,
           param,
-          checksDictionaryEntries(internals)
+          checksDictionaryEntries(internals),
+          recordFieldsMayOverlap(internals)
         ) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
@@ -7350,7 +7768,8 @@ export function validateArguments(
           admittedByDeferredOverlap(
             op,
             varParam,
-            checksDictionaryEntries(internals)
+            checksDictionaryEntries(internals),
+            recordFieldsMayOverlap(internals)
           ) ||
           admitsRangeRowsAsMatrix(op, varParam, internals)
         ) {

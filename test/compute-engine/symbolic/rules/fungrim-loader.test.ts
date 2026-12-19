@@ -1904,6 +1904,49 @@ describe('hot-head pre-screened dispatch', () => {
     ).toBe(true);
   });
 
+  it('the Negate of a subtracted term is not a required feature  [CE-3427]', () => {
+    // The canonical form of `sin(x) - 2cos(x)` has no `Negate`:
+    // `Add(Sin(x), Multiply(-2, Cos(x)))`. The pattern has an `Add` head, so
+    // the rule is pre-screened.
+    const ce2 = new ComputeEngine();
+    const data: FungrimRuleData = {
+      manifest: {
+        schemaVersion: 1,
+        generator: 'test',
+        upstream: { name: 'test', snapshotSha256: null, translator: null },
+        slice: { classes: ['identity'], guardLevels: [], entries: 1 },
+        counts: {
+          rules: 1,
+          byPurpose: { simplify: 1 },
+          byClass: { identity: 1 },
+          byTarget: { simplify: 1 },
+        },
+        ledger: {},
+      },
+      declarations: {},
+      rules: [
+        {
+          id: 'fungrim:test-subtracted-term',
+          match: [
+            'Add',
+            ['Sin', '_x'],
+            ['Negate', ['Multiply', '_k', ['Cos', '_x']]],
+          ],
+          replace: 0,
+          guards: [],
+          purpose: 'simplify',
+          target: 'simplify',
+          class: 'identity',
+          heads: ['Sin', 'Cos'],
+          topics: ['test'],
+        },
+      ],
+    };
+    loadIdentities(ce2, { data });
+    expect(ce2.parse('\\sin(x)-2\\cos(x)').simplify().isSame(0)).toBe(true);
+    expect(ce2.parse('\\sin(x)-2\\cos(y)').simplify().isSame(0)).toBe(false);
+  });
+
   it('plain arithmetic simplification is unchanged by the load', () => {
     // The M5 profiling exemplar: simplifying `2a < 4b` must produce the
     // same result with and without the artifact loaded.

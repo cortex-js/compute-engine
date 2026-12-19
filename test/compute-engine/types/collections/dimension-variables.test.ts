@@ -212,6 +212,10 @@ describe('DIMENSION VARIABLES — shapes and substitution into the result', () =
     expect(flat.isValid).toBe(false);
     expect(nested.isValid).toBe(false);
     expect(ce.box(['gu', L('[[1,2],[3,4]]')]).isValid).toBe(false);
+    // A matrix with a symbol in a cell is not a concrete value: it is read
+    // by its rows, and a row is not a cell.
+    expect(ce.box(['gu', L('[[x,1],[2,3]]')]).isValid).toBe(false);
+    expect(ce.box(['first', L('[[x,1],[2,3]]')]).isValid).toBe(false);
     expect(ce.box(['gl', L('[[1,2],[3,4]]')]).type.toString()).toBe(
       'vector<integer^2>'
     );

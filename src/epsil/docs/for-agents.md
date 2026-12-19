@@ -109,7 +109,10 @@ g(x) + f(2)
   only, ≥ 2 elements, initializer required; a shape mismatch is an Error
   value. For conditional destructuring use `match`. The same pattern assigns
   to EXISTING bindings with `:=`, evaluating the right side once before it
-  writes anything, so `(a, b) := (b, a)` swaps. It must be `:=` — a
+  writes anything, so `(a, b) := (b, a)` swaps. In an assignment, a position
+  can also be an element or a field: `(a[i], a[j]) := (a[j], a[i])`,
+  `(p.x, p.y) := (p.y, p.x)`. The indexes are evaluated before the right side
+  and before any write. A `let` pattern takes names only. It must be `:=` — a
   statement-leading `(a, b) = …` is a comparison, and is diagnosed.
 - **Block in expression position**: `do { … }` (a bare `{ … }` in expression
   position is a dictionary, except after `=>` where it opens a block).

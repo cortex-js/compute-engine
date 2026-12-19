@@ -10,7 +10,7 @@ import {
   solveLinearInequalitySystem,
 } from './solve-linear-system.js';
 import { congruenceResidue } from './solve-congruence.js';
-import { unknownType } from './solve.js';
+import { filteredUnknownType, unknownType } from './solve.js';
 import { arbitraryIntegers } from './arbitrary-constants.js';
 import { chineseRemainder, lcm } from '../numerics/numeric-bigint.js';
 
@@ -370,8 +370,8 @@ export function filterSolutionByTypes(
 ): boolean {
   for (const v of variables) {
     const varTypeObj = unknownType(ce, v);
-    const vt = varTypeObj.type;
-    if (typeof vt !== 'string' || vt === 'number' || vt === 'unknown') continue;
+    // A range (`integer<0..>`) is tested as its base type
+    if (filteredUnknownType(ce, v) === undefined) continue;
     const val = solution[v]?.evaluate();
     if (!val) continue;
     if (varTypeObj.matches('integer') && val.isInteger === false) return false;

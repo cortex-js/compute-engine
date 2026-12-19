@@ -54,7 +54,11 @@ import {
   type IntervalPrinted,
 } from './print-interval.js';
 import { spellingOf, type Spelling, type Syntax } from './print.js';
-import { checkStoredRemainders, dropDividendChecks } from './dividends.js';
+import {
+  checkStoredRemainders,
+  dropCellChecks,
+  dropDividendChecks,
+} from './dividends.js';
 import { narrow } from './narrow.js';
 import { outline, type Outline } from './outline.js';
 import type { ParallelLoopFallbackReason } from '../types.js';
@@ -1338,6 +1342,7 @@ export function sliceProgram(
   }
   if (options.target === 'javascript' && !bigint && !interval) {
     dropDividendChecks(p);
+    dropCellChecks(p);
     checkStoredRemainders(p);
   }
   verify(p, rows);

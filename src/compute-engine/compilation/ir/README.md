@@ -287,11 +287,11 @@ build, a length, an input of a declared range, and sums, products, quotients by
 a constant, remainders, roundings and extrema of such values. A remainder that
 the lowering makes itself (the index of `RotateLeft`) has no check. Then
 `checkStoredRemainders()` gives a test (`arr.stored`, which throws for NaN) to
-each store, in a cell of integers of a typed array (a bounded integer, a byte
-of a tuple cell or of a `color` cell), of a value computed from a remainder
-that kept its check: such a typed array stores 0 for NaN. It follows
-the remainder through operations, locals, branches, loops, calls, lists and
-regions, not through a cell of an array or a field of an object. On GLSL
+each store, in a channel of a `color` cell, of a value computed from a remainder
+that kept its check: the typed array stores 0 for NaN. It follows the remainder
+through operations, locals, branches, loops, calls, lists and regions, not
+through a cell of an array or a field of an object. A store in another integer
+cell has the test of `dropCellChecks()` (below). On GLSL
 `mod()` of a value beyond 2^24 is the remainder of the float, unspecified. The
 remedy for the host is the `bigint` mode.
 
@@ -5857,7 +5857,17 @@ moving them past writes.
 For machine cells a read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`:
 outside the cells a typed array gives `undefined`, and the unary plus makes it
 `NaN`, the interpreter's value. A store is `(a._version++, a._cells[…] = v)`,
-with no range test. A tuple cell is four bytes at `4k` to `4k + 3`: the read of
+with no range test. In integer cells the lowering makes `arr.set.int.chk`, whose
+stored value is `_icell(v)`: it throws `incompatible-type` for `NaN` and `±∞`,
+which a typed array stores as 0 (the `NaN` of `safemod`, of a read out of
+range). A tuple cell tests its four parts with `icell` before `arr.touch`, so a
+part that throws leaves the cell as it was. After the passes, `dropCellChecks()`
+of `dividends.ts` gives back `arr.set.int`, or `icell.ok` (the value itself),
+where the value is finite: a finite constant, the index of a loop or a build, a
+length, a parameter of the entry on the integer lane, an input of a declared
+real type, and the arithmetic of such values whose range (`rangeAnalysis()`,
+the analysis of `dropDividendChecks()`) is finite; a value that depends on
+itself is not proved. A tuple cell is four bytes at `4k` to `4k + 3`: the read of
 one field is one `arr.byte`, and the read of the cell is a record of its nominal
 type (or a tuple of the code for a type with no name). A `color` cell
 (`ArrayCells.color`) has the same four bytes. Its read is `color.rgb` of the

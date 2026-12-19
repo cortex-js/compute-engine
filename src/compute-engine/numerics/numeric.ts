@@ -1136,6 +1136,61 @@ const CONFIRMATION_FACTOR = 1.9;
 const CONFIRMATION_RUN = 5;
 
 /**
+ * Every double from 2^53 up is an even integer, so a function of the parity or
+ * of the fractional part of x (`(-1)^⌊x⌋`) is constant on the samples of a
+ * limit at ∞ from there.
+ */
+const INTEGER_HORIZON = 2 ** 53;
+
+/**
+ * True when the errors of `f` from the estimate `value` of a limit at ∞ on
+ * the side `side` do not drop at the integer horizon. At the distances of
+ * `isConfirmed()`, take the last 5 samples below 2^53 and the first one
+ * above. Either the error of each sample below is at most 1000 times the
+ * error of the sample above, or the errors decrease at each sample by factors
+ * that are within a factor of 2 of each other. Errors at the level of rounding
+ * count as equal.
+ *
+ * A run of near samples that ends above the integer horizon can be an
+ * oscillation that the doubles there no longer show: `(-1)^⌊x⌋·(1 + 1/√x)`
+ * has no limit, but is `1 + 1/√x` on each sample above 2^53. Below the
+ * horizon, the error of each sample with an odd `⌊x⌋` is about 2, and above
+ * it the error is 1e-8. The error of a function that converges as a power
+ * `x^(-p)` decreases by a factor of 1.9^(5p) over these samples, so a limit
+ * that converges as `1/x` or slower, also with a damped oscillation
+ * (`1 + (2 + (-1)^⌊x⌋)·x^(-1/10)`), keeps its value; a faster power
+ * (`(2^60/x)^4`) decreases by the same factor at each sample. An oscillation
+ * that is small next to the slow term (`1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)`) is not
+ * seen.
+ */
+function settlesBelowIntegerHorizon(
+  f: (x: number) => number,
+  side: number,
+  value: number,
+  deadline?: number | DeadlineFrame
+): boolean {
+  const WINDOW = 5;
+  const floor = Math.max(1e-12 * Math.abs(value), Number.MIN_VALUE);
+  const sampleError = (k: number): number => {
+    checkDeadline(deadline);
+    const y = f(side * Math.pow(CONFIRMATION_FACTOR, k));
+    return Number.isFinite(y) ? Math.max(Math.abs(y - value), floor) : NaN;
+  };
+  const first = Math.ceil(
+    Math.log(INTEGER_HORIZON) / Math.log(CONFIRMATION_FACTOR)
+  );
+  const errors: number[] = [];
+  for (let k = first - WINDOW; k <= first; k++) errors.push(sampleError(k));
+  // A NaN error, a sample with no value, fails each comparison.
+  const above = errors[WINDOW];
+  if (errors.slice(0, WINDOW).every((e) => e <= 1000 * above)) return true;
+  const ratios = errors.slice(1).map((e, i) => e / errors[i]);
+  const smallest = Math.min(...ratios);
+  const largest = Math.max(...ratios);
+  return largest < 1 && largest <= 2 * smallest;
+}
+
+/**
  * True when samples at other distances than those of `extrapolate()` confirm
  * the estimate `value`, which `limitFromStart()` found from `scale`.
  *
@@ -1200,7 +1255,12 @@ function isConfirmed(
     // variation.
     const near = horizon ? 2e-2 * variation : Math.min(1e-3 * variation, close);
     nearCount = error <= Math.max(near, rounding) ? nearCount + 1 : 0;
-    if (nearCount === CONFIRMATION_RUN) return true;
+    if (nearCount === CONFIRMATION_RUN)
+      return (
+        Number.isFinite(x) ||
+        distance < INTEGER_HORIZON ||
+        settlesBelowIntegerHorizon(f, side, value, deadline)
+      );
   }
 
   if (!hasCloseSample && !horizon) return false;
@@ -1254,7 +1314,12 @@ function approachesGradually(
       const entering = previous !== undefined && previous > near;
       if (entering && error <= rounding) return false;
       count += 1;
-      if (count === CONFIRMATION_RUN) return true;
+      if (count === CONFIRMATION_RUN)
+        return (
+          Number.isFinite(x) ||
+          distance < INTEGER_HORIZON ||
+          settlesBelowIntegerHorizon(f, side, value, deadline)
+        );
     } else count = 0;
     previous = error;
   }

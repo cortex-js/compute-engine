@@ -3730,6 +3730,225 @@ function matrixProductDimensions(
   return dims;
 }
 
+/** The largest rank that `numberListAxes()` reads. The bound stops the walk of
+ * a self-referential alias. */
+const MAX_NUMBER_LIST_RANK = 8;
+
+/** The axes of a list of numbers, and the type of its cells. */
+type NumberListAxes = { axes: (number | undefined)[]; cell: Type };
+
+/**
+ * The axes of the list type `t0` down to its cells, which must be numbers:
+ * `matrix<integer^(2x3)>` has the axes `[2, 3]`, and `list<vector<real^3>>`
+ * the axes `[undefined, 3]`. An axis of a plain list is `undefined`: the type
+ * does not state its length, and the rows below it can have different lengths.
+ * `-1` is an axis of a tensor whose length is not stated (`matrix`). An axis of
+ * a `list<vector<number>>` is `undefined` too: its rows are separate tensors.
+ * `undefined` for any other type, and for a tensor of unknown rank.
+ */
+function numberListAxes(t0: Type): NumberListAxes | undefined {
+  const axes: (number | undefined)[] = [];
+  let t = resolveTypeAlias(t0);
+  while (axes.length <= MAX_NUMBER_LIST_RANK) {
+    if (t === 'range') {
+      axes.push(undefined);
+      t = 'integer';
+    } else if (
+      typeof t === 'object' &&
+      (t.kind === 'list' || t.kind === 'indexed_collection')
+    ) {
+      const dims = t.kind === 'list' ? t.dimensions : undefined;
+      if (dims === null) return undefined;
+      // The rows of a `list<vector<number>>` can have different lengths: an
+      // open length of a tensor is one length only within that tensor.
+      const nested = axes.length > 0;
+      axes.push(
+        ...(dims?.map((n) => (nested && n < 0 ? undefined : n)) ?? [undefined])
+      );
+      t = resolveTypeAlias(t.elements);
+    } else
+      return axes.length > 0 && factsOf(t).belowNumber
+        ? { axes, cell: stripNumericRanges(t) }
+        : undefined;
+  }
+  return undefined;
+}
+
+/** The list type with the given `axes` (`numberListAxes()`) and cells. The
+ * innermost axes that are not those of a plain list are the dimensions of a
+ * tensor, and every axis outside them is a plain list. */
+function listTypeOfAxes(
+  axes: ReadonlyArray<number | undefined>,
+  cell: Type
+): Type {
+  const first = axes.lastIndexOf(undefined) + 1;
+  const dimensions = axes.slice(first) as number[];
+  let t: Type =
+    dimensions.length > 0 ? { kind: 'list', elements: cell, dimensions } : cell;
+  for (let i = 0; i < first; i++) t = { kind: 'list', elements: t };
+  return t;
+}
+
+/** The axes of each of the operand types `types` when they are lists of
+ * numbers of different ranks and one of them has the axis of a plain list
+ * (`list<number>`, `list<list<number>>`); `undefined` otherwise. Operands that
+ * are all tensors are typed by `nestedTensorSumType()` and
+ * `matrixProductTypes()`. */
+function mixedRankAxes(
+  types: ReadonlyArray<Type>
+): NumberListAxes[] | undefined {
+  const lists: NumberListAxes[] = [];
+  for (const t of types) {
+    const list = numberListAxes(t);
+    if (list === undefined) return undefined;
+    lists.push(list);
+  }
+  if (lists.every((x) => x.axes.length === lists[0].axes.length))
+    return undefined;
+  return lists.some((x) => x.axes.includes(undefined)) ? lists : undefined;
+}
+
+/**
+ * The type of lists of numbers of different ranks combined element by element,
+ * when one is a plain list (`mixedRankAxes()`). The elements are paired along
+ * the first axis, and a number is combined with every cell of the row it is
+ * paired with, so the result has the rank of the deepest operand:
+ * `list<list<number>>` and `vector<integer^2>` give `list<list<number>>`.
+ * Their join, `list<integer | list<number>>`, says that an element can be a
+ * number, which no result has.
+ */
+function pairedListsType(types: ReadonlyArray<Type>): Type | undefined {
+  const lists = mixedRankAxes(types);
+  if (lists === undefined) return undefined;
+  const rank = Math.max(...lists.map((x) => x.axes.length));
+  const deepest = lists.filter((x) => x.axes.length === rank);
+  const axes: (number | undefined)[] = [];
+  for (let j = 0; j < rank; j++) {
+    const lengths = new Set(
+      lists.map((x) => x.axes[j]).filter((n) => n !== undefined && n >= 0)
+    );
+    // Two stated lengths that do not agree: the value is an error.
+    if (lengths.size > 1) return undefined;
+    // An open length is that of a tensor only when a deepest operand is that
+    // tensor: a `list<vector<2>>` beside a `vector` can be empty.
+    const open = deepest.some((x) => x.axes[j] === -1) ? -1 : undefined;
+    axes.push(lengths.size === 1 ? [...lengths][0] : open);
+  }
+  return listTypeOfAxes(axes, widenAll(lists.map((x) => x.cell)) as Type);
+}
+
+/**
+ * The possible types of the product of the collection factors `types`, in
+ * their order, when they are lists of numbers of different ranks and one is a
+ * plain list (`mixedRankAxes()`); `undefined` otherwise.
+ *
+ * `scalarArms[i]` says that factor `i` has a scalar arm (`number |
+ * list<number>`). Such a factor can scale the others, so the products without
+ * it are possible too.
+ */
+function mixedRankProductTypes(
+  types: ReadonlyArray<Type>,
+  scalarArms: ReadonlyArray<boolean>
+): Type[] | undefined {
+  const lists = mixedRankAxes(types);
+  if (lists === undefined) return undefined;
+  const cell = widenAll(lists.map((x) => x.cell)) as Type;
+  let products: NumberListAxes['axes'][][] = [[]];
+  for (const [i, list] of lists.entries()) {
+    const withList = products.map((p) => [...p, list.axes]);
+    products = scalarArms[i] ? [...products, ...withList] : withList;
+    if (products.length > 16) return undefined;
+  }
+  const results = products.flatMap((p) => listProductTypes(p, cell));
+  return results.length > 0 ? results : undefined;
+}
+
+/**
+ * The type of an element of a list whose elements have the types `types`. The
+ * elements can be lists of different ranks (`[[[1, 2], [6]], [12]]`). A list
+ * literal of such rows is typed with one row type, whose elements are those of
+ * all the rows, so the list types are joined in their elements.
+ */
+function joinedRowType(types: ReadonlyArray<Type>): Type {
+  const arms = types.flatMap((t) => flatUnionArms(t));
+  const elements: Type[] = [];
+  const others: Type[] = [];
+  for (const arm of arms) {
+    const r = resolveTypeAlias(arm);
+    const element =
+      typeof r === 'object' && r.kind === 'list'
+        ? collectionElementTypeOf(r)
+        : undefined;
+    if (element === undefined) others.push(arm);
+    else elements.push(element);
+  }
+  if (elements.length < 2) return reduceType({ kind: 'union', types: arms });
+  const row: Type = {
+    kind: 'list',
+    elements: reduceType({ kind: 'union', types: elements }),
+  };
+  return reduceType({ kind: 'union', types: [row, ...others] });
+}
+
+/**
+ * The possible types of the product of lists of numbers with the axes
+ * `factors` (`numberListAxes()`), in their order. The cells of the product have
+ * the type `cell`. The answer is empty when the stated lengths do not agree.
+ *
+ * A value of type `list<list<number>>` is a matrix when its rows have one
+ * length, and its product with a vector is the matrix product, a vector. When
+ * the rows have different lengths, the factors are paired along the first
+ * axis, and the product is the list of the products of the pairs. The type
+ * does not tell the two apart, so both are possible: `list<list<number>> ·
+ * vector<integer^2>` is a `list<number>` or a `list<list<number>>`. Only the
+ * first is possible when the length of the rows is stated
+ * (`list<vector<integer^2>>`).
+ */
+function listProductTypes(
+  factors: ReadonlyArray<NumberListAxes['axes']>,
+  cell: Type
+): Type[] {
+  if (factors.length === 1) return [listTypeOfAxes(factors[0], cell)];
+  if (factors.every((axes) => axes.length === 1))
+    return [{ kind: 'list', elements: cell }];
+  const results: Type[] = [];
+  const dims = matrixProductDimensions(
+    factors.map((axes) => axes.map((n) => n ?? -1))
+  );
+  // A tensor of rank 3 or more beside a vector or a matrix has no product: it
+  // stays unevaluated, and its type is the union of the types of the factors.
+  if (dims === undefined)
+    results.push(...factors.map((axes) => listTypeOfAxes(axes, cell)));
+  else if (dims !== 'mismatch') {
+    // The product can be empty when the number of rows of a factor is not
+    // stated: `vector · list<vector<2>>` is `[]` for two empty lists.
+    const stated = factors.every(
+      (axes) => axes.length === 1 || !axes.includes(undefined)
+    );
+    results.push(
+      listTypeOfAxes(
+        dims.map((n) => (stated && n >= 0 ? n : undefined)),
+        cell
+      )
+    );
+  }
+  // The rows of a plain list can have different lengths, and the interpreter
+  // then pairs them with the elements of the other factors. The rows of a
+  // tensor whose length is not stated (`-1`, `matrix`) have one length, also
+  // when it is 0: `[[], []]` is a matrix with no column, and its product with
+  // a vector is the matrix product (`emptyColumnsProduct()`).
+  if (factors.some((axes) => axes.slice(1).some((n) => n === undefined))) {
+    // A number paired with a row scales it, and does not change its shape.
+    const rows = factors
+      .map((axes) => axes.slice(1))
+      .filter((axes) => axes.length > 0);
+    const types = listProductTypes(rows, cell);
+    if (types.length > 0)
+      results.push({ kind: 'list', elements: joinedRowType(types) });
+  }
+  return results;
+}
+
 /** Twin of `isTensorValue`: a literal `List` whose type carries dimensions.
  * Both halves are needed — the dimensions alone are a type claim, and the
  * literal `List` node is what the tensor value paths act on. */
@@ -4407,6 +4626,34 @@ function scalarFactorCellTypes(
 }
 
 /**
+ * Whether an operand of arithmetic is a symbol of type `unknown`, one that
+ * no inference reached: `ce.symbol('x').add(1)`, a `subs()` result, or a
+ * Document row `b = a`, whose type is fixed. Such a symbol can hold any
+ * number, and arithmetic reads it as `number`: a join of types drops
+ * `unknown`, which typed `x + 1` as an `integer` and the cells of
+ * `b·[1, 2, 3]` as `integer`. Any other operand of type `unknown` keeps it:
+ * an element of a `list<unknown>` on the derivation route may be a list
+ * (with `d(a) := a[1] + a[2]`, `d([[1, 2], [3, 4]])` is `[4, 6]`), and a
+ * recursive call whose result type is still being derived
+ * (`P(n - 1) + [1, 2]`) must not widen the fixed point.
+ */
+function isUnknownSymbolOperand(d: OperandDescriptor): boolean {
+  return (
+    resolveTypeAlias(d.type) === 'unknown' &&
+    d.structureOf?.()?.kind === 'symbol'
+  );
+}
+
+/**
+ * The type that a scalar operand of a sum or a product gives to the cells of
+ * the collection beside it (`absorbScalarsIntoCells`): `number` for a symbol
+ * of type `unknown` (`isUnknownSymbolOperand`), and its own type otherwise.
+ */
+function scalarOperandCellType(d: OperandDescriptor): Type {
+  return isUnknownSymbolOperand(d) ? 'number' : d.type;
+}
+
+/**
  * A type that is statically a list of points of any rank: a list of points
  * (`list<tuple<…>>`), a matrix of points (`matrix<tuple<…>^(2x2)>`), or a list
  * of such lists (`list<list<tuple<…>>>`). A cell can also be a union of
@@ -4463,6 +4710,22 @@ function pointNestOf(t0: Type, seen?: AliasDescent): PointNest | undefined {
     rank: inner.rank + 1,
     withCell: (c) => ({ ...t, elements: inner.withCell(c) }),
   };
+}
+
+/** The type of a sum of lists of points of different ranks: the shape of the
+ * deepest list, as for lists of numbers (`pairedListsType()`), with the join of
+ * the point types as its cell. `undefined` when an operand is not a list of
+ * points, or when the ranks are equal. */
+function pairedPointListsType(types: ReadonlyArray<Type>): Type | undefined {
+  const nests: PointNest[] = [];
+  for (const t of types) {
+    const nest = pointNestOf(t);
+    if (nest === undefined) return undefined;
+    nests.push(nest);
+  }
+  const deepest = nests.reduce((a, b) => (b.rank > a.rank ? b : a));
+  if (nests.every((x) => x.rank === deepest.rank)) return undefined;
+  return deepest.withCell(widenAll(nests.map((x) => x.cell)) as Type);
 }
 
 /**
@@ -5086,7 +5349,7 @@ function addTypeOnTypes(
         args,
         absorbScalarsIntoCells(
           tensors[0].type,
-          others.map((x) => x.type)
+          others.map(scalarOperandCellType)
         )
       );
   }
@@ -5096,16 +5359,26 @@ function addTypeOnTypes(
     const isBroadcastShaped = (x: OperandDescriptor) =>
       isFixedShapeCollectionType(x.type) || isBroadcastCollectionTypeOf(x.type);
     const shaped = args.filter(isBroadcastShaped);
+    // A symbol of type `unknown` is a scalar term too
+    // (`isUnknownSymbolOperand`): `b - [1, 2, 3]` is `b + (-[1, 2, 3])`.
     if (
       shaped.length > 0 &&
-      args.every((x) => isBroadcastShaped(x) || factsOf(x.type).belowNumber)
+      args.every(
+        (x) =>
+          isBroadcastShaped(x) ||
+          factsOf(x.type).belowNumber ||
+          isUnknownSymbolOperand(x)
+      )
     ) {
       const siblings = shaped.map((x) =>
         stripNumericRanges(broadcastSiblingType(x.type))
       );
       let collected =
-        nestedTensorSumType(siblings) ?? (widenAll(siblings) as Type);
-      // Lists of points of one rank are added point by point, and two points
+        nestedTensorSumType(siblings) ??
+        pairedListsType(siblings) ??
+        pairedPointListsType(siblings) ??
+        (widenAll(siblings) as Type);
+      // Lists of points are added point by point, and two points
       // are added component by component (`tupleComponentwiseAddType`). The
       // join of the lists joins their point types, and when neither point
       // type holds the other the cell is their union, which no sum has: with
@@ -5137,7 +5410,7 @@ function addTypeOnTypes(
       if (
         shaped.length > 1 &&
         joined !== undefined &&
-        nests.every((p) => p !== undefined && p.rank === joined.rank)
+        nests.every((p) => p !== undefined && p.rank <= joined.rank)
       ) {
         const cell = tupleComponentwiseAddType(
           nests.map((p) => describeType(p!.cell))
@@ -5165,11 +5438,9 @@ function addTypeOnTypes(
       // `[0]`), so their joined cells are closed like a cell and a scalar.
       return withFloatRationalCellsAsReal(
         args,
-        absorbScalarsIntoCells(
-          collected,
-          scalars.map((x) => x.type),
-          { combinesCells: shaped.length > 1 }
-        )
+        absorbScalarsIntoCells(collected, scalars.map(scalarOperandCellType), {
+          combinesCells: shaped.length > 1,
+        })
       );
     }
     return widenAll(args.map((x) => stripNumericRanges(x.type)));
@@ -5220,8 +5491,16 @@ function addTypeOnTypes(
   // root then typed `complex | nan`, and the compiled program carried the
   // distance `√(p² + q²)` as a complex object (Tycho item 332). `Multiply`,
   // `Power` and `Divide` already keep the range of such operands.
-  const present = args.map((x) => withoutNaN(x.type));
-  const hasNaN = present.some((p, i) => p !== args[i].type);
+  //
+  // A symbol typed `unknown` is read as `number`, and any other operand
+  // typed `unknown` keeps it (`isUnknownSymbolOperand`).
+  const unknownSymbol = isUnknownSymbolOperand;
+  const present = args.map((x) =>
+    unknownSymbol(x) ? 'number' : withoutNaN(x.type)
+  );
+  const hasNaN = present.some(
+    (p, i) => !unknownSymbol(args[i]) && p !== args[i].type
+  );
   // A sum of rationals is a float when one term is a float literal, and a
   // float that is not an integer is `real` (`−4.0 + 1/3`).
   const widened = widenAll(present.map((p) => stripNumericRanges(p)));
@@ -13349,7 +13628,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 ops,
                 absorbScalarsIntoCells(
                   tensorOps[0].type,
-                  others.map((x) => x.type)
+                  others.map(scalarOperandCellType)
                 )
               ),
               engine._typeResolver
@@ -13561,24 +13840,75 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               ),
               engine._typeResolver
             );
+          // Lists of numbers of different ranks, one of them a plain list: the
+          // matrix product, the element-wise product, or both
+          // (`mixedRankProductTypes()`). The union is built with
+          // `reduceType`, because `widen` joins two lists of different ranks
+          // into one list of `number | list<number>`.
+          const mixedRank = mixedRankProductTypes(
+            collectionTypes.map((t) => broadcastSiblingType(t)),
+            collectionTypes.map((t) => unionHasGenuineScalarBranch(t))
+          );
+          if (mixedRank !== undefined)
+            return BoxedType.forResult(
+              reduceType({
+                kind: 'union',
+                types: mixedRank.map((product) =>
+                  withFloatRationalCellsAsReal(
+                    ops,
+                    absorbScalarsIntoCells(product, scalarTypes, {
+                      combinesCells: true,
+                    })
+                  )
+                ),
+              }),
+              engine._typeResolver
+            );
           // Strip range decorations before the join: a product of two
           // `list<real<-1..>>` operands does not stay above −1
           // (see `stripNumericRanges`). The collections are multiplied cell
           // by cell, which is not closed over `imaginary` (`[i] · [i]` is
           // `[-1]`), so the joined cells are walked even with no scalar
           // factor.
+          let joined: Type = widen(
+            ...collectionOps.map((x) =>
+              stripNumericRanges(broadcastSiblingType(x.type))
+            )
+          );
+          // A join that is a union of lists says that every element of the
+          // product has the type of the elements of one factor. When a factor
+          // has elements of different ranks (`[1, [2, 3]]`), each element of
+          // the product is a product of its own, so the arms are joined in
+          // the elements: that factor times a list of two matrices is a list
+          // of a matrix and a vector. A product of tensors only is not read
+          // this way: it stays unevaluated when the ranks do not fit, and the
+          // union of the types of the factors is its type. A product with a
+          // list of points keeps the join: the admission of a value at a
+          // list of points refuses a join of points and numbers in the
+          // elements of a row (`list<list<number | tuple<…>> | number>`).
+          if (
+            typeof joined === 'object' &&
+            joined.kind === 'union' &&
+            tupleCollections.length === 0 &&
+            collectionTypes.some(
+              (t) => numberListAxes(broadcastSiblingType(t)) === undefined
+            )
+          ) {
+            const elements = joined.types.map((arm) => {
+              const r = resolveTypeAlias(arm);
+              return typeof r === 'object' && r.kind === 'list'
+                ? collectionElementTypeOf(r)
+                : undefined;
+            });
+            if (elements.every((t) => t !== undefined))
+              joined = { kind: 'list', elements: joinedRowType(elements) };
+          }
           return BoxedType.forResult(
             withFloatRationalCellsAsReal(
               ops,
-              absorbScalarsIntoCells(
-                widen(
-                  ...collectionOps.map((x) =>
-                    stripNumericRanges(broadcastSiblingType(x.type))
-                  )
-                ),
-                scalarTypes,
-                { combinesCells: true }
-              )
+              absorbScalarsIntoCells(joined, scalarTypes, {
+                combinesCells: true,
+              })
             ),
             engine._typeResolver
           );
