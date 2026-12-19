@@ -7295,7 +7295,11 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  * has a value, so an element that reads it is the error
  * `read-before-initialization`, as it is in a collection that the assignment
  * lists. Left as it is, the read of `v` in `let v = map(x => x + v, 1..oo)`
- * would be a read of the collection itself, with no end (CE-3386). This also
+ * would be a read of the collection itself, with no end (CE-3386). A variable
+ * that is not required to have a value before a read, such as one that a
+ * host declares with no value or that a host assignment declares
+ * (`assignedValue()`, CE-3509), is read as a symbol with no value: the first
+ * element is `v + 1`. This also
  * applies to a collection that has an effect, and to a function or a collection
  * that is the value of a variable that the function reads. It does not apply
  * to a function defined with `function`, to a `let` function that calls itself,
@@ -7334,7 +7338,9 @@ type SavedViewRun = {
 const NEVER_INITIALIZED = new WeakSet<BoxedValueDefinition>();
 
 /** The symbol `name` of the variable `def`, with a definition of its own that
- * never gets a value: each read is the error `read-before-initialization`. */
+ * never gets a value. When `def` must have a value before a read
+ * (`_requiresInitialization`), each read is the error
+ * `read-before-initialization`; otherwise each read is the symbol. */
 function neverInitializedSymbol(
   ce: ComputeEngine,
   name: string,
@@ -7344,7 +7350,7 @@ function neverInitializedSymbol(
     type: def.type,
     inferred: true,
   });
-  own._requiresInitialization = true;
+  own._requiresInitialization = def._requiresInitialization === true;
   NEVER_INITIALIZED.add(own);
   return ce._bindingSymbol(name, {
     parent: null,

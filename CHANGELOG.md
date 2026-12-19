@@ -95,6 +95,15 @@
 
 ### Resolved Issues
 
+- **A host assignment of a lazy collection that reads the name it assigns
+  ends** (CE-3509). After
+  `ce.box(['Assign', 'v', ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, 'PositiveInfinity']]]).evaluate()`
+  with `v` not declared, `ce.box(['At', 'v', 1]).evaluate()` did not finish,
+  and with the source `1..3` it was the error "Maximum call stack size
+  exceeded": the collection was stored as it was, and its callback read
+  `v`, the collection itself. The read of `v` is now a symbol with no value,
+  as in a list literal: the first element is `v + 1`.
+
 - **An integral whose bound is a matrix gives one integral for each number of
   the matrix** (CE-3499). `\int_0^{[[1,2],[3,4]]} t\,dt` evaluated to
   `[[7/2,5],[15/2,11]]`, the matrix power in the antiderivative `t²/2`, and
