@@ -223,6 +223,14 @@ const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
   return {
     build,
     'parallel.build': build,
+    'build.flat': ({ outs: [c, out], args: [n], params: [k] }) => ({
+      open: open(out, n, k, true),
+      close: ([row]) => [
+        `  for (const ${out}_item of ${row}) ${out}.push(${out}_item);`,
+        '}',
+        `const ${c} = ${count(out)};`,
+      ],
+    }),
     'filter': ({ outs: [c, out], args: [n], params: [k] }) => ({
       open: open(out, n, k, true),
       close: ([keep, y]) => [

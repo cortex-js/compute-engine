@@ -5891,10 +5891,16 @@ result, and `dot(xs - 1, 2 * ys)` builds no list.
 A slice whose elements are read one by one is no copy:
 `drop(xs, 1) - take(xs, n - 1)` builds only its result.
 Two reductions of one list run one loop, `max(xs) - min(xs)` too.
-A comprehension of several generators can have a condition after the last one
-(`[i * j for i in 1..n, j in 1..n if i < j]`). A condition after an earlier
-generator declines, and so does a list that reads an earlier index
-(`j in i + 1..n`). Write the second as a condition: `j in 1..n if j > i`.
+A comprehension of several generators can have a condition after the last
+one (`[i * j for i in 1..n, j in 1..n if i < j]`). In default JavaScript
+mode the final generator can instead use a range that reads earlier
+indices. For example, `[i*j for i in 1..3, j in i+1..3]` gives
+`[2, 3, 6]`. It can also read the corresponding row in
+`i in 1..length(A), (v, _) in A[i]`. The outer range proves the row
+exists. A generator can bind a pair of integers to two distinct names.
+An unused second field in the last generator can be written `_`.
+A condition before the last generator, other dependent sources and
+effects in the comprehension still decline.
 Outside the direct reads above, a view keeps its array where
 its callback has an effect or can fail, at another reader
 (`Sum` of a `Reverse`), and for `At` of a `Map` of integers or booleans

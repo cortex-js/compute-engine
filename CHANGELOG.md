@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Compile more Epsil comprehensions to JavaScript.** A final range
+  can depend on earlier indices, and a loop over row numbers can read
+  each corresponding row. Multiple generators can bind integer pairs.
+
 - **JavaScript can collect lines of text in a loop.** A list that starts
   empty can grow as the loop appends strings. A final condition can
   return the list with or without one more line.

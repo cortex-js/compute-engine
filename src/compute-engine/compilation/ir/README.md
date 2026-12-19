@@ -2613,7 +2613,7 @@ program is lowered, a function whose call was taken so and whose final effect is
 again with each such call `effectful`, where the `Comprehension` declines; a
 decline of the first lowering for another cause also gives the second lowering,
 so no program that compiled with `effectful` declines. The cost: a program that
-emits a recursive call and declines is lowered twice. Two clauses or more,
+emits a recursive call and declines is lowered twice. Two independent clauses or more,
 `Element(i, L)` each, are the interpreter's flat list over the Cartesian
 product, the last index the fastest
 (`Comprehension(10k + j, Element(k, Range(1, 2)), Element(j, Range(1, 3)))` is
@@ -2622,11 +2622,19 @@ index `k` gives the index of clause `j` as `Floor(k / s_j) mod n_j`, with `s_j`
 the product of the lengths after it. On JavaScript, outside the bigint and the
 interval modes, the last clause can have a condition (CE-3498): a `filter` of
 the index of the product, then the build over the indices kept, which the pass
-`filters` makes one loop. A condition of an earlier clause, a clause whose list
-reads an earlier index (`Element(j, Range(1, k))`), and an effect in a clause or
-in the body decline. For the first two a loop over the product would run more
-passes than the interpreter, which skips the clauses after a false condition and
-evaluates a list once for each element of the clauses before it.
+`filters` makes one loop. A condition of an earlier clause and
+an effect in a clause or in the body decline.
+
+In the same JavaScript mode, `product()` can bind an integer pair,
+checking the tuple mark and width before reading either coordinate.
+When the last source depends on an earlier index, only the independent
+prefix uses fixed strides. The `build.flat` region evaluates the final
+clause inside each outer binding and appends the elements of its result
+in order. It yields the total length and the concatenated list. The
+tuple axis and record layout of the inner list stay unchanged. This
+covers a dependent `Range` and the row `A[i]` after `i in 1..length(A)`.
+Other dependent sources decline. A rectangular product could visit
+indices outside the range or skip elements of a longer row.
 
 On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
 scalar sums into an `iterate` (CE-2926). In

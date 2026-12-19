@@ -1065,6 +1065,16 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
       ys.length === 1 ? [listOf(ys[0], { v: n })] : undefined,
   },
   {
+    op: 'build.flat',
+    effect: 'may-fail',
+    args: [I],
+    params: [I],
+    results: (_, ys, [count]) =>
+      ys.length === 1 && ys[0].shape.length > 0
+        ? [{ lane: I, shape: [] }, listOf(elementType(ys[0]), { v: count })]
+        : undefined,
+  },
+  {
     op: 'parallel.build',
     effect: 'may-fail',
     args: [I],

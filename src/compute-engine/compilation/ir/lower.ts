@@ -8096,25 +8096,22 @@ function lowerOnce(
       )
     )
       decline(site, 'a build or filter of array references');
-    // A build or a filter of records is a list of records (README,
-    // "Records"), whose yields join (`joinType()`); a list of records from
-    // a region, a record from a random frame, and Nothing decline.
-    if (
-      body.yields.some(
-        (y) =>
-          type(y).lane === 'nothing' ||
-          (type(y).lane === 'record' &&
-            (type(y).shape.length > 0 || (op !== 'build' && op !== 'filter')))
-      )
-    )
-      decline(
-        site,
-        body.yields.some((y) => type(y).lane === 'nothing')
-          ? 'Nothing made in a build, a filter or a random frame'
-          : op === 'build' || op === 'filter'
-            ? 'a list of lists of records'
-            : 'a record made in a random frame'
-      );
+    // A build or filter yields one record. A flat build concatenates
+    // lists of records. Neither can produce a list of lists of records.
+    const recordRank =
+      op === 'build.flat' ? 1 : op === 'build' || op === 'filter' ? 0 : undefined;
+    for (const y of body.yields) {
+      const t = type(y);
+      if (t.lane === 'nothing')
+        decline(site, 'Nothing made in a build, a filter or a random frame');
+      if (t.lane === 'record' && t.shape.length !== recordRank)
+        decline(
+          site,
+          recordRank === undefined
+            ? 'a record made in a random frame'
+            : 'a list of lists of records'
+        );
+    }
     // The element of a build whose length is a constant value (made in
     // the region, which the result cannot name) has that length.
     const ys = body.yields.map((y): IRType => {
@@ -8133,8 +8130,12 @@ function lowerOnce(
       .results(args, ys, [])!
       .map(() => b.newValue(scalarType('real')));
     r.results(args, ys, outs)!.forEach((t, k) => (b.types[outs[k]] = t));
-    // A build of tuples is a list of tuples.
-    keep(body.yields[body.yields.length - 1], outs[outs.length - 1], 1);
+    // A build adds an axis. Concatenating lists keeps the tuple axis.
+    keep(
+      body.yields[body.yields.length - 1],
+      outs[outs.length - 1],
+      op === 'build.flat' ? 0 : 1
+    );
     b.emit({
       k: 'region',
       outs,

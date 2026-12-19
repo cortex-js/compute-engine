@@ -1087,6 +1087,7 @@ const repeated = (i: Instr): Region | undefined =>
     : i.k === 'region' &&
         (i.op === 'build' ||
           i.op === 'filter' ||
+          i.op === 'build.flat' ||
           i.op === 'rows.build' ||
           i.op === 'rows.filter')
       ? i.regions[0]
