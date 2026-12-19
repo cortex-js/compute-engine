@@ -609,7 +609,7 @@ neighbors serve as controls.
 ## Epsil tridiagonal and heat solvers
 
 [The PDE benchmark](pde/README.md) compares compiled and handwritten JS,
-including allocation, loop fusion and recurrence experiments. Each call
+including allocation, loop fusion, recurrence and output copy experiments. Each call
 takes ordinary arrays and returns a fresh list. Run from the repository
 root. The timing modes require the box lock.
 The driver uses Node and, when installed, the macOS JavaScriptCore shell.
@@ -618,6 +618,7 @@ The driver uses Node and, when installed, the macOS JavaScriptCore shell.
 node benchmarks/pde/driver.mjs --check
 node benchmarks/pde/driver.mjs --dump
 node benchmarks/pde/driver.mjs --baseline
+node benchmarks/pde/driver.mjs --copies
 node benchmarks/pde/driver.mjs
 ```
 

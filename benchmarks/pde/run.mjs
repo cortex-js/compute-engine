@@ -1,10 +1,12 @@
 import { ComputeEngine, compile } from '../../src/compute-engine.ts';
 import { executeEpsil } from '../../src/epsil.ts';
-import { probe } from './probes.mjs';
+import { copyProbe, probe } from './probes.mjs';
 import { localMaker, privateFills } from './local.mjs';
 
 function variant(kind, program, ce, sys, text) {
   if (kind === 'ce') return [sys, text];
+  if (['copy', 'plainCopy', 'typed', 'index', 'ticks'].includes(kind))
+    return [sys, copyProbe(kind, text)];
   const sites = privateFills(program);
   if (sites.size !== 3) throw Error('Expected three private fills, got ' + [...sites]);
   let make = sys.arrays.make.map((original, k) =>
@@ -27,10 +29,13 @@ export function run(source, mode, log) {
     const args = types.map((_, i) => 'arg_' + (i + 1));
     const literal = ce.box(['Function', [name, ...args],
       ...args.map((x, i) => ['Typed', x, "'" + types[i] + "'"])]);
-    const variants = mode === '--baseline' || mode === '--dump' ? ['ce'] : [
-      'ce', 'local', 'clear', 'reuse', 'checks', 'locals', 'direct',
-      'combined',
-    ];
+    const variants = ['ce'];
+    if (mode === '' || mode === '--check')
+      variants.push('local', 'clear', 'reuse', 'checks', 'locals', 'combined');
+    if (mode === '--copies' || mode === '--check') {
+      variants.push('copy', 'plainCopy', 'index', 'ticks');
+      if (name === 'thetaMethod') variants.push('typed');
+    }
     kernels[name] = {};
     for (const kind of variants) {
       let installed = false;
@@ -41,6 +46,9 @@ export function run(source, mode, log) {
       const kernel = compile(literal, { to: 'javascript', fallback: false });
       if (!kernel.success || (mode !== '--baseline' && !installed))
         throw Error('Compilation failed');
+      if (mode === '--check' && kind === 'ce' &&
+          !/if \(!\('_store' in (v\d+)\)\) return \1\._cells;/.test(kernel.preamble))
+        throw Error('Expected a direct private scan result');
       if (mode === '--check' && name === 'thetaMethod' && kind === 'ce') {
         const step = kernel.preamble.match(/const u\d+_thetaMethod =[^]*?^};/m)?.[0];
         if (!step || /u\d+_(lefts|rights)\(/.test(step) ||

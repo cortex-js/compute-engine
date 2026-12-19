@@ -532,8 +532,15 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     test('forward and backward scans keep the stored cells across chunks', () => {
       const forward = scan('1', 'a[k] = a[k - 1] + 2');
       const reverse = scan('n', 'a[k] = a[k + 1] + 2', 'Range(n - 1, 1, -1)');
-      for (const { result } of [forward, reverse])
+      for (const { result, run } of [forward, reverse]) {
         expect(result.code).toContain('_prev_boxed');
+        expect(result.code).toMatch(/return v\d+\._cells;/);
+        const first = run(3) as number[];
+        expect(Array.isArray(first)).toBe(true);
+        first[1] = 91;
+        expect((run(3) as number[])[1]).toBe(5);
+        expect(first[1]).toBe(91);
+      }
       for (const n of [1, 2, 2051]) {
         const expected = Array.from({ length: n }, (_, k) => 3 + 2 * k);
         expect(forward.run(n)).toEqual(expected);
@@ -569,9 +576,25 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
       expect(result.code).toContain('_prev_boxed');
       expect(run(3)).toEqual(plain);
       ce.arrayCreated = (a) => void (saved = a);
-      expect(run(3)).toEqual(hooked);
+      const snapshot = run(3);
+      expect(Array.isArray(snapshot)).toBe(true);
+      saved!._store(1, ce.number(91));
+      expect(snapshot).toEqual(hooked);
       ce.arrayCreated = undefined;
       expect(run(3)).toEqual(plain);
+    });
+
+    test('a seed that reads an unwritten cell needs the zero fill', () => {
+      const { ce } = engine(`let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[1] = a[n] + 3
+        for k in 2..n { a[k] = a[k - 1] + 2 }
+        listFrom(a)
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_prev_boxed');
+      expect(result.code).not.toMatch(/return v\d+\._cells;/);
+      expect(run(3)).toEqual([3, 5, 7]);
     });
 
     test.each([
@@ -581,6 +604,7 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     ] as const)('keeps the reads for seed %s and body %s', (seed, body, expected) => {
       const { result, run } = scan(seed, body);
       expect(result.code).not.toContain('_prev_boxed');
+      expect(result.code).not.toMatch(/return v\d+\._cells;/);
       expect(run(3)).toEqual(expected);
     });
   });

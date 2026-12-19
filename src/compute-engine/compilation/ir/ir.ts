@@ -2025,3 +2025,47 @@ export function cellRecurrences(
   }
   return result;
 }
+
+/** A final ListFrom can return the storage of a complete private scan.
+ *  The five receiver uses are the seed, the preceding read, the store,
+ *  the count and the copy read. Together they rule out observing a hole
+ *  or overwriting a cell after the scan. */
+export function scanOutput(
+  f: IRFunction,
+  index: UseIndex,
+  sites: ReadonlySet<number>
+): { array: V; copy: Instr } | undefined {
+  const r = f.body;
+  const copy = r.body.at(-1);
+  if (
+    f.tuple || copy?.k !== 'region' || copy.op !== 'build' ||
+    r.yields.length !== 1 || r.yields[0] !== copy.outs[0]
+  )
+    return undefined;
+  const { def, uses } = index;
+  const count = def.get(copy.args[0]);
+  if (count?.k !== 'op' || count.op !== 'arr.len') return undefined;
+  const array = count.args[0];
+  if (uses.get(array) !== 5) return undefined;
+  const inner = copy.regions[0];
+  const [at, read] = inner.body;
+  if (
+    inner.body.length !== 2 ||
+    at.k !== 'op' || at.op !== 'add.int' || at.args[0] !== inner.params[0] ||
+    read.k !== 'op' || read.op !== 'arr.get' || read.args[0] !== array ||
+    read.args[1] !== at.out || inner.yields[0] !== read.out
+  )
+    return undefined;
+  const one = def.get(at.args[1]);
+  if (one?.k !== 'const' || one.value.value !== 1) return undefined;
+  for (const i of r.body) {
+    if (i.k !== 'loop') continue;
+    for (const scan of cellRecurrences(i, r, index, sites)) {
+      // Both writes may convert to a machine number at the assignment.
+      // No expression may depend on the unconverted assignment result.
+      if (scan.array === array && !uses.get(scan.seed) && !uses.get(scan.store))
+        return { array, copy };
+    }
+  }
+  return undefined;
+}

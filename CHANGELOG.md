@@ -123,6 +123,10 @@
 
 ### Performance
 
+- **Compiled JavaScript can write an array scan directly into its result list.**
+  A forward or backward scan that fills every cell of a private real array and
+  ends in `listFrom` can skip the copy. Each call still returns a fresh list.
+
 - **Compiled JavaScript builds fewer temporary lists** (CE-3498).
   `[x * x for x in xs if x > 0]` fills one list in one loop, and
   `trace(dot(A, B))` computes only the diagonal of the product.

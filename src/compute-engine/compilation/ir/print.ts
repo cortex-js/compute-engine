@@ -21,6 +21,7 @@ import {
   recursiveFunctions,
   regionsOf,
   sameShape,
+  scanOutput,
   useIndex,
   type IRFunction,
   type IRType,
@@ -110,9 +111,12 @@ export type Syntax = {
    *  lengths, `body` gives the text of one element from its index
    *  variables. Absent: the target has no element-wise operations. */
   map?(lengths: string[], body: (index: string[]) => string): string;
-  /** Select the carried store only when the allocation stayed private. */
+  /** Carry stores and return complete scans only for private allocations. */
   cells?: {
     sites: ReadonlySet<number>;
+    list(fill: string, count: string, site: string): string;
+    number(value: string): string;
+    finish(array: string): string;
     guard(array: string, previous: string): string;
     read(previous: string, fallback: string): string;
   };
@@ -350,6 +354,7 @@ export function printProgram(
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
+  let output: ReturnType<typeof scanOutput>;
   const previous = new Map<V, string>();
   const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
@@ -635,6 +640,14 @@ export function printProgram(
       case 'call':
         return syntax.call(i.fn, i.args.map(use), i.args.map(type));
       case 'op': {
+        if (output && i.op === 'arr.from.fill' && i.out === output.array)
+          return syntax.cells!.list(use(i.args[0]), use(i.args[1]), use(i.args[2]));
+        if (output && i.op === 'arr.set' && i.args[0] === output.array)
+          return spell(
+            i.op,
+            (k) => k === 2 ? syntax.cells!.number(use(i.args[k])) : use(i.args[k]),
+            i
+          );
         const carried = i.op === 'arr.get' && previous.get(i.out);
         if (carried)
           return syntax.cells!.read(
@@ -989,6 +1002,8 @@ export function printProgram(
           line(`_run.finishLoop(${pooled.id});`);
         }
       } else if (i.k === 'region') {
+        if (output?.copy === i)
+          line(syntax.cells!.finish(use(output.array)));
         const step = prefixes.get(i);
         if (step === null) continue; // A tail consumed by the update.
         if (step) {
@@ -1083,6 +1098,7 @@ export function printProgram(
   };
 
   const returned = (f: IRFunction): string[] => {
+    output = syntax.cells && scanOutput(f, index, syntax.cells.sites);
     decided = cyclic?.has(f.name) ?? false;
     const ys = f.body.yields;
     const waiting = wait !== undefined;

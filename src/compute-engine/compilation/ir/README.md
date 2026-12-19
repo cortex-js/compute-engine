@@ -5783,6 +5783,19 @@ array and a host call can change it. On the private path the read takes a local
 initialized from the seed and updated at the end of each iteration, across chunk
 boundaries. Both paths keep all stores, version increments and ticks.
 
+`scanOutput()` recognizes a complete scan followed by a final `ListFrom`.
+It counts five uses of the private array. The seed, the read of the
+preceding cell and the store account for three. The count and indexed
+read in the final copy account for the other two. No other read can see
+an unwritten cell. Both assignments must have unused results, so the
+printer can apply the same numeric conversion as a real cell at each store.
+
+JavaScript passes a third argument to the maker at that allocation only.
+The private path allocates a fresh ordinary array of the required length,
+fills it with the scan and returns it directly. A hook or budget selects
+the boxed path, which still copies the cells and charges the copy ticks.
+The IR retains the full copy for that path.
+
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`
 and `arr.set.boxed` call the engine's `_read` and `_store`. The latter owns
