@@ -398,8 +398,9 @@ function inverseTerm(term) {
     _ => RuntimeError("no-table-entry")
   }
 }
-// workaround: a recursive `inverseLaplace(u) + inverseLaplace(w)` stays an
-// inert call (CE-3162), so the terms are walked with a loop.
+// The terms are walked with a loop: a recursive function is not unrolled
+// when its value holds a name of its argument and is not a part of it, so
+// `inverseTerm(u) + inverseLaplace(w)` would stay as written.
 function inverseLaplace(F) {
   let total = 0
   let rest = F

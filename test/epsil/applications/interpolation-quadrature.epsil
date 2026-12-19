@@ -92,7 +92,7 @@ function newtonEval(xs: list, coeffs: list, t) {
 let rx = -2..2
 let ry = 1 / (1 + rx^2)
 check("lagrange at 1/2", lagrange(rx, ry, 1 / 2), 137 / 160)
-// workaround (CE-3362): expand(lagrange(rx, …)) does not read the elements of the range rx; bind it first
+// workaround (CE-3600): expand(lagrange(rx, ry, x)) leaves the call as written, because the body of lagrange is a block; bind it first
 let rungePoly = lagrange(rx, ry, x)
 check("lagrange polynomial", expand(rungePoly), x^4 / 10 - 3x^2 / 5 + 1)
 

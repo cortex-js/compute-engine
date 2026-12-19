@@ -112,16 +112,9 @@ function luFactor(A) -> LU {
     let p = k
     for i in k + 1..n { if abs(U[i, k]) > abs(U[p, k]) { p = i } }
     if p != k {
-      // workaround (CE-3140): a destructuring assignment takes names only, not U[k]
-      let t = U[k]
-      U[k] = U[p]
-      U[p] = t
-      let tl = L[k]
-      L[k] = L[p]
-      L[p] = tl
-      let tp = perm[k]
-      perm[k] = perm[p]
-      perm[p] = tp
+      (U[k], U[p]) := (U[p], U[k])
+      (L[k], L[p]) := (L[p], L[k])
+      (perm[k], perm[p]) := (perm[p], perm[k])
       sign = -sign
     }
     for i in k + 1..n {

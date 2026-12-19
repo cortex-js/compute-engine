@@ -237,6 +237,89 @@ In the programs, `outer` of `optimization` declares its parameters
 number or a list, because a list with no element type can hold lists, and the
 function declined.
 
+## Measured again, December 19, 2026
+
+Same machine and script, at `add46a88adf540495a04849e0f613f39a8738b5b`, in a
+worktree with no uncommitted work, 101 commits after the run of December 18.
+The load average was 9 on 18 cores when the run started and 3 at its end.
+
+| Measure | December 18 | December 19 |
+| --- | --- | --- |
+| Functions that compile, as called | 285 of 733 | 301 of 733 |
+| Part of the interpreter time that they cover | 38.1% | 40.8% |
+| Median gain of the functions that were timed | 14,700 | 15,900 |
+| Time of the 26 programs, interpreted | 130.4 s | 116.9 s |
+
+The 26 programs pass in both modes. On December 18, `chemistry` had one failed
+check.
+
+16 functions compile that declined on December 18, and none that compiled
+declines. By interpreter time: `stages` of `ode-solvers` (a `ReplaceAll` of a
+formula), `gillespie` of `chemistry` (a function stored as a value), `normals` and
+`mcCall` of `quantitative-finance` (a comprehension of random pairs), `matmul`
+of `linear-algebra`, `fromRoman` of `text-and-data` and `molarMass` of
+`chemistry` (a dictionary read at a computed key), `codeLengths` of
+`compression-codecs` (a `match` on a tree), `splineMoments` of
+`interpolation-quadrature`, and `set`, `pushBack`, `pushFront` and `grow` of
+`data-structures`.
+
+For the 168 functions that compile on both days with the same call, the median
+of the compiled time is the same (ratio 0.98). Three are much faster:
+`symplecticEuler` (0.029 ms, now 0.002 ms) and `verlet` (0.103 ms, now
+0.014 ms) of `ode-solvers`, and `lzssDecode` of `compression-codecs`
+(0.0011 ms, now 0.0002 ms). The changes that did it were not looked for.
+
+The interpreter is faster for `polynomial-algebra` (17.1 s, now 11.5 s) and
+`number-theory` (5.2 s, now 4.1 s). `machine-learning` takes 7.0 s, and took
+6.4 s; the cause was not looked for.
+
+The values that differ:
+
+- The two `lcg` throw `incompatible-type` (CE-3500, fixed): the remainder of a
+  product past 2^53 is `NaN`, and the store in an array of a ranged integer
+  type now refuses it. On December 18 they returned zeros.
+- `mtInit` and `mtFirst` throw `incompatible-type`, as on December 18.
+- `observedOrder` gives 4.79005, as on December 18.
+- The three absent results that were `null` are now `undefined`, as in the
+  interpreter (`raySphere`, `lookup`, `floorKey`).
+
+What stops the other functions, by part of the interpreter time of the 26
+programs. The functions that decline hold 59.2% of it. The causes are grouped
+by the text of the decline, with one rule for both days, so the December 18
+column is not the table of that section.
+
+| Cause | December 18 | December 19 | Functions |
+| --- | --- | --- | --- |
+| A value that is a variant, or a local of a variant or record type | 10.8% | 10.8% | 91 |
+| A `for` loop whose value is read (`compileNode` of `monkey-interpreter`) | 9.9% | 10.3% | 1 |
+| A field of an object that the compiler does not read or write | 7.1% | 7.4% | 44 |
+| A function passed or stored as a value, or read from a field of a record | 7.4% | 5.7% | 22 |
+| An operator with no compiled form (`ReplaceAll` 6, `RuntimeError` 4, `Eigenvalues` 3, …) | 6.1% | 4.9% | 28 |
+| A recursive call with a record parameter or result (`fftRadix2`) | 3.5% | 3.2% | 4 |
+| An array as the result, or an array of expressions | 2.8% | 3.1% | 6 |
+| A list parameter with no element type | 1.8% | 1.6% | 27 |
+| Every other cause | 12.5% | 12.2% | 209 |
+
+In the programs, four workarounds were looked at again after the run:
+
+- `luFactor` of `linear-algebra` swaps its rows with
+  `(U[k], U[p]) := (U[p], U[k])` (CE-3140, fixed).
+- `optimization` writes `abs(newtonTrace - wallisRoot)` (CE-3348, fixed).
+- The heap of `data-structures` keeps a temporary for its swaps: the
+  destructuring form runs in the interpreter and does not compile (CE-3602),
+  and with it `siftUp`, `siftDown`, `heapPush` and `heapPop` decline.
+- `data-structures` keeps `type number is Ordered`. `type integer is Ordered`
+  runs in the interpreter (CE-3142, fixed), and with it the eight functions
+  that call `compare` on a key decline (`insert`, `contains`, `lowerBound`,
+  `put`, `lookup`, `floorKey`, `ceilingKey`, `countBetween`): the compiled
+  code proves only `number` for the key, and `docs/COMPILATION-MODEL.md`,
+  "Protocol methods", says that such a receiver declines.
+
+Two workarounds stay for a cause that is still there: `expand` of a call of a
+function whose body is a block (CE-3600, in `interpolation-quadrature`), and
+a recursive function that builds a formula, which is not unrolled (the limit
+that the decision on CE-3162 kept, in `symbolic-calculus`).
+
 ## Limits
 
 - One call of each function was measured, the slowest.

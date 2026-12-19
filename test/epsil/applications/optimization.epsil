@@ -158,7 +158,7 @@ checkNear("Newton root", newtonTrace[-1], wallisRoot, 1e-14)
 check("symbolic derivative", D(wallis(x), x), 3x^2 - 2)
 // Quadratic convergence: e_{k+1} / e_k^2 tends to |f''(r) / (2 f'(r))| =
 // 3r / (3r^2 - 2) = 0.5629789457779005 (computed from the brentq root).
-let errs = [abs(e - wallisRoot) for e in newtonTrace] // workaround (CE-3348): abs(newtonTrace - r) is typed number, so errs[3] is a static error
+let errs = abs(newtonTrace - wallisRoot)
 checkNear(
   "Newton quadratic constant",
   errs[4] / errs[3]^2,
