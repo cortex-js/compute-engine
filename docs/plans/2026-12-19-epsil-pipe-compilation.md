@@ -55,6 +55,18 @@ the limits on dictionary layouts and prefixes. The other three workflows
 still stop at a list-valued trip, a span assignment and symbolic
 differentiation. All five still decline on GLSL and interval JavaScript.
 
+## Implemented in increment 6
+
+JavaScript accepts selection assignments and additions to owned, materialized
+flat numeric lists. Fixed and dynamic positions, masks and spans also work
+for parallel accumulation. Pure predicate writes are sequential. The
+[compilation model](../COMPILATION-MODEL.md) describes the checks and limits.
+With fallback disabled, `stereo.epsil` gives `[20, 4, 15, 3, 10, 2, 5, 1]`
+and `station-balance.epsil` gives `([2, 4, 4, 0], 10)`. Four of the five
+workflows now compile on JavaScript. Symbolic differentiation in
+`trajectory.epsil` remains with the interpreter. All five decline on
+GLSL and interval JavaScript.
+
 ## Baseline
 
 Compiler at `dc627b566`. Each row describes the specific inputs below.

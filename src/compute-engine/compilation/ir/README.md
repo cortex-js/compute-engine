@@ -2443,6 +2443,18 @@ goes to the array store. A direct comprehension operand of `Sum` can have a
 single `getat` in the unfiltered build body. The sum consumes it before the next
 write and the read stays ordered.
 
+For a selection write, `listWrite()` first requires a host list input
+or a materialized initializer, using the same `Listed` evidence as a host
+call. The owned copy alone cannot distinguish a lazy collection.
+`positions()` normalizes fixed indices at compile time. The JavaScript
+operation `wixs` checks a dynamic list with `wix` and rejects duplicates
+after normalization. Spans use `spanWalk` and check each position before
+the update. Masks and pure predicates filter zero-based positions.
+The replacement is evaluated once. A length agreement check precedes
+the store loop for a list replacement. The loop emits the usual `set`
+or `get`, add and `set` instructions, so the outliner can recognize the
+same accumulator and check for other reads of it.
+
 The declaration copies the value (`copy`, `$0.slice()`), so the local owns its
 array, also when the value is an input (`let L = H`) or a list computed once.
 Its writes change that array: `wix` is the index from 0 of the index `i` of a

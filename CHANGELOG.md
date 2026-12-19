@@ -18,6 +18,11 @@
 
 ### Improvements
 
+- **Compile selection writes to numeric lists in JavaScript.** Swap values
+  with a list of positions, replace a span or update elements selected by
+  a boolean mask or a pure predicate. Parallel loops can add contributions
+  to several positions in one update.
+
 - **Compile Epsil membership, lookup and field projections in JavaScript.**
   A pipeline can filter ticket names, look up prices and sum them in one
   pass. Ranked records can supply a column of names in finishing order.

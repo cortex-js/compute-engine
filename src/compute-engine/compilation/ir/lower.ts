@@ -604,7 +604,8 @@ function isHostDefinition(e: Fn): boolean {
  *  or a record as an argument in a lowering that does not track the
  *  `Listed` of its values (`Lowering.trackListed`): `lowerWide()` lowers
  *  the program again with it on (CE-1652, step 5). No program that
- *  compiled before such arguments were admitted lowers twice. */
+ *  compiled before such arguments were admitted lowers twice. A selection
+ *  write also uses this retry to prove materialization of its target. */
 class NeedsListed extends Decline {}
 
 /** The string constants of a lowering (`Lowering.known()`): `keep`, the
@@ -5347,8 +5348,19 @@ function lowerOnce(
     const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
     if (owned?.binding.role === 'list') {
       const l = owned.binding.v;
-      const i = scalar(e.ops[1]);
-      if (!isSubLane(type(i).lane, 'real'))
+      const i = value(e.ops[1])!;
+      if (
+        javascript &&
+        type(i).shape.length === 1 &&
+        !tuples.has(i) &&
+        isSubLane(type(l).lane, 'real')
+      ) {
+        const copy = listCopy(l, type(l).lane);
+        if (type(i).lane === 'boolean') return lists.mask(e, copy, i);
+        if (isSubLane(type(i).lane, 'real'))
+          return lists.over(e, lists.listSource(i), '', (x) => at(e, copy, x), false, e);
+      }
+      if (type(i).shape.length || !isSubLane(type(i).lane, 'real'))
         decline(e.ops[1], 'an index that is not a number');
       return b.op(
         type(l).lane === 'boolean' ? 'getatu' : 'getat',
@@ -11157,6 +11169,9 @@ function lowerOnce(
    *  a program with a draw or a random frame: the interpreter runs each
    *  pass in a frame of its own, which compiled code does not have. */
   let parallel: Fn | undefined;
+  // Only positional selections can contribute to an outer accumulator.
+  // A predicate would read the very list the passes are accumulating.
+  let parallelLists = new Map<V, string>();
   const parallelLoop = (e: Fn, want: boolean): undefined => {
     const outer = outerWrite(e.ops[0], new Set());
     if (outer !== undefined)
@@ -11167,7 +11182,16 @@ function lowerOnce(
     if (jumps(e.ops[0]) !== 0)
       decline(e, 'a `Break` or a `Continue` of a parallel for (parallel-exit)');
     parallel ??= e;
-    return loop(e, want, options.javascript);
+    const previous = parallelLists;
+    parallelLists = new Map();
+    for (const frame of frames)
+      for (const [name, binding] of frame.names)
+        if (binding.role === 'list') parallelLists.set(binding.v, name);
+    try {
+      return loop(e, want, options.javascript);
+    } finally {
+      parallelLists = previous;
+    }
   };
 
   /** A name declared outside `x` that `x` writes with `Assign`: a name of
@@ -11466,6 +11490,17 @@ function lowerOnce(
     stageWrite,
     writesList,
     knownElements,
+    spanWalk,
+    accumulator: (v) => parallelLists.get(v),
+    requireListed(e, v) {
+      // A host list is passed as an array. For a user function, track the
+      // materialization of every call, just as for a host callback.
+      if (cx.inFunction === undefined && b.isEntryParam(v)) return;
+      if (!cx.trackListed)
+        throw new NeedsListed(text(e), 'a selection write', e.operator);
+      if (!fullyListed(listedOf(cx, v)))
+        decline(e, 'a selection write requires a materialized list (use ListFrom)');
+    },
     isEmptyList,
     emptyKnown,
     emptyList,

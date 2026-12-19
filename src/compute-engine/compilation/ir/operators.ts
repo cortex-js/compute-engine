@@ -526,6 +526,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // reads and the writes are effectful: they keep their place and order,
   // so no read moves across a write of its array.
   row(undefined,      1,          [[['list'], R, 'copy'], [['list'], I, 'copy.int'], [['list'], B, 'copy.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[[I, 'list'], I, 'wixs']],    { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[[I, R], I, 'wix']],          { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['list', I], 'element', 'get']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['list', I, R], 'element', 'set'], [['list', I, B], 'element', 'set.bool']], { ...list, effect: 'effectful' }),

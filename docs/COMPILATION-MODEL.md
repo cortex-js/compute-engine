@@ -1721,8 +1721,8 @@ For example, `xs[2..-1]` is empty and `xs[2..-1 by 1]` reads a suffix.
 A full row span and a scalar numeric index project one column of a
 numeric matrix or list of numeric tuples. JavaScript also accepts rows
 of unequal length, resolving negative column indices per row. A partial
-row span with a column index, a lazy source with observable effects and
-span assignments decline. The interval and shader targets require a
+row span with a column index and a lazy source with observable effects
+decline. For span assignments see “List updates” below. The interval and shader targets require a
 static walk and their usual supported shapes. For example, with
 `vec: list<real^3>`, both accept `vec[..2]` and `vec[..1 by -1]`.
 
@@ -5951,6 +5951,24 @@ The code writes the element of the array in place, with these rules:
   interpreter gives an error; a constant index out of a stated length
   declines.
 - `L[i] += e` evaluates `i` once, before `e`.
+
+On JavaScript outside bigint and interval modes, a materialized flat
+numeric list local also accepts a list of positions, a span, a boolean
+mask or a pure predicate as its selector. Use `listFrom` if the compiler
+cannot establish that the initializer is materialized. A scalar fills the
+selection. A flat replacement must have exactly as many elements as the
+selection, including zero. A mask stops at the shorter length. The code
+checks bounds and uniqueness after resolving negative positions, evaluates
+the replacement once and checks its length before the first store.
+Invalid constant positions in a fixed list can decline at compile time.
+A failed run-time check throws. A gather on the same local reads a snapshot,
+so `ys[[1,2]] = ys[[2,1]]` swaps the original values.
+
+A parallel loop can add or subtract at positional selections of an outer
+numeric list. Positions must be distinct within an update. Across passes
+they may overlap. The usual worker eligibility rules apply. A predicate
+would read the accumulator and declines. Set selectors, matrix writes
+and standalone multi-position `ReplaceAt` calls still use the interpreter.
 
 `ReplaceAt(L, i, v)` used as a value, not as the right side of a write of
 `L` (`let M = replaceAt(H, 1, 5)`), is a copy of the list with the element

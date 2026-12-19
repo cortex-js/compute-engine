@@ -280,6 +280,22 @@ describe('Automatic dispatch', () => {
 });
 
 describe('A parallel for on the pool', () => {
+  test('overlapping selections accumulate across passes on workers', async () => {
+    const { code } = program(
+      `function f(n: integer) -> list<integer> {
+        let L = [0, 0, 0]
+        parallel for k in 1..n {
+          let i = 1 + Mod(k, 2)
+          L[[i, i + 1]] += [1, 2]
+        }
+        L
+      }`,
+      { n: 'integer' }
+    );
+    const result = await agrees(code, { n: 30000 }, [pool(30000)]);
+    expect(result).toEqual([15000, 45000, 30000]);
+  }, 60_000);
+
   test('the witness-shaped step: a histogram list local and a scalar sum', async () => {
     const { code } = program(HISTOGRAM, {
       H: 'list<integer>',

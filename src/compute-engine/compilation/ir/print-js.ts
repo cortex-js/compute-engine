@@ -380,6 +380,7 @@ export const JS: Syntax = deepFreeze({
     'atrow': { text: '_atu($0, $1)', helpers: ['_atu'] },
     // A list local written in place (`operators.ts`).
     'copy': '$0.slice()',
+    'wixs': { text: '_wixs($0, $1)', helpers: ['_wix', '_wixs'] },
     'wix': { text: '_wix($0, $1)', helpers: ['_wix'] },
     'get': '$0[$1]',
     'set': '($0[$1] = $2)',
@@ -820,6 +821,7 @@ export const JS: Syntax = deepFreeze({
     // The index from 0 of the write `ReplaceAt(L, i, v)` or `AddTo(At(L,
     // i), e)` in a list of `n` elements; the interpreter's value of an
     // index that is 0, not an integer or out of range is an error.
+    _wixs: 'const _wixs = (n, ix) => { const ks = Array.from(ix, i => _wix(n, i)); if (new Set(ks).size !== ks.length) throw new RangeError("duplicate selection position"); return ks; };',
     _wix: 'const _wix = (n, i) => { const k = i > 0 ? i - 1 : n + i; if (Number.isInteger(i) && i !== 0 && k >= 0 && k < n) return k; throw new Error(`out-of-range: the index ${i} of a list of ${n} elements`); };',
     // The index from 0 of the row `At(g, i)` of a list of rows whose
     // lengths can differ, -1 where `i` is out of range; the length of the

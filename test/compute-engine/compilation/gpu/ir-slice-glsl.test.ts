@@ -78,7 +78,7 @@ describe('IR slice: GLSL text', () => {
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',
       'count.round', 'linspace.count', 'linspace',
-      'copy', 'copy.int', 'copy.bool', 'wix', 'get', 'set', 'set.bool', 'getat', 'getatu',
+      'copy', 'copy.int', 'copy.bool', 'wix', 'wixs', 'get', 'set', 'set.bool', 'getat', 'getatu',
       'mdet', 'minverse', 'mpower', 'mrowreduce',
       // The matrix exponential and the discrete Fourier transforms, and the
       // run-time checks of their dimensions.

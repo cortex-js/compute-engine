@@ -5769,6 +5769,7 @@ export function listLowering(
     mapLists,
     shortest,
     membership,
+    where,
     mask,
     over,
     comprehension,
