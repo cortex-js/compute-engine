@@ -5973,10 +5973,18 @@ the passes of a loop and between the arms of an `if`. Each write gives a new
 value and no read can see an array change, so any read of `L` is allowed. The type is
 the declared one or that of the value (a declared empty list `[]` is the
 empty list of that type, and `let L = []` of no stated type an empty list of
-integers, CE-1918); a written value of another rank, another length
+integers by default, CE-1918); a written value of another rank, another length
 of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
+
+A counted loop that appends strings can instead give `let lines = []`
+its element type. In the text application, `lines = [...lines, current]`
+appends a string. The loop carries the list and its length. The final
+conditional can return either `[...lines, current]` or `lines`. Every
+write must join the local or lists of strings. A character in place of
+a string can change sort order and still declines. Returning a raw
+input list through a branch still declines.
 
 On JavaScript outside bigint and interval modes, `ReplaceAt` also copies
 a list of numeric tuples. The replacement must be a tuple of the same

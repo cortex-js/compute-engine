@@ -1422,3 +1422,86 @@ A control substituting a wrong compiled result was detected. Including
 the two previously stateful calls gives 239 and 240 matches respectively,
 with the same seven existing flags. The table above excludes those
 two calls from ordinary matches.
+
+## Carrying a list of strings through a loop, December 19
+
+On `add46a88a` we ran all 26 unchanged applications before and after the
+change under the box lock. We repeated the pair on `767090869` under
+one lock after a concurrent compiler change. The totals and gains
+agreed. Each side used Node 26.13.0, default precision,
+three children, the same pins and substitutions, and no timing passes.
+All 789 rows matched within the pair by ordinal, argument hash, signature
+and caller edges. Of these, 682 matched the historical pins. Only the
+invocation count of `channel` varied (1,878 to 1,794 and 1,885 to 1,884). Each side passed
+1,595 checks with automatic compilation and again with the interpreter.
+All 26 whole programs declined.
+
+| 733 selected calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 300 | 301 |
+| Closed declines | 433 | 432 |
+| Ordinary matches | 240 | 241 |
+| Typed compilations | 120 | 121 |
+
+The only closed and typed gain was call 2 of `wrap` in text and data.
+The interpreter and JavaScript produced the same five lines at width
+28. Both folding modes compiled the benchmark function literal with
+fallback disabled and no free symbols. We reused each compiled function
+on 12 texts at ten widths from −1 to 200. All 240 results matched both
+the interpreter and a separate greedy wrapper using Unicode whitespace
+and `Intl.Segmenter` for grapheme counts. Cases included empty input,
+long words, decomposed accents, emoji and nonbreaking spaces.
+
+The compiler can infer a string list from an append in a counted loop.
+It carries both the list and its length, including when no lines were
+emitted. A final conditional can append the last line or return the list
+as it stands. Every write must preserve the string type. Character
+order differs from string order, and a branch still cannot forward a
+raw host list without conditioning its text.
+
+### Why the other loop examples still decline
+
+- In a discarded prototype, a fixed numeric dictionary layout carried
+  the rows of `amortize(10000, 6 / 100, 12)`. All 12 installments agreed
+  with the interpreter and an integer-cent recurrence using a monthly
+  rate of 1/200 and a payment of 86,066 cents. The typed call at
+  `(205, 0.06, 12)` exposed a full cent of error. Dividing the first
+  interest by 0.01 gave 102.49999999999999 in JavaScript. Half-up rounding
+  gave 1.02 against 1.03, leaving 188.38 against 188.39. A fixed row
+  layout gives no precision guarantee. Both closed calls and the typed
+  literal still decline with folding on and off.
+- `parseFasta` now reaches `stringJoin(body)` in the captured helper.
+  Its list lacks the required static text type. The result also needs
+  a list of records. This changed diagnostic earns no gain.
+- `needlemanWunsch` prepends indexed characters and string gaps. A probe
+  allowing mixed writes and the final join reached the guard for an
+  out-of-range character read. `parseCsv` also needs nested string lists.
+  `findOrfs` needs a mixed strand and sequence pair. `configuration`,
+  `cyclotomic` and `distinctDegree` use heterogeneous pairs.
+
+### Joint opportunities
+
+The direct graph kept 208 edges, 151 callers and 128 callees. Leaves
+fell from 282 to 281. Across all invocations the graph kept 248 edges,
+157 callers and 151 callees, with 276 leaves falling to 275. There
+were still 205 diagnostic suffixes, 40 shared across applications.
+The loop diagnostic fell from nine calls to seven in five programs,
+six without a declining callee.
+
+Eight multi-clause comprehensions in four programs share a diagnostic,
+seven without a declining callee. The existing product uses fixed
+strides. `diags` and `queensCNF` have independent sources but need tuple
+bindings. `toCOO`, `pigeons` and `reducedForms` have ranges that depend on
+an earlier index. `tileDistance` uses a dependent singleton and
+`isProperColouring` reads the current adjacency row. `kron` needs both
+tuple bindings and `toCOO`.
+
+No first diagnostic reports an unsupported boxed value or a list of
+declared records. Six function-value declines in five programs are
+leaves. Both scalers, `kde`, `multiplicative` and `counted` return
+closures. `orthogonal` calls the function stored in a family record.
+The 53 uncompared results include 37 live objects. We checked
+`simpleGraph` separately against the interpreter's tagged dictionary
+and all 78 karate and 15 Petersen edges in source order with unit
+weights in both folding modes. Its bare `list` input still declines.
+The same three value differences and four throws remained.

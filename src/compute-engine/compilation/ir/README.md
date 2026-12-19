@@ -1967,7 +1967,7 @@ parameter before it, the count of a `Filter` and of a `Range` an instruction.
 Two lists with the same length value have one length (`D + Map(f, D)`,
 `Range(1, n) + Range(1, n)`, after `cse`); the verifier checks that a length
 value is visible where a type names it. The arms of an `If` or a `Which` that
-are flat lists of reals, integers or booleans of two lengths (two length values,
+are flat lists of reals, integers, booleans or strings of two lengths (two length values,
 a stated length beside a length value, two stated lengths) give a list of the
 length of the arm taken: the `if` has that length as a result before the list,
 each arm yields its own, and the verifier reads the list yield of an arm against
@@ -2520,6 +2520,14 @@ entry and on the back edge. A change of width declines, including an unrelated
 growing vector of that width. For a callback field, `mappedLists` identifies the
 specific mapped result. A threading operation can also prove a list result. The
 shape alone cannot distinguish a range.
+
+`emptyListKind()` can select a whole string list for an untyped `[]`
+when a counted loop appends a literal list of strings. This uses the
+same representation as a list built from a string set. The initial
+build has length zero. Each write must join strings (`assign()` checks
+the operands to preserve string ordering). The ordinary rules of
+`stringListRefusal()` still apply at branches and loop boundaries.
+A loop over dictionary keys can still use elements known at emission.
 
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
@@ -5528,7 +5536,7 @@ tuple, the discharges of `absent()`.
   `dictionaryOf()` of `lower-records.ts`; CE-1925). A local declared
   `let pairs = []` that a write gives a `List` literal with an element that a
   list local written whole cannot hold (a string, a record, a tuple with an
-  element that is not a number; `knownListLocal()`) holds such a list
+  element that is not a number) normally holds such a list
   (`Binding.known`): each write rebinds it to the list of the write, of any
   length. A loop cannot carry it (`counted()` declines), except a loop over the
   keys of a dictionary literal, whose passes are then lowered with no loop. An

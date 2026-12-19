@@ -268,7 +268,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       const x = isEmptyList(r) ? undefined : value(r);
       if (x === undefined && !isEmptyList(r)) decline(e, 'a write of no value');
       // Characters share the string lane but sort by a different order.
-      // A string list built from a set can grow by joining strings to it.
+      // A string list can grow by joining strings to it.
       if (
         binding.lane === 'string' &&
         !(
@@ -901,27 +901,16 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     (isDictionary(x) && x.values.some((y) => mentions(y, name))) ||
     (isFunction(x) && x.ops.some((y) => mentions(y, name)));
 
-  /** A local `name` of no stated type, declared with the value `init`,
-   *  `List()`, and written whole in `scope` (`rebuiltOnly()`), holds a list
-   *  whose elements are known when the code is emitted (`Binding.known`;
-   *  CE-1925) when a write gives a list that a list local written whole
-   *  (`wholeLocal()`) cannot hold: one that is not a list of numbers, of
-   *  booleans or of points of numbers (pairs of a key and a value). The
-   *  interpreter types such a local `list`, so a write of any list is
-   *  valid; a local declared with another value has the type of that
-   *  value, which a later write must keep. */
-  const knownListLocal = (
+  /** Choose the representation of an untyped [] local with whole writes.
+   *  A literal with nonnumeric elements may need its elements known when
+   *  code is emitted (CE-1925). Without such evidence keep the usual list
+   *  representation, as for a spread of another list. */
+  const emptyListKind = (
     scope: readonly Expression[],
     name: string,
     init: Expression
-  ): boolean => {
-    if (!options.javascript || bigint || !isEmptyList(init)) return false;
-    // An element that a list local written whole cannot hold: a string, a
-    // dictionary or a record, or a tuple with an element that is not a
-    // number (a pair `(k, v)` of a key and a value). The test is positive:
-    // a write whose type states no element (`p = if c { [...p, i] } else
-    // { p }`, `b = [...b, ...a]`) keeps the local a list local written
-    // whole, as before.
+  ): 'known' | 'strings' | undefined => {
+    if (!options.javascript || bigint || !isEmptyList(init)) return;
     const unheld = (t: Type): boolean =>
       isSubtype(t, 'string') ||
       isSubtype(t, 'dictionary') ||
@@ -934,13 +923,34 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       isFunction(y, 'List') && y.ops.some((x) => unheld(x.type.type));
     const written = (v: Expression): boolean =>
       isFunction(v, 'ListJoin') ? v.ops.some(literal) : literal(v);
-    const other = (x: Expression): boolean =>
-      isFunction(x) &&
-      ((x.operator === 'Assign' &&
-        isSymbol(x.ops[0], name) &&
-        written(x.ops[1])) ||
-        x.ops.some(other));
-    return scope.some(other);
+    // A counted loop can carry strings and their list length. Keep
+    // known elements for unrolled dictionary keys. assign() checks every
+    // write, including writes outside the loop, for string-only joins.
+    let kind: 'known' | 'strings' | undefined;
+    const visit = (x: Expression, loop: boolean): boolean => {
+      if (!isFunction(x)) return false;
+      const [target, rhs] = x.ops;
+      if (x.operator === 'Assign' && isSymbol(target, name) && written(rhs)) {
+        kind =
+          loop &&
+          isFunction(rhs, 'ListJoin') &&
+          isSymbol(rhs.op1, name) &&
+          rhs.nops === 2 &&
+          isFunction(rhs.op2, 'List') &&
+          isSubtype(rhs.op2.type.type, 'list<string>')
+            ? 'strings'
+            : 'known';
+        return true;
+      }
+      const counted =
+        x.operator === 'Loop' &&
+        x.ops
+          .slice(1)
+          .some((c) => isFunction(c, 'Element') && !isFunction(c.op2, 'Keys'));
+      return x.ops.some((op) => visit(op, loop || counted));
+    };
+    scope.some((op) => visit(op, false));
+    return kind;
   };
 
   /** Every write of `name` after its declaration replaces the whole value.
@@ -1089,7 +1099,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     replaceAt,
     listCopy,
     listLocal,
-    knownListLocal,
+    emptyListKind,
     rebuiltOnly,
     wholeLocal,
   };

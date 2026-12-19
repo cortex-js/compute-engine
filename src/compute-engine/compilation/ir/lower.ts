@@ -7868,7 +7868,8 @@ function lowerOnce(
       // is a stated length; otherwise the length of the arm taken is a
       // result too, before the list (README, "Lists"). For a whole list local
       // or a JavaScript result, lists of points of one stated width
-      // can carry the outer length too. JavaScript also joins flat boolean masks.
+      // can carry the outer length too. JavaScript also joins flat lists
+      // of booleans or strings.
       const [n, m] = [type(x).shape, type(y).shape];
       const lane =
         tx.lane === 'held' && ty.lane === 'held'
@@ -7891,7 +7892,7 @@ function lowerOnce(
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
-            (lane?.lane === 'boolean' || (whole && lane?.lane === 'string'))))
+            (lane?.lane === 'boolean' || lane?.lane === 'string')))
       ) {
         const k = stated(n[0]);
         const [p, q] = [rowLength(x), rowLength(y)];
@@ -10189,16 +10190,27 @@ function lowerOnce(
             frame.names.set(name.symbol, { v, role: 'local', sum });
             return void (result = undefined);
           }
-          // A list local of pairs or of records (`let pairs = []`, then
-          // `pairs = [...pairs, (k, v)]`; CE-1925): a list whose elements
-          // are known when the code is emitted, rebound at each write.
-          if (
-            rebuilt &&
-            typeName === 'unknown' &&
-            knownListLocal(e.ops.slice(i + 1), name.symbol, value)
-          ) {
+          // An untyped [] may need a loop-carried element type or a
+          // list whose elements are known at emission (CE-1925).
+          const kind =
+            rebuilt && typeName === 'unknown'
+              ? emptyListKind(e.ops.slice(i + 1), name.symbol, value)
+              : undefined;
+          if (kind !== undefined) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
+            if (kind === 'strings') {
+              const owned = wholeLocal(
+                s,
+                emptyList(value, 'string'),
+                undefined,
+                typeName,
+                false,
+                true
+              );
+              frame.names.set(name.symbol, owned);
+              return void (result = owned.v);
+            }
             const v = emptyKnown(value);
             frame.names.set(name.symbol, {
               v,
@@ -11439,7 +11451,7 @@ function lowerOnce(
     replaceAt,
     listCopy,
     listLocal,
-    knownListLocal,
+    emptyListKind,
     rebuiltOnly,
     wholeLocal,
   } = assignmentLowering(cx, {

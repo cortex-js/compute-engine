@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can collect lines of text in a loop.** A list that starts
+  empty can grow as the loop appends strings. A final condition can
+  return the list with or without one more line.
+
 - **JavaScript can format more literal amounts.** A helper that splits an exact
   count of cents into whole units and a remainder can now compile when every
   call supplies a suitable literal.
