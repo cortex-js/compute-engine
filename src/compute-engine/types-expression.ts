@@ -4030,6 +4030,10 @@ export interface ArrayInterface {
    * holds the value after the call, else the error (`out-of-range`,
    * `incompatible-type`, or the value when it is an error). @internal */
   _store(index: number, value: Expression): Expression | undefined;
+
+  /** The error that `_store()` gives for the same operands, or `undefined`
+   * when it stores the value. Nothing is written. @internal */
+  _storeRefusal(index: number, value: Expression): Expression | undefined;
 }
 
 /** Interface for dictionary-like structures.

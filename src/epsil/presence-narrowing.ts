@@ -114,8 +114,14 @@ function assignedNames(stmt: MathJsonExpression, into: Set<string>): void {
   if (h === null) return;
   if (h === 'Function' || h === 'DefineFunction') return;
   if (h === 'Assign' || h === 'Declare' || h === 'Let' || h === 'Const') {
-    const target = symbol(operands(stmt)[0]);
-    if (target !== null) into.add(target);
+    // Each name of a destructuring target too: `(x, y) := v`.
+    const addNames = (target: MathJsonExpression | undefined): void => {
+      const name = symbol(target ?? null);
+      if (name !== null) into.add(name);
+      else if (operator(target ?? null) === 'Tuple')
+        for (const leaf of operands(target ?? null)) addNames(leaf);
+    };
+    addNames(operands(stmt)[0]);
   }
   // `s += e` rebinds `s`, and `L[i] += e` rebinds `L`.
   if (h === 'AddTo') {

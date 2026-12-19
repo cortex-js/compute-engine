@@ -9,7 +9,25 @@
   when one of its axes is declared as a list or is not declared. In a field
   definition, each axis is a `real`. The default is unchanged.
 
+- **Epsil: a destructuring assignment can write elements and fields**
+  (CE-3140). `(a[1], a[2]) := (a[2], a[1])` swaps two elements of a list or
+  two cells of an array, and `(p.x, p.y) := (p.y, p.x)` swaps two fields of an
+  object. These gave the error "expected `symbol`". The indexes are evaluated
+  first, then the right side, then the targets are written from left to right:
+  `(i, a[i]) := (2, 5)` writes the element at the old `i`. A function that
+  writes only cells and fields in this way has the effect `state`, as for
+  `a[1] = v`. A `let` pattern still takes names only. A compilation declines
+  on such an assignment.
+
 ### Behavior Changes
+
+- **Epsil: `(a[1], a[2]) = (a[2], a[1])` with a bare `=` is an error**
+  (CE-3140), as `(a, b) = (b, a)` is. It compared the two tuples and discarded
+  the result. Write `:=` to assign, or `==` to compare.
+
+- **The effects of `g().x = v` include the effects of `g`** (CE-3140). A
+  function declared `state` whose body is `g().x = 3`, where `g` has the effect
+  `scope`, was accepted. It is now refused, and needs `scope state`.
 
 - **A very long `repeat` of a `map` keeps the elements at the time of the
   `repeat`** (CE-3471). This applies to a count larger than

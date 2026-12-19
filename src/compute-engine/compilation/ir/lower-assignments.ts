@@ -8,6 +8,7 @@ import {
   isFunction,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
+import { tuplePatternPlaces } from '../../boxed-expression/tuple-pattern.js';
 import {
   elementIndex,
   elementType,
@@ -433,6 +434,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         e,
         'a parallel assignment whose value is not a `Tuple` of the same length'
       );
+    if (tuplePatternPlaces(names).length > 0)
+      decline(e, 'a parallel assignment to a cell or a field');
     const seen = names.ops.map((x) => (isSymbol(x) ? x.symbol : ''));
     if (new Set(seen).size !== seen.length)
       decline(e, 'a parallel assignment that writes a name twice');

@@ -305,11 +305,9 @@ function collectBindings(
       h === 'DefineFunction' ||
       h === 'Assign' ||
       h === 'AddTo')
-  ) {
-    const root = targetRoot(target);
-    if (root !== null) into.add(root);
-    else bindPattern(target, into);
-  } else if (h === 'Element' && target !== undefined) bindPattern(target, into);
+  )
+    assignmentRoots(target, into);
+  else if (h === 'Element' && target !== undefined) bindPattern(target, into);
   else if (h === 'MatchCase' && target !== undefined)
     for (const name of matchCaptures(target)) into.add(name);
   if (h === 'Function') for (const p of ops.slice(1)) bindPattern(p, into);
@@ -396,7 +394,8 @@ function matchPatternReads(pattern: MathJsonExpression): MathJsonExpression[] {
 }
 
 /** The root name of an assignment target: the name, the list of an `At`
- * chain, the base of a `Field` chain; `null` for a destructuring pattern. */
+ * chain, the base of a `Field` chain; `null` for a destructuring pattern
+ * (see `assignmentRoots()`). */
 function targetRoot(target: MathJsonExpression): string | null {
   const name = symbol(target);
   if (name !== null) return name;
@@ -406,6 +405,28 @@ function targetRoot(target: MathJsonExpression): string | null {
     return base === undefined ? null : targetRoot(base);
   }
   return null;
+}
+
+/** Add the names that an assignment to `target` writes to `into`: the root
+ * name (`targetRoot()`) of the target, or of each leaf of a destructuring
+ * target. */
+function assignmentRoots(target: MathJsonExpression, into: Set<string>): void {
+  if (operator(target) === 'Tuple') {
+    for (const leaf of operands(target)) assignmentRoots(leaf, into);
+    return;
+  }
+  const root = targetRoot(target);
+  if (root !== null) into.add(root);
+  else bindPattern(target, into);
+}
+
+/** The positions of the cells, and the names of the fields, of an assignment
+ * target, which the assignment reads: `i` in `a[i] := v`, and in
+ * `(a[i], b) := v`. */
+function targetReadOperands(target: MathJsonExpression): MathJsonExpression[] {
+  const h = operator(target);
+  if (h === 'Tuple') return operands(target).flatMap(targetReadOperands);
+  return h === 'At' || h === 'Field' ? operands(target).slice(1) : [];
 }
 
 /** The names that the statements of a block declare (`let`, `const`, a
@@ -509,16 +530,11 @@ function walk(
         target !== undefined &&
         firstAssignmentLocal(node, locals, ctx, env) === null
       ) {
-        const root = targetRoot(target);
         const names = new Set<string>();
-        if (root !== null) names.add(root);
-        else bindPattern(target, names);
+        assignmentRoots(target, names);
         for (const n of names)
           if (!locals.has(n)) result.outerWrites.push({ name: n, node });
-        // The positions of an `At` target and the receiver of a `Field`
-        // target are read.
-        if (operator(target) === 'At' || operator(target) === 'Field')
-          for (const op of operands(target).slice(1)) visit(op);
+        for (const op of targetReadOperands(target)) visit(op);
       }
       if (value !== undefined) visit(value);
       return;

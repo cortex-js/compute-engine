@@ -148,6 +148,32 @@ describe('Assign and Declare on the asynchronous route', () => {
     expect(ce.box('q').evaluate().re).toBe(7);
   });
 
+  test('a destructuring assignment to list elements (CE-3140)', async () => {
+    const ce = lateEngine();
+    ce.assign('l', ce.box(['List', 1, 2, 3]));
+    // The index and the value are awaited.
+    await ce
+      .box([
+        'Assign',
+        ['Tuple', ['At', 'l', ['Late', 1]], ['At', 'l', 1]],
+        ['Tuple', ['Late', 7], ['At', 'l', 2]],
+      ] as never)
+      .evaluateAsync();
+    expect(ce.box('l').evaluate().json).toEqual(['List', 2, 8, 3]);
+  });
+
+  test('the receiver of a field is awaited (CE-3140)', async () => {
+    const ce = lateEngine();
+    const program = `type P = object{x: number}
+let ps = [P(x: 1), P(x: 2)]
+let n = 0
+(ps[Late(1)].x, n) := (5, 6)
+ps[Late(0)].x := 7
+(ps[1].x, ps[2].x, n)`;
+    const { value } = await executeEpsilAsync(ce, program);
+    expect(value.json).toEqual(['Tuple', 7, 5, 6]);
+  });
+
   test('a program block: each statement awaits its value', async () => {
     const ce = lateEngine();
     const value = await ce

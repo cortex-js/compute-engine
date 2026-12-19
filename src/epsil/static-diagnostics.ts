@@ -96,6 +96,7 @@ import {
   groundedConformanceLiterals,
 } from '../compute-engine/engine-protocols.js';
 import { isBinderVariable } from '../compute-engine/boxed-expression/binders.js';
+import { tuplePatternPlaces } from '../compute-engine/boxed-expression/tuple-pattern.js';
 import { functionLiteralBody } from '../compute-engine/boxed-expression/function-literal.js';
 import { userFunctionLiteral } from '../compute-engine/boxed-expression/utils.js';
 import {
@@ -3631,6 +3632,8 @@ function compoundTargetStart(node: MathJsonExpression): number | undefined {
  * at run time the compound assignment writes the binding as an `Assign`
  * does. A call of a user function or a parameter named `AddTo` is not the
  * library operator (`isLibraryOperator()`), and only reads its arguments.
+ * It holds also the name of each list element of a destructuring target,
+ * `l` in `(l[1], y) := v`, which the walk records as a `read` too.
  *
  * `cellStores` holds the source start of the root name of each store of a
  * cell, with the number of its positions: each `Assign(At(a, …), v)` whose
@@ -3643,7 +3646,8 @@ function compoundTargetStart(node: MathJsonExpression): number | undefined {
  * constant: `const a = arrayFrom([1, 2]); a[1] = 5` is valid. The target of
  * an `AddTo` is read through each `At`: `m[1][2] += 1` is
  * `AddTo(At(m, 1, 2), 1)`, but the call `AddTo(m[1][2], 1)` keeps
- * `At(At(m, 1), 2)`, and both have 2 positions.
+ * `At(At(m, 1), 2)`, and both have 2 positions. Each cell of a destructuring
+ * target, `(a[1], a[2]) := v`, is read as the target of its own store.
  */
 function writeSites(program: ReturnType<ComputeEngine['box']>): {
   cellStores: Map<number, number>;
@@ -3656,26 +3660,31 @@ function writeSites(program: ReturnType<ComputeEngine['box']>): {
     const node = stack.pop()!;
     const addTo = isFunction(node, 'AddTo');
     if ((addTo || isFunction(node, 'Assign')) && node.nops > 0) {
-      let root = node.op1;
-      let depth = 0;
-      if (isFunction(root, 'At')) {
-        depth = root.nops - 1;
-        root = root.op1;
-        while (addTo && isFunction(root, 'At')) {
-          depth += root.nops - 1;
+      const written: typeof program = node.op1;
+      const pattern = !addTo && isFunction(written, 'Tuple');
+      for (const target of pattern ? tuplePatternPlaces(written) : [written]) {
+        let root: typeof program = target;
+        let depth = 0;
+        if (isFunction(root, 'At')) {
+          depth = root.nops - 1;
           root = root.op1;
+          while (addTo && isFunction(root, 'At')) {
+            depth += root.nops - 1;
+            root = root.op1;
+          }
         }
-      }
-      const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
-      if (start !== undefined) {
-        if (addTo && isLibraryOperator(node)) compoundTargets.add(start);
-        // The canonical `AddTo` keeps its `At` target also for a list, which
-        // it writes back to the name: it is a store only when the type of
-        // the name at the write can be an array. This also covers a local
-        // constant, which `registerConstant()` receives with no type.
+        const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
+        if (start === undefined) continue;
+        if (pattern || (addTo && isLibraryOperator(node)))
+          compoundTargets.add(start);
+        // The canonical `AddTo` and the canonical destructuring target keep
+        // their `At` target also for a list, which is written back to the
+        // name: it is a store only when the type of the name at the write can
+        // be an array. This also covers a local constant, which
+        // `registerConstant()` receives with no type.
         if (
           depth > 0 &&
-          (!addTo || cellStoreMayMeetArray(root.type.type, depth))
+          ((!addTo && !pattern) || cellStoreMayMeetArray(root.type.type, depth))
         )
           cellStores.set(start, depth);
       }
@@ -3828,6 +3837,7 @@ function registerConstant(
   occurrences.sort((a, b) => a.start - b.start);
 
   const now: ParsingDiagnostic[] = [];
+  const reported = new Set<MathJsonExpression>();
   for (const occurrence of occurrences) {
     // A store of a cell of an array that the constant holds: the binding
     // does not change.
@@ -3842,6 +3852,9 @@ function registerConstant(
     const statement = writes.statements[index];
     const assignment =
       assignmentWriting(statement, occurrence.start) ?? statement;
+    // `(l[1], l[2]) := v` writes `l` twice: one diagnostic.
+    if (reported.has(assignment)) continue;
+    reported.add(assignment);
     const [start, end] = statementRange(assignment, writes.source);
     const diagnostic: ParsingDiagnostic = {
       severity: 'error',
@@ -4144,6 +4157,7 @@ function importWriteDiagnostics(
       );
     if (group === undefined) continue;
     const named = writes.byName.get(local) ?? [];
+    const reportedSites = new Set<MathJsonExpression>();
     for (const occurrence of group.occurrences) {
       if (occurrence.start === start) continue;
       // As in `registerConstant()`: a binding of the name in a nested scope
@@ -4191,6 +4205,9 @@ function importWriteDiagnostics(
           writes.compoundTargets.has(occurrence.start);
         if (!isWrite || writes.cellStores.has(occurrence.start)) continue;
         site = assignmentWriting(statement, occurrence.start) ?? statement;
+        // `(l[1], l[2]) := v` writes `l` twice: one diagnostic.
+        if (reportedSites.has(site)) continue;
+        reportedSites.add(site);
       }
       const [from, to] = statementRange(site, source);
       const diagnostic: ParsingDiagnostic = {
@@ -4343,7 +4360,11 @@ function assignmentWriting(
   const writes = (target: MathJsonExpression | null): boolean => {
     if (target === null) return false;
     const head = operator(target);
-    if (head === 'Tuple') return [...operands(target)].some(writes);
+    if (head === 'Tuple')
+      return [...operands(target)].some(
+        // An element of a list in a pattern (`(l[1], y) := v`) writes `l`.
+        (leaf) => writes(operator(leaf) === 'At' ? operand(leaf, 1) : leaf)
+      );
     if (head === 'Typed') return writes(operand(target, 1));
     const span =
       typeof target === 'object' && !Array.isArray(target)

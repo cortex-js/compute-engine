@@ -317,6 +317,7 @@ import {
   isExpression,
   isNumber,
   isFunction,
+  isMutableArray,
   isDictionary,
   isString,
   isCharacter,
@@ -363,7 +364,10 @@ import {
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
-import { statementDeclaredNames } from './tuple-pattern.js';
+import {
+  statementDeclaredNames,
+  tuplePatternCellRoots,
+} from './tuple-pattern.js';
 import {
   armHasValueParam,
   exceedsSurplusArity,
@@ -29534,9 +29538,11 @@ function withoutNames(
 /**
  * The substitution for the target of the `Assign` node `expr`: `sub` without
  * the entries of the names that the target writes (`statementDeclaredNames()`)
- * whose replacement is not a name, or is the name of a constant (`Pi`). A
- * wildcard name (`_x`) keeps its entry. Returns `sub` itself when no entry is
- * removed.
+ * whose replacement is not a name, or is the name of a constant (`Pi`). The
+ * name of the list in a cell of a destructuring target, `l` in `(l[1], y) :=
+ * v`, is one of them, unless the replacement is an array, whose cell the
+ * statement writes. A wildcard name (`_x`) keeps its entry. Returns `sub`
+ * itself when no entry is removed.
  */
 function assignTargetSubstitution(
   expr: Expression,
@@ -29548,13 +29554,17 @@ function assignTargetSubstitution(
     const def = ce.lookupDefinition(x.symbol);
     return !(isValueDef(def) && def.value.isConstant);
   };
-  const kept = statementDeclaredNames(expr).filter(
-    (n) =>
-      !n.startsWith('_') &&
-      Object.hasOwn(sub, n) &&
-      sub[n] !== undefined &&
-      !isWritableName(ce.expr(sub[n]!, { form: 'raw' }))
-  );
+  const isKept = (n: string, mayBeArray: boolean): boolean => {
+    if (n.startsWith('_') || !Object.hasOwn(sub, n) || sub[n] === undefined)
+      return false;
+    const replacement = ce.expr(sub[n]!, { form: 'raw' });
+    if (mayBeArray && isMutableArray(replacement)) return false;
+    return !isWritableName(replacement);
+  };
+  const target = isFunction(expr) ? expr.ops[0] : undefined;
+  const kept = statementDeclaredNames(expr).filter((n) => isKept(n, false));
+  if (target !== undefined && isFunction(target, 'Tuple'))
+    kept.push(...tuplePatternCellRoots(target).filter((n) => isKept(n, true)));
   return withoutNames(sub, kept);
 }
 

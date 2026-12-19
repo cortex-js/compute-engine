@@ -350,7 +350,9 @@ describe('EPSIL CONDITIONAL EXPRESSION', () => {
 
   test('a conditional binds inside a standalone pair and a dictionary entry', () => {
     expect(validEpsil('"k" -> 1 if c else 2')).toStrictEqual([
-      'KeyValuePair', { str: 'k' }, ['If', 'c', 1, 2],
+      'KeyValuePair',
+      { str: 'k' },
+      ['If', 'c', 1, 2],
     ]);
     expect(validEpsil('{ "k": 1 if c else 2 }')).toStrictEqual([
       'Dictionary',
@@ -613,6 +615,8 @@ describe('EPSIL STATEMENTS — destructuring declarations', () => {
     ['a swap', '(a, b) = (b, a)'],
     ['a wildcard position', '(a, _, c) = (1, 2, 3)'],
     ['a nested pattern', '(a, (b, c)) = t'],
+    ['two cells', '(a[1], a[2]) = (a[2], a[1])'],
+    ['two fields', '(p.x, p.y) = (p.y, p.x)'],
   ])('the bare-`=` diagnostic fires for %s', (_label, src) => {
     expect(codesOf(src)).toContain('destructuring-bare-equal');
   });

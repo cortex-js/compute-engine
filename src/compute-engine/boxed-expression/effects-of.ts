@@ -34,6 +34,7 @@ import { protocolMemberEffects } from './protocol-member-effects-hook.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { overloadArms, resolveOverload } from './overload.js';
 import { waitingMemberDispatcher } from './definition-guards.js';
+import { isStoredPlace, tuplePatternPlaces } from './tuple-pattern.js';
 import type { ProtocolRecord } from '../types-engine.js';
 
 import type {
@@ -1307,8 +1308,8 @@ function accessorEffectsUnion(
 }
 
 /**
- * The parts of an `Assign` that is a property STORE, or `undefined` when it is
- * not one.
+ * The parts of the target of an `Assign` that is a property STORE, or
+ * `undefined` when it is not one.
  *
  * Two target shapes spell the same write. `Field(receiver, "name")` is the
  * unqualified `p.name = v`, whose protocol is chosen from the receiver at
@@ -1319,10 +1320,8 @@ function accessorEffectsUnion(
  * qualified store trip the default-`!scope` ceiling.
  */
 function propertyStoreTarget(
-  expr: Expression & FunctionInterface
+  target: Expression | undefined
 ): { receiver: Expression; name: string; protocol?: string } | undefined {
-  if (expr.operator !== 'Assign') return undefined;
-  const target = expr.ops[0];
   if (isFunction(target, 'ProtocolProperty') && target.ops.length === 3) {
     const name = target.ops[1];
     const receiver = target.ops[2];
@@ -1427,9 +1426,10 @@ export function mayStoreIntoReceiverOfType(t: Type | undefined): boolean {
  * `docs/TYPE_SYSTEM_ROADMAP.md` Appendix B). The store is recognised by the
  * same evidence the static walk uses (`Walker.isFieldStore` in
  * `effects-inference.ts`): a `Field` target whose receiver's static type is an
- * object type. Every other assignment — a plain symbol, a destructuring target,
- * a `Field` on a record or other immutable value (which is an error rather than
- * a write) — keeps `scope` exactly as before.
+ * object type. A destructuring target has the labels of each of its cells and
+ * fields, and `scope` for its names. Every other assignment — a plain symbol, a
+ * `Field` on a record or other immutable value (which is an error rather than a
+ * write) — keeps `scope`.
  *
  * **`ProtocolProperty`** with FOUR operands is the setter invocation
  * (`ProtocolProperty(P, "name", receiver, value)`); with three it is the
@@ -1514,13 +1514,40 @@ function mutationEffects(
       );
     return effects;
   }
+  if (expr.operator !== 'Assign' && expr.operator !== 'AddTo') return declared;
+  const target = expr.ops[0];
+  if (expr.operator === 'Assign' && isFunction(target, 'Tuple')) {
+    // Each cell and each field of a destructuring assignment has the labels
+    // of a single store to it. `scope` is the label of its names.
+    const places = tuplePatternPlaces(target);
+    if (places.length === 0) return declared;
+    return places.reduce<ComputedEffects>(
+      (effects, place) =>
+        unionComputedEffects(effects, storeEffects(expr, place, declared)),
+      writesOnlyPlaces(target) ? subtractEffects(declared, ['scope']) : declared
+    );
+  }
+  return storeEffects(expr, target, declared);
+}
+
+/** True when each leaf of the destructuring pattern `pattern` is a cell or a
+ * field (`isStoredPlace()`), or `_`, which writes nothing. */
+function writesOnlyPlaces(pattern: Expression): boolean {
+  if (isFunction(pattern, 'Tuple')) return pattern.ops.every(writesOnlyPlaces);
+  return isStoredPlace(pattern) || sym(pattern) === '_';
+}
+
+/** The effects of the write that the `Assign` or `AddTo` `expr` makes to
+ * `target`, its target or a leaf of its destructuring target, where
+ * `declared` is the declared effect set of the operator
+ * (`mutationEffects()`). */
+function storeEffects(
+  expr: Expression & FunctionInterface,
+  target: Expression | undefined,
+  declared: ComputedEffects
+): ComputedEffects {
   // The store of a cell, `Assign(At(x, p…), v)` or `AddTo(At(x, p…), e)`.
-  if (
-    (expr.operator === 'Assign' || expr.operator === 'AddTo') &&
-    isFunction(expr.ops[0], 'At') &&
-    expr.ops[0].nops >= 2
-  ) {
-    const target = expr.ops[0];
+  if (isFunction(target, 'At') && target.nops >= 2) {
     const root = target.ops[0];
     const name = sym(root);
     let rootType: Type | undefined;
@@ -1540,7 +1567,8 @@ function mutationEffects(
     if (labels.state) effects = unionComputedEffects(effects, ['state']);
     return effects;
   }
-  const store = propertyStoreTarget(expr);
+  if (expr.operator !== 'Assign') return declared;
+  const store = propertyStoreTarget(target);
   if (store === undefined) return declared;
   // A store is not a binding write, so `scope` is REPLACED rather than joined:
   // reporting both would claim the statement also wrote a binding.

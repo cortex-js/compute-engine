@@ -94,19 +94,47 @@ a
 // ➔ 55
 ```
 
-The pattern grammar is exactly the one above — at least two elements, each a
-bare symbol, a `_` skipping that position, or a nested tuple pattern — and a
-shape mismatch is the same error value (`incompatible-type` or
-`unevaluated-tuple`), which writes **nothing**: the whole pattern is
+The pattern grammar is the one above — at least two elements, each a bare
+symbol, a `_` skipping that position, or a nested tuple pattern — with one
+addition: a position can also be an element of a list or of an array
+(`a[i]`), an entry of a dictionary (`d["k"]`) or a field of an object (`p.x`).
+A swap of two elements needs no temporary variable:
+
+```epsil
+let a = arrayFrom([1, 2, 3], "number")
+(a[1], a[2]) := (a[2], a[1])
+listFrom(a)
+// ➔ [2, 1, 3]
+```
+
+Each position is written as the single assignment `a[i] := v` or `p.x := v`
+writes it: an element of a list rebinds the variable that holds the list, and
+a cell of an array or a field of an object changes the array or the object.
+The function that does it needs the same
+[effect](/epsil/control-flow/#effect-specifiers) as for the single assignment.
+
+The indexes and the objects of the pattern are evaluated first, from left to
+right, then the right side, then the targets are written from left to right.
+An index therefore has the value from before the assignment:
+
+```epsil
+let a = [1, 2, 3]
+let i = 1
+(i, a[i]) := (2, 5)
+(i, a)
+// ➔ (2, [5, 2, 3])
+```
+
+A shape mismatch is the same error value as for a `let` (`incompatible-type`
+or `unevaluated-tuple`), which writes **nothing**: the whole pattern is
 matched before any target is written, so a mismatch nested under a position
 that would have bound leaves that one alone too.
 
 The differences from a destructuring `let` are the ones assignment always has:
 the targets keep their identity and their declared type (a value that does not
 fit a target's type is an error value), and assigning to a `const` fails.
-Those two failures are found only by attempting the write, so unlike a shape
-mismatch they are **not** atomic — targets earlier in the pattern have already
-been written and stay written.
+Unlike a shape mismatch, these failures are **not** always found before the
+first write: targets earlier in the pattern can be written and stay written.
 
 The assignment operator must be spelled `:=`. A statement-leading `(a, b) = …`
 is a **comparison**, not an assignment — a parenthesized left side is not a

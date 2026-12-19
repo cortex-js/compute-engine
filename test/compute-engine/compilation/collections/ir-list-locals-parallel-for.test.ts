@@ -217,7 +217,9 @@ describe('A list local written in place (4.1)', () => {
         'function f(n: integer) -> list<integer> { let L = [0, n]; L[1] += 1; map(x => L[x], [1, 2]) }',
         { n: 0 }
       )
-    ).toMatch(/the list local `L`, written in place, read in a function literal/);
+    ).toMatch(
+      /the list local `L`, written in place, read in a function literal/
+    );
   });
 
   test('a constant, a local of a range and a write inside ReplaceAt decline', () => {
@@ -355,6 +357,16 @@ describe('The parallel assignment (4.3)', () => {
         { x: 0.5 }
       )
     ).toMatch(/a value that is not integer/);
+  });
+
+  test('a cell of a list or of an array declines (CE-3140)', () => {
+    for (const source of [
+      'function f(x: real) -> real { let a = [x, 2.5]; (a[1], a[2]) := (a[2], a[1]); a[1] }',
+      'function f(x: real) -> real { let a = arrayFrom([x, 2.5], "real"); (a[1], a[2]) := (a[2], a[1]); a[1] }',
+    ])
+      expect(declines(source, { x: 1.5 })).toMatch(
+        /a parallel assignment to a cell or a field/
+      );
   });
 });
 

@@ -374,7 +374,10 @@ or calls it from a lambda that `map` applies, the general rule applies and
 `count` must declare `scope`.
 
 `Assume` is **never** confined. Destructuring and compound
-targets are judged per target symbol; a `Field` target
+targets are judged per target symbol; each cell or field in a
+destructuring target (`(a[1], p.x) := v`) has the labels of the single
+store to it, `state` for an array cell or an object field and a write of
+the name for a list element; a `Field` target
 (`Assign(Field(p, "name"), v)` — the property rebinding sugar
 `p.name = v`) is judged on its **base symbol** *(amendment 2026-08-15:
 the property SET on a tuple-backed nominal type returns a new value

@@ -11470,17 +11470,29 @@ export function storeObjectField(
   target: ObjectFieldTarget,
   value: Expression
 ): Expression {
-  const { base, name, declared } = target;
-  if (!value.isValid) return value;
-
-  // The declared field type is a contract the store must keep: a slot holds
-  // values of its declared type for the object's whole lifetime, which is what
-  // lets `p.age`'s static type be read off the layout at every use site.
-  if (!value.type.matches(declared))
-    return ce.typeError(declared, value.type, value);
-
-  base._store(name, value);
+  const refused = objectFieldRefusal(ce, target, value);
+  if (refused !== undefined) return refused;
+  target.base._store(target.name, value);
   return value;
+}
+
+/**
+ * The error that `storeObjectField()` gives for `value`, or `undefined` when
+ * it stores the value. Nothing is written.
+ *
+ * The declared field type is a contract the store must keep: a slot holds
+ * values of its declared type for the object's whole lifetime, which is what
+ * lets `p.age`'s static type be read off the layout at every use site.
+ */
+export function objectFieldRefusal(
+  ce: ComputeEngine,
+  { declared }: ObjectFieldTarget,
+  value: Expression
+): Expression | undefined {
+  if (!value.isValid) return value;
+  return value.type.matches(declared)
+    ? undefined
+    : ce.typeError(declared, value.type, value);
 }
 
 /**

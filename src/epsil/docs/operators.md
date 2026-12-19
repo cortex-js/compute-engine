@@ -1109,8 +1109,8 @@ whose result is discarded — the swap it looks like silently does nothing:
 Write `(a, b) := (b, a)` to
 [destructure](/epsil/declarations/#destructuring-assignment), or `==` if the
 comparison really was intended. The diagnostic is narrow: it fires only when
-the left side is shaped exactly like a destructuring pattern (bare names, `_`,
-nested tuples), so a genuine tuple equation with computed components —
+the left side is shaped exactly like the target of a destructuring assignment
+(bare names, elements `a[i]`, fields `p.x`, `_`, nested tuples), so a genuine tuple equation with computed components —
 `(x + 1, y) = t` — stays silent.
 
 **A body that is only `name = value` is a warning when nothing reads its value.**

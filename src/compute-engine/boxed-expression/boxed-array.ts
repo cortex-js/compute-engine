@@ -533,6 +533,26 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     return undefined;
   }
 
+  /** The error that `_store()` gives for the same operands, or `undefined`
+   * when it stores the value. Nothing is written. */
+  _storeRefusal(index: number, value: Expression): Expression | undefined {
+    if (cellOffset(index, this._count) < 0)
+      return outOfRange(this.engine, index, this._count);
+    if (!value.isValid) return value;
+    const spec = this._spec;
+    const fits =
+      spec.storage === 'expression'
+        ? matchesForValueCheck(value, spec.cellType)
+        : spec.color
+          ? colorBytes(value) !== undefined
+          : spec.tuple
+            ? tupleBytes(spec, value) !== undefined
+            : machineNumber(spec, value) !== undefined;
+    return fits
+      ? undefined
+      : this.engine.typeError(spec.cellType.type, value.type, value);
+  }
+
   /**
    * Exchange the cells and the count of this array and `other`, in O(1)
    * (spec section 6, "The exchange of two arrays"). Neither array changes
