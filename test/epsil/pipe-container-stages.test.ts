@@ -35,6 +35,8 @@ describe('Projections and typed stages', () => {
     ['let names = map(x => x, ["a","b"])\n[{a: 1, b: 2}][names]', '[{"a" -> 1, "b" -> 2}]'],
     ['{a: 1, b: 2}[map(x => x, ["b","a"])]', '{"b" -> 2, "a" -> 1}'],
     ['2 feet |> inches', '24 in'],
+    ['function freq(fs) { fs / 20 }\nfreq(8000 Hz) |> kHz', '0.4 kHz'],
+    ['function freq(fs) { fs / 20 }\nlet pitch = freq(8000 Hz)\npitch |> kHz', '0.4 kHz'],
     ['let g = x => x + 1\n5 |> g', '6'],
     ['function convert(n) { n |> inches }\nconvert(2 feet)', '24 in'],
     ['2 feet |> inches |> feet', '2 ft'],
@@ -139,6 +141,17 @@ describe('Projections and typed stages', () => {
       ce.box(['At', {dict: {a: 1, b: 2}}, ['List', "'a'"]]),
     ])
       expect(() => compile(expr, {fallback: false})).toThrow(/compile/i);
+  });
+
+  test.each([
+    'let n = 2\nn |> inches\n0',
+    'let n = 1/2\nn |> inches\n0',
+    'function f() { let n = 2; if false { n |> inches } }\n0',
+    'function f(n: real) { n |> inches }\n0',
+  ])('statically reject a known numeric source in %s', source => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics.some(d => d.message[0] === 'static-type-error' &&
+      d.message.includes('unitless-pipe'))).toBe(true);
   });
 
   test('an untyped argument still needs a unit for conversion', () => {

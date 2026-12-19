@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **`epsil fix --pipes` can shorten selections and indexed updates.** For
+  example, `filter(1..10, isPrime)` becomes `(1..10)[isPrime]`, and
+  `xs = replaceAt(xs, [1, 2], 0)` becomes `xs[[1, 2]] = 0`.
+  The editor offers these changes individually.
+
 - **Epsil pipelines can sort, look up keys, test membership, convert units
   and apply several functions to one input.** For example, `2 feet |> inches`
   gives `24 in`, and `[12, 18, 15] |> (min, max, mean)` gives `(12, 18, 15)`.
@@ -48,6 +53,11 @@
   signature as its type, and a user function can pass the record on.
 
 ### Resolved Issues
+
+- **A pipe can convert a computed quantity even when the calculation
+  appears numeric.** With `function freq(fs) { fs / 20 }`, the expression
+  `freq(8000 Hz) |> kHz` now gives `0.4 kHz` where it previously reported
+  `unitless-pipe`. A literal number still needs a unit.
 
 - **Compiled JavaScript no longer stores 0 in an array of bounded integers for
   a remainder that it cannot compute** (CE-3500). In a generator such as

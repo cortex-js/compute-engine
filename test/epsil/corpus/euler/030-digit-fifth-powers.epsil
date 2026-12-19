@@ -1,5 +1,5 @@
 // Project Euler 30 (fourth powers): the four-digit numbers that equal the sum
 // of the fourth powers of their digits.
-isDigitPowerSum(n) = sum(map(d => d^4, integerDigits(n))) == n
-listFrom(filter(1000..9999, isDigitPowerSum))
+isDigitPowerSum(n) = (integerDigits(n) |> _^4 |> sum) == n
+1000..9999 |> isDigitPowerSum |> listFrom
 // ➔ [1634, 8208, 9474]

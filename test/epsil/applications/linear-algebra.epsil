@@ -188,7 +188,7 @@ check("LU reports a singular matrix", sing, "singular at 2")
 // The same factorization by the library, exact: P B = L U.
 let (P, L, U) = luDecomposition(B)
 check("library LU: P B = L U", P * B, L * U)
-check("library LU: U is upper triangular", U[2..4] |> map(r => r[1]), [0, 0, 0])
+check("library LU: U is upper triangular", U[2.., 1], [0, 0, 0])
 check("library det agrees with exact LU", determinant(B), 8)
 check("library linearSolve", linearSolve(B, b), [1, 1 / 2, -3 / 2, 1])
 

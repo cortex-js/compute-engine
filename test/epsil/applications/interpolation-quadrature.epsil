@@ -716,7 +716,7 @@ check("pade log1p", (pl, ql), ([0, 1, 1 / 2], [1, 1, 1 / 6]))
 // The series of P - Q·ln(1+x) starts at x⁵.
 let padeProduct = asPolynomial(pl) - asPolynomial(ql) * asPolynomial(logTaylor)
 let padeResidual = coefficientList(expand(padeProduct), x)
-check("pade order", take(reverse(padeResidual), 5), [0, 0, 0, 0, 0])
+check("pade order", padeResidual[..-5 by -1], [0, 0, 0, 0, 0])
 
 "{passed} passed, {length(failures)} failed"
 // ➔ "66 passed, 0 failed"

@@ -150,6 +150,7 @@ import {
   isDeclaredLocal,
   markAssignedLocal,
   markLocalBinding,
+  programVariableStatementsOf,
 } from '../boxed-expression/declared-local.js';
 import {
   isNodeScope,
@@ -474,6 +475,7 @@ import {
   typeCompatibilityErrorValue,
 } from '../boxed-expression/type-compatibility-error.js';
 import {
+  blockStatementsOf,
   hasDefinedEffect,
   operatorDefinitionOf,
   shallowApplicationEffects,
@@ -2662,6 +2664,30 @@ function pipeUnit(ce: ComputeEngine, stage: Expression): Expression | undefined 
   const factors = stage.ops.map((op) => pipeUnit(ce, op));
   if (factors.some((v) => !v)) return undefined;
   return ce._fn(stage.operator, factors as Expression[], {canonical: false});
+}
+
+/** Arithmetic on an untyped argument can infer a number even when the
+ * actual result is a quantity. Keep early diagnostics for literal and
+ * annotated numbers. Leave a computed initializer to pipeStep. */
+function knownUnitlessNumber(ce: ComputeEngine, input: Expression): boolean {
+  if (isNumber(input)) return true;
+  if (!isSymbol(input) || !input.type.matches('number')) return false;
+  const binding = ce.lookupDefinition(input.symbol);
+  if (!isValueDef(binding) || binding.value.inferredType) return false;
+  const def = binding.value;
+  if (!def._blockLocal) return true;
+  let scope = ce.context.lexicalScope;
+  while (scope.parent && !scope.bindings.has(input.symbol)) scope = scope.parent;
+  const statements = programVariableStatementsOf(def) ?? blockStatementsOf(scope);
+  const declaration = statements?.find(s =>
+    isFunction(s, 'Declare') && isSymbol(s.op1, input.symbol));
+  if (!declaration || !isFunction(declaration)) return false;
+  const init = rawDeclaredValue(declaration.ops);
+  const numeric = (x: Expression): boolean =>
+    isNumber(x) || (isFunction(x) &&
+      ['Negate', 'Add', 'Subtract', 'Multiply', 'Divide', 'Power'].includes(x.operator) &&
+      x.ops.every(numeric));
+  return init === undefined || numeric(init);
 }
 
 function unitlessPipe(ce: ComputeEngine, input: Expression, stage: Expression): Expression {
@@ -9965,8 +9991,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const unit = pipeUnit(ce, ops[1]);
         if (unit) {
           const input = ops[0].canonical;
-          if (isNumber(input) || input.type.matches('number'))
-            return unitlessPipe(ce, input, ops[1]);
+          if (knownUnitlessNumber(ce, input)) return unitlessPipe(ce, input, ops[1]);
           if (!input.type.matches('quantity') && !isFunction(input, 'Quantity'))
             return ce._fn('Pipe', [input, ops[1]]);
           return libraryFunction(ce, 'UnitConvert', [input, unit]);

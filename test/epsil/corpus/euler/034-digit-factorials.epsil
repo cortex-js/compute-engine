@@ -3,5 +3,5 @@
 // and the second is checked directly, because the full search to 50000 takes
 // about twenty seconds.
 isCurious(n) = sum(map(d => d!, integerDigits(n))) == n
-(listFrom(filter(10..2000, isCurious)), isCurious(40585))
+(listFrom((10..2000)[isCurious]), isCurious(40585))
 // ➔ ([145], True)

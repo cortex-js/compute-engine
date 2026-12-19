@@ -189,6 +189,61 @@ describe('fixEpsil: pipes', () => {
     return result.text;
   };
 
+  test.each([
+    ['filter(1..10, isPrime)', '(1..10)[isPrime]'],
+    ['let xs = 1..10\nfilter(xs, isPrime)', 'let xs = 1..10\nxs[isPrime]'],
+    ['filter([1, 2], x => x % 2 == 0)', '[1, 2][_ % 2 == 0]'],
+    ['let xs = [3, -1]\nfilter(xs, x => x > 0)', 'let xs = [3, -1]\nxs[_ > 0]'],
+    ['[1, 2][n => n > 1]', '[1, 2][_ > 1]'],
+    ['sort([3, 1], by(x => -x))', '[3, 1][by(-_)]'],
+    ['[{age: 1}] |> by(x => x.age)', '[{age: 1}] |> by(_.age)'],
+    ['let xs = [2, 3]\nxs = replaceAt(xs, [1, 2], 0)\nxs',
+      'let xs = [2, 3]\nxs[[1, 2]] = 0\nxs'],
+    ['sum(filter(1..5, x => x > 2))', 'sum((1..5)[_ > 2])'],
+  ])('selection shortcut for %s', (source, expected) => {
+    expect(fix(source)).toBe(source + '\n');
+    const out = pipes(source);
+    expect(out).toBe(expected + '\n');
+    const run = (s: string) => {
+      const r = executeEpsil(new ComputeEngine(), s);
+      expect(r.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      return r.value.toString();
+    };
+    expect(run(out)).toBe(run(source));
+  });
+
+  test.each([
+    'filter(xs, x => x > 0)',
+    'filter({a: 1}, x => x > 0)',
+    'filter((1, 2), isPrime)',
+    'filter([1, 2], p)',
+    'filter([1, 2], isPrime) |> filter(_x, _p) -> 42',
+    'filter([1, 2], x => x + 1)',
+    'function Filter(xs, f) { xs }\nFilter([1, 2], isPrime)',
+    'function isPrime(x) { false }\nfilter(1..10, isPrime)',
+    'filter([1, 2], /* why */ isPrime)',
+    'let h = Hold(filter([1, 2], isPrime))',
+    'hold function g(x) { x }\ng(filter([1, 2], isPrime))',
+    'function filter(xs, p) { xs }\nfilter([1, 2], isPrime)',
+    'function by(x) { x }\nby(x => x.age)',
+    'by((x: integer) => -x)',
+    'by(x => x + x)',
+    'by(x => map(x => x.age, x))',
+    'xs = replaceAt(ys, [1, 2], 0)',
+    'xs = replaceAt(xs, /* keep */ 2, 0)',
+    '// epsil-format: off\nfilter(1..5, isPrime)\n// epsil-format: on',
+  ])('no unsafe shortcut for %s', source => {
+    expect(pipes(source)).toBe(fix(source));
+  });
+
+  test('the editor offers the same selection rewrite within the range', () => {
+    const source = 'filter(1..7, isPrime)\nfilter(1..8, isPrime)';
+    expect(epsilIdioms(source, {ce, range: [2,3]})).toEqual([{
+      start: 0, end: source.indexOf('\n'), text: 'filter(1..7, isPrime)',
+      replacement: '(1..7)[isPrime]',
+    }]);
+  });
+
   test('a chain of three calls becomes a pipeline', () => {
     expect(pipes('sum(map(d => d^4, integerDigits(n)))')).toBe(
       'integerDigits(n) |> map(d => d^4, _) |> sum\n'

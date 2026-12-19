@@ -588,7 +588,7 @@ check("section: T second moment", inertia(tee), 28280000 / 9)
 let qq = 10 kN/m
 let span = 6 m
 let Ib = quantity(inertia(ibeam), "mm^4")
-let deltaMax = unitConvert(5 * qq * span^4 / (384 * 200 GPa * Ib), "mm")
+let deltaMax = 5 * qq * span^4 / (384 * 200 GPa * Ib) |> mm
 // numpy with SI numbers
 checkNear(
   "beam: midspan deflection of the I-beam (mm)",
@@ -599,7 +599,7 @@ checkNear(
 // the same quantity read in metres
 checkNear(
   "beam: the deflection in m",
-  quantityMagnitude(unitConvert(deltaMax, "m")),
+  deltaMax |> m |> quantityMagnitude,
   0.004913712777109136,
   1e-12,
 )

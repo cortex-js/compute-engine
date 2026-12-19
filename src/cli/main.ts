@@ -43,8 +43,8 @@ Commands:
                           to its Epsil spelling ("And(p, Not(q))" becomes
                           "p && !q") when the program keeps its meaning, then
                           format; the same options as "format"; "--pipes"
-                          also writes a chain of three or more nested calls
-                          as a pipeline ("xs |> f(_, a) |> g"); "--loops"
+                          also shortens selectors and writes nested calls
+                          as pipelines ("xs |> f(_, a) |> g"); "--loops"
                           also writes a loop that builds a list or counts as
                           a comprehension
   doc                     show documentation for a library symbol, search the

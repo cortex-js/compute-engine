@@ -707,12 +707,7 @@ let track = map(
   0..12,
 )
 // The highest latitude of the track is the inclination (an identity).
-checkNear(
-  "track reaches the inclination",
-  max(map(p => p.lat, track)),
-  51.6,
-  1e-9,
-)
+checkNear("track reaches the inclination", max(track["lat"]), 51.6, 1e-9)
 // numpy: GMST(J2000) = 280.460618375 deg, so the first point is at 79.539 deg.
 checkNear("first longitude", track[1].lon, 79.53938162499998, 1e-7)
 // After one orbit the Earth turned 360.9856 * P / 86400 deg: the westward shift.

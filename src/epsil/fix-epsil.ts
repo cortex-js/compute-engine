@@ -13,6 +13,7 @@
 
 import type { ComputeEngine } from '../compute-engine.js';
 import type { MathJsonExpression } from '../math-json/types.js';
+import { operand, operands, operator, symbol } from '../math-json/utils.js';
 
 import type { ParsingDiagnostic } from './diagnostics.js';
 import { _formatOffRegions, formatEpsil } from './format-epsil.js';
@@ -43,7 +44,7 @@ export type FixEpsilOptions = {
    * defines `length`. Without it, a call is not rewritten to a lowercase
    * library name (`Length(xs)` stays). */
   ce?: ComputeEngine;
-  /** Also rewrite a chain of three or more nested calls as a pipeline (needs
+  /** Also shorten selection expressions and write nested calls as a pipeline (needs
    * `ce`, whose library tells which functions read their operand as written):
    * `sum(map(f, integerDigits(n)))` becomes
    * `integerDigits(n) |> map(f, _) |> sum`. Default: `false`. */
@@ -124,7 +125,7 @@ export function fixEpsil(
     const candidates = [
       ...findCandidates(text, ast, tokens),
       ...(options?.pipes && options.ce
-        ? findChains(text, ast, tokens, options.ce)
+        ? [...findSelections(text, ast, tokens, options.ce), ...findChains(text, ast, tokens, options.ce)]
         : []),
       ...(options?.loops && options.ce
         ? findLoops(text, ast, tokens, options.ce)
@@ -232,6 +233,7 @@ export function epsilIdioms(
   const ce = options?.ce;
   for (const candidate of [
     ...findCandidates(source, parsed.ast, tokens),
+    ...(ce ? findSelections(source, parsed.ast, tokens, ce) : []),
     ...(ce ? findLoops(source, parsed.ast, tokens, ce) : []),
   ]) {
     if (
@@ -279,7 +281,7 @@ type Candidate = {
   /** The replacement of a rule of its own (`Range`, a pipeline), or
    * `undefined` for a replacement printed by the serializer. */
   fixed?: string;
-  /** A chain of calls rewritten as a pipeline (`pipes`). */
+  /** A structural rewrite under `pipes`. Do not add outer parentheses. */
   chain?: boolean;
   /** A loop rewritten as the expression it stands for (`loops`). */
   loop?: LoopRewrite;
@@ -1025,6 +1027,155 @@ function staticErrors(ce: ComputeEngine, text: string): string[] {
 }
 
 //
+// ─── Selection idioms ───────────────────────────────────────────────────────
+
+/** Use a slot only for a simple expression with one occurrence of its
+ * parameter. Keep the text of the body, including comments. Reparse against
+ * the intended implicit Function so that a slot captured by another binder
+ * (or a lone index slot) cannot slip through. */
+function selectionSlot(text: string, lambda: MathJsonExpression) {
+  if (operator(lambda) !== 'Function' || operands(lambda).length !== 2) return;
+  const body = operand(lambda, 1);
+  const parameter = operand(lambda, 2);
+  const name = symbol(parameter);
+  const range = (lambda as Node).sourceOffsets;
+  const from = (body as Node)?.sourceOffsets?.[0];
+  const binding = (parameter as Node)?.sourceOffsets;
+  if (!name || name.startsWith('_') || !range || !binding || from === undefined ||
+      range[0] !== binding[0] || !/^\s*(=>|⇒|↦)\s*$/.test(text.slice(binding[1], from))) return;
+  let use: [number, number] | undefined;
+  let expectedBody = withoutOffsets(body);
+  const simple = (x: MathJsonExpression | null, path: Candidate['path']): boolean => {
+    if (symbol(x) === name) {
+      if (use) return false;
+      use = (x as Node).sourceOffsets;
+      expectedBody = replaceAt(expectedBody, path, { sym: '_' });
+      return !!use;
+    }
+    if (!operator(x)) return !symbol(x)?.startsWith('_');
+    if (!['Field', 'At', 'Negate', 'Add', 'Subtract', 'Multiply', 'Divide', 'Power',
+          'Mod', 'Equal', 'NotEqual', 'Greater', 'GreaterEqual', 'Less', 'LessEqual',
+          'Not'].includes(operator(x))) return false;
+    return operands(x).every((arg, i) => simple(arg, [...path, 'fn', i + 1]));
+  };
+  if (!simple(body, []) || !use || symbol(body) === name) return;
+  const fixed = text.slice(from, use[0]) + '_' + text.slice(use[1], range[1]);
+  const expected = { fn: ['Function', expectedBody] };
+  return { fixed, expected };
+}
+
+/** Only visit value positions, never a held expression, a pattern or a
+ * call with a pipe slot. Filter admits more sources than At. Require a known list
+ * or range and a literal predicate or a library function. No user code is
+ * run to decide a rewrite. */
+function findSelections(
+  text: string, ast: MathJsonExpression, tokens: Token[], ce: ComputeEngine
+): Candidate[] {
+  if (declaresHold(ast)) return [];
+  const closing = matchingBrackets(tokens);
+  const tokenAt = new Map(tokens.map(t => [t.start, t] as const));
+  const off = offRegions(text);
+  const result: Candidate[] = [];
+  // A declaration with the exact MathJSON spelling (e.g. Filter) can
+  // resolve to the same head as the built-in. Leave these calls alone.
+  const bound = new Set(operands(ast)
+    .filter(x => ['Declare', 'DefineFunction', 'Assign'].includes(operator(x)))
+    .map(x => symbol(operand(x, 1))));
+  const library = (name: string) => !bound.has(name) && ce._isLibraryFunction(name);
+  type Path = Candidate['path'];
+  const offer = (x: MathJsonExpression, path: Path, fixed: string, expected?: unknown) => {
+    const range = (x as Node).sourceOffsets;
+    if (!range) return;
+    const [start, end] = range;
+    if (off.some(([s,e]) => start < e && end > s)) return;
+    result.push({ start, end, path, name: operator(x), operands: [], chain: true, fixed, expected });
+  };
+  const sequence = (x: MathJsonExpression, names: Set<string>) =>
+    ['List', 'Range'].includes(operator(x)) || names.has(symbol(x) ?? '');
+  const visit = (x: MathJsonExpression, path: Path, names: Set<string>): void => {
+    const head = operator(x);
+    const args = operands(x);
+    const child = (i: number) => [...path, 'fn', i + 1];
+    // Stay in the program scope whose bindings were collected above.
+    if (head === 'Program') {
+      const local = new Set<string>();
+      args.forEach((statement,i) => {
+        visit(statement, child(i), local);
+        if (operator(statement) === 'Assign') {
+          local.delete(symbol(operand(statement, 1)) ?? '');
+          return;
+        }
+        if (operator(statement) !== 'Declare') return;
+        const name = symbol(operand(statement, 1));
+        if (!name) return;
+        local.delete(name);
+        const decl = operands(statement);
+        const value = operands(decl.at(-1)!).find(p => symbol(operand(p,1)) === 'value');
+        const init = value && operand(value,2);
+        if (init && sequence(init, local) &&
+            (decl.length === 2 || /^list(?:<|$)/.test(String((decl[1] as Node).str))))
+          local.add(name);
+      });
+      return;
+    }
+    if (head === 'Declare' && args.length) {
+      operands(args.at(-1)!).forEach((pair,i) => {
+        if (symbol(operand(pair,1)) === 'value')
+          visit(operand(pair,2)!, [...child(args.length-1),'fn',i+1,'fn',2], names);
+      });
+      return;
+    }
+    if (head === 'Assign' && args.length === 2 && symbol(args[0]) &&
+        library('ReplaceAt') && operator(args[1]) === 'ReplaceAt' && symbol(args[0]) === symbol(operand(args[1],1))) {
+      const call = callShape(text, args[1] as Node, tokenAt, closing);
+      const lhs = (args[0] as Node).sourceOffsets;
+      if (!call || !lhs || call.operands.length < 3 ||
+          !/^\s*=\s*$/.test(text.slice(lhs[1], call.start))) return;
+      const parts = call.operands.map(([a,b]) => text.slice(a,b));
+      const positions = parts.slice(1, -1).join(', ');
+      offer(x, path, text.slice(...lhs) + '[' + positions + '] = ' + parts.at(-1),
+        withoutOffsets(x));
+      return;
+    }
+    if (head === 'Pipe' && args.length === 2) {
+      // A rule can inspect the topic as written. Only change the topic
+      // when the stage is known to consume its value.
+      if (library(symbol(args[1]) ?? '') || operator(args[1]) === 'By')
+        visit(args[0], child(0), names);
+      // A By key has its own slot, even in a stage.
+      if (operator(args[1]) === 'By') visit(args[1], child(1), names);
+    }
+    if (args.length === 1 && library(head) && ['Sum', 'Mean', 'First', 'Last', 'Length', 'Reverse'].includes(head))
+      visit(args[0], child(0), names);
+    if (head === 'By' || head === 'At') {
+      if (!library(head)) return;
+      args.forEach((arg,i) => {
+        if (head === 'At' && i === 0) return;
+        const slot = selectionSlot(text,arg);
+        if (slot) offer(arg, child(i), slot.fixed, slot.expected);
+        if (operator(arg) === 'By') visit(arg,child(i),names);
+      });
+      return;
+    }
+    if ((head !== 'Filter' && head !== 'Sort') || args.length !== 2 ||
+        !sequence(args[0],names)) return;
+    const shape = callShape(text, x as Node, tokenAt, closing);
+    if (!shape || !library(head) || !library('At')) return;
+    const [base, selector] = shape.operands.map(([s,e]) => text.slice(s,e));
+    const arg = args[1];
+    if (head === 'Sort') {
+      if (operator(arg) !== 'By' || !library('By')) return;
+    } else if (operator(arg) !== 'Function' && !library(symbol(arg) ?? '')) return;
+    const slot = selectionSlot(text, arg);
+    const receiver = operator(args[0]) === 'Range' ? '(' + base + ')' : base;
+    offer(x, path, receiver + '[' + (slot?.fixed ?? selector) + ']', {
+      fn: ['At', withoutOffsets(args[0]), slot?.expected ?? withoutOffsets(arg)],
+    });
+  };
+  visit(ast, [], new Set());
+  return result;
+}
+
 // ─── Pipelines ───────────────────────────────────────────────────────────────
 //
 
@@ -1324,7 +1475,19 @@ function tryRewrite(
 
   // A pipeline that needs parentheses around it (`(xs |> f) == y`) reads
   // worse than the calls: it is not written.
-  if (c.chain === true && c.fixed !== undefined) return attempt(c.fixed);
+  if (c.chain === true && c.fixed !== undefined) {
+    const result = attempt(c.fixed);
+    // A selection introduces At or an implicit Function. Check that the
+    // new spelling passes the static checks, including predicate types.
+    if (result && c.expected !== undefined && ce) {
+      const after = staticErrors(ce, result.text);
+      if (after.length) {
+        const before = staticErrors(ce, text);
+        if (after.some(m => !before.includes(m))) return undefined;
+      }
+    }
+    return result;
+  }
   if (c.fixed !== undefined) return attempt(c.fixed) ?? attempt(`(${c.fixed})`);
 
   const operands = c.operands.map(([s, e]) => text.slice(s, e));

@@ -53,8 +53,8 @@ export interface FormatOptions {
   check: boolean;
   /** Rewrite each file in place. */
   write: boolean;
-  /** `epsil fix` only: also write a chain of three or more nested calls as
-   * a pipeline. */
+  /** `epsil fix` only: also shorten selection expressions and write a
+   * chain of three or more nested calls as a pipeline. */
   pipes: boolean;
   /** `epsil fix` only: also write a loop that builds a list or counts as the
    * expression it stands for. */

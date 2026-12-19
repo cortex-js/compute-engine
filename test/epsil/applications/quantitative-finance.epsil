@@ -192,11 +192,7 @@ check(
   schedule[-1],
   {k: 12, interest: 4.28, principal: 856.42, balance: 0},
 )
-check(
-  "amortization total interest",
-  sum(map(r => r.interest, schedule)),
-  327.96,
-)
+check("amortization total interest", sum(schedule["interest"]), 327.96)
 // Every payment but the last is exactly the same number of cents.
 check(
   "amortization level",
@@ -626,7 +622,7 @@ checkNear(
 // Day counts with units: an ACT/365.25 year fraction of a 182.5-day period.
 checkNear(
   "year fraction",
-  quantityMagnitude(unitConvert(quantity(182.5, "d"), "yr")),
+  182.5 d |> yr |> quantityMagnitude,
   182.5 / 365.25,
   1e-15,
 )

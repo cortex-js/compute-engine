@@ -117,7 +117,8 @@ g(x) + f(2)
   (available in the CLI and any host that injects a LaTeX parser).
 
 **Operator precedence**, loosest → tightest: `:=` · `=>` · `??` (coalesce) ·
-`|>` (pipe) · `->` (key-value) · `a if c else b` (conditional) · `or` · `and` · `not` ·
+`|>` (pipe) · `->` (rewrite rule in a stage, key-value elsewhere) ·
+`a if c else b` (conditional) · `or` · `and` · `not` ·
 comparisons
 `== != < <= > >= === in not in is is not` (chainable: `1 < 2 < 3`) · `..` (range) ·
 `+ -` · `* / %` · unary `- !` · `^`/`**` (right-associative) · postfix `!`.
@@ -239,7 +240,7 @@ More pairs:
 | builds the list of the squares of 1…10 | `(1..10)^2` |
 | adds `1/k` for `k` from 1 to 10 | `sum(1 / (1..10))` |
 | counts the primes `p ≤ 100` with `p % 4 == 1` | `count(1..100, p => isPrime(p) and Mod(p, 4) == 1)` |
-| keeps the multiples of 3 up to 20 | `filter(1..20, k => Mod(k, 3) == 0)` |
+| keeps the multiples of 3 up to 20 | `(1..20)[_ % 3 == 0]` |
 
 ```epsil
 (sum(1 / (1..10)), count(1..100, p => isPrime(p) and Mod(p, 4) == 1))
@@ -271,13 +272,56 @@ add10(fact(5))
 // ➔ 130
 ```
 
-Collections pipeline — `map`/`filter`/`reduce` for value-producing iteration,
-`|>` to chain; `1..n` is an inclusive range:
+Use brackets to select elements and [pipelines](/epsil/pipelines/) to chain
+steps. Parenthesize a range before indexing. The first `_` tests one input
+at a time. The second squares each selected number.
 
 ```epsil
-1..10 |> filter(_, k => k % 2 == 0) |> map(k => k^2, _)
+(1..10)[_ % 2 == 0] |> _^2
 // ➔ [4, 16, 36, 64, 100]
 ```
+
+A set tests a scalar for membership or filters a sequence. A tuple or a
+nonempty dictionary of functions gives each function the whole result.
+
+```epsil
+[12, 250, 18, -4, 15] |> interval(0, 100) |> (min, mean, max)
+// ➔ (12, 15, 18)
+```
+
+Each key in `by` describes one row. Reverse the ordering to sort descending
+and keep ties in input order. In the last stage `_` is the sorted list.
+Use `rows[["name", "score"]]` to keep several fields per row.
+
+```epsil
+let rows = [{name: "Bo", score: 5}, {name: "Ada", score: 9}, {name: "Cy", score: 9}]
+rows |> reverse(by(_.score)) |> _["name"]
+// ➔ ["Ada", "Cy", "Bo"]
+```
+
+A dictionary of prices looks up keys, as in
+`["pear", "apple"] |> {pear: 2, apple: 3}`. A unit converts a quantity,
+as in `2 feet |> inches`. Use `=>` for a function and `->` to rewrite a formula.
+
+```epsil
+x^2 + 1 |> x -> 3
+// ➔ 10
+```
+
+In the final bracket of a mutable list or matrix, select distinct positions
+to update together. A scalar fills the selection. A list must match its
+shape. The swap reads both old values before writing either. Omit a bound
+for a prefix or suffix and use `by` for a stride.
+
+```epsil
+let xs = [-2, 4, 1, -3]
+xs[_ < 0] = 0
+xs[[1, 2]] = xs[[2, 1]]
+(xs, xs[-2..], xs[1..4 by 2])
+// ➔ ([4, 0, 1, 0], [1, 0], [4, 1])
+```
+
+Use `reduce` for a custom accumulation.
 
 ```epsil
 reduce([1, 2, 3, 4], (acc, x) => acc + x, 0) + sum(1..100)

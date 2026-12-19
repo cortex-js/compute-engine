@@ -5,12 +5,9 @@ isHappyByHand(n) = do {
   let m = n
   while m != 1 and m not in seen {
     seen = union(seen, set(m))
-    m = sum(map(d => d^2, integerDigits(m)))
+    m = integerDigits(m) |> _^2 |> sum
   }
   m == 1
 }
-(
-  listFrom(take(filter(1..oo, isHappyByHand), 8)),
-  listFrom(take(filter(1..oo, isHappy), 8)),
-)
+(listFrom((1..oo)[isHappyByHand][..8]), listFrom((1..oo)[isHappy][..8]))
 // ➔ ([1, 7, 10, 13, 19, 23, 28, 31], [1, 7, 10, 13, 19, 23, 28, 31])
