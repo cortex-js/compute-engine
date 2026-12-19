@@ -304,6 +304,16 @@
   with `symbolic: ['gain']` used the stored value and gave `12` for `gain = 5`.
   It now gives `30`.
 
+### Performance
+
+- **Epsil: a second read of a `map` keeps the elements of the first read also
+  when its function gives an unknown to an operator that holds its operands**
+  (CE-3462). With `function f(n) { polynomialDegree(x^n, x) }` and
+  `let r = map(n => f(n), 1..3)`, `[listFrom(r), listFrom(r)]` called `f` 6
+  times. It now calls it 3 times, as for the body `x^n`. The same applies to
+  `replaceAll(x^n, Rule(x, 2))` and `polynomialQuotient(x^n, x, x)`, and to a
+  `const` or a parameter that holds the `map`.
+
 ## 0.228.0 _2026-12-18_
 
 ### New Features

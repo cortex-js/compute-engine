@@ -490,9 +490,11 @@ function snapshotDeps(
  * `Declare(y, {value: v})`, so without it the elements of a `Map` whose
  * function has a local are computed again at each read.
  *
- * `rawStatements`: whether two forms that keep their names raw are read,
+ * `rawStatements`: whether three forms that keep their names raw are read,
  * instead of making the instance ineligible: the targets of a destructuring
- * (`isBlockLocalName`) and the cases of a `Match` (`visitMatchCase`). The
+ * (`isBlockLocalName`), the cases of a `Match` (`visitMatchCase`), and the
+ * names of an operand that an operator holds as written, such as the `x` of
+ * `PolynomialDegree(x^n, x)` (`visitRawTreeName`). The
  * element memo asks for it, and the stored-value memo does for a lazy
  * collection: without it, each read of a variable that holds a `Map` made a
  * new instance of the `Map`, whose element memo is empty.
@@ -647,6 +649,13 @@ function snapshotDepsUnderChain(
    * every other occurrence: a call of a function value runs on the chain of
    * its activation, so that is the chain the walk actually reads —
    * see the resolution note on `visitValueDef`. */
+  /** True when `opDef` is the operator of the binding of `name` in the
+   * system scope, where the library is installed: a program cannot make it a
+   * value, and the world axis follows its redefinition. */
+  const isSystemOperator = (name: string, opDef: object): boolean => {
+    const system = ce._evalContextStack[0]?.lexicalScope.bindings.get(name);
+    return isOperatorDef(system) && system.operator === opDef;
+  };
   const visitLambdaBody = (
     occurrence: Expression,
     name: string,
@@ -663,12 +672,16 @@ function snapshotDepsUnderChain(
       lambda === undefined ? constructorFunctionLiteral(opDef) : undefined;
     // A snapshot for a type read records every operator the instance
     // applies, with or without a lambda, with its write version (see
-    // `ElementMemoDep.operatorVersion`). A value memo records only the
-    // operators with a lambda or a constructor literal.
+    // `ElementMemoDep.operatorVersion`). A value memo records the operators
+    // with a lambda or a constructor literal, and the other operators that
+    // are not the binding of the system scope: a host operator that
+    // `ce.declare()` made can become a value (`g = 7`) with no move of the
+    // world axis.
     if (
       lambda === undefined &&
       constructorLiteral === undefined &&
-      !bindingSites
+      !bindingSites &&
+      isSystemOperator(name, opDef)
     )
       return;
     if (recordDep && firstSeen(occurrence, name, seenOperatorNames)) {
@@ -1006,10 +1019,13 @@ function snapshotDepsUnderChain(
     walk(e.ops[0]);
     for (const op of e.ops.slice(1)) walk(op, captures);
   };
-  /** Record what the name `name` of a raw tree is bound to when `Match` makes
-   * the tree canonical: `occurrence` is a raw symbol, or a raw application
-   * with this head. A parameter or a local of the enclosing definition is
-   * not a dependency: its initial value is walked where it is declared. */
+  /** Record what the name `name` of a raw tree is bound to when the tree is
+   * made canonical: the tree of a `Match` case, or an operand that an
+   * operator holds as written (the `x` of `PolynomialDegree(x^n, x)`), which
+   * its handler makes canonical when it runs, in the scope of the call.
+   * `occurrence` is a raw symbol, or a raw application with this head. A
+   * parameter or a local of the enclosing definition is not a dependency:
+   * its initial value is walked where it is declared. */
   const visitRawName = (
     occurrence: Expression,
     name: string,
@@ -1032,8 +1048,7 @@ function snapshotDepsUnderChain(
       // canonical symbol (`visit`).
       (isValueDef(resolved) && resolved.value.subscriptEvaluate !== undefined)
     ) {
-      if (DEBUG_DEPS)
-        console.log(`[deps] ineligible: '${name}' in a \`Match\` case`);
+      if (DEBUG_DEPS) console.log(`[deps] ineligible: raw name '${name}'`);
       eligible = false;
       return;
     }
@@ -1054,6 +1069,38 @@ function snapshotDepsUnderChain(
       visitLambdaBody(occurrence, name, resolved.operator, false);
     } else if (isValueDef(resolved) && !seen.has(resolved.value))
       visitValueDef(occurrence, resolved.value, true);
+  };
+  /** `visitRawName` for a name of a raw operand that an operator holds. A
+   * raw tree can write a variable when its handler evaluates it, and no test
+   * finds the write, so an impure instance is ineligible, as in
+   * `visitMatchCase`. */
+  const visitRawTreeName = (
+    occurrence: Expression,
+    name: string,
+    skipNames: ReadonlySet<string> | undefined
+  ): void => {
+    if (!expr.isPure) {
+      if (DEBUG_DEPS) console.log(`[deps] ineligible: raw '${name}', impure`);
+      eligible = false;
+      return;
+    }
+    visitRawName(occurrence, name, skipNames);
+  };
+  /** False when the head `name` of a raw application resolves, from the
+   * scope of the instance and from the scope of the definition when it is
+   * known, to the operator binding of the system scope (a library operator,
+   * `Power`): the world axis follows its redefinition, and a program cannot
+   * make it a value. Such a head is not recorded, as a canonical library
+   * head is not: a new binding of the name declared after the fill is not
+   * followed. Any other operator, a host operator that `ce.declare()` made
+   * included, can become a value with no move of the world axis, so its name
+   * is recorded (`visitRawName`). */
+  const rawHeadIsRead = (name: string): boolean => {
+    const resolved = resolveDepBinding(ce, depScope, name);
+    if (!isOperatorDef(resolved) || !isSystemOperator(name, resolved.operator))
+      return true;
+    const home = blockScopes.at(-1) ?? homeScope;
+    return home !== undefined && resolveDepBinding(ce, home, name) !== resolved;
   };
   /** What the purity checks of the dictionary values have read
    * (`isTransitivelyPure()`): a value that several dictionaries hold is
@@ -1120,6 +1167,15 @@ function snapshotDepsUnderChain(
         }
       } else if (e.operatorDefinition !== undefined) {
         visitLambdaBody(e, e.symbol, e.operatorDefinition, true);
+      } else if (
+        rawStatements &&
+        e.isCanonical === false &&
+        !(rawOperands && isFunction(expr) && expr.ops.includes(e))
+      ) {
+        // A raw symbol in an operand that an operator holds as written: the
+        // handler of the operator makes it canonical in the scope of the
+        // call, as `Match` does with a case (`visitRawName`).
+        visitRawTreeName(e, e.symbol, skipNames);
       } else if (e.isCanonical === false || isFreeName(e)) {
         // A free name (`isFreeName()`, `binding-unit.ts`) is canonical with
         // no definition: like a raw name, its current resolution is a
@@ -1130,7 +1186,8 @@ function snapshotDepsUnderChain(
         // resolved operator and its body, or the variable holding a literal;
         // an unresolved name keeps the instance ineligible for caching.
         // Only direct operands of the element memo use this compatibility
-        // path. Raw symbols nested in other expressions stay ineligible.
+        // path. Without `rawStatements`, raw symbols nested in other
+        // expressions stay ineligible.
         const free = isFreeName(e);
         const resolved =
           free || (rawOperands && isFunction(expr) && expr.ops.includes(e))
@@ -1224,6 +1281,13 @@ function snapshotDepsUnderChain(
       visitMatchCase(e, skipNames);
       return;
     }
+    // A raw application in an operand that an operator holds as written:
+    // its head is a name that the handler resolves when it makes the tree
+    // canonical (`visitRawTreeName`). A library operator is not recorded
+    // (`rawHeadIsRead`).
+    if (rawStatements && e.isCanonical === false && rawHeadIsRead(e.operator))
+      visitRawTreeName(e, e.operator, skipNames);
+    if (!eligible) return;
     // The bindings this node declares — a literal's parameters, a binder's
     // indices — are excluded for the walk of ITS subtree only, and released
     // when the walk leaves it: the same binding outside this node is a
