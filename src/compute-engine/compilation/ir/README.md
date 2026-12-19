@@ -2762,7 +2762,9 @@ the mask and the arm (`If(3 < L, K)` is `[1, 2]` at `L = [5, 5, 5]`,
 list of numbers or a list of points has, where the condition is false, the list
 of NaN (of points of NaN) of the length of the arm; a length made in the arm
 (`If(0 < x, Range(1, Floor(x)))`) is not visible in the other arm, and declines.
-The length of an input list is not made in the arm, also where a user function
+For a broadcast such as `If(c, L + K)`, `uncheckedLength()` recovers the
+input length for the false arm. The check that the lengths agree stays in
+the true arm. The length of an input list is also available when a user function
 first reads the input in the arm: it is then a parameter of the body
 (`capture()`, `Lowering.inputLengths`; CE-3032). The interpreter's value there
 is `Missing`, which `IsMissing`, `Coalesce`, `AssertPresent`, `Length` and

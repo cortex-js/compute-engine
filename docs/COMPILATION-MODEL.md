@@ -5662,7 +5662,10 @@ name or the body of a user function that the program reaches has the name
 derivative has the places of the derivative that it replaces, and the body of
 a function literal applied to arguments that it is not mapped over has the
 places of the `Apply`: with `f(u) = (u·L)\{u > 0\}`, `D(f(x), x)`, `f'(x)`
-and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. A length that the
+and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. On JavaScript,
+`If(c, L + K)` and `Which(c, L + K)` with a scalar condition and two real
+input lists use an input length for the list of `NaN`. Only the selected
+sum checks that the lengths agree. A length that the
 restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
 restriction of one point gives the point of `NaN`; written as an `If`, the
 interpreter gives that point too, and written as a `Which`

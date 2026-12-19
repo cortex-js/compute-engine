@@ -8227,6 +8227,26 @@ function lowerOnce(
     return want ? out : undefined;
   };
 
+  // The value 0 of a check of lengths (`agree()` of `lower-lists.ts`), and
+  // the length `n` without such values added (`agreedLength()`).
+  const isZero = (z: V): boolean => {
+    const d = b.defs.get(z);
+    return (
+      d !== undefined &&
+      (d.op === 'rows.agree' ||
+        d.op === 'rows.square' ||
+        (d.op === 'add.int' && d.args.every(isZero)))
+    );
+  };
+  const uncheckedLength = (n: Length): Length => {
+    if (typeof n === 'number') return n;
+    let v = n.v;
+    let d = b.defs.get(v);
+    while (d?.op === 'add.int' && isZero(d.args[1]))
+      d = b.defs.get((v = d.args[0]));
+    return v === n.v ? n : (constant(v) ?? { v });
+  };
+
   /** `c` is a list of booleans by its static type: a condition of an `If`
    *  or a `Which` that selects at each position. */
   const mask = (c: Expression) => c.type.matches('list<boolean>');
@@ -8266,25 +8286,6 @@ function lowerOnce(
       decline(node, 'a selection at each position that writes a name');
     // The length of the mask, which exists: below 2^32.
     const masked = type(first).shape[0];
-    // The value 0 of a check of lengths (`agree()` of `lower-lists.ts`), and
-    // the length `n` without such values added (`agreedLength()`).
-    const isZero = (z: V): boolean => {
-      const d = b.defs.get(z);
-      return (
-        d !== undefined &&
-        (d.op === 'rows.agree' ||
-          d.op === 'rows.square' ||
-          (d.op === 'add.int' && d.args.every(isZero)))
-      );
-    };
-    const unchecked = (n: Length): Length => {
-      if (typeof n === 'number') return n;
-      let v = n.v;
-      let d = b.defs.get(v);
-      while (d?.op === 'add.int' && isZero(d.args[1]))
-        d = b.defs.get((v = d.args[0]));
-      return v === n.v ? n : (constant(v) ?? { v });
-    };
     // `x` lowered, which declines when it emits an instruction that is not
     // pure, other than a `build` of a length that `safe()` accepts (a build
     // fails only for a length of 2^32 or more), and a check of two lengths
@@ -8298,7 +8299,10 @@ function lowerOnce(
     ): V => {
       const start = b.impure.length;
       const v = value(x)!;
-      const ok = (n: Length) => safe(unchecked(n), v, unchecked(n) !== n);
+      const ok = (n: Length) => {
+        const base = uncheckedLength(n);
+        return safe(base, v, base !== n);
+      };
       for (const i of b.impure.slice(start))
         if (
           !(i.k === 'op' && i.op === 'rows.agree') &&
@@ -8458,7 +8462,7 @@ function lowerOnce(
     if (!restriction && lists.checks)
       for (const v of [...conds.slice(1), ...values]) {
         const n = type(v).shape[0];
-        if (!listed(v) || same([unchecked(n)], [masked!])) continue;
+        if (!listed(v) || same([uncheckedLength(n)], [masked!])) continue;
         const w = typeof n === 'number' ? b.constant(n, 'integer') : n.v;
         const [k, m] = [lists.knownLength(length), lists.knownLength(w)];
         if (k !== undefined && m !== undefined && k !== m)
@@ -8668,7 +8672,12 @@ function lowerOnce(
             axis === 1 &&
             typeof t.shape[1] === 'number'))
       ) {
-        const [n, m] = t.shape;
+        // The selected arm checks broadcast lengths. The missing arm
+        // needs only the underlying length and must not run those checks.
+        const [size, m] = t.shape;
+        const local = (n: Length) =>
+          typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v);
+        const n = local(size) ? uncheckedLength(size) : size;
         // The interpreter's value is `Missing`, which a discharge, `Length`
         // or `Rest` reads as absent; a list is never absent in compiled
         // code (`absent()`), so the list of NaN is the value only where no
@@ -8678,7 +8687,7 @@ function lowerOnce(
         // (`bodies`), which a later held value does not change: a name that
         // a reached body reads is never a holder (`heldAsAbsent()`).
         if (bodies.size === 0) nanAccepted.add(node);
-        if (typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v))
+        if (local(n))
           decline(
             node,
             `${node.operator === 'Which' ? 'a `Which` of one clause and no `True` clause' : 'an `If` with no else'} whose list arm has a length made in the arm`

@@ -21,6 +21,10 @@
   as `xs |> {count: length, total: sum}`. Taking a fixed prefix of a
   pure map before summing it can avoid building the entire mapped list.
 
+- **Compile restrictions on arithmetic with several lists.** JavaScript
+  can now compile `If(c, L + K)` and `Which(c, L + K)` for input lists of
+  runtime length. It checks that the lengths match only when `c` is true.
+
 ### Performance
 
 - **Compiled JavaScript can reuse work arrays between loop iterations.**

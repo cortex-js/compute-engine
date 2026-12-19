@@ -171,6 +171,51 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
     );
   });
 
+  test('an If can reuse the length of an input in a broadcast', () => {
+    ce.declare('K', 'list<real>');
+    const { run } = js(['If', positive, ['Add', 'L', 'K']]);
+    expect(run!({ x: 1, L: [1, 2], K: [3, 4] } as never)).toEqual([4, 6]);
+    expect(run!({ x: 0, L: [], K: [] } as never)).toEqual([]);
+  });
+
+  test('a Tycho restriction checks broadcast lengths only when selected', () => {
+    const engine = new ComputeEngine();
+    for (const name of ['l_cam', 'R_u']) engine.declare(name, 'real');
+    for (const name of ['v_rr', 'v_aa', 'v_cx'])
+      engine.declare(name, 'list<real>');
+    engine.declare('v_i', 'list<integer>');
+    const expr = engine.box([
+      'Which',
+      ['Less', 7.6, 'l_cam'],
+      [
+        'Multiply',
+        'R_u',
+        [
+          'Add',
+          ['Multiply', 'v_rr', ['Cos', 'v_aa']],
+          ['At', 'v_cx', 'v_i'],
+        ],
+      ],
+    ]);
+    const { run } = compile(expr, OPTIONS);
+    const inputs = {
+      l_cam: 8,
+      R_u: 2,
+      v_rr: [1, 2],
+      v_aa: [0, 0],
+      v_cx: [3, 4, 5],
+      v_i: [3, 1],
+    };
+    expect(run!(inputs as never)).toEqual([12, 10]);
+    expect(run!({ ...inputs, l_cam: 7.6 } as never)).toEqual([NaN, NaN]);
+    expect(() => run!({ ...inputs, v_aa: [0] } as never)).toThrow(
+      /incompatible-dimensions/
+    );
+    expect(() =>
+      run!({ ...inputs, v_aa: [0], l_cam: 7 } as never)
+    ).not.toThrow();
+  });
+
   test('a Which of one clause whose arm has a length made in the arm', () => {
     expect(
       failure(() => js(['Which', positive, ['Range', 1, ['Floor', 'x']]]))
