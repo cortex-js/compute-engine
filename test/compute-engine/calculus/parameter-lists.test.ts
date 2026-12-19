@@ -505,3 +505,58 @@ describe('A function defined as a series pairs its lists (CE-3411)', () => {
         );
   });
 });
+
+describe('An integral beside a parameter that holds a list (CE-3495)', () => {
+  // The body `p·t` of the integrand is typed `number` when `F` is defined,
+  // but its value is a list when the call gives a list to `p`.
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    ce.parse(String.raw`F(x,p):=\int_0^x p t dt + p`).evaluate();
+    expect(ce.parse('F(1,[10,100])').evaluate().toString()).toBe('[15,150]');
+    expect(ce.parse('F(1,[10,100])').N().toString()).toBe('[15,150]');
+  });
+
+  test('a product of the integral and the parameter', () => {
+    const ce = new ComputeEngine();
+    ce.parse(String.raw`G(x,p):=p\int_0^x p t dt`).evaluate();
+    expect(ce.parse('G(1,[10,100])').evaluate().toString()).toBe('[50,5000]');
+    expect(ce.parse('G(1,[10,100])').N().toString()).toBe('[50,5000]');
+  });
+
+  test.each<[string, number[]]>([
+    [
+      String.raw`\int_0^x \sin(p t) dt + p`,
+      [2 - Math.cos(1), 2.5 - Math.cos(2) / 2],
+    ],
+    [String.raw`\int_0^x (p t + 1) dt + p`, [2.5, 4]],
+    [String.raw`\int_0^x \int_0^1 p t s\, ds\, dt + p`, [1.25, 2.5]],
+  ])('%s', (body, expected) => {
+    const ce = new ComputeEngine();
+    ce.parse(`F(x,p):=${body}`).evaluate();
+    const list = ce.parse('F(1,[1,2])').N();
+    const actual = numbers(list);
+    expect(actual).toHaveLength(2);
+    actual.forEach((x, i) => expect(x).toBeCloseTo(expected[i], 9));
+  });
+
+  test('a body that reads the whole list is a number', () => {
+    const ce = new ComputeEngine();
+    ce.parse(
+      String.raw`F(x,p):=\int_0^x \operatorname{Length}(p) t\, dt`
+    ).evaluate();
+    expect(ce.parse('F(1,[1,2])').N().re).toBeCloseTo(1, 9);
+  });
+
+  test('an integral over no interval draws no random number', () => {
+    const ce = new ComputeEngine();
+    ce.parse(
+      String.raw`F(x,p):=\int_0^x (\operatorname{Length}(p) t + \operatorname{Random}()) dt`
+    ).evaluate();
+    const after = (first: Json) =>
+      ce
+        .box(['WithRandomSeed', 42, ['List', first, ['Random']]] as never)
+        .N()
+        .toString();
+    expect(after(['F', 0, ['List', 1, 2]])).toBe(after(0));
+  });
+});

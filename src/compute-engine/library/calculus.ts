@@ -4419,7 +4419,9 @@ function integrateListIntegrand(
 ): Expression | undefined {
   // The integrand is a `List` value, or, for a function literal, its body
   // is typed as a list. Checking the type first means that an integrand that
-  // is not a list is not evaluated here. The result type can also be a union
+  // is not typed as a list is evaluated here only when its body reads a
+  // parameter of the running call that holds a list and has no effect (see
+  // below). The result type can also be a union
   // of a list and scalars or absence markers (`listIntegrandShape()`): a
   // restriction `If(c, e)` of a list `e` is typed `list<number>`,
   // and `Which(c, [y, 2y], True, 0)` is typed `integer | vector<2>`. Both
@@ -4434,8 +4436,23 @@ function integrateListIntegrand(
     // parameter that receives it whole (`f(x, E)` with `f := (t, a) ↦ t^2 +
     // a`) is typed `any` when the walk of its body gives no type. Its value
     // decides, as for a union.
+    // A body that reads a parameter of the running call that holds a list
+    // can be a list too, whatever its type: the type of the body was
+    // computed when the function was defined, and a parameter `p` read as
+    // `p·t` was then typed `number`. With `F := (x, p) ↦ ∫₀ˣ p·t dt + p`,
+    // `F(1, [10, 100])` reads `p` as `[10, 100]`. The body is evaluated to
+    // find out, and its value is not used when it is not a list
+    // (`Length(p)·t`), so a body with an effect (`p·t + Random()`) is not
+    // evaluated for it.
     const result = functionResult(integrand.type.type);
-    if (result !== 'any' && listIntegrandShape(result) === undefined)
+    if (
+      result !== 'any' &&
+      listIntegrandShape(result) === undefined &&
+      !(
+        readsParameterList(ce, integrand.op1) &&
+        isTransitivelyPure(integrand.op1)
+      )
+    )
       return undefined;
   } else return undefined;
 

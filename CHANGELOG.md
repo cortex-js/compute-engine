@@ -95,6 +95,16 @@
 
 ### Resolved Issues
 
+- **A numeric integral of a parameter that holds a list is a list**
+  (CE-3495). After `F(x,p):=\int_0^x p t dt + p`, `F(1,[10,100]).N()` gave
+  the matrix `[[15,60],[105,150]]`, where `evaluate()` gives `[15,150]`. The
+  integrand `p·t` was typed `number` when `F` was defined, so the numeric
+  integration did not take its list value, the integral stayed unevaluated,
+  and the sum added the whole integral to each element of `p`. The integral
+  now gives one value for each element of the list, and `N()` gives
+  `[15,150]`. A product, `p\int_0^x p t dt`, gives `[50,5000]`, where it gave
+  `[[50,500],[500,5000]]`.
+
 - **Compiled code: a store in an array of a ranged integer type throws for a
   value that is not finite** (CE-3500). A random number generator that fills
   an `arrayFrom(…, "integer<0..32767>")` with
