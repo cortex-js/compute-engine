@@ -30,6 +30,12 @@
 
 ### Resolved Issues
 
+- **In a Document, a value row that only names an input with no stated type is
+  read as that input again** (CE-3520). With the rows `c = a` and
+  `d = c + c^2`, the type of `d` was
+  `list<list<any> | number | tuple> | number | tuple` in 0.228.0. It is now
+  `number`, as in 0.227.0 and as for `d = a + a^2`.
+
 - **The options `symbolic` and `inputs` apply to a function that the expression
   names and does not call.** With `let gain: real = 2` and
   `function scaleBy(x) { x * gain }`, `compile()` of `sum(map(scaleBy, [1, 2, 3]))`

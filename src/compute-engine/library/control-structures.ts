@@ -273,6 +273,7 @@ import {
 } from './utils.js';
 import {
   markDeclaredLocal,
+  markOpenIterationVariable,
   markFunctionStatementLocal,
   markSingleFunctionLocal,
   noteProgramVariableStatements,
@@ -7764,6 +7765,7 @@ function canonicalLoopLike(
         if (def && isValueDef(def) && def.value.type.isUnknown) {
           def.value._fixedInitializationType = true;
           def.value.inferredType = false;
+          markOpenIterationVariable(def.value);
         }
       }
       bindFromElement(element, (binding, type) =>

@@ -2965,3 +2965,74 @@ test('the profile declares types and protocols that the rows read', () => {
   environment.dispose();
   expect(() => ce.declareType('Later', 'integer')).not.toThrow();
 });
+
+// CE-3520: a value row that only names an input with no stated type has the
+// type `unknown`, and it is read as that input: a use does not make it a
+// possible list, as it does for the index of a comprehension (CE-3455).
+describe('CE-3520: a value row that is another name for an unknown', () => {
+  const prepareRows = (
+    bodies: Record<string, unknown>,
+    read: (ce: ComputeEngine, revision: { scope: InspectableScope }) => void
+  ) => {
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const revision = imports.prepare(
+      Object.keys(bodies).map((id) => ({ id, latex: id })),
+      {
+        split: (head) => ({ head, body: '' }),
+        recognize: ({ id }) => ({
+          role: 'value',
+          head: { name: id, params: [] },
+          bodyJson: bodies[id] as never,
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    expect(revision.rowErrors.size).toBe(0);
+    read(ce, revision);
+    revision.dispose();
+    imports.dispose();
+    environment.dispose();
+  };
+  const typeOf = (bodies: Record<string, unknown>, name: string) => {
+    let type = '';
+    prepareRows(bodies, (ce, revision) => {
+      type = ce.expr(name, { scope: revision.scope }).type.toString();
+    });
+    return type;
+  };
+
+  test('arithmetic over the alias has the type of arithmetic over the input', () => {
+    expect(typeOf({ d: ['Add', 'a', ['Power', 'a', 2]] }, 'd')).toBe('number');
+    expect(
+      typeOf({ c: 'a', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')
+    ).toBe('number');
+    // The cells of Tycho's solver: the row stays a scalar definition.
+    expect(typeOf({ b: 'a', c: ['Add', 'b', 1] }, 'c')).not.toContain('list');
+  });
+
+  test('a list scaled by the alias is a list of scalars', () => {
+    const type = typeOf(
+      { b: 'a', K: ['Multiply', 'b', ['List', 1, 2, 3]], s: ['Add', 'K', 't'] },
+      's'
+    );
+    expect(type).toBe('vector<3>');
+  });
+
+  test('a row over an alias of an alias is a scalar too', () => {
+    expect(
+      typeOf({ b: 'a', c: 'b', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')
+    ).toBe('number');
+  });
+
+  test('the index of a comprehension in a row can still be a list', () => {
+    const type = typeOf(
+      {
+        s: ['Comprehension', ['Power', 'x', 2], ['Element', 'x', 'q']],
+      },
+      's'
+    );
+    expect(type).toContain('list<any>');
+  });
+});
