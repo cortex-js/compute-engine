@@ -4490,7 +4490,15 @@ a sort key, 2 for a comparator of `Sort`), or more whose parameters after the
 canonical form completes with the defaults, when that call resolves to the same
 definition (`operatorLiteral()`); of another arity, at the root, as the combiner
 of a `Reduce`, a shadowed name and a `chain` row (`Less`) decline as before.
-`Pipe(x, f)` is the call that the interpreter evaluates (`pipeStep()` of
+For a literal tuple or dictionary of supported list functions,
+`pipeBranches()` lowers the topic once. Each branch reads the same list
+value through the ordinary reductions and accessors. The `fuseLoops`
+pass can then combine reductions. For example, in
+`xs[_ > 0] |> (min, mean, max)`, the extrema share a test for an empty
+list. When only the results need that test, `filters` moves it after the
+loop that counts the elements kept. The loop needs no filtered list.
+
+For a single function, `Pipe(x, f)` is the call that the interpreter evaluates (`pipeStep()` of
 `library/core.ts`), lowered in its place: of a canonical function literal of one
 parameter (also Epsil's shorthand `x |> _ + 1`) or of a name (`x |> Sin`, a user
 function), the call that the static types select (`pipeFunctionCall()`):

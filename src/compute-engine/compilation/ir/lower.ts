@@ -4661,13 +4661,17 @@ function lowerOnce(
         return apply(e, 'Boole', [same]);
       }
       case 'Pipe': {
+        if (
+          e.nops === 2 &&
+          (isFunction(e.op2, 'Tuple') || isDictionary(e.op2))
+        )
+          return pipeBranches(e);
         // `Pipe(x, f)` is the call that the interpreter evaluates
         // (`pipeStep()` of `library/core.ts`): a stage that takes the topic
         // as an implicit argument (`Take(10)`) is that completed call; a
         // unary function literal or a name is `Filter(x, f)`, `Map(f, x)`
         // or the call `f(x)`, as the static types decide
-        // (`pipeFunctionCall()`), and declines when they do not. Any other
-        // stage declines.
+        // (`pipeFunctionCall()`), and declines when they do not.
         const call = pipeCall(e);
         if (call === undefined)
           decline(
@@ -8841,6 +8845,80 @@ function lowerOnce(
     )
       decline(node, `\`${node.operator}\` of a colour`);
     return b.constant(false, 'boolean');
+  };
+
+  /** Literal branches receive the whole topic, even when a single stage
+   *  would map or filter. Lower it once and let the usual loop passes
+   *  combine independent reductions. A dictionary of prices, a stored
+   *  function or a shadowed name needs the interpreter's dispatch. */
+  const pipeBranches = (e: Fn): V => {
+    const stage = e.op2;
+    const branches = isDictionary(stage)
+      ? stage.values
+      : isFunction(stage, 'Tuple') && isLibrary(stage)
+        ? stage.ops
+        : [];
+    if (bigint) decline(e, 'Pipe branches cannot compile in `bigint` mode');
+    if (!branches.length)
+      decline(e, 'Expected a nonempty tuple or dictionary of pipe branches');
+    const scope = scopes.at(-1);
+    const calls = () => {
+      const topic = e.op1.canonical;
+      return branches.map((f) => {
+        if (
+          !isSymbol(f) ||
+          !['Sum', 'Min', 'Max', 'Mean', 'Length', 'First', 'Last'].includes(
+            f.symbol
+          ) ||
+          lookup(f.symbol) ||
+          options.vars?.includes(f.symbol) ||
+          isShadowedSymbol(f as never) ||
+          shadowsLibraryName(ce as never, f.symbol)
+        )
+          decline(
+            f,
+            'Expected a built-in list reduction or accessor as a pipe branch'
+          );
+        const call = ce._fn(f.symbol, [topic]) as Fn;
+        if (!isLibrary(call) || !call.isValid || call.type.type === 'error')
+          decline(f, 'The pipe branch cannot be called with this list');
+        return call;
+      });
+    };
+    const reductions = scope ? ce._inScope(scope, calls) : calls();
+    // First and Last of an empty list give Missing. A tuple containing
+    // Missing is present, but the point of all NaNs is absent. Length
+    // supplies a coordinate that is always present, even for an empty list.
+    if (
+      !isDictionary(stage) &&
+      reductions.some((x) => x.operator === 'First' || x.operator === 'Last') &&
+      !reductions.some((x) => x.operator === 'Length')
+    )
+      decline(e, 'A tuple of pipe branches with `First` or `Last` needs `Length`');
+    const before = b.changes();
+    const input = value(reductions[0].op1)!;
+    const t = type(input);
+    if (
+      b.changes() !== before ||
+      t.shape.length !== 1 ||
+      tuples.has(input) ||
+      !isSubLane(t.lane, 'real')
+    )
+      decline(e, 'Pipe branches require a pure flat list of real numbers');
+    const s = lists.listSource(input);
+    const parts = reductions.map((call) => {
+      const h = call.operator;
+      if (h === 'Length') return s.length;
+      if (h === 'First' || h === 'Last')
+        return at(call, input, b.constant(h === 'First' ? 1 : -1, 'integer'));
+      if (h === 'Mean') return lists.mean(call, [s]);
+      const row = rowOfHead(rows, REDUCTIONS.get(h)!.row, 1)!;
+      return lists.reduceItems(call, row, [s]);
+    });
+    if (isDictionary(stage)) return records.dictionaryOf(e, stage.keys, parts);
+    const result = tuple(e, parts);
+    knownElements.set(result, parts);
+    return result;
   };
 
   /** The call that `Pipe(x, f)` evaluates, or `undefined` for a stage that

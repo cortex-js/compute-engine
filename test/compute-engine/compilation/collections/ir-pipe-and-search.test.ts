@@ -169,6 +169,48 @@ describe('IR: Pipe', () => {
     expect(js(['Pipe', 'x', 'Sin'], { to: 'interval-js' }).success).toBe(true);
   });
 
+  test('literal branches receive the whole list in order, including repeats', () => {
+    check(['Pipe', 'L', ['Tuple', 'Length', 'Sum', 'Mean', 'Min', 'Max', 'Sum']]);
+    check(['Pipe', 'I', ['Tuple', 'Length', 'Sum', 'First', 'Last']], POINTS.slice(2));
+    const stats = js([
+      'Pipe',
+      'L',
+      ['Dictionary', ['KeyValuePair', "'total'", 'Sum'], ['KeyValuePair', "'high'", 'Max']],
+    ]);
+    expect(stats.run!({ L: [-3, 2, 5] })).toEqual({ total: 4, high: 5 });
+    expect(stats.run!({ L: [] })).toEqual({ total: 0, high: NaN });
+  });
+
+  test.each(['interval-js', 'glsl'])('tuple reductions on %s use the ordinary calls', (to) => {
+    const piped = js(['Pipe', 'L3', ['Tuple', 'Sum', 'Max']], { to });
+    const calls = js(['Tuple', ['Sum', 'L3'], ['Max', 'L3']], { to });
+    expect(piped.code).toBe(calls.code);
+  });
+
+  test('declines a shadowed branch, a computed branch and an effectful source', () => {
+    const local = new ComputeEngine();
+    local.declare('L', 'list<real>');
+    local.pushScope();
+    local.declare('Sum', {
+      signature: '(list<real>) -> integer',
+      evaluate: () => local.number(42),
+    });
+    const expr = local.box(['Pipe', 'L', ['Tuple', 'Sum', 'Length']]);
+    expect(failure(() => compile(expr, IR))).toMatch(/pipe branch/);
+    expect(failure(() => js(['Pipe', 'L', ['Tuple', 'Sum', 'f']]))).toMatch(/pipe branch/);
+    expect(failure(() => js(['Pipe', ['List', ['Random']], ['Tuple', 'Sum', 'Max']]))).toMatch(/pure flat list/);
+  });
+
+  test('a tuple containing Missing must not become an absent point', () => {
+    const xs = ['Filter', 'L', lambda(['Greater', 't', 10], 't')];
+    for (const other of ['Last', 'Min']) {
+      const expr = ['IsMissing', ['Pipe', xs, ['Tuple', 'First', other]]];
+      expect(interpreted(expr, { L: [2, 4, -1] })).toBe(false);
+      expect(failure(() => js(expr))).toMatch(/needs `Length`/);
+    }
+    check(['IsMissing', ['Pipe', xs, ['Tuple', 'First', 'Length', 'Last']]]);
+  });
+
   // prettier-ignore
   test.each([
     ['a stage that is not applicable here (a free slot in a call)', ['Pipe', 'L', ['Map', ['Multiply', '_', 2]]], /`Pipe` of a stage that is not/],

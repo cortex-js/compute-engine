@@ -3292,12 +3292,27 @@ const filters = (
     )
       continue;
     const [from, to] = [region.body.indexOf(x), region.body.indexOf(l)];
-    if (
-      region.body
-        .slice(from + 1, to)
-        .some((y) => y !== last && (mentions(y, count) || mentions(y, list)))
-    )
-      continue;
+    // Fusing Min and Max leaves their shared empty-list test between
+    // the filter and the loop. The loop produces the count, so move that
+    // test after it only if nothing up to and including the loop reads it.
+    const intervening = region.body
+      .slice(from + 1, to)
+      .filter((y) => y !== last && (mentions(y, count) || mentions(y, list)));
+    const [empty] = intervening;
+    if (empty) {
+      if (
+        intervening.length !== 1 ||
+        replaced.has(empty) ||
+        !op(empty, 'eq') ||
+        !empty.args.includes(count) ||
+        !empty.args.some((v) => constants.get(v) === 0) ||
+        region.body
+          .slice(region.body.indexOf(empty) + 1, to + 1)
+          .some((y) => mentions(y, empty.out))
+      )
+        continue;
+      replaced.set(empty, []);
+    }
     // Where the count is read after the loop (`Mean`, `Max`), the loop
     // counts the elements kept.
     const head: Instr[] = [];
@@ -3340,6 +3355,7 @@ const filters = (
       otherwise.yields.push(c);
     }
     out.push(loop);
+    if (empty) out.push({ ...empty });
     replaced.set(x, head);
     replaced.set(last, []);
     replaced.set(l, out);

@@ -8,6 +8,14 @@
   its slot. A procedure can also append a string to a
   `list<string>` field, for example to record a parser error.
 
+### Improvements
+
+- **Compile several summaries of one list together.** In Epsil,
+  `xs[_ > 0] |> (min, mean, max)` can now compute all three results in
+  one pass over a real list. JavaScript also accepts named results such
+  as `xs |> {count: length, total: sum}`. Taking a fixed prefix of a
+  pure map before summing it can avoid building the entire mapped list.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features

@@ -5701,6 +5701,19 @@ numbers (the stage filters) or lists (`k > 2` is then a list, and the stage
 maps). The host declares the type of the elements (`list<real>`), or the
 program writes `Filter(L, f)`.
 
+A literal tuple of branches such as `xs |> (sum, max)` can compile on
+all three targets where the corresponding tuple of calls compiles.
+JavaScript also accepts a literal dictionary such as
+`xs |> {count: length, total: sum}`. Each branch receives the same
+whole list. The compiler lowers the input once and preserves the order
+of the fields. This case requires a flat real or integer list with no
+observable effects and branches named by the library's `Sum`, `Min`,
+`Max`, `Mean`, `Length`, `First` or `Last`. A tuple with `First` or `Last`
+must also include `Length`. Otherwise the tuple of two `Missing` values
+from an empty list could appear to be an absent point. The usual target limits on
+shapes apply. Bigint mode, shadowed names, computed branches and stored
+branch containers decline.
+
 A symbol declared `any` or `value` can hold a number or a list, and compiled
 code does not test the shape of a value at run time. The JavaScript
 and `interval-js` targets decline an element-wise site, `Max`, `Min`, `Sum` and

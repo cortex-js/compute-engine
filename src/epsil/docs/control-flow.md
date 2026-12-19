@@ -1861,10 +1861,15 @@ sequence of stages. `sqrt(1 + x^2)` is how the formula is written on paper;
 `1 + x^2 |> Sqrt` is the same value spelled worse. One or two calls rarely
 benefit either way — `mean(xs)` needs no pipe.
 
-Prefer named intermediates when a value is **used twice**, deserves a name that
-explains what it is, or is worth inspecting while you develop. A pipeline is a
-straight line: it cannot fork, so the moment a result feeds two places, give it
-a `let`.
+When several functions need the same input, put them together in a
+tuple or name their results in a dictionary. With `xs = [-2, 3, 1]`,
+`xs[_ > 0] |> (min, mean, max)` gives `(1, 2, 3)`. Each function receives
+the whole list of positive numbers. Compiled JavaScript can compute
+all three results in one pass. For named results,
+`xs |> {count: length, total: sum}` gives `{count: 3, total: 2}`.
+
+Use `let` when the intermediate value deserves a name, when you need it
+in a later statement, or when you want to inspect it while you develop.
 
 ### Precedence
 
