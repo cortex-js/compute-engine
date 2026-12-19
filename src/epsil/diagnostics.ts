@@ -135,6 +135,7 @@ export type DiagnosticCode =
   | 'primary-expected'
   | 'string-literal-opening-delimiter-expected'
   | 'string-literal-closing-delimiter-expected' // %0 = the closing delimiter (`"`, `"##`, `"""`, `$`)
+  | 'unmatched-pipe-rule' // %0 = name absent from the literal target
   | 'mapsto-arrow-expected' // `->` (KeyValuePair) whose left side is shaped like a parameter list — `(x: number) -> x^2`, `(x, y) -> x + y`, `= x -> x + 1` — a function written with the wrong arrow; recovered as the intended `=>`. Also reported by the static checker, without recovery, for a rule passed at a function parameter of a call (`map(x -> x^2, xs)`); that form carries the callee and the 1-based argument position as arguments
   | 'mapsto-arrow-legacy' // the retired `|->` spelling of the mapsto arrow — `x |-> x + 1`; carries a fixit replacing it by `=>` and is recovered AS the arrow, so the rest of the program parses normally
   | 'parameter-name-mismatch' // %0 = lambda parameter name, %1 = name in the type annotation — a typed declaration's annotation and its lambda initializer name the same positional parameter differently

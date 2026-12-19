@@ -79,6 +79,10 @@ function disjointFromExpected(
 
 export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
   const facts = new Map<BoxedValueDefinition, Expression>();
+  const literalTargets = new WeakSet<Expression>();
+  const literalData = (x: Expression): boolean =>
+    isNumber(x) || isString(x) ||
+    (isFunction(x, 'List') && x.ops.every(literalData));
   const written = new Set<BoxedValueDefinition>();
   const uncertainCallees = new Set<BoxedOperatorDefinition>();
   const suppressed = new WeakSet<Expression>();
@@ -309,6 +313,17 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
       const output: FlowError[] = [];
       currentEvidence = new Map();
       const value = writtenValue(statement);
+      // A rule stage on a name requests its value. Only a fact still
+      // valid at this statement can prove that the pattern cannot occur.
+      if (
+        isFunction(statement, 'ReplaceAll') &&
+        isFunction(statement.op1, 'Evaluate') &&
+        isSymbol(statement.op1.op1)
+      ) {
+        const binding = resolvedValueDefinition(statement.op1.op1);
+        const known = binding && facts.get(binding);
+        if (known && literalData(known)) literalTargets.add(statement);
+      }
       if (value !== undefined) visit(value, output);
       else visit(statement, output);
       if (statement.isValid && value !== undefined) {
@@ -350,6 +365,7 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
       }
     }
   return {
+    hasLiteralTarget: (statement: Expression) => literalTargets.has(statement),
     get: (statement: Expression) => errors.get(statement),
     suppresses: (error: Expression) => suppressed.has(error),
     calleeType: (error: Expression | undefined) =>

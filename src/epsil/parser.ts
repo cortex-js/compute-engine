@@ -742,6 +742,9 @@ export class Parser {
    * With nested groups, `((a))`, the outer group is recorded last and wins.
    */
   private readonly parenthesizedSpans = new WeakMap<object, [number, number]>();
+  // A grouped name before an arrow may still turn out to be a rule stage.
+  private pendingArrows?: Map<MathJsonExpression, MathJsonExpression>;
+  private readonly pairArrows = new WeakMap<object, [number, number]>();
 
   /**
    * The `And` nodes that {@link extendComparisonChain} made for a chain of
@@ -8231,10 +8234,17 @@ export class Parser {
       // `break`/`continue` boundary: `for x in xs { f(y => break) }` must not
       // let the lambda's `break` bind to the enclosing loop.
       const reported = this.diagnostics.length;
+      const enclosing = this.pendingArrows;
+      const pending =
+        def.name === 'Pipe'
+          ? new Map<MathJsonExpression, MathJsonExpression>()
+          : undefined;
+      if (pending) this.pendingArrows = pending;
       let right =
         def.name === 'MapsTo'
           ? this.inLoopContext(0, () => this.parseExpression(rightMin))
           : this.parseExpression(rightMin);
+      if (pending) this.pendingArrows = enclosing;
       if (right === null && this.diagnostics.length > reported) break;
       if (right === null) {
         // When the next token is on another line (`let a = 1 +` and then
@@ -8254,7 +8264,11 @@ export class Parser {
       // Pipe-stage sugar: a `=>` after the operand forms an unparenthesized
       // stage lambda, and an operator-written placeholder expression (`_^2`)
       // becomes an implicit lambda. See `pipeStage`.
-      if (def.name === 'Pipe') right = this.pipeStage(right, rightMin);
+      if (pending) {
+        right = this.pipeStage(left, right, rightMin, pending);
+        for (const [key, value] of pending)
+          this.reportMapstoArrowExpected(key, value);
+      }
 
       // `a = b = 5` reads as "assign a the boolean (b == 5)" — coherent, but
       // never what someone writing a chained assignment means. Diagnose it;
@@ -8274,6 +8288,8 @@ export class Parser {
           this.localEnd(right) ?? this.previousEnd()
         );
       left = this.combineInfix(def, left, right);
+      if (def.name === 'KeyValuePair' && operator(left) === 'KeyValuePair')
+        this.pairArrows.set(left as object, [opStart, opEnd]);
       // Record a BARE-`=` comparison so the chained-assignment check above can
       // recognize it by identity on the next iteration / outer frame.
       if (op.def.name === 'AssignOrEqual' && !asAssign)
@@ -8943,13 +8959,49 @@ export class Parser {
    *    route keeps the topic reading for both spellings.
    */
   private pipeStage(
+    topic: MathJsonExpression,
     operand: MathJsonExpression,
-    rightMin: number
+    rightMin: number,
+    pending: Map<MathJsonExpression, MathJsonExpression>
   ): MathJsonExpression {
-    return (
-      this.pipeStageLambdaTail(operand, rightMin) ??
-      this.wrapImplicitPipeLambda(operand)
-    );
+    const lambda = this.pipeStageLambdaTail(operand, rightMin);
+    if (lambda !== null) return lambda;
+
+    // Only a written arrow in the stage or its immediate list is a rule.
+    // Qualify the constructor so a local function named Rule cannot capture it.
+    const lower = (node: MathJsonExpression): void => {
+      const arrow = this.pairArrows.get(node as object);
+      const ops = fnOps(node);
+      if (!arrow || !ops) return;
+      pending.delete(ops[1]);
+      const [start, end] = arrow;
+      const name = symbolNameOf(ops[1]);
+      if (
+        node === operand &&
+        name &&
+        !name.startsWith('_') &&
+        literalRuleTarget(topic)
+      ) {
+        const from = this.baseOffset + start;
+        const to = this.baseOffset + end;
+        this.diagnostics.push({
+          severity: 'warning',
+          message: ['unmatched-pipe-rule', name],
+          range: [from, to],
+          fixits: [[from, to, '=>']],
+        });
+      }
+      const callee = this.wrap(
+        ['Module', this.wrap('Rule', start, end)],
+        start,
+        end
+      );
+      ops.splice(0, 1, 'Apply', callee);
+    };
+    const stage = fnOps(operand);
+    if (stage?.[0] === 'List') stage.slice(1).forEach(lower);
+    else lower(operand);
+    return this.wrapImplicitPipeLambda(operand);
   }
 
   /** Case 1 of `pipeStage`: consume a `=>` (and, recursively, a curried
@@ -9092,7 +9144,7 @@ export class Parser {
     // operand was parsed at `->`'s precedence, which is tighter than `=>`'s,
     // so a `??`/`|>` tail still lands outside the recovered lambda: the
     // fixit, not the recovery, is the real repair.)
-    if (def.name === 'KeyValuePair' && this.lambdaMistypedAsPair(left)) {
+    if (def.name === 'KeyValuePair' && this.lambdaMistypedAsPair(left, right)) {
       this.reportMapstoArrowExpected(left, right);
       return this.wrap(
         functionLiteralNode(right, this.mapstoParams(left)),
@@ -9695,8 +9747,8 @@ export class Parser {
 
   /** Is a `KeyValuePair`'s left operand shaped like a parameter list — a
    * `Typed` parameter (`(x: number) -> …`), a tuple of parameters
-   * (`(x, y) -> …`), or a bare symbol right after a grouping `(`, a `=`, or
-   * a pipe operator (`(x) -> …`, `(x -> …)`, `f = x -> …`, `xs |> x -> …`)?
+   * (`(x, y) -> …`), or a bare symbol right after a grouping `(` or a `=`
+   * outside a pipe stage (`(x) -> …`, `(x -> …)`, `f = x -> …`)?
    * None of these is a valid dictionary key, so the `->` was almost
    * certainly meant to be `=>`. A bare symbol in any other position
    * (a list element or rule argument) is left alone.
@@ -9717,7 +9769,10 @@ export class Parser {
    * of a tuple of parameters (`(x, k = 2) -> …`, `(x, k: number = 2) -> …`),
    * or a single one that is the whole content of a parenthesized group
    * (`(k = 2) -> …`). An unparenthesized `a = 1 -> b` stays a pair. */
-  private lambdaMistypedAsPair(left: MathJsonExpression): boolean {
+  private lambdaMistypedAsPair(
+    left: MathJsonExpression,
+    right: MathJsonExpression
+  ): boolean {
     const isTypedParam = (p: MathJsonExpression): boolean => {
       const pops = fnOps(p);
       return (
@@ -9781,45 +9836,14 @@ export class Parser {
       let i = start - 1;
       while (i >= 0 && /\s/.test(this.source[i])) i -= 1;
       if (i < 0) return false;
-      if (this.source[i] === '(') return !this.callArgumentOpens.has(i);
-      if (this.source[i] === '=') return true;
-      // A pipe stage: `xs |> x -> x^2` is a stage lambda written with the
-      // wrong arrow. Only a function can follow `|>`, never a dictionary
-      // entry, so a bare symbol followed by `->` in that position is the
-      // same mistake as `f = x -> x^2`. (The stage-lambda sugar in
-      // `pipeStage` only claims a `=>`, so without this branch the pair
-      // reached the engine as `KeyValuePair(x, x^2)` and failed at run time
-      // with a message about the function body instead of this diagnostic.)
-      // The pipe is read from the TOKEN before the symbol, not from the
-      // source text: a comment can sit between the two (`xs |> /* c */ x`),
-      // and the single-glyph spellings `▷` and `⇝` lex as symbol tokens
-      // that `operatorText` maps to `|>` and `~>`.
-      const prev = this.tokenBefore(start);
-      const pipe = prev === undefined ? null : this.operatorText(prev);
-      return pipe === '|>' || pipe === '~>';
+      if (this.source[i] === '(' && !this.callArgumentOpens.has(i)) {
+        if (!this.pendingArrows) return true;
+        this.pendingArrows.set(left, right);
+        return false;
+      }
+      return this.source[i] === '=';
     }
     return false;
-  }
-
-  /** The last token that ends at or before local offset `offset`, or
-   * `undefined` when no token does. Trivia — whitespace and comments — is
-   * not in the token stream, so this is the token that precedes the one
-   * starting at `offset`, whatever sits between them. */
-  private tokenBefore(offset: number): Token | undefined {
-    // Binary search: the tokens are in source order, so their end offsets
-    // are non-decreasing.
-    let lo = 0;
-    let hi = this.tokens.length - 1;
-    let found: Token | undefined;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const t = this.tokens[mid];
-      if (t.end <= offset) {
-        found = t;
-        lo = mid + 1;
-      } else hi = mid - 1;
-    }
-    return found;
   }
 
   /** Report the retired `|->` spelling of the mapsto arrow, with a fixit
@@ -12005,6 +12029,16 @@ function isNumberNode(expr: MathJsonExpression): boolean {
     expr !== null &&
     !Array.isArray(expr) &&
     'num' in expr
+  );
+}
+
+// A numeric type alone says nothing about names in a held formula.
+function literalRuleTarget(node: MathJsonExpression): boolean {
+  if (isNumberNode(node) || isStringNode(node)) return true;
+  const ops = fnOps(node);
+  return (
+    (ops?.[0] === 'List' || ops?.[0] === 'Range') &&
+    ops.slice(1).every(literalRuleTarget)
   );
 }
 

@@ -1317,9 +1317,13 @@ perpendicular(l, m)
 
 ### Pipe
 
-`(value, function) -> unknown`
+`(value, collection<expression<Rule>> | expression<Rule> | function) -> unknown`
 
-Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `filter(x, f)` when `f` returns a boolean, `map(f, x)` otherwise.
+Pass a value to a function or rewrite a formula with rules.
+
+`Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements, the pipe applies `filter(x, f)` when `f` returns a boolean and `map(f, x)` otherwise.
+
+A known rule stage matches the written formula, taking the value of a bare name or a preceding pipe. A dynamic stage takes the evaluated input.
 
 ```epsil
 Pipe([3, 1, 2], sort)
@@ -1512,7 +1516,11 @@ MathJSON `ReplaceAll` · `(any, (collection<expression<Rule> | nothing> | expres
 
 ReplaceAll(expr, rules): apply one or more replacement rules to `expr`, then evaluate the result (Mathematica `expr /. rules`).
 
-A rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `to`; in Epsil `->` builds a dictionary entry, which is not a rule). Several rules may be given as extra arguments or as a `List`/`set` of rules; they are applied simultaneously in a single pass.
+Write `Rule(lhs, rhs)` here. LaTeX also accepts `lhs -> rhs` (parsed as `to`).
+
+In Epsil, `->` builds a rule only as a pipe stage or in its rule list.
+
+A stored key-value pair cannot supply a rule. Several rules may be given as extra arguments or as a `List`/`set` of rules; they are applied simultaneously in a single pass.
 
 A rule whose left side is a sum or a product, with no term or factor that is a wildcard, also replaces some of the terms of a longer sum, or some of the factors of a longer product, and keeps the others, so `replaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one group of terms or factors of a sum or product. A product that has a matrix factor keeps the order of its factors, so it is replaced whole only.
 
@@ -1535,6 +1543,10 @@ replaceAll(a*b*c, Rule(a*b, z))
 `(match: expression, replace: expression, predicate: function?) -> expression<Rule>`
 
 Rule(match, replace, predicate): a pattern replacement rule.
+
+In Epsil, `expr |> lhs -> rhs` means `expr |> Rule(lhs, rhs)`.
+
+Use the call form for a guard or to store a rule.
 
 Inside the pattern, `evaluate` inserts a value and `ReleaseHold` splices syntax once when the rule is built. The replacement waits for a match.
 

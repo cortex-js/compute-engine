@@ -1678,6 +1678,23 @@ function canonicalizationDiagnostics(
       narrowedStatement = narrowed[order[statementIndex]] !== statement;
       const boxed = boxedStatements[statementIndex];
       if (boxed === undefined) continue;
+      if (
+        flow.hasLiteralTarget(boxed) &&
+        operator(statement) === 'Pipe' &&
+        symbol(operand(statement, 1)) !== null
+      ) {
+        const stage = operand(statement, 2);
+        const range = sourceRangeOf(operand(stage, 1));
+        const name = symbol(operand(stage, 2));
+        if (range && name && !name.startsWith('_') &&
+            ['->', '→'].includes(source.slice(range[0], range[1])))
+          diagnostics.push({
+            severity: 'warning',
+            message: ['unmatched-pipe-rule', name],
+            range,
+            fixits: [[range[0], range[1], '=>']],
+          });
+      }
       let canonical: MathJsonExpression;
       try {
         canonical = boxed.json;

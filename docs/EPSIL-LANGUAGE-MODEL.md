@@ -6,6 +6,18 @@ The parser is a surface-to-MathJSON lowering layer. It does not own a parallel
 runtime semantics: Epsil/Cortex constructs lower to engine operators, and the
 engine operators remain the semantic source of truth.
 
+## Rule stages
+
+An infix arrow at the root of a pipe stage or directly in its list lowers
+to a qualified `Rule` call. This keeps the pattern held even when the scope
+binds `Rule`. An explicit call follows ordinary name resolution.
+A known rule stage lowers to `ReplaceAll` before evaluation. Wrap a symbol
+or a preceding pipe in `Evaluate` and keep every other target as written.
+Use the declared result of a stage producer before narrowing its body.
+A dynamic stage reads its input first and uses the resulting value as the
+prepared target if the stage returns rules. Both paths use the same ordered
+replacement traversal and the same guard and wildcard semantics.
+
 ## Quantity literals
 
 In an expression, a number followed by horizontal space and a unit

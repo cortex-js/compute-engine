@@ -38,6 +38,12 @@
 
 ### Behavior Changes
 
+- **Epsil pipes accept replacement rules.** `x^2 + 2x + 1 |> x -> 1`
+  now gives `4`. Earlier versions reported a wrong-arrow error. Write
+  `=>` for a function stage. `[1, 2, 3] |> x -> x^2` now warns and returns
+  the unchanged list. A rule list makes one pass over the formula.
+  MathJSON `Pipe` lowers a known rule stage to `ReplaceAll`.
+
 - **`Equal` of two sets stays unevaluated when a free variable decides it.**
   `{x, 1} = {y, 1}` and `{x, 1} = {2, 1}` evaluated to `False`, although the
   sets are equal for some values of `x` and `y`. They now stay as they are, and

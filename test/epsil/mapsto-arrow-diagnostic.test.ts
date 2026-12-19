@@ -102,38 +102,21 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expectRecoveredLambda('const g = x -> x + 1\ng(3)', value);
   });
 
-  test('a bare symbol after a pipe operator before `->` is diagnosed and recovered', () => {
-    // A pipe stage is always a function, never a dictionary entry, so
-    // `xs |> x -> x^2` is the stage lambda `xs |> x => x^2` written with the
-    // wrong arrow. Before this branch the pair reached the engine as
-    // `KeyValuePair(x, x^2)` and failed at run time with "Function body must
-    // be a scoped Block expression" — no diagnostic, no fixit.
-    const src = '1..5 |> x -> x^2';
-    const { value, diagnostics } = run(src);
-    expect(diagnostics.map((d) => d.message[0])).toEqual([
-      'mapsto-arrow-expected',
-    ]);
-    expectRecoveredLambda(src, value);
-    const [start, end, replacement] = diagnostics[0].fixits![0];
-    expect(src.slice(0, start) + replacement + src.slice(end)).toBe(
-      '1..5 |> x => x^2'
-    );
-    // The pipe is read from the token before the parameter, so the `~>`
-    // spelling, the single-glyph spellings `▷` and `⇝`, and a comment
-    // between the pipe and the parameter are all covered.
-    for (const src of [
-      '1..3 ~> n -> n + 1',
-      '1..3 ▷ n -> n + 1',
-      '1..3 ⇝ n -> n + 1',
-      '1..3 |> /* stage */ n -> n + 1',
-    ]) {
-      const result = run(src);
-      expect(result.diagnostics.map((d) => d.message[0])).toEqual([
-        'mapsto-arrow-expected',
-      ]);
-      expectRecoveredLambda(src, result.value);
+  test.each(['|>', '~>', '▷', '⇝', '|> /* stage */'])(
+    'a rule after %s warns without changing its meaning',
+    (pipe) => {
+      const src = `[1, 2, 3] ${pipe} x -> x^2`;
+      const { value, diagnostics } = run(src);
+      expect(value.toString()).toBe('[1,2,3]');
+      expect(diagnostics).toHaveLength(1);
+      expect(diagnostics[0].severity).toBe('warning');
+      expect(diagnostics[0].message).toEqual(['unmatched-pipe-rule', 'x']);
+      const [start, end, replacement] = diagnostics[0].fixits![0];
+      expect(src.slice(start, end)).toBe('->');
+      const fixed = src.slice(0, start) + replacement + src.slice(end);
+      expect(run(fixed).value.toString()).toBe('[1,4,9]');
     }
-  });
+  );
 });
 
 describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — a rule at a function parameter', () => {
