@@ -175,7 +175,10 @@ when it compiles. A difference that this list does not name is a defect.
   of a value outside the cell type writes what JavaScript writes in the
   typed array (a `Uint8Array` cell keeps the low 8 bits of 300), where the
   interpreter gives `incompatible-type`. Both are errors that the static
-  type does not show, and the code makes no test for them.
+  type does not show, and the code makes no test for them. One store has a
+  test, because the interpreter has a value there: the store of a remainder
+  whose dividend is lost ("Integer operations beyond the safe integer
+  range").
 
 **Not allowed.** For a program with inputs of their declared types, a finite
 number that differs from the interpreter's by more than the precision of the
@@ -558,6 +561,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `Add(x, k(1))` gives 21 at x = 10, where the interpreter gives `x + 11`
   (and `Add(x, Sum(k(1), Limits(x, 1, 3)))` 43, where it gives `3x + 13`).
   Without `inputs`, the compilation declines.
+- `plausible?` — `javascript`, `s: array<real>`, `a: array<integer<0..255>>`,
+  `n: integer`: the `NaN` of a remainder whose dividend is past 2^53 is not
+  followed through a cell of an array, a field of an object or a function
+  of the host. `do { s[1] = (1103515245 * n) % 256; a[1] = floor(s[1]); a[1] }`
+  at `n = 900000001` stores and gives 0; the interpreter gives 109.
 - `plausible?` — `javascript`, `s: integer`, `r` a recursive function of
   depth `i` (`r(i) := Which(i <= 0, 0, True, r(i - 1) + s)`): a
   `Comprehension` computes every element, where the interpreter computes
@@ -3309,7 +3317,16 @@ Any other dividend is the double that the code computed
 (`Mod(x, 7)` of a real `x`, `Mod(2^n, 7)` of an integer `n`, whose power is a
 rational at `n < 0`). An `array<integer>` holds no `NaN`: the store
 `a[i] = (1812433253 * a[i - 1]) % 4294967296` of a lost dividend throws
-`incompatible-type`. On GLSL and on the interval target there is no test:
+`incompatible-type`. An array of bounded integers
+(`array<integer<0..32767>>`, a tuple cell of four bytes, a `color` cell) is
+a typed array, which stores 0 for `NaN`. So the store of a value that the code computes
+from a remainder with the test throws `incompatible-type` there too:
+`out[k] = floor(x / 65536)` after
+`x = (1103515245 * x + 12345) % 2147483648`. The code follows the remainder
+through arithmetic, locals, branches, loops, calls of user functions and
+lists, and tests only the stores that it reaches: a store of any other value
+has no test. The bytes of one cell are tested before the first one is
+written, so a store that throws leaves the cell as it was. On GLSL and on the interval target there is no test:
 the value is the remainder of the float or of the double, an unspecified
 value. On the JavaScript target, `GCD` and `LCM` of two
 integers, one of them of magnitude 2^53 or more, give `NaN`; an operand
@@ -6522,7 +6539,10 @@ compile(ce.box('dim').evaluate()).run(1);   // the bytes are 128, 64, 0, 255
   array is `undefined`, which it converts to a number.
 - A store maps a negative index from the end and makes no other test (see
   "Caveats of compiled code"). An index on the real lane is tested for an
-  integer, since `n + i` can round to one.
+  integer, since `n + i` can round to one. One value is tested: a value
+  computed from a remainder whose dividend can pass 2^53, stored in a cell
+  of integers, throws `incompatible-type` when it is `NaN` ("Integer
+  operations beyond the safe integer range").
 - A value of another lane declines with `lane-mismatch`: a real for integer
   cells, a boolean or a complex number. A parameter with no type is a real,
   so a helper that stores its parameter in integer cells declares it

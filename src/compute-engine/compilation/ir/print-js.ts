@@ -443,6 +443,7 @@ export const JS: Syntax = deepFreeze({
     'arr.setcb.r':
       '($0._clamped[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1] = $3)',
     'cbyte': 'Math.floor(255 * $0 + 0.5)',
+    'arr.stored': { text: '_stored($0)', helpers: ['_stored'] },
     'arr.touch': '($0._version++)',
     'arr.len': '$0._count',
     'arr.swap': { text: '_aswap($0, $1)', helpers: ['_aswap'] },
@@ -842,6 +843,10 @@ export const JS: Syntax = deepFreeze({
     // `expected-present`.
     _present:
       "const _present = (m, x) => { if (m) throw new Error('expected-present: AssertPresent of an absent value'); return x; };",
+    // The value of a store in a cell of integers of a typed array, which
+    // would store 0 for the NaN of a remainder whose dividend is lost.
+    _stored:
+      "const _stored = (x) => { if (x !== x) throw new Error('incompatible-type: NaN stored in a cell of integers'); return x; };",
     // A real count of `RotateLeft` or `RotateRight`: the interpreter's
     // value is the error `incompatible-type` where it is not an integer,
     // and unevaluated past the safe integers (`1e20`): both throw.

@@ -572,6 +572,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      3,          [[['array', R, I], I, 'arr.byte'], [['array', R, I], I, 'arr.byte.r']], { ...list, effect: 'effectful' }),
   row(undefined,      4,          [[['array', R, I, I], I, 'arr.setbyte'], [['array', R, I, I], I, 'arr.setbyte.r']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['array'], I, 'arr.touch'], [['array'], I, 'arr.len']], { ...list, effect: 'effectful' }),
+  // The value of a store in a cell of integers of a typed array, which
+  // fails where it is NaN (`checkStoredRemainders()`); JavaScript only.
+  row(undefined,      1,          [[[I], I, 'arr.stored']],      { ...list, effect: 'may-fail' }),
   // A `color` cell, four bytes R, G, B, A of sRGB (`lower-arrays.ts`): the
   // alpha byte of a cell, 255 where the index names no cell, so that the
   // colour read there is `Rgb(NaN, NaN, NaN)`, of the alpha 1, as the

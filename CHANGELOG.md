@@ -37,6 +37,15 @@
 
 ### Resolved Issues
 
+- **Compiled JavaScript no longer stores 0 in an array of bounded integers for
+  a remainder that it cannot compute** (CE-3500). In a generator such as
+  `x = (1103515245 * x + 12345) % 2147483648`, the product passes 2^53 and the
+  compiled remainder is `NaN`. `out[k] = floor(x / 65536)` in an
+  `array<integer<0..32767>>` then stored 0, so the function returned the first
+  number and zeros, with no error. The store now throws `incompatible-type`, as
+  it does for an `array<integer>`, also for a byte of a tuple cell and for a
+  channel of a `color` cell. The interpreter's values do not change.
+
 - **In a Document, a value row that only names an input with no stated type is
   read as that input again** (CE-3520). With the rows `c = a` and
   `d = c + c^2`, the type of `d` was

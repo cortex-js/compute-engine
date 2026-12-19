@@ -1909,3 +1909,120 @@ test.each([true, false])(
     expect(run(local, 5)).toBe(5);
   }
 );
+
+// CE-3500. A typed array of integers stores 0 for NaN, so the NaN of a
+// remainder whose dividend is past 2^53 became a finite number.
+describe('A LOST REMAINDER STORED IN A CELL OF INTEGERS', () => {
+  const lcg = `let lcg = (seed: integer, count: integer) => do {
+  let x = seed
+  let out = arrayFrom(repeat(0, count), "integer<0..32767>")
+  for k in 1..count {
+    x = (1103515245 * x + 12345) % 2147483648
+    out[k] = floor(x / 65536)
+  }
+  listFrom(out)
+}
+`;
+  const list = (x: unknown) => Array.from(x as ArrayLike<number>);
+
+  test('the store throws, where it stored 0', () => {
+    const { ce } = engine(lcg);
+    const { run } = compiled(ce, 'lcg');
+    // The first product stays below 2^53.
+    expect(list(run(7, 1))).toEqual([19564]);
+    expect(ce.box(['lcg', 7, 5]).evaluate().toString()).toBe(
+      '[19564,9806,10868,22674,32531]'
+    );
+    expect(() => run(7, 5)).toThrow(/incompatible-type/);
+  });
+
+  test.each([
+    [
+      'through a function',
+      `let step = (x: integer) => (1103515245 * x + 12345) % 2147483648
+let f = (n: integer) => do { a[1] = floor(step(n) / 65536); a[1] }`,
+    ],
+    [
+      'through a branch',
+      `let f = (n: integer) => do {
+  let x = (1103515245 * n + 12345) % 2147483648
+  a[1] = if n > 0 { floor(x / 65536) } else { 0 }
+  a[1]
+}`,
+    ],
+    [
+      'through a list',
+      `let f = (n: integer) => do {
+  let xs = [floor(((1103515245 * n + 12345) % 2147483648) / 65536), 1]
+  a[1] = xs[1]
+  a[1]
+}`,
+    ],
+  ])('the remainder is followed %s', (_label, source) => {
+    const { ce } = engine(
+      `let a = arrayFrom([0, 0], "integer<0..32767>")\n${source}`
+    );
+    const { run } = compiled(ce, 'f');
+    expect(run(7)).toBe(interpreted(ce, 'f', 7));
+    expect(interpreted(ce, 'f', 900000001)).toBe(3579);
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+  });
+
+  test('a byte of a tuple cell', () => {
+    const { ce } = engine(
+      `let px = arrayFrom(repeat(Pixel(0, 0, 0, 0), 2), "Pixel")
+let f = (n: integer) => do {
+  px[1] = Pixel(min(255, max(0, (1103515245 * n) % 256)), 0, 0, 255)
+  px[1].r
+}`
+    );
+    const { run } = compiled(ce, 'f');
+    expect(run(3)).toBe(interpreted(ce, 'f', 3));
+    expect(interpreted(ce, 'f', 900000001)).toBe(109);
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+  });
+
+  test('a later byte of a tuple cell: the store that throws writes nothing', () => {
+    const { ce } = engine(
+      `let px = arrayFrom(repeat(Pixel(1, 2, 3, 4), 2), "Pixel")
+let f = (n: integer) => do {
+  px[1] = Pixel(7, 8, min(255, max(0, (1103515245 * n) % 256)), 255)
+  px[1].r
+}`
+    );
+    const { run } = compiled(ce, 'f');
+    const version = array(ce, 'px').version;
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+    expect(cells(ce, 'px').slice(0, 4)).toEqual([1, 2, 3, 4]);
+    expect(array(ce, 'px').version).toBe(version);
+    expect(run(3)).toBe(7);
+    expect(cells(ce, 'px').slice(0, 4)).toEqual([7, 8, 71, 255]);
+  });
+
+  test('a channel of a color cell', () => {
+    const source = `let cs = arrayFrom(repeat(rgb(0, 0, 0), 2), "color")
+let f = (n: integer) => do {
+  cs[1] = rgb(((1103515245 * n) % 256) / 255, 0, 0)
+  round(255 * cs[1].r)
+}`;
+    const { ce } = engine(source);
+    const { run } = compiled(ce, 'f');
+    expect(run(3)).toBe(interpreted(engine(source).ce, 'f', 3));
+    expect(interpreted(engine(source).ce, 'f', 900000001)).toBe(109);
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+    expect(cells(ce, 'cs').slice(0, 4)).toEqual([71, 0, 0, 255]);
+  });
+
+  test('no test where the program bounds the dividend, or has no remainder', () => {
+    const { ce } = engine(
+      `let a = arrayFrom([1, 2, 3], "Byte")
+let bounded = (n: integer<0..1000>) => do { a[1] = (n * 7) % 5; a[1] }
+let plain = (n: integer) => do { a[1] = n; a[1] }`
+    );
+    for (const name of ['bounded', 'plain']) {
+      const { result, run } = compiled(ce, name);
+      expect(result.code).not.toMatch(/_stored/);
+      expect(run(9)).toBe(interpreted(ce, name, 9));
+    }
+  });
+});

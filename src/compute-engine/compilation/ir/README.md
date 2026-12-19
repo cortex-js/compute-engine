@@ -285,7 +285,13 @@ the passes, `dropDividendChecks()` gives back `mod` or `remainder` where an
 interval analysis bounds the dividend: a constant, the index of a loop or a
 build, a length, an input of a declared range, and sums, products, quotients by
 a constant, remainders, roundings and extrema of such values. A remainder that
-the lowering makes itself (the index of `RotateLeft`) has no check. On GLSL
+the lowering makes itself (the index of `RotateLeft`) has no check. Then
+`checkStoredRemainders()` gives a test (`arr.stored`, which throws for NaN) to
+each store, in a cell of integers of a typed array (a bounded integer, a byte
+of a tuple cell or of a `color` cell), of a value computed from a remainder
+that kept its check: such a typed array stores 0 for NaN. It follows
+the remainder through operations, locals, branches, loops, calls, lists and
+regions, not through a cell of an array or a field of an object. On GLSL
 `mod()` of a value beyond 2^24 is the remainder of the float, unspecified. The
 remedy for the host is the `bigint` mode.
 
