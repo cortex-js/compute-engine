@@ -133,10 +133,16 @@ describe('Projections and typed stages', () => {
     }
   });
 
+  test('the compiler applies a tuple of functions', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Pipe', ['Range',1,3], ['Tuple', 'Min','Max']]);
+    expect(expr.evaluate().toString()).toBe('(1, 3)');
+    expect(compile(expr, {fallback: false}).run!({})).toEqual([1, 3]);
+  });
+
   test('the compiler declines unsupported containers and projections', () => {
     const ce = new ComputeEngine();
     for (const expr of [
-      ce.box(['Pipe', ['Range',1,3], ['Tuple', 'Min','Max']]),
       ce.box(['Pipe', ['List',1,2], ['Set',1]]),
       ce.box(['At', {dict: {a: 1, b: 2}}, ['List', "'a'"]]),
     ])

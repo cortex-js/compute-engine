@@ -100,10 +100,20 @@ describe('Spans in adjacent index brackets', () => {
     expect(result.value.operator).toBe('Error');
   });
 
-  test('the compiler declines an unresolved span', () => {
+  test('the compiler reads a span of a list of numbers', () => {
     const ce = new ComputeEngine();
-    const read = ce.box(['At', ['List',1,2], ['_IndexSpan','Nothing',2,'Nothing']]);
-    expect(() => compile(read, { fallback: false })).toThrow(/_IndexSpan/);
+    const read = ce.box(['At', ['List',1,2,3], ['_IndexSpan','Nothing',2,'Nothing']]);
+    expect(read.evaluate().toString()).toBe('[1,2]');
+    expect(compile(read, { fallback: false }).run!({})).toEqual([1, 2]);
+  });
+
+  test.each([
+    ['a zero step', ['At', ['List',1,2], ['_IndexSpan','Nothing',2,0]]],
+    ['a bound that is not an integer', ['At', ['List',1,2], ['_IndexSpan','Nothing',2.5,'Nothing']]],
+    ['a span outside an index', ['_IndexSpan','Nothing',2,'Nothing']],
+  ])('the compiler declines %s', (_, json) => {
+    const read = new ComputeEngine().box(json as never);
+    expect(() => compile(read, { fallback: false })).toThrow(/span/i);
   });
 
   test('offer the contextual stride keyword and explain its meaning', () => {
