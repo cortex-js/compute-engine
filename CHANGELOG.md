@@ -8,7 +8,19 @@
   `isEqual()` gives `undefined`, as for two lists. The answer is still `False`
   when no value can make the sets equal, as for `{x, 1} = {x, 2}`.
 
+- **`Symbol` with a name written out as text is the symbol itself.** In an Epsil
+  expression, `symbol("x")` is now the same as `x`, with the type and the value
+  of `x`. With `let x = 5`, `symbol("x")` gave `x`, and now gives `5`. A name
+  given by a variable, as in `symbol(x)`, works as before. The variable of `D`,
+  `integrate`, `solve` or `sum` must still be written as `x`.
+
 ### Resolved Issues
+
+- **Arithmetic on a symbol made from a string is accepted.** In Epsil,
+  `symbol("x") + 1` gave the error ``expected `number`, got `symbol` ``, and
+  now gives `x + 1`. Functions, derivatives and integrals accept it too:
+  `D(symbol("x")^2, x)` is `2x`. A name that is computed, as in
+  `symbol("x{k}") + 1`, is still an error.
 
 - **The error of `Count` with a function that does not give `True` or `False`
   names `Count`, the element and the value.** It named a `Filter` that the

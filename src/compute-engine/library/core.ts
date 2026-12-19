@@ -7456,6 +7456,23 @@ function broadcastLiteralApplicationType(
 
 installAnonymousCalleeDerivation(anonymousApplicationType);
 
+/**
+ * The name that `Symbol` makes from its operands: the text of each string,
+ * the digits of each integer and the name of each symbol, joined. Any other
+ * operand adds nothing.
+ */
+function symbolNameOf(ops: ReadonlyArray<Expression>): string {
+  return ops
+    .map(
+      (x) =>
+        sym(x) ??
+        (isString(x) ? x.string : undefined) ??
+        asSmallInteger(x)?.toString() ??
+        ''
+    )
+    .join('');
+}
+
 export const CORE_LIBRARY: SymbolDefinitions[] = [
   {
     // `Block` is in `core` because a function literal (`Function`, below)
@@ -13606,7 +13623,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
-      // Arity is all the handler reads.
+      // Arity is all the handler reads. The canonical form of a call with a
+      // written-out name is the symbol itself, so this types the other calls.
       type: (args, context) => {
         if (args.length === 0)
           return BoxedType.forResult('nothing', context.engine._typeResolver);
@@ -13615,7 +13633,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return ce.Nothing;
 
-        // Do not canonicalized any symbol, i.e.
+        // A name written out with strings and integers is known here, so the
+        // call is the symbol. If the call stayed, the operators that look for
+        // a variable by its name (`D`, `Integrate`) and the inlining of a
+        // function body would read it as a constant: the name is in a string.
+        if (ops.every((x) => isString(x) || asSmallInteger(x) !== null))
+          return ce.symbol(symbolNameOf(ops));
+
+        // Do not canonicalize any symbol, i.e.
         // ["Symbol", "x"] should not cause the symbol "x" to be
         // declared in the current context.
         return ce._fn(
@@ -13625,18 +13650,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, { engine: ce }) => {
         console.assert(ops.length > 0);
-        const arg = ops
-          .map(
-            (x) =>
-              sym(x) ??
-              (isString(x) ? x.string : undefined) ??
-              asSmallInteger(x)?.toString() ??
-              ''
-          )
-          .join('');
-
-        // We canonicalize the symbol in the current
-        // context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
+        // This is the route of a name given by a symbol or by a list: a
+        // written-out name is resolved at canonicalization, in the scope
+        // where the call is written. Here, we canonicalize the symbol in the
+        // current context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
         // let x = 5;
         // f := () => x
         // {
@@ -13651,7 +13668,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
-        return ce.symbol(arg);
+        return ce.symbol(symbolNameOf(ops));
       },
     },
 
