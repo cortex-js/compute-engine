@@ -324,7 +324,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               : undefined;
           const store = i.op === 'obj.store' || i.op === 'obj.store.real';
           const lane = store
-            ? i.op === 'obj.store' ? 'integer' : 'real'
+            ? i.op === 'obj.store'
+              ? 'integer'
+              : 'real'
             : i.op.slice('obj.'.length);
           if (
             !field ||

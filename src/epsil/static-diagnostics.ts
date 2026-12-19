@@ -1686,8 +1686,12 @@ function canonicalizationDiagnostics(
         const stage = operand(statement, 2);
         const range = sourceRangeOf(operand(stage, 1));
         const name = symbol(operand(stage, 2));
-        if (range && name && !name.startsWith('_') &&
-            ['->', '→'].includes(source.slice(range[0], range[1])))
+        if (
+          range &&
+          name &&
+          !name.startsWith('_') &&
+          ['->', '→'].includes(source.slice(range[0], range[1]))
+        )
           diagnostics.push({
             severity: 'warning',
             message: ['unmatched-pipe-rule', name],

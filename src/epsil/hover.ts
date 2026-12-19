@@ -314,14 +314,13 @@ function nameAt(
   const tokens = codeTokens(source, 0, source.length);
   const arrow = tokens.findIndex(
     (t) =>
-      (t.text === '->' || t.text === '→') &&
-      t.start <= offset && offset < t.end
+      (t.text === '->' || t.text === '→') && t.start <= offset && offset < t.end
   );
   const index = arrow >= 0 ? arrow : nameTokenAt(tokens, offset);
   if (index < 0 || isUnitToken(source, tokens, index)) return undefined;
   const token = tokens[index];
   const verbatim = token.type === 'VERBATIM_SYMBOL';
-  const name = arrow >= 0 ? 'Rule' : token.value ?? token.text;
+  const name = arrow >= 0 ? 'Rule' : (token.value ?? token.text);
   const text = source.slice(token.start, token.end);
 
   let ast: MathJsonExpression | null = null;

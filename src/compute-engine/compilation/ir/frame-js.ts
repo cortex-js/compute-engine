@@ -1,5 +1,9 @@
 import type { IComputeEngine } from '../../global-types.js';
-import { makeBroadcastFrame, type BroadcastFrame, type FrameSource } from '../broadcast.js';
+import {
+  makeBroadcastFrame,
+  type BroadcastFrame,
+  type FrameSource,
+} from '../broadcast.js';
 import { entryOf, type Program, type V } from './ir.js';
 import type { OperatorRow } from './operators.js';
 import { splitFrame, type FrameNode, type FramePlan } from './frame.js';

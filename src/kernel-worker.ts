@@ -196,7 +196,12 @@ function loadKernel(kernel: StoredKernel, frame?: FrameSource): Kernel {
           typeof jsRuntime.loadBroadcastSlice
         >[0]['entryPlan'],
       },
-      frame && makeBroadcastFrame(frame.fixed, () => frame, () => jsRuntime)
+      frame &&
+        makeBroadcastFrame(
+          frame.fixed,
+          () => frame,
+          () => jsRuntime
+        )
     ),
     call: undefined,
     interval: false,

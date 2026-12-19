@@ -632,7 +632,9 @@ export function makeBroadcastFrame(
     }
     return program;
   }
-  function parameters(shape: BroadcastShape): Record<string, number> | undefined {
+  function parameters(
+    shape: BroadcastShape
+  ): Record<string, number> | undefined {
     if (shape.shared.length || (emitted && !program)) return undefined;
     const params: Record<string, number> = Object.create(null);
     for (const name of fixed) {

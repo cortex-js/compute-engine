@@ -81,7 +81,8 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
   const facts = new Map<BoxedValueDefinition, Expression>();
   const literalTargets = new WeakSet<Expression>();
   const literalData = (x: Expression): boolean =>
-    isNumber(x) || isString(x) ||
+    isNumber(x) ||
+    isString(x) ||
     (isFunction(x, 'List') && x.ops.every(literalData));
   const written = new Set<BoxedValueDefinition>();
   const uncertainCallees = new Set<BoxedOperatorDefinition>();
