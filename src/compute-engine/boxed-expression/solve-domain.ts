@@ -15,7 +15,14 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../global-types.js';
-import { isFunction, isNumber, sym } from './type-guards.js';
+import { isFunction, isNumber, isSymbol, sym } from './type-guards.js';
+import {
+  noteUninitializedRead,
+  recordUninitializedReads,
+  uninitializedReadIn,
+  type Candidate,
+} from './uninitialized-read.js';
+import { hasDefinedEffect } from './effects-of.js';
 import { withLibraryBindings } from './binders.js';
 import {
   conditionalValue,
@@ -32,6 +39,7 @@ import {
   withValueShield,
 } from './utils.js';
 import {
+  filterRootsByType,
   findUnivariateRoots,
   hasHostSolveRules,
   lambertWForm,
@@ -149,6 +157,7 @@ function passesSideConditions(
 ): boolean {
   for (const cond of sideConditions) {
     const v = cond.subs(subs).evaluate();
+    noteUninitializedRead(v, subs);
     if (sym(v) === 'False') return false;
   }
   return true;
@@ -168,7 +177,7 @@ function keepUnderConditions(
   for (let i = 0; i < specs.length; i++) subs[specs[i].unknown] = values[i];
   for (let i = 0; i < specs.length; i++) {
     const c = specs[i].condition;
-    if (c && conditionValue(c, specs[i].unknown, values[i]) === false)
+    if (c && conditionValue(c, specs[i].unknown, values[i], subs) === false)
       return false;
   }
   return passesSideConditions(sideConditions, subs);
@@ -670,6 +679,9 @@ function evaluateSolveOperands(
   for (const name of solveUnknownNames(eq, specs))
     if (read.has(name)) return undefined;
 
+  const unset = uninitializedReadError(reduced, specs, read);
+  if (unset !== undefined) return unset;
+
   // The reduction inlines the calls of user functions: in a scope with a
   // user function `Divide := (u, v) ↦ 1000`, `y + Divide(y, 2) = 1003` is
   // `y + 1000 = 1003`. The names that keep their user binding
@@ -938,6 +950,52 @@ function solveReducedOperands(
   // `At(List(…), k)` structurally so the solver can see through `roots[1]`.
   ceq = reduceStructuralIndex(ceq);
 
+  const { result, error } = recordUninitializedReads(
+    (candidate) => admitsCandidate(ce, specs, sideConditions, candidate),
+    () => solveForSpecs(ce, ceq, specs, sideConditions)
+  );
+  return error ?? result;
+}
+
+/**
+ * Whether a candidate can be a solution for the specs: no domain, condition,
+ * side condition, assumption or declared type excludes the values that
+ * `candidate` gives to the unknowns. A candidate for another variable (the new
+ * variable of a substitution) is admitted.
+ */
+function admitsCandidate(
+  ce: ComputeEngine,
+  specs: ReadonlyArray<SolveSpec>,
+  sideConditions: ReadonlyArray<Expression>,
+  candidate: Candidate
+): boolean {
+  for (const { unknown, domain, condition } of specs) {
+    const value = candidate[unknown]?.evaluate();
+    if (value === undefined) continue;
+    if (domain === undefined) {
+      const stats = { undecided: false };
+      const kept = filterRootsByType(ce, unknown, [value], undefined, stats);
+      if (kept.length === 0 && !stats.undecided) return false;
+    } else if (domainMembership(domain, value) === false) return false;
+    if (condition && conditionValue(condition, unknown, value) === false)
+      return false;
+    if (filterRootsByAssumptions(ce, [value], unknown)?.length === 0)
+      return false;
+  }
+  return passesSideConditions(sideConditions, candidate);
+}
+
+/**
+ * The value of a `Solve` of the equation `ceq` for the unknowns of `specs`,
+ * once the domains and the conditions written in its first operand are in
+ * `specs` and `sideConditions`, or `undefined` when there is no answer.
+ */
+function solveForSpecs(
+  ce: ComputeEngine,
+  ceq: Expression,
+  specs: SolveSpec[],
+  sideConditions: Expression[]
+): Expression | undefined {
   const domainSpecs = specs.filter((s) => s.domain !== undefined);
 
   // No domains: existing behavior.
@@ -1219,6 +1277,101 @@ function solveReducedOperands(
   const tuples = solveOverMultipleDomains(ce, ceq, specs, sideConditions);
   if (tuples === undefined) return undefined; // undecidable → stay inert
   return ce.function('List', tuples);
+}
+
+/** The lazy operators that evaluate each operand. */
+const READS_ALL_OPERANDS = new Set([
+  'Add',
+  'Multiply',
+  'Equal',
+  ...INEQUALITY_OPERATORS,
+  'NotEqual',
+  'List',
+  'Set',
+]);
+
+/** Whether `def` is the definition of a variable that a `let` declares and
+ * that has no value yet. */
+function isUninitialized(def: Expression['valueDefinition']): boolean {
+  return def?._requiresInitialization === true && def.storedValue === undefined;
+}
+
+/**
+ * The `read-before-initialization` error that the equation `reduced`, or the
+ * domain of one of `specs`, gives whatever the values of the unknowns, when it
+ * reads a variable that a `let` declares without a value; `undefined` when
+ * there is none. `calledNames` are the names that the bodies of the functions
+ * called in `reduced` read.
+ *
+ * A linear system is solved with no candidate, so `recordUninitializedReads()`
+ * alone does not find its reads.
+ *
+ * The parts that do not hold an unknown are evaluated, because an occurrence
+ * is not always a read: `if k > 3 { a } else { k }` does not read `a` when `k`
+ * is 1. For the same reason, an operator that can leave an operand
+ * unevaluated (`If`, `Or`, `Sum`) and that holds an unknown is not examined:
+ * its reads depend on the candidate. So do those of several equations over a
+ * domain, which are a conjunction that each element tests. Without a domain,
+ * they are a system, and each equation is examined.
+ */
+function uninitializedReadError(
+  reduced: Expression,
+  specs: ReadonlyArray<SolveSpec>,
+  calledNames: ReadonlySet<string>
+): Expression | undefined {
+  const unknowns = solveUnknownNames(reduced, specs);
+  // With no unknown, the `Solve` stays unevaluated.
+  if (unknowns.size === 0) return undefined;
+  const isUnknown = (e: Expression) => isSymbol(e) && unknowns.has(e.symbol);
+
+  const roots: Expression[] = [];
+  for (const { domain } of specs) if (domain) roots.push(domain);
+  const items =
+    isFunction(reduced) &&
+    ['List', 'Set', 'Tuple', 'And'].includes(reduced.operator)
+      ? reduced.ops
+      : undefined;
+  for (const item of items ?? [])
+    if (isFunction(item, 'Element')) roots.push(item.op2);
+  if (items === undefined) roots.push(reduced);
+  else if (roots.length === 0) roots.push(...items);
+  // An effect must not run one more time. An equation with an effect is not
+  // solved, so only a domain can have one here.
+  if (roots.some((root) => hasDefinedEffect(root))) return undefined;
+
+  // The evaluation below is needed only when such a variable occurs, or when
+  // a called function, whose body has a scope of its own, can read one.
+  const visited = new Set<Expression>();
+  const occursIn = (expr: Expression): boolean => {
+    if (visited.has(expr) || isUnknown(expr)) return false;
+    visited.add(expr);
+    if (isUninitialized(expr.valueDefinition)) return true;
+    return isFunction(expr) && expr.ops.some(occursIn);
+  };
+  if (calledNames.size === 0 && !roots.some(occursIn)) return undefined;
+
+  const names = [...unknowns];
+  visited.clear();
+  const readError = (expr: Expression): Expression | undefined => {
+    if (visited.has(expr) || isUnknown(expr)) return undefined;
+    visited.add(expr);
+    if (!expr.has(names) || isUninitialized(expr.valueDefinition))
+      return uninitializedReadIn(expr.evaluate());
+    if (!isFunction(expr)) return undefined;
+    if (expr.operatorDefinition?.lazy && !READS_ALL_OPERANDS.has(expr.operator))
+      return undefined;
+    return firstReadError(expr.ops);
+  };
+  const firstReadError = (
+    exprs: ReadonlyArray<Expression>
+  ): Expression | undefined => {
+    for (const expr of exprs) {
+      const error = readError(expr);
+      if (error !== undefined) return error;
+    }
+    return undefined;
+  };
+  return firstReadError(roots);
 }
 
 /**
@@ -1962,7 +2115,10 @@ export function solveOverMultipleDomains(
         let keep = true;
         for (let d = 0; d < n; d++) {
           const cond = specs[d].condition;
-          if (cond && conditionValue(cond, unknowns[d], tuple[d]) === false) {
+          if (
+            cond &&
+            conditionValue(cond, unknowns[d], tuple[d], subs) === false
+          ) {
             keep = false;
             break;
           }
@@ -5790,6 +5946,7 @@ function confirmExact(
   subs: Record<string, Expression>
 ): boolean | undefined {
   const v = predBody.subs(subs).evaluate();
+  noteUninitializedRead(v, subs);
   if (isEquation) {
     if (v.isIdenticallyEqual(0) === true) return true;
     return v.unknowns.length > 0 || hasArbitraryConstant(v) ? undefined : false;
@@ -5807,13 +5964,16 @@ function confirmExact(
 /**
  * Evaluate a condition predicate at a concrete value. Returns `true`/`false`
  * for a decided boolean, `undefined` when it does not reduce to a boolean.
+ * With several unknowns, `candidate` holds the values of all of them.
  */
 function conditionValue(
   condition: Expression,
   unknown: string,
-  value: Expression
+  value: Expression,
+  candidate: Candidate = { [unknown]: value }
 ): boolean | undefined {
   const c = condition.subs({ [unknown]: value }).evaluate();
+  noteUninitializedRead(c, candidate);
   const s = sym(c);
   if (s === 'True') return true;
   if (s === 'False') return false;

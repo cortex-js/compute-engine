@@ -19,9 +19,11 @@ import {
   type Interval,
 } from '../numerics/interval-arithmetic.js';
 import { parseType } from '../../common/type/parse.js';
+import { openTriggerBroadcastType } from '../boxed-expression/broadcast-lift-type.js';
 import {
   collectionElementType,
   indexElementType,
+  openDepthScalarArms,
   resolveTypeAlias,
   stripNumericRanges,
   unfoldAliasOnDescent,
@@ -2258,6 +2260,11 @@ function stripTopLevelMissing(t: Type): Type | undefined {
  *   own answer applies.
  */
 function listReductionType(t: Type): Type | undefined {
+  // An element-wise term of open depth can contribute a point as well
+  // as a list. Reduction can widen its scalar cells (and an empty
+  // collection gives the numeric identity).
+  if (openDepthScalarArms(t) !== undefined)
+    return openTriggerBroadcastType('number', true);
   const r = resolveTypeAlias(t);
   const options = (
     typeof r === 'object' && r.kind === 'union' ? r.types : [r]

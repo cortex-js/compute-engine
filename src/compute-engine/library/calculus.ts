@@ -303,6 +303,15 @@ import {
   canonicalLimitsSequence,
   canonicalWithEscapingReturn,
 } from './utils.js';
+import {
+  asWrittenList,
+  listElements,
+  listLengthError,
+  readsGlobalList,
+  readsParameterList,
+  rebuildWithBinding,
+  withParameterLists,
+} from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
 import {
@@ -648,18 +657,79 @@ function withSymbolicIntegrand(
     })
   );
   if (names.size === 0) return run(ops);
+  // The coefficients that hold a list are put in a definite integral here:
+  // each element of a list bound takes one element of each of them.
+  const readsLists =
+    limits.some((l) => isFunction(l, 'Limits') && sym(l.op2) !== 'Nothing') &&
+    readsParameterList(ce, formula);
+  let count: number | undefined;
   const prepared = limits.map((l) => {
     if (!isFunction(l, 'Limits')) return l;
-    const bounds = l.ops
-      .slice(1)
-      .map((b) =>
-        b.symbols.some((name) => names.has(name)) ? b.evaluate() : b
-      );
+    const bounds = l.ops.slice(1).map((b) => {
+      if (!readsLists)
+        return b.symbols.some((name) => names.has(name)) ? b.evaluate() : b;
+      if (sym(b) === 'Nothing') return b;
+      const value = asWrittenList(ce, b.evaluate());
+      if (isFunction(value, 'List')) count ??= value.nops;
+      return value;
+    });
     return bounds.every((b, i) => b === l.ops[i + 1])
       ? l
       : ce.function('Limits', [l.op1, ...bounds]);
   });
-  return run([body, ...prepared], names);
+  const compute = () => run([body, ...prepared], names);
+  if (!readsLists) return compute();
+  const options = {
+    numericApproximation: numeric,
+    scope: expression?.localScope,
+  };
+  const total = count;
+  if (total === undefined) {
+    const value = compute();
+    return (
+      value && (withParameterLists(ce, value, undefined, options) ?? value)
+    );
+  }
+  const whole = ce.function('Integrate', [body, ...prepared]);
+  const error = listLengthError(ce, whole, total);
+  if (error) return error;
+  if (total === 0)
+    return withParameterLists(ce, whole, 0, options) ?? compute();
+  // The closed form over a longer list is a lazy collection, in which the
+  // elements cannot be paired, so a long list is integrated by slices.
+  const values: Expression[] = [];
+  for (let start = 0; start < total; start += MAX_SIZE_EAGER_COLLECTION) {
+    const length = Math.min(MAX_SIZE_EAGER_COLLECTION, total - start);
+    const limits = prepared.map((l) =>
+      isFunction(l, 'Limits')
+        ? ce.function('Limits', [
+            l.op1,
+            ...l.ops
+              .slice(1)
+              .map((b) =>
+                isFunction(b, 'List') && b.nops === total && length < total
+                  ? ce.function('List', b.ops.slice(start, start + length))
+                  : b
+              ),
+          ])
+        : l
+    );
+    // With no closed form, the value is a list of unevaluated integrals.
+    const result =
+      run([body, ...limits], names) ??
+      ce.function('Integrate', [body, ...limits]);
+    const paired = isFunction(result, 'Error')
+      ? undefined
+      : withParameterLists(ce, result, total, {
+          ...options,
+          slice: { start, length },
+        });
+    // Two list bounds of different lengths, or a name that would be captured.
+    if (paired === undefined) return compute();
+    if (!isFunction(paired, 'List')) return paired;
+    values.push(...paired.ops);
+  }
+  return ce.function('List', values);
 }
 
 /** Move an antiderivative out of its binder, applying it to the
@@ -4436,7 +4506,9 @@ function integrateListIntegrand(
         continue;
       }
       const values = [l.op2, l.op3].map((b) =>
-        sym(b) === 'Nothing' ? b : numericApproximation ? b.N() : b.evaluate()
+        sym(b) === 'Nothing'
+          ? b
+          : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
       );
       for (const b of values) {
         if (!isFunction(b, 'List') || b.nops === count) continue;
@@ -4928,28 +5000,6 @@ function buildThreadedElement(
 }
 
 /**
- * The node `e` over the operands `ops`, bound to the definition of the
- * operator of `e` (`withCallableBinding()`), with the scope of `e`, in the
- * form of `e`. A rebuild through `ce.function()` alone would look the
- * operator up in the current scope, which can declare another function with
- * that name.
- */
-function rebuildWithBinding(
-  ce: ComputeEngine,
-  e: Expression,
-  ops: ReadonlyArray<Expression>
-): Expression {
-  const form = e.isCanonical
-    ? 'canonical'
-    : e.isStructural
-      ? 'structural'
-      : 'raw';
-  return withCallableBinding(e, () =>
-    ce.function(e.operator, ops, { form, scope: e.localScope })
-  );
-}
-
-/**
  * An evaluated integrand that is a restriction of a list by a condition on
  * the integration variable, `If(c, [e1, e2])`, is the list
  * `[If(c, e1), If(c, e2)]`: at each point the two forms have the same
@@ -5111,7 +5161,9 @@ function integrateTupleIntegrand(
       continue;
     }
     const values = [l.op2, l.op3].map((b) =>
-      sym(b) === 'Nothing' ? b : numericApproximation ? b.N() : b.evaluate()
+      sym(b) === 'Nothing'
+        ? b
+        : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
     );
     for (const b of values) {
       if (!isFunction(b, 'List')) continue;
@@ -10088,7 +10140,9 @@ volumes
                     limitValues.push([]);
                     continue;
                   }
-                  limitValues.push([l.op2.N(), l.op3.N()]);
+                  limitValues.push(
+                    [l.op2, l.op3].map((b) => asWrittenList(ce, b.N()))
+                  );
                 }
                 // A bound that is not a real number (`Limits(t, i, 0)`): the
                 // quadrature runs over a real interval and would read the real
@@ -10121,6 +10175,64 @@ volumes
                   }
                 }
                 if (count !== undefined) {
+                  // A parameter of the running call that holds a list is
+                  // paired with the list of the bound.
+                  if (
+                    readsParameterList(
+                      ce,
+                      isFunction(f, 'Function') ? f.op1 : f
+                    )
+                  ) {
+                    const integralOver = (values: Expression[][]) =>
+                      ce.function('Integrate', [
+                        f,
+                        ...ops
+                          .slice(1)
+                          .map((l, k) =>
+                            isFunction(l, 'Limits')
+                              ? ce.function('Limits', [l.op1, ...values[k]])
+                              : l
+                          ),
+                      ]);
+                    const error = listLengthError(
+                      ce,
+                      integralOver(limitValues),
+                      count
+                    );
+                    if (error) return error;
+                    // One integral for each element of the bounds, and for
+                    // each entry of a row when a bound is a matrix.
+                    const integrals = (values: Expression[][]): Expression => {
+                      const lists = values
+                        .flat()
+                        .filter((b) => isFunction(b, 'List'));
+                      const size = lists[0]?.nops;
+                      if (
+                        size === undefined ||
+                        lists.some((b) => b.nops !== size)
+                      )
+                        return integralOver(values);
+                      return ce.function(
+                        'List',
+                        Array.from({ length: size }, (_, i) =>
+                          integrals(
+                            values.map((bounds) =>
+                              bounds.map((b) =>
+                                isFunction(b, 'List') ? b.ops[i] : b
+                              )
+                            )
+                          )
+                        )
+                      );
+                    };
+                    const paired = withParameterLists(
+                      ce,
+                      integrals(limitValues),
+                      count,
+                      { scope: expression?.localScope, compute: (e) => e.N() }
+                    );
+                    if (paired !== undefined) return paired;
+                  }
                   const results: Expression[] = [];
                   for (let i = 0; i < count; i++) {
                     const limits = ops.slice(1).map((l, k) => {
@@ -11933,106 +12045,177 @@ volumes
           )
             return undefined;
           const namesToKeep = isSymbol(operand) ? [] : formulaSymbols(formula);
-          return withValueShield(
-            engine,
-            namesToKeep,
-            () => {
-              let f = operand;
-              // A function that calls a host function declared with an effect
-              // stays as it is, and so does the limit, on the symbolic and the
-              // numeric route alike (`callsImpureHostOperator()`).
-              if (callsImpureHostOperator(f, new Set(namesToKeep)))
+          const limitAt = (x: Expression): Expression | undefined =>
+            withValueShield(
+              engine,
+              namesToKeep,
+              () => {
+                let f = operand;
+                // A function that calls a host function declared with an effect
+                // stays as it is, and so does the limit, on the symbolic and the
+                // numeric route alike (`callsImpureHostOperator()`).
+                if (callsImpureHostOperator(f, new Set(namesToKeep)))
+                  return undefined;
+
+                // The body of a user function called in the body of the limit is
+                // read by name: a free symbol of the body with the name of the limit
+                // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
+                // of a formula"). The limit of the body with the calls inlined is
+                // computed instead, and the function literal built on it binds these
+                // symbols to the variable, as for the value of a symbol. With
+                // `g := a ↦ a·x²`, `lim_{x→3} g(2)` is `18`. A call that is not
+                // inlined is opaque, and the limit would take it for a constant: when
+                // its body can read the variable, the limit stays unevaluated, on
+                // the symbolic and the numeric route alike
+                // (`inlineCallsReadingNames()`).
+                if (isFunction(f, 'Function') && f.nops <= 2) {
+                  const body = liftIntegrand(f);
+                  const names = formulaVariableNames(f, body, []);
+                  // A body of several statements is not lifted out of its literal,
+                  // and is not inlined: the limit stays unevaluated when a function
+                  // that it calls reads the variable.
+                  if (body === f) {
+                    const read = namesReadByCalledFunctions(f.op1);
+                    if (names.some((name) => read.has(name))) return undefined;
+                  }
+                  const inlined =
+                    body === f ? undefined : expandFormulaCalls(body, names);
+                  if (inlined === null || holdsLiteralReadingTwice(body, names))
+                    return undefined;
+                  if (
+                    inlined !== undefined &&
+                    numericApproximation &&
+                    readsNamesOfTwoBindings(inlined, names)
+                  )
+                    return undefined;
+                  if (inlined !== undefined) {
+                    // With no variable (`Limit(g(2), 1)`), the canonical form of the
+                    // limit chooses it from the symbols of the inlined body.
+                    const fn =
+                      f.nops === 2
+                        ? engine.function('Function', [inlined, f.op2])
+                        : inlined;
+                    const limit = engine.function(
+                      'Limit',
+                      dir !== undefined ? [fn, x, dir] : [fn, x]
+                    );
+                    // Keep the original shield. Free names brought in by a call
+                    // still read their closure when the limit is taken.
+                    if (!isFunction(limit, 'Limit')) return undefined;
+                    f = limit.op1;
+                  }
+                }
+
+                // Symbolic path first: it produces an exact closed form (`sin x/x → 1`,
+                // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
+                // `evaluate()`. It returns `undefined` when it can't determine the
+                // limit, so the numeric machinery below still covers everything it did.
+                // Only a `Function` literal has a body and a variable: an operand that
+                // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
+                // has neither, and takes the numeric route.
+                if (isFunction(f, 'Function')) {
+                  const varName = sym(f.op2);
+                  if (varName) {
+                    // The sign of the direction is read, as on the numeric path: a
+                    // direction of -2 is the limit from below.
+                    const direction =
+                      dir && !Number.isNaN(dir.re)
+                        ? Math.sign(dir.re)
+                        : undefined;
+                    const symbolic = symbolicLimit(
+                      f.op1,
+                      varName,
+                      x,
+                      direction,
+                      engine
+                    );
+                    if (symbolic !== undefined)
+                      return numericApproximation ? symbolic.N() : symbolic;
+                  }
+                }
+
+                // Numeric fallback: compiled JS functions (machine arithmetic).
+                // The iteration budget keeps a single sample on the extrapolation
+                // ladder interruptible: an unbudgeted compiled Sum/Product with a
+                // variable-dependent bound runs an arbitrarily long loop that no
+                // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
+                if (numericApproximation) {
+                  return numericLimitValue(engine, f, x, dir, true);
+                }
                 return undefined;
+              },
+              'formula'
+            );
 
-              // The body of a user function called in the body of the limit is
-              // read by name: a free symbol of the body with the name of the limit
-              // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
-              // of a formula"). The limit of the body with the calls inlined is
-              // computed instead, and the function literal built on it binds these
-              // symbols to the variable, as for the value of a symbol. With
-              // `g := a ↦ a·x²`, `lim_{x→3} g(2)` is `18`. A call that is not
-              // inlined is opaque, and the limit would take it for a constant: when
-              // its body can read the variable, the limit stays unevaluated, on
-              // the symbolic and the numeric route alike
-              // (`inlineCallsReadingNames()`).
-              if (isFunction(f, 'Function') && f.nops <= 2) {
-                const body = liftIntegrand(f);
-                const names = formulaVariableNames(f, body, []);
-                // A body of several statements is not lifted out of its literal,
-                // and is not inlined: the limit stays unevaluated when a function
-                // that it calls reads the variable.
-                if (body === f) {
-                  const read = namesReadByCalledFunctions(f.op1);
-                  if (names.some((name) => read.has(name))) return undefined;
-                }
-                const inlined =
-                  body === f ? undefined : expandFormulaCalls(body, names);
-                if (inlined === null || holdsLiteralReadingTwice(body, names))
-                  return undefined;
-                if (
-                  inlined !== undefined &&
-                  numericApproximation &&
-                  readsNamesOfTwoBindings(inlined, names)
+          const readsLists = readsParameterList(engine, formula);
+          const pair = (value: Expression, count?: number) =>
+            withParameterLists(engine, value, count, {
+              numericApproximation,
+              scope: expression?.localScope,
+            }) ?? value;
+
+          // At a list of points, the value is one limit for each point. The
+          // whole list in place of the variable would give `NaN` for the
+          // limit of `sin(x)/x` at the element 0 of `[0, 1]`.
+          const points = listElements(x);
+          const variable = isFunction(operand, 'Function')
+            ? functionLiteralParameterName(operand.op2)
+            : undefined;
+          if (points && variable && formula.has(variable)) {
+            const error = readsLists
+              ? listLengthError(engine, operand, points.length)
+              : undefined;
+            if (error) return error;
+            // With no parameter list, the limit at the whole list is faster.
+            // Only its elements that have a finite value are kept: an
+            // expression can hide a division by zero, as `(p^0 - 1)/0`.
+            const whole = readsLists ? undefined : limitAt(x);
+            // The product with a list that a global symbol holds pairs the
+            // elements.
+            if (!readsLists && readsGlobalList(engine, formula)) return whole;
+            const elements = listElements(whole);
+            const known =
+              elements?.length === points.length ? elements : undefined;
+            // A formula whose value is a list keeps its form, and so does one
+            // whose value is a tuple when there is no list to pair. At a row
+            // of a matrix of points, the value is a row.
+            const keepsForm = (v: Expression | undefined, i: number) =>
+              (isFunction(v, 'List') &&
+                listElements(points[i]) === undefined) ||
+              (!readsLists && isFunction(v, 'Tuple'));
+            const limits: (Expression | undefined)[] = [];
+            for (const [i, point] of points.entries()) {
+              const v = known?.[i];
+              const n = v?.N();
+              limits.push(
+                n && isNumber(n) && n.isFinite === true ? v : limitAt(point)
+              );
+              if (keepsForm(limits[i], i)) break;
+            }
+            if (
+              limits.length === points.length &&
+              !limits.some(keepsForm) &&
+              (readsLists ||
+                whole !== undefined ||
+                limits.some((v) => v !== undefined))
+            ) {
+              const list = engine.function(
+                'List',
+                limits.map(
+                  (v, i) =>
+                    v ??
+                    engine._fn(
+                      'Limit',
+                      dir ? [operand, points[i], dir] : [operand, points[i]]
+                    )
                 )
-                  return undefined;
-                if (inlined !== undefined) {
-                  // With no variable (`Limit(g(2), 1)`), the canonical form of the
-                  // limit chooses it from the symbols of the inlined body.
-                  const fn =
-                    f.nops === 2
-                      ? engine.function('Function', [inlined, f.op2])
-                      : inlined;
-                  const limit = engine.function(
-                    'Limit',
-                    dir !== undefined ? [fn, x, dir] : [fn, x]
-                  );
-                  // Keep the original shield. Free names brought in by a call
-                  // still read their closure when the limit is taken.
-                  if (!isFunction(limit, 'Limit')) return undefined;
-                  f = limit.op1;
-                }
-              }
-
-              // Symbolic path first: it produces an exact closed form (`sin x/x → 1`,
-              // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
-              // `evaluate()`. It returns `undefined` when it can't determine the
-              // limit, so the numeric machinery below still covers everything it did.
-              // Only a `Function` literal has a body and a variable: an operand that
-              // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
-              // has neither, and takes the numeric route.
-              if (isFunction(f, 'Function')) {
-                const varName = sym(f.op2);
-                if (varName) {
-                  // The sign of the direction is read, as on the numeric path: a
-                  // direction of -2 is the limit from below.
-                  const direction =
-                    dir && !Number.isNaN(dir.re)
-                      ? Math.sign(dir.re)
-                      : undefined;
-                  const symbolic = symbolicLimit(
-                    f.op1,
-                    varName,
-                    x,
-                    direction,
-                    engine
-                  );
-                  if (symbolic !== undefined)
-                    return numericApproximation ? symbolic.N() : symbolic;
-                }
-              }
-
-              // Numeric fallback: compiled JS functions (machine arithmetic).
-              // The iteration budget keeps a single sample on the extrapolation
-              // ladder interruptible: an unbudgeted compiled Sum/Product with a
-              // variable-dependent bound runs an arbitrarily long loop that no
-              // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
-              if (numericApproximation) {
-                return numericLimitValue(engine, f, x, dir, true);
-              }
-              return undefined;
-            },
-            'formula'
-          );
+              );
+              return readsLists ? pair(list, points.length) : list;
+            }
+            if (whole !== undefined) return whole;
+          }
+          const value = limitAt(x);
+          return value && readsLists ? pair(value) : value;
         },
         function* (ops) {
           const [f, point, direction] = ops;
@@ -12237,61 +12420,80 @@ volumes
             return undefined;
           let n = Math.floor(nExpr?.N().re ?? 5);
           if (!Number.isFinite(n)) n = 5;
-          return withValueShield(
-            ce,
-            [x, ...formulaSymbols(f)],
-            () => {
-              // A call of a function parameter applies its value. A symbol in
-              // the formula keeps its name, including inside a coefficient.
-              const replaced = new Set<string>();
-              const operand = withParameterCalls(
+          const expansionAt = (x0: Expression): Expression | undefined =>
+            withValueShield(
+              ce,
+              [x, ...formulaSymbols(f)],
+              () => {
+                // A call of a function parameter applies its value. A symbol in
+                // the formula keeps its name, including inside a coefficient.
+                const replaced = new Set<string>();
+                const operand = withParameterCalls(
+                  ce,
+                  reduceHostCalls(f),
+                  replaced
+                );
+                // Inject the limit resolver: series.ts cannot import symbolicLimit
+                // (limit.ts imports its laurentData — the 7c pole wiring), so the
+                // ±∞ coefficient limits are resolved through this parameter.
+                // A call of `operand` bound to a definition that the current scope
+                // hides is computed with that definition (`hiddenCallNames`). When
+                // the name has occurrences of more than one definition, no single
+                // binding serves them all: the series stays unevaluated.
+                const hidden = hiddenCallNames(ce, operand, [x]);
+                const result = withOperandBindings(
+                  ce,
+                  operand,
+                  new Set([...replaced, ...hidden.keys()]),
+                  () => {
+                    for (const [name, def] of hidden)
+                      if (
+                        definitionOf(ce.lookupDefinition(name)) !==
+                        definitionOf(def)
+                      )
+                        return undefined;
+                    const series = computeSeries(
+                      operand,
+                      x,
+                      x0,
+                      n,
+                      ce,
+                      symbolicLimit
+                    );
+                    return numericApproximation ? series?.N() : series;
+                  }
+                );
+                if (!result) return undefined;
+                // Rebind the expansion variable before the caller's values
+                // become visible to type checks while rebuilding the result.
+                return rebindEscapingBinderResult(
+                  ce,
+                  result,
+                  [x],
+                  numericApproximation,
+                  expression
+                );
+              },
+              'formula'
+            );
+          // A parameter of the running call that holds a list is paired with
+          // a list of points: one expansion for each point.
+          const points = listElements(x0);
+          if (points && readsParameterList(ce, f.canonical)) {
+            const error = listLengthError(ce, f.canonical, points.length);
+            if (error) return error;
+            const expansions = points.map((point) => expansionAt(point));
+            if (expansions.every((e) => e !== undefined)) {
+              const paired = withParameterLists(
                 ce,
-                reduceHostCalls(f),
-                replaced
+                ce.function('List', expansions),
+                points.length,
+                { numericApproximation, scope: expression?.localScope }
               );
-              // Inject the limit resolver: series.ts cannot import symbolicLimit
-              // (limit.ts imports its laurentData — the 7c pole wiring), so the
-              // ±∞ coefficient limits are resolved through this parameter.
-              // A call of `operand` bound to a definition that the current scope
-              // hides is computed with that definition (`hiddenCallNames`). When
-              // the name has occurrences of more than one definition, no single
-              // binding serves them all: the series stays unevaluated.
-              const hidden = hiddenCallNames(ce, operand, [x]);
-              const result = withOperandBindings(
-                ce,
-                operand,
-                new Set([...replaced, ...hidden.keys()]),
-                () => {
-                  for (const [name, def] of hidden)
-                    if (
-                      definitionOf(ce.lookupDefinition(name)) !==
-                      definitionOf(def)
-                    )
-                      return undefined;
-                  const series = computeSeries(
-                    operand,
-                    x,
-                    x0,
-                    n,
-                    ce,
-                    symbolicLimit
-                  );
-                  return numericApproximation ? series?.N() : series;
-                }
-              );
-              if (!result) return undefined;
-              // Rebind the expansion variable before the caller's values
-              // become visible to type checks while rebuilding the result.
-              return rebindEscapingBinderResult(
-                ce,
-                result,
-                [x],
-                numericApproximation,
-                expression
-              );
-            },
-            'formula'
-          );
+              if (paired !== undefined) return paired;
+            }
+          }
+          return expansionAt(x0);
         },
         prepareSeriesInputs
       ),

@@ -144,7 +144,9 @@ describe('Count with a predicate that does not return a boolean', () => {
     ).toThrow(/a predicate that is not a boolean/);
     e.assign('xs', e.box(['List', 1, 2]));
     e.assign('n', 2);
-    expect(() => expr.evaluate()).toThrow(/predicate/);
+    expect(() => expr.evaluate()).toThrow(
+      /The function of `Count` must give `True` or `False`: expected `boolean`/
+    );
   });
 
 });

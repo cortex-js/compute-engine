@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 /**
  * A predicate can fail on the ELEMENT rather than on the predicate itself: the
@@ -805,5 +806,130 @@ describe('FlatMap isFiniteCollection', () => {
       ['Function', ['List', 'n'], 'n'],
     ]);
     expect(fm.isFiniteCollection).toBe(false);
+  });
+});
+
+/**
+ * `Count(xs, f)` names `Count` and the first element for which `f` gives a
+ * value that is not a boolean (CE-3317). When the type check rejects `f`, it
+ * is applied to no element, and the message gives the two types.
+ */
+describe('Count with a function that does not give True or False', () => {
+  const run = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+  const error = (message: string): string =>
+    new ComputeEngine().error(message).toString();
+
+  test('a function rejected for its result type: the two types', () => {
+    const expected = error(
+      'The function of `Count` must give `True` or `False`: expected `boolean`, got `number`.'
+    );
+    expect(
+      run(`function visit(x) { if x > 0 { 1 } }
+count([1, -2, 3], x => visit(x))`)
+    ).toBe(expected);
+    expect(run('count([1, -2, 3], x => x + 1)')).toBe(expected);
+  });
+
+  test('a local function: the first element that fails, with no hint', () => {
+    expect(
+      run(`function f(xs) scope {
+  let n = 0
+  function visit(x) { if x > 0 { n = n + 1 } }
+  count(xs, x => visit(x))
+  n
+}
+f([1, -2, 3])`)
+    ).toBe(
+      error(
+        'The function of `Count` must give `True` or `False`, but it gave `Nothing` for `1`.'
+      )
+    );
+  });
+
+  test('a function that gives Missing does not select the element', () => {
+    const program = (xs: string) => `function visit(x) { if x > 0 { true } }
+count(${xs}, x => visit(x))`;
+    expect(run(program('[1, -2, 3]'))).toBe('2');
+    expect(run(program('[-2]'))).toBe('0');
+  });
+
+  test('evaluateAsync() gives the same messages', async () => {
+    const ce = new ComputeEngine();
+    const count = (body: unknown) =>
+      ce
+        .box(['Count', ['List', 1, 2], ['Function', body, 'k']] as any)
+        .evaluateAsync();
+    await expect(count(['Add', 'k', 1])).rejects.toThrow(
+      'expected `boolean`, got `number`'
+    );
+    await expect(count(['Foo', 'k'])).rejects.toThrow(
+      'it gave `Foo(1)` for `1`'
+    );
+  });
+
+  test('a function rejected for its parameter names Count', () => {
+    const value = run('count([1, 2], (x: string) => true)');
+    expect(value).toContain('Invalid `Count` predicate');
+    expect(value).toContain('(x: string) -> boolean');
+  });
+
+  test('an empty or an infinite source applies no function', () => {
+    expect(run('count([], x => x + 1)')).toBe('0');
+    expect(run('count(filter([1, 2], x => x > 5), x => x + 1)')).toBe('0');
+    expect(run('count(1..oo, x => x + 1)')).toContain('Count(');
+  });
+
+  test('a long value is cut', () => {
+    const value = run(`function f(xs, p) { count(xs, x => p(x)) }
+f(["${'a'.repeat(200)}"], x => x)`);
+    expect(value).toContain('a…');
+    expect(value).not.toContain('a'.repeat(100));
+  });
+});
+
+describe('The spelling hint of a predicate error', () => {
+  const run = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test.each(['count', 'countIf', 'find', 'indexWhere'])(
+    '%s: a local function is a known name',
+    (op) => {
+      const value = run(`function f(xs) scope {
+  let n = 0
+  function visit(x) { if x > 0 { n = n + 1 } }
+  ${op}(xs, x => visit(x))
+}
+f([1, -2, 3])`);
+      expect(value).toContain('must');
+      expect(value).not.toContain('Unknown symbol');
+    }
+  );
+
+  test('a parameter that holds a function is a known name', () => {
+    const value = run(`function f(xs, p) { count(xs, x => p(x)) }
+f([1, 2], x => x + 1)`);
+    expect(value).toContain('it gave `2` for `1`');
+    expect(value).not.toContain('Unknown symbol');
+  });
+
+  test('a name in the scope of a returned function literal is known', () => {
+    const program = (op: string) => `function make(t) {
+  function visit(x) { t }
+  x => visit(x)
+}
+${op}([1, 2], make(7))`;
+    expect(run(program('countIf'))).toContain('must return');
+    expect(run(program('countIf'))).not.toContain('Unknown symbol');
+    expect(run(program('count'))).not.toContain('Unknown symbol');
+  });
+
+  test('a name with no definition keeps the hint', () => {
+    expect(run('count([1, 2], x => Foo(x))')).toContain(
+      'it gave `Foo(1)` for `1`. Unknown symbol `Foo`. Did you mean'
+    );
+    expect(run('countIf([1, 2], x => Foo(x))')).toContain(
+      'Unknown symbol `Foo`. Did you mean'
+    );
   });
 });

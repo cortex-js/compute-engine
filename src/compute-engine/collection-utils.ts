@@ -735,10 +735,11 @@ export function walkedElements(
  * only that walk gives the count.
  *
  * The count of a `Filter`, a `TakeWhile` and a `DropWhile` is read by a
- * walk that applies the predicate, and the count of a comprehension whose
- * domain or guard is not pure evaluates its domains and its guards. When a
- * callback changes a variable, the element memo does not keep that walk, and
- * the walk that lists `xs` applies the callbacks a second time:
+ * walk that applies the predicate, the count of a `Dedup` is read by a walk
+ * that computes the elements of its source, and the count of a comprehension
+ * whose domain or guard is not pure evaluates its domains and its guards.
+ * When a callback changes a variable, the element memo does not keep that
+ * walk, and the walk that lists `xs` applies the callbacks a second time:
  * `[i for i in filter(1..3, keep)]` called `keep` six times. A `Map` reads
  * the count of each of its sources, and its count is at most the count of
  * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view of
@@ -767,6 +768,7 @@ function countIsReadByWalk(xs: Expression): boolean {
     case 'Filter':
     case 'TakeWhile':
     case 'DropWhile':
+    case 'Dedup':
       return true;
     case 'Comprehension':
       return comprehensionClausesAreImpure(xs.ops.slice(1));
@@ -786,9 +788,9 @@ function countIsReadByWalk(xs: Expression): boolean {
 /**
  * For a collection whose count is read by a walk (`countBeforeListing()`):
  * whether that walk evaluates all that a walk of the elements of `xs`
- * evaluates. It does for a `Filter`, a `TakeWhile` and a `DropWhile`, for
- * a view whose count follows such a source, and for a `Join` or an `Append`
- * whose every operand is such a collection or is transitively pure. A walk
+ * evaluates. It does for a `Filter`, a `TakeWhile`, a `DropWhile` and a
+ * `Dedup`, for a view whose count follows such a source, and for a `Join` or
+ * an `Append` whose every operand is such a collection or is transitively pure. A walk
  * of the elements of a `Map` also applies its callback, and one of a
  * comprehension evaluates its body.
  */
@@ -798,6 +800,7 @@ export function countWalkEvaluatesElements(xs: Expression): boolean {
     case 'Filter':
     case 'TakeWhile':
     case 'DropWhile':
+    case 'Dedup':
       return true;
     case 'Join':
     case 'Append':
@@ -4415,6 +4418,8 @@ export type PossiblyCollectionTypedOptions = {
  * list (`blockLocalTypeMayHoldList`)? A `Block` creates such a binding for a
  * `let` or for an assignment that introduces a local (`_blockLocal`).
  *
+ * An iteration variable can also have its type fixed to `unknown` by
+ * the collection that supplies its values (`canonicalLoopLike`).
  * A parameter of a function literal that the body assigns, with no type
  * annotation, is read as such a local too (`isAssignedParameter`): its type
  * is `unknown` for good (the canonical `Function`, `function-utils.ts`), and
@@ -4427,7 +4432,7 @@ export function isTopTypedBlockLocal(expr: Expression): boolean {
   if (!isSymbol(expr)) return false;
   const def = expr.valueDefinition;
   if (def === undefined) return false;
-  if (def._blockLocal === true)
+  if (def._blockLocal === true || def._fixedInitializationType)
     return blockLocalTypeMayHoldList(
       expr.type.type,
       def._fixedInitializationType === true

@@ -434,7 +434,7 @@ function sourceLeavesOutUndecided(x: Expression): boolean {
 
 /** The value of `x` when `x` is a symbol that has one, also when that value
  * is a symbol; otherwise `x`. */
-function symbolValue(x: Expression): Expression {
+export function symbolValue(x: Expression): Expression {
   const seen = new Set<Expression>();
   while (isSymbol(x) && x.value !== undefined && !seen.has(x)) {
     seen.add(x);

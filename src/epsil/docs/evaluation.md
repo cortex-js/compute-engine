@@ -372,6 +372,8 @@ In `solve` and `nSolve`, a bare first name supplies its value. With
 
 Inside a written equation or list, names are literal. With `let a = 5`,
 `solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
+After `let a: real`, with no value, `solve(x-a, x)` is the error
+`read-before-initialization`.
 To keep an equation intact when `x` has a value, store
 `let h = Hold(x^2 == 4)` and use `solve(ReleaseHold(h), x)`.
 
@@ -446,7 +448,11 @@ xs = filter(xs, c => c > 2)
 // ➔ ([3], [2, 3])
 ```
 
-A field of an object stores a snapshot in the same way, so a field can be
+A collection inside a list, a tuple, a set or a dictionary is stored in the
+same way: after `let k = 3`, `let d = {a: filter(1..oo, c => c > k)}` and
+`k = 10`, `first(d.a)` is `4`.
+
+An assignment to a field of an object stores a snapshot too, so a field can be
 computed from its own elements:
 
 ```epsil
@@ -470,6 +476,19 @@ let big = filter(1..oo, c => c > k)
 k = 10
 first(big)
 // ➔ 4
+```
+
+The variable that the statement initializes has no value yet, so an element
+that reads it is the error `read-before-initialization`, for a short
+collection as for one with no last element. In a collection with no last
+element, this includes a read in a function that is itself an element. Define
+a recursive sequence with a function:
+
+```epsil
+function fib(n) { if n < 3 { 1 } else { fib(n - 1) + fib(n - 2) } }
+let fibs = map(fib, 1..oo)
+fibs[6]
+// ➔ 8
 ```
 
 A function that a `let` gives a name is a variable too, and is saved with the
@@ -505,8 +524,8 @@ A lazy collection that is not assigned (an argument, an operand) still reads
 program state **at materialization time**, like a generator in Python.
 
 A finite lazy collection **with an effect** is listed when it is assigned
-and when it is passed to a function of the program or to `print`, which
-writes its elements. It has an effect when
+and when it is passed to a function of the program, to `print`, which
+writes its elements, or to `dedup`, which compares them. It has an effect when
 its function assigns a variable outside itself, prints, draws a random
 number, or calls a function that does; here a named function counts. Its
 effects happen once, in the order of the elements, at the statement or at

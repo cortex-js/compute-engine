@@ -847,6 +847,9 @@ export function prepareDocument(
         () => MathJsonExpression | { failure: string | Expression }
       >();
       const parsed = new Map<string, MathJsonExpression>();
+      // The LaTeX of the body of each definition row, by row ID. A row whose
+      // body the host gave as JSON has none.
+      const bodyTexts = new Map<string, string>();
       const rawRows = new Map<string, MathJsonExpression>();
       const unparsedEntries: DraftRow[] = [];
       const bodies = new Map<string, ReturnType<typeof ce.box>>();
@@ -990,6 +993,7 @@ export function prepareDocument(
             if (initial !== undefined) {
               recognized = initial;
               params = initial.head.params;
+              bodyTexts.set(row.id, proposed.body);
               cursors.set(row.id, () => {
                 active = true;
                 const body = state.finish(
@@ -1019,6 +1023,7 @@ export function prepareDocument(
             recognized = fallback;
             const body = fallback.body ?? proposed.body;
             sources.set(row.id, body);
+            if (fallback.bodyJson === undefined) bodyTexts.set(row.id, body);
             // Without an entry from the host, the row's own parse is its
             // entry, made once the document is prepared.
             if (fallback.rawEntry !== undefined)
@@ -1108,14 +1113,74 @@ export function prepareDocument(
           ...(writableSlots ?? []),
           ...fieldAxes,
         ]),
-        callables: new Set(
+        functions: new Set(
           [...declarations]
             .filter(([, item]) => item.row.role === 'function')
             .map(([name]) => name)
         ),
       };
-      function rawReferences(expression: MathJsonExpression) {
-        return draftReferences(ce.box(expression, { form: 'raw' }), names);
+      const functionRows = new Map<string, boolean>();
+      /** Does the row that declares `name` hold a function: a function row, or
+       * a value row whose stated type is a function type or whose body is a
+       * function literal or the name of a function? A call of any other value
+       * row (`D(x^2, x)` with `D = 5`) calls the library operator of that
+       * name. */
+      function holdsFunction(name: string): boolean {
+        const known = functionRows.get(name);
+        if (known !== undefined) return known;
+        const { row } = declarations.get(name)!;
+        // Value rows that only name each other (`D = G`, `G = D`) are an
+        // initialization cycle. A row that calls one depends on it, so that it
+        // is rejected too in either order of the rows.
+        functionRows.set(name, true);
+        const result =
+          row.role === 'function' ||
+          (row.valueType !== undefined &&
+            !statedTypeErrors.has(row.id) &&
+            ce.type(row.valueType).matches('function')) ||
+          isFunctionBody(bodyForm(row));
+        functionRows.set(name, result);
+        return result;
+      }
+      function isFunctionBody(body: MathJsonExpression | null): boolean {
+        while (operator(body) === 'Delimiter') body = operands(body)[0] ?? null;
+        if (operator(body) === 'Function') return true;
+        const name = symbol(body);
+        if (name === null) return false;
+        if (declarations.has(name)) return holdsFunction(name);
+        const def = ce.lookupDefinition(name);
+        if (def === undefined) return false;
+        return 'operator' in def || def.value.type.matches('function');
+      }
+      /** The body of the value row `row`, read only for its form. The walk of
+       * another row asks for it, so it must not prepare a row: the LaTeX body
+       * is parsed without `_prepareIndexedBase`, and `readRow()` parses and
+       * lowers it again when the row itself is prepared. */
+      function bodyForm(row: DraftRow): MathJsonExpression | null {
+        const text = bodyTexts.get(row.id);
+        if (text === undefined || text.trim() === '')
+          return parsed.get(row.id) ?? null;
+        const { _prepareIndexedBase, ...options } = rowOptions(
+          row,
+          () => true,
+          () => []
+        );
+        const body = latex.parse(text, options);
+        if (body === null) return null;
+        const raw = syntax.normalize(body);
+        return syntax.lowerBody?.(raw, row) ?? raw;
+      }
+      /** The names that `expression` reads. `own` is the value row whose body
+       * it is: the row has no value yet there, so a call of its name is a call
+       * of the library operator (`D = D(x^2, x)`). */
+      function rawReferences(expression: MathJsonExpression, own?: string) {
+        return draftReferences(ce.box(expression, { form: 'raw' }), {
+          values: names.values,
+          callables: {
+            has: (name) =>
+              name !== own && declarations.has(name) && holdsFunction(name),
+          },
+        });
       }
 
       function formals(
@@ -1193,7 +1258,10 @@ export function prepareDocument(
           const rhs = readRow(row, head.params);
           const expression: MathJsonExpression =
             row.role === 'function' ? ['Function', rhs, ...head.params] : rhs;
-          const refs = rawReferences(expression);
+          const refs = rawReferences(
+            expression,
+            row.role === 'value' ? name : undefined
+          );
           if (row.role === 'value' && syntax.ownValueSubscripts !== undefined) {
             const prefix = name + '_';
             for (const reference of refs) {
@@ -1891,7 +1959,7 @@ export function prepareDocument(
       for (const row of rows) {
         if (row.role !== 'formula') continue;
         const refs = rowReferences.get(row.id)!;
-        const readsCallable = refs.some((ref) => names.callables.has(ref));
+        const readsCallable = refs.some((ref) => names.functions.has(ref));
         if (
           !readsCallable &&
           (validFormulaRows === undefined ||

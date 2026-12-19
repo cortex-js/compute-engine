@@ -39,6 +39,7 @@ import {
   realPolynomialRoots,
 } from '../numerics/polynomial-roots.js';
 import { halfTurnAngle } from './trigonometry.js';
+import { noteUninitializedRead } from './uninitialized-read.js';
 import { parseType } from '../../common/type/parse.js';
 
 // The two types `isRealWhereNumber` tests a root against, parsed once when
@@ -7363,7 +7364,10 @@ function validateRoots(
     // Evaluate the expression at the root
     const value = expr.subs({ [x]: probe }).canonical.evaluate();
     if (value === null) return false;
-    if (!value.isValid) return false;
+    if (!value.isValid) {
+      noteUninitializedRead(value, { [x]: probe });
+      return false;
+    }
     if (value.isNaN) return false;
     if (value.has(x)) {
       if (stats) stats.undecided = true;
@@ -7620,7 +7624,7 @@ function isExactTree(e: Expression): boolean {
  * `inexact` is `true` when the equation holds a float. Then for an
  * `integer` or `rational` type, `stats.undecided` is set, see below.
  */
-function filterRootsByType(
+export function filterRootsByType(
   ce: ComputeEngine,
   x: string,
   roots: ReadonlyArray<Expression>,

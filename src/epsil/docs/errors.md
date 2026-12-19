@@ -152,7 +152,7 @@ The message gives the reason:
 - A symbol that names a variable (`k = n`, `k = weights`), or that is not declared and is not listed by a `symbol<…>` parameter type, is refused: a default is a constant, and such a symbol would be read when the call runs. Write a constant, or pass the argument.
 - A default that names a parameter of the same list (`(x, k = x) => …`) is refused.
 - A function with a rest parameter (`(x, k = 2, ...rest) => …`) has no defaults: drop the default or the rest parameter.
-- `Nothing` and `Missing` are refused: `Nothing` is the value of an empty block, not an argument value, and `Missing` is a result only, not a value that a call supplies.
+- `Nothing` and `Missing` are refused: `Nothing` is the value of an empty block, not an argument value, and `Missing` is a result only, not a value that a call supplies. Write a constant that the body can test (`f(n: integer, start: list = []) = [n] if start == [] else start`), or define a second function without the parameter (`run(n)` and `runFrom(n, start)`).
 - A `bind` parameter of a `hold` definition cannot have a default: it names a variable that the caller writes.
 - A default beside a literal parameter (`function f(0, k = 2)`) is refused: a literal parameter makes the definition a clause of a multi-clause function, and a default in a multi-clause function is not supported yet, because the clause that receives a call is not always known when the call is completed with the default. For the same reason, adding a second clause to a function with a default (or a clause with a default to a function that has several) is refused when the definition runs.
 

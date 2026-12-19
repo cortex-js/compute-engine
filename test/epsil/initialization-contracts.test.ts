@@ -459,3 +459,169 @@ describe('matrix initialization and forward calls', () => {
     }
   });
 });
+
+describe('CE-3451: an equation that reads a variable with no value', () => {
+  test.each([
+    // The witness programs.
+    ['let a: real\nsolve(u == a, u)', 'a'],
+    ['let a: real\nsolve(a*u == 1, u)', 'a'],
+    ['let a: real\nsolve(u^2 == a, u)', 'a'],
+    ['let a: complex\nsolve(u == a, u)', 'a'],
+    ['let a: complex\nsolve(a*u == 1, u)', 'a'],
+    ['let a: complex\nsolve(u^2 == a, u)', 'a'],
+    ['let a: real\nsolve([u + v == a, u - v == 1], [u, v])', 'a'],
+    ['let a: real\nNSolve(u == a, u)', 'a'],
+    ['let a: real\nsolve(u^2 < a, u)', 'a'],
+    ['let a: real\nSolve(u^2 == 4, Element(u, 0..a))', 'a'],
+    ['let a: real\nSolve(u == 4, Element(u, RealNumbers, u < a))', 'a'],
+    ['let a: real\nlet u = 5\nsolve(a*u == 1, u)', 'a'],
+    ['let f: (real) -> real\nsolve(u == f(2), u)', 'f'],
+    ['let f: (real) -> real\nsolve(f(u) == 1, u)', 'f'],
+    ['let a: real\nfunction g(k) { k*a }\nsolve(u == g(1), u)', 'a'],
+    [
+      'let a: real\nfunction g(k) { if k > 3 { a } else { g(k + 1) } }\nsolve(u == g(1), u)',
+      'a',
+    ],
+    ['function f(k) { let a: real; solve(u == a*k, u) }\nf(2)', 'a'],
+    // A condition that reads the variable in a function body.
+    [
+      'let a: real\nfunction g(k) { k < a }\nSolve(u == 1, Element(u, RealNumbers, g(u)))',
+      'a',
+    ],
+    // The caller has a parameter or a local with the name of the variable.
+    [
+      'let a: real\nfunction g(k) { let t = a; t*k }\nfunction h(a) { solve(u == g(1), u) }\nh(3)',
+      'a',
+    ],
+    [
+      'let a: real\nfunction g(k) { if k > 3 { a } else { g(k + 1) } }\nfunction h(z) { let a = 7; solve(u == g(1), u) }\nh(1)',
+      'a',
+    ],
+    // The branch runs at the candidate 4.
+    [
+      'let a: real\nSolve((if u > 3 { a } else { u }) == 2, Element(u, 1..5))',
+      'a',
+    ],
+    ['let a: real\nsolve(sum(k*a, k, 1, 3) == u, u)', 'a'],
+    ['let a: real\nsolve(u == 1 || u == a, u)', 'a'],
+    // Systems: no candidate is tested.
+    ['let a: real\nsolve(u + v == a and u - v == 1, [u, v])', 'a'],
+    [
+      'let a: real\nfunction g(k) { let t = a; t*k }\nfunction h(a) { solve([u + v == g(1), u - v == 1], [u, v]) }\nh(3)',
+      'a',
+    ],
+    ['let a: real\nSolve(u == 2 and u == a, Element(u, 1..3))', 'a'],
+    ['let a: real\nSolve([u == 4, Element(u, 0..a)], u)', 'a'],
+  ])('%s', async (source, name) => {
+    for (const execute of [executeEpsil, executeEpsilAsync]) {
+      const { value } = await execute(new ComputeEngine(), source);
+      if (!isFunction(value, 'Error'))
+        throw new Error(`Expected an Error, got ${value}`);
+      expect(value.op1.json).toEqual([
+        'ErrorCode',
+        "'read-before-initialization'",
+        `'${name}'`,
+      ]);
+    }
+  });
+
+  test.each([
+    ['an assigned variable', 'let a: real\na = 3\nsolve(u == a, u)', '[a]'],
+    ['the unknown', 'let u: real\nsolve(u^2 == 4, u)', '[2,-2]'],
+    ['an unknown that is not written', 'let a: real\nsolve(a == 2)', '[2]'],
+    ['a name with no declaration', 'solve(u == a, u)', '[a]'],
+    [
+      'the index of a sum',
+      'let a: real\nsolve(u == sum(a*a, (a, 1, 3)), u)',
+      '[14]',
+    ],
+    [
+      'a branch that does not run',
+      'let a: real\nfunction g(k) { if k > 3 { a } else { k } }\nsolve(u == g(1), u)',
+      '[1]',
+    ],
+    [
+      'a branch that no candidate runs',
+      'let a: real\nSolve((if u > 3 { a } else { u }) == 2, Element(u, 1..3))',
+      '[2]',
+    ],
+    [
+      'a branch of a called function that no candidate runs',
+      'let a: real\nfunction g(x) { if x > 100 { a } else { x } }\nSolve(g(u) == 2, Element(u, 1..5))',
+      '[2]',
+    ],
+    [
+      'a branch of a condition that does not run at the root',
+      'let a: boolean\nSolve(u == 1, Element(u, RealNumbers, if u > 0 { True } else { a }))',
+      '[1]',
+    ],
+    [
+      'a branch beside the unknown',
+      'let a: real\nlet k = 1\nsolve((if k > 3 { a*u } else { u }) == 2, u)',
+      'Solve(If(3 < k, {a * u}, {u}) == 2, u)',
+    ],
+    [
+      'a branch that the condition of the domain excludes',
+      'let a: real\nSolve((if u > 3 { a } else { u }) == 2, Element(u, 1..5, u <= 3))',
+      '[2]',
+    ],
+    [
+      'a branch that a condition in the list excludes',
+      'let a: real\nSolve([(if u > 3 { a } else { u }) == 2, Element(u, 1..5), u <= 3], u)',
+      '[2]',
+    ],
+    [
+      'a branch that a condition excludes, with two unknowns',
+      'let a: real\nSolve((if u > 3 { a } else { u }) + v == 3, Element(u, 1..5, u <= 3), Element(v, 1..3))',
+      '[(1, 2),(2, 1)]',
+    ],
+    [
+      'a branch of a condition, where another condition excludes the tuple',
+      'let a: real\nSolve([u + v == 3, u < v], Element(u, 1..3, if u > 1 { a > 0 } else { True }), Element(v, 1..3))',
+      '[(1, 2)]',
+    ],
+    [
+      'a branch at a root that is not in the domain',
+      'let a: real\nSolve((u^2 - 4)*(if u > 0 { 1 } else { a }) == 0, Element(u, 1..5))',
+      '[2]',
+    ],
+    [
+      'an equation after one that is false for each element',
+      'let a: real\nSolve(u == 7 and u == a, Element(u, 1..3))',
+      '[]',
+    ],
+    [
+      'a local that the called function assigns',
+      'function g(k) { let t: real; t = k; t*2 }\nsolve(u == g(1), u)',
+      '[2]',
+    ],
+    [
+      'a local assigned before the call',
+      'function f(k) { let a: real; a = k; solve(u == a, u) }\nf(2)',
+      '[2]',
+    ],
+  ])('%s is not such a read', (_, source, expected) => {
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    expect(value.toString()).toBe(expected);
+  });
+
+  test('the check does not run an effect of the domain', () => {
+    const count = (equation: string) =>
+      executeEpsil(
+        new ComputeEngine(),
+        `let n = 0
+function g(k) scope { n = n + 1; 5 }
+function h(k) { let t = pi; let s = t - t; k + s }
+Solve(u == ${equation}, Element(u, 0..g(1)))
+n`
+      ).value.json;
+    expect(count('h(1)')).toEqual(count('1'));
+  });
+
+  test('a symbol that the host declares with no value stays in the root', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'real');
+    const root = ce.box(['Solve', ['Equal', 'u', 'a'], 'u']).evaluate();
+    expect(root.json).toEqual(['List', 'a']);
+  });
+});

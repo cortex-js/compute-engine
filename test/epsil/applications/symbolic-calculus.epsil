@@ -566,7 +566,7 @@ const variables = {x, y, t}
 function fromTree(t: ex) {
   match t {
     lit(c) => c
-    // workaround (CE-3360): `symbol(nm) + 1` is a type error, so a name is looked up.
+    // workaround (CE-3501): `symbol(nm)` names `nm`, not its text, so a name is looked up.
     sym(nm) => variables[nm]
     add(a, b) => fromTree(a) + fromTree(b)
     mul(a, b) => fromTree(a) * fromTree(b)

@@ -5398,11 +5398,12 @@ function randomListType(
  *   (a predicate that does not answer a boolean) or did not answer a list or
  *   a set. The failure is reported when the collection is read, as before.
  *
- * A lazy collection that is an element of a list or tuple literal
- * (`let r = [Map(h, xs)]`), or an operand of a tagged value of a nominal
+ * A lazy collection that is an element of a list, tuple or set literal
+ * (`let r = [Map(h, xs)]`), a value of a dictionary
+ * (`let r = {a: Map(h, xs)}`), or an operand of a tagged value of a nominal
  * type (`let r = row(Map(h, xs))` with `type row = tuple<list>`), is
- * replaced in the same way, at every depth of nested list and tuple literals
- * and tagged values. Without this, `h = g` after the statement
+ * replaced in the same way, at every depth of nested literals and tagged
+ * values. Without this, `h = g` after the statement
  * changed `r[1]`, while the compiled code and the same list written with
  * calls (`[[h(1), h(2)]]`) keep the values computed with the first `h`.
  * The list that a lazy collection is replaced with is walked in the same
@@ -5434,9 +5435,39 @@ function randomListType(
  * A variable of the run (a parameter of a call, a local of a block being
  * run) that the stored value still names is read when the value is stored
  * (`snapshotRunVariables`): a plain value is copied at the assignment.
+ *
+ * `target` is the operand that names the variables that the statement writes,
+ * a symbol or a tuple pattern: in a collection that stays lazy, a read of one
+ * that has no value yet is an error, as in one that is listed
+ * (`viewOverSavedValues`).
  */
-function assignedValue(ce: ComputeEngine, value: Expression): Expression {
-  return snapshotRunVariables(ce, listedAssignedValue(ce, value));
+function assignedValue(
+  ce: ComputeEngine,
+  value: Expression,
+  target?: Expression
+): Expression {
+  // Only a value that holds a lazy collection uses the targets.
+  const uninitialized = new Set<BoxedValueDefinition>();
+  if (isFunction(value) || isDictionaryNode(value)) {
+    const names = isFunction(target, 'Tuple')
+      ? tuplePatternNames(target)
+      : [sym(target)];
+    for (const name of names) {
+      const binding = name ? ce.lookupDefinition(name) : undefined;
+      if (isValueDef(binding) && isUninitialized(binding.value))
+        uninitialized.add(binding.value);
+    }
+  }
+  return snapshotRunVariables(
+    ce,
+    listedAssignedValue(ce, value, uninitialized)
+  );
+}
+
+/** Whether a read of the variable `def` is the error
+ * `read-before-initialization` now. */
+function isUninitialized(def: BoxedValueDefinition): boolean {
+  return def._requiresInitialization === true && def.storedValue === undefined;
 }
 
 // Close over reads in the deferred replacement and predicate while their
@@ -5462,25 +5493,31 @@ function constructedRule(
 function listedAssignedValue(
   ce: ComputeEngine,
   value: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>,
   memo: Map<Expression, Expression> = new Map()
 ): Expression {
-  // Only a node that the walk can change has a memo entry: a list or tuple
-  // literal or a tagged value that the walk enters, or a valid lazy
-  // collection. Every other node (a number, a symbol, a string) is returned
-  // as it is, so a large plain list does not fill the memo with its elements.
-  if (!isWalkedLiteral(value) && !(value.isValid && value.isLazyCollection))
+  // Only a node that the walk can change has a memo entry: a literal (a list,
+  // a tuple, a set, a dictionary) or a tagged value that the walk enters, or
+  // a valid lazy collection. Every other node (a number, a symbol, a string)
+  // is returned as it is, so a large plain list does not fill the memo with
+  // its elements.
+  if (
+    !isWalkedLiteral(value) &&
+    !isWalkedDictionary(value) &&
+    !(value.isValid && value.isLazyCollection)
+  )
     return value;
   const hit = memo.get(value);
   if (hit !== undefined) return hit;
-  const result = listedAssignedValueUncached(ce, value, memo);
+  const result = listedAssignedValueUncached(ce, value, uninitialized, memo);
   memo.set(value, result);
   return result;
 }
 
 /** Whether `listedAssignedValue` walks the operands of `value`: a valid
- * `List` or `Tuple` literal that is not lazy and has no numeric store, or a
- * tagged value of a nominal type (`tf([1], [2])` with
- * `type tf = tuple<…>`). A tagged value that holds only data
+ * `List`, `Tuple` or `Set` literal that is not lazy (a set-builder is) and
+ * has no numeric store, or a tagged value of a nominal type (`tf([1], [2])`
+ * with `type tf = tuple<…>`). A tagged value that holds only data
  * (`_isValueData()`, an answer that the node keeps) has no lazy part and is
  * not walked: a program that grows a tree of such values assigns it at each
  * step. */
@@ -5489,33 +5526,65 @@ function isWalkedLiteral(
 ): value is Expression & FunctionInterface {
   if (!isFunction(value) || !value.isValid || value.isLazyCollection)
     return false;
-  if (value.operator === 'List' || value.operator === 'Tuple')
+  if (
+    value.operator === 'List' ||
+    value.operator === 'Tuple' ||
+    value.operator === 'Set'
+  )
     return value._numericStore === undefined;
   return isTagConstructor(value.operatorDefinition) && !value._isValueData();
+}
+
+/** Whether `listedAssignedValue` walks the values of `value`: a valid
+ * dictionary. A dictionary is not a function node, so `isWalkedLiteral()` is
+ * false for it. */
+function isWalkedDictionary(
+  value: Expression
+): value is Expression & DictionaryInterface {
+  return isDictionaryNode(value) && value.isValid;
 }
 
 function listedAssignedValueUncached(
   ce: ComputeEngine,
   value: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>,
   memo: Map<Expression, Expression>
 ): Expression {
+  const listed = (e: Expression): Expression =>
+    listedAssignedValue(ce, e, uninitialized, memo);
   if (isWalkedLiteral(value)) {
     const ops = value.ops;
-    const next = ops.map((op) => listedAssignedValue(ce, op, memo));
+    const next = ops.map(listed);
     if (next.every((op, i) => op === ops[i])) return value;
     // The scope of the statement can declare another operator under the name
     // of the constructor of a tagged value.
     return withCallableBinding(value, () => ce.function(value.operator, next));
   }
+  if (isWalkedDictionary(value)) {
+    const values = value.values;
+    const next = values.map(listed);
+    if (next.every((v, i) => v === values[i])) return value;
+    return ce.function(
+      'Dictionary',
+      value.keys.map((key, i) =>
+        ce._fn('KeyValuePair', [ce.string(key), next[i]])
+      )
+    );
+  }
   if (!value.isValid || !value.isLazyCollection) return value;
   // A collection that has an effect is listed too, so that the effect
   // happens once, here, and not again at each read (CE-3190).
-  if (!readsVariable(ce, value) && !hasListingEffect(value)) return value;
+  if (!readsVariable(ce, value, uninitialized) && !hasListingEffect(value))
+    return value;
   // A collection that stays lazy holds the values of its variable operands
   // and of the variables that its functions read.
   let saved: SavedView | undefined;
   const save = (): SavedView =>
-    (saved ??= viewOverSavedValues(ce, withOperandValues(ce, value)));
+    (saved ??= viewOverSavedValues(
+      ce,
+      withOperandValues(ce, value),
+      uninitialized
+    ));
   const kept = () => save().view;
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
@@ -5533,14 +5602,13 @@ function listedAssignedValueUncached(
   )
     return kept();
   try {
-    const listed = ce
+    const elements = ce
       .function(isSet ? 'SetFrom' : 'ListFrom', [value])
       .evaluate();
-    if (!isFunction(listed, isSet ? 'Set' : 'List')) return kept();
+    if (!isFunction(elements, isSet ? 'Set' : 'List')) return kept();
     // An element of the list can itself be a lazy collection that reads a
-    // variable (the rows of a grid built with nested `Map`s). The walk does
-    // not enter a set.
-    return listedAssignedValue(ce, listed, memo);
+    // variable (the rows of a grid built with nested `Map`s).
+    return listed(elements);
   } catch (e) {
     // A cancellation (an abort, an iteration limit, the deadline of a
     // caller) is not an enumeration failure: it propagates, and the
@@ -5647,11 +5715,18 @@ function letFunctionLiteral(
  * view over the view of the turn before at each turn, and a walk of the
  * whole value at each turn costs the length of the list.
  */
-function readsVariable(ce: ComputeEngine, expr: Expression): boolean {
+function readsVariable(
+  ce: ComputeEngine,
+  expr: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>
+): boolean {
   const isVariable = (name: string): boolean => {
     const def = ce.lookupDefinition(name);
     if (def === undefined) return false;
-    if (isValueDef(def)) return !def.value.isConstant;
+    // The constant that the statement initializes has no value yet:
+    // `const v = map(x => x + v, 1..3)`.
+    if (isValueDef(def))
+      return !def.value.isConstant || uninitialized.has(def.value);
     return (
       (def as { _declaredByStatement?: boolean })._declaredByStatement === true
     );
@@ -7538,6 +7613,23 @@ function broadcastLiteralApplicationType(
 }
 
 installAnonymousCalleeDerivation(anonymousApplicationType);
+
+/**
+ * The name that `Symbol` makes from its operands: the text of each string,
+ * the digits of each integer and the name of each symbol, joined. Any other
+ * operand adds nothing.
+ */
+function symbolNameOf(ops: ReadonlyArray<Expression>): string {
+  return ops
+    .map(
+      (x) =>
+        sym(x) ??
+        (isString(x) ? x.string : undefined) ??
+        asSmallInteger(x)?.toString() ??
+        ''
+    )
+    .join('');
+}
 
 export const CORE_LIBRARY: SymbolDefinitions[] = [
   {
@@ -13731,7 +13823,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
-      // Arity is all the handler reads.
+      // Arity is all the handler reads. The canonical form of a call with a
+      // written-out name is the symbol itself, so this types the other calls.
       type: (args, context) => {
         if (args.length === 0)
           return BoxedType.forResult('nothing', context.engine._typeResolver);
@@ -13740,7 +13833,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return ce.Nothing;
 
-        // Do not canonicalized any symbol, i.e.
+        // A name written out with strings and integers is known here, so the
+        // call is the symbol. If the call stayed, the operators that look for
+        // a variable by its name (`D`, `Integrate`) and the inlining of a
+        // function body would read it as a constant: the name is in a string.
+        if (ops.every((x) => isString(x) || asSmallInteger(x) !== null))
+          return ce.symbol(symbolNameOf(ops));
+
+        // Do not canonicalize any symbol, i.e.
         // ["Symbol", "x"] should not cause the symbol "x" to be
         // declared in the current context.
         return ce._fn(
@@ -13750,18 +13850,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, { engine: ce }) => {
         console.assert(ops.length > 0);
-        const arg = ops
-          .map(
-            (x) =>
-              sym(x) ??
-              (isString(x) ? x.string : undefined) ??
-              asSmallInteger(x)?.toString() ??
-              ''
-          )
-          .join('');
-
-        // We canonicalize the symbol in the current
-        // context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
+        // This is the route of a name given by a symbol or by a list: a
+        // written-out name is resolved at canonicalization, in the scope
+        // where the call is written. Here, we canonicalize the symbol in the
+        // current context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
         // let x = 5;
         // f := () => x
         // {
@@ -13776,7 +13868,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
-        return ce.symbol(arg);
+        return ce.symbol(symbolNameOf(ops));
       },
     },
 
@@ -18186,7 +18278,7 @@ function* assignSteps(
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    const val = assignedValue(ce, yield op2);
+    const val = assignedValue(ce, yield op2, op1);
     const err = bindTuplePattern(
       ce,
       op1,
@@ -18404,7 +18496,7 @@ function* assignSteps(
   const val =
     (isString(op2)
       ? narrowDeclaredCharacter(ce, declaredTypeOfSymbol(ce, symbolName), op2)
-      : undefined) ?? assignedValue(ce, yield op2);
+      : undefined) ?? assignedValue(ce, yield op2, symbol);
   // A property write in VALUE position — `x = ProtocolProperty(P, "n",
   // p, v)`, which a hand-built expression can spell — that was REFUSED
   // (a readonly property, a non-object receiver, a missing
@@ -18885,7 +18977,7 @@ function* declareValueSteps(
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
-      (hasValue ? assignedValue(ce, yield valueSource!) : undefined);
+      (hasValue ? assignedValue(ce, yield valueSource!, ops[0]) : undefined);
     if (
       value !== undefined &&
       isNumber(value) &&

@@ -1284,8 +1284,12 @@ first three in `_invalidValue()`,
     (`Element(0, Map(h, Range(1, +oo)))` stays unevaluated). A `List` or
     `Set` literal is read in full. A lazy view is read at most
     `maxCollectionSize` elements, and a read that stops there leaves the
-    answer undecided, since a failed element can come later. A set
-    operation over several operands gives a definite error that it finds
+    answer undecided, since a failed element can come later. `Dedup` does
+    not check a lazy source that has an effect and is not listed (it can
+    have more than `maxCollectionSize` elements, or its length has no known
+    bound), because the check would run the effects one more time: a failed
+    cell is then an element of the view.
+    A set operation over several operands gives a definite error that it finds
     in any operand, also when the walk of another operand stopped early.
     The `contains` handler of a valid view decides alone when it declines:
     `Filter` declines when its predicate gives an error for the searched

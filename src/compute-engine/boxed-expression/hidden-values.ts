@@ -44,10 +44,24 @@ export function inFormulaCaller<T>(run: () => T): T {
   if (!hidden.some((shield) => shield.formula)) return run();
   const outer = hidden.splice(0);
   hidden.push(...outer.filter((shield) => !shield.formula));
+  enclosingFormulas.push(outer);
   try {
     return run();
   } finally {
+    enclosingFormulas.pop();
     hidden.length = 0;
     hidden.push(...outer);
   }
+}
+
+/** The shields that the running calls of `inFormulaCaller()` set aside. */
+const enclosingFormulas: ReadonlyArray<Shield>[] = [];
+
+/** True when `def` is a coefficient of an enclosing formula that is being
+ * computed: its value is visible to a nested binder, but the result of that
+ * binder is a part of the formula, where the coefficient stays a symbol. */
+export function isEnclosingCoefficient(def: object): boolean {
+  return enclosingFormulas.some((shields) =>
+    shields.some((shield) => shield.formula && shield.defs.includes(def))
+  );
 }

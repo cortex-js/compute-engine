@@ -256,6 +256,170 @@ describe('CE-3225: an integral is compared by its exact value', () => {
   });
 });
 
+describe('CE-3413: two values that rounding separates are compared exactly', () => {
+  const engineWithThird = () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', ce.box(['Rational', 1, 3]));
+    return ce;
+  };
+
+  test('the witness: a finite sum and its exact value', () => {
+    const ce = new ComputeEngine();
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    const v = ce.parse('\\frac{1-3^{-40}}{2}');
+    expect(S.isEqual(v)).toBe(true);
+    expect(S.isLess(v)).toBe(false);
+  });
+
+  const If3y: MathJsonExpression = ['If', 'True', ['Multiply', 3, 'y'], 0];
+  const EQUAL: [string, string | MathJsonExpression, string][] = [
+    ['a sum', '\\sum_{n=1}^{40} 3^{-n}', '\\frac{1-3^{-40}}{2}'],
+    ['a sum of large terms', '\\sum_{n=1}^{80} 3^n', '\\frac{3^{81}-3}{2}'],
+    ['a product', '\\prod_{n=2}^{40}(1-\\frac1n)', '\\frac1{40}'],
+    ['a sum of symbols', '\\sum_{n=1}^{3} y', '1'],
+    ['an exact constant times a symbol', 'y\\ln 6', '\\frac{\\ln 6}{3}'],
+    ['a conditional', If3y, '1'],
+  ];
+  test.each(EQUAL)('%s, in each comparison method', (_name, x, y) => {
+    for (const precision of [15, 21, 50]) {
+      const ce = engineWithThird();
+      ce.precision = precision;
+      const a = typeof x === 'string' ? ce.parse(x) : ce.box(x);
+      const b = ce.parse(y);
+      for (const [p, q] of [
+        [a, b],
+        [b, a],
+      ]) {
+        expect(p.isEqual(q)).toBe(true);
+        expect(p.isIdenticallyEqual(q)).toBe(true);
+        expect(p.isLess(q)).toBe(false);
+        expect(p.isGreater(q)).toBe(false);
+        expect(p.isLessEqual(q)).toBe(true);
+        expect(p.isGreaterEqual(q)).toBe(true);
+      }
+    }
+  });
+
+  test('a complex value', () => {
+    const ce = engineWithThird();
+    const z = ce.parse('y(3+3i)');
+    expect(z.isEqual(ce.parse('1+i'))).toBe(true);
+    expect(ce.parse('1+i').isEqual(z)).toBe(true);
+    expect(z.isEqual(ce.parse('1+2i'))).toBe(false);
+    expect(z.isEqual(ce.parse('1+i+10^{-15}i'))).toBe(false);
+    expect(z.isEqual(ce.parse('1+i+10^{-30}'))).toBe(false);
+    expect(z.isLessEqual(ce.parse('1+i+10^{-30}'))).toBeUndefined();
+  });
+
+  test('a constant with no error bound is not compared within the tolerance', () => {
+    const ce = engineWithThird();
+    const W: MathJsonExpression = ['LambertW', 1];
+    const a = ce.box(['Multiply', 'y', W]);
+    const third = ce.box(['Divide', W, 3]);
+    const near = ce.box(['Add', ['Divide', W, 3], ['Power', 10, -15]]);
+    expect(a.isEqual(third)).toBe(true);
+    expect(a.isLess(third)).toBe(false);
+    expect(a.isEqual(near)).toBe(false);
+    expect(a.isLess(near)).toBe(true);
+  });
+
+  test('a function that makes such a comparison, inside another one', () => {
+    const ce = new ComputeEngine();
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    const v = ce.parse('\\frac{1-3^{-40}}{2}');
+    ce.declare('one', {
+      signature: '(integer) -> number',
+      evaluate: (_ops, { engine }) => engine.number(S.isEqual(v) ? 1 : 0),
+    });
+    const T = ce.parse('\\sum_{n=1}^{3} \\mathrm{one}(n)');
+    expect(T.isEqual(3)).toBe(true);
+    expect(T.isLess(3)).toBe(false);
+  });
+
+  test('a function that compares the call that it evaluates', () => {
+    const ce = new ComputeEngine();
+    let depth = 0;
+    let deepest = 0;
+    const T = () => ce.parse('\\sum_{n=1}^{3} \\mathrm{self}(n)');
+    ce.declare('self', {
+      signature: '(integer) -> number',
+      evaluate: (_ops, { numericApproximation, engine }) => {
+        depth += 1;
+        deepest = Math.max(deepest, depth);
+        if (depth > 50) throw new Error('recursion with no end');
+        if (!numericApproximation) T().isEqual(1);
+        depth -= 1;
+        return engine.box(['Rational', 1, 3]);
+      },
+    });
+    expect(T().isEqual(1)).toBe(true);
+    expect(deepest).toBeLessThan(10);
+  });
+
+  test('two different values closer than the rounding', () => {
+    const ce = engineWithThird();
+    for (const [x, y] of [
+      ['\\sum_{n=1}^{40} 3^{-n}', '\\frac{1-3^{-40}}{2}+10^{-30}'],
+      ['y\\ln 6', '\\frac{\\ln 6}{3}+10^{-30}'],
+    ]) {
+      const a = ce.parse(x);
+      const b = ce.parse(y);
+      expect(a.isEqual(b)).toBe(false);
+      expect(a.isLess(b)).toBe(true);
+      expect(b.isGreater(a)).toBe(true);
+      expect(a.isGreaterEqual(b)).toBe(false);
+    }
+  });
+
+  test('a sum in a tuple, in a list and in a set', () => {
+    const ce = new ComputeEngine();
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    const v = ce.parse('\\frac{1-3^{-40}}{2}');
+    const near = ce.parse('\\frac{1-3^{-40}}{2}+10^{-30}');
+    for (const head of ['Tuple', 'List', 'Set']) {
+      const a = ce.box([head, S, 2]);
+      expect(a.isEqual(ce.box([head, v, 2]))).toBe(true);
+      expect(ce.box([head, v, 2]).isEqual(a)).toBe(true);
+      expect(a.isEqual(ce.box([head, near, 2]))).toBe(false);
+    }
+  });
+
+  test('the difference of a sum and its exact value is 0', () => {
+    const ce = new ComputeEngine();
+    const d = ce.parse('\\sum_{n=1}^{40} 3^{-n} - \\frac{1-3^{-40}}{2}');
+    expect(d.isEqual(0)).toBe(true);
+    expect(d.isLess(0)).toBe(false);
+  });
+
+  test('a value outside the sum for the name of its index', () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', 0.5);
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    expect(S.isEqual(ce.parse('\\frac{1-3^{-40}}{2}'))).toBe(true);
+  });
+
+  test('only two close values are evaluated exactly', () => {
+    const ce = new ComputeEngine();
+    let exactCalls = 0;
+    ce.declare('third', {
+      signature: '(integer) -> number',
+      evaluate: (_ops, { numericApproximation, engine }) => {
+        if (!numericApproximation) exactCalls += 1;
+        const value = engine.box(['Rational', 1, 3]);
+        return numericApproximation ? value.N() : value;
+      },
+    });
+    const S = ce.parse('\\sum_{n=1}^{3} \\mathrm{third}(n)');
+    exactCalls = 0;
+    expect(S.isEqual(2)).toBe(false);
+    expect(S.isLess(2)).toBe(true);
+    expect(S.isLess(S)).toBe(false);
+    expect(exactCalls).toBe(0);
+    expect(S.isEqual(1)).toBe(true);
+    expect(exactCalls).toBeGreaterThan(0);
+  });
+});
+
 describe('CE-3421: two points are compared by their exact coordinates', () => {
   const threeY: MathJsonExpression = ['Multiply', 3, 'y'];
   const engineWithThird = () => {

@@ -201,6 +201,9 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
   const SYMBOL =
     'a default value is a constant: write a number, a string, a boolean, `[]`, `{}`, a constant (a library constant or a symbol declared constant) or a symbol that the parameter type lists, or pass the argument';
 
+  const NO_ABSENT =
+    'is not a default value; write a constant such as `0` or `[]`, or define a second function without this parameter';
+
   test.each([
     ['an expression', '(x, k = x + 1) => x'],
     ['a list with elements', '(x, k = [1]) => x'],
@@ -224,20 +227,52 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
 
   test('`Nothing` is not a default', () => {
     expect(parseDiagnostics('(x, k = Nothing) => x')).toEqual([
-      [
-        'default-value-invalid',
-        '`Nothing` is not a default value; leave the parameter optional instead',
-      ],
+      ['default-value-invalid', `\`Nothing\` ${NO_ABSENT}`],
     ]);
   });
 
   test('`Missing` is not a default', () => {
     expect(parseDiagnostics(`(x, k = Missing) => x`)).toEqual([
-      [
-        'default-value-invalid',
-        '`Missing` is not a default value; leave the parameter optional instead',
-      ],
+      ['default-value-invalid', `\`Missing\` ${NO_ABSENT}`],
     ]);
+  });
+
+  // The engine refuses the lowercase names, after name resolution. Epsil has
+  // no optional parameter without a default, so the message names forms that a
+  // program can write (CE-3402).
+  test('`missing` and `nothing` are not defaults', () => {
+    for (const [source, name] of [
+      [
+        'f(n: integer, start: list = missing) = [n] if isMissing(start) else start',
+        'Missing',
+      ],
+      [
+        'f(n: integer, start: list = nothing) = [n] if isMissing(start) else start',
+        'Nothing',
+      ],
+    ]) {
+      expect(run(source).diagnostics).toEqual([
+        [
+          'static-type-error',
+          expect.stringContaining(`\`${name}\` ${NO_ABSENT}`),
+          expect.any(String),
+          'expected-a-literal-default',
+        ],
+      ]);
+    }
+  });
+
+  test('the forms that the message for `missing` names are accepted', () => {
+    expect(
+      value(
+        'f(n: integer, start: list = []) = [n] if start == [] else start\n[f(2), f(2, [5])]'
+      )
+    ).toEqual(['List', ['List', 2], ['List', 5]]);
+    expect(
+      value(
+        'run(n: integer) = [n]\nrunFrom(n: integer, start: list) = start\n[run(2), runFrom(2, [5])]'
+      )
+    ).toEqual(['List', ['List', 2], ['List', 5]]);
   });
 
   // The parser cannot see scopes or the library, so it accepts a symbol

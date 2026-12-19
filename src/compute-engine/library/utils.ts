@@ -89,7 +89,11 @@ import {
   enumerationDeclinedAfterWalk,
 } from './collections.js';
 import { orderIndependentSource } from './order-wrappers.js';
-import { extractFiniteDomainWithReason } from './logic-analysis.js';
+import {
+  extractFiniteDomainWithReason,
+  isPairList,
+  readDomainsByElements,
+} from './logic-analysis.js';
 import {
   canonicalValueOperand,
   isUntypedAtCollectionSlot,
@@ -5447,6 +5451,15 @@ export function substituteBinderValues(
         });
       }
       if (shadowed?.has(name)) return undefined;
+      // Where the variable was the domain of an `Element` clause, its value is
+      // read by its elements, not as a written range (`substituteElement()`).
+      const read = readDomainsByElements(
+        app,
+        ops,
+        (before, after) =>
+          isSymbol(before) && after !== before && isPairList(after)
+      );
+      if (read !== undefined) return read;
       const value = calledValue(app);
       if (value === undefined) return undefined;
       return ce.function('Apply', [value, ...ops], {

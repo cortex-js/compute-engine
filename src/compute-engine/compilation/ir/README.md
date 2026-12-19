@@ -5071,9 +5071,10 @@ tuple, the discharges of `absent()`.
 - **Making a record.** The constructor of a nominal tuple type that
   `type P = tuple<…>` declares (`recordConstructor()`; not a parameterized or an
   alias type, not a variant of a sum declared with `|`, whose tag is a value at
-  run time): each operand is lowered for the declared type of its field, and an
-  operand whose static type does not prove that type declines (R5), as does a
-  `Match` with a case that has no static type (CE-1731). Where the declared type
+  run time). Each operand must prove the declared type of its field. When
+  its static type leaves the shape open, `loweredTypeOf()` fills in the
+  shape from the lowered operand, as for a local. A `Match` with a case
+  that has no static type can still decline (CE-1731). Where the declared type
   settles an IR type (`real`, `string`, `color`,
   `tuple<real, real, real, real, real, real>`), the field has it (an integer
   operand of a real field is read as is); where it gives no single shape (`any`,

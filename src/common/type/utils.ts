@@ -1591,7 +1591,8 @@ export function blockLocalTypeMayHoldList(
  * The descriptor twin of `isTopTypedBlockLocal` (`collection-utils.ts`):
  * whether the structure node of an operand of type `t` is a local that can
  * hold a list that its type does not show. This is a `Block` local
- * (`local`) whose type `blockLocalTypeMayHoldList()` accepts, or a parameter
+ * (`local`) or iteration variable (`settledLocal`) whose type
+ * `blockLocalTypeMayHoldList()` accepts, or a parameter
  * that the body of its function literal assigns (`assignedParameter`), of
  * type `unknown`.
  */
@@ -1607,7 +1608,7 @@ export function localStructureMayHoldList(
   t: Readonly<Type>
 ): boolean {
   if (node?.kind !== 'symbol') return false;
-  if (node.local === true)
+  if (node.local === true || node.settledLocal)
     return blockLocalTypeMayHoldList(t, node.settledLocal === true);
   return node.assignedParameter === true && resolveTypeAlias(t) === 'unknown';
 }

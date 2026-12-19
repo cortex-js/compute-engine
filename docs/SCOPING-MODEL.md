@@ -290,7 +290,10 @@ its own activation, so with
 `d = 3`. An assignment saves with the collection the values of the variables
 that its callback reads (`viewOverSavedValues()`, `function-utils.ts`): with
 `let d = 3`, `let t = map(x => x + d, 1..oo)` and `d = 5`, `take(t, 2)` gives
-`[4, 5]`. A finite lazy collection that reads a variable is listed when it is
+`[4, 5]`. A variable that the assignment itself gives its first value has no
+value to save: in `let v = map(x => x + v, 1..oo)`, the callback gets a symbol
+`v` that never has a value, so `v[1]` is the error
+`read-before-initialization`, as over `1..3`. A finite lazy collection that reads a variable is listed when it is
 assigned (`listedAssignedValue()`, `library/core.ts`), unless its source has
 more than `ce.maxCollectionSize` elements and the saved values decide every
 element: with `let k = 3`, `let t = map(x => x + k, 1..4)` and `k = 10`, `t` is

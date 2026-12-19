@@ -151,6 +151,12 @@ A default fills an argument that the call leaves out, and nothing else: an
 argument that the call supplies is passed to the body as it is, also when it
 is `missing` or `NaN`. Write `f(x ?? 2)` to replace an absent argument.
 
+`missing` and `nothing` are not default values. For a parameter that a call
+can leave out, write a constant that the body can test: with
+`f(n: integer, start: list = []) = [n] if start == [] else start`, `f(2)` is
+`[2]` and `f(2, [5])` is `[5]`. When the constant is also a useful argument,
+define a second function without the parameter.
+
 Any other default is the diagnostic `default-value-invalid`, and so is a
 default that names a parameter of the same list (`(x, k = x) => …`), a
 default that is `Nothing`, and a default on a function with a rest

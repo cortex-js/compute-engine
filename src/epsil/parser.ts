@@ -12117,7 +12117,7 @@ function lowerParameterDefault(
     // the parameter), so they are still refused, with the engine's code.
     if (name === 'Nothing' || name === 'Missing')
       return {
-        reason: `\`${name}\` is not a default value; leave the parameter optional instead`,
+        reason: `\`${name}\` is not a default value; write a constant such as \`0\` or \`[]\`, or define a second function without this parameter`,
       };
     if (names.has(name))
       return { reason: 'a default value cannot name a parameter' };

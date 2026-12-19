@@ -411,6 +411,78 @@ describe('a lazy collection that stays lazy holds the values of its variables', 
   });
 });
 
+// A lazy collection that a dictionary or a set holds is stored as one that a
+// list holds is (CE-3425).
+describe('a lazy collection in a dictionary or a set', () => {
+  test.each([
+    [
+      'the value of a key, and the same collection in a list',
+      'let k = 3\nlet d = {a: filter(1..oo, c => c > k)}\nlet l = [filter(1..oo, c => c > k)]\nk = 5\n(first(d.a), first(l[1]))',
+      '(4, 4)',
+    ],
+    [
+      'a map',
+      'let k = 3\nlet d = {a: map(c => c + k, 1..oo)}\nk = 5\nfirst(d.a)',
+      '4',
+    ],
+    [
+      'a source longer than the materialization cap',
+      'let k = 3\nlet d = {a: map(c => c + k, 1..20_000)}\nk = 5\n(d.a[2], length(d.a))',
+      '(5, 20000)',
+    ],
+    [
+      'a list in a dictionary in a dictionary',
+      'let k = 3\nlet d = {a: {b: [filter(1..oo, c => c > k)]}}\nk = 5\nfirst(d.a.b[1])',
+      '4',
+    ],
+    [
+      'a dictionary in a list',
+      'let k = 3\nlet l = [{b: filter(1..oo, c => c > k)}]\nk = 5\nfirst(l[1].b)',
+      '4',
+    ],
+    [
+      'the write of an entry',
+      'let k = 3\nlet d: dictionary<any> = {a: 1}\nd["b"] = filter(1..oo, c => c > k)\nk = 5\n(d["a"], first(d["b"]))',
+      '(1, 4)',
+    ],
+    [
+      'a field of an object',
+      'type T = object{f: any}\nlet k = 3\nlet o = T(f: 1)\no.f = {a: filter(1..oo, c => c > k)}\nk = 5\nfirst(o.f.a)',
+      '4',
+    ],
+    [
+      'a local that the function assigns later',
+      'function f() { let m = 3; let d = {a: filter(1..oo, c => c > m)}; m = 9; d }\nfirst(f().a)',
+      '4',
+    ],
+    [
+      'an element of a set',
+      'let k = 3\nlet s = set(filter(1..oo, c => c > k))\nk = 5\n[first(x) for x in s]',
+      '[4]',
+    ],
+  ])('%s', (_label, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // The other entries and the order of the keys do not change.
+  test('the other entries are kept', () => {
+    expect(
+      run(
+        'let k = 3\nlet d = {z: 1, a: filter(1..oo, c => c > k), "first name": "x"}\nk = 5\n(keys(d), d.z, d["first name"])'
+      )
+    ).toBe('(["z","a","first name"], 1, "x")');
+  });
+
+  // Two names of one value stay one object when nothing in it is replaced.
+  test('a dictionary of plain values is stored as it is', () => {
+    const ce = new ComputeEngine();
+    const d = ce.box({ dict: { a: 1, b: { dict: { c: [1, 2] } } } } as any);
+    const value = d.evaluate();
+    ce.box(['Assign', 'd', value]).evaluate();
+    expect(ce.box('d').evaluate()).toBe(value);
+  });
+});
+
 // The same program over a short source (listed), over a source longer than
 // `ce.maxCollectionSize` and over an infinite source (both lazy) gives the same
 // elements (CE-3184).
@@ -511,6 +583,99 @@ describe('the length of the source does not change the elements', () => {
       expect(String(r.value)).toContain('read-before-initialization');
     }
   );
+
+  // `v` has no value when the statement runs, whatever the length of the
+  // source: an element that reads it is an error (CE-3386).
+  const READ_ERROR = 'Error(ErrorCode("read-before-initialization", "v"))';
+  const value = (src: string): string =>
+    String(executeEpsil(new ComputeEngine(), src).value);
+
+  test('an infinite collection that reads the variable it initializes', () => {
+    expect(value('let v = map(x => x + v, 1..oo)\nv[1]')).toBe(READ_ERROR);
+  });
+
+  test.each([
+    ['let v: any\nv = map(x => x + v, SOURCE)\nv[1]', READ_ERROR],
+    ['const v = map(x => x + v, SOURCE)\nv[1]', READ_ERROR],
+    ['do { let v = map(x => x + v, SOURCE); v[1] }', READ_ERROR],
+    ['function g() { let v = map(x => x + v, SOURCE); v[1] }\ng()', READ_ERROR],
+    ['let f = x => x + v\nlet v = map(f, SOURCE)\nv[1]', READ_ERROR],
+    ['let v = (map(x => x + v, SOURCE), 2)\nv[1][1]', READ_ERROR],
+    ['let v = filter(SOURCE, x => x > length(v))\nv[1]', READ_ERROR],
+    // A collection that has an effect.
+    [
+      'let t = 0\nlet v: any\nv = map(x => do { t = t + 1; x + v }, SOURCE)\nv[1]',
+      READ_ERROR,
+    ],
+    [
+      'let t = 0\nlet v: any\nlet f = x => x + v\nv = map(x => do { t = t + 1; f(x) }, SOURCE)\nv[1]',
+      READ_ERROR,
+    ],
+    // Only the elements that read `v` are errors.
+    [
+      'let v = map(x => if x < 3 { x } else { v[x - 1] }, SOURCE)\n(v[1], v[5])',
+      `(1, ${READ_ERROR})`,
+    ],
+    // A later value of `v` is not read.
+    [
+      'let v: any\nv = map(x => if x < 5 { x } else { v[1] }, SOURCE)\nlet w = v\nv = [10]\nlet k = 1\nlet u = map(x => x + k, w)\n(u[2], u[6], w[6])',
+      `(3, ${READ_ERROR}, ${READ_ERROR})`,
+    ],
+    // The `v` of the initializer is the outer variable.
+    ['let v = 5\ndo { let v = map(x => x + v, SOURCE); v[1] }', '6'],
+    // A parameter or a local of the function with the same name.
+    ['let v = map(v => v + 1, SOURCE)\nv[2]', '3'],
+    ['let v = map(x => do { let v = 3; x + v }, SOURCE)\nv[2]', '5'],
+  ])('%s', (src, expected) => {
+    for (const source of ['1..20', '1..oo'])
+      expect(value(src.replace('SOURCE', source))).toBe(expected);
+  });
+
+  test('two infinite collections that read each other', () => {
+    expect(
+      value(
+        'let v: any\nlet b = map(x => x + v, 1..oo)\nv = map(x => x + b[1], 1..oo)\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+  });
+
+  // The collection with an effect reads `b`, which reads `v`.
+  test('an indirect read in a collection that has an effect', () => {
+    expect(
+      value(
+        'let t = 0\nlet v: any\nlet b = map(x => x + v, 1..oo)\nv = map(x => do { t = t + 1; x + b[1] }, 1..oo)\nv[1]'
+      )
+    ).toBe(READ_ERROR);
+    // Its other variables are still read when an element is computed.
+    expect(
+      value(
+        'let t = 0\nlet k = 1\nlet v: any\nlet f = x => x + k\nv = map(x => do { t = t + 1; if x > 5 { v[1] } else { f(x) } }, 1..oo)\nk = 10\n(v[1], v[6])'
+      )
+    ).toBe(`(11, ${READ_ERROR})`);
+    // So are those of a function that reads `v`.
+    expect(
+      value(
+        'let t = 0\nlet k = 1\nlet v: any\nlet f = x => if x > 5 { v[1] } else { x + k }\nv = map(x => do { t = t + 1; f(x) }, 1..oo)\nk = 10\n(v[1], v[6])'
+      )
+    ).toBe(`(11, ${READ_ERROR})`);
+  });
+
+  // The statement does not initialize `c`: the collection stays lazy.
+  test('a constant that a later statement declares', () => {
+    for (const source of ['1..3', '1..oo'])
+      expect(
+        value(`let a = map(x => x * c, ${source})\nconst c = 2\na[3]`)
+      ).toBe('6');
+  });
+
+  // The value that `v` has at the second assignment is saved.
+  test('a collection over a collection that read its own variable', () => {
+    expect(
+      value(
+        'let v: any\nv = map(x => if x < 5 { x } else { v[1] }, 1..oo)\nv = map(x => x + v[1], 1..oo)\n(v[1], v[2])'
+      )
+    ).toBe('(2, 3)');
+  });
 
   // Each turn would add a view over the view of the turn before.
   test('a long list that a loop replaces with a map of itself', () => {
@@ -636,7 +801,9 @@ describe('an assigned value that shares a tuple in several operands', () => {
     ];
     ce.assign('p', ce.box(view));
     ce.assign('q', ce.box(view));
-    const value = ce.box(['Block', ['Declare', 'r', "'unknown'", rhs], 'r']).evaluate();
+    const value = ce
+      .box(['Block', ['Declare', 'r', "'unknown'", rhs], 'r'])
+      .evaluate();
     expect(value.json).toEqual([
       'Tuple',
       ['List', 11, 12, 13],
@@ -647,11 +814,7 @@ describe('an assigned value that shares a tuple in several operands', () => {
 
   test('in the body of a function', async () => {
     const ce = new ComputeEngine();
-    const expr = ce.box([
-      'Apply',
-      ['Function', sharedTuples(lazyA0), 'n'],
-      10,
-    ]);
+    const expr = ce.box(['Apply', ['Function', sharedTuples(lazyA0), 'n'], 10]);
     expect(leaf(expr.evaluate())).toEqual(['List', 11, 12]);
     expect(leaf(await expr.evaluateAsync())).toEqual(['List', 11, 12]);
   });
