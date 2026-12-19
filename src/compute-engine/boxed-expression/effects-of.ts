@@ -50,6 +50,7 @@ import {
   isDictionary,
   isFreeName,
   isFunction,
+  isNumber,
   isString,
   sym,
 } from './type-guards.js';
@@ -1939,7 +1940,147 @@ export function latentEffectsOf(op: Expression): ComputedEffects {
   const def = operatorDefinitionOf(op);
   if (def === undefined) return undefined;
   if (!couldBeCallable(functionResult(def.signature.type))) return undefined;
-  return signatureEffects(op.type.type);
+  const type = op.type.type;
+  if (hasBareFunctionArm(type))
+    return unionComputedEffects(
+      signatureEffects(type),
+      heldValueArrowEffects(op)
+    );
+  return signatureEffects(type);
+}
+
+/** Whether `t` is the bare `function` type, or a union with that arm. */
+function hasBareFunctionArm(t: Type): boolean {
+  if (typeof t === 'string') return t === 'function';
+  return t.kind === 'union' && t.types.some(hasBareFunctionArm);
+}
+
+/**
+ * The latent effects of an element or a field read (`At(fs, 1)`,
+ * `Field(r, "f")`, `First(fs)`, `Last(fs)`, at any depth) whose type has
+ * the bare `function` arm,
+ * read from the value that the root name holds now. The type of a local of
+ * a block widens each arrow of its first value to `function`
+ * (`widenLocalType()`), and that type keeps no effect: a closure in a local
+ * list that writes a variable would read as pure.
+ *
+ * A literal index of a list or a tuple and a literal key of a dictionary
+ * select their element of the value: `fs[1]()` has the effects of
+ * `fs[1]` only. From the first index or key that is not a literal, or
+ * that does not select an element, every arrow of the rest of the value
+ * counts.
+ */
+function heldValueArrowEffects(op: Expression): ComputedEffects {
+  // The selectors of each read, from the outermost read inward: a literal
+  // index or key, or `undefined` for a selector that is not a literal.
+  const path: (number | string | undefined)[][] = [];
+  let root = op;
+  while (isFunction(root)) {
+    if (root.operator === 'At' || root.operator === 'Field')
+      path.push(root.ops.slice(1).map(literalSelector));
+    else if (root.operator === 'First') path.push([1]);
+    else if (root.operator === 'Last') path.push([-1]);
+    else break;
+    root = root.op1;
+  }
+  const name = sym(root);
+  if (name === undefined) return operandValueArrowEffects(root);
+  if (path.length === 0) return undefined;
+  const def = nodeDefinition(root, name);
+  if (def === undefined || !('value' in def)) return undefined;
+  let value = readBindingValue(def.value);
+  if (value === undefined) return undefined;
+  for (const selectors of path.reverse()) {
+    for (const selector of selectors) {
+      const selected = selectElement(value, selector);
+      if (selected === undefined) return nestedArrowEffects(value.type.type);
+      value = selected;
+    }
+  }
+  return latentEffectsOf(value);
+}
+
+/**
+ * The latent effects of a read whose root is not a name (`Rest(fs)`,
+ * `Reverse(fs)`): the union of the effects of every arrow in the values
+ * that the names of the root hold now. The operator between the value and
+ * the read is not followed, so every arrow of each value counts.
+ */
+function operandValueArrowEffects(root: Expression): EffectSet | undefined {
+  let effects: EffectSet | undefined = undefined;
+  for (const name of root.symbols) {
+    const def = nodeDefinition(root, name);
+    if (def === undefined || !('value' in def)) continue;
+    const value = readBindingValue(def.value);
+    if (value === undefined) continue;
+    effects = unionEffectSets(effects, nestedArrowEffects(value.type.type));
+  }
+  return effects;
+}
+
+/** The literal integer index or string key `x`, or `undefined`. */
+function literalSelector(x: Expression): number | string | undefined {
+  if (isString(x)) return x.string;
+  if (isNumber(x) && Number.isInteger(x.re)) return x.re;
+  return undefined;
+}
+
+/** The element of the value `value` that `selector` selects: an index of a
+ * `List` or a `Tuple` (from the end when it is negative), or a key of a
+ * dictionary. `undefined` for any other selector or value, or an index out
+ * of range. */
+function selectElement(
+  value: Expression,
+  selector: number | string | undefined
+): Expression | undefined {
+  if (typeof selector === 'string')
+    return isDictionary(value) ? value.get(selector) : undefined;
+  if (selector === undefined) return undefined;
+  if (!isFunction(value, 'List') && !isFunction(value, 'Tuple'))
+    return undefined;
+  if (selector > 0) return value.ops[selector - 1];
+  if (selector < 0) return value.ops[value.nops + selector];
+  return undefined;
+}
+
+/** The union of the effects of the arrows of `t` and of its elements, its
+ * fields and its values, at any depth. The parameters and the result of an
+ * arrow are not read, and a nominal type is not unfolded. */
+function nestedArrowEffects(t: Readonly<Type>): EffectSet | undefined {
+  if (typeof t === 'string') return undefined;
+  switch (t.kind) {
+    case 'signature':
+    case 'intersection':
+      return signatureEffects(t);
+    case 'union': {
+      let effects: EffectSet | undefined = undefined;
+      for (const member of t.types)
+        effects = unionEffectSets(effects, nestedArrowEffects(member));
+      return effects;
+    }
+    case 'list':
+    case 'set':
+    case 'collection':
+    case 'indexed_collection':
+    case 'broadcastable':
+      return nestedArrowEffects(t.elements);
+    case 'tuple': {
+      let effects: EffectSet | undefined = undefined;
+      for (const e of t.elements)
+        effects = unionEffectSets(effects, nestedArrowEffects(e.type));
+      return effects;
+    }
+    case 'record': {
+      let effects: EffectSet | undefined = undefined;
+      for (const field of Object.values(t.elements))
+        effects = unionEffectSets(effects, nestedArrowEffects(field));
+      return effects;
+    }
+    case 'dictionary':
+      return nestedArrowEffects(t.values);
+    default:
+      return undefined;
+  }
 }
 
 /** Whether a declared result type could denote a callable value. Deliberately

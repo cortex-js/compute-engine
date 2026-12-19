@@ -38,6 +38,16 @@
 
 ### Resolved Issues
 
+- **A call of a closure taken from a local list or a local record, in a
+  branch whose condition is not decided, is rejected when the closure writes
+  a variable** (CE-3341). In Epsil, with `C` declared `boolean` and no value,
+  `do { let k = 2; let fs = [() => { k += 1; 0 }]; if C { fs[1](); k } else { 0 } }`
+  kept the `if` symbolic, and evaluating it after `C` got a value gave the
+  error `read-before-initialization` for `fs`. It now gives the error
+  `incompatible-type` at the condition, as a direct call of such a closure
+  does. The same applies to a field call such as `r.f()`. A call of a pure
+  closure from a local list is still held.
+
 - **A record field of a wider type is checked when the call of a function
   runs, as an argument of that type is** (CE-3299). With
   `function h(p: record{a: real}) { p.a }` and `let L = [1, 2]`, `h({a: L[1]})`
