@@ -572,7 +572,12 @@ Across programs — a rerun notebook cell or a later REPL line — a top-level
 type. For example, a later `let value = "text"` can replace an earlier
 `let value = 1`. A subsequent assignment `value = 2` keeps the new `string`
 contract, fails, and leaves `value` equal to `"text"`. Redeclaration creates
-a new contract; assignment writes a value under the existing contract.
+a new contract; assignment writes a value under the existing contract. A
+function of an earlier program that reads a variable declared again reads the
+new binding, and its result type follows the new type, unless the
+function states its result type: after `let x = 3` and `function g() { x }`, a
+later `let x = [1, 2]` gives `g` the type `() -> list<number>`. A function
+keeps the value of a `const` that it read when it was made.
 
 [Type declarations](/epsil/types/) are the exception: types (and their
 constructors) are **global** — a `type` statement is only allowed at the top

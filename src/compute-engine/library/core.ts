@@ -137,6 +137,7 @@ import {
   snapshotRunVariables,
   withWrittenScope,
   viewOverSavedValues,
+  rederiveReadersOfRedeclared,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -19096,6 +19097,7 @@ function* declareSteps(
       })
     )
       return;
+    const restored: string[] = [];
     for (const [name, binding] of previous) {
       if (binding === undefined) {
         // The scope gets no binding of the name, but the reads of the
@@ -19106,9 +19108,16 @@ function* declareSteps(
         const hoisted = ce.context.lexicalScope.bindings.get(name);
         if (hoisted !== undefined) markRefusedDeclaration(hoisted);
         ce.context.lexicalScope.bindings.delete(name);
-      } else ce.context.lexicalScope.bindings.set(name, binding);
+      } else {
+        ce.context.lexicalScope.bindings.set(name, binding);
+        restored.push(name);
+      }
       forgetConstantDeclaration(ce, name, ce.context.lexicalScope);
     }
+    // A user function that reads a restored name gets back the result type
+    // that the earlier binding gives (`rederiveReadersOfRedeclared()`).
+    if (restored.length > 0)
+      rederiveReadersOfRedeclared(ce, restored, ce.context.lexicalScope);
   };
   try {
     const result = yield* declareValueSteps(ce, ops, () => {

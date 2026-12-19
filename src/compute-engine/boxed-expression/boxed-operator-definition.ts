@@ -113,6 +113,8 @@ import {
   capturedTypesWidened,
   noteDefinitionCapturedTypes,
   resultOutsideCallType,
+  functionLiteralDeclaredSignature,
+  functionLiteralReturnType,
 } from './function-literal.js';
 import {
   type BroadcastableSlotMask,
@@ -1445,6 +1447,164 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     for (const def of cycleMemberDefinitions(literal, this.name))
       if (def instanceof _BoxedOperatorDefinition && def !== this)
         def._refineRecursiveListResult();
+  }
+
+  /** The signature inferred from the function literal `boxedFn`, for a
+   * definition with no declared signature (`inferredSignature`). Read inside
+   * `_setSignature()`, whose bracket hides the assumptions. */
+  private _inferredLambdaSignature(boxedFn: Expression): BoxedType {
+    if (!isFunction(boxedFn))
+      return new BoxedType('(any*) -> unknown', this.engine._typeResolver);
+    // A literal with no parameter list whose body has anonymous
+    // parameters (`_`, `_1`, `_2`, …) takes one argument for each of
+    // them, as its application does (`canonicalFunctionLiteral()`
+    // makes them the parameters): the handler `_ + 1` has the
+    // signature `(unknown) -> unknown`, not `() -> unknown`, so that a
+    // caller that reads the declared counts (`EvaluateAt`) can trust
+    // them.
+    const [body, params] =
+      boxedFn.nops === 1
+        ? anonymousParameters(boxedFn.ops[0])
+        : [boxedFn.ops[0], boxedFn.ops.slice(1)];
+    // The signature is assembled as a Type OBJECT, never as a string
+    // that is re-parsed: a body type may REFERENCE a type declared
+    // inside the body's own scope
+    // (`function f(a) { type inner = …; inner(a, a) }`), and that name
+    // is not resolvable from the declaration site the definition is
+    // installed at — serializing it to `"(unknown) -> inner"` and
+    // re-parsing here threw "Unknown type". The `TypeReference` object
+    // carries its own `def`, so it stays usable wherever it escapes to.
+    //
+    // A REST parameter (`f(a, ...rest) = …`) has no positional slot: it
+    // absorbs every argument from its own position onwards, so it is cut
+    // from the argument list here and re-enters as the variadic tail —
+    // the same shape the literal's own arrow carries
+    // (`restParameterSignatureTail`). Counting it as one ordinary slot
+    // gave an assigned `(a, ...rest) => Length(rest)` the arrow
+    // `(unknown, unknown) -> integer`, a fixed arity the function does
+    // not have.
+    const restAt = restParameterIndex(params);
+    const fixedParams = restAt < 0 ? params : params.slice(0, restAt);
+    const slots = fixedParams.map((p) => {
+      const name = inferredSignatureParameterName(p);
+      const target = optionalParameterTarget(p);
+      const evidence = inferredCollectionParameterType(target);
+      const lifted =
+        evidence === undefined
+          ? wholeCollectionParameterType(target, body)
+          : undefined;
+      const type: Type = evidence ?? lifted ?? 'unknown';
+      const slot = name !== undefined ? { name, type } : { type };
+      return lifted !== undefined ? { ...slot, lifted: true } : slot;
+    });
+    const signature: Type = {
+      kind: 'signature',
+      // A parameter slot is `unknown` unless the body's uses inferred a
+      // COLLECTION type for it (`v[1]` narrows `v` through `At`'s
+      // signature). Same rule, same helper as the literal's own arrow
+      // (`functionLiteralSignatureType`). A parameter the body consumes
+      // WHOLE (`Mean(xs)`) is lifted the same way, although its type
+      // admits a scalar (`wholeCollectionParameterType`). These types
+      // type the body only: every parameter with no declaration binds
+      // its argument whole.
+      // Each slot keeps the name of its parameter, as in the
+      // literal's own arrow, so that a named call to the function can
+      // find the slot (`inferredSignatureParameterName`). A parameter
+      // with a default value (`["Optional", k, 2]`) is an optional slot
+      // that carries its default (`signatureArgumentsOfSlots`), so a
+      // call that leaves it out receives the default.
+      ...signatureArgumentsOfSlots(params, slots),
+      ...restParameterSignatureTail(params),
+      // A parameter of type `unknown` in a cell of a list literal is a
+      // cell of unknown type here, not a number, as in the literal's
+      // own arrow: `f(x) := [x]` has the result `list`
+      // (`signatureResultType`). A `Return` before the last statement
+      // is joined into the result, as in the literal's own arrow
+      // (`joinEarlyReturnTypes`): `g(y) := Block(If(y > 1,
+      // Return((y, y))), y + 1)` returns a pair for `y = 2`, so its
+      // result is `number | tuple<number, number>`, not `number`.
+      // A slot that takes a collection the body was not typed with
+      // joins the body's result under it (`liftedSlotsResult`,
+      // CE-1701).
+      result: liftedSlotsResult(
+        boxedFn,
+        slots,
+        joinEarlyReturnTypes(
+          body,
+          slots,
+          signatureResultType(body, params, body.type.type)
+        )
+      ),
+    };
+    return new BoxedType(signature, this.engine._typeResolver);
+  }
+
+  /**
+   * Derive the result of the signature again from the function literal of
+   * this definition, after a later program declared again a variable that
+   * the body reads (`rederiveReadersOfRedeclared()`, `function-utils.ts`).
+   * A call of the function runs the body with the new variable, so the
+   * result type that the earlier variable gave no longer describes the
+   * call: with `let x = 3` and `function g(n: integer) { if n == 1 { x }
+   * else { 0 } }`, then `let x = [1, 2]` in a later program, `g(1)` is
+   * `[1, 2]`, and the result is now `integer | list<number>`, as when `g`
+   * is defined after the new `x`.
+   *
+   * An inferred signature is inferred again whole, as at the install. A
+   * signature derived from an annotated literal (`_derivedSignature`) takes
+   * the result of the literal's type: its parameter slots are the
+   * annotations of the literal. A result that the literal states
+   * (`-> number`), a declared signature and a signature that follows a
+   * declaration with placeholders (`_signatureSkeleton`) are not changed: the
+   * first two are contracts, and the last is derived when it is read. A
+   * literal that states only its effects (`function g() scope { x }`) has an
+   * inferred result, and follows. A generic signature is not changed.
+   *
+   * Returns `true` when the signature changed. The caller reports the
+   * state event.
+   * @internal
+   */
+  _rederiveLambdaResult(): boolean {
+    const literal = this._lambdaLiteral;
+    if (
+      !this._isLambda ||
+      literal === undefined ||
+      !isFunction(literal, 'Function') ||
+      this._signatureSkeleton !== undefined
+    )
+      return false;
+    const before = this._signature;
+    if (this.inferredSignature) {
+      this._setSignature(() => this._inferredLambdaSignature(literal));
+      // The inferred arrow has no effects: the effects of the definition are
+      // put back on it, as after the install.
+      this._resyncEffects();
+    } else if (
+      this._derivedSignature &&
+      !before.isPolymorphic &&
+      functionLiteralReturnType(literal) === undefined &&
+      (functionLiteralDeclaredSignature(literal)?.typeParams?.length ?? 0) === 0
+    ) {
+      const result = functionResult(literal.type.type);
+      const t = before.type;
+      if (
+        result === undefined ||
+        typeof t !== 'object' ||
+        t.kind !== 'signature'
+      )
+        return false;
+      this._setSignature(
+        () =>
+          new BoxedType(
+            withSignatureResult(t, result),
+            this.engine._typeResolver
+          )
+      );
+    } else return false;
+    // The types of the bindings that the body reads now, for the check of
+    // a later call (`capturedTypesWidened()`).
+    noteDefinitionCapturedTypes(this, literal);
+    return typeToString(this._signature.type) !== typeToString(before.type);
   }
 
   /** `type`, after recording this function's home scope and the home scopes
@@ -2836,90 +2996,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         // is installed cannot reach the stored arrow. Without it,
         // `assume(p > 3); f := x ↦ (p > 2)` froze `(unknown) -> true`, which
         // survived `forget(p)`.
-        this._setSignature(() => {
-          // A literal with no parameter list whose body has anonymous
-          // parameters (`_`, `_1`, `_2`, …) takes one argument for each of
-          // them, as its application does (`canonicalFunctionLiteral()`
-          // makes them the parameters): the handler `_ + 1` has the
-          // signature `(unknown) -> unknown`, not `() -> unknown`, so that a
-          // caller that reads the declared counts (`EvaluateAt`) can trust
-          // them.
-          const [body, params] =
-            boxedFn.nops === 1
-              ? anonymousParameters(boxedFn.ops[0])
-              : [boxedFn.ops[0], boxedFn.ops.slice(1)];
-          // The signature is assembled as a Type OBJECT, never as a string
-          // that is re-parsed: a body type may REFERENCE a type declared
-          // inside the body's own scope
-          // (`function f(a) { type inner = …; inner(a, a) }`), and that name
-          // is not resolvable from the declaration site the definition is
-          // installed at — serializing it to `"(unknown) -> inner"` and
-          // re-parsing here threw "Unknown type". The `TypeReference` object
-          // carries its own `def`, so it stays usable wherever it escapes to.
-          //
-          // A REST parameter (`f(a, ...rest) = …`) has no positional slot: it
-          // absorbs every argument from its own position onwards, so it is cut
-          // from the argument list here and re-enters as the variadic tail —
-          // the same shape the literal's own arrow carries
-          // (`restParameterSignatureTail`). Counting it as one ordinary slot
-          // gave an assigned `(a, ...rest) => Length(rest)` the arrow
-          // `(unknown, unknown) -> integer`, a fixed arity the function does
-          // not have.
-          const restAt = restParameterIndex(params);
-          const fixedParams = restAt < 0 ? params : params.slice(0, restAt);
-          const slots = fixedParams.map((p) => {
-            const name = inferredSignatureParameterName(p);
-            const target = optionalParameterTarget(p);
-            const evidence = inferredCollectionParameterType(target);
-            const lifted =
-              evidence === undefined
-                ? wholeCollectionParameterType(target, body)
-                : undefined;
-            const type: Type = evidence ?? lifted ?? 'unknown';
-            const slot = name !== undefined ? { name, type } : { type };
-            return lifted !== undefined ? { ...slot, lifted: true } : slot;
-          });
-          const signature: Type = {
-            kind: 'signature',
-            // A parameter slot is `unknown` unless the body's uses inferred a
-            // COLLECTION type for it (`v[1]` narrows `v` through `At`'s
-            // signature). Same rule, same helper as the literal's own arrow
-            // (`functionLiteralSignatureType`). A parameter the body consumes
-            // WHOLE (`Mean(xs)`) is lifted the same way, although its type
-            // admits a scalar (`wholeCollectionParameterType`). These types
-            // type the body only: every parameter with no declaration binds
-            // its argument whole.
-            // Each slot keeps the name of its parameter, as in the
-            // literal's own arrow, so that a named call to the function can
-            // find the slot (`inferredSignatureParameterName`). A parameter
-            // with a default value (`["Optional", k, 2]`) is an optional slot
-            // that carries its default (`signatureArgumentsOfSlots`), so a
-            // call that leaves it out receives the default.
-            ...signatureArgumentsOfSlots(params, slots),
-            ...restParameterSignatureTail(params),
-            // A parameter of type `unknown` in a cell of a list literal is a
-            // cell of unknown type here, not a number, as in the literal's
-            // own arrow: `f(x) := [x]` has the result `list`
-            // (`signatureResultType`). A `Return` before the last statement
-            // is joined into the result, as in the literal's own arrow
-            // (`joinEarlyReturnTypes`): `g(y) := Block(If(y > 1,
-            // Return((y, y))), y + 1)` returns a pair for `y = 2`, so its
-            // result is `number | tuple<number, number>`, not `number`.
-            // A slot that takes a collection the body was not typed with
-            // joins the body's result under it (`liftedSlotsResult`,
-            // CE-1701).
-            result: liftedSlotsResult(
-              boxedFn,
-              slots,
-              joinEarlyReturnTypes(
-                body,
-                slots,
-                signatureResultType(body, params, body.type.type)
-              )
-            ),
-          };
-          return new BoxedType(signature, this.engine._typeResolver);
-        });
+        this._setSignature(() => this._inferredLambdaSignature(boxedFn));
       }
 
       // Mark this operator definition as backed by a user-defined function

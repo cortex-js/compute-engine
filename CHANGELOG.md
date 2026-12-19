@@ -38,6 +38,16 @@
 
 ### Resolved Issues
 
+- **A function reads the new type of a variable that a later program declares
+  again** (CE-3449). In a session (a REPL or a notebook), after `let x = 3`
+  and `function g(n: integer) { if n == 1 { x } else { 0 } }`, a later
+  program with `let x = [1, 2]`, `let z = [1]` and `z = g(1)` gave the error
+  "`z` has the type `list<number>`, and the value has the type `number`", and
+  `z` kept `[1]`. Now `z` is `[1, 2]`, and the type of `g` is
+  `(n: integer) -> integer | list<number>`, as when `g` is defined after the
+  new `x`. A function that calls `g` follows too. A result type that the
+  function states (`-> number`) does not change.
+
 - **A call of a closure taken from a local list or a local record, in a
   branch whose condition is not decided, is rejected when the closure writes
   a variable** (CE-3341). In Epsil, with `C` declared `boolean` and no value,

@@ -3,7 +3,11 @@ import {
   withProgramTypeNames,
 } from '../engine-type-resolver.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
-import { lookupRecord, recordOfScope } from '../scoped-registry.js';
+import {
+  isStandInScope,
+  lookupRecord,
+  recordOfScope,
+} from '../scoped-registry.js';
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
@@ -36,6 +40,7 @@ import {
   applicable,
   evaluateStatements,
   evaluateStatementsAsync,
+  rederiveReadersOfRedeclared,
   resolveEscapingLambda,
   resultOverRunLocals,
 } from '../function-utils.js';
@@ -6127,6 +6132,39 @@ function canonicalSequence(
   // qualified name.
   // The value definitions of the variables that this program declares.
   const programVariables: object[] = [];
+  // The variables of an earlier program that this program declares again
+  // with a type known only once its `Declare` is canonicalized.
+  const rederiveAfterDeclare = new Set<string>();
+  // The bindings of the static check that stand for a binding of the parent
+  // scope, once they have their type (see `rederiveRedeclared`).
+  const standInBindings = new Map<string, BoxedDefinition>();
+  // Derive again the user functions that read `names`, variables that this
+  // program declares again (`rederiveReadersOfRedeclared()`). The static
+  // check of the program declares them in a scope that stands for the scope
+  // of the run (`isStandInScope()`), where the earlier bindings are in the
+  // parent: every binding of the check that has its type then takes the
+  // place of the earlier one while the functions are derived.
+  const rederiveRedeclared = (scope: Scope, names: string[]): void => {
+    if (!program) return;
+    const own: string[] = [];
+    const standIns: string[] = [];
+    for (const name of names) {
+      if (functions.has(name)) continue;
+      if (previousBindings!.has(name)) own.push(name);
+      else if (
+        isStandInScope(scope) &&
+        scope.parent?.bindings.has(name) === true
+      ) {
+        const hoisted = scope.bindings.get(name);
+        if (hoisted === undefined) continue;
+        standInBindings.set(name, hoisted);
+        standIns.push(name);
+      }
+    }
+    if (own.length > 0) rederiveReadersOfRedeclared(ce, own, scope);
+    if (standIns.length > 0 && scope.parent)
+      rederiveReadersOfRedeclared(ce, standIns, scope.parent, standInBindings);
+  };
   const hoistDeclared = (scope: Scope, name: string): void => {
     if (UNBINDABLE_NAMES.has(name)) return;
     const existing = scope.bindings.get(name);
@@ -6206,6 +6244,25 @@ function canonicalSequence(
   if (scope) {
     for (const name of hoistedNames)
       if (program || !scope.bindings.has(name)) hoistDeclared(scope, name);
+    // A variable of an earlier program declared again: a user function that
+    // reads it gets the result type of the new binding
+    // (`rederiveReadersOfRedeclared()`). A binding hoisted with no type (the
+    // initializer is not a closed literal) is typed when its `Declare` is
+    // canonicalized, and the functions are derived again then (below).
+    if (program) {
+      const typed: string[] = [];
+      for (const name of hoistedNames) {
+        const hoisted = scope.bindings.get(name);
+        if (
+          hoisted !== undefined &&
+          isValueDef(hoisted) &&
+          hoisted.value.type.isUnknown
+        )
+          rederiveAfterDeclare.add(name);
+        else typed.push(name);
+      }
+      rederiveRedeclared(scope, typed);
+    }
     // A function statement of a block (`localFunctionName()`) makes a
     // local, as a `Declare` does: a variable whose type is the signature
     // that the statement writes (`writtenSignatureOf()`) and whose value, in
@@ -6408,6 +6465,11 @@ function canonicalSequence(
             if (binding !== undefined) writes.set(name, binding);
           }
           PROGRAM_WRITES.set(statement, writes);
+          if (isFunction(statement, 'Declare') && scope !== undefined)
+            rederiveRedeclared(
+              scope,
+              names.filter((name) => rederiveAfterDeclare.delete(name))
+            );
           if (isFunction(statement, 'Declare')) {
             PROGRAM_WRITES.set(statement.op1, writes);
             noteProgramDeclarationPrevious(
