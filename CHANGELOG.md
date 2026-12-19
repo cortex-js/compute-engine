@@ -65,6 +65,18 @@
 
 ### Resolved Issues
 
+- **Two calls of functions whose bodies hold a decimal number are compared
+  with no tolerance** (CE-3483). With `f = t ↦ 0.5t` and
+  `h = t ↦ 0.5t + 0.0000000000001`, `h(3).isEqual(f(3))` gave `true`,
+  although `Equal(h(3), f(3))` gave `False`: the method compared the two
+  calls within the engine tolerance, as if their values were exact. It now
+  gives `false`, and so does `(h(3) + 1).isEqual(f(3) + 1)`. A call of a
+  function that a program or the host defines, and a symbol whose value is
+  such a call, are no longer taken as exact because the arguments are exact.
+  For a host function `F` whose handler returns the float `Math.sqrt(x)`,
+  `(F(2)^2).isEqual(2)` now gives `false`, as `Equal(F(2)^2, 2)` does; a
+  handler that returns the exact `√x` still gives `true`.
+
 - **A sum with an undeclared symbol is typed `number`** (CE-3503).
   `ce.symbol('x').add(1)` was typed `integer`, and
   `Element(x + 1, Integers)` evaluated to `True`, although `x` can have any
