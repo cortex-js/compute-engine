@@ -96,7 +96,7 @@ const EPSIL_PROTOCOL =
 const EPSIL_PURE_CONFORMANCE =
   'type string is Speaker {\n  function speak(self: Self) -> string { "hi" }\n}';
 const EPSIL_DRAWING_CONFORMANCE =
-  'type number is Speaker {\n  function speak(self: Self) -> string { Random() }\n}';
+  'type number is Speaker {\n  function speak(self: Self) -> string { if Random() < 0.5 { "heads" } else { "tails" } }\n}';
 
 /** The operator half of a binding — where a dispatcher's effect set lives. */
 const opDef = (ce: ComputeEngine, name: string) =>

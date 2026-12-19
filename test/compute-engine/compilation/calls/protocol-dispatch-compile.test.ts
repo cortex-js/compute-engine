@@ -12,10 +12,13 @@ import { compile } from '../../../../src/compute-engine/compilation/compile-expr
 // Protocols are engine-global, so every block uses a fresh engine.
 //
 
-/** Run an Epsil program on a fresh engine. */
-function engineFor(source: string): ComputeEngine {
+/** Run an Epsil program on a fresh engine. A diagnostic whose message
+ * matches `expected` is allowed: a static diagnostic does not stop the run. */
+function engineFor(source: string, expected?: RegExp): ComputeEngine {
   const ce = new ComputeEngine();
-  const diags = executeEpsil(ce, source).diagnostics;
+  const diags = executeEpsil(ce, source).diagnostics.filter(
+    (d) => !expected?.test(JSON.stringify(d.message))
+  );
   if (diags.length > 0)
     throw new Error(`fixture failed: ${JSON.stringify(diags[0].message)}`);
   return ce;
@@ -90,12 +93,17 @@ describe('C043: static dispatch on JavaScript primitives', () => {
   });
 
   test('implementation results and requirement arguments still need proof', () => {
-    const ce = engineFor(`
+    // The static check reports the body `n + 1` (CE-3527); the program
+    // still runs, and the compilation declines the call.
+    const ce = engineFor(
+      `
       protocol Checked { function accepts(self: Self, n: integer) -> boolean }
       type string is Checked {
         function accepts(self: Self, n: integer) -> boolean { n + 1 }
       }
-    `);
+    `,
+      /static-type-error.*`n \+ 1`.*declared result type `boolean`/
+    );
     expect(() => js(ce, '(x: real) => accepts("a", x)')).toThrow(/integer/);
     expect(() => js(ce, '() => accepts("a", 1)')).toThrow(/body of .accepts.*boolean/);
   });
