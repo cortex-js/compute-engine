@@ -37,6 +37,15 @@ function scalarField(t: Type): 'integer' | 'real' | undefined {
   return undefined;
 }
 
+function characterList(t: Type | undefined): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'list' &&
+    t.elements === 'character' &&
+    !t.dimensions?.length
+  );
+}
+
 function integerDictionary(t: Type | undefined): boolean {
   return (
     typeof t === 'object' &&
@@ -141,6 +150,7 @@ export function objectLowering(
             lane: cell === 'integer' ? 'integer' : 'real',
           })
         );
+      else if (characterList(d)) fields.push(scalarType('characterList'));
       else if (integerDictionary(d))
         fields.push(scalarType('integerDictionary'));
       else continue;
@@ -162,7 +172,12 @@ export function objectLowering(
       name === undefined
         ? undefined
         : layout.fields[layout.names.indexOf(name)];
-    if (!field || name === undefined || field.lane === 'integerDictionary')
+    if (
+      !field ||
+      name === undefined ||
+      field.lane === 'characterList' ||
+      field.lane === 'integerDictionary'
+    )
       decline(e, `an unsupported object field \`${name}\``);
     return b.op(
       'obj.' + field.lane,
@@ -171,7 +186,38 @@ export function objectLowering(
     );
   };
 
+  // Keep the boxed list private. Reading a cell must not copy the list or
+  // split the concatenated text into a different set of graphemes.
+  const characters = (f: Expression): V | undefined => {
+    if (
+      !javascript ||
+      !isFunction(f, 'Field') ||
+      !cx.isLibrary(f) ||
+      f.nops !== 2 ||
+      !isString(f.op2) ||
+      !objectReference(f.op1.type.type) ||
+      !characterList(f.op1.type.type.def.elements[f.op2.string])
+    ) return undefined;
+    arrays.site(f);
+    const v = cx.value(f.op1)!;
+    const layout = type(v).object;
+    const name = f.op2.string;
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (field?.lane !== 'characterList')
+      decline(f, 'an unproven character list field');
+    return b.op('obj.characterList', [v, b.constant(name, 'string')], field);
+  };
+
+  let readsCharacter = false;
   const lookup = (e: Fn): V | undefined => {
+    const xs = characters(e.op1);
+    if (xs !== undefined) {
+      const i = cx.value(e.op2)!;
+      if (type(i).shape.length || type(i).lane !== 'integer')
+        decline(e, 'a character list index other than an integer');
+      readsCharacter = true;
+      return b.op('chars.at', [xs, i], scalarType('string'));
+    }
     const f = e.op1;
     if (!javascript || !isIntegerDictionaryField(cx, f)) return undefined;
     const name = f.op2.string;
@@ -191,6 +237,25 @@ export function objectLowering(
     if (type(key).shape.length || type(key).lane !== 'string')
       decline(e, 'a dictionary key other than a string');
     return b.op('dict.integer', [dict, key], scalarType('integer'));
+  };
+
+  const join = (e: Fn): V | undefined => {
+    const at = e.op1;
+    if (
+      e.nops !== 1 ||
+      !isFunction(at, 'At') ||
+      !cx.isLibrary(at) ||
+      at.nops !== 2 ||
+      !isFunction(at.op2, 'Range') ||
+      !cx.isLibrary(at.op2)
+    ) return undefined;
+    const xs = characters(at.op1);
+    if (xs === undefined) return undefined;
+    const indexes = cx.value(at.op2)!;
+    const t = type(indexes);
+    if (t.lane !== 'integer' || t.shape.length !== 1)
+      decline(at, 'a character slice without integer indexes');
+    return b.op('chars.join', [xs, indexes], scalarType('string'));
   };
 
   const store = (e: Fn): V => {
@@ -229,9 +294,22 @@ export function objectLowering(
 
   // An object may cross a call between compiled functions. It never
   // enters a container, a host call, a callback slot or the entry result.
-  const check = (p: Program): void => {
+  const check = (p: Program, assignmentCount: number): void => {
     if (!arrays.objects.length && !arrays.objectRefs.length) return;
     const object = (v: V) => type(v).lane === 'object';
+    // A character read gives text or undefined. Follow it through branch
+    // and helper results, including recursion. A host argument, for example,
+    // would rebox the text as a string and lose the character's identity.
+    const pending = new Set<V>();
+    const blocked = new Set<V>();
+    const links = new Map<V, V[]>();
+    const bodies = new Map(p.functions.map((f) => [f.name, f.body]));
+    const link = (r: Region, outs: readonly V[]) =>
+      r.yields.forEach((v, k) => {
+        if (type(v).lane !== 'string') return;
+        if (!links.has(v)) links.set(v, []);
+        links.get(v)!.push(outs[k]);
+      });
     const walk = (r: Region) => {
       for (const i of r.body) {
         if (
@@ -243,16 +321,42 @@ export function objectLowering(
             cx.root,
             'a local object used outside a field access or helper call'
           );
+        if (readsCharacter) {
+          if (i.k === 'op' && i.op === 'chars.at') pending.add(i.out);
+          if (i.k === 'call') link(bodies.get(i.fn)!, i.outs);
+          if (
+            i.k !== 'op' ||
+            (i.op !== 'text.eq' && i.op !== 'text.ne' && i.op !== 'text.isundef')
+          )
+            for (const v of argsOf(i)) blocked.add(v);
+          if (i.k === 'if') {
+            link(i.then, i.outs);
+            link(i.else, i.outs);
+          }
+        }
         for (const inner of regionsOf(i)) {
+          if (readsCharacter && i.k !== 'if')
+            for (const v of inner.yields) blocked.add(v);
           if (inner.yields.some(object))
             decline(cx.root, 'a local object leaving a nested region');
           walk(inner);
         }
       }
     };
-    if (entryOf(p).body.yields.some(object))
+    const yields = entryOf(p).body.yields;
+    if (assignmentCount > 0)
+      for (const v of yields.slice(-assignmentCount)) blocked.add(v);
+    if (yields.some(object))
       decline(cx.root, 'a local object as a compiled result');
     for (const fn of p.functions) walk(fn.body);
+    for (const v of pending) {
+      if (blocked.has(v))
+        decline(
+          cx.root,
+          'a character field read outside a result, comparison or missing test'
+        );
+      for (const out of links.get(v) ?? []) pending.add(out);
+    }
   };
-  return { construct, ref, read, lookup, store, check };
+  return { construct, ref, read, characters, lookup, join, store, check };
 }

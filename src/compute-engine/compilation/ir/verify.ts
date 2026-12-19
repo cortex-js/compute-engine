@@ -142,6 +142,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'nothing',
           'array',
           'object',
+          'characterList',
           'integerDictionary',
           'held',
           'variant',
@@ -307,6 +308,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           return;
         }
         if (
+          i.op === 'obj.characterList' ||
           i.op === 'obj.integerDictionary' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||

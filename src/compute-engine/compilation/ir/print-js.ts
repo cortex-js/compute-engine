@@ -33,6 +33,7 @@ import type { CompiledColor } from '../types.js';
 import { interpretedColorValue } from '../compiler-tables.js';
 import {
   isFunction,
+  isCharacter,
   isDictionary,
   isMutableArray,
   isNumber,
@@ -388,6 +389,10 @@ export const JS: Syntax = deepFreeze({
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
     'obj.ref': '_SYS.arrays.objectRefs[$0]',
     'obj.new': '_SYS.arrays.objects[$1]($0)',
+    'obj.characterList': '_SYS.arrays.characterList($0._field($1))',
+    'chars.length': '$0.length',
+    'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
+    'chars.at': '_SYS.arrays.characterAt($0, $1)',
     'obj.integerDictionary': '$0._field($1)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'obj.array': '$0._field($1)',
@@ -1193,6 +1198,23 @@ export function runtimeOf(
               }
           ) ?? []
         ),
+        characterList(x: Expression) {
+          if (!isFunction(x, 'List')) throw new TypeError('Expected a list.');
+          return x.ops;
+        },
+        characterSlice(xs: readonly Expression[], indexes: readonly number[]) {
+          return indexes.map((i) => {
+            const x = this.characterAt(xs, i);
+            if (x === undefined) throw new RangeError('Missing character.');
+            return x;
+          });
+        },
+        characterAt(xs: readonly Expression[], i: number) {
+          const x = xs[i < 0 ? xs.length + i : i - 1];
+          if (x === undefined) return undefined;
+          if (!isCharacter(x)) throw new TypeError('Expected a character.');
+          return x.string;
+        },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
           const x = d.get(key);

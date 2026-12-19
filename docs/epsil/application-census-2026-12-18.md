@@ -781,3 +781,90 @@ dictionary field. A nested function or any other use prevents that
 conversion. The selected `child` call uses interpolation. Separate
 key checks included a composed and decomposed accent, a multi-code-point
 emoji and the strings `__proto__` and `constructor`.
+
+## Character lists on direct cursor arguments after 8561f1c38
+
+Eight calls in `text-and-data` first declined on the `cs` field of
+`Cursor`. Two had no declining callees. The list is already a sequence
+of boxed characters. Counting them and indexing one cell need neither
+a copy nor another pass over the text. Joining a range visits only
+the selected cells. Reading the field before the index matters because
+the index expression can have effects.
+
+We ran the same 26 programs on two trees based on `8561f1c38`, using
+the same pins and substitutions, Node 26.13.0, default precision, three
+children and no timing passes. Both runs held the box lock. The starting
+loads were 8.6/10.9/14.9 and 10.4/11.4/14.2 on 18 cores. For a cursor
+we saved the immutable list and the position at call entry. Each replay
+started with an independent object. The proof compares the result,
+the full list and the final position with folding off and on, fallback
+disabled and no free symbols.
+
+| Selected call | Invocation | Independent check on saved input |
+| --- | ---: | --- |
+| `atEnd` | 349 | Position 152 of 176 gives false and stays at 152. |
+| `peek` | 453 | Position 74 holds “o” and stays at 74. |
+| `advance` | 135 | Position 74 holds “o” and advances to 75. |
+| `readWord` | 3 | Positions 104 through 107 spell “true”. The result is true and the next position is 108. |
+
+| 733 selected calls | Baseline | Cursor reads |
+| --- | ---: | ---: |
+| Closed compilations | 269 | 273 |
+| Closed declines | 464 | 460 |
+| Ordinary matches | 229 | 229 |
+| Separate call-entry matches | 18 | 22 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 114 | 114 |
+
+All 789 selections including check helpers agreed on ordinal, call
+hash, signature and both callee sets, with 690 historical pins.
+Only the invocation count of `channel` varied (1,858 and 1,914).
+All 26 results, logs and whole-program declines agreed. Automatic
+execution passed 1,595 checks and the interpreter passed 1,594
+(CE-3226). The four CE-3234 flags, `subPoint` and `floorKey` were
+unchanged. No success was lost. Each new call supplies the object
+directly. A typed `Cursor` parameter still declines.
+
+### Boundaries
+
+- A single missing cell gives `undefined`. A missing position in a
+  joined range raises an error before the cursor advances. The
+  `readWord` probe agreed on result or failure and final position for
+  224 combinations of four inputs, seven positions, four words and
+  two folding settings. It included empty inputs, negative indexes,
+  decomposed accents and a multi-code-point emoji.
+- A character may pass through a branch and a helper return. Sending it
+  to a host function as a string would lose its type. The compiler tracks
+  these uses and declines both direct and forwarded host arguments.
+- `readNumber` needs `IsMatch`. The Unicode escape in `readString`
+  advances the cursor in a lazy comprehension. Eager evaluation could
+  change which positions it reads.
+- The standalone `skipSpace` and `expect` calls ask for a `Nothing`
+  result. Calling `skipSpace` for its effects and returning the position
+  in a separate probe exposed another decline at membership in a list
+  of whitespace strings.
+  Both `parseArray` and `parseObject` now reach that membership test.
+
+### Joint opportunities
+
+| Declining calls only | Baseline | Cursor reads |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 246 / 168 / 147 | 231 / 163 / 143 |
+| All edges / callers / callees | 291 / 175 / 173 | 276 / 170 / 169 |
+| No declining callee, selected / all | 296 / 289 | 297 / 290 |
+| Distinct suffixes / shared by programs | 222 / 33 | 222 / 34 |
+
+Function values still account for 24 calls across 11 programs, 18
+without a declining callee over all invocations. Unsettled pattern
+fields account for 13 across six programs, ten without a declining
+callee. Nonconstant dictionary keys account for 12 across four
+programs, eight without a declining callee.
+
+Grouping the function-specific messages for a `Nothing` result gives
+30 calls across seven programs, 20 without a declining callee over all
+invocations. In separate probes we used each heap's `heapPush`, the
+graph heap's `heapSwap` and the binary heap's `siftUp` and `siftDown`
+as statements and returned the size. After pushing 4 and 2 and
+exercising the helpers, both heaps agreed with the interpreter on
+size and every cell after each operation. These probes earn no gains.
+The original root calls still need a result convention for `Nothing`.

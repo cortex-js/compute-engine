@@ -3614,6 +3614,10 @@ function lowerOnce(
     checkIntegerDomains(e);
     const closed = closedValue(e);
     if (closed !== undefined) return closed;
+    if (e.operator === 'StringJoin') {
+      const joined = objects.join(e);
+      if (joined !== undefined) return joined;
+    }
     if (COLOR_HEADS.has(e.operator)) return colors.operator(e);
     switch (e.operator) {
       case 'If': {
@@ -4789,6 +4793,8 @@ function lowerOnce(
   // level of a nested expression. So a case with many locals is a function of
   // its own (`compile-deep-nesting.test.ts`).
   const lengthCall = (e: Fn): V => {
+    const xs = e.nops === 1 ? objects.characters(e.op1) : undefined;
+    if (xs !== undefined) return b.op('chars.length', [xs], scalarType('integer'));
     // The count of the cells of an array.
     const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
     if (array !== undefined) return arrays.length(e, array);
@@ -11029,7 +11035,7 @@ function lowerOnce(
         parallel,
         `a ${parallelKind} in a program that gives the host a function literal that reads \`${recordSlots[0].name}\`, a local of the compiled code (the record of compiled code)`
       );
-    objects.check(p);
+    objects.check(p, assigns.length);
     const used = arrays.use();
     if (used !== undefined) {
       // An array is a reference of the engine, which a pool loop and the

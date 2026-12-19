@@ -343,3 +343,90 @@ describe('String keys in live integer dictionaries', () => {
     expect(() => compile(write, options)).toThrow(/Could not compile/);
   });
 });
+
+describe('a character list on a direct object argument', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  engine.declare('inspectCell', {
+    signature: '(any) -> boolean',
+    pure: false,
+    evaluate: ([x]) => x._kind === 'character' ? engine.True : engine.False,
+  });
+  const program = executeEpsil(engine, `
+    type Cursor = object{cs: list<character>, pos: integer}
+    function cursor(s: string, i: integer) { Cursor(cs: characters(s), pos: i) }
+    function atEnd(c: Cursor) { c.pos > length(c.cs) }
+    function peek(c: Cursor) { "" if atEnd(c) else c.cs[c.pos] }
+    function advance(c: Cursor) {
+      let ch = peek(c)
+      c.pos = c.pos + 1
+      ch
+    }
+    function position(c: Cursor) { c.pos }
+    function resetText(c: Cursor, s: string) { c.cs = characters(s) }
+    function missingCell(c: Cursor) { isMissing(peek(c)) }
+    function matches(c: Cursor) { peek(c) == "é" }
+    function inspectPeek(c: Cursor) { inspectCell(peek(c)) }
+    function inspectDirect(c: Cursor) { inspectCell(c.cs[c.pos]) }
+    function allCells(c: Cursor) { c.cs }
+    function readWord(c: Cursor, w: string) {
+      let n = length(w)
+      let ok = stringJoin(c.cs[c.pos..(c.pos + n - 1)]) == w
+      c.pos = c.pos + n
+      ok
+    }
+  `);
+  const cursor = (text: string, i: number) =>
+    engine.function('cursor', [engine.string(text), engine.number(i)]).evaluate();
+
+  test.each([true, false])('reads with constantFold=%s', (constantFold) => {
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const options = { fallback: false, constantFold };
+    const c = cursor('e\u0301👩‍🔬', -3);
+    const reference = cursor('e\u0301👩‍🔬', -3);
+    const run = (name: string) =>
+      compile(engine.function(name, [c]), options).run!;
+    const advance = run('advance');
+    const missing = run('missingCell');
+    const matches = run('matches');
+    const end = run('atEnd');
+    const position = run('position');
+    for (const expected of [undefined, 'é', '👩‍🔬', undefined, 'é', '👩‍🔬', '']) {
+      expect(missing({})).toBe(expected === undefined);
+      expect(matches({})).toBe(expected === 'é');
+      expect(end({})).toBe(expected === '');
+      const value = engine.function('advance', [reference]).evaluate();
+      expect(value.symbol === 'Missing' ? undefined : value.string).toBe(expected);
+      expect(advance({})).toBe(expected);
+      expect(position({})).toBe(engine.function('position', [reference]).evaluate().re);
+    }
+    const replace = engine.function('resetText', [c, engine.string('abcde')]);
+    replace.evaluate();
+    expect(advance({})).toBe('d');
+    for (const name of ['inspectPeek', 'inspectDirect', 'allCells']) {
+      const call = engine.function(name, [c]);
+      if (name !== 'allCells') expect(call.evaluate().symbol).toBe('True');
+      expect(() => compile(call, options)).toThrow(/Could not compile/);
+    }
+    expect(() => compile(replace, options)).toThrow(/Could not compile/);
+    expect(compile(engine.function('peek', [cursor('', 1)]), options).run!({})).toBe('');
+  });
+
+  test.each([true, false])('joins with constantFold=%s', (constantFold) => {
+    const c = cursor('a👩‍🔬ab', 1);
+    const reference = cursor('a👩‍🔬ab', 1);
+    const word = engine.string('a👩‍🔬');
+    const interpreted = engine.function('readWord', [reference, word]);
+    const options = { fallback: false, constantFold };
+    const read = compile(engine.function('readWord', [c, word]), options);
+    const pos = compile(engine.function('position', [c]), options);
+    for (const expected of [true, false]) {
+      expect(interpreted.evaluate().symbol).toBe(expected ? 'True' : 'False');
+      expect(read.run!({})).toBe(expected);
+      expect(pos.run!({})).toBe(engine.function('position', [reference]).evaluate().re);
+    }
+    expect(interpreted.evaluate().operator).toBe('Error');
+    expect(() => read.run!({})).toThrow(/Missing character/);
+    expect(pos.run!({})).toBe(5);
+  });
+});
