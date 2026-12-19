@@ -844,6 +844,164 @@ describe('OBJECT CONSTRUCTOR — the stored values', () => {
   });
 });
 
+// The type of a `let` variable with no declared type is a dictionary, which
+// does not state its keys, and a parameter with no declared type is
+// `unknown`. The constructor is then admitted when it is boxed, and checks
+// the value when it runs (CE-3477).
+describe('OBJECT CONSTRUCTOR — a field of a record type checks its value', () => {
+  const T = 'type t = object{c: record{x: number, r: number}}\n';
+  const run = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test('the witness: a key is missing', () => {
+    const error =
+      'Error(ErrorCode("incompatible-type", "record{x: number, r: number}", "record{x: integer, q: integer}"), {"x" -> 1, "q" -> 3})';
+    expect(
+      run(
+        'type t = object{c: record{x: number, r: number}}\n' +
+          'let a = {x: 1, q: 3}\n' +
+          'let v = t(c: a)\n' +
+          '(v.c, v.c.r)'
+      )
+    ).toBe(`(${error}, ${error})`);
+    // The same error as for the record written in the call.
+    expect(run(T + 't(c: {x: 1, q: 3})')).toBe(error);
+  });
+
+  test.each([
+    ['a key that the record does not have', '{x: 1, r: 2, q: 3}'],
+    ['a value of another type', '{x: 1, r: "s"}'],
+    ['a value that is not a dictionary', '5'],
+    ['a list', '[{x: 1, r: 2}]'],
+  ])('%s is refused', (_, value) => {
+    expect(run(T + `g(b) = t(c: b)\ng(${value}).c`)).toMatch(
+      /incompatible-type/
+    );
+  });
+
+  test.each([
+    ['list<record{x: integer}>', '[a]'],
+    ['tuple<record{x: integer}, integer>', '(a, 1)'],
+    ['record{x: integer} | string', 'a'],
+  ])('a record inside the type %s is checked', (type, value) => {
+    const source = `type t = object{c: ${type}}\n`;
+    expect(run(source + `let a = {y: 1}\nt(c: ${value}).c`)).toMatch(
+      /incompatible-type/
+    );
+    expect(run(source + `let a = {x: 1}\nt(c: ${value}).c`)).not.toMatch(
+      /Error/
+    );
+  });
+
+  test('a type alias of a tuple checks its records', () => {
+    const source =
+      'type alias pair = tuple<record{x: integer}, integer>\nlet a = ';
+    expect(run(source + '{y: 1}\npair(a, 2)')).toMatch(/incompatible-type/);
+    expect(run(source + '{x: 1}\npair(a, 2)')).toBe('({"x" -> 1}, 2)');
+  });
+
+  // The type of an evaluated value is that of its literals, which does not
+  // match these declarations. The value of each field does.
+  test.each([
+    ['(number) -> number', 'x => x'],
+    ['real<0..10>', '3'],
+    ['"a" | "b"', '"a"'],
+    ['0 | 1', '1'],
+    ['list<integer>', '[]'],
+    ['tuple<x: real, y: real>', '(1, 2)'],
+    ['number?', 'missing'],
+    ['number', 'q'],
+    ['any', '5'],
+  ])('a field typed %s accepts %s', (type, value) => {
+    const source = `type t = object{c: record{k: ${type}}}\n`;
+    const stored = run(source + `g(b) = t(c: b)\ng({k: ${value}}).c`);
+    expect(stored).toMatch(/^\{"k" -> /);
+    expect(stored).not.toMatch(/Error/);
+  });
+
+  test.each([
+    ['list<integer>', '[1.5]', '[1]'],
+    ['list<integer>', '["s"]', '[missing]'],
+    ['list<real^2>', '[1, 2, 3]', '[1, 2]'],
+    ['list<real^3>', '1..4', '1..3'],
+    ['matrix<2x2>', '[[1, 2]]', '[[1, 2], [3, 4]]'],
+    ['matrix<real>', '[[1, 2], [3]]', '[[1, 2], [3, 4]]'],
+    ['tensor<real>', '[["s"]]', '[[1, 2], [3, 4]]'],
+    ['tuple<integer, integer>', '(1.5, 2)', '(1, 2)'],
+    ['list<list<integer>>', '[[1.5]]', '[[1], []]'],
+    ['set<integer>', 'Set(1.5)', 'Set(1)'],
+    ['list<real>', '["s", NaN]', '[1, NaN]'],
+    ['list<(number) -> number>', '[1]', '[x => x]'],
+  ])('a field typed %s refuses %s and accepts %s', (type, bad, good) => {
+    const source =
+      `type t = object{c: record{k: ${type}}}\n` + 'g(b) = t(c: b)\n';
+    expect(run(source + `g({k: ${bad}}).c`)).toMatch(/incompatible-type/);
+    expect(run(source + `g({k: ${good}}).c`)).not.toMatch(/Error/);
+  });
+
+  test('a list is not a value of a nominal type', () => {
+    const source =
+      'type cel = number\ntype cels = list<cel>\n' +
+      'type t = object{c: record{k: cels}}\ng(b) = t(c: b)\n';
+    expect(run(source + 'g({k: [cel(1)]}).c')).toMatch(/incompatible-type/);
+    expect(run(source + 'g({k: cels([cel(1)])}).c')).not.toMatch(/Error/);
+  });
+
+  test('a list of records checks its length', () => {
+    const source =
+      'type t = object{c: list<record{x: real}^2>}\ng(b) = t(c: b)\n';
+    expect(run(source + 'g([{x: 1}]).c')).toMatch(/incompatible-type/);
+    expect(run(source + 'g([{x: 1}, {x: 2}]).c')).not.toMatch(/Error/);
+  });
+
+  test('a record is not a value of a nominal type', () => {
+    const circle =
+      'type circle = record{r: real}\nfunction circle(r: real) { {r: r} }\n';
+    for (const [type, wrap] of [
+      ['circle', (x: string) => x],
+      ['record{k: circle}', (x: string) => `{k: ${x}}`],
+    ] as const) {
+      const source =
+        circle + `type t = object{c: ${type}}\n` + 'g(b) = t(c: b)\n';
+      expect(run(source + `g(${wrap('{r: 1}')}).c`)).toMatch(
+        /incompatible-type/
+      );
+      expect(run(source + `g(${wrap('circle(1)')}).c`)).not.toMatch(/Error/);
+    }
+  });
+
+  test('an optional field can be missing', () => {
+    expect(
+      run(
+        'type t = object{c: record{x: number, r: number?}}\nlet a = {x: 1}\nt(c: a).c'
+      )
+    ).toBe('{"x" -> 1}');
+  });
+
+  test('a recursive record type', () => {
+    const source =
+      'type alias tree = record{v: number, kids: list<tree>}\n' +
+      'type t = object{c: tree}\ng(b) = t(c: b)\n';
+    expect(run(source + 'g({v: 1, kids: [{v: 2, kids: []}]}).c')).not.toMatch(
+      /Error/
+    );
+    expect(run(source + 'g({v: 1, kids: [{v: 2}]}).c')).toMatch(
+      /incompatible-type/
+    );
+  });
+
+  test('a dictionary field refuses a value of a disjoint type only', () => {
+    const source = 'type t = object{c: dictionary<integer>}\ng(b) = t(c: b)\n';
+    expect(run(source + 'g({k: "s"}).c')).toMatch(/incompatible-type/);
+    expect(run(source + 'g({k: 1.5}).c')).toBe('{"k" -> 1.5}');
+    expect(run(source + 'g({k: missing}).c')).not.toMatch(/Error/);
+  });
+
+  test('an argument with no value is left alone', () => {
+    expect(run(T + 'g(b) = t(c: b)\ng(m)')).toBe('t(c: m)');
+  });
+});
+
 describe("APPENDIX B's OWN EXAMPLES (construction only — no field access yet)", () => {
   test('the `Person` declaration and construction, verbatim', () => {
     const engine = new ComputeEngine();

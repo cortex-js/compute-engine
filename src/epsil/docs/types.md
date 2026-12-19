@@ -1132,6 +1132,9 @@ The rules of an object type:
 - An object type is nominal: two object types with the same fields are
   different types, and a record is not an object.
 - A field of an object cannot be optional.
+- A field of a record type checks its value when the object is made: with
+  `type t = object{c: record{x: number, r: number}}` and
+  `let a = {x: 1, q: 3}`, `t(c: a)` is the error `incompatible-type`.
 - A field is not a target of `+=` (`add-to-target`): write
   `a.balance = a.balance + 1`. A cell of an [array](/epsil/evaluation/#arrays)
   that a field holds is one: `s.pixels[i] += 1`.

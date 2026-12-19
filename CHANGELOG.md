@@ -25,6 +25,18 @@
   `[[2,7],[2,7]]`. The same holds for `arrayFrom`, `setFrom` and `tupleFrom` of
   such a `repeat`.
 
+- **An object cannot be built with a field that does not hold its declared
+  record type** (CE-3477). After
+  `type t = object{c: record{x: number, r: number}}` and `let a = {x: 1, q: 3}`,
+  `t(c: a)` gave an object whose field `c` had no `r`. It now gives the error
+  `incompatible-type`, as `t(c: {x: 1, q: 3})` does. The same holds for a
+  function declared with `ce.declare()`: its `evaluate` handler does not run when
+  the value of an argument does not fit a parameter typed as a record, as a
+  dictionary, or as a list or a tuple of them. With the signature
+  `(record{x: real}) -> string`, a handler was called with `{y: 1}`, and with a
+  record whose field `x` is `NaN`. A dictionary at a parameter of a scalar type,
+  such as `number`, is refused in the same way.
+
 
 ## 0.228.0 _2026-12-18_
 

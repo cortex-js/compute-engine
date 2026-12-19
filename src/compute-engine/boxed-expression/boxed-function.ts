@@ -19930,7 +19930,10 @@ function declaredScalarConformance(
   declared: Type,
   broadcastable: boolean | ((index: number) => boolean),
   ops: ReadonlyArray<Expression>,
-  operator: string
+  operator: string,
+  /** Check the entries of the dictionaries too: the application of the
+   * literal does not, when its parameters have no annotation. */
+  checksDictionaryEntries = false
 ): Expression | undefined {
   if (typeof declared === 'string' || declared.kind !== 'signature')
     return undefined;
@@ -19996,7 +19999,8 @@ function declaredScalarConformance(
         !isSubtype(p, 'number') &&
         acceptsAbsentOrNaNValueAt(op, p)
       );
-    }
+    },
+    checksDictionaryEntries ? 'accept-nan' : undefined
   );
 }
 
@@ -24716,13 +24720,16 @@ function genericRuntimeConformance(
     // (`absentAtNumericParameter()`).
     const declared = def._validationSignature ?? def.signature.type;
     if (absentAtNumericParameter(declared, ops)) return ce.Missing;
+    // The literal checks only the parameters it annotates, so a record
+    // parameter that only the declared signature states is checked here.
     return declaredScalarConformance(
       ce,
       def,
       declared,
       def._mapsEveryOperand === true,
       ops,
-      def.name
+      def.name,
+      true
     );
   }
   return runtimeConformanceError(
@@ -24736,7 +24743,13 @@ function genericRuntimeConformance(
     (i) => def.resolvedNanBehaviorAt(i),
     // The error names the call that refused the value: `Ln(w)` with
     // `w = "s"` gives the frame `Ln` argument 1, as `Ln("s")` does.
-    def.name
+    def.name,
+    undefined,
+    // The constructor of an object type or of a type alias, and a function of
+    // the host, take the value as it is. An operator of the standard library
+    // checks its collections itself, and a constructor function of the
+    // program checks its payload.
+    def._standardLibrary || isTagConstructor(def) ? undefined : 'check'
   );
 }
 
