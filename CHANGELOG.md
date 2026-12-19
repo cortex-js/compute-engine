@@ -470,6 +470,12 @@
   `list<list<any> | number | tuple> | number | tuple` in 0.228.0. It is now
   `number`, as in 0.227.0 and as for `d = a + a^2`.
 
+- **A list scaled by a symbol of type `unknown` has cells of type `number`**
+  (CE-3522). In a Document with the rows `b = a` and `K = b·[1, 2, 3]`, the
+  type of `K` was `vector<integer^3>`, so a host could read `K` as a list of
+  whole numbers for any `a`. It is now `vector<3>`, as for `K = a·[1, 2, 3]`.
+  The same applies to `b + [1, 2, 3]` and `b - [1, 2, 3]`.
+
 - **The options `symbolic` and `inputs` apply to a function that the expression
   names and does not call.** With `let gain: real = 2` and
   `function scaleBy(x) { x * gain }`, `compile()` of `sum(map(scaleBy, [1, 2, 3]))`

@@ -3005,9 +3005,9 @@ describe('CE-3520: a value row that is another name for an unknown', () => {
 
   test('arithmetic over the alias has the type of arithmetic over the input', () => {
     expect(typeOf({ d: ['Add', 'a', ['Power', 'a', 2]] }, 'd')).toBe('number');
-    expect(
-      typeOf({ c: 'a', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')
-    ).toBe('number');
+    expect(typeOf({ c: 'a', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')).toBe(
+      'number'
+    );
     // The cells of Tycho's solver: the row stays a scalar definition.
     expect(typeOf({ b: 'a', c: ['Add', 'b', 1] }, 'c')).not.toContain('list');
   });
@@ -3024,6 +3024,53 @@ describe('CE-3520: a value row that is another name for an unknown', () => {
     expect(
       typeOf({ b: 'a', c: 'b', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')
     ).toBe('number');
+  });
+
+  // CE-3522: a row over the alias is not typed from its other operands alone.
+  test('a sum over the alias is not a whole number', () => {
+    const bodies = { b: 'a', c: ['Add', 'b', 1] };
+    expect(typeOf(bodies, 'c')).toBe('number');
+    prepareRows(bodies, (ce, revision) => {
+      const scope = revision.scope;
+      const sin = ce.expr(['Sin', ['Multiply', 'Pi', 'c']], { scope });
+      expect(sin.simplify().json).not.toEqual(0);
+      expect(sin.simplify().is(0)).not.toBe(true);
+      const member = ce.expr(['Element', 'c', 'Integers'], { scope });
+      expect(member.evaluate().symbol).not.toBe('True');
+      expect(member.evaluate().operator).toBe('Element');
+    });
+    expect(typeOf({ b: 'a', d: ['Add', 'b', ['Rational', 1, 2]] }, 'd')).toBe(
+      'number'
+    );
+  });
+
+  test('a list scaled by the alias has the cells of the input', () => {
+    expect(
+      typeOf({ b: 'a', K: ['Multiply', 'b', ['List', 1, 2, 3]] }, 'K')
+    ).toBe('vector<3>');
+    expect(typeOf({ K: ['Multiply', 'a', ['List', 1, 2, 3]] }, 'K')).toBe(
+      'vector<3>'
+    );
+    expect(typeOf({ b: 'a', M: ['Add', 'b', ['List', 1, 2, 3]] }, 'M')).toBe(
+      'vector<3>'
+    );
+  });
+
+  test('a sum or a difference of the alias and lists has the cells of the input', () => {
+    const L = ['List', 1, 2, 3];
+    for (const [body, input] of [
+      [
+        ['Subtract', 'b', L],
+        ['Subtract', 'a', L],
+      ],
+      [
+        ['Add', 'b', L, L],
+        ['Add', 'a', L, L],
+      ],
+    ]) {
+      expect(typeOf({ b: 'a', S: body }, 'S')).toBe('vector<3>');
+      expect(typeOf({ S: input }, 'S')).toBe('vector<3>');
+    }
   });
 
   test('the index of a comprehension in a row can still be a list', () => {

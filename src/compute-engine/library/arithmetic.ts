@@ -4626,6 +4626,34 @@ function scalarFactorCellTypes(
 }
 
 /**
+ * Whether an operand of arithmetic is a symbol of type `unknown`, one that
+ * no inference reached: `ce.symbol('x').add(1)`, a `subs()` result, or a
+ * Document row `b = a`, whose type is fixed. Such a symbol can hold any
+ * number, and arithmetic reads it as `number`: a join of types drops
+ * `unknown`, which typed `x + 1` as an `integer` and the cells of
+ * `b·[1, 2, 3]` as `integer`. Any other operand of type `unknown` keeps it:
+ * an element of a `list<unknown>` on the derivation route may be a list
+ * (with `d(a) := a[1] + a[2]`, `d([[1, 2], [3, 4]])` is `[4, 6]`), and a
+ * recursive call whose result type is still being derived
+ * (`P(n - 1) + [1, 2]`) must not widen the fixed point.
+ */
+function isUnknownSymbolOperand(d: OperandDescriptor): boolean {
+  return (
+    resolveTypeAlias(d.type) === 'unknown' &&
+    d.structureOf?.()?.kind === 'symbol'
+  );
+}
+
+/**
+ * The type that a scalar operand of a sum or a product gives to the cells of
+ * the collection beside it (`absorbScalarsIntoCells`): `number` for a symbol
+ * of type `unknown` (`isUnknownSymbolOperand`), and its own type otherwise.
+ */
+function scalarOperandCellType(d: OperandDescriptor): Type {
+  return isUnknownSymbolOperand(d) ? 'number' : d.type;
+}
+
+/**
  * A type that is statically a list of points of any rank: a list of points
  * (`list<tuple<…>>`), a matrix of points (`matrix<tuple<…>^(2x2)>`), or a list
  * of such lists (`list<list<tuple<…>>>`). A cell can also be a union of
@@ -5321,7 +5349,7 @@ function addTypeOnTypes(
         args,
         absorbScalarsIntoCells(
           tensors[0].type,
-          others.map((x) => x.type)
+          others.map(scalarOperandCellType)
         )
       );
   }
@@ -5331,9 +5359,16 @@ function addTypeOnTypes(
     const isBroadcastShaped = (x: OperandDescriptor) =>
       isFixedShapeCollectionType(x.type) || isBroadcastCollectionTypeOf(x.type);
     const shaped = args.filter(isBroadcastShaped);
+    // A symbol of type `unknown` is a scalar term too
+    // (`isUnknownSymbolOperand`): `b - [1, 2, 3]` is `b + (-[1, 2, 3])`.
     if (
       shaped.length > 0 &&
-      args.every((x) => isBroadcastShaped(x) || factsOf(x.type).belowNumber)
+      args.every(
+        (x) =>
+          isBroadcastShaped(x) ||
+          factsOf(x.type).belowNumber ||
+          isUnknownSymbolOperand(x)
+      )
     ) {
       const siblings = shaped.map((x) =>
         stripNumericRanges(broadcastSiblingType(x.type))
@@ -5403,11 +5438,9 @@ function addTypeOnTypes(
       // `[0]`), so their joined cells are closed like a cell and a scalar.
       return withFloatRationalCellsAsReal(
         args,
-        absorbScalarsIntoCells(
-          collected,
-          scalars.map((x) => x.type),
-          { combinesCells: shaped.length > 1 }
-        )
+        absorbScalarsIntoCells(collected, scalars.map(scalarOperandCellType), {
+          combinesCells: shaped.length > 1,
+        })
       );
     }
     return widenAll(args.map((x) => stripNumericRanges(x.type)));
@@ -5459,15 +5492,9 @@ function addTypeOnTypes(
   // distance `√(p² + q²)` as a complex object (Tycho item 332). `Multiply`,
   // `Power` and `Divide` already keep the range of such operands.
   //
-  // A symbol typed `unknown` (one that no inference reached:
-  // `ce.symbol('x').add(1)`, a `subs()` result) can hold any number, so it
-  // is read as `number`. The join is neutral in `unknown`, and typed `x + 1`
-  // as an `integer`. Any other operand typed `unknown` (an operand built
-  // from a type alone, such as an element of a `list<unknown>` on the
-  // derivation route) may be a list, and keeps `unknown`: with
-  // `d(a) := a[1] + a[2]`, `d([[1, 2], [3, 4]])` is `[4, 6]`.
-  const unknownSymbol = (x: OperandDescriptor): boolean =>
-    x.type === 'unknown' && x.structureOf?.()?.kind === 'symbol';
+  // A symbol typed `unknown` is read as `number`, and any other operand
+  // typed `unknown` keeps it (`isUnknownSymbolOperand`).
+  const unknownSymbol = isUnknownSymbolOperand;
   const present = args.map((x) =>
     unknownSymbol(x) ? 'number' : withoutNaN(x.type)
   );
@@ -13601,7 +13628,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 ops,
                 absorbScalarsIntoCells(
                   tensorOps[0].type,
-                  others.map((x) => x.type)
+                  others.map(scalarOperandCellType)
                 )
               ),
               engine._typeResolver
