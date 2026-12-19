@@ -682,7 +682,7 @@ luDecomposition([[4, 3], [2, 1]])
 
 ### linearSolve
 
-MathJSON `LinearSolve` · `(matrix, matrix | vector) -> value`
+MathJSON `LinearSolve` · `(matrix, matrix | vector) -> matrix | vector`
 
 - argument 1 — The square matrix A of the coefficients; a singular matrix leaves the call unevaluated. Sample: `[[2, 1], [1, 3]]`.
 - argument 2 — The right-hand side b: a vector with one element for each row of A, or a matrix with one row for each row of A. Sample: `[3, 5]`.

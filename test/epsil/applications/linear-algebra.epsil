@@ -451,8 +451,7 @@ function inverseIteration(A, mu, steps: integer) {
   // Not all ones: (1, 1, 1) is orthogonal to the eigenvector (1, 0, -1) of 3.
   let v = N(1..n)
   for k in 1..steps {
-    // workaround (CE-3346): the static type of `w / norm(w)` for a match result is `number`
-    let w: list<number> = match luSolve(f, v) {
+    let w = match luSolve(f, v) {
       solved(x) => x
       singular(_) => v
     }

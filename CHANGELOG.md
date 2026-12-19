@@ -52,6 +52,17 @@
 
 ### Resolved Issues
 
+- **The result of `dot` or `linearSolve` is accepted where a list is
+  expected, in a function whose parameters have no matrix type** (CE-3346).
+  With `energy(S, n) = dot(dot(S, n), n)`, `energy([[2, 0], [0, 3]], [1, 1])`
+  gave the error ``Expected `list<tuple> | matrix | tuple | vector`, got
+  `value` `` and now gives `5`. The same holds for a parameter declared `list`,
+  for `x = dot(A, x) + b` with `let x = [0, 0]`, and for `[1, ...linearSolve(A,
+  b)]`. With an operand of unknown rank, the type of `Dot` is now
+  `matrix | number | vector`, and the signature of `LinearSolve` is
+  `(matrix, matrix | vector) -> matrix | vector`. The value is checked when the
+  program runs.
+
 - **A record literal is accepted by a declaration whose record type has a
   field with a range, when the value is in the range** (CE-3229). With
   `type alias px = record{a: integer<0..255>}`, `let r: px = {a: 2}` gave the

@@ -60,8 +60,16 @@ describe('Matrix-operator typing (declared symbols)', () => {
     expect(yx.type.toString()).toBe('matrix');
     ce.assign('X', ['List', ['List', 1, 2], ['List', 3, 4]]);
     ce.assign('Y', ['List', ['List', 2, 0], ['List', 0, 1]]);
-    expect(xy.evaluate().json).toEqual(['List', ['List', 2, 2], ['List', 6, 4]]);
-    expect(yx.evaluate().json).toEqual(['List', ['List', 2, 4], ['List', 3, 4]]);
+    expect(xy.evaluate().json).toEqual([
+      'List',
+      ['List', 2, 2],
+      ['List', 6, 4],
+    ]);
+    expect(yx.evaluate().json).toEqual([
+      'List',
+      ['List', 2, 4],
+      ['List', 3, 4],
+    ]);
   });
 
   test('det(matrix × matrix) is valid and typed number', () => {
@@ -163,7 +171,10 @@ describe('Matrix-operator typing (undeclared symbols)', () => {
     if (!isFunction(e) || !isFunction(e.op1))
       throw new Error('Expected a determinant with an error operand');
     expect(e.op1.op1.json).toEqual([
-      'ErrorCode', "'incompatible-type'", "'matrix'", "'number'",
+      'ErrorCode',
+      "'incompatible-type'",
+      "'matrix'",
+      "'number'",
     ]);
     expect(ce.lookupDefinition('A')).toBeUndefined();
     expect(ce.lookupDefinition('B')).toBeUndefined();
@@ -202,8 +213,14 @@ describe('Matrix parameter validation', () => {
   test.each([true, false])(
     'a matrix plus a scalar is a valid determinant operand (matrix first: %s)',
     (matrixFirst) => {
-      ce.assign('A', matrixFirst ? ['List', ['List', 1, 2], ['List', 3, 4]] : 1);
-      ce.assign('B', matrixFirst ? 1 : ['List', ['List', 2, 0], ['List', 0, 1]]);
+      ce.assign(
+        'A',
+        matrixFirst ? ['List', ['List', 1, 2], ['List', 3, 4]] : 1
+      );
+      ce.assign(
+        'B',
+        matrixFirst ? 1 : ['List', ['List', 2, 0], ['List', 0, 1]]
+      );
       const e = ce.parse('\\det(A+2B)');
       expect(e.isValid).toBe(true);
       if (!isFunction(e)) throw new Error('Expected a determinant call');
@@ -262,7 +279,6 @@ describe('Matrix parameter validation', () => {
     }
   });
 
-
   test('non-strict boxing retains ordinary numeric evidence', () => {
     const ce = new ComputeEngine();
     ce.strict = false;
@@ -271,13 +287,14 @@ describe('Matrix parameter validation', () => {
     expect(occurrenceType(e, 'A')).toBe('number');
   });
 
-  test('Dot keeps its own argument types when its scalar result is refused', () => {
+  test('Dot keeps its own argument types inside a matrix operator', () => {
     const e = ce.box(['Determinant', ['Dot', 'u', 'v']]);
-    // Dot returns a scalar, so the outer Determinant(matrix) mismatches; the
-    // u/v carry Dot's own parameter typing,
+    // The product of operands of unknown rank is a number, a vector or a
+    // matrix (CE-3346), so `Determinant(matrix)` accepts it; the u/v carry
+    // Dot's own parameter typing,
     // which admits a point as well as a vector or matrix (`Dot` is the
     // sanctioned spelling of the point inner product, Tycho item 158).
-    expect(e.isValid).toBe(false);
+    expect(e.isValid).toBe(true);
     // `list<number>` in this union is now spelled `vector`, for the same
     // reason as the `v+v` case above (commit eaae156c): an unsized vector
     // keeps its rank-1 dimension rather than flattening to a bare list.
@@ -285,8 +302,12 @@ describe('Matrix parameter validation', () => {
     // its point-list broadcast (one inner product per point, ruled
     // 2026-09-22); the union is read straight off `Dot`'s signature, so it
     // grows with every operand shape the operator accepts.
-    expect(occurrenceType(e, 'u')).toBe('list<tuple> | matrix | tuple | vector');
-    expect(occurrenceType(e, 'v')).toBe('list<tuple> | matrix | tuple | vector');
+    expect(occurrenceType(e, 'u')).toBe(
+      'list<tuple> | matrix | tuple | vector'
+    );
+    expect(occurrenceType(e, 'v')).toBe(
+      'list<tuple> | matrix | tuple | vector'
+    );
   });
 
   test('an existing matrix supplies the shape for a scalar product', () => {
@@ -385,7 +406,9 @@ describe('Matrix parameter validation', () => {
       'zs',
     ]);
     expect(filter.isValid).toBe(true);
-    expect(filter.type.toString()).toBe('(zs: indexed_collection<any>) -> list<any>');
+    expect(filter.type.toString()).toBe(
+      '(zs: indexed_collection<any>) -> list<any>'
+    );
     expect(
       ce
         .box(['Apply', filter, ['List', 3, 1, 2]])

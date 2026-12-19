@@ -846,7 +846,7 @@ The [Linear algebra reference](/epsil/reference/linear-algebra/) has the full de
 | `isSymmetric` | `IsSymmetric` | `(value) -> boolean` | Whether the matrix is symmetric (A equals its transpose). |
 | `kernel` | `Kernel` | `(value) -> list` | Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent. |
 | `luDecomposition` | `LUDecomposition` | `(matrix) -> tuple` | Return the LU decomposition of a square matrix A: the tuple (P, L, U) with P·A = L·U, where P is a permutation matrix, L is lower triangular with ones on its diagonal and U is upper triangular. |
-| `linearSolve` | `LinearSolve` | `(matrix, matrix \| vector) -> value` | Return the solution x of the linear system A·x = b, of the shape of b. |
+| `linearSolve` | `LinearSolve` | `(matrix, matrix \| vector) -> matrix \| vector` | Return the solution x of the linear system A·x = b, of the shape of b. |
 | `matrix` | `Matrix` | `(matrix, delimiters: string?, format: string?) -> matrix` | Return the matrix whose rows are the elements of a list of lists. |
 | `matrixExp` | `MatrixExp` | `(matrix) -> matrix` | Matrix exponential e^A of a square matrix: the sum of the series Σ A^k/k!. |
 | `matrixMultiply` | `MatrixMultiply` | `(matrix \| vector, matrix \| vector) -> matrix \| number \| vector` | Return the matrix product of two matrices, of a matrix and a vector, or of two vectors (their inner product). |

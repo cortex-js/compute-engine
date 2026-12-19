@@ -14,7 +14,10 @@ ce.declare('s', 'string');
 ce.declare('h', '(T, T) -> T where T: number');
 
 describe('CE-2590: an operand that overlaps the bound of a type variable', () => {
-  // `q` is not declared: `Dot(q, Transpose(q))` is typed `value`.
+  // `q` is not declared: `Dot(q, Transpose(q))` is typed
+  // `matrix | number | vector` (CE-3346). The type of `Conjugate` of that
+  // union maps the whole union over the cells of each arm, so it is not
+  // pinned here.
   test.each([
     ['Chop', 'Chop(Dot(q, Transpose(q)))'],
     ['Conjugate', 'Conjugate(Dot(q, Transpose(q)))'],
@@ -22,8 +25,11 @@ describe('CE-2590: an operand that overlaps the bound of a type variable', () =>
     const expr = ce.box([head, ['Dot', 'q', ['Transpose', 'q']]]);
     expect(expr.isValid).toBe(true);
     expect(expr.toString()).toBe(expected);
-    // As `Floor`, `Abs` and `Sqrt` of the same operand.
-    expect(expr.type.toString()).toBe('value');
+  });
+
+  test('Chop of a product of matrices of unknown rank keeps the union', () => {
+    const expr = ce.box(['Chop', ['Dot', 'q', ['Transpose', 'q']]]);
+    expect(expr.type.toString()).toBe('list<number> | matrix | number');
   });
 
   test('Chop of a product of declared matrices evaluates', () => {

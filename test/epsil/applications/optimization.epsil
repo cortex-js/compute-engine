@@ -376,17 +376,13 @@ checkTrue("Nelder-Mead iterations", 50 < iterations(rNM) < 300)
 // whole computation is exact rational arithmetic.
 const kappa = 10
 const Aq = [[1, 0], [0, kappa]]
-function quadF(p) {
-  let Ap: list<number> = dot(Aq, p) // workaround (CE-3346): dot(p, dot(Aq, p)) is a static error
-  dot(p, Ap) / 2
-}
+function quadF(p) { dot(p, dot(Aq, p)) / 2 }
 function steepest(p0, steps: integer) {
   let p = p0
   let fs = [quadF(p)]
   for k in 1..steps {
-    let g: list<number> = dot(Aq, p) // workaround (CE-3346): the static check rejects the `value` result of dot as an argument
-    let Ag: list<number> = dot(Aq, g)
-    let alpha = dot(g, g) / dot(g, Ag)
+    let g = dot(Aq, p)
+    let alpha = dot(g, g) / dot(g, dot(Aq, g))
     p = p - alpha * g
     fs = [...fs, quadF(p)]
   }
@@ -432,7 +428,7 @@ function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
   let H = eye(n)
   let k = 0
   while norm(g) > gtol and k < maxIter {
-    let p: list<number> = -dot(H, g) // workaround (CE-3346): the static check rejects the `value` result of dot as an argument
+    let p = -dot(H, g)
     let alpha = 1.0
     let fNew = valueAt(ob, x + alpha * p)
     while fNew > fx + 1e-4 * alpha * dot(g, p) and alpha > 1e-10 {
@@ -447,8 +443,7 @@ function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
     if sy > 1e-12 {
       let rho = 1 / sy
       let V = eye(n) - rho * outer(s, y)
-      let VH: list<list<number>> = dot(V, H) // workaround (CE-3346): dot(dot(V, H), ...) is a static error
-      H = dot(VH, transpose(V)) + rho * outer(s, s)
+      H = dot(dot(V, H), transpose(V)) + rho * outer(s, s)
     }
     x = xNew
     fx = fNew
@@ -503,7 +498,7 @@ function levenbergMarquardt(
     let J = [jac(t, q) for t in xs]
     let JT = transpose(J)
     let A = dot(JT, J)
-    let g: list<number> = dot(JT, r) // workaround (CE-3346): the static check rejects the `value` result of dot as an argument
+    let g = dot(JT, r)
     let damped = [
       [A[i][j] + (lambda * A[i][j] if i == j else 0) for j in 1..length(q)]
       for i in 1..length(q)
@@ -554,7 +549,7 @@ function newtonSystem(
 ) -> outcome {
   let p = p0
   let k = 0
-  let step: any = [1] // workaround (CE-3346): a list initializer types step as list<number>, and linearSolve gives `value`
+  let step = [1]
   while norm(step) > tol and k < maxIter {
     step = linearSolve(evalAt(J, vars, p), evalAt(F, vars, p))
     p = p - step
