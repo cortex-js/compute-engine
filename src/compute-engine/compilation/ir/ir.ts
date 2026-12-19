@@ -234,7 +234,7 @@ export type IRType = {
   /** The cells of one array (shape `[]`) or each row in a local list
    *  of arrays (shape `[n]`). */
   readonly array?: ArrayCells;
-  /** A local engine object. The layout is fixed, the values are not. */
+  /** An engine object with a fixed layout and mutable fields. */
   readonly object?: {
     readonly key: string;
     readonly names: readonly string[];
@@ -630,6 +630,12 @@ export type ArrayUse = {
   readonly makers: readonly ArrayMaker[];
   /** Local objects share the same engine and callback restrictions. */
   readonly objects?: readonly ObjectMaker[];
+  /** Engine objects supplied directly as operands. Only the reference
+   *  and its pinned layout are fixed across calls. */
+  readonly objectRefs?: readonly {
+    value: Expression;
+    layout: NonNullable<IRType['object']>;
+  }[];
   readonly stores: boolean;
   readonly cellAccess: boolean;
 };

@@ -312,6 +312,7 @@ export function arrayLowering(
   const refs: Expression[] = [];
   const makers: ArrayMaker[] = [];
   const objects: ObjectMaker[] = [];
+  const objectRefs: NonNullable<ArrayUse['objectRefs']>[number][] = [];
   /** The bindings of the names whose value is an array (`named()`): a read
    *  of one is its input, not an input of the program. */
   const bindings = new WeakSet<Binding>();
@@ -745,10 +746,13 @@ export function arrayLowering(
   return {
     /** The program's arrays, or `undefined` when it touches none. */
     use: (): ArrayUse | undefined =>
-      used ? { names, refs, makers, stores, cellAccess, objects } : undefined,
+      used
+        ? { names, refs, makers, stores, cellAccess, objects, objectRefs }
+        : undefined,
 
     site,
     objects,
+    objectRefs,
 
     /** The binding of a name whose value is an array (`named()`). */
     isNamed: (x: Binding | undefined): boolean =>

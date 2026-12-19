@@ -432,3 +432,102 @@ calls have 55 selected leaves and 52 over all invocations, with 25
 distinct declining callees outside the two groups across invocations.
 A local list copy gives no proof that copying an external object
 would preserve its aliases or that a returned closure can be represented.
+
+## Live object arguments after a9837cff8
+
+A closed JavaScript call can hold a direct engine object by reference.
+Its nominal type fixes the fields. The compiled code reads the current
+values, even after the interpreter replaces an array. The same object
+in two argument positions stays shared. The compiler accepts the same
+integer fields and boxed integer or number arrays as for local objects.
+It never substitutes the contents at compilation time. A non-integer
+store throws before changing the integer field. In particular, reading
+outside an integer array cannot write `NaN` into the caller's object.
+
+| 733 selected calls | Baseline | Live references |
+| --- | ---: | ---: |
+| Closed compilations | 248 | 261 |
+| Declines | 485 | 472 |
+| Ordinary harness matches | 226 | 226 |
+| Separate call-entry matches | 0 | 13 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 113 | 113 |
+
+The paired replay used the same pins and substitutions as above, in
+separate worktrees at the same commit under the box lock. Node 26.13.0
+ran three children at a time at default precision, without warmup or
+timing repetitions. Starting loads on 18 cores were 13.1/9.7/8.0 and
+7.5/8.1/7.8. All 789 selections including helpers matched on ordinal,
+argument hash, signature and both callee sets. There were 690 historical
+matches. Only the count for `channel` varied (1,909 and 1,830).
+
+Results, logs and all 26 whole-program declines agreed. Automatic
+execution passed 1,595 checks. The interpreter passed 1,594 with the
+known chemistry failure (CE-3226). No previous compilation was lost
+and no flag changed. The four generator flags (CE-3234), `floorKey`
+and `subPoint` remain. No typed gain follows from a closed call that
+already supplies the identity of the object.
+
+### How to compare a live argument
+
+The historical hash identifies the retained call. It does not establish
+the state of a mutable operand when the call began. A heap may have
+been emptied by the time the program finishes. The ordinary benchmark
+therefore reports a compilation verdict and skips comparisons and
+repeated timings for direct object arguments. It reports 29 uncompared
+calls including these 13.
+
+For the separate check, the scratch harness saved the slots and boxed
+array cells **before** the selected invocation. It built fresh objects
+of the pinned types from that state, preserving shared references within
+each copy. One copy went to the interpreter and one to each compilation
+with folding off and on. We checked the starting field hash again after
+compilation, required no free symbols and compared both the returned
+value and every final field and array cell with the harness comparator.
+All 26 comparisons passed. The application programs were unchanged.
+
+| Program | Function, invocation and interpreted result |
+| --- | --- |
+| Data structures | `heapPop` 11 → 10, `slot` 44 → 3, `peekFront` 1 → 1, `peekBack` 55 → 32 |
+| Data structures | `popFront` 1 → 8, `popBack` 10 → 10, `prefixSum` 1 → 223, `rangeMin` 17 → 2 |
+| Graph algorithms | `before` 1324 → true, `heapPop` 84 → (59, 16), `findRoot` 1 → 9, `union` 45 → false |
+| Optimization | `nextUniform` 356 → 1507797950/2147483647 |
+
+### What remains of the 99 calls
+
+| Decline graph, excluding self calls | Before | After |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 269 / 181 / 160 | 253 / 173 / 151 |
+| All edges / callers / callees | 316 / 188 / 186 | 300 / 181 / 177 |
+| No declining callee, selected / all | 304 / 297 | 299 / 291 |
+| Distinct suffixes / shared by programs | 206 / 31 | 220 / 31 |
+
+Of the original 99 calls in 19 programs, 86 still decline in 18
+programs. Of those, 48 have no declining selected callee, or 45 over
+all invocations. Across all invocations they call 23 distinct declining
+functions outside the group. The suffix count rose because diagnostics
+now identify individual fields.
+
+- Of the 74 boxed values, the same six characters still decline. Of
+  the 68 objects, 13 compiled and 48 need other field types in seven
+  applications. The Monkey interpreter alone has 24 such cases involving
+  tokens, constants and environment dictionaries. Other examples include
+  the character list in `Cursor`, bounded integer arrays in `UnionFind`
+  and `BloomFilter`, and the scalar state of `pidStep` and `stepSection`.
+  Three calls use a generic hash map. `isEmpty` reaches its type
+  parameter and `anneal` reaches a field of `converged`.
+- `adaptiveSimpson` and `counted` now reach function values, bringing
+  that group from 25 to 27 calls in 12 applications. Twenty have no
+  declining callee by either measure. The other seven include
+  `wavedec` calling `dwtStep` and `gillespie` calling `channel`.
+  Returning a closure (`counted`, `kde`, both scalers and
+  `multiplicative`) and returning a record with a function field
+  (`channel`, `event`, `separable`) require a representation at the
+  result boundary. A direct local helper need not escape. In `coe2rv`
+  the helper reads an orbital record and calls user-defined rotations.
+  A scratch compilation allowing those captures and calls still declined
+  on the result type `tuple<unknown, unknown>`. We discarded the probe.
+- Another 27 calls with object arguments were outside the original 99.
+  They decline earlier because the top-level call asks for the value
+  of a procedure returning `Nothing`. A compiled helper can still call
+  such a procedure for its effects, as in the heap operations above.

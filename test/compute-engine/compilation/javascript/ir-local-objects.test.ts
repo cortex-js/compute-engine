@@ -87,3 +87,64 @@ test('no object inputs or other targets', () => {
   for (const mode of ['bigint', 'complex'] as const)
     expect(compile(call, { mode }).success).toBe(false);
 });
+
+describe('Direct engine object operands', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const program = executeEpsil(engine, `
+    type Queue = object{size: integer, items: array<number>}
+    function takeOne(q: Queue, alias: Queue) {
+      let n = q.size
+      q.items[n] = q.items[n] + 1
+      q.size = n - 1
+      (alias.items[n], alias.size)
+    }
+    function readTop(q: Queue) { q.items[q.size] }
+    function change(q: Queue) { q.items = arrayFrom([7], "number"); q.size = 1 }
+    function returnQueue(q: Queue) { q }
+    type Entry = object{items: array<integer>, size: integer}
+    function badRead(q: Entry) { q.size = q.items[q.size]; q.size }
+    function entrySize(q: Entry) { q.size }
+    let entry = Entry(items: arrayFrom([1], "integer"), size: 0)
+    type TextBox = object{text: string}
+    function readText(b: TextBox) { length(b.text) }
+    let box = TextBox(text: "abc")
+    let q1 = Queue(size: 2, items: arrayFrom([3, 5], "number"))
+    let q2 = Queue(size: 2, items: arrayFrom([3, 5], "number"))
+  `);
+
+  test.each([false, true])('shared fields with folding %s', (constantFold) => {
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const q = engine.expr(constantFold ? 'q1' : 'q2').evaluate();
+    const options = { fallback: false, constantFold };
+    const top = compile(engine.function('readTop', [q]), options);
+    const take = compile(engine.function('takeOne', [q, q]), options);
+    expect(top.run!({})).toBe(5);
+    expect(take.run!({})).toEqual([6, 1]);
+    expect(top.run!({})).toBe(3);
+    expect(engine.function('readTop', [q]).evaluate().re).toBe(3);
+    engine.function('change', [q]).evaluate();
+    expect(top.run!({})).toBe(7);
+    expect(take.run!({})).toEqual([8, 0]);
+  });
+
+  test('an out-of-range read leaves the integer field unchanged', () => {
+    const entry = engine.expr('entry').evaluate();
+    const call = engine.function('badRead', [entry]);
+    const size = engine.function('entrySize', [entry]);
+    expect(call.evaluate().operator).toBe('Error');
+    expect(size.evaluate().re).toBe(0);
+    for (const constantFold of [false, true]) {
+      const code = compile(call, { fallback: false, constantFold });
+      expect(() => code.run!({})).toThrow(TypeError);
+      expect(size.evaluate().re).toBe(0);
+    }
+  });
+
+  test('declines an escaping reference and an unsupported layout', () => {
+    const call = engine.function('returnQueue', [engine.expr('q1').evaluate()]);
+    const text = engine.function('readText', [engine.expr('box').evaluate()]);
+    for (const x of [call, text])
+      expect(() => compile(x, { fallback: false })).toThrow(/Could not compile/);
+  });
+});

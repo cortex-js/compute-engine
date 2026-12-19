@@ -377,6 +377,7 @@ export const JS: Syntax = deepFreeze({
     // round to an integer).
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
+    'obj.ref': '_SYS.arrays.objectRefs[$0]',
     'obj.new': '_SYS.arrays.objects[$1]($0)',
     'obj.array': '$0._field($1)',
     'obj.integer': '$0._field($1).re',
@@ -1158,6 +1159,7 @@ export function runtimeOf(
     Object.defineProperty(sys, 'arrays', {
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
+        objectRefs: Object.freeze(arrays.objectRefs?.map((r) => r.value) ?? []),
         objects: Object.freeze(
           arrays.objects?.map(
             ({ name, pinned, layout }) =>
@@ -1172,6 +1174,8 @@ export function runtimeOf(
           ) ?? []
         ),
         storeField(o: ObjectInterface, name: string, x: number) {
+          // An out-of-range integer array read can produce NaN.
+          if (!Number.isInteger(x)) throw new TypeError('Expected an integer.');
           o._store(name, ce.number(x));
           return x;
         },

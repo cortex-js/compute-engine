@@ -550,6 +550,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
   // Object identity, reads and mutations are observable through aliases.
+  row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
   row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['object', S, I], I, 'obj.store']], { ...list, effect: 'effectful' }),

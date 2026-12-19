@@ -6145,6 +6145,13 @@ creates a fresh engine object. A local alias and a helper argument
 refer to the same object. A field assignment evaluates the receiver
 once before evaluating the new value.
 
+A closed call can also supply an existing engine object directly as
+an operand. The compiled call keeps the reference and its scoped type
+for its lifetime. Each read sees the current field, including an array
+that the interpreter replaced between runs. Two arguments can refer to
+the same object. Passing an object through a free name or as a parameter
+of the entry function still declines.
+
 Every stored field needs a value of one of those three types. The
 compiler must prove an integer at construction and on each integer
 write. Array cells can change through the shared array reference.

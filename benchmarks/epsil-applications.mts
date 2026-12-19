@@ -17,8 +17,8 @@
  *    function can decline in one form only: an operand such as `pt(3, 6)`
  *    declines by itself, and a parameter of the type `any` says too little.
  * 3. The slowest call runs again, interpreted and compiled (the `closed`
- *    form), and the two values are compared. The operands are constants in
- *    the code; the compiler does not evaluate the call.
+ *    form), and the two values are compared. An object operand is a live
+ *    reference. Its state at entry is gone, so skip replay and timing.
  *
  * Take the box lock for a run with timing. `--no-timing` gives the verdicts
  * and the values only.
@@ -303,6 +303,14 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
       }
     } catch (e) {
       row.closed = message(e);
+      continue;
+    }
+
+    // The program can have drained a queue or changed a table since
+    // the selected call. Even two identical results would not establish
+    // agreement if the interpreter changed the compiled call's input.
+    if (c.ops.some((x: any) => x._kind === 'object')) {
+      row.value = 'not compared: live object operand';
       continue;
     }
 

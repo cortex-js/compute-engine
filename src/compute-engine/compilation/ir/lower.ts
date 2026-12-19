@@ -70,6 +70,7 @@ import {
   isDictionary,
   isFunction,
   isMutableArray,
+  isObject,
   isNumber,
   isString,
   isSymbol,
@@ -3462,6 +3463,7 @@ function lowerOnce(
     if (isDictionary(e)) return records.dictionary(e);
     // An array that a value of a name holds: a reference of the program.
     if (isMutableArray(e)) return arrays.ref(e);
+    if (isObject(e)) return objects.ref(e);
     if (!isFunction(e))
       decline(
         e,
@@ -6810,6 +6812,7 @@ function lowerOnce(
     const kept = readsKeptActivation(e);
     const v = kept ? undefined : own(e);
     if (isMutableArray(v)) return namedArray(e, name);
+    if (isObject(v)) decline(e, 'a name holding a mutable object');
     if (v !== undefined) return captured(e, name, v);
     const local = kept ? capturedLocal(e) : undefined;
     if (local !== undefined) return captured(e, name, local, true);

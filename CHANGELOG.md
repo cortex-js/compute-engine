@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can compile a call with an engine object as a direct
+  argument.** For a queue with an integer size and a numeric array,
+  repeated calls see earlier updates. Two arguments referring to the
+  same queue continue to share it.
+
 - **JavaScript can compile more solvers that update a local copy of a list.**
   After `let y = c`, a function can use
   `y[i] = c[i] - sum([2 * y[j] for j in 1..i - 1])`

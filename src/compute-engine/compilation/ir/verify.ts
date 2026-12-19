@@ -284,6 +284,12 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'obj.ref') {
+          const ref = p.arrays?.objectRefs?.[constant(i.args[0]) ?? -1];
+          if (!ref || ref.layout !== type(i.out).object)
+            fail('invalid object reference');
+          return;
+        }
         if (i.op === 'obj.new') {
           const payload = type(i.args[0]);
           const layout = type(i.out).object;

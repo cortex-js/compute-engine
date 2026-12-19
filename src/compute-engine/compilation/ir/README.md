@@ -551,7 +551,11 @@ A new value at a control flow join inherits neither.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.
-The positional payload feeds an effectful `obj.new`. Field reads and integer
+The positional payload feeds an effectful `obj.new`. A direct object
+operand of the entry call instead supplies its pinned layout and a live
+reference in `ArrayUse.objectRefs`. The `obj.ref` index is constant. Only
+boxed integer and number arrays are admitted in those fields, so their
+reads and writes go through the engine. Field reads and integer
 stores are effectful too. The array restrictions apply to these operations.
 Before returning the program, `objects.check` walks every function and region to
 restrict object uses to field operations and calls between helpers and to reject

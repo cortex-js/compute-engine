@@ -1,17 +1,18 @@
-/** JavaScript objects live inside one run. Only an engine constructor
- *  creates a reference. Helpers receive that same reference. */
+/** JavaScript helpers share an engine object by reference, whether the
+ *  call supplies it directly or a constructor creates it during a run. */
 import { arrayCellType } from '../../../common/type/array-storage.js';
 import type {
   ObjectType,
   Type,
   TypeReference,
 } from '../../../common/type/types.js';
+import type { Expression, ObjectInterface } from '../../global-types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, regionsOf, scalarType } from './ir.js';
 import type { Program, Region, V } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
-import type { arrayLowering } from './lower-arrays.js';
+import { arrayType, type arrayLowering } from './lower-arrays.js';
 
 export function objectReference(
   t: Type
@@ -77,6 +78,42 @@ export function objectLowering(
     });
   };
 
+  const ref = (e: Expression & ObjectInterface): V => {
+    const t = e.type.type;
+    // A name can be rebound. Only a literal operand of the entry call
+    // identifies the same object for the lifetime of this program.
+    if (
+      !javascript ||
+      e.engine !== cx.root.engine ||
+      !isFunction(cx.root) ||
+      !cx.root.ops.includes(e) ||
+      !objectReference(t) ||
+      t.name !== e.typeName
+    )
+      decline(e, 'an object outside a direct JavaScript call');
+    arrays.site(e);
+    const names = Object.keys(t.def.elements);
+    const fields = names.map((name) => {
+      const d = t.def.elements[name];
+      if (d === 'integer') return scalarType('integer');
+      const cell = arrayCellType(d);
+      if (cell === 'integer' || cell === 'number')
+        return arrayType({
+          cell,
+          type: cell,
+          lane: cell === 'integer' ? 'integer' : 'real',
+        });
+      return decline(e, `an unsupported object field \`${name}\``);
+    });
+    const layout = { key: recordKey(t), names, fields };
+    const index = arrays.objectRefs.push({ value: e, layout }) - 1;
+    return b.op('obj.ref', [b.constant(index, 'integer')], {
+      lane: 'object',
+      shape: [],
+      object: layout,
+    });
+  };
+
   const read = (e: Fn, v: V, name: string | undefined): V => {
     arrays.site(e);
     const layout = type(v).object!;
@@ -127,7 +164,7 @@ export function objectLowering(
   // An object may cross a call between compiled functions. It never
   // enters a container, a host call, a callback slot or the entry result.
   const check = (p: Program): void => {
-    if (!arrays.objects.length) return;
+    if (!arrays.objects.length && !arrays.objectRefs.length) return;
     const object = (v: V) => type(v).lane === 'object';
     const walk = (r: Region) => {
       for (const i of r.body) {
@@ -151,5 +188,5 @@ export function objectLowering(
       decline(cx.root, 'a local object as a compiled result');
     for (const fn of p.functions) walk(fn.body);
   };
-  return { construct, read, store, check };
+  return { construct, ref, read, store, check };
 }
