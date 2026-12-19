@@ -131,6 +131,7 @@ import {
   walkedElements,
   countBeforeListing,
   impureCountIsReadByWalk,
+  countWalkEvaluatesElements,
   listedByOneWalk,
   uncountedCollectionCount,
   isInfiniteListing,
@@ -10688,6 +10689,15 @@ export function cellListType(
 const MAX_ABSENCE_MARKER_PROBE = 10;
 
 /**
+ * What a walk that gave every element of a collection saw: the number of
+ * elements, and the first `MAX_ABSENCE_MARKER_PROBE` of them. The `At` read of
+ * a collection whose count is read by a walk and that is not pure (see its
+ * `evaluate` handler) gives it to `absenceMarker()`, because a count or a
+ * probe of the collection would apply its callbacks again.
+ */
+type WalkedElements = { count: number; first: Expression[] };
+
+/**
  * The field-bearing shape behind a `Field` operand's static type: a `record`,
  * an `object` layout, a `dictionary`, or a tuple with NAMED elements —
  * reached through type
@@ -11988,7 +11998,8 @@ function elementAtLargePosition(
 function absenceMarker(
   ce: ComputeEngine,
   xs?: Expression,
-  readType?: Type
+  readType?: Type,
+  walked?: WalkedElements
 ): Expression {
   if (xs === undefined) return ce.Missing;
 
@@ -12019,16 +12030,18 @@ function absenceMarker(
 
   // Indeterminate element type: probe a bounded prefix of the actual
   // elements. Only for a small, finite collection — never materialize a
-  // large or unknown-length source just to pick a marker.
-  const count = xs.count;
+  // large or unknown-length source just to pick a marker. With `walked`, a
+  // walk that gave every element of `xs` (see `WalkedElements`), its count
+  // and its first elements are read in place of a new walk.
+  const count = walked !== undefined ? walked.count : xs.count;
   if (
-    isWalkableFiniteCollection(xs) &&
+    (walked !== undefined || isWalkableFiniteCollection(xs)) &&
     count !== undefined &&
     count <= MAX_SIZE_EAGER_COLLECTION
   ) {
     let sawNumber = false;
     let n = 0;
-    for (const el of xs.each()) {
+    for (const el of walked?.first ?? xs.each()) {
       if (++n > MAX_ABSENCE_MARKER_PROBE) break;
       // An absent cell is skipped, for the reason given above.
       if (isAbsentSymbol(el)) continue;
@@ -20787,10 +20800,54 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // (`gathered`, below): one walk for each position could read two
           // evaluations of the source. The entries of a collection index are
           // read once (`indexEntries`), before the source is walked, and the
-          // count probe below is skipped.
+          // count probe below is skipped. A collection whose count is read by
+          // a walk and that is not pure (`impureCountIsReadByWalk()`, a
+          // `Filter` over a `Map` whose callback changes a variable) is read
+          // the same way: its count is a walk that applies the callbacks, and
+          // each read by position walks it again, so
+          // `filter(map(bump, [1, 6, 12]), x => x > 0)[1..2]` applied `bump`
+          // to each element three times.
+          // The walk is read only when the count walk itself applies the
+          // callback that is not pure (`countWalkEvaluatesElements()`): the
+          // count of `map(bump, filter(xs, p))` applies only `p`, and its
+          // `at()` applies `bump` to the element it reads only.
+          //
+          // A position that the walk does not give is outside the collection,
+          // and the walk then gave every element: `walked` keeps their count
+          // and the first of them for the absence marker (`absenceMarker()`),
+          // which would otherwise walk the collection again.
           let gathered: Map<number, Expression> | undefined;
+          let walked: WalkedElements | undefined;
           let indexEntries: Expression[] | undefined;
-          const apart = key === undefined && countIsApartFromWalk(expr);
+          const apartComprehension =
+            key === undefined && countIsApartFromWalk(expr);
+          const walkCounts =
+            key === undefined &&
+            !apartComprehension &&
+            impureCountIsReadByWalk(expr) &&
+            countWalkEvaluatesElements(expr);
+          const gatherByOneWalk = (positions: ReadonlySet<number>) => {
+            if (!walkCounts)
+              return impureComprehensionElementsAt(expr, positions);
+            const seen: WalkedElements = { count: 0, first: [] };
+            const found = impureComprehensionElementsAt(
+              expr,
+              positions,
+              (x) => {
+                seen.count += 1;
+                if (seen.first.length < MAX_ABSENCE_MARKER_PROBE)
+                  seen.first.push(x);
+              }
+            );
+            // The walk gave every element only when it ended before the
+            // largest position. A walk that stopped there, or that did not
+            // start (`[[0]]`), is not a listing.
+            let last = 0;
+            for (const k of positions) if (k > last) last = k;
+            if (seen.count < last) walked = seen;
+            return found;
+          };
+          const apart = apartComprehension || walkCounts;
           if (apart) {
             if (
               !isNumber(opAtIndex) &&
@@ -20798,6 +20855,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               isWalkableFiniteCollection(opAtIndex)
             )
               indexEntries = Array.from(opAtIndex.each());
+            // An entry that names no position (`0`, `NaN`, `2.5`) gives the
+            // absence marker, which can probe the elements: a finite
+            // collection whose count a walk reads is then listed once too.
             const needsCount =
               indexEntries === undefined
                 ? indexNeedsCount(opAtIndex)
@@ -20805,13 +20865,38 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                     (m) =>
                       sym(m) === 'True' ||
                       sym(m) === 'False' ||
-                      (isNumber(m) && m.re < 0)
+                      (isNumber(m) && m.re < 0) ||
+                      (walkCounts &&
+                        expr.isFiniteCollection === true &&
+                        !(isNumber(m) && Number.isInteger(m.re) && m.re > 0))
                   );
+            // A miss of `at()` in a collection whose count is read by a walk
+            // is proved only by its count (`isProvablyOutOfRange()`), a second
+            // walk. One position is read from one walk too
+            // (`impureComprehensionElementsAt()`), which gives the miss.
             if (needsCount) {
+              // Such a collection is listed only when it is known to be
+              // finite: the walk of `filter(1..∞, keep)` would apply `keep`
+              // up to `maxCollectionSize` times and give no list.
+              if (walkCounts && expr.isFiniteCollection !== true)
+                return undefined;
               const listed = listImpureComprehension(expr);
               if (listed === undefined) return undefined;
-              expr = ce._fn('List', listed);
-            } else if (indexEntries !== undefined && indexEntries.length > 1) {
+              // The library `List`, also where a user function shadows it.
+              expr = libraryFn(ce, 'List', listed);
+            } else if (
+              walkCounts &&
+              isNumber(opAtIndex) &&
+              Number.isSafeInteger(opAtIndex.re) &&
+              opAtIndex.re > 0
+            ) {
+              gathered = gatherByOneWalk(new Set([opAtIndex.re]));
+              if (gathered === undefined) return undefined;
+            } else if (
+              indexEntries !== undefined &&
+              (indexEntries.length > 1 ||
+                (walkCounts && indexEntries.length === 1))
+            ) {
               const positions = new Set<number>();
               for (const m of indexEntries) {
                 const k = m.re;
@@ -20821,7 +20906,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                   return undefined;
                 if (Number.isInteger(k) && k > 0) positions.add(k);
               }
-              gathered = impureComprehensionElementsAt(expr, positions);
+              gathered = gatherByOneWalk(positions);
               if (gathered === undefined) return undefined;
             }
           }
@@ -20834,7 +20919,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               : expr.count === undefined && indexNeedsCount(opAtIndex))
           ) {
             const listed = listFiniteUncountedCollection(expr);
-            if (listed !== undefined) expr = ce._fn('List', listed);
+            if (listed !== undefined) expr = libraryFn(ce, 'List', listed);
           }
 
           const def = expr.baseDefinition;
@@ -20996,7 +21081,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 if (gathered !== undefined) {
                   picked.push(
                     gathered.get(k) ??
-                      (marker ??= absenceMarker(ce, expr, gatherReadType))
+                      (marker ??= absenceMarker(
+                        ce,
+                        expr,
+                        gatherReadType,
+                        walked
+                      ))
                   );
                   continue;
                 }
@@ -21050,6 +21140,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               index += 1;
               continue;
             }
+          }
+          // A position read by the one walk of the `apart` test above: a miss
+          // is outside the collection.
+          if (gathered !== undefined) {
+            const found = gathered.get(i);
+            if (found === undefined)
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : absenceMarker(ce, expr, readType(), walked);
+            expr = found;
+            index += 1;
+            continue;
           }
           const walksBefore = incompleteWalkCount();
           // A tuple is not a collection: its components are read by position.

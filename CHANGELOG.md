@@ -95,6 +95,17 @@
 
 ### Resolved Issues
 
+- **Epsil: an element read of a `filter` over a function that writes a
+  variable applies the function once for each element** (CE-3491). With
+  `function bump(x: integer) scope -> integer { c = c + x; c }`,
+  `filter(map(bump, [1, 6, 12]), x => x > 0)[1..2]` gave `[20, 27]` and left
+  `c` at `27`; it now gives `[1, 7]` and leaves `c` at `7`, as
+  `slice(filter(…), 1, 2)` does. The read counted the elements, a walk that
+  applied `bump` to each, and then walked the collection again for each
+  position. It now reads the elements by one walk. The same holds for
+  `takeWhile` and `dropWhile`, for a position from the end (`[-1]`), a list
+  of positions, a mask and a position past the end.
+
 - **A numeric limit at ∞ of a function of the parity of `x` is `NaN`**
   (CE-3515). `ce.parse('\\lim_{x\\to\\infty}(-1)^{\\lfloor x\\rfloor}(1+\\frac{1}{\\sqrt{x}})').N()`
   gave `1.0000000000000002`, but the function has no limit: every double from
