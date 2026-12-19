@@ -725,7 +725,14 @@ export class BoxedNumber
       const product = rhs.mul(this._value, ce.precision);
       // As for a number literal below: an exact product with no exact value
       // stays a product.
-      if (this.isExact && rhs.isExact && !product.isExact && !product.isNaN)
+      if (
+        this.isExact &&
+        rhs.isExact &&
+        keepsExactProduct(
+          product,
+          this.isFinite !== false && isFiniteNumericValue(rhs)
+        )
+      )
         return libraryFunction<Expression>(ce, 'Multiply', [
           this,
           ce.number(rhs),
@@ -751,7 +758,14 @@ export class BoxedNumber
       // The product of two exact numbers can have no exact value: an exact
       // value holds one radical, and `√1009·√1013` has no radicand up to
       // 10⁶. It stays a product, as the `Multiply` operator keeps it.
-      if (this.isExact && rhs.isExact && !product.isExact && !product.isNaN)
+      if (
+        this.isExact &&
+        rhs.isExact &&
+        keepsExactProduct(
+          product,
+          this.isFinite !== false && rhs.isFinite !== false
+        )
+      )
         return libraryFunction<Expression>(ce, 'Multiply', [this, rhs]);
       return ce.number(product);
     }
@@ -1893,6 +1907,31 @@ function imaginaryPartsWithin(
   const y = b.bignumIm;
   if (x === undefined || y === undefined) return Math.abs(a.im - b.im) <= tol;
   return x.sub(y, prec).abs().lte(tol);
+}
+
+/**
+ * Whether the product `product` of two exact numbers is kept as a
+ * `Multiply`: it has no exact value (`√1009·√1013`), and both factors are
+ * finite. The factors decide, not the product: the approximate product of
+ * two finite factors can overflow (`10^{200}√1009 · 10^{200}√1013` at
+ * machine precision), and it still stays a product. With a non-finite
+ * factor, the product is the number (`i·∞` is `~oo`).
+ */
+function keepsExactProduct(
+  product: NumericValue,
+  finiteFactors: boolean
+): boolean {
+  return finiteFactors && !product.isExact && !product.isNaN;
+}
+
+/** Whether the numeric value `v` is finite. */
+function isFiniteNumericValue(v: NumericValue): boolean {
+  return (
+    !v.isNaN &&
+    !v.isPositiveInfinity &&
+    !v.isNegativeInfinity &&
+    !v.isComplexInfinity
+  );
 }
 
 /**

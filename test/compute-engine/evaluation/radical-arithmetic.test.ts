@@ -455,6 +455,24 @@ describe('the mul() method with a product of two radicals that has no exact valu
     expect(f.re).toBeCloseTo(1.5 * Math.sqrt(1009), 9);
   });
 
+  test('a non-finite product is a number, in both orders', () => {
+    // At machine precision, `10^{400}+1` is `+∞`, and `(10^{400}+1)i` is
+    // complex infinity.
+    const engine = new ComputeEngine({ precision: 'machine' });
+    const i = engine.box(['Complex', 0, 1]);
+    const inf = engine.parse('10^{400}+1').N();
+    expect(i.mul(inf).json).toBe('ComplexInfinity');
+    expect(inf.mul(i).json).toBe('ComplexInfinity');
+  });
+
+  test('a product of finite factors whose float overflows stays a product', () => {
+    const engine = new ComputeEngine({ precision: 'machine' });
+    const a = engine.box(['Multiply', ['Power', 10, 200], ['Sqrt', 1009]]);
+    const b = engine.box(['Multiply', ['Power', 10, 200], ['Sqrt', 1013]]);
+    const p = a.evaluate().mul(b.evaluate());
+    expect(p.operator).toBe('Multiply');
+  });
+
   test('a numeric value as the factor', () => {
     const v = ce.box(['Sqrt', 1009]).mul(ce._numericValue({ radical: 1013 }));
     expect(v.toString()).toBe('sqrt(1009) * sqrt(1013)');

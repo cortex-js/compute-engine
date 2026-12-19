@@ -178,6 +178,9 @@ function admission(op: Expression, param: Type, named: boolean): Admission {
   return provablyDisjoint(opType.type, param) ? 'refute' : 'undecidable';
 }
 
+/** `list<any>`: a value of this type is a list. */
+const LIST_OF_ANY: Type = Object.freeze({ kind: 'list', elements: 'any' });
+
 /**
  * The admission of a dictionary, or of a `List`, `Set` or `Tuple` that is not
  * a concrete value (`concreteValueOf()`), read component by component. The
@@ -292,6 +295,18 @@ function admissionByComponents(
         Number.isFinite(length) &&
         length >= 0 &&
         v.nops !== length
+      )
+        return 'undecidable';
+      // The elements of a rank-1 tensor are cells, and a cell is not a list:
+      // a value with an element that can be a list is decided by the types,
+      // which read the rank.
+      if (
+        t.dimensions !== undefined &&
+        v.ops.some(
+          (x) =>
+            isFunction(x, 'List') ||
+            !provablyDisjoint(x.type.type, LIST_OF_ANY)
+        )
       )
         return 'undecidable';
       return all(v.ops, t.elements);
@@ -643,9 +658,13 @@ function accepts(
         return cells.every((cell) => accepts(cell, t.elements, seen, named));
       }
       // A declared length of a rank-1 list must match the element count.
+      // The elements of a rank-1 tensor (`vector<U>`, `list<U^N>`) are its
+      // cells, and a cell is not a list: a matrix is not a rank-1 tensor,
+      // also at `vector<unknown>` (`listElementType()`).
       if (t.dimensions && t.dimensions.length > 0) {
         const d0 = t.dimensions[0];
         if (Number.isFinite(d0) && d0 >= 0 && v.ops.length !== d0) return false;
+        if (v.ops.some((op) => isFunction(op, 'List'))) return false;
       }
       return v.ops.every((op) => {
         const el = concreteValueOf(op);
