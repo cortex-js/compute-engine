@@ -5460,8 +5460,17 @@ function addTypeOnTypes(
   // root then typed `complex | nan`, and the compiled program carried the
   // distance `√(p² + q²)` as a complex object (Tycho item 332). `Multiply`,
   // `Power` and `Divide` already keep the range of such operands.
-  const present = args.map((x) => withoutNaN(x.type));
-  const hasNaN = present.some((p, i) => p !== args[i].type);
+  //
+  // A scalar operand typed `unknown` (a symbol that no inference reached:
+  // `ce.symbol('x').add(1)`, a `subs()` result) can hold any number, so it
+  // is read as `number`. The join is neutral in `unknown`, and typed `x + 1`
+  // as an `integer`.
+  const present = args.map((x) =>
+    x.type === 'unknown' ? 'number' : withoutNaN(x.type)
+  );
+  const hasNaN = present.some(
+    (p, i) => args[i].type !== 'unknown' && p !== args[i].type
+  );
   // A sum of rationals is a float when one term is a float literal, and a
   // float that is not an integer is `real` (`−4.0 + 1/3`).
   const widened = widenAll(present.map((p) => stripNumericRanges(p)));

@@ -65,6 +65,13 @@
 
 ### Resolved Issues
 
+- **A sum with an undeclared symbol is typed `number`** (CE-3503).
+  `ce.symbol('x').add(1)` was typed `integer`, and
+  `Element(x + 1, Integers)` evaluated to `True`, although `x` can have any
+  value. The same applied to a sum made with `subs()` or with `ReleaseHold`.
+  These sums are now typed `number`, as `ce.parse('x+1')` is, and the
+  `Element` test stays unevaluated.
+
 - **`Expand` and `Factor` of an expression that holds an error no longer
   throw or print a failed assertion** (CE-3439). With
   `c = If(0 < x, Error("bad"), 0)`, `Factor(2·(-c) + 2)` threw
