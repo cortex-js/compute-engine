@@ -2,6 +2,18 @@
 
 ### New Features
 
+- **Epsil pipelines can sort, look up keys, test membership, convert units
+  and apply several functions to one input.** For example, `2 feet |> inches`
+  gives `24 in`, and `[12, 18, 15] |> (min, max, mean)` gives `(12, 18, 15)`.
+  Use `reverse(by(_.score))` to sort by descending score and keep ties in
+  their original order.
+
+- **Epsil brackets can select spans, project fields and update several
+  positions at once.** Use `xs[2..6 by 2]` for positions 2, 4 and 6,
+  `rows["name"]` for one field from every row and `m[.., 2] = 0` to clear
+  a matrix column. In a parallel loop, `xs[[i, i + 1]] += [1, 1]` adds
+  both contributions when successive iterations overlap.
+
 - **JavaScript can draw random pairs for a simulation.** A local
   list of pairs drawn over one range consumes both draws per step
   at the declaration. Later reads reuse the same samples.
