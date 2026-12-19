@@ -7701,6 +7701,17 @@ function symbolNameOf(ops: ReadonlyArray<Expression>): string {
     .join('');
 }
 
+/**
+ * The text that an evaluated operand of `Symbol` adds to the name: the text
+ * of a string, the name of a symbol or the digits of an integer of any size.
+ * `undefined` for any other value.
+ */
+function namePartOf(x: Expression): string | undefined {
+  return (
+    sym(x) ?? (isString(x) ? x.string : undefined) ?? asBigint(x)?.toString()
+  );
+}
+
 export const CORE_LIBRARY: SymbolDefinitions[] = [
   {
     // `Block` is in `core` because a function literal (`Function`, below)
@@ -13907,7 +13918,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Symbol: {
       complexity: 500,
       description:
-        'Construct a new symbol with a name formed by concatenating the arguments',
+        'Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise',
       lazy: true,
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
@@ -13938,10 +13949,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, { engine: ce }) => {
         console.assert(ops.length > 0);
-        // This is the route of a name given by a symbol or by a list: a
+        // This is the route of a name that the program computes: a
         // written-out name is resolved at canonicalization, in the scope
-        // where the call is written. Here, we canonicalize the symbol in the
-        // current context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
+        // where the call is written. Each operand that is not a symbol is
+        // evaluated (`"x{k}"`, `String(nm)`): its error is the result, and a
+        // value that is not a string, a symbol or an integer is a type error.
+        // A symbol operand gives its value when that value is a string
+        // (`symbol(nm)` with `nm = "x"` is `x`), or an integer after the
+        // first operand (`symbol("x", k)` with `k = 2` is `x2`: a name does
+        // not start with a digit), and its own name otherwise. The symbol
+        // operand is not canonicalized, so reading its value does not
+        // declare it. The result symbol is made in the current context, so
+        // the name is resolved as if dynamically scoped:
         // let x = 5;
         // f := () => x
         // {
@@ -13956,7 +13975,36 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
-        return ce.symbol(symbolNameOf(ops));
+        let result = '';
+        for (const [i, x] of ops.entries()) {
+          const name = sym(x);
+          if (name === undefined) {
+            const value = x.evaluate();
+            if (isFunction(value, 'Error')) return value;
+            const text = namePartOf(value);
+            // Dropping the operand would make another symbol.
+            if (text === undefined)
+              return ce.typeError(
+                { kind: 'union', types: ['string', 'integer'] },
+                value.type,
+                value
+              );
+            result += text;
+            continue;
+          }
+          // The stored value can be another symbol, whose value is the text.
+          const value = ce._getSymbolValue(name)?.evaluate();
+          const text =
+            value === undefined
+              ? undefined
+              : isString(value)
+                ? value.string
+                : i > 0
+                  ? asBigint(value)?.toString()
+                  : undefined;
+          result += text ?? name;
+        }
+        return ce.symbol(result);
       },
     },
 

@@ -14,6 +14,21 @@
 
 ### Behavior Changes
 
+- **Epsil: `symbol()` makes a symbol from a name that the program computes**
+  (CE-3501). `[symbol("x{k}") for k in 1..2]` is `[x1, x2]`, and
+  `symbol(String(nm))` is the symbol that `nm` names; both were the error
+  `invalid-symbol`. An argument that is a symbol whose value is a string now
+  gives that string: after `let nm = "x"`, `symbol(nm)` is `x`, where it was
+  `nm`. After the first argument, a symbol whose value is an integer gives
+  its digits: `[symbol("x", k) for k in 1..2]` is `[x1, x2]`, where it was
+  `[xk, xk]`. Any other symbol argument still gives its own name. Any other
+  argument is evaluated: `symbol("x", k + 1)` with `k = 1` is `x2`, where it
+  was `x`. When its value is an error, the error is the result; when its
+  value is not a string, a symbol or an integer, the result is the error
+  `incompatible-type`: `symbol("x", 1.5)` was `x`. A symbol made in this way
+  still cannot be used in arithmetic:
+  `symbol(nm) + 1` is the error `incompatible-type`.
+
 - **A determinant of 0 of some matrices of square roots stays unevaluated**
   (CE-3557). For a matrix of square roots whose determinant is computed as a
   float with an error bound (see Resolved Issues), a determinant of 0 that

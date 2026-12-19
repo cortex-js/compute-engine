@@ -562,12 +562,10 @@ function toTree(expr) -> ex {
 }
 
 // From a tree back to an engine expression (the engine canonicalizes it).
-const variables = {x, y, t}
 function fromTree(t: ex) {
   match t {
     lit(c) => c
-    // workaround (CE-3501): `symbol(nm)` names `nm`, not its text, so a name is looked up.
-    sym(nm) => variables[nm]
+    sym(nm) => symbol(nm)
     add(a, b) => fromTree(a) + fromTree(b)
     mul(a, b) => fromTree(a) * fromTree(b)
     pow(a, b) => fromTree(a)^fromTree(b)
