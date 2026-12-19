@@ -5461,15 +5461,20 @@ function addTypeOnTypes(
   // distance `√(p² + q²)` as a complex object (Tycho item 332). `Multiply`,
   // `Power` and `Divide` already keep the range of such operands.
   //
-  // A scalar operand typed `unknown` (a symbol that no inference reached:
+  // A symbol typed `unknown` (one that no inference reached:
   // `ce.symbol('x').add(1)`, a `subs()` result) can hold any number, so it
   // is read as `number`. The join is neutral in `unknown`, and typed `x + 1`
-  // as an `integer`.
+  // as an `integer`. Any other operand typed `unknown` (an operand built
+  // from a type alone, such as an element of a `list<unknown>` on the
+  // derivation route) may be a list, and keeps `unknown`: with
+  // `d(a) := a[1] + a[2]`, `d([[1, 2], [3, 4]])` is `[4, 6]`.
+  const unknownSymbol = (x: OperandDescriptor): boolean =>
+    x.type === 'unknown' && x.structureOf?.()?.kind === 'symbol';
   const present = args.map((x) =>
-    x.type === 'unknown' ? 'number' : withoutNaN(x.type)
+    unknownSymbol(x) ? 'number' : withoutNaN(x.type)
   );
   const hasNaN = present.some(
-    (p, i) => args[i].type !== 'unknown' && p !== args[i].type
+    (p, i) => !unknownSymbol(args[i]) && p !== args[i].type
   );
   // A sum of rationals is a float when one term is a float literal, and a
   // float that is not an integer is `real` (`−4.0 + 1/3`).

@@ -536,4 +536,14 @@ describe('A SUM WITH A SYMBOL OF UNKNOWN TYPE', () => {
     engine.declare('r', 'real');
     expect(String(engine.symbol('r').add(1).type)).toBe('real');
   });
+
+  it('an element of a list of unknown type is not read as a number', () => {
+    // Only a symbol typed `unknown` is read as `number`. On the derivation
+    // route, `a[1]` of a `list<unknown>` may be a list:
+    // `d([[1, 2], [3, 4]])` is `[4, 6]`.
+    const engine = new ComputeEngine();
+    engine.parse('d(a) := a[1] + a[2]').evaluate();
+    const f = engine.parse('x \\mapsto d([x, x])');
+    expect(f.type.toString()).toBe('(x: unknown) -> any');
+  });
 });
