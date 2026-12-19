@@ -92,7 +92,25 @@
   `function`, in a function that calls itself, or in a function or a collection
   held in a list or a tuple, and a call `v(x)`.
 
+- **The numeric limit of a function that oscillates is `NaN` when the function
+  has the same value at each distance that is a power of 8** (CE-3445). The
+  `.N()` of the limit of `(x + 1)cos(πx)/x` at infinity was `1`, and is now
+  `NaN`. The limit of a function that converges too slowly for the numeric
+  method is now `NaN` too: `NLimit(10 + 1/(ln(x) - 1), 0)` was `9.99866`, and
+  the limit is 10. A limit approached as a very small power, such as
+  `NLimit(1 + x^0.05, 0)`, was `1` and is now `NaN` for the same reason.
+
 ### Resolved Issues
+
+- **`map` over all but the last element of a sorted list without duplicates
+  gives a list** (CE-3419). In Epsil, a program that ends with
+  `map(c => c, most(sort(unique([3, 1, 2]))))` stayed unevaluated and now gives
+  `[1, 2]`. The same holds for `rotateLeft` and `rotateRight` in place of
+  `most`: `map(c => c, rotateLeft(sort(unique([3, 1, 2])), 1))` gives
+  `[2, 3, 1]`. The call still stays unevaluated when the list comes from a `map`
+  of a function defined in the program, as in `unique(map(f, [1, 2]))`. Give the
+  source a name in that case: `let v = most(sort(unique(…)))`, then
+  `map(c => c, v)`.
 
 - **JavaScript batches can reuse calculations even when some named sliders are
   unused** (CE-3490). Supply the same `frameInputs` list to several formulas.

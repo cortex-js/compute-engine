@@ -269,12 +269,14 @@ describe('CE-3293: a view over an unevaluated string, under a lazy consumer', ()
   });
 
   test('a view whose walk misses elements is not listed as an empty list', () => {
-    // The count of `Sort(Unique(…))` of a list is not known before its
-    // evaluation, so `Most` reads no element of it.
-    const source = 'map(c => c, most(sort(unique([3, 1, 2]))))';
-    expect(
-      executeEpsil(new ComputeEngine(), source).value.toString()
-    ).not.toBe('[]');
+    // A chain that calls a user function is not evaluated for a count, so
+    // `Most` reads no element of it.
+    const source =
+      'function f(n: integer) -> integer { n + 1 }\n' +
+      'map(c => c, most(sort(unique(map(f, [1, 2])))))';
+    expect(executeEpsil(new ComputeEngine(), source).value.toString()).not.toBe(
+      '[]'
+    );
   });
 
   test('an empty Take does not evaluate its source', () => {

@@ -203,13 +203,26 @@ describe('CE-2064: undecided predicate warning', () => {
   });
 
   test('a filter whose source cannot be read is not listed', () => {
-    // `most(sort(unique(…)))` of a list gives no element before it is
-    // evaluated, so the walk misses elements, with or without an undecided
-    // test.
+    // `most(sort(unique(…)))` of a list that a user function computes gives no
+    // element before it is evaluated, so the walk misses elements, with or
+    // without an undecided test.
     for (const limit of ['0', 'y'])
       expect(
-        run(`filter(most(sort(unique([3, 1, 2]))), t => t > ${limit})`).value
+        run(
+          'function f(n) { n }\n' +
+            `filter(most(sort(unique(map(f, [3, 1, 2])))), t => t > ${limit})`
+        ).value
       ).not.toBe('[]');
+    // With no user function, the source is read as the list `[1, 2]` is
+    // (CE-3419).
+    const source = 'most(sort(unique([3, 1, 2])))';
+    expect(run(`filter(${source}, t => t > 0)`).value).toBe('[1,2]');
+    const undecided = run(`filter(${source}, t => t > y)`);
+    expect(undecided.value).toBe('[]');
+    expect(undecided.warnings).toEqual(
+      run('filter([1, 2], t => t > y)').warnings
+    );
+    expect(undecided.warnings).toHaveLength(1);
     // An undecided test does not say where the prefix ends.
     expect(run('dropWhile([3, y, 4], t => t > 0)').value).toBe(
       'DropWhile([3,y,4], (t) => 0 < t)'
