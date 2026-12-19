@@ -38,6 +38,18 @@
 
 ### Resolved Issues
 
+- **A record field of a wider type is checked when the call of a function
+  runs, as an argument of that type is** (CE-3299). With
+  `function h(p: record{a: real}) { p.a }` and `let L = [1, 2]`, `h({a: L[1]})`
+  gave the error "expected `record{a: real}`, got `record{a: number}`", while
+  `h1(L[1])` was accepted for `h1(x: real)`. It now gives `1`. A field whose
+  value is of another type is still an error, when the call runs:
+  `h({a: S[2]})` with `let S = [1, "b"]`. A symbol declared `record{x: real}`
+  at a parameter `record{x: integer}` now waits for its value, as a symbol
+  declared `real` does at `integer`, and a record argument with a field that
+  has no value waits too: with `y` declared `number` and no value,
+  `h({a: y})` stays `h({a: y})` for `h(p: record{a: integer})`.
+
 - **The product, the sum or the difference of a matrix in a variable and a
   vector can be stored in a list variable** (CE-3447). In Epsil, with
   `let L = [[1, 2], [3, 4]]` and `let z = [1]`, `z = L * [1, 2]` gave the error

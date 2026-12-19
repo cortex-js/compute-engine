@@ -3813,9 +3813,9 @@ function unknownSlotsFitCollection(
  * A field of a wider type (`record{x: real}` at `record{x: integer}`) does
  * not defer, unlike a tuple slot of a wider type. The type of a dictionary
  * value gives the type of each field value, not the value: `{x: 1.5}` is a
- * `record{x: real}`. A tuple value is checked component by component
- * (`pointComponentRefuted`, `validate.ts`), but a dictionary value is not,
- * so such a deferral would admit `{x: 1.5}` and apply the body to it.
+ * `record{x: real}`, so such a deferral would admit `{x: 1.5}`. The check of
+ * the arguments of a function that checks the fields when it is called reads
+ * the fields (`dictionaryFieldsCouldFit()`, `validate.ts`).
  */
 function unknownFieldsFitRecord(
   t: Readonly<RecordType>,

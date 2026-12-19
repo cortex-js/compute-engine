@@ -394,12 +394,14 @@ import {
   type ArmInferenceContext,
   type SolveActual,
 } from './generic-instantiation.js';
-import type {
-  EffectLabel,
-  EffectSet,
-  FunctionSignature,
+import {
+  type EffectLabel,
+  type EffectSet,
+  type FunctionSignature,
+  type RecordType,
+  Type,
+  hasRecordField,
 } from '../../common/type/types.js';
-import { Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { parseType } from '../../common/type/parse.js';
 import { typeToString } from '../../common/type/serialize.js';
@@ -20427,6 +20429,18 @@ function declaredArgumentUndecidedAt(
   // A parameter that holds only collection kinds is checked too: the call
   // of a user function checks its value (`list<real>` refuses `3`).
   if (p === undefined || unwitnessedParam(p)) return false;
+  // A dictionary whose type does not fit is admitted when its fields can
+  // (`dictionaryFieldsCouldFit()`, `validate.ts`). It waits while a field
+  // has no value: with `h(p: record{a: integer})` and `y` declared `number`
+  // with no value, `h({a: y})` stays, as `h1(y)` does for `h1(k: integer)`.
+  // A field declared `unknown` stands for a real number, as above. Only a
+  // field with no value can make the call wait, and only when its own type
+  // does not fit the field of the parameter: `h({a: NaN, b: y})` with `y`
+  // declared `real` is applied at `record{a: integer, b: real}`.
+  if (isDictionary(op)) {
+    const waits = dictionaryWaitsAt(op, p);
+    if (waits !== undefined) return waits;
+  }
   if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
     return false;
   const type = op.type.type;
@@ -20452,6 +20466,46 @@ function declaredArgumentUndecidedAt(
   if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
   if (!fits) return true;
   return inferred && (isSymbol(op) || isSubtype(type, 'number'));
+}
+
+/**
+ * Whether the call waits for the dictionary argument `d` at the parameter
+ * type `p` (`declaredArgumentUndecidedAt()`), or `undefined` when `p` has
+ * no record arm. The call waits when the type of `d` does not fit `p` and
+ * no record arm of `p` holds each field: a field holds when it reads no
+ * symbol with no value (its value is checked when the call runs), when its
+ * type fits the field of the arm, or when it is a dictionary for which a
+ * record field does not wait. `depth` limits the walk through a record type
+ * that names itself.
+ */
+function dictionaryWaitsAt(
+  d: Expression,
+  p: Type,
+  depth = 0
+): boolean | undefined {
+  if (!isDictionary(d)) return undefined;
+  const records = unionArms(p).filter(
+    (a): a is RecordType => typeof a === 'object' && a.kind === 'record'
+  );
+  if (records.length === 0 || depth > 8) return undefined;
+  if (isSubtype(unknownComponentsAsReal(d.type.type), p)) return false;
+  const holds = (x: Expression, t: Type): boolean =>
+    !hasNoValue(x) ||
+    isSubtype(unknownComponentsAsReal(x.type.type), t) ||
+    (isDictionary(x) && dictionaryWaitsAt(x, t, depth + 1) === false);
+  return !records.some((arm) =>
+    d.keys.every(
+      (key) => hasRecordField(arm, key) && holds(d.get(key)!, arm.elements[key])
+    )
+  );
+}
+
+/** Whether the field value `x`, at any depth, reads a symbol with no value
+ * (`unknowns`). A function, a set, `Missing` and `NaN` are values: no later
+ * assignment decides them. */
+function hasNoValue(x: Expression): boolean {
+  // `unknowns` lists the absent markers too.
+  return x.unknowns.some((name) => name !== 'Missing' && name !== 'Nothing');
 }
 
 /** The type `t` with each component of a tuple, each element of a list and

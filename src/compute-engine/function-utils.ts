@@ -371,6 +371,7 @@ type ValidateArgumentsFn = (
   stripMissing?: undefined,
   internals?: {
     listElementCheck?: boolean;
+    dictionaryEntryCheck?: boolean;
     lazyListElementCheck?: boolean;
     readsComputedViews?: boolean | ((index: number) => boolean);
     literalApplication?: boolean;
@@ -384,9 +385,12 @@ type ValidateArgumentsFn = (
  * (`listElementRefuted()`, `boxed-expression/validate.ts`), and so is a
  * view of such a list, such as `Reverse([2, 1.5])` or `Map(y ↦ y/2, [1, 2])`
  * at `list<integer>` (`ValidateArgumentsInternals.lazyListElementCheck` and
- * `readsComputedViews`). */
+ * `readsComputedViews`). The fields of a dictionary are read too
+ * (`dictionaryEntryCheck`): a field with no value yet is admitted when its
+ * type can fit, as when the call is boxed. */
 const LITERAL_ARGUMENT_CHECKS = {
   listElementCheck: true,
+  dictionaryEntryCheck: true,
   lazyListElementCheck: true,
   readsComputedViews: true,
 } as const;

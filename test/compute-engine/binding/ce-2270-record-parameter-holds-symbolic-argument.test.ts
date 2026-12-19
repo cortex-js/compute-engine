@@ -38,20 +38,28 @@ describe('CE-2270: A SYMBOL WITH NO VALUE AT A RECORD PARAMETER', () => {
     expect(apply(ce, 'record{x: real}', 'rv').evaluate().json).toBe(7);
   });
 
-  // A limitation (`docs/ERROR-MODEL.md`): a dictionary value is not checked
-  // field by field, as a tuple value is checked component by component, so
-  // only a field declared `unknown` defers. A deferral of `record{x: real}`
-  // would also admit the value `{x: 1.5}` and apply the body to it.
-  test('a field of a wider type is refused, and so is a dictionary value of it', () => {
+  // A field of a wider type defers too, as a tuple component of a wider type
+  // does (CE-3299): the call checks the fields of the value when it runs, so
+  // the value `{x: 1.5}` is refused then.
+  test('a field of a wider type defers, and a dictionary value of it is refused', () => {
     const ce = new ComputeEngine();
     ce.declare('r', 'record{x: real}');
     ce.declare('s', 'record{x: unknown, y: real}');
-    const refused = (p: string, s: string) =>
-      expect(apply(ce, p, s).evaluate().toString()).toMatch(
-        /incompatible-type/
-      );
-    refused('record{x: integer}', 'r');
-    refused('record{x: integer, y: integer}', 's');
+    const evaluated = (p: string, s: string) => apply(ce, p, s).evaluate();
+    const r = evaluated('record{x: integer}', 'r');
+    expect(r.operator).toBe('Apply');
+    expect(evaluated('record{x: integer, y: integer}', 's').operator).toBe(
+      'Apply'
+    );
+    ce.assign('r', ce.box(['Dictionary', ['Tuple', "'x'", 1.5]] as never));
+    expect(r.evaluate().toString()).toMatch(/incompatible-type/);
+    ce.assign('r', ce.box(['Dictionary', ['Tuple', "'x'", 2]] as never));
+    expect(r.evaluate().json).toBe(7);
+    // An operand whose type has an arm that is not a record is refused.
+    ce.declare('v', 'real | record{x: real}');
+    expect(apply(ce, 'record{x: real}', 'v').evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
     ce.declare('u', 'record{x: unknown}');
     const early = apply(ce, 'record{x: integer}', 'u').evaluate();
     ce.assign('u', ce.box(['Dictionary', ['Tuple', "'x'", 1.5]] as never));

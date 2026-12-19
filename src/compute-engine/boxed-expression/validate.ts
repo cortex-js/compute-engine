@@ -134,6 +134,7 @@ import {
   NamedElement,
   Type,
   hasRecordField,
+  RecordType,
   makeRecordType,
   requiredFieldKeys,
 } from '../../common/type/types.js';
@@ -3014,14 +3015,19 @@ function isCollectionKindArm(a: Type): boolean {
  *
  * A local with no declared type whose first value is a dictionary or a
  * record has a dictionary type (`widenedDictionaryLocalAdmission()`).
+ *
+ * With `fieldsMayOverlap`, a record whose fields can fit is admitted at a
+ * record parameter (`dictionaryFieldsCouldFit()`).
  */
 function admittedByDeferredOverlap(
   op: Expression,
   param: Type,
-  entriesChecked: boolean
+  entriesChecked: boolean,
+  fieldsMayOverlap: boolean
 ): boolean {
   const widened = widenedDictionaryLocalAdmission(op, param, entriesChecked);
   if (widened !== undefined) return widened;
+  if (fieldsMayOverlap && dictionaryFieldsCouldFit(op, param)) return true;
   if (!overlapsForDeferredValidation(op.type.type, param)) return false;
   if (pointComponentRefuted(op, param)) return false;
   if (!isSymbol(op)) return true;
@@ -3038,6 +3044,132 @@ function admittedByDeferredOverlap(
   return (
     isSubtype(heldType, param) || overlapsForDeferredValidation(heldType, param)
   );
+}
+
+/**
+ * Whether the record operand `op` can be a value of a record arm of `param`,
+ * although its type does not match: it has the keys of the arm, and each
+ * field can be a value of the type that the arm declares for it. With
+ * `L = [1, 2]`, the type of `{a: L[1]}` is `record{a: number}` (a read past
+ * the end is `NaN`), and it is admitted at `record{a: real}`, as `L[1]` is at
+ * `real`.
+ *
+ * The fields of a dictionary, or of the dictionary that a symbol holds, are
+ * read: `{a: 1.5}` is refused at `record{a: integer}`. Any other operand (a
+ * call, a symbol with no value) is judged by the types of its fields.
+ *
+ * The admission is provisional, so this function is used only for a callee
+ * that checks the fields when the call runs (`checksDictionaryEntries()`).
+ */
+function dictionaryFieldsCouldFit(op: Expression, param: Type): boolean {
+  const records = (t: Type) =>
+    paramArms(t).filter(
+      (a): a is RecordType => typeof a !== 'string' && a.kind === 'record'
+    );
+  const arms = records(param);
+  if (arms.length === 0) return false;
+  // `admissionOf()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  // An operand whose type has an arm that is not a record is refused, as
+  // `real | record{a: real}` is at `record{a: real}`: a type test in the
+  // caller narrows it.
+  const own = records(op.type.type);
+  if (own.length === 0 || own.length !== paramArms(op.type.type).length)
+    return false;
+  const held = isSymbol(op) ? op.valueDefinition?.value : undefined;
+  const value = held !== undefined && isDictionary(held) ? held : op;
+  if (isDictionary(value)) {
+    const keys = value.keys;
+    return arms.some(
+      (arm) =>
+        requiredFieldKeys(arm).every((k) => keys.includes(k)) &&
+        keys.every(
+          (k) =>
+            hasRecordField(arm, k) &&
+            fieldCouldFit(value.get(k)!, arm.elements[k])
+        )
+    );
+  }
+  return own.some((t) => arms.some((arm) => recordTypeCouldFit(t, arm)));
+}
+
+/** Whether the field value `x` of a dictionary can be a value of the type
+ * `t`, read as an argument at a parameter of type `t` is
+ * (`dictionaryFieldsCouldFit()`). */
+function fieldCouldFit(x: Expression, t: Type): boolean {
+  if (!x.isValid) return false;
+  if (x.type.matches(t) || acceptsAbsentOrNaNValueAt(x, t)) return true;
+  if (!fieldTypeDecidedLater(x.type.type, t)) return false;
+  // A lazy collection that is too long to be listed keeps its elements
+  // unread when the call runs, so its type alone decides.
+  if (holdsLazyCollection(x)) return false;
+  if (dictionaryEntriesRefuted(x, t, true, true)) return false;
+  return (
+    x.type.isUnknown ||
+    admittedByDeferredOverlap(x, t, true, true) ||
+    overlapAdmission(x, t)
+  );
+}
+
+/** Whether a record of type `t` can be a value of the record type `param`,
+ * judged by the types of the fields (`dictionaryFieldsCouldFit()`). `depth`
+ * limits the walk through a type alias that names itself in a field. */
+function recordTypeCouldFit(
+  t: RecordType,
+  param: RecordType,
+  depth = 0
+): boolean {
+  if (depth > 8) return false;
+  const couldFit = (ct: Type, pt: Type): boolean => {
+    if (isSubtype(ct, pt) || acceptsAbsentOrNaNTypeAt(ct, pt)) return true;
+    if (!fieldTypeDecidedLater(ct, pt)) return false;
+    if (resolveTypeAlias(ct) === 'unknown') return true;
+    return paramArms(ct).some((a) =>
+      paramArms(pt).some((b) => {
+        if (
+          typeof a !== 'string' &&
+          typeof b !== 'string' &&
+          a.kind === 'record' &&
+          b.kind === 'record'
+        )
+          return recordTypeCouldFit(a, b, depth + 1);
+        return runtimeCheckExemptParam(b)
+          ? overlapsForDeferredValidation(a, b)
+          : typesOverlap(a, b);
+      })
+    );
+  };
+  const required = requiredFieldKeys(t);
+  return (
+    requiredFieldKeys(param).every((k) => required.includes(k)) &&
+    Object.keys(t.elements).every(
+      (k) =>
+        hasRecordField(param, k) && couldFit(t.elements[k], param.elements[k])
+    )
+  );
+}
+
+/**
+ * Whether the value of a field of type `ct` can decide if it fits the type
+ * `pt`. It cannot when `ct` is `any` or the type of a call with no declared
+ * result: such a field is refused, as a tuple component typed `any` is
+ * (`payloadFieldsUndecided()`). It cannot either when the value can be absent
+ * and `pt` is not numeric: the argument itself is refused there
+ * (`refusesAbsentArgument()`).
+ */
+function fieldTypeDecidedLater(ct: Type, pt: Type): boolean {
+  if (resolveTypeAlias(ct) === 'unknown') return true;
+  if (isUndecidedFieldType(ct)) return false;
+  return (
+    isSubtype(pt, 'number') || !paramArms(ct).some((arm) => arm === 'missing')
+  );
+}
+
+/** Whether `x` is a lazy collection, or a list or a tuple that holds one. */
+function holdsLazyCollection(x: Expression): boolean {
+  if (isFunction(x, 'List') || isFunction(x, 'Tuple'))
+    return x.ops.some(holdsLazyCollection);
+  return isFunction(x) && x.isLazyCollection;
 }
 
 /**
@@ -4734,7 +4866,7 @@ export function checkType(
   if (admitsPlaceholderSignature(arg, type)) return arg;
 
   // Overlap-deferred validation (§D6.2) — see validateArguments.
-  if (admittedByDeferredOverlap(arg, type, false)) return arg;
+  if (admittedByDeferredOverlap(arg, type, false, false)) return arg;
 
   // R1 overlap admission — see `overlapAdmission`.
   if (overlapAdmission(arg, type)) return arg;
@@ -5572,8 +5704,10 @@ export interface ValidateArgumentsInternals {
    * for a user function (`userFunction`). It is false for a function literal
    * with a parameter that has no annotation and that the signature declares
    * as a dictionary or a record (a host declared the signature): the
-   * application of the literal checks only the annotations. A trial of an
-   * overload arm receives the answer of the call it is a trial for. */
+   * application of the literal checks only the annotations. The application
+   * of a function literal to its evaluated arguments sets it
+   * (`LITERAL_ARGUMENT_CHECKS`, `function-utils.ts`). A trial of an overload
+   * arm receives the answer of the call it is a trial for. */
   dictionaryEntryCheck?: boolean;
   /** Whether the check of `listElementCheck` also reads the elements of an
    * argument that is a `Range`, or a `Reverse`, `Take` or `Drop` view of a
@@ -5645,6 +5779,22 @@ function checksDictionaryEntries(
       )
     );
   });
+}
+
+/**
+ * Whether a record argument is admitted when its fields can fit
+ * (`dictionaryFieldsCouldFit()`): the call checks the fields when it runs,
+ * and this is not the first trial of an overload arm, which keeps the strict
+ * reading (`overlapAdmission()`). With one clause for `record{a: integer}`
+ * and one for `record{a: number}`, `{a: L[1]}` selects the second.
+ */
+function recordFieldsMayOverlap(
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  return (
+    (internals?.trial !== true || internals.overlapTrial === true) &&
+    checksDictionaryEntries(internals)
+  );
 }
 
 /**
@@ -6984,7 +7134,8 @@ export function validateArguments(
         admittedByDeferredOverlap(
           op,
           param,
-          checksDictionaryEntries(internals)
+          checksDictionaryEntries(internals),
+          recordFieldsMayOverlap(internals)
         ) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
@@ -7314,7 +7465,8 @@ export function validateArguments(
         admittedByDeferredOverlap(
           op,
           param,
-          checksDictionaryEntries(internals)
+          checksDictionaryEntries(internals),
+          recordFieldsMayOverlap(internals)
         ) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
@@ -7597,7 +7749,8 @@ export function validateArguments(
           admittedByDeferredOverlap(
             op,
             varParam,
-            checksDictionaryEntries(internals)
+            checksDictionaryEntries(internals),
+            recordFieldsMayOverlap(internals)
           ) ||
           admitsRangeRowsAsMatrix(op, varParam, internals)
         ) {
