@@ -448,7 +448,9 @@ import {
   describe as describeOperand,
   resolvesToSystemBinding,
   typeFact,
+  type DescriptorMemo,
 } from '../boxed-expression/operand-descriptor.js';
+import { setJoinedListTypeHook } from '../boxed-expression/joined-list-type-hook.js';
 import { deriveApplicationType } from '../boxed-expression/derive-application-type.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import {
@@ -10448,13 +10450,101 @@ function analyzeLevelD(
   memo: Map<OperandDescriptor, LevelShape | null>
 ): LevelShape | null {
   if (ops.length === 0) return { dims: [0], cells: [] };
+  return levelShapeOfFold(foldLevelD(undefined, ops, memo, false));
+}
 
-  const childShapes: LevelShape[] = [];
-  const cellTypes: Type[] = [];
-  const seenCells = new Set<Type>();
-  let failedCount = 0;
+/**
+ * The state of the walk of one level of a literal `List`, after some of its
+ * elements. The walk of the elements that follow continues from it
+ * (`foldLevelD()`), so a list made of the elements of another list and of
+ * some more elements (`[...xs, v]`) does not walk the first list again
+ * (`joinedListLiteralType()`). A state is never changed after it is made.
+ */
+type LevelFold = {
+  /** The number of elements. */
+  readonly count: number;
+  /** The number of elements whose type is exactly `error` (failed cells). */
+  readonly failed: number;
+  /** Whether an element, or an element of a nested list, blocks the shape
+   * claim. */
+  readonly blocked: boolean;
+  /** The distinct types of the cells (the elements that are not nested
+   * lists), in the order of their first occurrence. */
+  readonly cells: ReadonlyArray<Type>;
+  /** The number of nested lists. */
+  readonly children: number;
+  /** The dimensions of the first nested list, or `null` when a later one
+   * has other dimensions. */
+  readonly childDims: ReadonlyArray<number> | null | undefined;
+  /** The distinct cell types of the nested lists, in the order of their
+   * first occurrence. */
+  readonly childCells: ReadonlyArray<Type>;
+  /** The distinct stored types of the elements (`storedComponentTypeD()`),
+   * in the order of their first occurrence: the element type of a literal
+   * that claims no shape is their join (`literalElementType()`). Empty when
+   * the walk did not collect them. */
+  readonly components: ReadonlyArray<Type>;
+};
+
+const EMPTY_LEVEL_FOLD: LevelFold = {
+  count: 0,
+  failed: 0,
+  blocked: false,
+  cells: [],
+  children: 0,
+  childDims: undefined,
+  childCells: [],
+  components: [],
+};
+
+/** The types of `types` and those added later, each once, in the order of
+ * their first occurrence. `types` is not changed: the list is copied when
+ * the first new type is added. Types are compared by identity, as composite
+ * cell types are interned (`internType`). */
+function distinctTypes(types: ReadonlyArray<Type>): {
+  add: (t: Type) => void;
+  list: () => ReadonlyArray<Type>;
+} {
+  let list = types;
+  let seen: Set<Type> | undefined;
+  return {
+    add: (t) => {
+      seen ??= new Set(list);
+      if (seen.has(t)) return;
+      seen.add(t);
+      if (list === types) list = [...types];
+      (list as Type[]).push(t);
+    },
+    list: () => list,
+  };
+}
+
+/**
+ * Continue the walk `from` of one level of a literal `List` (start one when
+ * `from` is `undefined`) over the next elements `ops`.
+ *
+ * With `components`, the stored type of each element is collected too, and
+ * the walk visits every element. Without it, the walk stops at the first
+ * element that blocks the shape claim.
+ */
+function foldLevelD(
+  from: LevelFold | undefined,
+  ops: ReadonlyArray<OperandDescriptor>,
+  memo: Map<OperandDescriptor, LevelShape | null>,
+  components: boolean
+): LevelFold {
+  const start = from ?? EMPTY_LEVEL_FOLD;
+  let { failed, blocked, children, childDims } = start;
+  const cells = distinctTypes(start.cells);
+  const childCells = distinctTypes(start.childCells);
+  const stored = distinctTypes(start.components);
 
   for (const op of ops) {
+    if (components) stored.add(storedComponentTypeD(op));
+    if (blocked) {
+      if (!components) break;
+      continue;
+    }
     const structure = op.structureOf?.();
     if (structure?.kind === 'list-literal') {
       let sub = memo.get(op);
@@ -10462,44 +10552,57 @@ function analyzeLevelD(
         sub = analyzeLevelD(structure.elements, memo);
         memo.set(op, sub);
       }
-      if (sub === null) return null;
-      childShapes.push(sub);
+      if (sub === null) {
+        blocked = true;
+        continue;
+      }
+      children += 1;
+      if (childDims === undefined) childDims = sub.dims;
+      else if (
+        childDims !== null &&
+        (childDims.length !== sub.dims.length ||
+          childDims.some((d, k) => d !== sub.dims[k]))
+      )
+        childDims = null;
+      // Distinct cell types only: a shared child's cells are already
+      // collected once, and two children with the same tier need one
+      // spelling.
+      for (const c of sub.cells) childCells.add(c);
     } else if (op.type === 'error') {
-      failedCount += 1;
+      failed += 1;
     } else {
       const cell = classifyCellD(op);
-      if (cell === null) return null;
-      if (!seenCells.has(cell)) {
-        seenCells.add(cell);
-        cellTypes.push(cell);
-      }
+      if (cell === null) blocked = true;
+      else cells.add(cell);
     }
   }
 
-  if (failedCount === ops.length) return null;
-  if (childShapes.length > 0 && cellTypes.length > 0) return null;
-  if (childShapes.length === 0) return { dims: [ops.length], cells: cellTypes };
+  return {
+    count: start.count + ops.length,
+    failed,
+    blocked,
+    cells: cells.list(),
+    children,
+    childDims,
+    childCells: childCells.list(),
+    components: stored.list(),
+  };
+}
 
-  const firstDims = childShapes[0].dims;
-  for (let i = 1; i < childShapes.length; i++) {
-    const dims = childShapes[i].dims;
-    if (dims.length !== firstDims.length) return null;
-    for (let k = 0; k < dims.length; k++)
-      if (dims[k] !== firstDims[k]) return null;
-  }
-
-  // Distinct cell types only: a shared child's cells are already collected
-  // once, and two children with the same tier need one spelling.
-  const cells: Type[] = [];
-  const seen = new Set<Type>();
-  for (const cs of childShapes)
-    for (const c of cs.cells)
-      if (!seen.has(c)) {
-        seen.add(c);
-        cells.push(c);
-      }
-
-  return { dims: [ops.length, ...firstDims], cells };
+/** The analysis of a level (`analyzeLevelD()`) from the state of its walk
+ * after its last element. */
+function levelShapeOfFold(fold: LevelFold): LevelShape | null {
+  if (fold.count === 0) return { dims: [0], cells: [] };
+  if (fold.blocked) return null;
+  if (fold.failed === fold.count) return null;
+  if (fold.children > 0 && fold.cells.length > 0) return null;
+  if (fold.children === 0)
+    return { dims: [fold.count], cells: [...fold.cells] };
+  if (fold.childDims === null || fold.childDims === undefined) return null;
+  return {
+    dims: [fold.count, ...fold.childDims],
+    cells: [...fold.childCells],
+  };
 }
 
 /**
@@ -10625,7 +10728,15 @@ function shapedListTypeD(
   ops: ReadonlyArray<OperandDescriptor>,
   kinds?: KindTypeNames
 ): Type | null {
-  const analysis = analyzeLevelD(ops, new Map());
+  return levelShapeType(analyzeLevelD(ops, new Map()), kinds);
+}
+
+/** The type that the analysis of the first level of a literal `List` claims
+ * (`shapedListTypeD()`), `null` when it claims no shape. */
+function levelShapeType(
+  analysis: LevelShape | null,
+  kinds?: KindTypeNames
+): Type | null {
   if (analysis === null) return null;
 
   const { dims, cells } = analysis;
@@ -10636,6 +10747,102 @@ function shapedListTypeD(
 
   return cellListType(widenElementTypes(cells), dims, kinds);
 }
+
+/** The walk of the elements of a list that a spread literal made
+ * (`snapshotListJoin()`), by list. */
+type JoinedListWalk = {
+  /** The world version (`engine._worldVersion`) under which the walks below
+   * were made: the cell type of a number literal can depend on the
+   * configuration of the engine. */
+  epoch: number;
+  /** The walk of the first `prefixCount` elements, which are the elements
+   * of the first operand of the spread literal, when that walk is known. */
+  prefix: LevelFold | undefined;
+  prefixCount: number;
+  /** The walk of all the elements, once the type was computed. */
+  fold: LevelFold | undefined;
+};
+
+const JOINED_LIST_WALKS = new WeakMap<Expression, JoinedListWalk>();
+
+/** Record that the spread literal made `list`, and that its first elements
+ * are the elements of `first`, in the same order (`undefined`: no such
+ * operand). The walk of `first` is copied, not `first` itself, so `list`
+ * does not keep the lists it was made from. */
+function noteJoinedList(
+  ce: ComputeEngine,
+  list: Expression,
+  first: Expression | undefined
+): void {
+  const epoch = ce._worldVersion;
+  const known = first === undefined ? undefined : JOINED_LIST_WALKS.get(first);
+  const prefix = known?.epoch === epoch ? known.fold : undefined;
+  JOINED_LIST_WALKS.set(list, {
+    epoch,
+    prefix,
+    prefixCount: prefix === undefined ? 0 : prefix.count,
+    fold: undefined,
+  });
+}
+
+/**
+ * The type of `list`, a `List` of written-out data that a spread literal
+ * made (`[...xs, v]`), or `undefined` when the type handler of `List` must
+ * give it: `list` was not made by a spread literal, it is not written-out
+ * data, or it holds a failed cell. Written-out data is numbers, strings,
+ * and the lists and tuples of such data (`_isLiteralData()`).
+ *
+ * It is the type that the type handler of `List` gives, from the same walk
+ * of the elements (`foldLevelD()`). The walk continues the walk of the list
+ * that gave the first elements, so the cost is in proportion to the number
+ * of elements added, where the handler describes every element again: a
+ * loop that appends with `out = [...out, v]` typed the whole list at each
+ * turn, and that was about a third of its time at 2,000 elements (CE-3494).
+ *
+ * The type of written-out data depends on no definition, no symbol and no
+ * assumption, so a walk made earlier still holds, under the same world
+ * version.
+ */
+function joinedListLiteralType(list: Expression): BoxedType | undefined {
+  const walk = JOINED_LIST_WALKS.get(list);
+  if (walk === undefined || !isFunction(list, 'List')) return undefined;
+  // Written-out data is a canonical node bound to the library `List`.
+  if (!list.isValid || !list._isLiteralData()) {
+    JOINED_LIST_WALKS.delete(list);
+    return undefined;
+  }
+  const ce = list.engine;
+  if (walk.epoch !== ce._worldVersion) {
+    walk.epoch = ce._worldVersion;
+    walk.prefix = walk.fold = undefined;
+    walk.prefixCount = 0;
+  }
+  if (walk.fold === undefined) {
+    const ops = list.ops;
+    const added = ops.length - walk.prefixCount;
+    const memo: DescriptorMemo | undefined = added > 1 ? new Map() : undefined;
+    const next: OperandDescriptor[] = [];
+    for (let i = walk.prefixCount; i < ops.length; i++)
+      next.push(describeOperand(ops[i], undefined, memo));
+    walk.fold = foldLevelD(walk.prefix, next, new Map(), true);
+    walk.prefix = undefined;
+    walk.prefixCount = 0;
+  }
+  const fold = walk.fold;
+  // An invalid list is typed by `type()` in `boxed-function.ts`, which
+  // reads the tree again.
+  if (fold.failed > 0) return undefined;
+  return BoxedType.forResult(
+    levelShapeType(levelShapeOfFold(fold), kindTypeNames(ce)) ??
+      internType({
+        kind: 'list',
+        elements: literalElementType(fold.components),
+      }),
+    ce._typeResolver
+  );
+}
+
+setJoinedListTypeHook(joinedListLiteralType);
 
 /**
  * The type of a list of shape `dims` whose cells have the type `widened`:
@@ -30022,7 +30229,22 @@ function snapshotListJoin(
     if (isDebugHookFailure(e)) throw e;
     return undefined;
   }
-  return ce._fn('List', elements);
+  const list = ce._fn('List', elements);
+  // The elements of a canonical `List` operand were copied as they are
+  // (above), so the walk of the first operand is the walk of the first
+  // elements of the result (`joinedListLiteralType()`).
+  const first = ops[0];
+  noteJoinedList(
+    ce,
+    list,
+    !numericApproximation &&
+      first !== undefined &&
+      isFunction(first, 'List') &&
+      first.isCanonical
+      ? first
+      : undefined
+  );
+  return list;
 }
 
 /**

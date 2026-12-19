@@ -138,6 +138,7 @@ import {
   type DescriptorMemo,
   guardedTypeHandlerCall,
 } from './operand-descriptor.js';
+import { joinedListType } from './joined-list-type-hook.js';
 import { constantFieldLiteral } from './constant-field.js';
 import {
   actualOfDescriptor,
@@ -5718,10 +5719,14 @@ export class BoxedFunction
       // The `List` type handler receives operand DESCRIPTORS, which the
       // framework builds from boxed operands, so a store-backed list is typed
       // here, from its numbers, before the handler would box them.
+      // A list of written-out data that a spread literal made from another
+      // list (`[...xs, v]`) is typed from the walk of that list and the
+      // elements added (`joinedListType()`).
       const derived =
         this._numericStore !== undefined
           ? numericStoreType(this._numericStore)
-          : type(this);
+          : ((this._operator === 'List' ? joinedListType(this) : undefined) ??
+            type(this));
       const t = derived instanceof BoxedType ? derived.type : derived;
       const stored = isInternedType(t) ? t : internType(boundTypeSize(t));
       return derived instanceof BoxedType && stored === t
@@ -29778,6 +29783,9 @@ function withoutStatementOperands(
   // The roles are read only when an operand is an assignment.
   let roles: ReadonlyArray<string> | undefined | null = null;
   ops.forEach((op, i) => {
+    // Only an application is an assignment or its error. The operator of a
+    // number is computed from its value, at each read.
+    if (!isFunction(op)) return;
     const head = op.operator;
     // An assignment to a name that no scope declares is canonicalized to
     // that error (`assignment-to-undeclared-variable`): at a value position,
@@ -29808,7 +29816,7 @@ function withoutStatementOperands(
     if (role === 'statement' || role === 'opaque') return;
     // The target of an `AddTo` can also be an element, `At(L, i…)`: the
     // name is then that of the list.
-    let target = isFunction(op) ? op.ops[0] : undefined;
+    let target: Expression | undefined = op.ops[0];
     if (head === 'AddTo' && isFunction(target, 'At')) target = target.op1;
     const name = undeclared ?? (isSymbol(target) ? target.symbol : undefined);
     result ??= [...ops];

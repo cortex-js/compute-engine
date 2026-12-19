@@ -2591,14 +2591,19 @@ function holdsFunctionLiteral(x0: Expression | null | undefined): boolean {
   if (x0 == null) return false;
   const x = x0 as {
     operator?: string;
-    ops?: ReadonlyArray<{ operator?: string }> | null;
+    ops?: ReadonlyArray<{ _kind?: string; operator?: string }> | null;
     _numericStore?: readonly number[];
   };
   if (x.operator === 'Function') return true;
   // A store-backed list (`ce.list()`) holds numbers only: no `Function`
   // literal inside, and reading its `ops` would box every element.
   if (x._numericStore !== undefined) return false;
-  return x.ops?.some((o) => o.operator === 'Function') ?? false;
+  // Only an application can be a `Function` literal. The operator of a
+  // number is computed from its value, at each read.
+  return (
+    x.ops?.some((o) => o._kind === 'function' && o.operator === 'Function') ??
+    false
+  );
 }
 
 /**

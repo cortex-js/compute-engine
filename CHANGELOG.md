@@ -52,6 +52,18 @@
   Each function can read only its parameters and constants. The field can have a
   signature as its type, and a user function can pass the record on.
 
+### Performance
+
+- **A loop that appends to a list is faster in the interpreter** (CE-3494).
+  `out = [...out, v]` in a loop read every element of the list several times
+  at each turn, so the time grew with the square of the length. For a list of
+  numbers, strings, pairs or rows, the type of the new list is now computed
+  from the old list and the elements added, and the stored list is not walked
+  again. 2,000 appends of a number take 0.3 s where they took 1.7 s, of a pair
+  0.3 s where they took 6.1 s, and of a row 0.3 s where they took 8.5 s. A
+  list of records gains less (12 s where it took 20 s). The compiled code is
+  not changed.
+
 ### Resolved Issues
 
 - **A pipe can convert a computed quantity even when the calculation

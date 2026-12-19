@@ -5768,10 +5768,10 @@ function listedAssignedValue(
 /** Whether `listedAssignedValue` walks the operands of `value`: a valid
  * `List`, `Tuple` or `Set` literal that is not lazy (a set-builder is) and
  * has no numeric store, or a tagged value of a nominal type (`tf([1], [2])`
- * with `type tf = tuple<…>`). A tagged value that holds only data
- * (`_isValueData()`, an answer that the node keeps) has no lazy part and is
- * not walked: a program that grows a tree of such values assigns it at each
- * step. */
+ * with `type tf = tuple<…>`). A list, a tuple or a tagged value that holds
+ * only data (`_isValueData()`, an answer that the node keeps) has no lazy
+ * part and is not walked: a program that grows a list or a tree of such
+ * values assigns it at each step. */
 function isWalkedLiteral(
   value: Expression
 ): value is Expression & FunctionInterface {
@@ -5782,7 +5782,7 @@ function isWalkedLiteral(
     value.operator === 'Tuple' ||
     value.operator === 'Set'
   )
-    return value._numericStore === undefined;
+    return value._numericStore === undefined && !value._isValueData();
   return isTagConstructor(value.operatorDefinition) && !value._isValueData();
 }
 
