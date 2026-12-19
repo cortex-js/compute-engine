@@ -9,6 +9,7 @@
  */
 
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
+import { appendPlan, type AppendStep } from './append.js';
 import { prefixPlan, type PrefixUpdate } from './prefix.js';
 import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
@@ -135,6 +136,17 @@ export type Syntax = {
     ): string[];
     take(stack: string, start: string, index: string): string;
     finish(stack: string, length?: string): string;
+  };
+  /** Append to the array of a list that a loop makes longer (`append.ts`). */
+  append?: {
+    /** The array of `list` for a push. A loop does not own the array of its
+     *  first list, `seed`: the first append copies it. */
+    own(list: string, seed?: string): string;
+    /** The statement that refuses a list too long for an array. */
+    guard(size: string): string;
+    push(list: string, items: string[]): string;
+    /** Open the loop of the index `k` from `from` to below `to`. */
+    open(k: string, from: string, to: string): string;
   };
   /** Update a private flat list, in the same order as `map`. */
   updateList?(
@@ -368,6 +380,11 @@ export function printProgram(
   const previous = new Map<V, string>();
   const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
+  // The appends made in place, each with the name of the first list of its
+  // loop when the loop does not own it, and the carried positions of the
+  // loops that share the array of a loop around them.
+  const appends = new Map<Instr, AppendStep & { seed?: string }>();
+  const shared = new Map<Instr, Set<number>>();
   const onceText = new Map<V, readonly [string, string]>();
   const names = new Map<V, string>();
   const helpers = new Set<string>();
@@ -925,27 +942,47 @@ export function printProgram(
           inlined.has(update.out) &&
           fuses(rows, p, update, i) &&
           i.body.body.every((x) => fx.speculatable(x));
-        const initial = index.def.get(i.init[0]);
         // Take ownership only of a fresh allocation in this region.
         // Hoisting can give a single-use initializer to an inner loop
         // that runs repeatedly over the same array.
-        const copyInitial =
-          privateList &&
-          (index.uses.get(i.init[0]) !== 1 ||
-            once?.has(i.init[0]) ||
-            initial === undefined ||
-            !r.body.includes(initial) ||
-            !(
-              initial.k === 'list' ||
+        const fresh = (v: V): boolean => {
+          const initial = index.def.get(v);
+          return (
+            index.uses.get(v) === 1 &&
+            !once?.has(v) &&
+            initial !== undefined &&
+            r.body.includes(initial) &&
+            (initial.k === 'list' ||
               initial.k === 'numbers' ||
-              (initial.k === 'region' && initial.op === 'build')
-            ));
+              (initial.k === 'region' && initial.op === 'build'))
+          );
+        };
+        const copyInitial = privateList && !fresh(i.init[0]);
+        const seeds = new Map<number, string>();
+        if (syntax.append && !plan)
+          i.outs.forEach((v, j) => {
+            if (shared.get(i)?.has(j)) return;
+            const grown = appendPlan(i, j, p, index, fx);
+            if (grown === undefined) return;
+            const seed = fresh(i.init[j]) ? undefined : `${name(v)}_seed`;
+            if (seed !== undefined) seeds.set(j, seed);
+            grown.steps.forEach((step, x) => appends.set(x, { ...step, seed }));
+            grown.inner.forEach((k, x) =>
+              shared.set(x, (shared.get(x) ?? new Set()).add(k))
+            );
+            grown.reads.forEach((x) => inlined.delete(x));
+          });
         // A carried value has one variable: the result of the loop, which
         // the body reads as its parameter.
         i.outs.forEach((v, j) => {
           names.set(i.body.params[j + 1], name(v));
           const read = type(v).lane === 'sum' ? useAsArm : use;
-          const seed = read(i.init[j]);
+          let seed = read(i.init[j]);
+          const shareable = seeds.get(j);
+          if (shareable !== undefined) {
+            line(syntax.declare(type(v), shareable, seed));
+            seed = shareable;
+          }
           const initial = plan && j === 1 ? syntax.prefix!.start(seed) : seed;
           line(
             syntax.declare(
@@ -1054,6 +1091,30 @@ export function printProgram(
             )
             .forEach((s) => line(s));
           line(syntax.declare(type(i.outs[0]), name(i.outs[0]), list));
+          continue;
+        }
+        const grown = appends.get(i);
+        if (grown !== undefined) {
+          const { own, guard, push, open } = syntax.append!;
+          const list = name(i.outs[0]);
+          const size = use(i.args[0]);
+          line(guard(size));
+          line(
+            syntax.declare(type(i.outs[0]), list, own(use(grown.list), grown.seed))
+          );
+          const { literal, tail } = grown;
+          if (literal !== undefined) {
+            const items = Array.from(
+              { length: literal.width },
+              (_, j) => `${use(literal.list)}[${j}]`
+            );
+            line(push(list, items));
+          } else {
+            line(open(name(grown.index), use(grown.length), size));
+            lines.push(...body(tail, depth + 1));
+            line(push(list, [use(tail.yields[0])]), depth + 1);
+            line('}');
+          }
           continue;
         }
         const [inner] = i.regions;

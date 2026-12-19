@@ -122,6 +122,7 @@ const fill =
 export const JS_INTERVAL: Syntax = Object.freeze({
   returnEntryCall: true,
   ...JS,
+  append: undefined,
   updateList: undefined,
   prefix: undefined,
   shortLoop: undefined,

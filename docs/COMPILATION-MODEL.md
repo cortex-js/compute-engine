@@ -5923,7 +5923,7 @@ points of reals or integers, whose length can change at each write
 `L = f(L)`). A list of a run-time length is one shape whatever its length
 ("Shapes are settled at compile time"), so the length can differ between
 the passes of a loop and between the arms of an `if`. Each write gives a new
-value and no array is changed, so any read of `L` is allowed. The type is
+value and no read can see an array change, so any read of `L` is allowed. The type is
 the declared one or that of the value (a declared empty list `[]` is the
 empty list of that type, and `let L = []` of no stated type an empty list of
 integers, CE-1918); a written value of another rank, another length
@@ -5939,6 +5939,16 @@ numeric lane. A local of this shape can mix a write such as
 evaluates the index once before the replacement and builds a new list,
 so a previous read still gives the old value. A write back to a declared
 integer tuple list must still fit the integer lane.
+
+A loop that appends to such a list (`for k in 1..n { out = [...out, k * k] }`)
+adds the elements to one array, so its time grows with the length. This
+includes an append under a condition, in a nested loop or in a `while`, and
+several appends in one pass. The loop copies the list at each append, and its
+time grows with the square of the length, when the old list can still be seen
+after the append, or when a pass can end with another list: `let o = out` read
+after the append, `best = out` in the loop, `out = []` in the loop, two lists
+exchanged, or `out` given to a function that returns a list. The value is the
+same in both cases.
 
 JavaScript also accepts whole assignments to a local initialized
 with a numeric tuple and no type annotation. In `let best = (0, 0)`,

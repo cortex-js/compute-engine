@@ -983,6 +983,15 @@ export const JS: Syntax = deepFreeze({
         ? `${stack}.reverse();`
         : `${stack}.reverse().length = ${length};`,
   },
+  append: {
+    own: (list, seed) =>
+      seed === undefined
+        ? list
+        : `(${list} === ${seed}) ? ${list}.slice() : ${list}`,
+    guard: (size) => guard(size, 'a list'),
+    push: (list, items) => `${list}.push(${items.join(', ')});`,
+    open: (k, from, to) => blocks(NUMBERS, k, to, undefined, from),
+  },
   updateList: (list, length, body) => {
     const k = `${list}_j`;
     return [
@@ -1023,6 +1032,7 @@ const bigint = (n: string): string => `BigInt(${n})`;
  */
 export const JS_BIGINT: Syntax = deepFreeze({
   ...JS,
+  append: undefined,
   updateList: undefined,
   prefix: undefined,
   shortLoop: undefined,

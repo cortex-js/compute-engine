@@ -36,6 +36,7 @@ list literal.
 | `verify.ts`                    | Definitions, dominance (of values and lengths), types from the tables, calls                      | Re-derive a type rule                    |
 | `passes.ts`                    | `scalarize`, `fold`, `strength`, `hoist`, `inline`, `cse`, `invariants`, `dce`                    | Change the effect trace                  |
 | `outline.ts`                   | The pool loops of `runAsync()`: their accumulators, worker programs, the functions that wait      | Change the program                       |
+| `append.ts`, `prefix.ts`       | The lists of a loop that can keep one array ("Appends in a loop", "Fixed prefix updates")         | Change the program                       |
 | `print.ts`                     | The shared statement printer and the inline policy                                                | Decide anything that depends on a target |
 | `print-js.ts`, `print-glsl.ts` | A `Syntax`: spellings, types, statement forms; the stored code, `run()`                           | Analyse the program                      |
 | `index.ts`                     | The target profiles and their one check (`admits()`); the frame warnings                          |                                          |
@@ -4900,6 +4901,35 @@ loops share it. Negating an index reads from the opposite end with the same
 absence semantics. Each prefix is already materialized when the update removes
 cells and pushes the new items in reverse order. A final reversal restores list
 order. The immutable IR and its length computations remain unchanged.
+
+## Appends in a loop
+
+On JavaScript, `appendPlan()` (`append.ts`) lets a list that a loop makes longer
+keep one array. The final build of `joined()` for `out = [...out, v]` is
+`j < n ? out[j] : tail(j)`, which copies `out` at each pass. The printer writes a
+push in its place when nothing can see the old list after it.
+
+An IR list never changes, so another name of it is the same value. The owners
+are the values that have the array in turn: the carried parameter, then the
+result of each append, `if` and inner loop on the way to the value of the next
+pass. A walk of the body in the order of the printed code keeps the current
+owner and refuses the whole plan for:
+
+- a read of an owner that is not the current one (the old list after an append);
+- a use that can keep a reference to the array: a list, a record, a yield that
+  is not the carried one, the start of a loop that does not append to it, an
+  effectful operation or call, a result that is not a scalar or an element;
+- a pass that ends with another list (`out = []`, an exchange of two lists).
+
+The elements added are computed while the array grows, so they may read the old
+list only at an index from 0 (`elem`). `At` counts from the end, and a length
+changes: `reads` names each such read, so that the printer does not write it at
+a use that comes after the append.
+
+The loop does not own its first list unless it is an allocation of the same
+region that only the loop reads. Otherwise the first append copies it, at run
+time, so a loop that appends nothing copies nothing. An inner loop on the way
+shares the array of the outer one and makes no copy.
 
 ## Grouping a variable number of children
 

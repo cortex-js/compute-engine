@@ -32,6 +32,14 @@
   reuse its storage when the length stays the same. Each call to the
   enclosing function still gets its own buffers.
 
+- **A compiled loop that appends to a list no longer copies the list at each
+  turn** (CE-3585). In JavaScript, the time of
+  `for k in 1..n { out = [...out, k * k] }` was multiplied by about 4 when `n`
+  doubled, and now by about 2. With 4,000 turns it took 8.5 ms, and now takes
+  0.009 ms. The loop still copies the list when the old list is read after the
+  append, or when the loop also keeps it in another variable or replaces it,
+  as `out = []` does.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features
