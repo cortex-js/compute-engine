@@ -36,7 +36,38 @@
   `let r = repeat(map(x => x + k, [1, 6]), 20000)` and then `k = 5`, `r[1]` was
   `[6,11]` and is now `[2,7]`.
 
+- **A type test reads the numbers in a tuple, a list or a dictionary**
+  (CE-3229). `(2, 3) is tuple<integer<0..9>, integer>` was `False` and is now
+  `True`. `(20, 3) is tuple<integer<0..9>, integer>` is still `False`.
+
+- **A dictionary with a field of the wrong type is refused at a parameter
+  whose type is a union or a list of records** (CE-3229). With
+  `f(p: record{a: integer} | string) = p`, `f({a: 1.5})` gave the dictionary.
+  It is now an `incompatible-type` error, as it is at `record{a: integer}`.
+
+- **A tuple without names is refused by a declaration whose tuple type has
+  names and a range** (CE-3229). `let t: tuple<x: real<0..9>, y: real> = (3, 4)`
+  was accepted, and `t.x` then gave the error `unknown-field`. The declaration
+  is now an error, as it is for `tuple<x: real, y: real>`.
+
 ### Resolved Issues
+
+- **A record literal is accepted by a declaration whose record type has a
+  field with a range, when the value is in the range** (CE-3229). With
+  `type alias px = record{a: integer<0..255>}`, `let r: px = {a: 2}` gave the
+  error "The value `{"a": 2}` of type `record{a: integer}` is not compatible
+  with the declared type `px`". It is now accepted, and `{a: 300}` is still
+  refused. The same holds for an array cell and for an object field:
+  `arrayFrom([(1, 2)], "tuple<integer<0..9>, integer>")` gave an error and now
+  gives the array. Also, with the two clauses
+  `f(p: dictionary<integer<0..9>>) = "lo"` and
+  `f(p: dictionary<integer<10..99>>) = "hi"`, `f({a: 20})` stayed
+  unevaluated and now gives `"hi"`.
+
+- **A tuple that holds a variable is checked again when it is read** (CE-3229).
+  With `a` declared `real` and the value `2`, `ce.assign('t', ['Tuple', 'a', 3])`
+  for `t` declared `tuple<integer<0..9>, integer>`, then `a` set to `1.5`, a
+  read of `t` gave `(1.5, 3)`. It now gives an `incompatible-type` error.
 
 - **The elements of `xs |> map(f)` no longer have the type of the elements of
   `xs` when `f` is a function parameter** (CE-3459). With

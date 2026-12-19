@@ -207,7 +207,10 @@ import {
   SIGNED_INFINITY_TYPE,
   isValidType,
 } from '../../common/type/primitive.js';
-import { admissionOf } from '../boxed-expression/value-membership.js';
+import {
+  admissionOf,
+  valueHasType,
+} from '../boxed-expression/value-membership.js';
 import { DISPLAY_MATERIALIZATION } from '../boxed-expression/abstract-boxed-expression.js';
 import {
   errorValue,
@@ -1229,8 +1232,13 @@ function filterSelection(
   if (isFunction(selector, 'Function')) {
     const shape = describeOperand(selector).structureOf?.();
     const element = collectionElementType(source.type.type);
-    if (shape?.kind === 'function-literal' && isIdentityLiteral(shape) &&
-        element && element !== 'never' && provablyDisjoint(element, 'boolean'))
+    if (
+      shape?.kind === 'function-literal' &&
+      isIdentityLiteral(shape) &&
+      element &&
+      element !== 'never' &&
+      provablyDisjoint(element, 'boolean')
+    )
       return ce.typeError(BOOLEAN_PREDICATE, selector.type, selector);
   }
   const predicate = isSubtype(selector.type.type, SET_SHAPE_TYPE)
@@ -11541,7 +11549,7 @@ export function objectFieldRefusal(
   value: Expression
 ): Expression | undefined {
   if (!value.isValid) return value;
-  return value.type.matches(declared)
+  return valueHasType(value, declared)
     ? undefined
     : ce.typeError(declared, value.type, value);
 }
@@ -19918,7 +19926,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             atRefusesBase(ops[0], context.engine))
         )
           return context.engine.type('error');
-        return BoxedType.forResult(filterResultType(source), context.engine._typeResolver);
+        return BoxedType.forResult(
+          filterResultType(source),
+          context.engine._typeResolver
+        );
       }
 
       // A base that the canonical handler refuses (`atRefusesBase`). The
@@ -20365,7 +20376,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `handle`/`missingStrip: 'all'`, so validation strips a `missing` arm
       // from every position (§3.B): a `Missing`/`T | missing` base or index is
       // admitted, its absence carried by the (absorbing) evaluate handler.
-      if (ops.length === 2 && ops[1].isValid && isFilterSelectorType(ops[1].type.type)) {
+      if (
+        ops.length === 2 &&
+        ops[1].isValid &&
+        isFilterSelectorType(ops[1].type.type)
+      ) {
         const source = ops[0].type.type;
         // Filter accepts dictionaries, while selectors do not. Defer the
         // choice when a parameter could still supply a dictionary. A call
@@ -20421,8 +20436,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
       const patched = [...(adjusted ?? ops)];
       // A set can be filtered but cannot be read by position.
-      if (selection && mayFilter(ops[1].type.type) &&
-          isSubtype(ops[0].type.type, SET_SHAPE_TYPE))
+      if (
+        selection &&
+        mayFilter(ops[1].type.type) &&
+        isSubtype(ops[0].type.type, SET_SHAPE_TYPE)
+      )
         patched[0] = ops[0];
       if (refusesIndex) {
         for (let i = 1; i < ops.length; i++) {
@@ -20587,15 +20605,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           };
           const cells: Expression[] = [];
           const budget = { used: 0, max: ce.maxCollectionSize };
-          const filtersRows = ops.slice(next).some((op) =>
-            isFilterSelectorType(op.type.type)
-          );
+          const filtersRows = ops
+            .slice(next)
+            .some((op) => isFilterSelectorType(op.type.type));
           for (const p of picked) {
             const v = read(p, next, elementReadType);
             if (v === undefined || isFunction(v, 'Error')) return v;
-            cells.push(v.isLazyCollection && filtersRows
-              ? listedElement(ce, v, budget, true, true)
-              : v);
+            cells.push(
+              v.isLazyCollection && filtersRows
+                ? listedElement(ce, v, budget, true, true)
+                : v
+            );
           }
           return ce._fn('List', cells);
         };
@@ -20657,12 +20677,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               readType()
             );
 
-          if (!isNumber(opAtIndex) && isFilterSelectorType(opAtIndex.type.type)) {
-            if (isSymbol(opAtIndex) && !opAtIndex.type.matches('function') &&
-                !isSubtype(opAtIndex.type.type, SET_SHAPE_TYPE))
+          if (
+            !isNumber(opAtIndex) &&
+            isFilterSelectorType(opAtIndex.type.type)
+          ) {
+            if (
+              isSymbol(opAtIndex) &&
+              !opAtIndex.type.matches('function') &&
+              !isSubtype(opAtIndex.type.type, SET_SHAPE_TYPE)
+            )
               return undefined;
-            if (isSymbol(expr) && !expr.isCollection &&
-                !provablyDisjoint(expr.type.type, DICTIONARY_SHAPE_TYPE))
+            if (
+              isSymbol(expr) &&
+              !expr.isCollection &&
+              !provablyDisjoint(expr.type.type, DICTIONARY_SHAPE_TYPE)
+            )
               return undefined;
             const filtered = filterSelection(ce, expr, opAtIndex);
             if (!filtered.isValid) return filtered.errors[0] ?? filtered;
@@ -20670,10 +20699,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             // A comma descends into every retained row. Keep the map
             // lazy even for an unbounded source.
             const body = libraryFunction<Expression>(ce, 'At', [
-              ce.symbol('_'), ...ops.slice(index + 1),
+              ce.symbol('_'),
+              ...ops.slice(index + 1),
             ]);
             const row = libraryFunction<Expression>(ce, 'Function', [body]);
-            return libraryFunction<Expression>(ce, 'Map', [row, filtered]).evaluate();
+            return libraryFunction<Expression>(ce, 'Map', [
+              row,
+              filtered,
+            ]).evaluate();
           }
 
           // A string key, or a CHARACTER key read as its text: a character and
@@ -28391,8 +28424,12 @@ function indexedLiteralSetContains(
   // against every element that is not `isSame`.
   if (isString(target) && !index.hasNonString) return false;
   // Character/string equality can cross hash buckets.
-  if (isCharacter(target) || isString(target) ||
-      isSymbol(target, 'True') || isSymbol(target, 'False'))
+  if (
+    isCharacter(target) ||
+    isString(target) ||
+    isSymbol(target, 'True') ||
+    isSymbol(target, 'False')
+  )
     return literalSetContains(expr.ops, target);
   return undefined;
 }
@@ -28533,11 +28570,15 @@ function literalSetContains(
       const eq = target.isEqual(op);
       if (eq === true) return true;
       if (eq !== false) indeterminate = true;
-    } else if ((isString(target) || isCharacter(target)) &&
-               (isString(op) || isCharacter(op))) {
+    } else if (
+      (isString(target) || isCharacter(target)) &&
+      (isString(op) || isCharacter(op))
+    ) {
       if (target.string === op.string) return true;
-    } else if ((isSymbol(target, 'True') || isSymbol(target, 'False')) &&
-               (isSymbol(op, 'True') || isSymbol(op, 'False'))) {
+    } else if (
+      (isSymbol(target, 'True') || isSymbol(target, 'False')) &&
+      (isSymbol(op, 'True') || isSymbol(op, 'False'))
+    ) {
       // The two distinct boolean constants.
     } else {
       indeterminate = true;

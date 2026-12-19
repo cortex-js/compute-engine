@@ -33,7 +33,7 @@ import {
   setTypeTextBindings,
   typeTextBindings,
 } from '../boxed-expression/type-value-bindings.js';
-import { matchesForValueCheck } from '../boxed-expression/broadcast-cell-widening.js';
+import { valueHasType } from '../boxed-expression/value-membership.js';
 
 /**
  * First-class type values (`TypeFrom`, `Subtype` — plan:
@@ -477,8 +477,9 @@ export function dynamicTypeTest(
 ): boolean | undefined {
   const boxedT = ce.type(t);
   // The literal type of a number, also in a broadcast cell (`map(g => 0 is
-  // integer<0..9>, xs)`), where its tier answers `.type`.
-  if (matchesForValueCheck(subject, boxedT)) return true;
+  // integer<0..9>, xs)`), where its tier answers `.type`, and the components
+  // of a tuple, a list, a set or a dictionary, whose type holds their tiers.
+  if (valueHasType(subject, boxedT.type)) return true;
   if (isValueForm(ce, subject)) return false;
   if (subject.type.isDisjointFrom(boxedT)) return false;
   return undefined;

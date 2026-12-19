@@ -3016,8 +3016,12 @@ function isCollectionKindArm(a: Type): boolean {
  * A local with no declared type whose first value is a dictionary or a
  * record has a dictionary type (`widenedDictionaryLocalAdmission()`).
  *
- * With `fieldsMayOverlap`, a record whose fields can fit is admitted at a
- * record parameter (`dictionaryFieldsCouldFit()`).
+ * A dictionary, and a list, a set or a tuple that holds one, is admitted when
+ * each of its components is a value of the type that `param` gives it
+ * (`admissionOf()`): the type of `{a: 2}` is `record{a: integer}`, which does
+ * not match `record{a: integer<0..9>}`. With `fieldsMayOverlap`, a record
+ * whose fields can fit is admitted at a record parameter
+ * (`dictionaryFieldsCouldFit()`).
  */
 function admittedByDeferredOverlap(
   op: Expression,
@@ -3025,6 +3029,16 @@ function admittedByDeferredOverlap(
   entriesChecked: boolean,
   fieldsMayOverlap: boolean
 ): boolean {
+  if (
+    (isDictionary(op) ||
+      isFunction(op, 'List') ||
+      isFunction(op, 'Set') ||
+      isFunction(op, 'Tuple')) &&
+    // `admissionOf()` requires a ground type.
+    freeTypeVariables(param).size === 0
+  ) {
+    if (admissionOf(op, param) === 'admit') return true;
+  }
   const widened = widenedDictionaryLocalAdmission(op, param, entriesChecked);
   if (widened !== undefined) return widened;
   if (fieldsMayOverlap && dictionaryFieldsCouldFit(op, param)) return true;
@@ -3191,10 +3205,10 @@ function holdsLazyCollection(x: Expression): boolean {
  *   `{...e, b -> 2}`. The keys written in the merge are known, so a key that
  *   a record parameter does not have is not admitted, and a written value is
  *   judged at the field of its key. A merge is read this way only at a
- *   parameter of a user function or of the constructor of a nominal type
- *   (`entriesChecked`). Another operator refuses the merge by its dictionary
- *   type when the call is boxed: a lazy operator and one with a `canonical`
- *   handler do not check the keys of the value.
+ *   parameter of a callee that checks the entries when the call runs
+ *   (`entriesChecked`, `checksDictionaryEntries()`). Another operator refuses
+ *   the merge by its dictionary type when the call is boxed: a lazy operator
+ *   and one with a `canonical` handler do not check the keys of the value.
  *
  * A value type fits a field when the two types are comparable, when it says
  * nothing about the value (`unknown`, the value type of `let e = {}`), or when
@@ -4782,6 +4796,9 @@ function overlapAdmission(op: Expression, param: Type): boolean {
     return false;
   if (concreteValueOf(op) !== undefined)
     return admissionOf(op, param) === 'admit';
+  // A dictionary is judged by its entries: the type `record{a: real}` of
+  // `{a: 1.5}` overlaps `record{a: integer} | string`.
+  if (isDictionary(op) && admissionOf(op, param) === 'refute') return false;
   // A symbol that holds a point is judged by that point, as the point
   // literal is (`pointComponentRefuted`): `concreteValueOf()` follows a
   // symbol to a held number, not to a held tuple, so without this test the
@@ -5698,10 +5715,12 @@ export interface ValidateArgumentsInternals {
   listElementCheck?: boolean;
   /** Whether the call checks the entries of a dictionary argument when it
    * runs, so that a dictionary merge whose keys are not known yet is admitted
-   * (`widenedDictionaryLocalAdmission`). Unset, the answer is false for a
-   * library or host operator, whose handler receives the value as it is, and
-   * true for the constructor of a nominal type, which checks its payload, and
-   * for a user function (`userFunction`). It is false for a function literal
+   * (`widenedDictionaryLocalAdmission`), and a dictionary with a field whose
+   * value is not known yet (`dictionaryFieldsCouldFit`). Unset, the answer is
+   * false for a library or host operator, whose handler receives the value as
+   * it is, and true for the constructor of a nominal type, which checks its
+   * payload, and for a user function (`userFunction`). It is false for a
+   * function literal
    * with a parameter that has no annotation and that the signature declares
    * as a dictionary or a record (a host declared the signature): the
    * application of the literal checks only the annotations. The application

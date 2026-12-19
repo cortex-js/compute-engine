@@ -48,6 +48,7 @@ import {
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
 import { matchesForValueCheck } from './broadcast-cell-widening.js';
+import { valueHasType } from './value-membership.js';
 import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
@@ -498,7 +499,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
 
     const spec = this._spec;
     if (spec.storage === 'expression') {
-      if (!matchesForValueCheck(value, spec.cellType))
+      if (!valueHasType(value, spec.cellType.type))
         return this.engine.typeError(spec.cellType.type, value.type, value);
       const cells = this._cells as Expression[];
       if (isRedundantStore(cells[i], value)) return undefined;
@@ -542,7 +543,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     const spec = this._spec;
     const fits =
       spec.storage === 'expression'
-        ? matchesForValueCheck(value, spec.cellType)
+        ? valueHasType(value, spec.cellType.type)
         : spec.color
           ? colorBytes(value) !== undefined
           : spec.tuple
@@ -1191,7 +1192,7 @@ function convertCell(
   }
   if (!value.isValid) return { error: value };
   if (spec.storage === 'expression') {
-    if (!matchesForValueCheck(value, spec.cellType))
+    if (!valueHasType(value, spec.cellType.type))
       return { error: ce.typeError(spec.cellType.type, value.type, value) };
     return {};
   }
