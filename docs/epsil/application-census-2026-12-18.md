@@ -663,3 +663,121 @@ the two source lists of pairs. Both folding modes preserved the vertex
 count, undirected flag, edge order, endpoints and unit weights on the
 karate club (34 vertices, 78 edges) and Petersen (10 vertices, 15 edges)
 graphs. These checks add no new compilations.
+
+## Live integer dictionaries after 4a8d8a541
+
+The trie and LRU cache use `dictionary<integer>`. The first replay
+with direct lookup and partial layouts compiled `get` and `lruOrder`.
+A string probe also compiled `child`, but the selected call passed a
+boxed character. Only the final replay with a proof about the parameter's
+uses compiled that call.
+
+| Selected call | Invocation | Independent check |
+| --- | ---: | --- |
+| `child` | 961 | Node 6 and the character “e” select the edge `6:e` with value 7. |
+| `get` | 93 | Key 12 has no slot. The result is −1 and the links stay unchanged. |
+| `lruOrder` | 1 | Following the links from the least recent key gives 7, 15, 11, 4, 2, 8, 18, 14. |
+
+The comparison used the same pins and substitutions under the box lock
+with Node 26.13.0 at default precision, three children and no timing
+passes. The two first trees started at `4a8d8a541`, the last at
+`ef76bd3f5` with identical compiler and application sources before this
+patch. Starting loads were 8.8/9.1/12.1, 6.1/8.1/11.3 and 26.3/21.9/16.2
+on 18 cores. These runs measure coverage only.
+
+For the trie and cache we saved immutable dictionary and list values
+at call entry, alongside the existing scalar and array snapshots.
+We checked the starting state, result and final fields on fresh copies
+with folding on and off, without fallback or free symbols. Our first
+baseline check compared serialized decimals and doubles. That flagged
+`pidStep` and `stepSection`. Replaying all five programs with live
+matches and comparing numbers numerically confirmed that the largest
+difference in those fields was below 6.26 × 10⁻¹⁷.
+
+| 733 selected calls | Baseline | Dictionary lookup | With character proof |
+| --- | ---: | ---: | ---: |
+| Closed compilations | 266 | 268 | 269 |
+| Closed declines | 467 | 465 | 464 |
+| Ordinary matches | 229 | 229 | 229 |
+| Separate call-entry matches | 15 | 17 | 18 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 | 16 / 6 |
+| Typed compilations | 114 | 114 | 114 |
+
+The 789 selections including check helpers agreed on ordinal, argument
+hash, signature and both callee sets. We retained 690 historical pins.
+Only the invocation count of `channel` varied (1,867 at baseline and
+1,904 at the end). The program results, logs and all 26 whole-program
+declines agreed. Automatic execution passed 1,595 checks, the interpreter
+1,594 with CE-3226. No compilation was lost. The same six flags remain
+(four generator cases under CE-3234, `subPoint` and `floorKey`).
+The three new calls supply the actual object as an operand. None
+establishes a typed entry point for an object parameter.
+
+### Joint opportunities
+
+| Declining calls only | Baseline | Final |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 250 / 170 / 148 | 246 / 168 / 147 |
+| All edges / callers / callees | 297 / 178 / 174 | 291 / 175 / 173 |
+| No declining callee, selected / all | 297 / 289 | 296 / 289 |
+| Distinct suffixes / shared by programs | 216 / 32 | 222 / 33 |
+
+Of the original 46 field declines, 43 remain. The 13 whose first
+unsupported field was a dictionary included six trie calls, two cache
+calls and five Monkey calls. Ten still decline, five with no declining
+selected callee, or four over all invocations. Over all invocations the
+group calls four declining functions outside it. Function-value declines
+remain at 24. The six earlier boxed-character declines also remain.
+
+### What a dictionary lookup needs
+
+A live object has already been constructed. We can leave fields outside
+the supported layout alone and decline when an operation tries to use
+one. This matters for the trie, which also stores two lists. A local
+constructor still has to supply every field. The lookup reads the
+current dictionary before evaluating the key. A present entry must
+be a boxed integer. The code represents an absent key as `NaN`, so
+`IsMissing` and `Coalesce` can distinguish it from a stored zero.
+We checked missing, zero, positive and negative entries across repeated
+runs with interpreter replacements. A symbolic integer threw instead of
+taking the missing branch.
+
+In a separate replay, we used the unchanged cache functions and the
+application's 150 operations. We generated the 300 draws independently
+with integer arithmetic from seed 77. The interpreter ran `set` on
+two fresh caches of capacity eight. One used interpreted `get`, the
+other used a compiled call per key, reused after insertions and
+evictions. We compared every field and array cell after each operation
+and compared compiled `lruOrder` with a JavaScript `Map` maintained in
+recency order. Both folding settings gave 46 hits and 57 misses and
+ended at `[7, 15, 11, 4, 2, 8, 18, 14]` from least to most recent.
+The compiled trie lookup for the first letter of “ab” returned zero
+on an empty trie and 2 after the interpreter inserted the word.
+
+### Why the other accesses still decline
+
+- The trie's `walk` passes an object read into a fold over characters.
+  The callback restriction still applies. `countPrefix` also needs
+  indexing into the `below` list. Adding words and updating the cache
+  require dictionary replacement, which this change does not compile.
+- Monkey uses `dictionary<any>` for two different purposes. In an
+  isolated probe, the unchanged `envGet` read an integer locally and
+  a string through an outer environment. `resolve` returned the named
+  tuple `sym("a", "GLOBAL", 0)`. The current contents of a dictionary
+  cannot prove the type of a later lookup. `define` also reads
+  `outer` and `defineFree` appends to the list of free symbols. Both
+  replace the stored dictionary. Treating it as an integer table would
+  fail even on these small examples.
+
+### Why a boxed character needs a use check
+
+Converting every boxed character literal to text was unsafe. A host
+predicate that distinguishes a character from a string returned true
+in the interpreter and false after JavaScript reboxed its argument.
+Both direct and forwarded calls now decline. A named function can
+receive the text of a character at an unannotated parameter if every
+read feeds a string interpolation or supplies the key of an integer
+dictionary field. A nested function or any other use prevents that
+conversion. The selected `child` call uses interpolation. Separate
+key checks included a composed and decomposed accent, a multi-code-point
+emoji and the strings `__proto__` and `constructor`.

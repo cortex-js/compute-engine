@@ -560,6 +560,16 @@ the real lane even if its initial value has the integer lane. `obj.real`
 checks the current boxed value at each read. Both `obj.new` and
 `obj.store.real` consult the pinned declaration for a non-finite value.
 Only `number` accepts it.
+
+The direct argument layout lists just the supported fields of the pinned
+declaration. A field omitted here declines at a read or write. For a
+`dictionary<integer>`, only a direct lookup is allowed. The effectful
+`obj.integerDictionary` reads the boxed dictionary before evaluating
+the key. The `integerDictionary` lane stays inside this operation and
+`dict.integer`, which returns an integer or `NaN` for an absent key.
+This producer proves the absence representation even when the inferred
+type of the lookup is `number`.
+
 All field reads and stores are effectful. The array restrictions apply to
 these operations.
 Before returning the program, `objects.check` walks every function and region to

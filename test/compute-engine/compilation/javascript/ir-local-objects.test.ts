@@ -235,3 +235,111 @@ describe('Real state in JavaScript objects', () => {
     expect(engine.function('readTotal', [s]).evaluate().re).toBe(3);
   });
 });
+
+describe('String keys in live integer dictionaries', () => {
+  test('a host call cannot receive a character reboxed as a string', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('isCharHost', {
+      signature: '(any) -> boolean',
+      pure: false,
+      evaluate: ([x]) => x._kind === 'character' ? engine.True : engine.False,
+    });
+    const setup = executeEpsil(engine, `
+      function checkHost(x) { isCharHost(x) }
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    for (const name of ['isCharHost', 'checkHost']) {
+      const call = engine.function(name, [engine.character('x')]);
+      expect(call.evaluate().symbol).toBe('True');
+      expect(() => compile(call, { fallback: false, constantFold: false }))
+        .toThrow(/Could not compile/);
+    }
+  });
+
+  test('a symbolic entry throws, integer keys and local construction decline', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('z', 'integer');
+    const setup = executeEpsil(engine, `
+      type Index = object{slots: dictionary<integer>}
+      let table = Index(slots: {"symbol": z})
+      function getKey(t: Index, s: string) { t.slots[s] ?? -1 }
+      function getNumber(t: Index, k: integer) { t.slots[k] ?? -1 }
+      function localIndex(s: string) {
+        let t = Index(slots: {"a": 1})
+        t.slots[s] ?? -1
+      }
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const table = engine.expr('table').evaluate();
+    const options = { fallback: false, constantFold: false };
+    const read = engine.function('getKey', [table, engine.string('symbol')]);
+    expect(read.evaluate().symbol).toBe('z');
+    const code = compile(read, options);
+    expect(() => code.run!({})).toThrow(TypeError);
+    const numeric = engine.function('getNumber', [table, engine.One]);
+    const local = engine.function('localIndex', [engine.string('a')]);
+    expect(local.evaluate().re).toBe(1);
+    for (const call of [numeric, local])
+      expect(() => compile(call, options)).toThrow(/Could not compile/);
+  });
+
+  test.each([true, false])('lookups with constantFold=%s', (constantFold) => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const setup = executeEpsil(engine, `
+      type Index = object{slots: dictionary<integer>, labels: list<string>, size: integer}
+      function child(t: Index, node: integer, c) {
+        t.slots["{node}:{c}"] ?? -1
+      }
+      function find(t: Index, k: integer) {
+        let s = t.slots["{k}"]
+        if isMissing(s) { -1 } else { s }
+      }
+      function put(t: Index, k: string, v: integer) {
+        t.slots = replaceAt(t.slots, k, v)
+      }
+      function byKey(t: Index, k) { t.slots[k] ?? -1 }
+      function sizeOf(t: Index) { t.size }
+      function labelsOf(t: Index) { t.labels }
+      function slotsOf(t: Index) { t.slots }
+      let table = Index(slots: {}, labels: ["x"], size: 3)
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const table = engine.expr('table').evaluate();
+    const options = { fallback: false, constantFold };
+    const children = [engine.string('x'), engine.character('x')].map((c) =>
+      engine.function('child', [table, engine.One, c])
+    );
+    const find = engine.function('find', [table, engine.number(12)]);
+    const reads = children.map((child) => compile(child, options));
+    const get = compile(find, options);
+    for (const expected of [-1, 0, 11, -3]) {
+      if (expected !== -1)
+        for (const key of ['1:x', '12'])
+          engine.function('put', [
+            table, engine.string(key), engine.number(expected),
+          ]).evaluate();
+      for (const child of children) expect(child.evaluate().re).toBe(expected);
+      expect(find.evaluate().re).toBe(expected);
+      for (const read of reads) expect(read.run!({})).toBe(expected);
+      expect(get.run!({})).toBe(expected);
+    }
+    const key = engine.character('👩‍🔬');
+    const byKey = engine.function('byKey', [table, key]);
+    const lookup = compile(byKey, options);
+    expect(lookup.run!({})).toBe(-1);
+    engine.function('put', [table, engine.string('👩‍🔬'), engine.One]).evaluate();
+    expect(byKey.evaluate().re).toBe(1);
+    expect(lookup.run!({})).toBe(1);
+    const size = engine.function('sizeOf', [table]);
+    expect(compile(size, options).run!({})).toBe(3);
+    for (const name of ['labelsOf', 'slotsOf']) {
+      const call = engine.function(name, [table]);
+      expect(() => compile(call, options)).toThrow(/Could not compile/);
+    }
+    const write = engine.function('put', [table, engine.string('x'), engine.One]);
+    expect(() => compile(write, options)).toThrow(/Could not compile/);
+  });
+});

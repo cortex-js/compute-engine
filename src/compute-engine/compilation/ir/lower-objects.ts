@@ -6,7 +6,7 @@ import type {
   Type,
   TypeReference,
 } from '../../../common/type/types.js';
-import type { Expression, ObjectInterface } from '../../global-types.js';
+import type { Expression, ObjectInterface, StringInterface } from '../../global-types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, isSubLane, regionsOf, scalarType } from './ir.js';
@@ -35,6 +35,28 @@ function scalarField(t: Type): 'integer' | 'real' | undefined {
   if (t === 'integer') return 'integer';
   if (t === 'real' || t === 'number') return 'real';
   return undefined;
+}
+
+function integerDictionary(t: Type | undefined): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'dictionary' &&
+    t.values === 'integer'
+  );
+}
+
+export function isIntegerDictionaryField(
+  cx: Lowering,
+  f: Expression
+): f is Fn & { readonly op2: Expression & StringInterface } {
+  return (
+    isFunction(f, 'Field') &&
+    cx.isLibrary(f) &&
+    f.nops === 2 &&
+    isString(f.op2) &&
+    objectReference(f.op1.type.type) &&
+    integerDictionary(f.op1.type.type.def.elements[f.op2.string])
+  );
 }
 
 export function objectLowering(
@@ -102,20 +124,28 @@ export function objectLowering(
     )
       decline(e, 'an object outside a direct JavaScript call');
     arrays.site(e);
-    const names = Object.keys(t.def.elements);
-    const fields = names.map((name) => {
+    // A direct argument already owns its storage. Keep only fields the
+    // program can access. An access to any other field still declines.
+    const names: string[] = [];
+    const fields = [];
+    for (const name of Object.keys(t.def.elements)) {
       const d = t.def.elements[name];
       const lane = scalarField(d);
-      if (lane) return scalarType(lane);
       const cell = arrayCellType(d);
-      if (cell === 'integer' || cell === 'number')
-        return arrayType({
-          cell,
-          type: cell,
-          lane: cell === 'integer' ? 'integer' : 'real',
-        });
-      return decline(e, `an unsupported object field \`${name}\``);
-    });
+      if (lane) fields.push(scalarType(lane));
+      else if (cell === 'integer' || cell === 'number')
+        fields.push(
+          arrayType({
+            cell,
+            type: cell,
+            lane: cell === 'integer' ? 'integer' : 'real',
+          })
+        );
+      else if (integerDictionary(d))
+        fields.push(scalarType('integerDictionary'));
+      else continue;
+      names.push(name);
+    }
     const layout = { key: recordKey(t), names, fields };
     const index = arrays.objectRefs.push({ value: e, layout }) - 1;
     return b.op('obj.ref', [b.constant(index, 'integer')], {
@@ -132,12 +162,35 @@ export function objectLowering(
       name === undefined
         ? undefined
         : layout.fields[layout.names.indexOf(name)];
-    if (!field || name === undefined) decline(e, 'an unknown object field');
+    if (!field || name === undefined || field.lane === 'integerDictionary')
+      decline(e, `an unsupported object field \`${name}\``);
     return b.op(
       'obj.' + field.lane,
       [v, b.constant(name, 'string')],
       field
     );
+  };
+
+  const lookup = (e: Fn): V | undefined => {
+    const f = e.op1;
+    if (!javascript || !isIntegerDictionaryField(cx, f)) return undefined;
+    const name = f.op2.string;
+    arrays.site(f);
+    const v = cx.value(f.op1)!;
+    const layout = type(v).object;
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (field?.lane !== 'integerDictionary')
+      decline(e, 'an unproven integer dictionary field');
+    // Read before the key. Evaluating it can replace the field.
+    const dict = b.op(
+      'obj.integerDictionary',
+      [v, b.constant(name, 'string')],
+      field
+    );
+    const key = cx.value(e.op2)!;
+    if (type(key).shape.length || type(key).lane !== 'string')
+      decline(e, 'a dictionary key other than a string');
+    return b.op('dict.integer', [dict, key], scalarType('integer'));
   };
 
   const store = (e: Fn): V => {
@@ -201,5 +254,5 @@ export function objectLowering(
       decline(cx.root, 'a local object as a compiled result');
     for (const fn of p.functions) walk(fn.body);
   };
-  return { construct, ref, read, store, check };
+  return { construct, ref, read, lookup, store, check };
 }

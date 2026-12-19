@@ -6155,7 +6155,7 @@ that the interpreter replaced between runs. Two arguments can refer to
 the same object. Passing an object through a free name or as a parameter
 of the entry function still declines.
 
-Stored fields can have type `integer`, `real`, `number`, `array<integer>`
+Both forms support `integer`, `real`, `number`, `array<integer>`
 or `array<number>`. An integer field requires proof of an integer at
 construction and on each write. The two other scalar fields use the real
 lane, including when initialized with an integer. A read of either
@@ -6163,6 +6163,23 @@ requires a numeric literal with zero imaginary part and throws a
 `TypeError` for a symbolic or complex value. Initializing or updating
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
+
+A direct object argument can have additional fields. The compiler
+declines if the call accesses an unsupported field. A constructor
+still needs proof for every field. A named function can receive a
+boxed character at an unannotated parameter used only in string
+interpolation or keys of integer dictionary fields. Passing the character
+on to a host function still declines to preserve its type.
+A string or character key can read a direct argument's
+`dictionary<integer>` field. The dictionary is read
+before the key, once per access. A missing key yields `NaN` for
+`IsMissing` and `Coalesce`. A present value must be a boxed integer
+or the read throws a `TypeError`. JavaScript reads integers as doubles,
+so values outside the safe integer range may be rounded. Interpolating an
+integer into a key uses the same text as `String` of the double,
+including any rounding or exponential notation. The lookup can use a
+string that a call proves for an unannotated parameter in an interpolation.
+Returning, storing or replacing the dictionary itself still declines.
 
 Array cells can change through the shared array reference.
 Replacing the array field, using a computed property, passing a host

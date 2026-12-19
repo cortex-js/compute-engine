@@ -33,6 +33,7 @@ import type { CompiledColor } from '../types.js';
 import { interpretedColorValue } from '../compiler-tables.js';
 import {
   isFunction,
+  isDictionary,
   isMutableArray,
   isNumber,
   isString,
@@ -387,6 +388,8 @@ export const JS: Syntax = deepFreeze({
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
     'obj.ref': '_SYS.arrays.objectRefs[$0]',
     'obj.new': '_SYS.arrays.objects[$1]($0)',
+    'obj.integerDictionary': '$0._field($1)',
+    'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
     'obj.store.real': '_SYS.arrays.storeRealField($0, $1, $2)',
@@ -1190,6 +1193,14 @@ export function runtimeOf(
               }
           ) ?? []
         ),
+        lookupInteger(d: Expression, key: string) {
+          if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
+          const x = d.get(key);
+          if (x === undefined) return NaN;
+          if (!isNumber(x) || !x.isInteger)
+            throw new TypeError('Expected an integer.');
+          return x.re;
+        },
         readRealField(o: ObjectInterface, name: string) {
           const x = o._field(name);
           if (!isNumber(x) || x.isComplex)

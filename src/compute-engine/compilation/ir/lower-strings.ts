@@ -197,6 +197,8 @@ export function stringOf(
     if (isNumber(x)) return cx.text(x.toString());
     const v = cx.value(x);
     const lane = cx.lane(v);
+    // A call can prove a scalar string for an unannotated parameter.
+    if (lane === 'string') return v;
     if (
       (lane === 'integer' || lane === 'real') &&
       (isSubtype(x.type.type, 'integer') || cx.isInput(v))

@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can look up string keys in a live object's
+  `dictionary<integer>` field.** A compiled call sees a replacement
+  dictionary on the next run. Other fields can have unsupported types
+  if the call leaves them alone.
+
 - **JavaScript can compile objects with real-valued state.** A controller
   or filter can keep its running total in a `real` or `number` field.
   Reading a complex or symbolic value in such a field throws a `TypeError`.

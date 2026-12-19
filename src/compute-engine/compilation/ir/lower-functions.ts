@@ -20,7 +20,7 @@ import {
 } from '../../boxed-expression/generic-instantiation.js';
 import { declaredHolds, listProves } from './declared-type.js';
 import { variantType } from './lower-variants.js';
-import { objectReference } from './lower-objects.js';
+import { isIntegerDictionaryField, objectReference } from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
   ListType,
@@ -45,6 +45,7 @@ import type {
 import {
   freeBinding,
   readBinding,
+  isCharacter,
   isDictionary,
   isFreeCallHead,
   isNumber,
@@ -3807,6 +3808,33 @@ export function functionLowering(
     );
   };
 
+  // A host call or a return can distinguish a character from a string.
+  // Only interpolation and keys of integer dictionaries use just its text.
+  const readsCharacterAsText = (body: Expression, name: string): boolean => {
+    let read = false;
+    const seen = new Set<Expression>();
+    const visit = (x: Expression): boolean => {
+      if (seen.has(x)) return true;
+      seen.add(x);
+      if (isDictionary(x)) return x.values.every(visit);
+      if (!isFunction(x)) return !isSymbol(x, name);
+      if (x.operator === 'Function' || x.operator === name) return false;
+      return x.ops.every((op, i) => {
+        if (!isSymbol(op, name)) return visit(op);
+        read = true;
+        if (!cx.isLibrary(x)) return false;
+        if (x.operator === 'String') return true;
+        return (
+          x.operator === 'At' &&
+          i === 1 &&
+          x.nops === 2 &&
+          isIntegerDictionaryField(cx, x.op1)
+        );
+      });
+    };
+    return visit(body) && read;
+  };
+
   /** `copyOnlyParameters()` of the literal of `binding`, once per binding. */
   const copyOnlySets = new Map<object, Set<number>>();
   const copyOnly = (binding: { key: object; literal: Fn }): Set<number> => {
@@ -4031,6 +4059,13 @@ export function functionLowering(
         const stores = cx.recordStores();
         early = e.ops.map((op, i) => {
           const p = sig.params[i];
+          if (
+            javascript &&
+            isCharacter(op) &&
+            sig.untypedAt[i] &&
+            readsCharacterAsText(binding.literal.ops[0], sig.names[i])
+          )
+            return b.constant(op.string, 'string');
           // A literal of unequal widths would otherwise become a record.
           // For nonempty literals rowsArgument reads the actual cell lanes.
           // Keep fixed matrices at untyped parameters specialized by size.

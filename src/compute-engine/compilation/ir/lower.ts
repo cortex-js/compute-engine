@@ -5010,6 +5010,8 @@ function lowerOnce(
       }
     }
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
+    const lookupField = objects.lookup(e);
+    if (lookupField !== undefined) return lookupField;
     const cell = arrays.rowCell(e);
     if (cell !== undefined) return cell;
     // A string is indexed by grapheme cluster, as in Characters(s).
@@ -8573,6 +8575,9 @@ function lowerOnce(
         typeof ot === 'object' && ot.kind === 'tuple'
           ? ot.elements.map((x) => x.type)
           : [ot];
+      // A string key in a dictionary of integers returns an integer or
+      // the absence marker, even if At has the static type number.
+      if (b.defs.get(v)?.op === 'dict.integer') return nan(v);
       if (kinds.some((k) => typesOverlap(k, 'imaginary')))
         decline(
           node,

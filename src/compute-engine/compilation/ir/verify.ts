@@ -142,6 +142,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'nothing',
           'array',
           'object',
+          'integerDictionary',
           'held',
           'variant',
           'sum',
@@ -306,6 +307,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           return;
         }
         if (
+          i.op === 'obj.integerDictionary' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
           i.op === 'obj.real' ||
@@ -319,12 +321,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               ? layout.fields[layout.names.indexOf(key)]
               : undefined;
           const store = i.op === 'obj.store' || i.op === 'obj.store.real';
-          const lane =
-            i.op === 'obj.array'
-              ? 'array'
-              : i.op === 'obj.integer' || i.op === 'obj.store'
-                ? 'integer'
-                : 'real';
+          const lane = store
+            ? i.op === 'obj.store' ? 'integer' : 'real'
+            : i.op.slice('obj.'.length);
           if (
             !field ||
             field.lane !== lane ||

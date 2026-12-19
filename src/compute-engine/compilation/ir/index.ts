@@ -145,6 +145,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'nothing',
       'array',
       'object',
+      'integerDictionary',
       'sum',
       'held',
       'variant',
@@ -156,7 +157,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
     recursion: true,
     elementwise: true,
     // A list of records is of the lane `record` (README, "Records").
-    scalarLanes: ['rows', 'nothing', 'object'],
+    scalarLanes: ['rows', 'nothing', 'object', 'integerDictionary'],
     resultOnly: Object.fromEntries(
       ['rows.chunk', 'rows.partition', 'rows.pair'].map((op) => [
         op,

@@ -48,6 +48,8 @@ export type Lane =
   | 'nothing'
   | 'array'
   | 'object'
+  // An engine dictionary held only between a field read and its lookup.
+  | 'integerDictionary'
   // Immutable values that the program moves without inspecting their
   // representation. The CE alias identifies the elements of the stack.
   | 'held'
