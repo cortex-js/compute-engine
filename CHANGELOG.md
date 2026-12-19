@@ -9,6 +9,16 @@
   result of known length, such as `inverse()` of a singular matrix. This case
   is not yet an error: CE-3553 stays open for that decision.
 
+- **A lazy collection whose element holds the collection itself is an error,
+  not a hang** (CE-3507). In Epsil, after `function f(x) { x + v }`,
+  `let v: any` and `v = map(f, 1..oo)`, the read `v[1]` never finished, and is
+  now the error `read-before-initialization`. The same applies when the read
+  of `v` is in a `let` function that calls itself, in a collection that a
+  tuple holds, or in a call `v(x)`. An element that reads `v[x - 1]` or
+  `length(v)` still gives its value. An element that is `v` itself is the
+  error too: with `function f(x) { if x == 1 { v } else { x } }`, `v[1][2]`
+  gave `2` and is now the error.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features

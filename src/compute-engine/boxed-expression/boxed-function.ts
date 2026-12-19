@@ -659,6 +659,11 @@ import {
   noteNodeScope,
   recordLazyViewContext,
 } from './lazy-view-context.js';
+import {
+  isInitializingCollection,
+  ownElementError,
+  readsOwnInitialization,
+} from './uninitialized-read.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   absentScalarMarker,
@@ -9057,7 +9062,9 @@ export class BoxedFunction
         // An enumeration can be unbounded: respect the deadline of the
         // evaluation, as `each()` does.
         if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
-        return element;
+        // An element that holds its own collection holds itself with no end
+        // (CE-3507).
+        return ownElementError(this, element) ?? element;
       },
       owned
     );
@@ -9233,9 +9240,29 @@ export class BoxedFunction
    * A collection of the host has no `atSteps` handler: its element is read
    * with its `atAsync` handler, when it has one.
    *
+   * As in `at()`, an element that holds its own collection is an error
+   * (`ownElementError()`, CE-3507).
+   *
    * @internal
    */
   _atSteps(
+    index: number,
+    route: ApplyOptions
+  ):
+    | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
+    | undefined {
+    const steps = this._uncheckedAtSteps(index, route);
+    if (steps === undefined || !isInitializingCollection(this)) return steps;
+    return (function* (
+      view: BoxedFunction
+    ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+      const element = yield* steps;
+      return ownElementError(view, element) ?? element;
+    })(this);
+  }
+
+  /** `_atSteps()` with no test of the element. */
+  private _uncheckedAtSteps(
     index: number,
     route: ApplyOptions
   ):
@@ -9440,7 +9467,12 @@ export class BoxedFunction
   at(index: number): Expression | undefined {
     if (this.engine._opensOperation(false))
       return this.engine._withOperation(this, () => this.at(index));
-    return inLazyViewContext(this, () => this._atInReadingContext(index));
+    const element = inLazyViewContext(this, () =>
+      this._atInReadingContext(index)
+    );
+    // An element that holds its own collection holds itself with no end
+    // (CE-3507).
+    return ownElementError(this, element) ?? element;
   }
 
   private _atInReadingContext(index: number): Expression | undefined {
@@ -20996,10 +21028,13 @@ function applyFunctionLiteralWith(
   evaluatedOps?: Expression[],
   awaitBody = false
 ): Expression | Promise<Expression> {
+  // A head read in an element of the collection that initializes `def` reads
+  // the collection itself (CE-3507).
   if (
-    value === undefined &&
     def._requiresInitialization &&
-    def.storedValue === undefined &&
+    (value === undefined
+      ? def.storedValue === undefined
+      : readsOwnInitialization(def)) &&
     !valueIsHidden(def)
   ) {
     const binding = callableBindingInContext(expr.engine, expr.operator, {

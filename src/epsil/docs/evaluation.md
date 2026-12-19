@@ -636,6 +636,21 @@ To get the elements with the value of `n` at the `let`, write the function
 inline, or make a list literal of the elements:
 `let v = [...map(scale, 1..3)]` gives `[1, 2, 3]` after `n = 10`.
 
+Such a function can also read the variable that the statement initializes.
+When an element is computed, the variable holds the collection: an element
+of it or its length is a value, but an element that holds the collection
+itself (`x + v`, `v` alone, or a view over it such as `take(v, 1)`) is the
+error `read-before-initialization`, because its value would hold itself with
+no end:
+
+```epsil
+function f(x) { x + v }
+let v: any
+v = map(f, 1..oo)
+v[1]
+// ➔ Error(ErrorCode("read-before-initialization", "v"))
+```
+
 ## Arrays: cells that change in place {#arrays}
 
 An **array** is the one collection whose elements change in place. It holds
