@@ -1,6 +1,7 @@
 # CE-3496.4 — Functions in the fields of a list of records
 
-**Status:** waits for approval. No code is written.
+**Status:** approved and implemented. The limits in force are those of
+`docs/COMPILATION-MODEL.md`, "Function values".
 **Target:** JavaScript, outside the bigint and interval modes.
 **Contract that would change:** `docs/COMPILATION-MODEL.md`, "Function values",
 the part on a record with a field declared `function`.
@@ -67,9 +68,10 @@ real.
 
 ## What stays a decline
 
-- A list that the host gives at run time, or that a program variable holds.
-- A list built by a comprehension, a join or a loop: the functions are not
-  listed in the source.
+- A list that the host gives at run time.
+- A list built by a comprehension, a join or a loop whose records hold
+  different functions. One literal in a comprehension is one function, so it
+  compiles.
 - A function read as a value, a record given back to the host, and a write of
   the field.
 - More than 16 different functions in one list, to limit the size of the code.
@@ -89,9 +91,11 @@ element read at an index and in `map`; an argument with an effect, evaluated
 once; a seeded random draw in the caller; results of two lanes; each decline
 above. For the benchmark: 0 changed values, and `gillespie` compiles.
 
-## Decision for the user
+## Decision
 
-1. **Build it (recommended).** The compiler already handles the form that it
+The user chose the first option.
+
+1. **Build it.** The compiler already handles the form that it
    would produce, so the new code is the field type and the branch. It gains one
    corpus function, 1.5% of the time.
 2. **Close the entry and document the rewrite.** A program can pass one function

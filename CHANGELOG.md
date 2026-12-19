@@ -28,6 +28,13 @@
   calls. It can also be written `function score(i, j) { … }`, passed to another
   function, and called by another local function.
 
+- **JavaScript can compile a list of records that hold different functions.**
+  For example, `map(c => c.rate(x), channels)` compiles when `channels` is
+  `[channel(x => 0.5 * x, 1), channel(x => x^2, 2)]` and `channel` is a
+  constructor function that stores its first argument in the field `rate`.
+  Each function can read only its parameters and constants. The field can have a
+  signature as its type, and a user function can pass the record on.
+
 ### Resolved Issues
 
 - **In a Document, a value row that only names an input with no stated type is

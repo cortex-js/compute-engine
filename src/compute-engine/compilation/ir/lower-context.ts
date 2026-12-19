@@ -950,6 +950,11 @@ export type Lowering = {
    *  (CE-1988); otherwise it declines: the engine does not see the value of
    *  that name. */
   engineArgument(op: Expression): V | undefined;
+  /** The value of a field of a record at `x`, a parameter that holds a
+   *  function (`IRType.engine`; CE-3496), or `undefined` when `x` is not
+   *  one. A function with captures, or one that is not a literal,
+   *  declines. */
+  fieldFunction(x: Expression): V | undefined;
   /** Whether the argument `op` is a function that reads its captures when it
    *  is called: a function literal or a local function. It has no effect, so
    *  it is lowered after the other arguments, which can write a name that it

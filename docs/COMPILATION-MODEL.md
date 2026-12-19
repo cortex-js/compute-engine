@@ -4478,18 +4478,45 @@ rows if lowering proves their element types. This does not prove that
 the rows have equal lengths, as a matrix operation may require.
 
 JavaScript also accepts an already constructed nominal record passed
-directly to a user function at a typed parameter. A field declared
-`function` can hold a pure function literal with unannotated parameters
-and no result annotation. It may read its parameters, system definitions
+to a user function, alone or in a list. A field of the type `function`, or of
+a signature type, can hold a pure function literal with no result annotation.
+It may read its parameters, system definitions
 and the same stored numeric constants as a callback passed directly.
-Each use of the record parameter must select a statically named field.
 Each function field must be called directly at its stated arity.
 For example, `function sample(m: model, x) { m.force(x) }` can use a
 record with `force` equal to `q => -2*q`. The caller evaluates the
 arguments once in order. Its locals cannot shadow the callback's bindings.
-A record input supplied at run time, a copy of the record and a read of
+A record input supplied at run time and a read of
 the function as a value still decline. This case gives no JavaScript
 representation to a function that leaves the compiled call.
+
+A program can also make such a record with a constructor function, as
+in `function channel(g: (real) -> real, k: integer) { {g, k} }`. The record
+can be held in a local, given to and returned by a user function,
+and put in a list. In a list written as a literal, such as
+`[channel(x => x + 1, 1), channel(x => x^2, 2)]`, each record can hold another
+function: the code stores the index of the function, and a call
+(`map(c => c.g(u), channels)`, `channels[j].g(u)`) is a branch on that index.
+The arguments are evaluated once. These decline:
+
+- a function that reads a name of the code around it, that calls a user
+  function, or that binds a name other than its parameters
+  (`x => { let t = 2 * x; t * t }`, `x => sum(map(i => i * x, 1..3))`), and
+  one given by its name (`channel(sin, 1)`);
+- a function field read other than as the head of a call, two such records
+  compared, and one given to a function of the host or returned to the host;
+- functions whose results have two shapes, or that take another number of
+  arguments than the call gives;
+- more than 16 different functions in one field of a list, because each call
+  holds the body of every one, and calls in the arguments of other ones
+  (`c.g(c.g(x))`) with more than 256 branches in all;
+- two lists of different functions in the arms of a conditional.
+
+A list that a variable of the program holds is read when the code is compiled,
+as any list that the program does not assign (`symbolDeps` names the variable).
+
+With an index out of range (`channels[3].g(u)` of two records), the operand is
+absent and the value is unspecified: it can be the one of the last function.
 
 A callback may read a finite real number stored in a constant such as
 `const gain = 2` in `invoke(x => gain * x, 3)`. The lexical occurrence

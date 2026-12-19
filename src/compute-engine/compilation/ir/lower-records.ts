@@ -213,6 +213,10 @@ function settledList(
   return { lane: t.lane, inner: t.shape.slice(1) as number[] };
 }
 
+/** The most functions that a call through a field of a list of records tests
+ *  (`withFunctions()`): the code holds the body of each one at each call. */
+const MAX_FIELD_FUNCTIONS = 16;
+
 /** `javascript`: the target holds records (JavaScript, not the interval
  *  or the `bigint` mode). Elsewhere a constructor declines and a `Tuple`
  *  or a `List` of several lanes is lowered as before (user decision Q3 of
@@ -389,6 +393,51 @@ export function recordLowering(
           known && cx.trackListed ? (tuple ? 'Tuple' : 'List') : undefined
         );
 
+  /** The records `elements` of a list literal, of which a field holds a
+   *  function (`IRType.engine`), not the same one in each: the field holds
+   *  the index of its function (`IRType.functions`), so that the records
+   *  are of one type. */
+  const withFunctions = (e: Expression, elements: V[]): V[] => {
+    const all = elements.map(type);
+    if (all.length < 2 || !all.every((t) => isRecord(t))) return elements;
+    const sets = new Map<number, number[]>();
+    all[0].fields!.forEach((_, k) => {
+      const ks = all.map((t) => t.fields![k]?.engine);
+      if (ks.some((x) => x === undefined)) return;
+      const set = [...new Set(ks as number[])].sort((x, y) => x - y);
+      if (set.length === 1) return;
+      if (set.length > MAX_FIELD_FUNCTIONS)
+        decline(
+          e,
+          `a list of records with more than ${MAX_FIELD_FUNCTIONS} different functions in one field`
+        );
+      sets.set(k, set);
+    });
+    if (sets.size === 0) return elements;
+    return elements.map((r) => {
+      const t = type(r);
+      const values = t.fields!.map((f, k) =>
+        sets.has(k)
+          ? b.constant(f.engine!, 'integer')
+          : copying(e, () => field(e, r, k))
+      );
+      const v = b.list(values, {
+        ...t,
+        fields: t.fields!.map((f, k) =>
+          sets.has(k)
+            ? { lane: 'integer', shape: [], functions: sets.get(k)! }
+            : f
+        ),
+      });
+      parts.set(v, values);
+      cx.listed.set(
+        v,
+        values.map((x) => listedOf(cx, x))
+      );
+      return v;
+    });
+  };
+
   /** Why a value of the nominal tuple type of the constructor `c` is not
    *  a vector on GLSL (`vectorRecord()` of `ir.ts`): it has two to four
    *  fields, each declared a real or an integer number (of one lane or
@@ -563,7 +612,7 @@ export function recordLowering(
   const dictionary = (
     e: Expression & DictionaryInterface,
     copies?: (key: string) => boolean,
-    callback?: (key: string, literal: Fn) => V | undefined
+    callback?: (literal: Fn) => V | undefined
   ): V => {
     if (!javascript)
       decline(e, 'a dictionary, a record: records compile on javascript only');
@@ -575,9 +624,11 @@ export function recordLowering(
       );
     const values = e.values.map((x, k) => {
       if (callback && isFunction(x, 'Function')) {
-        const v = callback(e.keys[k], x);
+        const v = callback(x);
         if (v !== undefined) return v;
       }
+      const f = cx.fieldFunction(x);
+      if (f !== undefined) return f;
       // A key of the value `Nothing`: the interpreter keeps it, and the
       // field is of the lane `nothing`, as a field of a named tuple.
       if (isSymbol(x, 'Nothing'))
@@ -828,7 +879,7 @@ export function recordLowering(
   const payload = (
     e: Fn,
     d: DeclaredRecord,
-    callback: (key: string, literal: Fn) => V | undefined
+    callback: (literal: Fn) => V | undefined
   ): V => {
     const x = e.ops[0];
     if (!isDictionary(x))
@@ -865,6 +916,11 @@ export function recordLowering(
       decline(
         e,
         `a read of the field \`${t.names?.[k] ?? k + 1}\` of ${t.nominal === undefined ? 'a record' : `\`${keyName(t.nominal)}\``}, of a union type, other than to copy it into a record (its value can be of several types)`
+      );
+    if ((g.engine !== undefined || g.functions !== undefined) && e !== copied)
+      decline(
+        e,
+        `a read of the field \`${t.names?.[k] ?? k + 1}\`, a function, other than as the head of a call`
       );
     const known = parts.get(r)?.[k];
     if (known !== undefined) return known;
@@ -976,6 +1032,7 @@ export function recordLowering(
   return {
     construct,
     copying,
+    withFunctions,
     literal,
     dictionary,
     dictionaryOf,

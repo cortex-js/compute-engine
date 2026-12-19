@@ -3646,10 +3646,13 @@ function lowerOnce(
             e,
             `a value of the type \`${keyName(d.nominal)}\`, a record: records compile on javascript only`
           );
-        const fields = d.def.elements;
-        return records.payload(e, d, (key, literal) =>
-          fields[key] === 'function'
-            ? callbackField(e, key, literal)
+        return records.payload(e, d, (literal) =>
+          closedLiteral(literal)
+            ? b.op('nothing', [], {
+                lane: 'nothing',
+                shape: [],
+                engine: indexOfValue(literal),
+              })
             : undefined
         );
       }
@@ -3777,9 +3780,12 @@ function lowerOnce(
             : expected === undefined
               ? undefined
               : 'unknown';
-        const elements = oneSpace(
+        const elements = records.withFunctions(
           e,
-          e.ops.map((op) => value(moved(op), true, itemType)!)
+          oneSpace(
+            e,
+            e.ops.map((op) => value(moved(op), true, itemType)!)
+          )
         );
         if (elements.some((v) => type(v).variant || type(v).lane === 'sum'))
           return literalListed(e, elements, list(e, elements));
@@ -5212,10 +5218,16 @@ function lowerOnce(
     return at(e, l, i);
   };
 
+  // The arms around the place being lowered of the calls through a field of
+  // a list of records (`applyCall()`), multiplied.
+  let fieldArms = 1;
+  const MAX_FIELD_ARMS = 256;
+
   const applyCall = (
     e: Fn,
     want: boolean,
-    captures: Map<string, Binding> | undefined
+    captures: Map<string, Binding> | undefined,
+    chosen?: Expression
   ): V | undefined => {
     // `Apply(Function(body, p1, …), a1, …)`: the body with each
     // parameter bound to its argument, each argument evaluated once, in
@@ -5231,22 +5243,49 @@ function lowerOnce(
       const member = colorMemberCall(g.ops[0], g.ops[1], args);
       if (member !== undefined) return member;
     }
-    let f: Expression | undefined = g;
-    // A direct call proved by callbackField(). Read the field once,
-    // then let Apply bind the arguments as for a literal at this site.
+    let f: Expression | undefined = chosen ?? g;
+    // A call through a field of a record: Apply binds the arguments as for
+    // a literal at this site. Where the field can hold several functions,
+    // the code tests its index, and each arm is the call of one function.
+    // One arm runs, so the arguments are evaluated once.
     if (
+      f === g &&
       javascript &&
       isFunction(g, 'Field') &&
-      isSymbol(g.op1) &&
+      isString(g.op2) &&
       isLibrary(g)
     ) {
-      const r = bound(g.op1.symbol);
-      if (
-        r !== undefined &&
-        type(r).fields?.some((t) => t.engine !== undefined)
-      ) {
-        const k = type(value(g)!).engine;
-        if (k !== undefined) f = engineValues[k];
+      const r = isSymbol(g.op1) ? bound(g.op1.symbol) : value(g.op1);
+      const t = r === undefined ? undefined : type(r);
+      const k = t && isRecord(t) ? (t.names?.indexOf(g.op2.string) ?? -1) : -1;
+      const held = t?.fields?.[k];
+      if (held?.engine !== undefined) f = engineValues[held.engine];
+      if (held?.functions !== undefined) {
+        // The arguments are lowered in each arm, so a call in an argument
+        // of another one multiplies the arms.
+        const outer = fieldArms;
+        if (outer * held.functions.length > MAX_FIELD_ARMS)
+          decline(
+            e,
+            `calls through a field of a list of records, one in an argument of another, with more than ${MAX_FIELD_ARMS} branches`
+          );
+        const index = records.copying(g, () => records.field(g, r!, k));
+        const call = ([j, ...rest]: readonly number[]): V | undefined => {
+          const one = () => applyCall(e, want, captures, engineValues[j]);
+          if (rest.length === 0) return one();
+          const test = b.op(
+            'eq',
+            [index, b.constant(j, 'integer')],
+            scalarType('boolean')
+          );
+          return branch(e, test, one, () => call(rest), want);
+        };
+        fieldArms = outer * held.functions.length;
+        try {
+          return call(held.functions);
+        } finally {
+          fieldArms = outer;
+        }
       }
     }
     if (isFunction(g, 'Derivative')) {
@@ -10840,6 +10879,7 @@ function lowerOnce(
     mayHoldKnown: (v) => knowable.add(v),
     keepsStrings: strings.keep,
     engineArgument: (op) => engineArgument(op),
+    fieldFunction: (x) => fieldFunction(x),
     readsLate: (op) =>
       javascript && (isFunction(op, 'Function') || helperOf(op) !== undefined),
     recordStores: () => recordStores(),
@@ -11149,67 +11189,39 @@ function lowerOnce(
       isNumber(v) && v === d.storedValue && v.im === 0 && Number.isFinite(v.re)
     );
   };
-  // A function field has a specialization key but no run-time function.
-  // Every use of the record must select a known field, and every read of
-  // this field must be a direct call. A copy of the record could otherwise
-  // return the placeholder to the host.
-  const callbackField = (
-    record: Fn,
-    key: string,
-    literal: Fn
-  ): V | undefined => {
-    const uses = readers.get(record);
-    if (
-      !uses?.length ||
-      !isLibrary(literal) ||
-      !literal.isValid ||
-      literal.type.type === 'error' ||
-      functionLiteralReturnMarker(literal) !== undefined ||
-      !literal.op1.isPure ||
-      !literal.ops.slice(1).every((x) => isSymbol(x) && x.valueDefinition) ||
-      !readsOnlyAllowedNames(
-        ce,
-        literal.op1,
-        new Set(literal.ops.slice(1).map((x) => x.valueDefinition!)),
-        callbackConstant
-      )
-    )
-      return undefined;
-    for (const [call, i] of uses) {
-      if (!isFunction(call)) return undefined;
-      const fn = userBinding(call)?.literal;
-      const p = fn?.ops[i + 1];
-      if (!fn || !isFunction(p, 'Typed') || !isSymbol(p.op1)) return undefined;
-      const param = p.op1;
-      if (!param.valueDefinition || fn.nops !== call.nops + 1) return undefined;
-      let called = false;
-      const direct = (x: Expression, arity?: number): boolean => {
-        if (isDictionary(x)) return x.values.every((v) => direct(v));
-        if (!isFunction(x)) return !isSymbol(x, param.symbol);
-        if (
-          isFunction(x, 'Field') &&
-          x.nops === 2 &&
-          isSymbol(x.op1, param.symbol) &&
-          x.op1.valueDefinition === param.valueDefinition &&
-          isString(x.op2) &&
-          isLibrary(x)
-        ) {
-          if (x.op2.string !== key) return true;
-          if (arity !== literal.nops - 1) return false;
-          called = true;
-          return true;
-        }
-        if (x.operator === param.symbol) return false;
-        const apply = isFunction(x, 'Apply') && isLibrary(x);
-        return x.ops.every((v, j) =>
-          direct(v, apply && j === 0 ? x.nops - 1 : undefined)
-        );
-      };
-      if (!direct(fn.op1) || !called) return undefined;
-    }
-    return engineArgument(literal);
+  /** Whether the function literal `f` reads only its parameters, the library
+   *  and the constants of `callbackConstant()`, so that a field of a record
+   *  can hold it: a record does not carry captures. */
+  const closedLiteral = (f: Fn): boolean => {
+    const params = f.ops
+      .slice(1)
+      .map((p) => (isFunction(p, 'Typed') ? p.op1 : p).valueDefinition);
+    return (
+      isLibrary(f) &&
+      f.isValid &&
+      f.type.type !== 'error' &&
+      functionLiteralReturnMarker(f) === undefined &&
+      f.op1.isPure &&
+      params.every((d) => d !== undefined) &&
+      readsOnlyAllowedNames(ce, f.op1, new Set(params), callbackConstant)
+    );
   };
-
+  /** `Lowering.fieldFunction()`. */
+  const fieldFunction = (x: Expression): V | undefined => {
+    if (!isSymbol(x)) return undefined;
+    const held = heldFunction(x, x.symbol);
+    if (held === undefined) return undefined;
+    if (!isFunction(held.argument, 'Function') || !closedLiteral(held.argument))
+      decline(
+        x,
+        `a field of a record that holds the function \`${x.symbol}\`, which is not a function literal that reads only its parameters, the library and numeric constants, and binds no other name`
+      );
+    return b.op('nothing', [], {
+      lane: 'nothing',
+      shape: [],
+      engine: held.k,
+    });
+  };
   // A function parameter already carries the identity of its argument
   // in the specialization key. Lower the literal as a separate
   // function, so its parameters never see names in the calling frame.

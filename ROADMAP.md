@@ -1141,37 +1141,6 @@ the interpreter's values; the number of lines removed from the compilation
 directory; the corpus declines before and after (not measured when this entry
 was written), and 0 changed values.
 
-### CE-3496. Function arguments of user functions: the cases that still decline
-
-**Status:** waits for user (design); capability, M. Plan:
-`docs/plans/2026-12-18-ce3496-function-arguments.md`. The limits below are those of
-`docs/COMPILATION-MODEL.md`, "Function values". **Witness:** corpus; in the benchmark of the Epsil application
-programs (`benchmarks/epsil-applications.mts`, at
-`b66b44a9bf859ddae4e99db651f243f1de2765a9`), 40 of 733 functions, with 10.1% of
-the interpreter time, decline because a function is passed as a value.
-
-On JavaScript a user function that calls a parameter compiles as a copy for
-each function it receives, so the passes see the body of the argument where
-the callee calls it. The argument can be a function literal, which can read
-names of its caller, or the name of a function, and the parameter can have a
-function type. These decline, each with a function of the corpus:
-
-- **CE-3496.4** A call of a function held in a field of a record, outside the
-  case that the document accepts. The corpus functions are `solveIVP` and
-  `gillespie` (14.4 s and 4.6 s of interpreter time), and both read the field
-  from the elements of a list. A record passed directly
-  (`orthogonal`) would not compile either: it declines on "a computed list in
-  a parallel assignment" when its function is a plain parameter. So the
-  useful case is a list of records written as a literal, each with a known
-  function, called by a branch on the index. It would compile `gillespie` and
-  not `solveIVP`, which has other declines. Plan, not approved:
-  `docs/plans/2026-12-18-ce3496-4-function-fields.md`.
-
-A function that a function returns and a list of functions stay declines.
-
-Measure: the number of the 40 functions that compile, with the interpreter's
-values, and the size of the emitted code of a callee with many call sites.
-
 ### CE-3498. Comprehensions of several generators that depend on each other
 
 **Status:** waits for user (design); capability, M. **Witness:** corpus; 6

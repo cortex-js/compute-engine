@@ -4419,15 +4419,22 @@ parents from reuse. For a join of comprehensions of
 local calls, `localCallSource()` allows a tentative lowering as rows. The IR
 must still prove that every operand supplies numeric rows.
 
-For a raw nominal record argument, `callbackField()` checks each receiving
-parameter's uses. Only selection by a literal field name is allowed, with direct
-`Apply` at matching arity for the function field. The field carries the index of
-a pure literal in `IRType.engine`. The same `callbackConstant()` check applies
-to the constants it reads. The specialization key and `sameFields()` distinguish
-those indices even though the run-time slot is `nothing`. The check keeps the
-placeholder inside the call. `Apply` evaluates its operands in the caller and
+In a raw nominal record argument, a function field carries the index of
+a pure literal in `IRType.engine` (`closedLiteral()`). The same
+`callbackConstant()` check applies to the constants it reads. The specialization key and `sameFields()` distinguish
+those indices even though the run-time slot is `nothing`. `Apply` evaluates its operands in the caller and
 lowers the selected body in an isolated frame, including when it maps over a
 list.
+
+A parameter that holds a literal can also be the value of a field
+(`fieldFunction()`), as in a constructor function. `withFunctions()` makes the
+records of a list literal one type: a field whose functions differ has the lane
+`integer`, holds the index `engine` of its function, and lists the possible ones
+in `IRType.functions`. `applyCall()` reads that index and emits nested branches,
+each the `Apply` of one literal. The arguments are lowered in each arm, and one
+arm runs. `records.field()` declines any other read of such a field.
+`functionFieldRefusal()` runs after the passes and refuses a program that gives
+such a record to the host or to an operator that does not only read it.
 
 The usual user call lowering evaluates operands in order and gives the callback
 a fresh frame. A recursive call that bypasses lane selection must still pass the
