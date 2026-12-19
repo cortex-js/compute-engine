@@ -38,6 +38,17 @@
 
 ### Resolved Issues
 
+- **`solve` gives the roots of an exponential equation when the coefficient
+  of the unknown in the exponent is a decimal number** (CE-3400). In Epsil,
+  `solve(exp(-0.5 * t) == 2 / 5, t)` stayed unevaluated, and now gives
+  `[1.83258146374831013037 + 12.5663706143591729539i * ArbitraryInteger(1)]`,
+  the same family as `solve(exp(-t / 2) == 2 / 5, t)`. With several
+  exponentials, a decimal coefficient is read as the decimal that it holds,
+  and the ratio of two coefficients must be a rational number with a
+  denominator of at most 64: `0.5 * exp(-0.5 * t) == 0.2 * exp(-0.2 * t)` is
+  solved, since `0.2 / 0.5` is `2/5`. A coefficient such as `0.33` beside `1`
+  (the ratio `33/100`) still gives no answer.
+
 - **A function reads the new type of a variable that a later program declares
   again** (CE-3449). In a session (a REPL or a notebook), after `let x = 3`
   and `function g(n: integer) { if n == 1 { x } else { 0 } }`, a later

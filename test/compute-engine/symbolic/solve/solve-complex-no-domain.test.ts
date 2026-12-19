@@ -408,4 +408,62 @@ describe('CE-1713: no domain, an exponential gives its complex families', () => 
       ).toString()
     ).toBe('[pi * ArbitraryInteger(1)]');
   });
+
+  // CE-3400: a decimal coefficient of the unknown in an exponent. The ratio
+  // of two such coefficients is the ratio of the decimals that they hold
+  // (`0.2 / 0.5` is `2/5`).
+  test('a decimal coefficient in the exponent: e^(-0.5x) = 2/5', () => {
+    const answer = expectFamilies(
+      ['Equal', ['Exp', ['Multiply', -0.5, 'x']], ['Rational', 2, 5]],
+      1
+    );
+    expect(answer.toString()).toBe(
+      '[1.83258146374831013037 + 12.5663706143591729539i * ArbitraryInteger(1)]'
+    );
+  });
+
+  test('decimal coefficients in two exponentials', () => {
+    expectFamilies(
+      [
+        'Equal',
+        ['Multiply', 0.5, ['Exp', ['Multiply', -0.5, 'x']]],
+        ['Multiply', 0.2, ['Exp', ['Multiply', -0.2, 'x']]],
+      ],
+      3
+    );
+    expectFamilies(
+      [
+        'Equal',
+        [
+          'Add',
+          ['Exp', ['Multiply', 2.5, 'x']],
+          ['Exp', ['Multiply', 0.5, 'x']],
+        ],
+        6,
+      ],
+      5
+    );
+    expectFamilies(['Equal', ['Sinh', ['Multiply', 0.5, 'x']], 1], 2);
+  });
+
+  // Two decimals that differ in the last digit are two rates: the equation
+  // has roots, and no family with a small common denominator holds them.
+  test('decimal coefficients whose ratio is not a small rational number', () => {
+    for (const eq of [
+      ['Equal', ['Exp', ['Multiply', 1.0000001, 'x']], ['Exp', 'x']],
+      ['Equal', ['Add', ['Exp', ['Multiply', 0.33, 'x']], ['Exp', 'x']], 2],
+      [
+        'Equal',
+        ['Exp', ['Multiply', -0.5, 'x']],
+        ['Multiply', 2, ['Exp', ['Multiply', -0.5000000000001, 'x']]],
+      ],
+      [
+        'Equal',
+        ['Subtract', ['Exp', ['Multiply', 1.0000000000001, 'x']], ['Exp', 'x']],
+        2,
+      ],
+      ['Equal', ['Add', ['Exp', 'x'], ['Exp', ['Multiply', 1e-13, 'x']]], 1],
+    ])
+      expect(solve(eq).operator).toBe('Solve');
+  });
 });
