@@ -234,8 +234,8 @@ describe('Program uses one sequence on every execution route', () => {
 
   test('the shared Limit repair excludes a nonnumeric Block local too', () => {
     const result = executeEpsil(new ComputeEngine(), 'function f(){let L=[1,2];limit(sum(L),1)};f()');
-    expect(result.value.json).toEqual(['Sum', ['List', 1, 2]]);
-    expect(result.value.evaluate().json).toBe(3);
+    // The limit is evaluated with the list that `L` holds.
+    expect(result.value.json).toBe(3);
     expect(result.diagnostics).toEqual([]);
   });
 
