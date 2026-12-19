@@ -1,36 +1,36 @@
+## [Unreleased]
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features
 
 - **`epsil fix --pipes` can shorten selections and indexed updates.** For
   example, `filter(1..10, isPrime)` becomes `(1..10)[isPrime]`, and
-  `xs = replaceAt(xs, [1, 2], 0)` becomes `xs[[1, 2]] = 0`.
-  The editor offers these changes individually.
+  `xs = replaceAt(xs, [1, 2], 0)` becomes `xs[[1, 2]] = 0`. The editor offers
+  these changes individually.
 
-- **Epsil pipelines can sort, look up keys, test membership, convert units
-  and apply several functions to one input.** For example, `2 feet |> inches`
-  gives `24 in`, and `[12, 18, 15] |> (min, max, mean)` gives `(12, 18, 15)`.
-  Use `reverse(by(_.score))` to sort by descending score and keep ties in
-  their original order.
+- **Epsil pipelines can sort, look up keys, test membership, convert units and
+  apply several functions to one input.** For example, `2 feet |> inches` gives
+  `24 in`, and `[12, 18, 15] |> (min, max, mean)` gives `(12, 18, 15)`. Use
+  `reverse(by(_.score))` to sort by descending score and keep ties in their
+  original order.
 
-- **Epsil brackets can select spans, project fields and update several
-  positions at once.** Use `xs[2..6 by 2]` for positions 2, 4 and 6,
-  `rows["name"]` for one field from every row and `m[.., 2] = 0` to clear
-  a matrix column. In a parallel loop, `xs[[i, i + 1]] += [1, 1]` adds
-  both contributions when successive iterations overlap.
+- **Epsil brackets can select spans, project fields and update several positions
+  at once.** Use `xs[2..6 by 2]` for positions 2, 4 and 6, `rows["name"]` for
+  one field from every row and `m[.., 2] = 0` to clear a matrix column. In a
+  parallel loop, `xs[[i, i + 1]] += [1, 1]` adds both contributions when
+  successive iterations overlap.
 
-- **JavaScript can select between lists of points of different lengths.**
-  Each point must have the same number of coordinates. A recursive
-  function can return one point at a leaf and several at a branch.
+- **JavaScript can select between lists of points of different lengths.** Each
+  point must have the same number of coordinates. A recursive function can
+  return one point at a leaf and several at a branch.
 
-- **JavaScript can look up a computed string key in a dictionary.**
-  A literal can hold a table of strings or a table of integers and
-  reals. An absent key stays missing, including names inherited from
-  the JavaScript object prototype.
+- **JavaScript can look up a computed string key in a dictionary.** A literal
+  can hold a table of strings or a table of integers and reals. An absent key
+  stays missing, including names inherited from the JavaScript object prototype.
 
-- **A compiled JavaScript pattern can read a scalar `number` field**
-  when the program builds its own variants and has no inputs or host
-  calls.
+- **A compiled JavaScript pattern can read a scalar `number` field** when the
+  program builds its own variants and has no inputs or host calls.
 
 - **JavaScript can draw random pairs for a simulation.** A local list of pairs
   drawn over one range consumes both draws per step at the declaration. Later
@@ -60,19 +60,19 @@
 - **JavaScript can compile a list of records that hold different functions.**
   For example, `map(c => c.rate(x), channels)` compiles when `channels` is
   `[channel(x => 0.5 * x, 1), channel(x => x^2, 2)]` and `channel` is a
-  constructor function that stores its first argument in the field `rate`.
-  Each function can read only its parameters and constants. The field can have a
+  constructor function that stores its first argument in the field `rate`. Each
+  function can read only its parameters and constants. The field can have a
   signature as its type, and a user function can pass the record on.
 
-- **Epsil: a destructuring assignment can write elements and fields**
-  (CE-3140). `(a[1], a[2]) := (a[2], a[1])` swaps two elements of a list or
-  two cells of an array, and `(p.x, p.y) := (p.y, p.x)` swaps two fields of an
-  object. These gave the error "expected `symbol`". The indexes are evaluated
-  first, then the right side, then the targets are written from left to right:
+- **Epsil: a destructuring assignment can write elements and fields** (CE-3140).
+  `(a[1], a[2]) := (a[2], a[1])` swaps two elements of a list or two cells of an
+  array, and `(p.x, p.y) := (p.y, p.x)` swaps two fields of an object. These
+  gave the error "expected `symbol`". The indexes are evaluated first, then the
+  right side, then the targets are written from left to right:
   `(i, a[i]) := (2, 5)` writes the element at the old `i`. A function that
   writes only cells and fields in this way has the effect `state`, as for
-  `a[1] = v`. A `let` pattern still takes names only. A compilation declines
-  on such an assignment.
+  `a[1] = v`. A `let` pattern still takes names only. A compilation declines on
+  such an assignment.
 
 ### Behavior Changes
 
@@ -81,51 +81,50 @@
   `symbol(String(nm))` is the symbol that `nm` names; both were the error
   `invalid-symbol`. An argument that is a symbol whose value is a string now
   gives that string: after `let nm = "x"`, `symbol(nm)` is `x`, where it was
-  `nm`. After the first argument, a symbol whose value is an integer gives
-  its digits: `[symbol("x", k) for k in 1..2]` is `[x1, x2]`, where it was
+  `nm`. After the first argument, a symbol whose value is an integer gives its
+  digits: `[symbol("x", k) for k in 1..2]` is `[x1, x2]`, where it was
   `[xk, xk]`. Any other symbol argument still gives its own name. Any other
-  argument is evaluated: `symbol("x", k + 1)` with `k = 1` is `x2`, where it
-  was `x`. When its value is an error, the error is the result; when its
-  value is not a string, a symbol or an integer, the result is the error
+  argument is evaluated: `symbol("x", k + 1)` with `k = 1` is `x2`, where it was
+  `x`. When its value is an error, the error is the result; when its value is
+  not a string, a symbol or an integer, the result is the error
   `incompatible-type`: `symbol("x", 1.5)` was `x`. A symbol made in this way
-  still cannot be used in arithmetic:
-  `symbol(nm) + 1` is the error `incompatible-type`.
+  still cannot be used in arithmetic: `symbol(nm) + 1` is the error
+  `incompatible-type`.
 
 - **A determinant of 0 of some matrices of square roots stays unevaluated**
   (CE-3557). For a matrix of square roots whose determinant is computed as a
-  float with an error bound (see Resolved Issues), a determinant of 0 that
-  the bound cannot show stays `Determinant(…)`, where it was a small number:
+  float with an error bound (see Resolved Issues), a determinant of 0 that the
+  bound cannot show stays `Determinant(…)`, where it was a small number:
   `Determinant([[√1009, 0, √1009], [0, √1013, √1013], [√1019, √1019, 2√1019]])`,
   whose third column is the sum of the first two. A matrix with a zero row or
-  column, or with two rows or two columns that are a multiple of each other
-  by a number such as `⅔` or `√2`, has the determinant `0`: the determinant
-  of `[[√1009, √1013], [√2018, √2026]]` was `-2.7e-22`. A matrix of more than
-  four distinct square roots, two of which have a product with no exact
-  value, gives a float also when its determinant has an exact form: the
-  block-diagonal matrix of `[[√1009, √1013], [√1013, √1009]]`,
-  `[[√1019, √1021], [√1021, √1019]]` and `[[√1031, √1033], [√1033, √1031]]`
-  gave `-16`, and now gives the float `-16`.
+  column, or with two rows or two columns that are a multiple of each other by a
+  number such as `⅔` or `√2`, has the determinant `0`: the determinant of
+  `[[√1009, √1013], [√2018, √2026]]` was `-2.7e-22`. A matrix of more than four
+  distinct square roots, two of which have a product with no exact value, gives
+  a float also when its determinant has an exact form: the block-diagonal matrix
+  of `[[√1009, √1013], [√1013, √1009]]`, `[[√1019, √1021], [√1021, √1019]]` and
+  `[[√1031, √1033], [√1033, √1031]]` gave `-16`, and now gives the float `-16`.
 
 - **The `mul()` method and a dot product keep the product of two square roots
   exact when it has no single root with a radicand up to 10⁶** (CE-3435).
-  `ce.parse('\\sqrt{1009}').mul(ce.parse('\\sqrt{1013}'))` returned the
-  number `1010.998…`. It now returns the expression `√1009·√1013`, a
-  `Multiply`, as the `Multiply` operator does; `.N()` gives the number.
+  `ce.parse('\\sqrt{1009}').mul(ce.parse('\\sqrt{1013}'))` returned the number
+  `1010.998…`. It now returns the expression `√1009·√1013`, a `Multiply`, as the
+  `Multiply` operator does; `.N()` gives the number.
   `Dot([√1009, 1], [√1013, 1])` now evaluates to `1 + √1009·√1013`. The dot
   product, the product, the power, the determinant and the inverse of vectors
   and matrices whose cells hold at most two distinct square roots stay exact
-  too: the determinant of `[[√1009, 1], [1, √1013]]` is `√1009·√1013 − 1`,
-  not `1009.998…`. With more distinct roots, as in
+  too: the determinant of `[[√1009, 1], [1, √1013]]` is `√1009·√1013 − 1`, not
+  `1009.998…`. With more distinct roots, as in
   `Dot([√1009, √1013], [√1019, 1])`, these products are still computed as
   floats, so that the size of the result stays small.
 
-- **A `where T is P` constraint accepts a type that has a subtype that
-  conforms, and the value decides when the call runs** (CE-3142). When only
-  `integer` conforms to `Ordered`, a call with `7.5` gave
+- **A `where T is P` constraint accepts a type that has a subtype that conforms,
+  and the value decides when the call runs** (CE-3142). When only `integer`
+  conforms to `Ordered`, a call with `7.5` gave
   `protocol-constraint-unsatisfied`. A function that calls `compare` now gives
   `protocol-implementation-missing`, and a function that calls no member of
-  `Ordered` accepts `7.5`. A type with no conforming subtype, such as
-  `string`, is refused as before.
+  `Ordered` accepts `7.5`. A type with no conforming subtype, such as `string`,
+  is refused as before.
 
 - **Epsil: `(a[1], a[2]) = (a[2], a[1])` with a bare `=` is an error**
   (CE-3140), as `(a, b) = (b, a)` is. It compared the two tuples and discarded
@@ -136,8 +135,8 @@
   `scope`, was accepted. It is now refused, and needs `scope state`.
 
 - **A very long `repeat` of a `map` keeps the elements at the time of the
-  `repeat`** (CE-3471). This applies to a count larger than
-  `maxCollectionSize`; a shorter one did so already. With `let k = 1`,
+  `repeat`** (CE-3471). This applies to a count larger than `maxCollectionSize`;
+  a shorter one did so already. With `let k = 1`,
   `let r = repeat(map(x => x + k, [1, 6]), 20000)` and then `k = 5`, `r[1]` was
   `[6,11]` and is now `[2,7]`.
 
@@ -145,59 +144,59 @@
   (CE-3229). `(2, 3) is tuple<integer<0..9>, integer>` was `False` and is now
   `True`. `(20, 3) is tuple<integer<0..9>, integer>` is still `False`.
 
-- **A dictionary with a field of the wrong type is refused at a parameter
-  whose type is a union or a list of records** (CE-3229). With
-  `f(p: record{a: integer} | string) = p`, `f({a: 1.5})` gave the dictionary.
-  It is now an `incompatible-type` error, as it is at `record{a: integer}`.
+- **A dictionary with a field of the wrong type is refused at a parameter whose
+  type is a union or a list of records** (CE-3229). With
+  `f(p: record{a: integer} | string) = p`, `f({a: 1.5})` gave the dictionary. It
+  is now an `incompatible-type` error, as it is at `record{a: integer}`.
 
-- **A tuple without names is refused by a declaration whose tuple type has
-  names and a range** (CE-3229). `let t: tuple<x: real<0..9>, y: real> = (3, 4)`
-  was accepted, and `t.x` then gave the error `unknown-field`. The declaration
-  is now an error, as it is for `tuple<x: real, y: real>`.
+- **A tuple without names is refused by a declaration whose tuple type has names
+  and a range** (CE-3229). `let t: tuple<x: real<0..9>, y: real> = (3, 4)` was
+  accepted, and `t.x` then gave the error `unknown-field`. The declaration is
+  now an error, as it is for `tuple<x: real, y: real>`.
 
 ### Resolved Issues
 
 - **A tuple with a `filter` whose test is undecided holds the values of its
   collections** (CE-3519). In Epsil,
-  `(map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q))` with `q` that
-  has no value gave the calls `(Map(…), Filter(…))`, and is now `([2,7], [])`
-  with the `undecided-predicate` warning, as the list literal of the same
-  elements gives.
+  `(map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q))` with `q` that has
+  no value gave the calls `(Map(…), Filter(…))`, and is now `([2,7], [])` with
+  the `undecided-predicate` warning, as the list literal of the same elements
+  gives.
 
-- **A host assignment of a lazy collection that reads the name it assigns
-  ends** (CE-3509). After
+- **A host assignment of a lazy collection that reads the name it assigns ends**
+  (CE-3509). After
   `ce.box(['Assign', 'v', ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, 'PositiveInfinity']]]).evaluate()`
-  with `v` not declared, `ce.box(['At', 'v', 1]).evaluate()` did not finish,
-  and with the source `1..3` it was the error "Maximum call stack size
-  exceeded": the collection was stored as it was, and its callback read
-  `v`, the collection itself. The read of `v` is now a symbol with no value,
-  as in a list literal: the first element is `v + 1`.
+  with `v` not declared, `ce.box(['At', 'v', 1]).evaluate()` did not finish, and
+  with the source `1..3` it was the error "Maximum call stack size exceeded":
+  the collection was stored as it was, and its callback read `v`, the collection
+  itself. The read of `v` is now a symbol with no value, as in a list literal:
+  the first element is `v + 1`.
 
 - **An integral whose bound is a matrix gives one integral for each number of
   the matrix** (CE-3499). `\int_0^{[[1,2],[3,4]]} t\,dt` evaluated to
-  `[[7/2,5],[15/2,11]]`, the matrix power in the antiderivative `t²/2`, and
-  is now `[[1/2,2],[9/2,8]]`, as `N()` already gave. A matrix that is not
-  square gave no value under `evaluate()`. The rows of the bound are paired
-  with the elements of the other list bounds, as list bounds are paired. A
-  tuple integrand gives one tuple for each number, and the type of such an
-  integral is now a list of lists.
+  `[[7/2,5],[15/2,11]]`, the matrix power in the antiderivative `t²/2`, and is
+  now `[[1/2,2],[9/2,8]]`, as `N()` already gave. A matrix that is not square
+  gave no value under `evaluate()`. The rows of the bound are paired with the
+  elements of the other list bounds, as list bounds are paired. A tuple
+  integrand gives one tuple for each number, and the type of such an integral is
+  now a list of lists.
 
-- **A pipe can convert a computed quantity even when the calculation
-  appears numeric.** With `function freq(fs) { fs / 20 }`, the expression
+- **A pipe can convert a computed quantity even when the calculation appears
+  numeric.** With `function freq(fs) { fs / 20 }`, the expression
   `freq(8000 Hz) |> kHz` now gives `0.4 kHz` where it previously reported
   `unitless-pipe`. A literal number still needs a unit.
 
 - **Compiled code: a store in an array of a ranged integer type throws for a
-  value that is not finite** (CE-3500). A random number generator that fills
-  an `arrayFrom(…, "integer<0..32767>")` with
-  `floor(x / 65536)` after `x = (1103515245 * x + 12345) % 2147483648` gave
-  `[19564, 0, 0, 0, 0]` in JavaScript for `lcg(7, 5)`, where the interpreter
-  gives `[19564, 9806, 10868, 22674, 32531]`: the remainder of a product past
-  2^53 is `NaN`, and the typed array stored `0`. The store now throws
+  value that is not finite** (CE-3500). A random number generator that fills an
+  `arrayFrom(…, "integer<0..32767>")` with `floor(x / 65536)` after
+  `x = (1103515245 * x + 12345) % 2147483648` gave `[19564, 0, 0, 0, 0]` in
+  JavaScript for `lcg(7, 5)`, where the interpreter gives
+  `[19564, 9806, 10868, 22674, 32531]`: the remainder of a product past 2^53 is
+  `NaN`, and the typed array stored `0`. The store now throws
   `incompatible-type`, as the store in an `array<integer>` does. A byte of a
   tuple cell has the same test. A channel of a `color` cell is tested when its
-  value is computed from such a remainder. The code leaves the test out where
-  it proves the value finite, for example a constant or the index of a loop.
+  value is computed from such a remainder. The code leaves the test out where it
+  proves the value finite, for example a constant or the index of a loop.
 
 - **In a Document, a value row that only names an input with no stated type is
   read as that input again** (CE-3520). With the rows `c = a` and `d = c + c^2`,
@@ -211,174 +210,168 @@
   and gave `12` for `gain = 5`. It now gives `30`.
 
 - **A sum over a list parameter that stays unevaluated keeps the list**
-  (CE-3493). With `f = r ↦ Sum(x, Element(x, r, x > t))` and `t` with no
-  value, `f([1, 5])` stays unevaluated. After `t := 0`, its value gave `15`,
-  the sum of the range 1..5, and is now `6`, the sum of 1 and 5. The same
-  applies to a `Product`, a quantifier and a set-builder, and to a block
-  local that holds the list. A list of two integers written in the clause is
-  still a range.
+  (CE-3493). With `f = r ↦ Sum(x, Element(x, r, x > t))` and `t` with no value,
+  `f([1, 5])` stays unevaluated. After `t := 0`, its value gave `15`, the sum of
+  the range 1..5, and is now `6`, the sum of 1 and 5. The same applies to a
+  `Product`, a quantifier and a set-builder, and to a block local that holds the
+  list. A list of two integers written in the clause is still a range.
 
-- **Epsil: a `filter` of a dictionary is a dictionary, also when the
-  variable is declared `any`, and a key of it can be read** (CE-3529). After
+- **Epsil: a `filter` of a dictionary is a dictionary, also when the variable is
+  declared `any`, and a key of it can be read** (CE-3529). After
   `let d: any = {a: 1, b: 6}`, `filter(d, e => e[2] > 3)` is `{"b" -> 6}`; it
-  was the set `Set(("b", 6))`. `dedup(d)` is the dictionary too. A key read
-  of a filtered dictionary gave `Missing` with any type: after
-  `let u = filter(d, e => e[2] > 3)`, `u["b"]` and `u.b` are now `6`, and a
-  key that the filter leaves out reads as in a dictionary. A `filter` of a
-  set in a variable declared `any` or `collection` is now a set when it is
-  assigned, so a predicate with an effect runs once for each element and not
-  again at each read: with a predicate that counts its calls,
-  `(length(u), length(u), c)` is `(1, 1, 2)`, where it was `(1, 1, 4)`.
+  was the set `Set(("b", 6))`. `dedup(d)` is the dictionary too. A key read of a
+  filtered dictionary gave `Missing` with any type: after
+  `let u = filter(d, e => e[2] > 3)`, `u["b"]` and `u.b` are now `6`, and a key
+  that the filter leaves out reads as in a dictionary. A `filter` of a set in a
+  variable declared `any` or `collection` is now a set when it is assigned, so a
+  predicate with an effect runs once for each element and not again at each
+  read: with a predicate that counts its calls, `(length(u), length(u), c)` is
+  `(1, 1, 2)`, where it was `(1, 1, 4)`.
 
-- **A numeric integral of a parameter that holds a list is a list**
-  (CE-3495). After `F(x,p):=\int_0^x p t dt + p`, `F(1,[10,100]).N()` gave
-  the matrix `[[15,60],[105,150]]`, where `evaluate()` gives `[15,150]`. The
-  integrand `p·t` was typed `number` when `F` was defined, so the numeric
-  integration did not take its list value, the integral stayed unevaluated,
-  and the sum added the whole integral to each element of `p`. The integral
-  now gives one value for each element of the list, and `N()` gives
-  `[15,150]`. A product, `p\int_0^x p t dt`, gives `[50,5000]`, where it gave
-  `[[50,500],[500,5000]]`.
+- **A numeric integral of a parameter that holds a list is a list** (CE-3495).
+  After `F(x,p):=\int_0^x p t dt + p`, `F(1,[10,100]).N()` gave the matrix
+  `[[15,60],[105,150]]`, where `evaluate()` gives `[15,150]`. The integrand
+  `p·t` was typed `number` when `F` was defined, so the numeric integration did
+  not take its list value, the integral stayed unevaluated, and the sum added
+  the whole integral to each element of `p`. The integral now gives one value
+  for each element of the list, and `N()` gives `[15,150]`. A product,
+  `p\int_0^x p t dt`, gives `[50,5000]`, where it gave `[[50,500],[500,5000]]`.
 
-- **Epsil: an element read of a `filter` over a function that writes a
-  variable applies the function once for each element** (CE-3491). With
+- **Epsil: an element read of a `filter` over a function that writes a variable
+  applies the function once for each element** (CE-3491). With
   `function bump(x: integer) scope -> integer { c = c + x; c }`,
-  `filter(map(bump, [1, 6, 12]), x => x > 0)[1..2]` gave `[20, 27]` and left
-  `c` at `27`; it now gives `[1, 7]` and leaves `c` at `7`, as
+  `filter(map(bump, [1, 6, 12]), x => x > 0)[1..2]` gave `[20, 27]` and left `c`
+  at `27`; it now gives `[1, 7]` and leaves `c` at `7`, as
   `slice(filter(…), 1, 2)` does. The read counted the elements, a walk that
   applied `bump` to each, and then walked the collection again for each
   position. It now reads the elements by one walk. The same holds for
-  `takeWhile` and `dropWhile`, for a position from the end (`[-1]`), a list
-  of positions, a mask and a position past the end.
+  `takeWhile` and `dropWhile`, for a position from the end (`[-1]`), a list of
+  positions, a mask and a position past the end.
 
 - **A numeric limit at ∞ of a function of the parity of `x` is `NaN`**
-  (CE-3515). `ce.parse('\\lim_{x\\to\\infty}(-1)^{\\lfloor x\\rfloor}(1+\\frac{1}{\\sqrt{x}})').N()`
+  (CE-3515).
+  `ce.parse('\\lim_{x\\to\\infty}(-1)^{\\lfloor x\\rfloor}(1+\\frac{1}{\\sqrt{x}})').N()`
   gave `1.0000000000000002`, but the function has no limit: every double from
   2^53 up is an even integer, so the samples near 1 came only from there. A
-  limit at ∞ whose samples come near the estimate only above 2^53 now needs
-  the distance of its samples from the estimate not to drop at 2^53. A slow
-  power such as `1 + x^(-1/10)` keeps its limit. An oscillation that is small
-  next to a slow term is not seen yet: the limit of
+  limit at ∞ whose samples come near the estimate only above 2^53 now needs the
+  distance of its samples from the estimate not to drop at 2^53. A slow power
+  such as `1 + x^(-1/10)` keeps its limit. An oscillation that is small next to
+  a slow term is not seen yet: the limit of
   `1 + 10^{-5}(-1)^{\lfloor x\rfloor} + x^{-1/4}` is still `1.00001` (CE-3575).
 
 - **`expand` reads the length, the maximum and the minimum of a list**
   (CE-3505). With `p(xs, t) = (t - length(xs)) * (t - 1)`,
-  `expand(p([1, 2], x))` gave `x^2 - x - x * Length([1,2]) + Length([1,2])`,
-  and now gives `x^2 - 3x + 2`; `coefficientList`, `factor` and `solve` read
-  it too. The same holds for `max(xs)`, `min(xs)` and a range (`1..2`). A call
-  with a variable in it stays: `max(x, 1)`. `PiecewiseExpand(Max([1, 2]))` now
-  gives `2`.
+  `expand(p([1, 2], x))` gave `x^2 - x - x * Length([1,2]) + Length([1,2])`, and
+  now gives `x^2 - 3x + 2`; `coefficientList`, `factor` and `solve` read it too.
+  The same holds for `max(xs)`, `min(xs)` and a range (`1..2`). A call with a
+  variable in it stays: `max(x, 1)`. `PiecewiseExpand(Max([1, 2]))` now gives
+  `2`.
 
-- **A limit with a coefficient that has a value gives a value** (CE-3497).
-  With `G(x) := lim_{t→∞} t/(t+x)`, `G(2)` stayed unevaluated and its `N()`
-  was `NaN`; it is now `1`. With `x := 2`, `lim_{t→∞} t/(t+x)` is `1`, and
+- **A limit with a coefficient that has a value gives a value** (CE-3497). With
+  `G(x) := lim_{t→∞} t/(t+x)`, `G(2)` stayed unevaluated and its `N()` was
+  `NaN`; it is now `1`. With `x := 2`, `lim_{t→∞} t/(t+x)` is `1`, and
   `lim_{t→0} sin(x t)/t` is `2`. When the limit has no closed form in its
-  coefficients and each coefficient that has a value has a number as its
-  value, the limit is computed with these values. A closed form in the
-  coefficients is kept as before: with `x := 2`, `lim_{t→1} sin(x t)/t` is
-  `sin(x)`.
+  coefficients and each coefficient that has a value has a number as its value,
+  the limit is computed with these values. A closed form in the coefficients is
+  kept as before: with `x := 2`, `lim_{t→1} sin(x t)/t` is `sin(x)`.
 
 - **`solve` removes a root outside the range of the type of the unknown**
-  (CE-3489). After `let u: real<0..>`, `solve(u^2 == 4, u)` gave `[2, -2]`,
-  and now gives `[2]`. The same holds for `integer<0..>`, for an upper bound
-  and for an open bound (`real<0<..>`). The bounds apply as an assumption
-  does (`assume(u >= 0)`): when the comparison of a root with a bound is not
-  decided, there is no answer and `solve` stays unevaluated
-  (`solve(u^2 == a, u)`), and so it does when a bound removes a root of a
-  periodic equation whose family has other roots inside the bounds
-  (`solve(cos(u) == 1, u)` for `u: real<0<..>`). A base type with a range
-  removes a root as the base type does: `solve(2u == 3, u)` for
-  `u: integer<0..>` gave `[3/2]`, and now gives `[]`, and `solve(u^3 == 8, u)`
-  gave the two complex roots with `2`, and now gives `[2]`. This holds also
-  for a range that an assumption makes (`n: integer` with `assume(n > 0)`)
-  and for a system of equations, which still does not apply the bounds.
+  (CE-3489). After `let u: real<0..>`, `solve(u^2 == 4, u)` gave `[2, -2]`, and
+  now gives `[2]`. The same holds for `integer<0..>`, for an upper bound and for
+  an open bound (`real<0<..>`). The bounds apply as an assumption does
+  (`assume(u >= 0)`): when the comparison of a root with a bound is not decided,
+  there is no answer and `solve` stays unevaluated (`solve(u^2 == a, u)`), and
+  so it does when a bound removes a root of a periodic equation whose family has
+  other roots inside the bounds (`solve(cos(u) == 1, u)` for `u: real<0<..>`). A
+  base type with a range removes a root as the base type does:
+  `solve(2u == 3, u)` for `u: integer<0..>` gave `[3/2]`, and now gives `[]`,
+  and `solve(u^3 == 8, u)` gave the two complex roots with `2`, and now gives
+  `[2]`. This holds also for a range that an assumption makes (`n: integer` with
+  `assume(n > 0)`) and for a system of equations, which still does not apply the
+  bounds.
 
-- **A list of empty rows is a matrix with no column in a product**
-  (CE-3535). `[[], []] * [1, 2]` gave `[[], []]`, and now gives the error
-  `incompatible-dimensions` ("0 vs 2"), as `[[1], [2]] * [1, 2]` gives
-  "1 vs 2". `[1, 2] * [[], []]` gives `[]`, and
-  `[[1, 2], [3, 4]] * [[], []]` gives `[[], []]`, where each cell was an
-  error. The type of the product of a `matrix` and a `list<number>` is now
-  `list<number>`, without the arm `list<vector>`.
+- **A list of empty rows is a matrix with no column in a product** (CE-3535).
+  `[[], []] * [1, 2]` gave `[[], []]`, and now gives the error
+  `incompatible-dimensions` ("0 vs 2"), as `[[1], [2]] * [1, 2]` gives "1 vs 2".
+  `[1, 2] * [[], []]` gives `[]`, and `[[1, 2], [3, 4]] * [[], []]` gives
+  `[[], []]`, where each cell was an error. The type of the product of a
+  `matrix` and a `list<number>` is now `list<number>`, without the arm
+  `list<vector>`.
 
-- **The determinant of a matrix of many distinct square roots has every
-  digit right, and is fast** (CE-3557). The determinant of the 8×8 matrix of
-  `√1009`, `√1010`, …, `√1072` took about 25 seconds and gave
-  `-4.27e-12` with `evaluate()` and `1.41e-106` with `N()`. Both now give
-  `-5.36594723493025794636e-119` at once, and `N(…, 50)` gives 50 digits.
-  When a term of the determinant is a product of square roots with no exact
-  value, the determinant is a float computed with more digits until an error
-  bound shows that every digit is right. `N()` of the determinant of a
-  matrix of numbers and square roots, written as a list of lists, a
-  `Matrix`, a `Transpose` or a symbol, is computed in the same way: for the
-  7×7 matrix of `√(2 + i + j)` it gave `1.60016803758200289643e-26`, and now
-  gives `1.60016803758195381413e-26`.
+- **The determinant of a matrix of many distinct square roots has every digit
+  right, and is fast** (CE-3557). The determinant of the 8×8 matrix of `√1009`,
+  `√1010`, …, `√1072` took about 25 seconds and gave `-4.27e-12` with
+  `evaluate()` and `1.41e-106` with `N()`. Both now give
+  `-5.36594723493025794636e-119` at once, and `N(…, 50)` gives 50 digits. When a
+  term of the determinant is a product of square roots with no exact value, the
+  determinant is a float computed with more digits until an error bound shows
+  that every digit is right. `N()` of the determinant of a matrix of numbers and
+  square roots, written as a list of lists, a `Matrix`, a `Transpose` or a
+  symbol, is computed in the same way: for the 7×7 matrix of `√(2 + i + j)` it
+  gave `1.60016803758200289643e-26`, and now gives `1.60016803758195381413e-26`.
 
-- **`Solve` over an interval or a range with a symbolic bound no longer keeps
-  a root that is outside the numeric bound** (CE-3487).
+- **`Solve` over an interval or a range with a symbolic bound no longer keeps a
+  root that is outside the numeric bound** (CE-3487).
   `Solve(u^2 == 4, Element(u, Interval(0, a)))` gave `[2, -2]`. It now gives
   `[2]`: `-2` is below the lower bound `0` for each value of `a`, and `Solve`
   now decides the membership of a root as `Element` does. A root whose
   membership depends on `a`, such as `2`, is still kept.
 
-- **A `Range` with no step that counts down is no longer read as an
-  ascending range** in a membership test or an assumption (CE-3487).
-  `Range(0, -3)` holds `-2`, but `Element(-2, Range(0, a))` gave `False`,
-  and `assume(Element(x, Range(0, -3)))` gave `contradiction`. The first now
-  stays unevaluated, because `Range(0, a)` counts down when `a < 0`, and the
-  second gives `ok`, with `-3 <= x <= 0`. For the same reason,
-  `assume(Element(x, Range(1, n)))` with `n` free no longer records
-  `x >= 1`: write `Range(1, n, 1)`, or assume `n >= 1` first, to keep the
-  bound. A range that starts at a non-integer, such as `Range(0.5, 2.5)`,
-  no longer gives `True` for an integer between its bounds.
+- **A `Range` with no step that counts down is no longer read as an ascending
+  range** in a membership test or an assumption (CE-3487). `Range(0, -3)` holds
+  `-2`, but `Element(-2, Range(0, a))` gave `False`, and
+  `assume(Element(x, Range(0, -3)))` gave `contradiction`. The first now stays
+  unevaluated, because `Range(0, a)` counts down when `a < 0`, and the second
+  gives `ok`, with `-3 <= x <= 0`. For the same reason,
+  `assume(Element(x, Range(1, n)))` with `n` free no longer records `x >= 1`:
+  write `Range(1, n, 1)`, or assume `n >= 1` first, to keep the bound. A range
+  that starts at a non-integer, such as `Range(0.5, 2.5)`, no longer gives
+  `True` for an integer between its bounds.
 
-- **A lazy collection given to the constructor of an object or to
-  `arrayFrom` no longer changes when a variable that it reads is assigned
-  later** (CE-3485). With `let k = 3`,
-  `let o = T(f: filter(1..oo, c => c > k))`, then `k = 5`, `first(o.f)`
-  gave `6`. It now gives `4`, as it does when the field is assigned
+- **A lazy collection given to the constructor of an object or to `arrayFrom` no
+  longer changes when a variable that it reads is assigned later** (CE-3485).
+  With `let k = 3`, `let o = T(f: filter(1..oo, c => c > k))`, then `k = 5`,
+  `first(o.f)` gave `6`. It now gives `4`, as it does when the field is assigned
   (`o.f = filter(1..oo, c => c > k)`). The same applies to each cell of
-  `arrayFrom([filter(1..oo, c => c > k)], "any")`. A field and a cell are
-  now stored in the same way when the object or the array is made and when
-  they are written later: a finite lazy collection that reads a variable or
-  has an effect is replaced with the list of its elements, and its callback
-  runs once, when the object or the array is made.
+  `arrayFrom([filter(1..oo, c => c > k)], "any")`. A field and a cell are now
+  stored in the same way when the object or the array is made and when they are
+  written later: a finite lazy collection that reads a variable or has an effect
+  is replaced with the list of its elements, and its callback runs once, when
+  the object or the array is made.
 
-- **Epsil: `epsil check` checks the result and the declarations of a
-  function in a conformance block** (CE-3527). In `type P2 is Q { function
-  q(self: Self, k: string) -> integer { k } }`, the check gave no
-  diagnostic, and the run gave an `incompatible-type` error. The check now
-  reports `k`, as it does for the same function outside a conformance block.
-  A `let` declaration in such a function whose value does not fit its
+- **Epsil: `epsil check` checks the result and the declarations of a function in
+  a conformance block** (CE-3527). In
+  `type P2 is Q { function q(self: Self, k: string) -> integer { k } }`, the
+  check gave no diagnostic, and the run gave an `incompatible-type` error. The
+  check now reports `k`, as it does for the same function outside a conformance
+  block. A `let` declaration in such a function whose value does not fit its
   declared type is reported too.
 
-- **Two calls of functions whose bodies hold a decimal number are compared
-  with no tolerance** (CE-3483). With `f = t ↦ 0.5t` and
-  `h = t ↦ 0.5t + 0.0000000000001`, `h(3).isEqual(f(3))` gave `true`,
-  although `Equal(h(3), f(3))` gave `False`: the method compared the two
-  calls within the engine tolerance, as if their values were exact. It now
-  gives `false`, and so does `(h(3) + 1).isEqual(f(3) + 1)`. A call of a
-  function that a program or the host defines, and a symbol whose value is
-  such a call, are no longer taken as exact because the arguments are exact.
-  For a host function `F` whose handler returns the float `Math.sqrt(x)`,
-  `(F(2)^2).isEqual(2)` now gives `false`, as `Equal(F(2)^2, 2)` does; a
-  handler that returns the exact `√x` still gives `true`.
+- **Two calls of functions whose bodies hold a decimal number are compared with
+  no tolerance** (CE-3483). With `f = t ↦ 0.5t` and
+  `h = t ↦ 0.5t + 0.0000000000001`, `h(3).isEqual(f(3))` gave `true`, although
+  `Equal(h(3), f(3))` gave `False`: the method compared the two calls within the
+  engine tolerance, as if their values were exact. It now gives `false`, and so
+  does `(h(3) + 1).isEqual(f(3) + 1)`. A call of a function that a program or
+  the host defines, and a symbol whose value is such a call, are no longer taken
+  as exact because the arguments are exact. For a host function `F` whose
+  handler returns the float `Math.sqrt(x)`, `(F(2)^2).isEqual(2)` now gives
+  `false`, as `Equal(F(2)^2, 2)` does; a handler that returns the exact `√x`
+  still gives `true`.
 
 - **A sum with an undeclared symbol is typed `number`** (CE-3503).
-  `ce.symbol('x').add(1)` was typed `integer`, and
-  `Element(x + 1, Integers)` evaluated to `True`, although `x` can have any
-  value. The same applied to a sum made with `subs()` or with `ReleaseHold`.
-  These sums are now typed `number`, as `ce.parse('x+1')` is, and the
-  `Element` test stays unevaluated.
+  `ce.symbol('x').add(1)` was typed `integer`, and `Element(x + 1, Integers)`
+  evaluated to `True`, although `x` can have any value. The same applied to a
+  sum made with `subs()` or with `ReleaseHold`. These sums are now typed
+  `number`, as `ce.parse('x+1')` is, and the `Element` test stays unevaluated.
 
-- **`Expand` and `Factor` of an expression that holds an error no longer
-  throw or print a failed assertion** (CE-3439). With
-  `c = If(0 < x, Error("bad"), 0)`, `Factor(2·(-c) + 2)` threw
-  `Not canonical`; it now gives `2(1 - c)`. `Expand(2·(x + c))` and
-  `Factor(2c + 2)` gave `2x + 2c` and `2(c + 1)` and printed
-  `Assertion failed` in the console; they give the same values and print
-  nothing. `Expand((x + c)/2)` and `Factor(-c - 1)` threw too, and now
-  give a value.
+- **`Expand` and `Factor` of an expression that holds an error no longer throw
+  or print a failed assertion** (CE-3439). With
+  `c = If(0 < x, Error("bad"), 0)`, `Factor(2·(-c) + 2)` threw `Not canonical`;
+  it now gives `2(1 - c)`. `Expand(2·(x + c))` and `Factor(2c + 2)` gave
+  `2x + 2c` and `2(c + 1)` and printed `Assertion failed` in the console; they
+  give the same values and print nothing. `Expand((x + c)/2)` and
+  `Factor(-c - 1)` threw too, and now give a value.
 
 - **After a program defines its own function `Multiply`, a product that the
   arithmetic methods build is the library product** (CE-3437). With
@@ -386,42 +379,41 @@
   `ce.assign("Multiply", ce.parse("(a, b) \\mapsto a + b"))`,
   `q.add(q).subs({ x: 10 }).N()` gave `13.41` (`10 + 2 + √2`): the product
   `2√2·x` was a call of the user function. It now gives `28.28`. The same
-  applies to the products of `add()`, `mul()`, `neg()` and `pow()`, and to
-  an exact radical number such as `2√2` boxed from its value. In such a
-  scope these products serialize as calls of the library operator
+  applies to the products of `add()`, `mul()`, `neg()` and `pow()`, and to an
+  exact radical number such as `2√2` boxed from its value. In such a scope these
+  products serialize as calls of the library operator
   (`["Apply", ["Module", "Multiply"], …]`). A call `Multiply(2, 3)` that the
   program writes is still a call of the user function: `neg()`, `pow()` and
-  `root()` keep it whole (`root()` split it into factors before), and
-  `mul()` and `add()` no longer pass the result to the user function a
-  second time (`Multiply(2, 3).mul(5)` with `(a, b) \mapsto a` gave `5` and
-  now gives `10`). An extension made with
-  `ce.declare("Multiply", …, { extend: true })` that changes a handler or a
-  flag is treated as a user function for the products that the methods
-  build, as it already was for `Divide`. A call of it that the program
-  writes stays a call of the extension.
+  `root()` keep it whole (`root()` split it into factors before), and `mul()`
+  and `add()` no longer pass the result to the user function a second time
+  (`Multiply(2, 3).mul(5)` with `(a, b) \mapsto a` gave `5` and now gives `10`).
+  An extension made with `ce.declare("Multiply", …, { extend: true })` that
+  changes a handler or a flag is treated as a user function for the products
+  that the methods build, as it already was for `Divide`. A call of it that the
+  program writes stays a call of the extension.
 
 - **A pattern `["Subtract", "_a", "_b"]` matches `x - 2y` and `x - 3`**
   (CE-3427). `match()` puts such a pattern in canonical form,
-  `["Add", "_a", ["Negate", "_b"]]`, and that form did not match a term with
-  a negative coefficient. `ce.parse("x-2y").match(["Subtract", "_a", "_b"])`
-  gave `null` and now gives `{ _a: x, _b: 2y }`, and the LaTeX pattern
-  `"p-q"` gives `{ p: x, q: 2y }` in place of `{ p: x - 2y, q: 0 }`. A
-  `Negate` term of every sum pattern is read in this way. A pattern
-  `["Negate", "_a"]` alone still does not match `-2y` (CE-3555).
+  `["Add", "_a", ["Negate", "_b"]]`, and that form did not match a term with a
+  negative coefficient. `ce.parse("x-2y").match(["Subtract", "_a", "_b"])` gave
+  `null` and now gives `{ _a: x, _b: 2y }`, and the LaTeX pattern `"p-q"` gives
+  `{ p: x, q: 2y }` in place of `{ p: x - 2y, q: 0 }`. A `Negate` term of every
+  sum pattern is read in this way. A pattern `["Negate", "_a"]` alone still does
+  not match `-2y` (CE-3555).
 
-- **The result of `dot` or `linearSolve` is accepted where a list is
-  expected, in a function whose parameters have no matrix type** (CE-3346).
-  With `energy(S, n) = dot(dot(S, n), n)`, `energy([[2, 0], [0, 3]], [1, 1])`
-  gave the error ``Expected `list<tuple> | matrix | tuple | vector`, got
-  `value` `` and now gives `5`. The same holds for a parameter declared `list`,
-  for `x = dot(A, x) + b` with `let x = [0, 0]`, and for `[1, ...linearSolve(A,
-  b)]`. With an operand of unknown rank, the type of `Dot` is now
-  `matrix | number | vector`, and the signature of `LinearSolve` is
+- **The result of `dot` or `linearSolve` is accepted where a list is expected,
+  in a function whose parameters have no matrix type** (CE-3346). With
+  `energy(S, n) = dot(dot(S, n), n)`, `energy([[2, 0], [0, 3]], [1, 1])` gave
+  the error ``Expected `list<tuple> | matrix | tuple | vector`, got `value` ``
+  and now gives `5`. The same holds for a parameter declared `list`, for
+  `x = dot(A, x) + b` with `let x = [0, 0]`, and for
+  `[1, ...linearSolve(A, b)]`. With an operand of unknown rank, the type of
+  `Dot` is now `matrix | number | vector`, and the signature of `LinearSolve` is
   `(matrix, matrix | vector) -> matrix | vector`. The value is checked when the
   program runs.
 
-- **A record literal is accepted by a declaration whose record type has a
-  field with a range, when the value is in the range** (CE-3229). With
+- **A record literal is accepted by a declaration whose record type has a field
+  with a range, when the value is in the range** (CE-3229). With
   `type alias px = record{a: integer<0..255>}`, `let r: px = {a: 2}` gave the
   error "The value `{"a": 2}` of type `record{a: integer}` is not compatible
   with the declared type `px`". It is now accepted, and `{a: 300}` is still
@@ -429,65 +421,66 @@
   `arrayFrom([(1, 2)], "tuple<integer<0..9>, integer>")` gave an error and now
   gives the array. Also, with the two clauses
   `f(p: dictionary<integer<0..9>>) = "lo"` and
-  `f(p: dictionary<integer<10..99>>) = "hi"`, `f({a: 20})` stayed
-  unevaluated and now gives `"hi"`.
+  `f(p: dictionary<integer<10..99>>) = "hi"`, `f({a: 20})` stayed unevaluated
+  and now gives `"hi"`.
 
 - **A tuple that holds a variable is checked again when it is read** (CE-3229).
-  With `a` declared `real` and the value `2`, `ce.assign('t', ['Tuple', 'a', 3])`
-  for `t` declared `tuple<integer<0..9>, integer>`, then `a` set to `1.5`, a
-  read of `t` gave `(1.5, 3)`. It now gives an `incompatible-type` error.
+  With `a` declared `real` and the value `2`,
+  `ce.assign('t', ['Tuple', 'a', 3])` for `t` declared
+  `tuple<integer<0..9>, integer>`, then `a` set to `1.5`, a read of `t` gave
+  `(1.5, 3)`. It now gives an `incompatible-type` error.
 
 - **The elements of `xs |> map(f)` no longer have the type of the elements of
   `xs` when `f` is a function parameter** (CE-3459). With
   `function order(f, xs: list<list<number>>) { let values = xs |> map(f); sort(1..2, (i, j) => values[i] < values[j]) }`,
   the call `order(p => p[1], [[3, 1], [1, 2]])` gave an `incompatible-type`
   error for the comparator; it is now `[2, 1]`, as with `map(f, xs)`. The same
-  holds for `xs |> map(f, _)` and for a parameter declared `f: function`.
-  Also, with `function h(p) { p * 2 }`, `function g(xs) { xs |> map(h) }` and
+  holds for `xs |> map(f, _)` and for a parameter declared `f: function`. Also,
+  with `function h(p) { p * 2 }`, `function g(xs) { xs |> map(h) }` and
   `g([1, 2])` gave an `incompatible-type` error; it is now `[2, 4]`.
 
-- **`solve` gives the roots of an exponential equation when the coefficient
-  of the unknown in the exponent is a decimal number** (CE-3400). In Epsil,
+- **`solve` gives the roots of an exponential equation when the coefficient of
+  the unknown in the exponent is a decimal number** (CE-3400). In Epsil,
   `solve(exp(-0.5 * t) == 2 / 5, t)` stayed unevaluated, and now gives
   `[1.83258146374831013037 + 12.5663706143591729539i * ArbitraryInteger(1)]`,
   the same family as `solve(exp(-t / 2) == 2 / 5, t)`. With several
-  exponentials, a decimal coefficient is read as the decimal that it holds,
-  and the ratio of two coefficients must be a rational number with a
-  denominator of at most 64: `0.5 * exp(-0.5 * t) == 0.2 * exp(-0.2 * t)` is
-  solved, since `0.2 / 0.5` is `2/5`. A coefficient such as `0.33` beside `1`
-  (the ratio `33/100`) still gives no answer.
+  exponentials, a decimal coefficient is read as the decimal that it holds, and
+  the ratio of two coefficients must be a rational number with a denominator of
+  at most 64: `0.5 * exp(-0.5 * t) == 0.2 * exp(-0.2 * t)` is solved, since
+  `0.2 / 0.5` is `2/5`. A coefficient such as `0.33` beside `1` (the ratio
+  `33/100`) still gives no answer.
 
 - **A function reads the new type of a variable that a later program declares
-  again** (CE-3449). In a session (a REPL or a notebook), after `let x = 3`
-  and `function g(n: integer) { if n == 1 { x } else { 0 } }`, a later
-  program with `let x = [1, 2]`, `let z = [1]` and `z = g(1)` gave the error
-  "`z` has the type `list<number>`, and the value has the type `number`", and
-  `z` kept `[1]`. Now `z` is `[1, 2]`, and the type of `g` is
-  `(n: integer) -> integer | list<number>`, as when `g` is defined after the
-  new `x`. A function that calls `g` follows too. A result type that the
-  function states (`-> number`) does not change.
+  again** (CE-3449). In a session (a REPL or a notebook), after `let x = 3` and
+  `function g(n: integer) { if n == 1 { x } else { 0 } }`, a later program with
+  `let x = [1, 2]`, `let z = [1]` and `z = g(1)` gave the error "`z` has the
+  type `list<number>`, and the value has the type `number`", and `z` kept `[1]`.
+  Now `z` is `[1, 2]`, and the type of `g` is
+  `(n: integer) -> integer | list<number>`, as when `g` is defined after the new
+  `x`. A function that calls `g` follows too. A result type that the function
+  states (`-> number`) does not change.
 
-- **A call of a closure taken from a local list or a local record, in a
-  branch whose condition is not decided, is rejected when the closure writes
-  a variable** (CE-3341). In Epsil, with `C` declared `boolean` and no value,
+- **A call of a closure taken from a local list or a local record, in a branch
+  whose condition is not decided, is rejected when the closure writes a
+  variable** (CE-3341). In Epsil, with `C` declared `boolean` and no value,
   `do { let k = 2; let fs = [() => { k += 1; 0 }]; if C { fs[1](); k } else { 0 } }`
-  kept the `if` symbolic, and evaluating it after `C` got a value gave the
-  error `read-before-initialization` for `fs`. It now gives the error
-  `incompatible-type` at the condition, as a direct call of such a closure
-  does. The same applies to a field call such as `r.f()`. A call of a pure
-  closure from a local list is still held.
+  kept the `if` symbolic, and evaluating it after `C` got a value gave the error
+  `read-before-initialization` for `fs`. It now gives the error
+  `incompatible-type` at the condition, as a direct call of such a closure does.
+  The same applies to a field call such as `r.f()`. A call of a pure closure
+  from a local list is still held.
 
-- **A record field of a wider type is checked when the call of a function
-  runs, as an argument of that type is** (CE-3299). With
+- **A record field of a wider type is checked when the call of a function runs,
+  as an argument of that type is** (CE-3299). With
   `function h(p: record{a: real}) { p.a }` and `let L = [1, 2]`, `h({a: L[1]})`
   gave the error "expected `record{a: real}`, got `record{a: number}`", while
   `h1(L[1])` was accepted for `h1(x: real)`. It now gives `1`. A field whose
-  value is of another type is still an error, when the call runs:
-  `h({a: S[2]})` with `let S = [1, "b"]`. A symbol declared `record{x: real}`
-  at a parameter `record{x: integer}` now waits for its value, as a symbol
-  declared `real` does at `integer`, and a record argument with a field that
-  has no value waits too: with `y` declared `number` and no value,
-  `h({a: y})` stays `h({a: y})` for `h(p: record{a: integer})`.
+  value is of another type is still an error, when the call runs: `h({a: S[2]})`
+  with `let S = [1, "b"]`. A symbol declared `record{x: real}` at a parameter
+  `record{x: integer}` now waits for its value, as a symbol declared `real` does
+  at `integer`, and a record argument with a field that has no value waits too:
+  with `y` declared `number` and no value, `h({a: y})` stays `h({a: y})` for
+  `h(p: record{a: integer})`.
 
 - **The product, the sum or the difference of a matrix in a variable and a
   vector can be stored in a list variable** (CE-3447). In Epsil, with
@@ -505,14 +498,13 @@
   constraint that `integer` meets** (CE-3142). When `integer` conforms to
   `Ordered` and `smaller(a: T, b: T) -> T where T is Ordered` calls `compare`,
   `let x = 7` and then `smaller(x, 3)` gave the error
-  `protocol-constraint-unsatisfied`, because the type of `x` is `number`. It
-  now gives `3`. The same holds for `let xs = [7, 12]` with
-  `smaller(xs[1], xs[2])`, and for a conformance of `list<T>` that depends on
-  `T`.
+  `protocol-constraint-unsatisfied`, because the type of `x` is `number`. It now
+  gives `3`. The same holds for `let xs = [7, 12]` with `smaller(xs[1], xs[2])`,
+  and for a conformance of `list<T>` that depends on `T`.
 
 - **A `filter` of a dictionary whose function has an effect is computed once**
-  (CE-3469), when it is assigned, passed to a function or to `print`, or is
-  an element of a literal, as a `filter` of a list is. With `let c = 0`,
+  (CE-3469), when it is assigned, passed to a function or to `print`, or is an
+  element of a literal, as a `filter` of a list is. With `let c = 0`,
   `function keep(v: integer) scope -> boolean { c = c + 1; v > 3 }` and
   `let u = filter({a: 1, b: 6}, e => keep(e[2]))`, each read of `u` called
   `keep` again: `(length(u), length(u), c)` gave `(1, 1, 4)` and now gives
@@ -531,8 +523,8 @@
   `type t = object{c: record{x: number, r: number}}` and `let a = {x: 1, q: 3}`,
   `t(c: a)` gave an object whose field `c` had no `r`. It now gives the error
   `incompatible-type`, as `t(c: {x: 1, q: 3})` does. The same holds for a
-  function declared with `ce.declare()`: its `evaluate` handler does not run when
-  the value of an argument does not fit a parameter typed as a record, as a
+  function declared with `ce.declare()`: its `evaluate` handler does not run
+  when the value of an argument does not fit a parameter typed as a record, as a
   dictionary, or as a list or a tuple of them. With the signature
   `(record{x: real}) -> string`, a handler was called with `{y: 1}`, and with a
   record whose field `x` is `NaN`. A dictionary at a parameter of a scalar type,
@@ -556,32 +548,31 @@
 - **`NDSolve` and `NDSolveFunction` solve an equation that is not compiled**
   (CE-3226). With `ce.jit = 'off'`, which the engine also sets by itself on a
   page whose content security policy forbids generated code,
-  `ndSolve(D(a(t), t) == -0.5 * a(t), a, (t, 0, 3), 1, 4)` gave its call back. It
-  now gives the five points that it gives with `'auto'`:
-  `[[0,1],[0.75,0.687…],…,[3,0.223…]]`. An equation that does not compile, such as
-  `D(a(t), t) == integrate(s * t, (s, 0, 1))` or one that calls a function of the
-  host, is now solved too, with either setting. These solutions are slower than
-  compiled ones.
+  `ndSolve(D(a(t), t) == -0.5 * a(t), a, (t, 0, 3), 1, 4)` gave its call back.
+  It now gives the five points that it gives with `'auto'`:
+  `[[0,1],[0.75,0.687…],…,[3,0.223…]]`. An equation that does not compile, such
+  as `D(a(t), t) == integrate(s * t, (s, 0, 1))` or one that calls a function of
+  the host, is now solved too, with either setting. These solutions are slower
+  than compiled ones.
 
 - **A list scaled by a symbol of type `unknown` has cells of type `number`**
-  (CE-3522). In a Document with the rows `b = a` and `K = b·[1, 2, 3]`, the
-  type of `K` was `vector<integer^3>`, so a host could read `K` as a list of
-  whole numbers for any `a`. It is now `vector<3>`, as for `K = a·[1, 2, 3]`.
-  The same applies to `b + [1, 2, 3]` and `b - [1, 2, 3]`.
+  (CE-3522). In a Document with the rows `b = a` and `K = b·[1, 2, 3]`, the type
+  of `K` was `vector<integer^3>`, so a host could read `K` as a list of whole
+  numbers for any `a`. It is now `vector<3>`, as for `K = a·[1, 2, 3]`. The same
+  applies to `b + [1, 2, 3]` and `b - [1, 2, 3]`.
 
 ### Performance
 
 - **Epsil: a loop that appends to a list with `out = [...out, v]` no longer
-  checks each element of the list again at each turn** (CE-3494). 2,000 turns
-  of `for k in 1..n { out = [...out, k * k] }` took 2.0 s, and now take
-  0.16 s; with a pair `(k, k * k)` in place of `k * k`, 7.6 s and now 0.3 s.
-  The time was multiplied by about 4 when the number of turns doubled, and
-  now by about 2. This applies when the elements are numbers, strings, or
-  tuples or lists of these, and the list has at most `ce.maxCollectionSize`
-  elements. A list of records gains less. Each turn still copies the list,
-  which is a small part of the time at these lengths. The compiled JavaScript
-  of such a loop still takes a time that grows with the square of the length
-  (CE-3585).
+  checks each element of the list again at each turn** (CE-3494). 2,000 turns of
+  `for k in 1..n { out = [...out, k * k] }` took 2.0 s, and now take 0.16 s;
+  with a pair `(k, k * k)` in place of `k * k`, 7.6 s and now 0.3 s. The time
+  was multiplied by about 4 when the number of turns doubled, and now by
+  about 2. This applies when the elements are numbers, strings, or tuples or
+  lists of these, and the list has at most `ce.maxCollectionSize` elements. A
+  list of records gains less. Each turn still copies the list, which is a small
+  part of the time at these lengths. The compiled JavaScript of such a loop
+  still takes a time that grows with the square of the length (CE-3585).
 
 - **Epsil: a second read of a `map` keeps the elements of the first read also
   when its function gives an unknown to an operator that holds its operands**
