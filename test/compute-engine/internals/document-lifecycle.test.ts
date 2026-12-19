@@ -2144,6 +2144,158 @@ describe('call-site types', () => {
       ).toEqual([undefined]);
     });
 
+    describe('with one point of the field at a time (CE-3076)', () => {
+      type Samples = DocumentSyntax['fieldSamples'];
+      // `rows` gives the formals and the body of each row. A name that
+      // starts with `r` is a formula row: it has a body or, in `latex`, its
+      // source. `u` and `v` are the field axes.
+      const callSites = (
+        rows: Record<
+          string,
+          { params?: string[]; body?: Json; latex?: string }
+        >,
+        inputs: Record<string, string>,
+        fieldSamples?: Samples
+      ) => {
+        const imports = env.createImports((input) => {
+          for (const name of Object.keys(inputs)) input(name, inputs[name]);
+        });
+        const revision = imports.prepare(
+          Object.keys(rows).map((id) => ({ id, latex: rows[id].latex ?? id })),
+          {
+            split: (head) => ({ head, body: '' }),
+            recognize: ({ id }) =>
+              id.startsWith('r')
+                ? undefined
+                : {
+                    role: rows[id].params ? 'function' : 'value',
+                    head: { name: id, params: rows[id].params ?? [] },
+                    bodyJson: rows[id].body,
+                  },
+            normalize: (raw) => raw,
+            lowerBody: (raw, { id }) =>
+              id.startsWith('r') ? (rows[id].body ?? raw) : raw,
+            fieldAxes: new Set(['u', 'v']),
+            fieldSamples,
+          }
+        );
+        expect(revision.rowErrors.size).toBe(0);
+        const result = Object.fromEntries(
+          revision.definitions
+            .filter(({ role }) => role === 'function')
+            .map((def) => [def.name, def.callSiteTypes])
+        );
+        revision.dispose();
+        imports.dispose();
+        return result;
+      };
+      const real = { u: 'real', v: 'real' };
+      const a = { body: ['Tuple', 'u', 'v', 3] as Json };
+      const f = { params: ['p'], body: ['Multiply', 2, 'p'] as Json };
+      const g = { params: ['q'], body: 'q' as Json };
+
+      test('a point with coordinates on the axes is a tuple', () => {
+        const rows = { a, f, r: { latex: 'f(a)' } };
+        expect(callSites(rows, real, 'scalar').f).toEqual([
+          'tuple<real, real, real>',
+        ]);
+        expect(callSites(rows, real).f).toEqual([undefined]);
+        // The constant point gives the same type.
+        const constant = { ...rows, a: { body: ['Tuple', 1, 2, 3] as Json } };
+        expect(callSites(constant, real).f).toEqual([
+          'tuple<real, real, real>',
+        ]);
+      });
+
+      test('the evidence goes through a chain of field definitions', () => {
+        // In a field definition an axis is a `real`, also when the host
+        // declares no input of that name.
+        const rows = {
+          a,
+          f,
+          g,
+          b: { body: ['f', 'a'] as Json },
+          c: { body: ['g', 'b'] as Json },
+        };
+        expect(callSites(rows, {}, 'scalar')).toEqual({
+          f: ['tuple<real, real, real>'],
+          g: ['tuple<real, real, real>'],
+        });
+        expect(callSites(rows, {})).toEqual({
+          f: [undefined],
+          g: [undefined],
+        });
+      });
+
+      test('an axis that is not known to be a number is open', () => {
+        const point = { a, g, r: { body: ['g', 'a'] as Json } };
+        // One axis is a list, has no declaration, or is a string.
+        for (const inputs of [
+          { u: 'list<real>', v: 'real' },
+          { v: 'real' },
+          { u: 'string', v: 'real' },
+        ] as Record<string, string>[])
+          expect(callSites(point, inputs, 'scalar').g).toEqual([undefined]);
+        // The comparison is a boolean, and its axis is still not known.
+        const test = { g, r: { body: ['g', ['Greater', 'u', 1]] as Json } };
+        expect(callSites(test, {}, 'scalar').g).toEqual([undefined]);
+        expect(callSites(test, real, 'scalar').g).toEqual(['boolean']);
+      });
+
+      test('an axis name that a binder binds has the type of its binding', () => {
+        const under = (body: Json) =>
+          callSites({ a, g, r: { body } }, real, 'scalar').g;
+        // The parameter `u` has no type; the index `u` is an integer.
+        expect(under(['Function', ['g', 'a'], 'u'])).toEqual([undefined]);
+        expect(
+          under(['Function', ['g', 'a'], ['Typed', 'u', "'real'"]])
+        ).toEqual(['tuple<real, real, real>']);
+        expect(under(['Sum', ['g', 'a'], ['Limits', 'u', 1, 3]])).toEqual([
+          'tuple<real, real, real>',
+        ]);
+      });
+
+      test('a list result stays a list, and an open type stays open', () => {
+        const list = {
+          L: { body: ['List', 'u', ['Add', 'u', 1]] as Json },
+          g,
+          r: { body: ['g', 'L'] as Json },
+        };
+        expect(callSites(list, real, 'scalar').g).toEqual(['vector<real^2>']);
+        const open = { g, r: { body: ['g', ['Tuple', 'u', 'w']] as Json } };
+        expect(callSites(open, real, 'scalar').g).toEqual([undefined]);
+        // The `Block` gives the field a list of samples of `u`.
+        const block = {
+          a,
+          g,
+          r: {
+            body: [
+              'Block',
+              ['Declare', 'u', "'list<real>'"],
+              ['Assign', 'u', ['List', 1, 2]],
+              ['g', 'a'],
+            ] as Json,
+          },
+        };
+        expect(callSites(block, real, 'scalar').g).toEqual([
+          'list<tuple<real, real, real>>',
+        ]);
+      });
+
+      test('the field argument joins the arguments of the other calls', () => {
+        const rows = {
+          a,
+          g,
+          r1: { body: ['g', 'a'] as Json },
+          r2: { body: ['g', ['List', 1, 2]] as Json },
+        };
+        expect(callSites(rows, real, 'scalar').g).toEqual([
+          'tuple<real, real, real> | vector<real^2>',
+        ]);
+        expect(callSites(rows, real).g).toEqual(['vector<real^2>']);
+      });
+    });
+
     test('read each row in a scope of its own', () => {
       // The declaration of `u` in one row does not type `u` in another.
       const declares: Formula = {

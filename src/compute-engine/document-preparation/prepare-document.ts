@@ -91,7 +91,8 @@ export interface PreparedDocumentDefinition {
    * definition such as `c = l(a, a + b, t)`), an argument that reads a field
    * axis (such as the plot axis `t`) or a field value is open, and the other
    * arguments give evidence; a name that a binder above it binds is not a
-   * field read.
+   * field read. With `DocumentSyntax.fieldSamples` set to `'scalar'`, an
+   * argument whose axes are all known to be numbers gives evidence too.
    * A binder's own limits count as bound too: in `Sum(1, Limits(t, 1,
    * h(t)))`, the `t` of the upper limit, which reads the axis, gives the
    * evidence of its declared input type. A formula row that calls a
@@ -221,6 +222,18 @@ export interface DocumentSyntax {
   ): MathJsonExpression;
   resolveApplication?: ParseLatexOptions['resolveApplication'];
   fieldAxes?: ReadonlySet<string>;
+  /** Set to `'scalar'` when the host computes a field at one point at a
+   * time, so that each field axis holds one number, not a list of samples.
+   * An argument that reads a field axis or a field value then gives
+   * `callSiteTypes` evidence, with its own type, when each axis that it
+   * reads is known to be a number: in a field definition, and in a formula
+   * row when the host declared an input with the name of the axis and a
+   * numeric type. With the axes `u` and `v` declared `real` and the field
+   * value `a = (u, v, 3)`, the formula `f(a)` gives `tuple<real, real,
+   * real>`. By default such an argument is open. An axis that only the body
+   * of a called function row reads is not checked, with or without the
+   * option. The option changes only `callSiteTypes`. */
+  fieldSamples?: 'scalar';
   /** Names in the import scope that take precedence over row declarations. */
   reservedImportNames?: ReadonlySet<string>;
   ownValueSubscripts?: 'real';
@@ -1930,30 +1943,61 @@ export function prepareDocument(
       // name that a binder around it binds (`\sum_{t=1}^{3}`) is not a read.
       // The type policy also checks formulas that only read document values,
       // since a promoted value contract can invalidate one of those reads.
+      // A canonical read of a field value is a call of its helper with the
+      // axes as arguments, so the walk reaches the axes of the field.
       const readsField = (
         expr: Expression,
-        bound: ReadonlySet<string>
+        bound: ReadonlySet<string>,
+        isOpenAxis: (axis: Expression, isBound: boolean) => boolean
       ): boolean => {
-        if (isSymbol(expr))
+        if (isSymbol(expr)) {
+          const isBound = bound.has(expr.symbol);
           return (
-            !bound.has(expr.symbol) &&
-            (fieldAxes.has(expr.symbol) || fields.has(expr.symbol))
+            (!isBound && fields.has(expr.symbol)) ||
+            (fieldAxes.has(expr.symbol) && isOpenAxis(expr, isBound))
           );
+        }
         if (isDictionary(expr))
-          return expr.values.some((value) => readsField(value, bound));
+          return expr.values.some((value) =>
+            readsField(value, bound, isOpenAxis)
+          );
         if (!isFunction(expr)) return false;
         if (!bound.has(expr.operator) && fields.has(expr.operator)) return true;
         const names = boundNames(ce, expr);
         const inner =
           names.length === 0 ? bound : new Set([...bound, ...names]);
-        return expr.ops.some((op) => readsField(op, inner));
+        return expr.ops.some((op) => readsField(op, inner, isOpenAxis));
       };
+      // When the host samples one point at a time, an axis with a stated
+      // numeric type is not open. The type of an axis that nothing declares
+      // is only inferred from its uses, so that axis stays open. A binder can
+      // bind the name of one axis of a field and not the others
+      // (`u ↦ f(a)`, with `a` a field of `u` and `v`): the bound name is open
+      // when its own type is, or when it is a number or a list
+      // (`broadcastable<real>`, inferred from the read of the field).
+      const isUncertainAxis = (axis: Expression, isBound: boolean): boolean => {
+        const def = axis.valueDefinition;
+        if (def === undefined) return true;
+        if (!isBound) return def.inferredType || !def.type.matches('number');
+        const type = def.type.type;
+        return (
+          hasOpenPart(type) ||
+          (typeof type === 'object' && type.kind === 'broadcastable')
+        );
+      };
+      const isOpenArgument = (
+        arg: Expression,
+        bound: ReadonlySet<string>
+      ): boolean =>
+        readsField(arg, bound, (_axis, isBound) => !isBound) &&
+        (syntax.fieldSamples !== 'scalar' ||
+          readsField(arg, bound, isUncertainAxis));
       // A field definition gives evidence as a formula row does: an argument
       // that reads an axis or a field value is open, and the others are read.
       for (const [name, body] of fieldBodies) {
         if (rowErrors.has(declarations.get(name)!.row.id)) continue;
         const read = emptyCallSiteEvidence(arities);
-        readCallSites(ce, [body], arities, read, readsField);
+        readCallSites(ce, [body], arities, read, isOpenArgument);
         mergeCallSiteEvidence(evidence, read);
       }
       for (const row of rows) {
@@ -1977,7 +2021,7 @@ export function prepareDocument(
             if (!readsCallable) return;
             // A row adds its evidence only when its walk finishes.
             const read = emptyCallSiteEvidence(arities);
-            readCallSites(ce, [expr], arities, read, readsField);
+            readCallSites(ce, [expr], arities, read, isOpenArgument);
             mergeCallSiteEvidence(evidence, read);
           });
         } catch (error) {
