@@ -2,15 +2,6 @@
 
 ### New Features
 
-- **A Document host that samples one point at a time can get `callSiteTypes`
-  for an argument that reads a field axis** (CE-3076). Set the new option
-  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
-  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
-  gave no type for the parameter of `f`. With the option, it gives
-  `tuple<real, real, real>`. In a formula row, an argument stays without a type
-  when one of its axes is declared as a list or is not declared. In a field
-  definition, each axis is a `real`. The default is unchanged.
-
 - **JavaScript can compile a function that reads a name of its caller.** In
   `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
   `c`, and the call previously declined. The literal can read locals and
@@ -95,6 +86,15 @@
   same block must still be numeric scalars written only at declaration. In a
   comprehension with one unfiltered `Range` clause, the bounds use the outer
   scope and the index binds only in the element expression.
+
+- **A Document host that samples one point at a time can get `callSiteTypes`
+  for an argument that reads a field axis** (CE-3076). Set the new option
+  `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
+  `v` declared `real` and the value row `a = (u, v, 3)`, the formula `f(a)`
+  gave no type for the parameter of `f`. With the option, it gives
+  `tuple<real, real, real>`. In a formula row, an argument stays without a type
+  when one of its axes is declared as a list or is not declared. In a field
+  definition, each axis is a `real`. The default is unchanged.
 
 ### Performance
 
