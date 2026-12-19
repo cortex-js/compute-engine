@@ -1087,6 +1087,7 @@ const repeated = (i: Instr): Region | undefined =>
     : i.k === 'region' &&
         (i.op === 'build' ||
           i.op === 'filter' ||
+          i.op === 'build.flat' ||
           i.op === 'rows.build' ||
           i.op === 'rows.filter')
       ? i.regions[0]
@@ -3383,8 +3384,10 @@ const filters = (
     const producer = def.get(value);
     if (
       lists.length !== 1 ||
-      !(op(read.i, 'elem') ||
-        (op(read.i, 'text.elem') && producer && op(producer, 'text.elem')))
+      !(
+        op(read.i, 'elem') ||
+        (op(read.i, 'text.elem') && producer && op(producer, 'text.elem'))
+      )
     )
       continue;
     const [l, ...ifs] = between(read, site);

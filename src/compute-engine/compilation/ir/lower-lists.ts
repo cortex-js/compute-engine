@@ -1861,6 +1861,10 @@ export function listLowering(
       const v = isSymbol(x) ? cx.bound(x.symbol) : undefined;
       return (
         (v !== undefined && cx.rowsElements.has(v)) ||
+        // A nested comprehension can produce numeric rows even when
+        // the element type of a local helper in its body is unknown.
+        (isFunction(x, 'Comprehension') &&
+          isFunction(x.op1, 'Comprehension')) ||
         x.type.matches('list<list<number>>')
       );
     };
@@ -2313,8 +2317,29 @@ export function listLowering(
     return v;
   };
 
-  /** A `Comprehension` of several clauses `Element(i, L)`, none of whose
-   *  lists reads an index (`README.md`, "Lists"): one build over the
+  /** In `i in 1..length(A), (v, _) in A[i]` the row is present.
+   *  For an arbitrary index an absent row could look empty. */
+  const indexedRow = (outer: Expression, row: Fn): boolean => {
+    if (!isFunction(outer, 'Element') || !isSymbol(outer.op1)) return false;
+    const r = outer.op2;
+    return (
+      row.nops === 2 &&
+      isSymbol(row.op1) &&
+      isSymbol(row.op2, outer.op1.symbol) &&
+      row.op1.symbol !== outer.op1.symbol &&
+      isFunction(r, 'Range') &&
+      cx.isLibrary(r) &&
+      r.nops === 3 &&
+      r.op1.isSame(1) &&
+      r.ops[2].isSame(1) &&
+      isFunction(r.op2, 'Length') &&
+      r.op2.nops === 1 &&
+      cx.isLibrary(r.op2) &&
+      isSymbol(r.op2.op1, row.op1.symbol)
+    );
+  };
+
+  /** Independent clauses of a comprehension use one build over the
    *  product of the lengths, whose index `k` gives the index of the clause
    *  `j` as `Floor(k / s_j) mod n_j`, `s_j` the product of the lengths after
    *  it (exact for a total below 2^53). A condition of the last clause
@@ -2322,29 +2347,74 @@ export function listLowering(
    *  which the pass `filters` makes one loop: the interpreter tests the
    *  same elements. A condition of an earlier clause declines: the
    *  interpreter skips the clauses after it, and a loop over the product
-   *  would not. */
-  const product = (e: Fn): V => {
+   *  would not. A dependent last clause gets its own build for each
+   *  outer binding. */
+  const product = (e: Fn, clauses = e.ops.slice(1)): V => {
     const names: string[] = [];
+    const binders: [string, string?][] = [];
     const before = b.changes();
     const last = e.ops[e.nops - 1];
     const condition =
       checks && isFunction(last, 'Element') && last.nops === 3
         ? last.ops[2]
         : undefined;
-    const sources = e.ops.slice(1).map((c) => {
+    const sources: Source[] = [];
+    let dependent = false;
+    for (const c of clauses) {
       if (
         !isFunction(c, 'Element') ||
-        c.nops !== (c === last && condition !== undefined ? 3 : 2) ||
-        !isSymbol(c.ops[0]) ||
-        (names.length > 0 && c.ops[1].has(names))
+        c.nops !== (c === last && condition !== undefined ? 3 : 2)
       )
         decline(
           e,
-          'a `Comprehension` of several clauses that are not each `Element(i, L)` of a list that reads no index'
+          'a comprehension of several clauses with an invalid or early guard'
         );
-      names.push(c.ops[0].symbol);
-      return source(c.ops[1]);
-    });
+      const [pattern, list] = c.ops;
+      if (names.length > 0 && list.has(names)) {
+        if (
+          sums &&
+          checks &&
+          c === last &&
+          isFunction(list) &&
+          cx.isLibrary(list) &&
+          (list.operator === 'Range' ||
+            (clauses.length === 2 &&
+              list.operator === 'At' &&
+              indexedRow(clauses[0], list)))
+        ) {
+          dependent = true;
+          break;
+        }
+        decline(
+          e,
+          'a comprehension of several clauses with an unsupported dependent source'
+        );
+      }
+      let group: [string, string?];
+      if (isSymbol(pattern)) group = [pattern.symbol];
+      else if (
+        sums &&
+        checks &&
+        isFunction(pattern, 'Tuple') &&
+        pattern.nops === 2 &&
+        isSymbol(pattern.op1) &&
+        isSymbol(pattern.op2) &&
+        pattern.op1.symbol !== pattern.op2.symbol &&
+        pattern.op1.symbol !== '_' &&
+        (pattern.op2.symbol !== '_' ||
+          (c === last && !e.op1.has('_') && !condition?.has('_')))
+      )
+        group = [pattern.op1.symbol, pattern.op2.symbol];
+      else
+        decline(
+          e,
+          'a comprehension of several clauses requires names or pairs of distinct names'
+        );
+      binders.push(group);
+      names.push(group[0]);
+      if (group[1] !== undefined) names.push(group[1]);
+      sources.push(source(list));
+    }
     const mul = (x: V, y: V) => cx.apply(e, 'Multiply', [x, y]);
     const strides = sources.reduceRight<V[]>(
       (s, x, j) => (j === 0 ? s : [mul(x.length, s[0]), ...s]),
@@ -2356,15 +2426,58 @@ export function listLowering(
     const at = (k: V, f: () => V): V =>
       cx.withFrame(true, (frame) => {
         sources.forEach((s, j) => {
-          const q = cx.apply(e, 'Floor', [
-            cx.apply(e, 'Divide', [k, strides[j]]),
-          ]);
+          const q =
+            sources.length === 1
+              ? k
+              : cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, strides[j]])]);
           const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
           column = s.at(i);
-          frame.names.set(names[j], { v: column, role: 'index' });
+          const [first, second] = binders[j];
+          if (second === undefined) {
+            frame.names.set(first, { v: column, role: 'index' });
+            return;
+          }
+          const t = type(column);
+          if (
+            cx.tuples.get(column) !== 0 ||
+            t.lane !== 'integer' ||
+            t.shape.length !== 1 ||
+            t.shape[0] !== 2
+          )
+            decline(e, 'a product comprehension requires a pair of integers');
+          const cell = (i: number) =>
+            b.op('elem', [column, integer(i)], scalarType('integer'));
+          frame.names.set(first, { v: cell(0), role: 'index' });
+          if (second !== '_')
+            frame.names.set(second, { v: cell(1), role: 'index' });
         });
         return f();
       });
+    if (dependent) {
+      // Only the independent prefix has fixed strides. Compute the final
+      // source and its guard inside each prefix binding, then concatenate
+      // its results in order. No scan of a rectangular upper bound.
+      const k = b.newValue(scalarType('integer'));
+      const [, out] = cx.region(
+        'build.flat',
+        [total],
+        [k],
+        () => {
+          const row = at(k, () => product(e, [last]));
+          const t = type(row);
+          if (
+            !isSubLane(t.lane, 'real') &&
+            t.lane !== 'boolean' &&
+            t.lane !== 'record'
+          )
+            decline(e, 'a dependent comprehension with unsupported elements');
+          return [row];
+        },
+        e
+      );
+      if (b.changes() > before) decline(e, productEffect);
+      return out;
+    }
     const element = () => {
       const y = cx.value(e.ops[0])!;
       if (lengthValues(type(y)).length > 0)
@@ -2384,7 +2497,10 @@ export function listLowering(
       if (b.changes() > before) decline(e, productEffect);
       return v;
     }
-    const prefix = prefixSum(e, sources[sources.length - 1]);
+    const prefix =
+      clauses.length === 1
+        ? undefined
+        : prefixSum(e, sources[sources.length - 1]);
     const k = b.newValue(scalarType('integer'));
     const [v] = cx.region('build', [total], [k], () => [at(k, element)], e);
     prefix?.(column!, v);
@@ -2437,11 +2553,7 @@ export function listLowering(
 
   /** Concatenate the lists and single elements in operand order. With `sum`,
    *  elements of two types (an integer and a list) make a list of sums. */
-  const joined = (
-    e: Fn,
-    parts: readonly (Source | V)[],
-    sum = false
-  ): V => {
+  const joined = (e: Fn, parts: readonly (Source | V)[], sum = false): V => {
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
     const ends: V[] = [];
@@ -3043,12 +3155,10 @@ export function listLowering(
       decline(e, 'too many literal set members');
     const literal = list
       ? literals.get(l)
-      : isSymbol(topic) ? bindingOf(topic.symbol)?.exact : undefined;
-    if (
-      !text &&
-      !doubles(topic) &&
-      !(literal && searchLiteral(literal, list))
-    )
+      : isSymbol(topic)
+        ? bindingOf(topic.symbol)?.exact
+        : undefined;
+    if (!text && !doubles(topic) && !(literal && searchLiteral(literal, list)))
       decline(e, 'membership may compare an exact value with its double');
     const members = stage.ops.map((x) => {
       const y = interval && open(x) ? x.op1 : x;
@@ -3470,7 +3580,13 @@ export function listLowering(
       const key = keys[0](s.at(k));
       const take = precedes(e, key, score);
       return [
-        cx.branch(e, take, () => k, () => best, true)!,
+        cx.branch(
+          e,
+          take,
+          () => k,
+          () => best,
+          true
+        )!,
         cx.apply(e, op('select'), [take, key, score]),
       ];
     });
@@ -3489,7 +3605,14 @@ export function listLowering(
       return readRow(e, rows, index);
     if (s.list !== undefined) return cx.at(e, s.list, index);
     if (!real(elementOf(s))) decline(e, 'a nonnumeric ordered source');
-    return when(e, 'Equal', s.length, zero, () => nan, () => s.at(i));
+    return when(
+      e,
+      'Equal',
+      s.length,
+      zero,
+      () => nan,
+      () => s.at(i)
+    );
   };
 
   /** Both a unary Sort callback and a single By key use the stable
@@ -3520,7 +3643,10 @@ export function listLowering(
     )
       decline(e, 'an ordering with unresolved `Missing` positions');
     if (!l.ops.some(isAbsentSymbol)) return undefined;
-    return cx.list(e, l.ops.map((x) => integer(isAbsentSymbol(x) ? 1 : 0)));
+    return cx.list(
+      e,
+      l.ops.map((x) => integer(isAbsentSymbol(x) ? 1 : 0))
+    );
   };
 
   const ordered = (
@@ -3572,10 +3698,23 @@ export function listLowering(
         true
       )!;
     };
-    const [order] = cx.region('sortby', [s.length], [i, j], () => [compare(0)], e);
+    const [order] = cx.region(
+      'sortby',
+      [s.length],
+      [i, j],
+      () => [compare(0)],
+      e
+    );
     const indices = listSource(order);
     if (e.operator === 'Ordering')
-      return over(e, indices, '', (k) => int(e, 'Add', k, integer(1)), false, e);
+      return over(
+        e,
+        indices,
+        '',
+        (k) => int(e, 'Add', k, integer(1)),
+        false,
+        e
+      );
     return reindexed(e, s, s.length, indices.at);
   };
 
@@ -3618,7 +3757,8 @@ export function listLowering(
         if (missing !== undefined) {
           const key = (x: V) => {
             const v = applied(params, [x], body);
-            if (!real(v)) decline(e, '`Sort` by a key that is not a real number');
+            if (!real(v))
+              decline(e, '`Sort` by a key that is not a real number');
             return v;
           };
           return ordered(e, s, [key], missing);
@@ -5812,6 +5952,7 @@ export function listLowering(
     mapLists,
     shortest,
     membership,
+    where,
     mask,
     over,
     comprehension,

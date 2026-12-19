@@ -604,7 +604,8 @@ function isHostDefinition(e: Fn): boolean {
  *  or a record as an argument in a lowering that does not track the
  *  `Listed` of its values (`Lowering.trackListed`): `lowerWide()` lowers
  *  the program again with it on (CE-1652, step 5). No program that
- *  compiled before such arguments were admitted lowers twice. */
+ *  compiled before such arguments were admitted lowers twice. A selection
+ *  write also uses this retry to prove materialization of its target. */
 class NeedsListed extends Decline {}
 
 /** The string constants of a lowering (`Lowering.known()`): `keep`, the
@@ -4679,8 +4680,8 @@ function lowerOnce(
             : undefined;
           if (
             (isDictionary(stage) &&
-              stage.values.some((x) =>
-                x.type.matches('number') || x.type.matches('string')
+              stage.values.some(
+                (x) => x.type.matches('number') || x.type.matches('string')
               )) ||
             (bound !== undefined && dictionaryLane(type(bound)))
           ) {
@@ -4693,17 +4694,17 @@ function lowerOnce(
               t.shape.length > 1 ||
               tuples.has(keys)
             )
-              decline(e, 'dictionary lookup requires string keys and uniform data');
+              decline(
+                e,
+                'dictionary lookup requires string keys and uniform data'
+              );
             const read = (key: V) => records.at(e, dict, key);
             return t.shape.length
               ? lists.over(e, lists.listSource(keys), '', read, false, e)
               : read(keys);
           }
         }
-        if (
-          e.nops === 2 &&
-          (isFunction(e.op2, 'Tuple') || isDictionary(e.op2))
-        )
+        if (e.nops === 2 && (isFunction(e.op2, 'Tuple') || isDictionary(e.op2)))
           return pipeBranches(e);
         // `Pipe(x, f)` is the call that the interpreter evaluates
         // (`pipeStep()` of `library/core.ts`): a stage that takes the topic
@@ -5122,7 +5123,10 @@ function lowerOnce(
       if (isSymbol(x, 'Nothing')) return undefined;
       const v = scalar(x);
       const c = constant(v);
-      if (type(v).lane !== 'integer' || (c !== undefined && !Number.isSafeInteger(c)))
+      if (
+        type(v).lane !== 'integer' ||
+        (c !== undefined && !Number.isSafeInteger(c))
+      )
         decline(x, 'a span requires integer bounds and step');
       return v;
     });
@@ -5134,10 +5138,17 @@ function lowerOnce(
       const c = constant(x);
       if (c !== undefined) return c < 0 ? negative() : positive;
       if (!javascript) decline(span, 'a dynamic signed span operand');
-      return branch(e, apply(e, 'Less', [x, zero]), negative, () => positive, true)!;
+      return branch(
+        e,
+        apply(e, 'Less', [x, zero]),
+        negative,
+        () => positive,
+        true
+      )!;
     };
     const endpoint = (x: V) => signed(x, () => add(n, add(x, one)), x);
-    const first = start === undefined ? signed(step, () => n, one) : endpoint(start);
+    const first =
+      start === undefined ? signed(step, () => n, one) : endpoint(start);
     const last = end === undefined ? n : endpoint(end);
     const full = start === undefined && end === undefined && by === 1;
     const a = constant(first);
@@ -5174,9 +5185,10 @@ function lowerOnce(
     const before = b.changes();
     const base = e.ops[0];
     // A prefix of a large Range must not allocate the entire range.
-    const l = isFunction(base, 'Range') && isLibrary(base)
-      ? undefined
-      : wholeRows(base);
+    const l =
+      isFunction(base, 'Range') && isLibrary(base)
+        ? undefined
+        : wholeRows(base);
     const column = e.nops === 3;
     const lane = l === undefined ? undefined : rowsElements.get(l);
     if (l === undefined) {
@@ -5186,9 +5198,12 @@ function lowerOnce(
       const numeric = isSubLane(t.lane, 'real');
       if (column) {
         const rows = t.lane === 'rows' && lane !== undefined;
-        const grid = numeric && t.shape.length === 2 &&
+        const grid =
+          numeric &&
+          t.shape.length === 2 &&
           (!tuples.has(l) || tuples.get(l) === 1);
-        if (!rows && !grid) decline(e, 'a column requires numeric rows or points');
+        if (!rows && !grid)
+          decline(e, 'a column requires numeric rows or points');
       } else if (
         (!numeric && !(javascript && t.head === 'Dictionary')) ||
         t.shape.length !== 1 ||
@@ -5222,9 +5237,14 @@ function lowerOnce(
           rootResult.op1 !== e ||
           !isString(rootResult.op2)
         )
-          decline(span, 'a dynamic record prefix outside a final column projection');
+          decline(
+            span,
+            'a dynamic record prefix outside a final column projection'
+          );
         const length = apply(e, ofOp('span.count'), [
-          walk.length, b.constant(1, 'integer'), source.length,
+          walk.length,
+          b.constant(1, 'integer'),
+          source.length,
         ]);
         return lists.over(e, { length, at: source.at }, '', (x) => x, false, e);
       }
@@ -5247,13 +5267,21 @@ function lowerOnce(
         apply(e, 'LessEqual', [i, source.length]),
       ]);
       return branch(
-        e, inside,
+        e,
+        inside,
         () => source.at(lists.int(e, 'Subtract', i, one)),
         () => b.constant(NaN, 'real'),
         true
       )!;
     };
-    return lists.over(e, { length: walk.length, at: read }, '', (x) => x, false, e);
+    return lists.over(
+      e,
+      { length: walk.length, at: read },
+      '',
+      (x) => x,
+      false,
+      e
+    );
   };
 
   const pipeOperand = (x: Expression) => {
@@ -5347,8 +5375,26 @@ function lowerOnce(
     const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
     if (owned?.binding.role === 'list') {
       const l = owned.binding.v;
-      const i = scalar(e.ops[1]);
-      if (!isSubLane(type(i).lane, 'real'))
+      const i = value(e.ops[1])!;
+      if (
+        javascript &&
+        type(i).shape.length === 1 &&
+        !tuples.has(i) &&
+        isSubLane(type(l).lane, 'real')
+      ) {
+        const copy = listCopy(l, type(l).lane);
+        if (type(i).lane === 'boolean') return lists.mask(e, copy, i);
+        if (isSubLane(type(i).lane, 'real'))
+          return lists.over(
+            e,
+            lists.listSource(i),
+            '',
+            (x) => at(e, copy, x),
+            false,
+            e
+          );
+      }
+      if (type(i).shape.length || !isSubLane(type(i).lane, 'real'))
         decline(e.ops[1], 'an index that is not a number');
       return b.op(
         type(l).lane === 'boolean' ? 'getatu' : 'getat',
@@ -5395,7 +5441,9 @@ function lowerOnce(
         const project = (row: V) => {
           const read = (key: string) =>
             records.at(e, row, b.constant(key, 'string'));
-          return keys ? records.dictionaryOf(e, keys, keys.map(read)) : read(name!);
+          return keys
+            ? records.dictionaryOf(e, keys, keys.map(read))
+            : read(name!);
         };
         return isRecord(type(l))
           ? project(l)
@@ -8092,25 +8140,26 @@ function lowerOnce(
       )
     )
       decline(site, 'a build or filter of array references');
-    // A build or a filter of records is a list of records (README,
-    // "Records"), whose yields join (`joinType()`); a list of records from
-    // a region, a record from a random frame, and Nothing decline.
-    if (
-      body.yields.some(
-        (y) =>
-          type(y).lane === 'nothing' ||
-          (type(y).lane === 'record' &&
-            (type(y).shape.length > 0 || (op !== 'build' && op !== 'filter')))
-      )
-    )
-      decline(
-        site,
-        body.yields.some((y) => type(y).lane === 'nothing')
-          ? 'Nothing made in a build, a filter or a random frame'
-          : op === 'build' || op === 'filter'
-            ? 'a list of lists of records'
-            : 'a record made in a random frame'
-      );
+    // A build or filter yields one record. A flat build concatenates
+    // lists of records. Neither can produce a list of lists of records.
+    const recordRank =
+      op === 'build.flat'
+        ? 1
+        : op === 'build' || op === 'filter'
+          ? 0
+          : undefined;
+    for (const y of body.yields) {
+      const t = type(y);
+      if (t.lane === 'nothing')
+        decline(site, 'Nothing made in a build, a filter or a random frame');
+      if (t.lane === 'record' && t.shape.length !== recordRank)
+        decline(
+          site,
+          recordRank === undefined
+            ? 'a record made in a random frame'
+            : 'a list of lists of records'
+        );
+    }
     // The element of a build whose length is a constant value (made in
     // the region, which the result cannot name) has that length.
     const ys = body.yields.map((y): IRType => {
@@ -8129,8 +8178,12 @@ function lowerOnce(
       .results(args, ys, [])!
       .map(() => b.newValue(scalarType('real')));
     r.results(args, ys, outs)!.forEach((t, k) => (b.types[outs[k]] = t));
-    // A build of tuples is a list of tuples.
-    keep(body.yields[body.yields.length - 1], outs[outs.length - 1], 1);
+    // A build adds an axis. Concatenating lists keeps the tuple axis.
+    keep(
+      body.yields[body.yields.length - 1],
+      outs[outs.length - 1],
+      op === 'build.flat' ? 0 : 1
+    );
     b.emit({
       k: 'region',
       outs,
@@ -9142,7 +9195,10 @@ function lowerOnce(
       reductions.some((x) => x.operator === 'First' || x.operator === 'Last') &&
       !reductions.some((x) => x.operator === 'Length')
     )
-      decline(e, 'A tuple of pipe branches with `First` or `Last` needs `Length`');
+      decline(
+        e,
+        'A tuple of pipe branches with `First` or `Last` needs `Length`'
+      );
     const before = b.changes();
     const input = value(reductions[0].op1)!;
     const t = type(input);
@@ -9607,12 +9663,16 @@ function lowerOnce(
   const closedOrder = (x: Expression): boolean => {
     if (isFunction(x, 'Reverse') && x.nops === 1 && isLibrary(x))
       return closedOrder(x.op1);
-    return isFunction(x, 'By') && x.nops > 0 && isLibrary(x) &&
+    return (
+      isFunction(x, 'By') &&
+      x.nops > 0 &&
+      isLibrary(x) &&
       x.ops.every((part) =>
         isFunction(part, 'Function')
           ? part.nops === 2 && closedLiteral(part)
           : closedOrder(part)
-      );
+      )
+    );
   };
 
   const onlyOrderReads = (x: Expression, name: string): boolean => {
@@ -9625,7 +9685,11 @@ function lowerOnce(
       isLibrary(x)
     ) {
       let order = x.op2;
-      while (isFunction(order, 'Reverse') && order.nops === 1 && isLibrary(order))
+      while (
+        isFunction(order, 'Reverse') &&
+        order.nops === 1 &&
+        isLibrary(order)
+      )
         order = order.op1;
       if (isSymbol(order, name)) return onlyOrderReads(x.op1, name);
     }
@@ -11177,6 +11241,9 @@ function lowerOnce(
    *  a program with a draw or a random frame: the interpreter runs each
    *  pass in a frame of its own, which compiled code does not have. */
   let parallel: Fn | undefined;
+  // Only positional selections can contribute to an outer accumulator.
+  // A predicate would read the very list the passes are accumulating.
+  let parallelLists = new Map<V, string>();
   const parallelLoop = (e: Fn, want: boolean): undefined => {
     const outer = outerWrite(e.ops[0], new Set());
     if (outer !== undefined)
@@ -11187,7 +11254,16 @@ function lowerOnce(
     if (jumps(e.ops[0]) !== 0)
       decline(e, 'a `Break` or a `Continue` of a parallel for (parallel-exit)');
     parallel ??= e;
-    return loop(e, want, options.javascript);
+    const previous = parallelLists;
+    parallelLists = new Map();
+    for (const frame of frames)
+      for (const [name, binding] of frame.names)
+        if (binding.role === 'list') parallelLists.set(binding.v, name);
+    try {
+      return loop(e, want, options.javascript);
+    } finally {
+      parallelLists = previous;
+    }
   };
 
   /** A name declared outside `x` that `x` writes with `Assign`: a name of
@@ -11487,6 +11563,20 @@ function lowerOnce(
     stageWrite,
     writesList,
     knownElements,
+    spanWalk,
+    accumulator: (v) => parallelLists.get(v),
+    requireListed(e, v) {
+      // A host list is passed as an array. For a user function, track the
+      // materialization of every call, just as for a host callback.
+      if (cx.inFunction === undefined && b.isEntryParam(v)) return;
+      if (!cx.trackListed)
+        throw new NeedsListed(text(e), 'a selection write', e.operator);
+      if (!fullyListed(listedOf(cx, v)))
+        decline(
+          e,
+          'a selection write requires a materialized list (use ListFrom)'
+        );
+    },
     isEmptyList,
     emptyKnown,
     emptyList,

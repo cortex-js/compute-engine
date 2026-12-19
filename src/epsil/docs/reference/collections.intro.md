@@ -185,7 +185,7 @@ When compiling to JavaScript, you can sum a suffix of a numeric list
 with `xs[2..] |> sum` or a column of numeric pairs with
 `pairs[.., 2] |> sum`. Both can run in one loop. A short row keeps its
 place in a projected column and contributes `NaN` for a missing number.
-Use the interpreter for assignments through a span.
+For writes, see [Updating a selection](#updating-a-selection).
 
 ### Fields and projections
 
@@ -351,6 +351,21 @@ swaps two old values. With `+=` or `-=` each predicate sees the old value
 once. If a position, shape or value fails validation, no selected element
 changes. If a callback or another task writes the target during the update,
 that write stands and the selection update fails.
+
+JavaScript can compile these updates on a local, flat list of numbers.
+Use a list of positions, a span, a boolean mask or a pure predicate.
+If the list comes from a lazy operation such as a map, use `listFrom`
+before updating it. The following example reads both values before
+writing either of them.
+
+```epsil-live
+let ys = [1, 2, 3]
+ys[[1, 2]] = ys[[2, 1]]
+ys
+// ➔ [2, 1, 3]
+```
+
+Use the interpreter for matrix updates and set selectors in assignments.
 
 Earlier brackets must select one position each. Use `m[.., 2]` to update
 a column. A sorted value and a field projection are read-only.

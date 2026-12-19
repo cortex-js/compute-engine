@@ -17,13 +17,13 @@
  *
  * Each program is compared with the interpreter.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
 import {
   executeEpsil,
   parseEpsil,
   resolveLibraryNames,
-} from '../../../../src/epsil';
+} from '../../../../src/epsil.js';
 
 type Value = number | number[] | number[][];
 type Inputs = Record<string, Value>;
@@ -482,11 +482,17 @@ describe('CE-3498.6: several generators with a condition after the last', () => 
       ])
     ).toEqual([1, 1]));
 
-  // A loop over the product of the lengths would run more passes than the
-  // interpreter: n^2 for about n ln(n) elements.
+  // The final range is evaluated for each outer index. The first
+  // example has about n ln(n) elements, not n squared.
   test.each([
     '[1 for i in 1..n, j in 1..floor(n / i)]',
     '[i * j for i in 1..n, j in i + 1..n]',
+    '[i * j for i in 1..n, j in 1..i if j != 2]',
+  ])('%s visits the dependent range in order', (src) => {
+    check(src, NS);
+  });
+
+  test.each([
     '[i * j for i in 1..n if i == 1, j in 1..n]',
     '[i * x for i in 1..n, x in drop([1, 2, 3], i)]',
   ])('%s declines', (src) =>

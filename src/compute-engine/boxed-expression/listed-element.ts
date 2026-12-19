@@ -620,8 +620,13 @@ export function listedElement(
         }
         elements.push(
           listedElement(
-            ce, y, budget, allowImpure && reserved !== undefined,
-            false, false, childDepth
+            ce,
+            y,
+            budget,
+            allowImpure && reserved !== undefined,
+            false,
+            false,
+            childDepth
           )
         );
         walks = incompleteWalkCount();

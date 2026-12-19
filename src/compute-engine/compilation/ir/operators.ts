@@ -526,6 +526,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // reads and the writes are effectful: they keep their place and order,
   // so no read moves across a write of its array.
   row(undefined,      1,          [[['list'], R, 'copy'], [['list'], I, 'copy.int'], [['list'], B, 'copy.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[[I, 'list'], I, 'wixs']],    { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[[I, R], I, 'wix']],          { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['list', I], 'element', 'get']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['list', I, R], 'element', 'set'], [['list', I, B], 'element', 'set.bool']], { ...list, effect: 'effectful' }),
@@ -1062,6 +1063,16 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
     params: [I],
     results: ([n], ys) =>
       ys.length === 1 ? [listOf(ys[0], { v: n })] : undefined,
+  },
+  {
+    op: 'build.flat',
+    effect: 'may-fail',
+    args: [I],
+    params: [I],
+    results: (_, ys, [count]) =>
+      ys.length === 1 && ys[0].shape.length > 0
+        ? [{ lane: I, shape: [] }, listOf(elementType(ys[0]), { v: count })]
+        : undefined,
   },
   {
     op: 'parallel.build',

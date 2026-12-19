@@ -1505,3 +1505,88 @@ The 53 uncompared results include 37 live objects. We checked
 and all 78 karate and 15 Petersen edges in source order with unit
 weights in both folding modes. Its bare `list` input still declines.
 The same three value differences and four throws remained.
+
+## Dependent final generators and integer pairs, December 19
+
+We kept the programs unchanged. The first pair used `4c4b41de9` after
+the application updates. Of 733 selected calls, closed compilations
+rose from 301 to 306, declines fell from 432 to 427 and typed
+compilations rose from 121 to 124. The two box lock acquisitions
+started at loads of 3.1/2.7/2.5 and 6.1/6.5/5.2 on 18 cores.
+
+After selection writes and parallel contributions landed, we repeated
+both sides at `309c4e5b8` in one detached checkout under one box lock
+(load 7.8/6.9/5.6). Both pairs gave the same totals. We used Node
+26.13.0, default precision and three children, without warmup or
+timing comparisons. A temporary copy of `benchmarks/epsil-applications.mts`
+ran `--child "$program" no-timing "$output"` with the call selection
+above, hashes, direct and all-invocation edges, automatic execution
+and whole-program compilation. Of 789 rows, 682 matched historical
+pins. Signatures, selected ordinals, argument hashes and observed
+edges agreed within each pair. Only the call count of `channel` in
+chemistry varied (1905 to 1888 and 1866 to 1843).
+
+In each run the interpreter and automatic mode each passed all 1,595
+checks. All 26 whole programs still declined. Ordinary matches rose
+from 241 to 246. The same three differences, four throws and 53
+uncompared results (37 live objects) remained. No compilation was lost.
+
+| Declining calls | Edges | Callers | Callees | Leaves |
+| --- | ---: | ---: | ---: | ---: |
+| Selected invocation, before | 208 | 151 | 128 | 281 |
+| Selected invocation, after | 207 | 150 | 127 | 277 |
+| All invocations, before | 248 | 157 | 151 | 275 |
+| All invocations, after | 247 | 156 | 150 | 271 |
+
+The 205 diagnostic suffixes (40 shared across programs) became 207
+(39 shared). Arms of different types account for nine declines in
+seven programs, six leaves across all invocations. Possible out-of-range
+indices account for nine in six programs, four leaves. Unsupported
+`Match` patterns account for eight in seven programs, six leaves.
+
+### Evidence for the five gains
+
+All five closed calls agreed. We also ran independent checks with
+fallback disabled, no free symbols and constant folding both on and
+off. The ordinal is the invocation within the application.
+
+- In graph algorithms, `isProperColouring` (1) reads each adjacency
+  row at the vertex numbered by the outer range. We checked a greedy
+  colouring and an all-zero colouring on the 34-vertex karate graph.
+- In sparse matrices, `toCOO` (158) ranges between successive row
+  pointers. We checked all 64, 33 and 12 triples of the grid Laplacians
+  of sides 4, 3 and 2 in order.
+- In number theory, `reducedForms(-3)` (1) now compiles with an
+  integer parameter too. We enumerated primitive reduced forms by the
+  inequalities and gcd for −3 through −64, −71, −84, −104, −163 and −427.
+- In search and puzzles, `pigeons(3)` and `queensCNF(3)` (both 2)
+  also compile with an integer parameter. We compared every clause
+  against independent loops over holes or conflicting squares at
+  sizes 3, 1, 2, 4, 5, 6, 7, 0, −1 and 3 again.
+
+These are 174 executions of reused typed functions across the two
+folding modes. Each agreed with the interpreter and the independent
+result. **One gain depends on prior evaluation.** As in the census,
+we interpreted `queensCNF(3)` before compiling. In a fresh engine the local
+`q` in `queensCNF` still has a real result and both compilations
+decline until integer coordinates are established. The two other
+typed gains compile cold. Another 120 range comparisons covered
+both directions, omitted and explicit steps, empty ranges and guards.
+
+### What still declines
+
+Of the eight original calls across four programs, three still decline.
+`tileDistance` binds a dependent singleton `[numberFrom(state[i])]`.
+`diags` zips real values with offsets and `kron` binds triples. Probes
+that allowed those layouts still stopped at `toCSR(c: COO)`. Only
+`kron` and `tileDistance` still mention several clauses in their first
+diagnostic. The declining edge from `kron` to `toCOO` is gone.
+
+There is still no first diagnostic for unsupported boxed values or
+lists of declared records. The six function-value leaves in five
+programs are unchanged. Five return closures and `orthogonal` calls a
+stored callback. The census still skips comparing the live graph from
+`simpleGraph`. We verified its tagged interpreter dictionary and the
+compiled graph with both folding settings, including all 78 karate
+and 15 Petersen edges with unit weights in source order. The bare
+`pairs: list` parameter still lacks an element layout.

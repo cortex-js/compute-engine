@@ -9,6 +9,8 @@
  * exact, and the orbits are chaotic: section 2 of the note).
  */
 
+import { readFileSync } from 'node:fs';
+import { parseEpsil, resolveLibraryNames } from '../../../../src/epsil';
 import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
@@ -645,4 +647,129 @@ describe('The buddhabrot step (CE-1462)', () => {
       }`,
       [{ H: new Array(15).fill(0), n: 20 }]
     ));
+});
+
+describe('Selection writes to an owned numeric list', () => {
+  function expression(source: string) {
+    const engine = new ComputeEngine();
+    engine.declare('xs', 'list<real>');
+    engine.declare('ix', 'list<integer>');
+    engine.declare('mask', 'list<boolean>');
+    engine.declare('vs', 'list<real>');
+    engine.declare('n', 'integer');
+    const [tree, errors] = parseEpsil(source);
+    expect(errors).toEqual([]);
+    return engine.box(resolveLibraryNames(tree, source, engine));
+  }
+  const js = (source: string) =>
+    compile(expression(source), { to: 'javascript', fallback: false });
+  const update = (write: string) => js('let ys = xs\n' + write + '\nys');
+
+  test.each([
+    ['stereo', [20, 4, 15, 3, 10, 2, 5, 1]],
+    ['station-balance', [[2, 4, 4, 0], 10]],
+  ] as const)('executes the %s workflow', async (name, expected) => {
+    const source = readFileSync('test/epsil/corpus/workflows/' + name + '.epsil', 'utf8');
+    const e = expression(source);
+    const code = compile(e, { fallback: false });
+    expect(read(e.evaluate({ materialization: true }))).toEqual(expected);
+    expect(code.run!({})).toEqual(expected);
+    expect(await code.runAsync!({})).toEqual(expected);
+  });
+
+  test.each([
+    ['ys[[1, 2]] = ys[[2, 1]]', [-1, 3, 4]],
+    ['ys[[-1, 1]] = [10, 20]', [20, -1, 10]],
+    ['ys[..1 by -1] = ys', [4, -1, 3]],
+    ['ys[..1 by -1] += [1, 2, 3]', [6, 1, 5]],
+    ['ys[-2..] = 1', [3, 1, 1]],
+    ['ys[[true, false]] -= 1', [2, -1, 4]],
+    ['ys[[true, false, true, true]] += [1, 2]', [4, -1, 6]],
+    ['ys[ys > 1] = ys[[false, true, true]]', [-1, -1, 4]],
+    ['ys[_ < 0] += 10', [3, 9, 4]],
+    ['ys[isPrime] = 0', [0, -1, 4]],
+    ['ys[[]] = []', [3, -1, 4]],
+    ['ys[_ > 10] = 1', [3, -1, 4]],
+    ['ys[[1, 2]] = 0.5', [0.5, 0.5, 4]],
+    ['parallel for i in 1..2 { ys[i..] += i }', [4, 2, 7]],
+  ] as const)('matches the interpreter for %s', (write, expected) => {
+    const e = expression('let ys = [3,-1,4]\n' + write + '\nys');
+    const code = compile(e, { fallback: false });
+    expect(read(e.evaluate({ materialization: true }))).toEqual(expected);
+    expect(code.run!({})).toEqual(expected);
+  });
+
+  test.each([
+    '[1,2,3] |> (_ + 1)',
+    '[1,2,3][set(1,2)]',
+    '[0 for i in 1..3]',
+  ])('requires a materialized target for %s', (initial) => {
+    const source = (xs: string) => 'let ys = ' + xs + '\nys[[1,2]] = 7\nys';
+    const lazy = expression(source(initial));
+    expect(() => compile(lazy, { fallback: false })).toThrow(/materialized/);
+    const listed = expression(source('listFrom(' + initial + ')'));
+    const result = compile(listed, { fallback: false });
+    expect(result.run!({})).toEqual(read(listed.evaluate({ materialization: true })));
+  });
+
+  test('a helper parameter needs a materialized list at each call', () => {
+    const helper = `function f(a: list<integer>) -> list<integer> {
+      let ys = a
+      ys[[1,2]] = 7
+      ys
+    }\n`;
+    expect(js(helper + 'f([1,2,3])').run!({})).toEqual([7, 7, 3]);
+    expect(js(helper + 'f(listFrom([1,2,3][_ > 1]))').run!({})).toEqual([7, 7]);
+    const lazy = expression(helper + '(f([1,2,3]), f([1,2,3] |> (_ + 1)))');
+    expect(() => compile(lazy, { fallback: false })).toThrow(/materialized/);
+  });
+
+  test('a scalar write to a mapped list still compiles', () => {
+    const code = js('let ys = [1,2,3] |> (_ + 1)\nys[1] = 7\nys');
+    expect(code.run!({})).toEqual([7, 3, 4]);
+  });
+
+  test('snapshots aliases and runs selector and replacement once in order', () => {
+    const result = js(`let ys = xs
+      let old = ys
+      let c = 0
+      ys[do { c += 1; [1,3] }] = do { c += 1; c }
+      (ys, old, c)`);
+    const xs = [3, -1, 4];
+    expect(result.run!({ xs })).toEqual([[2, -1, 2], [3, -1, 4], 2]);
+    expect(xs).toEqual([3, -1, 4]);
+  });
+
+  test('checks dynamic destinations and replacement lengths before storage', () => {
+    const xs = [3, -1, 4];
+    const code = update('ys[ix] += vs');
+    const run = (ix: number[], vs = [1, 2]) => code.run!({ xs, ix, vs });
+    expect(run([1, -1])).toEqual([4, -1, 6]);
+    expect(run([], [])).toEqual(xs);
+    expect(() => run([1, -3])).toThrow(/duplicate/);
+    expect(() => run([1, 0])).toThrow(/out-of-range/);
+    expect(() => run([1, 4])).toThrow(/out-of-range/);
+    expect(() => run([1, 3], [1])).toThrow(/incompatible-dimensions/);
+    const span = update('ys[..n] = vs');
+    expect(span.run!({ xs, n: 2, vs: [4, 5] })).toEqual([4, 5, 4]);
+    expect(() => span.run!({ xs, n: 4, vs: [] })).toThrow(/out-of-range/);
+    const mask = update('ys[mask] = vs');
+    expect(mask.run!({ xs, mask: [false, true], vs: [6] })).toEqual([3, 6, 4]);
+    expect(() => mask.run!({ xs, mask: [], vs: [1] })).toThrow(/incompatible-dimensions/);
+    expect(xs).toEqual([3, -1, 4]);
+  });
+
+  test.each([
+    'ys[[1,-3]] = 4',
+    'ys[[1,1]] += 5',
+    'ys[[1,4]] = 0',
+    'ys[[1,2]] = [8]',
+    'ys[[1,2]] = do {ys[1] = 3; 2}',
+    'parallel for i in 1..2 {ys[[1,2]] = 1}',
+    'parallel for i in 1..2 {ys[_ > 0] += 1}',
+    'parallel for i in 1..2 {ys[[1,2]] += ys[3]}',
+  ])('declines %s', (write) => {
+    const e = expression('let ys = [1,2,3]\n' + write + '\nys');
+    expect(() => compile(e, { fallback: false })).toThrow(/compile/i);
+  });
 });
