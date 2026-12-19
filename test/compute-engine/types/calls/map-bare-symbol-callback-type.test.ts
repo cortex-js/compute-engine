@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine, compile } from '../../../../src/compute-engine';
 import { deriveApplicationType } from '../../../../src/compute-engine/boxed-expression/derive-application-type';
 import { describe as describeOperand } from '../../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { typeToString } from '../../../../src/common/type/serialize';
@@ -341,6 +341,92 @@ g((a, b) => a + 1, ["a", "b"])`)
         .box(['Scan', strings, ['Function', 'b', 'a', 'b']] as any)
         .type.toString()
     ).toBe('list<string^2>');
+  });
+});
+
+describe('CE-3461: a scan whose reducer is a function with no known result', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test('an element can be used as the literal returns it (the first witness)', () => {
+    expect(
+      run(`function g(f, xs: list<string>) {
+  let v = scan(xs, (a, b) => f(a, b), 0)
+  v[2] + 1
+}
+g((a, b) => a + 1, ["a", "b"])`)
+    ).toBe('3');
+  });
+
+  test('a named reducer over a string gives a list (the second witness)', () => {
+    expect(run(`function last(a, b) { b }\nscan("abc", last)`)).toBe(
+      '["a","b","c"]'
+    );
+    expect(run('scan("abc", (a, b) => b)')).toBe('["a","b","c"]');
+  });
+
+  const typeOfScan = (
+    definition: string,
+    source: unknown,
+    reducer: unknown,
+    ...initial: unknown[]
+  ) => {
+    const ce = new ComputeEngine();
+    if (definition) executeEpsil(ce, definition);
+    ce.declare('xs', 'list<string>');
+    ce.declare('ns', 'vector<integer^3>');
+    return ce.box(['Scan', source, reducer, ...initial] as any).type.toString();
+  };
+
+  // The exact type is the contract of these tests: a claim that the elements
+  // are those of the source is correct only for a reducer that returns its
+  // parameters.
+  test.each([
+    ['a computed value', 'function r(a, b) { b if a == b else [a] }'],
+    ['a local', 'function r(a, b) { let c = b\n c }'],
+    ['an assigned parameter', 'function r(a, b) { b = [b]\n b }'],
+  ])('a named reducer that returns %s gives unknown elements', (_, def) => {
+    expect(typeOfScan(def, 'xs', 'r')).toBe('list<unknown>');
+  });
+
+  test('a reducer declared to return any gives elements of type any', () => {
+    expect(
+      typeOfScan('function r(a, b) -> any { b }', ['List', 1, 2], 'r')
+    ).toBe('list<any^2>');
+  });
+
+  test('a running maximum keeps the type of the source, and compiles', () => {
+    const max = 'function r(a, b) { a if a > b else b }';
+    expect(typeOfScan(max, 'xs', 'r')).toBe('list<string>');
+    expect(typeOfScan(max, 'ns', 'r')).toBe('vector<integer^3>');
+    const literal = ['Function', ['If', ['Greater', 'a', 'b'], 'a', 'b']];
+    for (const reducer of ['r', [...literal, 'a', 'b']]) {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, max);
+      ce.declare('ns', 'vector<integer^3>');
+      const compiled = compile(ce.box(['Scan', 'ns', reducer] as any), {
+        fallback: false,
+      });
+      expect(compiled.run!({ ns: [1, 3, 2] })).toEqual([1, 3, 3]);
+    }
+  });
+
+  test('a scan of a range is not typed as a range', () => {
+    const min = 'function r(a, b) { a if a < b else b }';
+    expect(run(`${min}\nscan(1..3, r)`)).toBe('[1,1,1]');
+    const range = ['Range', 1, 3];
+    expect(typeOfScan(min, range, 'r')).toBe('indexed_collection<integer>');
+    expect(typeOfScan(min, range, 'r', 0)).toBe('indexed_collection<integer>');
+    expect(typeOfScan('', range, 'undeclared')).toBe('list');
+  });
+
+  test('a reducer that returns its accumulator gives the initial value too', () => {
+    const max = 'function r(a, b) { a if a > b else b }';
+    expect(typeOfScan(max, 'xs', 'r', 0)).toBe('list<integer | string>');
+    expect(typeOfScan(max, 'ns', 'r', 0)).toBe('vector<integer^3>');
+    expect(typeOfScan('function r(a, b) { b }', 'xs', 'r', 0)).toBe(
+      'list<string>'
+    );
   });
 });
 

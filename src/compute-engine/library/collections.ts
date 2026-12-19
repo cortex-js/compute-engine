@@ -8872,20 +8872,121 @@ function mayBeEmptyCollection(t: Type, depth = 0): boolean {
   );
 }
 
-/** Whether a function literal is the identity of one parameter, `x ↦ x`
- * (its body possibly a one-statement `Block`). */
+/** Whether a function literal returns its only parameter unchanged, `x ↦ x`
+ * (see `returnedParameters`). */
 function isIdentityLiteral(
   st: OperandStructure & { kind: 'function-literal' }
 ): boolean {
-  if (st.parameters.length !== 1) return false;
-  let body: OperandStructure | undefined = st.body;
-  while (
-    body?.kind === 'application' &&
-    body.head === 'Block' &&
-    body.children.length === 1
-  )
-    body = body.children[0].structureOf?.();
-  return body?.kind === 'symbol' && body.name === st.parameters[0].name;
+  return st.parameters.length === 1 && returnedParameters(st) !== undefined;
+}
+
+/**
+ * The positions of the parameters that the function literal `st` can return,
+ * when each value it returns is one of its parameters, unchanged: `{1}` for
+ * `(a, b) ↦ b`, and `{0, 1}` for `(a, b) ↦ If(a > b, a, b)`. `undefined` for
+ * any other body.
+ *
+ * Only a one-statement `Block` and an `If` with both branches are read. A
+ * parameter that the body assigns, and a rest parameter, which holds a list
+ * of arguments, are not returned unchanged.
+ */
+function returnedParameters(
+  st: OperandStructure & { kind: 'function-literal' }
+): ReadonlySet<number> | undefined {
+  const positions = new Set<number>();
+  const visit = (s: OperandStructure | undefined): boolean => {
+    if (s?.kind === 'symbol') {
+      const i = st.parameters.findIndex((p) => p.name === s.name);
+      if (i < 0 || st.parameters[i].rest || s.assignedParameter || s.local)
+        return false;
+      positions.add(i);
+      return true;
+    }
+    if (s?.kind !== 'application' || s.callee !== undefined) return false;
+    if (s.head === 'Block')
+      return s.children.length === 1 && visit(s.children[0].structureOf?.());
+    if (s.head === 'If')
+      return (
+        s.children.length === 3 &&
+        s.children.slice(1).every((branch) => visit(branch.structureOf?.()))
+      );
+    return false;
+  };
+  return visit(st.body) ? positions : undefined;
+}
+
+/**
+ * The function literal that the callback `op` denotes: `op` itself, or the
+ * body of the user function that it names (`function last(a, b) { b }`).
+ * `undefined` for a variable that holds a function, whose value can change,
+ * and for a symbol that is not the binding its name finds.
+ */
+function callbackLiteral(
+  op: OperandDescriptor | undefined,
+  engine: PureEngineView
+): (OperandStructure & { kind: 'function-literal' }) | undefined {
+  let s = op?.structureOf?.();
+  if (s?.kind === 'symbol' && s.lookupByName !== false) {
+    const def = engine.lookupDefinition(s.name)?.operator as
+      { _lambdaLiteral?: Expression } | undefined;
+    if (def?._lambdaLiteral === undefined) return undefined;
+    s = describeOperand(def._lambdaLiteral).structureOf?.();
+  }
+  return s?.kind === 'function-literal' ? s : undefined;
+}
+
+/**
+ * The result type of `Scan(source, reducer, initial)` when the result type of
+ * the reducer is not known. `declared` is its result type: `unknown` or
+ * `any`, or `undefined` when the reducer is not known to be a function.
+ *
+ * - A reducer that returns one of its parameters (`returnedParameters`) gives
+ *   elements of the source, and the initial value when it returns the
+ *   accumulator.
+ * - Another function gives elements that are not known. They are not typed as
+ *   those of the source: `Scan(["a", "b"], (a, b) ↦ f(a, b), 0)` can hold
+ *   numbers.
+ * - A symbol with no definition, and an operator that refuses the elements,
+ *   keep the type of the source.
+ *
+ * The result over a string or a `range` never keeps that type, as for `Map`:
+ * a running minimum of `1..3` is `[1, 1, 1]`, which is not a span of indices.
+ */
+function scanTypeOfUnknownResult(
+  source: Type,
+  reducer: OperandDescriptor | undefined,
+  initial: OperandDescriptor | undefined,
+  declared: Type | undefined,
+  engine: PureEngineView
+): Type {
+  const isRebuilt = (arm: Type) => arm === 'string' || arm === 'range';
+  const literal = callbackLiteral(reducer, engine);
+  const returned = literal && returnedParameters(literal);
+  const seed = returned?.has(0) ? initial?.type : undefined;
+  if (returned !== undefined && seed !== 'unknown' && seed !== 'any')
+    return resultTypeByArm(source, (arm) => {
+      const element = collectionElementType(arm);
+      if (element === undefined) return orderedScanType(arm, undefined);
+      if (seed !== undefined && !isSubtype(seed, element))
+        return orderedScanType(arm, widen(element, seed));
+      return orderedScanType(arm, isRebuilt(arm) ? element : undefined);
+    });
+
+  if (declared !== undefined || callbackHasUnknownResult(reducer, engine))
+    return resultTypeByArm(source, (arm) =>
+      orderedScanType(
+        arm,
+        declared === 'any'
+          ? 'any'
+          : armMayHoldAbsentElement(arm)
+            ? MISSING_OR_UNKNOWN
+            : 'unknown'
+      )
+    );
+
+  return resultTypeByArm(source, (arm) =>
+    isRebuilt(arm) ? 'list' : orderedScanType(arm, undefined)
+  );
 }
 
 /**
@@ -17969,26 +18070,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // is refused.
     type: (ops, { engine }) => {
       const resultType = foldResultTypeD(ops[0], ops[1], ops[2], engine, true);
-      const known =
+      const result =
         resultType && resultType !== 'unknown' && resultType !== 'any'
-          ? resultType
-          : undefined;
-      // As for `Map`, the elements are not typed as those of the source when
-      // the reducer is a declared symbol, or an application, with no known
-      // result. A function literal keeps the source type: `(a, b) ↦ b`
-      // returns the elements of the source.
-      const opaque =
-        known === undefined &&
-        ops[1]?.structureOf?.()?.kind !== 'function-literal' &&
-        callbackHasUnknownResult(ops[1], engine);
-      const result = opaque
-        ? resultTypeByArm(ops[0].type, (arm) =>
-            orderedScanType(
-              arm,
-              armMayHoldAbsentElement(arm) ? MISSING_OR_UNKNOWN : 'unknown'
-            )
-          )
-        : orderedScanType(ops[0].type, known);
+          ? orderedScanType(ops[0].type, resultType)
+          : scanTypeOfUnknownResult(
+              ops[0].type,
+              ops[1],
+              ops[2],
+              resultType,
+              engine
+            );
       return BoxedType.forResult(
         ops[1] !== undefined &&
           resultMayBeNothing(ops[1], engine, true, resultType)

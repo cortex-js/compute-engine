@@ -97,6 +97,17 @@
 
 ### Resolved Issues
 
+- **The elements of `scan(xs, f)` no longer have the type of the elements of
+  `xs` when the result type of the function `f` is not known** (CE-3461). With
+  `function g(f, xs: list<string>) { let v = scan(xs, (a, b) => f(a, b), 0); v[2] + 1 }`,
+  the call `g((a, b) => a + 1, ["a", "b"])` gave an `incompatible-type` error,
+  because the numbers in `v` were typed as strings; it is now `3`. A function
+  that only returns its parameters, such as `(a, b) => a if a > b else b`, keeps
+  the type of the elements of `xs`. A `scan` of a string with a named function
+  is a list, as it is when the function is written in the call: with
+  `function last(a, b) { b }`, `scan("abc", last)` was `"abc"` and is now
+  `["a", "b", "c"]`.
+
 - **`map` over all but the last element of a sorted list without duplicates
   gives a list** (CE-3419). In Epsil, a program that ends with
   `map(c => c, most(sort(unique([3, 1, 2]))))` stayed unevaluated and now gives
