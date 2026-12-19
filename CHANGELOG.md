@@ -38,6 +38,15 @@
 
 ### Resolved Issues
 
+- **The elements of `xs |> map(f)` no longer have the type of the elements of
+  `xs` when `f` is a function parameter** (CE-3459). With
+  `function order(f, xs: list<list<number>>) { let values = xs |> map(f); sort(1..2, (i, j) => values[i] < values[j]) }`,
+  the call `order(p => p[1], [[3, 1], [1, 2]])` gave an `incompatible-type`
+  error for the comparator; it is now `[2, 1]`, as with `map(f, xs)`. The same
+  holds for `xs |> map(f, _)` and for a parameter declared `f: function`.
+  Also, with `function h(p) { p * 2 }`, `function g(xs) { xs |> map(h) }` and
+  `g([1, 2])` gave an `incompatible-type` error; it is now `[2, 4]`.
+
 - **`solve` gives the roots of an exponential equation when the coefficient
   of the unknown in the exponent is a decimal number** (CE-3400). In Epsil,
   `solve(exp(-0.5 * t) == 2 / 5, t)` stayed unevaluated, and now gives

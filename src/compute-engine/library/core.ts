@@ -265,6 +265,7 @@ import {
 import { canonicalMultiply } from '../boxed-expression/arithmetic-mul-div.js';
 import { withoutExactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
 import {
+  bindHeldArguments,
   bindHeldName,
   bindHeldNames,
   heldOperandType,
@@ -4122,12 +4123,15 @@ function bindStageParameter(
   memo: Map<OperandStructure, OperandDescriptor> = new Map()
 ): OperandDescriptor {
   const s = d.structureOf?.();
-  if (s?.kind === 'symbol')
-    return s.name === param
-      ? describeBoundSymbol(elementType, param)
-      : d.type === 'unknown'
-        ? describeType(heldOperandType(context, d))
-        : d;
+  if (s?.kind === 'symbol') {
+    if (s.name === param) return describeBoundSymbol(elementType, param);
+    if (d.type !== 'unknown') return d;
+    // A held symbol of no known type keeps its descriptor, whose structure
+    // says what it is: a bound parameter `f` of `Map(f, _)` is not an
+    // undeclared symbol (`callbackHasUnknownResult`).
+    const held = heldOperandType(context, d);
+    return held === 'unknown' ? d : describeType(held);
+  }
   if (s?.kind === 'application') {
     // An operator that binds a variable of the parameter's name (the index
     // `k` of `Sum(2k, Limits(k, 1, 3))`) shadows the parameter in its
@@ -9830,8 +9834,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           topic = bindHeldNames(ce, ops[0]) ?? ops[0];
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
         // A stage `f` is bound as the call `f(x)` binds it, so the type
-        // handler types the pipe as that call (`pipeNamedStageType`).
-        const stage = provider;
+        // handler types the pipe as that call (`pipeNamedStageType`). The
+        // names in the arguments of a call stage are bound too
+        // (`bindHeldArguments`): in `(f) ↦ (xs |> Map(f))` the type handler
+        // took the unbound `f` for an undeclared symbol, so the map had the
+        // elements of `xs`.
+        const stage =
+          provider !== ops[1]
+            ? provider
+            : (bindHeldArguments(ce, ops[1]) ?? ops[1]);
         if (topic !== ops[0] || stage !== ops[1])
           return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
