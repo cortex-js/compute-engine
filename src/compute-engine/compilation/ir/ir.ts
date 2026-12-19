@@ -822,6 +822,25 @@ export function regionsOf(i: Instr): Region[] {
   return i.k === 'region' ? i.regions : [];
 }
 
+/** SSA reads at one instruction for code motion. In addition to its
+ *  operands, keep the lengths its results name and the values its child
+ *  regions yield (even an empty arm can return a capture). The caller
+ *  visits child instructions separately. Only argsOf gives call positions
+ *  or the ordered operands of a recipe. */
+export function motionInputs(p: Program, i: Instr): readonly V[] {
+  const args = argsOf(i);
+  if ('out' in i && p.types[i.out].shape.length === 0) return args;
+  let inputs: V[] | undefined;
+  for (const out of outsOf(i)) {
+    const type = p.types[out];
+    if (type.shape.length)
+      for (const v of lengthValues(type)) (inputs ??= args.slice()).push(v);
+  }
+  for (const r of regionsOf(i))
+    for (const v of r.yields) (inputs ??= args.slice()).push(v);
+  return inputs ?? args;
+}
+
 /** Replace each value that `i` reads directly with `f(value)`. */
 export function mapDirectArgs(i: Instr, f: (v: V) => V): void {
   if (i.k === 'if') i.cond = f(i.cond);

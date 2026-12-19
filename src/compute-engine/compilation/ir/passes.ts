@@ -66,6 +66,7 @@ import {
   literalKey,
   mapDirectArgs,
   mapLengths,
+  motionInputs,
   nativeVectorArithmetic,
   outsOf,
   recursiveFunctions,
@@ -1359,10 +1360,6 @@ const invariants = (
     const runs = lo !== undefined && hi !== undefined && lo <= hi;
     const variant = new Set<V>(body.params);
     const inBody = (v: V) => variant.has(v);
-    const reads = (x: Instr) =>
-      argsOf(x).some(inBody) ||
-      outsOf(x).some((o) => lengthValues(p.types[o]).some(inBody)) ||
-      regionsOf(x).some((r) => r.yields.some(inBody));
     let effect = false;
     const moved: Instr[] = [];
     const kept: Instr[] = [];
@@ -1390,7 +1387,7 @@ const invariants = (
     };
     for (const x of body.body) {
       const e = fx.of(x);
-      const free = !some(x, reads);
+      const free = !readsValue(p, x, inBody);
       const risky = some(x, hazard);
       const failing =
         free &&
@@ -2001,13 +1998,7 @@ function siteIndex(p: Program) {
 
 /** Whether an instruction or any of its regions reads one of the values. */
 function readsValue(p: Program, i: Instr, reads: (v: V) => boolean): boolean {
-  return some(
-    i,
-    (x) =>
-      argsOf(x).some(reads) ||
-      outsOf(x).some((v) => lengthValues(p.types[v]).some(reads)) ||
-      regionsOf(x).some((r) => r.yields.some(reads))
-  );
+  return some(i, (x) => motionInputs(p, x).some(reads));
 }
 
 /** One predecessor of the same shape, with a count that decreases by one

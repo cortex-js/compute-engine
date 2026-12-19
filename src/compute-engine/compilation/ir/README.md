@@ -3646,6 +3646,17 @@ slices release it before yielding, including when the pool declines and the
 caller finishes the remaining cells. No preparation code or values are added to
 the public stored result.
 
+Local motion and frame preparation share `motionInputs()` in `ir.ts`.
+It reports operands (including loop bounds, initial values and worker
+windows), the lengths named by result shapes and the yields of immediate
+child regions. A region can yield an outer value without an instruction
+that reads it. Local motion checks these inputs throughout the candidate
+subtree against definitions that must remain in the body. Frame preparation
+walks backwards, marking inputs only after replacing a live recipe by a
+slot read, so the original operands of that recipe need no residual
+definition. Only explicit arguments participate in ordered recipe identity
+and call-site matching. A scalar compile builds no frame graph.
+
 `frame.ts` analyzes the optimized Program after folding, bounded inlining, CSE
 and local loop motion. Each scalar recipe has a mask for sample, frame and
 individual loop indices. Unknown means immovable. Caller-first intersection
