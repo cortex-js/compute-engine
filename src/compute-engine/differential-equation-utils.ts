@@ -1,4 +1,6 @@
 import type { Expression, IComputeEngine } from './global-types.js';
+import { checkDeadline } from '../common/interruptible.js';
+import { applicable } from './function-utils.js';
 import { implicitCompile } from './implicit-compile.js';
 import {
   isFunction,
@@ -261,48 +263,79 @@ function substituteDependentState(
 }
 
 /**
- * The compiled right-hand side `rhs` of an ODE, as a function of the
- * independent variable and of the state of the system, or `undefined` when
- * `rhs` does not compile.
+ * `expr` with a canonical call in place of each call that is not canonical.
+ * The substitution of the state names builds a call with `_fn()`, and a call
+ * of a function with no definition (`y(0)`) built this way is not canonical.
+ * The interpreter requires canonical operands.
+ */
+function canonicalCalls(expr: Expression): Expression {
+  if (!isFunction(expr)) return expr;
+  const ops = expr.ops.map(canonicalCalls);
+  if (!expr.isCanonical) return expr.engine.function(expr.operator, ops);
+  return ops.every((op, i) => op === expr.ops[i])
+    ? expr
+    : expr.engine._fn(expr.operator, ops);
+}
+
+/**
+ * The right-hand side `rhs` of an ODE, as a function of the independent
+ * variable and of the state of the system: compiled when `rhs` compiles,
+ * otherwise evaluated by the interpreter (`ce.jit` is `'off'`, or the
+ * compiler declines `rhs`).
  *
- * `rhs` is compiled as the function literal
+ * `rhs` is the body of the function literal
  * `Function(rhs, independentName, ...stateNames)`. The compiler refuses an
  * input that has no type, and a parameter of a function literal is not an
  * input: so the state names, which nothing declares, and the independent
  * variable, which the caller need not declare, compile on a fresh engine. A
- * value assigned to the independent variable does not replace it in the
- * code, since the parameter binds the name.
+ * value assigned to the independent variable does not replace it, since the
+ * parameter binds the name.
  *
  * The parameters are not canonical, so the binder of the literal binds them.
  *
- * The result is a real number: a value that is not a `number` (a complex
- * value, a boolean, a collection) is `NaN`.
+ * The result is a real number: a value that is not one (a complex value, a
+ * boolean, a collection, an expression with an unknown) is `NaN`.
  */
-function compileRhs(
+function rhsFunction(
   ce: IComputeEngine,
   rhs: Expression,
   independentName: string,
   stateNames: readonly string[]
-): ((x: number, state: readonly number[]) => number) | undefined {
+): (x: number, state: readonly number[]) => number {
   const params = [independentName, ...stateNames].map((name) =>
     ce.symbol(name, { canonical: false })
   );
-  const compiled = implicitCompile(
-    ce,
-    ce.function('Function', [rhs, ...params]),
-    'ndsolve'
+  const literal = ce.function('Function', [rhs, ...params]);
+  const compiled = implicitCompile(ce, literal, 'ndsolve');
+  if (compiled?.success && typeof compiled.run === 'function') {
+    const run = compiled.run as (...args: number[]) => unknown;
+    return (x, state) => {
+      const v = run(x, ...state);
+      return typeof v === 'number' ? v : NaN;
+    };
+  }
+
+  const apply = applicable(
+    ce.function('Function', [canonicalCalls(rhs), ...params])
   );
-  if (!compiled?.success || typeof compiled.run !== 'function')
-    return undefined;
-  const run = compiled.run as (...args: number[]) => unknown;
   return (x, state) => {
-    const v = run(x, ...state);
-    return typeof v === 'number' ? v : NaN;
+    // The solver checks the deadline once every 64 steps, which is too rare
+    // for an interpreted right-hand side.
+    checkDeadline(ce._deadlineFrame);
+    // One numeric application for each sample, so that an effect in the
+    // right-hand side runs once.
+    const v = apply(
+      [x, ...state].map((arg) => ce.number(arg)),
+      { numericApproximation: true }
+    );
+    // Read `re` and `im`, not only number literals: the numeric value of an
+    // integral is a `Measurement`, whose `re` is its value.
+    return v === undefined || v.im !== 0 ? NaN : v.re;
   };
 }
 
 /**
- * The compiled right-hand side and numeric problem data shared by the
+ * The right-hand side and numeric problem data shared by the
  * `NDSolve` (sample-grid) and `NDSolveFunction` (interpolating-function)
  * evaluate paths. `vector` is true for the multi-dependent system form,
  * whose solution values are vectors; scalar forms (first-order and
@@ -362,15 +395,13 @@ function prepareODE(
       );
       if (!rhsInfo || rhsInfo.order !== 1) return undefined;
 
-      const compiledRhs = substituteSystemDependentCalls(
+      const rhs = substituteSystemDependentCalls(
         rhsInfo.rhs,
         names,
         independentName,
         stateNames
       );
-      const compiled = compileRhs(ce, compiledRhs, independentName, stateNames);
-      if (!compiled) return undefined;
-      runs.push(compiled);
+      runs.push(rhsFunction(ce, rhs, independentName, stateNames));
     }
 
     return {
@@ -408,14 +439,15 @@ function prepareODE(
       { length: rhsInfo.order },
       (_, i) => `ndsolve${dependentName}state${i}`
     );
-    const compiledRhs = substituteDependentState(
+    if (stateNames.some((stateName) => equation.has(stateName)))
+      return undefined;
+    const rhs = substituteDependentState(
       rhsInfo.rhs,
       dependentName,
       independentName,
       stateNames
     );
-    const run = compileRhs(ce, compiledRhs, independentName, stateNames);
-    if (!run) return undefined;
+    const run = rhsFunction(ce, rhs, independentName, stateNames);
 
     return {
       f: (x, y) => {
@@ -432,14 +464,14 @@ function prepareODE(
   }
 
   const stateName = `ndsolve${dependentName}state`;
-  const compiledRhs = substituteDependentCall(
+  if (equation.has(stateName)) return undefined;
+  const rhs = substituteDependentCall(
     rhsInfo.rhs,
     dependentName,
     independentName,
     stateName
   );
-  const run = compileRhs(ce, compiledRhs, independentName, [stateName]);
-  if (!run) return undefined;
+  const run = rhsFunction(ce, rhs, independentName, [stateName]);
 
   return {
     f: (x, y) => {

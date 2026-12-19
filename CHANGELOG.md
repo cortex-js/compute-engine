@@ -80,6 +80,16 @@
   result, `function f(v) -> string { let t = v + 1; v }` is no longer reported
   before the run; the call `f(1)` still gives the error.
 
+- **`NDSolve` and `NDSolveFunction` solve an equation that is not compiled**
+  (CE-3226). With `ce.jit = 'off'`, which the engine also sets by itself on a
+  page whose content security policy forbids generated code,
+  `ndSolve(D(a(t), t) == -0.5 * a(t), a, (t, 0, 3), 1, 4)` gave its call back. It
+  now gives the five points that it gives with `'auto'`:
+  `[[0,1],[0.75,0.687…],…,[3,0.223…]]`. An equation that does not compile, such as
+  `D(a(t), t) == integrate(s * t, (s, 0, 1))` or one that calls a function of the
+  host, is now solved too, with either setting. These solutions are slower than
+  compiled ones.
+
 
 ## 0.228.0 _2026-12-18_
 
