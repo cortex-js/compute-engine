@@ -7539,7 +7539,12 @@ function lowerOnce(
       whole?: { points?: boolean },
       sum = makeSum && cause === ARMS_OF_TWO_TYPES
     ): V => {
-      const points = whole?.points === true;
+      const points =
+        whole?.points === true ||
+        (javascript &&
+          cause === ARMS_OF_TWO_TYPES &&
+          isSubLane(type(x).lane, 'real') &&
+          isSubLane(type(y).lane, 'real'));
       // Colours of two spaces: each arm in OKLCh, a colour that can be of
       // either space at run time (`IRType.mixed`, `lower-colors.ts`). Two
       // colours of one space of which one is `mixed` (a colour input, held
@@ -7632,9 +7637,9 @@ function lowerOnce(
       }
       // Flat lists of reals or integers of two lengths: one constant length
       // is a stated length; otherwise the length of the arm taken is a
-      // result too, before the list (README, "Lists"). With `points` (a
-      // list local written whole, `wholeLocal()`), lists of points of one
-      // stated length too. JavaScript also joins flat boolean masks.
+      // result too, before the list (README, "Lists"). For a whole list local
+      // or a JavaScript result, lists of points of one stated width
+      // can carry the outer length too. JavaScript also joins flat boolean masks.
       const [n, m] = [type(x).shape, type(y).shape];
       const lane =
         tx.lane === 'held' && ty.lane === 'held'
@@ -7777,7 +7782,44 @@ function lowerOnce(
     if (want) {
       if (a.result === undefined || c.result === undefined)
         decline(node, 'an arm with no value');
-      result = join(a.result, c.result, ARMS_OF_TWO_TYPES);
+      // A written Missing can stand for a point of NaNs only where no
+      // reader can observe its width (as for a partial Which). Lower both
+      // arms first so shadowed names and effects follow the usual rules.
+      const pointArm = (region: Region, v: V, other: V, i: number): V => {
+        if (
+          !javascript ||
+          makeSum ||
+          !isFunction(node, 'If') ||
+          node.nops !== 3 ||
+          !Number.isNaN(constant(v)) ||
+          tuples.get(other) !== 0
+        )
+          return v;
+        const x = node.ops[i];
+        const field = isFunction(x, 'Block') && x.nops === 1 ? x.ops[0] : x;
+        const t = type(other);
+        const [width] = t.shape;
+        if (
+          !isSymbol(field, 'Missing') ||
+          t.shape.length !== 1 ||
+          typeof width !== 'number' ||
+          !isSubLane(t.lane, 'real') ||
+          !nanForAbsent(node)
+        )
+          return v;
+        if (bodies.size === 0) nanAccepted.add(node);
+        return b.reopen(region, () =>
+          keep(
+            other,
+            b.list(Array<V>(width).fill(v), { lane: 'real', shape: [width] })
+          )
+        );
+      };
+      result = join(
+        pointArm(a.region, a.result, c.result, 1),
+        pointArm(c.region, c.result, a.result, 2),
+        ARMS_OF_TWO_TYPES
+      );
     }
     b.emit({ k: 'if', outs, cond, then: a.region, else: c.region });
     changed.forEach((x, j) => (x.v = joined[j]));
@@ -8707,7 +8749,9 @@ function lowerOnce(
           : [ot];
       // A string key in a dictionary of integers returns an integer or
       // the absence marker, even if At has the static type number.
-      if (b.defs.get(v)?.op === 'dict.integer') return nan(v);
+      const source = b.defs.get(v)?.op;
+      if (source === 'dict.integer' || source === 'lookup.integer')
+        return nan(v);
       if (kinds.some((k) => typesOverlap(k, 'imaginary')))
         decline(
           node,

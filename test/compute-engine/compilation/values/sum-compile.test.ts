@@ -532,3 +532,33 @@ describe('number fields of closed constructor patterns', () => {
     );
   });
 });
+
+describe('optional numeric points in JavaScript', () => {
+  const ce = engine(`
+    function hit(x: real) {
+      if x < 0 { missing } else { (x, 0, 1) if x < 2 else missing }
+    }
+  `);
+  ce.jit = 'off';
+
+  test.each([false, true])('both missing arms, folding %s', (constantFold) => {
+    for (const x of [-1, 1, 3]) {
+      const call = ce.box(['hit', x]);
+      const result = compile(call, { fallback: false, constantFold }).run!({});
+      if (x === 1) expect(result).toEqual([1, 0, 1]);
+      else {
+        expect(call.evaluate().symbol).toBe('Missing');
+        expect(result).toEqual([NaN, NaN, NaN]);
+      }
+    }
+  });
+
+  test('a reader cannot observe the width of an absent point', () => {
+    expect(() =>
+      compile(ce.box(['Length', ['hit', -1]]), {
+        fallback: false,
+        constantFold: false,
+      })
+    ).toThrow();
+  });
+});

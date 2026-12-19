@@ -1164,3 +1164,92 @@ account for nine in five. These groups can overlap through callees.
 No first decline reports an unsupported boxed value or a list of
 declared records. Six function-value declines remain in five programs,
 all leaves.
+
+## Numeric point results and computed keys, December 19
+
+At `4e6f22450` we compared all 26 programs before and after the
+dictionary change above and two changes to numeric points. We used
+the box lock, three children, Node 26.13.0, default precision, the
+same pinned calls and substitutions, and no timing passes. The loads
+on 18 cores at acquisition were 4.5/12.1/10.1 and 29.2/17.6/12.3.
+
+| 733 selected calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 293 | 297 |
+| Closed declines | 440 | 436 |
+| Ordinary matches | 233 | 237 |
+| Typed compilations | 118 | 120 |
+
+All 789 rows kept their ordinals, hashes, signatures and call edges.
+Both runs matched 690 historical pins. The call count for chemistry's
+`channel` varied from 1,902 to 1,892. The same seven calls were flagged.
+The two `lcg` calls now throw on both sides after CE-3500. The 35
+call-entry checks agreed, with two stateful and 16 other uncompared
+calls. Automatic execution passed 1,595 checks and the interpreter
+passed 1,594 (CE-3226). All 26 whole programs still declined.
+
+### Four gains in four programs
+
+Every new closed call ran without fallback or free symbols, with
+folding disabled and enabled. The same checks passed for the two new
+typed functions with the benchmark signatures and the pinned inputs.
+
+- `codeLengths` in compression and codecs, call 113, returned all
+  13 symbol and depth pairs in order. The typed function also agreed
+  with the interpreter and an independent walk on seven trees of
+  1 to 23 leaves at starting depths 0, 1 and 5.
+- `rayTriangle` in computational geometry, call 1, gave
+  `(1, 0.25, 0.25)`. A separate miss gave a point of three NaNs.
+  The typed input alias `V3` still declines.
+- `molarMass` and `fromRoman` repeated the dictionary results above.
+  Only `fromRoman` adds a typed dictionary result.
+
+During review, a missing string lookup inside a list threw on
+normalization when read at a variable index. The zero-based and
+one-based accessors now share the rule that an absent element stays
+absent. Tests cover a list literal and a map, including negative indices.
+
+### What “arms of two types” covers
+
+Two of the 11 calls now compile. A recursive match can choose between
+lists of points with different counts because each point has the same
+width. A function returning a point or an explicit `missing` can use
+NaN coordinates when the caller cannot observe the width of the miss.
+
+Five of the nine remaining diagnostics come from selecting an element
+inside `ListJoin`. In chemistry, `balance`, `massDefect` and
+`reactionSum` reach `allSpecies`. Joining two species with the same
+atom keys succeeded in isolation. Changing just the atom key from
+hydrogen to oxygen made the nested dictionaries disagree on layout.
+In `ibwt` and `isolate`, the untyped empty accumulator starts as
+integers and later receives strings or pairs.
+
+The other four need different proofs. A list of NaNs in
+`twoColouring` would still be present. A probe admitting the missing
+string arm in `combine` reached a potentially out-of-range string read.
+`circleFrom` returns a nested tuple and `kraus` chooses between lists
+of matrices. Neither has the fixed-width point layout used here.
+
+Direct edges between declines fell from 213 to 210 (153 callers,
+129 callees, 283 leaves). Including nested calls, 254 fell to 251
+(159 callers, 153 callees, 277 leaves). Of 206 diagnostic suffixes,
+40 span programs. Stores outside numeric object fields account for
+10 calls in three programs. String conversion and loops writing a list
+whose elements must be known at compile time each account for nine in
+five. `simpleGraph` remains closed and uncompared. Six function-value
+declines remain in five programs, all leaves. No first diagnostic
+reports an unsupported boxed value or a list of declared records.
+
+### Repeat after the application update
+
+Commit `31a21a9dc` changed 18 application files in another session.
+We repeated both runs on that revision under one lock (starting load
+32.8/20.4/14.7). The fourth `sortBy` call no longer exists. We reran
+text and data on both sides with call 1 under the lock (6.5/11.3/12.1).
+This and a changed `child` hash left 688 historical pins. All 789
+rows matched within the new pair on ordinal, hash, signature and
+edges. Only the `channel` count varied (1,885 to 1,846). The table,
+four gains, typed proofs, flags, whole-program results and edge
+counts above held. There are now 205 diagnostic suffixes, 40 shared
+across programs. A potentially out-of-range index also accounts for
+nine calls across six programs.

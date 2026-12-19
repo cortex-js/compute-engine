@@ -2,8 +2,8 @@
  * The lowering of records (README, "Records"; CE-1652, step 2): a value
  * whose fields each have a settled shape, made by the constructor of a
  * named tuple type, or by a `Tuple` or a `List` literal whose elements are
- * not of one lane. A record is read at a constant position only (`Field`,
- * `At` of a constant index). No run-time test of a type is emitted
+ * not of one lane. A dictionary with a common scalar type also supports
+ * a run-time string key. No run-time test of a type is emitted
  * (`docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time").
  */
 
@@ -48,6 +48,7 @@ import { readVariantField } from './lower-variants.js';
 import { arrayCells } from './lower-arrays.js';
 import { inputType, tupleAxis, tupleOrInputType } from './lower-functions.js';
 import {
+  dictionaryLane,
   elementIndex,
   isRecord,
   isSubType,
@@ -977,12 +978,14 @@ export function recordLowering(
     // position.
     if (t.head === 'Dictionary') {
       const key = b.constants.get(i);
-      if (typeof key !== 'string')
-        decline(
-          e,
-          '`At` of a dictionary at an index that is not a constant key'
-        );
-      return named(e, r, key);
+      if (typeof key === 'string') return named(e, r, key);
+      const lane = dictionaryLane(t);
+      if (lane && type(i).lane === 'string' && !type(i).shape.length)
+        return b.op('lookup.' + lane, [r, i], scalarType(lane));
+      decline(
+        e,
+        '`At` of a dictionary at an index that is not a constant key'
+      );
     }
     const k = elementIndex(t.fields!.length, cx.constant(i));
     if (k === undefined)

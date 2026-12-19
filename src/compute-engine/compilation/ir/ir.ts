@@ -980,6 +980,31 @@ export function isRecord(t: FieldType): boolean {
   return t.lane === 'record' && t.shape.length === 0;
 }
 
+/** A computed key can select any field. Do not carry a field's constant,
+ *  tuple mark or other evidence through a run-time choice. */
+export function dictionaryLane(
+  t: FieldType
+): 'integer' | 'real' | 'string' | undefined {
+  if (
+    !isRecord(t) ||
+    t.head !== 'Dictionary' ||
+    !t.fields?.length ||
+    t.nominal !== undefined ||
+    t.fields.some(
+      (f) =>
+        f.shape.length ||
+        f.opaque ||
+        f.engine !== undefined ||
+        f.functions !== undefined
+    )
+  )
+    return undefined;
+  if (t.fields.every((f) => f.lane === 'string')) return 'string';
+  if (t.fields.every((f) => f.lane === 'integer')) return 'integer';
+  if (t.fields.every((f) => isSubLane(f.lane, 'real'))) return 'real';
+  return undefined;
+}
+
 /** A value of the lane `a` is read as is where `b` is read. A real read
  *  as a complex is converted (`widensTo`): the two have other
  *  representations. */

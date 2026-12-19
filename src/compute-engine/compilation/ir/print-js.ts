@@ -399,6 +399,9 @@ export const JS: Syntax = deepFreeze({
     'chars.at': '_SYS.arrays.characterAt($0, $1)',
     'obj.integerDictionary': '$0._field($1)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
+    'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.string': { text: '_lookup($0, $1, undefined)', helpers: ['_lookup'] },
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
     'obj.store.array': '_SYS.arrays.storeArrayField($0, $1, $2)',
@@ -839,6 +842,10 @@ export const JS: Syntax = deepFreeze({
     // significant first; 0 of no digit.
     _fromdigits:
       'const _fromdigits = (l, b) => { let r = 0; for (const d of l) r = r * b + d; return r; };',
+    // Only own keys belong to a dictionary. An absent index must not
+    // select a field named "undefined".
+    _lookup:
+      'const _lookup = (d, k, missing) => k !== undefined && Object.hasOwn(d, k) ? d[k] : missing;',
     // `AssertPresent`: the interpreter's value is the error
     // `expected-present`.
     _present:

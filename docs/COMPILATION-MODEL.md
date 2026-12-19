@@ -5562,6 +5562,17 @@ so a chain of equality comparisons with a list still declines. A scalar
 condition can select between flat boolean masks of different lengths,
 including an empty mask. The selected length travels with the mask.
 
+On JavaScript, a conditional or a pattern match can select between
+lists of numeric points of different counts. Both arms must agree on
+the number of coordinates. The result carries the selected count,
+including through a recursive call.
+
+In a function that returns a numeric point or an explicit `Missing`,
+JavaScript can represent the missing arm of an `If` by a point of
+NaNs when no reader can observe its width or test for absence. This
+uses the same check as a partial `Which`. A list of NaNs would be
+present, so this rule does not extend to a list or `Missing`.
+
 On JavaScript, a pure two-argument comparator can sort a list of
 numeric tuples. It receives the two tuples, so it can order distances
 by the first coordinate and break ties with the second. A scalar
@@ -5918,12 +5929,15 @@ On JavaScript a dictionary literal is a record (`compilation/ir/README.md`,
 "Records"): its values are the fields and its keys the field names.
 `d.a` and `d["a"]` read the field `a`. `Length(d)` gives the number of
 keys and `Keys(d)` their list in dictionary order. Both evaluate the
-dictionary once. A missing key, an index that is not a constant key
-(`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
+dictionary once. A run-time string key can select a field of a nonempty
+dictionary literal whose values are all strings or all machine integers
+and reals. Only own keys count. An absent key gives `undefined` for strings
+or `NaN` for numbers. A missing constant key, a numeric index (`d[1]`),
+arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its
 field (Tycho's `figureStyled`, CE-1920). `{->}` has no pass. With a
 `break` or a `continue` in the body, or in a `parallel for`, the loop
-uses the ordinary list of strings and a run-time key cannot select a field.
+uses the ordinary list of strings and the run-time key rule above.
 A number read from a dictionary in this way, given to a
 parameter of type `any`, keeps its lane, as a boolean does, so `v is real`,
 `v is string` and `v is boolean` are decided; `v is integer` of a real declines. A string in a list literal
@@ -6236,7 +6250,10 @@ decline. A field needs a settled type to be constructed or extracted.
 Supported fields include real, integer, boolean, string, declared sums and
 flat lists of these. For example, a real value can initialize a `number`
 field, but projecting an arbitrary `number` field as a real declines because
-the host could supply a complex number. Generic applications require
+the host could supply a complex number. A pattern in a program with
+no entry parameters and no host calls can read a scalar `number` field
+as real. Each constructor in that program already checks that its
+operand fits the real lane. Generic applications require
 supported concrete scalar arguments. A result combining a declared sum
 with complex values that require normalization declines.
 

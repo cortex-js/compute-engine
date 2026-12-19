@@ -16,6 +16,7 @@ import {
   treeCell,
   fitsHeldCell,
   elementType,
+  dictionaryLane,
   elementIndex,
   isRecord,
   isSubLane,
@@ -333,6 +334,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           )
             fail('invalid object field access');
           return;
+        }
+        if (i.op.startsWith('lookup.')) {
+          const lane = dictionaryLane(type(i.args[0]));
+          if (!lane || !isSubLane(lane, type(i.out).lane))
+            fail('dictionary fields do not fit the lookup result');
         }
         // The field at a constant index of a record: the type of that
         // field. A field whose first-axis length is carried is read with

@@ -9,13 +9,13 @@
  * a `Comprehension` are lazy there, read through `ListFrom`.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 type Value = number | boolean | Value[];
@@ -441,27 +441,23 @@ describe('CE-1471: a recursive call of a declared list or point result', () => {
         )
       )
     ).toMatch(/a list or tuple result of no stated type/);
-    // A list of points of two lengths in the arms of a `Which`.
-    expect(
-      failure(() =>
-        compileTo(
-          {
-            decl: { k: 'real', F: '(real) -> list<tuple<real, real>>' },
-            fns: F(
-              which(
-                ['LessEqual', 'j', 0],
-                ['List', ['Tuple', 0, 0]],
-                ['Join', ['List', ['Tuple', 'j', 'j']], prev]
-              )
-            ),
-            json: ['F', 'k'],
-            options,
-            at,
-          },
-          'javascript'
-        )
-      )
-    ).toMatch(/arms of two types/);
+  });
+
+  test.each([false, true])('recursive point lists, folding %s', (constantFold) => {
+    const prev = ['F', ['Subtract', 'j', 1]];
+    const body = which(
+      ['LessEqual', 'j', 0],
+      ['List', ['Tuple', 0, 0]],
+      ['Join', ['List', ['Tuple', 'j', 'j']], prev]
+    );
+    for (const k of [0, 3])
+      check({
+        decl: { k: 'real', F: '(real) -> list<tuple<real, real>>' },
+        fns: { F: fn(body, 'j') },
+        json: ['F', 'k'],
+        options: { inputs: { k: 'real' }, constantFold },
+        at: { k },
+      });
   });
 });
 

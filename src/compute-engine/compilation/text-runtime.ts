@@ -27,6 +27,15 @@ function condition(s: string): string {
   return toWellFormedString(s.normalize());
 }
 
+/** An in-range element can be a missing dictionary lookup. */
+function textElement(
+  l: readonly (string | undefined)[],
+  k: number
+): string | undefined {
+  const x = l[k];
+  return x === undefined ? x : condition(x);
+}
+
 /** The Unicode White_Space set of `Trim` (`UNICODE_WHITESPACE_CHARACTER` of
  *  `library/core.ts`), as a test of one character. */
 const WHITESPACE =
@@ -305,17 +314,14 @@ export const TEXT_HELPERS = {
     condition(l.map(condition).join(sep)),
   /** The element of a list of strings at `k` from 0 (`text.elem`, in range
    *  where the lowering puts it), conditioned (CE-1556). */
-  tel: (l: readonly string[], k: number): string | undefined => {
-    const x = l[k];
-    return x === undefined ? x : condition(x);
-  },
+  tel: textElement,
   /** `At(l, i)` of a list of strings: from 1, from the end when negative,
    *  conditioned; `undefined` for an index that is 0, not an integer or out
    *  of range (the interpreter's `Missing`). */
-  tat: (l: readonly string[], i: number): string | undefined => {
+  tat: (l: readonly (string | undefined)[], i: number): string | undefined => {
     const k = i > 0 ? i - 1 : l.length + i;
     return Number.isInteger(i) && i !== 0 && k >= 0 && k < l.length
-      ? condition(l[k])
+      ? textElement(l, k)
       : undefined;
   },
 };
