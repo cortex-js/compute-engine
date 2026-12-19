@@ -37,6 +37,21 @@
   record whose field `x` is `NaN`. A dictionary at a parameter of a scalar type,
   such as `number`, is refused in the same way.
 
+- **Epsil: `epsil check` reports a variable of the wrong type in a case of a
+  `match`** (CE-3453). In
+  `function f(k: string) -> integer { match k { "a" => 1; _ => k } }`, the
+  result `k` gave no diagnostic, and the call `f("b")` failed. The check now
+  reports `k`, as it does in a branch of an `if`. It also reports a declaration
+  in a case, such as `_ => { let x: integer = k; x }`.
+
+- **Epsil: `epsil check` does not report a parameter without a type because
+  another branch uses it as a number** (CE-3453). The function
+  `f(v, kind: string) -> string = if kind == "num" { String(v + 1) } else { v }`
+  gave an error at the result `v`, although `f("z", "str")` gives `"z"`. It now
+  gives no error, and neither does an element of such a parameter (`v[1]`). As a
+  result, `function f(v) -> string { let t = v + 1; v }` is no longer reported
+  before the run; the call `f(1)` still gives the error.
+
 
 ## 0.228.0 _2026-12-18_
 
