@@ -868,3 +868,99 @@ as statements and returned the size. After pushing 4 and 2 and
 exercising the helpers, both heaps agreed with the interpreter on
 size and every cell after each operation. These probes earn no gains.
 The original root calls still need a result convention for `Nothing`.
+
+## Direct procedures on live objects after 0c0255e83
+
+The earlier heap probes needed a wrapper to put the procedure call
+in statement position. A JavaScript function literal ending in such
+a call already returns `NaN` for `Nothing`. A direct user procedure
+call with an engine object among its arguments can use the same
+convention when the call is the entire expression. The compiler still
+checks the body before lowering it as a statement. This exception does
+not extend to a host call, a dispatched method, a standalone loop or
+a procedure used as a list element.
+
+### How we checked mutations
+
+We saved the fields at the selected invocation, including a copy of
+every mutable array, and again immediately after the procedure ran.
+A separate interpreter replay had to give `Nothing` and the original
+post-call state. Each JavaScript replay used a fresh copy, no fallback
+and no free symbols. Compiling had to leave the copy unchanged. Running
+had to give `Number.isNaN(result)` and the interpreter's final fields,
+with folding both off and on. We also calculated the expected changes
+from the initial fields and arguments independently.
+
+| Program | Call and invocation | Check on the selected input |
+| --- | --- | --- |
+| Data structures | `heapPush` 55 | The size rises from 54 to 55 and cell 55 receives 809. |
+| Data structures | `siftUp` 55 | Cell 55 already satisfies the heap order. No cell changes. |
+| Data structures | `siftDown` 41 | Starting at the root changes six cells. |
+| Data structures | `unlink` 1 and `linkFront` 1 | Each operation on slot 2 changes one predecessor and one successor. |
+| Data structures | `addAt` 65 | Subtracting 9 at position 64 changes only the last Fenwick cell. |
+| Data structures | `setValue` 10 | Setting position 55 to 31 changes one leaf. Recomputing all minima confirms the ancestors. |
+| Graph algorithms | `heapPush` 305 | Inserting key 1/7 and item 22 changes three key and item pairs. The size rises from 34 to 35. |
+| Graph algorithms | `heapSwap` 101 | Slots 1 and 8 exchange both keys and items. |
+| Monkey interpreter | `advance` 1,185 | The position moves from 23 to 24. The tokens and errors stay unchanged. |
+
+The selected `siftUp` needed no swaps. In a separate probe with cells
+[2, 4, 6, 1], sifting from position 4 gave [1, 2, 6, 4]. An update at
+position 1 in an eight-element Fenwick tree and a new minimum at
+position 7 in an eight-element segment tree each changed four cells.
+Both folding settings agreed with the interpreter. Compiling a push
+onto an empty heap left it empty. Running the same code twice inserted
+two entries.
+
+### Paired census
+
+We ran two pairs under the box lock on all 26 unchanged programs, with
+Node 26.13.0, default precision, three children, the same pins and
+substitutions, and no timing passes. The first pair at `0c0255e83`
+started at loads 25.0/22.1/17.8 and 10.7/17.3/16.5 on 18 cores.
+It went from 273 to 283 closed compilations. The snapshot helper had
+no support for the parser's list of tokens, so that run proved only
+nine new results. The second pair at `292ea868f` saved the parser's
+immutable lists and ran under one lock starting at 4.8/10.0/13.8.
+The intervening list changes already compiled `cooFromDense` with
+a matching result. The table isolates the procedure change.
+
+| 733 selected calls | Updated baseline | Direct procedures |
+| --- | ---: | ---: |
+| Closed compilations | 274 | 284 |
+| Closed declines | 459 | 449 |
+| Ordinary matches | 230 | 230 |
+| Separate call-entry matches | 22 | 32 |
+| Other uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 114 | 114 |
+
+All 789 selections including check helpers agreed on invocation,
+argument hash, signature and both callee sets. There were 690 historical
+pins. Only `channel` varied in call count (1,911 and 1,920 in the first
+pair, 1,847 and 1,928 in the second). Results, logs and all 26
+whole-program declines agreed. Automatic execution passed 1,595 checks
+and the interpreter passed 1,594 (CE-3226). No success was lost. The
+four generator flags (CE-3234, also CE-3500 for the two `lcg` calls),
+`floorKey` and `subPoint` did not change. No typed gain follows from
+compiling a call with an existing object.
+
+### Joint opportunities
+
+| Declining calls only | Updated baseline | Direct procedures |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 231 / 163 / 143 | 219 / 158 / 137 |
+| All edges / callers / callees | 276 / 170 / 169 | 261 / 165 / 162 |
+| No declining callee, selected / all | 296 / 289 | 291 / 284 |
+| Distinct suffixes / shared by programs | 222 / 34 | 196 / 35 |
+
+Of the 30 original procedure declines, ten now compile and 17 reach
+another limit. Three still ask for `Nothing` without a direct object
+argument. Among the 17, the three deque procedures reach the lazy
+comprehension in `grow`, which also replaces the ring array.
+`unite` and `add` need object fields containing arrays of ranged
+integers. `train` reads and replaces lists of real numbers.
+`skipSpace` and `expect` both reach membership in a list of strings.
+
+Across the corpus, nine declines in five programs now report an
+effectful comprehension. Nine in two programs report a store outside
+a numeric object field. These are different stores, including a trie
+list, a cache dictionary and Monkey's stack state.

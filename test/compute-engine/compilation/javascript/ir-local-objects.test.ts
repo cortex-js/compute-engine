@@ -93,6 +93,13 @@ describe('Direct engine object operands', () => {
   engine.jit = 'off';
   const program = executeEpsil(engine, `
     type Queue = object{size: integer, items: array<number>}
+    function put(x: number, q: Queue, alias: Queue) {
+      q.size = q.size + 1
+      alias.items[alias.size] = x
+    }
+    function unused(n: integer) -> nothing { let x = n }
+    function contents(q: Queue) { (q.size, q.items[1], q.items[2]) }
+    function emptyQueue() { Queue(size: 0, items: arrayFrom([0, 0], "number")) }
     function takeOne(q: Queue, alias: Queue) {
       let n = q.size
       q.items[n] = q.items[n] + 1
@@ -112,6 +119,37 @@ describe('Direct engine object operands', () => {
     let q1 = Queue(size: 2, items: arrayFrom([3, 5], "number"))
     let q2 = Queue(size: 2, items: arrayFrom([3, 5], "number"))
   `);
+
+  test.each([false, true])('direct procedures with folding %s', (constantFold) => {
+    const fresh = () => engine.function('emptyQueue', []).evaluate();
+    const q = fresh();
+    const reference = fresh();
+    const put = (x: typeof q) => engine.function('put', [engine.number(7), x, x]);
+    const options = { fallback: false, constantFold };
+    const code = compile(put(q), options);
+    const state = (x: typeof q) =>
+      engine.function('contents', [x]).evaluate().json;
+    expect(state(q)).toEqual(['Tuple', 0, 0, 0]);
+    for (const size of [1, 2]) {
+      expect(put(reference).evaluate().isSame(engine.Nothing)).toBe(true);
+      expect(code.run!({})).toBeNaN();
+      expect(state(q)).toEqual(state(reference));
+      expect(state(q)).toEqual(['Tuple', size, 7, size === 1 ? 0 : 7]);
+    }
+    expect(() => compile(engine.function('List', [put(q)]), options))
+      .toThrow(/whose value Nothing is read/);
+    expect(() => compile(engine.function('unused', [engine.One]), options))
+      .toThrow(/whose value Nothing is read/);
+  });
+
+  test('a declared procedure that returns a number still declines', () => {
+    const invalid = executeEpsil(engine, 'function wrong(q: Queue) -> nothing { q.size }');
+    expect(invalid.diagnostics.some((d) => d.code === 'incompatible-type')).toBe(true);
+    const call = engine.function('wrong', [engine.expr('q1').evaluate()]);
+    expect(() => compile(call, { fallback: false })).toThrow(
+      /whose value is not Nothing/
+    );
+  });
 
   test.each([false, true])('shared fields with folding %s', (constantFold) => {
     expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);

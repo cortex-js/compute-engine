@@ -3535,16 +3535,20 @@ function lowerOnce(
     }
     if (user !== undefined || fns.recursive(e)) {
       if (user !== undefined) reachBody(user.literal.ops[0]);
-      // A function whose declared result is `nothing` (`draw(...args) ->
-      // nothing`): its value is read only where a call of a function of
-      // the host of that result is (`nothingPlace()`); its body is lowered
-      // as a statement (`define()` of `lower-functions.ts`; CE-1652,
-      // step 5).
+      // A direct JavaScript call on a live object can run for its
+      // effects. As for a root function literal, define() checks the
+      // procedure body and returns NaN for Nothing. No enclosing
+      // expression can consume that sentinel.
       const nothing =
         user !== undefined
           ? fns.declaresNothing(e, user)
           : fns.recursiveNothing(e);
-      if (nothing && want && !nothingPlace(e))
+      if (
+        nothing &&
+        want &&
+        !nothingPlace(e) &&
+        !(javascript && e === root && e.ops.some(isObject))
+      )
         decline(
           e,
           `a call of \`${e.operator}\`, whose value Nothing is read`,
