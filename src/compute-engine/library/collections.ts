@@ -14908,10 +14908,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     eq: (a: Expression, b: Expression) => {
       // `b` may be an unevaluated set-valued expression (`Intersection(…)`,
       // `Union(…)`, a symbol assigned a set…): decline so `eq()` in
-      // compare.ts can evaluate both sides and re-consult. A value whose
-      // type cannot be a set is definitively unequal.
+      // compare.ts can evaluate both sides and re-consult. A lazy view over
+      // a source declared `collection` (`Filter(d, p)`, typed
+      // `collection<integer>`) is a set when the source holds a set
+      // (`producesSet()`). Another value is definitively unequal.
       if (a.operator !== b.operator)
-        return b.type.matches('set<any>') ? undefined : false;
+        return b.type.matches('set<any>') || producesSet(b) ? undefined : false;
       if (!isFunction(a) || !isFunction(b)) return false;
       // Two sets with different trees are two values only when each element
       // is a number or a string literal. A progression with an ellipsis is

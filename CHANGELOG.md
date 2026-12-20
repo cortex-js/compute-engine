@@ -178,6 +178,15 @@
 
 ### Resolved Issues
 
+- **A filter of a set compares as a set when the set is in a variable
+  declared `collection`** (CE-3581). With `let d: collection = set(1, 6)`,
+  `filter(d, x => x > 3) == set(6)` gave `False`, and
+  `filter(d, x => x > 3) == [6]` gave `True`. The type of the filter,
+  `collection<integer>`, does not say that the value is a set, and the
+  comparison read the kind from the type only. The comparison now reads the
+  kind from the value that the source holds: the first comparison gives
+  `True` and the second gives `False`.
+
 - **A pattern for the opposite of a value matches `-2y` and `-3`**
   (CE-3555). The canonical form of `-2y` is `Multiply(-2, y)` and `-3` is a
   number, with no `Negate`, so `ce.parse('-2y').match(['Negate', '_a'])`
