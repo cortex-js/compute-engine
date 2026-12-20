@@ -497,6 +497,29 @@ describe('CE-3449: A VARIABLE DECLARED AGAIN BY A LATER PROGRAM', () => {
     expect(second.value.json).toEqual(['List', 1, 2]);
   });
 
+  test.each(['x', 'q'])(
+    'CE-3605: reading a nested local %s first still captures the outer x',
+    (local) => {
+      const ce = new ComputeEngine();
+      const first = executeEpsil(
+        ce,
+        `let x = 3
+function g() {
+  if true { let ${local} = 2
+    ${local} }
+  x
+}
+g()`
+      );
+      expect(first.diagnostics).toEqual([]);
+      expect(first.value.json).toBe(3);
+      const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+      expect(second.diagnostics).toEqual([]);
+      expect(second.value.json).toEqual(['List', 1, 2]);
+      expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    }
+  );
+
   test('a local constant of the same name does not stop the derivation', () => {
     const ce = new ComputeEngine();
     executeEpsil(

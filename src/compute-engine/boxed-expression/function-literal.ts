@@ -3,6 +3,7 @@ import type {
   Expression,
   FunctionInterface,
   Scope,
+  SymbolInterface,
 } from '../global-types.js';
 import type {
   EffectSet,
@@ -522,6 +523,44 @@ export function copyListReceivingParameter(from: object, to: object): void {
  */
 const FUNCTION_LITERAL_CAPTURES = new WeakSet<Expression>();
 
+/** Walk a shared literal once in operand order. Collect symbol occurrences
+ * for callers that filter them after seeing all the nested scopes. A
+ * dictionary can hold a declaration's initializer (CE-3549). A numeric
+ * store cannot contain any names and reading its operands materializes it. */
+function walkCaptureNodes(
+  root: Expression,
+  onFunction: (e: Expression & FunctionInterface) => void,
+  options?: {
+    symbols: (Expression & SymbolInterface)[];
+    skipDeclarationTargets?: boolean;
+  }
+): void {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (seen.has(e)) return;
+    if (isSymbol(e)) {
+      if (options) {
+        seen.add(e);
+        options.symbols.push(e);
+      }
+      return;
+    }
+    if (isDictionary(e)) {
+      seen.add(e);
+      for (const v of e.values) visit(v);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
+    seen.add(e);
+    onFunction(e);
+    const start =
+      options?.skipDeclarationTargets && e.operator === 'Declare' ? 1 : 0;
+    const ops = e.ops;
+    for (let i = start; i < ops.length; i++) visit(ops[i]);
+  };
+  visit(root);
+}
+
 /**
  * Record the occurrences of `body`, the body of a canonical function
  * literal, that read a symbol from outside the literal
@@ -533,31 +572,18 @@ const FUNCTION_LITERAL_CAPTURES = new WeakSet<Expression>();
  */
 export function markFunctionLiteralCaptures(body: Expression): void {
   const bound = new Set<object>();
-  const seen = new Set<Expression>();
-  const occurrences: Expression[] = [];
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    seen.add(e);
-    if (isSymbol(e)) {
-      occurrences.push(e);
-      return;
-    }
-    // The value of a local with no stated type (`Declare(a, {value: x})`),
-    // as in `capturedSymbols()`.
-    if (isDictionary(e)) {
-      for (const v of e.values) visit(v);
-      return;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    const scope = e.isScoped ? e.localScope : undefined;
-    // The bindings of a block are not bound here: a local of a block is
-    // read in the activation of its run.
-    if (scope !== undefined && e.operator !== 'Block')
-      for (const b of scope.bindings.values())
-        if ('value' in b) bound.add(b.value);
-    for (const op of e.ops) visit(op);
-  };
-  visit(body);
+  const occurrences: (Expression & SymbolInterface)[] = [];
+  walkCaptureNodes(
+    body,
+    (e) => {
+      const scope = e.isScoped ? e.localScope : undefined;
+      // A local of a block is read in the activation of its run.
+      if (scope !== undefined && e.operator !== 'Block')
+        for (const b of scope.bindings.values())
+          if ('value' in b) bound.add(b.value);
+    },
+    { symbols: occurrences }
+  );
   for (const op of occurrences) {
     const def = op.valueDefinition;
     if (def !== undefined) {
@@ -1278,52 +1304,44 @@ export function capturedSymbols(
   if (!isFunction(literal, 'Function')) return result;
   const body = literal.ops[0];
   const bodyScope = body.isScoped ? body.localScope : undefined;
-  const occurrences = new Map<string, Expression>();
+  const occurrences: (Expression & SymbolInterface)[] = [];
   const nested = new Set<object>();
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    seen.add(e);
-    if (isSymbol(e)) {
-      if (!occurrences.has(e.symbol)) occurrences.set(e.symbol, e);
-      return;
-    }
-    // The value of a local with no stated type is in a dictionary of
-    // attributes (`Declare(a, {value: x})` for `let a = x`): the body reads
-    // `x` there (CE-3549).
-    if (isDictionary(e)) {
-      for (const v of e.values) visit(v);
-      return;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    if (e !== body && e.isScoped && e.localScope !== undefined)
-      for (const b of e.localScope.bindings.values())
-        if ('value' in b) nested.add(b.value);
-    // A declaration target is not a read. In `let x = x + 1` the first
-    // read of x is the outer binding in the initializer.
-    for (let i = e.operator === 'Declare' ? 1 : 0; i < e.nops; i++)
-      visit(e.ops[i]);
-  };
-  visit(body);
-  for (const [name, occurrence] of occurrences) {
+  walkCaptureNodes(
+    body,
+    (e) => {
+      if (e !== body && e.isScoped && e.localScope !== undefined)
+        for (const b of e.localScope.bindings.values())
+          if ('value' in b) nested.add(b.value);
+    },
+    // In `let x = x + 1` the first read is the outer x in the initializer.
+    { symbols: occurrences, skipDeclarationTargets: true }
+  );
+  // A nested local can occur before a read of the outer name (CE-3605).
+  // As in calledDefinitions(), only the first eligible read claims a name.
+  const names = new Set<string>();
+  for (const occurrence of occurrences) {
+    const name = occurrence.symbol;
+    if (names.has(name)) continue;
     const def = occurrence.valueDefinition;
-    // A free name of the body: a call reads it in the scope that the
-    // literal is written in.
     if (def === undefined) {
-      if ((occurrence as { _isFreeName?: boolean })._isFreeName === true)
-        result.push({ name, occurrence });
-      continue;
+      if ((occurrence as { _isFreeName?: boolean })._isFreeName !== true)
+        continue;
+    } else {
+      if (def.isConstant || (def._blockLocal === true && !def._programVariable))
+        continue;
+      if (isFunctionLiteralParameter(def) || nested.has(def)) continue;
+      const own = bodyScope?.bindings.get(name);
+      // A valueless binding inferred for an unresolved call head can
+      // acquire a definition outside the body later.
+      if (
+        own !== undefined &&
+        'value' in own &&
+        own.value === def &&
+        (!def.inferredType || def.value !== undefined)
+      )
+        continue;
     }
-    if (def.isConstant || (def._blockLocal === true && !def._programVariable))
-      continue;
-    if (isFunctionLiteralParameter(def) || nested.has(def)) continue;
-    const own = bodyScope?.bindings.get(name);
-    if (own !== undefined && 'value' in own && own.value === def) {
-      // A binding of the body scope is captured only when it is the
-      // valueless binding that the body scope declared for a call head with
-      // no definition (`makeCanonicalFunctionCore()`).
-      if (!def.inferredType || def.value !== undefined) continue;
-    }
+    names.add(name);
     result.push({ name, occurrence });
   }
   CAPTURED_SYMBOLS.set(literal, result);
@@ -1370,31 +1388,13 @@ function calledDefinitions(literal: Expression): readonly CapturedSymbol[] {
   if (!isFunction(literal, 'Function')) return result;
   const body = literal.ops[0];
   const local = new Set<object>();
-  for (const b of (body.isScoped
-    ? body.localScope
-    : undefined
-  )?.bindings.values() ?? [])
-    local.add('value' in b ? b.value : b.operator);
   const calls: Expression[] = [];
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    // A call in the value of a local with no stated type
-    // (`Declare(a, {value: g()})`), as in `capturedSymbols()`.
-    if (isDictionary(e)) {
-      seen.add(e);
-      for (const v of e.values) visit(v);
-      return;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    seen.add(e);
-    if (e !== body && e.isScoped && e.localScope !== undefined)
+  walkCaptureNodes(body, (e) => {
+    if (e.isScoped && e.localScope !== undefined)
       for (const b of e.localScope.bindings.values())
         local.add('value' in b ? b.value : b.operator);
     calls.push(e);
-    for (const op of e.ops) visit(op);
-  };
-  visit(body);
+  });
   // The first call of each name that passes the filters: a call of a local
   // `g` of a nested scope does not hide a call of the outer `g`.
   const names = new Set<string>();
@@ -1448,7 +1448,7 @@ function calleeTypeNow(call: Expression, name: string): BoxedType | undefined {
 /** A binding that a call of a function literal reads for a captured symbol,
  * with its type when the type of the definition was inferred. A free name
  * of the body has no definition: the entry then has no `binding`, and the binding is found by name from `literal` when the entry
- * is read (`capturedTypeWidenings()`). An entry with `call` is a call of
+ * is read (`capturedTypeWidening()`). An entry with `call` is a call of
  * the body whose head is bound to a definition outside the literal
  * (`calledDefinitions()`), with the type of that definition: it has no
  * `binding`, and the definition is found from the call node when the entry
@@ -1488,50 +1488,24 @@ export function noteDefinitionCapturedTypes(
   const bindings: Array<CapturedTypeEntry> = [];
   // Computed once for this record, from the types of now.
   let cells: Set<object | string> | undefined;
-  for (const entry of capturedSymbols(literal)) {
-    const own = entry.occurrence.valueDefinition;
-    // A free name of the body: its type is the type of the occurrence, read
-    // in the environment of the unit, and the binding is found by name when
-    // the record is read.
-    if (own === undefined) {
-      let type = entry.occurrence.type;
-      if (type.isUnknown) {
-        cells ??= numberCellBindings(literal);
-        if (cells.has(entry.name)) type = literal.engine.type('number');
-      }
-      bindings.push([undefined, type, entry.name, literal] as const);
-      continue;
-    }
-    const copy = own.inferredType && own.value === undefined;
-    const outer = copy ? outerBindingOf(literal, entry.name) : undefined;
-    if (copy && outer === undefined) {
-      // A call head of the body that has no outer binding yet: the type
-      // is the type of the occurrence (rule 4 of the binding units), and
-      // the binding is the one that a later declaration or assignment of
-      // the name makes, found by name when the record is read.
-      let type = entry.occurrence.type;
-      if (type.isUnknown) {
-        cells ??= numberCellBindings(literal);
-        if (cells.has(own)) type = literal.engine.type('number');
-      }
-      bindings.push([undefined, type, entry.name, literal] as const);
-      continue;
-    }
-    const binding = copy ? (outer ?? own) : own;
-    if (binding === undefined) continue;
-    // The type of a list literal reads an element that is a free symbol of
-    // type `unknown` as a number cell (`[-x, y]` is typed `vector<2>`), but
-    // it does not infer the symbol (`narrowFreeSymbolCells()`,
-    // `canonical-utils.ts`). So the type of the definition relied on a
-    // number there, and `number` is recorded: a later string value of `y`
-    // makes the type outdated. A recorded `unknown` would admit it.
-    let type = binding.type;
+  for (const { name, occurrence } of capturedSymbols(literal)) {
+    const own = occurrence.valueDefinition;
+    const binding =
+      own?.inferredType && own.value === undefined
+        ? outerBindingOf(literal, name)
+        : own;
+    // A free name or an unresolved call head gets its type from the
+    // occurrence now and its binding by name at the time of the call.
+    let type = binding?.type ?? occurrence.type;
     if (type.isUnknown) {
+      // A list such as [-x, y] can rely on y being a number without
+      // narrowing y. Match a free name by spelling and a binding by identity.
       cells ??= numberCellBindings(literal);
-      if (cells.has(own) || cells.has(binding))
+      if (cells.has(own ?? name) || (binding && cells.has(binding)))
         type = literal.engine.type('number');
     }
-    bindings.push([binding, type, entry.name] as const);
+    if (binding) bindings.push([binding, type, name]);
+    else bindings.push([undefined, type, name, literal]);
   }
   // A call of a definition outside the literal: the type of the body read
   // the type of that definition (its signature), and a later declaration of
@@ -1567,18 +1541,7 @@ export function noteDefinitionCapturedTypes(
 function numberCellBindings(literal: Expression): Set<object | string> {
   const out = new Set<object | string>();
   if (!isFunction(literal, 'Function')) return out;
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    // The value of a local with no stated type (`Declare(a, {value: [y]})`),
-    // as in `capturedSymbols()`.
-    if (isDictionary(e)) {
-      seen.add(e);
-      for (const v of e.values) visit(v);
-      return;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    seen.add(e);
+  walkCaptureNodes(literal, (e) => {
     if (e.operator === 'List' && listReadsNumberCells(e))
       for (const op of e.ops) {
         const def = isSymbol(op) ? op.valueDefinition : undefined;
@@ -1591,9 +1554,7 @@ function numberCellBindings(literal: Expression): Set<object | string> {
         )
           out.add(op.symbol);
       }
-    for (const op of e.ops) visit(op);
-  };
-  visit(literal);
+  });
   return out;
 }
 
@@ -1638,21 +1599,8 @@ export function capturedTypesWidened(def: object): boolean {
 export function capturedTypeWidening(
   def: object
 ): { name: string; before: BoxedType; now: BoxedType } | undefined {
-  return capturedTypeWidenings(def)[0];
-}
-
-/**
- * Every captured symbol of the literal of the definition `def` whose binding
- * has a type now that is not a subtype of its type when the type of `def`
- * was inferred, in the order of the record. `capturedTypeWidening()` gives
- * the first one.
- */
-export function capturedTypeWidenings(
-  def: object
-): Array<{ name: string; before: BoxedType; now: BoxedType }> {
   const snapshot = DEFINITION_CAPTURED_TYPES.get(def);
-  if (snapshot === undefined) return [];
-  const out: Array<{ name: string; before: BoxedType; now: BoxedType }> = [];
+  if (snapshot === undefined) return undefined;
   for (const [recorded, before, name, literal, call] of snapshot) {
     if (call !== undefined) {
       const now = calleeTypeNow(call, name);
@@ -1662,7 +1610,7 @@ export function capturedTypeWidenings(
         !now.isUnknown &&
         !isSubtype(now.type, before.type)
       )
-        out.push({ name, before, now });
+        return { name, before, now };
       continue;
     }
     const binding =
@@ -1683,12 +1631,12 @@ export function capturedTypeWidenings(
         !value.isUnknown &&
         !isSubtype(value.type, before.type)
       )
-        out.push({ name, before, now: value });
+        return { name, before, now: value };
       continue;
     }
-    if (!isSubtype(now.type, before.type)) out.push({ name, before, now });
+    if (!isSubtype(now.type, before.type)) return { name, before, now };
   }
-  return out;
+  return undefined;
 }
 
 /**

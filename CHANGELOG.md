@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **A local variable can share a name with a captured variable** (CE-3605).
+  If a function reads the local first, a later cell that changes the outer
+  variable's type now updates the function's result type too.
+
 - **A function that copies a variable into a local follows a replacement
   constant** (CE-3595). After `let x = 3` and `function g() { let a = x; a }`, a
   later `const x = [1, 2]` lets a list variable accept `g()`. With a subsequent
