@@ -62,6 +62,14 @@
 
 ### Resolved Issues
 
+- **The name of an operator equals itself** (CE-3818). In Epsil,
+  `head(Hold(2 + 3 * 4)) == Hold` is now `true`; it was `false`, although
+  `===` gave `true`. `Equal` asked the equality handler of the operator also
+  for its name, and that handler compares calls only. The same defect made
+  `["Equal", "List", "List"]`, and the same with `Set`, `Tuple` and
+  `Interval`, give `False`, and `["Equal", "Measurement", "Measurement"]`
+  overflowed the stack.
+
 - **`NIntegrate`, `NLimit` and `ND` read the formula that `Evaluate` gives**
   (CE-3806). With `F = exp(-t)` assigned after the call was written (as in an
   Epsil program), `nIntegrate(evaluate(F), 0, 1)` now gives

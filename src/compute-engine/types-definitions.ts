@@ -1422,6 +1422,9 @@ export type OperatorDefinition = Partial<BaseDefinition> &
     /**
      * Custom equality handler.
      *
+     * `a` is a call of this operator. The handler is not called for the
+     * symbol that names the operator (`Hold` in `Hold = Hold`).
+     *
      * `prover` indicates the tier of the caller: `false` for the cheap
      * arithmetic tier (`eq()` / `.isEqual()`), `true` for the prover tier
      * (`eqIdentical()` / `.isIdenticallyEqual()`), and `undefined` when the

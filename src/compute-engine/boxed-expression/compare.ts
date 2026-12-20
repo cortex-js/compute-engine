@@ -1201,11 +1201,18 @@ function eqImpl(
   // We want to give a chance to the eq handler of the functions first.
   // The tier is passed to the handler: a handler that does prover-tier work
   // (e.g. relation equivalence) declines when `prover` is false.
-  if (a.operatorDefinition?.eq) {
+  // A handler compares a call of its operator. A symbol that names the
+  // operator (`Hold`) has the same definition, but it is not a call, so the
+  // handler is not asked: the symbol branch below decides `Hold = Hold`.
+  if (isFunction(a) && a.operatorDefinition?.eq) {
     const cmp = a.operatorDefinition.eq(a, a.engine.expr(inputB), prover);
     if (cmp !== undefined) return cmp;
   }
-  if (typeof inputB !== 'number' && inputB.operatorDefinition?.eq) {
+  if (
+    typeof inputB !== 'number' &&
+    isFunction(inputB) &&
+    inputB.operatorDefinition?.eq
+  ) {
     const cmp = inputB.operatorDefinition.eq(inputB, a, prover);
     if (cmp !== undefined) return cmp;
   }
@@ -1292,10 +1299,14 @@ function eqImpl(
   // to both be function expressions.
   //
   if (isFunction(a) || isFunction(b)) {
-    // If the function has a special handler for equality, use it
-    let cmp = a.operatorDefinition?.eq?.(a, b, prover);
+    // If the function has a special handler for equality, use it. Only the
+    // handler of a call is asked: a symbol that names an operator is not a
+    // call of it.
+    let cmp = isFunction(a)
+      ? a.operatorDefinition?.eq?.(a, b, prover)
+      : undefined;
     if (cmp !== undefined) return cmp;
-    cmp = b.operatorDefinition?.eq?.(b, a, prover);
+    cmp = isFunction(b) ? b.operatorDefinition?.eq?.(b, a, prover) : undefined;
     if (cmp !== undefined) return cmp;
 
     // If the expressions are structurally identical, they are equal — EXCEPT
@@ -2117,7 +2128,7 @@ function cmpWithTolerance(
     // If the function has a special handler for equality, use it. Only a
     // definite `true` means equal; `false` (definitely not equal) and
     // `undefined` (unknown) fall through to the numeric comparison below.
-    const cmp = a.operatorDefinition?.eq?.(a, b);
+    const cmp = isFunction(a) ? a.operatorDefinition?.eq?.(a, b) : undefined;
     if (cmp === true) return '=';
 
     // Against a zero, the sign of `a` is read first, as for the operands in
