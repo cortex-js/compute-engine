@@ -22,6 +22,10 @@
 
 ### Resolved Issues
 
+- **A document whose value rows call each other in a circle, two calls in
+  each row, is prepared in milliseconds again** (CE-3679). With ten such
+  rows, the preparation took about 10 seconds in 0.230.0, and with eleven
+  rows it did not end in 89 seconds. The rows get the same errors as before.
 - **Taking, dropping or reversing the elements of a function mapped over a
   dictionary is an error, as it is for the dictionary** (CE-3631). With
   `let d = {a: 1, b: 6, e: 8}`, `take(map((e) => e, d), 1)` gave `[]`. Now

@@ -2705,6 +2705,46 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
       }
     });
 
+    test('a cycle of value rows with two calls in each row is prepared in milliseconds (CE-3679)', () => {
+      // `T(i) = R1(i)` and `Rk = [R(k+1)(T), R(k+2)(T), T]`: while no row is
+      // walked or settled, whether a row reads another is computed once, not
+      // again for each caller, so the time does not grow exponentially with
+      // n. Each n takes a few milliseconds; the time bound is a hang guard
+      // (CODING-STYLEGUIDE.md).
+      for (const n of [9, 11]) {
+        const defs: Defs = { T: [['i'], ['R1', 'i']] };
+        for (let k = 1; k <= n; k++) {
+          const calls: Json[] = [];
+          if (k + 1 <= n) calls.push(['R' + (k + 1), 'T']);
+          if (k + 2 <= n) calls.push(['R' + (k + 2), 'T']);
+          defs['R' + k] = [[], ['List', ...calls, 'T']];
+        }
+        const start = performance.now();
+        const revision = prepare(defs);
+        const elapsed = performance.now() - start;
+        try {
+          // Every row ends with a cycle or a dependency error: one row, `R9`,
+          // holds the cycle error, and each other row a dependency on it.
+          const kinds = [...revision.rowErrors].map(([id, error]) => {
+            const json = JSON.stringify(error.json);
+            if (json.startsWith(`["Error","'Value initialization cycle: `))
+              return id + ': cycle';
+            return json ===
+              `["Error",["ErrorCode","'invalid-document-dependency'","'R9'"]]`
+              ? 'dependency'
+              : id + ': ' + json;
+          });
+          expect(kinds.filter((kind) => kind !== 'dependency')).toEqual([
+            'R9: cycle',
+          ]);
+          expect(kinds.length).toBe(n + 1);
+          expect(elapsed).toBeLessThan(30_000);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
     test('a row `Apply` that holds no function is read as a call of the library operator', () => {
       const expected = { errors: '[]', value: '6' };
       expect(
