@@ -1,0 +1,1254 @@
+// Probability distributions and Monte Carlo simulation
+//
+// A simulation notebook as an operations researcher would keep it: the
+// distributions of the library checked against scipy.stats and against the
+// regularized gamma and beta functions, exact confidence intervals and
+// p-values built from their quantiles, a reproducible random number
+// generator (SplitMix64 seeding a Park-Miller "minimal standard" stream,
+// kept in mutable objects), random variates by inverse transform, rejection,
+// Box-Muller, Vose's alias method, Fisher-Yates and Floyd's sampling, each
+// checked by a chi-square or a Kolmogorov-Smirnov statistic; Monte Carlo
+// integration with standard errors, importance sampling of a rare event and
+// antithetic variates; Markov chains (stationary distribution, hitting
+// times, the gambler's ruin, a Metropolis sampler); the bootstrap and a
+// permutation test; M/M/1 and M/M/2 queues by discrete-event simulation
+// against the Erlang formulas; and maximum-likelihood fits.
+//
+// The library draws (`random`, `randomSample`, ...) are reproducible inside
+// `withRandomSeed`, but their n-th draw is a hash of the seed that another
+// program cannot replay. The simulations therefore use their own generator,
+// and a separate Python script re-implements it, so that every simulated
+// number below is compared with the number that numpy and scipy.stats
+// compute from the same draws. The library draws appear only in
+// checks that hold for every sample. Descriptive statistics and the
+// classical tests are in `statistics.epsil`.
+//
+// Inspiration: Law, "Simulation Modeling and Analysis" (event lists,
+// queues); Ross, "Simulation" (inverse transform, rejection, variance
+// reduction); Vose (1991) for the alias method; Park and Miller (1988) for
+// the minimal standard generator; Vigna's SplitMix64.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// Relative tolerance, for values that span many orders of magnitude
+function checkRel(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) / N(expected) - 1) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// Element by element, with an absolute tolerance
+function checkAll(
+  name: string,
+  actual: list,
+  expected: list,
+  tol = 1e-9,
+) scope console {
+  if length(actual) == length(expected)
+      and isTrue(max(abs(N(actual) - N(expected))) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. A reproducible generator
+// ---------------------------------------------------------------------------
+
+// SplitMix64 (Vigna): a 64-bit counter scrambled by two multiply-xorshift
+// rounds. Integers are exact, so arithmetic modulo 2^64 is `%`.
+const M64 = 2^64
+type SplitMix = object{state: integer}
+
+function next64(g: SplitMix) state -> integer {
+  g.state = (g.state + 0x9E3779B97F4A7C15) % M64
+  let z = g.state
+  z = bitXor(z, bitShiftRight(z, 30)) * 0xBF58476D1CE4E5B9 % M64
+  z = bitXor(z, bitShiftRight(z, 27)) * 0x94D049BB133111EB % M64
+  bitXor(z, bitShiftRight(z, 31))
+}
+
+// The published outputs for the seed 1234567 (Rosetta Code, "Pseudo-random
+// numbers/Splitmix64"; the Python script gives the same)
+let sm = SplitMix(state: 1234567)
+check(
+  "SplitMix64 first outputs",
+  [next64(sm) for k in 1..5],
+  [
+    6457827717110365317, 3203168211198807973, 9817491932198370423,
+    4593380528125082431, 16408922859458223821,
+  ],
+)
+
+// The Park-Miller "minimal standard" generator x' = 16807 x mod (2^31 - 1).
+// Their paper gives x_10000 = 1043618065 from x_0 = 1 as the test of an
+// implementation.
+const MINSTD = 2^31 - 1
+let x = 1
+for k in 1..10000 { x = 16807 * x % MINSTD }
+check("Park-Miller x_10000", x, 1043618065)
+
+// A stream: one Lehmer state, seeded by SplitMix64 so that nearby seeds give
+// unrelated streams, and a count of the draws. Every function that draws
+// changes the stream in place: `uniform` declares the `state` effect, and the
+// functions that call it inherit it.
+type Stream = object{state: integer, draws: integer}
+
+function newStream(seed: integer) -> Stream {
+  let s = SplitMix(state: seed)
+  Stream(state: 1 + next64(s) % (MINSTD - 1), draws: 0)
+}
+
+/// A uniform number in (0, 1); the Lehmer state is never 0
+function uniform(g: Stream) state -> real {
+  g.state = 16807 * g.state % MINSTD
+  g.draws = g.draws + 1
+  N(g.state / MINSTD)
+}
+
+let g0 = newStream(2026)
+check("stream seed", g0.state, 385940)
+checkAll(
+  "first uniforms",
+  [uniform(g0) for k in 1..3],
+  [0.020508951982720267, 0.6939559735795278, 0.31804795112369955],
+  1e-15,
+)
+check("draw count", g0.draws, 3)
+
+// The effects are part of the type of a function. A function with no
+// specifier has the effects of its body, so `twoDraws` is a `state` function
+// too; a function declared `pure` that called `uniform` would be refused.
+function twoDraws(g: Stream) { (uniform(g), uniform(g)) }
+function logDensity(x: real) pure -> real { -x^2 / 2 - ln(2 * pi) / 2 }
+check(
+  "uniform has the state effect",
+  Subtype(type(uniform), "(Stream) state -> real"),
+  true,
+)
+check(
+  "uniform is not pure",
+  Subtype(type(uniform), "(Stream) pure -> real"),
+  false,
+)
+check("inferred effect", Subtype(type(twoDraws), "(Stream) pure -> any"), false)
+check(
+  "pure is a subtype of random",
+  Subtype(type(logDensity), "(real) random -> real"),
+  true,
+)
+
+// The library generator: reproducible inside `withRandomSeed`, and only
+// checks that hold for every sample are made on it.
+// workaround: `[random(1..6) for k in 1..n]` is a lazy list, which draws
+// when it is read: after the seed frame of `withRandomSeed` has ended, so two
+// runs with the same seed give two different lists. A loop that appends
+// draws inside the frame, and so does `listFrom` of the comprehension.
+function dice(n: integer) random -> list<integer> {
+  let out = []
+  for k in 1..n { out = [...out, random(1..6)] }
+  out
+}
+let rolls = withRandomSeed(42, dice(600))
+check("library dice replay", withRandomSeed(42, dice(600)), rolls)
+check("library dice range", all(rolls, r => 1 <= r and r <= 6), true)
+// 600 rolls: the mean is 7/2 with a standard error of sqrt(35/12/600)
+checkNear("library dice mean", mean(rolls), 7 / 2, 6 * sqrt(35 / 12 / 600))
+let pick = withRandomSeed(7, randomSample(1..20, 5))
+check("randomSample draws without replacement", length(unique(pick)), 5)
+check(
+  "randomSample stays in the population",
+  all(pick, v => 1 <= v and v <= 20),
+  true,
+)
+check(
+  "randomShuffle is a permutation",
+  sort(withRandomSeed(3, randomShuffle(1..10))),
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+)
+
+// ---------------------------------------------------------------------------
+// 2. The distributions of the library
+// ---------------------------------------------------------------------------
+
+// For each distribution: the density (or mass) at 2, the cdf at 0.7 and at
+// 2, the 0.9 quantile, the mean and the variance. Expected: scipy.stats
+// (norm(1, 2), uniform(-1, 4), expon(scale=2/3), gamma(2.5, scale=2),
+// beta(2, 5), chi2(3), t(4), f(3, 7), binom(12, 0.3), poisson(3.5),
+// geom(0.25, loc=-1), nbinom(3, 0.4), hypergeom(20, 8, 6)). The cdf of a
+// discrete distribution at 0.7 is its cdf at 0 (scipy gives NaN for the
+// hypergeometric one; it is P(X = 0) = C(12, 6)/C(20, 6)).
+let table = [
+  (
+    "normal",
+    normalDistribution(1, 2),
+    [
+      0.17603266338214976, 0.4403823076297575, 0.6914624612740131,
+      3.5631031310892007, 1, 4,
+    ],
+  ),
+  ("uniform", uniformDistribution(-1, 3), [0.25, 0.425, 0.75, 2.6, 1, 4 / 3]),
+  (
+    "exponential",
+    exponentialDistribution(1.5),
+    [
+      0.07468060255179593,
+      0.6500622508888447,
+      0.950212931632136,
+      1.5350567286626973,
+      2 / 3,
+      4 / 9,
+    ],
+  ),
+  (
+    "gamma",
+    gammaDistribution(2.5, 2),
+    [
+      0.1383691658068649, 0.01703132481196757, 0.15085496391539038,
+      9.236356899781121, 5, 10,
+    ],
+  ),
+  (
+    "beta",
+    betaDistribution(2, 5),
+    [0, 0.989065, 1, 0.5103163065514917, 2 / 7, 0.025510204081632654],
+  ),
+  (
+    "chi-square",
+    chiSquareDistribution(3),
+    [
+      0.2075537487102974, 0.12679605093604587, 0.42759329552912023,
+      6.251388631170322, 3, 6,
+    ],
+  ),
+  (
+    "Student t",
+    studentTDistribution(4),
+    [
+      0.06629126073623882, 0.7387499172032749, 0.9419417382415922,
+      1.533206274058944, 0, 2,
+    ],
+  ),
+  (
+    "F",
+    fRatioDistribution(3, 7),
+    [
+      0.1463569502018979, 0.4187503210944129, 0.7973063575133491,
+      3.0740719939090035, 1.4, 3.4844444444444442,
+    ],
+  ),
+  (
+    "binomial",
+    binomialDistribution(12, 0.3),
+    [
+      0.1677902979060001, 0.013841287201000013, 0.2528153478549998, 6, 3.6,
+      2.52,
+    ],
+  ),
+  (
+    "Poisson",
+    poissonDistribution(3.5),
+    [0.18495897346170082, 0.0301973834223185, 0.3208471988621341, 6, 3.5, 3.5],
+  ),
+  (
+    "geometric",
+    geometricDistribution(0.25),
+    [0.140625, 0.25, 0.578125, 8, 3, 12],
+  ),
+  (
+    "negative binomial",
+    negativeBinomialDistribution(3, 0.4),
+    [0.13824, 0.064, 0.31744, 9, 4.5, 11.25],
+  ),
+  (
+    "hypergeometric",
+    hypergeometricDistribution(6, 8, 20),
+    [
+      0.35758513931888547,
+      binomial(12, 6) / binomial(20, 6),
+      0.544891640866873,
+      4,
+      2.4,
+      1.0610526315789475,
+    ],
+  ),
+]
+for (name, d, want) in table {
+  let got =
+    [pdf(d, 2), cdf(d, 0.7), cdf(d, 2), quantile(d, 0.9), mean(d), variance(d)]
+  checkAll("{name} distribution", got, want, 1e-12)
+}
+
+// Exact values: with exact parameters the mass functions are rational
+check(
+  "binomial mass",
+  pdf(binomialDistribution(12, 3 / 10), 4),
+  binomial(12, 4) * (3 / 10)^4 * (7 / 10)^8,
+)
+check(
+  "hypergeometric mass",
+  pdf(hypergeometricDistribution(6, 8, 20), 2),
+  binomial(8, 2) * binomial(12, 4) / binomial(20, 6),
+)
+check(
+  "negative binomial mass",
+  pdf(negativeBinomialDistribution(3, 2 / 5), 4),
+  binomial(6, 4) * (2 / 5)^3 * (3 / 5)^4,
+)
+check("geometric cdf", cdf(geometricDistribution(1 / 4), 5), 1 - (3 / 4)^6)
+// A mass function sums to 1 over its support
+check(
+  "binomial sums to 1",
+  sum([pdf(binomialDistribution(12, 3 / 10), k) for k in 0..12]),
+  1,
+)
+check(
+  "hypergeometric sums to 1",
+  sum([pdf(hypergeometricDistribution(6, 8, 20), k) for k in 0..6]),
+  1,
+)
+
+// A density integrates to 1
+for d in [
+  gammaDistribution(2.5, 2),
+  betaDistribution(2, 5),
+  chiSquareDistribution(3),
+  fRatioDistribution(3, 7),
+] {
+  checkNear("{d} integrates to 1", nIntegrate(x => pdf(d, x), 0, oo), 1, 1e-8)
+}
+checkNear(
+  "t density integrates to 1",
+  nIntegrate(x => pdf(studentTDistribution(4), x), -oo, oo),
+  1,
+  1e-8,
+)
+
+// The cdfs are the regularized incomplete gamma and beta functions
+// (Abramowitz and Stegun 26.4.19, 26.5.27, 26.6.2, 26.7.1).
+let x1 = 1.7
+checkNear(
+  "gamma cdf",
+  cdf(gammaDistribution(2.5, 2), x1),
+  1 - gammaRegularized(2.5, x1 / 2),
+  1e-15,
+)
+checkNear(
+  "chi-square cdf",
+  cdf(chiSquareDistribution(3), x1),
+  1 - gammaRegularized(1.5, x1 / 2),
+  1e-15,
+)
+checkNear(
+  "Poisson cdf",
+  cdf(poissonDistribution(3.5), 4),
+  gammaRegularized(5, 3.5),
+  1e-15,
+)
+checkNear(
+  "beta cdf",
+  cdf(betaDistribution(2, 5), 0.3),
+  betaRegularized(0.3, 2, 5),
+  1e-15,
+)
+checkNear(
+  "binomial cdf",
+  cdf(binomialDistribution(12, 0.3), 4),
+  betaRegularized(0.7, 8, 5),
+  1e-15,
+)
+checkNear(
+  "negative binomial cdf",
+  cdf(negativeBinomialDistribution(3, 0.4), 4),
+  betaRegularized(0.4, 3, 5),
+  1e-15,
+)
+checkNear(
+  "t cdf",
+  cdf(studentTDistribution(4), x1),
+  1 - betaRegularized(4 / (4 + x1^2), 2, 1 / 2) / 2,
+  1e-15,
+)
+checkNear(
+  "F cdf",
+  cdf(fRatioDistribution(3, 7), x1),
+  betaRegularized(3 * x1 / (3 * x1 + 7), 3 / 2, 7 / 2),
+  1e-15,
+)
+// The normal distribution through the error function and its inverse
+checkNear(
+  "normal cdf by erf",
+  cdf(normalDistribution(1, 2), x1),
+  (1 + erf((x1 - 1) / (2 * sqrt(2)))) / 2,
+  1e-15,
+)
+checkNear(
+  "normal quantile by erfInv",
+  quantile(normalDistribution(1, 2), 0.9),
+  1 + 2 * sqrt(2) * erfInv(2 * 0.9 - 1),
+  1e-15,
+)
+// A quantile inverts its cdf
+check(
+  "exponential median",
+  quantile(exponentialDistribution(2), 1 / 2),
+  ln(2) / 2,
+)
+
+// Confidence intervals and p-values from these quantiles. 7 successes in 40
+// trials: the Clopper-Pearson 95% interval is made of two beta quantiles;
+// scipy.stats.binomtest(7, 40).proportion_ci(method="exact").
+let ciLow = quantile(betaDistribution(7, 34), 0.025)
+let ciHigh = quantile(betaDistribution(8, 33), 0.975)
+checkAll(
+  "Clopper-Pearson interval", [ciLow, ciHigh],
+  [0.0733827293520852, 0.32779013336158574], 1e-12,
+)
+// The one-sided exact test of p = 0.3: binomtest(7, 40, 0.3, alternative="less")
+checkNear(
+  "exact binomial p-value",
+  cdf(binomialDistribution(40, 0.3), 7),
+  0.05528288715374277,
+  1e-14,
+)
+// 12 events: the Garwood interval of a Poisson rate, from chi-square quantiles
+let garwood = [
+  quantile(chiSquareDistribution(24), 0.025) / 2,
+  quantile(chiSquareDistribution(26), 0.975) / 2,
+]
+checkAll(
+  "Garwood interval", garwood, [6.200575108722217, 20.961585048176943], 1e-12,
+)
+// P(X >= 12) for a Poisson count of mean 6: poisson(6).sf(11)
+checkNear(
+  "Poisson upper tail",
+  1 - cdf(poissonDistribution(6), 11),
+  0.020091963539444768,
+  1e-14,
+)
+
+// ---------------------------------------------------------------------------
+// 3. Random variates
+// ---------------------------------------------------------------------------
+
+/// Inverse transform: F(x) = 1 - e^(-rate x), and 1 - U is uniform too
+function exponential(g: Stream, rate: real) -> real { -ln(uniform(g)) / rate }
+
+/// Box-Muller: two uniforms give two independent standard normals
+function boxMuller(g: Stream) -> tuple<real, real> {
+  let r = sqrt(-2 * ln(uniform(g)))
+  let theta = 2 * pi * uniform(g)
+  (r * cos(theta), r * sin(theta))
+}
+
+function normals(g: Stream, n: integer) -> list<real> {
+  let out = []
+  for k in 1..n / 2 {
+    let (a, b) = boxMuller(g)
+    out = [...out, a, b]
+  }
+  out
+}
+
+/// The Kolmogorov-Smirnov statistic of a sample against a cdf
+function ksStatistic(xs: list<real>, F) -> real {
+  let s = sort(xs)
+  let n = length(s)
+  let d = 0
+  for i in 1..n {
+    let f = F(s[i])
+    d = max(d, i / n - f, f - (i - 1) / n)
+  }
+  d
+}
+// The 1% critical value of the statistic for a large sample is 1.628 / sqrt(n)
+function ksCritical(n: integer) -> real { 1.628 / sqrt(n) }
+
+let gExp = newStream(11)
+let expo = [exponential(gExp, 1.5) for k in 1..400]
+let ksExp = ksStatistic(expo, x => cdf(exponentialDistribution(1.5), x))
+// scipy.stats.kstest(expo, expon(scale=1/1.5).cdf).statistic
+checkNear("exponential KS statistic", ksExp, 0.043981026611980556, 1e-12)
+check("exponential KS passes", ksExp < ksCritical(400), true)
+checkNear("exponential sample mean", mean(expo), 0.6579170657112471, 1e-12)
+
+let gNorm = newStream(12)
+let zs = normals(gNorm, 400)
+let ksNorm = ksStatistic(zs, x => cdf(normalDistribution(0, 1), x))
+checkNear("Box-Muller KS statistic", ksNorm, 0.057764981023261774, 1e-12)
+check("Box-Muller KS passes", ksNorm < ksCritical(400), true)
+// scipy.stats.skew and kurtosis(fisher=False): both are population moments
+checkNear("normal skewness", skewness(zs), 0.12454802776330337, 1e-12)
+checkNear("normal kurtosis", kurtosis(zs), 2.992047867959335, 1e-12)
+// ... and within three standard errors of 0 and 3: sqrt(6/n), sqrt(24/n)
+check(
+  "normal moments",
+  abs(skewness(zs)) < 3 * sqrt(6 / 400)
+    and abs(kurtosis(zs) - 3) < 3 * sqrt(24 / 400),
+  true,
+)
+
+// Rejection sampling of Beta(2, 5) under the constant envelope M = f(1/5),
+// the maximum of the density 30 x (1 - x)^4
+function betaRejection(g: Stream, n: integer) {
+  let M = pdf(betaDistribution(2, 5), 1 / 5)
+  let accepted = []
+  let trials = 0
+  while length(accepted) < n {
+    trials = trials + 1
+    let x = uniform(g)
+    if uniform(g) * M <= pdf(betaDistribution(2, 5), x) {
+      accepted = [...accepted, x]
+    }
+  }
+  {sample: accepted, trials}
+}
+check("envelope constant", pdf(betaDistribution(2, 5), 1 / 5), 1536 / 625)
+let rej = betaRejection(newStream(13), 300)
+check("rejection trials", rej.trials, 712)
+// The acceptance rate estimates 1/M = 625/1536
+checkNear(
+  "acceptance rate",
+  300 / rej.trials,
+  625 / 1536,
+  3 * sqrt(625 / 1536 * (1 - 625 / 1536) / rej.trials),
+)
+let ksBeta = ksStatistic(rej.sample, x => cdf(betaDistribution(2, 5), x))
+checkNear("rejection KS statistic", ksBeta, 0.03581807285749006, 1e-12)
+
+// Vose's alias method: a table of n columns, each split between itself and
+// one alias, built with exact rationals so that the table reproduces the
+// probabilities exactly.
+type alias aliasTable = record{prob: list<number>, alias: list<integer>}
+
+function buildAlias(p: list<number>) -> aliasTable {
+  let n = length(p)
+  let scaled = p * n
+  let small = [i for i in 1..n if scaled[i] < 1]
+  let large = [i for i in 1..n if scaled[i] >= 1]
+  let prob = [0 for i in 1..n]
+  let alias = [i for i in 1..n]
+  while not isEmpty(small) and not isEmpty(large) {
+    let l = last(small)
+    let h = last(large)
+    small = most(small)
+    large = most(large)
+    prob[l] = scaled[l]
+    alias[l] = h
+    scaled[h] = scaled[h] + scaled[l] - 1
+    if scaled[h] < 1 { small = [...small, h] } else { large = [...large, h] }
+  }
+  for i in [...small, ...large] { prob[i] = 1 }
+  {prob, alias}
+}
+
+function aliasDraw(g: Stream, t: aliasTable) -> integer {
+  let i = floor(uniform(g) * length(t.prob)) + 1
+  i if uniform(g) < t.prob[i] else t.alias[i]
+}
+
+// A loaded die
+const die = [1 / 10, 1 / 5, 3 / 10, 3 / 20, 3 / 20, 1 / 10]
+let tab = buildAlias(die)
+check(
+  "alias table",
+  (tab.prob, tab.alias),
+  ([3 / 5, 1, 4 / 5, 9 / 10, 9 / 10, 3 / 5], [3, 2, 2, 3, 3, 3]),
+)
+// Column j gives face i with probability prob[j] (j = i) or 1 - prob[j]
+// (alias[j] = i), each column with probability 1/n
+function faceProbability(t: aliasTable, i: integer) {
+  let n = length(t.prob)
+  (t.prob[i] + sum([1 - t.prob[j] for j in 1..n if t.alias[j] == i])) / n
+}
+check("alias table is exact", [faceProbability(tab, i) for i in 1..6], die)
+
+// 1200 rolls counted in a dictionary keyed by the face
+let gAlias = newStream(14)
+let faceCounts: dictionary<integer> = {}
+for k in 1..1200 {
+  let face = "{aliasDraw(gAlias, tab)}"
+  faceCounts[face] = (faceCounts[face] ?? 0) + 1
+}
+let observed = [faceCounts["{i}"] for i in 1..6]
+check("alias counts", observed, [127, 219, 332, 191, 202, 129])
+let chiAlias = sum((observed - 1200 * die)^2 / (1200 * die))
+checkNear("alias chi-square", chiAlias, 8.459722222222222, 1e-12)
+check(
+  "alias chi-square passes",
+  chiAlias < quantile(chiSquareDistribution(5), 0.999),
+  true,
+)
+
+/// Fisher-Yates: for i from n down to 2, exchange element i with a uniform
+/// element of 1..i
+function shuffle(g: Stream, xs: list) -> list {
+  let a = xs
+  for i in Range(length(a), 2, -1) {
+    let j = floor(uniform(g) * i) + 1
+    (a[i], a[j]) := (a[j], a[i])
+  }
+  a
+}
+check("a shuffle", shuffle(newStream(16), listFrom(1..10)), [
+  6, 7, 4, 3, 9, 10, 5, 8, 2, 1,
+])
+// Where does 1 land, over 240 shuffles of 1..8? Each position has 1/8.
+let gFy = newStream(15)
+let firstPos = [0, 0, 0, 0, 0, 0, 0, 0]
+for k in 1..240 {
+  let j = indexOf(shuffle(gFy, listFrom(1..8)), 1)
+  firstPos[j] = firstPos[j] + 1
+}
+check("shuffle positions", firstPos, [26, 25, 31, 36, 38, 34, 25, 25])
+let chiFy = sum((firstPos - 30)^2 / 30)
+check("shuffle chi-square", chiFy, 104 / 15)
+check(
+  "shuffle chi-square passes",
+  chiFy < quantile(chiSquareDistribution(7), 0.999),
+  true,
+)
+
+/// Floyd's algorithm: k distinct values of 1..n with k draws
+function floydSample(g: Stream, n: integer, k: integer) -> list<integer> {
+  let s = []
+  for j in n - k + 1..n {
+    let t = floor(uniform(g) * j) + 1
+    s = [...s, j if contains(s, t) else t]
+  }
+  s
+}
+check("Floyd sample", floydSample(newStream(17), 20, 5), [8, 10, 7, 9, 16])
+let gFl = newStream(18)
+let inclusion = [0 for i in 1..20]
+for k in 1..300 {
+  for v in floydSample(gFl, 20, 5) { inclusion[v] = inclusion[v] + 1 }
+}
+check("Floyd draws 5 a time", sum(inclusion), 1500)
+// Each item is in a sample with probability 1/4: 75 of 300
+check(
+  "Floyd inclusion",
+  sum((inclusion - 75)^2 / 75) < quantile(chiSquareDistribution(19), 0.999),
+  true,
+)
+checkNear(
+  "Floyd chi-square",
+  sum((inclusion - 75)^2 / 75),
+  17.013333333333332,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Monte Carlo integration
+// ---------------------------------------------------------------------------
+
+// The result of an estimate: the value, its standard error and the size of
+// the sample
+type alias estimate = tuple<value: real, stderr: real, n: integer>
+
+function monteCarlo(values: list<real>) -> estimate {
+  let n = length(values)
+  (mean(values), standardDeviation(values) / sqrt(n), n)
+}
+
+// pi from the quarter disk
+let gPi = newStream(21)
+let hits = 0
+for k in 1..3000 {
+  let (u, v) = twoDraws(gPi)
+  if u^2 + v^2 <= 1 { hits = hits + 1 }
+}
+check("pi hits", hits, 2333)
+let piHat = 4 * hits / 3000
+let piSe = 4 * sqrt(hits / 3000 * (1 - hits / 3000) / 3000)
+check("pi within 3 standard errors", abs(piHat - pi) < 3 * piSe, true)
+
+// A three-dimensional integral: exp(-|x|^2) over the unit cube is
+// (sqrt(pi)/2 erf(1))^3
+let gCube = newStream(22)
+let cubeValues = [
+  exp(-(uniform(gCube)^2 + uniform(gCube)^2 + uniform(gCube)^2))
+  for k in 1..1000
+]
+let (cube, cubeSe, _) = monteCarlo(cubeValues)
+checkAll(
+  "cube integral and error", [cube, cubeSe],
+  [0.4102686007308435, 0.00631188451926599], 1e-12,
+)
+let cubeExact = (sqrt(pi) / 2 * erf(1))^3
+checkNear("cube exact value", cubeExact, 0.41653838588663794, 1e-15)
+check("cube within 3 standard errors", abs(cube - cubeExact) < 3 * cubeSe, true)
+
+// Importance sampling of the rare event Z > 4 (p = 3.17e-5): plain sampling
+// of 500 normals sees no such value; the proposal 4 + Exp(1) sees only the
+// event, and each draw is weighted by the ratio of the densities.
+check(
+  "plain sampling misses the event",
+  count(normals(newStream(23), 500), z => z > 4),
+  0,
+)
+let gIs = newStream(23)
+let weights = []
+for k in 1..500 {
+  let x = 4 - ln(uniform(gIs))
+  weights = [...weights, pdf(normalDistribution(0, 1), x) / exp(-(x - 4))]
+}
+let (tail, tailSe, _) = monteCarlo(weights)
+let tailExact = 1 - cdf(normalDistribution(0, 1), 4)
+checkRel("importance sampling estimate", tail, 3.392371525835035e-5, 1e-11)
+checkRel("importance sampling error", tailSe, 1.7628595211586945e-6, 1e-11)
+checkRel("normal tail", tailExact, 3.167124183311986e-5, 1e-12)
+check("tail within 3 standard errors", abs(tail - tailExact) < 3 * tailSe, true)
+
+// Antithetic variates for E[e^U] = e - 1: the pair (e^U + e^(1-U))/2 is
+// negatively correlated with itself, so 500 pairs beat 1000 plain draws.
+let gAnti = newStream(24)
+let us = [uniform(gAnti) for k in 1..500]
+let plainY = exp(us)
+let mirror = exp(1 - us)
+let pairs = (plainY + mirror) / 2
+checkNear("antithetic estimate", mean(pairs), 1.7176908458510212, 1e-12)
+check(
+  "antithetic within 3 standard errors",
+  abs(mean(pairs) - (e - 1)) < 3 * standardDeviation(pairs) / sqrt(500),
+  true,
+)
+// numpy.cov and corrcoef; theory: Cov = e - (e-1)^2, Var = (e^2-1)/2 - (e-1)^2
+checkNear(
+  "antithetic covariance",
+  covariance(plainY, mirror),
+  -0.23128315891313092,
+  1e-12,
+)
+checkNear(
+  "antithetic correlation",
+  correlation(plainY, mirror),
+  -0.9665945957450851,
+  1e-12,
+)
+let vTheory = (e^2 - 1) / 2 - (e - 1)^2
+let cTheory = e - (e - 1)^2
+// mpmath, 30 digits
+checkNear(
+  "theoretical correlation",
+  cTheory / vTheory,
+  -0.967670071434518457841,
+  1e-18,
+)
+// The reduction in variance: two independent draws against one pair
+let reduction = variance(plainY) / 2 / variance(pairs)
+checkNear("variance reduction", reduction, 29.547222091200194, 1e-9)
+checkNear(
+  "variance reduction in theory",
+  vTheory / (vTheory + cTheory),
+  30.9310921604600636430,
+  1e-16,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Markov chains
+// ---------------------------------------------------------------------------
+
+const P = [
+  [1 / 2, 1 / 4, 1 / 4, 0],
+  [1 / 3, 1 / 3, 0, 1 / 3],
+  [0, 1 / 2, 1 / 4, 1 / 4],
+  [1 / 5, 0, 2 / 5, 2 / 5],
+]
+check("rows sum to 1", map(row => sum(row), P), [1, 1, 1, 1])
+
+// The stationary distribution solves pi P = pi with sum(pi) = 1: replace
+// the last equation of (P^T - I) pi = 0 by the normalization. sympy.
+let A = transpose(P) - identityMatrix(4)
+A[4] = [1, 1, 1, 1]
+let stationary = linearSolve(A, [0, 0, 0, 1])
+check("stationary distribution", stationary, [
+  20 / 73,
+  39 / 146,
+  16 / 73,
+  35 / 146,
+])
+// Kac: the mean return time to a state is 1/pi
+check("mean return time", 1 / stationary[1], 73 / 20)
+
+// Power iteration until the change is below 1e-12
+let v = [1.0, 0, 0, 0]
+let iterations = 0
+while true {
+  iterations = iterations + 1
+  let w = N(matrixMultiply(v, P))
+  let change = max(abs(w - v))
+  v = w
+  if change < 1e-12 { break }
+}
+check("power iteration steps", iterations, 32)
+checkAll("power iteration limit", v, stationary, 1e-11)
+
+// Expected steps to reach state 4: (I - Q) h = 1 over the other states
+let Q = [P[i][1..3] for i in 1..3]
+check("hitting times", linearSolve(identityMatrix(3) - Q, [1, 1, 1]), [
+  47 / 7,
+  34 / 7,
+  32 / 7,
+])
+
+// The gambler's ruin: win 1 with p = 0.45, start at 4, stop at 0 or 10.
+// P(reach 10) = (1 - r^4)/(1 - r^10) with r = q/p, and the mean duration is
+// i/(q - p) - N/(q - p) P(reach N).
+type alias walkResult = record{won: boolean, steps: integer}
+
+function gamble(
+  g: Stream,
+  p: real,
+  start: integer,
+  target: integer,
+) -> walkResult {
+  let x = start
+  let steps = 0
+  while true {
+    steps = steps + 1
+    x = x + (1 if uniform(g) < p else -1)
+    if x == 0 or x == target { break }
+  }
+  {won: x == target, steps}
+}
+
+let gWalk = newStream(31)
+let walks = [gamble(gWalk, 0.45, 4, 10) for k in 1..250]
+let wins = count(walks, w => w.won)
+let r = 0.55 / 0.45
+let pWin = (1 - r^4) / (1 - r^10)
+let duration = 4 / 0.1 - 10 / 0.1 * pWin
+check("ruin wins", wins, 44)
+check("draws of the walks", gWalk.draws, 5564)
+checkNear("ruin probability", pWin, 0.19126596131543716, 1e-15)
+check(
+  "wins within 3 standard errors",
+  abs(wins / 250 - pWin) < 3 * sqrt(pWin * (1 - pWin) / 250),
+  true,
+)
+let walkSteps = map(w => w.steps, walks)
+checkNear("mean duration", mean(walkSteps), 22.256, 1e-12)
+check(
+  "duration within 3 standard errors",
+  abs(mean(walkSteps) - duration)
+    < 3 * standardDeviation(walkSteps) / sqrt(250),
+  true,
+)
+
+// Metropolis for the density proportional to x^2 e^(-x) on x > 0, the
+// Gamma(3, 1) density: its mean is 3. A random-walk proposal of width 4.
+function metropolis(
+  g: Stream,
+  n: integer,
+  x0: real,
+) -> tuple<chain: list<real>, accepted: integer> {
+  let x = x0
+  let accepted = 0
+  let chain = []
+  for k in 1..n {
+    let y = x + 4 * (uniform(g) - 1 / 2)
+    let u = uniform(g)
+    if y > 0 and u < (y / x)^2 * exp(x - y) {
+      x = y
+      accepted = accepted + 1
+    }
+    chain = [...chain, x]
+  }
+  (chain, accepted)
+}
+let (chain, accepted) = metropolis(newStream(32), 2000, 1.0)
+check("Metropolis acceptances", accepted, 1458)
+checkNear("Metropolis mean", mean(chain), 2.8256325340320587, 1e-12)
+// After a burn-in of 500 steps the chain mean is near 3; the chain is
+// correlated, so the tolerance is wide.
+checkNear(
+  "Metropolis mean after burn-in",
+  mean(drop(chain, 500)),
+  mean(gammaDistribution(3, 1)),
+  0.25,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Resampling
+// ---------------------------------------------------------------------------
+
+// 25 waiting times (rounded to 0.01) from Exp(0.5)
+let gData = newStream(41)
+let data = round(100 * [exponential(gData, 0.5) for k in 1..25]) / 100
+check("data", data, [
+  2.62, 6.27, 4.41, 1.25, 4.09, 3.11, 0.96, 1.1, 0.76, 0.26, 0.39, 0.11, 0.87,
+  1.88, 3.42, 0.47, 0.67, 0.34, 2.55, 0.9, 0.12, 0.78, 1.2, 0.14, 0.1,
+])
+
+checkNear("data mean", mean(data), 1.5508, 1e-15)
+check("data median", median(data), 0.9)
+
+// The percentile bootstrap: 150 resamples with replacement, and the 2.5%
+// and 97.5% quantiles of the resampled statistic (numpy.percentile, the
+// method 7 of `quantile`)
+function bootstrap(
+  g: Stream,
+  xs: list<real>,
+  B: integer,
+) -> tuple<means: list<real>, medians: list<real>> {
+  let n = length(xs)
+  let means = []
+  let medians = []
+  for b in 1..B {
+    let s = [xs[floor(uniform(g) * n) + 1] for k in 1..n]
+    means = [...means, mean(s)]
+    medians = [...medians, median(s)]
+  }
+  (means, medians)
+}
+let (bootMeans, bootMedians) = bootstrap(newStream(42), data, 150)
+checkAll(
+  "bootstrap interval of the mean",
+  quantile(bootMeans, [0.025, 0.975]),
+  [0.99943, 2.21113],
+  1e-12,
+)
+checkAll(
+  "bootstrap interval of the median",
+  quantile(bootMedians, [0.025, 0.975]),
+  [0.47, 1.25],
+  1e-12,
+)
+// The bootstrap standard error against s / sqrt(n)
+checkNear(
+  "bootstrap standard error",
+  standardDeviation(bootMeans),
+  0.32931285431893903,
+  1e-12,
+)
+checkNear(
+  "standard error of the mean",
+  standardDeviation(data) / 5,
+  0.32296177276369203,
+  1e-12,
+)
+
+// A permutation test of a difference of means: two groups of 12, rounded to
+// 0.01, from N(10, 2) and N(11.5, 2)
+let gGroups = newStream(43)
+let groupA = round(100 * (10 + 2 * normals(gGroups, 12))) / 100
+let groupB = round(100 * (11.5 + 2 * normals(gGroups, 12))) / 100
+check("group A", groupA, [
+  9.68, 8.03, 9.66, 9.34, 9.84, 11.09, 7.81, 10.5, 9.49, 7.87, 7.06, 10.23,
+])
+check("group B", groupB, [
+  12.19, 11.49, 10.9, 10.92, 9.24, 7.8, 13.07, 11.6, 8.09, 14.07, 13.27, 12.44,
+])
+let observedDiff = mean(groupB) - mean(groupA)
+check("observed difference", observedDiff, 2.04)
+let pooled = [...groupA, ...groupB]
+let gPerm = newStream(44)
+let extreme = 0
+for k in 1..150 {
+  let p = shuffle(gPerm, pooled)
+  if abs(mean(p[13..24]) - mean(p[1..12])) >= abs(observedDiff) {
+    extreme = extreme + 1
+  }
+}
+check("permutations as extreme", extreme, 3)
+// The p-value counts the observed arrangement as one of the permutations
+let pPerm = (extreme + 1) / 151
+// The pooled two-sample t test: scipy.stats.ttest_ind(groupB, groupA)
+let sp2 = ((12 - 1) * variance(groupA) + (12 - 1) * variance(groupB)) / 22
+let tStat = observedDiff / sqrt(sp2 * (1 / 12 + 1 / 12))
+let pT = 2 * (1 - cdf(studentTDistribution(22), abs(tStat)))
+checkNear("t statistic", tStat, 3.0031571735959957, 1e-12)
+checkNear("t-test p-value", pT, 0.006546537865730416, 1e-14)
+check("both tests reject at 5%", pPerm < 0.05 and pT < 0.05, true)
+
+// ---------------------------------------------------------------------------
+// 7. Queues by discrete-event simulation
+// ---------------------------------------------------------------------------
+
+// The state of a c-server queue: the clock, the busy servers, the arrival
+// times of the customers who wait (first in, first out), the waits of the
+// customers whose service has started, the area under the busy-server count,
+// and the event list, kept sorted by time.
+type alias event = record{time: real, kind: string}
+type Queue = object{
+  clock: real,
+  busy: integer,
+  waiting: list<real>,
+  waits: list<real>,
+  busyArea: real,
+  // workaround (CE-3716): a trailing comma after the last field is refused,
+  // with one "Unexpected symbol" error per field.
+  events: list<event>
+}
+
+/// Insert an event after the events of the same or an earlier time
+function schedule(q: Queue, ev: event) {
+  let i = 1
+  while i <= length(q.events) and q.events[i].time <= ev.time { i = i + 1 }
+  q.events = insert(q.events, i, ev)
+}
+
+/// Simulate until n customers have left; the mean wait in the queue and the
+/// utilization of the servers
+function simulateQueue(
+  g: Stream,
+  lambda: real,
+  mu: real,
+  c: integer,
+  n: integer,
+) -> tuple<wait: real, utilization: real, duration: real> {
+  let q =
+    Queue(clock: 0, busy: 0, waiting: [], waits: [], busyArea: 0, events: [])
+  schedule(q, {time: exponential(g, lambda), kind: "arrival"})
+  let arrived = 0
+  let served = 0
+  while served < n {
+    let ev = first(q.events)
+    q.events = rest(q.events)
+    q.busyArea = q.busyArea + q.busy * (ev.time - q.clock)
+    q.clock = ev.time
+    if ev.kind == "arrival" {
+      arrived = arrived + 1
+      if arrived < n {
+        schedule(q, {time: q.clock + exponential(g, lambda), kind: "arrival"})
+      }
+      if q.busy < c {
+        q.busy = q.busy + 1
+        q.waits = [...q.waits, 0]
+        schedule(q, {time: q.clock + exponential(g, mu), kind: "departure"})
+      } else {
+        q.waiting = [...q.waiting, q.clock]
+      }
+    } else {
+      served = served + 1
+      if isEmpty(q.waiting) {
+        q.busy = q.busy - 1
+      } else {
+        q.waits = [...q.waits, q.clock - first(q.waiting)]
+        q.waiting = rest(q.waiting)
+        schedule(q, {time: q.clock + exponential(g, mu), kind: "departure"})
+      }
+    }
+  }
+  (mean(q.waits), q.busyArea / (c * q.clock), q.clock)
+}
+
+/// The Erlang C formula: the probability that an arrival waits, with c
+/// servers and the offered load a = lambda/mu < c
+function erlangC(c: integer, a) {
+  let top = a^c / c! * c / (c - a)
+  top / (sum([a^k / k! for k in 0..c - 1]) + top)
+}
+
+// M/M/1 with rho = 1/2: Wq = rho / (mu - lambda) = 1, utilization 1/2.
+// 600 customers; the waits of a busy queue are strongly correlated, so the
+// mean wait is checked to 30%, the utilization to 0.03.
+let (wait1, util1, _) = simulateQueue(newStream(51), 0.5, 1.0, 1, 600)
+checkNear("M/M/1 mean wait", wait1, 0.7722026425684514, 1e-12)
+checkNear("M/M/1 utilization", util1, 0.48480656823357676, 1e-12)
+check("M/M/1 wait near Wq", abs(wait1 / 1 - 1) < 0.3, true)
+check("M/M/1 utilization near rho", abs(util1 - 1 / 2) < 0.03, true)
+
+// M/M/2 with lambda = 1.2, mu = 1: C(2, 6/5) = 9/20 and Wq = C/(2 mu - lambda)
+check("Erlang C", erlangC(2, 6 / 5), 9 / 20)
+let wq2 = erlangC(2, 6 / 5) / (2 - 6 / 5)
+check("M/M/2 Wq", wq2, 9 / 16)
+let (wait2, util2, duration2) = simulateQueue(newStream(52), 1.2, 1.0, 2, 600)
+checkAll(
+  "M/M/2 simulation", [wait2, util2, duration2],
+  [0.7103937531267462, 0.6073080714624672, 516.2132905144875], 1e-10,
+)
+check("M/M/2 wait near Wq", abs(wait2 / wq2 - 1) < 0.3, true)
+check("M/M/2 utilization near rho", abs(util2 - 0.6) < 0.03, true)
+
+// ---------------------------------------------------------------------------
+// 8. Fitting a distribution to a sample
+// ---------------------------------------------------------------------------
+
+// The exponential sample of section 3 (rate 1.5). The maximum-likelihood
+// rate is 1/mean, the root of the score n/lambda - sum(x).
+let lamHat = 1 / mean(expo)
+checkNear("exponential MLE", lamHat, 1.519948413131587, 1e-12)
+let total = sum(expo)
+let score = findRoot(400 / lam - total, [(lam, 1)])
+checkNear("exponential MLE by findRoot", score.parameters.lam, lamHat, 1e-8)
+
+// The normal sample N(10, 2) of section 3: the MLE is the mean and the
+// population variance; the score equations of mu and s2 give the same.
+let ys = 10 + 2 * zs
+let muHat = mean(ys)
+let s2Hat = populationVariance(ys)
+checkAll(
+  "normal MLE", [muHat, s2Hat], [10.190175629520747, 4.081702724058696], 1e-12,
+)
+let sy = sum(ys)
+let syy = sum(ys^2)
+let normalScore = findRoot(
+  [
+    sy - 400 * mu,
+    -400 / (2 * s2) + (syy - 2 * mu * sy + 400 * mu^2) / (2 * s2^2),
+  ],
+  [(mu, 9), (s2, 3)],
+)
+checkAll(
+  "normal MLE by findRoot",
+  [normalScore.parameters.mu, normalScore.parameters.s2],
+  [muHat, s2Hat],
+  1e-7,
+)
+
+// A histogram on fixed edges (numpy.histogram); 4 of the 400 values are
+// above the last edge and are not counted
+const edges = [0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
+let counts = binCounts(expo, edges)
+check("bin counts", counts, [123, 91, 71, 33, 33, 28, 17])
+check("histogram", map(((start, k)) => (start, k), histogram(expo, edges)), [
+  (0, 123), (0.25, 91), (0.5, 71), (0.75, 33), (1.0, 33), (1.5, 28), (2.0, 17),
+])
+// The counts that the fitted exponential expects, and the chi-square
+// goodness of fit with 7 - 1 - 1 = 5 degrees of freedom
+let expected =
+  [400 * (exp(-lamHat * edges[i]) - exp(-lamHat * edges[i + 1])) for i in 1..7]
+checkAll(
+  "expected counts", expected,
+  [
+    126.45190846545589, 86.4766955790658, 59.138837594668004, 40.44329039898194,
+    46.57241923997302, 21.780918700613825, 14.95045874792353,
+  ],
+  1e-10,
+)
+let gof = sum((counts - expected)^2 / expected)
+checkNear("goodness of fit", gof, 10.091696874808676, 1e-10)
+// scipy.stats.chi2(5).sf(gof)
+let gofP = 1 - cdf(chiSquareDistribution(5), gof)
+checkNear("goodness of fit p-value", gofP, 0.07267835960788813, 1e-12)
+check("the fit is not rejected at 5%", gofP > 0.05, true)
+
+// The density a e^(-b x) fitted to the histogram heights at the bin
+// midpoints: scipy.optimize.curve_fit from (1, 1)
+let mids = [(edges[i] + edges[i + 1]) / 2 for i in 1..7]
+let heights = [counts[i] / (400 * (edges[i + 1] - edges[i])) for i in 1..7]
+let densityFit =
+  findFit(zip(mids, heights), a * exp(-b * x), [(a, 1), (b, 1)], [x])
+check("density fit converged", densityFit.converged, true)
+// Both solvers stop at a relative tolerance near 1e-6
+checkAll(
+  "density fit",
+  [densityFit.parameters.a, densityFit.parameters.b],
+  [1.5265780025421622, 1.4883590448090012],
+  1e-5,
+)
+
+// The log of the empirical survival function is a line of slope -lambda:
+// numpy.polyfit of the first 350 order statistics
+let sorted = sort(expo)
+// workaround (CE-3780): `linearRegression` refuses exact data that is not
+// rational, such as ln(799/800), with "Unexpected argument"; N makes floats.
+let survival = N([ln(1 - (i - 1 / 2) / 400) for i in 1..350])
+let (intercept, slope) = linearRegression(take(sorted, 350), survival)
+checkAll(
+  "survival line", [slope, intercept],
+  [-1.4869538096909254, -0.020020580288084643], 1e-10,
+)
+
+// The normal Q-Q plot: the sorted sample against the normal quantiles at
+// (i - 1/2)/n. A quadratic fit has intercept mu, slope sigma and a small
+// curvature. numpy.polyfit(..., 2).
+// workaround (CE-3780): the quantiles are exact (sqrt(2) erfInv(-399/400)),
+// and `polynomialFit` refuses them with "Unexpected argument"
+let qq =
+  N([quantile(normalDistribution(0, 1), (i - 1 / 2) / 400) for i in 1..400])
+checkAll(
+  "Q-Q quadratic",
+  polynomialFit(qq, sort(ys), 2),
+  [10.146212702733372, 2.02095671303291, 0.044105208228900225],
+  1e-9,
+)
+
+// Quantiles of the sample (numpy.percentile) and the quartiles by the
+// medians of the two halves
+checkAll(
+  "sample quantiles",
+  quantile(expo, [0.25, 0.5, 0.75, 0.9]),
+  [
+    0.19185853463503535, 0.4635656631429689, 0.8369581375861147,
+    1.5836942706468138,
+  ],
+  1e-12,
+)
+let (q1, q2, q3) = quartiles(expo)
+checkAll(
+  "sample quartiles", [q1, q2, q3],
+  [0.19086100924176652, 0.4635656631429689, 0.8400986000347253], 1e-12,
+)
+// The exponential median is ln(2)/lambda
+check(
+  "median near ln 2 / lambda",
+  abs(q2 - quantile(exponentialDistribution(1.5), 1 / 2)) < 0.05,
+  true,
+)
+
+// The shape: scipy.stats.skew and kurtosis(fisher=False) of the sample, and
+// the theoretical 2 and 9, which a sample of 400 underestimates
+checkAll(
+  "exponential skewness and kurtosis",
+  [skewness(expo), kurtosis(expo)],
+  [1.7229602874743202, 6.339635867271556],
+  1e-10,
+)
+check("skewness near 2", abs(skewness(expo) - 2) < 0.5, true)
+
+// A Poisson sample by Knuth's method: multiply uniforms until the product
+// falls below e^(-lambda); the count of factors before that is Poisson
+function poissonKnuth(g: Stream, lambda: real) -> integer {
+  let limit = exp(-lambda)
+  let k = 0
+  let prod = uniform(g)
+  while prod > limit {
+    k = k + 1
+    prod = prod * uniform(g)
+  }
+  k
+}
+let gPois = newStream(61)
+let pois = [poissonKnuth(gPois, 3.5) for k in 1..200]
+check("Poisson draws", gPois.draws, 922)
+let (values, freq) = tally(sort(pois))
+check(
+  "Poisson counts", (values, freq),
+  ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [3, 18, 36, 51, 33, 24, 24, 6, 4, 1]),
+)
+// The mode of Poisson(3.5) is floor(3.5) = 3
+check("Poisson mode", mode(pois), 3)
+// Python's statistics.mean and variance on Fractions
+check(
+  "Poisson mean and variance",
+  (mean(pois), variance(pois)),
+  (361 / 100, 31879 / 9950),
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "157 passed, 0 failed"

@@ -12976,6 +12976,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Counters are per-frame, so a nested frame does not perturb its',
         "parent's subsequent draws.",
         'Outside any frame, draws are live (non-deterministic).',
+        'A lazy collection (a comprehension, a `map`) draws when it is read,',
+        'which can be after the frame has ended: read it inside the frame to',
+        'replay it, `withRandomSeed(42, listFrom([random(1..6) for k in 1..5]))`.',
       ],
       // DELIMITS the seed frame rather than drawing from it: the runtime role
       // is the kind-valued `frameProtocol` field, not the `random` label —

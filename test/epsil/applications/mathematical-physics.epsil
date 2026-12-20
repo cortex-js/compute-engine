@@ -1,0 +1,943 @@
+// Special functions of mathematical physics
+//
+// A physics student's problem sets, worked with the special functions of the
+// library: the exact period of a pendulum (complete elliptic integrals, the
+// arithmetic-geometric mean, a Gauss-Chebyshev rule, the period integral with
+// its singular end point) and the perimeter of an ellipse; the eigenfunctions
+// of the harmonic oscillator (Hermite polynomials) and of the hydrogen atom
+// (associated Laguerre polynomials, Legendre functions, spherical harmonics)
+// with the Rydberg energy from the physical constants; Fresnel diffraction at
+// a straight edge, the Cornu spiral and the Airy disk; the modes of a drum,
+// a Fourier-Bessel expansion and the error-function solution of the heat
+// equation; the Planck law, the Bose-Einstein, Fermi-Dirac and Debye
+// integrals and the moments of the Maxwell distribution; integrals by the
+// residue theorem; hypergeometric identities; and special values to 40
+// digits.
+//
+// Formulas are written as a physicist would paste them from a textbook, in
+// LaTeX islands, and the code uses the glyphs π, √, ∞, ≤, ≠ and Greek
+// names. Inspiration: Arfken, Weber and Harris, "Mathematical Methods for
+// Physicists"; Griffiths, "Introduction to Quantum Mechanics"; Hecht,
+// "Optics"; Kittel and Kroemer, "Thermal Physics". Expected values come from
+// a separate Python script with `scipy.special`, `scipy.integrate` and
+// `mpmath`, named `ref.py` in the comments, or from the closed form or
+// identity named next to the check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// A relative comparison. When both values are quantities of the same
+// dimension, their ratio is a plain number, whatever their units.
+function checkRel(name: string, actual, expected, rtol = 1e-9) scope console {
+  if isTrue(abs(N(actual / expected - 1)) <= rtol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. The pendulum and the complete elliptic integrals
+// ---------------------------------------------------------------------------
+
+// The period of a pendulum of length L released at the angle θ₀ is
+// T = 4 √(L/g) K(k²), with k = sin(θ₀/2) and K the complete elliptic
+// integral of the first kind in the parameter m = k².
+// workaround (CE-3762): the Epsil name `θ₀` and the LaTeX `\theta_0` are two
+// different names, so the parameter is spelled `theta_0` for the island.
+// workaround: the textbook `K(k^2)` is a product with a variable `K` in
+// LaTeX; the parser reads the MathJSON name `\operatorname{EllipticK}`.
+function pendulumPeriod(L: quantity, g: quantity, theta_0: number) -> quantity {
+  $4\sqrt{\frac{L}{g}}\,\operatorname{EllipticK}\left(\sin^2\frac{\theta_0}{2}\right)$
+}
+
+let L = 1 m
+let g = standardGravity
+let θ₀ = 2π / 3
+let T₀ = 2π * √(L / g)
+// workaround (CE-3698): the parameter would be `m`, but the unit `m` of
+// `1 m` above then reads a variable declared later in the block.
+let k2 = sin(θ₀ / 2)^2
+check("parameter of the 120 degree swing", k2, 3 / 4)
+let period = 4 * √(L / g) * ellipticK(k2)
+checkRel("period at 120 degrees", period, 2.754560194054952 s, 1e-12) // ref.py
+checkRel(
+  "the island gives the same period",
+  pendulumPeriod(L, g, θ₀),
+  period,
+  1e-15,
+)
+checkRel("period ratio T/T0", period / T₀, 1.37288050061835, 1e-12) // ref.py
+
+// Gauss: K(m) = π / (2 agm(1, √(1 - m))). The AGM converges quadratically,
+// which is how a calculator computes K.
+checkRel("K by the AGM", π / (2 * agm(1, √(1 - k2))), ellipticK(k2), 1e-15)
+check("agm of equal numbers", agm(3, 3), 3) // agm(a, a) = a
+
+// The series T/T₀ = Σ (C(2n, n) / 4ⁿ)² mⁿ converges slowly at m = 3/4.
+// The sums, products and integrals of this program were written with the
+// glyphs `∑`, `∏` and `∫`: `epsil fix` writes their library spelling, `sum`,
+// `product` and `integrate`.
+function periodRatioSeries(m, terms: integer) {
+  sum(binomial(2n, n)^2 / 16^n * m^n, (n, 0, terms - 1))
+}
+checkRel(
+  "40 terms of the series",
+  periodRatioSeries(k2, 40),
+  1.3728802028942797,
+  1e-13,
+) // ref.py
+// For a small swing, the first terms are 1 + θ₀²/16 + 11θ₀⁴/3072.
+let θs = 0.2
+checkNear(
+  "small-angle expansion",
+  2 / π * ellipticK(sin(θs / 2)^2),
+  1 + θs^2 / 16 + 11 * θs^4 / 3072,
+  2e-8,
+) // the next term is 173 θ⁶ / 737280 ≈ 1.5e-8
+
+// The energy integral T = √(8L/g) ∫₀^θ₀ dθ / √(cos θ - cos θ₀) has an
+// integrable singularity at its upper bound.
+let singularIntegral = nIntegrate(θ => 1 / √(cos(θ) - cos(θ₀)), 0, θ₀)
+checkRel(
+  "period by the singular integral",
+  √(8 * L / g) * singularIntegral,
+  period,
+  1e-9,
+)
+
+// The time to swing from the bottom to 60 degrees: t = √(L/g) F(φ | m), with
+// sin φ = sin(θ/2) / k.
+let φ₁ = arcsin(sin(π / 6) / √k2)
+checkRel(
+  "time to reach 60 degrees",
+  √(L / g) * ellipticF(φ₁, k2),
+  0.2063420746952661 s,
+  1e-12,
+) // ref.py
+checkRel("F at a right angle is K", ellipticF(π / 2, k2), ellipticK(k2), 1e-15)
+
+// Gauss-Chebyshev quadrature: K(m) = ½ ∫₋₁¹ (1 - m x²)^(-1/2) (1 - x²)^(-1/2) dx
+// is a weighted integral, and the nodes of the n-point rule are the zeros of
+// the Chebyshev polynomial Tₙ.
+function chebyshevNodes(n: integer) { [cos((2j - 1) * π / (2n)) for j in 1..n] }
+function gaussChebyshevK(m, n: integer) {
+  π / (2n) * sum([1 / √(1 - m * x^2) for x in chebyshevNodes(n)])
+}
+let nodes16 = chebyshevNodes(16)
+check(
+  "the nodes are zeros of T16",
+  max([abs(N(chebyshevT(16, x))) for x in nodes16]) ≤ 1e-12,
+  true,
+)
+check("T3 by its closed form", chebyshevT(3, x), 4x^3 - 3x) // T₃(cos t) = cos 3t
+checkRel(
+  "Gauss-Chebyshev K, 8 nodes",
+  gaussChebyshevK(k2, 8),
+  2.156383135134963,
+  1e-12,
+) // ref.py
+checkRel(
+  "Gauss-Chebyshev K, 16 nodes",
+  gaussChebyshevK(k2, 16),
+  2.156515633081658,
+  1e-12,
+) // ref.py
+
+// The perimeter of an ellipse of semi-axes a = 5 and b = 3 is 4a E(e²),
+// against Ramanujan's second approximation.
+let semiA = 5
+let semiB = 3
+let perimeter = 4 * semiA * ellipticE(1 - semiB^2 / semiA^2)
+checkRel("ellipse perimeter", perimeter, 25.52699886339813, 1e-13) // ref.py
+let hR = (semiA - semiB)^2 / (semiA + semiB)^2
+let ramanujan = π * (semiA + semiB) * (1 + 3hR / (10 + √(4 - 3hR)))
+checkRel("Ramanujan's approximation", ramanujan, perimeter, 1e-10)
+
+// Legendre's relation E(m) K(1-m) + E(1-m) K(m) - K(m) K(1-m) = π/2.
+let mL = 0.3
+checkNear(
+  "Legendre's relation",
+  ellipticE(mL) * ellipticK(1 - mL)
+    + ellipticE(1 - mL) * ellipticK(mL)
+    - ellipticK(mL) * ellipticK(1 - mL),
+  π / 2,
+  1e-15,
+)
+
+// ---------------------------------------------------------------------------
+// 2. The quantum harmonic oscillator
+// ---------------------------------------------------------------------------
+
+// In the dimensionless coordinate ξ = x √(mω/ħ), the eigenfunctions are
+// ψₙ(ξ) = Hₙ(ξ) e^(-ξ²/2) / √(2ⁿ n! √π).
+function ψ(n: integer, ξ) { hermiteH(n, ξ) * exp(-ξ^2 / 2) / √(2^n * n! * √π) }
+// The same function as printed in Griffiths, (2.85). The Hermite polynomial
+// is not a LaTeX command of the parser, so it comes from Epsil.
+function psiTextbook(n: integer, xi) {
+  let H = hermiteH(n, xi)
+  $\frac{H\, e^{-\xi^2/2}}{\sqrt{2^n\, n!\,\sqrt{\pi}}}$
+}
+checkNear("psi4(0.7)", ψ(4, 0.7), -0.23036447379803549, 1e-15) // ref.py
+checkNear(
+  "the island gives the same psi4",
+  psiTextbook(4, 0.7),
+  ψ(4, 0.7),
+  1e-15,
+)
+check("H3", hermiteH(3, x), 8x^3 - 12x) // Griffiths, table 2.1
+
+// Orthonormality, by integrals over the whole line.
+checkNear("<psi3|psi3>", nIntegrate(ξ => ψ(3, ξ)^2, -∞, ∞), 1, 1e-12)
+checkNear("<psi3|psi1>", nIntegrate(ξ => ψ(3, ξ) * ψ(1, ξ), -∞, ∞), 0, 1e-12)
+checkNear("<psi2|psi4>", nIntegrate(ξ => ψ(2, ξ) * ψ(4, ξ), -∞, ∞), 0, 1e-12)
+// The virial theorem: <ξ²> = n + 1/2 in the state n.
+checkNear(
+  "<xi^2> in the state 3",
+  nIntegrate(ξ => ξ^2 * ψ(3, ξ)^2, -∞, ∞),
+  7 / 2,
+  1e-12,
+)
+
+// The recurrence Hₙ₊₁ = 2ξ Hₙ - 2n Hₙ₋₁ and the lowering relation
+// Hₙ' = 2n Hₙ₋₁, which gives a ψₙ = √n ψₙ₋₁.
+// workaround (CE-3770): `expand(hermiteH(5, x) - …)` leaves the calls of
+// `hermiteH` unevaluated inside `expand`, so the difference is named first.
+let recurrence = hermiteH(5, x) - (2x * hermiteH(4, x) - 2 * 4 * hermiteH(3, x))
+check("Hermite recurrence", expand(recurrence), 0)
+check("Hermite derivative", D(hermiteH(5, x), x) - 10 * hermiteH(4, x), 0)
+// The lowering operator a = (ξ + d/dξ)/√2 on ψ₄, at a sample point.
+let ξ₀ = 0.9
+let lowered = (ξ₀ * ψ(4, ξ₀) + nd(ξ => ψ(4, ξ), ξ₀)) / √2
+checkNear("a psi4 = 2 psi3", lowered, 2 * ψ(3, ξ₀), 1e-6) // `nd` is a finite difference
+
+// The probability of finding the ground state outside the classical turning
+// points ξ = ±1 is erfc(1).
+checkNear(
+  "tunnelling probability",
+  2 * nIntegrate(ξ => ψ(0, ξ)^2, 1, ∞),
+  0.15729920705028516,
+  1e-14,
+) // ref.py
+checkNear("the same by erfc", erfc(1.0), 0.15729920705028516, 1e-15)
+
+// ---------------------------------------------------------------------------
+// 3. The hydrogen atom
+// ---------------------------------------------------------------------------
+
+// The radial function, in units of the Bohr radius:
+// Rₙₗ(r) = √((2/n)³ (n-l-1)! / (2n (n+l)!)) e^(-ρ/2) ρˡ L⁽²ˡ⁺¹⁾ₙ₋ₗ₋₁(ρ),
+// with ρ = 2r/n (Griffiths, 4.89, with the modern Laguerre normalization).
+function radial(n: integer, l: integer, r) {
+  let ρ = 2r / n
+  let norm = √((2 / n)^3 * (n - l - 1)! / (2n * (n + l)!))
+  norm * exp(-ρ / 2) * ρ^l * laguerreL(n - l - 1, 2l + 1, ρ)
+}
+checkNear("R32(4)", radial(3, 2, 4), 0.03802550746068499, 1e-15) // ref.py
+checkNear("R21(1)", radial(2, 1, 1), 0.12380755247080082, 1e-15) // ref.py
+// R₂₁ = r e^(-r/2) / (2√6), Griffiths, table 4.7.
+checkNear("R21 closed form", radial(2, 1, 1), exp(-1 / 2) / (2√6), 1e-15)
+
+// Normalization and the expectation values against the closed forms
+// <r> = (3n² - l(l+1)) / 2 and <1/r> = 1/n².
+let radialFailures = []
+for (n, l) in [(1, 0), (2, 1), (3, 0), (3, 1), (3, 2)] {
+  let norm = nIntegrate(r => radial(n, l, r)^2 * r^2, 0, ∞)
+  let meanR = nIntegrate(r => radial(n, l, r)^2 * r^3, 0, ∞)
+  let meanInvR = nIntegrate(r => radial(n, l, r)^2 * r, 0, ∞)
+  if not isTrue(abs(norm - 1) ≤ 1e-12) {
+    radialFailures = [...radialFailures, (n, l, "norm")]
+  }
+  if not isTrue(abs(meanR - (3n^2 - l * (l + 1)) / 2) ≤ 1e-10) {
+    radialFailures = [...radialFailures, (n, l, "<r>")]
+  }
+  if not isTrue(abs(meanInvR - 1 / n^2) ≤ 1e-12) {
+    radialFailures = [...radialFailures, (n, l, "<1/r>")]
+  }
+}
+check("radial expectation values", radialFailures, [])
+// The generalized Laguerre polynomial at the parameter 0 is the ordinary one.
+check("L with parameter 0", laguerreL(3, 0, x), laguerreL(3, x))
+
+// The angular part. Y₂⁰ is √(5/4π) P₂(cos θ).
+check(
+  "Y20 by the Legendre polynomial",
+  simplify(sphericalHarmonicY(2, 0, θ, 0) - √(5 / (4π)) * legendreP(2, cos(θ))),
+  0,
+)
+checkNear(
+  "Y32(1.1, 0.4) real part",
+  re(sphericalHarmonicY(3, 2, 1.1, 0.4)),
+  0.2565202049331878,
+  1e-14,
+) // ref.py
+checkNear(
+  "Y32(1.1, 0.4) imaginary part",
+  im(sphericalHarmonicY(3, 2, 1.1, 0.4)),
+  0.2641230936616712,
+  1e-14,
+) // ref.py
+// The φ-dependence is the phase e^(imφ): Y has the argument mφ more than at
+// φ = 0, and |Y|² = Y·conj(Y) does not depend on φ.
+let Y = sphericalHarmonicY(3, 2, 1.1, 0.4)
+checkNear(
+  "phase of Y32",
+  arg(Y) - arg(sphericalHarmonicY(3, 2, 1.1, 0)),
+  2 * 0.4,
+  1e-14,
+)
+checkNear(
+  "|Y|^2 = Y conj(Y)",
+  re(Y * conjugate(Y)),
+  abs(sphericalHarmonicY(3, 2, 1.1, 0))^2,
+  1e-15,
+)
+check("Y with |m| > l is 0", sphericalHarmonicY(1, 2, 0.3, 0.1), 0)
+// Unsöld's theorem: Σₘ |Yₗᵐ|² = (2l + 1) / 4π at every point of the sphere.
+let unsold = sum([abs(sphericalHarmonicY(2, mm, 0.7, 1.3))^2 for mm in -2..2])
+checkNear("Unsöld's theorem", unsold, 5 / (4π), 1e-15)
+// Normalization over the sphere: the φ integral of |e^(imφ)|² is 2π.
+checkNear(
+  "normalization of Y21",
+  nIntegrate(θ => 2π * abs(sphericalHarmonicY(2, 1, θ, 0))^2 * sin(θ), 0, π),
+  1,
+  1e-12,
+)
+// The exact integral for Y₁⁰ = √(3/4π) cos θ: 2π · 3/(4π) · ∫ cos²θ sin θ dθ.
+check(
+  "normalization of Y10, exact",
+  2π * 3 / (4π) * integrate(cos(θ)^2 * sin(θ), (θ, 0, π)),
+  1,
+)
+// Orthogonality of the Legendre polynomials, and ∫ Pₗ² = 2/(2l + 1).
+checkNear(
+  "P3 against P1",
+  nIntegrate(x => legendreP(3, x) * legendreP(1, x), -1, 1),
+  0,
+  1e-14,
+)
+checkNear("norm of P3", nIntegrate(x => legendreP(3, x)^2, -1, 1), 2 / 7, 1e-14)
+// Rodrigues' formula, Pₗ(x) = 1/(2ˡ l!) dˡ/dxˡ (x² - 1)ˡ, at l = 2, as printed.
+// workaround (CE-3770): `expand` leaves the derivatives of the island
+// unevaluated, so the island is named first. The two polynomials are compared
+// by their difference: `==` of two forms of one polynomial is undecided.
+let rodrigues = $\frac{1}{2^2\, 2!}\frac{d^2}{dx^2}\left(x^2-1\right)^2$
+check("Rodrigues' formula", expand(rodrigues - legendreP(2, x)), 0)
+check("associated Legendre P21", legendreP(2, 1, x), -3x * √(1 - x^2)) // Condon-Shortley phase
+
+// The Rydberg energy E₁ = mₑ e⁴ / (8 ε₀² h²), with the units kept to the end.
+// The library has no electron mass: CODATA 2018.
+let electronMass = 9.1093837015e-31 kg
+let rydbergEnergy = electronMass
+  * elementaryCharge^4
+  / (8 * vacuumPermittivity^2 * planckConstant^2)
+checkRel(
+  "Rydberg energy in eV",
+  unitConvert(rydbergEnergy, eV),
+  13.605693122885842 eV,
+  1e-14,
+) // ref.py
+// The Balmer line H-alpha, n = 3 to 2, and the Lyman limit, for an infinite
+// nuclear mass.
+function emittedWavelength(upper: integer, lower: integer) -> quantity {
+  let photon = rydbergEnergy * (1 / lower^2 - 1 / upper^2)
+  unitConvert(planckConstant * speedOfLight / photon, nm)
+}
+checkRel("H-alpha", emittedWavelength(3, 2), 656.1122764245458 nm, 1e-13) // ref.py
+checkRel(
+  "Lyman limit",
+  unitConvert(planckConstant * speedOfLight / rydbergEnergy, nm),
+  91.12670505896472 nm,
+  1e-13,
+) // ref.py
+
+// ---------------------------------------------------------------------------
+// 4. Wave optics
+// ---------------------------------------------------------------------------
+
+// Fresnel diffraction at a straight edge. At the dimensionless distance w
+// from the geometric shadow, the intensity relative to the unobstructed wave
+// is I(w) = ½ [(C(w) + ½)² + (S(w) + ½)²] (Hecht, 10.3.5).
+function edgeIntensity(w) {
+  ((fresnelC(w) + 1 / 2)^2 + (fresnelS(w) + 1 / 2)^2) / 2
+}
+check("the shadow edge has a quarter of the intensity", edgeIntensity(0), 1 / 4)
+checkNear("in the shadow", edgeIntensity(-1.0), 0.041076124227733234, 1e-15) // ref.py
+check("far from the edge", edgeIntensity(∞), 1) // C(∞) = S(∞) = 1/2
+// The first maximum is where dI/dw = (C + ½) cos(πw²/2) + (S + ½) sin(πw²/2)
+// vanishes.
+let firstMax = findRoot(
+  (fresnelC(w) + 1 / 2) * cos(π * w^2 / 2)
+    + (fresnelS(w) + 1 / 2) * sin(π * w^2 / 2),
+  [(w, 1.2)],
+)
+check("the search for the maximum converged", firstMax.converged, true)
+let wMax = firstMax.parameters.w
+checkNear("position of the first fringe", wMax, 1.2171982507443158, 1e-9) // ref.py
+checkNear(
+  "height of the first fringe",
+  edgeIntensity(wMax),
+  1.3704429197031105,
+  1e-12,
+) // ref.py
+
+// The Cornu spiral is the curve z(w) = C(w) + i S(w) = ∫₀ʷ e^(iπt²/2) dt.
+// The integral of the complex exponential gives the point directly.
+let cornu = nIntegrate(t => exp(i * π * t^2 / 2), 0, 1.5)
+checkNear("Cornu spiral, real part", re(cornu), fresnelC(1.5), 1e-14)
+checkNear("Cornu spiral, imaginary part", im(cornu), fresnelS(1.5), 1e-14)
+checkNear("C(1.5) by scipy", fresnelC(1.5), 0.44526117603982146, 1e-15) // ref.py
+// The spiral winds around its end point (1 + i)/2. In the exponential form,
+// the distance from the end point falls like 1/(πw), and the tangent turns
+// by the angle πw²/2.
+let fromEye = N(fresnelC(6) + i * fresnelS(6)) - (1 + i) / 2
+checkNear("distance to the eye of the spiral", abs(fromEye) * π * 6, 1, 2e-3)
+let tangent = exp(i * π * 1.5^2 / 2)
+checkNear("direction of the tangent", arg(tangent), π * 1.5^2 / 2 - 2π, 1e-14)
+
+// The Airy disk: the intensity behind a circular aperture is (2 J₁(v)/v)².
+// Its first dark ring is the first zero of J₁.
+let j11 = findRoot(besselJ(1, v), [(v, 3.8)]).parameters.v
+checkNear("first zero of J1", j11, 3.8317059702075125, 1e-10) // ref.py
+check("the first zero of J1 is dark", abs(besselJ(1, j11)) < 1e-10, true)
+// Rayleigh's criterion for a 10 cm telescope in green light.
+let λ = 550 nm
+let aperture = 10 cm
+let airyAngle =
+  unitConvert(quantity(arcsin(j11 / π * λ / aperture), rad), arcsec)
+checkRel(
+  "angular radius of the Airy disk", airyAngle, 1.3836623559516419 arcsec, 1e-9,
+) // ref.py
+// The energy inside the first dark ring, 1 - J₀² - J₁² (Born and Wolf,
+// 8.5.2), against the integral of the pattern.
+let encircled = 1 - besselJ(0, j11)^2 - besselJ(1, j11)^2
+checkNear("energy inside the first ring", encircled, 0.8377848691733143, 1e-12) // ref.py
+checkNear(
+  "the same by integration",
+  nIntegrate(t => 2 * besselJ(1, t)^2 / t, 0, j11),
+  encircled,
+  1e-12,
+)
+// workaround (CE-3776): over [0, ∞) the integral of the oscillating integrand
+// is 1.0000006, an error of 6e-7 that `nIntegrate` does not report.
+checkNear(
+  "all the energy",
+  nIntegrate(t => 2 * besselJ(1, t)^2 / t, 0, ∞),
+  1,
+  1e-6,
+)
+
+// A grating of N slits: the interference factor sin²(Nφ/2) / sin²(φ/2) has
+// the principal maximum N² at φ = 0, a limit of 0/0.
+let slits = 6
+check("principal maximum", limit(sin(slits * φ / 2)^2 / sin(φ / 2)^2, φ, 0), 36)
+check("first zero beside the maximum", sin(slits * (2π / slits) / 2)^2, 0)
+// The Airy function describes the light near a caustic (a rainbow): the
+// intensity is largest at the first maximum of Ai, the zero of Ai'.
+let rainbow = findRoot(airyAiPrime(s), [(s, -1)]).parameters.s
+checkNear("first maximum of Ai", rainbow, -1.0187929716474715, 1e-10) // ref.py
+checkNear("Ai at that point", airyAi(rainbow), 0.5356566560156998, 1e-12) // ref.py
+checkNear(
+  "Wronskian of Ai and Bi",
+  airyAi(0.5) * airyBiPrime(0.5) - airyAiPrime(0.5) * airyBi(0.5),
+  1 / π,
+  1e-15,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Heat and vibration
+// ---------------------------------------------------------------------------
+
+// The modes of a circular drum of radius a vibrate at the frequencies
+// f ∝ jₘₙ / a, where jₘₙ is the n-th zero of Jₘ. A bisection, as a student
+// would write it first, and the library's `findRoot`.
+function bisect(f, a, b, tol = 1e-13) {
+  let lo = a
+  let hi = b
+  let fLo = f(lo)
+  while hi - lo > tol {
+    let mid = (lo + hi) / 2
+    let fMid = f(mid)
+    if fMid * fLo ≤ 0 {
+      hi = mid
+    } else {
+      lo = mid
+      fLo = fMid
+    }
+  }
+  (lo + hi) / 2
+}
+let j01 = bisect(x => besselJ(0, x), 2.0, 3.0)
+let j02 = bisect(x => besselJ(0, x), 5.0, 6.0)
+let j03 = bisect(x => besselJ(0, x), 8.0, 9.0)
+checkNear("j01 by bisection", j01, 2.404825557695773, 1e-12) // ref.py
+checkNear(
+  "j01 by findRoot",
+  findRoot(besselJ(0, x), [(x, 2.4)]).parameters.x,
+  j01,
+  1e-10,
+)
+checkNear("j02", j02, 5.520078110286311, 1e-12) // ref.py
+checkNear("j03", j03, 8.653727912911013, 1e-12) // ref.py
+let j21 = findRoot(besselJ(2, x), [(x, 5)]).parameters.x
+// The overtones of a drum are not harmonic (Rayleigh, "The Theory of Sound").
+let overtones = [j11 / j01, j21 / j01, j02 / j01]
+checkNear("overtone 11", overtones[1], 1.593340505695112, 1e-10)  // ref.py
+checkNear("overtone 21", overtones[2], 2.1355487866494034, 1e-10) // ref.py
+checkNear("overtone 02", overtones[3], 2.295417267427694, 1e-10)  // ref.py
+
+// A Fourier-Bessel series: the drum is released from the shape 1 - r², and
+// cₖ = 2 ∫₀¹ f(r) J₀(αₖ r) r dr / J₁(αₖ)². The closed form is
+// cₖ = 8 / (αₖ³ J₁(αₖ)).
+function fourierBessel(f, α) {
+  2 * nIntegrate(r => f(r) * besselJ(0, α * r) * r, 0, 1) / besselJ(1, α)^2
+}
+let membrane = r => 1 - r^2
+let zerosJ0 = [j01, j02, j03]
+let coefficients = [fourierBessel(membrane, α) for α in zerosJ0]
+let closedForms = [8 / (α^3 * besselJ(1, α)) for α in zerosJ0]
+checkNear(
+  "first Fourier-Bessel coefficient",
+  coefficients[1],
+  1.1080222612186388,
+  1e-12,
+) // ref.py
+check(
+  "coefficients by the closed form",
+  max([abs(N(coefficients[k] - closedForms[k])) for k in 1..3]) ≤ 1e-12,
+  true,
+)
+// Three terms of the series already give the shape to a few parts in a
+// thousand at r = 0.3.
+let partialSum =
+  sum([closedForms[k] * besselJ(0, zerosJ0[k] * 0.3) for k in 1..3])
+checkNear("the series at r = 0.3", partialSum, membrane(0.3), 1e-2)
+
+// The surface of a half space of steel at 500 °C is brought to 20 °C. The
+// temperature at the depth x is Tₛ + (Tᵢ - Tₛ) erf(x / (2√(αt))), with the
+// units kept to the end.
+let diffusivity = 1.2e-5 m^2/s
+let Tsurface = 20 degC
+let Tinitial = 500 degC
+function steelTemperature(depth: quantity, time: quantity) -> quantity {
+  let η = depth / (2 * √(diffusivity * time))
+  Tsurface + (Tinitial - Tsurface) * erf(η)
+}
+let T5 = steelTemperature(5 cm, 1 h)
+checkRel(
+  "temperature at 5 cm after an hour",
+  unitConvert(T5, degC),
+  84.8341870771688 degC,
+  1e-12,
+) // ref.py
+// The similarity solution satisfies the heat equation u_t = α u_yy. The
+// residual is checked at a point.
+// workaround (CE-3768): `simplify` of the residual stops at
+// `sqrt(a·s)/(a·s²) - 1/(s·sqrt(a·s))`, which is 0.
+let u = erf(y / (2 * √(a * s)))
+let heatResidual = D(evaluate(u), s) - a * D(evaluate(u), y, y)
+checkNear(
+  "heat equation residual",
+  replaceAll(evaluate(heatResidual), [Rule(y, 0.3), Rule(a, 2), Rule(s, 0.7)]),
+  0,
+  1e-15,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Statistical physics
+// ---------------------------------------------------------------------------
+
+// The Planck integral ∫₀^∞ x³/(eˣ - 1) dx = Γ(4) ζ(4) = π⁴/15, as printed,
+// against the integral computed numerically and the polylogarithm.
+// workaround: `N` of an integral computes it again by quadrature and gives
+// a measurement with its error estimate (`6.49393940227 ± 1.5e-10`), so the
+// exact value is named first.
+let planckIntegral = $\int_0^{\infty} \frac{x^3}{e^x - 1}\,dx$
+check("Planck integral, exact", planckIntegral, π^4 / 15)
+checkNear(
+  "Planck integral, numeric",
+  nIntegrate(x => x^3 / (exp(x) - 1), 0, ∞),
+  π^4 / 15,
+  1e-12,
+)
+check("Gamma(4) zeta(4)", gamma(4) * zeta(4), planckIntegral)
+check("Li4(1) = zeta(4)", polyLog(4, 1), zeta(4))
+check("zeta(4) as a sum", $\sum_{n=1}^{\infty} \frac{1}{n^4}$, π^4 / 90)
+// Euler's product over the primes below 100 already gives ζ(4) to 7 digits.
+let primes = [p for p in 2..100 if isPrime(p)]
+checkNear(
+  "Euler product for zeta(4)",
+  // `epsil fix` writes `p^-4` as `p ^ -4` (CE-3778).
+  product(1 / (1 - p ^ -4), p in primes),
+  zeta(4),
+  1e-7,
+)
+
+// The Stefan-Boltzmann constant σ = 2π⁵ k⁴ / (15 h³ c²), from the constants
+// of the library, with their units.
+let kB = boltzmannConstant
+let σ = 2π^5 * kB^4 / (15 * planckConstant^3 * speedOfLight^2)
+let σSI = unitConvert(σ, "W/(m^2*K^4)")
+checkRel(
+  "Stefan-Boltzmann constant", σSI, 5.6703744191844314e-8 W/(m^2*K^4), 1e-14,
+) // ref.py
+checkRel("against the library's constant", σ, stefanBoltzmannConstant, 1e-9) // CODATA rounds σ to 10 digits
+// Wien's displacement law: the maximum of x³/(eˣ - 1) is at x = 5(1 - e⁻ˣ),
+// whose root is 5 + W(-5e⁻⁵).
+let xWien = N(5 + lambertW(-5 * exp(-5)))
+checkNear("Wien's x", xWien, 4.965114231744276, 1e-14) // ref.py
+checkNear("x is a fixed point", 5 * (1 - exp(-xWien)), xWien, 1e-14)
+let wienB = unitConvert(planckConstant * speedOfLight / (xWien * kB), "m*K")
+checkRel("Wien's constant", wienB, 2.8977719551851727e-3 m*K, 1e-13) // ref.py, CODATA 2.897771955e-3 m K
+// The temperature of the Sun from the peak of its spectrum at 501.7 nm.
+let sunTemperature = unitConvert(wienB / (501.7 nm), K)
+checkRel("temperature of the Sun", sunTemperature, 5775.905830546487 K, 1e-12) // ref.py
+
+// The Bose-Einstein integral g_s(z) = 1/Γ(s) ∫₀^∞ x^(s-1) / (eˣ/z - 1) dx is
+// the polylogarithm Liₛ(z); condensation sets in at ζ(3/2) = g_{3/2}(1).
+function boseIntegral(s, z) {
+  nIntegrate(x => x^(s - 1) / (exp(x) / z - 1), 0, ∞) / gamma(s)
+}
+checkNear(
+  "Bose-Einstein integral",
+  boseIntegral(3 / 2, 0.5),
+  polyLog(3 / 2, 0.5),
+  1e-11,
+)
+checkNear(
+  "Li_{3/2}(1/2) by mpmath",
+  polyLog(3 / 2, 0.5),
+  0.6248370208199139,
+  1e-15,
+)                                                                // ref.py
+checkNear("condensation", zeta(3 / 2), 2.612375348685488, 1e-15) // ref.py
+// The Fermi-Dirac integral F_s(η) = 1/Γ(s+1) ∫₀^∞ x^s / (e^(x-η) + 1) dx is
+// -Li_{s+1}(-e^η). The integrable singularity of x^(-1/2) at 0 is in the
+// order s = -1/2.
+function fermiIntegral(s, η) {
+  nIntegrate(x => x^s / (exp(x - η) + 1), 0, ∞) / gamma(s + 1)
+}
+checkNear(
+  "Fermi-Dirac integral, s = 1/2",
+  fermiIntegral(1 / 2, 1),
+  -polyLog(3 / 2, -e),
+  1e-11,
+)
+checkNear(
+  "-Li_{3/2}(-e) by mpmath",
+  -polyLog(3 / 2, -e),
+  1.5756407761513003,
+  1e-14,
+) // ref.py
+checkNear(
+  "Fermi-Dirac integral, s = -1/2",
+  fermiIntegral(-1 / 2, 1),
+  -polyLog(1 / 2, -e),
+  1e-9,
+)
+
+// The Debye function D₃(x) = 3/x³ ∫₀ˣ t³/(eᵗ - 1) dt, and its closed form
+// with the polylogarithms of e⁻ˣ (at x = 1).
+function debye3(x) { 3 / x^3 * nIntegrate(t => t^3 / (exp(t) - 1), 0, x) }
+checkNear("D3(1)", debye3(1), 0.6744155640778147, 1e-14) // ref.py
+let q = exp(-1)
+let debyeClosed = 3
+  * (
+    π^4 / 15
+      + ln(1 - q)
+      - 3 * polyLog(2, q)
+      - 6 * polyLog(3, q)
+      - 6 * polyLog(4, q)
+  )
+checkNear("D3(1) by polylogarithms", debyeClosed, debye3(1), 1e-14)
+// At low temperature, D₃(x) → π⁴ / (5x³): the T³ law.
+checkNear("Debye T^3 law", debye3(10) * 10^3, π^4 / 5, 0.2)
+// The heat capacity C_V / 3NkB = 4 D₃(x) - 3x / (eˣ - 1) at T = Θ_D / 2.
+checkNear(
+  "Debye heat capacity",
+  4 * debye3(2) - 3 * 2 / (exp(2) - 1),
+  0.825408038412503,
+  1e-13,
+) // ref.py
+
+// The Maxwell speed distribution of nitrogen at 300 K. The moments are
+// <vⁿ> = (2kT/m)^(n/2) · 2Γ((n+3)/2) / √π.
+let mN2 = 28.0134 Da
+let roomT = 300 K
+function maxwellMoment(n: integer, mass: quantity, temperature: quantity) {
+  (2 * kB * temperature / mass)^(n / 2) * 2 * gamma((n + 3) / 2) / √π
+}
+let meanSpeed = unitConvert(maxwellMoment(1, mN2, roomT), "m/s")
+checkRel("mean speed of N2", meanSpeed, 476.1731090636186 m/s, 1e-12) // ref.py
+checkRel(
+  "mean speed by its closed form",
+  meanSpeed,
+  √(8 * kB * roomT / (π * mN2)),
+  1e-14,
+)
+checkRel(
+  "rms speed",
+  √(maxwellMoment(2, mN2, roomT)),
+  516.8391886580179 m/s,
+  1e-12,
+) // ref.py
+// The same mean, by the integral of the distribution in the reduced speed
+// u = v / v_p.
+let meanReduced = nIntegrate(u => u * 4 / √π * u^2 * exp(-u^2), 0, ∞)
+checkNear("<u> = 2/sqrt(pi)", meanReduced, 2 / √π, 1e-13)
+
+// ---------------------------------------------------------------------------
+// 7. Integrals by the residue theorem
+// ---------------------------------------------------------------------------
+
+// ∫₋∞^∞ dx / (x⁴ + 1): the poles in the upper half plane are e^(iπ/4) and
+// e^(3iπ/4).
+let upperPoles = [exp(i * π / 4), exp(3i * π / 4)]
+let residues = [residue(1 / (z^4 + 1), z, p) for p in upperPoles]
+check("residue at e^(i pi/4)", residues[1], -(1 + i) * √2 / 8)
+let byResidues = 2π * i * sum(residues)
+check("2 pi i times the residues", byResidues, π / √2)
+check(
+  "contourIntegrate on the real line",
+  contourIntegrate(1 / (x^4 + 1), x, realLineContour()),
+  π / √2,
+)
+checkNear(
+  "nIntegrate over the real line",
+  nIntegrate(x => 1 / (x^4 + 1), -∞, ∞),
+  π / √2,
+  1e-13,
+)
+check(
+  "x^2 / (x^4 + 1)",
+  contourIntegrate(x^2 / (x^4 + 1), x, realLineContour()),
+  π / √2,
+)
+// Jordan's lemma: ∫ cos x / (x² + 1) dx = Re 2πi Res(e^(iz)/(z² + 1), i) = π/e.
+check(
+  "residue of e^(iz)/(z^2 + 1)",
+  residue(exp(i * z) / (z^2 + 1), z, i),
+  -i / (2e),
+)
+check(
+  "pi / e by the residue",
+  re(2π * i * residue(exp(i * z) / (z^2 + 1), z, i)),
+  π / e,
+)
+check(
+  "pi / e by contourIntegrate",
+  contourIntegrate(cos(x) / (x^2 + 1), x, realLineContour()),
+  π / e,
+)
+// workaround (CE-3776): `nIntegrate` gives 1.1557239 for 1.1557273, an error
+// of 3e-6 that it does not report.
+checkNear(
+  "pi / e by nIntegrate",
+  nIntegrate(x => cos(x) / (x^2 + 1), -∞, ∞),
+  π / e,
+  1e-5,
+)
+
+// A trigonometric integral: with z = e^(iθ), ∫₀^2π dθ / (a + cos θ) is the
+// integral of 2 / (i (z² + 2az + 1)) on the unit circle; the pole inside is
+// z = -a + √(a² - 1).
+let aT = 2
+let insidePole = -aT + √(aT^2 - 1)
+let trigResidue = residue(2 / (i * (z^2 + 2aT * z + 1)), z, insidePole)
+check("residue inside the unit circle", trigResidue, -i / √3)
+check("2 pi / sqrt(a^2 - 1)", 2π * i * trigResidue, 2π / √3)
+checkNear(
+  "by nIntegrate",
+  nIntegrate(θ => 1 / (aT + cos(θ)), 0, 2π),
+  2π / √(aT^2 - 1),
+  1e-13,
+)
+
+// A closed contour: the circle |z| = 2 encloses both poles ±i of
+// e^z / (z² + 1), and the integral is 2πi sin 1. The parametrized integral
+// z = 2e^(it) has a complex-valued integrand.
+check(
+  "contourIntegrate on a circle",
+  contourIntegrate(exp(z) / (z^2 + 1), z, circleContour(0, 2)),
+  2π * i * sin(1),
+)
+let onCircle = nIntegrate(
+  t => exp(2exp(i * t)) / ((2exp(i * t))^2 + 1) * 2i * exp(i * t),
+  0,
+  2π,
+)
+checkNear("parametrized, real part", re(onCircle), 0, 1e-13)
+checkNear("parametrized, imaginary part", im(onCircle), 2π * sin(1), 1e-13)
+check(
+  "clockwise",
+  contourIntegrate(1 / sin(z), z, circleContour(0, 1, -1)),
+  -2π * i,
+)
+
+// The Laurent series at a pole: 1/sin x = 1/x + x/6 + 7x³/360 + …, so the
+// residue is 1 and 1/sin x - 1/x → 0.
+check(
+  "Laurent series of 1/sin",
+  series(1 / sin(x), x, 0, 3),
+  1 / x + x / 6 + 7x^3 / 360 + bigO(x^5),
+)
+check("residue of 1/sin^3", residue(1 / sin(z)^3, z, 0), 1 / 2)
+// workaround (CE-3766): `limit(1/sin(x) - 1/x, x, 0)` stays unevaluated; the
+// difference over a common denominator has the limit 0.
+check("limit at the pole", limit((x - sin(x)) / (x * sin(x)), x, 0), 0)
+checkNear("nLimit at the pole", nLimit(1 / sin(x) - 1 / x, 0), 0, 1e-10)
+// The residue of π cot(πz) / z² at 0 gives ζ(2): Σ 1/n² = -½ Res = π²/6.
+check(
+  "residue of pi cot(pi z) / z^2",
+  residue(π * cot(π * z) / z^2, z, 0),
+  -π^2 / 3,
+)
+check(
+  "zeta(2) by the residue",
+  -residue(π * cot(π * z) / z^2, z, 0) / 2,
+  zeta(2),
+)
+
+// ---------------------------------------------------------------------------
+// 8. Hypergeometric and related functions
+// ---------------------------------------------------------------------------
+
+// Most functions of the problem sets are hypergeometric (Abramowitz and
+// Stegun, 15.1 and 13.6).
+checkNear(
+  "2F1(1, 1; 2; -x) = ln(1 + x) / x",
+  hypergeometric2F1(1, 1, 2, -0.5),
+  ln(1.5) / 0.5,
+  1e-15,
+)
+checkNear(
+  "2F1(1/2, 1/2; 3/2; x^2) = arcsin(x) / x",
+  hypergeometric2F1(1 / 2, 1 / 2, 3 / 2, 0.36),
+  arcsin(0.6) / 0.6,
+  1e-15,
+)
+checkNear(
+  "K(m) = pi/2 2F1(1/2, 1/2; 1; m)",
+  π / 2 * hypergeometric2F1(1 / 2, 1 / 2, 1, k2),
+  ellipticK(k2),
+  1e-15,
+)
+checkNear(
+  "E(m) = pi/2 2F1(-1/2, 1/2; 1; m)",
+  π / 2 * hypergeometric2F1(-1 / 2, 1 / 2, 1, k2),
+  ellipticE(k2),
+  1e-15,
+)
+check(
+  "2F1(1, 2; 2; x) = 1 / (1 - x)",
+  hypergeometric2F1(1, 2, 2, x),
+  1 / (1 - x),
+)
+check("1F1(a; a; x) = e^x", hypergeometric1F1(2, 2, x), exp(x))
+checkNear(
+  "1F1(1/2; 3/2; -x^2) = sqrt(pi) erf(x) / (2x)",
+  hypergeometric1F1(1 / 2, 3 / 2, -1),
+  √π * erf(1) / 2,
+  1e-15,
+)
+checkNear("erf(1) by scipy", √π * erf(1) / 2, 0.7468241328124269, 1e-15) // ref.py
+// The hydrogen radial functions are confluent hypergeometric functions:
+// L⁽ᵃ⁾ₙ(x) = C(n + a, n) ₁F₁(-n; a + 1; x).
+checkNear(
+  "Laguerre as 1F1",
+  binomial(6, 3) * hypergeometric1F1(-3, 4, 2),
+  laguerreL(3, 3, 2),
+  1e-15,
+)
+check("L_3^(3)(2)", laguerreL(3, 3, 2), 2 / 3) // ref.py
+
+// The exponential integral, from its series Ei(x) = γ + ln x + Σ xᵏ/(k k!).
+let eiSeries = eulerGamma + ln(2) + sum(2^k / (k * k!), (k, 1, 40))
+checkNear("Ei(2) by its series", eiSeries, expIntegralEi(2), 1e-15)
+checkNear("Ei(2) by scipy", expIntegralEi(2), 4.954234356001891, 1e-14) // ref.py
+// The logarithmic integral li(x) = Ei(ln x) counts the primes: li(10⁶) is
+// 78 627.5, and there are 78 498 primes below a million.
+checkNear("li(10^6)", logIntegral(10^6), 78627.54915946219, 1e-9) // ref.py
+checkNear("li = Ei(ln x)", logIntegral(10^6), expIntegralEi(ln(10^6)), 1e-9)
+check("li(x) exceeds pi(x)", 78498 < N(logIntegral(10^6)) < 78628, true)
+
+// ln Γ for large arguments, against Stirling's series, and on the complex
+// plane, where it is the continuous logarithm and not ln(Γ(z)).
+let zS = 50.5
+let stirling =
+  (zS - 1 / 2) * ln(zS) - zS + ln(2π) / 2 + 1 / (12zS) - 1 / (360 * zS^3)
+checkNear("Stirling's series", logGamma(zS), stirling, 1e-11)
+checkNear("logGamma(50.5) by mpmath", logGamma(zS), 146.51925549072064, 1e-12) // ref.py
+let zC = -2.5 + 1.5i
+checkNear(
+  "logGamma(z), real part",
+  re(logGamma(zC)),
+  -3.7175134511917918,
+  1e-14,
+) // ref.py
+checkNear(
+  "logGamma(z), imaginary part",
+  im(logGamma(zC)),
+  -7.7130655258341925,
+  1e-14,
+) // ref.py
+checkNear(
+  "exp(logGamma) = Gamma",
+  abs(N(exp(logGamma(zC)) - gamma(zC))),
+  0,
+  1e-15,
+)
+// Its imaginary part differs from the principal ln Γ by a multiple of 2π.
+check(
+  "differs by 2 pi k",
+  round(N(im(logGamma(zC)) - im(ln(gamma(zC)))) / (2π)) ≠ 0,
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 9. Special values to 40 digits
+// ---------------------------------------------------------------------------
+
+// `N(x, digits)` evaluates to the requested number of significant digits.
+// The expected strings are `mpmath.nstr` at 50 digits of working precision.
+check(
+  "K(1/2) to 40 digits", "{N(ellipticK(1/2), 40)}",
+  "1.854074677301371918433850347195260046218",
+) // ref.py
+check(
+  "zeta(3) to 40 digits", "{N(zeta(3), 40)}",
+  "1.202056903159594285399738161511449990765",
+) // ref.py
+check(
+  "J0(1) to 35 digits", "{N(besselJ(0, 1), 35)}",
+  "0.76519768655796655144971752610266322",
+) // ref.py
+check(
+  "C(1) to 35 digits", "{N(fresnelC(1), 35)}",
+  "0.77989340037682282947420641365269014",
+) // ref.py
+check(
+  "Ai(1) to 35 digits", "{N(airyAi(1), 35)}",
+  "0.13529241631288141552414742351546631",
+) // ref.py
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "159 passed, 0 failed"

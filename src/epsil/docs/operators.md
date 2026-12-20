@@ -1038,9 +1038,9 @@ means `not (x == y)`. The prefix symbols `!` and `¬` bind more tightly:
   booleans (`[true, false] and xs`) makes the result a list, cell by cell, and
   every operand is then evaluated once.
 
-The word forms `and`, `or`, and `not`, and the equivalence infix operator
-`<=>`, are reserved but not implemented. The token `=>` is not available as
-logical implication: it is the mapsto arrow (see
+The equivalence infix operator `<=>` is reserved but not implemented: write
+`equivalent(a, b)`. The token `=>` is not available as logical implication
+(write `implies(a, b)`): it is the mapsto arrow (see
 [Function literals](#anonymous-functions)), which is also what separates a
 `match` pattern from its result.
 

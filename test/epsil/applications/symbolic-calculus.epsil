@@ -625,7 +625,7 @@ function simp1(t: ex) -> ex {
     mul(lit(p), mul(lit(q), b)) => mul(lit(p * q), b)
     pow(_, lit(0)) => lit(1)
     pow(a, lit(1)) => a
-    pow(lit(p), lit(q)) if isInteger(q) => lit(p^q)
+    pow(lit(p), lit(q)) if q is integer => lit(p^q)
     pow(pow(a, lit(p)), lit(q)) => pow(a, lit(p * q))
     mul(a, pow(b, lit(p))) if a == b => pow(a, lit(p + 1))
     _ => t
