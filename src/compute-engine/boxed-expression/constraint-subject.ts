@@ -1632,11 +1632,17 @@ export function membershipType(setExpr: Expression): Type | undefined {
   const primitive = domainToType(setExpr);
   if (primitive !== 'unknown') return primitive;
   if (isSymbol(setExpr)) return SIGNED_NUMBER_SETS[setExpr.symbol]?.type;
-  if (isFunction(setExpr, 'Range') && setExpr.ops.length >= 2) return 'integer';
+  if (isFunction(setExpr, 'Range') && setExpr.ops.length >= 2)
+    return rangeMembershipType(setExpr);
   if (isFunction(setExpr, 'Interval') && setExpr.ops.length === 2)
     return 'real';
   if (isFunction(setExpr, 'Union') && setExpr.ops.length > 0) {
-    if (setExpr.ops.every((s) => isFunction(s, 'Range'))) return 'integer';
+    if (
+      setExpr.ops.every(
+        (s) => isFunction(s, 'Range') && rangeMembershipType(s) === 'integer'
+      )
+    )
+      return 'integer';
     if (
       setExpr.ops.every(
         (s) => isFunction(s, 'Interval') || isFunction(s, 'Range')
@@ -1652,6 +1658,24 @@ export function membershipType(setExpr: Expression): Type | undefined {
   if (isFunction(setExpr, 'SetMinus') && setExpr.ops.length === 2)
     return membershipType(setExpr.op1);
   return undefined;
+}
+
+/** The type that `x ∈ Range(start, end[, step])` proves. An element is
+ * `start + k·step`, so it is an integer only when the start and the step are
+ * integers: `Range(0.5, 2.5)` holds `0.5`, `1.5` and `2.5`. When the start is
+ * infinite, the end is the anchor of the grid (`Range(-oo, -1)`), as in the
+ * query side (`membershipKleene` in `library/sets.ts`). A start or a step
+ * that is not known to be an integer proves only `real`. `Range(n)` is
+ * `Range(1, n)`. */
+function rangeMembershipType(range: Expression): Type {
+  if (!isFunction(range, 'Range')) return 'real';
+  if (range.ops.length < 2) return 'integer';
+  const [start, end, step] = range.ops;
+  const anchor = start.isFinite === false ? end : start;
+  const anchorIsInteger =
+    anchor.isFinite === false || anchor.isInteger === true;
+  const stepIsInteger = step === undefined || step.isInteger === true;
+  return anchorIsInteger && stepIsInteger ? 'integer' : 'real';
 }
 
 /**

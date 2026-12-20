@@ -178,6 +178,13 @@
 
 ### Resolved Issues
 
+- **An assumption of membership in a range that starts at a non-integer no
+  longer makes the value an integer** (CE-3567). After
+  `assume(Element(x, Range(0.5, 2.5)))`, `Element(x, Integers)` gave `True`,
+  and now gives `False`: the range holds `0.5`, `1.5` and `2.5`. A range
+  proves that its elements are integers only when its start and its step are
+  integers; otherwise it proves that they are real numbers.
+
 - **`solve` of a system of equations applies the declared range of an unknown
   and the assumptions on it** (CE-3571). After `let u: real<..<0>`,
   `solve([u + v == 1, u - v == 3], [u, v])` gave `[(2, -1)]`, and now gives
