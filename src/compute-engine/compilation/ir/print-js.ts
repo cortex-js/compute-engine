@@ -460,6 +460,7 @@ export const JS: Syntax = deepFreeze({
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.emptyList': '_SYS.arrays.objectList()',
+    'obj.emptyStrings': '_SYS.arrays.objectList()',
     'obj.emptyDictionary': '_SYS.arrays.emptyDictionary()',
     'obj.singleton': '_SYS.arrays.objectList($0)',
     'obj.take': '_SYS.arrays.takeObjects($0, $1)',

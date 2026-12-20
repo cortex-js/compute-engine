@@ -568,6 +568,12 @@ value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
 
+A constructor keeps each child in the positional payload of `obj.new`.
+It also records the declaration in `children`, so later reads follow the
+current reference even after replacement. Lowering and verification check
+that the child is present and has the declared scoped key. An empty
+`list<string>` field uses `obj.emptyStrings` to retain its private list type.
+
 The live layout keeps each nested object declaration in `children`. An effectful
 `obj.child` read expands one level and checks the scoped type of the reference
 with the same runtime helper as `obj.at`. `obj.store.child` requires a present
@@ -586,9 +592,9 @@ For a variable-length integer list field, `integers.box` boxes a flat integer
 list and `integers.append` joins one to a captured boxed prefix. They validate
 the new elements before the effectful `obj.store.boxedList`. A store requires
 matching element types. A constructor uses its declared field types for
-`obj.emptyList` and `obj.emptyDictionary`. The runtime creates engine
-collections so later field replacements use the same operations as on a live
-argument.
+`obj.emptyList`, `obj.emptyStrings` and `obj.emptyDictionary`. The runtime
+creates engine collections so later field replacements use the same operations
+as on a live argument.
 
 For a declared list of objects, a helper parameter holds a scalar `boxedList`
 with the scoped element type in `proven`. A call can supply a field, another
@@ -2920,6 +2926,16 @@ list of no stated type takes the integer lane, which a write of reals widens
 (CE-1918). GLSL (no run-time length) and the interval mode decline such a local.
 The `bigint` mode compiles it; `emptyListKind()` gives no kind there, as the
 mode declines points, strings and records.
+
+For a declared empty list in default JavaScript, `variantType()` or
+`namedTupleLayout()` can supply the element type. The initial `list`
+instruction has no operands and its length value is the integer zero.
+`Binding.whole.element` carries the declared layout through branches and
+loops. `fitWhole()` checks the element subtype at each write, so a first
+write of one constructor need not fix the tags of the next iteration.
+The positional tuple check applies only to unnamed records. A literal
+list of possibly missing variants declines before `withShape()` would
+drop the absence marker.
 
 A list operator that declines an effect in an element, in its function or in a
 list operand, because the interpreter evaluates fewer elements, in another order

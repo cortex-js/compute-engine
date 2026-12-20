@@ -628,7 +628,7 @@ export type Binding = {
   integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
   whole?: {
-    /** Record layout shared by the loop parameter and all writes. */
+    /** Record or variant layout shared by the loop parameter and all writes. */
     readonly element?: IRType;
     /** A numeric tuple is carried without a separate list length. */
     readonly tupleLength?: number;

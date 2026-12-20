@@ -6350,6 +6350,15 @@ write must join the local or lists of strings. A character in place of
 a string can change sort order and still declines. Returning a raw
 input list through a branch still declines.
 
+In default JavaScript, a local initialized with `[]` can use a declaration
+such as `let out: list<lzToken> = []` to set the element type before a
+loop. For a non-generic sum, different branches can append different
+constructors of that sum. The compiler also accepts named tuples with
+string and integer fields, at least one of them a string. Each whole
+write must prove the same declared type. A different nominal type with
+the same fields declines, as does a literal list containing a variant
+read at a possibly out-of-range index.
+
 A counted loop can give an unannotated `[]` a record layout on
 JavaScript. In `amortize`, each installment is a dictionary literal
 with numeric fields. The field names, order and integer or real lanes
@@ -6776,6 +6785,12 @@ creates a fresh engine object. A local alias and a helper argument
 refer to the same object. A field assignment evaluates the receiver
 once before evaluating the new value.
 
+A constructor can initialize a child field with a present object of
+the same scoped type. It stores the reference, so two fields can share
+one child. Replacing one field leaves the other pointing to the original.
+For example, Monkey can construct its compiler with `syms: newSymTab([])`
+and compile a parsed tree into instructions in the same call.
+
 A closed call can also supply an existing engine object directly as
 an operand. The compiled call keeps the reference and its scoped type
 for its lifetime. Each read sees the current field, including an array
@@ -6833,7 +6848,7 @@ in the new table's `outer` field. A literal with several objects and a
 list returned to the host, even inside a tuple, still decline.
 
 An object constructor accepts these same object lists. It also accepts
-`[]` for unsized lists of integers, supported named tuples or declared
+`[]` for unsized lists of integers, strings, supported named tuples or declared
 sums and `{}` for dictionaries of integers or supported named tuples.
 
 For an unsized list of named tuples, JavaScript accepts length and a

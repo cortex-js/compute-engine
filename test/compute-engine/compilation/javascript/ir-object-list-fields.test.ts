@@ -813,6 +813,12 @@ test.each([false, true])('compile nested Monkey closures, folding %s', (constant
   const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
   const { value, diagnostics } = executeEpsil(ce,
     app.slice(0, app.indexOf('function vmRun')) + `
+      function instructions(n: node) -> list<integer> {
+        let c = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+        compileNode(c, n)
+        let ins = c.scopes[1].ins
+        ins
+      }
       function runPass(c: Compiler, n: node) {
         compileNode(c, n)
         length(c.scopes)
@@ -839,6 +845,14 @@ test.each([false, true])('compile nested Monkey closures, folding %s', (constant
   ).value;
   expect(actual.json).toEqual(expected.json);
   expect(ce.function('runVM', [actual]).evaluate().toString()).toBe('intV(8)');
+
+  const fresh = compile(ce.function('instructions', [node]), {
+    fallback: false,
+    constantFold,
+  });
+  const bytes = executeEpsil(ce, 'c0.scopes[1].ins').value.json;
+  expect(['List', ...fresh.run!({})]).toEqual(bytes);
+  expect(['List', ...fresh.run!({})]).toEqual(bytes);
 });
 
 test('iterate captured tuples after replacing the field and during an append', () => {
@@ -949,4 +963,61 @@ test('an absent parent fails before replacing the child', () => {
   const code = compile(ce.function('restore', [value]), { fallback: false });
   expect(() => code.run!({})).toThrow(/expected-present/);
   expect(executeEpsil(ce, 'c0.syms').value).toBe(root);
+});
+
+test('a constructed parent shares its children and can replace one', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Cell = object{n: integer}
+    type PairBox = object{left: Cell, tag: integer, right: Cell, errors: list<string>}
+    type State = object{pair: PairBox}
+    function update(s: State, report: boolean) {
+      let cell = Cell(n: 1)
+      let p = PairBox(left: cell, tag: 7, right: cell, errors: [])
+      p.left.n = 4
+      let first = p.right
+      p.right = Cell(n: 9)
+      if report { p.errors = [...p.errors, "note"] }
+      s.pair = p
+      (first.n, p.tag, p.right.n)
+    }
+    State(pair: PairBox(left: Cell(n: 0), tag: 0, right: Cell(n: 0), errors: []))
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  if (!isObject(value)) throw new Error('Expected a state');
+  ce.declare('report', 'boolean');
+  const call = ce.function('update', [value, ce.expr('report')]);
+  const run = compile(call, { fallback: false }).run!;
+  expect(run({ report: true })).toEqual([4, 7, 9]);
+  const first = value._field('pair');
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type Cell = object{n: string}');
+    expect(run({ report: false })).toEqual([4, 7, 9]);
+  } finally {
+    ce.popScope();
+  }
+  const second = value._field('pair');
+  if (!isObject(first) || !isObject(second)) throw new Error('Expected pairs');
+  expect(first._field('left')).not.toBe(second._field('left'));
+  expect(first._field('errors')?.toString()).toBe('["note"]');
+  expect(second._field('errors')?.toString()).toBe('[]');
+});
+
+test('a nested constructor declines a potentially absent child', () => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    type Holder = object{child: Entry}
+    function readChild(s: Stack, i: integer) {
+      let h = Holder(child: s.items[i])
+      h.child.pos
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  ce.declare('index', 'integer');
+  const call = ce.function('readChild', [value, ce.expr('index')]);
+  expect(() => compile(call, { fallback: false })).toThrow(
+    /an object field without a concrete value/
+  );
 });

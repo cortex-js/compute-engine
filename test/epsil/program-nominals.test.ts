@@ -106,7 +106,7 @@ score(q)`
     'type Point = record{x: real, y: real}\nPoint(offset,4).x',
     'type Point = record{x: real, y: real}\nfunction Point(p) { {x:p,y:p} }\n4',
     'type Pair<T> = tuple<x: T, y: T>\n1',
-    'type counter = object{n: real}\n1',
+    'type counter = object{n: real}\ncounter(n: offset)',
     tuple + '\nnode(offset,4)',
   ])('declines unsupported construction or escape in %s', (source) => {
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');

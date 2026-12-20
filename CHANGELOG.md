@@ -1,19 +1,30 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can grow declared lists of Epsil sum values and named tuples.**
+  An empty list can collect different constructors of one non-generic sum in a
+  loop. Named tuples can have string and integer fields with at least one
+  string.
+
+- **JavaScript can construct nested Epsil objects.** A new parent can hold a
+  fresh child or share one with another object. Constructors can also initialize
+  a `list<string>` field with `[]`.
+
 ### Behavior Changes
 
 - **Epsil: a formula operator stays unevaluated while its formula keeps a
   `Symbol` call that computes its name** (CE-3671), also where the value was
-  right. Such a call stays in the formula when it is in a sum or a product
-  whose bounds are not integer literals, a table, a block, a function that the
-  formula calls, or an operator other than arithmetic, lists, comparisons and
-  logic. Compute the formula first with `evaluate(…)`.
-- **Epsil: a symbol whose name the program computes gives its value**
-  (CE-3669), as the name written out does. After `let x = 5` and
-  `let nm = "x"`, `symbol(nm) + 1` is `6`, where it was `x + 1`, and after
-  `let x1 = 3`, `[symbol("x{k}") + 1 for k in 1..2]` is `[4, x2 + 1]`. The
-  MathJSON `["Symbol", "n"]` evaluates to the value of `n` when that value is
-  not a string, where it was `n`. In the formula of `D`, `integrate`, `limit`,
+  right. Such a call stays in the formula when it is in a sum or a product whose
+  bounds are not integer literals, a table, a block, a function that the formula
+  calls, or an operator other than arithmetic, lists, comparisons and logic.
+  Compute the formula first with `evaluate(…)`.
+- **Epsil: a symbol whose name the program computes gives its value** (CE-3669),
+  as the name written out does. After `let x = 5` and `let nm = "x"`,
+  `symbol(nm) + 1` is `6`, where it was `x + 1`, and after `let x1 = 3`,
+  `[symbol("x{k}") + 1 for k in 1..2]` is `[4, x2 + 1]`. The MathJSON
+  `["Symbol", "n"]` evaluates to the value of `n` when that value is not a
+  string, where it was `n`. In the formula of `D`, `integrate`, `limit`,
   `solve`, `series` or `jacobianMatrix`, the symbol stays a symbol, also as a
   coefficient and in an `evaluate(…)` of the formula: with `x = 5`,
   `D(symbol(nm)^2, x)` is `2x`, and so is `D(evaluate(symbol(nm))^2, x)`. A
@@ -23,68 +34,72 @@
 ### Resolved Issues
 
 - **The first elements of a filtered infinite collection have a count**
-  (CE-3790). In Epsil, after `let t = take([p for p in 1..oo if isPrime(p)],
-  3)`, `t == [2, 3, 5]` is `true`, where it stayed unevaluated (so
-  `isTrue(…)` was `false`). `Take(Filter(Range(1, ∞), IsPrime), 3)` has the
-  count 3, and `Count` and `Last` of it give `3` and `5`. The count is found
-  by a walk that stops at the `n`-th element. It stays unknown when the
-  source has an effect, when `n` is more than `maxCollectionSize`, and when
-  the walk stops at the iteration limit (a filter that keeps no element).
-- **A rule applied to a symbol or a number gives a canonical result**
-  (CE-3627), as the same rule applied to a call does. After
+  (CE-3790). In Epsil, after
+  `let t = take([p for p in 1..oo if isPrime(p)], 3)`, `t == [2, 3, 5]` is
+  `true`, where it stayed unevaluated (so `isTrue(…)` was `false`).
+  `Take(Filter(Range(1, ∞), IsPrime), 3)` has the count 3, and `Count` and
+  `Last` of it give `3` and `5`. The count is found by a walk that stops at the
+  `n`-th element. It stays unknown when the source has an effect, when `n` is
+  more than `maxCollectionSize`, and when the walk stops at the iteration limit
+  (a filter that keeps no element).
+- **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
+  as the same rule applied to a call does. After
+- **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
+  as the same rule applied to a call does. After
   `ce.parse('x').replace({ match: 'x', replace: ['Pair', 1, ['Add', 1, 1]] })`
   the result is `["Tuple", 1, 2]`, where it was `["Pair", 1, ["Add", 1, 1]]`,
-  and `ce.parse('-3').replace({ match: ['Negate', '_a'], replace: ['Add', '_a',
-  1] })` is `4`, where it was `["Add", 3, 1]`. The same holds for a rule that
-  matches the structural form of a number: `√2` with `Sqrt(_a) → _a + 1` is
-  `3`. A replacement inside a canonical call (`f(x)` with `recursive: true`) is
-  canonical too; inside a raw or structural call, and in an operand that a
-  call keeps as written (`Hold(x)`), it keeps the structural form.
+  and
+  `ce.parse('-3').replace({ match: ['Negate', '_a'], replace: ['Add', '_a', 1] })`
+  is `4`, where it was `["Add", 3, 1]`. The same holds for a rule that matches
+  the structural form of a number: `√2` with `Sqrt(_a) → _a + 1` is `3`. A
+  replacement inside a canonical call (`f(x)` with `recursive: true`) is
+  canonical too; inside a raw or structural call, and in an operand that a call
+  keeps as written (`Hold(x)`), it keeps the structural form.
 - **`solve` of a system removes a solution that an assumption on two of its
   unknowns excludes** (CE-3623). After `ce.assume(ce.parse('x > y'))`, the
   system `x + y = 1, x - y = -3` gave `{x: -1, y: 2}`; it gives `[]` now. A
   solution that holds a free unknown (`x = 1 - y`) is kept only when the
   assumption holds for each value of that unknown; otherwise `solve` gives no
-  answer. A system of linear inequalities gives no answer when its region is
-  not inside such an assumption.
-- **A document whose value rows call each other in a circle, two calls in
-  each row, is prepared in milliseconds again** (CE-3679). With ten such
-  rows, the preparation took about 10 seconds in 0.230.0, and with eleven
-  rows it did not end in 89 seconds. The rows get the same errors as before.
+  answer. A system of linear inequalities gives no answer when its region is not
+  inside such an assumption.
+- **A document whose value rows call each other in a circle, two calls in each
+  row, is prepared in milliseconds again** (CE-3679). With ten such rows, the
+  preparation took about 10 seconds in 0.230.0, and with eleven rows it did not
+  end in 89 seconds. The rows get the same errors as before.
 - **Taking, dropping or reversing the elements of a function mapped over a
   dictionary is an error, as it is for the dictionary** (CE-3631). With
   `let d = {a: 1, b: 6, e: 8}`, `take(map((e) => e, d), 1)` gave `[]`. Now
   `take`, `drop`, `rest`, `most`, `slice`, `reverse`, `rotateLeft`,
-  `rotateRight`, `zip` and a read by position (`m[1]`, `first(m)`) of a `map`
-  or a `filter` over a dictionary give the `incompatible-type` error that
-  `take(d, 1)` gives. Over a set held by a variable of type `collection`,
-  they gave elements in the order that the set stores them, and they give the
-  error now too. List the entries first with `listFrom(…)` to read them in
-  their order.
-- **A filter of a variable declared `collection` that has no value yet,
-  compared with a set, stays unevaluated** (CE-3629). With `let d: collection`,
-  `filter(d, x => x > 3) == set(6)` gave `False`, although `d` can later hold
-  a set that makes the two equal. It now stays unevaluated, as the comparison
-  with `[6]` does. In Epsil, a read of such a variable compared with a set
+  `rotateRight`, `zip` and a read by position (`m[1]`, `first(m)`) of a `map` or
+  a `filter` over a dictionary give the `incompatible-type` error that
+  `take(d, 1)` gives. Over a set held by a variable of type `collection`, they
+  gave elements in the order that the set stores them, and they give the error
+  now too. List the entries first with `listFrom(…)` to read them in their
+  order.
+- **A filter of a variable declared `collection` that has no value yet, compared
+  with a set, stays unevaluated** (CE-3629). With `let d: collection`,
+  `filter(d, x => x > 3) == set(6)` gave `False`, although `d` can later hold a
+  set that makes the two equal. It now stays unevaluated, as the comparison with
+  `[6]` does. In Epsil, a read of such a variable compared with a set
   (`d == set(6)`, `join(d, [1]) == set(6, 1)`) gives the
-  `read-before-initialization` error, as the comparison with a number or a
-  list does, where it gave `False`. In MathJSON, a symbol whose type does not
-  fix the kind of its value (`collection`, `any`, `unknown`) and that has no
-  value, compared with a set, stays unevaluated: `Equal(x, Set(6))` is no
-  longer `False`.
+  `read-before-initialization` error, as the comparison with a number or a list
+  does, where it gave `False`. In MathJSON, a symbol whose type does not fix the
+  kind of its value (`collection`, `any`, `unknown`) and that has no value,
+  compared with a set, stays unevaluated: `Equal(x, Set(6))` is no longer
+  `False`.
 - **Epsil: a derivative, an integral, a limit or a residue of a formula whose
   variable comes from a computed name stays unevaluated, not a wrong value**
   (CE-3671). With `v(k) = symbol("x{k}")`, `D(v(1)^2 + v(2), x1)` gave `0`,
-  `integrate(v(1)^2, (x1, 0, 1))` gave `1` and `D(do { symbol(nm)^2 }, x)`
-  gave `0`: the rules read the `Symbol` call as a constant. `D`, `Derivative`,
+  `integrate(v(1)^2, (x1, 0, 1))` gave `1` and `D(do { symbol(nm)^2 }, x)` gave
+  `0`: the rules read the `Symbol` call as a constant. `D`, `Derivative`,
   `Integrate`, `NIntegrate`, `Limit`, `NLimit`, `Series`, `JacobianMatrix`,
-  `Solve`, `NSolve` and `Residue` now stay unevaluated while the formula holds
-  a `Symbol` call that computes its name, also in a block or in a function
-  that the formula calls. `NIntegrate` and `NLimit` gave `NaN`. Compute the
-  formula first: `D(evaluate(v(1)^2 + v(2)), x1)` is `2x1`. The call written
-  in the formula with a name of the caller still gives a value: with
-  `nm = "x"`, `D(symbol(nm)^2, x)` is `2x`. A `table` in the formula no longer
-  computes the name with a value of the caller for its index:
+  `Solve`, `NSolve` and `Residue` now stay unevaluated while the formula holds a
+  `Symbol` call that computes its name, also in a block or in a function that
+  the formula calls. `NIntegrate` and `NLimit` gave `NaN`. Compute the formula
+  first: `D(evaluate(v(1)^2 + v(2)), x1)` is `2x1`. The call written in the
+  formula with a name of the caller still gives a value: with `nm = "x"`,
+  `D(symbol(nm)^2, x)` is `2x`. A `table` in the formula no longer computes the
+  name with a value of the caller for its index:
   `limit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)` gave `[4, 4]` after
   `let k = 1`, and now stays unevaluated.
 
@@ -92,34 +107,34 @@
   variables whose names the program computes has its value** (CE-3667).
   `D(sum(symbol("x{k}")^2, k in 1..3), x1)` gave `0`, and since CE-3671 stayed
   unevaluated. It is now `2x1`: a sum or a product with integer literal bounds,
-  whose body holds a `Symbol` call that computes its name, is written out
-  before the operator binds its variable (`x1^2 + x2^2 + x3^2`), when the sums
-  and products of the formula have at most 1000 terms together. With
-  `nm = "x"`, `D(std::sum(symbol(nm)^k, k in 1..2), x)` is `2x + 1`, as with
-  `sum`, and `integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))` is
-  `x2 + 1/2`. A sum whose bounds are not integer literals (`k in 1..n`) still
-  stays unevaluated.
+  whose body holds a `Symbol` call that computes its name, is written out before
+  the operator binds its variable (`x1^2 + x2^2 + x3^2`), when the sums and
+  products of the formula have at most 1000 terms together. With `nm = "x"`,
+  `D(std::sum(symbol(nm)^k, k in 1..2), x)` is `2x + 1`, as with `sum`, and
+  `integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))` is `x2 + 1/2`. A sum
+  whose bounds are not integer literals (`k in 1..n`) still stays unevaluated.
 
 - **Differentiation includes free variables in a called function** (CE-3683).
   With `f(t: broadcastable<real>) = t·u`, the derivative of `f(u)` with respect
-  to `u` is again `2u`. It gave `u` because only the argument was differentiated.
+  to `u` is again `2u`. It gave `u` because only the argument was
+  differentiated.
 - **Solving an exponential equation checks whether the rate can vanish**
   (CE-3685). For real `k`, the solver now declines to give just `t = 0` for
   `e^{kt} + e^{-kt} = 2`. At `k = 0` every real `t` is a solution. A strictly
   positive or negative `k` still gives the single root `0`.
 - **Object constructors and host functions check the rank of list arguments**
   (CE-3687). Passing a two-row matrix through an untyped parameter to a
-  `vector<2>` field now gives `incompatible-type`, as does passing `[Pi, Pi]`
-  to a `matrix<2x2>` field.
-- **A numeric limit can detect decay after a late peak** (CE-3689).
-  At positive infinity, `1 + (2 + (-1)^⌊x⌋)·x^0.9/(10¹¹ + x)` again gives
-  approximately `1`. Its oscillation grows past the first two groups of
-  samples but decreases across the last three.
+  `vector<2>` field now gives `incompatible-type`, as does passing `[Pi, Pi]` to
+  a `matrix<2x2>` field.
+- **A numeric limit can detect decay after a late peak** (CE-3689). At positive
+  infinity, `1 + (2 + (-1)^⌊x⌋)·x^0.9/(10¹¹ + x)` again gives approximately `1`.
+  Its oscillation grows past the first two groups of samples but decreases
+  across the last three.
 
-- **`N()` of the determinant of an integer power of a matrix of square roots
-  has correct digits** (CE-3635). The cells of the power have no exact form, so
-  they were rounded, and the elimination lost every digit: for the 8×8 matrix
-  `R` of `√1009 … √1072`, `Determinant(MatrixPower(R, 4)).N()` gave
+- **`N()` of the determinant of an integer power of a matrix of square roots has
+  correct digits** (CE-3635). The cells of the power have no exact form, so they
+  were rounded, and the elimination lost every digit: for the 8×8 matrix `R` of
+  `√1009 … √1072`, `Determinant(MatrixPower(R, 4)).N()` gave
   `1.36212187743281014701e-282`. It is now `det(R)⁴`,
   `8.29059292031702395686e-474`.
 
@@ -130,24 +145,24 @@
 
 ### Performance
 
-- **A loop that adds to a list stays fast past `ce.maxCollectionSize`
-  elements** (CE-3633). A list literal with a spread, `join` and `append`
-  count the elements that they add to their longest list, not the elements
-  of that list, against the cap. Past the cap, the list of each turn of
+- **A loop that adds to a list stays fast past `ce.maxCollectionSize` elements**
+  (CE-3633). A list literal with a spread, `join` and `append` count the
+  elements that they add to their longest list, not the elements of that list,
+  against the cap. Past the cap, the list of each turn of
   `for k in 1..n { out = [...out, v] }` was a lazy view over the view of the
-  turn before, and each turn read the whole chain: in the interpreter,
-  16,000 turns that add a tagged value took 138 s and now take 5 to 7 s.
-  `out` now holds a `List` at each turn. A step of `reduce` that adds at most
-  `ce.maxCollectionSize` elements to its accumulator now compiles for a
-  function of the host whatever the length of the list.
+  turn before, and each turn read the whole chain: in the interpreter, 16,000
+  turns that add a tagged value took 138 s and now take 5 to 7 s. `out` now
+  holds a `List` at each turn. A step of `reduce` that adds at most
+  `ce.maxCollectionSize` elements to its accumulator now compiles for a function
+  of the host whatever the length of the list.
 
 - **Compiled JavaScript computes one element of a list without making the list,
   and its searches stop at the element that decides.** `first`, `last` and an
   index of a range, a `map`, a `drop`, a `reverse` or a `dropWhile` of integers
   compute that one element, as they already did for real numbers:
-  `first(drop(1..1000000, 5))` took 1.6 ms and now takes under 0.001 ms.
-  `first` and `last` of a `filter` stop at the first element kept, from the
-  start or from the end, and `all` stops at the first element that fails:
+  `first(drop(1..1000000, 5))` took 1.6 ms and now takes under 0.001 ms. `first`
+  and `last` of a `filter` stop at the first element kept, from the start or
+  from the end, and `all` stops at the first element that fails:
   `all(1..1000000, a => a != 4)` went from 0.84 ms to under 0.001 ms. A
   predicate that calls a recursive function no longer runs on every element:
   with a recursive `fib`, `find(1..27, n => fib(n) > 1000)` went from 2.9 ms to
@@ -163,55 +178,54 @@
 
 ### New Features
 
-- **JavaScript can look up numeric cells and tagged values by computed
-  string keys in Epsil.** Nested numeric dictionaries can have different
-  keys in each row. A constructor case can check a dictionary entry with
+- **JavaScript can look up numeric cells and tagged values by computed string
+  keys in Epsil.** Nested numeric dictionaries can have different keys in each
+  row. A constructor case can check a dictionary entry with
   `not isMissing(s[n])` before passing it to a recursive helper.
 
-- **JavaScript can build two more kinds of lists in Epsil loops.**
-  An empty local list can grow by appending records with matching numeric
-  fields or pairs of an integer and a list of real numbers. The inner lists
-  can have different lengths.
+- **JavaScript can build two more kinds of lists in Epsil loops.** An empty
+  local list can grow by appending records with matching numeric fields or pairs
+  of an integer and a list of real numbers. The inner lists can have different
+  lengths.
 
-- **JavaScript can compile Monkey’s nested closures from a parsed tree.**
-  A loop over a saved list of named tuples keeps the original entries
-  when the program replaces the field or restores an enclosing scope.
+- **JavaScript can compile Monkey’s nested closures from a parsed tree.** A loop
+  over a saved list of named tuples keeps the original entries when the program
+  replaces the field or restores an enclosing scope.
 
-- **Compiled JavaScript helpers can take lists of Epsil objects.** Monkey
-  can now enter a scope with a fresh symbol table whose outer table stays
-  live. Helpers can read the length and access objects by index.
+- **Compiled JavaScript helpers can take lists of Epsil objects.** Monkey can
+  now enter a scope with a fresh symbol table whose outer table stays live.
+  Helpers can read the length and access objects by index.
 
-- **JavaScript can append an object to a list field in Epsil.** For
-  example, `c.scopes = [...c.scopes, newScope()]` adds a fresh scope.
-  Appending an existing object preserves references to it.
+- **JavaScript can append an object to a list field in Epsil.** For example,
+  `c.scopes = [...c.scopes, newScope()]` adds a fresh scope. Appending an
+  existing object preserves references to it.
 
 - **JavaScript can append a named tuple to an Epsil object’s list field.**
-  Monkey’s symbol resolver uses this to record captured variables in order.
-  The tuple can contain string and integer fields, with at least one string.
+  Monkey’s symbol resolver uses this to record captured variables in order. The
+  tuple can contain string and integer fields, with at least one string.
 
-- **Recursive JavaScript functions can return a named tuple or `missing`.**
-  For example, an Epsil symbol lookup can return a matching entry from
-  an outer scope and signal a miss when it reaches the end of the search.
+- **Recursive JavaScript functions can return a named tuple or `missing`.** For
+  example, an Epsil symbol lookup can return a matching entry from an outer
+  scope and signal a miss when it reaches the end of the search.
 
-- **JavaScript can compile `indexOf` on a list of strings.** The search
-  stops at the first matching string and returns its one-based position,
-  or zero when no string matches. This also works in bigint mode.
+- **JavaScript can compile `indexOf` on a list of strings.** The search stops at
+  the first matching string and returns its one-based position, or zero when no
+  string matches. This also works in bigint mode.
 
 ### Behavior Changes
 
 - **A temperature reading in `degC` or `degF` is read in kelvin when it is
-  multiplied or divided by another quantity, when it divides a number, and
-  when it is raised to a power** (CE-3700). A formula with an absolute
-  temperature now gives the same value for a reading on any scale:
-  `2 J/K * 100 degC` is `746.3 J` (was `200 J`), `(20 degC)/(300 degC)` is
-  `5863/11463` (was `1/15`), `1/(100 degC)` is `20/7463 K^-1` (was
-  `1/100 degC^-1`), and `(100 degC)^4` is the fourth power of 373.15 K (was
-  `100000000 degC^4`). A product or a quotient by a plain number still scales
-  the number of degrees: `2 * 100 degC` is `200 degC`. A degree that a product
-  of compound units leaves is a difference: `3 degC/m * 2 m` is `6 deltaK`
-  (was `6 degC`). A reading with a minus sign in front of it is the negated
-  temperature: with `t = 5 degC`, `-t * 2 J/K` is `-556.3 J` (was `-10 J`);
-  the literal `-5 degC` is the reading 268.15 K.
+  multiplied or divided by another quantity, when it divides a number, and when
+  it is raised to a power** (CE-3700). A formula with an absolute temperature
+  now gives the same value for a reading on any scale: `2 J/K * 100 degC` is
+  `746.3 J` (was `200 J`), `(20 degC)/(300 degC)` is `5863/11463` (was `1/15`),
+  `1/(100 degC)` is `20/7463 K^-1` (was `1/100 degC^-1`), and `(100 degC)^4` is
+  the fourth power of 373.15 K (was `100000000 degC^4`). A product or a quotient
+  by a plain number still scales the number of degrees: `2 * 100 degC` is
+  `200 degC`. A degree that a product of compound units leaves is a difference:
+  `3 degC/m * 2 m` is `6 deltaK` (was `6 degC`). A reading with a minus sign in
+  front of it is the negated temperature: with `t = 5 degC`, `-t * 2 J/K` is
+  `-556.3 J` (was `-10 J`); the literal `-5 degC` is the reading 268.15 K.
 
 ### Resolved Issues
 
@@ -246,8 +260,8 @@
 - **A function accepts a record variable with no declared type again when
   another parameter has no type** (CE-3756). With
   `function use(f: P, c) { c[f.perm] }`, where `P` is
-  `record{perm: list<integer>, sign: integer}`, and `let f = fac(A)`, where `fac`
-  returns a `P`, the call `use(f, [1, 0])` was refused since 0.230.0 with
+  `record{perm: list<integer>, sign: integer}`, and `let f = fac(A)`, where
+  `fac` returns a `P`, the call `use(f, [1, 0])` was refused since 0.230.0 with
   ``Expected `P`, got `record{perm: list<number>, sign: number}` ``. It now
   gives `[0, 1]`. The fields are checked when the call runs, as before.
 

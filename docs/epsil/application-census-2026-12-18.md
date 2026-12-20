@@ -2034,3 +2034,75 @@ boxed characters in four programs have four leaves. All six function
 values in five programs are leaves. The two original `simpleGraph`
 calls again preserved all 78 and 15 ordered unit edges with folding
 off and on. The bare `pairs: list` still gives no typed element proof.
+
+## Declared list locals, December 20
+
+Ten calls in three applications first declined on a list declaration.
+Five were leaves. An empty initializer can use the declared layout
+before the loop starts. The compiler checks each whole write against
+that layout. A list of named tuples keeps its nominal type. A list
+of sum values can acquire new tags from the same sum in later passes.
+
+The change moves six calls past their declarations. Only the LZSS
+encoder finishes. Monkey's `tokenize`, `parse` and `interpret` reach
+`c in blanks`. Its `parseList` and `parseBlock` read a token by index
+from the parser object. Neither later refusal counts as a gain.
+
+### Proof of the typed gain
+
+The selected second call of `lzssEncode` encodes the application's
+rain sentence. Its closed result matched the interpreter. We compiled
+the declared `list<integer>` entry with fallback disabled, checked
+that it had no free symbols, and ran it with folding on and off.
+For each setting, the exact tags, fields and order agreed with both
+the interpreter and a separate encoder on 132 inputs. These were the
+empty list, the binary digits of each integer from 0 through 127,
+both application strings and a run of 30 identical bytes. The oracle
+searched backwards from the nearest offset, retained the first longest
+match and allowed overlap. It used a 4,096-byte window and lengths
+from 3 through 18.
+
+### Paired census
+
+The same 26 programs as in the previous pair ran at `ee97e46bc`
+before and after the compiler change. We used Node 26.13.0, default
+precision, three children under each box lock and no timing or warmup
+passes. Loads on 18 cores started at 4.76/6.07/6.27 and 5.77/6.09/6.25.
+All 791 selections matched by name, ordinal, argument hash, signature
+and both sets of direct callees. Only the invocation count of chemistry's
+`channel` varied (1,919 to 1,897). Excluding 56 check helpers leaves
+735 calls, 680 matching the historical pins.
+
+The logs were identical. Both modes passed all 1,595 checks, including
+the five linear algebra checks that failed in the previous pair.
+All 26 whole sources still declined at the CLI. The same three
+differences and four throws remained. No prior success was lost.
+
+| 735 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 398 | 397 |
+| Ordinary matches | 264 | 265 |
+| Uncompared (49 live) | 66 | 66 |
+| Typed successes | 131 | 132 |
+| Selected edges / callers / callees / leaves | 193 / 139 / 118 / 259 | 193 / 139 / 118 / 258 |
+| All edges / callers / callees / leaves | 221 / 143 / 131 / 255 | 221 / 143 / 131 / 254 |
+| Diagnostic suffixes / shared | 206 / 39 | 203 / 39 |
+
+### Remaining opportunities
+
+Four list declarations remain across three applications, three leaves.
+In isolated probes, `huffmanTree` needed proof that the queue elements
+passed to `weight` were present. The `upgma` cluster initializer built
+records, then the distance matrix stopped compilation. The string lists
+in `lzwDecode` and `disassemble` reached `StringFrom` and formatting a
+computed offset respectively. These probes did not ship.
+
+Eight `Element` refusals involving text span three programs, two leaves.
+Checking membership alone would leave Monkey with boxed character
+constants and a range read of a character list. Eight indexed object
+field refusals in Monkey have one leaf. Six unsupported boxed characters
+in four programs have four leaves. All six function values in five
+programs are leaves. No first diagnostic directly names a list of
+declared records. The two closed `simpleGraph` calls still preserve
+all 78 and 15 ordered unit edges under both folding settings. The bare
+`pairs: list` annotation still supplies no typed element proof.

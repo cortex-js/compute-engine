@@ -89,7 +89,7 @@ function privateList(t: Type | undefined): IRType | undefined {
 
 // Neither a collection nor a recursive call needs a sample value at
 // compile time. Derive the layout from the scoped declaration.
-function namedTupleLayout(t: Type | undefined): IRType | undefined {
+export function namedTupleLayout(t: Type | undefined): IRType | undefined {
   if (
     typeof t !== 'object' ||
     t.kind !== 'reference' ||
@@ -195,16 +195,19 @@ export function objectLowering(
     // Canonical arguments are already in declaration order. Keep the
     // positional payload separate from the mutable reference.
     const values: V[] = [];
+    let children: Map<string, TypeReference> | undefined;
     const fields = e.ops.map((x, k) => {
       const d = t.def.elements[names[k]];
       const list = privateList(d);
       if (
-        list?.lane === 'boxedList' &&
+        (list?.lane === 'boxedList' || list?.lane === 'stringList') &&
         isFunction(x, 'List') &&
         !x.nops &&
         cx.isLibrary(x)
       ) {
-        values.push(b.op('obj.emptyList', [], list));
+        const op =
+          list.lane === 'stringList' ? 'obj.emptyStrings' : 'obj.emptyList';
+        values.push(b.op(op, [], list));
         return list;
       }
       if (list && objectReference(list.proven)) {
@@ -221,6 +224,12 @@ export function objectLowering(
       const f = type(v);
       if (f.mayMiss || f.opaque || f.engine !== undefined)
         decline(e, 'an object field without a concrete value');
+      // Keep the child in its positional slot for obj.new. Later reads
+      // follow the declaration, since a store can replace the reference.
+      if (objectReference(d) && f.object?.key === recordKey(d)) {
+        (children ??= new Map()).set(names[k], d);
+        return f;
+      }
       const lane = scalarField(d);
       if (lane && !f.shape.length && isSubLane(f.lane, lane))
         return scalarType(lane);
@@ -238,7 +247,7 @@ export function objectLowering(
     });
     const payload = cx.pack(e, values);
     payloads.add(payload);
-    const layout = { key: recordKey(t), names, fields };
+    const layout = { key: recordKey(t), names, fields, children };
     const index =
       arrays.objects.push({ name: t.name, pinned: e.type, layout }) - 1;
     return b.op('obj.new', [payload, b.constant(index, 'integer')], {
