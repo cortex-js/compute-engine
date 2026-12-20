@@ -298,6 +298,38 @@ If a host recreates identities, invalidate or supply a verified mapping.
 Start with concrete noncapturing exported functions. Escaping closures
 must retain their defining frame.
 
+### Gate 3 result
+
+The private [cell compiler](../../src/epsil/compile-cell.ts) uses the same
+JavaScript entry as standalone compilation. Its [frame](../../src/epsil/program-frame.ts)
+keeps immutable declaration identities separate from current real values.
+The [two-cell tests](../../test/epsil/compile-cell.test.ts) give 24 and 40
+with one downstream compilation. Replacing the body invalidates both a
+new link and a previously linked run before output.
+
+- Compile against a frame, then link to it or a fork with the same
+  dependencies. A fork copies values, including hidden captured slots.
+  Replay of a producer reuses its identities. Recompilation creates new
+  ones. At link and entry, check the identities of the declarations the
+  consumer actually references. Read current values at entry.
+- Publish selected aliases and function definitions before the value
+  statements. A consumer specializes the referenced definitions in its
+  own entry. Captured reads follow the original slot even when a new
+  declaration shadows it. A function can keep a private slot alive.
+- Deliver each write, print and nonfinal diagnostic in order through the
+  existing effectful scalar output row. A host exception stops the run
+  and completed writes survive. If a print callback changes the same
+  frame, stop before the outer entry can reuse its stale inputs.
+- Support direct real aliases, real slots and functions reading those
+  slots. A literal top-level `RuntimeError("bad")` yields a diagnostic
+  and execution continues, or a final `{ error: "bad" }` if last.
+  A declaration-only cell returns `undefined` for `Nothing`.
+
+The cell experiment declines library-name shadowing, writes to constants,
+nested writes, function captures of host inputs or other functions,
+symbolic session values and general error handling. Module imports and
+publication into a live interpreter or Tycho remain outside the trial.
+
 ## Erasure and runtime services
 
 Erase aliases, annotations and resolved dispatch. Preserve only observable

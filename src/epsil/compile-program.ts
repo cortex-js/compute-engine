@@ -1,5 +1,5 @@
 /**
- * Private standalone experiment (gates 1 and 2 of the Epsil program plan).
+ * Private standalone experiment (gates 1–3 of the Epsil program plan).
  * Compile straight-line real computations with an optional symbolic result. The
  * program owns its locals. The caller supplies real inputs and optional services.
  */
@@ -37,7 +37,7 @@ import { resolveLibraryNames } from './resolve-library-names.js';
 import { staticDiagnostics } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
-import { programTreeSites } from './program-sites.js';
+import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
 import {
   linkSymbolic,
@@ -98,6 +98,23 @@ export function compileEpsil(
     checkpoints?: boolean;
   } = {}
 ): Compilation {
+  return compileTree(source, inputs, checkpoints);
+}
+
+/** The cell front end resolves surrounding bindings before static analysis. */
+export function compileTree(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: boolean,
+  cell?: {
+    types: string[];
+    prepare(ast: Node, sites: EpsilProgramSites, ce: ComputeEngine): {
+      tree: Node;
+      slots: string[];
+      reserved: Set<string>;
+    };
+  }
+): Compilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
   const ce = new ComputeEngine({ precision: 'machine' });
@@ -107,10 +124,21 @@ export function compileEpsil(
   try {
     const [parsed, diagnostics] = parseEpsil(source, undefined, {
       isLibraryFunction: (name) => ce._isLibraryFunction(name),
-      typeNames: ce._typeResolver.names,
+      typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
     });
     const sites = programTreeSites(ce, parsed, source);
-    const ast = resolveLibraryNames(parsed, source, ce);
+    let ast = resolveLibraryNames(parsed, source, ce);
+    let reserved = new Set(sites.bindings.map((b) => b.name));
+    if (cell && !diagnostics.some((d) => d.severity === 'error')) {
+      const prepared = cell.prepare(ast, sites, ce);
+      ast = prepared.tree;
+      reserved = prepared.reserved;
+      for (const name of prepared.slots) {
+        reserved.add(name);
+        ce.declare(name, 'real');
+        names.push(name);
+      }
+    }
     if (!diagnostics.some((d) => d.severity === 'error'))
       staticDiagnostics(ce, ast, source, diagnostics);
     const error = diagnostics.find((d) => d.severity === 'error');
@@ -129,7 +157,7 @@ export function compileEpsil(
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
     const free = new Map<number, string>();
-    for (const site of sites.sites) {
+    for (const site of cell ? [] : sites.sites) {
       const binding = sites.bindings[site.binding];
       if (binding.kind === 'unresolved' && site.role === 'read' && !site.deferred) {
         free.set(site.start, binding.name);
@@ -159,7 +187,7 @@ export function compileEpsil(
     if (['Print', 'Simplify', 'Expand', 'Add', 'Multiply'].some((h) => functions.has(h)))
       return decline('The program shadows a service.');
     const last = body.at(-1);
-    if (!last || ['Declare', 'Assign', 'Print'].includes(operator(last)))
+    if (last === undefined || ['Declare', 'Assign', 'Print'].includes(operator(last)))
       return decline('A final expression is required.', last);
 
     // Install aliases for the lexical block. A nominal type may introduce
@@ -171,7 +199,23 @@ export function compileEpsil(
         return decline('Only type aliases can be erased.', t);
     }
 
-    const reserved = new Set(sites.bindings.map((b) => b.name));
+    // The scalar IR checks a local annotation by lane. Resolve aliases only
+    // after static diagnostics and before handing that check to the IR.
+    for (const [index, step] of body.entries()) {
+      if (operator(step) !== 'Declare') continue;
+      const [name, annotation, ...rest] = operands(step);
+      const type = stringValue(annotation);
+      if (
+        type &&
+        types.some((t) => symbol(operand(t, 1)) === type) &&
+        resolveTypeAlias(ce.type(type).type) === 'real'
+      )
+        body[index] = {
+          fn: ['Declare', name, { str: 'real' }, ...rest],
+          sourceOffsets: rangeOf(step, source),
+        };
+    }
+
     function fresh(base: string): string {
       let name = base;
       for (let k = 1; reserved.has(name) || ce.lookupDefinition(name); k++)
@@ -240,7 +284,7 @@ export function compileEpsil(
     for (const binding of sites.bindings)
       if (binding.kind === 'program' && binding.form === 'variable')
         scalars.add(binding.name);
-    const tail = symbolicTail(body, free, scalars, checkpoints);
+    const tail = cell ? undefined : symbolicTail(body, free, scalars, checkpoints);
     if (free.size) return decline('Cannot resolve a free symbol.');
     const prefix = tail ? body.slice(0, tail.start) : body;
     let prints = false;
