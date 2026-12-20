@@ -654,8 +654,8 @@ export type ArrayUse = {
   readonly makers: readonly ArrayMaker[];
   /** Local objects share the same engine and callback restrictions. */
   readonly objects?: readonly ObjectMaker[];
-  /** Pinned value layouts of dictionaries of named tuples. */
-  readonly dictionaryRecords?: readonly IRType[];
+  /** Pinned named tuple layouts for dictionary and list fields. */
+  readonly collectionRecords?: readonly IRType[];
   /** How to restore the declared constructors before a list field store. */
   readonly variantLists?: readonly VariantListPlan[];
   /** Engine objects supplied directly as operands. Only the reference

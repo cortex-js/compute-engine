@@ -6792,6 +6792,15 @@ an incompatible element (CE-3606). A mismatch throws a `TypeError` before
 a write can reach the wrong object. Returning the object or list from the
 entry, or replacing a list of objects, still declines.
 
+For an unsized list of named tuples, JavaScript accepts length and a
+single append in statement position, as in `t.free = [...t.free, original]`.
+The source and destination must declare the same non-generic tuple with
+named string and integer fields, including at least one string. The new
+value must prove that tuple type and be present. A possibly missing lookup
+needs a discharge such as `?!`. The append reads the prefix before the
+element and preserves earlier references to the list. Indexing the tuple
+list and returning it to the host still decline.
+
 For an unsized list of a named, non-generic declared sum, JavaScript
 can read the length and append one value in a statement such as
 `c.consts = [...c.consts, o]`. Both lists and the value must use the

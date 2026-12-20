@@ -593,6 +593,12 @@ zero-based offsets to the usual slice operations and one-based reads to
 `spanWalk`. A direct `Sum` of such a span passes its source to `reduceItems`
 without building the intermediate array.
 
+For a list of named tuples, `records.append` takes a boxed prefix, a
+present record and its scoped key. The verifier checks the prefix and
+record against the same layout. Lists and dictionaries share
+`collectionRecords` so both box the value with the pinned constructor.
+The append uses the interpreter’s snapshot join before `obj.store.boxedList`.
+
 For a list of declared sums, `variants.append` takes a boxed prefix, one sum
 value and the scoped owner key. In a program without entry parameters or host
 calls, `variantListPlans` collects the constructor layouts before optimization.

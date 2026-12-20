@@ -459,6 +459,7 @@ export const JS: Syntax = deepFreeze({
     'integers.box': '_SYS.arrays.integerList($0)',
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
     'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
@@ -1500,11 +1501,16 @@ export function runtimeOf(
     const parts = [prefix, extra];
     return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
   };
-  const dictionaryRecords = new Map<string, FieldType>();
-  for (const t of arrays?.dictionaryRecords ?? []) {
+  const collectionRecords = new Map<string, FieldType>();
+  for (const t of arrays?.collectionRecords ?? []) {
     pinNominals(ce, t);
-    dictionaryRecords.set(t.nominal!, t);
+    collectionRecords.set(t.nominal!, t);
   }
+  const boxRecord = (owner: string, value: unknown) => {
+    const item = boxValue(ce, collectionRecords.get(owner)!, undefined, value);
+    if (!item.isValid) throw new TypeError('Invalid record entry.');
+    return item;
+  };
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -1595,7 +1601,7 @@ export function runtimeOf(
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
           const x = d.get(key);
           if (x === undefined || isMissingValue(x)) return undefined;
-          const t = dictionaryRecords.get(owner)!;
+          const t = collectionRecords.get(owner)!;
           const ref = x.type.type;
           if (
             !isFunction(x) ||
@@ -1641,6 +1647,10 @@ export function runtimeOf(
           const extra = ce.function('List', items);
           return prefix === undefined ? extra : appendList(prefix, extra);
         },
+        appendRecord(xs: Expression, value: unknown, owner: string) {
+          const item = boxRecord(owner, value);
+          return appendList(xs, ce.function('List', [item]));
+        },
         appendVariant: variantAppender(ce, arrays.variantLists, appendList),
         appendString(xs: Expression, item: string) {
           if (typeof item !== 'string')
@@ -1658,9 +1668,7 @@ export function runtimeOf(
             throw new TypeError('Expected a dictionary and string key.');
           let item: Expression | undefined;
           if (owner !== undefined) {
-            const t = dictionaryRecords.get(owner)!;
-            item = boxValue(ce, t, undefined, value);
-            if (!item.isValid) throw new TypeError('Invalid dictionary entry.');
+            item = boxRecord(owner, value);
           } else if (value !== null) {
             if (typeof value !== 'number' || !Number.isInteger(value))
               throw new TypeError('Expected an integer.');

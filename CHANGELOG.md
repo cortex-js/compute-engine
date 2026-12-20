@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can append a named tuple to an Epsil object’s list field.**
+  Monkey’s symbol resolver uses this to record captured variables in order.
+  The tuple can contain string and integer fields, with at least one string.
+
 - **Recursive JavaScript functions can return a named tuple or `missing`.**
   For example, an Epsil symbol lookup can return a matching entry from
   an outer scope and signal a miss when it reaches the end of the search.

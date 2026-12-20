@@ -91,6 +91,17 @@ function sumListOwner(t: IRType): string | undefined {
 }
 
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
+  const recordListLayout = (t: IRType) => {
+    const ref = t.proven;
+    if (
+      t.lane !== 'boxedList' ||
+      typeof ref !== 'object' ||
+      ref.kind !== 'reference'
+    )
+      return undefined;
+    const key = recordKey(ref);
+    return p.arrays?.collectionRecords?.find((r) => r.nominal === key);
+  };
   const defined = new Set<V>();
   const constants = new Map<V, number>();
   const strings = new Map<V, string>();
@@ -340,7 +351,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const source = type(dict);
           const ref = source.proven;
           const owner = strings.get(tag);
-          const layout = p.arrays?.dictionaryRecords?.find(
+          const layout = p.arrays?.collectionRecords?.find(
             (r) => r.nominal === owner
           );
           if (
@@ -370,6 +381,19 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             (i.op !== 'dict.integer' && type(i.out).proven !== ref)
           )
             fail('inconsistent dictionary value type');
+        }
+        if (i.op === 'records.append') {
+          const source = type(i.args[0]);
+          const layout = recordListLayout(source);
+          if (
+            !layout ||
+            layout.nominal !== strings.get(i.args[2]) ||
+            !isSubType(type(i.args[1]), layout) ||
+            !equal(source, type(i.out)) ||
+            recordListLayout(type(i.out)) !== layout
+          )
+            fail('invalid record list append');
+          return;
         }
         if (i.op === 'variants.append') {
           const source = type(i.args[0]);
@@ -483,7 +507,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               store &&
               (type(i.args[2]).proven !== field.proven ||
                 (field.proven !== 'integer' &&
-                  sumListOwner(field) === undefined))) ||
+                  sumListOwner(field) === undefined &&
+                  !recordListLayout(field)))) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )

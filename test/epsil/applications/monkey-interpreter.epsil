@@ -758,7 +758,8 @@ function define(t: SymTab, name: string) -> sym {
 
 function defineFree(t: SymTab, original: sym) -> sym {
   t.free = [...t.free, original]
-  let s = sym(original.name, "FREE", length(t.free) - 1)
+  let count: integer = length(t.free)
+  let s = sym(original.name, "FREE", count - 1)
   t.store = replaceAt(t.store, original.name, s)
   s
 }
@@ -773,11 +774,11 @@ function resolve(t: SymTab, name: string) -> sym | missing {
   } else {
     let o = resolve(t.outer[1], name)
     if isMissing(o) {
-      missing
+      o
     } else if o.scope == "GLOBAL" or o.scope == "BUILTIN" {
       o
     } else {
-      defineFree(t, o)
+      defineFree(t, o?!)
     }
   }
 }

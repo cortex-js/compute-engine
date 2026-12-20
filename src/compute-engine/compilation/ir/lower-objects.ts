@@ -75,13 +75,14 @@ function privateList(t: Type | undefined): IRType | undefined {
   if (
     t.elements === 'integer' ||
     objectReference(t.elements) ||
-    sumReference(t.elements)
+    sumReference(t.elements) ||
+    namedTupleLayout(t.elements)
   )
     return { lane: 'boxedList', shape: [], proven: t.elements };
   return undefined;
 }
 
-// Neither a dictionary nor a recursive call has a sample value at
+// Neither a collection nor a recursive call needs a sample value at
 // compile time. Derive the layout from the scoped declaration.
 function namedTupleLayout(t: Type | undefined): IRType | undefined {
   if (
@@ -312,9 +313,9 @@ export function objectLowering(
   const characters = (f: Expression) => listField(f, 'characterList');
   const boxedList = (f: Expression) => listField(f, 'boxedList');
 
-  const dictionaryKey = (record: IRType) => {
-    if (!arrays.dictionaryRecords.some((r) => r.nominal === record.nominal))
-      arrays.dictionaryRecords.push(record);
+  const collectionKey = (record: IRType) => {
+    if (!arrays.collectionRecords.some((r) => r.nominal === record.nominal))
+      arrays.collectionRecords.push(record);
     return b.constant(record.nominal!, 'string');
   };
 
@@ -400,7 +401,7 @@ export function objectLowering(
     const [dict, key] = dictionaryEntry(f, e.op2);
     const record = namedTupleLayout(type(dict).proven);
     if (record)
-      return b.op('dict.record', [dict, key, dictionaryKey(record)], record);
+      return b.op('dict.record', [dict, key, collectionKey(record)], record);
     return b.op('dict.integer', [dict, key], scalarType('integer'));
   };
 
@@ -524,7 +525,7 @@ export function objectLowering(
         if (record) {
           if (!isSubType(type(item), record))
             decline(rhs, 'a dictionary value of another tuple type');
-          args.push(dictionaryKey(record));
+          args.push(collectionKey(record));
         } else if (type(item).lane !== 'integer' || type(item).shape.length)
           decline(rhs, 'a dictionary value other than an integer');
         args.push(item);
@@ -540,12 +541,21 @@ export function objectLowering(
         field
       );
     }
+    const storeList = (list: V, layout: IRType) =>
+      b.op(
+        'obj.store.boxedList',
+        [v, b.constant(name, 'string'), list],
+        layout
+      );
+    const record =
+      field?.lane === 'boxedList' ? namedTupleLayout(field.proven) : undefined;
     // An append snapshots the source before evaluating the new element.
     // The list itself never crosses a call or becomes a JavaScript array.
     if (
       !want &&
       (field?.lane === 'stringList' ||
-        (field?.lane === 'boxedList' && sumReference(field.proven))) &&
+        (field?.lane === 'boxedList' &&
+          (record || sumReference(field.proven)))) &&
       isFunction(rhs, 'ListJoin') &&
       cx.isLibrary(rhs) &&
       rhs.nops === 2 &&
@@ -557,6 +567,19 @@ export function objectLowering(
       if (old === undefined) decline(rhs, 'an append without a list field');
       const element = rhs.op2.op1;
       const item = cx.value(element)!;
+      if (record) {
+        if (
+          namedTupleLayout(type(old).proven)?.nominal !== record.nominal ||
+          !isSubType(type(item), record)
+        )
+          decline(rhs, 'an append outside the declared tuple type');
+        const copy = b.op(
+          'records.append',
+          [old, item, collectionKey(record)],
+          field
+        );
+        return storeList(copy, field);
+      }
       if (sumReference(field.proven)) {
         const owner = recordKey(field.proven);
         const source = type(old).proven;
@@ -576,11 +599,7 @@ export function objectLowering(
           [old, item, b.constant(owner, 'string')],
           field
         );
-        return b.op(
-          'obj.store.boxedList',
-          [v, b.constant(name, 'string'), copy],
-          field
-        );
+        return storeList(copy, field);
       }
       if (
         !stringSource(element, item) ||
@@ -597,17 +616,11 @@ export function objectLowering(
       );
     }
     if (!want && field?.lane === 'boxedList' && field.proven === 'integer') {
-      const storeList = (list: V) =>
-        b.op(
-          'obj.store.boxedList',
-          [v, b.constant(name, 'string'), list],
-          field
-        );
       const replacement = boxedList(rhs);
       if (replacement !== undefined) {
         if (type(replacement).proven !== 'integer')
           decline(rhs, 'a replacement without an integer list field');
-        return storeList(replacement);
+        return storeList(replacement, field);
       }
       // Capture the old list before a call in the suffix can replace it.
       let source = rhs;
@@ -637,7 +650,7 @@ export function objectLowering(
         prefix === undefined
           ? b.op('integers.box', [x], field)
           : b.op('integers.append', [prefix, x], field);
-      return storeList(copy);
+      return storeList(copy, field);
     }
     // A fresh boxed array replaces the field. Existing aliases still
     // refer to the old array. Keep the assignment in statement position.

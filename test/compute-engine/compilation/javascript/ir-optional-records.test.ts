@@ -85,29 +85,19 @@ test.each(['sameList', 'afterTest'])(
   }
 );
 
-test('look up Monkey symbols through outer scopes beside opcode reads', () => {
+function monkey() {
   const ce = new ComputeEngine();
   ce.jit = 'off';
   const source = readFileSync(
     'test/epsil/applications/monkey-interpreter.epsil',
     'utf8'
   );
-  // Read-only resolution. The application also records a free variable
-  // when it captures a local symbol from an outer scope.
   const { value, diagnostics } = executeEpsil(
     ce,
     source.slice(0, source.indexOf('function compileSource')) + `
-      function lookupOuter(t: SymTab, key: string) -> sym | missing {
-        let s = t.store[key]
-        if not isMissing(s) { s }
-        else if length(t.outer) == 0 {
-          let k: integer = indexOf(builtinNames, key)
-          if k == 0 { missing } else { sym(key, "BUILTIN", k - 1) }
-        } else { lookupOuter(t.outer[1], key) }
-      }
       function label(c: Compiler, key: string) {
         let opcode = definitions[c.syms.numDefs + 1].name
-        let s = lookupOuter(c.syms, key)
+        let s = resolve(c.syms, key)
         if isMissing(s) { opcode } else { s.name }
       }
       let compiler = Compiler(
@@ -115,6 +105,8 @@ test('look up Monkey symbols through outer scopes beside opcode reads', () => {
       )
       define(compiler.syms, "globalName")
       enterScope(compiler)
+      define(compiler.syms, "x")
+      define(compiler.syms, "y")
       enterScope(compiler)
       compiler
     `
@@ -122,9 +114,79 @@ test('look up Monkey symbols through outer scopes beside opcode reads', () => {
   expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
   ce.declare('query', 'string');
   const call = ce.function('label', [value, ce.expr('query')]);
-  const code = compile(call, { fallback: false });
-  for (const query of ['len', 'globalName', 'unknown']) {
-    const expected = ce.function('label', [value, ce.string(query)]).evaluate();
-    expect(code.run!({ query })).toBe(expected.string);
+  const read = (expr: string) => executeEpsil(ce, expr).value;
+  return { ce, value, call, read };
+}
+
+test.each([true, false])(
+  'capture Monkey locals beside opcode reads (constantFold %s)',
+  (constantFold) => {
+    const actual = monkey();
+    const expected = monkey();
+    const code = compile(actual.call, { fallback: false, constantFold });
+    const free = 'compiler.syms.free';
+    const before = actual.read(free);
+    for (const query of ['len', 'globalName', 'unknown', 'y', 'x', 'y']) {
+      const label = expected.ce
+        .function('label', [expected.value, expected.ce.string(query)])
+        .evaluate();
+      expect(code.run!({ query })).toBe(label.string);
+      for (const expr of [free, 'compiler.syms.store'])
+        expect(actual.read(expr).json).toEqual(expected.read(expr).json);
+    }
+    expect(before.toString()).toBe('[]');
+    expect(actual.read(free).toString()).toBe(
+      '[sym("y", "LOCAL", 1),sym("x", "LOCAL", 0)]'
+    );
   }
+);
+
+test('capture the prefix before a helper replaces the field', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Entry = tuple<name: string, index: integer>
+    type Book = object { items: list<Entry> }
+    function next(b: Book) -> Entry {
+      b.items = [...b.items, Entry("temporary", 2)]
+      Entry("last", 3)
+    }
+    function extend(b: Book) {
+      b.items = [...b.items, next(b)]
+      length(b.items)
+    }
+    let book = Book(items: [Entry("first", 1)])
+    book
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const code = compile(ce.function('extend', [value]), { fallback: false });
+  const original = executeEpsil(ce, 'book.items').value;
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type Entry = tuple<name: integer, index: string>');
+    expect(code.run!({})).toBe(2);
+  } finally {
+    ce.popScope();
+  }
+  expect(original.toString()).toBe('[Entry("first", 1)]');
+  expect(executeEpsil(ce, 'book.items').value.toString()).toBe(
+    '[Entry("first", 1),Entry("last", 3)]'
+  );
+});
+
+test('decline an optional tuple appended without a presence check', () => {
+  const ce = setup();
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Book = object { items: list<Entry> }
+    function addEntry(b: Book, n: integer) {
+      b.items = [...b.items, lookup(n)]
+      length(b.items)
+    }
+    Book(items: [])
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('addEntry', [value, ce.expr('count')]);
+  expect(() => compile(call, { fallback: false })).toThrow(
+    /outside the declared tuple type/
+  );
 });
