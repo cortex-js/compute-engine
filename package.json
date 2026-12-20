@@ -1,5 +1,5 @@
 {
-  "version": "0.229.1",
+  "version": "0.230.0",
   "scripts": {
     "agent:status": "node scripts/agent-status.mjs",
     "doctor": "node scripts/doctor.mjs",

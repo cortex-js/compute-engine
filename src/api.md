@@ -3627,6 +3627,44 @@ number is not its own value.
 
 </MemberCard>
 
+<MemberCard>
+
+##### FunctionInterface.\_valueDataReads() {#_valuedatareads}
+
+```ts
+_valueDataReads(): readonly Expression[] | undefined
+```
+
+Internal. For a node that is its own value (`_isValueData()`) and not
+written-out data: the nodes below it that hold a name, one for each
+distinct name. These are the constants `True` and `False`, and one tagged
+value for each tag constructor (same head, same definition), at any
+depth. A walk that collects the names an expression reads visits these
+nodes in place of the operands. `undefined` when the node is not such
+data, or when it holds a dictionary: walk the operands then. Computed
+once per node, with `_isValueData()`.
+
+</MemberCard>
+
+<MemberCard>
+
+##### FunctionInterface.\_continueAnswersOf() {#_continueanswersof}
+
+```ts
+_continueAnswersOf(prefix): void
+```
+
+Internal. For a new `List` whose first operands are the operands of the
+`List` `prefix`, in the same order: take the answers of `isValid` and of
+`_isValueData()` that `prefix` has already computed, and read only the
+other operands. Does nothing in any other case.
+
+####### prefix
+
+[`Expression`](#expression-5)
+
+</MemberCard>
+
 ### StringInterface {#stringinterface}
 
 Narrowed interface for string expressions.
