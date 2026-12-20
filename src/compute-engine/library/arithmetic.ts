@@ -3789,12 +3789,9 @@ function listTypeOfAxes(
   return t;
 }
 
-/** The axes of each of the operand types `types` when they are lists of
- * numbers of different ranks and one of them has the axis of a plain list
- * (`list<number>`, `list<list<number>>`); `undefined` otherwise. Operands that
- * are all tensors are typed by `nestedTensorSumType()` and
- * `matrixProductTypes()`. */
-function mixedRankAxes(
+/** The axes of each of the operand types `types` when they are all lists of
+ * numbers (`numberListAxes()`); `undefined` otherwise. */
+function numberListsAxes(
   types: ReadonlyArray<Type>
 ): NumberListAxes[] | undefined {
   const lists: NumberListAxes[] = [];
@@ -3803,6 +3800,19 @@ function mixedRankAxes(
     if (list === undefined) return undefined;
     lists.push(list);
   }
+  return lists;
+}
+
+/** The axes of each of the operand types `types` when they are lists of
+ * numbers of different ranks and one of them has the axis of a plain list
+ * (`list<number>`, `list<list<number>>`); `undefined` otherwise. Operands that
+ * are all tensors are typed by `nestedTensorSumType()` and
+ * `matrixProductTypes()`. */
+function mixedRankAxes(
+  types: ReadonlyArray<Type>
+): NumberListAxes[] | undefined {
+  const lists = numberListsAxes(types);
+  if (lists === undefined) return undefined;
   if (lists.every((x) => x.axes.length === lists[0].axes.length))
     return undefined;
   return lists.some((x) => x.axes.includes(undefined)) ? lists : undefined;
@@ -3819,13 +3829,66 @@ function mixedRankAxes(
  */
 function pairedListsType(types: ReadonlyArray<Type>): Type | undefined {
   const lists = mixedRankAxes(types);
-  if (lists === undefined) return undefined;
-  const rank = Math.max(...lists.map((x) => x.axes.length));
-  const deepest = lists.filter((x) => x.axes.length === rank);
+  return lists === undefined ? undefined : combinedListType(lists);
+}
+
+/** The axes of each of the operand types `types` when they are all lists of
+ * numbers of one rank; `undefined` otherwise. */
+function sameRankAxes(
+  types: ReadonlyArray<Type>
+): NumberListAxes[] | undefined {
+  const lists = numberListsAxes(types);
+  return lists?.every((x) => x.axes.length === lists[0].axes.length)
+    ? lists
+    : undefined;
+}
+
+/**
+ * The type of lists of numbers of one rank added element by element, when
+ * their join is a union of list types; `undefined` otherwise. Such a join, of
+ * `list<real>` and `list<infinity | integer | nan>`, says that all the elements
+ * of the sum have the element type of one operand. The sum of `[0.5, 0.5]` and
+ * `[1, ∞]` is `[1.5, ∞]`, which is in neither list type: the elements of the
+ * sum have the join of the element types.
+ *
+ * `scalarArms[i]` says that operand `i` has a scalar arm
+ * (`combinedListType()`).
+ */
+function sameRankListsType(
+  types: ReadonlyArray<Type>,
+  joined: Type,
+  scalarArms: ReadonlyArray<boolean>
+): Type | undefined {
+  if (typeof joined !== 'object' || joined.kind !== 'union') return undefined;
+  const lists = sameRankAxes(types);
+  return lists === undefined ? undefined : combinedListType(lists, scalarArms);
+}
+
+/**
+ * The type of lists of numbers with the axes `lists` (`numberListAxes()`)
+ * combined element by element. The result has the rank of the deepest list,
+ * and the length of an axis that one list states. `undefined` when two stated
+ * lengths of an axis do not agree: the value is an error.
+ *
+ * `scalarArms[i]` says that operand `i` has a scalar arm
+ * (`integer | vector<real^2>`). Such an operand can be a number, which takes
+ * the shape of the others, so its axes do not decide the shape: with
+ * `W: vector<integer>`, the sum of `2` and `W` has the length of `W`. The
+ * answer is `undefined` when every operand has a scalar arm: the value can be
+ * a number.
+ */
+function combinedListType(
+  lists: ReadonlyArray<NumberListAxes>,
+  scalarArms?: ReadonlyArray<boolean>
+): Type | undefined {
+  const shaping = lists.filter((_, i) => !scalarArms?.[i]);
+  if (shaping.length === 0) return undefined;
+  const rank = Math.max(...shaping.map((x) => x.axes.length));
+  const deepest = shaping.filter((x) => x.axes.length === rank);
   const axes: (number | undefined)[] = [];
   for (let j = 0; j < rank; j++) {
     const lengths = new Set(
-      lists.map((x) => x.axes[j]).filter((n) => n !== undefined && n >= 0)
+      shaping.map((x) => x.axes[j]).filter((n) => n !== undefined && n >= 0)
     );
     // Two stated lengths that do not agree: the value is an error.
     if (lengths.size > 1) return undefined;
@@ -3851,7 +3914,20 @@ function mixedRankProductTypes(
   scalarArms: ReadonlyArray<boolean>
 ): Type[] | undefined {
   const lists = mixedRankAxes(types);
-  if (lists === undefined) return undefined;
+  return lists === undefined
+    ? undefined
+    : productTypesOfAxes(lists, scalarArms);
+}
+
+/**
+ * The possible types of the product of the lists of numbers with the axes
+ * `lists`, in their order (`listProductTypes()`); `undefined` when there are
+ * too many. `scalarArms` is read as by `mixedRankProductTypes()`.
+ */
+function productTypesOfAxes(
+  lists: ReadonlyArray<NumberListAxes>,
+  scalarArms: ReadonlyArray<boolean>
+): Type[] | undefined {
   const cell = widenAll(lists.map((x) => x.cell)) as Type;
   let products: NumberListAxes['axes'][][] = [[]];
   for (const [i, list] of lists.entries()) {
@@ -5373,11 +5449,17 @@ function addTypeOnTypes(
       const siblings = shaped.map((x) =>
         stripNumericRanges(broadcastSiblingType(x.type))
       );
+      const join = widenAll(siblings) as Type;
       let collected =
         nestedTensorSumType(siblings) ??
         pairedListsType(siblings) ??
         pairedPointListsType(siblings) ??
-        (widenAll(siblings) as Type);
+        sameRankListsType(
+          siblings,
+          join,
+          shaped.map((x) => unionHasGenuineScalarBranch(x.type))
+        ) ??
+        join;
       // Lists of points are added point by point, and two points
       // are added component by component (`tupleComponentwiseAddType`). The
       // join of the lists joins their point types, and when neither point
@@ -13887,6 +13969,49 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               stripNumericRanges(broadcastSiblingType(x.type))
             )
           );
+          // Lists of numbers of one rank whose join is a union of list types
+          // (`list<real>` and `list<infinity | integer | nan>`): the join says
+          // that all the elements of the product have the element type of one
+          // factor, and `[0.5, 0.5] · [1, ∞]` is `[0.5, ∞]`, in neither. Lists
+          // of rank 1 are multiplied element by element, and two lengths
+          // that do not agree make the product an error; lists of a higher
+          // rank are typed as `listProductTypes()` says. A factor with a
+          // scalar arm (`integer | vector<real^2>`) can scale the others.
+          const sameRank =
+            typeof joined === 'object' &&
+            joined.kind === 'union' &&
+            tupleCollections.length === 0
+              ? sameRankAxes(
+                  collectionTypes.map((t) => broadcastSiblingType(t))
+                )
+              : undefined;
+          if (sameRank !== undefined) {
+            const scalarArms = collectionTypes.map((t) =>
+              unionHasGenuineScalarBranch(t)
+            );
+            let products: Type[] = [];
+            if (sameRank[0].axes.length === 1) {
+              const product = combinedListType(sameRank, scalarArms);
+              if (product !== undefined) products = [product];
+              else if (!scalarArms.every((x) => x))
+                return BoxedType.forResult('error', engine._typeResolver);
+            } else products = productTypesOfAxes(sameRank, scalarArms) ?? [];
+            if (products.length > 0)
+              return BoxedType.forResult(
+                reduceType({
+                  kind: 'union',
+                  types: products.map((product) =>
+                    withFloatRationalCellsAsReal(
+                      ops,
+                      absorbScalarsIntoCells(product, scalarTypes, {
+                        combinesCells: true,
+                      })
+                    )
+                  ),
+                }),
+                engine._typeResolver
+              );
+          }
           // A join that is a union of lists says that every element of the
           // product has the type of the elements of one factor. When a factor
           // has elements of different ranks (`[1, [2, 3]]`), each element of

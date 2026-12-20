@@ -155,6 +155,15 @@
 
 ### Resolved Issues
 
+- **The sum and the product of two lists of one rank have a list type again**
+  (CE-3590). With `P: list<real>` and `F: list<infinity | integer | nan>`,
+  `P + F` and `P · F` were typed `list<infinity | integer | nan> | list<real>`
+  since 0.229.0, although `[0.5, 0.5] + [1, ∞]` is `[1.5, ∞]`, in neither. They
+  are now `list<number>`, as in 0.228.0. A host that compiles only a list whose
+  type is not a union, such as `P + floor(Q/l)`, compiles it again. The
+  product of `vector<real^2>` and `vector<integer^3>` is typed `error`, as
+  their sum is, because its value is an `incompatible-dimensions` error.
+
 - **A function with no arguments follows a later definition through another
   function** (CE-3607). If `displayX()` calls `reading()` and `reading()` calls
   `sourceX()`, defining `sourceX()` as a random draw updates both callers to
