@@ -13,6 +13,13 @@
 
 ### Behavior Changes
 
+- **Computed symbols read a numeric definition once** (CE-3837).
+  When `n` computes a number, `Symbol(n)` used to run its definition twice
+  and return the second result. It now gives the first result, as `n` does.
+- **A computed name stays symbolic throughout a formula's `evaluate` request**
+  (CE-3839). With `x = 5` and `nm = "x"`, `D(evaluate(symbol(nm)^2), x)`
+  now gives `2x` where it gave `0`. An ordinary `evaluate(x^2)` still gives 25.
+
 - **Epsil: a formula operator stays unevaluated while its formula keeps a
   `Symbol` call that computes its name** (CE-3671), also where the value was
   right. Such a call stays in the formula when it is in a sum or a product whose

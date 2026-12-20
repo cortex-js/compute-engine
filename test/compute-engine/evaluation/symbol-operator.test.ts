@@ -217,6 +217,48 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
 // the symbol, as the name written out does. A formula operator reads the call
 // by its name: the value of the symbol does not apply in the formula.
 describe('CE-3669: the value of a symbol whose name the program computes', () => {
+  test('CE-3837: a numeric argument that supplies its own name runs once', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => ce.number(++calls),
+    });
+    ce.declare('n', {
+      type: 'integer',
+      value: ce.expr(['tick'], { form: 'raw' }),
+    });
+    const call = ce.expr(['Symbol', 'n']);
+    expect(call.evaluate().json).toBe(1);
+    expect((await call.evaluateAsync()).json).toBe(2);
+    expect(call.N().re).toBe(3);
+    expect(calls).toBe(3);
+  });
+
+  test('CE-3839: the entire formula request reads computed names', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', 5);
+    const power = ['Power', ['Symbol', 'nm'], 2];
+    const d = ce.expr(['D', ['Evaluate', power], 'x']);
+    const pending = d.evaluateAsync();
+    expect(ce.expr(power).evaluate().json).toBe(25);
+    expect((await ce.expr(power).evaluateAsync()).json).toBe(25);
+    expect((await pending).json).toEqual(['Multiply', 2, 'x']);
+    expect(d.evaluate().json).toEqual(['Multiply', 2, 'x']);
+  });
+
+  test.each([
+    ['D(evaluate(symbol(nm)^2), x)', '2x'],
+    ['D(evaluate(2 * std::symbol(nm)), x)', '2'],
+    ['D(evaluate(x^2), x)', '0'],
+    ['integrate(evaluate(symbol(nm)^2), (x, 0, 1))', '1/3'],
+    ['solve(evaluate(symbol(nm)^2) = 4, x)', '[2,-2]'],
+  ])('CE-3839: %s gives %s', (source, expected) => {
+    expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(expected);
+  });
+
   test('the witnesses', () => {
     expect(run('let x = 5\nlet nm = "x"\nsymbol(nm) + 1')).toBe('6');
     const { diagnostics, value } = executeEpsil(

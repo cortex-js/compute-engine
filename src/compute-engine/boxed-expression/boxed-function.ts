@@ -9953,7 +9953,7 @@ export class BoxedFunction
         i > 0 &&
         (isSolverHead(this._operator) || this._operator === 'JacobianMatrix') &&
         holdsComputedName(operand)
-          ? readingNames
+          ? (f) => readingNames(this.engine, f)
           : (f) => f();
       const v = read(() => operand.evaluate());
       if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
