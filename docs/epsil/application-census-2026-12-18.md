@@ -1886,3 +1886,90 @@ in a loop. The six function-value leaves still span five programs.
 We rechecked `simpleGraph` in both folding modes against the tagged
 interpreter dictionary and all 78 karate and 15 Petersen unit edges
 in order. The typed entry still has no element type for `pairs`.
+
+## Carrying records through a loop, December 20
+
+Two of the seven blocked functions can use the existing JavaScript
+loop with a list and its length. We give the empty list a candidate
+record layout from the appended literal. Each actual write must
+preserve the field names, order, lanes and tuple marks. A branch can
+skip an append. We keep the layout through the branch and check
+positional pairs separately because a list of unlike elements can
+have the same internal representation as a tuple.
+
+- In quantitative finance, `amortize(10000, 6/100, 12)` appends
+  `{k, interest, principal: toPrincipal, balance}`. An independent
+  calculation used integer cents, a rational monthly rate and
+  half-up rounding of the payment and each month's interest. We checked
+  every field in 94 rows across nine schedules, including half-cent
+  ties. The last payment clears the outstanding balance.
+- In polynomial algebra, `cyclotomic(1)` is the selected call. The
+  local holds pairs of an integer and a coefficient list. Giving
+  the list field its own length lets the fold read polynomials of
+  different degrees. For every n from 1 through 24, multiplying
+  the polynomials for all positive divisors of n gave x^n − 1.
+  We also checked −6 through −1 against the interpreter.
+
+For both functions we ran the census function literal directly and
+compiled the closed calls separately, with folding on and off and
+fallback disabled. Neither form had free symbols. All results agreed
+with the interpreter. Only the month count is explicitly typed in
+`amortize`. The two unknown parameters were tested with numeric inputs.
+
+### Paired census
+
+Both worktrees used `a0fc28b9c` and the same 26 source files, before
+other sessions changed Monkey. We ran a scratch copy of
+`benchmarks/epsil-applications.mts` following the December 17 method,
+using the ledger ordinal when reachable and otherwise invocation one.
+Node 26.13.0, default precision, three children under each box lock,
+no warmup and no timing loop. Starting loads on 18 cores were
+5.66/6.77/8.76 and 14.46/18.81/14.22.
+
+The nightly failure at this revision is CE-3692. The two `luSolve`
+calls reject the local factorization's inferred type. In both runs,
+automatic and interpreted execution passed 1,590 checks and failed
+the same five in linear algebra. All 26 whole sources declined at
+the CLI. Four calls from the preceding census were absent from both
+selections (`inverseIteration`, `luInverse`, `pigeons`, `queensCNF`).
+We count only gains within this pair.
+
+The 785 calls matched by name, ordinal, argument hash, signature and
+both sets of direct callees. Only chemistry's `channel` varied in
+invocation count (1,902 to 1,890). Application logs were identical.
+After excluding 56 check helpers, 676 selections matched the historical
+pins. The same three differences and four throws remained. No success
+was lost.
+
+| 729 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 405 | 403 |
+| Ordinary matches | 255 | 257 |
+| Uncompared (45 live) | 62 | 62 |
+| Typed successes (both gains verified) | 127 | 129 |
+| Selected edges / callers / callees / leaves | 193 / 141 / 118 / 264 | 193 / 141 / 118 / 262 |
+| All edges / callers / callees / leaves | 225 / 146 / 135 / 259 | 225 / 146 / 135 / 257 |
+| Diagnostic suffixes / shared | 205 / 38 | 205 / 38 |
+
+### Remaining opportunities
+
+The five remaining loop refusals span four programs. In scratch
+lowerings, `configuration` reached a dictionary lookup for an
+exception, and `distinctDegree` reached a computed list on the
+right of a parallel assignment in `fgcd`. Neither probe shipped.
+`findOrfs` needs a string field, `needlemanWunsch` prepends indexed
+characters and gaps, and `parseCsv` builds nested string lists.
+
+The first diagnostics include ten locals of list type in three
+applications (five leaves), including lists of declared values.
+None directly names a list of declared records. Six boxed characters
+in four programs still reach the generic unsupported value diagnostic
+(four leaves). The six function values in five programs are all leaves.
+The eight dynamic dictionary reads in three programs have four leaves.
+The seven stores outside numeric object fields span three programs
+and have five leaves.
+
+`simpleGraph` still lacks a typed element for `pairs: list`. We checked
+the closed calls separately with folding on and off. The interpreted
+tagged dictionary and the compiled graph agreed with the original 78
+karate and 15 Petersen pairs in order, each with unit weight.

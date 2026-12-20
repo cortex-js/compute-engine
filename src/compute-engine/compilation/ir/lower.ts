@@ -8368,7 +8368,7 @@ function lowerOnce(
       x: V,
       y: V,
       cause: string,
-      whole?: { points?: boolean },
+      whole?: Binding['whole'],
       sum = makeSum && cause === ARMS_OF_TWO_TYPES
     ): V => {
       const points =
@@ -8522,9 +8522,10 @@ function lowerOnce(
       // of booleans or strings.
       const [n, m] = [type(x).shape, type(y).shape];
       const lane =
-        tx.lane === 'held' && ty.lane === 'held'
+        whole?.element ??
+        (tx.lane === 'held' && ty.lane === 'held'
           ? joinType(elementType(tx), elementType(ty))
-          : joinType(scalarType(type(x).lane), scalarType(type(y).lane));
+          : joinType(scalarType(type(x).lane), scalarType(type(y).lane)));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
       const inner = n.slice(1);
       if (
@@ -8537,7 +8538,8 @@ function lowerOnce(
         m.length === n.length &&
         inner.every((l, k) => l === m[k + 1]) &&
         tuples.get(x) === tuples.get(y) &&
-        (lane?.lane === 'held' ||
+        (whole?.element !== undefined ||
+          lane?.lane === 'held' ||
           isSubLane(lane?.lane ?? 'boolean', 'real') ||
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
@@ -10924,6 +10926,29 @@ function lowerOnce(
           if (kind !== undefined) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
+            if (typeof kind === 'object' && 'lanes' in kind) {
+              const v = emptyList(value, 'integer', () => {
+                const fields = kind.lanes.map((lane) =>
+                  lane === 'list' ? emptyList(value, 'real') : b.constant(0, lane)
+                );
+                return kind.names
+                  ? records.dictionaryOf(s, kind.names, fields)
+                  : records.make(s, fields);
+              });
+              // A coefficient list can grow independently of the outer list.
+              const element = looseRecord(elementType(type(v)), false);
+              frame.names.set(name.symbol, {
+                v,
+                role: 'local',
+                lane: 'record',
+                whole: {
+                  inner: [],
+                  points: false,
+                  element: { ...element, shape: [] },
+                },
+              });
+              return void (result = v);
+            }
             if (typeof kind === 'object') {
               const v = emptyList(value, 'integer', (zero) =>
                 tuple(s, Array<V>(kind.width).fill(zero))
@@ -11378,7 +11403,7 @@ function lowerOnce(
         }
         const n = b.newValue(scalarType('integer'));
         const shape = [{ v: n }, ...x.whole.inner];
-        const l = b.newValue({ lane: x.lane!, shape });
+        const l = b.newValue({ lane: x.lane!, ...x.whole.element, shape });
         if (x.whole.points) tuples.set(l, 1);
         return [n, l];
       });

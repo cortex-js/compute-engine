@@ -6347,6 +6347,15 @@ write must join the local or lists of strings. A character in place of
 a string can change sort order and still declines. Returning a raw
 input list through a branch still declines.
 
+A counted loop can give an unannotated `[]` a record layout on
+JavaScript. In `amortize`, each installment is a dictionary literal
+with numeric fields. The field names, order and integer or real lanes
+must agree on every write. A conditional append can leave the list
+empty. In `cyclotomic`, each pair holds an integer divisor and a list
+of real coefficients. The coefficient lists can differ in length.
+Each write must append a tuple literal. Replacing the pair with a
+two-element list declines.
+
 On JavaScript outside bigint and interval modes, `ReplaceAt` also copies
 a list of numeric tuples. The replacement must be a tuple of the same
 width. Its coordinates and the original coordinates must fit a common

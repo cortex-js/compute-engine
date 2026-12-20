@@ -48,7 +48,21 @@ import type { ColorLowering } from './lower-colors.js';
 import type { recordLowering } from './lower-records.js';
 import type { listLowering } from './lower-lists.js';
 
-type EmptyListKind = 'known' | 'strings' | { width: number };
+type EmptyListKind =
+  | 'known'
+  | 'strings'
+  | { width: number }
+  | { names?: readonly string[]; lanes: ('integer' | 'real' | 'list')[] };
+
+/** The literal suffix of a whole assignment such as xs = [...xs, x]. */
+function appendedList(rhs: Expression, name: string): Fn | undefined {
+  return isFunction(rhs, 'ListJoin') &&
+    rhs.nops === 2 &&
+    isSymbol(rhs.op1, name) &&
+    isFunction(rhs.op2, 'List')
+    ? rhs.op2
+    : undefined;
+}
 
 /** A use of a list local written in place that it cannot have
  *  (`inPlace()`). */
@@ -277,6 +291,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     if (binding.whole !== undefined) {
       // A list local written whole (`wholeLocal()`).
       const r = e.ops[1];
+      // A heterogeneous list can have the same positional record as a
+      // tuple. Require a tuple literal at every append to this local.
+      if (binding.whole.element && !binding.whole.element.names) {
+        const suffix = isSymbol(name) ? appendedList(r, name.symbol) : undefined;
+        if (suffix?.nops !== 1 || !isFunction(suffix.op1, 'Tuple'))
+          decline(e, 'a write other than a tuple append to a list of pairs');
+      }
       const x = isEmptyList(r) ? undefined : value(r);
       if (x === undefined && !isEmptyList(r)) decline(e, 'a write of no value');
       // Characters share the string lane but sort by a different order.
@@ -468,8 +489,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   const namePlace = (e: Fn, x: Expression): Place => {
     const binding = writable(e, x);
     const name = isSymbol(x) ? `\`${x.symbol}\`` : 'a local';
-    // A local that holds a list of lists of run-time length is written by
-    // `assign()` only, which checks the lane of its elements.
+    // Only assign() checks the literal appended to a list of pairs and
+    // the lane of a list of lists of run-time length.
+    if (binding.whole?.element)
+      decline(e, 'a parallel write to a list of records');
     if (binding.record !== undefined)
       decline(e, `a parallel write of ${name}, a local that holds a record`);
     if (binding.lane === 'rows')
@@ -1127,13 +1150,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       if (!isFunction(x)) return false;
       const [target, rhs] = x.ops;
       if (x.operator === 'Assign' && isSymbol(target, name)) {
-        const appended =
-          isFunction(rhs, 'ListJoin') &&
-          rhs.nops === 2 &&
-          isSymbol(rhs.op1, name) &&
-          isFunction(rhs.op2, 'List')
-            ? rhs.op2
-            : undefined;
+        const appended = appendedList(rhs, name);
         // A literal point suggests its width. fitWhole checks the actual
         // lowered tuples on every write and can widen integers to reals.
         if (
@@ -1146,6 +1163,32 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           return true;
         }
         if (written(rhs)) {
+          // The literal suggests a layout. fitWhole() checks the lowered
+          // fields on every write, including the list lane and tuple marks.
+          if (loop && appended?.nops === 1) {
+            const row = appended.op1;
+            if (
+              isDictionary(row) &&
+              row.values.every((x) => isSubtype(x.type.type, 'number'))
+            ) {
+              kind = {
+                names: row.keys,
+                lanes: row.values.map((x) =>
+                  isSubtype(x.type.type, 'integer') ? 'integer' : 'real'
+                ),
+              };
+              return true;
+            }
+            if (
+              isFunction(row, 'Tuple') &&
+              row.nops === 2 &&
+              isSubtype(row.op1.type.type, 'integer') &&
+              isSubtype(row.op2.type.type, 'list')
+            ) {
+              kind = { lanes: ['integer', 'list'] };
+              return true;
+            }
+          }
           kind =
             loop && appended && isSubtype(appended.type.type, 'list<string>')
               ? 'strings'
@@ -1270,6 +1313,16 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     lane: Lane
   ): V => {
     const t = x === undefined ? { lane, shape: [0] } : type(x);
+    if (whole.element) {
+      if (
+        x === undefined ||
+        t.shape.length !== 1 ||
+        tuples.has(x) ||
+        !sameFields(t, whole.element)
+      )
+        decline(e, 'a write to a list of records with a different layout');
+      return x;
+    }
     const size = whole.tupleLength;
     if (whole.inner.length === 2 && (x === undefined || t.shape[0] === 0))
       decline(e, 'an empty replacement of a list of tuples of vectors');

@@ -2831,6 +2831,16 @@ string ordering). The ordinary rules of `stringListRefusal()` still apply at
 branches and loop boundaries. A loop over dictionary keys can still use elements
 known at emission.
 
+For a counted loop that appends a numeric dictionary or a pair of
+an integer and a numeric list, `emptyListKind()` proposes field lanes
+from the literal. The empty build has a record for its element.
+`looseRecord()` makes the first length of a list field variable.
+`Binding.whole.element` keeps the layout at a loop parameter and
+when a branch joins two lengths. `fitWhole()` checks the actual
+lowered fields and marks on every write. A positional record can also
+represent a heterogeneous list, so `assign()` requires a literal tuple
+at each append to a list of pairs.
+
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
 no flat-list `ReplaceAt(L, …)` value, no indexed target, no `AddTo`, no write in
