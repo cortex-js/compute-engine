@@ -24,6 +24,7 @@ import {
   type SliceOptions,
 } from '../compute-engine/compilation/ir/index.js';
 import {
+  type ArrayUse,
   entryOf,
   recursiveFunctions,
 } from '../compute-engine/compilation/ir/ir.js';
@@ -87,7 +88,16 @@ const profile: SliceOptions = {
         effect: 'effectful',
       },
     ],
-    spellings: { 'epsil.print': '_print($0)' },
+    // These objects cannot escape the invocation. Keep the shared IR's
+    // ordering of reads and stores, with ordinary machine values in slots.
+    spellings: {
+      'epsil.print': '_print($0)',
+      'obj.new': '_objects[$1]($0)',
+      'obj.integer': '$0[$1]',
+      'obj.real': '$0[$1]',
+      'obj.store': '($0[$1] = $2)',
+      'obj.store.real': '($0[$1] = $2)',
+    },
   },
 };
 
@@ -206,10 +216,11 @@ export function compileTree(
         return decline('Cannot resolve a sum constructor.');
     }
 
-    // Named tuples have an engine constructor. A record acquires a
+    // Named tuples and objects have an engine constructor. A record acquires a
     // constructor only through a function of the same name in the source.
     const nominals = new Set(variants);
     const records = new Set<string>();
+    const objects = new Set<string>();
     for (const t of types) {
       if (operator(t) === 'DeclareSumType') continue;
       const name = symbol(operand(t, 1));
@@ -222,17 +233,27 @@ export function compileTree(
         type.typeParams?.length ||
         typeof def !== 'object' ||
         (def.kind !== 'record' &&
+          def.kind !== 'object' &&
           !(def.kind === 'tuple' && def.elements.every((e) => e.name))) ||
         sites.bindings.some((b) => b.name === name && b.form !== 'type')
       )
-        return decline('Expected a concrete named tuple or record.', t);
+        return decline('Expected a concrete named tuple, object or record.', t);
+      if (def.kind === 'object') {
+        if (
+          !Object.values(def.elements).every(
+            (field) => field === 'integer' || field === 'real' || field === 'number'
+          )
+        )
+          return decline('Expected an object with numeric fields.', t);
+        objects.add(name);
+      }
       if (def.kind === 'record') {
         records.add(name);
       } else if (
         functions.has(name) ||
         !isMintedConstructor(ce.lookupDefinition(name))
       )
-        return decline('Expected an automatic tuple constructor.', t);
+        return decline('Expected an automatic constructor.', t);
       nominals.add(name);
     }
 
@@ -351,7 +372,12 @@ export function compileTree(
         if (head === 'N' && operands(node).length !== 1) return node;
       }
       for (const child of operands(node)) {
-        const problem = unsupported(child);
+        // The engine puts named object arguments in declaration order.
+        const problem = unsupported(
+          objects.has(head) && operator(child) === 'NamedArgument'
+            ? operands(child)[1]
+            : child
+        );
         if (problem !== undefined) return problem;
       }
       return undefined;
@@ -539,6 +565,7 @@ const NUMERICAL = new Set([
   'Match',
   'MatchCase',
   'Divide',
+  'Mod',
   'N',
   'Abs',
   'Sin',
@@ -569,6 +596,37 @@ const STRAIGHT_LINE = new Set([
   'Block',
   'Typed',
 ]);
+
+// Local objects share the IR's array metadata. The standalone entry has
+// no engine to supply references, array storage or boxed object fields.
+function objectFactories(use: ArrayUse | undefined): string {
+  if (!use) return '';
+  if (
+    !use.objects?.length ||
+    use.names.length ||
+    use.refs.length ||
+    use.makers.length ||
+    use.objectRefs?.length ||
+    use.cellAccess
+  )
+    throw new Decline('program', 'Expected only local objects.');
+
+  // Only factories are shared across calls. Allocate even when the
+  // positional payload is constant or shared by two constructions.
+  const factories = use.objects.map(({ layout }) => {
+    if (
+      layout.fields.some(
+        (f) => f.shape.length || (f.lane !== 'integer' && f.lane !== 'real')
+      )
+    )
+      throw new Decline('program', 'Expected scalar object fields.');
+    const fields = layout.names.map(
+      (name, i) => `[${JSON.stringify(name)}]: p[${i}]`
+    );
+    return `p => ({ ${fields.join(', ')} })`;
+  });
+  return `const _objects = [${factories.join(', ')}];\n`;
+}
 
 function lowerProgram(
   ce: ComputeEngine,
@@ -625,7 +683,6 @@ function lowerProgram(
         entry.results[0].shape[0] !== count
       : entry.results[0].shape.length !== 0) ||
     !['real', 'integer'].includes(entry.results[0].lane) ||
-    ir.arrays ||
     ir.record ||
     ir.assigns?.length ||
     ir.hosts?.length ||
@@ -635,6 +692,7 @@ function lowerProgram(
       'program',
       'Expected a closed computation of a real value.'
     );
+  const factories = objectFactories(ir.arrays);
   const { rows, syntax } = tables(options, ir);
   // Ask the printer for source only. Construct the entry once with a
   // per-call service argument so independent links can run reentrantly.
@@ -648,7 +706,7 @@ function lowerProgram(
     true
   );
   return {
-    preamble: preambleOnce,
+    preamble: factories + preambleOnce,
     code: tail
       ? `(() => { const _numbers = ${count > 1 ? code : `[${code}]`};\n${tail.code} })()`
       : code,
