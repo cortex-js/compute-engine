@@ -52,6 +52,14 @@
   handler gives a dictionary, and `H(d) := Poly([d, 2])`, `H(q)` declined on
   JavaScript since 0.230.0. It now compiles as `Poly([q, 2])` does.
 
+- **A function accepts a record variable with no declared type again when
+  another parameter has no type** (CE-3756). With
+  `function use(f: P, c) { c[f.perm] }`, where `P` is
+  `record{perm: list<integer>, sign: integer}`, and `let f = fac(A)`, where `fac`
+  returns a `P`, the call `use(f, [1, 0])` was refused since 0.230.0 with
+  ``Expected `P`, got `record{perm: list<number>, sign: number}` ``. It now
+  gives `[0, 1]`. The fields are checked when the call runs, as before.
+
 ## 0.230.0 _2026-12-20_
 
 ### New Features

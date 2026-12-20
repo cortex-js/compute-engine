@@ -5834,15 +5834,17 @@ export interface ValidateArgumentsInternals {
    * for the constructor of an object type and a function of the host, whose
    * call checks the entries before the handler runs
    * (`runtimeChecksDictionaryEntries`), and for a user function
-   * (`userFunction`). It is false for a
-   * function literal
-   * with a parameter that has no annotation and that the signature declares
-   * as a dictionary or a record (a host declared the signature): the
-   * application of the literal checks only the annotations. The application
-   * of a function literal to its evaluated arguments sets it
+   * (`userFunction`). It is false at a parameter of a function literal that
+   * has no annotation and that the signature gives a dictionary or a record
+   * type (a host declared the signature, or the body of the function reads
+   * the parameter as a collection, `c[k]`): the application of the literal
+   * checks only the annotations. An argument at another parameter of that
+   * literal is checked by the annotation of its own parameter. The
+   * application of a function literal to its evaluated arguments sets it
    * (`LITERAL_ARGUMENT_CHECKS`, `function-utils.ts`). A trial of an overload
-   * arm receives the answer of the call it is a trial for. */
-  dictionaryEntryCheck?: boolean;
+   * arm receives the answer of the call it is a trial for, as a function of
+   * the position of the parameter. */
+  dictionaryEntryCheck?: boolean | ((position?: number) => boolean);
   /** Whether the check of `listElementCheck` also reads the elements of an
    * argument that is a `Range`, or a `Reverse`, `Take` or `Drop` view of a
    * `List` or of such a view, of at most `MAX_SIZE_EAGER_COLLECTION`
@@ -5889,19 +5891,30 @@ function checksListElements(
   return internals?.listElementCheck ?? internals?.userFunction === true;
 }
 
-/** See `ValidateArgumentsInternals.dictionaryEntryCheck`. */
+/**
+ * See `ValidateArgumentsInternals.dictionaryEntryCheck`. `position` is the
+ * position of the parameter that receives the argument (0-based, as
+ * `declaredParameterTypeAt()` counts it). For a function literal, the answer
+ * is that of the parameter at this position: with
+ * `use(f: P, c) = c[f.perm]`, the parameter `c` has no annotation and an
+ * inferred collection type, and the argument at `f` is still checked by the
+ * annotation `P`. With no position, or a position past the parameters of the
+ * literal, the answer is true only when every parameter is checked.
+ */
 function checksDictionaryEntries(
-  internals: ValidateArgumentsInternals | undefined
+  internals: ValidateArgumentsInternals | undefined,
+  position?: number
 ): boolean {
-  if (internals?.dictionaryEntryCheck !== undefined)
-    return internals.dictionaryEntryCheck;
+  const stated = internals?.dictionaryEntryCheck;
+  if (stated !== undefined)
+    return typeof stated === 'function' ? stated(position) : stated;
   const def = internals?.operatorDefinition;
   if (isTagConstructor(def) || runtimeChecksDictionaryEntries(def)) return true;
   if (internals?.userFunction !== true) return false;
   const literal = def?._lambdaLiteral;
   if (def === undefined || literal === undefined || !isFunction(literal))
     return true;
-  return literal.ops.slice(1).every((p, i) => {
+  const checked = (p: Expression, i: number): boolean => {
     if (functionLiteralParameterType(p) !== undefined) return true;
     const declared = def.declaredParameterTypeAt(i);
     return (
@@ -5912,7 +5925,11 @@ function checksDictionaryEntries(
           (a.kind === 'dictionary' || a.kind === 'record')
       )
     );
-  });
+  };
+  const params = literal.ops.slice(1);
+  if (position !== undefined && position < params.length)
+    return checked(params[position], position);
+  return params.every(checked);
 }
 
 /**
@@ -5942,11 +5959,12 @@ function runtimeChecksDictionaryEntries(
  * and one for `record{a: number}`, `{a: L[1]}` selects the second.
  */
 function recordFieldsMayOverlap(
-  internals: ValidateArgumentsInternals | undefined
+  internals: ValidateArgumentsInternals | undefined,
+  position?: number
 ): boolean {
   return (
     (internals?.trial !== true || internals.overlapTrial === true) &&
-    checksDictionaryEntries(internals)
+    checksDictionaryEntries(internals, position)
   );
 }
 
@@ -6452,7 +6470,8 @@ export function validateArguments(
             // would select that arm, and final validation would then
             // refuse the call instead of selecting an arm `(list<real>)`.
             listElementCheck: checksListElements(internals),
-            dictionaryEntryCheck: checksDictionaryEntries(internals),
+            dictionaryEntryCheck: (position) =>
+              checksDictionaryEntries(internals, position),
             lazyListElementCheck: internals?.lazyListElementCheck,
           }
         );
@@ -7287,8 +7306,8 @@ export function validateArguments(
         admittedByDeferredOverlap(
           op,
           param,
-          checksDictionaryEntries(internals),
-          recordFieldsMayOverlap(internals)
+          checksDictionaryEntries(internals, idx),
+          recordFieldsMayOverlap(internals, idx)
         ) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
@@ -7618,8 +7637,8 @@ export function validateArguments(
         admittedByDeferredOverlap(
           op,
           param,
-          checksDictionaryEntries(internals),
-          recordFieldsMayOverlap(internals)
+          checksDictionaryEntries(internals, i),
+          recordFieldsMayOverlap(internals, i)
         ) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
@@ -7902,8 +7921,8 @@ export function validateArguments(
           admittedByDeferredOverlap(
             op,
             varParam,
-            checksDictionaryEntries(internals),
-            recordFieldsMayOverlap(internals)
+            checksDictionaryEntries(internals, i - 1),
+            recordFieldsMayOverlap(internals, i - 1)
           ) ||
           admitsRangeRowsAsMatrix(op, varParam, internals)
         ) {
