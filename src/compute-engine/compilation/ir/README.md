@@ -1205,7 +1205,9 @@ used only by `text.isundef`, as the operand 1 of `text.present`, as the yield of
 the `else` arm of an `if` whose condition is `text.isundef` of it (`Coalesce`),
 or as a result of the entry. For `At(s, i)` on a string, the source of `text.at`
 is the list from `text.chars`, as for `At(Characters(s), i)`. These character
-reads can also feed `text.eq` and `text.ne` directly. Any other use refuses ("a
+reads can also feed `text.eq`, `text.ne`, the needle of `text.indexOf` and
+`text.render` directly. The latter renders an absent character as
+`"missing"` before the rest of a `String` call. Any other use refuses ("a
 string read of a list that can be out of range"; the remedy is
 `Coalesce(At(L, i), "")`). This is a check of the program after the passes, not
 of the passes: no pass makes `text.elem` or `text.at`, and a pass that
@@ -1223,6 +1225,12 @@ the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
 lowers to `text.indexOf` for a flat list of text and a text needle. `_SYS.tindex`
 conditions each element as it reads it, stops at the first match and returns the
 one-based position or zero. Bigint mode converts that position to a bigint.
+A search can lower literal characters to their text, also in a captured
+list. This conversion stays local to the search so another use cannot
+mistake a character for a string. For `StringJoin(At(L, Range(...)))`,
+`text.joinl.at` reads the selected positions with `tat` and normalizes the
+joined result without building an intermediate list of text.
+
 Default JavaScript uses a positive position for `Contains` and `Element`.
 A string collection supplies the list from `text.chars`. A literal list of
 strings keeps the disjunction of equalities so constant keys can fold.

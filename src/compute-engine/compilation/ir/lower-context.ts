@@ -858,6 +858,8 @@ export type Lowering = {
   passed(x: Expression): Expression;
   /** The value of `e`, which must be a scalar. */
   scalar(e: Expression): V;
+  /** A search compares characters by text, including in captured lists. */
+  searchText(e: Expression): V;
   /** The value of `e`, which may be of the lane `rows` (`rowsParams`): a
    *  read of such a value is admitted only here, where a reader of its rows,
    *  a parameter of that lane, a local or the result takes it whole; a

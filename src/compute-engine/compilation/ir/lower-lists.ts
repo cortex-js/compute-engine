@@ -3524,7 +3524,7 @@ export function listLowering(
       isText(needle) &&
       strings.length === l.nops
     ) {
-      const v = cx.scalar(needle);
+      const v = cx.searchText(needle);
       if (type(v).lane !== 'string' || type(v).shape.length)
         decline(e, 'a search without a scalar string');
       return strings.reduce<V>(
@@ -3545,8 +3545,8 @@ export function listLowering(
       (clusters || isSubtype(l.type.type, 'list<string | character>'))
     ) {
       const effects = b.changes();
-      const xs = clusters ? textClusters(e, l, cx) : cx.value(l)!;
-      const v = cx.scalar(needle);
+      const xs = clusters ? textClusters(e, l, cx) : cx.searchText(l);
+      const v = cx.searchText(needle);
       if (b.changes() > effects) decline(e, 'a string search with an effect');
       if (literalList(cx, l) && l.nops === 0)
         return membership ? b.constant(false, 'boolean') : integer(0);

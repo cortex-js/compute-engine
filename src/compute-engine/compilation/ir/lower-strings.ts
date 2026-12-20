@@ -34,6 +34,7 @@ import type { OperatorRow } from './operators.js';
 export const TEXT_LIST_READS: readonly string[] = Object.freeze([
   'text.joinl',
   'text.joinl.sep',
+  'text.joinl.at',
   'text.elem',
   'text.at',
   'text.indexOf',
@@ -245,7 +246,13 @@ export function stringOf(
   }
 ): V[] {
   return e.ops.map((x) => {
-    if (isText(x)) return cx.value(x);
+    if (isText(x)) {
+      const v = cx.value(x);
+      // String(Missing) spells “missing”, including in interpolation.
+      return cx.b.defs.get(v)?.op === 'text.at'
+        ? cx.apply('text.render', [v])
+        : v;
+    }
     const refuse = () =>
       decline(
         e,

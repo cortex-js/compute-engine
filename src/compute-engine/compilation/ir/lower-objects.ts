@@ -566,13 +566,27 @@ export function objectLowering(
       !cx.isLibrary(at.op2)
     )
       return undefined;
-    const xs = characters(at.op1);
-    if (xs === undefined) return undefined;
+    if (!javascript) return undefined;
+    const field = characters(at.op1);
+    if (field === undefined && !at.op1.type.matches('list<string | character>'))
+      return undefined;
+    const xs = field ?? cx.value(at.op1)!;
+    if (
+      field === undefined &&
+      (type(xs).lane !== 'string' ||
+        type(xs).shape.length !== 1 ||
+        cx.tuples.has(xs))
+    )
+      decline(at, 'a slice without a flat list of text');
     const indexes = cx.value(at.op2)!;
     const t = type(indexes);
     if (t.lane !== 'integer' || t.shape.length !== 1)
       decline(at, 'a character slice without integer indexes');
-    return b.op('chars.join', [xs, indexes], scalarType('string'));
+    return b.op(
+      field === undefined ? 'text.joinl.at' : 'chars.join',
+      [xs, indexes],
+      scalarType('string')
+    );
   };
 
   // Characters share the string lane. A scalar result of the library

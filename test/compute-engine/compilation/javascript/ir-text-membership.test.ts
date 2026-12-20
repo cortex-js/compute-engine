@@ -56,6 +56,94 @@ describe.each([false, true])('text membership, folding %s', (constantFold) => {
     }
   });
 
+  test('the Monkey lexer returns the complete token stream', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
+    const { diagnostics } = executeEpsil(
+      engine,
+      app.slice(app.indexOf('type token'), app.indexOf('type node ='))
+    );
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    engine.declare('input', 'string');
+    const lexer = compile(engine.function('tokenize', [engine.symbol('input')]), options);
+    for (const input of [
+      '', 'abc2', 'let a_2 = 42;\nif(a_2!=0){return "👨‍👧";}',
+      '==!_9 🦊', '"', '"abc', '""', '==\t != >= +::[]', 'a9Z_\r\nb',
+      'let f = fn(a) { fn(b) {a+b} }; f(3)(4);',
+    ]) {
+      const expected = engine.function('tokenize', [engine.string(input)]).evaluate();
+      const tokens = lexer.run!({ input });
+      expect(['List', ...tokens.map(({ kind, text }: { kind: string; text: string }) =>
+        engine.function('token', [engine.string(kind), engine.string(text)]).json
+      )]).toEqual(expected.json);
+    }
+  });
+
+  test('literal characters keep their positions and grapheme boundaries', () => {
+    const accent = ce.character('é');
+    const list = ce.function('List', [ce.character('👨‍👧'), accent, accent]);
+    const find = compile(ce.function('IndexOf', [list, ce.symbol('needle')]), options);
+    expect(find.run!({ needle: 'e\u0301' })).toBe(2);
+    expect(find.run!({ needle: '👨' })).toBe(0);
+    const member = compile(ce.function('Element', [accent, ce.symbol('s')]), options);
+    expect(member.run!({ s: 'cafe\u0301' })).toBe(true);
+    expect(() => compile(accent, options)).toThrow();
+  });
+
+  test('a local character can be rendered and searched in a saved alphabet', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const { diagnostics } = executeEpsil(engine, `
+      const alphabet = characters("ab")
+      function label(s: string, i: integer) {
+        let c = characters(s)[i]
+        (String(c), indexOf(alphabet, c))
+      }
+    `);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    engine.declare('source', 'string');
+    engine.declare('pos', 'integer');
+    const code = compile(
+      engine.function('label', [engine.symbol('source'), engine.symbol('pos')]),
+      options
+    );
+    expect(code.run!({ source: 'ab', pos: -1 })).toEqual(['b', 2]);
+    expect(code.run!({ source: 'ab', pos: 3 })).toEqual(['missing', 0]);
+  });
+
+  test('rendering an indexed character handles an absent position', () => {
+    const engine = new ComputeEngine();
+    engine.declare('source', 'string');
+    engine.declare('i', 'integer');
+    const c = engine.expr(['At', ['Characters', 'source'], 'i']);
+    for (const suffix of [[], [engine.string('=')]]) {
+      const f = compile(engine.function('String', [c, ...suffix]), options);
+      for (const i of [0, 1, 2, -1]) {
+        const call = engine.function('String', [
+          engine.expr(['At', ['Characters', "'👨‍👧'"], i]), ...suffix,
+        ]);
+        expect(f.run!({ source: '👨‍👧', i })).toBe(call.evaluate().string);
+      }
+    }
+  });
+
+  test('join a range in order and normalize across element boundaries', () => {
+    const engine = new ComputeEngine();
+    engine.declare('xs', 'list<string>');
+    engine.declare('i', 'integer');
+    engine.declare('j', 'integer');
+    const join = engine.expr(['StringJoin', ['At', 'xs', ['Range', 'i', 'j', 1]]]);
+    const code = compile(join, options);
+    // The fused read uses machine indexes and is specific to default JavaScript.
+    expect(() => compile(join, { ...options, mode: 'bigint' })).toThrow();
+    expect(() => compile(join, { ...options, to: 'interval-js' })).toThrow();
+    const xs = ['A', 'e', '\u0301'];
+    expect(code.run!({ xs, i: -2, j: -1 })).toBe('é');
+    expect(code.run!({ xs, i: 2, j: 1 })).toBe('');
+    expect(() => code.run!({ xs, i: 1, j: 4 })).toThrow(RangeError);
+  });
+
   test('the application cursor stops at a non-space or the end', () => {
     const engine = new ComputeEngine();
     engine.jit = 'off';

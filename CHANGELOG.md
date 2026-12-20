@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **The Monkey lexer now compiles to JavaScript.** Text searches accept
+  captured character lists. A lexer can join an indexed range of text
+  and use a character from the input in a search or interpolation.
+
 - **JavaScript can return Epsil object fields in a named tuple.**
   Monkey can compile a parsed tree and return its instructions, constants
   and errors together. Each list captures the contents at the field read.
