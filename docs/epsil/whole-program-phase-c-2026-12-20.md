@@ -134,3 +134,71 @@ uses it. All 17 focused tests passed with that guard. No snapshots changed.
 Next, test object identity and mutation through two references to the
 same instance, including a function call and a fresh invocation. Use
 the signal processing delay state and a quadrature counter as examples.
+
+## Mutable objects with numeric fields
+
+At `4f4c8e8c7`, a standalone program can create an object, pass it to a
+function, update its fields and observe those updates through another
+reference. Each construction creates a fresh object even if the optimizer
+shares the initial values. A callback can reenter the same linked program
+without seeing the caller's objects.
+
+The shared IR already checks field types, tracks effects and orders
+accesses. The standalone JavaScript profile emits direct field reads and
+assignments. It builds one factory per constructor site from the checked
+field layout. No engine, state service or additional IR is needed. The
+fields hold machine numbers, so a division at a pole can leave infinity
+in a real field. The entry still requires a scalar result on this path.
+
+[The tests](../../test/epsil/program-objects.test.ts) cover five applications.
+
+- The quadrature counter exercises aliasing, rebinding and reentry.
+- The original signal filter step updates both delays. Its results match
+  the interpreter with the named initializers in reverse order.
+- The original PID step updates its integral and previous error.
+- The optimization generator reaches state 807934826 after five draws
+  from seed 42. Its remainder operation uses the existing IR for `Mod`.
+- A smaller update using the probability simulation's `Stream` declaration
+  checks the independent state and draw count.
+
+Fields are limited to `integer`, `real` and `number` with values the real
+backend can represent. Objects with nested references or collection
+fields, publishing an object to the host or notebook, and writing through
+an object captured from the enclosing program still decline. A helper
+can update an object passed as an argument.
+
+### Expanded census and validation
+
+I ran `node --import tsx benchmarks/epsil-whole.mts whole` at parent
+`ee97e46bc` and at `4f4c8e8c7` under the same box lock. Both checkouts
+contain the same 35 standalone files, including the five added since the
+previous run. Neither route compiled a complete application. All 35 cell
+decisions, messages and ranges were identical.
+
+Five standalone programs passed their previous first object declaration.
+Circuits and control and signal processing reached the restriction on
+nominal types alongside captured writes. Interpolation and quadrature
+stopped at `x` and optimization at `args`. Probability and simulation
+passed `SplitMix` and `Stream` and stopped at `Queue`. Six other messages
+changed wording at the same source range.
+
+| First standalone diagnostic | Parent | Numeric objects |
+| --- | ---: | ---: |
+| Object declaration | 10 | 6 |
+| Unresolved name | 10 | 12 |
+| Nominal type alongside captured writes | 7 | 9 |
+| Generic type or constructor name conflict | 4 | 4 |
+| Unsupported function form | 2 | 2 |
+| Embedded LaTeX unavailable | 2 | 2 |
+
+The committed revision passed 41 suites with 6,138 tests passed, 12
+skipped and 1,357 snapshots passed. This change adds 17 tests and
+changes one existing decline test to check an object escaping as the
+result. Both Tycho trials passed against CE 0.230.1. The notebook compiled
+four cells per machine replay and none at 50 digits.
+
+The next test should combine a numerical helper that owns its object
+with an application check procedure that updates the enclosing counters.
+Keep the mutable reference inside the helper and pass only its numerical
+result to the procedure. This tests whether the blanket restriction on
+nominals and captured writes can be narrowed safely.
