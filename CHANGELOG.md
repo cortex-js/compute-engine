@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can look up numeric cells and tagged values by computed
+  string keys in Epsil.** Nested numeric dictionaries can have different
+  keys in each row. A constructor case can check a dictionary entry with
+  `not isMissing(s[n])` before passing it to a recursive helper.
+
 - **JavaScript can build two more kinds of lists in Epsil loops.**
   An empty local list can grow by appending records with matching numeric
   fields or pairs of an integer and a list of real numbers. The inner lists

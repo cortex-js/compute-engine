@@ -1973,3 +1973,64 @@ and have five leaves.
 the closed calls separately with folding on and off. The interpreted
 tagged dictionary and the compiled graph agreed with the original 78
 karate and 15 Petersen pairs in order, each with unit weight.
+
+## Computed dictionary keys, December 20
+
+The eight dictionary refusals in three programs had four leaves.
+Two kinds of read account for six refusals. Default JavaScript now
+compiles both, giving four new closed matches across two programs.
+
+- `forward` reads transition and emission weights with two string
+  keys. We checked three and seven observations by enumerating all
+  8 and 128 state paths and summing their weights independently.
+  The interpreter and JavaScript with folding off and on agreed
+  (0.03628 and 0.00032847569088). `viterbi` now stops at `IndexOf`
+  on scores that the interpreter may hold exactly.
+- `walk`, `occurs` and `resolve` use a dictionary of tagged terms.
+  The guard in `walk` proves only the checked entry present. The
+  self-call carries the dictionary unchanged. A replacement still
+  declines, even with the same keys. `unify` now stops at the
+  dictionary field of `bindings`. A typed dictionary input still
+  lacks a fixed layout. No typed gain is claimed.
+
+`exactCover` needs a list of integers at each key. Template `lookup`
+reads from a changing accumulator in a reduction. Neither has the
+representation proved here.
+
+### Paired census
+
+Both runs used the same 26 programs at `2f2c40193`, before and after
+the compiler changes. The five programs added later are outside this
+pair. Node 26.13.0, default precision, three children under each box
+lock, no warmup or timing loop. Initial loads on 18 cores were
+2.12/2.73/6.47 and 6.85/10.07/10.81.
+
+All 785 selections matched by name, ordinal, argument hash, signature
+and both sets of direct callees. Only the invocation count of
+chemistry's `channel` changed (1,921 to 1,876). After excluding 56
+check helpers, 676 calls matched the historical pins. Application
+logs were identical. Both modes passed 1,590 checks with the same
+five linear algebra failures (CE-3692). All 26 whole sources still
+declined at the CLI. No prior success was lost. The same three
+differences and four throws remain.
+
+| 729 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 401 | 397 |
+| Ordinary matches | 257 | 261 |
+| Uncompared (47 live) | 64 | 64 |
+| Typed successes | 129 | 129 |
+| Selected edges / callers / callees / leaves | 192 / 140 / 117 / 261 | 189 / 137 / 116 / 260 |
+| All edges / callers / callees / leaves | 223 / 145 / 133 / 256 | 219 / 142 / 131 / 255 |
+| Diagnostic suffixes / shared | 205 / 38 | 206 / 38 |
+
+### Remaining opportunities
+
+Two dictionary diagnostics remain, one a leaf. Ten list locals in
+three programs include five leaves. These include Monkey tokens and
+nodes, codec trees and tokens, strings and `upgma` clusters. No first
+diagnostic directly names a list of declared records. Six unsupported
+boxed characters in four programs have four leaves. All six function
+values in five programs are leaves. The two original `simpleGraph`
+calls again preserved all 78 and 15 ordered unit edges with folding
+off and on. The bare `pairs: list` still gives no typed element proof.

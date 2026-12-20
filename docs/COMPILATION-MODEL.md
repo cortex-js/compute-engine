@@ -5579,7 +5579,9 @@ write copies (`out.kind` above) keeps its value at compile time, so a
 - a held list that the declared list type does not admit, and a `Length`
   of a list of several lanes (`length(geom)` of `geom` given `[t, 2, "a"]`);
 - a recursive function with a record parameter or a record result whose
-  layout is unknown at the recursive call.
+  layout is unknown at the recursive call. Default JavaScript permits a
+  direct self-call with scalar parameters that passes a dictionary
+  parameter unchanged in the same position.
 
 In default JavaScript, a function can declare a result such as
 `Entry | missing` and return a named tuple in one arm of an `if`
@@ -6398,7 +6400,16 @@ dictionary once. A run-time string key can select a field of a nonempty
 dictionary literal whose values are all strings or all machine integers
 and reals. Only own keys count. An absent key gives `undefined` for strings
 or `NaN` for numbers, including for an absent constant string key.
-A pipe into such a dictionary looks up one string or maps the lookup
+Default JavaScript also compiles two computed string keys in `d[r][c]`
+when each row is a nonempty numeric dictionary. Rows can have different
+keys. A miss at either level gives `NaN`.
+A computed key can select a tagged value from a dictionary of constructors
+of one non-generic sum type. A miss gives `undefined`. In a constructor
+case guarded by `not isMissing(s[n])`, the body can use the entry as a
+present value if the dictionary and the bound key are unchanged. An empty
+dictionary with a known sum value type always misses.
+
+A pipe into a dictionary of strings or numbers looks up one string or maps the lookup
 over a list of strings. A dictionary of functions follows the branch
 rules instead. A numeric index (`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its

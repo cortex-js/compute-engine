@@ -680,6 +680,7 @@ export type Binding = {
 };
 /** The names of one scope. A loop frame stops writes to outer locals. */
 export type Frame = {
+  presentEntry?: { dictionary: V; key: V };
   /** A pass over 1..last with a fixed positive upper bound. */
   range?: { index: V; offset: V; last: number };
   names: Map<string, Binding>;

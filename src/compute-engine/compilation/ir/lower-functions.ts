@@ -1640,7 +1640,7 @@ type UserFunction = {
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
-  /** A record parameter or an unsettled record result prevents a
+  /** An unsettled record result prevents a
    *  recursive call (`checkCycle()`). */
   record: boolean;
   /** The declared result is `nothing` (CE-1652, step 5): a recursive call
@@ -2381,7 +2381,7 @@ export function functionLowering(
   /** A call `e` of a function of the binding `key` (or of the function
    *  `fn` when it has none) while a function of it is being lowered: a
    *  recursive call. It declines when a function on the cycle of calls
-   *  has a record parameter or an unsettled record result, or `args` hold
+   *  has a changing record parameter or an unsettled record result, or `args` hold
    *  a record: the type of a record on a cycle is a fixed point that the
    *  lowering does not compute (and a record that grows at each call
    *  would lower a new function at each). */
@@ -2399,9 +2399,22 @@ export function functionLowering(
     const incoming = sig?.params.map((_, i) =>
       heldArgument(sig, i, args, operands, '')
     );
+    // A direct self-call can pass the very same dictionary parameter.
+    // Check before specializing and again for calls via the pending name.
+    // With scalar parameters there are no intervening length parameters.
+    const unchanged = (i: number) =>
+      javascript &&
+      cycle.length === 1 &&
+      cycle[0].params.every((p) => !p.shape.length) &&
+      cycle[0].params[i]?.type?.head === 'Dictionary' &&
+      args?.[i] !== undefined &&
+      args[i] === cycle[0].ir.body.params[i];
     if (
       cycle.some((f) => f.record) ||
-      incoming?.some((t) => t?.lane === 'record')
+      cycle.some((f) =>
+        f.params.some((p, i) => p.lane === 'record' && !unchanged(i))
+      ) ||
+      incoming?.some((t, i) => t?.lane === 'record' && !unchanged(i))
     )
       decline(
         e,
@@ -3252,9 +3265,7 @@ export function functionLowering(
           : result,
       // A declared optional tuple has a fixed layout before the first
       // recursive call. The body must still prove that layout below.
-      record:
-        (record && result?.lane !== 'record') ||
-        params.some((p) => p.lane === 'record'),
+      record: record && result?.lane !== 'record',
       nothing: sig.nothing,
       effectsOnly: sig.effectsOnly,
       list:
@@ -4658,7 +4669,7 @@ export function functionLowering(
     if (fn.effectsOnly && !discard)
       decline(e, 'a recursive call that reads a discarded loop result');
     if (lowering.has(fn)) {
-      checkCycle(e, [fn]);
+      checkCycle(e, [fn], undefined, early);
       fn.recursive.push([e, nanForAbsent]);
     }
     if (ops.length !== fn.params.length)

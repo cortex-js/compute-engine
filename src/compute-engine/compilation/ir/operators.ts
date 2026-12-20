@@ -527,7 +527,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // read names; and `Nothing`, the value of a field of the lane `nothing`.
   row(undefined,      2,          [[['record', I], 'record', 'field']], { threads: false }),
   row(undefined,      2,          [[['record', I], I, 'field.len']], { threads: false }),
-  row(undefined,      2,          [[['record', S], I, 'lookup.integer'], [['record', S], R, 'lookup.real'], [['record', S], S, 'lookup.string']], { threads: false }),
+  row(undefined,      3,          [[['record', S, S], R, 'lookup.nested']], { threads: false }),
+  row(undefined,      2,          [[['record', S], I, 'lookup.integer'], [['record', S], R, 'lookup.real'], [['record', S], S, 'lookup.string'], [['record', S], 'variant', 'lookup.variant']], { threads: false }),
   row(undefined,      0,          [[[], 'nothing', 'nothing']], { threads: false }),
   // A list local written in place (`lower.ts`, `README.md`, "Lists"): the
   // array that the local owns, a copy of its value (`copy`); the index from

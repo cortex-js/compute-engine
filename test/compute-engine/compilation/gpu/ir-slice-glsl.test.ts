@@ -82,7 +82,7 @@ describe('IR slice: GLSL text', () => {
       'record.missing', 'record.absent', 'dict.record', 'dict.put',
       'obj.boxedDictionary', 'dict.integer',
       'dict.replace', 'dict.delete', 'obj.store.boxedDictionary',
-      'lookup.integer', 'lookup.real', 'lookup.string',
+      'lookup.integer', 'lookup.real', 'lookup.string', 'lookup.nested', 'lookup.variant',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',
       'count.round', 'linspace.count', 'linspace',

@@ -1045,6 +1045,61 @@ export function dictionaryLane(
   return undefined;
 }
 
+/** A dynamic key can select any constructor in the dictionary or miss.
+ *  An empty dictionary has only the miss, with the expected sum type. */
+export function lookupVariant(t: FieldType, empty?: IRType): IRType | undefined {
+  if (
+    !isRecord(t) ||
+    t.head !== 'Dictionary' ||
+    t.nominal !== undefined ||
+    t.mayMiss ||
+    !t.fields
+  )
+    return undefined;
+  if (!t.fields.length)
+    return empty?.variant && !empty.shape.length
+      ? { ...empty, mayMiss: true }
+      : undefined;
+  const owner = t.fields[0].variant?.owner;
+  if (
+    !owner ||
+    t.fields.some(
+      (f) =>
+        f.shape.length ||
+        f.opaque ||
+        f.mayMiss ||
+        f.variant?.owner !== owner ||
+        f.variant.args.length ||
+        f.variant.layout?.kind !== 'tagged'
+    )
+  )
+    return undefined;
+  const tags = [...new Set(t.fields.flatMap((f) => f.variant!.tags))].sort();
+  return {
+    lane: 'variant',
+    shape: [],
+    mayMiss: true,
+    variant: { owner, args: [], tags },
+  };
+}
+
+/** Two string keys select a numeric cell. Each row can have its own keys. */
+export function numericTable(t: FieldType): boolean {
+  return (
+    isRecord(t) &&
+    t.head === 'Dictionary' &&
+    t.nominal === undefined &&
+    !t.mayMiss &&
+    !!t.fields?.length &&
+    t.fields.every((f) => {
+      if (f.opaque || f.engine !== undefined || f.functions || f.mayMiss)
+        return false;
+      const lane = dictionaryLane(f);
+      return lane === 'real' || lane === 'integer';
+    })
+  );
+}
+
 /** A value of the lane `a` is read as is where `b` is read. A real read
  *  as a complex is converted (`widensTo`): the two have other
  *  representations. */

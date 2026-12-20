@@ -44,11 +44,12 @@ import {
   localProof,
   loweredTypeOf,
 } from './declared-type.js';
-import { readVariantField } from './lower-variants.js';
+import { readVariantField, variantType } from './lower-variants.js';
 import { arrayCells } from './lower-arrays.js';
 import { inputType, tupleAxis, tupleOrInputType } from './lower-functions.js';
 import {
   dictionaryLane,
+  lookupVariant,
   elementIndex,
   isRecord,
   isSubType,
@@ -983,9 +984,27 @@ export function recordLowering(
       const key = b.constants.get(i);
       if (typeof key === 'string' && t.names?.includes(key))
         return named(e, r, key);
-      const lane = dictionaryLane(t);
-      if (lane && type(i).lane === 'string' && !type(i).shape.length)
-        return b.op('lookup.' + lane, [r, i], scalarType(lane));
+      if (type(i).lane === 'string' && !type(i).shape.length) {
+        const lane = dictionaryLane(t);
+        if (lane) return b.op('lookup.' + lane, [r, i], scalarType(lane));
+        if (javascript) {
+          const result = lookupVariant(
+            t,
+            t.fields?.length === 0 ? variantType(e.engine, e.type.type) : undefined
+          );
+          if (result) {
+            const v = b.op('lookup.variant', [r, i], result);
+            // Only a successful guard on these same two values discharges
+            // the miss. A write to the dictionary gives it a new value.
+            if (!cx.frames.some(({ presentEntry: p }) =>
+              p?.dictionary === r && p.key === i
+            ))
+              return v;
+            const { mayMiss: _, ...present } = result;
+            return b.op('sum.rest', [v], present);
+          }
+        }
+      }
       decline(e, '`At` of a dictionary at an index that is not a constant key');
     }
     const k = elementIndex(t.fields!.length, cx.constant(i));

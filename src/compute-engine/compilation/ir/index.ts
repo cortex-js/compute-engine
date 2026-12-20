@@ -606,6 +606,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
             ) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
+            !(i.k === 'op' && i.op === 'lookup.nested' && k > 0) &&
             !(i.k === 'op' && i.op === 'text.present' && k === 1)
         )
       )

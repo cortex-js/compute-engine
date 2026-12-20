@@ -18,6 +18,8 @@ import {
   fitsHeldCell,
   elementType,
   dictionaryLane,
+  lookupVariant,
+  numericTable,
   elementIndex,
   isRecord,
   isSubLane,
@@ -596,7 +598,22 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid object field access');
           return;
         }
-        if (i.op.startsWith('lookup.')) {
+        if (i.op === 'lookup.variant') {
+          const out = type(i.out);
+          const expected = lookupVariant(type(i.args[0]), out);
+          if (
+            i.args.length !== 2 ||
+            !equal(type(i.args[1]), scalarType('string')) ||
+            !expected ||
+            !equal(expected, out)
+          )
+            fail('invalid dictionary lookup of a variant');
+          return;
+        }
+        if (i.op === 'lookup.nested') {
+          if (!numericTable(type(i.args[0])))
+            fail('invalid nested numeric dictionary lookup');
+        } else if (i.op.startsWith('lookup.')) {
           const lane = dictionaryLane(type(i.args[0]));
           if (!lane || !isSubLane(lane, type(i.out).lane))
             fail('dictionary fields do not fit the lookup result');

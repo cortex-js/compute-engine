@@ -5875,7 +5875,10 @@ a tuple, the discharges of `absent()`.
   `field`), so `x is T` of a field is decided by its lane and a `match` on a
   field compares at run time. `checkCycle()` declines a record parameter,
   a record argument or a record result with no fixed layout. Otherwise a
-  growing record could create a new specialization at every call.
+  growing record could create a new specialization at every call. In default
+  JavaScript, a direct self-call with only scalar parameters can pass the
+  same dictionary parameter at the same position. Both the initial call
+  check and the pending function check compare the IR value with the parameter.
   For `Entry | missing`, `optionalRecord()` derives the same fixed layout
   as for a dictionary of named tuples. A literal `Missing` beside a
   matching record becomes `record.missing` (JavaScript `undefined`).
@@ -5908,9 +5911,15 @@ a tuple, the discharges of `absent()`.
   of a run-time string uses `dictionaryLane` to prove that every field of a
   nonempty dictionary literal is a scalar with a common representation (strings,
   integers or reals). The verifier checks this proof again. `_lookup` reads an
-  own key and returns the lane's absence marker on a miss. A numeric index
-  (`d[1]`), `First` and `Last` of a dictionary decline, as does a missing
-  constant key and a dictionary with the key `__proto__` (an object literal of
+  own key and returns the lane's absence marker on a miss, including a
+  missing constant string key. In default JavaScript, `lookup.nested`
+  combines two reads of a numeric table so no missing row escapes.
+  `lookup.variant` returns the union of the possible tags with `mayMiss`.
+  A constructor guard testing the entry for presence records the dictionary
+  and the position of the key binding. Only the matching read in the case
+  body can drop `mayMiss` with `sum.rest`. A numeric index (`d[1]`), `First`
+  and `Last` of a dictionary decline, as does a dictionary with the key
+  `__proto__` (an object literal of
   the result would set the prototype). `MatchesType` of a dictionary is not
   decided by its IR type (`valueTypeOf()` gives `undefined`). A parameter of no
   stated type or `any` holds a dictionary as it holds another record, and so

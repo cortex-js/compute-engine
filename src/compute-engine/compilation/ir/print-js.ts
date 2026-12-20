@@ -479,6 +479,14 @@ export const JS: Syntax = deepFreeze({
     'dict.put': '_SYS.arrays.editDictionary($0, $1, $3, $2)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.nested': {
+      text: '_lookup(_lookup($0, $1, {}), $2, NaN)',
+      helpers: ['_lookup'],
+    },
+    'lookup.variant': {
+      text: '_lookup($0, $1, undefined)',
+      helpers: ['_lookup'],
+    },
     'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
     'lookup.string': {
       text: '_lookup($0, $1, undefined)',

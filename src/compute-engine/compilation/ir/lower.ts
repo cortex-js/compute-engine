@@ -119,6 +119,7 @@ import {
   SEVERAL_SPACES,
   elementType,
   dictionaryLane,
+  numericTable,
   isRecord,
   withShape,
   fitsHeldCell,
@@ -5602,11 +5603,39 @@ function lowerOnce(
     if (element !== undefined) return element;
     const array = arrayBase(e.ops[0]);
     if (array !== undefined) return arrays.at(e, array);
+    const outer = e.ops[0];
+    // Fuse the two reads so a missing row never becomes a record value.
+    // Preserve the base and both key evaluations in source order.
+    if (
+      javascript &&
+      isFunction(outer, 'At') &&
+      outer.nops === 2 &&
+      isLibrary(outer) &&
+      !isString(outer.op2) &&
+      outer.type.type !== 'error' &&
+      outer.op1.type.matches('dictionary<dictionary<number>>') &&
+      outer.op2.type.matches('string') &&
+      e.op2.type.matches('string')
+    ) {
+      const d = value(outer.op1)!;
+      const i = scalar(outer.op2);
+      const j = scalar(e.op2);
+      // A local can also name a known row. Keep its field types, in
+      // particular the integer lane of an all-integer row.
+      const key = b.constants.get(i);
+      if (
+        !(typeof key === 'string' && type(d).names?.includes(key)) &&
+        numericTable(type(d)) &&
+        type(i).lane === 'string' &&
+        type(j).lane === 'string'
+      )
+        return b.op('lookup.nested', [d, i, j], scalarType('real'));
+      return at(e, at(outer, d, i), j);
+    }
     // An element of a list of rows whose lengths can differ (an input
     // or a parameter of the lane `rows`): `At(At(g, i), j)`, NaN where
     // an index is out of range of the list or of its row, as `At` of a
     // number.
-    const outer = e.ops[0];
     const lane =
       isFunction(outer, 'At') && outer.ops[0] !== undefined
         ? rowsLaneOf(outer.ops[0])
