@@ -589,6 +589,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['boxedList', 'object'], 'boxedList', 'obj.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['boxedList', I, S], 'record', 'records.element']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['boxedList', 'record', S], 'boxedList', 'records.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[['stringList'], I, 'strings.length']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['stringList', I], S, 'strings.element']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', I, S], 'variant', 'variants.element']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['boxedList', 'variant', S], 'boxedList', 'variants.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['stringList', S], 'stringList', 'strings.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'stringList'], 'stringList', 'obj.store.stringList']], { ...list, effect: 'effectful' }),
@@ -1030,9 +1033,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[R], S, 'text.num']],        list),
   row('String',       'variadic', [[[S], S, 'text.concat']],     list),
   row('String',       0,          [[[], S, 'text.empty']],       list),
+  row(undefined,      1,          [[[S], S, 'text.render']], list),
   row('String',       1,          [[[S], S, 'text.string']],     list),
   // `StringJoin` of a list of strings (CE-1548): its elements, each
   // conditioned, joined. The element of a list of strings is a string.
+  row(undefined,      2,          [[['list', 'list'], S, 'text.joinl.at']], { ...list, effect: 'may-fail' }),
   row('StringJoin',   1,          [[['list'], 'element', 'text.joinl']], list),
   row('StringJoin',   2,          [[['list', S], 'element', 'text.joinl.sep']], list),
   // `ColorToString(c, f)` of the three channels and the alpha of a colour
@@ -1521,7 +1526,12 @@ export function resultType(
       types[1].shape.length === 0
       ? { lane: I, shape: [] }
       : undefined;
-  if (signature[2] === 'chars.join')
+  if (
+    signature[2] === 'text.joinl.at' &&
+    (types[0].lane !== S || types[0].shape.length !== 1)
+  )
+    return undefined;
+  if (signature[2] === 'chars.join' || signature[2] === 'text.joinl.at')
     return types[1].lane === I && types[1].shape.length === 1
       ? { lane: S, shape: [] }
       : undefined;

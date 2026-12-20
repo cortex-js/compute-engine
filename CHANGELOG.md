@@ -2,6 +2,18 @@
 
 ### New Features
 
+- **The Monkey lexer now compiles to JavaScript.** Text searches accept
+  captured character lists. A lexer can join an indexed range of text
+  and use a character from the input in a search or interpolation.
+
+- **JavaScript can return Epsil object fields in a named tuple.**
+  Monkey can compile a parsed tree and return its instructions, constants
+  and errors together. Each list captures the contents at the field read.
+
+- **JavaScript can test membership in strings and flat text lists.**
+  Epsil's `in` compares a whole grapheme cluster in a string or a whole
+  element in a list. `IndexOf` also searches lists of characters.
+
 - **JavaScript can grow declared lists of Epsil sum values and named tuples.**
   An empty list can collect different constructors of one non-generic sum in a
   loop. Named tuples can have string and integer fields with at least one
@@ -17,6 +29,12 @@
   `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
   characters before the accent joined the `a` gave `"ba"` after CE-3790.
 
+- **Compiled derivatives with large closed forms.** A compiled derivative can
+  now have up to 100,000 nodes; it was limited to 10,000. For example, a curve
+  made of 29 Bézier pieces has a derivative of about 22,600 nodes. It now
+  compiles to its exact derivative instead of being declined. The same limit
+  applies to the closed forms of `PDF`, `CDF` and `Limit`, and to the
+  constants folded at compile time.
 - **Computed symbols read a numeric definition once** (CE-3837).
   When `n` computes a number, `Symbol(n)` used to run its definition twice
   and return the second result. It now gives the first result, as `n` does.

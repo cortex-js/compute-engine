@@ -202,3 +202,182 @@ with an application check procedure that updates the enclosing counters.
 Keep the mutable reference inside the helper and pass only its numerical
 result to the procedure. This tests whether the blanket restriction on
 nominals and captured writes can be narrowed safely.
+
+## Numerical helpers alongside procedures
+
+At `0682b0642` the compiler accepts a procedure that updates captured
+counters alongside a numerical calculation that owns mutable objects.
+The procedure and its counters live in the entry. Each numerical call
+creates its own objects. Only real arguments and a real scalar result
+cross this boundary.
+
+The [front end](../../src/epsil/compile-program.ts) installs the closed
+numerical definitions together in the scratch engine. The program's
+binding sites identify which functions the entry and its procedures
+call. Those functions each get a callable with real input slots. Inside
+each callable the existing IR can specialize a helper on a tuple and a
+mutable object, for example. The callable's preamble is shared across
+invocations. Separate callables may specialize the same helper separately.
+
+The static pass reports the effects of the program's functions. A
+function with the `scope` effect goes to the procedure compiler, which
+still requires an explicit contract. A procedure that invokes a stateful
+helper must allow `state` too. The compiler checks each call against the
+collected effects, including calls to functions defined later. A missing
+or unrestricted summary declines. An inferred summary that does not yet
+include the effects of a later definition can therefore cause a decline.
+
+The [integration tests](../../test/epsil/program-effects.test.ts) use
+the check procedures and the original `stepSection` and `pidStep`
+definitions from signal processing and circuits and control. Small wrappers
+own the delay and controller objects. The tests compare the compiled
+summaries with interpretation, including a failing filter check, ordered
+output and fresh state on replay. A helper that reads an implicit input,
+captures the outer counter, calls back into a procedure or returns an
+object to the procedure layer still declines before entry.
+
+### Paired census and validation
+
+The whole-program probe covers the 35 top-level application files. It
+records the first diagnostic per route. A change of diagnostic measures
+how far admission got, not whether the remaining program can compile.
+
+Comparing `a97b03ebb` with `0682b0642`, all nine files that first stopped
+at the combination of nominal types and captured writes got further.
+Computational geometry reached `Dot`. Chemistry reached the implicit
+capture of `upper` in `isUpper`. Seven reached a documented function.
+Data wrangling had already stopped there. No complete application compiled
+on either revision. All 35 cell decisions, messages and ranges agreed.
+
+On `0682b0642`, the core and focused tests passed (43 suites, 6,240
+tests passed, 12 skipped, 1,357 snapshots unchanged). Both prelude
+fixtures passed against Tycho's installed engine (0.230.1). The
+notebook trial replayed four machine cells and selected none at 50 digits.
+
+### Function documentation
+
+The parser puts a doc comment in the same attribute dictionary as
+`hold`, binding rules and algebraic properties. At `5d2eba5c9` standalone
+compilation erases a lone description after static diagnostics and
+binding analysis. It preserves the source range. Every other dictionary
+still declines. Tests compare emitted code with and without comments on
+a numerical function and a procedure, and check that a documented
+`hold` definition still declines.
+
+Comparing `fc790fd5d` with `5d2eba5c9` isolates this change from the
+intervening constructor work. All eight files advanced.
+
+| Application | Next standalone diagnostic |
+| --- | --- |
+| Circuits and control | Implicit capture in a numerical helper |
+| Compression codecs | `ListFrom` |
+| Data wrangling | Cannot verify the effects of `parseCsvLine` |
+| Linear algebra and signal processing | `Max` |
+| Logic and sets | `Or` |
+| Number theory | `ArrayFrom` |
+| Statistics | `Sum` |
+
+Both revisions had 33 declines and two files requiring LaTeX support
+on each route. All cell messages and ranges agreed. On `5d2eba5c9` the
+same 43 suites passed (6,243 passed, 12 skipped, 1,357 snapshots
+unchanged). Repeating both Tycho trials gave the same results.
+
+## Expression definitions and collection operations
+
+At `93a3be2a0` the standalone compiler treats the expression of a local
+`f(x) = expr` definition as a one-expression block. It uses the same
+lexical bindings as a function written with braces. The numerical front
+end passes `Tuple`, `ListFrom`, `SetFrom`, `Length`, `Flatten`, `Sum`,
+`Max`, `Dot` and `Or` to the existing IR. The IR must still settle the
+shape and lane of each value. No new runtime service is required.
+
+[The tests](../../test/epsil/program-numeric.test.ts) extract three
+definitions from applications and compare two runs of each compiled
+entry with the machine interpreter. All three run without host services.
+
+| Application | Definition | What the test exercises |
+| --- | --- | --- |
+| Statistics | `avg` | Sum divided by list length, also called through a procedure |
+| Linear algebra | `maxDiff` | Maximum absolute difference of flattened matrices |
+| Computational geometry | `dist2` | Dot product of two differences using the original point alias |
+
+The signal-processing `maxDiff` instead declares its inputs as `list`.
+The IR cannot establish numeric elements for `N(a)` from this annotation.
+A list of known real elements works. The compression example can convert
+a set of strings to a list, while an unsorted set of dynamic reals still
+declines because its order is uncertain. The number-theory sieve needs
+`ArrayFrom`, whose storage the standalone entry cannot supply.
+
+### Paired census and validation
+
+Comparing `b832afb0d` with `93a3be2a0`, six of eight applications whose
+first diagnostic named an unsupported operation moved to a later one.
+The other 27 standalone diagnostics and all 35 cell diagnostics retained
+their messages and source ranges. Neither revision compiled a whole file.
+Each route declined 33 files and reported missing LaTeX support for two.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Bioinformatics | `Function` | The local `flush` closure still captures `header` and `body` |
+| Compression codecs | `ListFrom` | `Comprehension` over symbols |
+| Computational geometry | `Dot` | `Sign` |
+| Linear algebra | `Max` | `Comprehension` over rows |
+| Logic and sets | `Or` | `Implies` |
+| Number theory | `ArrayFrom` | Still needs array storage |
+| Signal processing | `Max` | Nested `Comprehension` |
+| Statistics | `Sum` | `Power` |
+
+The separate [static inventory](../../scripts/epsil-capabilities.mts)
+requires a clean parse. I excluded engineering units and mathematical
+physics from that count because they require LaTeX. Among 33 files,
+30 use comprehensions (816 occurrences) and 30 use powers (834).
+These counts include all syntax sites and say nothing about the
+number of calls that would compile.
+
+All 43 core and focused suites passed (6,260 tests passed, 12 skipped,
+1,357 unchanged snapshots). Both Tycho trials, the six numerical
+controls and the two Kepler cases passed.
+
+## Comprehensions and powers
+
+The standalone front end now accepts `Comprehension`, `Transpose`,
+`Power`, `Sqrt` and `Sign` for lowering. Five entries in the existing
+numerical operation list suffice. The IR decides how to represent the
+iteration and whether the shapes support the operation. In particular,
+raising a vector of centered samples to an integer power raises each
+sample individually. Squaring a square matrix computes a matrix product.
+
+[The numerical tests](../../test/epsil/program-numeric.test.ts) use the
+original definitions of `column`, `outer`, `norm1`, `frobenius` and
+`matmul` from linear algebra, `orient` and `cross2` from computational
+geometry, and `moment` and `avg` from statistics. They observe collections
+through scalar results. A list returned directly from a numerical entry
+still declines. Other cases exercise a filter, a later iterator bounded
+by an earlier one, shadowing, and a captured value reassigned after a
+comprehension. Notebook admission remains unchanged.
+
+### Paired census and validation
+
+I compared `a3a7fa63f` with the same checkout plus these changes, keeping
+concurrent IR work out of the comparison. Five files reached a later
+operation during standalone admission.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Compression codecs | `Comprehension` | `Count` |
+| Computational geometry | `Sign` | `Det` |
+| Linear algebra | `Comprehension` | `IdentityMatrix` |
+| Signal processing | `Comprehension` | `Exp` |
+| Statistics | `Power` | `Optional` |
+
+The other 30 standalone and all 35 notebook diagnostics retained their
+messages and ranges. Neither route compiled a complete application.
+The front end scans definitions before specialization, so reaching a
+later operation does not establish that every earlier call would lower.
+For example, probing the body of `frequencies` with `Count` enabled
+still produced an IR decline for `count(xs, s)` with a bound symbol.
+
+The 43 core and focused suites passed (6,280 tests passed, 12 skipped,
+1,357 snapshots unchanged). The numerical controls, Kepler checks and
+both Tycho trials passed. The focused numerical suite also passed in
+the shared checkout after the intervening IR changes.

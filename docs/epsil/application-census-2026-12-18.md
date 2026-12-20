@@ -2106,3 +2106,72 @@ programs are leaves. No first diagnostic directly names a list of
 declared records. The two closed `simpleGraph` calls still preserve
 all 78 and 15 ordered unit edges under both folding settings. The bare
 `pairs: list` annotation still supplies no typed element proof.
+
+## Text membership, December 20
+
+At `a97b03ebb`, ten selected calls across three applications first
+declined on `Element` with text, two of them leaves. The earlier pair
+had eight. Monkey's `compileSource` and `vmRun` now also reach the
+lexer. All ten pass that check in default JavaScript. Only `skipSpace`
+compiles all the way through.
+
+For a string collection the compiler compares whole grapheme clusters.
+A list supplies its whole elements. A character and a string compare by
+normalized text in either case. The existing first-match scan also
+handles `IndexOf` on the characters of a string. With folding off and on,
+we compared 16 collections with 16 needles for each of eight searches
+in default JavaScript and two in bigint mode. All 4,096 and 1,024
+comparisons agreed, including combining accents, emoji sequences,
+flags, empty strings and multi-cluster needles.
+
+### Checking the live cursor
+
+The harness skips replay of live object arguments. We saved the
+immutable character list and position on entry to each of the 135
+`skipSpace` calls, then gave the interpreter and each compiled run
+a separate cursor. With folding off and on, every call had no free
+symbols, preserved the character list and ended at the interpreter's
+position. Twenty-six advanced. The selected call (41) moved from 137
+to 139. The interpreter returns `Nothing`, represented here by `NaN`
+in JavaScript. We count one fewer closed decline and keep this call
+out of the ordinary matches. The typed `Cursor` input still declines.
+
+### Paired census
+
+Both runs used the original 26 programs at the same revision,
+Node 26.13.0, default precision and three children under each box lock.
+There were no timing or warmup passes. Starting loads on 18 cores were
+3.88/6.62/8.04 and 4.35/9.92/13.51. All 791 selections matched by name,
+ordinal, argument hash, signature and both sets of direct callees.
+Only chemistry's `channel` varied in invocation count (1,824 to 1,895).
+After excluding 56 check helpers, 680 of 735 calls matched historical
+pins. Logs were identical and both modes passed all 1,595 checks.
+The same three differences and four throws remained. No success was
+lost. All 26 whole sources still declined at the CLI.
+
+| 735 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 397 | 396 |
+| Ordinary matches | 265 | 265 |
+| Uncompared by harness (live) | 66 (49) | 67 (50) |
+| Typed successes | 132 | 132 |
+| Selected edges / callers / callees / leaves | 193 / 139 / 118 / 258 | 189 / 138 / 117 / 258 |
+| All edges / callers / callees / leaves | 221 / 143 / 131 / 254 | 217 / 142 / 130 / 254 |
+| Diagnostic suffixes / shared | 202 / 39 | 203 / 39 |
+
+### Remaining opportunities
+
+Five Monkey calls now stop at a boxed character in the lexer's
+captured alphabet. This brings the unsupported boxed characters to
+eleven calls in five programs, five leaves. The typed chemistry calls
+`readCount` and `readItems` reach the same limit. `parseGrid` needs a
+non-integer pair in a product comprehension. `slide` passes `IndexOf`
+and reaches an early guard in a comprehension. In the text parser
+`expect` reaches `Print`, and `parseArray` and `parseObject` reach the
+loop building the member list.
+
+Four declared list locals remain across three applications, three
+leaves. No first diagnostic directly names a list of declared records.
+Six function values in five programs are all leaves. The two closed
+`simpleGraph` checks preserved all 78 and 15 ordered unit edges with
+folding off and on. The bare `pairs: list` still lacks a typed element.

@@ -45,8 +45,10 @@ export const TEXT = {
   'text.concat': '_SYS.tconcat($0, $1)',
   'text.empty': "''",
   'text.string': '$0',
+  'text.render': "($0 ?? 'missing')",
   // A list of strings (CE-1548): its elements, each conditioned, joined.
   'text.joinl': "_SYS.tjoinl($0, '')",
+  'text.joinl.at': '_SYS.tjoinAt($0, $1)',
   'text.joinl.sep': '_SYS.tjoinl($0, $1)',
   // An element (CE-1556): from 0 in range, or `At`'s index; conditioned.
   'text.elem': '_SYS.tel($0, $1)',

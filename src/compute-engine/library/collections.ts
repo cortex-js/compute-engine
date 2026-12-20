@@ -35989,12 +35989,19 @@ function takeCount(expr: Expression): number | undefined {
  * (`incomplete-walks.ts`). A walk that ends before `n` elements gives the
  * count of `xs`: the elements of `xs` can be enumerated, so the walk gave
  * every one.
+ *
+ * It is also `undefined` when `xs` can be a string (CE-3846). The walk of a
+ * reordered string yields the characters of its source in their new order,
+ * and the string that `xs` returns forms its characters again: a combining
+ * mark moved after a letter joins it. `Reverse` of U+0301 "ab" walks "b",
+ * "a" and the mark, and is "b" "á", so a `Take` of its first 2 elements
+ * counted from the walk dropped the mark. Without a count, the `Take`
+ * evaluates `xs` to its string first (`peekWrappers` in
+ * `order-wrappers.ts` has the same rule).
  */
 function walkedPrefixCount(xs: Expression, n: number): number | undefined {
   if (!Number.isInteger(n) || n > xs.engine.maxCollectionSize) return undefined;
   if (n === 0) return 0;
-  // A string view can regroup characters after the walk. Preserve the
-  // unknown count from countOfReorderedSource() until the string is evaluated.
   if (!xs.type.isDisjointFrom('string')) return undefined;
   if (xs.isEnumerableCollection !== true || !isTransitivelyPure(xs))
     return undefined;

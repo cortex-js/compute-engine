@@ -477,8 +477,8 @@ function functionFieldRefusal(p: Program): Refusal | undefined {
  * operation on a string takes: it is used only by `text.isundef`, as the
  * operand 1 of `text.present`, as the yield of the `else` arm of an `if`
  * whose condition is `text.isundef` of it (`Coalesce`), or as a result of
- * the entry. Character reads also admit equality and inequality, which
- * compare strings directly and cannot throw on an absent character.
+ * the entry. Character reads can also be compared, searched for or
+ * rendered. Rendering handles an absent character before concatenation.
  */
 function stringListRefusal(p: Program): Refusal | undefined {
   const entry = entryOf(p);
@@ -604,7 +604,10 @@ function stringListRefusal(p: Program): Refusal | undefined {
             !(
               characters.has(v) &&
               i.k === 'op' &&
-              (i.op === 'text.eq' || i.op === 'text.ne')
+              (i.op === 'text.eq' ||
+                i.op === 'text.ne' ||
+                i.op === 'text.render' ||
+                (i.op === 'text.indexOf' && k === 1))
             ) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&

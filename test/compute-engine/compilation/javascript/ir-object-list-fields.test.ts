@@ -353,7 +353,14 @@ test.each(['num(integer)', 'num(v: integer)'])('restore each representation with
     type item = ${num} | word(string) | flag(boolean) | blank | pair(integer, integer)
     type Bag = object{items: list<item>}
     function add(b: Bag, x: item) { b.items = [...b.items, x]; length(b.items) }
-    function many(b: Bag) {
+    type Report = tuple<items: list<item>, size: integer>
+    function report(b: Bag) -> Report { Report(b.items, many(b)) }
+    function fresh(n: integer) -> Report {
+      let b = Bag(items: [])
+      many(b)
+      report(b)
+    }
+    function many(b: Bag) -> integer {
       add(b, num(3))
       add(b, word("red"))
       add(b, flag(true))
@@ -364,17 +371,65 @@ test.each(['num(integer)', 'num(v: integer)'])('restore each representation with
     b
   `);
   expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const options = { fallback: false, constantFold: false };
+  expect(() => compile(ce.function('report', [value]), options))
+    .toThrow(/projection with external inputs/);
+  const fresh = compile(ce.function('fresh', [ce.number(1)]), options);
+  const expectedReport = {
+    items: num.includes(':')
+      ? [
+          { _tag: 'num', v: 3 },
+          { _tag: 'word', _0: 'red' },
+          { _tag: 'flag', _0: true },
+          { _tag: 'blank' },
+          { _tag: 'pair', _0: 2, _1: 3 },
+        ]
+      : [3, 'red', true, null, [2, 3]],
+    size: 10,
+  };
   const call = ce.function('many', [value]);
   const code = compile(call, { fallback: false });
   const expected = executeEpsil(ce, 'let ref = Bag(items: []); many(ref); ref.items').value;
   ce.pushScope();
   try {
     executeEpsil(ce, 'type item = num(s: string) | word(integer)');
+    expect(fresh.run!({})).toEqual(expectedReport);
     expect(code.run!({})).toBe(5);
   } finally {
     ce.popScope();
   }
   expect(executeEpsil(ce, 'b.items').value.json).toEqual(expected.json);
+});
+
+test('a tuple captures string fields in argument order on each call', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Journal = object{messages: list<string>}
+    type Change = tuple<before: list<string>, count: integer, after: list<string>>
+    function logNext(j: Journal) -> integer {
+      j.messages = [...j.messages, "next"]
+      length(j.messages)
+    }
+    function update(j: Journal) -> Change {
+      Change(j.messages, logNext(j), j.messages)
+    }
+    let journal = Journal(messages: ["first"])
+    journal
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const code = compile(ce.function('update', [value]), { fallback: false });
+  const previous = code.run!({});
+  expect(code.run!({})).toEqual({
+    before: ['first', 'next'],
+    count: 3,
+    after: ['first', 'next', 'next'],
+  });
+  expect(previous).toEqual({
+    before: ['first'],
+    count: 2,
+    after: ['first', 'next'],
+  });
 });
 
 test('decline a sum append with a nested payload before changing the field', () => {
@@ -813,6 +868,11 @@ test.each([false, true])('compile nested Monkey closures, folding %s', (constant
   const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
   const { value, diagnostics } = executeEpsil(ce,
     app.slice(0, app.indexOf('function vmRun')) + `
+      function fromTree(n: node) -> bytecode {
+        let c = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+        compileNode(c, n)
+        bytecode(c.scopes[1].ins, c.consts, c.errors)
+      }
       function instructions(n: node) -> list<integer> {
         let c = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
         compileNode(c, n)
@@ -849,6 +909,28 @@ test.each([false, true])('compile nested Monkey closures, folding %s', (constant
   const fresh = compile(ce.function('instructions', [node]), {
     fallback: false,
     constantFold,
+  });
+  const fromTree = (tree: typeof node) =>
+    compile(ce.function('fromTree', [tree]), { fallback: false, constantFold });
+  const complete = fromTree(node);
+  const result = complete.run!({});
+  const constants = result.consts.map((x:
+    | { _tag: 'compiledV'; ins: number[]; numLocals: number; numParams: number }
+    | { _tag: 'intV'; v: number }
+  ) =>
+    x._tag === 'compiledV'
+      ? ['compiledV', ['List', ...x.ins], x.numLocals, x.numParams]
+      : [x._tag, x.v]
+  );
+  expect(['bytecode', ['List', ...result.ins], ['List', ...constants],
+    ['List', ...result.errors]]).toEqual(expected.json);
+  result.consts[0].ins.length = 0;
+  expect(complete.run!({}).consts[0].ins.length).toBeGreaterThan(0);
+  const bad = ce.function('parse', [ce.string('"ok"; missingName;')]).evaluate();
+  expect(fromTree(bad).run!({})).toEqual({
+    ins: [0, 0, 0, 2, 2],
+    consts: [{ _tag: 'strV', s: 'ok' }],
+    errors: ['undefined variable missingName'],
   });
   const bytes = executeEpsil(ce, 'c0.scopes[1].ins').value.json;
   expect(['List', ...fresh.run!({})]).toEqual(bytes);

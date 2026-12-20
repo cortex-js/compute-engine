@@ -642,6 +642,14 @@ constructors. The JavaScript runtime selects a pinned constructor by tag or
 erased representation and boxes its fields before `obj.store.boxedList`.
 Existing list elements stay boxed.
 
+When a named tuple constructor takes a matching list field, lowering
+captures the private list once and builds an ordinary vector. It uses
+`integers.at` for integers and the zero-based `strings.element` and
+`variants.element` for strings and sums. The last operation requires a
+closed program without external object references. The reader uses the
+scoped constructor key and the same layout as the append to recover
+tagged values, erased scalars, nulls and tuples.
+
 For a real vector or matrix of fixed dimensions on a direct operand, the layout
 carries the declared shape. Both `obj.list` and `obj.store.list` are effectful.
 The former snapshots the boxed list into a numeric list and the latter boxes a
@@ -1197,7 +1205,9 @@ used only by `text.isundef`, as the operand 1 of `text.present`, as the yield of
 the `else` arm of an `if` whose condition is `text.isundef` of it (`Coalesce`),
 or as a result of the entry. For `At(s, i)` on a string, the source of `text.at`
 is the list from `text.chars`, as for `At(Characters(s), i)`. These character
-reads can also feed `text.eq` and `text.ne` directly. Any other use refuses ("a
+reads can also feed `text.eq`, `text.ne`, the needle of `text.indexOf` and
+`text.render` directly. The latter renders an absent character as
+`"missing"` before the rest of a `String` call. Any other use refuses ("a
 string read of a list that can be out of range"; the remedy is
 `Coalesce(At(L, i), "")`). This is a check of the program after the passes, not
 of the passes: no pass makes `text.elem` or `text.at`, and a pass that
@@ -1212,12 +1222,21 @@ elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
 `text.ordering.cp` (by `cmpc`); a list that holds both declines. `Unique(L)` is
 the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
 (CE-1574). The elements of a list result are JavaScript strings. `IndexOf(L, s)`
-lowers to `text.indexOf` for a flat list of strings and a string. `_SYS.tindex`
+lowers to `text.indexOf` for a flat list of text and a text needle. `_SYS.tindex`
 conditions each element as it reads it, stops at the first match and returns the
-one-based position or zero. Bigint mode converts that position to a bigint. An
-effect in the operands declines, as for numeric searches. Declined (the remedy
-is the interpreter): `Max`, `Contains`, `Find`, `Reduce` and `Fold` of a list of
-strings; an element-wise operation on one; a list of lists of strings; an input
+one-based position or zero. Bigint mode converts that position to a bigint.
+A search can lower literal characters to their text, also in a captured
+list. This conversion stays local to the search so another use cannot
+mistake a character for a string. For `StringJoin(At(L, Range(...)))`,
+`text.joinl.at` reads the selected positions with `tat` and normalizes the
+joined result without building an intermediate list of text.
+
+Default JavaScript uses a positive position for `Contains` and `Element`.
+A string collection supplies the list from `text.chars`. A literal list of
+strings keeps the disjunction of equalities so constant keys can fold.
+An effect in a scanned list declines, as for numeric searches. JavaScript
+still declines `Max`, `Find`, `Reduce` and `Fold` of a list of strings,
+an element-wise operation on one, a list of lists of strings and an input
 list returned as the result. A constructed list can be carried in a loop, joined
 in a branch or returned from a helper. Raw parameters and field reads must first
 pass through a conditioning read. A field of a record (a `list` instruction of

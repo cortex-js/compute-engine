@@ -5942,12 +5942,31 @@ by the first coordinate and break ties with the second. A scalar
 `NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
 comparator.
 
+In default JavaScript, `Element(s, L)` and `Contains(L, s)` compare
+a character or string with whole elements of a flat list of characters
+or strings. A string used as the collection supplies grapheme clusters.
+For example, `"ab" in "ab"` is false and `"ab" in ["ab"]` is true.
+A character and a string with the same normalized text match, including
+when the needle has type `character | string`. A search can read a
+literal character and a flat literal list of text, including a list held
+by a constant such as Monkey's `letters`. The compiler preserves each
+element boundary. A character selected from `Characters(s)` can serve
+as the needle or be converted with `String`, including in interpolation.
+An absent character renders as `"missing"`.
+
+Default JavaScript also joins a range of positions in a flat text list
+directly. Monkey uses `stringJoin(cs[i..j - 1])` for the word starting at
+`i` and ending just before `j`. Negative positions count from the end.
+An empty range returns the empty string. A missing position throws.
+
 In JavaScript, including bigint mode, `IndexOf(L, s)` accepts a flat
-`list<string>` and a string. It reads the list in order, normalizes
-each element as the interpreter does and stops at the first match.
+list of strings or characters and a text needle. It reads the list in
+order, normalizes each element as the interpreter does and stops at
+the first match.
 The result is its one-based position or zero. An empty list literal
 also gives zero. Effectful searches, nested string lists and a string
-needle from a possibly out-of-range read without a discharge decline.
+needle from a possibly out-of-range read of a general string list without
+a discharge decline.
 
 For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
 a local numeric list has integer elements from the compiled list.
@@ -6882,7 +6901,16 @@ constructor of that sum built in the program. Unused alternatives impose
 no payload requirements. A constructor can be fieldless or carry
 integers, reals, booleans, strings or flat integer lists. A nested sum
 payload such as `branch(leaf(1), leaf(2))` declines. Indexing the list
-of sums and returning it to the host still decline.
+of sums and returning it directly still decline.
+
+A named tuple constructor can copy a field of an object into an unsized
+list field of the same type for integers, strings and non-generic declared
+sums. Each argument captures its list before the next argument runs.
+For sums the program must also have no external object references, entry
+parameters or host calls. This makes every element traceable to an append
+with a known constructor layout. Monkey uses
+`bytecode(c.scopes[1].ins, c.consts, c.errors)` to return all three lists
+from a fresh compiler.
 
 For an unsized `list<integer>` field, JavaScript accepts a replacement in
 statement position from another such field or from an expression that
@@ -6951,7 +6979,9 @@ type. The compiler uses the declaration even for an empty table.
 A statement can append one string to a `list<string>` field of a direct
 argument with `t.errors = [...t.errors, msg]`. It reads the list before
 evaluating the message. The interpreter's snapshot budget applies to
-the join. Returning the list or using it as a general list still declines.
+the join. `Length` counts the strings in the current field. A named tuple
+can capture the field as described above. Returning the field directly
+still declines.
 
 Both a string append and a dictionary update accept a string field bound
 by a constructor pattern or a scalar interpolation such as

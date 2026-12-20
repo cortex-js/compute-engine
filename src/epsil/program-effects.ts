@@ -134,7 +134,9 @@ export function lowerEffects(
         signature.effects !== undefined &&
         signature.effects !== 'any' &&
         signature.effects.includes('scope') &&
-        signature.effects.every((e) => e === 'scope' || e === 'console'),
+        signature.effects.every(
+          (e) => e === 'scope' || e === 'console' || e === 'state'
+        ),
       result
     );
     procedures.set(name, {

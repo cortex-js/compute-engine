@@ -76,6 +76,7 @@ import {
   isMutableArray,
   isObject,
   isNumber,
+  isCharacter,
   isString,
   isSymbol,
   resolvedValueDefinition,
@@ -517,8 +518,12 @@ const NUMBER_FACTS: Facts = Object.freeze({
 /** The largest closed node, counted on every path, that the walk evaluates
  *  with `N()`: the interpreter walks every path of a shared node, so a
  *  closed tower of shared nodes would take a time exponential in its
- *  depth. A larger node is lowered, and its parts are folded. */
-const CLOSED_SIZE = 10_000;
+ *  depth. A larger node is lowered, and its parts are folded. It is also
+ *  the largest closed form of a derivative, of a `PDF` or of a `CDF`, and
+ *  the largest closed limit (`closedForm()`). The derivative of a curve
+ *  made of 29 Bézier pieces has a closed form of about 22,600 nodes, which
+ *  compiles in about one second. */
+const CLOSED_SIZE = 100_000;
 
 /** The frame names of the flags of a `Loop` (`loop()`): no symbol has a
  *  name that starts with a space. */
@@ -5131,6 +5136,9 @@ function lowerOnce(
     const xs = e.nops === 1 ? objects.characters(e.op1) : undefined;
     if (xs !== undefined)
       return b.op('chars.length', [xs], scalarType('integer'));
+    const strings = e.nops === 1 ? objects.stringList(e.op1) : undefined;
+    if (strings !== undefined)
+      return b.op('strings.length', [strings], scalarType('integer'));
     // The count of the cells of an array.
     const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
     if (array !== undefined) return arrays.length(e, array);
@@ -7523,6 +7531,17 @@ function lowerOnce(
     return x;
   };
 
+  // Only text searches can erase the distinction between character and
+  // string literals here. Keep each grapheme in its own list position.
+  const searchLiteral = (e: Expression): V | undefined => {
+    if (isCharacter(e)) return b.constant(e.string, 'string');
+    if (!literalList(cx, e) || !e.nops || !e.ops.some(isCharacter))
+      return undefined;
+    const items = e.ops.filter((x) => isCharacter(x) || isString(x));
+    if (items.length !== e.nops) return undefined;
+    return list(e, items.map((x) => b.constant(x.string, 'string')));
+  };
+
   /** The value of the free name `e`, which holds `v` in the engine: a
    *  literal when `v` is a number, a list, a tuple or a `PointList` of
    *  numbers, or a colour constructor of three real numbers and an
@@ -7537,7 +7556,8 @@ function lowerOnce(
     e: Expression,
     name: string,
     v: Expression,
-    local = false
+    local = false,
+    search = false
   ): V => {
     const numbers = (x: Expression): boolean =>
       isNumber(x) ||
@@ -7561,7 +7581,9 @@ function lowerOnce(
           : 'a symbol with a value that is not a number or a list of numbers (or a tuple of numbers), or a colour of three numbers'
       );
     // A decline in `expression()` leaves no capture behind.
-    const x = literal ? undefined : expression(e, name, v);
+    const x = literal
+      ? undefined
+      : (search ? searchLiteral(v) : undefined) ?? expression(e, name, v);
     if (!library && !local) b.captures.add(name);
     if (x !== undefined) return x;
     // The interval mode: a constant of the library whose value is not exact
@@ -7592,15 +7614,30 @@ function lowerOnce(
     return value(v)!;
   };
 
+  // Like rowsRead, this admits just the next symbol read. Go through
+  // value() so normal input, scope and capture checks still apply.
+  let searchRead: Expression | undefined;
+  const searchText = (e: Expression): V => {
+    if (!isSymbol(e)) return searchLiteral(e) ?? value(e)!;
+    searchRead = e;
+    try {
+      return value(e)!;
+    } finally {
+      searchRead = undefined;
+    }
+  };
+
   const symbol = (
     e: Expression & { symbol: string },
     want: boolean
   ): V | undefined => {
+    const search = searchRead === e;
+    searchRead = undefined;
     const admitted = rowsRead === e;
     rowsRead = undefined;
     const part = partsRead === e;
     partsRead = undefined;
-    const v = nameValue(e, want);
+    const v = nameValue(e, want, search);
     if (v !== undefined && type(v).lane === 'array') {
       if (type(v).shape.length)
         decline(e, 'a list of arrays outside a row read or a final snapshot');
@@ -7625,7 +7662,8 @@ function lowerOnce(
 
   const nameValue = (
     e: Expression & { symbol: string },
-    want: boolean
+    want: boolean,
+    search = false
   ): V | undefined => {
     const name = e.symbol;
     if (name === 'Nothing') {
@@ -7784,9 +7822,9 @@ function lowerOnce(
     const v = kept ? undefined : own(e);
     if (isMutableArray(v)) return namedArray(e, name);
     if (isObject(v)) decline(e, 'a name holding a mutable object');
-    if (v !== undefined) return captured(e, name, v);
+    if (v !== undefined) return captured(e, name, v, false, search);
     const local = kept ? capturedLocal(e) : undefined;
-    if (local !== undefined) return captured(e, name, local, true);
+    if (local !== undefined) return captured(e, name, local, true, search);
     if (cx.inFunction === undefined) return input(e, name, e.type.type);
     if (
       held(name)?.value !== undefined ||
@@ -12110,6 +12148,7 @@ function lowerOnce(
     integerSource: (e) => objects.integerSource(e),
     passed,
     scalar,
+    searchText,
     wholeRows,
     asMatrix,
     rowsOfMatrix,
@@ -12228,7 +12267,8 @@ function lowerOnce(
     cx,
     javascript,
     options.glsl === true && cx.wide !== 'complex',
-    recordsHeld
+    recordsHeld,
+    (op, d): V | undefined => objects.recordList(op, d, lists)
   );
   const { integral, numericDerivative, elementLeaves } = calculusLowering(
     cx,

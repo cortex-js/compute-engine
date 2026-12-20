@@ -318,6 +318,16 @@ export const TEXT_HELPERS = {
    *  so its elements are conditioned here and not at the entry. */
   tjoinl: (l: readonly string[], sep: string): string =>
     condition(l.map(condition).join(sep)),
+  /** Join selected positions without building an intermediate text list. */
+  tjoinAt: (l: readonly string[], indexes: ArrayLike<number>): string => {
+    let result = '';
+    for (let k = 0; k < indexes.length; k++) {
+      const x = TEXT_HELPERS.tat(l, indexes[k]);
+      if (x === undefined) throw new RangeError('Missing text element.');
+      result += x;
+    }
+    return condition(result);
+  },
   /** The element of a list of strings at `k` from 0 (`text.elem`, in range
    *  where the lowering puts it), conditioned (CE-1556). */
   tel: textElement,

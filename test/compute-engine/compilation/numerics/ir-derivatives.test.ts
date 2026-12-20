@@ -235,7 +235,7 @@ describe('IR profile, batch G22: derivatives (CE-1354)', () => {
     expect(
       failure(() => compile(engine.box(['D', ['Sin', 'x'], 'x'] as never), IR))
     ).toMatch(
-      /a derivative with no closed form of at most 10000 nodes in radians/
+      /a derivative with no closed form of at most 100000 nodes in radians/
     );
   });
 
@@ -256,6 +256,24 @@ describe('IR profile, batch G22: derivatives (CE-1354)', () => {
     let nest: Json = ['Sin', 'x'];
     for (let i = 0; i < 5; i++) nest = ['D', nest, 'x'];
     check(nest);
+  }, 120_000);
+
+  test('a closed form of more than 10,000 nodes: a list of 60 pieces', () => {
+    // A curve made of pieces in `t = x - Floor(x)`, as a document draws one
+    // piece per element (2ki2hjsouf: 29 Bézier pieces, a closed form of about
+    // 22,600 nodes). Each element is small; the list is large.
+    const t = ['Subtract', 'x', ['Floor', 'x']];
+    const pieces = Array.from({ length: 60 }, (_, k) => [
+      'Multiply',
+      ['Sin', ['Multiply', k + 1, t]],
+      ['Exp', ['Cos', ['Add', ['Power', t, 3], k]]],
+      ['Add', ['Power', t, 2], ['Sqrt', ['Add', t, k + 1]]],
+    ]);
+    const json = ['D', ['List', ...pieces], 'x'];
+    const nodes = (j: unknown): number =>
+      Array.isArray(j) ? j.reduce((n: number, y) => n + nodes(y), 0) : 1;
+    expect(nodes(box(json).evaluate().json)).toBeGreaterThan(10_000);
+    check(json, [{ x: 0.3 }, { x: 2.7 }]);
   }, 120_000);
 });
 

@@ -232,7 +232,8 @@ export function recordLowering(
   cx: Lowering,
   javascript: boolean,
   vectors = false,
-  records = javascript
+  records = javascript,
+  recordList?: (op: Expression, d: Type) => V | undefined
 ) {
   const { b, type, tuples } = cx;
   /** The values of the fields of each record made in this lowering: a
@@ -505,6 +506,12 @@ export function recordLowering(
           : { lane: 'nothing', shape: [] };
         fields.push(t);
         return b.op('nothing', [], t);
+      }
+      // The object and destination declarations prove the element type.
+      const snapshot = recordList?.(op, d);
+      if (snapshot !== undefined) {
+        fields.push(undefined);
+        return snapshot;
       }
       // A value of no stated type or of type `any` (a parameter that holds
       // the type of its argument, `held()` of `lower-functions.ts`): its
