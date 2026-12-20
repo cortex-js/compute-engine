@@ -85,6 +85,17 @@
 
 ### Performance
 
+- **A loop that adds to a list stays fast past `ce.maxCollectionSize`
+  elements** (CE-3633). A list literal with a spread, `join` and `append`
+  count the elements that they add to their longest list, not the elements
+  of that list, against the cap. Past the cap, the list of each turn of
+  `for k in 1..n { out = [...out, v] }` was a lazy view over the view of the
+  turn before, and each turn read the whole chain: in the interpreter,
+  16,000 turns that add a tagged value took 138 s and now take 5 to 7 s.
+  `out` now holds a `List` at each turn. A step of `reduce` that adds at most
+  `ce.maxCollectionSize` elements to its accumulator now compiles for a
+  function of the host whatever the length of the list.
+
 - **Compiled JavaScript computes one element of a list without making the list,
   and its searches stop at the element that decides.** `first`, `last` and an
   index of a range, a `map`, a `drop`, a `reverse` or a `dropWhile` of integers

@@ -511,6 +511,12 @@ length(repeat(7, 20000))
 The cap applies only to materialization. An operation applied to each element
 of a lazy collection (such as `+` over a range) is not limited by it.
 
+A list literal with a spread, `join` and `append` count the elements that they
+add to their longest list, not the elements of that list, which already
+exist. So a loop that adds to a list, such as
+`for k in 1..n { out = [...out, k] }`, keeps a list in `out` whatever its
+length.
+
 ## Element types
 
 The type of a collection includes the type of its elements: `list<integer>`,

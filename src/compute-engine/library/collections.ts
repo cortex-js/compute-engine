@@ -30511,8 +30511,9 @@ function mergeAdjacentListLiterals(
  * The `List` literal a `Join` of `List` literals stands for, or `undefined`
  * when the fold does not apply: some operand is not a `List` literal (a
  * symbol, a lazy view, a tuple, a set, a string), or the folded list would
- * exceed the engine's collection size cap (`ce.maxCollectionSize`), in which
- * case the lazy `Join` view is kept — a view costs nothing per element.
+ * exceed the cap of `joinedListCap()` (the engine's collection size cap,
+ * `ce.maxCollectionSize`, plus the longest `List` operand), in which case
+ * the lazy `Join` view is kept — a view costs nothing per element.
  *
  * The elements are the operands' elements, shared, in order. Only the
  * `List` head is inspected: a `List` literal is list-kind whatever its
@@ -30552,16 +30553,67 @@ function foldLiteralListJoin(
   // One `List` operand: the join IS that list, and nothing is copied, so the
   // size cap (which bounds the COPY) does not apply.
   if (ops.length === 1 && isFunction(ops[0], 'List')) return ops[0];
-  if (total > ce.maxCollectionSize) return undefined;
+  if (total > joinedListCap(ce, ops)) return undefined;
   const elements: Expression[] = [];
-  for (const op of ops) if (isLiteral(op)) elements.push(...op.ops);
+  // One element at a time: the cap admits a long operand, and a spread into
+  // `push()` passes each element as an argument, past the limit of the host.
+  for (const op of ops)
+    if (isLiteral(op)) for (const x of op.ops) elements.push(x);
   return ce._fn('List', elements);
+}
+
+/**
+ * The most elements that a join of the operands `ops` makes into a list:
+ * `ce.maxCollectionSize`, plus the elements of the longest operand that is a
+ * canonical `List` of the library. The elements of that operand are already
+ * in memory, so the list costs one copy of them and at most
+ * `ce.maxCollectionSize` other elements.
+ *
+ * Thus a loop that adds to a list (`out = [...out, v]`, `append(out, v)`)
+ * makes a list at each turn, also past the cap. With a cap on all the
+ * elements, the value of a turn past the cap was a lazy view whose first
+ * operand was the view of the turn before, and each turn read the whole
+ * chain (CE-3633). Only one operand is exempt: `xs = [...xs, ...xs]`
+ * doubles the length at each turn, and stays a view past the cap.
+ */
+function joinedListCap(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): number {
+  return ce.maxCollectionSize + exemptListOperand(ops).length;
+}
+
+/**
+ * The operand that `joinedListCap()` does not count: its index in `ops` and
+ * its number of elements. It is the first of the longest canonical `List`
+ * operands of the library; with none, the index is -1 and the length 0. An
+ * index, not the operand: in `[...xs, ...xs]` the two operands are one
+ * expression, and only one of them is exempt.
+ */
+function exemptListOperand(ops: ReadonlyArray<Expression>): {
+  index: number;
+  length: number;
+} {
+  let index = -1;
+  let length = 0;
+  ops.forEach((op, i) => {
+    if (
+      isFunction(op, 'List') &&
+      op.isCanonical &&
+      hasLibraryListElements(op) &&
+      (index < 0 || op.nops > length)
+    ) {
+      index = i;
+      length = op.nops;
+    }
+  });
+  return { index, length };
 }
 
 /**
  * The `List` literal an `Append` to a `List` literal stands for, or
  * `undefined` when the source is not a `List` literal or the result would
- * exceed the engine's collection size cap. See `foldLiteralListJoin`.
+ * exceed the cap of `joinedListCap()`. See `foldLiteralListJoin`.
  * Every appended value is one element, so the values are placed after the
  * source's elements as they are.
  */
@@ -30572,7 +30624,9 @@ function foldLiteralListAppend(
   const source = ops[0];
   if (ops.length < 2 || !isFunction(source, 'List') || !source.isCanonical)
     return undefined;
-  if (source.nops + ops.length - 1 > ce.maxCollectionSize) return undefined;
+  // Only the source is exempt from the cap: an appended list is one element.
+  if (source.nops + ops.length - 1 > joinedListCap(ce, [source]))
+    return undefined;
   return ce._fn('List', [...source.ops, ...ops.slice(1)]);
 }
 
@@ -30615,11 +30669,15 @@ function foldLiteralListAppend(
  *   does not answer a boolean): the failure is reported when the view is
  *   read, as before;
  *
- * and when the list would hold more than `ce.maxCollectionSize` elements,
- * the same bound as the fold of literal operands in `canonicalJoin`. This
- * bound is one budget for the whole snapshot: it counts the elements of the
- * list and the elements of each listed lazy element, at every depth. A list
- * of 10,000 ranges of 10,000 elements would otherwise hold 10^8 elements.
+ * and when the list would hold more elements than `joinedListCap()` allows
+ * (`ce.maxCollectionSize`, plus the longest `List` operand), the same bound
+ * as the fold of literal operands in `canonicalJoin`. This bound is one
+ * budget for the whole snapshot: it counts the elements of the list and the
+ * elements of each listed lazy element, at every depth. A list of 10,000
+ * ranges of 10,000 elements would otherwise hold 10^8 elements. The
+ * operand that `joinedListCap()` does not count is not charged to the
+ * budget (`exemptListOperand()`), so the budget is `ce.maxCollectionSize`
+ * for the other elements, and a walk that fails also stops there.
  *
  * The count of an operand is read before the walk only when it is cheap
  * (`hasConstantTimeCount`). The sum of these counts (an atomic or a scalar
@@ -30653,6 +30711,10 @@ export function snapshotListJoin(
     const numbers = machineNumberJoin(ce, ops);
     if (numbers !== undefined) return numbers;
   }
+  // The operand that `joinedListCap()` does not count is not charged to the
+  // budget: its elements are copied, and the budget bounds the elements
+  // that the walk lists, also those of a walk that fails.
+  const exempt = exemptListOperand(ops).index;
   const budget: SnapshotBudget = { used: 0, max: ce.maxCollectionSize };
   const elements: Expression[] = [];
   let reserved: number | undefined;
@@ -30668,8 +30730,10 @@ export function snapshotListJoin(
     let upperCount: number | undefined = 0;
     let impure = false;
     const bounds = new Map<Expression, number | undefined>();
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
       if (!op.isValid || mayBeAbsentCollectionOperand(op)) return undefined;
+      // A canonical `List` passes the checks below and runs no callback.
+      if (i === exempt) continue;
       if (isAtomicJoinOperand(op) || isProvablyScalarJoinOperand(op)) {
         knownCount += 1;
         if (upperCount !== undefined) upperCount += 1;
@@ -30710,9 +30774,10 @@ export function snapshotListJoin(
       reserved = upperCount;
       budget.used += reserved;
     }
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
+      const charged = reserved === undefined && i !== exempt;
       if (isAtomicJoinOperand(op) || isProvablyScalarJoinOperand(op)) {
-        if (reserved === undefined) {
+        if (charged) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
         }
@@ -30737,7 +30802,7 @@ export function snapshotListJoin(
           ? op.ops
           : op.each();
       for (const x of source) {
-        if (reserved === undefined) {
+        if (charged) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
         }
@@ -30824,6 +30889,7 @@ function machineNumberJoin(
   let exactInteger = false;
   let floatInteger = false;
   let total = 0;
+  const cap = joinedListCap(ce, ops);
   for (const op of ops) {
     let values: readonly number[];
     let floats: boolean;
@@ -30851,7 +30917,7 @@ function machineNumberJoin(
       }
     if (exactInteger && floatInteger) return undefined;
     total += values.length;
-    if (total > ce.maxCollectionSize) return undefined;
+    if (total > cap) return undefined;
     parts.push(values);
   }
   if (total === 0) return undefined;
