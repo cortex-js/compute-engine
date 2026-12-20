@@ -605,7 +605,7 @@ export function callsImpureHostOperator(
       'operator' in binding &&
       (isSymbol(node) || !isLibraryOperator(node)) &&
       isImpureHostDefinition(binding.operator),
-    true
+    { unknown: true, skipProviders: false }
   );
 }
 
@@ -621,17 +621,26 @@ export function callsImpureHostOperator(
  * call that is written in the formula and reads only values of the caller is
  * computed before the operator binds its variables
  * (`requestComputedNames()`), and is no longer in the formula here.
+ *
+ * The value of a constant that a host value provider computes is not read:
+ * after a precision change, the read would run the provider. The rules of a
+ * formula operator keep such a constant as a symbol (`D(sin(k)·x, x)` is
+ * `sin(k)`), so its value does not enter the result. The value of a function
+ * that a call names is read: the rules read its body too.
  */
 export function holdsComputedName(
   expr: Expression,
   variables: ReadonlySet<string> = EMPTY_NAME_SET
 ): boolean {
-  return formulaReaches(
-    expr,
-    variables,
-    (node) => isComputedNameCall(node),
-    true
-  );
+  return formulaReaches(expr, variables, (node) => isComputedNameCall(node), {
+    unknown: true,
+    skipProviders: true,
+  });
+}
+
+/** Whether `def` is a constant whose value a host value provider computes. */
+function isProvidedConstant(def: BoxedValueDefinition | undefined): boolean {
+  return def !== undefined && def.isConstant === true && def._hasValueProvider;
 }
 
 /**
@@ -640,19 +649,22 @@ export function holdsComputedName(
  * holds a formula, at any depth (`callsImpureHostOperator()`). `found` gets
  * each symbol and each call, with the definition that it reads. A node that
  * is not canonical and whose canonical form is not canonical either is not
- * walked: it gives `unknown`.
+ * walked: it gives `unknown`. With `skipProviders`, the value of a symbol
+ * that is a constant with a host value provider is not read
+ * (`holdsComputedName()`).
  */
 function formulaReaches(
   expr: Expression,
   variables: ReadonlySet<string>,
   found: (node: Expression, binding: ReturnType<typeof readBinding>) => boolean,
-  unknown: boolean,
+  options: { unknown: boolean; skipProviders: boolean },
   seen: Set<Expression> = new Set()
 ): boolean {
   if (seen.has(expr)) return false;
   seen.add(expr);
+  const { unknown, skipProviders } = options;
   const reaches = (x: Expression) =>
-    formulaReaches(x, variables, found, unknown, seen);
+    formulaReaches(x, variables, found, options, seen);
   if (!expr.isCanonical && !expr.isStructural) {
     // A canonical form that is not canonical either (a call whose
     // `canonical` handler declines) is a new object at each read, so the
@@ -673,12 +685,23 @@ function formulaReaches(
     const binding = readBinding(bound);
     // The literal of a user function is walked below.
     if (found(bound, binding)) return true;
-    const body =
-      functionLiteralOfSymbol(expr) ??
-      valueDefinitionOfOccurrence(expr)?.value ??
-      (binding !== undefined && 'value' in binding
-        ? binding.value.value
-        : undefined);
+    const occurrence = valueDefinitionOfOccurrence(expr);
+    const named =
+      binding !== undefined && 'value' in binding ? binding.value : undefined;
+    if (
+      skipProviders &&
+      (isProvidedConstant(occurrence) || isProvidedConstant(named))
+    )
+      return false;
+    // `functionLiteralOfSymbol()` follows an alias (`a := k`) and reads the
+    // value at its end. With `skipProviders`, an alias is walked as a
+    // symbol, so that each name it passes gets the test above.
+    const value = skipProviders
+      ? (occurrence?.value ?? named?.value)
+      : undefined;
+    const body = isSymbol(value)
+      ? value
+      : (functionLiteralOfSymbol(expr) ?? occurrence?.value ?? named?.value);
     // A number or string literal holds no call. A list is walked: its
     // static type does not show an unevaluated call among its elements.
     if (body === undefined || isNumber(body) || isString(body)) return false;
