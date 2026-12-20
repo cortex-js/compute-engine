@@ -15,7 +15,7 @@ import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, isSubLane, isSubType, regionsOf, scalarType } from './ir.js';
 import type { IRType, Program, Region, V } from './ir.js';
-import { decline, type Fn, type Lowering } from './lower-context.js';
+import { decline, variantString, type Fn, type Lowering } from './lower-context.js';
 import { arrayType, type arrayLowering } from './lower-arrays.js';
 
 export function objectReference(
@@ -306,6 +306,14 @@ export function objectLowering(
     return b.op('chars.join', [xs, indexes], scalarType('string'));
   };
 
+  // Characters share the string lane. A scalar result of the library
+  // String operator is always a string, even when the expression type
+  // still admits broadcasting because an operand is a pattern binding.
+  const stringSource = (e: Expression, v: V) =>
+    e.type.type === 'string' ||
+    (isFunction(e, 'String') && cx.isLibrary(e)) ||
+    variantString(cx, v);
+
   const store = (e: Fn, want: boolean): V => {
     const target = e.ops[0];
     if (
@@ -339,10 +347,9 @@ export function objectLowering(
         (rhs.operator === 'ReplaceAt' && rhs.nops === 3)) &&
       isIntegerDictionaryField(cx, rhs.op1)
     ) {
-      // A character shares the string lane but is not a dictionary key.
-      if (rhs.op2.type.type !== 'string')
-        decline(rhs, 'a dictionary update without a proven string key');
       const [dict, key] = dictionaryEntry(rhs.op1, rhs.op2);
+      if (!stringSource(rhs.op2, key))
+        decline(rhs, 'a dictionary update without a proven string key');
       const args = [dict, key];
       if (rhs.nops === 3) {
         const item = cx.value(rhs.ops[2])!;
@@ -376,12 +383,10 @@ export function objectLowering(
       const old = listField(rhs.op1, 'stringList');
       if (old === undefined)
         decline(rhs, 'an append without a string list field');
-      // The string lane also carries characters. Reboxing one as a
-      // string would let an invalid field assignment succeed.
       const message = rhs.op2.op1;
       const item = cx.value(message)!;
       if (
-        message.type.type !== 'string' ||
+        !stringSource(message, item) ||
         type(item).lane !== 'string' ||
         type(item).shape.length ||
         type(item).mayMiss

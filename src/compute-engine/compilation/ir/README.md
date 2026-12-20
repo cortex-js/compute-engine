@@ -5236,9 +5236,13 @@ declared element type and any fixed width. A declared union that gives no sum (a
 list of numbers or lists) admits a body whose static type, or each of whose arms
 (`declaredHolds()`), is of the declared type.
 
-A callback parameter may retain a provisional type. For `Length`, `StartsWith`
-and `EndsWith`, `stringOperand()` also recognizes the `sum.take.string` binding
-in the branch selected by an explicit test.
+A callback parameter or pattern binding may retain a provisional type.
+For `Length`, `At`, `StartsWith` and `EndsWith`, `stringOperand()` recognizes
+the `sum.take.string` binding after an explicit test and scalar string
+fields extracted by `variant.field` or `variant.value`. The latter prove
+a string for a field update too. The shared string lane alone cannot
+exclude a character. A scalar library `String` call proves a string even
+when its expression type still allows broadcasting.
 
 **Sum fields.** A tuple or dictionary literal admits a present sum with
 `moved()`. A tuple with such an element always uses a record, even when every

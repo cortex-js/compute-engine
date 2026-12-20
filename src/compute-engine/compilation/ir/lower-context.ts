@@ -747,6 +747,16 @@ export function coversListed(a: Listed, p: Listed): boolean {
     : p.every((x) => coversListed(false, x));
 }
 
+/** A constructor pattern can leave a provisional type on the symbol.
+ *  A scalar string projection is unambiguous because variant layouts
+ *  admit string fields but not character fields. */
+export function variantString(cx: Lowering, v: V): boolean {
+  const t = cx.type(v);
+  if (t.lane !== 'string' || t.shape.length || t.mayMiss) return false;
+  const op = cx.b.defs.get(v)?.op;
+  return op === 'variant.field' || op === 'variant.value';
+}
+
 /** The integer-lane value `v` is an integer in the interpreter for every
  *  input of its declared type: a held parameter (`held()` of
  *  `lower-functions.ts`, which holds the integer lane on such a proof), an

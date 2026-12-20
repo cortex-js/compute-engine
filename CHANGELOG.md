@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript recognizes strings bound by Epsil constructor patterns.**
+  A `match` arm can append an interpolated error message to a string list
+  field or use the captured string as a dictionary key.
+
 - **Compiled JavaScript can append to and replace integer list fields.**
   In the Monkey example, `emit` can add an instruction to the current
   scope without changing a saved copy of the previous instructions.

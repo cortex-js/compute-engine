@@ -6504,9 +6504,13 @@ continues at the next case. A wildcard, binding or exhaustive unconditional
 coverage must close the match. Repeated captures and unsupported tests
 decline. A field needs a settled type to be constructed or extracted.
 Supported fields include real, integer, boolean, string, declared sums and
-flat lists of these. For example, a real value can initialize a `number`
-field, but projecting an arbitrary `number` field as a real declines because
-the host could supply a complex number. A pattern in a program with
+flat lists of these. A scalar string captured by a constructor pattern
+supports `Length`, `At`, `StartsWith` and `EndsWith` even when the symbol's
+provisional type still allows a collection.
+
+A real value can initialize a `number` field, but projecting an arbitrary
+`number` field as a real declines because the host could supply a complex
+number. A pattern in a program with
 no entry parameters and no host calls can read a scalar `number` field
 as real. Each constructor in that program already checks that its
 operand fits the real lane. Generic applications require
@@ -6604,6 +6608,11 @@ A statement can append one string to a `list<string>` field of a direct
 argument with `t.errors = [...t.errors, msg]`. It reads the list before
 evaluating the message. The interpreter's snapshot budget applies to
 the join. Returning the list or using it as a general list still declines.
+
+Both a string append and a dictionary update accept a string field bound
+by a constructor pattern or a scalar interpolation such as
+`"unknown operator {op}"`. A character alone cannot supply the string
+for either store.
 
 A direct argument's `list<character>` field supports `Length`, an integer
 index and `StringJoin` of a range of integer indexes. The field must hold

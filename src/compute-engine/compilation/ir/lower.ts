@@ -203,6 +203,7 @@ import {
   UntypedInputs,
   readsOnlyAllowedNames,
   userBinding,
+  variantString,
   type Binding,
   type Capture,
   type Fn,
@@ -1631,7 +1632,8 @@ function lowerOnce(
       return true;
     if (!isSymbol(x)) return false;
     const v = bound(x.symbol);
-    return v !== undefined && b.defs.get(v)?.op === 'sum.take.string';
+    return v !== undefined &&
+      (b.defs.get(v)?.op === 'sum.take.string' || variantString(cx, v));
   };
 
   const savedReads = (e: Expression): SavedValue['reads'] =>
