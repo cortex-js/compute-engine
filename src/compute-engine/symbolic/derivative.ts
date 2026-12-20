@@ -2942,6 +2942,14 @@ export function stripNumericRangesThroughAliases(
     stripped = elements.every((el, i) => el === r.elements[i])
       ? r
       : { ...r, elements };
+  } else if (r.kind === 'intersection') {
+    // `stripNumericRanges()` keeps the first member that is a numeric tier,
+    // so a member that is an alias is unfolded first, also an alias without
+    // a range (`Scalar & !0` with `Scalar = real` gives `real`).
+    const types = r.types.map((m) => inner(resolveTypeAlias(m)));
+    stripped = stripNumericRanges(
+      types.every((x, i) => x === r.types[i]) ? r : { ...r, types }
+    );
   } else stripped = stripNumericRanges(r);
   return stripped === r ? t : stripped;
 }

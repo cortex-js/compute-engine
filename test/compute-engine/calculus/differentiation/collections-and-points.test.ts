@@ -729,6 +729,16 @@ describe('The derivative of a point-typed symbol (CE-3848)', () => {
     expect(ce.box(['D', 'w', 'u']).type.toString()).toBe('V');
   });
 
+  test('an excluded value through an alias is removed from the type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declareType('Scalar', 'real', { alias: true });
+    ce.declare('q', 'tuple<Scalar & !0, Scalar & !0>');
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe('tuple<real, real>');
+    expect(d.evaluate().toString()).toBe('(0, 0)');
+  });
+
   test('a broadcastable point symbol: the derivative declines', () => {
     const ce = new ComputeEngine();
     ce.declare('u', 'real');
