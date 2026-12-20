@@ -62,6 +62,7 @@ import type {
   OperatorDefinition,
   OperatorTypeHandlerOnTypes,
   Expression,
+  FunctionInterface,
   BoxedOperatorDefinition,
   LambdaDefinition,
   CollectionHandlers,
@@ -1452,9 +1453,9 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   /** The signature inferred from the function literal `boxedFn`, for a
    * definition with no declared signature (`inferredSignature`). Read inside
    * `_setSignature()`, whose bracket hides the assumptions. */
-  private _inferredLambdaSignature(boxedFn: Expression): BoxedType {
-    if (!isFunction(boxedFn))
-      return new BoxedType('(any*) -> unknown', this.engine._typeResolver);
+  private _inferredLambdaSignature(
+    boxedFn: Expression & FunctionInterface
+  ): BoxedType {
     // A literal with no parameter list whose body has anonymous
     // parameters (`_`, `_1`, `_2`, …) takes one argument for each of
     // them, as its application does (`canonicalFunctionLiteral()`
@@ -1567,10 +1568,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * @internal
    */
   _rederiveLambdaResult(refresh: (literal: Expression) => void): boolean {
-    if (!this._resultFollowsLiteral()) return false;
-    const before = this._signature;
     const literal = this._lambdaLiteral;
-    if (!isFunction(literal, 'Function')) return false;
+    if (!isFunction(literal, 'Function') || !this._resultFollowsLiteral(literal))
+      return false;
+    const before = this._signature;
     refresh(literal);
     if (this.inferredSignature) {
       this._setSignature(() => this._inferredLambdaSignature(literal));
@@ -1604,15 +1605,8 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * literal of this definition (`_rederiveLambdaResult()`): an inferred
    * signature, or a signature derived from an annotated literal that states
    * no result and no type parameter. */
-  private _resultFollowsLiteral(): boolean {
-    const literal = this._lambdaLiteral;
-    if (
-      !this._isLambda ||
-      literal === undefined ||
-      !isFunction(literal, 'Function') ||
-      this._signatureSkeleton !== undefined
-    )
-      return false;
+  private _resultFollowsLiteral(literal: Expression): boolean {
+    if (!this._isLambda || this._signatureSkeleton !== undefined) return false;
     if (this.inferredSignature) return true;
     return (
       this._derivedSignature &&
@@ -2365,6 +2359,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * and the restore point records the record with its halves.
    * @internal */
   _rederivationSnapshot(): unknown {
+    return this._captureRederivationState();
+  }
+
+  private _captureRederivationState() {
     return {
       signature: this._signature,
       inferredSignature: this.inferredSignature,
@@ -2390,22 +2388,9 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * identity-preserving restore.
    * @internal */
   _restoreRederivationSnapshot(snapshot: unknown): void {
-    const s = snapshot as {
-      signature: BoxedType;
-      inferredSignature: boolean;
-      _isLambda: boolean;
-      _lambdaLiteral: Expression | undefined;
-      _signatureSkeleton: Type | undefined;
-      evaluate: _BoxedOperatorDefinition['evaluate'];
-      evaluateAsync: _BoxedOperatorDefinition['evaluateAsync'];
-      readsRandomFrame: boolean;
-      effectsDeclared: boolean;
-      _purityStated: boolean;
-      _effects: EffectSet | undefined;
-      _inferredDraws: boolean;
-      _deriveEffects: (() => EffectSet | undefined) | undefined;
-      _contractTrusted: boolean;
-    };
+    const s = snapshot as ReturnType<
+      _BoxedOperatorDefinition['_captureRederivationState']
+    >;
     // The lazy effect deriver round-trips with the rest: the `_update()` being
     // undone may have installed one (its body inference consulted a
     // registry-derived union) or cleared one, and leaving that state behind
@@ -2997,26 +2982,13 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       if (!boxedFn.isValid)
         throw Error(`Invalid function ${boxedFn.toString()}`);
 
-      // If no explicit signature was provided and the evaluate handler is a
-      // Function expression, infer the signature from the function parameters
-      // and body type.
-      if (
-        this.inferredSignature &&
-        isFunction(boxedFn) &&
-        boxedFn.operator === 'Function'
-      ) {
-        // The whole derivation runs inside `_setSignature`'s fact-blind
-        // bracket: the body's type and each parameter's inferred collection
-        // type are read there, so an assumption in force when the definition
-        // is installed cannot reach the stored arrow. Without it,
-        // `assume(p > 3); f := x ↦ (p > 2)` froze `(unknown) -> true`, which
-        // survived `forget(p)`.
-        this._setSignature(() => this._inferredLambdaSignature(boxedFn));
-      }
+      if (isFunction(boxedFn, 'Function')) {
+        // Derive both the body and the parameter types with assumptions
+        // hidden. Otherwise `assume(p > 3); f := x ↦ (p > 2)` stores a
+        // result of `true` that survives `forget(p)`.
+        if (this.inferredSignature)
+          this._setSignature(() => this._inferredLambdaSignature(boxedFn));
 
-      // Mark this operator definition as backed by a user-defined function
-      // literal.
-      if (isFunction(boxedFn) && boxedFn.operator === 'Function') {
         this._isLambda = true;
         this._lambdaLiteral = boxedFn;
         // The types of the bindings that a call of the literal reads for its
