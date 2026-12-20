@@ -6,6 +6,10 @@
   Monkey's `addConst` now stores integer, string and compiled function
   constants with their original constructors.
 
+- **JavaScript can format recursive Epsil values.** A printer can join
+  the strings it produces for its children, print integer fields and
+  recognize an empty block by its constructor and empty statement list.
+
 - **JavaScript recognizes strings bound by Epsil constructor patterns.**
   A `match` arm can append an interpolated error message to a string list
   field or use the captured string as a dictionary key.

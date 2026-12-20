@@ -3374,6 +3374,13 @@ integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
 
+JavaScript can format an integer captured by a constructor pattern
+and the elements of a captured `list<integer>`. In a program without
+entry parameters or host calls, it can also format a captured
+`number` when every construction of that field supplies an integer
+literal. A second call with a fraction rules out this proof, even if
+the first call has already been lowered.
+
 JavaScript recognizes the integer digit in `String(Floor(m / 2^k) % 2)`
 for integer `m` and `k` even when the remainder has type `real | nan`.
 A right shift preserves the sign for large positions where the power of
@@ -6507,6 +6514,18 @@ Supported fields include real, integer, boolean, string, declared sums and
 flat lists of these. A scalar string captured by a constructor pattern
 supports `Length`, `At`, `StartsWith` and `EndsWith` even when the symbol's
 provisional type still allows a collection.
+
+A recursive printer can use `stringJoin(map(show, args), ", ")` when
+lowering the map proves a flat list of strings. A tagged constructor
+can hold a list of strings built by the program. A list of strings
+projected from a tagged value follows the input rules. A join conditions
+each element, while returning the raw list directly declines.
+
+JavaScript can compare a value of a non-generic tagged sum with a
+constructor whose only argument is an empty list, as in `e == block([])`.
+It checks the tag before reading the length. A different constructor
+with an empty list compares unequal. This does not establish equality
+of two arbitrary values of the sum.
 
 A real value can initialize a `number` field, but projecting an arbitrary
 `number` field as a real declines because the host could supply a complex

@@ -39,7 +39,11 @@
  * call.
  */
 
-import { constructVariant, variantType } from './lower-variants.js';
+import {
+  constructVariant,
+  equalsEmptyVariant,
+  variantType,
+} from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import { localProof, loweredTypeOf } from './declared-type.js';
@@ -2330,7 +2334,8 @@ function lowerOnce(
     ]);
   };
 
-  /** `Equal(x, y)` of two booleans, and of two lists or two tuples of real
+  /** `Equal(x, y)` of a variant against an empty constructor, of two
+   *  booleans, and of two lists or two tuples of real
    *  numbers, which the row of `Equal` does not compare; `undefined` for
    *  any other pair, which `apply()` gives to the row or declines.
    *
@@ -2349,6 +2354,10 @@ function lowerOnce(
    *  heads compares them (`colors.equal()`). */
   const equality = (node: Expression, x: V, y: V): V | undefined => {
     const [s, t] = [type(x), type(y)];
+    if (s.variant && t.variant)
+      return (
+        equalsEmptyVariant(cx, node, x, y) ?? equalsEmptyVariant(cx, node, y, x)
+      );
     // Two colours: the same colour within 1e-6 (`colors.equal()`).
     if (
       s.lane === 'color' &&
@@ -3728,7 +3737,10 @@ function lowerOnce(
       }
       if (javascript) {
         const variant = constructVariant(cx, e);
-        if (variant !== undefined) return variant;
+        if (variant !== undefined) {
+          matches.noteConstructor(e);
+          return variant;
+        }
       }
       // A named tuple constructor supplies each field's expected type.
       if (d !== undefined && recordConstructor(e) !== undefined)
@@ -3749,6 +3761,26 @@ function lowerOnce(
     // the kind, before a closed node is evaluated.
     if (interval && isEnclosureCollection(e.type.type)) decline(e, COLLECTION);
     if (interval && isEnclosureNode(e)) return enclosures(e);
+    // The element type of a recursive Map may be unknown until the
+    // callback has been lowered. Require a flat list of text then.
+    if (
+      javascript &&
+      e.operator === 'StringJoin' &&
+      (e.nops === 1 || e.nops === 2) &&
+      isFunction(e.op1, 'Map') &&
+      isLibrary(e.op1) &&
+      !isSubtype(e.op1.type.type, 'list<string | character>')
+    ) {
+      const args = e.ops.map((x) => value(x)!);
+      const list = type(args[0]);
+      if (
+        list.lane !== 'string' ||
+        list.shape.length !== 1 ||
+        tuples.has(args[0])
+      )
+        decline(e, '`StringJoin` of an operand that is not a list of strings');
+      return apply(e, rowOfHead(rows, 'StringJoin', e.nops)!, args);
+    }
     checkTextDomains(e);
     checkIntegerDomains(e);
     const closed = closedValue(e);
@@ -4204,6 +4236,7 @@ function lowerOnce(
           frames,
           b,
           numbers: javascript && !bigint && !interval,
+          integerField: (v) => matches.integerField(v, e),
           value: (x) => value(x)!,
           lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),
           // A parameter of the entry that the host gives (a declared input,

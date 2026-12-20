@@ -482,15 +482,12 @@ function stringListRefusal(p: Program): Refusal | undefined {
   // A parameter, record field or sum payload can contain raw host text.
   // Never forward it through a loop, branch or call result without a read
   // that conditions each string first.
+  const projection = (op: string) =>
+    op === 'field' || op === 'sum.take.list' || op === 'variant.field';
   const raw = new Set(p.functions.flatMap((f) => f.body.params.filter(listOf)));
   const index = (r: Region): void =>
     r.body.forEach((i) => {
-      if (
-        i.k === 'op' &&
-        (i.op === 'field' || i.op === 'sum.take.list') &&
-        listOf(i.out)
-      )
-        raw.add(i.out);
+      if (i.k === 'op' && projection(i.op) && listOf(i.out)) raw.add(i.out);
       if (i.k === 'region' && i.op === 'text.chars') clusters.add(i.outs[1]);
       if (i.k === 'op' && i.op === 'text.at') {
         reads.add(i.out);
@@ -554,7 +551,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
           i.k !== 'loop' &&
           i.k !== 'call' &&
           i.k !== 'if' &&
-          !(i.k === 'op' && (i.op === 'field' || i.op === 'sum.take.list')) &&
+          !(i.k === 'op' && projection(i.op)) &&
           !(i.k === 'region' && TEXT_LIST_MAKERS.includes(i.op)))
       )
         return refusal;
@@ -568,6 +565,10 @@ function stringListRefusal(p: Program): Refusal | undefined {
       // of `print-js.ts`; CE-1906).
       const held =
         (i.k === 'list' && isRecord(p.types[i.out])) ||
+        // A tagged constructor can store an already conditioned list.
+        (i.k === 'list' &&
+          p.types[i.out].variant?.layout?.kind === 'tagged' &&
+          !i.args.some((v) => raw.has(v))) ||
         (i.k === 'op' && isHostCallOp(i.op)) ||
         i.k === 'call' ||
         (i.k === 'loop' && !i.init.some((v) => raw.has(v)));

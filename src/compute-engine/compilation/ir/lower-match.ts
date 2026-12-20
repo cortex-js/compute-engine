@@ -29,6 +29,7 @@ import {
   decline,
   isDictionaryType,
   isUntyped,
+  provenInteger,
   STATIC_TYPE_ERROR,
   tupleArmTest,
   type Fn,
@@ -744,6 +745,24 @@ export function matchLowering(
   // Remember the first projection that relies on the constructor proof.
   let numberField: Expression | undefined;
 
+  // A number field can contain an exact fraction or radical. Formatting
+  // its double would lose that spelling. Check every constructor site,
+  // including ones lowered after the function that formats the field.
+  const numbers = new Map<V, [string, number]>();
+  const constructors = new Map<string, Fn[]>();
+  const noteConstructor = (e: Fn) => {
+    const sites = constructors.get(e.operator);
+    if (sites) sites.push(e);
+    else constructors.set(e.operator, [e]);
+  };
+  const printed = new Map<V, Expression>();
+  const integerField = (v: V, use: Expression): boolean => {
+    if (provenInteger(cx, v)) return true;
+    if (!numbers.has(v)) return false;
+    printed.set(v, use);
+    return true;
+  };
+
   // Each test runs inside the preceding success branch. A failed nested
   // pattern or guard has one continuation, the rest of the cases.
   const constructorMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
@@ -862,11 +881,13 @@ export function matchLowering(
                   },
                 ]
               : [];
-            return b.op(
+            const v = b.op(
               layout.kind === 'value' ? 'variant.value' : 'variant.field',
               args,
               { ...field, shape }
             );
+            if (layout.fields[k].type === 'number') numbers.set(v, [tag, k]);
+            return v;
           });
         });
       };
@@ -1094,6 +1115,26 @@ export function matchLowering(
   const checkFields = (closed: boolean) => {
     if (numberField && !closed)
       decline(numberField, 'a pattern field without a settled type');
+    for (const [v, use] of printed) {
+      const [tag, k] = numbers.get(v)!;
+      const sites = constructors.get(tag);
+      if (
+        !sites ||
+        !sites.every((site) => {
+          const x = site.ops[k];
+          return isNumber(x) && isSubtype(x.type.type, 'integer');
+        })
+      )
+        decline(use, 'String of a number field without an integer proof');
+    }
   };
-  return { numeric, matchesType, element, match, checkFields };
+  return {
+    numeric,
+    matchesType,
+    element,
+    match,
+    checkFields,
+    noteConstructor,
+    integerField,
+  };
 }

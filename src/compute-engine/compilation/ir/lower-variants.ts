@@ -300,3 +300,47 @@ export function constructVariant(cx: Lowering, e: Fn): number | undefined {
     },
   });
 }
+
+/** Compare a tagged sum value with a constructor whose only field is
+ *  an empty list, as in an AST's block([]). Only read the length in
+ *  the branch where the tag proves the field exists. */
+export function equalsEmptyVariant(
+  cx: Lowering,
+  node: Expression,
+  x: V,
+  y: V
+): V | undefined {
+  const { b } = cx;
+  const a = cx.type(x);
+  const c = cx.type(y).variant!;
+  const layout = c.layout;
+  const ctor = b.producers.get(y);
+  if (
+    a.shape.length ||
+    a.mayMiss ||
+    cx.type(y).shape.length ||
+    a.variant!.owner !== c.owner ||
+    c.args.length ||
+    a.variant!.args.length ||
+    layout?.kind !== 'tagged' ||
+    layout.operands.length !== 1 ||
+    layout.operands[0].shape.length !== 1 ||
+    ctor?.k !== 'list' ||
+    ctor.args.length !== 1
+  )
+    return undefined;
+  const list = b.producers.get(ctor.args[0]);
+  if (list?.k !== 'list' || list.args.length) return undefined;
+  const tag = b.constant(c.tags[0], 'string');
+  return cx.branch(
+    node,
+    b.op('variant.tag', [x, tag], scalarType('boolean')),
+    () => {
+      const key = b.constant(layout.keys[0], 'string');
+      const n = b.op('variant.length', [x, tag, key], scalarType('integer'));
+      return cx.apply(node, 'Equal', [n, b.constant(0, 'integer')]);
+    },
+    () => b.constant(false, 'boolean'),
+    true
+  );
+}

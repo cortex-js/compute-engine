@@ -1032,6 +1032,11 @@ for the infinities. Besides a static integer type, `binaryDigit()` accepts the
 scalar `mod.int(floor(div(m, pow(2, k))), 2)` for integer operands. It reuses
 their values in a right shift by `max(k, -1)` before taking the remainder).
 
+For a captured `number` field, `checkFields()` requires a closed program
+and checks every constructor site at the end of lowering. Only integer
+literals at that position support `text.num`. An integer field or a
+mapped element of a declared integer list needs no such restriction.
+
 `scaledPart()` follows the argument of `text.num` back through
 `floor(div.q(n, k))` or `mod.int(n, k)` to `n = round(abs(x) * k)`. The scale is
 the same positive safe integer constant throughout. `exactScale()` checks the
@@ -1099,6 +1104,14 @@ by a region of `TEXT_LIST_MAKERS` of `lower-strings.ts` (`text.chars`,
 elements), or it is a parameter of the entry; and it is read only as the list
 operand of `TEXT_LIST_READS` (`StringJoin`, `text.elem`, `text.at`,
 `text.ordering`), or, when it is not a parameter, it is a result of the entry.
+A string list projected by `variant.field` counts as raw, just like
+a parameter. It can be read by a join but cannot be returned unconditioned.
+A tagged constructor can store an already conditioned list. When the
+static type of a library `Map` does not establish the element type for
+`StringJoin`, JavaScript checks the lowered lane, rank and tuple mark.
+For example, `StringJoin(Map(show, args))` can use a recursive printer
+when its lowered result establishes a string for each element.
+
 `Characters(s)` and `GraphemeClusters(s)` are the region `text.chars`
 (`_SYS.tchars`: the grapheme clusters of `s`, each conditioned), whose results
 are the count of the clusters and the list of that length, so
@@ -5145,6 +5158,10 @@ key and expands only when a pattern needs it. Constructor instructions are
 scalar `list` instructions carrying the layout and operand types. A list of
 variants has a length of its own. The CSE key distinguishes constructors even
 for identical operands.
+
+`equalsEmptyVariant()` uses a tag test followed by a length read for
+a tagged constructor with one empty list field. The verifier checks
+that the tag test dominates the read, just as for a pattern.
 
 `constructorMatch()` builds an ordered chain of conditions. Each conjunction
 short-circuits and has one continuation on failure. The verifier follows
