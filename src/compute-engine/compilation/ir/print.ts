@@ -767,9 +767,18 @@ export function printProgram(
         // A read of a list in storage is spelled `<op>.<storage kind>`.
         const held = i.args.length > 0 ? type(i.args[0]).storage : undefined;
         const op = held === undefined ? i.op : `${i.op}.${held}`;
-        // An operation that reads a count as a number (`counters.ops`).
+        // An operation that reads a count as a number (`counters.ops`); an
+        // integer constant is that number too (`v[0]`, not `v[Number(0n)]`).
         const numbered = held === undefined ? counters?.ops[i.op] : undefined;
-        const numbers = i.args.map((a) => counts.get(a)?.number);
+        const numbers = i.args.map((a) => {
+          if (numbered === undefined) return undefined;
+          const c = index.def.get(a);
+          return c?.k === 'const' &&
+            c.value.lane === 'integer' &&
+            Number.isSafeInteger(c.value.value)
+            ? String(c.value.value)
+            : counts.get(a)?.number;
+        });
         if (
           numbered !== undefined &&
           numbers.some((n) => n !== undefined) &&

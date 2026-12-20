@@ -25,6 +25,7 @@ import {
   compileSlice,
   Decline,
 } from '../../../../src/compute-engine/compilation/ir';
+import { BIGINT_HELPERS } from '../../../../src/compute-engine/compilation/bigint-runtime';
 
 type Json = unknown;
 type Input = bigint | (bigint | number)[];
@@ -472,11 +473,12 @@ describe('IR bigint passes: the guards keep their place', () => {
   });
   test('two failures keep their order: the first pole is the value', () => {
     // At m = 0 the first pass divides by 0 (the pole NaN) before the
-    // invariant `n!` of a negative `n` (the pole Infinity).
+    // invariant `n!` of a negative `n` (the pole Infinity). The last bound
+    // is an input: a sum of constant bounds is written out, with no loop.
     const json = [
       'Sum',
       ['Add', ['Mod', 'k', 'm'], ['Factorial', 'n']],
-      ['Limits', 'k', 1, 3],
+      ['Limits', 'k', 1, 'j'],
     ];
     const r = compiled(json);
     const plain = compileSlice(ce.box(json as never), {
@@ -484,10 +486,10 @@ describe('IR bigint passes: the guards keep their place', () => {
       mode: 'bigint',
       passes: false,
     });
-    expect(r.run!({ m: 0n, n: -1n } as never)).toBeNaN();
-    expect(plain.run({ m: 0n, n: -1n })).toBeNaN();
-    expect(r.run!({ m: 2n, n: 3n } as never)).toBe(
-      interpret(json, { m: 2n, n: 3n })
+    expect(r.run!({ m: 0n, n: -1n, j: 3n } as never)).toBeNaN();
+    expect(plain.run({ m: 0n, n: -1n, j: 3n })).toBeNaN();
+    expect(r.run!({ m: 2n, n: 3n, j: 3n } as never)).toBe(
+      interpret(json, { m: 2n, n: 3n, j: 3n })
     );
   });
   test('a RangeError is still thrown where the code reaches it', () => {
@@ -500,6 +502,409 @@ describe('IR bigint passes: the guards keep their place', () => {
     expect(() => r.run!({ n: 1n, m: 1n } as never)).toThrow(RangeError);
     expect(r.run!({ n: 1n, m: 0n } as never)).toBe(0n);
     expect(r.run!({ n: 2n, m: 3n } as never)).toBe(6n);
+  });
+});
+
+describe('IR bigint passes: forward reads a build that can fail at its place', () => {
+  // README, "The `bigint` mode": a build whose body can fail, and has no
+  // effect, is read where it is when its one read is an `elem` at the index
+  // of the one loop, build or filter between them, which counts from 0 to
+  // at most its length, after no effect. The body runs at fewer indices, at
+  // each at most once and in order: the code can lose a failure (an index
+  // that the reader does not reach, where the value is the interpreter's)
+  // or report another one first, never give another value.
+  const map = (body: Json, last: Json = 'n'): Json => [
+    'Map',
+    ['Function', body, 'k'],
+    ['Range', 1, last],
+  ];
+  const pole = ['Mod', 7, ['Subtract', 'k', 'm']];
+  /** `B` is the list `value` in a block of the statements `rest`. */
+  const local = (value: Json, ...rest: Json[]): Json => [
+    'Block',
+    ['Declare', 'B', "'list'", value],
+    ...rest,
+  ];
+  const lists = (code: string) => code.match(/new Array|\.push/g)?.length ?? 0;
+  const plainRun = (json: Json) =>
+    compileSlice(ce.box(json as never), {
+      target: 'javascript',
+      mode: 'bigint',
+      passes: false,
+    }).run;
+  /** The compiled value is the interpreter's integer, or a pole or a
+   *  `RangeError` where it has none. */
+  const sameAsInterpreter = (json: Json, point: Record<string, Input>) => {
+    const want = interpret(json, point);
+    const got = outcome(compiled(json).run!, point);
+    if (want !== undefined) expect(got).toBe(want);
+    else if (typeof got !== 'number') expect(got).toBe('throws RangeError');
+  };
+
+  test('Sum(Map(k -> k^k, 1..n)) builds no list', () => {
+    const json = ['Sum', map(['Power', 'k', 'k'])];
+    const code = agrees(json, [{ n: 10n }, { n: 0n }, { n: 1n }]);
+    expect(lists(code)).toBe(0);
+    expect(code).toMatch(/_SYS\.bpow/);
+  });
+
+  test('a body with a pole, a RangeError or a result past the digit limit', () => {
+    const sum = (body: Json) => ['Sum', map(body)];
+    // A pole at k = m.
+    const code = agrees(sum(pole), [
+      { n: 5n, m: 3n },
+      { n: 5n, m: 9n },
+      { n: 2n, m: 3n },
+    ]);
+    expect(lists(code)).toBe(0);
+    // (−2)! at k = 1: the pole Infinity.
+    expect(
+      lists(
+        agrees(sum(['Factorial', ['Subtract', 'k', 'm']]), [
+          { n: 4n, m: 3n },
+          { n: 4n, m: 0n },
+        ])
+      )
+    ).toBe(0);
+    // A quotient that is not an integer, and 10^1,200,000: `RangeError`s.
+    for (const [body, point, want] of [
+      [['Divide', ['Multiply', 'k', 'm'], 2], { n: 3n, m: 2n }, 6n],
+      [['Divide', ['Multiply', 'k', 'm'], 2], { n: 3n, m: 1n }, undefined],
+      [['Power', 10, ['Multiply', 'k', 'm']], { n: 2n, m: 600000n }, undefined],
+      [['Power', 10, ['Multiply', 'k', 'm']], { n: 2n, m: 2n }, 10100n],
+    ] as const) {
+      const r = compiled(sum(body));
+      expect(lists(r.code)).toBe(0);
+      for (const run of [r.run!, plainRun(sum(body))])
+        if (want === undefined)
+          expect(() => run(point as never)).toThrow(RangeError);
+        else expect(run(point as never)).toBe(want);
+    }
+  });
+
+  test('a reader under a condition that is false gives the interpreter value', () => {
+    // The interpreter makes the list and does not read it: 0. With no pass
+    // the code makes the list and fails; with the passes the body runs in
+    // the arm, which does not run.
+    for (const body of [
+      pole,
+      ['Divide', 'k', 2],
+      ['Factorial', ['Subtract', 'k', 'm']],
+    ]) {
+      const json = local(
+        map(body),
+        ['If', ['Greater', 'j', 0], ['Sum', 'B'], 0]
+      );
+      const r = compiled(json);
+      expect(lists(r.code)).toBe(0);
+      const point = { n: 5n, m: 3n, j: 0n };
+      expect(interpret(json, point)).toBe(0n);
+      expect(r.run!(point as never)).toBe(0n);
+      expect(outcome(plainRun(json), point)).not.toBe(0n);
+      sameAsInterpreter(json, { n: 5n, m: 9n, j: 1n });
+    }
+  });
+
+  test('a reader that exits early gives the interpreter value', () => {
+    // `x = j` at the first element (Mod(7, −2) = −1) ends the loop before
+    // the pole at k = 3.
+    const json = [
+      'Block',
+      ['Declare', 's', "'integer'", 0],
+      [
+        'Loop',
+        [
+          'Block',
+          ['If', ['Equal', 'x', 'j'], ['Break']],
+          ['Assign', 's', ['Add', 's', 'x']],
+        ],
+        ['Element', 'x', map(pole)],
+      ],
+      's',
+    ];
+    const r = compiled(json);
+    expect(lists(r.code)).toBe(0);
+    for (const point of [
+      { n: 5n, m: 3n, j: -1n },
+      { n: 5n, m: 3n, j: 7n },
+      { n: 5n, m: 9n, j: 7n },
+      { n: 5n, m: 9n, j: 3n },
+    ])
+      sameAsInterpreter(json, point);
+    expect(outcome(plainRun(json), { n: 5n, m: 3n, j: -1n })).toBeNaN();
+  });
+
+  test('a failure of the reader and of the body, in both orders', () => {
+    // The body fails at k = m (NaN), the reader at each pass where j < 0
+    // (Infinity). With no pass the whole list is made first; with the
+    // passes the body and the reader run at each index in turn. Both give
+    // no value.
+    const json = [
+      'Block',
+      ['Declare', 's', "'integer'", 0],
+      [
+        'Loop',
+        ['Assign', 's', ['Add', 's', ['Multiply', 'x', ['Factorial', 'j']]]],
+        ['Element', 'x', map(pole)],
+      ],
+      's',
+    ];
+    const r = compiled(json);
+    expect(lists(r.code)).toBe(0);
+    const plain = plainRun(json);
+    // The body fails only.
+    expect(r.run!({ n: 5n, m: 3n, j: 2n } as never)).toBeNaN();
+    expect(plain({ n: 5n, m: 3n, j: 2n })).toBeNaN();
+    // The reader fails only.
+    expect(r.run!({ n: 5n, m: 9n, j: -1n } as never)).toBe(Infinity);
+    expect(plain({ n: 5n, m: 9n, j: -1n })).toBe(Infinity);
+    // Both fail: the reader at the first index now comes first.
+    expect(r.run!({ n: 5n, m: 3n, j: -1n } as never)).toBe(Infinity);
+    expect(plain({ n: 5n, m: 3n, j: -1n })).toBeNaN();
+    sameAsInterpreter(json, { n: 5n, m: 9n, j: 3n });
+    sameAsInterpreter(json, { n: 0n, m: 3n, j: -1n });
+  });
+
+  test('a read by At at an index known at run time keeps the list', () => {
+    // `At(B, j)` can be out of range, where the build runs no body.
+    const json = local(map(pole), ['At', 'B', 'j']);
+    const r = compiled(json);
+    expect(lists(r.code)).toBe(1);
+    expect(r.code).toMatch(/_SYS\.bat/);
+    sameAsInterpreter(json, { n: 5n, m: 9n, j: 2n });
+    sameAsInterpreter(json, { n: 5n, m: 9n, j: 7n });
+    expect(r.run!({ n: 5n, m: 3n, j: 1n } as never)).toBeNaN();
+  });
+
+  test('a write of a list local between the build and the read keeps the list', () => {
+    // The write is an effect: the read stays after the build, so the
+    // failure of the body stays before the write. The test pins the shape
+    // of the code: with the list forwarded, the values here would be the
+    // same.
+    const json = local(
+      map(pole),
+      ['Declare', 'L', "'list<integer>'", 'J'],
+      ['Assign', ['At', 'L', 1], 'j'],
+      ['Add', ['Sum', 'B'], ['Sum', 'L']]
+    );
+    const r = compiled(json);
+    expect(r.code.match(/new Array/g)).toHaveLength(1);
+    // `B` is [−1, 0, −5, −3, −1] and `L` is [4, 1, 4, 1, 5].
+    const point = { n: 5n, m: 9n, j: 4n, J: L5 };
+    expect(r.run!(point as never)).toBe(5n);
+    expect(plainRun(json)(point)).toBe(5n);
+    expect(r.run!({ n: 5n, m: 3n, j: 4n, J: L5 } as never)).toBeNaN();
+  });
+
+  test('a read at another index than the one of its loop keeps the list', () => {
+    // In reverse (`reads()` admits it for a list of a constant length, and
+    // `inStep()` refuses it), and at two indices: the body would run out of
+    // order or twice.
+    for (const json of [
+      local(map(pole, 20), ['Sum', ['Reverse', 'B']]),
+      local(map(pole, 20), [
+        'Block',
+        ['Declare', 's', "'integer'", 0],
+        [
+          'Loop',
+          ['Assign', 's', ['Add', ['Multiply', 's', 2], 'x']],
+          ['Element', 'x', ['Reverse', 'B']],
+        ],
+        's',
+      ]),
+      local(map(pole), [
+        'Sum',
+        ['Multiply', ['At', 'B', 'i'], ['At', 'B', ['Add', 'i', 1]]],
+        ['Limits', 'i', 1, ['Subtract', 'n', 1]],
+      ]),
+    ]) {
+      const r = compiled(json);
+      expect(lists(r.code)).toBe(1);
+      sameAsInterpreter(json, { n: 20n, m: 30n });
+      expect(r.run!({ n: 20n, m: 3n } as never)).toBeNaN();
+    }
+  });
+
+  test('a map of a list input read twice keeps the list', () => {
+    // Read by two loops, its body would run twice. The view path of
+    // `forward`, which reads a view at each of its reads, refuses a body
+    // that can fail; no program reaches that guard, since a view
+    // (`isView()`) is an `elem` after constants, additions and
+    // subtractions, which cannot fail: the test pins the result.
+    const json = local(
+      ['Map', ['Function', ['Mod', 7, ['Subtract', 'k', 'm']], 'k'], 'J'],
+      ['Add', ['Sum', 'B'], ['Max', 'B']]
+    );
+    const r = compiled(json);
+    expect(lists(r.code)).toBe(1);
+    sameAsInterpreter(json, { m: 9n, J: L5 });
+    expect(r.run!({ m: 4n, J: L5 } as never)).toBeNaN();
+  });
+
+  test('a reader in a second loop keeps the list', () => {
+    // Two loops between the build and the read: the body would run at each
+    // pass of the outer one. `reads()` refuses it before `inStep()`.
+    const json = local(map(pole), [
+      'Sum',
+      ['Sum', ['At', 'B', 'k'], ['Limits', 'k', 1, 'n']],
+      ['Limits', 'i', 1, 'j'],
+    ]);
+    const r = compiled(json);
+    expect(lists(r.code)).toBe(1);
+    sameAsInterpreter(json, { n: 5n, m: 9n, j: 3n });
+    sameAsInterpreter(json, { n: 5n, m: 9n, j: 0n });
+    expect(r.run!({ n: 5n, m: 3n, j: 3n } as never)).toBeNaN();
+  });
+
+  test('a list local cannot be read in the body of a build', () => {
+    // So no write can come between a build and a read of a list local in
+    // its body: the function literal is a capture, which declines.
+    const json = [
+      'Block',
+      ['Declare', 'L', "'list<integer>'", 'J'],
+      [
+        'Declare',
+        'B',
+        "'list'",
+        [
+          'Map',
+          ['Function', ['Mod', ['At', 'L', 'k'], 'm'], 'k'],
+          ['Range', 1, ['Length', 'L'], 1],
+        ],
+      ],
+      ['Assign', ['At', 'L', 1], 100],
+      ['Sum', 'B'],
+    ];
+    expect(() => compiled(json)).toThrow(/capture/);
+  });
+});
+
+describe('IR bigint: sums and short lists written out', () => {
+  // README, "Lists": a `Sum` or a `Product` of constant bounds and a list of
+  // 1 to 16 elements are written out, as on JavaScript; an operation that
+  // can fail folds where its value on constants is one of at most 64 bits.
+  test('a sum of constant bounds has no loop', () => {
+    const json = [
+      'Sum',
+      ['Mod', ['Multiply', 'k', 'n'], 'm'],
+      ['Limits', 'k', 1, 4],
+    ];
+    const code = agrees(json, [
+      { n: 5n, m: 3n },
+      { n: 5n, m: 0n },
+      { n: 2n ** 60n + 1n, m: 7n },
+    ]);
+    expect(code).not.toMatch(/for \(/);
+  });
+
+  test('a map of a short list is a call per element', () => {
+    ce.declare('steps', '(integer) -> integer');
+    ce.assign(
+      'steps',
+      ce.box([
+        'Function',
+        ['Add', ['Factorial', ['Subtract', 'a', 10]], 'a'],
+        'a',
+      ])
+    );
+    const json = ['Map', 'steps', ['List', 10, 16, 12, 'n']];
+    const r = compiled(json);
+    expect(r.code).not.toMatch(/for \(|new Array/);
+    const want = [10n, 16n, 12n, 30n].map(
+      (a) => interpret(['steps', a], {}) as bigint
+    );
+    expect(r.run!({ n: 30n } as never)).toEqual(want);
+    // (5 − 10)! is the pole Infinity.
+    expect(r.run!({ n: 5n } as never)).toBe(Infinity);
+  });
+
+  test('a power and a factorial of constants fold to at most 64 bits', () => {
+    const json = [
+      'Map',
+      ['Function', ['Power', 2, 'k'], 'k'],
+      ['List', 0, 31, 63, 64],
+    ];
+    const r = compiled(json);
+    expect(r.code).toContain('9223372036854775808n');
+    expect(r.code.match(/_SYS\.bpow/g)).toHaveLength(1);
+    expect(r.run!({} as never)).toEqual([1n, 2n ** 31n, 2n ** 63n, 2n ** 64n]);
+    // A constant operation that fails keeps its call: the pole at its place.
+    const p = compiled([
+      'Map',
+      ['Function', ['Mod', 7, ['Subtract', 'k', 3]], 'k'],
+      ['List', 1, 2, 3],
+    ]);
+    expect(p.code).toMatch(/_SYS\.bfloorMod\(7n, 0n\)/);
+    expect(p.run!({} as never)).toBeNaN();
+    // `20!` has 62 bits and folds; `21!` has 66 and keeps its call.
+    const f = compiled([
+      'Map',
+      ['Function', ['Factorial', 'k'], 'k'],
+      ['List', 20, 21],
+    ]);
+    expect(f.code).toContain('2432902008176640000n');
+    expect(f.code).toMatch(/_SYS\.bfactorial\(21n\)/);
+    expect(f.run!({} as never)).toEqual([2432902008176640000n, 21n * 2432902008176640000n]);
+  });
+
+  test('an operation of a large constant keeps its call, uncomputed', () => {
+    // The constants of a list written out: `fold` computes no operand above
+    // 256, where `100000!` has 456,574 digits and `10^900000` 900,001.
+    // The compilation calls no helper on them: a count, not a time
+    // (`CODING-STYLEGUIDE.md`). The cheapest case is first, so that a
+    // regression fails before it computes `F(4000000)`.
+    const helpers = BIGINT_HELPERS as unknown as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >;
+    const integers = BIGINT_HELPERS.bint as unknown as typeof helpers;
+    const cases = [
+      ['IntegerSqrt', 10 ** 15, /_SYS\.bint\.integersqrt\(/, integers, 'integersqrt'],
+      ['Factorial', 100000, /_SYS\.bfactorial\(100000n\)/, helpers, 'bfactorial'],
+      ['Power10', 900000, /_SYS\.bpow\(10n, 900000n\)/, helpers, 'bpow'],
+      ['Fibonacci', 4000000, /_SYS\.bfibonacci\(4000000n\)/, helpers, 'bfibonacci'],
+    ] as const;
+    for (const [f, k, call, owner, name] of cases) {
+      const spy = jest.spyOn(owner, name);
+      try {
+        const r = compiled([
+          'Map',
+          ['Function', f === 'Power10' ? ['Power', 10, 'k'] : [f, 'k'], 'k'],
+          ['List', k, ['Add', k, 1]],
+        ]);
+        expect(spy).not.toHaveBeenCalled();
+        expect(r.code).toMatch(call);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    // A division of operands of 64 bits folds.
+    const d = compiled([
+      'Map',
+      ['Function', ['Mod', 'k', 1000], 'k'],
+      ['List', 2 ** 52 + 5, 2 ** 53 - 1],
+    ]);
+    expect(d.code).not.toContain('bfloorMod');
+    expect(d.run!({} as never)).toEqual([
+      (2n ** 52n + 5n) % 1000n,
+      (2n ** 53n - 1n) % 1000n,
+    ]);
+  });
+
+  test('a read at a constant index is a read of the number', () => {
+    // The map of a list local of four elements, written out: `S[3]`, not
+    // `S[Number(3n)]`.
+    const json = [
+      'Block',
+      ['Declare', 'S', "'list<integer>'", ['List', 1, 10, 2, 20]],
+      ['Assign', ['At', 'S', 1], 'n'],
+      ['Sum', ['Map', ['Function', ['Multiply', 'x', 'm'], 'x'], 'S']],
+    ];
+    const r = compiled(json);
+    expect(r.code).toMatch(/v\d+\[3\]/);
+    expect(r.code).not.toMatch(/v\d+\[Number\(3n\)\]/);
+    expect(r.run!({ n: 5n, m: 2n } as never)).toBe(74n);
+    expect(r.run!({ n: 2n ** 70n, m: 1n } as never)).toBe(2n ** 70n + 32n);
   });
 });
 

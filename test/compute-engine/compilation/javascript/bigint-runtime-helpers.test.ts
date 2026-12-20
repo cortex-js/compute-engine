@@ -11,12 +11,17 @@
  *   `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith`,
  *   `ContainsSequence`): their equality has no test of a NaN element, since
  *   no value of the mode is NaN. The discharges still decline there.
+ * - `bfactorial` reads `0!` to `25!` from a table, and computes the others;
+ *   `Divisors` (`positiveDivisors`) and `IsPrime` (`isPrimeBigint`), which
+ *   the interpreter calls too, divide numbers in the safe-integer range: the
+ *   values are those of the `bigint` divisions.
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compile';
 import {
   bat,
+  bfactorial,
   bgcd,
   bindex,
   blcm,
@@ -25,6 +30,8 @@ import {
   bpow,
   NonFiniteValue,
 } from '../../../../src/compute-engine/compilation/bigint-runtime';
+import { positiveDivisors } from '../../../../src/compute-engine/numerics/integer-functions';
+import { isPrimeBigint } from '../../../../src/compute-engine/numerics/primes';
 import { integerDigitCount } from '../../../../src/compute-engine/numerics/bigint';
 import { isSymbol } from '../../../../src/compute-engine/boxed-expression/type-guards';
 
@@ -236,5 +243,131 @@ describe('the mode compiles the searches of a list of integers', () => {
     expect(() =>
       compile(ce.box(json as never), { mode: 'bigint', fallback: false })
     ).toThrow(/the operation `isnan`\) on javascript in the bigint mode/);
+  });
+});
+
+/** `n!` as a product from 1 to `n`. */
+function factorial(n: bigint): bigint {
+  let r = 1n;
+  for (let k = 2n; k <= n; k++) r *= k;
+  return r;
+}
+
+describe('bfactorial: the table of 0! to 25!', () => {
+  test.each([0n, 1n, 2n, 19n, 20n, 21n, 24n, 25n, 26n, 27n, 100n, 1000n])(
+    '%s!',
+    (n) => expect(bfactorial(n)).toBe(factorial(n))
+  );
+  test('a negative operand is the pole Infinity', () => {
+    for (const n of [-1n, -26n, -(2n ** 70n)]) {
+      let thrown: unknown;
+      try {
+        bfactorial(n);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(NonFiniteValue);
+      expect((thrown as NonFiniteValue).value).toBe(Infinity);
+    }
+  });
+  test('a result past the digit limit throws a RangeError', () => {
+    // 300000! has about 1.5 million digits.
+    expect(() => bfactorial(300000n)).toThrow(RangeError);
+    expect(() => bfactorial(2n ** 70n)).toThrow(RangeError);
+  });
+});
+
+/** The divisors of `m ≥ 1` by trial division on `bigint` values. */
+function divisors(m: bigint): bigint[] {
+  const small: bigint[] = [];
+  const large: bigint[] = [];
+  for (let i = 1n; i * i <= m; i++)
+    if (m % i === 0n) {
+      small.push(i);
+      if (m / i !== i) large.push(m / i);
+    }
+  return [...small, ...large.reverse()];
+}
+
+/** A random integer from 1 to `2^bits`, of a seeded generator. */
+function randoms(seed: number, bits: number, count: number): bigint[] {
+  let s = seed;
+  const next = () => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return BigInt(s);
+  };
+  const out: bigint[] = [];
+  for (let k = 0; k < count; k++) {
+    let x = 0n;
+    for (let b = 0; b < bits; b += 31) x = (x << 31n) | next();
+    out.push(BigInt.asUintN(bits, x) + 1n);
+  }
+  return out;
+}
+
+describe('positiveDivisors: numbers in the safe-integer range', () => {
+  test.each<[bigint, bigint[]]>([
+    [1n, [1n]],
+    [97n, [1n, 97n]],
+    [36n, [1n, 2n, 3n, 4n, 6n, 9n, 12n, 18n, 36n]],
+    [-12n, [1n, 2n, 3n, 4n, 6n, 12n]],
+    [
+      2n ** 53n - 1n,
+      [
+        1n,
+        6361n,
+        69431n,
+        20394401n,
+        441650591n,
+        129728784761n,
+        1416003655831n,
+        2n ** 53n - 1n,
+      ],
+    ],
+    [
+      2n ** 53n + 1n,
+      [
+        1n,
+        3n,
+        107n,
+        321n,
+        28059810762433n,
+        84179432287299n,
+        3002399751580331n,
+        2n ** 53n + 1n,
+      ],
+    ],
+  ])('%s', (n, want) => expect(positiveDivisors(n)).toEqual(want));
+  test('random values below 2^24 and below 2^40 are the bigint divisions', () => {
+    for (const m of [...randoms(7, 24, 200), ...randoms(11, 40, 20)])
+      expect([m, positiveDivisors(m)]).toEqual([m, divisors(m)]);
+    // A square of a prime, and the largest admitted by the scan.
+    expect(positiveDivisors(65521n * 65521n)).toEqual(divisors(65521n ** 2n));
+    expect(positiveDivisors(33550336n)).toEqual(divisors(33550336n));
+  });
+  test('0 has no list', () => expect(positiveDivisors(0n)).toBeUndefined());
+});
+
+describe('isPrimeBigint: numbers below 2^32', () => {
+  /** Whether `n` is prime, by trial division on `bigint` values. */
+  const prime = (n: bigint): boolean => {
+    if (n < 2n) return false;
+    for (let d = 2n; d * d <= n; d++) if (n % d === 0n) return false;
+    return true;
+  };
+  test('the values of the bigint trial division', () => {
+    for (let n = 7900n; n < 9000n; n++)
+      expect([n, isPrimeBigint(n)]).toEqual([n, prime(n)]);
+    for (const n of randoms(3, 31, 300))
+      expect([n, isPrimeBigint(n)]).toEqual([n, prime(n)]);
+  });
+  test('at the edge of 2^32', () => {
+    // 4294967291 is the largest prime below 2^32; 65521² and 65519·65521
+    // are composites whose least factor is near the square root.
+    expect(isPrimeBigint(4294967291n)).toBe(true);
+    expect(isPrimeBigint(4294967295n)).toBe(false);
+    expect(isPrimeBigint(65521n * 65521n)).toBe(false);
+    expect(isPrimeBigint(65519n * 65521n)).toBe(false);
+    expect(isPrimeBigint(2n ** 32n + 15n)).toBe(true);
   });
 });

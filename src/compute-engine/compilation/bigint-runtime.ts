@@ -362,10 +362,20 @@ function product(lo: bigint, hi: bigint, step: bigint): bigint {
   return product(lo, mid - step, step) * product(mid, hi, step);
 }
 
+/** `0!` to `25!`, which `bfactorial` reads with no product (the factorial
+ * of a digit, `Sum(Map(Factorial, IntegerDigits(n)))`, is the common
+ * call). */
+const FACTORIALS: readonly bigint[] = (() => {
+  const table = [1n];
+  for (let k = 1n; k <= 25n; k++) table.push(table[table.length - 1] * k);
+  return table;
+})();
+
 /** `n!`. A negative `n` is a pole carrying `Infinity` (the interpreter
  * gives `~oo`). */
 export function bfactorial(n: bigint): bigint {
   if (n < 0n) throw new NonFiniteValue(Infinity);
+  if (n < 26n) return FACTORIALS[Number(n)];
   const digits = estimatedFactorialDigits(Number(n));
   if (!(digits <= MAX_EXACT_DIGITS))
     throw sizeLimitError(`Factorial(${String(n)})`, digits);

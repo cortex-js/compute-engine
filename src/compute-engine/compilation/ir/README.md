@@ -1458,12 +1458,14 @@ the body reads it: the printer then declares it at the top of the body,
 `k_lo + BigInt(k_i)` (`BigInt(k_i)` from 0, and in a short loop of constant
 bounds, which counts from its first index), so it is exact at any size. An
 element read at an index that counts from 0 (`elem`, also in a `map`) reads
-the number, `L[k_i]`, and a loop whose index nothing reads, such as a `while`,
+the number, `L[k_i]`, an `elem` at an integer constant reads that number,
+`L[3]` (`print.ts`), and a loop whose index nothing reads, such as a `while`,
 declares none.
 
-The mode runs the passes of JavaScript, but not the unrolls of the lowering (a
-sum or a short list written out is no faster than the short loop that the mode
-prints), with the effects of its operations (`bigintRows()` of `print-js.ts`).
+The mode writes out the sums of constant bounds and the short lists as
+JavaScript does ("Lists"; `map(steps, [1, 16, 12])` is three calls, with no
+array), and runs the passes of JavaScript, with the effects of its operations
+(`bigintRows()` of `print-js.ts`).
 An operation whose spelling can throw in the mode is `may-fail` there, where
 the other modes give NaN and the row says `pure`; so no pass evaluates it
 before its guard (`m != 0 ∧ Mod(n, m) = 1` at `m = 0` is `False`), in a loop of
@@ -1478,9 +1480,10 @@ only at a zero divisor (`bfloorMod`, `bfloorDiv`, `bremainder`, `bcongruent`)
 is `pure` where the divisor is a constant other than 0 (`failsAtZero`): the
 body of `Filter(1..n, k → Mod(k, 3) = 0 ∨ Mod(k, 5) = 0)` cannot fail. A
 failure gives a value (a pole, or a `RangeError`), so two failures keep their
-order (the pass option `bigint`): `invariants` moves an instruction that can
+order (the pass option `bigint`), except across a build that `forward` reads at
+its place (below): `invariants` moves an instruction that can
 fail only when no instruction that can fail stays before it in the body
-(`Sum(Mod(k, m) + n!, k = 1..3)` at `m = 0` and `n = −1` is the pole `NaN` of
+(`Sum(Mod(k, m) + n!, k = 1..j)` at `m = 0` and `n = −1` is the pole `NaN` of
 the first pass, not the `Infinity` of `n!`), and `cse` merges an operation that
 can fail with an equal visible one, which failed if it would. `filters` counts
 the elements of a filter whose body can fail in a loop at its place
@@ -1488,7 +1491,12 @@ the elements of a filter whose body can fail in a loop at its place
 filter with the loop of a reduction where only pure instructions are between
 them and in that loop. `fold` computes exactly (`bigintFold()`: the spelling
 with the helpers of the mode, never a double), and does not fold an operation
-that would throw. The pass `loopReads`, of the mode only, writes an `at` at an
+that would throw; it folds an operation that can fail where its value on the
+constants is one of at most 64 bits (`2^63` of `2^k` written out at `k = 63`,
+not `2^100`, which keeps its call, nor `Mod(7, 0)`, which keeps its pole), and
+computes it only where each operand is at most 256 in magnitude, or of 64 bits
+for a division or a remainder (`cheaply()`): `100000!` keeps its call without
+being computed. The pass `loopReads`, of the mode only, writes an `at` at an
 index that the bounds of its loop, build or filter prove in range as an `elem`:
 the first index is a constant, the last one a constant or a count less 1 (the
 count of `Range(a, b)` of a constant `a` too), and the read adds a constant,
@@ -1501,7 +1509,23 @@ check before the loop is written. `forward` reads a build at its place also
 where its body reads an element of a list at the index of the build, below a
 length at most that of the list (`inRange()`: `atMost()`, also through the
 check of two lengths), as an `elem` there cannot fail: `Sum(L·M)` of two lists
-of run-time lengths builds no list.
+of run-time lengths builds no list. `forward` also reads at its place a build
+whose body can fail but has no effect (`Sum(Map(k → k^k, 1..n))` builds no
+list: `bpow` is in the loop of the sum), where its one read is an `elem` at
+the index of the one loop, build or filter between them (conditionals aside)
+that counts from 0 to at most the length of the build (`reads()`), and no
+instruction from the build to the read has an effect (`inStep()`). The body
+then runs at a subset of the indices of the build, at each at most once and in
+order, after the instructions of the reader before it. So the code can only
+lose a failure, at an index that the reader does not reach (an exit, a shorter
+count, a condition that is false: the interpreter makes the list and does not
+read that element, and the value is its value), or report another failure
+first (the reader's: both give no value). Every other read keeps the list: an
+`at` (its index can be out of range, where the build runs no body), an `elem`
+at another index or with no loop between, a view read twice, and a read after
+an effect (a write of a list local, which would then run before the failure).
+A list local written in place is never read in the body of a build: its reads
+and writes are effects, and a function literal that reads it declines.
 
 The string lane is the one of JavaScript ("The string lane"), with the same
 rows, regions and helpers, and the lowering of a user function reads a text
@@ -2247,8 +2271,8 @@ a constant length, its exact count
 with `constantFold: false`. The elements of such builds in one program are at
 most 4,096; past that, a `Filter`, a `Range` of a run-time length, of a real
 operand or of no element, and a list of a run-time length, the build declines on
-GLSL. The short lists: on JavaScript (the interval mode included; not in the
-bigint and complex modes), a list of a constant length of 1 to 16 elements
+GLSL. The short lists: on JavaScript (the interval and bigint modes included;
+not in the complex mode), a list of a constant length of 1 to 16 elements
 (`MAX_UNROLLED_LIST` of `index.ts`, the option `unrollBuilds` of the lowering
 and of the passes; GLSL keeps its 64 for builds) is written out. A build over a
 source of such a length, and a list that `built()` makes (a `Range`, a
@@ -2295,8 +2319,8 @@ least one element, each of a number type, is the reduction of its elements, with
 no array and no loop: `Max(List(x, y, x·y))` is `Max(x, y, x·y)`, and
 `Sum(List(a, b))` is `(0 + a) + b`, the fold of the loop, and `a + b` in the
 interval mode, where the `0 +` is an exact zero (`Product(List(…))` is `Reduce`
-in the canonical form and keeps the loop). On JavaScript (the interval mode
-included; not in the bigint and complex modes, and never on GLSL; the internal
+in the canonical form and keeps the loop). On JavaScript (the interval and
+bigint modes included; not in the complex mode, and never on GLSL; the internal
 switch `SliceOptions.unrollSums` turns it off for a test), a `Sum` or a
 `Product` with `Limits` of two integer constant bounds and 1 to 100 passes is
 written out: its body is lowered once per index, the index bound to the
@@ -4946,8 +4970,8 @@ called it declines as above.
 The pass `inline` (`passes.ts`, before `cse` and `invariants`) replaces a call
 in the body of a `loop`, a `build` or a `filter` with a copy of the callee's
 lowered body, so that the passes see the calls it makes; where sums and short
-lists are written out (JavaScript, the interval mode included, not the bigint
-and complex modes) also a call of a function that its caller calls twice or more
+lists are written out (JavaScript, the interval and bigint modes included, not
+the complex mode) also a call of a function that its caller calls twice or more
 (the pass option `inline`, `'loop'` or `'repeated'`, set in `sliceProgram()`),
 and a call whose result is a list of a constant length of at most 16 elements
 (the pass option `unrollBuilds`; "Lists", the short lists), under the conditions
@@ -6307,7 +6331,7 @@ the sampler or the count of an array, and a `vars` entry of an array.
 - The `fold` pass writes the element of an operation on lists (`elem` of an
   `add` of points) once per list and index in a region and the regions in it,
   not once per path of a shared graph.
-- On JavaScript (not in the bigint and complex modes) `scalarize` writes an
+- On JavaScript (not in the complex mode) `scalarize` writes an
   element-wise operation of at most 16 elements one element at a time (the short
   lists of "Lists"); a longer one stays element-wise.
 - On GLSL, addition, subtraction, negation and multiplication by a scalar can

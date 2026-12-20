@@ -148,7 +148,9 @@ export type PassOptions = {
    *  that can fail with an equal visible one, which failed if it would;
    *  `filters` counts the elements of a filter whose body can fail in a
    *  loop at its place, and fuses it with the loop that reduces its list
-   *  where only pure instructions are between them and in that loop. */
+   *  where only pure instructions are between them and in that loop;
+   *  `forward` reads a build whose body can fail at its place where the
+   *  read passes over its indices in order (`forward` below). */
   bigint?: boolean;
   /** `loopReads`: an `at` at an index that the bounds of its loop prove in
    *  range is an `elem` (the bigint mode only: `sliceProgram()` turns it off
@@ -296,7 +298,9 @@ export function runPasses(
     if (rowsBuilt) changed = run('matrix rows', matrixRows) || changed;
     if (options.forward)
       changed =
-        run('forward', (q, r) => forward(q, r, undefined, budget)) || changed;
+        run('forward', (q, r) =>
+          forward(q, r, undefined, budget, options.bigint)
+        ) || changed;
     if (gatherMaps)
       changed = run('fuse gather maps', fuseGatherMaps) || changed;
     if (options.forward)
@@ -694,6 +698,36 @@ function zeros(
 
 /** With `lists`, only the list rules: an element of a list or of an
  *  element-wise operation, and the `At` of `scalarize`; and `zeros()`. */
+/** The magnitude of the operands of an operation that can fail that `fold`
+ *  computes in the bigint mode: `bell(256)`, the slowest helper there,
+ *  takes about 1 ms, and `bell(1024)` about 50 ms. */
+const MAX_FOLDED_OPERAND = 256n;
+
+/** The operations of the bigint mode whose cost is one division at any
+ *  operand of 64 bits. */
+const DIVISIONS = new Set([
+  'mod.int',
+  'floordiv.int',
+  'exactdiv.int',
+  'remainder.int',
+]);
+
+/** Whether `fold` computes the operation `op` that can fail on the
+ *  constants `args` (the bigint mode): each operand is a boolean or an
+ *  integer of magnitude at most `MAX_FOLDED_OPERAND`, or of 64 bits for a
+ *  division. The cost is decided before the computation, which can be one
+ *  of a million digits (`(10^5)!`) that the cap on the result drops. */
+const cheaply = (op: string, args: readonly Constant[]): boolean => {
+  const most = DIVISIONS.has(op) ? 2n ** 63n : MAX_FOLDED_OPERAND;
+  return args.every((a) => {
+    if (typeof a === 'boolean') return true;
+    if (typeof a === 'number' && !Number.isSafeInteger(a)) return false;
+    if (typeof a !== 'number' && typeof a !== 'bigint') return false;
+    const n = BigInt(a);
+    return -most <= n && n <= most;
+  });
+};
+
 const fold = (
   p: Program,
   rows: readonly OperatorRow[],
@@ -763,17 +797,32 @@ const fold = (
     if (lists) return zeros(p, i, defs, constants, subst);
     const cell = colorCellRule(p, i, defs, constants, subst);
     if (cell !== undefined) return cell;
+    // With `foldWith` (the bigint mode), an operation that can fail folds
+    // too where its value on the constants is one (`foldWith` gives none
+    // where the operation throws), of at most 64 bits: `2^63`, not the
+    // digits of `2^(10^5)`. It is computed only where its operands are
+    // small (`cheaply()`), so that `(10^5)!` is not computed to be dropped.
+    const failing =
+      i.k === 'op' && foldWith !== undefined && fx.of(i) === 'may-fail';
     if (
       i.k === 'op' &&
-      fx.speculatable(i) &&
-      i.args.every((a) => constants.has(a))
+      (fx.speculatable(i) || failing) &&
+      i.args.every((a) => constants.has(a)) &&
+      (!failing || cheaply(i.op, i.args.map((a) => constants.get(a)!)))
     ) {
       const args = i.args.map((a) => constants.get(a)!);
       const value =
         foldWith === undefined
           ? foldOf(rows, i.op)?.(...args)
           : foldWith(i.op, args);
-      if (value !== undefined)
+      if (
+        value !== undefined &&
+        !(
+          failing &&
+          typeof value === 'bigint' &&
+          BigInt.asIntN(65, value) !== value
+        )
+      )
         return [
           {
             k: 'const',
@@ -2619,12 +2668,30 @@ const fuseLoops: Pass = (p, rows) => {
  * the build in its region with only pure instructions between them,
  * refuses it itself. An `elem` outside a loop reads no length: no `listlen`
  * is put, as `dce` removes a build that no instruction reads.
+ *
+ * With `failing` (the bigint mode), a build whose body can fail but has no
+ * effect is read at its place too, where the one read is an `elem` at the
+ * index of the one loop, build or filter between them (conditionals
+ * aside), which counts from 0 to at most the length of the build
+ * (`reads()`), and no instruction from the build to that read has an
+ * effect (`inStep()`). The body then runs at a subset of the indices of the
+ * build, each at most once, in the same order, and after the instructions
+ * of the reader before it: it can only drop a failure (an index the reader
+ * does not reach: an exit, a shorter count, a false condition, where the
+ * value read is the interpreter's, which reads no element there) or report
+ * another one first (both give no value). Every other read keeps the
+ * list: an `at` (its index can be out of range, where the build runs no
+ * body), an `elem` at another index or with no loop between (the rule is
+ * kept to the reads of a whole pass over the list), a view read
+ * twice (the body would run more often), and a read after an effect (the
+ * effect would run before the failure).
  */
 const forward = (
   p: Program,
   rows: readonly OperatorRow[],
   mode?: 'static' | 'index',
-  budget?: { left: number }
+  budget?: { left: number },
+  failing?: boolean
 ): ReturnType<Pass> => {
   const staticOnly = mode !== undefined;
   const fx = effects(p, rows);
@@ -2698,6 +2765,30 @@ const forward = (
       (typeof m === 'number'
         ? typeof n === 'number' && n <= m
         : atMost(i.args[0], m.v))
+    );
+  };
+  /** The read `read` of the build `i` at `site` is an `elem` at the index
+   *  of the one loop, build or filter between them (conditionals aside),
+   *  and no instruction from the build to the read has an effect: the read
+   *  of a build whose body can fail (`failing`, above). `reads()` checks
+   *  the count of that loop. */
+  const inStep = (
+    i: Instr,
+    site: { region: Region; around: Instr[] },
+    read: Site
+  ): boolean => {
+    if (read.i.k !== 'op' || read.i.op !== 'elem') return false;
+    const path = between(read, site);
+    const loops = path.filter((y) => y.k !== 'if');
+    if (loops.length !== 1 || repeated(loops[0])?.params[0] !== read.i.args[1])
+      return false;
+    const { body } = site.region;
+    const from = body.indexOf(i);
+    const to = body.indexOf(path[0]);
+    return (
+      from >= 0 &&
+      to > from &&
+      body.slice(from + 1, to + 1).every((y) => fx.of(y) !== 'effectful')
     );
   };
   // Whether the read `i`, inside the instructions `between` from the region
@@ -2894,18 +2985,23 @@ const forward = (
       )
         scalar.set(read.i, i);
     }
+    const safe = (x: Instr) => total(x) || (i.k === 'region' && inRange(x, i));
+    // A body that can fail, with no effect (`failing`, above).
+    const failable = failing === true && !staticOnly;
     if (
       !forwardable(
-        (x) => total(x) || (i.k === 'region' && inRange(x, i)),
+        (x) => safe(x) || (failable && fx.of(x) !== 'effectful'),
         i
       )
     )
       continue;
+    const fails = failable && !forwardable(safe, i);
     if (staticOnly && !bounded.has(i.args[0])) continue;
     const readers = only(i.outs[0]) ?? [];
     const [read] = readers;
     // A view read several times: each read is one read of the other list.
     if (
+      !fails &&
       !staticOnly &&
       readers.length > 1 &&
       bounded.has(i.args[0]) &&
@@ -2934,7 +3030,8 @@ const forward = (
       (mode === 'static' && read.i.op !== 'elem') ||
       read.i.args[0] !== i.outs[0] ||
       readers.length !== 1 ||
-      !reads(read.i, between(read, site), i.args[0])
+      !reads(read.i, between(read, site), i.args[0]) ||
+      (fails && !inStep(i, site, read))
     )
       continue;
     if (mode === 'index') {

@@ -112,6 +112,19 @@
   `xs: list<number>` still declines. 52 of the 154 programs of the Epsil
   corpus compile in the mode and give that value, up from 42.
 
+- **The `bigint` compile mode makes fewer lists and loops.** A sum of
+  constant bounds of at most 100 passes and a list of at most 16 elements are
+  written out, as in the default JavaScript mode, and a map whose function can
+  throw, such as `Sum(Map(k -> k^k, 1..n))`, is computed in the loop that
+  reads it instead of in a list first. Where the reader skips an element
+  whose function throws, behind a false condition or after a `break`, the
+  code now gives the value of `evaluate()` where it gave `NaN` or threw a
+  `RangeError`. `n!` for `n` up to 25 is read from a table, and `Divisors`
+  of a number below 2^53 and `IsPrime` of a number below 2^32 divide
+  JavaScript numbers, also in the interpreter. Per call, the `perfect-numbers` program of the corpus takes
+  0.02 ms instead of 0.14 ms, `034-digit-factorials` 0.36 ms instead of
+  0.61 ms, and `collatz-conjecture` 0.008 ms instead of 0.016 ms.
+
 ### Resolved Issues
 
 - **A local variable can share a name with a captured variable** (CE-3605). If a

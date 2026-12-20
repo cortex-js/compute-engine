@@ -740,7 +740,7 @@ export type SliceOptions = {
   readonly storage?: readonly string[];
   /** JavaScript: a `Sum` or a `Product` of constant bounds of at most
    *  `MAX_UNROLLED_SUM` passes is written out (`LowerOptions.unrollSums`).
-   *  Default: on, except in the bigint and complex modes; never on GLSL,
+   *  Default: on, except in the complex mode; never on GLSL,
    *  whose compiler unrolls a constant loop itself. `false` (a test of a
    *  loop of constant bounds) also gives the pass `inline` the rule
    *  `'loop'` outside the interval mode. Not an option of `compile()`.
@@ -1214,10 +1214,9 @@ export function sliceProgram(
       UNSUPPORTED_MODE
     );
   let { rows, syntax } = tables(options);
-  // Sums and short lists written out: JavaScript, the interval mode
-  // included, not the bigint and complex modes (README, "Lists").
-  let unroll =
-    options.target === 'javascript' && !bigint && options.mode !== 'complex';
+  // Sums and short lists written out: JavaScript, the interval and bigint
+  // modes included, not the complex mode (README, "Lists").
+  let unroll = options.target === 'javascript' && options.mode !== 'complex';
   let sums = unroll && (options.unrollSums ?? true);
   let attempted = false;
   const lowering = {
