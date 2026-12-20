@@ -178,6 +178,15 @@
 
 ### Resolved Issues
 
+- **`N()` of the determinant of a matrix of fractions is exact to the last
+  digit, and is `0` for a singular matrix** (CE-3565). The cells were rounded
+  before the elimination: the determinant of `[[1/3, 2/7], [2/3, 4/7]]` gave
+  `-6.19047619047619047619e-22` and now gives `0`, and the determinant of the
+  4×4 Hilbert matrix gave `1.65343915343915343426e-7` and now gives
+  `1.65343915343915343915e-7`. This applies to a matrix written as a list of
+  lists, a `Matrix`, a `Transpose` or a symbol. The determinant of a power of a
+  matrix of square roots is not fixed (CE-3635).
+
 - **The membership in a set of lists or of mixed values is decided for
   concrete values** (CE-3518). `[3,4] in set([1,2])` and `"b" in set("a",1)`
   stayed unevaluated, so `["b","a"][set("a",1)]` failed with "Filter

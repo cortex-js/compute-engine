@@ -135,6 +135,7 @@ import {
   hasInexactRootProduct,
   hasZeroDeterminant,
   radicalDeterminant,
+  rationalDeterminant,
 } from '../numerics/radical-determinant.js';
 
 /**
@@ -3889,6 +3890,18 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           const radicals = radicalCells(ce, exactMatrix, n);
           const digits =
             (numericApproximation ? precision : undefined) ?? ce.precision;
+          // Under `N()`, the elimination of the rounded cells of a matrix of
+          // fractions gives a small number for a determinant of 0
+          // (`[[1/3, 2/7], [2/3, 4/7]]` gave −6.19·10⁻²²) and wrong last
+          // digits for an ill-conditioned matrix (the 4×4 Hilbert matrix).
+          // The exact determinant of the cells is rounded instead.
+          if (numericApproximation && radicals === undefined) {
+            const rationals = rationalCells(ce, exactMatrix, n);
+            if (rationals !== undefined) {
+              const [num, den] = rationalDeterminant(rationals, n);
+              return num === 0n ? ce.Zero : ce.number([num, den]).N();
+            }
+          }
           // A determinant of 0 by the structure of the matrix. The exact
           // elimination does not always collect its terms to 0: for an 8×8
           // matrix of roots with a row that is √2 times another one, it gave a
@@ -10006,6 +10019,44 @@ function radicalCells(
   matrix: Expression | undefined,
   n: number
 ): { cells: RealRadical[]; many: boolean; radicands: number } | undefined {
+  const exact = exactRealCells(ce, matrix, n);
+  if (exact === undefined) return undefined;
+  const { cells, data } = exact;
+  if (cells.every((x) => x.radical === 1n || x.num === 0n)) return undefined;
+  const radicands = new Set(
+    cells.filter((x) => x.num !== 0n && x.radical !== 1n).map((x) => x.radical)
+  ).size;
+  return { cells, many: !holdsFewRadicals(data), radicands };
+}
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact rational number and
+ * one of them is not an integer (`rationalDeterminant()`). `undefined` for
+ * any other matrix: the determinant of a matrix of integers under `N()` is
+ * already exact.
+ */
+function rationalCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): RealRadical[] | undefined {
+  const cells = exactRealCells(ce, matrix, n)?.cells;
+  if (cells === undefined) return undefined;
+  if (cells.some((x) => x.radical !== 1n && x.num !== 0n)) return undefined;
+  if (cells.every((x) => x.den === 1n)) return undefined;
+  return cells;
+}
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact real number, a
+ * rational multiple of a square root, with the cells as expressions
+ * (`data`). `undefined` for any other matrix.
+ */
+function exactRealCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): { cells: RealRadical[]; data: Expression[] } | undefined {
   if (matrix === undefined || !isTensorValue(matrix)) return undefined;
   const shape = matrix.shape;
   if (shape.length !== 2 || shape[0] !== n || shape[1] !== n) return undefined;
@@ -10028,11 +10079,7 @@ function radicalCells(
       });
     } else return undefined;
   }
-  if (cells.every((x) => x.radical === 1n || x.num === 0n)) return undefined;
-  const radicands = new Set(
-    cells.filter((x) => x.num !== 0n && x.radical !== 1n).map((x) => x.radical)
-  ).size;
-  return { cells, many: !holdsFewRadicals(data), radicands };
+  return { cells, data };
 }
 
 /**

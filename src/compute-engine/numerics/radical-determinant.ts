@@ -11,6 +11,7 @@ import {
   sub,
 } from './ball.js';
 import { gcd, SMALL_INTEGER } from './numeric.js';
+import { gcd as bigGcd, lcm as bigLcm } from './numeric-bigint.js';
 
 /**
  * The determinant of a square matrix of exact real numbers, each a rational
@@ -83,6 +84,49 @@ export function hasZeroDeterminant(
   n: number
 ): boolean {
   return !hasNonZeroMatching(cells, n, [], []) || hasDependentLines(cells, n);
+}
+
+/**
+ * The exact determinant `[num, den]` (`den > 0`, in lowest terms) of the
+ * `n`×`n` matrix of rational `cells` (row-major; every `radical` is 1). Each
+ * row is multiplied by the least common multiple of its denominators, and
+ * the integer matrix is eliminated without fractions (Bareiss): each
+ * division is exact.
+ */
+export function rationalDeterminant(
+  cells: readonly RealRadical[],
+  n: number
+): [bigint, bigint] {
+  let scale = 1n;
+  const a: bigint[][] = [];
+  for (let i = 0; i < n; i++) {
+    const row = cells.slice(i * n, (i + 1) * n);
+    let m = 1n;
+    for (const x of row) m = bigLcm(m, x.den < 0n ? -x.den : x.den);
+    scale *= m;
+    // `x.num·m / x.den` is exact: `x.den` divides `m`.
+    a.push(row.map((x) => (x.num * m) / x.den));
+  }
+  let sign = 1n;
+  let previous = 1n;
+  for (let k = 0; k < n - 1; k++) {
+    if (a[k][k] === 0n) {
+      let p = k + 1;
+      while (p < n && a[p][k] === 0n) p++;
+      if (p === n) return [0n, 1n];
+      [a[k], a[p]] = [a[p], a[k]];
+      sign = -sign;
+    }
+    for (let i = k + 1; i < n; i++) {
+      for (let j = k + 1; j < n; j++)
+        a[i][j] = (a[i][j] * a[k][k] - a[i][k] * a[k][j]) / previous;
+    }
+    previous = a[k][k];
+  }
+  const num = sign * a[n - 1][n - 1];
+  if (num === 0n) return [0n, 1n];
+  const g = bigGcd(num, scale);
+  return [num / g, scale / g];
 }
 
 /** Gaussian elimination with partial pivoting, in balls of `prec` digits. */
