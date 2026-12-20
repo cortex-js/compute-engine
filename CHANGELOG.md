@@ -79,6 +79,15 @@
   18 ms, a loop that reads `L[i]` 23 ms to 15 ms, and a sum with a
   loop-invariant factor 18 ms to 12 ms.
 
+- **The `bigint` compile mode compiles list variables that a block writes.**
+  A loop that appends, `for k in 1..n { out = [...out, k * k] }`, or that
+  writes elements, `xs[i] = i * i` and `bikes[trip] += [-1, 1]`, declined in
+  the mode and now gives the value of `evaluate()`, with `bigint` elements. An
+  append in a loop adds to one array, as in the default mode. A parameter
+  declared `list` is a list of integers, so `bubbleSort(xs: list)` compiles;
+  `xs: list<number>` still declines. 52 of the 154 programs of the Epsil
+  corpus compile in the mode and give that value, up from 42.
+
 ### Resolved Issues
 
 - **A local variable can share a name with a captured variable** (CE-3605). If a

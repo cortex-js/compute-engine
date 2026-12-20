@@ -356,9 +356,11 @@ describe('IR bigint passes: each pass', () => {
     expect(both(loop, L5, 9n)).not.toMatch(/_SYS\.bat/);
     both(loop, [], 0n);
   });
-  test('loopReads: a list that its loop writes whole declines in the mode', () => {
-    // The proof reads the length of the list's type; a list local written in
-    // its block would have another length, but the mode declines such a local.
+  test('loopReads: a list that its loop writes whole keeps its reads checked', () => {
+    // The proof reads the length of the list's type, which is the length
+    // that the loop carries for the local, not the bound of the loop: `L`
+    // loses its first element at each pass, and `L[i]` is out of range from
+    // the middle of the loop, where the interpreter gives an error.
     const json = [
       'Block',
       ['Declare', 'L', "'list<integer>'", 'J'],
@@ -374,9 +376,10 @@ describe('IR bigint passes: each pass', () => {
       ],
       's',
     ];
-    expect(() =>
-      compileSlice(ce.box(json as never), { target: 'javascript', mode: 'bigint' })
-    ).toThrow(Decline);
+    expect(both(json, L5, NaN)).toMatch(/_SYS\.bat/);
+    both(json, [1n, 2n], NaN);
+    both(json, [], 0n);
+    both(json, [2n ** 70n], 2n ** 70n);
   });
 });
 
@@ -515,7 +518,8 @@ describe('IR bigint passes: random programs with and with no pass', () => {
   // the passes must not change a value, a pole or the kind of a throw. The
   // filters, maps, `All` and `Any` over ranges, with such operators in their
   // bodies, reach the rules of `filters` and `forward` (a count in place, a
-  // fusion with a reduction, the early exit of `Any`).
+  // fusion with a reduction, the early exit of `Any`). A list local that a
+  // loop writes, in place or whole, reaches the effects of its writes.
   test('400 programs', () => {
     const random = mulberry32(2026);
     const pick = <T>(xs: readonly T[]): T =>
@@ -543,7 +547,9 @@ describe('IR bigint passes: random programs with and with no pass', () => {
         return index !== undefined && random() < 0.4 ? index : leaf();
       const a = () => int(d - 1, index);
       switch (
-        pick([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const)
+        pick([
+          0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        ] as const)
       ) {
         case 11:
           return [pick(['Sum', 'Max']), filter(d - 1, index)];
@@ -560,6 +566,22 @@ describe('IR bigint passes: random programs with and with no pass', () => {
             [pick(['All', 'Any']), range(), ['Function', bool(d - 1, k), k]],
             a(),
             a(),
+          ];
+        }
+        case 15: {
+          // A list local that a loop writes in place or whole, then read.
+          const k = inner(index);
+          const b = () => int(d - 1, k);
+          const write = pick([
+            () => ['Assign', ['At', 'L', b()], b()],
+            () => ['AddTo', ['At', 'L', b()], b()],
+            () => ['Assign', 'L', ['ListJoin', 'L', ['List', b()]]],
+          ])();
+          return [
+            'Block',
+            ['Declare', 'L', "'list<integer>'", 'J'],
+            ['Loop', ['Block', write], ['Element', k, range()]],
+            [pick(['Sum', 'Length', 'Max']), 'L'],
           ];
         }
         case 0:
@@ -608,7 +630,13 @@ describe('IR bigint passes: random programs with and with no pass', () => {
     };
     const values: bigint[] = [0n, 1n, -1n, 2n, 3n, -7n, 2n ** 60n + 1n];
     const lists: Input[] = [[], [5n], [3n, -1n, 4n, 1n, 2n ** 64n]];
-    const counts = { compiled: 0, regions: 0, declined: 0, compared: 0 };
+    const counts = {
+      compiled: 0,
+      regions: 0,
+      locals: 0,
+      declined: 0,
+      compared: 0,
+    };
     const failures: string[] = [];
     const text = (x: unknown) =>
       JSON.stringify(x, (_, v) =>
@@ -644,6 +672,7 @@ describe('IR bigint passes: random programs with and with no pass', () => {
       }
       counts.compiled++;
       if (/"(Filter|Map|All|Any|Count)"/.test(text(json))) counts.regions++;
+      if (/"Declare"/.test(text(json))) counts.locals++;
       for (let k = 0; k < 4; k++) {
         const point: Record<string, Input> = {
           ...Object.fromEntries(inputs.map((x) => [x, pick(values)])),
@@ -659,10 +688,11 @@ describe('IR bigint passes: random programs with and with no pass', () => {
     }
     if (process.env.CE_TEST_REPORT)
       console.log(
-        `ir bigint passes random: ${counts.compiled} compiled (${counts.regions} with a filter, a map, All, Any or Count), ${counts.declined} declined, ${counts.compared} compared`
+        `ir bigint passes random: ${counts.compiled} compiled (${counts.regions} with a filter, a map, All, Any or Count, ${counts.locals} with a list local), ${counts.declined} declined, ${counts.compared} compared`
       );
     expect(failures).toEqual([]);
     expect(counts.compiled).toBeGreaterThan(200);
     expect(counts.regions).toBeGreaterThan(100);
+    expect(counts.locals).toBeGreaterThan(10);
   });
 });

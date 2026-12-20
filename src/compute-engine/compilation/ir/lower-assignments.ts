@@ -803,7 +803,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const i =
       isFunction(index, '_IndexSpan') || predicate ? undefined : value(index)!;
     if (i === undefined || type(i).shape.length) {
-      if (!lists.checks || !isSubLane(t.lane, 'real'))
+      // JavaScript, also in the bigint mode, where the lengths that an
+      // update reads must be one value or equal constants (`agree()`).
+      const javascript =
+        lists.checks || (bigint && options.javascript && options.runtimeLengths);
+      if (!javascript || !isSubLane(t.lane, 'real'))
         decline(
           e,
           'selection writes require a numeric list local on JavaScript'
@@ -924,7 +928,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         s,
         'a write to a constant (the interpreter refuses it) or to a list local other than `ReplaceAt` or `AddTo` of an element'
       );
-    if (!options.javascript || bigint)
+    if (!options.javascript)
       decline(s, 'a list local that its block writes (JavaScript only)');
     const t = type(v);
     if (
@@ -1136,7 +1140,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     declaredPoints = false,
     strings = false
   ): Binding => {
-    if (!options.javascript || bigint || !options.runtimeLengths)
+    if (!options.javascript || !options.runtimeLengths)
       decline(s, 'a list local that its block writes whole (JavaScript only)');
     const t = declared ?? type(v!);
     const points =

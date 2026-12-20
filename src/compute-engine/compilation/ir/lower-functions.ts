@@ -755,6 +755,20 @@ function settlesNoResultType(r: Type, wide: 'real' | 'complex'): boolean {
   );
 }
 
+/** `t` is a list whose elements have no stated type (`list`, `list<any>`):
+ *  the bigint mode reads its numbers as integers, as it reads an input of
+ *  no declared type (`integerRead()` of `lower.ts`). */
+function untypedElements(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  return (
+    r === 'list' ||
+    (typeof r === 'object' &&
+      r.kind === 'list' &&
+      r.dimensions === undefined &&
+      isUntyped(r.elements))
+  );
+}
+
 /** The signature that the binding of the call `e` declares: of the
  *  operator definition of a lambda, or of the value definition of its
  *  name. */
@@ -1113,8 +1127,11 @@ function signatureTypes(
   }).map((x, i) =>
     // The bigint mode computes integers: a parameter of no stated type
     // whose lane is a number (a real, or a complex in `mode: 'complex'`)
-    // is an integer, and a list of numbers a list of integers.
-    bigint && untypedAt[i] && (x.lane === 'real' || x.lane === 'complex')
+    // is an integer, and a list of numbers a list of integers; so is a
+    // parameter declared a list of elements of no stated type (`list`).
+    bigint &&
+    (untypedAt[i] || untypedElements(declaredTypes[i])) &&
+    (x.lane === 'real' || x.lane === 'complex')
       ? { ...x, lane: 'integer' as const }
       : x
   );

@@ -4284,6 +4284,10 @@ the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `Xor`,
 `Reduce`, `Differences`, `ReplaceAt`, `Unique`, `Contains`, `IndexOf`,
 `Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Max` and `Min` of
 a list, `Find`, `Loop` and user functions with integer parameters compile.
+A list local that its block writes compiles as in the default JavaScript
+mode ("List updates"): in place (`xs[i] = v`, `xs[i] += v`, a selection),
+where an index 0 or out of range throws `out-of-range`, and whole
+(`xs = [...xs, v]`), where an append in a loop adds to one array.
 The absent value of a number, where the interpreter gives `NaN` or
 `Missing` (an `If` with no else at a false condition, a `Which` with no
 `True` clause where no condition holds, `Max` and `Min` of an empty list, a
@@ -4383,8 +4387,10 @@ of `n * (n + 1) / 2` is an integer input (`BigInt(_.n)`), which
 `freeSymbolTypes` reports as `integer`, `provenance: 'inferred'`. A use that
 is not an integer still declines (`h(x) = sqrt(x)`, `x + 1.5`), and a body
 of a recursive function that is not an integer declines (`half(n) = 0 if n
-== 0 else half(n - 1) + 1/2`). A type that the program declares keeps its
-lane: `real`, `number`, `rational` and `complex` decline, and a boolean is a
+== 0 else half(n - 1) + 1/2`). A parameter declared a list whose elements
+have no declared type (`bubbleSort(xs: list)`) is a list of integers. A type
+that the program declares keeps its lane (`xs: list<number>` declines):
+`real`, `number`, `rational` and `complex` decline, and a boolean is a
 boolean. The other modes do not change: there, a name of no type
 (`unknown`) is refused, and one whose uses make it a number is a real.
 
@@ -6104,7 +6110,7 @@ The code writes the element of the array in place, with these rules:
   declines.
 - `L[i] += e` evaluates `i` once, before `e`.
 
-On JavaScript outside bigint and interval modes, a materialized flat
+On JavaScript outside the interval mode, a materialized flat
 numeric list local also accepts a list of positions, a span, a boolean
 mask or a pure predicate as its selector. Use `listFrom` if the compiler
 cannot establish that the initializer is materialized. A scalar fills the
@@ -6114,7 +6120,10 @@ checks bounds and uniqueness after resolving negative positions, evaluates
 the replacement once and checks its length before the first store.
 Invalid constant positions in a fixed list can decline at compile time.
 A failed run-time check throws. A gather on the same local reads a snapshot,
-so `ys[[1,2]] = ys[[2,1]]` swaps the original values.
+so `ys[[1,2]] = ys[[2,1]]` swaps the original values. In the `bigint`
+mode the code checks no length: a flat replacement whose length is not
+the length of the selection at compile time (one value or equal
+constants) declines.
 
 A parallel loop can add or subtract at positional selections of an outer
 numeric list. Positions must be distinct within an update. Across passes

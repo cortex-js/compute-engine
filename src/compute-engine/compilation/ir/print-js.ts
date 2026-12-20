@@ -861,6 +861,9 @@ export const JS: Syntax = deepFreeze({
     // index that is 0, not an integer or out of range is an error.
     _wixs:
       'const _wixs = (n, ix) => { const ks = Array.from(ix, i => _wix(n, i)); if (new Set(ks).size !== ks.length) throw new RangeError("duplicate selection position"); return ks; };',
+    // `_wixs` of the bigint mode, of `bigint` positions (`_SYS.bwix`).
+    _bwixs:
+      'const _bwixs = (n, ix) => { const ks = Array.from(ix, i => _SYS.bwix(n, i)); if (new Set(ks).size !== ks.length) throw new RangeError("duplicate selection position"); return ks; };',
     _wix: 'const _wix = (n, i) => { const k = i > 0 ? i - 1 : n + i; if (Number.isInteger(i) && i !== 0 && k >= 0 && k < n) return k; throw new Error(`out-of-range: the index ${i} of a list of ${n} elements`); };',
     // The index from 0 of the row `At(g, i)` of a list of rows whose
     // lengths can differ, -1 where `i` is out of range; the length of the
@@ -1077,7 +1080,13 @@ const bigint = (n: string): string => `BigInt(${n})`;
  */
 export const JS_BIGINT: Syntax = deepFreeze({
   ...JS,
-  append: undefined,
+  // The lengths are `bigint` values; the loop of the elements added counts
+  // with a number, as a build does.
+  append: {
+    ...JS.append!,
+    open: (k, from, to) =>
+      blocks(NUMBERS, k, `Number(${to})`, undefined, `Number(${from})`),
+  },
   updateList: undefined,
   prefix: undefined,
   counters: {
@@ -1166,6 +1175,14 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'at': '_SYS.bat($0, $1)',
     'sort.int': '_SYS.bsort($0)',
     'wix': '_SYS.bwix($0, $1)',
+    'wixs': { text: '_bwixs($0, $1)', helpers: ['_bwixs'] },
+    // A list local written in place: the index of `get` and `set` is the
+    // position from 0 of `wix`, a `bigint`.
+    'copy': JS.ops.copy,
+    'get': '$0[Number($1)]',
+    'set': '($0[Number($1)] = $2)',
+    'getat': '_SYS.bat($0, $1)',
+    'getatu': '_SYS.bat($0, $1)',
     'rangecount': '_SYS.brangeCount($0, $1, $2)',
     'rangestep': '($1 >= $0 ? 1n : -1n)',
     // The length of a list that is not built (the pass `forward`).

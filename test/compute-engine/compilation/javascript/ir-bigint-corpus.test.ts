@@ -4,7 +4,9 @@
  * last `// ➔` line, the interpreter's value, which `test/epsil/corpus.test.ts`
  * checks). A program that declines runs on the interpreter and is not read
  * here; the list of the programs that compile is pinned, so that a program
- * that stops compiling is seen.
+ * that stops compiling is seen. A program whose value is a rational throws a
+ * `RangeError` where the code computes it (the code gives no value there,
+ * never another value): it is pinned in a list of its own.
  */
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -80,6 +82,7 @@ function parsed(text: string): Tree {
 
 type Outcome =
   | { status: 'declined' }
+  | { status: 'not-an-integer'; expected: string }
   | { status: 'compiled'; value: Tree; expected: string };
 
 function route(source: string, name: string): Outcome {
@@ -102,7 +105,18 @@ function route(source: string, name: string): Outcome {
   if (r.calling === 'lambda') return { status: 'declined' };
   // The last exact expectation (a `≈` one is a double).
   const expected = [...source.matchAll(/^\/\/ ➔ (?!≈)(.+)$/gm)].at(-1)![1];
-  return { status: 'compiled', value: tree(r.run!({} as never)), expected };
+  try {
+    return { status: 'compiled', value: tree(r.run!({} as never)), expected };
+  } catch (e) {
+    // The message of the mode (`bexactDiv`, `bpow`), not that of `BigInt()`
+    // of a double, which would be a defect.
+    if (
+      e instanceof RangeError &&
+      /^The (quotient|power) .* is not an integer/.test(e.message)
+    )
+      return { status: 'not-an-integer', expected };
+    throw e;
+  }
 }
 
 describe('bigint mode: the Epsil corpus', () => {
@@ -129,9 +143,22 @@ describe('bigint mode: the Epsil corpus', () => {
     (name, source) => {
       const r = outcome(name, source);
       if (r.status === 'declined') return;
+      // The interpreter's value holds a rational.
+      if (r.status === 'not-an-integer') {
+        expect(r.expected).toMatch(/\d\/\d/);
+        return;
+      }
       expect(r.value).toEqual(parsed(r.expected));
     }
   );
+
+  test('the programs whose code throws at a value that is not an integer', () => {
+    const throwing = programs
+      .filter((p) => outcome(p.name, p.source).status === 'not-an-integer')
+      .map((p) => p.name)
+      .sort();
+    expect(throwing).toEqual(['translated/celsius.epsil']);
+  });
 
   test('the programs that compile in the mode', () => {
     const compiled = programs
@@ -167,6 +194,7 @@ describe('bigint mode: the Epsil corpus', () => {
     'exercism/grains.epsil',
     'exercism/leap.epsil',
     'exercism/nth-prime.epsil',
+    'exercism/prime-factors.epsil',
     'exercism/sum-of-multiples.epsil',
     'language/descending-range.epsil',
     'language/lazy-collection-in-tuple.epsil',
@@ -175,12 +203,21 @@ describe('bigint mode: the Epsil corpus', () => {
     'language/spread-of-lazy-collection.epsil',
     'rosetta/100-doors-by-squares.epsil',
     'rosetta/ackermann.epsil',
+    'rosetta/bubble-sort.epsil',
     'rosetta/digital-root.epsil',
     'rosetta/greatest-subsequential-sum.epsil',
     'rosetta/josephus.epsil',
     'rosetta/kaprekar-numbers.epsil',
     'rosetta/vector-products.epsil',
+    'translated/even-squares.epsil',
+    'translated/filter-with-function.epsil',
+    'translated/in-function.epsil',
     'translated/max-by-hand.epsil',
+    'translated/running-total.epsil',
+    'translated/spread-append.epsil',
+    'translated/while-countdown.epsil',
+    'workflows/station-balance.epsil',
+    'workflows/stereo.epsil',
     ]);
   });
 });

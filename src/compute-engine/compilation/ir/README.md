@@ -1437,7 +1437,8 @@ functions of integers (below), `FromDigits` (`bfromDigits`), the comparisons,
 `Unique`, `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith` and
 `ContainsSequence` (their equality has no test of a NaN element: no value of
 the mode is NaN, and `isnan` has no spelling there),
-`Max`, `Min` and `Mean` of a list, `Find`, `Loop`, user functions with integer
+`Max`, `Min` and `Mean` of a list, `Find`, `Loop`, a list local that its block
+writes in place or whole ("Lists"), user functions with integer
 parameters (declared, as `(integer) -> integer`, or of no declared type), and a
 root function literal with integer parameters. A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
@@ -1519,8 +1520,11 @@ of an input, and so its lane, is derived for every reader) is read as
 boolean, a collection of no settled shape) is kept. A parameter of a user function of no stated type
 (`signatureTypes()` of `lower-functions.ts`, `untypedAt`) whose lane is real or
 complex is on the integer lane, and keeps the shape of its argument
-(`point`, `open`); an inferred union of a parameter, as
-`collection<any> | value`, is a parameter of no stated type, as on JavaScript.
+(`point`, `open`); so is a parameter declared a list whose elements have no
+stated type (`xs: list`, `untypedElements()`), whose list of numbers is a list
+of integers, while `list<number>` keeps its lane and declines; an inferred
+union of a parameter, as `collection<any> | value`, is a parameter of no
+stated type, as on JavaScript.
 An inferred scalar result of a real or complex lane is an integer, which a
 recursive call takes and which the body must give, and the first recursive
 call of a function of no result type assumes an integer (`fn.guess`). A
@@ -2567,7 +2571,10 @@ and check each position before the update. Masks and pure predicates filter
 zero-based positions. The replacement is evaluated once. A length agreement
 check precedes the store loop for a list replacement. The loop emits the usual
 `set` or `get`, add and `set` instructions, so the outliner can recognize the
-same accumulator and check for other reads of it.
+same accumulator and check for other reads of it. In the `bigint` mode `wixs`
+is `_bwixs`, of `_SYS.bwix`, and `lists.checks` is false: the lengths of the
+selection and of a flat replacement must be one value or equal constants
+(`broadcastLength()`), else the write declines.
 
 The declaration copies the value (`copy`, `$0.slice()`), so the local owns its
 array, also when the value is an input (`let L = H`) or a list computed once.
@@ -2608,8 +2615,11 @@ gives an `incompatible-type` error), a complex and a boolean value still
 decline. The declaration also copies a constant (`let L = C` of a
 `const C = [1, 2, 3]`, shared through `preambleOnce`), which no write changes. A
 write in a `Sum`, a `Product`, a `Map` or a `Filter` body to a list local
-declared outside it declines, as for a scalar local. GLSL, the interval mode and
-the `bigint` mode decline such a local. In a random frame these operations are
+declared outside it declines, as for a scalar local. GLSL and the interval mode
+decline such a local. The `bigint` mode spells `copy` as JavaScript, `get` and
+`set` at the `Number()` of the position of `wix` (`_SYS.bwix`), and `getat`
+and `getatu` as `_SYS.bat`, whose pole out of range is the number `NaN` where
+the other modes give `NaN` or `undefined`. In a random frame these operations are
 no draw sites (`LIST_LOCAL_OPS`, `seededWarnings()`); a call of a function that
 writes a list local is `effectful` and counts as one (a warning
 `seeded-draw-order` that a frame around such a call can give where its draws are
@@ -2694,8 +2704,9 @@ above. For a numeric tuple local with no type annotation, `wholeLocal()` records
 the fixed `tupleLength`. A loop carries one value and preserves its tuple axis.
 Each assignment must replace the tuple with one of the same length. An empty
 list of no stated type takes the integer lane, which a write of reals widens
-(CE-1918). GLSL (no run-time length), the interval mode and the `bigint` mode
-decline such a local.
+(CE-1918). GLSL (no run-time length) and the interval mode decline such a
+local. The `bigint` mode compiles it; `emptyListKind()` gives no kind there, as
+the mode declines points, strings and records.
 
 A list operator that declines an effect in an element, in its function or in a
 list operand, because the interpreter evaluates fewer elements, in another order
@@ -5126,6 +5137,12 @@ The loop does not own its first list unless it is an allocation of the same
 region that only the loop reads. Otherwise the first append copies it, at run
 time, so a loop that appends nothing copies nothing. An inner loop on the way
 shares the array of the outer one and makes no copy.
+
+In the `bigint` mode (`append` of `JS_BIGINT`) the lengths are `bigint` values.
+The loop of the elements added from a list of a run-time length counts with the
+number `k_i` from `Number(n)`, and the printer declares the index where the
+tail reads it (`count()`), as in a build. The mode spells no `prefix`
+("Fixed prefix updates"): such a loop copies the list at each pass.
 
 ## Grouping a variable number of children
 

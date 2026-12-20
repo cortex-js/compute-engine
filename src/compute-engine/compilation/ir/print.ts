@@ -1202,9 +1202,13 @@ export function printProgram(
             );
             line(push(list, items));
           } else {
-            line(open(name(grown.index), use(grown.length), size));
+            // With `counters`, the loop counts with the number `k_i`.
+            const k = counters ? `${label(grown.index)}_i` : name(grown.index);
+            line(open(k, use(grown.length), size));
+            const declareIndex = counters ? count(grown.index, k) : undefined;
             lines.push(...body(tail, depth + 1));
             line(push(list, [use(tail.yields[0])]), depth + 1);
+            declareIndex?.();
             line('}');
           }
           continue;
