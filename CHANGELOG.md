@@ -1,4 +1,4 @@
-## [Unreleased]
+## 0.230.2 _2026-12-20_
 
 ### New Features
 
