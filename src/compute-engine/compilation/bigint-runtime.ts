@@ -616,3 +616,54 @@ export const BIGINT_HELPERS = {
   bwix,
   brangeCount,
 };
+
+/**
+ * Where each helper of `BIGINT_HELPERS` can throw, which gives the effect of
+ * an operation of the mode that calls it (`bigintRows()` of `print-js.ts`):
+ * - `false`: never below the engine's BigInt size limit (V8: about 2^30
+ *   bits; past it every operation throws a `RangeError`), and it ends in a
+ *   time polynomial in the size of its operands;
+ * - a number `k`: only where its operand `k` (from 0) is `0n`, the pole of a
+ *   division by zero;
+ * - `true`: at a pole, past the size limit, for a value that is not an
+ *   integer, or for an index out of range; and the functions of `bint` and
+ *   `blist`, which can also run for a very long time (a factorization).
+ */
+export const HELPER_FAILURES: Readonly<
+  Record<Exclude<keyof typeof BIGINT_HELPERS, 'NonFiniteValue'>, boolean | number>
+> = {
+  bfloorDiv: 1,
+  bexactDiv: true,
+  babsent: true,
+  bfloorMod: 1,
+  bremainder: 1,
+  bpow: true,
+  bshiftLeft: true,
+  bshiftRight: true,
+  bbitGet: true,
+  bbitLength: false,
+  brotateLeft: true,
+  brotateRight: true,
+  babs: false,
+  bsign: false,
+  bmin: false,
+  bmax: false,
+  bgcd: false,
+  blcm: false,
+  bfactorial: true,
+  bbinomial: true,
+  bfibonacci: true,
+  bisPrime: false,
+  bisComposite: false,
+  bisSquare: false,
+  bisTriangular: false,
+  bdivides: false,
+  bcongruent: 2,
+  bint: true,
+  blist: true,
+  bfromDigits: false,
+  bat: true,
+  bsort: false,
+  bwix: true,
+  brangeCount: false,
+};

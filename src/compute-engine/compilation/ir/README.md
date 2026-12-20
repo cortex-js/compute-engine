@@ -1456,15 +1456,45 @@ the body reads it: the printer then declares it at the top of the body,
 bounds, which counts from its first index), so it is exact at any size. An
 element read at an index that counts from 0 (`elem`, also in a `map`) reads
 the number, `L[k_i]`, and a loop whose index nothing reads, such as a `while`,
-declares none. The mode runs with the passes `fold`, `hoist`,
-`inline` and `invariants` off, also with `cse: false` or `constantFold: false`:
-a helper throws at a pole (`Mod`, `At`, `Factorial`, `Power`, `Binomial`, and so
-a call), so no operation is evaluated before it is written, `hoist` would move a
-guarded arm out of its guard (`m != 0 ∧ Mod(n, m) = 1` at `m = 0` is `False`),
-and `invariants` an operation out of a loop of no pass; the folds of the rows
-compute with doubles, and the lowering has folded the closed nodes exactly
-already. `cse` reads a value that dominates its use, and `strength` rewrites the
-real `pow` and the exact identities `x * 1` and `x / 1`.
+declares none.
+
+The mode runs the passes of JavaScript, but not the unrolls of the lowering (a
+sum or a short list written out is no faster than the short loop that the mode
+prints), with the effects of its operations (`bigintRows()` of `print-js.ts`).
+An operation whose spelling can throw in the mode is `may-fail` there, where
+the other modes give NaN and the row says `pure`; so no pass evaluates it
+before its guard (`m != 0 ∧ Mod(n, m) = 1` at `m = 0` is `False`), in a loop of
+no pass, or where the program does not. The rule is `bigintFailure()`: a
+spelling can throw when it calls a helper that can throw (`HELPER_FAILURES` of
+`bigint-runtime.ts`), or holds `/`, `%`, `**` or an element read (`[`, which
+gives `undefined` out of range, on which the next operator throws); `+`, `-`,
+`*`, a comparison, a connective and a bit operator cannot throw below the
+engine's BigInt size limit (a known limitation of `COMPILATION-MODEL.md`). A
+helper that throws
+only at a zero divisor (`bfloorMod`, `bfloorDiv`, `bremainder`, `bcongruent`)
+is `pure` where the divisor is a constant other than 0 (`failsAtZero`): the
+body of `Filter(1..n, k → Mod(k, 3) = 0 ∨ Mod(k, 5) = 0)` cannot fail. A
+failure gives a value (a pole, or a `RangeError`), so two failures keep their
+order (the pass option `bigint`): `invariants` moves an instruction that can
+fail only when no instruction that can fail stays before it in the body
+(`Sum(Mod(k, m) + n!, k = 1..3)` at `m = 0` and `n = −1` is the pole `NaN` of
+the first pass, not the `Infinity` of `n!`), and `cse` merges an operation that
+can fail with an equal visible one, which failed if it would. `filters` counts
+the elements of a filter whose body can fail in a loop at its place
+(`All(2..IntegerSqrt(n), d → Mod(n, d) ≠ 0)` builds no list), and fuses such a
+filter with the loop of a reduction where only pure instructions are between
+them and in that loop. `fold` computes exactly (`bigintFold()`: the spelling
+with the helpers of the mode, never a double), and does not fold an operation
+that would throw. The pass `loopReads`, of the mode only, writes an `at` at an
+index that the bounds of its loop, build or filter prove in range as an `elem`:
+the first index is a constant, the last one a constant or a count less 1 (the
+count of `Range(a, b)` of a constant `a` too), and the read adds a constant,
+through a chain of `+` and `−` of constants (`J[k − 1]` of `k` in
+`Range(2, Length(J), 1)`). A range of no step proves nothing: `Range(1, 0)` is
+`[1, 0]`.
+`L[i]` of `for i in 1..length(L)` then reads `L[k_i]`, the number that counts
+the passes, with no `bigint` and no call of `bat`. Another read keeps `bat`: no
+check before the loop is written.
 
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
@@ -2295,8 +2325,8 @@ Where a view is a list (CE-1806). A `Map` or a `Filter` is an array in the code
 only where the program needs the list: the result of the program, an argument of
 a function of the host (`hostCall()` of `lower.ts`), an element of a list or a
 tuple, a view read more than once (a local read twice), and a reader that the
-pass `forward` of `passes.ts` does not rewrite. On JavaScript outside bigint and
-interval modes it takes a build whose body has no effect and cannot fail
+pass `forward` of `passes.ts` does not rewrite. On JavaScript outside the
+interval mode it takes a build whose body has no effect and cannot fail
 (`totality()`: pure operations, conditionals and calls, and the loops, builds
 and filters of such a body whose count is known to be below 2^32, so that their
 guards accept it; not a `Loop`, whose passes are counted) and that one
@@ -2403,8 +2433,9 @@ elements they read. The checks of the dimensions stay. A full reverse traversal
 of a bounded build can forward its element computation while preserving the
 reduction's reverse order.
 
-On JavaScript outside bigint and interval modes, a pure element-wise operation
-can combine several gathers in one build. Each list must have one use, the same
+On JavaScript outside the interval mode, a pure element-wise operation can
+combine several gathers in one build (none in the bigint mode, where a read of
+an element can fail). Each list must have one use, the same
 length value and a pure body with a checked read or a reindexed element. For
 example, `RotateLeft(L, 1) + RotateRight(L, 1)` reads both elements at each
 position and allocates only the result. The combined build can feed another such
@@ -3966,8 +3997,9 @@ call. In Tycho's `voronoi-diagram`, the loop of `B` (`Sum(…, k = 1..16)`) call
 call counts the passes of its `Loop`s once (`iterationBudget`):
 `Sum(f(x)·k, Limits(k, 1, 3))`, whose `f` runs a `Loop` of 100 passes, gives its
 value under a budget of 150, where it threw. Nothing effectful moves, so the
-draws of a seeded frame and its warnings do not change. The `bigint` mode does
-not run the pass.
+draws of a seeded frame and its warnings do not change. In the `bigint` mode, an
+instruction that can fail moves only when no instruction that can fail stays
+before it ("The `bigint` mode").
 
 `WithRandomSeed(537911, Random())`, the random constant of a host (a number as
 the seed, one `Random()` as the body), gives one value at every call: the
@@ -4903,8 +4935,7 @@ of 100 passes (`s := s + p·i`), gives 9090 for `Sum(hh(x, k), Limits(k, 1, 3))`
 at x = 0.3 under a budget of 150, where it threw. After the passes, a function
 that no call reaches from the entry (its calls were copied, or removed with a
 value that nothing reads) leaves the program and is not printed, also when the
-pass is off; `symbolDeps` still names it (`captures`). The `bigint` mode does
-not run the pass (it serves `invariants`, which is off there).
+pass is off; `symbolDeps` still names it (`captures`).
 
 A statement `DefineFunction(f, Function(…))` of the compiled program (Epsil's
 `f(x) = x^2 + 1` at the top level of a `Program`) writes nothing: its canonical
@@ -6168,8 +6199,10 @@ the sampler or the count of an array, and a `vars` entry of an array.
 
 - An operator: one row in `OPERATORS`; a spelling in `JS.ops` and `GLSL.ops` for
   each new IR operation (`op.int` falls back to `op`), in `JS_BIGINT.ops` when
-  it is exact on `bigint` values, and in `JS_INTERVAL.ops` when a kernel of
-  `_IA` encloses it. A target with no spelling declines the operation.
+  it is exact on `bigint` values (a new helper of `bigint-runtime.ts` also has
+  its entry in `HELPER_FAILURES`, which gives the effect of the operation in
+  the mode), and in `JS_INTERVAL.ops` when a kernel of `_IA` encloses it. A
+  target with no spelling declines the operation.
 - A list-reading operator: a row with a `'list'` operand (as `At`), or a
   reduction in `REDUCTIONS` (it reads its list through a source).
 - A construct: one case in `lower.ts`. A construct with a body is a region row

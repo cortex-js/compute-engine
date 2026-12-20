@@ -40,6 +40,7 @@ import {
   isString,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
+import { BIGINT_HELPERS, HELPER_FAILURES } from '../bigint-runtime.js';
 import {
   createSysRuntime,
   engineRuntimeSource,
@@ -59,6 +60,7 @@ import {
   type ArrayMaker,
   type ArrayUse,
   type Assigned,
+  type Constant,
   type HostCall,
   type Instr,
   type FieldType,
@@ -1166,6 +1168,8 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'wix': '_SYS.bwix($0, $1)',
     'rangecount': '_SYS.brangeCount($0, $1, $2)',
     'rangestep': '($1 >= $0 ? 1n : -1n)',
+    // The length of a list that is not built (the pass `forward`).
+    'listlen': JS.ops.listlen,
   },
   regions: {
     ...builds((out) => `BigInt(${out}.length)`, true),
@@ -1196,6 +1200,138 @@ export const JS_BIGINT: Syntax = deepFreeze({
     '} catch (_e) { if (_e instanceof _SYS.NonFiniteValue) return _e.value; throw _e; }',
   ],
 });
+
+/**
+ * Where the spelling `s` of an operation of the bigint mode can throw:
+ * `false`, never; `true`, possibly; a number `k`, only where its operand `k`
+ * is 0. It throws where it calls a helper of `_SYS` that can throw
+ * (`HELPER_FAILURES` of `bigint-runtime.ts`; a number there names the
+ * position of the divisor among the operands of the helper, which must be
+ * an operand `$k` of the operation), calls another helper, or holds a
+ * JavaScript operator that throws on `bigint` values (`/`, `%` and `**` at
+ * a zero divisor or a negative exponent). An element read (`[`) gives
+ * `undefined` out of range, on which the next `bigint` operator throws: it
+ * can fail too. Every other operator of the mode (`+`, `-`, `*`, a
+ * comparison, `&&`, `&`) cannot throw on `bigint` operands below the
+ * engine's BigInt size limit (V8: about 2^30 bits), past which every
+ * operation throws a `RangeError` (a known limitation of
+ * `docs/COMPILATION-MODEL.md`).
+ */
+function bigintFailure(s: {
+  text: string;
+  helpers: readonly string[];
+}): boolean | number {
+  if (s.helpers.length > 0 || /[[/%]|\*\*/.test(s.text)) return true;
+  let at: false | number = false;
+  for (const call of s.text.split('_SYS.').slice(1)) {
+    const m = /^(\w+)(?:\.\w+)?\(([^()]*)\)/.exec(call);
+    const f =
+      m === null
+        ? true
+        : (HELPER_FAILURES as Record<string, boolean | number | undefined>)[
+            m[1]
+          ];
+    if (f === false) continue;
+    if (f === undefined || f === true || at !== false) return true;
+    const operand = /^\$(\d)$/.exec(m![2].split(',')[f]?.trim() ?? '');
+    if (operand === null) return true;
+    at = Number(operand[1]);
+  }
+  return at;
+}
+
+const BIGINT_ROWS = new WeakMap<
+  readonly OperatorRow[],
+  readonly OperatorRow[]
+>();
+
+/**
+ * The rows `rows` with the effects of their operations in the bigint mode,
+ * for the passes (README, "The `bigint` mode"): the effect of a row is the
+ * larger of its own and of each spelling of its operations in `JS_BIGINT`
+ * that can throw (`bigintFailure()`), `may-fail`. An operation that can
+ * throw only at a zero divisor is in `failsAtZero`: `pure` where its divisor
+ * is a constant other than 0 (`Mod(k, 3)`). In the other modes the same
+ * operations give `NaN` where they fail here, and are `pure`.
+ */
+export function bigintRows(
+  rows: readonly OperatorRow[]
+): readonly OperatorRow[] {
+  const known = BIGINT_ROWS.get(rows);
+  if (known !== undefined) return known;
+  const result = rows.map((row): OperatorRow => {
+    if (row.effect === 'effectful') return row;
+    let fails = false;
+    const atZero: Record<string, number> = {};
+    for (const [, , op] of row.signatures) {
+      const s = spellingOf(JS_BIGINT, op);
+      if (s === undefined) continue;
+      const f = bigintFailure(s);
+      if (f === false) continue;
+      fails = true;
+      if (typeof f === 'number' && row.effect === 'pure') atZero[op] = f;
+    }
+    if (!fails || row.effect === 'may-fail') return row;
+    return {
+      ...row,
+      effect: 'may-fail',
+      ...(Object.keys(atZero).length > 0 ? { failsAtZero: atZero } : {}),
+    };
+  });
+  BIGINT_ROWS.set(rows, result);
+  return result;
+}
+
+/** The function of the spelling of each operation that `bigintFold()`
+ *  computes, by its name. */
+const BIGINT_FOLDS = new Map<string, ((...args: unknown[]) => unknown) | null>();
+
+/**
+ * The value of the operation `op` of the bigint mode on the constants
+ * `args`, computed exactly by its spelling in `JS_BIGINT` and the helpers of
+ * the mode, never by a double: an integer (a `number` where it is a safe
+ * integer, else a `bigint`) or a boolean. `undefined` where the spelling
+ * reads an element or calls a helper of the code, where an operand is not an
+ * integer or a boolean, or where the spelling throws: such an operation is
+ * not folded, and throws where the program evaluates it.
+ */
+export function bigintFold(
+  op: string,
+  args: readonly Constant[]
+): number | bigint | boolean | undefined {
+  let f = BIGINT_FOLDS.get(op);
+  if (f === undefined) {
+    const s = spellingOf(JS_BIGINT, op);
+    f =
+      s === undefined || s.helpers.length > 0 || s.text.includes('[')
+        ? null
+        : (new Function(
+            '_SYS',
+            '$',
+            `return ${s.text.replace(/\$(\d)/g, '$[$1]')};`
+          ).bind(undefined, BIGINT_HELPERS) as (...a: unknown[]) => unknown);
+    BIGINT_FOLDS.set(op, f);
+  }
+  if (f === null) return undefined;
+  const operands: (bigint | boolean)[] = [];
+  for (const a of args) {
+    if (typeof a === 'number' && Number.isSafeInteger(a))
+      operands.push(BigInt(a));
+    else if (typeof a === 'bigint' || typeof a === 'boolean') operands.push(a);
+    else return undefined;
+  }
+  let value: unknown;
+  try {
+    value = f(operands);
+  } catch {
+    return undefined;
+  }
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'bigint') return undefined;
+  return value >= -Number.MAX_SAFE_INTEGER && value <= Number.MAX_SAFE_INTEGER
+    ? Number(value)
+    : value;
+}
 
 export type JavaScriptResult = {
   /** The value of a call: an expression of the inputs object `_`, or for

@@ -35,6 +35,8 @@ import {
   type PassOptions,
 } from './passes.js';
 import {
+  bigintFold,
+  bigintRows,
   JS,
   JS_BIGINT,
   printJavaScript,
@@ -1255,9 +1257,11 @@ export function sliceProgram(
     if (checks) verify(p, rows);
   }
   const passes = options.passes === false ? {} : (options.passes ?? ALL_PASSES);
-  // The passes that the bigint mode (README, "The `bigint` mode") and the
-  // interval mode (README, "The interval mode", and "Effects" for
-  // `listLoops`) turn off.
+  // The passes that the interval mode (README, "The interval mode", and
+  // "Effects" for `listLoops`) turns off. The bigint mode runs them with
+  // the effects of its operations, which throw where the other modes give
+  // NaN (`bigintRows()`), folds exactly, and is the only mode that runs
+  // `loopReads` (README, "The `bigint` mode").
   runPasses(
     p,
     {
@@ -1271,13 +1275,13 @@ export function sliceProgram(
         (options.storage?.length ?? 0) === 0,
       shaderIndices: options.target === 'glsl' && passes.fold === true,
       shaderRecurrences: options.target === 'glsl',
-      fuseLoops: passes.fuseLoops && !interval && !bigint,
+      fuseLoops: passes.fuseLoops && !interval,
       ...(bigint
-        ? { fold: false, hoist: false, inline: false, invariants: false }
-        : {}),
-      // A build read where it is: JavaScript, not the bigint and interval
-      // modes (README, "Lists", where a view is a list).
-      ...(options.target !== 'javascript' || bigint || interval
+        ? { bigint: true, foldWith: bigintFold }
+        : { loopReads: false }),
+      // A build read where it is: JavaScript, not the interval mode
+      // (README, "Lists", where a view is a list).
+      ...(options.target !== 'javascript' || interval
         ? { forward: false }
         : {}),
       ...(interval
@@ -1300,7 +1304,7 @@ export function sliceProgram(
         ? { listLoops: false }
         : {}),
     },
-    rows
+    bigint ? bigintRows(rows) : rows
   );
   // A function that no call reaches from the entry (each of its calls is a
   // copy, the pass `inline`) leaves the program: no call passes it a list in

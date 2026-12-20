@@ -211,6 +211,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
+  size limit (V8: about 2^30 bits). Every operation there throws a
+  `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to
+  throw: one that a pass computes before its guard, or out of a loop that
+  runs no pass, throws where the code with no pass gives a value. With
+  `If(m > 0, n * n, 0)` at `m = 0` and an `n` of more than 2^29 bits, the
+  product that `hoist` computes before the test throws; the interpreter
+  gives `0`. Not run: it follows from the size limit of the engine.
 - `javascript` (crafted): a float literal and an integer literal of the same
   value of 2^53 or more in one function are one constant, an integer. With
   `function f(n: integer) { let a = 1.0e17; let b = 100000000000000000; a = a * n; b = b + n; (a % 7, b) }`,
@@ -4459,7 +4467,11 @@ expressions it does not trust limits its inputs.
 **Constant folding.** A closed node on the lane is the exact value of
 `evaluate()`: `Mod(2^60 + 1, 10)` compiles to `7n`, and no rounding occurs.
 A closed node whose value is not an integer (`(−1)!`, `Mod(5, 0)`) is
-lowered as written, so its helper throws the pole where it is evaluated.
+lowered as written, so its helper throws the pole where it is evaluated. The
+optimization passes fold exactly too, with the helpers of the mode, and leave
+an operation that would throw where the program evaluates it; no pass
+evaluates an operation that can throw before its guard, in a loop that runs no
+pass, or before another operation that can throw.
 
 **The batch runners refuse the mode.** `broadcast()` and `broadcastAsync()`
 call the code for each element and write `Float64Array` outputs, which

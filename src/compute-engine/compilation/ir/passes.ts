@@ -136,6 +136,24 @@ export type PassOptions = {
   /** Combine independent reductions with identical bounds. */
   fuseLoops?: boolean;
   dce?: boolean;
+  /** The value of an operation on constants for `fold`, in place of the
+   *  `fold` of its row (the bigint mode: `bigintFold()` of `print-js.ts`,
+   *  exact). */
+  foldWith?: (op: string, args: readonly Constant[]) => Constant | undefined;
+  /** The bigint mode, where an operation that fails gives a value (the pole
+   *  `NaN` or `Infinity`, or a `RangeError`), so that two failures in
+   *  another order give another value (README, "The `bigint` mode"):
+   *  `invariants` moves an instruction that can fail only when no
+   *  instruction that can fail stays before it; `cse` merges an operation
+   *  that can fail with an equal visible one, which failed if it would;
+   *  `filters` counts the elements of a filter whose body can fail in a
+   *  loop at its place, and fuses it with the loop that reduces its list
+   *  where only pure instructions are between them and in that loop. */
+  bigint?: boolean;
+  /** `loopReads`: an `at` at an index that the bounds of its loop prove in
+   *  range is an `elem` (the bigint mode only: `sliceProgram()` turns it off
+   *  in the others). */
+  loopReads?: boolean;
 };
 
 export const ALL_PASSES: PassOptions = Object.freeze({
@@ -148,6 +166,7 @@ export const ALL_PASSES: PassOptions = Object.freeze({
   forward: true,
   fuseLoops: true,
   dce: true,
+  loopReads: true,
 });
 
 /** The most instructions of a body that `inline` copies (arms included),
@@ -241,7 +260,8 @@ export function runPasses(
     let changed = false;
     const lists = options.fold === 'lists';
     if (options.fold)
-      changed = run('fold', (q, r) => fold(q, r, lists)) || changed;
+      changed =
+        run('fold', (q, r) => fold(q, r, lists, options.foldWith)) || changed;
     if (options.hoist) changed = run('hoist', hoist) || changed;
     if (options.strength) changed = run('strength', strength) || changed;
     const where = options.inline;
@@ -249,7 +269,9 @@ export function runPasses(
     if (where)
       changed =
         run('inline', (q, r) => inline(q, r, where, budget, short)) || changed;
-    if (options.cse) changed = run('cse', cse) || changed;
+    if (options.loopReads) changed = run('loop reads', loopReads) || changed;
+    if (options.cse)
+      changed = run('cse', (q, r) => cse(q, r, options.bigint)) || changed;
     if (options.invariants)
       changed =
         run('invariants', (q, r) =>
@@ -257,7 +279,8 @@ export function runPasses(
             q,
             r,
             options.listLoops !== false,
-            options.idleInfiniteIntegrals === true
+            options.idleInfiniteIntegrals === true,
+            options.bigint
           )
         ) || changed;
     // Let invariant lists leave an enclosing loop before a varying
@@ -276,7 +299,10 @@ export function runPasses(
         run('forward', (q, r) => forward(q, r, undefined, budget)) || changed;
     if (gatherMaps)
       changed = run('fuse gather maps', fuseGatherMaps) || changed;
-    if (options.forward) changed = run('filters', filters) || changed;
+    if (options.forward)
+      changed =
+        run('filters', (q, r) => filters(q, r, false, options.bigint)) ||
+        changed;
     if (options.forward)
       changed = run('constant sums', constantSums) || changed;
     if (options.fuseLoops) changed = run('fuse loops', fuseLoops) || changed;
@@ -671,7 +697,8 @@ function zeros(
 const fold = (
   p: Program,
   rows: readonly OperatorRow[],
-  lists = false
+  lists = false,
+  foldWith?: PassOptions['foldWith']
 ): ReturnType<Pass> => {
   const fx = effects(p, rows);
   const defs = new Map<V, Instr>();
@@ -742,7 +769,10 @@ const fold = (
       i.args.every((a) => constants.has(a))
     ) {
       const args = i.args.map((a) => constants.get(a)!);
-      const value = foldOf(rows, i.op)?.(...args);
+      const value =
+        foldWith === undefined
+          ? foldOf(rows, i.op)?.(...args)
+          : foldWith(i.op, args);
       if (value !== undefined)
         return [
           {
@@ -959,7 +989,13 @@ function identityOperand(
 /** The most instructions of an instruction with regions that `cse` keys. */
 const KEYED_SIZE = 1000;
 
-const cse: Pass = (p, rows) => {
+/** With `failing` (the bigint mode), an operation that can fail is merged
+ *  too: the visible one failed if it would. */
+const cse = (
+  p: Program,
+  rows: readonly OperatorRow[],
+  failing = false
+): ReturnType<Pass> => {
   const fx = effects(p, rows);
   // A list of number literals is keyed by its array of numbers, which the
   // lowering shares between two lists of the same numbers
@@ -991,7 +1027,11 @@ const cse: Pass = (p, rows) => {
         ? `c ${i.fn} ${i.args.join(',')}`
         : undefined;
     if (regionsOf(i).length > 0) return regionKey(i, resolve);
-    if (!fx.mergeable(i)) return undefined;
+    if (
+      !fx.mergeable(i) &&
+      !(failing && i.k === 'op' && fx.of(i) === 'may-fail')
+    )
+      return undefined;
     if (i.k === 'const') return literalKey(i.value);
     if (i.k === 'numbers') return numbersKey(i);
     // The same integer leaf can belong to two distinct tree aliases.
@@ -1211,6 +1251,120 @@ const inline = (
   });
 };
 
+/**
+ * The pass `loopReads` (the bigint mode, README, "The `bigint` mode"): an
+ * `at` of a list in the body of a loop, a build or a filter, at the index of
+ * that region plus a constant, whose every value is in the list by the bounds
+ * of the region, is an `elem` at its index from 0. `L[i]` of
+ * `for i in 1..length(L)` then reads `L[k_i]`, the number that counts the
+ * passes, with no `bigint` and no call of `bat` at each pass. The bounds of
+ * the index `k` are its first value, a constant, and its last value: a
+ * constant, or `n − 1` of a count `n`, which is `b − a + 1` for the count of
+ * `Range(a, b)` of a constant `a` (`rangecount(a, b, 1)`). The read at
+ * `k + c` (`c` the sum of the constants that a chain of `add.int` and
+ * `sub.int` adds to `k`) of a list of the length `m` is in range when `1 ≤ first + c` and
+ * `last + c ≤ m`, both constants or `last + c` at most `m` itself.
+ */
+const loopReads: Pass = (p) => {
+  const { def } = useIndex(p);
+  const constant = (v: V): number | undefined => {
+    const d = def.get(v);
+    const x = d?.k === 'const' ? d.value.value : undefined;
+    return typeof x === 'number' && Number.isSafeInteger(x)
+      ? x
+      : typeof x === 'bigint' &&
+          x >= BigInt(Number.MIN_SAFE_INTEGER) &&
+          x <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(x)
+        : undefined;
+  };
+  /** A bound: a constant, or the value `v` plus the constant `d`. */
+  type Bound = number | { v: V; d: number };
+  const shift = (b: Bound, c: number): Bound =>
+    typeof b === 'number' ? b + c : { v: b.v, d: b.d + c };
+  /** The last index from 0 of a count `n`: `n − 1`. */
+  const last = (n: V): Bound => {
+    const c = constant(n);
+    if (c !== undefined) return c - 1;
+    const d = def.get(n);
+    if (d?.k === 'op' && d.op === 'rangecount' && constant(d.args[2]) === 1) {
+      const a = constant(d.args[0]);
+      if (a !== undefined) return { v: d.args[1], d: -a };
+    }
+    return { v: n, d: -1 };
+  };
+  // The first and the last value of each index of a region.
+  const ranges = new Map<V, { lo: number; hi: Bound }>();
+  const walk = (r: Region): void =>
+    r.body.forEach((i) => {
+      if (i.k === 'loop' && i.window === undefined) {
+        const lo = constant(i.lo);
+        const hi = constant(i.hi);
+        const d = def.get(i.hi);
+        const end =
+          hi !== undefined
+            ? hi
+            : d?.k === 'op' && d.op === 'sub.int' && constant(d.args[1]) === 1
+              ? last(d.args[0])
+              : undefined;
+        if (lo !== undefined && end !== undefined)
+          ranges.set(i.body.params[0], { lo, hi: end });
+      }
+      if (i.k === 'region' && (i.op === 'build' || i.op === 'filter'))
+        ranges.set(i.regions[0].params[0], { lo: 0, hi: last(i.args[0]) });
+      regionsOf(i).forEach(walk);
+    });
+  p.functions.forEach((f) => walk(f.body));
+  if (ranges.size === 0) return { changed: false, resolve: (v) => v };
+  return rewrite(p, (i) => {
+    if (i.k !== 'op' || i.op !== 'at') return undefined;
+    const [list, x] = i.args;
+    // The index as an index of a region plus a constant, through a chain of
+    // `add.int` and `sub.int` of constants (`(2 + k) − 1` of a build over
+    // `Range(2, …)`).
+    const offset = (y: V, depth: number): [V, number] | undefined => {
+      if (ranges.has(y)) return [y, 0];
+      const d = def.get(y);
+      if (depth === 0 || d?.k !== 'op') return undefined;
+      const [a, b] = d.args;
+      const [ca, cb] = [constant(a), constant(b)];
+      const via = (z: V, c: number): [V, number] | undefined => {
+        const r = offset(z, depth - 1);
+        return r === undefined ? undefined : [r[0], r[1] + c];
+      };
+      if (d.op === 'add.int' && cb !== undefined) return via(a, cb);
+      if (d.op === 'add.int' && ca !== undefined) return via(b, ca);
+      if (d.op === 'sub.int' && cb !== undefined) return via(a, -cb);
+      return undefined;
+    };
+    const found = offset(x, 4);
+    if (found === undefined) return undefined;
+    const [k, c] = found;
+    const range = ranges.get(k)!;
+    const m = p.types[list].shape[0];
+    if (m === undefined || range.lo + c < 1) return undefined;
+    const hi = shift(range.hi, c);
+    const within =
+      typeof hi === 'number'
+        ? typeof m === 'number' && hi <= m
+        : typeof m !== 'number' && hi.v === m.v && hi.d <= 0;
+    if (!within) return undefined;
+    const out: Instr[] = [];
+    let j = k;
+    if (c !== 1) {
+      j = fresh(p, scalarType('integer'));
+      out.push({
+        k: 'op',
+        out: j,
+        op: 'add.int',
+        args: [k, integer(p, c - 1, out)],
+      });
+    }
+    out.push({ k: 'op', out: i.out, op: 'elem', args: [list, j] });
+    return out;
+  });
+};
+
 /** The checks of lengths that `guard()` made. */
 const guards = new WeakSet<Instr>();
 
@@ -1253,8 +1407,9 @@ function guard(p: Program, x: Instr, passes: V): Instr {
  *   mode makes it throw (`_IA.rangeCount()`, `_IA.number()`);
  * - one that can fail, or a call that is not effectful and not on a cycle
  *   of calls, out of a loop that runs a pass and is not a `Loop`, before
- *   the first effectful instruction of the body: it failed in the first
- *   pass if it fails before the loop;
+ *   the first effectful instruction of the body (with `ordered`, the bigint
+ *   mode, before the first one that can fail): it failed in the first pass
+ *   if it fails before the loop;
  * - out of a loop that can run no pass, a build with a pure body over the
  *   elements of a list that exists, and with `listLoops` a loop over them:
  *   each runs once, no longer than the list took to make (not where it
@@ -1270,7 +1425,8 @@ const invariants = (
   p: Program,
   rows: readonly OperatorRow[],
   listLoops: boolean,
-  idleInfiniteIntegrals = false
+  idleInfiniteIntegrals = false,
+  ordered = false
 ): ReturnType<Pass> => {
   const fx = effects(p, rows);
   const cyclic = recursiveFunctions(p.functions);
@@ -1429,7 +1585,9 @@ const invariants = (
       else {
         kept.push(x);
         outsOf(x).forEach((o) => variant.add(o));
-        if (e === 'effectful') effect = true;
+        // With `ordered` (the bigint mode), an instruction that can fail
+        // stays before the next one too.
+        if (e === 'effectful' || (ordered && e !== 'pure')) effect = true;
       }
     }
     if (moved.length > 0) {
@@ -3105,7 +3263,8 @@ function absentConstant(t: IRType): Literal | undefined {
 const filters = (
   p: Program,
   rows: readonly OperatorRow[],
-  staticOnly = false
+  staticOnly = false,
+  failing = false
 ): ReturnType<Pass> => {
   const fx = effects(p, rows);
   const bounded = boundedLengths(p);
@@ -3239,11 +3398,16 @@ const filters = (
     const { region } = site;
     if (x.k !== 'region' || x.op !== 'filter' || x.outs.length !== 2) continue;
     const [body] = x.regions;
+    // With `failing` (the bigint mode), a body that can fail: the count of
+    // its elements runs it at its place, as many times and in the same
+    // order, and so does a reduction that only pure instructions follow.
+    const whole = body.body.every(total);
     if (
       x.regions.length !== 1 ||
       body.params.length !== 1 ||
       body.yields.length !== 2 ||
-      !body.body.every(total)
+      (!whole &&
+        !(failing && body.body.every((y) => fx.of(y) !== 'effectful')))
     )
       continue;
     const [count, list] = x.outs;
@@ -3277,6 +3441,7 @@ const filters = (
             constants.get(read.i.args[1]) === 0)));
     if (
       !staticOnly &&
+      whole &&
       first &&
       !yielded &&
       counts.every(positive) &&
@@ -3392,7 +3557,8 @@ const filters = (
       continue;
     const [l, ...ifs] = between(read, site);
     if (!staticOnly && l?.k === 'region') {
-      if (ifs.every((y) => y.k === 'if')) imageFilter(x, region, l, read.i);
+      if (whole && ifs.every((y) => y.k === 'if'))
+        imageFilter(x, region, l, read.i);
       continue;
     }
     if (
@@ -3408,7 +3574,9 @@ const filters = (
       uses.get(read.i.args[1]) !== 1 ||
       constants.get(l.lo) !== 0 ||
       uses.get(l.hi) !== 1 ||
-      !l.body.body.every(total) ||
+      // The read of the list, which the element replaces (in the bigint
+      // mode an `elem` can fail, `bigintRows()`).
+      !l.body.body.every((y) => (failing && y === read.i) || total(y)) ||
       l.body.body.some((y) => mentions(y, count)) ||
       // The loop gives the count: its initial values, its yields and its
       // operands other than its last index do not read it.
@@ -3427,6 +3595,11 @@ const filters = (
     )
       continue;
     const [from, to] = [region.body.indexOf(x), region.body.indexOf(l)];
+    if (
+      !whole &&
+      region.body.slice(from + 1, to).some((y) => fx.of(y) !== 'pure')
+    )
+      continue;
     // Fusing Min and Max leaves their shared empty-list test between
     // the filter and the loop. The loop produces the count, so move that
     // test after it only if nothing up to and including the loop reads it.

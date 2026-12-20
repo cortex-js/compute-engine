@@ -96,6 +96,12 @@ export type OperatorRow = {
   readonly signatures: readonly Signature[];
   readonly threads: boolean;
   readonly effect: Effect;
+  /** The operations of the row, by name, that can fail only where one
+   *  operand is 0 (a divisor), with the index of that operand: such an
+   *  operation is `pure` where the operand is a constant other than 0
+   *  (`ownEffect()` of `effects.ts`). The rows of the `bigint` mode only
+   *  (`bigintRows()` of `print-js.ts`). */
+  readonly failsAtZero?: Readonly<Record<string, number>>;
   /** The value of the operation on numbers. */
   readonly fold?: (...args: any[]) => number | boolean;
   /** When the operand `index` is the constant `value`, the operation is

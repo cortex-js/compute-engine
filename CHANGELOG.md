@@ -65,6 +65,20 @@
   quotient such as `4(n/2)^2` is exact, and a comprehension over two ranges
   and a tuple of integers and booleans compile.
 
+- **The `bigint` compile mode runs the optimization passes.** The mode had
+  turned off the passes that move or fold code, because an operation that
+  throws in the mode (`Mod(n, m)` at `m = 0`, `n!` of a negative `n`, a list
+  read out of range) was treated as one that cannot fail. Such an operation
+  now keeps its place: no pass evaluates it before its guard, in a loop that
+  runs no pass, or before another operation that can throw, and the passes
+  fold constants exactly. Values and errors do not change. A filter or a map
+  read by a sum, an `All` or an `Any` builds no list, a loop-invariant
+  operation is computed once, and `L[i]` in a loop over the indices of `L`
+  reads the element directly. For 10^6 passes: a filter then a sum 33 ms to
+  18 ms, a map then a sum 39 ms to 12 ms, `All` over 10^6 divisors 44 ms to
+  18 ms, a loop that reads `L[i]` 23 ms to 15 ms, and a sum with a
+  loop-invariant factor 18 ms to 12 ms.
+
 ### Resolved Issues
 
 - **A local variable can share a name with a captured variable** (CE-3605). If a
