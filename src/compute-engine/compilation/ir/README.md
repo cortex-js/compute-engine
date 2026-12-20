@@ -979,7 +979,8 @@ channels differ by at most 1e-6 as achromatic (the interpreter: 1e-9).
 
 ## The string lane
 
-The lane `string` holds a text, on JavaScript only (CE-1530, phase 1): a
+The lane `string` holds a text, on JavaScript only (CE-1530, phase 1; also in
+the bigint mode, "The `bigint` mode"): a
 JavaScript string, conditioned as the engine boxes a string (NFC, then a lone
 surrogate replaced with U+FFFD). It never widens: a value that is a string on
 one arm and a number on another declines. A string literal is a constant
@@ -1034,8 +1035,8 @@ helper, which throws a `RangeError` that names the operator (such rows are
 operand is text, is never evaluated at compile time (`isTextRow()` makes
 `facts().slice` false; `Equal` of numbers is evaluated): `N()` gives the decimal
 text of a number (`String(1/3)`), the interpreter its exact text. No pass has a
-case of its own for the lane. Declined: a string on GLSL, in the interval mode
-and in the bigint mode; a string of a `vars` name; `String` of another number
+case of its own for the lane. Declined: a string on GLSL and in the interval
+mode; a string of a `vars` name; `String` of another number
 (the interpreter keeps an exact value that is not an integer and writes it as a
 fraction or a radical: `String(t/1000)` is `2/125` at `t = 16`), of a boolean or
 of a list; a function as the replacement of `StringReplace`; a `RegExp` that is
@@ -1415,8 +1416,8 @@ empty build for a field of length zero.
 `mode: 'bigint'` (JavaScript only) computes every integer as a JavaScript
 `bigint`, so a program of integers is exact at any size: `Mod(n, 10)` at
 `n = 2^60 + 1` is `7n`. It is not a lane of the IR. The lowering takes, for each
-row, a signature whose result is an integer, a boolean or an element
-(`signatureOf()`), and the printer is a second `Syntax` (`JS_BIGINT` of
+row, a signature whose result is an integer, a boolean, a string or an
+element (`signatureOf()`), and the printer is a second `Syntax` (`JS_BIGINT` of
 `print-js.ts`) in which an integer literal is `5n` and each operation it spells
 is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `_SYS`): `Add`, `Subtract`, `Negate`, `Multiply`, `Abs` (`babs`), `Mod`
@@ -1440,12 +1441,13 @@ the mode is NaN, and `isnan` has no spelling there),
 `Max`, `Min` and `Mean` of a list, `Find`, `Loop`, a list local that its block
 writes in place or whole ("Lists"), user functions with integer
 parameters (declared, as `(integer) -> integer`, or of no declared type), and a
-root function literal with integer parameters. A
+root function literal with integer parameters, and the operators of the
+string lane (below). A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
 a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as
 written, so its helper throws the pole where it is evaluated.
 
-Every value is an integer or a boolean, also a loop index, a list index and a
+Every number is an integer, also a loop index, a list index and a
 length, and the code converts with `Number()` where JavaScript reads a number
 (an element at an index, `$0[Number($1)]`, the length of a build) and with
 `BigInt()` where it gives one (the length of an array, `BigInt(L.length)`). A
@@ -1496,6 +1498,36 @@ through a chain of `+` and `−` of constants (`J[k − 1]` of `k` in
 `L[i]` of `for i in 1..length(L)` then reads `L[k_i]`, the number that counts
 the passes, with no `bigint` and no call of `bat`. Another read keeps `bat`: no
 check before the loop is written.
+
+The string lane is the one of JavaScript ("The string lane"), with the same
+rows, regions and helpers, and the lowering of a user function reads a text
+argument and a list of strings as there (`strings` of `functionLowering()`,
+where `javascript` stays false for the records and the other kinds that the
+mode declines). The spellings are `TEXT_BIGINT` and `TEXT_REGIONS_BIGINT` of
+`print-js-text.ts`, those of JavaScript except at a boundary with an integer:
+an integer that a helper gives (`text.length`, `text.compare`, `text.cmpu`,
+the indices of `text.ordering`, the code points of `text.scalars`, the count
+of a region) is converted with `BigInt()`, and one that a helper reads (a
+count, a width, an index of `text.elem` or `text.at`) with `Number()`, which
+is exact to 2^53 and beyond it a number out of every range that the helper
+reads, so the helper gives what it gives there (`undefined` for `text.at`, a
+`RangeError` for a count). `text.num` (`String` of an integer, `stringOf()`
+reads every value of the integer lane, which is exact) is `_SYS.bstr`, the
+text of `numberToString()` of `numerics/strings.ts` of the integer as the
+engine holds it (a machine number in the safe range, else a `bigint`, which
+it writes with an exponent past five trailing zeros: `1e+30`).
+`IntegerString` is `_SYS.bintstr` and `_SYS.bintstrw`, every digit of the
+`bigint`. `NumberFrom` has a second signature of an integer result
+(`text.numfrom.int`, `text.numfromb.int`), which only the mode takes
+(`signatureOf()` refuses a real result there): `_SYS.bnumfrom` reads an
+integer numeral exactly (also with an exponent from 0: `"12e3"`), throws a
+`RangeError` for a numeral with a decimal point or a negative exponent (the
+interpreter's decimal), and the pole for `oo` and `NaN`;
+`_SYS.bnumfromb` reads a numeral of a base exactly. A helper of
+`text-runtime.ts` throws in the mode where it throws in the other modes, which
+the effect of its row states: `bigintFailure()` classes it as one that cannot
+fail. A discharge of a string (`text.isundef`, `text.present`) compiles, as on
+JavaScript: the absent string is `undefined`, not a pole.
 
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
@@ -1548,11 +1580,11 @@ signature such as `Sqrt` or `Hypot`), so also a rational literal read as a
 value (`1/2`, `If(n > 0, 1/2, n)`), a sum of quotients by constants that is
 not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
 `Sqrt(n)` other than under a rounding; `IsMissing`, `Coalesce` and
-`AssertPresent`, which read an absent value; `Factorial2`
+`AssertPresent` of a number, which read an absent value; `Factorial2`
 (`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
 value over the budget is `NaN`); a random frame, a draw and an integral; and
-the option `vars`. A decline of a node off the integer lane has the code
-`'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
+the option `vars`; a dictionary and a record. A decline of a real or a complex
+node has the code `'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
 `'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
 
 A value that might not be an integer compiles with a check at run time, which

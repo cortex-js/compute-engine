@@ -65,6 +65,19 @@
   quotient such as `4(n/2)^2` is exact, and a comprehension over two ranges
   and a tuple of integers and booleans compile.
 
+- **The `bigint` compile mode compiles programs that use strings.** The
+  string operators that compile to JavaScript, except `ColorToString`, now
+  compile in the mode too. `twoFer(name) = "One for {name}, one for me."` and
+  `map(n => integerString(n, 2), [5, 50, 9000])` ran on the interpreter before;
+  64 of the 154 programs of the Epsil corpus compile in the mode, up from 52.
+  An integer that a
+  string operator gives is a `bigint` (`length(s)`, `numberFrom(s)`), and
+  `numberFrom("123456789012345678901234567890")` is that integer exactly.
+  `String(n)` writes the text that `evaluate()` writes, also beyond 2^53:
+  `String(n^2)` at `n = 10^15` is `"1e+30"`, and `String(n^2 + 1)` writes all
+  31 digits. `numberFrom` of a numeral with a decimal point, such as `"1.5"`,
+  throws a `RangeError` in the mode.
+
 - **The `bigint` compile mode runs the optimization passes.** The mode had
   turned off the passes that move or fold code, because an operation that
   throws in the mode (`Mod(n, m)` at `m = 0`, `n!` of a negative `n`, a list

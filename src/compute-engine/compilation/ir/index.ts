@@ -1349,7 +1349,7 @@ export function sliceProgram(
   }
   verify(p, rows);
   const lanes: Lane[] = bigint
-    ? ['integer', 'boolean']
+    ? ['integer', 'boolean', 'string']
     : interval
       ? ['real', 'integer', 'boolean']
       : [...profile.lanes];

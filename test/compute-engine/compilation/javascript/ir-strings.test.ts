@@ -4,7 +4,8 @@
  * on JavaScript, its input read as the engine boxes a string, and the text
  * operators, each against the interpreter on inputs with combining marks,
  * emoji, surrogate pairs and case mappings. Then the declines: other
- * targets, the bigint mode, a batch, and the operators of phase 2. Lists of
+ * targets, a batch, and the operators of phase 2 (the bigint mode compiles
+ * text: `ir-bigint-text.test.ts`). Lists of
  * strings and the reads of their elements (CE-1548, CE-1556) are in
  * `compile-ir-list-of-strings.test.ts`.
  */
@@ -265,7 +266,6 @@ describe('declines', () => {
   test.each([
     ['glsl', { to: 'glsl' }],
     ['interval-js', { to: 'interval-js' }],
-    ['the bigint mode', { mode: 'bigint' }],
   ])('a string on %s', (_, options) => {
     expect(cause(['At', 's', 1], options)).not.toBe('compiled');
     expect(cause(['Length', ['ToUpperCase', 's']], options)).not.toBe(

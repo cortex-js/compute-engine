@@ -696,3 +696,87 @@ describe('IR bigint passes: random programs with and with no pass', () => {
     expect(counts.locals).toBeGreaterThan(10);
   });
 });
+
+describe('IR bigint passes: text forms with and with no pass', () => {
+  // A text operator that can throw (a count out of range, a numeral that is
+  // not an integer, a base out of range) beside the operators of integers
+  // that can: the passes keep each in its place, so each form gives the
+  // same value or the same kind of throw with the passes and with none.
+  const s = (x: string) => ({ str: x });
+  const fn = (body: Json, k: string) => ['Function', body, k];
+  test.each<[string, Json]>([
+    [
+      'If(n > 0, StringRepeat("ab", n), "")',
+      ['If', ['Greater', 'n', 0], ['StringRepeat', s('ab'), 'n'], s('')],
+    ],
+    [
+      'String(Mod(n, m), "/", Length(StringRepeat("x", m)))',
+      [
+        'String',
+        ['Mod', 'n', 'm'],
+        s('/'),
+        ['Length', ['StringRepeat', s('x'), 'm']],
+      ],
+    ],
+    [
+      'm != 0 and String(n/m) == "2"',
+      [
+        'And',
+        ['NotEqual', 'm', 0],
+        ['Equal', ['String', ['Divide', 'n', 'm']], s('2')],
+      ],
+    ],
+    [
+      'the count of the digits 1 of IntegerString(n, 2)',
+      [
+        'Count',
+        ['Characters', ['IntegerString', 'n', 2]],
+        fn(['Equal', 'c', s('1')], 'c'),
+      ],
+    ],
+    [
+      'If(m > 1, NumberFrom(IntegerString(n, m), m), 0)',
+      [
+        'If',
+        ['Greater', 'm', 1],
+        ['NumberFrom', ['IntegerString', 'n', 'm'], 'm'],
+        0,
+      ],
+    ],
+    [
+      'Sum(NumberFrom(String(k)) * Mod(n, m), k = 1..3)',
+      [
+        'Sum',
+        ['Multiply', ['NumberFrom', ['String', 'k']], ['Mod', 'n', 'm']],
+        ['Limits', 'k', 1, 3],
+      ],
+    ],
+    [
+      'Map(k -> PadStart(String(k!), m), Range(j, 3))',
+      [
+        'Map',
+        fn(['PadStart', ['String', ['Factorial', 'k']], 'm'], 'k'),
+        ['Range', 'j', 3],
+      ],
+    ],
+  ])('%s', (_, json) => {
+    const expr = ce.box(json as never);
+    const optimized = compileSlice(expr, {
+      target: 'javascript',
+      mode: 'bigint',
+    }).run;
+    const plain = compileSlice(expr, {
+      target: 'javascript',
+      mode: 'bigint',
+      passes: false,
+    }).run;
+    const values: bigint[] = [0n, 1n, -1n, 2n, 3n, 37n, 2n ** 60n + 1n];
+    for (const n of values)
+      for (const m of values)
+        for (const j of [-1n, 1n]) {
+          const point = { n, m, j };
+          const [a, b] = [outcome(optimized, point), outcome(plain, point)];
+          expect([point, a]).toEqual([point, b]);
+        }
+  });
+});

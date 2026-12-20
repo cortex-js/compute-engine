@@ -68,6 +68,45 @@ export const TEXT = {
   ),
 };
 
+/**
+ * The spellings of the string lane in the bigint mode (`JS_BIGINT` of
+ * `print-js.ts`), where an integer is a `bigint`: those of `TEXT`, except at
+ * a boundary between text and an integer. An integer that a helper gives
+ * (a length, an order, a code point, an index of `Sort`) is converted with
+ * `BigInt()`; an integer that a helper reads as a count, a width or an
+ * index is converted with `Number()`, exact up to 2^53 and beyond it a
+ * number out of every range that the helper reads, which gives what it
+ * gives there (a throw, or `undefined` for `At`); `String` of an integer
+ * (`bstr`), `IntegerString` and `NumberFrom` (`bintstr`, `bnumfrom`) are
+ * helpers of `bigint-runtime.ts` that print and read every digit, as the
+ * interpreter does. The colours have no spelling: the mode declines them.
+ */
+export const TEXT_BIGINT = {
+  ...Object.fromEntries(
+    Object.entries(TEXT).filter(([op]) => op.startsWith('text.'))
+  ),
+  'text.length': 'BigInt(_SYS.tlength($0))',
+  'text.repeat': '_SYS.trepeat($0, Number($1))',
+  'text.padstart': `_SYS.padText($0, Number($1), ' ', true, 'PadStart')`,
+  'text.padstart.with': `_SYS.padText($0, Number($1), $2, true, 'PadStart')`,
+  'text.padend': `_SYS.padText($0, Number($1), ' ', false, 'PadEnd')`,
+  'text.padend.with': `_SYS.padText($0, Number($1), $2, false, 'PadEnd')`,
+  'text.replace.count': '_SYS.srep($0, $1, $2, Number($3))',
+  'text.rerep.count': '_SYS.rerep($0, $1, $2, Number($3))',
+  'text.compare': 'BigInt(_SYS.cmpc($0, $1))',
+  'text.num': '_SYS.bstr($0)',
+  'text.intstr10': '_SYS.bintstr($0, 10n)',
+  'text.intstr': '_SYS.bintstr($0, $1)',
+  'text.intstr.width': '_SYS.bintstrw($0, $1, $2)',
+  'text.numfrom.int': '_SYS.bnumfrom($0)',
+  'text.numfromb.int': '_SYS.bnumfromb($0, $1)',
+  'text.elem': '_SYS.tel($0, Number($1))',
+  'text.at': '_SYS.tat($0, Number($1))',
+  'text.cmpu': 'BigInt(_SYS.cmpu($0, $1))',
+  'text.ordering': '_SYS.tord($0, false).map(BigInt)',
+  'text.ordering.cp': '_SYS.tord($0, true).map(BigInt)',
+};
+
 /** The reads of a sum (`IRType.arms`; CE-2563): its value is the value of
  *  its arm, so the test of a kind is `typeof`, and the value as an arm or
  *  as the sum of the arms left is the value. */
@@ -141,4 +180,19 @@ export const TEXT_REGIONS: Record<string, RegionSpelling> = {
   'text.scalars': helperList('tscalars'),
   'text.split': helperList('tsplit'),
   'text.split.sep': helperList('tsplitsep'),
+};
+
+/** The region rows of the string lane in the bigint mode: their counts,
+ *  and the code points of `UnicodeScalars(s)`, are `bigint` values. */
+export const TEXT_REGIONS_BIGINT: Record<string, RegionSpelling> = {
+  'text.chars': helperList('tchars', (n) => `BigInt(${n})`),
+  'text.scalars': ({ outs: [c, out], args }) => ({
+    open: [
+      `const ${out} = _SYS.tscalars(${args.join(', ')}).map(BigInt);`,
+      `const ${c} = BigInt(${out}.length);`,
+    ],
+    close: () => [],
+  }),
+  'text.split':helperList('tsplit', (n) => `BigInt(${n})`),
+  'text.split.sep': helperList('tsplitsep', (n) => `BigInt(${n})`),
 };

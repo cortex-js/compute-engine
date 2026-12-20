@@ -35,17 +35,20 @@ function collect(dir: string): string[] {
 type Tree = string | Tree[];
 
 /** The value of compiled code: a `bigint` as its digits, a boolean as
- *  `True` or `False`. */
+ *  `True` or `False`, and a string in quotes, so that the string `"12"`
+ *  never equals the integer 12. */
 function tree(x: unknown): Tree {
   if (typeof x === 'bigint') return String(x);
   if (typeof x === 'boolean') return x ? 'True' : 'False';
+  if (typeof x === 'string') return `"${x}"`;
   if (Array.isArray(x)) return x.map(tree);
   return String(x);
 }
 
 /** The text of the engine (`([1, 2], True)`) as a tree: `[…]` and `(…)`
- *  keep their nesting and their arity; a scalar is its text with no
- *  whitespace and no quotes (`"True"` is `True`). */
+ *  keep their nesting and their arity; a string is its text, and another
+ *  scalar is its text with no whitespace and no quotes (`"True"` is
+ *  `True`). */
 function parsed(text: string): Tree {
   let i = 0;
   const value = (): Tree => {
@@ -69,6 +72,14 @@ function parsed(text: string): Tree {
           return items;
         } else throw new Error(`cannot read ${JSON.stringify(text)} at ${i}`);
       }
+    }
+    // A string: its text in quotes, which can hold a comma or a space.
+    if (text[i] === '"') {
+      const end = text.indexOf('"', i + 1);
+      if (end < 0) throw new Error(`cannot read ${JSON.stringify(text)} at ${i}`);
+      const s = text.slice(i, end + 1);
+      i = end + 1;
+      return s;
     }
     const start = i;
     while (i < text.length && !',)]'.includes(text[i])) i++;
@@ -186,16 +197,24 @@ describe('bigint mode: the Epsil corpus', () => {
     'euler/036-double-base-palindromes.epsil',
     'euler/048-self-powers.epsil',
     'euler/097-large-non-mersenne-prime.epsil',
+    'exercism/acronym.epsil',
     'exercism/all-your-base.epsil',
     'exercism/armstrong-numbers.epsil',
     'exercism/binary-search.epsil',
     'exercism/collatz-conjecture.epsil',
     'exercism/difference-of-squares.epsil',
     'exercism/grains.epsil',
+    'exercism/isogram.epsil',
+    'exercism/largest-series-product.epsil',
     'exercism/leap.epsil',
+    'exercism/luhn.epsil',
     'exercism/nth-prime.epsil',
+    'exercism/perfect-numbers.epsil',
     'exercism/prime-factors.epsil',
+    'exercism/raindrops.epsil',
+    'exercism/reverse-string.epsil',
     'exercism/sum-of-multiples.epsil',
+    'exercism/two-fer.epsil',
     'language/descending-range.epsil',
     'language/lazy-collection-in-tuple.epsil',
     'language/length-changes-later-static-types.epsil',
@@ -203,15 +222,19 @@ describe('bigint mode: the Epsil corpus', () => {
     'language/spread-of-lazy-collection.epsil',
     'rosetta/100-doors-by-squares.epsil',
     'rosetta/ackermann.epsil',
+    'rosetta/binary-digits.epsil',
     'rosetta/bubble-sort.epsil',
     'rosetta/digital-root.epsil',
     'rosetta/greatest-subsequential-sum.epsil',
     'rosetta/josephus.epsil',
     'rosetta/kaprekar-numbers.epsil',
+    'rosetta/tokenize-string.epsil',
     'rosetta/vector-products.epsil',
     'translated/even-squares.epsil',
     'translated/filter-with-function.epsil',
     'translated/in-function.epsil',
+    'translated/long-words-count.epsil',
+    'translated/long-words.epsil',
     'translated/max-by-hand.epsil',
     'translated/running-total.epsil',
     'translated/spread-append.epsil',

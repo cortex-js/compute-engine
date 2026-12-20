@@ -41,6 +41,7 @@ import {
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
 import { BIGINT_HELPERS, HELPER_FAILURES } from '../bigint-runtime.js';
+import { TEXT_HELPERS } from '../text-runtime.js';
 import {
   createSysRuntime,
   engineRuntimeSource,
@@ -112,7 +113,14 @@ import {
   type RegionSpelling,
   type Syntax,
 } from './print.js';
-import { helperList, SUMS, TEXT, TEXT_REGIONS } from './print-js-text.js';
+import {
+  helperList,
+  SUMS,
+  TEXT,
+  TEXT_BIGINT,
+  TEXT_REGIONS,
+  TEXT_REGIONS_BIGINT,
+} from './print-js-text.js';
 import { arrayEntryCheck } from './lower-arrays.js';
 import { staleArrays } from '../../boxed-expression/boxed-array.js';
 
@@ -1187,9 +1195,13 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'rangestep': '($1 >= $0 ? 1n : -1n)',
     // The length of a list that is not built (the pass `forward`).
     'listlen': JS.ops.listlen,
+    // The string lane, with a `bigint` at each boundary with an integer.
+    ...TEXT_BIGINT,
+    'text.present': JS.ops['text.present'],
   },
   regions: {
     ...builds((out) => `BigInt(${out}.length)`, true),
+    ...TEXT_REGIONS_BIGINT,
     'int.digits': helperList('blist.digits', bigint),
     'int.digits.width': helperList('blist.digits', bigint),
     'int.divisors': helperList('blist.divisors', bigint),
@@ -1228,7 +1240,11 @@ export const JS_BIGINT: Syntax = deepFreeze({
  * JavaScript operator that throws on `bigint` values (`/`, `%` and `**` at
  * a zero divisor or a negative exponent). An element read (`[`) gives
  * `undefined` out of range, on which the next `bigint` operator throws: it
- * can fail too. Every other operator of the mode (`+`, `-`, `*`, a
+ * can fail too. A helper of the string lane (`TEXT_HELPERS` of
+ * `text-runtime.ts`) throws where it throws in the other modes, which the
+ * effect of its row states, so it adds nothing; an operand of a helper can
+ * be `Number($k)` or `BigInt($k)`, which do not throw on an integer. Every
+ * other operator of the mode (`+`, `-`, `*`, a
  * comparison, `&&`, `&`) cannot throw on `bigint` operands below the
  * engine's BigInt size limit (V8: about 2^30 bits), past which every
  * operation throws a `RangeError` (a known limitation of
@@ -1241,13 +1257,17 @@ function bigintFailure(s: {
   if (s.helpers.length > 0 || /[[/%]|\*\*/.test(s.text)) return true;
   let at: false | number = false;
   for (const call of s.text.split('_SYS.').slice(1)) {
-    const m = /^(\w+)(?:\.\w+)?\(([^()]*)\)/.exec(call);
+    const m = /^(\w+)(?:\.\w+)?\(((?:[^()]|(?:Number|BigInt)\(\$\d\))*)\)/.exec(
+      call
+    );
     const f =
       m === null
         ? true
-        : (HELPER_FAILURES as Record<string, boolean | number | undefined>)[
-            m[1]
-          ];
+        : Object.hasOwn(TEXT_HELPERS, m[1])
+          ? false
+          : (HELPER_FAILURES as Record<string, boolean | number | undefined>)[
+              m[1]
+            ];
     if (f === false) continue;
     if (f === undefined || f === true || at !== false) return true;
     const operand = /^\$(\d)$/.exec(m![2].split(',')[f]?.trim() ?? '');

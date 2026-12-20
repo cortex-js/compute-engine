@@ -984,12 +984,13 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // CE-3398): an operand for which the interpreter gives an error value or
   // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
   // gives a double, where the interpreter keeps an exact integer or decimal
-  // (the precision of the target).
+  // (the precision of the target); in the bigint mode, whose signatures give
+  // no real, the exact integer of an integer numeral (`bnumfrom`).
   row('IntegerString', 1,         [[[R], S, 'text.intstr10']],   { ...list, effect: 'may-fail' }),
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
   row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   1,          [[[S], R, 'text.numfrom']],    { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   1,          [[[S], R, 'text.numfrom'], [[S], I, 'text.numfrom.int']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb'], [[S, R], I, 'text.numfromb.int']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
   // The text of a number operand of `String` (CE-2080, `stringOf()` of

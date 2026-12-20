@@ -791,10 +791,7 @@ with a priority by how often each occurs. Example: with `n: integer`,
 that #503 needs these shapes, else drop as declines.
 
 - **CE-715.3** (high) Integer-typed heads that the mode does not spell
-  (`NthPrime`), and every string head, `String` included: the
-  interpreter prints `String(n^2)` at `n = 10^15` as `"1e+30"`, and the
-  JavaScript `String` of a `bigint` prints all the digits, so `String` needs a
-  helper that prints as the interpreter does.
+  (`NthPrime`).
 - **CE-715.4** (low) A binding typed `integer | infinity` as a lane input.
 - **CE-715.5** (medium) A `bigint` output form for `broadcast()`,
   `broadcastAsync()` and the stored batch loaders.

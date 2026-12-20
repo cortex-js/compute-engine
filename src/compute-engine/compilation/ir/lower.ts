@@ -2708,7 +2708,7 @@ function lowerOnce(
     // a constant length the element (`text.elem`), else `text.at`, whose
     // `undefined` out of range only a discharge or the result reads
     // (`stringListRefusal()` of `index.ts`).
-    if (flat && t.lane === 'string' && options.javascript && !bigint) {
+    if (flat && t.lane === 'string' && options.javascript) {
       const j = elementIndex(n, k);
       return j === undefined
         ? apply(e, ofOp('text.at'), [l, i])
@@ -3074,7 +3074,7 @@ function lowerOnce(
         `a ${lane} value: the bigint mode computes integers and booleans only`,
         BIGINT_LANE
       );
-    if (lane === 'string' && (!options.javascript || bigint))
+    if (lane === 'string' && !options.javascript)
       decline(e, 'a string: text compiles on javascript only');
     if (shared && v !== undefined && b.effects === effects) {
       const nodes = testNodes(e);
@@ -4133,7 +4133,8 @@ function lowerOnce(
         const texts = stringOf(e, {
           frames,
           b,
-          numbers: javascript && !bigint && !interval,
+          numbers: javascript || bigint,
+          bigint,
           value: (x) => value(x)!,
           lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),
           // A parameter of the entry that the host gives (a declared input,
@@ -5343,7 +5344,7 @@ function lowerOnce(
     const cell = arrays.rowCell(e);
     if (cell !== undefined) return cell;
     // A string is indexed by grapheme cluster, as in Characters(s).
-    if (options.javascript && !bigint && stringOperand(e.ops[0])) {
+    if (options.javascript && stringOperand(e.ops[0])) {
       return apply(e, ofOp('text.at'), [characters(e, cx), scalar(e.ops[1])]);
     }
     // A mutable array: a cell, or the cells at a range or a list of

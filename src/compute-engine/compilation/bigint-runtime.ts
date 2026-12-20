@@ -62,6 +62,8 @@ import { jacobiSymbol } from '../numerics/factoring-arithmetic.js';
 import { modularInverse } from '../numerics/numeric-bigint.js';
 import { bigPrimeFactors, isPrimeBigint } from '../numerics/primes.js';
 import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
+import { numberToString } from '../numerics/strings.js';
+import { TEXT_HELPERS } from './text-runtime.js';
 
 /**
  * Thrown by a bigint helper at a pole. `value` is the `number` that the
@@ -578,6 +580,95 @@ export function bfromDigits(digits: readonly bigint[], base: bigint): bigint {
   return digits.reduce((sum, d) => sum * base + d, 0n);
 }
 
+// ---------------------------------------------------------------------------
+// Text: the integers that a text operator prints or reads
+// ---------------------------------------------------------------------------
+
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** `String(n)` of an integer: the interpreter's text of it, which
+ *  `numberToString()` of `numerics/strings.ts` writes from the form in which
+ *  the engine holds the integer, a machine number in the safe range and a
+ *  `bigint` beyond it (`ExactNumericValue`). So an integer beyond the safe
+ *  range with more than five trailing zeros has an exponent: `10^30` is
+ *  `"1e+30"`, `1000003·10^15` is `"1000003e+15"`, and `10^15` is
+ *  `"1000000000000000"`. */
+export function bstr(n: bigint): string {
+  return numberToString(n >= -MAX_SAFE && n <= MAX_SAFE ? Number(n) : n);
+}
+
+/** The base of `IntegerString` and `NumberFrom`: an integer from 2 to 36,
+ *  else the error value of the interpreter (a throw). */
+function textBase(head: string, base: bigint): number {
+  if (base < 2n || base > 36n)
+    throw new RangeError(`\`${head}\`: a base from 2 to 36`);
+  return Number(base);
+}
+
+/** `IntegerString(n, base)`: the digits of `n` in `base`, with its sign,
+ *  every digit written (`toString()` of a `bigint`, as the interpreter). */
+export function bintstr(n: bigint, base: bigint): string {
+  return n.toString(textBase('IntegerString', base));
+}
+
+/** `IntegerString(n, base, length)`: the digits of `|n|`, padded on the left
+ *  with zeros or cut to the last `length`. A length that is not from 0 to
+ *  1,000,000, for which the interpreter leaves the call unevaluated,
+ *  throws. */
+export function bintstrw(n: bigint, base: bigint, length: bigint): string {
+  if (length < 0n || length > 1_000_000n)
+    throw new RangeError('`IntegerString`: a length from 0 to 1,000,000');
+  const digits = bintstr(abs(n), base);
+  const k = Number(length);
+  return digits.length >= k
+    ? digits.slice(digits.length - k)
+    : digits.padStart(k, '0');
+}
+
+/**
+ * `NumberFrom(s)` where the code needs an integer: the exact integer of an
+ * integer numeral, as the interpreter reads it (`bigint()` of
+ * `numerics/bigint.ts`): an optional sign and decimal digits, then an
+ * optional exponent from 0 to 1,000,000 (`"12e3"` is 12000), with Unicode
+ * White_Space around it. A numeral with a decimal point, a negative
+ * exponent or a larger one, which the interpreter reads as a decimal of its
+ * precision, throws a `RangeError` (no value, never another value); `oo`,
+ * `+oo`, `-oo` are the pole `±Infinity`, and `NaN`, `Indeterminate` the pole
+ * `NaN`. Other text, an error value of the interpreter, throws as
+ * `tnumfrom` does.
+ */
+export function bnumfrom(s: string): bigint {
+  const t = TEXT_HELPERS.trimText(s, undefined, true, true);
+  if (t === 'NaN' || t === 'Indeterminate') throw new NonFiniteValue(NaN);
+  if (t === 'oo' || t === '+oo') throw new NonFiniteValue(Infinity);
+  if (t === '-oo') throw new NonFiniteValue(-Infinity);
+  if (/^[+-]?[0-9]+$/.test(t)) return BigInt(t);
+  const m = /^([+-]?[0-9]+)[eE]([+-]?[0-9]+)$/.exec(t);
+  if (m) {
+    const exponent = Number.parseInt(m[2], 10);
+    if (exponent >= 0 && exponent <= 1_000_000)
+      return BigInt(m[1] + '0'.repeat(exponent));
+  }
+  TEXT_HELPERS.tnumfrom(s);
+  throw new RangeError(
+    `\`NumberFrom\`: "${s}" is not an integer numeral (the bigint mode)`
+  );
+}
+
+/** `NumberFrom(s, base)` of a base from 2 to 36: the exact integer of the
+ *  numeral `s` of that base, with an optional sign, as the interpreter
+ *  reads it. Other text and another base throw, as `tnumfromb` does. */
+export function bnumfromb(s: string, base: bigint): bigint {
+  const b = textBase('NumberFrom', base);
+  const t = TEXT_HELPERS.trimText(s, undefined, true, true);
+  TEXT_HELPERS.tnumfromb(s, b);
+  const digits = /^[+-]/.test(t) ? t.slice(1) : t;
+  let magnitude = 0n;
+  for (const c of digits)
+    magnitude = magnitude * base + BigInt(Number.parseInt(c, 36));
+  return t.startsWith('-') ? -magnitude : magnitude;
+}
+
 /** The helpers of the mode, as they are added to `_SYS`. */
 export const BIGINT_HELPERS = {
   NonFiniteValue,
@@ -611,6 +702,11 @@ export const BIGINT_HELPERS = {
   bint: INTEGER_FUNCTIONS,
   blist: INTEGER_LISTS,
   bfromDigits,
+  bstr,
+  bintstr,
+  bintstrw,
+  bnumfrom,
+  bnumfromb,
   bat,
   bsort,
   bwix,
@@ -662,6 +758,11 @@ export const HELPER_FAILURES: Readonly<
   bint: true,
   blist: true,
   bfromDigits: false,
+  bstr: false,
+  bintstr: true,
+  bintstrw: true,
+  bnumfrom: true,
+  bnumfromb: true,
   bat: true,
   bsort: false,
   bwix: true,

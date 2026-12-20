@@ -91,6 +91,7 @@ function covers(imp: string, m: integer) -> boolean {
       ['Mod', ['Floor', ['Divide', 'm', ['Power', 2, 'k']]], 2],
     ]);
     const js = compile(digit, options);
+    const big = compile(digit, { ...options, mode: 'bigint' } as never);
     for (const [m, k] of [
       [-1, 1024],
       [0, -1100],
@@ -103,9 +104,13 @@ function covers(imp: string, m: integer) -> boolean {
         true
       );
       expect(js.run!({ m, k })).toBe(expected);
+      // The bigint mode computes the quotient exactly: the digit, or the
+      // `RangeError` of `2^k` at a negative `k`, which is not an integer.
+      const exact = () => big.run!({ m: BigInt(m), k: BigInt(k) } as never);
+      if (k < 0) expect(exact).toThrow(RangeError);
+      else expect(exact()).toBe(expected);
     }
     for (const target of [
-      { mode: 'bigint' },
       { to: 'interval-js' },
       { to: 'glsl' },
     ] as const)

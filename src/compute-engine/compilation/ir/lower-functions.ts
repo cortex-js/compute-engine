@@ -1211,7 +1211,7 @@ function signatureTypes(
   const ir =
     r === undefined
       ? undefined
-      : javascript &&
+      : (javascript || bigint) &&
           typeof r === 'object' &&
           r.kind === 'list' &&
           r.elements === 'string'
@@ -1637,6 +1637,8 @@ export function functionLowering(
   resultLengths: ResultLengths = new Map()
 ) {
   const { b, type } = cx;
+  /** The target holds text: JavaScript, the `bigint` mode included. */
+  const strings = javascript || cx.bigint;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
   const functions = new Map<object, Map<string, UserFunction>>();
   const signatures = new Map<object, ReturnType<typeof signatureTypes>>();
@@ -2097,7 +2099,7 @@ export function functionLowering(
         : undefined;
     }
     const text =
-      javascript &&
+      strings &&
       t.lane === 'string' &&
       t.shape.length === 0 &&
       !cx.tuples.has(v);
@@ -2188,7 +2190,7 @@ export function functionLowering(
       return proven === undefined ? undefined : { ...plain, proven };
     }
     if (
-      !javascript ||
+      (!javascript && !text) ||
       p.record !== true ||
       t.shape.length > 0 ||
       cx.tuples.has(v)
@@ -2871,11 +2873,11 @@ export function functionLowering(
         (typeof n === 'number' ||
           (n !== undefined &&
             cx.runtimeLengths &&
-            (t.lane !== 'string' || javascript))) &&
+            (t.lane !== 'string' || strings))) &&
         (t.lane === 'real' ||
           t.lane === 'integer' ||
           // A list of strings (JavaScript only; CE-1652, step 4b).
-          (javascript && t.lane === 'string'))
+          (strings && t.lane === 'string'))
       )
         return {
           lane: t.lane === 'string' ? t.lane : p.lane,
@@ -3553,7 +3555,7 @@ export function functionLowering(
             ) &&
               !(unconstrained && t.lane === 'sum') &&
               !(
-                javascript &&
+                strings &&
                 unconstrained &&
                 axis === undefined &&
                 t.lane === 'string'
@@ -3910,7 +3912,7 @@ export function functionLowering(
       return undefined;
     const x = present(d.elements);
     const lane: Lane | undefined =
-      x === 'string' && javascript
+      x === 'string' && strings
         ? 'string'
         : x === 'boolean'
           ? 'boolean'
@@ -4246,7 +4248,7 @@ export function functionLowering(
         const lowerArgument = (op: Expression, i: number): V => {
           const p = sig.params[i];
           if (
-            javascript &&
+            strings &&
             isCharacter(op) &&
             sig.untypedAt[i] &&
             readsCharacterAsText(binding.literal.ops[0], sig.names[i])

@@ -72,7 +72,8 @@ when it compiles. A difference that this list does not name is a defect.
   `False`), `Coalesce(1/x, 0)` there is `entire` (the interpreter gives
   `~oo`), `IsMissing(At(L, k) + 1)` out of range is `'true'`. An enclosure
   of NaN is absent (`IsMissing(∞ - ∞)` is `True`), and `entire` can be. In
-  `mode: 'bigint'` they decline. A discharge declines when
+  `mode: 'bigint'` they decline on a number, whose absent value is a pole
+  there, and compile on a string as on `javascript`. A discharge declines when
   its operand is computed on the real lane and its static type admits a
   complex value: `Coalesce(Sqrt(x), 0)` with `x: real` declines, because
   the `NaN` of `Sqrt(-4)` there (the caveat "`NaN` for a complex value on
@@ -3359,7 +3360,8 @@ interpreter keeps exact values. A float result where the interpreter answers
 an exact number is expected, and a sum that overflows the double range is
 `Infinity`. The text that `String` gives of an integer is the text of the
 double (CE-2080): `"\(n^5 + 1)"` at `n = 100000` is `"1e+25"`, where the
-interpreter writes every digit (`"10000000000000000000000001"`). `String` of a number that is not an
+interpreter writes every digit (`"10000000000000000000000001"`); the `bigint`
+mode writes the interpreter's text ("The `bigint` mode"). `String` of a number that is not an
 integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
@@ -4266,7 +4268,8 @@ boolean or an element, and a printer that spells each operation exactly on
 `bigint` values (`compilation/ir/README.md`, "The `bigint` mode", which
 lists the operations).
 
-**Which nodes compile.** Every value is an integer or a boolean. The
+**Which nodes compile.** Every value is an integer, a boolean or a text
+(below). The
 arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Divide`,
 `Abs`, `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` of any integer
 exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
@@ -4292,9 +4295,9 @@ The absent value of a number, where the interpreter gives `NaN` or
 `Missing` (an `If` with no else at a false condition, a `Which` with no
 `True` clause where no condition holds, `Max` and `Min` of an empty list, a
 `Find` with no match), is the pole `NaN` (`_SYS.babsent()`), and the result
-is that `number`; `IsMissing`, `Coalesce` and `AssertPresent`, which read the
-absent value, decline. A root tuple of integers and booleans is an array of
-them (`(a, a^2 == 9)`). A loop and a build count their
+is that `number`; `IsMissing`, `Coalesce` and `AssertPresent` of a number,
+which read the absent value, decline. A root tuple of integers, booleans and
+texts is an array of them (`(a, a^2 == 9)`). A loop and a build count their
 passes with a JavaScript number (a loop has at most 2^32 passes, 2^53 with an
 exit), and the index is the `bigint` of the first index plus the count, so
 `Sum(Mod(k, 7), k = 1..n)` is exact at any `n`; a read of an element at a
@@ -4349,7 +4352,43 @@ its floor for a positive step and its ceiling for a negative one; with no
 step, its floor where that is not below the start, else its ceiling:
 `Range(1, n/2)` at `n = 7` is `[1n, 2n, 3n]`, as the interpreter's.
 
-**What declines.** A node off the integer lane declines with the code
+**Text.** A text is a JavaScript string and a list of texts an array of
+strings, as on `javascript`, and each text operator that compiles there,
+except `ColorToString`, compiles in the mode: `Length`, `At` and the reads of a
+list of strings, `Characters`, `StringSplit`, `StringJoin`, `ToUpperCase`,
+`Trim`, `StringReplace`, `PadStart`, `StringRepeat`, `StartsWith`,
+`StringCompare`, the comparisons of texts, `Sort` and `Unique` of a list of
+strings, `String`, `IntegerString`, `NumberFrom` and `UnicodeScalars`. Where a
+text meets an integer, the integer is a `bigint`, with `s: string` and
+`n: integer`:
+
+- An integer that a text operator gives is a `bigint`: `Length(s)`,
+  `StringCompare(s, t)`, a code point of `UnicodeScalars(s)`, and
+  `NumberFrom(s)` of an integer numeral, exactly:
+  `NumberFrom("123456789012345678901234567890")` is
+  `123456789012345678901234567890n`, and `NumberFrom("12e3")` is `12000n`.
+  `NumberFrom` of a numeral with a decimal point or a negative exponent
+  (`"1.5"`, `"1e-2"`), which the interpreter reads as a decimal, throws a
+  `RangeError`; `"oo"` and `"NaN"` are the poles `Infinity` and `NaN`.
+- An integer that a text operator reads (an index of `At`, the count of
+  `StringRepeat`, the width of `PadStart`, a base) is read at any size:
+  `At(s, 10^20)` is `undefined`, the interpreter's `Missing`, and
+  `StringRepeat(s, 10^20)` throws a `RangeError` where the interpreter gives
+  an error.
+- `String` of an integer writes the interpreter's text, which writes an
+  integer beyond `2^53 − 1` with more than five trailing zeros with an
+  exponent: at `n = 10^15`, `String(n^2)` is `"1e+30"`,
+  `String(1000003 n)` is `"1000003e+15"`, and `String(n^2 + 1)` writes its
+  31 digits. `IntegerString(n, base)` writes every digit
+  (`IntegerString(n^2)` is a 1 and 30 zeros). `String(n/2)` is the text of
+  the integer, and throws the `RangeError` of the quotient at an odd `n`,
+  where the interpreter writes `"5/2"`.
+
+The text operators that decline on `javascript` decline in the mode, and so
+do a dictionary, a record, a colour (`ColorToString`) and `String` of a
+`real` input.
+
+**What declines.** A real or a complex node declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
 `'outside-profile'`. The expression then runs on the interpreter, as every
 decline does. Examples, with `n`, `m: integer` and `x: real`:
@@ -4362,7 +4401,7 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | `Sqrt(n)`                                     | a square root other than under a rounding                     |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
 | `h(x: real) = x + 1`, `h(x: number) = x + 1` | a declared real or number type keeps its lane                 |
-| `NthPrime(n)`, `String(n)`                    | an operator that the mode does not spell                      |
+| `NthPrime(n)`                                 | an operator that the mode does not spell                      |
 
 A `Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
 the option `vars` decline too.
