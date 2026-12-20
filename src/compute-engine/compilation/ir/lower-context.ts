@@ -678,6 +678,8 @@ export type Binding = {
 };
 /** The names of one scope. A loop frame stops writes to outer locals. */
 export type Frame = {
+  /** A pass over 1..last with a fixed positive upper bound. */
+  range?: { index: V; offset: V; last: number };
   names: Map<string, Binding>;
   loop: boolean;
   /** A closed callback cannot read the caller's bindings. */
@@ -692,7 +694,7 @@ export type Source = {
   length: V;
   at: (k: V) => V;
   /** Range(1, n) or Range(1, n, 1). The former can also descend. */
-  unitFromOne?: boolean;
+  unitEnd?: V;
 };
 
 /** The heads that take a tuple (a point) as an operand, by how they read

@@ -2266,6 +2266,16 @@ to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the bigint and
 interval modes, and the shaders.
 
+### Bounded row indices
+
+On default JavaScript, a numeric matrix with a known row count can
+supply a row inside a loop or comprehension over `1..n` when the
+positive integer end is known and fits the matrix. A forward scan
+starting at 1 can also prove its final index. With three rows, after
+`while k < 2 and k < n { k = k + 1 }` both `A[k]` and `A[k+1]` are
+in range if `k` started at 1. The test must bound every increment.
+Replacing `and` with `or` loses that proof.
+
 ### Distinct numbers and strings
 
 Default JavaScript can bind a local set once if every use lists its

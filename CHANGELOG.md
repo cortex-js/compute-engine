@@ -24,6 +24,11 @@
   later `const x = [1, 2]` lets a list variable accept `g()`. With a subsequent
   `let x = 5`, the same call returns `5`.
 
+- **JavaScript can prove more matrix row reads are in range.** With
+  `A = [[1, 2], [4, 8], [16, 32]]`, `[sum(A[r]) for r in 1..3]`
+  now compiles and gives `[3, 12, 48]`. A loop that stops before the
+  last row can also read the next row.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features

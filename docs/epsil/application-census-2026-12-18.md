@@ -1662,3 +1662,74 @@ declared records. The same six function-value leaves span five
 programs. We rechecked `simpleGraph` separately in both folding modes
 against the tagged interpreter value and all 78 karate and 15 Petersen
 edges. Its untyped list elements still block the typed entry.
+
+## Bounded matrix rows, December 19
+
+On `5491d1338`, the preceding runner gave 425 → 423 closed declines
+and 248 → 250 ordinary matches. Typed successes stayed at 124. The
+two runs used separate box locks, Node 26.13.0, default precision,
+three children and no timing comparisons. Both selected 789 calls
+(733 excluding checks), with 682 historical pins. The only call count
+that changed was chemistry's `channel` (1,911 → 1,866).
+
+The merge at `2c26e7bde` included changes to the XOR network and
+object fields. Only `forward` and `train` changed argument hashes
+across revisions. Both now compile with live object inputs and are
+uncompared. To separate those changes, we repeated the pair on the
+merge under one lock, keeping all 26 applications fixed within the
+pair. Again there were 789 rows, 733 excluding checks, now with 680
+historical pins. Only the `channel` count varied (1,900 → 1,930).
+
+| On the merge | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 423 | 421 |
+| Ordinary matches | 248 | 250 |
+| Uncompared (39 live) | 55 | 55 |
+| Typed successes | 124 | 124 |
+| Selected edges / callers / callees / leaves | 206 / 149 / 126 / 274 | 204 / 147 / 125 / 274 |
+| All edges / callers / callees / leaves | 245 / 154 / 148 / 269 | 243 / 152 / 147 / 269 |
+| Diagnostic suffixes / shared | 206 / 39 | 207 / 39 |
+
+In each pair, selected ordinals, argument hashes, signatures and
+observed calls between functions agreed. The two edges leaving the
+declining graph were `sol` → `solution` and `gnbPredict` →
+`jointLogLikelihood`. All four runs passed 1,595 checks each in the
+interpreter and automatic mode. All 26 whole programs still declined.
+The same three differences (`floorKey`, `subPoint`, `observedOrder`)
+and four throws (two `lcg` calls, `mtInit`, `mtFirst`) remained.
+
+### Proof and remaining declines
+
+- Machine learning's `jointLogLikelihood` (call 1) reads one row of
+  means and variances per class. The compiler tracks the actual index
+  of a unit range from 1 to a positive constant. Each matrix must have
+  enough rows. A zero endpoint can give a descending range.
+- ODE solvers' `sol` (call 1) interpolates between rows k and k+1.
+  The carried index starts at 1 and can only stay put or advance by
+  one under a strict upper bound. The first condition of the short-
+  circuit conjunction establishes that bound. Reading the successor
+  needs one extra row in each table.
+
+With fallback off, no free symbols and folding both off and on, 40
+Gaussian likelihood runs (one to eight features) matched the interpreter
+and a scalar log-density calculation. Another 70 interpolation runs on
+grids of 2, 3, 4, 8 and 20 knots matched the interpreter and the known
+curve (t, t², t³). The declared `gnbModel` and `solution` inputs still
+decline. Neither gain supplies evidence for the typed path.
+
+Potentially out-of-range reads fell from nine in six programs (four
+leaves) to four in four (two leaves). Three calls changed blockers.
+`gnbPredict` needs exact equality in `IndexOf(j, Max(j))`, where rounded
+scores may tie. `solveTruss` partitions a list with an effect and
+`sdirkStep` reaches `ReplaceAll`. Of the four remaining, `crossValidate`
+gets past the original row read but indexes another table via filtered
+indices. `entropy` computes an index from bits, `gaussJordanInverse`
+gets its bound from a helper and `levenbergMarquardt` uses the length
+of a changing parameter vector.
+
+No first diagnostic names unsupported boxed values or lists of declared
+records. Six function-value leaves remain in five programs. In both
+folding modes `simpleGraph` again matched the tagged interpreter result
+and all 78 karate and 15 Petersen unit edges in order. Its `pairs: list`
+input still lacks a declared element type. Unsupported match patterns
+span seven programs (eight calls, six leaves).

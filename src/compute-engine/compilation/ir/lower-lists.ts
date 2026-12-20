@@ -64,6 +64,7 @@ import {
   LowerAgain,
   type Expected,
   type Binding,
+  type Frame,
   type Fn,
   type Lowering,
   type Source,
@@ -335,6 +336,17 @@ export function listLowering(
   // The bodies written out in the program: the elements of the builds on
   // GLSL (`over()`) and the terms of the sums (`writtenOut()`).
   let unrolled = 0;
+  /** Bind the actual range value alongside the zero-based offset of
+   *  this pass. A range ending at zero can descend, so its first value
+   *  alone does not establish a positive index. */
+  const bindIndex = (frame: Frame, name: string, s: Source, k: V, x: V) => {
+    frame.names.set(name, { v: x, role: 'index' });
+    if (s.unitEnd === undefined) return;
+    const last = cx.constant(s.unitEnd);
+    if (last !== undefined && Number.isSafeInteger(last) && last > 0)
+      frame.range = { index: x, offset: k, last };
+  };
+
   /** `f()` in a loop frame where `name` is the index `k`. */
   const indexed = <T>(name: string, k: V, f: () => T): T =>
     cx.withFrame(true, (frame) => {
@@ -616,7 +628,7 @@ export function listLowering(
     const unitFromOne =
       cx.constant(lo) === 1 &&
       (given === undefined || cx.constant(given) === 1);
-    return { length, at, unitFromOne };
+    return { length, at, unitEnd: unitFromOne ? hi : undefined };
   }
 
   /** A shader reduction can consume a scalar comprehension of a small
@@ -1462,7 +1474,7 @@ export function listLowering(
     if (
       !checks ||
       Number.isFinite(cx.budget) ||
-      !s.unitFromOne ||
+      s.unitEnd === undefined ||
       !isFunction(e, 'Comprehension') ||
       !isFunction(sum, 'Sum') ||
       sum.nops !== 2 ||
@@ -1549,8 +1561,12 @@ export function listLowering(
       const write = () => {
         const effects = b.effects;
         const elements = Array.from({ length: n }, (_, j) => {
-          const x = s.at(integer(j));
-          return indexed(name, x, () => element(x, integer(j)));
+          const k = integer(j);
+          const x = s.at(k);
+          return cx.withFrame(true, (frame) => {
+            bindIndex(frame, name, s, k, x);
+            return element(x, k);
+          });
         });
         return b.effects === effects || !short
           ? cx.list(e, elements)
@@ -1593,7 +1609,7 @@ export function listLowering(
         cx.withFrame(true, (frame) => {
           const x = s.at(k);
           column = x;
-          frame.names.set(name, { v: x, role: 'index' });
+          bindIndex(frame, name, s, k, x);
           const v = element(x, k);
           if (!filter) {
             if (runTimeRow(v)) {
@@ -5922,6 +5938,7 @@ export function listLowering(
     source,
     chunks,
     listSource,
+    bindIndex,
     firstBy,
     orderings,
     int,

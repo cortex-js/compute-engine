@@ -2068,10 +2068,24 @@ where the interpreter gives `Missing`, only where the `At` (or a `First`, a
 `Last`) is the whole program (the root, or the body of a root function literal,
 in a `Block` of one expression or not; CE-1540): no operation reads the row, so
 none folds it away (`Length` of the row is a constant, a discharge reads a list
-as present). Of a list of complex numbers or another read of a list of lists it
-declines: a read of an absent row must not fail, and no program of Tycho's
-corpus reads one. GLSL, the interval and the bigint modes decline every such
-index. `build` and `filter` are region rows. A `Length`, a reduction, a `Map` or
+as present). Other potentially absent rows and complex elements decline.
+GLSL, the interval and the bigint modes decline every such index.
+
+For a numeric matrix with a fixed row count, JavaScript can use `elem`
+when a loop proves the index. `bindIndex()` records a positive integral
+end of a unit range starting at 1, the index value and the zero-based
+offset in the active frame. A read of that value can reuse the offset
+when the end fits the matrix. A range ending at 0 can descend and gives
+no such proof.
+
+After a loop, `scanInRange()` checks a counter starting at 1. The back
+edge must keep the old counter on a skip and otherwise add one.
+`testOnPass()` recovers the test that must hold to take that step.
+A strict upper bound on the old value bounds the new value inclusively.
+A read of the successor needs room for one more row. Each matrix must
+have enough rows independently.
+
+`build` and `filter` are region rows. A `Length`, a reduction, a `Map` or
 a `Filter` of a `Range` reads its count and the arithmetic of its elements, so
 `Length(Range(1, n))` makes no list. On GLSL, which has no build, a `Map` (and a
 one-clause `Comprehension`) over a source of a constant length of 1 to 64

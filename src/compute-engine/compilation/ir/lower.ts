@@ -2624,6 +2624,57 @@ function lowerOnce(
       scalarType(lane)
     );
 
+  /** The result of a forward scan starting at 1, or its successor.
+   *  The carried value either stays put or increases by one under a
+   *  strict upper bound. Check the back edge, including the break flag,
+   *  rather than assuming the source of a while loop has that form. */
+  const scanInRange = (i: V, rows: number): boolean => {
+    const incremented = (v: V) => {
+      const d = b.defs.get(v);
+      if (d?.op !== 'add.int') return;
+      const [x, y] = d.args;
+      return constant(y) === 1 ? x : constant(x) === 1 ? y : undefined;
+    };
+    const counter = incremented(i) ?? i;
+    const loop = b.producers.get(counter);
+    if (loop?.k !== 'loop' || !loop.passes) return false;
+    const slot = loop.outs.indexOf(counter);
+    if (constant(loop.init[slot]) !== 1) return false;
+    const x = loop.body.params[slot + 1];
+    const next = loop.body.yields[slot];
+    const update = b.producers.get(next);
+    if (update?.k !== 'if') return false;
+    const k = update.outs.indexOf(next);
+    if (
+      update.then.yields[k] !== x ||
+      incremented(update.else.yields[k]) !== x
+    )
+      return false;
+    const test = testOnPass(update.cond);
+    if (test === undefined) return false;
+    // Short-circuit And: a true result requires the first test.
+    const guard = b.producers.get(test);
+    const lt = b.defs.get(
+      guard?.k === 'if' &&
+        b.constants.get(guard.else.yields[guard.outs.indexOf(test)]) === false
+        ? guard.cond
+        : test
+    );
+    if (lt?.op !== 'lt' || lt.args[0] !== x) return false;
+    const bound = lt.args[1];
+    const d = b.defs.get(bound);
+    const limit =
+      d?.op === 'add.int'
+        ? (constant(d.args[0]) ?? NaN) + (constant(d.args[1]) ?? NaN)
+        : constant(bound);
+    return (
+      limit !== undefined &&
+      Number.isSafeInteger(limit) &&
+      limit >= 1 &&
+      limit <= rows - (counter === i ? 0 : 1)
+    );
+  };
+
   /** `At(l, i)` of a list or a tuple `l` and a scalar index `i`. */
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
@@ -2674,9 +2725,9 @@ function lowerOnce(
     // list. On JavaScript, of booleans `atu` gives `undefined` and of real
     // points `atp` a point of NaN, the absent values of
     // `docs/COMPILATION-MODEL.md`; the other kinds decline (a read of an
-    // absent row must not fail, and no program of Tycho's corpus reads
-    // one), as do GLSL, the interval mode and the bigint mode. The one
-    // exception is a row of a list of lists of numbers of stated lengths
+    // absent row must not fail), as do GLSL, the interval mode and the
+    // bigint mode. A proven row index reads the element directly. The one
+    // exception for an unproved index is a row of numbers of stated lengths
     // where the `At` is the whole program (CE-1540): `atrow` gives
     // `undefined` there, and no operation reads it, so that none can fold
     // it away (`Length` of the row is a constant, a discharge reads a list
@@ -2692,6 +2743,23 @@ function lowerOnce(
         Math.abs(k) <= n
       )
     ) {
+      if (
+        javascript &&
+        !tuples.has(l) &&
+        t.shape.length === 2 &&
+        isSubLane(t.lane, 'real') &&
+        typeof n === 'number'
+      ) {
+        for (const frame of frames) {
+          const r = frame.range;
+          if (r?.index === i && r.last <= n)
+            return lists.listSource(l).at(r.offset);
+        }
+        if (scanInRange(i, n)) {
+          const offset = apply(e, 'Subtract', [i, b.constant(1, 'integer')]);
+          return lists.listSource(l).at(offset);
+        }
+      }
       const reals = points && isSubLane(t.lane, 'real');
       const booleans = flat && t.lane === 'boolean';
       if (
@@ -6046,7 +6114,7 @@ function lowerOnce(
   /** Epsil lowers while to a break on the negated test. When SKIP is
    *  false, a branch that sets it to true was not taken. Read the actual
    *  IR operations so a user definition cannot establish the proof. */
-  const evenOnPass = (skip: V): V | undefined => {
+  const testOnPass = (skip: V): V | undefined => {
     if (!javascript || options.mode === 'complex') return;
     const jump = b.producers.get(skip);
     if (jump?.k !== 'if') return;
@@ -6054,7 +6122,13 @@ function lowerOnce(
     if (b.constants.get(jump.then.yields[slot]) !== true) return;
     const not = b.defs.get(jump.cond);
     if (not?.op !== 'not') return;
-    const eq = b.defs.get(not.args[0]);
+    return not.args[0];
+  };
+
+  const evenOnPass = (skip: V): V | undefined => {
+    const test = testOnPass(skip);
+    if (test === undefined) return;
+    const eq = b.defs.get(test);
     if (
       eq?.op !== 'eq' ||
       type(eq.args[1]).lane !== 'integer' ||
@@ -10955,8 +11029,7 @@ function lowerOnce(
             // `for (p, q) in L` of a list of points binds each name to an
             // element of the point (`destructure()`).
             const x = s.at(k);
-            if (isSymbol(index))
-              frame.names.set(index.symbol, { v: x, role: 'index' });
+            if (isSymbol(index)) lists.bindIndex(frame, index.symbol, s, k, x);
             else
               for (const [n, v] of destructure(c, index, x))
                 frame.names.set(n, { v, role: 'index' });
