@@ -7,6 +7,10 @@
   fields or pairs of an integer and a list of real numbers. The inner lists
   can have different lengths.
 
+- **JavaScript can compile Monkey’s nested closures from a parsed tree.**
+  A loop over a saved list of named tuples keeps the original entries
+  when the program replaces the field or restores an enclosing scope.
+
 - **Compiled JavaScript helpers can take lists of Epsil objects.** Monkey
   can now enter a scope with a fresh symbol table whose outer table stays
   live. Helpers can read the length and access objects by index.
