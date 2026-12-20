@@ -14,8 +14,9 @@
  * that `number`. Every helper tests a zero divisor itself, so the native
  * `RangeError` of a `bigint` division by `0n` is never thrown.
  *
- * Two other cases throw a `RangeError`: a checked exact division with a
- * remainder (the value is not an integer, and the code promised one), and a
+ * Two other cases throw a `RangeError`: a value that is not an integer,
+ * where the interpreter gives a rational (`bexactDiv` with a remainder,
+ * `bpow` of a negative exponent and a base other than `0` and `±1`), and a
  * result whose estimated size is above `MAX_EXACT_DIGITS` decimal digits,
  * the limit of the interpreter, which leaves such an expression unevaluated.
  *
@@ -121,6 +122,18 @@ export function bfloorDiv(a: bigint, b: bigint): bigint {
   if (b === 0n) divisionByZero(a);
   const q = a / b;
   return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
+}
+
+/** `a / b` where the code requires an integer: a quotient that is not an
+ *  integer throws a `RangeError` (`(n^2 + n)/2` is computed as one quotient,
+ *  so the check is on the whole value). */
+export function bexactDiv(a: bigint, b: bigint): bigint {
+  if (b === 0n) divisionByZero(a);
+  if (a % b !== 0n)
+    throw new RangeError(
+      `The quotient ${String(a)}/${String(b)} is not an integer (the bigint mode)`
+    );
+  return a / b;
 }
 
 /** `Mod(a, b)`: the remainder with the sign of the divisor. */
@@ -563,6 +576,7 @@ export function bfromDigits(digits: readonly bigint[], base: bigint): bigint {
 export const BIGINT_HELPERS = {
   NonFiniteValue,
   bfloorDiv,
+  bexactDiv,
   bfloorMod,
   bremainder,
   bpow,

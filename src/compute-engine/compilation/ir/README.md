@@ -1412,9 +1412,10 @@ row, a signature whose result is an integer, a boolean or an element
 `print-js.ts`) in which an integer literal is `5n` and each operation it spells
 is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `_SYS`): `Add`, `Subtract`, `Negate`, `Multiply`, `Abs` (`babs`), `Mod`
-(`bfloorMod`), `Max`, `Min` (`bmax`, `bmin`), `Sign` (`bsign`), `Power`
-(`bpow`), `Factorial` (`bfactorial`), `Binomial`, `Choose`, `GCD`, `LCM`
-(`bbinomial`, `bgcd`, `blcm`, rows of the integer lane only), `BitAnd`, `BitOr`,
+(`bfloorMod`), `Divide` (`bexactDiv`, below), `Max`, `Min` (`bmax`, `bmin`),
+`Sign` (`bsign`), `Power` (`bpow`), `Factorial` (`bfactorial`), `Binomial`,
+`Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane
+only), `BitAnd`, `BitOr`,
 `BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight` (`bshiftLeft`,
 `bshiftRight`, `bbitGet`, `bbitLength`, `brotateLeft`, `brotateRight`), the
@@ -1472,29 +1473,50 @@ range, and the result is the nearest double. `FactorInteger` is the region
 
 Declined, each with its cause: a real or complex value anywhere (an input that
 is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
-signature such as `Divide`, `Sqrt` or `Hypot`), so also `Ceil(n/m)`,
-`Floor(Sqrt(n))`, a division under an integer promise
-(`Declare(t, integer, n/m)`) and a comparison with a rational constant
-(`n < 7/2`); a `Power` whose exponent is not proved nonnegative (a constant
-`>= 0`, an `Abs`, an even power, a sum or a product of such values: `n^m` is a
-rational at `m < 0`; the base `-1` is the exception, `(-1)^j` of an integer `j`
-is `1 − 2·Mod(j, 2)`); `Floor`, `Ceil`, `Round`, `Truncate` of an operand other
-than an integer (the value is the operand) or a product of rational constants
-and integers (the syntax does not spell them; `Floor(n/3)` is `Floor(1/3·n)`,
-the floor division `floordiv.int` of `n` by 3, and `Round(n/2)` with a
-`roundingTies` other than the default declines), except `Floor(a/b)` of two
-integers, which is `floordiv.int(a, b)` (`Ceil`, `Round` and `Truncate` of such
-a quotient decline); a quotient other than `(a − Mod(a, c))/c` of pure integers,
-which is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`,
-which is `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical
-form puts on both sides of the `Mod` term); `If` with no else of a number and
-`Which` with no `True` clause (their value is `NaN`); `Max` and `Min` of a list
-(their identity is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a
-`Product` with an `iterationBudget` (its value over the budget is `NaN`); a
-random frame, a draw and an integral; and the option `vars`. A decline of a node
-off the integer lane has the code `'bigint-lane'`; another decline (`vars`, an
-operator outside the slice) is `'outside-profile'`. GLSL has no such mode
-(`'unsupported-mode'`).
+signature such as `Sqrt` or `Hypot`), so also a rational literal read as a
+value (`1/2`, `If(n > 0, 1/2, n)`), a sum of quotients by constants that is
+not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
+`Sqrt(n)` other than under a rounding;
+`If` with no else of a number and `Which` with no `True` clause (their value
+is `NaN`); `Max` and `Min` of a list (their identity is `±∞`); `Factorial2`
+(`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
+value over the budget is `NaN`); a random frame, a draw and an integral; and
+the option `vars`. A decline of a node off the integer lane has the code
+`'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
+`'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
+
+A value that might not be an integer compiles with a check at run time, which
+throws a `RangeError` where the value is not an integer (the code gives no
+value where the interpreter has a rational, never another value):
+
+- `Power` of any integer exponent is `pow.int` (`bpow`, which reads a
+  negative exponent: `±1` for a base `±1`, the pole `Infinity` for `0`, a
+  `RangeError` for another base), except a literal exponent from 2 to 8,
+  the product by squaring on the integer lane (`mul.int`), and the base `-1`:
+  `(-1)^j` of an integer `j` is `1 − 2·Mod(j, 2)`.
+- A node that holds a quotient (`hasQuotient()`: a rational literal that is
+  not an integer, or a `Divide`, under `Add`, `Subtract`, `Negate`,
+  `Multiply` and `Divide`) is read whole as a numerator over one common
+  denominator (`ratio()`), a positive constant or a value known at run time,
+  and is one `exactdiv.int` (`bexactDiv`): `n(n + 1)/2`, the canonical
+  `Multiply(1/2, n, n + 1)`, is `exactdiv.int(n·(n + 1), 2)`, and
+  `n/m + k/j` is `exactdiv.int(n·j + k·m, m·j)`. Another operator ends the
+  quotient: `Max(n/2, m)` checks `n/2`. `(a − Mod(a, c))/c` of pure integers
+  is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c` is
+  `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical form
+  puts on both sides of the `Mod` term), which needs no check.
+- `Floor`, `Ceil`, `Round` and `Truncate` of a quotient `a/d` are
+  `floordiv.int` with no check: `⌊a/d⌋`, `−⌊−a/d⌋`,
+  `sign(a)·sign(d)·⌊|a|/|d|⌋` and `sign(a)·sign(d)·⌊(2|a| + |d|)/2|d|⌋` (the
+  ties of the default `roundingTies`, away from zero; another one declines
+  `Round`); of an integer, the integer; of `Sqrt(t)` of an integer `t`, the
+  integer square root `s` (`integersqrt`), plus `Boole(s² < t)` for `Ceil`
+  and `Boole(s² + s < t)` for `Round`.
+- A comparison with an operand that holds a quotient compares the numerators
+  over the denominators: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`. A
+  denominator known at run time is its `exactdiv.int` there.
+- A bound of a `Sum` or a `Product` that is not an integer is its `Floor`
+  (`lower-lists.ts`, `aggregate()`), as the interpreter counts.
 
 The ABI is in `docs/COMPILATION-MODEL.md`, "The `bigint` mode". An integer input
 takes a `bigint` or a safe-integer `number`; the code converts it with
@@ -1509,8 +1531,9 @@ result an array of `bigint`, a boolean a `boolean`. A helper at a pole throws a
 around the entry returns its number, `Infinity` or `NaN`: the throw ends the
 computation, so a pole under a comparison gives the number where the interpreter
 gives a boolean. The helpers' size limit (about 1,000,000 digits) throws a
-`RangeError`. The stored code holds no `bigint` (its literals are text), and
-`load()` gives the values of `run()`.
+`RangeError`, and so does a value that is not an integer (`bexactDiv` with a
+remainder, `bpow` of a negative exponent). The stored code holds no `bigint`
+(its literals are text), and `load()` gives the values of `run()`.
 
 ## The interval mode
 

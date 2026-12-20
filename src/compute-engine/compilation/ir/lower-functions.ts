@@ -3636,8 +3636,10 @@ export function functionLowering(
         // Both lanes use a JS number. Once the body satisfies the
         // declaration, keep its integer lane for callers. A recursive
         // call already relies on the result it took from the signature.
+        // The bigint mode has no real lane: an inferred result `rational`
+        // (`n(n + 1)/2`, `2^(k − 1)`) over an integer body is an integer.
         if (
-          javascript &&
+          (javascript || cx.bigint) &&
           (r === 'real' || sig.inferredResult) &&
           fn.result?.lane === 'real' &&
           type(v).lane === 'integer' &&

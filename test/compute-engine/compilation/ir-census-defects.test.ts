@@ -294,11 +294,12 @@ describe('IR profile, batch G13: a rational factor is a division (D2)', () => {
       re: 1,
       im: 2,
     });
-    // A quotient outside of a rounding (`Floor(k/3)` compiles, CE-1737).
-    expect(
-      failure(() => js(['Add', ['Divide', 'k', 3], 1], { mode: 'bigint' }))
-        ?.message
-    ).toMatch(/1\/3: a number that is not an integer \(the bigint mode\)/);
+    // A quotient outside of a rounding: one checked exact division, which
+    // throws where the value is not an integer.
+    const q = js(['Add', ['Divide', 'k', 3], 1], { mode: 'bigint' });
+    expect(q.code).toMatch(/_SYS\.bexactDiv/);
+    expect(q.run!({ k: 6 } as never)).toBe(3n);
+    expect(() => q.run!({ k: 7 } as never)).toThrow(RangeError);
   });
 
   test('the fold gives the value of the unfolded code', () => {

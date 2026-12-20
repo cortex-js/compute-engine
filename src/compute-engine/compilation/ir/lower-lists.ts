@@ -937,7 +937,11 @@ export function listLowering(
     // the other (`normalizeIndexingSet()`): `Sum(k, Limits(k, 0.5, 3.7))`
     // is 6.
     const [lo, hi] = [limits.ops[1], limits.ops[2]].map((x) => {
-      const v = cx.scalar(x);
+      // The bigint mode has no real lane: a bound that is not an integer is
+      // its `Floor` (`Floor(n/2)` is the floor division `⌊n/2⌋`).
+      const v = cx.scalar(
+        cx.bigint && x.isInteger !== true ? x.engine._fn('Floor', [x]) : x
+      );
       // The interpreter leaves a sum over an impure bound unevaluated.
       if (x.isPure === false) decline(x, 'a bound that is not pure');
       // The interpreter sums a window of an infinite range; NaN is 1.

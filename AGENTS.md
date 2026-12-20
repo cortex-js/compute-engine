@@ -85,7 +85,11 @@ nightly run, tell the user; do not take over that investigation unless asked.
   finite value, and it need not equal the interpreter's value; a `bigint` or
   `boolean` result must. A `bigint` cannot hold a non-finite value, and the one
   catch that returns it skips every operator between the pole and the result
-  (`docs/plans/2026-10-31-ce715-bigint-compile-mode.md`, §3.4).
+  (`docs/plans/2026-10-31-ce715-bigint-compile-mode.md`, §3.4). In the same
+  mode, a quotient or a power whose value the code needs as an integer and
+  that is not one (`n/2` at an odd `n`) throws a `RangeError` at run time,
+  where the interpreter gives the rational: the code gives no value there,
+  never another value (`docs/COMPILATION-MODEL.md`, "The `bigint` mode").
 - Compiled code gets shapes and types from static analysis wherever it can, so
   that the code needs no run-time check. A run-time check is not forbidden: on a
   target that supports it, it is an option where the analysis cannot settle the

@@ -477,9 +477,14 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
   test('the bigint mode: an integer bound compiles, a real one declines', () => {
     const r = js(['Sum', 'k', ['Limits', 'k', 1, 'n']], { mode: 'bigint' });
     expect(r.run!({ n: 4 } as never)).toBe(10n);
+    // A quotient of integers as a bound is its floor, as the interpreter
+    // reads it.
+    const half = js(['Sum', 'k', ['Limits', 'k', 1, ['Divide', 'n', 2]]], {
+      mode: 'bigint',
+    });
+    expect(half.run!({ n: 5 } as never)).toBe(3n);
     for (const json of [
       ['Sum', 'k', ['Limits', 'k', 1, 'r']],
-      ['Sum', 'k', ['Limits', 'k', 1, ['Divide', 'n', 2]]],
       ['Range', 'r', 5],
     ])
       expect(failure(() => js(json, { mode: 'bigint' }))?.code).toBe(

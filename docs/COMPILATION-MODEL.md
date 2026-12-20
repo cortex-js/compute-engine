@@ -2422,7 +2422,13 @@ that a sub-expression had no finite value, and it need not equal the value
 of `evaluate()`: with `n: integer`, `n! > 5` at `n = −1` gives `Infinity`,
 and the interpreter gives `False`. A `bigint` cannot hold a non-finite
 value, and the one catch that returns the `number` skips every operator
-between the pole and the result. See "Compile modes", "The `bigint` mode".
+between the pole and the result. In the same mode, a quotient or a power
+whose value the code needs as an integer and that is not one (`n/2` at an odd
+`n`, `2^m` at `m < 0`) throws a `RangeError` at run time, where the
+interpreter gives the rational: the code gives no value there, never another
+value. A quotient under `Floor`, `Ceil`, `Round` or `Truncate`, or in a
+comparison with a constant, is computed exactly and does not throw. See
+"Compile modes", "The `bigint` mode".
 
 **An input with no type declines.** The compiled code reads each input (a
 free symbol of the code, as `freeSymbols` lists it) in one shape, and the
@@ -3719,9 +3725,9 @@ The result of an expression has `broadcast()`, `broadcastAsync()`,
 is the value of `run()` at that cell, a batch has no batch body, and
 `runAsync()` runs `run()` (no loop goes to the pool). With `mode: 'bigint'` it computes every integer as a `bigint`, with the
 helpers, the inputs, the results and the pole of "The `bigint` mode"; a
-program with a real or complex value anywhere (`n/2`, `Floor(n/m)`,
-`n < 7/2`, a real input), and the option `vars`, decline with
-`outside-profile`, not `bigint-lane`. A colour result (`Rgb`, `Hsl`, `Hsv`,
+program with a real or complex value anywhere (`n + x` of a real input `x`,
+`Sqrt(n)`) declines with `bigint-lane`, and the option `vars` with
+`outside-profile`. A colour result (`Rgb`, `Hsl`, `Hsv`,
 `Oklab`, `Oklch` of three or four operands, the five `As*` conversions,
 `ColorMix`, …) is a `CompiledColor` object in the space of the
 interpreter's value, and a colour input is such an object of any space
@@ -4253,9 +4259,9 @@ boolean or an element, and a printer that spells each operation exactly on
 lists the operations).
 
 **Which nodes compile.** Every value is an integer or a boolean. The
-arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
-`Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
-nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
+arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Divide`,
+`Abs`, `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` of any integer
+exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight`),
 `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
@@ -4274,15 +4280,44 @@ functions with integer parameters compile. A loop and a build count their
 passes with a JavaScript number (a loop has at most 2^32 passes, 2^53 with an
 exit), and the index is the `bigint` of the first index plus the count, so
 `Sum(Mod(k, 7), k = 1..n)` is exact at any `n`; a read of an element at a
-count reads the number. `Floor`, `Ceil`, `Round` and `Truncate` of a product
-of integers and rational constants compile to an exact division of integers:
-`Floor(n/2)`, `Ceil((n + 1)/3)`, `Round(3n/4)` (with the default
-`roundingTies`). `Floor(n/m)` of two integers is the floor division
-`⌊n/m⌋`, and each of the four of an integer is that integer. The quotient
+count reads the number. A power by a literal exponent from 2 to 8 is a
+product (`n^2` is `n * n`); another exponent calls `_SYS.bpow`, whose value at a
+negative exponent is `±1` for a base `±1`, the pole `Infinity` for the base
+`0`, and a `RangeError` for any other base (below). `(-1)^j` of any integer
+`j` is `1 − 2·Mod(j, 2)`.
+
+A quotient of integers is one checked exact division (`_SYS.bexactDiv`),
+whose value that is not an integer throws a `RangeError` (below). The
+quotients and the rational constants of a sum, a difference, a negation, a
+product or a quotient are taken together over one common denominator, so the
+check is on the whole value: `n(n + 1)/2`, whose canonical form is
+`Multiply(1/2, n, n + 1)`, is `bexactDiv(n * (n + 1), 2)`;
+`(n^2 + n)/2` is an integer at an odd `n` although `n^2/2` is not; and
+`n/m + k/j` is `bexactDiv(n·j + k·m, m·j)`, `1` at `n = k = 1`,
+`m = j = 2`. A divisor 0 is the pole of the division (`n/0` gives
+`Infinity`, `0/0` gives `NaN`). Another node between the quotients ends the
+common denominator: in `Max(n/2, m)` and `(n/2)^2`, `n/2` is checked
+alone, so `(n/2)^2` throws at `n = 5`, where the interpreter gives `25/4`.
+
+`Floor`, `Ceil`, `Round` and `Truncate` of such a quotient are the
+rounded division of integers, with no check: `Floor(n/2)`,
+`Ceil((n + 1)/3)`, `Round(3n/4)` (with the default `roundingTies`, ties
+away from zero: `Round(−5/2)` is `−3`), `Ceil(n/m)`, `Truncate(n/m)`, and
+each of the four of an integer is that integer. The quotient
 `(a − Mod(a, c))/c` of integers `a` and `c` with no effect is the floor
 division `⌊a/c⌋`, also of a constant `c` and of a sum `a`
-(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`, `(n − 1 − Mod(n − 1, 2))/2`);
-another quotient declines.
+(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`, `(n − 1 − Mod(n − 1, 2))/2`).
+`Floor`, `Ceil`, `Round` and `Truncate` of `Sqrt(t)` of an integer `t` are
+computed from the integer square root `s` of `t`: `Floor` and `Truncate`
+are `s`, `Ceil` adds 1 when `s² < t`, and `Round` when `s² + s < t`. At
+`t < 0` they give the pole `NaN`, where the interpreter leaves the
+expression unevaluated. A comparison with a quotient by a constant compares
+integers: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`, `false` at
+every `n`. A quotient by a value known at run time in a comparison is its
+checked exact division: `n/m < 3` throws at `n = 5`, `m = 2`. A bound
+of a `Sum` or a `Product` that is a quotient is its floor, as the
+interpreter reads it: `Sum(i, i = 1..n/2)` at `n = 5` gives 3 (the `bigint`
+`3n`).
 
 **What declines.** A node off the integer lane declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
@@ -4292,10 +4327,9 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | Expression                                    | Reason of the decline                                         |
 | --------------------------------------------- | ------------------------------------------------------------- |
 | `n + x`, `n + 10π`                            | a real value                                                  |
-| `n/3`, `n < 7/2`, `Sum(i, i = 1..n/2)`        | a rational constant has no `bigint` value                     |
-| `Ceil(n/m)`, `Round(n/m)`, `Truncate(n/m)`    | a quotient of two integers is not an integer (`Floor(n/m)` compiles) |
-| `Floor(Sqrt(n))`                              | `Sqrt` of an integer is not an integer                        |
-| `n^m`, `2^m`                                  | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`; `(-1)^m` compiles) |
+| `1/2`, `If(n > 0, 1/2, n)`                    | a rational constant has no `bigint` value                     |
+| `n + 1/3`                                     | a sum that is not an integer at any `n` (`(3n + 1)/3`)        |
+| `Sqrt(n)`                                     | a square root other than under a rounding                     |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
 | `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
 | `NthPrime(n)`, `String(n)`                    | an operator that the mode does not spell                      |
@@ -4303,6 +4337,30 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 `Floor`, `Ceil`, `Round` and `Truncate`, `Max` and `Min` of a list, a
 `Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
 the option `vars` decline too.
+
+**A value that is not an integer throws.** Where the code needs the value
+of a quotient or of a power as an integer, and that value is a number but not
+an integer, the interpreter gives that rational, and the compiled code throws
+a `RangeError` that names the operation and its operands: it gives no value
+there, never another value. A quotient (`_SYS.bexactDiv`) and a power by a
+negative exponent (`_SYS.bpow`) are the operations that check. A quotient
+that the code does not need as an integer has no check: under `Floor`,
+`Ceil`, `Round` or `Truncate`, in a comparison with a constant, and as a
+bound of a `Sum` or a `Product` (above). With `n`, `m: integer`:
+
+| Expression       | Inputs          | `evaluate()` | Compiled                                                            |
+| ---------------- | --------------- | ------------ | ------------------------------------------------------------------- |
+| `n(n + 1)/2`     | `n = 5`         | `15`         | `15n`                                                               |
+| `n/2 + 1/2`      | `n = 4`         | `5/2`        | `RangeError: The quotient 5/2 is not an integer (the bigint mode)` |
+| `n/m`            | `n = 7`, `m = 0` | `~oo`        | `Infinity` (the pole)                                               |
+| `2^m`            | `m = −1`        | `1/2`        | `RangeError: The power 2^-1 is not an integer`                      |
+| `(-1)^m`         | `m = −3`        | `−1`         | `-1n`                                                               |
+| `Floor(n/m)`     | `n = 7`, `m = 2` | `3`          | `3n` (no check)                                                     |
+
+A host that needs the value at such an input evaluates the expression with
+the interpreter, as for a pole. A function declared `-> integer` whose body
+divides (`function half(n: integer) -> integer { n / 2 }`) throws at an odd
+`n`, where the interpreter gives an `incompatible-type` error.
 
 **Inputs.** An integer input takes a `bigint`, or a `number` that is a safe
 integer. The emitted code converts a `number` with `BigInt()` at each read,
@@ -4351,7 +4409,8 @@ it. Past 1,000,000 digits, the limit of the interpreter, they throw a
 than the limit of 1000000 of the bigint mode". The interpreter leaves such
 an expression unevaluated. Both mean "no value", but the host receives a
 `RangeError` from the compiled code and an unevaluated expression from the
-interpreter. The loops and the `*` operator have no limit:
+interpreter. The loops, the `*` operator and a power by a literal exponent
+from 2 to 8, which is a product, have no limit:
 `Product(k, k = 1..n)` computes `n!` with no limit. A host that compiles
 expressions it does not trust limits its inputs.
 
@@ -4458,7 +4517,11 @@ declared `-> real` (or `-> complex`) over a body of a numeric type states no
 lane, and the body decides (a constrained type such as `-> real<0..5>` keeps
 its declaration), so
 `function f(t: integer) -> real { t + 1 }` returns a `bigint`, as with no
-declared result (CE-2726).
+declared result (CE-2726). A result that the engine infers as a number
+wider than `integer` over a body on the integer lane is an integer too:
+`triangle(n: integer) = n * (n + 1) / 2`, whose inferred result is
+`rational`, returns `500000007500000028n` at `n = 1000000007` (a recursive
+function keeps the inferred result, and declines).
 
 On JavaScript a list bound whole to a collection parameter can also
 settle an inferred collection result (CE-3026). For example, with

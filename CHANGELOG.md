@@ -28,6 +28,15 @@
   filter followed by a sum 45 ms instead of 68 ms. A loop that reads its index
   as a value, such as `Sum(Mod(k, 7), k = 1..n)`, is about as fast as before.
 
+- **The `bigint` compile mode compiles quotients and powers of any integer
+  exponent.** With `mode: 'bigint'`, `n(n + 1)/2`, `Binomial(2n, n)/(n + 1)`,
+  `2^(k - 1)`, `Ceil(n/m)`, `Round(n/m)`, `Floor(Sqrt(n))` and `n < 7/2`
+  compile instead of running on the interpreter. A value that is not an
+  integer throws a `RangeError` at run time: `n/2` at `n = 7`, `2^m` at
+  `m = -1`. A sum of quotients is checked as one value, so `(n^2 + n)/2` gives
+  an integer at every `n`. `n^2` to `n^8` compile to products, and
+  `Sum(i, i = 1..n/2)` counts to the floor of `n/2`, as the interpreter does.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features
