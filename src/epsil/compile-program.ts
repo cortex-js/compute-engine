@@ -8,6 +8,7 @@ import {
   isFunction,
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
+import { isMintedConstructor } from '../compute-engine/type-constructors.js';
 import { resolveTypeAlias } from '../common/type/utils.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -168,14 +169,59 @@ export function compileTree(
       message,
       range: rangeOf(node, source),
     });
+    const statements = operands(ast);
+    const types = statements.filter(
+      (s) =>
+        operator(s) === 'DeclareType' ||
+        (!cell && operator(s) === 'DeclareSumType')
+    );
+    // The site walk precedes installation of the program's constructors.
+    // Admit only the call heads minted by this scratch engine.
+    const variants = new Set<string>();
+    for (const t of types) {
+      if (operator(t) !== 'DeclareSumType') continue;
+      for (const tuple of operands(t).slice(1)) {
+        if (operator(tuple) !== 'Tuple')
+          return decline('Expected a concrete sum type.', t);
+        const name = stringValue(operand(tuple, 1));
+        if (
+          !name ||
+          variants.has(name) ||
+          ce.lookupDefinition(name) ||
+          sites.bindings.some((b) => b.name === name && b.kind !== 'unresolved')
+        )
+          return decline('Expected a distinct constructor name.', tuple);
+        variants.add(name);
+      }
+    }
+    if (!ce.box(['Program', ...types]).isValid)
+      return decline('Cannot install the type declarations.');
+    for (const t of types) {
+      if (operator(t) === 'DeclareSumType') continue;
+      const name = symbol(operand(t, 1));
+      if (!name || !ce._typeResolver.resolve(name)?.alias)
+        return decline('Only type aliases can be erased.', t);
+    }
+    for (const name of variants) {
+      if (
+        !ce._typeResolver.resolve(name)?._sumOf ||
+        !isMintedConstructor(ce.lookupDefinition(name))
+      )
+        return decline('Cannot resolve a sum constructor.');
+    }
+
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
     const free = new Map<number, string>();
-    const statements = operands(ast);
+    const usesVariant = new Set<Node>();
     const captures = new Set<Node>();
     let capturedWrites = false;
     for (const site of cell ? [] : sites.sites) {
       const binding = sites.bindings[site.binding];
+      if (variants.has(binding.name) && site.role === 'read') {
+        usesVariant.add(statements[site.statement]);
+        continue;
+      }
       if (
         site.deferred &&
         site.role !== 'reference' &&
@@ -205,10 +251,12 @@ export function compileTree(
         };
     }
 
-    const types = statements.filter((s) => operator(s) === 'DeclareType');
+    if (capturedWrites && variants.size)
+      return decline('Cannot use sums in a procedure program.');
+
     const defs = statements.filter((s) => operator(s) === 'DefineFunction');
     const body = statements.filter(
-      (s) => operator(s) !== 'DeclareType' && operator(s) !== 'DefineFunction'
+      (s) => !types.includes(s) && operator(s) !== 'DefineFunction'
     );
     const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     if (functions.size !== defs.length)
@@ -231,15 +279,6 @@ export function compileTree(
     // A captured write cannot be implemented by passing the current value
     // to a numerical function. Keep the mutable bindings in the entry.
     const procedures: Node[] = [];
-
-    // Install aliases for the lexical block. A nominal type may introduce
-    // constructors or observable identity and cannot be dropped this way.
-    ce.box(['Program', ...types]);
-    for (const t of types) {
-      const name = symbol(operand(t, 1));
-      if (!name || !ce._typeResolver.resolve(name)?.alias)
-        return decline('Only type aliases can be erased.', t);
-    }
 
     // The scalar IR checks a local annotation by lane. Resolve aliases only
     // after static diagnostics and before handing that check to the IR.
@@ -268,8 +307,12 @@ export function compileTree(
 
     const unsupported = (node: Node): Node | undefined => {
       const head = operator(node);
-      if (!head) return undefined;
-      if (!functions.has(head) && !STRAIGHT_LINE.has(head)) {
+      if (!head) return variants.has(symbol(node) ?? '') ? node : undefined;
+      if (
+        !variants.has(head) &&
+        !functions.has(head) &&
+        !STRAIGHT_LINE.has(head)
+      ) {
         if (cell || !NUMERICAL.has(head)) return node;
         if (head === 'N' && operands(node).length !== 1) return node;
       }
@@ -280,7 +323,7 @@ export function compileTree(
       return undefined;
     };
     const outside = (node: Node) =>
-      decline(`Unsupported operation \`${operator(node)}\`.`, node);
+      decline(`Unsupported operation \`${operator(node) || symbol(node)}\`.`, node);
 
     const helpers: Node[] = [];
     for (const d of defs) {
@@ -301,6 +344,18 @@ export function compileTree(
       for (const part of operands(literal)) {
         const problem = unsupported(part);
         if (problem !== undefined) return outside(problem);
+      }
+      if (usesVariant.has(d)) {
+        // A block-local function cannot capture a constructor. Install a
+        // closed definition beside its sum so the existing function lowerer
+        // sees both the signature and the engine's constructor identities.
+        if (
+          captures.has(d) ||
+          ce.lookupDefinition(symbol(name)!) ||
+          !ce.box(['Program', d]).isValid
+        )
+          return decline('Expected a closed function over a sum.', d);
+        continue;
       }
       let block = result;
       if (operator(result) === 'Typed') {
@@ -423,6 +478,8 @@ export function compileTree(
 // relies on a straight-line sequence of publication events. Keep N and
 // the loop in the slice so the backend checks their operands and scopes.
 const NUMERICAL = new Set([
+  'Match',
+  'MatchCase',
   'Divide',
   'N',
   'Abs',
