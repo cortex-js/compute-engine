@@ -642,6 +642,55 @@ export function hasFormulaRequests(
   return false;
 }
 
+/** The lazy library operators that bind no name: `requestComputedNames()`
+ * goes into their operands. */
+const BINDS_NO_NAME: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'List',
+  'Set',
+  'Matrix',
+  'Delimiter',
+  'InvisibleOperator',
+  'Sequence',
+  'If',
+  'Which',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'And',
+  'Or',
+  'Not',
+]);
+
+/**
+ * Whether `x` is a `Symbol` call that computes its name, also when it is
+ * qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`). A call whose
+ * name is written out with strings and integers is the symbol itself (the
+ * canonical form of `Symbol`), and is not one.
+ */
+export function isComputedNameCall(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  const qualified =
+    x.operator === 'Apply' &&
+    isFunction(x.op1, 'Module') &&
+    x.op1.nops === 1 &&
+    isSymbol(x.op1.op1) &&
+    x.op1.op1.symbol === 'Symbol';
+  if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
+    return false;
+  const parts = qualified ? x.ops.slice(1) : x.ops;
+  return (
+    parts.length > 0 &&
+    !parts.every(
+      (op) => isString(op) || (isNumber(op) && op.isInteger === true)
+    )
+  );
+}
+
 /**
  * The raw operands `ops` of the formula operator `head`, where each
  * `Symbol` call of the formula (the first operand) that computes its name is
@@ -668,26 +717,9 @@ export function requestComputedNames(
   if (!formula) return ops;
   const ce = formula.engine;
 
-  // `x` as a request when it is a `Symbol` call that computes its name, also
-  // when it is qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`).
+  // `x` as a request when it is a `Symbol` call that computes its name.
   const request = (x: Expression): Expression | undefined => {
-    if (!isFunction(x)) return undefined;
-    const qualified =
-      x.operator === 'Apply' &&
-      isFunction(x.op1, 'Module') &&
-      x.op1.nops === 1 &&
-      isSymbol(x.op1.op1) &&
-      x.op1.op1.symbol === 'Symbol';
-    if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
-      return undefined;
-    const parts = qualified ? x.ops.slice(1) : x.ops;
-    if (
-      parts.length === 0 ||
-      parts.every(
-        (op) => isString(op) || (isNumber(op) && op.isInteger === true)
-      )
-    )
-      return undefined;
+    if (!isComputedNameCall(x)) return undefined;
     const wrapped = ce.function('Evaluate', [x], { form: 'raw' });
     return quotationOperator(wrapped) === 'Evaluate' ? wrapped : x;
   };
@@ -777,10 +809,22 @@ export function requestComputedNames(
       if (
         !isOperatorDef(library) ||
         library.operator.scoped ||
-        library.operator.bindingSites !== undefined
+        library.operator.bindingSites !== undefined ||
+        (library.operator.lazy && !BINDS_NO_NAME.has(node.op1.op1.symbol))
       )
         return node;
+      return { bound };
     }
+    // A lazy operator holds its operands as written, and its canonical form
+    // can bind a name that they read: `Table(Symbol("x{k}"), (k, 1, 2))` is
+    // a comprehension over `k`. The walk goes only into the lazy operators
+    // known to bind no name.
+    if (
+      isOperatorDef(def) &&
+      def.operator.lazy &&
+      !BINDS_NO_NAME.has(node.operator)
+    )
+      return node;
     return { bound };
   };
 

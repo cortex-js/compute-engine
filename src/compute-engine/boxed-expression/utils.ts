@@ -8,6 +8,7 @@ import {
   protocolDispatcherMarks,
 } from './definition-guards.js';
 import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
+import { isComputedNameCall } from './quotation.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import type {
@@ -594,23 +595,74 @@ export function isImpureHostDefinition(
  */
 export function callsImpureHostOperator(
   expr: Expression,
-  variables: ReadonlySet<string> = EMPTY_NAME_SET,
+  variables: ReadonlySet<string> = EMPTY_NAME_SET
+): boolean {
+  return formulaReaches(
+    expr,
+    variables,
+    (node, binding) =>
+      binding !== undefined &&
+      'operator' in binding &&
+      (isSymbol(node) || !isLibraryOperator(node)) &&
+      isImpureHostDefinition(binding.operator),
+    true
+  );
+}
+
+/**
+ * Whether `expr` holds a `Symbol` call that computes its name
+ * (`isComputedNameCall()`), directly, in the body of a user function that it
+ * calls or names, or in the value of a symbol that holds a formula, at any
+ * depth, as `callsImpureHostOperator()` reads them. A formula operator (`D`,
+ * `Integrate`, `Limit`, `Series`, `Solve`, `Residue`) stays unevaluated for
+ * such an operand: its rules find a variable by its name, and the name of the
+ * call is not known until the call runs, so they would read the call as a
+ * constant (`D(v(1)^2, x1)` with `v(k) := Symbol("x", k)` would be `0`). The
+ * call that is written in the formula and reads only values of the caller is
+ * computed before the operator binds its variables
+ * (`requestComputedNames()`), and is no longer in the formula here.
+ */
+export function holdsComputedName(
+  expr: Expression,
+  variables: ReadonlySet<string> = EMPTY_NAME_SET
+): boolean {
+  return formulaReaches(
+    expr,
+    variables,
+    (node) => isComputedNameCall(node),
+    true
+  );
+}
+
+/**
+ * Whether `found` is true of a node that `expr` holds, directly, in the body
+ * of a user function that it calls or names, or in the value of a symbol that
+ * holds a formula, at any depth (`callsImpureHostOperator()`). `found` gets
+ * each symbol and each call, with the definition that it reads. A node that
+ * is not canonical and whose canonical form is not canonical either is not
+ * walked: it gives `unknown`.
+ */
+function formulaReaches(
+  expr: Expression,
+  variables: ReadonlySet<string>,
+  found: (node: Expression, binding: ReturnType<typeof readBinding>) => boolean,
+  unknown: boolean,
   seen: Set<Expression> = new Set()
 ): boolean {
   if (seen.has(expr)) return false;
   seen.add(expr);
+  const reaches = (x: Expression) =>
+    formulaReaches(x, variables, found, unknown, seen);
   if (!expr.isCanonical && !expr.isStructural) {
     // A canonical form that is not canonical either (a call whose
     // `canonical` handler declines) is a new object at each read, so the
-    // walk would not end: its evaluation is not known, and it counts as a
-    // call that is not pure.
+    // walk would not end: its evaluation is not known.
     const canonical = expr.canonical;
-    if (!canonical.isCanonical && !canonical.isStructural) return true;
-    return callsImpureHostOperator(canonical, variables, seen);
+    if (!canonical.isCanonical && !canonical.isStructural) return unknown;
+    return reaches(canonical);
   }
   // A dictionary holds its values outside its operands.
-  if (isDictionaryNode(expr))
-    return expr.values.some((x) => callsImpureHostOperator(x, variables, seen));
+  if (isDictionaryNode(expr)) return expr.values.some(reaches);
   if (isSymbol(expr)) {
     if (variables.has(expr.symbol)) return false;
     // A symbol held by a lazy operator can be structural: it is bound to
@@ -619,14 +671,8 @@ export function callsImpureHostOperator(
     // that its name resolves to (`readBinding()`).
     const bound = expr.isCanonical ? expr : expr.canonical;
     const binding = readBinding(bound);
-    // A user function defined by a function literal is not an impure host
-    // definition: its literal is walked below.
-    if (
-      binding !== undefined &&
-      'operator' in binding &&
-      isImpureHostDefinition(binding.operator)
-    )
-      return true;
+    // The literal of a user function is walked below.
+    if (found(bound, binding)) return true;
     const body =
       functionLiteralOfSymbol(expr) ??
       valueDefinitionOfOccurrence(expr)?.value ??
@@ -636,19 +682,13 @@ export function callsImpureHostOperator(
     // A number or string literal holds no call. A list is walked: its
     // static type does not show an unevaluated call among its elements.
     if (body === undefined || isNumber(body) || isString(body)) return false;
-    return callsImpureHostOperator(body, variables, seen);
+    return reaches(body);
   }
   if (!isFunction(expr)) return false;
   // A call boxed before its function was declared reads the definition
   // that its head resolves to (`readBinding()`).
   const binding = readBinding(expr);
-  if (
-    binding !== undefined &&
-    'operator' in binding &&
-    !isLibraryOperator(expr) &&
-    isImpureHostDefinition(binding.operator)
-  )
-    return true;
+  if (found(expr, binding)) return true;
   // The body of a called user function, or the value of the name of the
   // call when it holds another function (`g := F`, then `g(x)`).
   const callee =
@@ -656,9 +696,8 @@ export function callsImpureHostOperator(
     (binding !== undefined && 'value' in binding
       ? binding.value.value
       : undefined);
-  if (callee !== undefined && callsImpureHostOperator(callee, variables, seen))
-    return true;
-  return expr.ops.some((x) => callsImpureHostOperator(x, variables, seen));
+  if (callee !== undefined && reaches(callee)) return true;
+  return expr.ops.some(reaches);
 }
 
 /**

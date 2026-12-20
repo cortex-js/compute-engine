@@ -6,12 +6,13 @@ import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isVariableRequest, variableNames } from './operand-evaluation.js';
-import { awaitedOperandOptions } from './utils.js';
+import { awaitedOperandOptions, holdsComputedName } from './utils.js';
 import {
   formulaBinder,
   formulaNameRequest,
   formulaOrder,
   formulaSpecs,
+  isFormulaClause,
   isSolverHead,
   solverDomain,
   variableItems,
@@ -292,6 +293,58 @@ function* formulaParts(
   return bind(args);
 }
 
+/** The names of the variables in the prepared operands `args` of the formula
+ * operator `head`: the operator binds them, and their assigned values do not
+ * apply. */
+function formulaVariableNames(
+  head: string,
+  args: readonly Expression[]
+): Set<string> {
+  const names = new Set<string>();
+  const add = (x: Expression | undefined) => {
+    if (x !== undefined && isSymbol(x)) names.add(x.symbol);
+  };
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (const spec of args.slice(1))
+      for (const item of variableItems(head, spec))
+        add(isSolverHead(head) ? (solverDomain(item)?.op1 ?? item) : item);
+  } else {
+    for (const i of formulaSpecs(head, args)) {
+      const spec = args[i];
+      add(isFormulaClause(head, spec) ? spec.op1 : spec);
+    }
+  }
+  return names;
+}
+
+/**
+ * The value of the formula operator `expression` when the formula of its
+ * prepared operands `args` holds a `Symbol` call that computes its name
+ * (`holdsComputedName()`): the operator stays unevaluated, on the prepared
+ * operands when they differ from `ops`, so that a bound or a point is not
+ * evaluated again. `null` when the formula holds no such call.
+ */
+function opaqueFormula(
+  args: readonly Expression[],
+  ops: readonly Expression[],
+  expression: Expression | undefined
+): Expression | undefined | null {
+  const head = expression?.operator ?? '';
+  if (
+    args[0] === undefined ||
+    !holdsComputedName(args[0], formulaVariableNames(head, args))
+  )
+    return null;
+  if (
+    expression === undefined ||
+    (args.length === ops.length && args.every((arg, i) => arg === ops[i]))
+  )
+    return undefined;
+  return expression.engine._fn(head, [...args], {
+    scope: expression.localScope,
+  });
+}
+
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
@@ -309,9 +362,9 @@ export function formulaEvaluation(
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        return 'engine' in args
-          ? args.evaluate(options)
-          : evaluate(args, options);
+        if ('engine' in args) return args.evaluate(options);
+        const opaque = opaqueFormula(args, ops, options.expression);
+        return opaque !== null ? opaque : evaluate(args, options);
       }),
     evaluateAsync: (
       ops: readonly Expression[],
@@ -324,9 +377,12 @@ export function formulaEvaluation(
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        return 'engine' in args
-          ? args.evaluateAsync(awaitedOperandOptions(options))
-          : context(() => evaluate(args, options));
+        if ('engine' in args)
+          return args.evaluateAsync(awaitedOperandOptions(options));
+        return context(() => {
+          const opaque = opaqueFormula(args, ops, options.expression);
+          return opaque !== null ? opaque : evaluate(args, options);
+        });
       }),
   };
 }

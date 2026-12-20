@@ -1,6 +1,34 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **Epsil: a formula operator stays unevaluated while its formula keeps a
+  `Symbol` call that computes its name** (CE-3671), also where the value was
+  right: `D(std::sum(symbol("x{k}"), k in 1..2), xk)` was `0`, and
+  `integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))` was `x2 + 1/2`. Both
+  now stay unevaluated. Such a call stays in the formula when it is in a sum, a
+  table, a block, a function that the formula calls, or an operator other than
+  arithmetic, lists, comparisons and logic. Compute the formula first with
+  `evaluate(…)`.
+
 ### Resolved Issues
+
+- **Epsil: a derivative, an integral, a limit or a residue of a formula whose
+  variable comes from a computed name stays unevaluated, not a wrong value**
+  (CE-3671). With `v(k) = symbol("x{k}")`, `D(v(1)^2 + v(2), x1)` gave `0`,
+  `integrate(v(1)^2, (x1, 0, 1))` gave `1` and `D(do { symbol(nm)^2 }, x)`
+  gave `0`: the rules read the `Symbol` call as a constant. `D`, `Derivative`,
+  `Integrate`, `NIntegrate`, `Limit`, `NLimit`, `Series`, `JacobianMatrix`,
+  `Solve`, `NSolve` and `Residue` now stay unevaluated while the formula holds
+  a `Symbol` call that computes its name, also in a block or in a function
+  that the formula calls. `NIntegrate` and `NLimit` gave `NaN`. Compute the
+  formula first: `D(evaluate(v(1)^2 + v(2)), x1)` is `2x1`. The call written
+  in the formula with a name of the caller still gives a value: with
+  `nm = "x"`, `D(symbol(nm)^2, x)` is `2x`. A `table` in the formula no longer
+  computes the name with a value of the caller for its index:
+  `limit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)` gave `[4, 4]` after
+  `let k = 1`, and now stays unevaluated. The same holds for a name that reads
+  the index of a sum: `D(sum(symbol("x{k}")^2, k in 1..3), x1)` gave `0`.
 
 - **`N()` of the determinant of an integer power of a matrix of square roots
   has correct digits** (CE-3635). The cells of the power have no exact form, so

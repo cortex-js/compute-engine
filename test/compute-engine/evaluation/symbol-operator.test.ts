@@ -158,8 +158,11 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
 
   test('a name that reads the index of a qualified binder is not computed in the caller', () => {
     // The terms are `x1` and `x2`: with `k` read in the caller, the sum
-    // would be `2xk`, and its derivative 2.
-    expect(run('D(std::sum(symbol("x{k}"), k in 1..2), xk)')).toBe('0');
+    // would be `2xk`, and its derivative 2. The call stays in the formula,
+    // so the derivative stays unevaluated (CE-3671).
+    expect(run('D(std::sum(symbol("x{k}"), k in 1..2), xk)')).toBe(
+      'D(sum(Symbol(String("x", k))), "xk")'
+    );
   });
 
   test('a qualified call', () => {
@@ -207,5 +210,83 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
       'D(symbol("x", 1.5)^2, x)'
     );
     expect(JSON.stringify(value.json)).toContain('incompatible-type');
+  });
+});
+
+// A formula operator stays unevaluated while its formula holds a `Symbol`
+// call that computes its name: its rules would read the call as a constant.
+describe('CE-3671: a formula that gets a variable from a computed name', () => {
+  /** The operator of the value of `source`, which has no diagnostic. */
+  const operatorOf = (source: string): string => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value.operator;
+  };
+
+  test.each([
+    // The name comes through a function of the program.
+    ['v(k) = symbol("x{k}")\nD(v(1)^2 + v(2), x1)', 'D'],
+    ['v(k) = symbol("x{k}")\nintegrate(v(1)^2, (x1, 0, 1))', 'Integrate'],
+    ['v(k) = symbol("x{k}")\nlimit(v(1) + 1, x1, 2)', 'Limit'],
+    ['v(k) = symbol("x{k}")\nsolve(v(1)^2 = 4, x1)', 'Solve'],
+    // The call is in a block.
+    [
+      'let nm = "x"\nD(if a > 0 { symbol(nm)^2 } else { symbol(nm)^3 }, x)',
+      'D',
+    ],
+    ['let nm = "x"\nD(do { symbol(nm)^2 }, x)', 'D'],
+    ['let nm = "x"\nintegrate(do { symbol(nm)^2 }, (x, 0, 1))', 'Integrate'],
+    ['let nm = "x"\nseries(do { exp(symbol(nm)) }, x, 0, 2)', 'Series'],
+    [
+      'let nm = "x"\njacobianMatrix([do { symbol(nm)^2 }], [x])',
+      'JacobianMatrix',
+    ],
+    // An operator that binds an index by name, and `Residue`.
+    ['let k = 1\nlimit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)', 'Limit'],
+    ['let nm = "z"\nresidue(1 / symbol(nm), z, 0)', 'Residue'],
+    // CE-3667: a name that reads the index of a sum.
+    ['D(sum(symbol("x{k}")^2, k in 1..3), x1)', 'D'],
+    ['let nm = "x"\nD(std::sum(symbol(nm)^k, k in 1..2), x)', 'D'],
+    // The operator form of the derivative, and the numeric operators.
+    ['v(k) = symbol("x{k}")\ng(x1) = v(1)^2\nDerivative(g)(3)', 'Apply'],
+    ['let nm = "x"\nDerivative((x) => symbol(nm)^2)(3)', 'Apply'],
+    ['v(k) = symbol("x{k}")\nNIntegrate((x1) => v(1)^2, 0, 1)', 'NIntegrate'],
+    ['v(k) = symbol("x{k}")\nNLimit((x1) => v(1) + 1, 2)', 'NLimit'],
+  ])('%s stays unevaluated', (source, operator) => {
+    expect(operatorOf(source)).toBe(operator);
+  });
+
+  test('the asynchronous evaluation stays unevaluated too', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    const derivative = ce.expr([
+      'D',
+      ['Block', ['Power', ['Symbol', 'nm'], 2]],
+      'x',
+    ]);
+    expect(derivative.evaluate().operator).toBe('D');
+    expect((await derivative.evaluateAsync()).operator).toBe('D');
+  });
+
+  test('a derivative of order 0 is the function', () => {
+    expect(run('v(k) = symbol("x{k}")\nDerivative(v, 0)(1)')).toBe('"x1"');
+  });
+
+  test('the value of an unknown is not read', () => {
+    // `x` holds a formula with a computed name, but the unknown `x` of the
+    // equation is not that value.
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', ce.expr(['Hold', ['Symbol', 'nm']]).op1);
+    expect(
+      ce.expr(['Solve', ['Equal', ['Subtract', 'x', 2], 0], 'x']).evaluate()
+        .json
+    ).toEqual(['List', 2]);
+  });
+
+  test('the workaround: compute the formula first', () => {
+    expect(run('v(k) = symbol("x{k}")\nD(evaluate(v(1)^2 + v(2)), x1)')).toBe(
+      '2 * "x1"'
+    );
   });
 });
