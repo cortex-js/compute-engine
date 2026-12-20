@@ -86,3 +86,51 @@ These are observations under changing load. Node v26.13.0 ran the parent
 first on the 18-core machine. Load was 25.6/20.6/13.4 at lock acquisition
 and 12.1/17.6/12.8 at release after the tests. No application reached
 execution, so these numbers say nothing about replay performance.
+
+## Named tuples and records
+
+The next standalone change admits concrete named tuples and nominal
+records. The compiler keeps type identity during checking, so passing
+one nominal type to a function expecting a different one fails even if
+their fields match. JavaScript can then use the fields directly. The
+quaternion test checks that the type and tag disappear from the code.
+Sums still need tags for dispatch.
+
+The engine supplies the tuple constructor. A same-name function would
+compete with that constructor, so this case declines. A nominal record
+instead needs its own constructor function to construct a value. Its
+body determines the field values and can omit arguments or rearrange
+them. Both kinds use the same closed-function restriction as sums.
+A type's documentation is independent of its generic parameters.
+
+[The tests](../../test/epsil/program-nominals.test.ts) extract four
+examples from the applications.
+
+- The quaternion conjugate in computational geometry constructs and
+  returns a named tuple.
+- The quadrature rule constructor keeps two list fields and drops its
+  degree argument.
+- A documented graph edge retains its weight and endpoint.
+- The robot kinematics tool has one field. Only the declaration is
+  extracted from the module. Protocol conformance and imports remain
+  outside this test.
+
+### Repeat census
+
+Running `node --import tsx benchmarks/epsil-whole.mts whole` on this
+change against `5699826bc` gave **0 of 30 complete applications** on
+both routes. No standalone program now stops first at a concrete named
+tuple or record. The first diagnostics are nine mutable object types,
+eight unresolved names, five programs combining nominal types with
+captured writes, two generic types, two constructor name conflicts,
+two unsupported function forms and the same two invalid inputs.
+The cell counts stayed the same.
+
+The core and targeted tests passed in 38 suites with 5,999 passed,
+12 skipped and 1,357 snapshots passed. After review, the compiler also
+checks that the engine installed the record constructor even when no call
+uses it. All 17 focused tests passed with that guard. No snapshots changed.
+
+Next, test object identity and mutation through two references to the
+same instance, including a function call and a fresh invocation. Use
+the signal processing delay state and a quadrature counter as examples.

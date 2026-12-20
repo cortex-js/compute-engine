@@ -170,6 +170,8 @@ export function compileTree(
       range: rangeOf(node, source),
     });
     const statements = operands(ast);
+    const defs = statements.filter((s) => operator(s) === 'DefineFunction');
+    const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     const types = statements.filter(
       (s) =>
         operator(s) === 'DeclareType' ||
@@ -196,12 +198,6 @@ export function compileTree(
     }
     if (!ce.box(['Program', ...types]).isValid)
       return decline('Cannot install the type declarations.');
-    for (const t of types) {
-      if (operator(t) === 'DeclareSumType') continue;
-      const name = symbol(operand(t, 1));
-      if (!name || !ce._typeResolver.resolve(name)?.alias)
-        return decline('Only type aliases can be erased.', t);
-    }
     for (const name of variants) {
       if (
         !ce._typeResolver.resolve(name)?._sumOf ||
@@ -210,16 +206,56 @@ export function compileTree(
         return decline('Cannot resolve a sum constructor.');
     }
 
+    // Named tuples have an engine constructor. A record acquires a
+    // constructor only through a function of the same name in the source.
+    const nominals = new Set(variants);
+    const records = new Set<string>();
+    for (const t of types) {
+      if (operator(t) === 'DeclareSumType') continue;
+      const name = symbol(operand(t, 1));
+      const type = name && ce._typeResolver.resolve(name);
+      if (!name || !type) return decline('Cannot resolve the type.', t);
+      if (type.alias) continue;
+      const def = type.def;
+      if (
+        cell ||
+        type.typeParams?.length ||
+        typeof def !== 'object' ||
+        (def.kind !== 'record' &&
+          !(def.kind === 'tuple' && def.elements.every((e) => e.name))) ||
+        sites.bindings.some((b) => b.name === name && b.form !== 'type')
+      )
+        return decline('Expected a concrete named tuple or record.', t);
+      if (def.kind === 'record') {
+        records.add(name);
+      } else if (
+        functions.has(name) ||
+        !isMintedConstructor(ce.lookupDefinition(name))
+      )
+        return decline('Expected an automatic tuple constructor.', t);
+      nominals.add(name);
+    }
+
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
     const free = new Map<number, string>();
-    const usesVariant = new Set<Node>();
+    const usesNominal = new Set<Node>();
     const captures = new Set<Node>();
     let capturedWrites = false;
     for (const site of cell ? [] : sites.sites) {
       const binding = sites.bindings[site.binding];
-      if (variants.has(binding.name) && site.role === 'read') {
-        usesVariant.add(statements[site.statement]);
+      if (
+        nominals.has(binding.name) &&
+        (site.role === 'read' || site.role === 'reference')
+      ) {
+        const statement = statements[site.statement];
+        if (
+          site.role === 'read' &&
+          records.has(binding.name) &&
+          !functions.has(binding.name)
+        )
+          return decline('Expected a record constructor function.', statement);
+        usesNominal.add(statement);
         continue;
       }
       if (
@@ -251,14 +287,12 @@ export function compileTree(
         };
     }
 
-    if (capturedWrites && variants.size)
-      return decline('Cannot use sums in a procedure program.');
+    if (capturedWrites && nominals.size)
+      return decline('Cannot use nominal types in a procedure program.');
 
-    const defs = statements.filter((s) => operator(s) === 'DefineFunction');
     const body = statements.filter(
       (s) => !types.includes(s) && operator(s) !== 'DefineFunction'
     );
-    const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     if (functions.size !== defs.length)
       return decline('Multiple clauses of a function are not supported.');
     if (
@@ -307,9 +341,9 @@ export function compileTree(
 
     const unsupported = (node: Node): Node | undefined => {
       const head = operator(node);
-      if (!head) return variants.has(symbol(node) ?? '') ? node : undefined;
+      if (!head) return nominals.has(symbol(node) ?? '') ? node : undefined;
       if (
-        !variants.has(head) &&
+        !nominals.has(head) &&
         !functions.has(head) &&
         !STRAIGHT_LINE.has(head)
       ) {
@@ -345,16 +379,21 @@ export function compileTree(
         const problem = unsupported(part);
         if (problem !== undefined) return outside(problem);
       }
-      if (usesVariant.has(d)) {
+      const id = symbol(name)!;
+      if (usesNominal.has(d) || records.has(id)) {
         // A block-local function cannot capture a constructor. Install a
-        // closed definition beside its sum so the existing function lowerer
+        // closed definition beside its type so the existing function lowerer
         // sees both the signature and the engine's constructor identities.
         if (
           captures.has(d) ||
-          ce.lookupDefinition(symbol(name)!) ||
+          ce.lookupDefinition(id) ||
           !ce.box(['Program', d]).isValid
         )
-          return decline('Expected a closed function over a sum.', d);
+          return decline('Expected a closed function over a nominal type.', d);
+        // A valid definition node does not guarantee that an ambiguous
+        // constructor signature was installed.
+        if (records.has(id) && !isMintedConstructor(ce.lookupDefinition(id)))
+          return decline('Cannot install the record constructor.', d);
         continue;
       }
       let block = result;
