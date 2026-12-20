@@ -240,6 +240,7 @@ describe('bigint mode: the Epsil corpus', () => {
     'translated/max-by-hand.epsil',
     'translated/running-total.epsil',
     'translated/spread-append.epsil',
+    'translated/vowels.epsil',
     'translated/while-countdown.epsil',
     'workflows/qualifying.epsil',
     'workflows/station-balance.epsil',
