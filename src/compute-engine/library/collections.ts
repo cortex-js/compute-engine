@@ -35993,6 +35993,9 @@ function takeCount(expr: Expression): number | undefined {
 function walkedPrefixCount(xs: Expression, n: number): number | undefined {
   if (!Number.isInteger(n) || n > xs.engine.maxCollectionSize) return undefined;
   if (n === 0) return 0;
+  // A string view can regroup characters after the walk. Preserve the
+  // unknown count from countOfReorderedSource() until the string is evaluated.
+  if (!xs.type.isDisjointFrom('string')) return undefined;
   if (xs.isEnumerableCollection !== true || !isTransitivelyPure(xs))
     return undefined;
   const before = incompleteWalkCount();

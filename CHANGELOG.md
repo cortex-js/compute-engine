@@ -13,6 +13,10 @@
 
 ### Behavior Changes
 
+- **Taking characters from a reversed string keeps combining marks.**
+  `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
+  characters before the accent joined the `a` gave `"ba"` after CE-3790.
+
 - **Computed symbols read a numeric definition once** (CE-3837).
   When `n` computes a number, `Symbol(n)` used to run its definition twice
   and return the second result. It now gives the first result, as `n` does.
