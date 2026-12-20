@@ -1,4 +1,7 @@
-import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
+import {
+  formulaEvaluation,
+  prepareQuotation,
+} from '../boxed-expression/prepare-quotation.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
   hasQuotationRequests,
@@ -7816,6 +7819,96 @@ function canonicalImplicitLimitFunction(
 }
 
 /**
+ * The canonical first operand of `NIntegrate`, `NLimit` and `ND`. An
+ * operand that holds a request (`Evaluate(F)`, `ReleaseHold(h)`) and is not
+ * a function literal has no variable yet: the request gives the formula at
+ * evaluation (`preparedNumericalOperand()`), and the variable is chosen from
+ * that formula. A symbol in a request stands for its value: `F` in
+ * `Evaluate(F)` is not the variable, and with `F := exp(-t)` the integrand
+ * of `NIntegrate(Evaluate(F), 0, 1)` is `exp(-t)`, in `t`. Any other operand
+ * is read as the implicit form of `Limit`
+ * (`canonicalImplicitLimitFunction()`).
+ */
+function canonicalNumericalOperand(
+  ce: ComputeEngine,
+  f: Expression | undefined
+): Expression | undefined {
+  if (f !== undefined && !isFunction(f, 'Function') && hasQuotationRequests(f))
+    return f.canonical;
+  return canonicalImplicitLimitFunction(ce, f);
+}
+
+/**
+ * Whether the operand described by `d` holds a request (`Evaluate(V)`,
+ * `ReleaseHold(h)`) outside a function literal: the type handler of `ND`
+ * reads it, because such an operand gives its formula only at evaluation
+ * (`canonicalNumericalOperand()`).
+ */
+function descriptorHoldsRequest(d: OperandDescriptor): boolean {
+  const structure = d.structureOf?.();
+  if (structure?.kind === 'list-literal' || structure?.kind === 'tuple')
+    return structure.elements.some(descriptorHoldsRequest);
+  if (structure?.kind !== 'application') return false;
+  if (structure.head === 'Evaluate' || structure.head === 'ReleaseHold')
+    return true;
+  return structure.children.some(descriptorHoldsRequest);
+}
+
+/**
+ * The first operand `input` of `NIntegrate`, `NLimit` or `ND` with its
+ * requests resolved (`canonicalNumericalOperand()`): each request is
+ * replaced by its value, and the variable is chosen from the result as for
+ * a formula written in place. A value that is a symbol, is not a constant
+ * (`Pi`) and does not name a function is its own variable (`P := t` gives
+ * `t ↦ t`), as for a stored formula (`loneFormulaLiteral()`). An operand
+ * with no request is returned as is. The error of a request is the result.
+ */
+function preparedNumericalOperand(
+  ce: ComputeEngine,
+  input: Expression,
+  options: EvaluateHandlerOptions
+): Expression {
+  if (isFunction(input, 'Function') || !hasQuotationRequests(input))
+    return input;
+  const prepared = prepareQuotation(input, options);
+  if ('error' in prepared) return prepared.error;
+  const value = prepared.value.canonical;
+  if (
+    isSymbol(value) &&
+    !value.isConstant &&
+    !limitOperandNamesFunction(ce, value)
+  )
+    return loneFormulaLiteral(ce, value) ?? value;
+  return canonicalImplicitLimitFunction(ce, value) ?? value;
+}
+
+/**
+ * The evaluation `evaluate` of `NIntegrate`, `NLimit` or `ND`, on the
+ * operands with the requests of the first one resolved
+ * (`preparedNumericalOperand()`). When `evaluate` gives no value (a bound
+ * or a point that is not a number), the call stays unevaluated on the
+ * resolved operand, so that a later evaluation does not run the requests
+ * again.
+ */
+function numericalEvaluation(
+  operator: 'ND' | 'NIntegrate' | 'NLimit',
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
+): NonNullable<EvaluateHandlerOptions['inherited']> {
+  return (ops, options) => {
+    const [operand, ...rest] = ops;
+    if (operand === undefined) return evaluate(ops, options);
+    const { engine } = options;
+    const input = preparedNumericalOperand(engine, operand, options);
+    if (input === operand) return evaluate(ops, options);
+    if (isFunction(input, 'Error')) return input;
+    return (
+      evaluate([input, ...rest], options) ??
+      engine._fn(operator, [input, ...rest])
+    );
+  };
+}
+
+/**
  * Infer the parameter of a stored formula as for a formula written in place.
  */
 function loneFormulaLiteral(
@@ -9109,6 +9202,14 @@ volumes
       // a list for a list-valued one. `number` when the literal's result
       // type says nothing, the overwhelmingly common case.
       type: ([fn], { engine }) => {
+        // A request (`Evaluate(V)`) gives its formula at evaluation
+        // (`canonicalNumericalOperand()`): its value can be a scalar, a point
+        // or a list.
+        if (fn !== undefined && descriptorHoldsRequest(fn))
+          return BoxedType.forResult(
+            engine.type('number | tuple | list<number>'),
+            engine._typeResolver
+          );
         const informative = (t: Type | undefined): Type | undefined =>
           t === undefined || t === 'any' || t === 'unknown' ? undefined : t;
         // The declared signature first; then, as the `Derivative` type
@@ -9132,12 +9233,12 @@ volumes
         if (returnError) return returnError;
         // The variable is not written: it is chosen as for the implicit form
         // of `Limit`, from the symbols of the body with or without a value.
-        const fn = canonicalImplicitLimitFunction(engine, ops[0]);
+        const fn = canonicalNumericalOperand(engine, ops[0]);
         if (!fn) return null;
         const x = checkOperandType(engine, ops[1]?.canonical, 'number');
         return engine._fn('ND', [fn, x]);
       },
-      evaluate: ([input, x], { engine }) => {
+      evaluate: numericalEvaluation('ND', ([input, x], { engine }) => {
         // The same stencil as `Apply(Derivative(f), x).N()` and as the
         // compiled `_SYS.nd`, component by component for a point- or
         // list-valued function (`stencilDerivativeAt`).
@@ -9173,7 +9274,7 @@ volumes
             return undefined;
           throw e;
         }
-      },
+      }),
     },
 
     JacobianMatrix: {
@@ -11801,7 +11902,7 @@ volumes
         const [body, lower, upper] = ops;
         // The variable is not written: it is chosen as for the implicit form
         // of `Limit`, from the symbols of the body with or without a value.
-        const fn = canonicalImplicitLimitFunction(engine, body);
+        const fn = canonicalNumericalOperand(engine, body);
         if (!fn) return null;
         // The two bounds are numbers. A `Tuple` of bounds
         // (`NIntegrate(f, (0, 2))`) or a missing bound is an error operand,
@@ -11813,7 +11914,8 @@ volumes
           checkOperandType(engine, upper, 'number'),
         ]);
       },
-      evaluate: ([input, a, b], { engine, expression }) => {
+      evaluate: numericalEvaluation('NIntegrate', ([input, a, b], options) => {
+        const { engine, expression } = options;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the integral is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -11925,7 +12027,7 @@ volumes
             im: (im.unconfirmed ?? im).estimate + 0,
           })
         );
-      },
+      }),
     },
 
     DSolve: {
@@ -12639,12 +12741,13 @@ volumes
         const returnError = canonicalWithEscapingReturn(engine, 'NLimit', ops);
         if (returnError) return returnError;
         const [f, x, dir] = ops;
-        const fn = canonicalImplicitLimitFunction(engine, f);
+        const fn = canonicalNumericalOperand(engine, f);
         if (!fn || !x) return null;
         if (dir === undefined) return engine._fn('NLimit', [fn, x.canonical]);
         return engine._fn('NLimit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: ([f, x, dir], { engine, expression }) => {
+      evaluate: numericalEvaluation('NLimit', ([f, x, dir], options) => {
+        const { engine, expression } = options;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the limit is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -12658,7 +12761,7 @@ volumes
         const callback = numericalCallback(engine, f, 'NLimit');
         if (!callback) return undefined;
         return numericLimitValue(engine, callback, x, dir);
-      },
+      }),
     },
   },
 

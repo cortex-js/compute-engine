@@ -62,6 +62,18 @@
 
 ### Resolved Issues
 
+- **`NIntegrate`, `NLimit` and `ND` read the formula that `Evaluate` gives**
+  (CE-3806). With `F = exp(-t)` assigned after the call was written (as in an
+  Epsil program), `nIntegrate(evaluate(F), 0, 1)` now gives
+  0.6321205588285578, the integral of `exp(-t)`; it gave 0.5, because `F`
+  was taken as the variable of integration. The variable is now chosen from
+  the value of the request: `nIntegrate(evaluate(F * t), 0, 1)` gives
+  0.2642411176571154, where it gave `NaN`, and
+  `nLimit(evaluate(F), 0)` gives 1, where it gave 0. `ReleaseHold` works in
+  the same way. The type of an `ND` whose function holds such a request is
+  `number | tuple | list<number>`, because the formula can be a list.
+  Compiled code declines such a call.
+
 - **`Map` over the operands of an expression gives one element for each
   operand** (CE-3804). With `u = x^2 + sin(y) + 3`, the Epsil
   `map(w => w * 2, [tail(u)])` now gives `[2x^2, 2sin(y), 6]`, where it gave
