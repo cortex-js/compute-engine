@@ -127,6 +127,7 @@ import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { smallCount } from '../boxed-expression/collection-count.js';
 import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
+import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
 import { angularChainFactor } from '../symbolic/angular-unit.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { cellProduct, holdsFewRadicals } from '../tensor/tensor-fields.js';
@@ -3854,6 +3855,21 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           if (shape.length === 2 && shape[0] !== shape[1])
             return ce.error('expected-square-matrix', op1.toString());
 
+          // Under `N()`, the determinant of `MatrixPower(A, k)` with rounded
+          // cells is `det(A)ᵏ` (`matrixPowerDeterminant()`). It runs only
+          // when the power has a value, so that it never gives a value where
+          // the power has none (a singular `A` and a negative `k`).
+          if (numericApproximation && hasInexactLiteral(op1)) {
+            const power = matrixPowerDeterminant(
+              ce,
+              isFunction(expression) && expression.nops === 1
+                ? expression.op1
+                : undefined,
+              precision ?? ce.precision
+            );
+            if (power !== undefined) return power;
+          }
+
           // Symbolic Vandermonde matrices: return the closed-form difference
           // product ∏_{i<j}(nodeⱼ − nodeᵢ) directly. The general symbolic
           // determinant is an expanded sum (cofactor expansion, up to 6×6) or,
@@ -5871,17 +5887,21 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         }
 
         if (n === 0)
-          return ce.function('IdentityMatrix', [ce.number(size)]).evaluate();
+          return libraryFunction(ce, 'IdentityMatrix', [
+            ce.number(size),
+          ]).evaluate();
 
         // The positive power A^|n| by exponentiation by squaring: O(log |n|)
         // matrix products, each through `MatrixMultiply`, so the result
         // stays exact for symbolic and rational entries and the loop does
         // not scale with the operand VALUE. The exponent cap bounds the
         // growth of the exact entries (`[[2]]^n` has n·log₁₀2 digits); past
-        // it the power stays symbolic.
+        // it the power stays symbolic. The products and the inverse are those
+        // of the library, also where a program defines its own
+        // `MatrixMultiply` or `Inverse`.
         if (Math.abs(n) > MAX_MATRIX_POWER_EXPONENT) return undefined;
         const times = (x: Expression, y: Expression): Expression =>
-          ce.function('MatrixMultiply', [x, y]).evaluate();
+          libraryFunction(ce, 'MatrixMultiply', [x, y]).evaluate();
         // `n` is a nonzero integer here, so its lowest set bit assigns
         // `result` on the first pass through the loop.
         let result: Expression | undefined;
@@ -5903,9 +5923,9 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // is decided from the operand of `MatrixPower`: under `N()` the
         // operand of `Inverse` is already rounded (`singularMatrixError()`).
         if (n < 0) {
-          const inverse = ce
-            .function('Inverse', [result])
-            .evaluate({ numericApproximation });
+          const inverse = libraryFunction(ce, 'Inverse', [result]).evaluate({
+            numericApproximation,
+          });
           if (isTensorValue(inverse)) return inverse;
           return (
             singularMatrixError(ce, A, expression, numericApproximation) ??
@@ -10111,6 +10131,50 @@ function exactRealCells(
     } else return undefined;
   }
   return { cells, data };
+}
+
+/**
+ * Under `N()`, the determinant of `source` when it is `MatrixPower(A, k)`
+ * with an exact integer `k` and no side effect: `det(A)ᵏ`, with `det(A)`
+ * computed with `log₁₀|k| + 2` guard digits, because the power multiplies
+ * its relative error by `|k|`. `undefined` when `source` is not such a
+ * power, or when `det(A)` is not a finite number (or is 0 for a negative
+ * `k`): the caller then eliminates the cells of the power.
+ *
+ * The cells of the power of a matrix of roots of different radicands are
+ * sums of products of roots with no exact form, so they are rounded before
+ * the handler sees them, and their elimination lost every digit: the
+ * determinant of the 4th power of the 8×8 matrix of `√1009 … √1072` gave
+ * 1.36·10⁻²⁸² for about 8.29·10⁻⁴⁷⁴ (CE-3635).
+ */
+function matrixPowerDeterminant(
+  ce: ComputeEngine,
+  source: Expression | undefined,
+  digits: number
+): Expression | undefined {
+  if (
+    !isFunction(source, 'MatrixPower') ||
+    !isLibraryOperator(source) ||
+    source.nops !== 2
+  )
+    return undefined;
+  const [base, exponent] = [source.op1, source.op2];
+  if (
+    !isNumber(exponent) ||
+    exponent.isExact !== true ||
+    exponent.isInteger !== true
+  )
+    return undefined;
+  const k = exponent.re;
+  if (!Number.isSafeInteger(k) || !isTransitivelyPure(source)) return undefined;
+  const guard = String(Math.abs(k)).length + 2;
+  const det = libraryFunction(ce, 'N', [
+    libraryFunction(ce, 'Determinant', [base]),
+    ce.number(digits + guard),
+  ]).evaluate();
+  if (!isNumber(det) || det.isFinite !== true) return undefined;
+  if (k < 0 && det.is(0)) return undefined;
+  return det.pow(k).N();
 }
 
 /**

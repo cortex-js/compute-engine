@@ -494,3 +494,145 @@ describe('N() OF THE DETERMINANT OF A MATRIX OF FRACTIONS', () => {
     );
   });
 });
+
+// The cells of a power of a matrix of roots are sums of products of roots
+// with no exact form, so `N()` rounds them before the handler runs, and their
+// elimination lost every digit. Under `N()` the determinant of
+// `MatrixPower(A, k)` is `det(A)ᵏ`. The reference values are the powers of
+// the 53-digit determinant (Python `decimal`); the 50-digit determinant of
+// CE-3557 is too short for 50 digits of its 4th power.
+describe('DETERMINANT OF A POWER OF A MATRIX OF RADICALS (CE-3635)', () => {
+  test('the witness of CE-3635', () => {
+    const ce = new ComputeEngine();
+    const R = [
+      'List',
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
+        'List',
+        ...[0, 1, 2, 3, 4, 5, 6, 7].map((j) => ['Sqrt', 1009 + 8 * i + j]),
+      ]),
+    ];
+    expect(ce.box(['Determinant', R]).N().toString()).toBe(
+      '-5.36594723493025794636e-119'
+    );
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', R, 4]])
+        .N()
+        .toString()
+    ).toBe('8.29059292031702395686e-474');
+  });
+
+  test('a negative power, 50 digits, and machine precision', () => {
+    const ce = new ComputeEngine();
+    const R = [
+      'List',
+      ...Array.from({ length: 8 }, (_, i) => [
+        'List',
+        ...Array.from({ length: 8 }, (_, j) => ['Sqrt', 1009 + 8 * i + j]),
+      ]),
+    ];
+    const T = [
+      'List',
+      ['List', ['Sqrt', 2], ['Sqrt', 3]],
+      ['List', ['Sqrt', 5], 3],
+    ];
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', T, -3]])
+        .N()
+        .toString()
+    ).toBe('19.7971190435861751593');
+    // A power that has no value gives no determinant: the second row is √2
+    // times the first, and `det(V)` under `N()` is a rounding residue.
+    const V = [
+      'List',
+      ['List', 'Pi', ['Sqrt', 3], ['Sqrt', 5]],
+      ['List', ['Multiply', 'Pi', ['Sqrt', 2]], ['Sqrt', 6], ['Sqrt', 10]],
+      ['List', 1, 2, 3],
+    ];
+    expect(ce.box(['Determinant', ['MatrixPower', V, -1]]).N().operator).toBe(
+      'Determinant'
+    );
+    expect(
+      ce
+        .box(['N', ['Determinant', ['MatrixPower', R, 4]], 50])
+        .evaluate()
+        .toString()
+    ).toBe('8.2905929203170239568637193098350411669253910791435e-474');
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    expect(
+      machine
+        .box(['Determinant', ['MatrixPower', R, 4]])
+        .N()
+        .toString()
+    ).toBe('8.29059292031702e-474');
+  });
+
+  test('other powers keep their values', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', ['List', 1, 2], ['List', 3, 4]];
+    expect(ce.box(['Determinant', ['MatrixPower', m, 3]]).N().json).toBe(-8);
+    expect(ce.box(['Determinant', ['MatrixPower', m, 0]]).N().json).toBe(1);
+    const singular = ['List', ['List', 1, 2], ['List', 2, 4]];
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', singular, -1]])
+        .N()
+        .toString()
+    ).toBe('Error("singular-matrix", "[[1,2],[2,4]]")');
+    const symbolic = ['List', ['List', 'x', 2], ['List', 3, 4]];
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', symbolic, 2]])
+        .N()
+        .toString()
+    ).toBe('16x^2 - 48x + 36');
+  });
+});
+
+describe('A FUNCTION THAT SHADOWS MATRIXPOWER (CE-3635)', () => {
+  test('its determinant is not det(A)ᵏ', () => {
+    // The function returns its matrix: the determinant is det(m) = 1.5, not
+    // det(m)³ = 3.375.
+    const ce = new ComputeEngine();
+    ce.declare('MatrixPower', 'function');
+    ce.assign('MatrixPower', ce.box(['Function', 'm', 'm', 'k']));
+    const m = ['List', ['List', 1.5, 2], ['List', 3, 5]];
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', m, 3]])
+        .N()
+        .toString()
+    ).toBe('1.5');
+  });
+
+  test('a function that shadows MatrixMultiply does not change MatrixPower', () => {
+    const ce = new ComputeEngine();
+    ce.declare('MatrixMultiply', 'function');
+    ce.assign('MatrixMultiply', ce.box(['Function', 'x', 'x', 'y']));
+    const m = ['List', ['List', 1.5, 0], ['List', 0, 2]];
+    expect(ce.box(['MatrixPower', m, 2]).evaluate().toString()).toBe(
+      '[[2.25,0],[0,4]]'
+    );
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', m, 2]])
+        .N()
+        .toString()
+    ).toBe('9');
+  });
+
+  test('a function that shadows N does not give det(A)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('N', 'function');
+    ce.assign('N', ce.box(['Function', 2, 'x', 'p']));
+    const m = ['List', ['List', 1.5, 0], ['List', 0, 2]];
+    expect(
+      ce
+        .box(['Determinant', ['MatrixPower', m, 2]])
+        .N()
+        .toString()
+    ).toBe('9');
+  });
+});

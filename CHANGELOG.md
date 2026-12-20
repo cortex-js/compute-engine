@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **`N()` of the determinant of an integer power of a matrix of square roots
+  has correct digits** (CE-3635). The cells of the power have no exact form, so
+  they were rounded, and the elimination lost every digit: for the 8×8 matrix
+  `R` of `√1009 … √1072`, `Determinant(MatrixPower(R, 4)).N()` gave
+  `1.36212187743281014701e-282`. It is now `det(R)⁴`,
+  `8.29059292031702395686e-474`.
+
+- **`MatrixPower` uses the library products where a program defines its own
+  `MatrixMultiply`, `Inverse` or `IdentityMatrix`.** With a `MatrixMultiply`
+  that returns its first operand, `MatrixPower([[1.5, 0], [0, 2]], 2)` gave
+  `[[1.5, 0], [0, 2]]`; it is now `[[2.25, 0], [0, 4]]`.
+
 ## 0.230.0 _2026-12-20_
 
 ### New Features
