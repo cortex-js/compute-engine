@@ -3455,8 +3455,12 @@ export function functionLowering(
         // at `-> tuple<x: real, s: string>`, for `(P(t, t), t)` at
         // `-> tuple<tuple<x: real, y: real>, real>` and for `XS(t, "a")` at
         // `-> tuple<x: real, s: string> | nothing` (`taggedValueConforms()`).
-        // The static type of the body settles it (`nominalMisfit()`).
-        if (r !== undefined) {
+        // The static type of the body settles it (`nominalMisfit()`). The
+        // interpreter checks a stated result only. An inferred result can be
+        // the type of the answer of a host's `compile` handler
+        // (`answeredResult()`), a record where the body is of a nominal type
+        // (CE-3696).
+        if (r !== undefined && !sig.inferredResult) {
           const s = unascribed(literal.ops[0]).type.type;
           if (!isUntyped(s) && nominalMisfit(s, r))
             decline(
@@ -4393,7 +4397,7 @@ export function functionLowering(
         const stores = cx.recordStores();
         const lowerArgument = (op: Expression, i: number): V => {
           const p = sig.params[i];
-          if (p.lane === 'boxedList')
+          if (p?.lane === 'boxedList')
             return objectList(op, sig.declaredTypes[i]);
           if (
             strings &&

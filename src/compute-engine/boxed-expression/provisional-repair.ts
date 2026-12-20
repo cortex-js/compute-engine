@@ -269,8 +269,12 @@ export function rederiveResolvedDependents(
   repairProvisionalDependents(ce, name, undefined, scope);
 }
 
-// An activation may share a binding with a scope outside its parent chain.
-// Also include a local assigned inside the literal itself.
+/** Whether a literal canonicalized in `home` can resolve `name` to its binding
+ * in `boundIn`: `boundIn` is on the chain of `home`, or a scope of that chain
+ * shares the binding (an activation may share a binding with a scope outside
+ * its parent chain). A binding in a scope UNDER `home` does not count: the
+ * rebuild runs in `home`, so it cannot read that binding, and `name` there can
+ * be another function, held by a sealed definition (CE-3694). */
 function seesBinding(home: Scope, name: string, boundIn: Scope): boolean {
   const bound = boundIn.bindings.get(name);
   for (let s: Scope | null = home; s; s = s.parent) {
@@ -282,8 +286,6 @@ function seesBinding(home: Scope, name: string, boundIn: Scope): boolean {
       if (isOperatorDef(bound) && seen.operator === bound.operator) return true;
     } else if (!isOperatorDef(bound) && seen.value === bound.value) return true;
   }
-  for (let s: Scope | null = boundIn; s; s = s.parent)
-    if (sameLexicalLevel(s, home)) return true;
   return false;
 }
 

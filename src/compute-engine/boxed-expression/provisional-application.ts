@@ -700,14 +700,13 @@ export function repairProvisionalDependents(
   //
   // `boundIn` is for a caller that installed a definition in an existing
   // binding and found the scope of that binding itself (`scopeOfBinding()`).
-  // Such a binding can be a local that a `Function` literal assigns in its
-  // own body when it runs, in a scope UNDER the scope the literal was
-  // canonicalized in, and the literal waits on it. So the repair re-derives
-  // the waiting definitions whose literal has `boundIn` on its chain, as for
-  // `declaredIn`, and also those whose literal was canonicalized in a scope
-  // that `boundIn` has on its own chain. It leaves the definitions of a
-  // scope that is neither above nor under `boundIn`: for them `name`
-  // resolves as before. Two scope objects that stand for one lexical level
+  // The repair re-derives the waiting definitions whose literal has `boundIn`
+  // on its chain, as for `declaredIn`. It leaves the definitions whose
+  // literal was canonicalized in a scope above `boundIn`, or in one that is
+  // not related to it: for them `name` resolves as before. This includes a
+  // local that a literal assigns in its own body when it runs: the rebuild
+  // starts from the raw operands, in the scope of the literal, and does not
+  // read the local of a call. Two scope objects that stand for one lexical level
   // (a scope and the copy or the run of it that an evaluation makes) count
   // as one scope in this test (`sameLexicalLevel()`, `provisional-repair.ts`),
   // and a definition is re-derived too when a scope of its chain holds the

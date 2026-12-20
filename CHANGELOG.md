@@ -40,6 +40,18 @@
   elements declined when the quotient was the body of a function. The type is
   now `vector<2>`.
 
+- **An assignment in an inner scope no longer writes a function of an outer
+  scope** (CE-3694). When an inner scope declared `f` again and assigned it, an
+  outer function that calls its own `f` was derived again. When that function
+  was sealed by `createImports()`, the assignment threw
+  `ConstantAssignmentError: Cannot assign a value to the constant`. Since
+  0.230.0 this also occurred for functions with typed parameters.
+
+- **A function whose body is a call with a `compile` handler compiles again when
+  the result is a named type** (CE-3696). With `Poly: (any) -> Shape`, whose
+  handler gives a dictionary, and `H(d) := Poly([d, 2])`, `H(q)` declined on
+  JavaScript since 0.230.0. It now compiles as `Poly([q, 2])` does.
+
 ## 0.230.0 _2026-12-20_
 
 ### New Features

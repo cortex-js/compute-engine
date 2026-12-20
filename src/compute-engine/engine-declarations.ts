@@ -1017,9 +1017,8 @@ function storeValueAndRepair(
   // becoming callable re-derives every body that read `id` as a
   // multiplication operand (`boxed-expression/provisional-application.ts`).
   // The repairs below re-derive only the definitions that can see this
-  // binding: those made in the scope that holds it, in a scope under it,
-  // or in a scope above it (a function that assigns a local of its own
-  // body). `lookup()` reads the scopes in the static view inside a type
+  // binding: those made in the scope that holds it, or in a scope under it.
+  // `lookup()` reads the scopes in the static view inside a type
   // computation, so the record may be in no scope of the plain chain; the
   // repair then takes every waiting definition.
   const bindingScope = repair
