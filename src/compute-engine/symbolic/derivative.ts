@@ -54,6 +54,9 @@ import {
 import {
   isShadowOf,
   keepsLibraryCalculus,
+  libraryExpr,
+  libraryFn,
+  libraryFunction,
   libraryRuleBlocked,
   shadowsLibraryOperator,
 } from '../library-shadowing.js';
@@ -531,7 +534,7 @@ function productWithFactorReplaced(
   const coefficient = numbers.length > 0 ? mul(...numbers) : ce.One;
   if (coefficient.isSame(0)) return ce.Zero;
   const items = coefficient.isSame(1) ? rest : [coefficient, ...rest];
-  return items.length === 1 ? items[0] : ce._fn('Multiply', items);
+  return items.length === 1 ? items[0] : libraryFn(ce, 'Multiply', items);
 }
 
 function simplifyDerivative(expr: Expression): Expression {
@@ -733,7 +736,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     ops.length !== 1
       ? undefined
       : [
-          ce.expr([
+          libraryExpr(ce, [
             'Multiply',
             ['Divide', ['Sqrt', 'Pi'], 2],
             ['Exp', ['Square', ['ErfInv', ops[0]]]],
@@ -744,7 +747,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
       ? undefined
       : [
           undefined,
-          ce.expr([
+          libraryExpr(ce, [
             'Negate',
             ['Multiply', ops[0], ['HurwitzZeta', ['Add', ops[0], 1], ops[1]]],
           ]),
@@ -753,7 +756,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     if (ops.length !== 3) return undefined;
     const [z, s, a] = ops;
     return [
-      ce.expr([
+      libraryExpr(ce, [
         'Divide',
         [
           'Subtract',
@@ -763,19 +766,22 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
         z,
       ]),
       undefined,
-      ce.expr(['Negate', ['Multiply', s, ['LerchPhi', z, ['Add', s, 1], a]]]),
+      libraryExpr(ce, [
+        'Negate',
+        ['Multiply', s, ['LerchPhi', z, ['Add', s, 1], a]],
+      ]),
     ];
   },
   Beta: (ce, ops) => {
     if (ops.length !== 2) return undefined;
     const [a, b] = ops;
     return [
-      ce.expr([
+      libraryExpr(ce, [
         'Multiply',
         ['Beta', a, b],
         ['Subtract', ['Digamma', a], ['Digamma', ['Add', a, b]]],
       ]),
-      ce.expr([
+      libraryExpr(ce, [
         'Multiply',
         ['Beta', a, b],
         ['Subtract', ['Digamma', b], ['Digamma', ['Add', a, b]]],
@@ -788,7 +794,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     ops.length !== 1
       ? undefined
       : [
-          ce.expr([
+          libraryExpr(ce, [
             'Multiply',
             ['BarnesG', ops[0]],
             logBarnesGPrime(ce, ops[0]),
@@ -801,7 +807,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     return [
       undefined,
       undefined,
-      ce.expr([
+      libraryExpr(ce, [
         'Multiply',
         ['Divide', a, b],
         ['Hypergeometric1F1', ['Add', a, 1], ['Add', b, 1], z],
@@ -815,7 +821,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
       undefined,
       undefined,
       undefined,
-      ce.expr([
+      libraryExpr(ce, [
         'Multiply',
         ['Divide', ['Multiply', a, b], c],
         ['Hypergeometric2F1', ['Add', a, 1], ['Add', b, 1], ['Add', c, 1], z],
@@ -826,7 +832,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     if (ops.length !== 1) return undefined;
     const m = ops[0];
     return [
-      ce.expr([
+      libraryExpr(ce, [
         'Divide',
         [
           'Subtract',
@@ -841,7 +847,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     if (ops.length !== 1) return undefined;
     const m = ops[0];
     return [
-      ce.expr([
+      libraryExpr(ce, [
         'Divide',
         ['Subtract', ['EllipticE', m], ['EllipticK', m]],
         ['Multiply', 2, m],
@@ -860,17 +866,23 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
         ce.angularUnit === 'rad'
           ? ['Divide', theta, 2]
           : ['Divide', ['Divide', theta, 2], angularChainFactor(ce)];
-      return [undefined, ce.expr(['Negate', ['Divide', ['Cot', half], 2]])];
+      return [
+        undefined,
+        libraryExpr(ce, ['Negate', ['Divide', ['Cot', half], 2]]),
+      ];
     }
     const lower: ExpressionInput = ['ClausenCl', order - 1, theta];
-    return [undefined, ce.expr(order % 2 === 0 ? lower : ['Negate', lower])];
+    return [
+      undefined,
+      libraryExpr(ce, order % 2 === 0 ? lower : ['Negate', lower]),
+    ];
   },
   // Differentiating e^(−zt) under the integral lowers the order by one.
   ExpIntegralE: (ce, ops) =>
     ops.length === 2
       ? [
           undefined,
-          ce.expr([
+          libraryExpr(ce, [
             'Negate',
             ['ExpIntegralE', ['Subtract', ops[0], 1], ops[1]],
           ]),
@@ -886,11 +898,11 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
       ['Gamma', a],
     ];
     if (ops.length === 2)
-      return [undefined, ce.expr(['Negate', density(ops[1])])];
+      return [undefined, libraryExpr(ce, ['Negate', density(ops[1])])];
     return [
       undefined,
-      ce.expr(['Negate', density(ops[1])]),
-      ce.expr(density(ops[2])),
+      libraryExpr(ce, ['Negate', density(ops[1])]),
+      libraryExpr(ce, density(ops[2])),
     ];
   },
   BetaRegularized: (ce, ops) => {
@@ -907,10 +919,10 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
       ['Beta', a, b],
     ];
     if (ops.length === 3)
-      return [ce.expr(density(ops[0])), undefined, undefined];
+      return [libraryExpr(ce, density(ops[0])), undefined, undefined];
     return [
-      ce.expr(['Negate', density(ops[0])]),
-      ce.expr(density(ops[1])),
+      libraryExpr(ce, ['Negate', density(ops[0])]),
+      libraryExpr(ce, density(ops[1])),
       undefined,
       undefined,
     ];
@@ -919,7 +931,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
 
 /** `(ln G)′(z) = (z − 1)ψ(z) − z + ½(1 + ln 2π)`, the derivative of `LogBarnesG`. */
 function logBarnesGPrime(ce: Expression['engine'], z: Expression): Expression {
-  return ce.expr([
+  return libraryExpr(ce, [
     'Add',
     ['Multiply', ['Subtract', z, 1], ['Digamma', z]],
     ['Negate', z],
@@ -945,12 +957,12 @@ function scaleForAngularUnit(
 ): Expression {
   const ce = formula.engine;
   if (ce.angularUnit === 'rad') return formula;
-  // `ce.function('Multiply'|'Divide', …)`, not `.mul()`/`.div()`: the
+  // `libraryFunction(ce, 'Multiply'|'Divide', …)`, not `.mul()`/`.div()`: the
   // formula can be a sum, and `mul()` would distribute over it.
   if (DIRECT_TRIG_OPERATORS.has(operator))
-    return ce.function('Multiply', [angularChainFactor(ce), formula]);
+    return libraryFunction(ce, 'Multiply', [angularChainFactor(ce), formula]);
   if (INVERSE_TRIG_OPERATORS.has(operator))
-    return ce.function('Divide', [formula, angularChainFactor(ce)]);
+    return libraryFunction(ce, 'Divide', [formula, angularChainFactor(ce)]);
   return formula;
 }
 
@@ -974,7 +986,7 @@ export function unaryDerivativeFormula(
   const h = DERIVATIVES_TABLE[operator as keyof typeof DERIVATIVES_TABLE] as
     ExpressionInput | undefined;
   if (h === undefined) return undefined;
-  return scaleForAngularUnit(ce.expr(h).subs({ _: arg }), operator);
+  return scaleForAngularUnit(libraryExpr(ce, h).subs({ _: arg }), operator);
 }
 
 /**
@@ -2367,14 +2379,14 @@ function differentiateApplied(
           ...nextOrders.map((n) => ce.number(n)),
         ]);
         templateTerms.push(
-          ce.function('Multiply', [
+          libraryFunction(ce, 'Multiply', [
             ce._fn('Apply', [nextDeriv, ...args]),
             dPlaceholder(args[i], v),
           ])
         );
       }
       if (templateTerms.length === 0) return ce.Zero;
-      return ce.function('Add', templateTerms);
+      return libraryFunction(ce, 'Add', templateTerms);
     });
   }
 
@@ -3434,16 +3446,17 @@ function differentiateNode(
     return differentiateUnknownApplication(expr, v, depth, trace);
 
   // A call of the library operator is not differentiated when the current
-  // scope shadows its name: the `D` stays unevaluated. The rules below build
-  // their result by name in the current scope, so in such a scope the result
-  // would be bound to the user definition: with a user `Sqrt := y ↦ y + 100`,
-  // the rule for a library `Sqrt(x)` gives `1/(2·Sqrt(x))`, and that `Sqrt`
-  // is the user function. The result of an unknown function,
-  // `Apply(Derivative(Sqrt, 1), x)`, has the same defect: the evaluation of
-  // `Derivative` reads `Sqrt` by name. An unevaluated `D` keeps the library
-  // call, which is differentiated when it is evaluated where its name reads
-  // the library. A call whose operands do not depend on `v` has the
-  // derivative 0 for any definition, so it is not left unevaluated.
+  // scope shadows its name: the `D` stays unevaluated. The rules of this
+  // module build their calls of OTHER library operators as library calls
+  // (`libraryFunction()`, `libraryExpr()`), but some rules rebuild the
+  // operator of the call by its name in the current scope: the inert partial
+  // `Apply(Derivative(Zeta, 1), x)` of a function with no closed form, and
+  // the recurrence of the Bessel functions (`ce._fn(op, …)`). With a user
+  // `Zeta`, the partial would be evaluated with the user function. An
+  // unevaluated `D` keeps the library call, which is differentiated when it
+  // is evaluated where its name reads the library. A call whose operands do
+  // not depend on `v` has the derivative 0 for any definition, so it is not
+  // left unevaluated.
   if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
@@ -4004,7 +4017,8 @@ function differentiateNode(
   // Sum rule
   if (expr.operator === 'Add') {
     recordD(trace, expr, v, 'derivative.sum-rule', () =>
-      ce.function(
+      libraryFunction(
+        ce,
         'Add',
         expr.ops.map((op) => dPlaceholder(op, v))
       )
@@ -4034,17 +4048,17 @@ function differentiateNode(
         const others = expr.ops.slice();
         if (ordered) {
           others[i] = ph;
-          terms.push(ce.function('Multiply', others));
+          terms.push(libraryFunction(ce, 'Multiply', others));
           return;
         }
         others.splice(i, 1);
         terms.push(
           ph.isSame(1)
-            ? ce.function('Multiply', others)
-            : ce.function('Multiply', [ph, ...others])
+            ? libraryFunction(ce, 'Multiply', others)
+            : libraryFunction(ce, 'Multiply', [ph, ...others])
         );
       });
-      return terms.length === 0 ? ce.Zero : ce.function('Add', terms);
+      return terms.length === 0 ? ce.Zero : libraryFunction(ce, 'Add', terms);
     });
     const gPrimes = expr.ops.map(
       (op) =>
@@ -4104,7 +4118,7 @@ function differentiateNode(
     });
 
     recordD(trace, expr, v, 'derivative.power-rule', () =>
-      ce.function('Multiply', [exponent, power, dPlaceholder(base, v)])
+      libraryFunction(ce, 'Multiply', [exponent, power, dPlaceholder(base, v)])
     );
     const basePrime =
       differentiate(base, v, depth + 1, trace) ??
@@ -4126,14 +4140,19 @@ function differentiateNode(
     dependsOnVariable(expr.op1, v)
   ) {
     const f = expr.op1;
-    const g = ce.function('Inverse', [f]);
+    const g = libraryFunction(ce, 'Inverse', [f]);
     recordD(trace, expr, v, 'derivative.product-rule', () =>
-      ce.function('Multiply', [ce.NegativeOne, g, dPlaceholder(f, v), g])
+      libraryFunction(ce, 'Multiply', [
+        ce.NegativeOne,
+        g,
+        dPlaceholder(f, v),
+        g,
+      ])
     );
     const fPrime =
       differentiate(f, v, depth + 1, trace) ?? ce._fn('D', [f, ce.symbol(v)]);
     return simplifyDerivative(
-      ce.function('Multiply', [ce.NegativeOne, g, fPrime, g])
+      libraryFunction(ce, 'Multiply', [ce.NegativeOne, g, fPrime, g])
     );
   }
 
@@ -4161,10 +4180,10 @@ function differentiateNode(
       const f = expr.op1;
       const m = -n;
       const inv = (k: number): Expression =>
-        ce.function('Power', [f, ce.number(-k)]);
+        libraryFunction(ce, 'Power', [f, ce.number(-k)]);
       const terms = (middle: Expression): Expression[] =>
         Array.from({ length: m }, (_, i) =>
-          ce.function('Multiply', [
+          libraryFunction(ce, 'Multiply', [
             ce.NegativeOne,
             inv(i + 1),
             middle,
@@ -4172,7 +4191,7 @@ function differentiateNode(
           ])
         );
       recordD(trace, expr, v, 'derivative.product-rule', () =>
-        ce.function('Add', terms(dPlaceholder(f, v)))
+        libraryFunction(ce, 'Add', terms(dPlaceholder(f, v)))
       );
       const fPrime =
         differentiate(f, v, depth + 1, trace) ?? ce._fn('D', [f, ce.symbol(v)]);
@@ -4185,12 +4204,15 @@ function differentiateNode(
       const f = expr.op1;
       const fPlaceholder = dPlaceholder(f, v);
       const power = (k: number): Expression[] =>
-        k === 0 ? [] : [k === 1 ? f : ce.function('Power', [f, ce.number(k)])];
+        k === 0
+          ? []
+          : [k === 1 ? f : libraryFunction(ce, 'Power', [f, ce.number(k)])];
       recordD(trace, expr, v, 'derivative.product-rule', () =>
-        ce.function(
+        libraryFunction(
+          ce,
           'Add',
           Array.from({ length: n }, (_, i) =>
-            ce.function('Multiply', [
+            libraryFunction(ce, 'Multiply', [
               ...power(i),
               fPlaceholder,
               ...power(n - 1 - i),
@@ -4203,7 +4225,11 @@ function differentiateNode(
       return simplifyDerivative(
         add(
           ...Array.from({ length: n }, (_, i) =>
-            ce.function('Multiply', [...power(i), fPrime, ...power(n - 1 - i)])
+            libraryFunction(ce, 'Multiply', [
+              ...power(i),
+              fPrime,
+              ...power(n - 1 - i),
+            ])
           )
         )
       );
@@ -4224,7 +4250,7 @@ function differentiateNode(
     if (baseHasV && !expHasV) {
       // Only base depends on v: d/dx f(x)^n = n * f(x)^(n-1) * f'(x)
       recordD(trace, expr, v, 'derivative.power-rule', () =>
-        ce.function('Multiply', [
+        libraryFunction(ce, 'Multiply', [
           exponent,
           base.pow(exponent.add(ce.NegativeOne)),
           dPlaceholder(base, v),
@@ -4240,15 +4266,15 @@ function differentiateNode(
 
     if (!baseHasV && expHasV) {
       // Only exponent depends on v: d/dx a^g(x) = a^g(x) * ln(a) * g'(x)
-      // Use ce._fn('Ln', ...) instead of base.ln() to keep ln symbolic
+      // Use libraryFn(ce, 'Ln',...) instead of base.ln() to keep ln symbolic
       // (base.ln() evaluates to a numeric value).
       recordD(trace, expr, v, 'derivative.exponential-rule', () =>
         // For base e, ln(e) = 1 — show the textbook (eᵘ)′ = eᵘ·u′
         isLibraryExponentialE(base)
-          ? ce.function('Multiply', [expr, dPlaceholder(exponent, v)])
-          : ce.function('Multiply', [
+          ? libraryFunction(ce, 'Multiply', [expr, dPlaceholder(exponent, v)])
+          : libraryFunction(ce, 'Multiply', [
               expr,
-              ce._fn('Ln', [base]),
+              libraryFn(ce, 'Ln', [base]),
               dPlaceholder(exponent, v),
             ])
       );
@@ -4260,7 +4286,7 @@ function differentiateNode(
       // without this test `Derivative(Exp)` evaluated to `x ↦ ln(e)·e^x`.
       const lnBase = isLibraryExponentialE(base)
         ? ce.One
-        : ce._fn('Ln', [base]);
+        : libraryFn(ce, 'Ln', [base]);
       return simplifyDerivative(expr.mul(lnBase).mul(gPrime));
     }
 
@@ -4268,12 +4294,15 @@ function differentiateNode(
     const f = base;
     const g = exponent;
     recordD(trace, expr, v, 'derivative.general-power-rule', () =>
-      ce.function('Multiply', [
+      libraryFunction(ce, 'Multiply', [
         expr,
-        ce.function('Add', [
-          ce.function('Multiply', [dPlaceholder(g, v), ce._fn('Ln', [f])]),
-          ce.function('Divide', [
-            ce.function('Multiply', [g, dPlaceholder(f, v)]),
+        libraryFunction(ce, 'Add', [
+          libraryFunction(ce, 'Multiply', [
+            dPlaceholder(g, v),
+            libraryFn(ce, 'Ln', [f]),
+          ]),
+          libraryFunction(ce, 'Divide', [
+            libraryFunction(ce, 'Multiply', [g, dPlaceholder(f, v)]),
             f,
           ]),
         ]),
@@ -4283,9 +4312,9 @@ function differentiateNode(
       differentiate(f, v, depth + 1, trace) ?? ce._fn('D', [f, ce.symbol(v)]);
     const gPrime =
       differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-    // Use ce._fn('Ln', ...) instead of f.ln() to keep ln symbolic
+    // Use libraryFn(ce, 'Ln',...) instead of f.ln() to keep ln symbolic
     // (f.ln() evaluates to a numeric value when f is a constant).
-    const lnF = ce._fn('Ln', [f]);
+    const lnF = libraryFn(ce, 'Ln', [f]);
     const term1 = gPrime.mul(lnF);
     const term2 = g.mul(fPrime).div(f);
     return simplifyDerivative(expr.mul(term1.add(term2)));
@@ -4295,12 +4324,16 @@ function differentiateNode(
   if (expr.operator === 'Divide') {
     const [numerator, denominator] = expr.ops;
     recordD(trace, expr, v, 'derivative.quotient-rule', () =>
-      ce.function('Divide', [
-        ce.function('Add', [
-          ce.function('Multiply', [dPlaceholder(numerator, v), denominator]),
-          ce
-            .function('Multiply', [dPlaceholder(denominator, v), numerator])
-            .neg(),
+      libraryFunction(ce, 'Divide', [
+        libraryFunction(ce, 'Add', [
+          libraryFunction(ce, 'Multiply', [
+            dPlaceholder(numerator, v),
+            denominator,
+          ]),
+          libraryFunction(ce, 'Multiply', [
+            dPlaceholder(denominator, v),
+            numerator,
+          ]).neg(),
         ]),
         denominator.pow(2),
       ])
@@ -4332,21 +4365,21 @@ function differentiateNode(
     if (xHasV && !baseHasV) {
       // Only x depends on v: d/dx log_b(x) = 1/(x·ln(b)) * x'
       recordD(trace, expr, v, 'derivative.known-derivative', () =>
-        ce.function('Divide', [
+        libraryFunction(ce, 'Divide', [
           dPlaceholder(x, v),
-          ce.function('Multiply', [x, ce._fn('Ln', [base])]),
+          libraryFunction(ce, 'Multiply', [x, libraryFn(ce, 'Ln', [base])]),
         ])
       );
       const xPrime =
         differentiate(x, v, depth + 1, trace) ?? ce._fn('D', [x, ce.symbol(v)]);
-      const lnBase = ce._fn('Ln', [base]);
+      const lnBase = libraryFn(ce, 'Ln', [base]);
       return simplifyDerivative(xPrime.div(x.mul(lnBase)));
     }
 
     // If base depends on v, convert to ln(x)/ln(base) and differentiate
     // d/dx (ln(x)/ln(base)) uses quotient rule
-    const lnX = ce._fn('Ln', [x]);
-    const lnBase = ce._fn('Ln', [base]);
+    const lnX = libraryFn(ce, 'Ln', [x]);
+    const lnBase = libraryFn(ce, 'Ln', [base]);
     const rewritten = lnX.div(lnBase);
     recordD(trace, expr, v, 'derivative.rewrite', () =>
       dPlaceholder(rewritten, v)
@@ -4380,17 +4413,19 @@ function differentiateNode(
     const uHasV = dependsOnVariable(u, v);
     const cHasV = dependsOnVariable(c, v);
     if (!uHasV && !cHasV) return ce.Zero;
-    const floorQ = ce.function('Floor', [ce.function('Divide', [u, c])]);
+    const floorQ = libraryFunction(ce, 'Floor', [
+      libraryFunction(ce, 'Divide', [u, c]),
+    ]);
     recordD(trace, expr, v, 'derivative.known-derivative', () => {
       const terms: Expression[] = [];
       if (uHasV) terms.push(dPlaceholder(u, v));
       if (cHasV)
         terms.push(
-          ce.function('Negate', [
-            ce.function('Multiply', [floorQ, dPlaceholder(c, v)]),
+          libraryFunction(ce, 'Negate', [
+            libraryFunction(ce, 'Multiply', [floorQ, dPlaceholder(c, v)]),
           ])
         );
-      return terms.length === 1 ? terms[0] : ce.function('Add', terms);
+      return terms.length === 1 ? terms[0] : libraryFunction(ce, 'Add', terms);
     });
     const terms: Expression[] = [];
     if (uHasV)
@@ -4446,12 +4481,13 @@ function differentiateNode(
     const sHasV = dependsOnVariable(s, v);
     const zHasV = dependsOnVariable(z, v);
     if (!sHasV && !zHasV) return ce.Zero;
-    const dz = ce
-      .function('Multiply', [
-        ce.function('Power', [z, ce.function('Subtract', [s, ce.One])]),
-        ce.function('Exp', [ce.function('Negate', [z])]),
-      ])
-      .neg();
+    const dz = libraryFunction(ce, 'Multiply', [
+      libraryFunction(ce, 'Power', [
+        z,
+        libraryFunction(ce, 'Subtract', [s, ce.One]),
+      ]),
+      libraryFunction(ce, 'Exp', [libraryFunction(ce, 'Negate', [z])]),
+    ]).neg();
     const dsApplied = ce._fn('Apply', [
       ce._fn('Derivative', [ce.symbol('Gamma'), ce.One, ce.Zero]),
       s,
@@ -4460,9 +4496,12 @@ function differentiateNode(
     recordD(trace, expr, v, 'derivative.known-derivative', () => {
       const terms: Expression[] = [];
       if (sHasV)
-        terms.push(ce.function('Multiply', [dsApplied, dPlaceholder(s, v)]));
-      if (zHasV) terms.push(ce.function('Multiply', [dz, dPlaceholder(z, v)]));
-      return terms.length === 1 ? terms[0] : ce.function('Add', terms);
+        terms.push(
+          libraryFunction(ce, 'Multiply', [dsApplied, dPlaceholder(s, v)])
+        );
+      if (zHasV)
+        terms.push(libraryFunction(ce, 'Multiply', [dz, dPlaceholder(z, v)]));
+      return terms.length === 1 ? terms[0] : libraryFunction(ce, 'Add', terms);
     });
     const terms: Expression[] = [];
     if (sHasV) {
@@ -4490,8 +4529,11 @@ function differentiateNode(
     const sHasV = dependsOnVariable(s, v);
     const zHasV = dependsOnVariable(z, v);
     if (!sHasV && !zHasV) return ce.Zero;
-    const dz = ce.function('Divide', [
-      ce.function('PolyLog', [ce.function('Subtract', [s, ce.One]), z]),
+    const dz = libraryFunction(ce, 'Divide', [
+      libraryFunction(ce, 'PolyLog', [
+        libraryFunction(ce, 'Subtract', [s, ce.One]),
+        z,
+      ]),
       z,
     ]);
     const dsApplied = ce._fn('Apply', [
@@ -4502,9 +4544,12 @@ function differentiateNode(
     recordD(trace, expr, v, 'derivative.known-derivative', () => {
       const terms: Expression[] = [];
       if (sHasV)
-        terms.push(ce.function('Multiply', [dsApplied, dPlaceholder(s, v)]));
-      if (zHasV) terms.push(ce.function('Multiply', [dz, dPlaceholder(z, v)]));
-      return terms.length === 1 ? terms[0] : ce.function('Add', terms);
+        terms.push(
+          libraryFunction(ce, 'Multiply', [dsApplied, dPlaceholder(s, v)])
+        );
+      if (zHasV)
+        terms.push(libraryFunction(ce, 'Multiply', [dz, dPlaceholder(z, v)]));
+      return terms.length === 1 ? terms[0] : libraryFunction(ce, 'Add', terms);
     });
     const terms: Expression[] = [];
     if (sHasV) {
@@ -4527,9 +4572,12 @@ function differentiateNode(
     const [m, u] = expr.ops;
     if (dependsOnVariable(m, v)) return ce._fn('D', [expr, ce.symbol(v)]);
     if (!dependsOnVariable(u, v)) return ce.Zero;
-    const next = ce._fn('PolyGamma', [ce.function('Add', [m, ce.One]), u]);
+    const next = libraryFn(ce, 'PolyGamma', [
+      libraryFunction(ce, 'Add', [m, ce.One]),
+      u,
+    ]);
     recordD(trace, expr, v, 'derivative.known-derivative', () =>
-      ce.function('Multiply', [next, dPlaceholder(u, v)])
+      libraryFunction(ce, 'Multiply', [next, dPlaceholder(u, v)])
     );
     const uPrime =
       differentiate(u, v, depth + 1, trace) ?? ce._fn('D', [u, ce.symbol(v)]);
@@ -4548,10 +4596,13 @@ function differentiateNode(
     if (!dependsOnVariable(z, v)) return ce.Zero;
     const w = expr; // W(z, k), branch preserved
     recordD(trace, expr, v, 'derivative.known-derivative', () =>
-      ce.function('Multiply', [
-        ce.function('Divide', [
+      libraryFunction(ce, 'Multiply', [
+        libraryFunction(ce, 'Divide', [
           w,
-          ce.function('Multiply', [z, ce.function('Add', [ce.One, w])]),
+          libraryFunction(ce, 'Multiply', [
+            z,
+            libraryFunction(ce, 'Add', [ce.One, w]),
+          ]),
         ]),
         dPlaceholder(z, v),
       ])
@@ -4594,7 +4645,7 @@ function differentiateNode(
           argDeriv = fNMinus1.sub(fNPlus1).div(2);
         else if (op === 'BesselI') argDeriv = fNMinus1.add(fNPlus1).div(2);
         else argDeriv = fNMinus1.add(fNPlus1).div(2).neg();
-        return ce.function('Multiply', [argDeriv, dPlaceholder(x, v)]);
+        return libraryFunction(ce, 'Multiply', [argDeriv, dPlaceholder(x, v)]);
       });
     }
 
@@ -4720,9 +4771,12 @@ function differentiateNode(
     // the declared type — separate work, not a tweak to this guard.
     const numeratorTerm = (c: Expression, cPrime: Expression): Expression =>
       c.isExtendedReal === true && cPrime.isExtendedReal === true
-        ? ce.function('Multiply', [c, cPrime])
-        : ce.function('Real', [
-            ce.function('Multiply', [ce.function('Conjugate', [c]), cPrime]),
+        ? libraryFunction(ce, 'Multiply', [c, cPrime])
+        : libraryFunction(ce, 'Real', [
+            libraryFunction(ce, 'Multiply', [
+              libraryFunction(ce, 'Conjugate', [c]),
+              cPrime,
+            ]),
           ]);
 
     const terms: Expression[] = [];
@@ -4733,13 +4787,13 @@ function differentiateNode(
       terms.push(numeratorTerm(c, cPrime));
     }
     recordD(trace, expr, v, 'derivative.tuple-norm', () =>
-      ce.function('Divide', [
+      libraryFunction(ce, 'Divide', [
         add(...comps.map((c) => numeratorTerm(c, dPlaceholder(c, v)))),
         expr,
       ])
     );
     return simplifyDerivative(
-      ce.function('Divide', [add(...terms), expr]) as Expression
+      libraryFunction(ce, 'Divide', [add(...terms), expr]) as Expression
     );
   }
 
@@ -4767,7 +4821,7 @@ function differentiateNode(
     const dz = differentiate(z, v, depth + 1, trace);
     if (!dz) return undefined;
     const product = (params: readonly Expression[]) =>
-      params.length === 0 ? ce.One : ce.function('Multiply', params);
+      params.length === 0 ? ce.One : libraryFunction(ce, 'Multiply', params);
     const shifted = (params: readonly Expression[]) =>
       ce.function(
         'List',
@@ -4832,7 +4886,7 @@ function differentiateNode(
   // We use subs() instead of apply() to avoid evaluating the expression,
   // which would convert symbolic transcendentals like ln(10) to numeric values.
   const derivFormula = scaleForAngularUnit(
-    ce.expr(h).subs({ _: g }),
+    libraryExpr(ce, h).subs({ _: g }),
     expr.operator
   );
   // A bare `f(x)` is a table lookup; a composite `f(g(x))` is the chain rule.
@@ -4846,7 +4900,7 @@ function differentiateNode(
     () =>
       isSymbol(g) && g.symbol === v
         ? derivFormula
-        : ce.function('Multiply', [derivFormula, dPlaceholder(g, v)])
+        : libraryFunction(ce, 'Multiply', [derivFormula, dPlaceholder(g, v)])
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
@@ -5463,7 +5517,9 @@ function differentiateBigOp(
   // An empty range: the product is 1.
   if (factors.length === 0) return ce.Zero;
   const expanded =
-    factors.length === 1 ? factors[0] : ce.function('Multiply', factors);
+    factors.length === 1
+      ? factors[0]
+      : libraryFunction(ce, 'Multiply', factors);
   recordD(trace, expr, v, 'derivative.rewrite', () =>
     dPlaceholder(expanded, v)
   );
@@ -5888,16 +5944,16 @@ function differentiateIntegral(
     if (boundsVary) {
       if (dependsOnVariable(upper, v))
         terms.push(
-          ce._fn('Multiply', [valueAt(upper), dPlaceholder(upper, v)])
+          libraryFn(ce, 'Multiply', [valueAt(upper), dPlaceholder(upper, v)])
         );
       if (dependsOnVariable(lower, v))
         terms.push(
-          ce._fn('Negate', [
-            ce._fn('Multiply', [valueAt(lower), dPlaceholder(lower, v)]),
+          libraryFn(ce, 'Negate', [
+            libraryFn(ce, 'Multiply', [valueAt(lower), dPlaceholder(lower, v)]),
           ])
         );
     }
-    return terms.length === 1 ? terms[0] : ce._fn('Add', terms);
+    return terms.length === 1 ? terms[0] : libraryFn(ce, 'Add', terms);
   });
 
   const fail = (): undefined => {
@@ -5927,12 +5983,12 @@ function differentiateIntegral(
       if (!dependsOnVariable(bound, v)) continue;
       const dBound = differentiate(bound, v, depth + 1, trace);
       if (dBound === undefined || !dBound.isValid) return fail();
-      const term = ce.function('Multiply', [valueAt(bound), dBound]);
-      terms.push(sign > 0 ? term : ce.function('Negate', [term]));
+      const term = libraryFunction(ce, 'Multiply', [valueAt(bound), dBound]);
+      terms.push(sign > 0 ? term : libraryFunction(ce, 'Negate', [term]));
     }
   }
   if (terms.length === 0) return ce.Zero;
-  return terms.length === 1 ? terms[0] : ce.function('Add', terms);
+  return terms.length === 1 ? terms[0] : libraryFunction(ce, 'Add', terms);
 }
 
 /** Whether `expr` has a number literal that is infinite or `NaN`. */
@@ -6607,11 +6663,13 @@ function differentiateWithDerivativeKey(
     args.forEach((arg, i) => {
       const p = partials[i];
       if (p === undefined) return;
-      templateTerms.push(ce.function('Multiply', [p, dPlaceholder(arg, v)]));
+      templateTerms.push(
+        libraryFunction(ce, 'Multiply', [p, dPlaceholder(arg, v)])
+      );
     });
     if (templateTerms.length === 0) return ce.Zero;
     if (templateTerms.length === 1) return templateTerms[0];
-    return ce.function('Add', templateTerms);
+    return libraryFunction(ce, 'Add', templateTerms);
   });
 
   const terms: Expression[] = [];

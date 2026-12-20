@@ -1292,14 +1292,21 @@ enforce it.
   `ce.temporaryName()` when the caller does not pass it in `avoid`: after a
   pop of the scope that declared `s_tmp1`, the next call gives `s_tmp1`
   again, and an expression that holds both reads them as one name.
-- (crafted, CE-1114) In a scope where the user defines a function with the
-  name of a library function, a derivative or an integral of ANOTHER library
-  function can contain the user's function: the rules of `D` and `Integrate`
-  build their results by name in the current scope. With a user
-  `Sqrt := y ↦ y + 100`, `D(Arcsin(x), x)` is `1/(101 − x²)`. A rule applied to
-  a call whose own name is shadowed is blocked (`libraryRuleBlocked()`,
-  `library-shadowing.ts`); a rule result that names another shadowed function
-  is not.
+- (crafted, CE-1114, CE-3663) In a scope where the user defines a function
+  with the name of a library function, an integral, a limit, a series or a
+  simplification of ANOTHER library function can contain the user's
+  function: these rules build their results by name in the current scope.
+  With a user `Add := (a, b) ↦ a b`, `∫ sin(x)² dx` is
+  `x/2 − sin(2·Add(x, 0))/4`, where `Add(x, 0)` calls the user function and
+  is `0`. The rules of `D` build their results with
+  `libraryFunction()`, `libraryFn()` and `libraryExpr()`
+  (`library-shadowing.ts`), as does the `derivative` handler of `Arctan2`,
+  so the derivative of another library function uses the library
+  operators. The derivative of a call whose own name is shadowed stays
+  unevaluated (`libraryRuleBlocked()`): with a user `Add`, `D(x^3 + x, x)`
+  of a sum made before the definition stays `D(x^3 + x, x)`. Some rules
+  rebuild the operator of that call by name (the inert partial
+  `Apply(Derivative(Zeta, 1), x)`, the recurrence of the Bessel functions).
 - (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
   `evaluate` handler, is bound by name in the scope current when it is built,
   not to the binding of the call ("Callable resolution" above holds for the

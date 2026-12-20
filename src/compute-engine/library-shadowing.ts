@@ -233,6 +233,62 @@ export function libraryFunction<T>(
 }
 
 /**
+ * The canonical form of `formula`, a MathJSON formula that engine code
+ * wrote (a row of the derivative table of `symbolic/derivative.ts`), in
+ * which each head names the library operator. `ce.expr()` binds each head by
+ * its name in the current scope, so after a program defines its own `Add`,
+ * the `Add` of `['Power', ['Add', 1, ['Power', '_', 2]], -1]` would call it.
+ * Here each call is built with {@link libraryFunction}, from the operands
+ * up. An operand that is already an expression is kept as it is: it keeps
+ * the binding it has. A formula with no head that the current scope
+ * shadows is boxed with `ce.expr()`, as before.
+ */
+export function libraryExpr<T, I>(
+  ce: Parameters<typeof shadowsLibraryName>[0] & {
+    _libraryCall(
+      name: string,
+      ops: ReadonlyArray<NoInfer<T>>
+    ): NoInfer<T> | undefined;
+    function(name: string, ops: ReadonlyArray<NoInfer<T>>): NoInfer<T>;
+    expr(formula: I): T;
+  },
+  formula: I
+): T {
+  if (!hasShadowedHead(ce, formula)) return ce.expr(formula);
+  const box = (f: I): T => {
+    if (!isCallFormula(f)) return ce.expr(f);
+    const [head, ...ops] = f;
+    return libraryFunction<T>(
+      ce,
+      head,
+      ops.map((op) => box(op as I))
+    );
+  };
+  return box(formula);
+}
+
+/** True when `formula` is a MathJSON call whose head is a name. */
+function isCallFormula(
+  formula: unknown
+): formula is readonly [string, ...unknown[]] {
+  return Array.isArray(formula) && typeof formula[0] === 'string';
+}
+
+/** True when a head of the MathJSON `formula` names a library operator that
+ * the current scope shadows ({@link libraryFunction} builds a library call
+ * of it). */
+function hasShadowedHead(
+  ce: Parameters<typeof shadowsLibraryName>[0],
+  formula: unknown
+): boolean {
+  if (!isCallFormula(formula)) return false;
+  if (buildsLibraryCall(ce, formula[0])) return true;
+  for (let i = 1; i < formula.length; i++)
+    if (hasShadowedHead(ce, formula[i])) return true;
+  return false;
+}
+
+/**
  * True when `node` is a call of the library operator `name`: a library rule
  * (a canonical fold, a simplification rule, a derivative table, a compiled
  * lowering) is a fact about the library operator, and it applies to the node

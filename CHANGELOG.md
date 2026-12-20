@@ -218,6 +218,21 @@
 
 ### Resolved Issues
 
+- **The derivative of another library function uses the library operators
+  after a program defines a function with the name of a library operator**
+  (CE-3599). With `f = ce.parse("\\arctan(x)")` made before
+  `ce.assign("Add", ce.parse("(a, b) \\mapsto a b"))`,
+  `ce.box(["D", f, "x"]).evaluate().subs({ x: 0.7 }).N()` gave `2.0408`: the
+  `1 + x^2` of the derivative was a call of the user `Add`. It now gives
+  `0.6711`. The same applies to the other formulas and rules of the
+  derivative: with a user `Ln`, the derivative of `x^x` and of `log_2(x)` was
+  an error; in degree mode with a user `Divide`, the derivative of `sin(x)`
+  was wrong; with a user `Add`, the derivative of `Arctan2(y, x)` was wrong.
+  The derivative of a library call whose own name the program redefines
+  stays unevaluated, as before: with a user `Add`, the derivative of
+  `x^3 + x` made before is `D(x^3 + x, x)`. Integration, limits, series and
+  simplification can still build a call of the user function (CE-3663).
+
 - **A lazy collection held in a variable follows a host operator declared
   with the name of a library function** (CE-3563). After
   `function f(n) { replaceAll(sin(x) + n, Rule(x, 0)) }` and
