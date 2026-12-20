@@ -582,6 +582,11 @@ and experiments with summaries for large helpers. Under the box lock run
 and Tycho Showcase programs for repeated math. Run the structural controls
 with `node --import tsx benchmarks/licm/sites-check.mjs`.
 
+[Tycho kernel lifetimes](licm/LIFETIME.md) counts compiled calls across
+3-D slider updates, playback, formula edits and document reopens. Under
+the shared lock run `node benchmarks/licm/lifetime.mjs --check` for the
+slider controls or omit `--check` for the full replay.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
