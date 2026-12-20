@@ -21,8 +21,10 @@ import { setShapedCellUses, shapedCellUses } from '../common/type/reference.js';
 import type { OneOf } from '../common/one-of.js';
 import {
   checkAllocation,
+  DEFAULT_ITERATION_LIMIT,
   frameNow,
   frameWallDeadline,
+  iterationLimitCancellationCount,
   pausedTime,
   type DeadlineFrame,
   type PauseClock,
@@ -2756,6 +2758,54 @@ export class ComputeEngine implements IComputeEngine {
   _liftDefaultIterationLimit(): void {
     if (this._runtimeState.iterationLimitIsExplicit) return;
     this._setIterationLimit(0);
+  }
+
+  /** See `IComputeEngine._withBoundedWalk`. @internal */
+  _withBoundedWalk<T>(fn: () => T): T {
+    if (this._boundsWalk) return fn();
+    if (this._runtimeState.iterationLimit !== Number.POSITIVE_INFINITY)
+      return fn();
+    // `iterationLimit` itself is not changed: the evaluation of an element
+    // or of a predicate (the default maximum of `FixedPoint`, a loop) keeps
+    // the engine's absence of a limit. Only the walk limit
+    // (`_walkIterationLimit()`) is bounded.
+    this._boundsWalk = true;
+    const cancellations = iterationLimitCancellationCount();
+    try {
+      return fn();
+    } finally {
+      this._boundsWalk = false;
+      // A walk that gave up at the bound gives "unknown" to its reader, and
+      // a memo of that answer must not answer a read that has no bound.
+      // A walk that stops there raises a cancellation; with none, every
+      // answer is the one with no bound.
+      if (iterationLimitCancellationCount() !== cancellations)
+        this._noteStateEvent({ kind: 'config' });
+    }
+  }
+
+  /** See `IComputeEngine._boundsWalk`. @internal */
+  _boundsWalk = false;
+
+  /** See `IComputeEngine._withoutWalkBound`. @internal */
+  _withoutWalkBound<T>(fn: () => T): T {
+    if (!this._boundsWalk) return fn();
+    this._boundsWalk = false;
+    try {
+      return fn();
+    } finally {
+      this._boundsWalk = true;
+    }
+  }
+
+  /** See `IComputeEngine._walkIterationLimit`. @internal */
+  _walkIterationLimit(view: Expression): number {
+    if (!this._boundsWalk) return this.iterationLimit;
+    // The walk of a finite view ends: it is not bounded. Read only in a
+    // bounded preview, so that the finiteness facet is not read otherwise.
+    return view.isFiniteCollection === true
+      ? this.iterationLimit
+      : DEFAULT_ITERATION_LIMIT;
   }
 
   /** Signal `recursion-depth-exceeded` when the recursion depth for this

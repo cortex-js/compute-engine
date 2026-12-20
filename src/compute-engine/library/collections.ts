@@ -14661,7 +14661,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     return producesSet(expr)
       ? deduplicatingIterator(
           concatenation,
-          expr.engine.iterationLimit,
+          expr.engine._walkIterationLimit(expr),
           expr.operator
         )
       : concatenation;
@@ -17894,7 +17894,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return isFunction(expr) && producesSet(expr)
           ? deduplicatingIterator(
               base,
-              expr.engine.iterationLimit,
+              expr.engine._walkIterationLimit(expr),
               expr.operator
             )
           : base;
@@ -19654,7 +19654,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return producesSet(expr)
           ? deduplicatingIterator(
               concatenation,
-              expr.engine.iterationLimit,
+              expr.engine._walkIterationLimit(expr),
               expr.operator
             )
           : concatenation;
@@ -25107,7 +25107,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // consumes it, and counting its productive pulls capped long
         // all-distinct sources that were never at risk.
         let sinceEmit = 0;
-        const limit = expr.engine.iterationLimit;
+        const limit = expr.engine._walkIterationLimit(expr);
         return {
           next: () => {
             while (true) {
@@ -31943,7 +31943,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
   // 1024 for a walk that rejects nothing.
   let sinceEmit = 0;
-  const limit = expr.engine.iterationLimit;
+  const limit = expr.engine._walkIterationLimit(expr);
   const reject = () => {
     if (++sinceEmit > limit)
       throw new CancellationError({

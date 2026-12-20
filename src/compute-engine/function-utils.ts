@@ -13897,10 +13897,17 @@ export function applicable(
   // such a lazy collection operator gives the error for the whole call
   // before it applies its callback: `heldErrorCallback()`,
   // `boxed-function.ts`.)
-  const apply =
+  const lambda =
     makeLambda(fn) ??
     ((xs: ReadonlyArray<Expression>, options?: ApplyOptions) =>
       fn.engine.function('Apply', [fn, ...xs]).evaluate(options));
+  // A collection that the callback walks is not bounded by the preview
+  // that applies the callback (`_withoutWalkBound()`).
+  const ce = fn.engine;
+  const apply = (xs: ReadonlyArray<Expression>, options?: ApplyOptions) =>
+    ce._boundsWalk
+      ? ce._withoutWalkBound(() => lambda(xs, options))
+      : lambda(xs, options);
   if (!isErrorTypedOperand(fn)) return apply;
   return (xs, options) =>
     isErrorTypedOperand(fn) ? fn.evaluate() : apply(xs, options);

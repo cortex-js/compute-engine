@@ -5,31 +5,31 @@
 - **`epsil fix` writes a unit conversion as a pipe.** `unitConvert(d, km)`
   becomes `d |> km`, and `unitConvert(v, "m/s")` becomes `v |> m/s`. The call
   stays where the pipe would not read the same unit: a unit with the name of a
-  library function (`min`, `N`) or of a name that the program defines around
-  the call, a computed unit, a string with a number in it (`"1/s"`), and a
-  program that imports every name of a module. It also stays where the pipe
-  would need parentheses, and where its operand is known to be a plain number,
-  for which the pipe is the error `unitless-pipe`. `epsilIdioms()` lists the
-  rewrite for the editor.
+  library function (`min`, `N`) or of a name that the program defines around the
+  call, a computed unit, a string with a number in it (`"1/s"`), and a program
+  that imports every name of a module. It also stays where the pipe would need
+  parentheses, and where its operand is known to be a plain number, for which
+  the pipe is the error `unitless-pipe`. `epsilIdioms()` lists the rewrite for
+  the editor.
 
-- **`epsil format` keeps a compound unit written tight after a pipe**, as in
-  a quantity: `36 km/h |> m/s` stays, where it became `36 km/h |> m / s`.
+- **`epsil format` keeps a compound unit written tight after a pipe**, as in a
+  quantity: `36 km/h |> m/s` stays, where it became `36 km/h |> m / s`.
 
-- **JavaScript can pass a character to a comparison helper.** An Epsil
-  pattern matcher can pass an indexed character to a recursive helper
-  that uses it only for text equality or inequality.
+- **JavaScript can pass a character to a comparison helper.** An Epsil pattern
+  matcher can pass an indexed character to a recursive helper that uses it only
+  for text equality or inequality.
 
-- **The Monkey lexer now compiles to JavaScript.** Text searches accept
-  captured character lists. A lexer can join an indexed range of text
-  and use a character from the input in a search or interpolation.
+- **The Monkey lexer now compiles to JavaScript.** Text searches accept captured
+  character lists. A lexer can join an indexed range of text and use a character
+  from the input in a search or interpolation.
 
-- **JavaScript can return Epsil object fields in a named tuple.**
-  Monkey can compile a parsed tree and return its instructions, constants
-  and errors together. Each list captures the contents at the field read.
+- **JavaScript can return Epsil object fields in a named tuple.** Monkey can
+  compile a parsed tree and return its instructions, constants and errors
+  together. Each list captures the contents at the field read.
 
-- **JavaScript can test membership in strings and flat text lists.**
-  Epsil's `in` compares a whole grapheme cluster in a string or a whole
-  element in a list. `IndexOf` also searches lists of characters.
+- **JavaScript can test membership in strings and flat text lists.** Epsil's
+  `in` compares a whole grapheme cluster in a string or a whole element in a
+  list. `IndexOf` also searches lists of characters.
 
 - **JavaScript can grow declared lists of Epsil sum values and named tuples.**
   An empty list can collect different constructors of one non-generic sum in a
@@ -42,18 +42,22 @@
 
 ### Behavior Changes
 
+- **Taking characters from a reversed string keeps combining marks.**
+  `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
+  characters before the accent joined the `a` gave `"ba"` after CE-3790.
+
 - **Compiled derivatives with large closed forms.** A compiled derivative can
   now have up to 100,000 nodes; it was limited to 10,000. For example, a curve
   made of 29 Bézier pieces has a derivative of about 22,600 nodes. It now
   compiles to its exact derivative instead of being declined. The same limit
-  applies to the closed forms of `PDF`, `CDF` and `Limit`, and to the
-  constants folded at compile time.
-- **Computed symbols read a numeric definition once** (CE-3837).
-  When `n` computes a number, `Symbol(n)` used to run its definition twice
-  and return the second result. It now gives the first result, as `n` does.
+  applies to the closed forms of `PDF`, `CDF` and `Limit`, and to the constants
+  folded at compile time.
+- **Computed symbols read a numeric definition once** (CE-3837). When `n`
+  computes a number, `Symbol(n)` used to run its definition twice and return the
+  second result. It now gives the first result, as `n` does.
 - **A computed name stays symbolic throughout a formula's `evaluate` request**
-  (CE-3839). With `x = 5` and `nm = "x"`, `D(evaluate(symbol(nm)^2), x)`
-  now gives `2x` where it gave `0`. An ordinary `evaluate(x^2)` still gives 25.
+  (CE-3839). With `x = 5` and `nm = "x"`, `D(evaluate(symbol(nm)^2), x)` now
+  gives `2x` where it gave `0`. An ordinary `evaluate(x^2)` still gives 25.
 
 - **Epsil: a formula operator stays unevaluated while its formula keeps a
   `Symbol` call that computes its name** (CE-3671), also where the value was
@@ -75,20 +79,38 @@
 
 ### Resolved Issues
 
-- **Epsil: a unit after a pipe is not checked as a function or a quotient.**
-  A program with `heat / capacity |> K` in a function and `total |> K/W` in
+- **Epsil: a unit after a pipe is not checked as a function or a quotient.** A
+  program with `heat / capacity |> K` in a function and `total |> K/W` in
   another statement gave the static error
   ``expected `number`, got `function` at `K` ``, with both values right. The
   static check read the first stage as the call `K(…)` and the second as the
   quotient of two numbers.
 - **A function that moves a list of points compiles with its inferred result
-  declared** (CE-3032). `m(P) = P + s(P)·(1, 0.3n)`, called at a list of
-  points, has the result type `list<any | list<any | list<any> | tuple> | tuple>`.
+  declared** (CE-3032). `m(P) = P + s(P)·(1, 0.3n)`, called at a list of points,
+  has the result type `list<any | list<any | list<any> | tuple> | tuple>`.
   Declared with that type, it declined in `strict` JavaScript with "the result
   of `m` is not a scalar". The `any` arm makes the result as open as
   `list<any>`, so the body settles it: a list of points, equal to the
   interpreter's value.
 
+- **Epsil: the value of a filter of an infinite collection prints** (CE-3796).
+  The value of `filter(positiveIntegers, x => x < 5)`,
+  `filter(1..oo, x => x < 5)` or `[p for p in 1..oo if p < 5]` now prints as
+  written (`Filter(positiveIntegers, (x) => x < 5)`); before, the printing did
+  not end. An Epsil program removes the iteration limit of its engine, and the
+  display preview looked for a fifth element that does not exist. A preview
+  (`toString()`, or `evaluate()` with a number or a `[head, tail]` pair as
+  `materialization`) of a collection that is not known to be finite, or that
+  reads one, now stops, when the engine has no iteration limit, after 1024
+  elements in a row that a `Filter` or a comprehension guard rejects, or that a
+  walk that removes duplicates (a `Dedup`, a set made with `Join`, `Append` or
+  `Map`) drops, when that view is not known to be finite. It then shows the
+  collection as written. The walk of a finite collection, a loop, and the
+  default maximum of `FixedPoint` keep the absence of a limit. A filter that
+  keeps enough elements shows its first elements, as before
+  (`Set(1, 2, 3, 4, 5, ...)`). A filter of an infinite collection whose first
+  kept element comes after more than 1024 rejected ones now shows as written
+  too: `filter(1..oo, x => x > 2000)` printed `[2001,2002,...]`.
 - **The first elements of a filtered infinite collection have a count**
   (CE-3790). In Epsil, after
   `let t = take([p for p in 1..oo if isPrime(p)], 3)`, `t == [2, 3, 5]` is
@@ -98,14 +120,14 @@
   `n`-th element. It stays unknown when the source has an effect, when `n` is
   more than `maxCollectionSize`, and when the walk stops at the iteration limit
   (a filter that keeps no element).
-- **The derivative of a point-valued symbol has the type of a point**
-  (CE-3848). With `q` declared `tuple<number, number, number>`,
-  `["D", "q", "u"]` has the type `tuple<number, number, number>`, where it was
-  `number`; its value is still `(0, 0, 0)`. A function `p ↦ D(p, u)` whose
-  parameter is a point, or a `broadcastable` point, now has a point result.
-  With `q` declared `broadcastable<tuple<number, number, number>>` (a point or
-  an array of points), the derivative stays unevaluated, where it was the
-  scalar `0`, a zero for neither.
+- **The derivative of a point-valued symbol has the type of a point** (CE-3848).
+  With `q` declared `tuple<number, number, number>`, `["D", "q", "u"]` has the
+  type `tuple<number, number, number>`, where it was `number`; its value is
+  still `(0, 0, 0)`. A function `p ↦ D(p, u)` whose parameter is a point, or a
+  `broadcastable` point, now has a point result. With `q` declared
+  `broadcastable<tuple<number, number, number>>` (a point or an array of
+  points), the derivative stays unevaluated, where it was the scalar `0`, a zero
+  for neither.
 - **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
   as the same rule applied to a call does. After
   `ce.parse('x').replace({ match: 'x', replace: ['Pair', 1, ['Add', 1, 1]] })`
@@ -211,8 +233,8 @@
   (CE-3592). `DocumentImports.prepare()` takes the option `previous`, an open
   revision of the same imports. Every row is parsed again. A definition row
   whose LaTeX, stated types and parse are unchanged, and whose reads have the
-  bindings they had in the previous revision, is not checked again: it keeps
-  its checked body and its contract, and shares its binding with the previous
+  bindings they had in the previous revision, is not checked again: it keeps its
+  checked body and its contract, and shares its binding with the previous
   revision. The new revision gives the same results as one prepared without
   `previous`. In a 113-row document, a revision that states one more parameter
   type took 38 ms in place of 254 ms.

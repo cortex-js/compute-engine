@@ -26799,14 +26799,16 @@ function materializeLazyResult(
 ): Expression {
   if ((options?.materialization ?? false) === false) return result;
   const failure: WalkFailure = {};
-  return unlessWalkFailed(
-    result,
-    runMaterialization(
-      lazyResultSteps(result, options, elementsMaterialized),
-      nestedMaterialization(result, options),
+  return boundedWhenPreview(result, options, () =>
+    unlessWalkFailed(
+      result,
+      runMaterialization(
+        lazyResultSteps(result, options, elementsMaterialized),
+        nestedMaterialization(result, options),
+        failure
+      ),
       failure
-    ),
-    failure
+    )
   );
 }
 
@@ -26822,11 +26824,15 @@ function materializeLazyResultAsync(
   const failure: WalkFailure = {};
   return runMaterializationAsync(
     result.engine,
-    lazyResultSteps(
+    boundedStepsWhenPreview(
       result,
       options,
-      elementsMaterialized,
-      asyncWalkRoute(options)
+      lazyResultSteps(
+        result,
+        options,
+        elementsMaterialized,
+        asyncWalkRoute(options)
+      )
     ),
     nestedMaterialization(result, options),
     failure
@@ -27360,15 +27366,84 @@ function materialize(
   options?: Partial<EvaluateOptions>
 ): Expression {
   const failure: WalkFailure = {};
-  return unlessWalkFailed(
-    expr,
-    runMaterialization(
-      materializationSteps(expr, def, options),
-      nestedMaterialization(expr, options),
+  return boundedWhenPreview(expr, options, () =>
+    unlessWalkFailed(
+      expr,
+      runMaterialization(
+        materializationSteps(expr, def, options),
+        nestedMaterialization(expr, options),
+        failure
+      ),
       failure
-    ),
-    failure
+    )
   );
+}
+
+/**
+ * `fn()`, the materialization of the lazy collection `expr` that `options`
+ * ask for, run in `_withBoundedWalk()` when it can read a walk that does not
+ * end. A materialization reads a few elements (the display preview, a number
+ * or a `[head, tail]` pair), or every element of a finite collection
+ * (`true`), and the walk to find them can be endless:
+ * `Filter(PositiveIntegers, x ↦ x < 5)` has 4 elements, and the preview
+ * looks for a fifth one. An Epsil program removes the iteration limit of its
+ * engine, so its preview of that `Filter` did not end (CE-3796). The bound
+ * applies only to the walks of views that are not provably finite
+ * (`_walkIterationLimit()`): the walk of `Filter(Range(1, 5000), x ↦ x >
+ * 4000)` ends, and its preview shows `4001` and the next elements. No
+ * facet of `expr` is read before the bound applies, since a facet can walk
+ * too (the emptiness of the domain of `[p for p in Filter(1..oo, x ↦ x <
+ * 0)]`). With an iteration limit, `_withBoundedWalk()` changes nothing.
+ */
+function boundedWhenPreview(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined,
+  fn: () => Expression
+): Expression {
+  if (!previewNeedsBound(expr, options)) return fn();
+  return expr.engine._withBoundedWalk(fn);
+}
+
+/** Whether `options` ask for a materialization of `expr`, a lazy
+ * collection, on an engine with no iteration limit
+ * (`boundedWhenPreview()`). */
+function previewNeedsBound(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  const option = options?.materialization;
+  if (option === undefined || option === false) return false;
+  if (expr.engine.iterationLimit !== Number.POSITIVE_INFINITY) return false;
+  return expr.isLazyCollection;
+}
+
+/**
+ * The asynchronous twin of `boundedWhenPreview()`: `steps`, with each of
+ * its synchronous steps run with the bound. The bound is not kept across an
+ * `await`, where another evaluation on the same engine can run: that
+ * evaluation must not read it.
+ */
+function boundedStepsWhenPreview<R>(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined,
+  steps: MaterializationSteps<R>
+): MaterializationSteps<R> {
+  if (!previewNeedsBound(expr, options)) return steps;
+  const ce = expr.engine;
+  return (function* () {
+    let step = ce._withBoundedWalk(() => steps.next());
+    while (!step.done) {
+      let received: Expression;
+      try {
+        received = (yield step.value) as Expression;
+      } catch (e) {
+        step = ce._withBoundedWalk(() => steps.throw(e));
+        continue;
+      }
+      step = ce._withBoundedWalk(() => steps.next(received));
+    }
+    return step.value;
+  })();
 }
 
 /**
@@ -28529,7 +28604,11 @@ function materializeAsync(
   const failure: WalkFailure = {};
   return runMaterializationAsync(
     expr.engine,
-    materializationSteps(expr, def, options, asyncWalkRoute(options)),
+    boundedStepsWhenPreview(
+      expr,
+      options,
+      materializationSteps(expr, def, options, asyncWalkRoute(options))
+    ),
     nestedMaterialization(expr, options),
     failure
   ).then((value) => unlessWalkFailed(expr, value, failure));
@@ -28584,8 +28663,10 @@ function runMaterialization<R>(
     let value: Expression;
     try {
       // The synchronous route reads no asynchronous walk, so a step is
-      // always an element.
-      value = (step.value as Expression).evaluate(options);
+      // always an element. The bound of a preview (`boundedWhenPreview()`)
+      // is for its walk, not for the evaluation of an element.
+      const element = step.value as Expression;
+      value = element.engine._withoutWalkBound(() => element.evaluate(options));
     } catch (e) {
       step = measureWalkFailure(failure, () => steps.throw(e));
       continue;
@@ -29142,6 +29223,11 @@ function* materializationLoop(
             e.value.type,
             e.value
           );
+        // The bound of a preview on an engine with no iteration limit
+        // (`boundedWhenPreview()`) stopped the walk: the engine itself would
+        // walk on, so the preview is the view as written.
+        // `filter(positiveIntegers, x => x < 5)` in Epsil.
+        if (expr.engine._boundsWalk) return expr;
         xs.push(expr.engine.symbol('ContinuationPlaceholder'));
       } finally {
         walk.close();
