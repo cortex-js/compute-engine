@@ -4,12 +4,10 @@
 
 - **Epsil: a formula operator stays unevaluated while its formula keeps a
   `Symbol` call that computes its name** (CE-3671), also where the value was
-  right: `D(std::sum(symbol("x{k}"), k in 1..2), xk)` was `0`, and
-  `integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))` was `x2 + 1/2`. Both
-  now stay unevaluated. Such a call stays in the formula when it is in a sum, a
-  table, a block, a function that the formula calls, or an operator other than
-  arithmetic, lists, comparisons and logic. Compute the formula first with
-  `evaluate(…)`.
+  right. Such a call stays in the formula when it is in a sum or a product
+  whose bounds are not integer literals, a table, a block, a function that the
+  formula calls, or an operator other than arithmetic, lists, comparisons and
+  logic. Compute the formula first with `evaluate(…)`.
 
 ### Resolved Issues
 
@@ -27,8 +25,19 @@
   `nm = "x"`, `D(symbol(nm)^2, x)` is `2x`. A `table` in the formula no longer
   computes the name with a value of the caller for its index:
   `limit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)` gave `[4, 4]` after
-  `let k = 1`, and now stays unevaluated. The same holds for a name that reads
-  the index of a sum: `D(sum(symbol("x{k}")^2, k in 1..3), x1)` gave `0`.
+  `let k = 1`, and now stays unevaluated.
+
+- **Epsil: a derivative, an integral, a limit or a solution of a sum of
+  variables whose names the program computes has its value** (CE-3667).
+  `D(sum(symbol("x{k}")^2, k in 1..3), x1)` gave `0`, and since CE-3671 stayed
+  unevaluated. It is now `2x1`: a sum or a product with integer literal bounds,
+  whose body holds a `Symbol` call that computes its name, is written out
+  before the operator binds its variable (`x1^2 + x2^2 + x3^2`), when the sums
+  and products of the formula have at most 1000 terms together. With
+  `nm = "x"`, `D(std::sum(symbol(nm)^k, k in 1..2), x)` is `2x + 1`, as with
+  `sum`, and `integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))` is
+  `x2 + 1/2`. A sum whose bounds are not integer literals (`k in 1..n`) still
+  stays unevaluated.
 
 - **`N()` of the determinant of an integer power of a matrix of square roots
   has correct digits** (CE-3635). The cells of the power have no exact form, so

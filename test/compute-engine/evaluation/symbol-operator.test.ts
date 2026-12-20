@@ -158,11 +158,9 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
 
   test('a name that reads the index of a qualified binder is not computed in the caller', () => {
     // The terms are `x1` and `x2`: with `k` read in the caller, the sum
-    // would be `2xk`, and its derivative 2. The call stays in the formula,
-    // so the derivative stays unevaluated (CE-3671).
-    expect(run('D(std::sum(symbol("x{k}"), k in 1..2), xk)')).toBe(
-      'D(sum(Symbol(String("x", k))), "xk")'
-    );
+    // would be `2xk`, and its derivative 2. The sum is written out
+    // (CE-3667): `x1 + x2` does not hold `xk`.
+    expect(run('D(std::sum(symbol("x{k}"), k in 1..2), xk)')).toBe('0');
   });
 
   test('a qualified call', () => {
@@ -244,9 +242,14 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
     // An operator that binds an index by name, and `Residue`.
     ['let k = 1\nlimit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)', 'Limit'],
     ['let nm = "z"\nresidue(1 / symbol(nm), z, 0)', 'Residue'],
-    // CE-3667: a name that reads the index of a sum.
-    ['D(sum(symbol("x{k}")^2, k in 1..3), x1)', 'D'],
-    ['let nm = "x"\nD(std::sum(symbol(nm)^k, k in 1..2), x)', 'D'],
+    // A name that reads the index of a sum whose bounds are not integer
+    // literals, or that has more terms than are written out (CE-3667).
+    ['let n = 3\nD(sum(symbol("x{k}")^2, k in 1..n), x1)', 'D'],
+    ['D(sum(symbol("x{k}")^2, k in 1..1001), x1)', 'D'],
+    // Nested sums share the limit of 1000 terms.
+    ['D(sum(sum(symbol("x{k}{j}"), k in 1..200), j in 1..200), x11)', 'D'],
+    // The index is the first part of the name, which gives its own name.
+    ['D(sum(symbol(k, "x")^2, k in 1..2), kx)', 'D'],
     // The operator form of the derivative, and the numeric operators.
     ['v(k) = symbol("x{k}")\ng(x1) = v(1)^2\nDerivative(g)(3)', 'Apply'],
     ['let nm = "x"\nDerivative((x) => symbol(nm)^2)(3)', 'Apply'],
@@ -288,5 +291,49 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
     expect(run('v(k) = symbol("x{k}")\nD(evaluate(v(1)^2 + v(2)), x1)')).toBe(
       '2 * "x1"'
     );
+  });
+});
+
+// A sum or a product with integer literal bounds whose body computes a name
+// is written out before the formula operator binds its variable: each name
+// is then known, and the formula reads it as a variable.
+describe('CE-3667: a sum of variables whose names the program computes', () => {
+  test('the witnesses', () => {
+    expect(run('D(sum(symbol("x{k}")^2, k in 1..3), x1)')).toBe('2 * "x1"');
+    expect(run('let nm = "x"\nD(std::sum(symbol(nm)^k, k in 1..2), x)')).toBe(
+      '2x + 1'
+    );
+  });
+
+  test.each([
+    ['integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))', '"x2" + 1/2'],
+    ['limit(sum(symbol("x{k}"), k in 1..2), x1, 3)', '"x2" + 3'],
+    ['solve(sum(symbol("x{k}"), k in 1..2) = 3, x1)', '[3 - "x2"]'],
+    ['D(product(symbol("x{k}"), k in 1..2), x1)', '"x2"'],
+    ['D(std::sum(symbol("x{k}")^2, k in 1..3), x2)', '2 * "x2"'],
+    ['D(sum(symbol("x{k}") * k, k in 1..3), x3)', '3'],
+    ['D(sum(std::symbol("x{k}")^2, k in 1..3), x1)', '2 * "x1"'],
+    ['D(sum(sum(symbol("x{k}{j}"), k in 1..2), j in 1..3), x11)', '1'],
+    // Two indices, and an inner sum that binds the index of the outer one.
+    ['D(sum(symbol("x{k}")^2, k in 1..2, j in 1..3), x1)', '6 * "x1"'],
+    ['D(sum(sum(symbol("x{k}"), k in 1..2), k in 1..2), x1)', '2'],
+    // The variable of the derivative is not the value of the caller.
+    ['let x1 = 5\nD(sum(symbol("x{k}")^2, k in 1..3), x1)', '2 * "x1"'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a sum written in MathJSON with `Limits`', () => {
+    const ce = new ComputeEngine();
+    const derivative = ce.expr([
+      'D',
+      [
+        'Sum',
+        ['Power', ['Symbol', ['String', "'x'", 'k']], 2],
+        ['Limits', 'k', 1, 3],
+      ],
+      'x1',
+    ]);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'x1']);
   });
 });
