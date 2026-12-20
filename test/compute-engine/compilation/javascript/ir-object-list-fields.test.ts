@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isObject } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 
@@ -387,4 +388,114 @@ test('a span piped to sum only visits the requested integer positions', () => {
   const prefix = integerRead('b.xs[..2] |> sum');
   executeEpsil(prefix.ce, 'buf.xs = 1..1000000');
   expect(prefix.run()).toBe(3);
+});
+
+test('Monkey reads the current symbol table through the compiler', () => {
+  const { ce, value } = monkey();
+  const read = (source: string) => executeEpsil(ce, source).value;
+  read(`
+    function symbolCount(c: Compiler) { c.syms.numDefs }
+    function scopeDepth(c: Compiler) { length(c.syms.outer) }
+  `);
+  const helper = (name: string) => {
+    const call = ce.function(name, [value]);
+    const code = compile(call, { fallback: false });
+    return () => {
+      const actual = code.run!({});
+      expect(actual).toBe(call.evaluate().re);
+      return actual;
+    };
+  };
+  const count = helper('symbolCount');
+  const depth = helper('scopeDepth');
+  expect(count()).toBe(0);
+  read('define(c0.syms, "a")');
+  expect(count()).toBe(1);
+  read('enterScope(c0)');
+  expect(depth()).toBe(1);
+  expect(count()).toBe(0);
+  read('leaveScope(c0)');
+  expect(depth()).toBe(0);
+  expect(count()).toBe(1);
+});
+
+function nestedObjects() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Counter = object{n: integer}
+    type Holder = object{current: Counter, choices: list<Counter>}
+    type Root = object{holder: Holder}
+    function inc(c: Counter) { c.n = c.n + 1; c.n }
+    function swap(r: Root, c: Counter) {
+      let saved = r.holder.current
+      r.holder.current = c
+      inc(saved)
+      inc(r.holder.current)
+      (saved.n, r.holder.current.n)
+    }
+    function replace(h: Holder, c: Counter) { h.current = c; 42 }
+    function ordered(r: Root, c: Counter) {
+      r.holder.current.n = replace(r.holder, c)
+      r.holder.current.n
+    }
+    function uncertain(r: Root) {
+      r.holder.current = r.holder.choices[1]
+      1
+    }
+    function expose(r: Root) { r.holder.current }
+    let firstCounter = Counter(n: 3)
+    let secondCounter = Counter(n: 10)
+    let root = Root(holder: Holder(current: firstCounter, choices: []))
+    root
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value, second: ce.expr('secondCounter').evaluate() };
+}
+
+test.each([false, true])('nested aliases and replacements, folding %s', (constantFold) => {
+  const { ce, value, second } = nestedObjects();
+  const call = ce.function('swap', [value, second]);
+  const code = compile(call, { fallback: false, constantFold });
+  expect(code.run!({})).toEqual([4, 11]);
+  expect(ce.expr('firstCounter').evaluate().toString()).toBe('Counter(n: 4)');
+  expect(code.run!({})).toEqual([13, 13]);
+  executeEpsil(ce, 'root.holder = Holder(current: firstCounter, choices: [])');
+  expect(code.run!({})).toEqual([5, 14]);
+});
+
+test('capture a nested receiver before the right side changes its parent', () => {
+  const { ce, value, second } = nestedObjects();
+  const call = ce.function('ordered', [value, second]);
+  const code = compile(call, { fallback: false });
+  expect(code.run!({})).toBe(10);
+  expect(ce.expr('firstCounter').evaluate().toString()).toBe('Counter(n: 42)');
+});
+
+test.each(['uncertain', 'expose'])('decline unsafe nested reference in %s', (name) => {
+  const { ce, value } = nestedObjects();
+  expect(() => compile(ce.function(name, [value]), { fallback: false }))
+    .toThrow(/Could not compile/);
+});
+
+test('reject a different scoped child before a write reaches its slots', () => {
+  const { ce, value, second } = nestedObjects();
+  const call = ce.function('ordered', [value, second]);
+  const code = compile(call, { fallback: false });
+  const holder = executeEpsil(ce, 'root.holder').value;
+  if (!isObject(holder)) throw new Error('Expected a holder');
+  ce.pushScope();
+  try {
+    const { value: child } = executeEpsil(ce, `
+      type Counter = object{n: string}
+      Counter(n: "untouched")
+    `);
+    // Simulate a malformed field independently of constructor checks (CE-3606).
+    holder._store('current', child);
+    expect(() => code.run!({})).toThrow(/Expected an object of type Counter/);
+    expect(holder._field('current')).toBe(child);
+    expect(child.toString()).toBe('Counter(n: "untouched")');
+  } finally {
+    ce.popScope();
+  }
 });

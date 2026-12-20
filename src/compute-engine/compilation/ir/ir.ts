@@ -245,6 +245,8 @@ export type IRType = {
     readonly key: string;
     readonly names: readonly string[];
     readonly fields: readonly IRType[];
+    /** Direct object fields, expanded one level at each read. */
+    readonly children?: ReadonlyMap<string, TypeReference>;
   };
   /** A value of the engine that the code does not hold (lane `nothing`,
    *  shape `[]`; CE-1911): the index of a function expression in the

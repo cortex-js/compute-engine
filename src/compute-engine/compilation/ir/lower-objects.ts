@@ -139,13 +139,18 @@ export function objectLowering(
     });
   };
 
-  // A list can lead back to its owner's type. Keep the declared element
-  // type here and build its layout only when lowering an indexed read.
+  // A field can lead back to its owner. Keep the declared type of each
+  // child and list element here and expand its layout only at a read.
   const liveLayout = (t: TypeReference & { def: ObjectType }) => {
     const names: string[] = [];
     const fields: IRType[] = [];
+    let children: Map<string, TypeReference> | undefined;
     for (const name of Object.keys(t.def.elements)) {
       const d = t.def.elements[name];
+      if (objectReference(d)) {
+        (children ??= new Map()).set(name, d);
+        continue;
+      }
       const lane = scalarField(d);
       const cell = arrayCellType(d);
       const list = privateList(d);
@@ -173,7 +178,7 @@ export function objectLowering(
       else continue;
       names.push(name);
     }
-    return { key: recordKey(t), names, fields };
+    return { key: recordKey(t), names, fields, children };
   };
 
   const ref = (e: Expression & ObjectInterface): V => {
@@ -202,6 +207,17 @@ export function objectLowering(
   const read = (e: Fn, v: V, name: string | undefined): V => {
     arrays.site(e);
     const layout = type(v).object!;
+    if (name !== undefined) {
+      const child = layout.children?.get(name);
+      if (child && objectReference(child)) {
+        const key = b.constant(recordKey(child), 'string');
+        return b.op('obj.child', [v, b.constant(name, 'string'), key], {
+          lane: 'object',
+          shape: [],
+          object: liveLayout(child),
+        });
+      }
+    }
     const field =
       name === undefined
         ? undefined
@@ -379,6 +395,14 @@ export function objectLowering(
     )!;
     const name = target.ops[1].string;
     const layout = type(v).object;
+    const child = layout?.children?.get(name);
+    if (child && !want) {
+      const x = cx.value(e.op2)!;
+      const t = type(x);
+      if (t.object?.key !== recordKey(child) || t.mayMiss)
+        decline(e, 'a replacement without a present object of the declared type');
+      return b.op('obj.store.child', [v, b.constant(name, 'string'), x], t);
+    }
     const field = layout?.fields[layout.names.indexOf(name)];
     // Keep the boxed dictionary private. Capture the source before
     // computing the key or value, which may replace the field again.

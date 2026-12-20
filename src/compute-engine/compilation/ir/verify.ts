@@ -330,6 +330,22 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid sum list append');
           return;
         }
+        if (i.op === 'obj.child' || i.op === 'obj.store.child') {
+          const [parent, field, arg] = i.args;
+          const name = strings.get(field);
+          const child = name === undefined
+            ? undefined
+            : type(parent).object?.children?.get(name);
+          const out = type(i.out);
+          if (
+            !child || out.object?.key !== recordKey(child) || out.mayMiss ||
+            (i.op === 'obj.child'
+              ? strings.get(arg) !== recordKey(child)
+              : type(arg).mayMiss || !equal(type(arg), out))
+          )
+            fail('invalid nested object field');
+          return;
+        }
         if (i.op === 'obj.at') {
           const list = type(i.args[0]);
           const element = list.proven;

@@ -568,6 +568,13 @@ value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
 
+The live layout keeps each nested object declaration in `children`.
+An effectful `obj.child` read expands one level and checks the scoped
+type of the reference with the same runtime helper as `obj.at`.
+`obj.store.child` requires a present value with the declared key and
+stores the reference through the engine. A later read observes the
+replacement even if the parent was reached through another alias.
+
 The private `boxedList` lane holds the engine list between `obj.boxedList`
 and `obj.length` or `obj.at`. The element type in `proven` determines the
 scoped key for `obj.at`. Build the element layout only at a read, so a

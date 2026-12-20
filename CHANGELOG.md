@@ -14,6 +14,10 @@
   A `match` arm can append an interpolated error message to a string list
   field or use the captured string as a dictionary key.
 
+- **Compiled JavaScript can follow nested object references.** Helpers
+  can read and update a child object or replace it. Saved references
+  still point to the original child.
+
 - **Compiled JavaScript can index and slice integer list fields.**
   Monkey's compiler can now trim instructions and patch operands.
   A span piped to `sum` uses one loop without a temporary list.

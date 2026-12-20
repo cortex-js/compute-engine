@@ -6567,6 +6567,16 @@ requires a numeric literal with zero imaginary part and throws a
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
 
+On a live object, a field declared as a named, non-generic object
+provides the same reference to a local or helper. Each read follows
+the current reference. The runtime checks the child's scoped type before
+exposing its fields, since a constructor can admit an incompatible
+reference through a list (CE-3606). A mismatch throws a `TypeError`.
+An assignment statement may replace the child with a present object
+of the same declared type. A saved alias still points to the old child.
+A possibly absent reference, such as an unchecked list lookup, cannot
+replace the child. Returning the child from the entry still declines.
+
 On a live object, JavaScript can read the length of a `list<integer>` or
 a list of named, non-generic objects with no stated length. A scalar integer
 index into the latter returns the original object for field access and

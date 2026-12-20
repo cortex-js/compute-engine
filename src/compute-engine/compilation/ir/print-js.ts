@@ -433,6 +433,8 @@ export const JS: Syntax = deepFreeze({
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
     'obj.boxedList': '$0._field($1)',
+    'obj.child': '_SYS.arrays.checkedObject($0._field($1), $2)',
+    'obj.store.child': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.at': '_SYS.arrays.objectAt($0, $1, $2)',
     'obj.length': 'Number($0.count)',
     'obj.absent': '($0 === undefined)',
@@ -1262,6 +1264,16 @@ export function runtimeOf(
   const recorded = record === undefined ? undefined : recordRuntime(ce, record);
   if (recorded !== undefined)
     Object.defineProperty(sys, 'slots', { value: recorded.slots });
+  // CE-3606: a constructor can admit an incompatible reference through
+  // a list. Never allow writes through another scoped type's layout.
+  const checkedObject = (x: Expression | undefined, key: string) => {
+    if (isObject(x)) {
+      const t = x.type.type;
+      if (typeof t === 'object' && t.kind === 'reference' && recordKey(t) === key)
+        return x;
+    }
+    throw new TypeError('Expected an object of type ' + keyName(key) + '.');
+  };
   const appendList = (prefix: Expression, extra: Expression) => {
     const parts = [prefix, extra];
     return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
@@ -1328,21 +1340,12 @@ export function runtimeOf(
               }
           ) ?? []
         ),
+        checkedObject,
         objectAt(xs: Expression, i: number, key: string) {
           const x = xs.at(i);
-          // CE-3606: a constructor can admit a different object into this
-          // list. Its fields cannot be written under the declared layout.
-          if (isObject(x)) {
-            const t = x.type.type;
-            if (
-              typeof t === 'object' &&
-              t.kind === 'reference' &&
-              recordKey(t) === key
-            )
-              return x;
-          }
-          if (x === undefined || isMissingValue(x)) return undefined;
-          throw new TypeError('Expected an object of type ' + keyName(key) + '.');
+          return x === undefined || isMissingValue(x)
+            ? undefined
+            : checkedObject(x, key);
         },
         characterList(x: Expression) {
           if (!isFunction(x, 'List')) throw new TypeError('Expected a list.');
