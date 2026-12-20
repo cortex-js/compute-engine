@@ -5755,7 +5755,10 @@ const FILTERABLE_ASSUMPTION_OPS = new Set([
  * declared `real<..<3>` gives `u < 3`. A root outside the range is then
  * removed as a root outside an assumption is.
  */
-function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
+export function unknownAssumptions(
+  ce: ComputeEngine,
+  unknown: string
+): Expression[] {
   const relevant: Expression[] = [];
   const range = declaredRange(ce, unknown);
   if (range !== undefined) {

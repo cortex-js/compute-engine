@@ -178,6 +178,24 @@
 
 ### Resolved Issues
 
+- **`solve` of a system of equations applies the declared range of an unknown
+  and the assumptions on it** (CE-3571). After `let u: real<..<0>`,
+  `solve([u + v == 1, u - v == 3], [u, v])` gave `[(2, -1)]`, and now gives
+  `[]`; `assume(u < 0)` gives `[]` too. A solution is removed when a bound or
+  an assumption is false at it, as a root of an equation in one unknown is.
+  When the comparison is not decided (`u = (a + 3)/2`), there is no answer and
+  `solve` stays unevaluated. The same holds for a system of equations and
+  inequalities, and for a nonlinear system, with two exceptions, because the
+  list of solutions of a nonlinear system can be incomplete: when a bound or an
+  assumption removes each solution of the list, there is no answer, and so it
+  does when it removes a solution of a system with an equation that is not a
+  polynomial (`sin(y) = 0`), because that solution can stand for a family. A
+  linear system, also with inequalities, gives `[]`. A family of
+  solutions (`x = 8 + 15k` of a system of congruences) is kept only when each
+  bound and each assumption holds for each member: otherwise there is no
+  answer. A system of inequalities gives the vertices of its region only when
+  each bound and each assumption holds on the whole region.
+
 - **A document row named as a library operator that quotes its operands gives
   the same result in every order of the rows** (CE-3593). With the rows
   `V(i) = D(i^2, i)`, `D = Block(Hold(V), f)`, where `f` is a function

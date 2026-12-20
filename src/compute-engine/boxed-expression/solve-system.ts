@@ -11,7 +11,15 @@ import {
 } from './solve-linear-system.js';
 import { congruenceResidue } from './solve-congruence.js';
 import { filteredUnknownType, unknownType } from './solve.js';
-import { arbitraryIntegers } from './arbitrary-constants.js';
+import {
+  arbitraryIntegers,
+  hasArbitraryConstant,
+} from './arbitrary-constants.js';
+import {
+  filterRootsByAssumptions,
+  unknownAssumptions,
+} from './solve-domain.js';
+import { polynomialDegree } from './polynomials.js';
 import { chineseRemainder, lcm } from '../numerics/numeric-bigint.js';
 
 /** The comparisons that can be a chain: `Less(a, b, c)` is `a < b < c`. */
@@ -72,8 +80,20 @@ export function solveSystem(
     const linTrace: RuleSteps | undefined = trace ? [] : undefined;
     const linearResult = solveLinearSystem([...equations], varNames, linTrace);
     if (linearResult && filterSolutionByTypes(ce, varNames, linearResult)) {
-      if (trace && linTrace) trace.push(...linTrace);
-      return linearResult;
+      // The record is each solution of the system (a parametric record
+      // when the system has more than one): a test that is `False` at it
+      // leaves no solution.
+      const verdict = assumptionVerdict(ce, varNames, linearResult);
+      if (verdict === 'undecided') return null;
+      if (trace && linTrace) {
+        trace.push(...linTrace);
+        if (verdict === 'drop')
+          trace.push({
+            value: candidateAsEquationList(ce, varNames, linearResult),
+            because: 'solve.system.reject',
+          });
+      }
+      return verdict === 'keep' ? linearResult : [];
     }
 
     // Try polynomial system (non-linear)
@@ -96,8 +116,27 @@ export function solveSystem(
         filterSolutionByTypes(ce, varNames, s)
       );
       if (filtered.length > 0) {
-        if (trace && polyTrace) trace.push(...polyTrace);
-        return filtered;
+        // Only the Gröbner basis strategy gives each solution of the system:
+        // the other strategies give one root of each periodic family
+        // (`sin(y) = 0`), and only the real roots of an unknown declared
+        // `complex`. When the tests remove each solution of the list, there
+        // can be a solution that is not in the list: there is no answer.
+        // When an equation is not a polynomial in the unknowns, a solution
+        // of the list can stand for a family, which can hold a solution
+        // that the tests keep (`x = y = 2π` of `[x - y = 0, sin(y) = 0]`
+        // for `x > 2`): a removed solution gives no answer.
+        const kept = keptByAssumptions(ce, varNames, filtered);
+        if (kept === undefined || kept.length === 0) return null;
+        if (
+          kept.length < filtered.length &&
+          !allPolynomial(equations, varNames)
+        )
+          return null;
+        if (trace && polyTrace) {
+          trace.push(...polyTrace);
+          pushRejections(ce, varNames, filtered, kept, trace);
+        }
+        return kept;
       }
     }
   }
@@ -143,7 +182,12 @@ export function solveSystem(
               ce.number(combined),
               ce.function('Multiply', [ce.number(M), t]),
             ]);
-      return { [varNames[0]]: root };
+      // A family is kept only when each test holds for each of its members
+      // (`assumptionVerdict()`).
+      const solution = { [varNames[0]]: root };
+      return assumptionVerdict(ce, varNames, solution) === 'keep'
+        ? solution
+        : null;
     }
   }
 
@@ -164,6 +208,7 @@ export function solveSystem(
         filterSolutionByTypes(ce, varNames, s)
       );
       if (filtered.length > 0) {
+        if (!regionWithinAssumptions(ce, varNames, filtered)) return null;
         if (trace && inqTrace) trace.push(...inqTrace);
         return filtered;
       }
@@ -203,8 +248,19 @@ export function solveSystem(
           });
         if (satisfiesInequalities(linearResult, inequalities)) {
           if (filterSolutionByTypes(ce, varNames, linearResult)) {
-            if (trace && mixTrace) trace.push(...mixTrace);
-            return linearResult;
+            // The record is each solution of the equalities: a test that is
+            // `False` at it leaves no solution.
+            const verdict = assumptionVerdict(ce, varNames, linearResult);
+            if (verdict === 'undecided') return null;
+            if (trace && mixTrace) {
+              trace.push(...mixTrace);
+              if (verdict === 'drop')
+                trace.push({
+                  value: candidateAsEquationList(ce, varNames, linearResult),
+                  because: 'solve.system.reject',
+                });
+            }
+            return verdict === 'keep' ? linearResult : [];
           }
           return null;
         }
@@ -225,9 +281,18 @@ export function solveSystem(
       if (polyResult) {
         const accepted: Array<Record<string, Expression>> = [];
         for (const s of polyResult) {
-          const ok =
+          let ok =
             satisfiesInequalities(s, inequalities) &&
             filterSolutionByTypes(ce, varNames, s);
+          if (ok) {
+            const verdict = assumptionVerdict(ce, varNames, s);
+            if (verdict === 'undecided') return null;
+            // A removed solution can stand for a family that holds a
+            // solution (see the polynomial path above): no answer.
+            if (verdict === 'drop' && !allPolynomial(equalities, varNames))
+              return null;
+            ok = verdict === 'keep';
+          }
           if (mixTrace)
             mixTrace.push({
               value: constraintsWithCandidate(ce, inequalities, s),
@@ -397,6 +462,143 @@ export function filterSolutionByTypes(
       (val.isInfinity === true || val.isNaN === true)
     )
       return false;
+  }
+  return true;
+}
+
+/**
+ * Whether `solution` satisfies the assumptions in effect on each unknown
+ * and the bounds of its declared range, as a root of an equation in one
+ * unknown does (`filterRootsByAssumptions()`): `'drop'` when a test is
+ * `False`, `'keep'` when each test is `True`, and `'undecided'` otherwise.
+ * An undecided test gives no answer: the solution can be outside the
+ * assumption, and it can be a solution.
+ *
+ * A value that holds an arbitrary constant (`3 + 5k`, with `k` an
+ * `ArbitraryInteger`) stands for a family of values: a test that is `False`
+ * at it does not show that each member is outside the assumption, thus it
+ * is `'undecided'` too.
+ */
+function assumptionVerdict(
+  ce: ComputeEngine,
+  varNames: string[],
+  solution: Record<string, Expression>
+): 'keep' | 'drop' | 'undecided' {
+  let undecided = false;
+  for (const v of varNames) {
+    const value = solution[v];
+    if (value === undefined) continue;
+    const kept = filterRootsByAssumptions(ce, [value], v);
+    if (kept === undefined) undecided = true;
+    else if (kept.length === 0) {
+      if (!hasArbitraryConstant(value)) return 'drop';
+      undecided = true;
+    }
+  }
+  return undecided ? 'undecided' : 'keep';
+}
+
+/**
+ * The solutions of `solutions` that satisfy the assumptions and the
+ * declared ranges of the unknowns (`assumptionVerdict()`), or `undefined`
+ * when a test is not decided at a solution that no test removes.
+ */
+function keptByAssumptions(
+  ce: ComputeEngine,
+  varNames: string[],
+  solutions: Array<Record<string, Expression>>
+): Array<Record<string, Expression>> | undefined {
+  const kept: Array<Record<string, Expression>> = [];
+  let undecided = false;
+  for (const s of solutions) {
+    const verdict = assumptionVerdict(ce, varNames, s);
+    if (verdict === 'keep') kept.push(s);
+    else if (verdict === 'undecided') undecided = true;
+  }
+  return undecided ? undefined : kept;
+}
+
+/** Whether each equation of `equations` is a polynomial in each unknown of
+ * `varNames` (`polynomialDegree()`). */
+function allPolynomial(
+  equations: ReadonlyArray<Expression>,
+  varNames: string[]
+): boolean {
+  return equations.every((eq) => {
+    if (!isFunction(eq) || eq.nops !== 2) return false;
+    const diff = eq.op1.sub(eq.op2);
+    return varNames.every((v) => polynomialDegree(diff, v) >= 0);
+  });
+}
+
+/** Push a `solve.system.reject` step to `trace` for each solution of
+ * `solutions` that is not in `kept`. */
+function pushRejections(
+  ce: ComputeEngine,
+  varNames: string[],
+  solutions: Array<Record<string, Expression>>,
+  kept: Array<Record<string, Expression>>,
+  trace: RuleSteps
+): void {
+  for (const s of solutions)
+    if (!kept.includes(s))
+      trace.push({
+        value: candidateAsEquationList(ce, varNames, s),
+        because: 'solve.system.reject',
+      });
+}
+
+/** The sets that hold each real number: a membership of an unknown in one
+ * of them holds on each region of the real plane. */
+const REAL_SUPERSETS: ReadonlySet<string> = new Set([
+  'RealNumbers',
+  'ExtendedRealNumbers',
+  'ComplexNumbers',
+  'ExtendedComplexNumbers',
+]);
+
+/**
+ * Whether the region of a system of linear inequalities, given by its
+ * `vertices`, is inside the assumptions and the declared ranges of the
+ * unknowns (`unknownAssumptions()`).
+ *
+ * The region is the convex polygon of its vertices. A test that is a
+ * comparison of a polynomial of degree one in its unknown (`x < 3`) holds
+ * on a half-plane: when it is `True` at each vertex, it is `True` on the
+ * region, and so does a membership in a set that holds each real number
+ * (`x ∈ ℝ`). Any other test (`x ≠ 3`, `x ∈ ℤ`, `x² > 1`) can remove a part of
+ * the region, which the list of vertices cannot show, and a test that is
+ * not `True` at a vertex removes a part of it: there is then no answer.
+ */
+function regionWithinAssumptions(
+  ce: ComputeEngine,
+  varNames: string[],
+  vertices: Array<Record<string, Expression>>
+): boolean {
+  for (const v of varNames) {
+    for (const a of unknownAssumptions(ce, v)) {
+      if (!isFunction(a) || a.nops !== 2) return false;
+      // `x ∈ ℝ` holds on each real region.
+      if (
+        a.operator === 'Element' &&
+        isSymbol(a.op1, v) &&
+        isSymbol(a.op2) &&
+        REAL_SUPERSETS.has(a.op2.symbol)
+      )
+        continue;
+      if (
+        !['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(a.operator)
+      )
+        return false;
+      const degree = polynomialDegree(a.op1.sub(a.op2), v);
+      if (degree < 0 || degree > 1) return false;
+      for (const vertex of vertices) {
+        const value = vertex[v];
+        if (value === undefined) return false;
+        if (!isSymbol(a.subs({ [v]: value.evaluate() }).evaluate(), 'True'))
+          return false;
+      }
+    }
   }
   return true;
 }
