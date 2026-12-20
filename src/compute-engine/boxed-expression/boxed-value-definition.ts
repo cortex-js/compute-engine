@@ -36,7 +36,12 @@ import {
   type SignatureGroupMember,
 } from './signature-group.js';
 
-import type { EffectSet, Type, TypeString } from '../../common/type/types.js';
+import type {
+  EffectSet,
+  RecordType,
+  Type,
+  TypeString,
+} from '../../common/type/types.js';
 import { parseType } from '../../common/type/parse.js';
 import { typeToString } from '../../common/type/serialize.js';
 import {
@@ -2657,19 +2662,23 @@ function givesSignature(v: Expression): boolean {
  * (`record{a: integer, b: real}` gives `dictionary<number>`): its keys are
  * not kept, so a local can hold a dictionary with other keys later
  * (`d["c"] = 2`), as a list can hold a longer list. A record with fields of
- * several widened types (`record{ok: boolean, x: real}`, a result with
- * named parts) is kept: a read of each field keeps its own type. Only the
- * type of the local (`top`) becomes a dictionary: a record or a dictionary
- * inside a list, a set or a tuple is kept.
- * Any other type is kept.
+ * several widened types (`record{ok: boolean, x: integer}`, a result with
+ * named parts) keeps its keys, and each field type is widened
+ * (`record{ok: boolean, x: number}`): a read of each field keeps its own
+ * type, and a later value can hold a real or a longer list in a field. Only
+ * the type of the local (`top`) becomes a dictionary: a record or a
+ * dictionary inside a list, a set or a tuple keeps its keys, and its field
+ * or value types are widened (`list<record{x: integer}>` gives
+ * `list<record{x: number}>`). Any other type is kept.
  */
 export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
   if (t === 'never') return 'unknown';
   // The dictionary of a local is the target of `d["k"] = v`, so only the
   // type of the local itself, or of an arm of its union, becomes a
-  // dictionary. A dictionary or a record in a list, a set or a tuple is
-  // kept: an element read (`points[1]`) keeps the fields of its record. A
-  // transparent alias is read as its definition.
+  // dictionary. A dictionary or a record in a list, a set or a tuple keeps
+  // its keys, and its field or value types are widened: an element read
+  // (`points[1]`) keeps the fields of its record. A transparent alias is
+  // read as its definition.
   const own = top ? resolveTypeAlias(t) : t;
   if (top && typeof own === 'object') {
     if (own.kind === 'dictionary')
@@ -2683,11 +2692,18 @@ export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
       );
       if (fields.length === 0) return { kind: 'dictionary', values: 'unknown' };
       const key = typeToString(fields[0]);
-      if (fields.some((f) => typeToString(f) !== key)) return t;
+      if (fields.some((f) => typeToString(f) !== key))
+        return widenRecordFields(ce, own);
       return { kind: 'dictionary', values: fields[0] };
     }
   }
   if (typeof t === 'object') {
+    if (t.kind === 'record') return widenRecordFields(ce, t);
+    if (t.kind === 'dictionary')
+      return {
+        kind: 'dictionary',
+        values: widenLocalType(ce, t.values, false),
+      };
     if (t.kind === 'list') {
       // A list with n dimensions (a matrix `matrix<integer^(2x2)>` has two)
       // widens to n nested lists: `list<list<number>>`. The lengths are not
@@ -2746,6 +2762,16 @@ export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
     return { kind: 'union', types: ['character', 'string'] };
   if (bt.matches('boolean')) return 'boolean';
   return t;
+}
+
+/** The record type `t` with the type of each field widened as the type of a
+ * local (`widenLocalType()`): the keys and the optional fields are kept. */
+function widenRecordFields(ce: ComputeEngine, t: RecordType): RecordType {
+  // No prototype: a field named `__proto__` is a key like any other.
+  const elements: Record<string, Type> = Object.create(null);
+  for (const [k, f] of Object.entries(t.elements))
+    elements[k] = widenLocalType(ce, f, false);
+  return { ...t, elements };
 }
 
 /** Whether `widened`, the contract that `widenLocalType()` gave for the

@@ -10657,13 +10657,28 @@ function lowerOnce(
           // no stated type can take (`widenLocalType()`, `number` for
           // `x + 1`): otherwise a write that the interpreter refuses
           // (`let u: integer<0..5> = 3`, then `u = u + 4`) would compile.
+          // A record whose widened type is a record is compared with its
+          // own field types: a write of a record whose static type has
+          // another field type is a static error (`{ok: false, x: r.x / 2}`
+          // for `record{ok: boolean, x: integer}`), so a stated record that
+          // holds the first value holds each write whose static type is
+          // valid.
           let tupleContext: Type | undefined;
           // Only recover a shape from the IR when the static type leaves
           // it open and does not already prove the declaration (CE-3348).
           // For example, `2a` in `let b: number = 2a` may be a list.
           const statedName = typeName;
           const widen = written
-            ? (t: Type) => widenLocalType(ce, t)
+            ? (t: Type) => {
+                const w = widenLocalType(ce, t);
+                const own = resolveTypeAlias(t);
+                return typeof w === 'object' &&
+                  w.kind === 'record' &&
+                  typeof own === 'object' &&
+                  own.kind === 'record'
+                  ? t
+                  : w;
+              }
             : undefined;
           let toProve: Type | undefined;
           const proveStated = (v: V): void => {

@@ -1078,7 +1078,11 @@ The type of a local whose first value is a record with values that widen to
 one type does not keep the keys: it is the dictionary of that type
 (`let p = {x: 1}` gives `p` the type `dictionary<number>`), so the local
 can hold a copy with other keys. A record with values of several types keeps
-its fields. The type of the copy of a record follows:
+its keys, and the type of each field is widened as the type of a local
+(`let p = {ok: true, x: 1}` gives `p` the type
+`record{ok: boolean, x: number}`), so `p` can later hold
+`{ok: false, x: 0.5}`. A record inside a list keeps its keys and widens its
+fields the same way. The type of the copy of a record follows:
 
 ```epsil-live
 const p = {x: 1, y: 2}

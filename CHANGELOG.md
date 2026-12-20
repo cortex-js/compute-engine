@@ -210,6 +210,18 @@
 
 ### Resolved Issues
 
+- **An Epsil local whose first value holds a record accepts a later record
+  with a real or a longer list in a field** (CE-3528). The type of such a
+  local keeps the keys of the record and widens the type of each field, as
+  it widens the elements of a list. After `let out = [{x: 0}]`, the
+  assignment `out = [...out, {x: 0.5}]` was the error `incompatible-type`
+  (``Expected `list<record{x: integer}>` ``); it now gives
+  `[{x: 0}, {x: 0.5}]`. After `let r = {x: 0, ys: [0]}`, `r = {x: 1, ys:
+  [1, 1]}` is no longer the error `assignment-type-mismatch`. The type of
+  `let p = {ok: true, x: 1}` is now `record{ok: boolean, x: number}`, not
+  `record{ok: boolean, x: integer}`. A write of a record with other keys is
+  still an error.
+
 - **A function that takes a vector refuses a list of vectors** (CE-3561).
   After `ce.declare('v', 'vector<integer^2>')`, a function declared
   `(x: vector<unknown>) -> unknown` or `(x: list<T^N>) -> T where T, N`
