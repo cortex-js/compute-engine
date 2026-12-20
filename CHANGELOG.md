@@ -44,6 +44,27 @@
   `n`. `n^2` to `n^8` compile to products, and `Sum(i, i = 1..n/2)` counts to
   the floor of `n/2`, as the interpreter does.
 
+- **In the `bigint` compile mode, a value of no declared type is an integer.**
+  A name, a function parameter or a function result whose type the program
+  does not declare was read as a real, so `f(n) = n * (n + 1) / 2`,
+  `isLeap(y) = y % 4 == 0 and ...` and `josephus(n, k) = ...` declined in the
+  mode. They now compile, and a free name of no declared type, such as `n` in
+  `n > 5`, `Max(n, m)` or `n * (n + 1) / 2`, is an integer input, whatever
+  operator reads it; `freeSymbolTypes` reports it as `integer`. A type that
+  the program declares (`x: real`, `x: number`) still declines, as does a use
+  that is not an integer (`sqrt(x)`, `x + 1.5`). 42 of the 154 programs of
+  the Epsil corpus compile in the mode, up from 20, and each gives the value of
+  `evaluate()`.
+
+- **The `bigint` compile mode compiles more forms.** A comparison of
+  quotients by a value known at run time (`(10a + b)/(10b + c) == a/c`,
+  `n/m < 3`) is exact and no longer throws a `RangeError`. An `If` with no
+  else, a `Which` with no `True` clause, `Max` and `Min` of a list, `Find`
+  and `Mean` compile; where `evaluate()` gives `NaN` or `Missing`, the result
+  is `NaN`. `Range(1, n/2)` counts to the floor of `n/2`, a power of a
+  quotient such as `4(n/2)^2` is exact, and a comprehension over two ranges
+  and a tuple of integers and booleans compile.
+
 ### Resolved Issues
 
 - **A local variable can share a name with a captured variable** (CE-3605). If a

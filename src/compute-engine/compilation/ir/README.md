@@ -1437,8 +1437,9 @@ functions of integers (below), `FromDigits` (`bfromDigits`), the comparisons,
 `Unique`, `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith` and
 `ContainsSequence` (their equality has no test of a NaN element: no value of
 the mode is NaN, and `isnan` has no spelling there),
-`Loop`, user functions with integer parameters (declared, as
-`(integer) -> integer`), and a root function literal with integer parameters. A
+`Max`, `Min` and `Mean` of a list, `Find`, `Loop`, user functions with integer
+parameters (declared, as `(integer) -> integer`, or of no declared type), and a
+root function literal with integer parameters. A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
 a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as
 written, so its helper throws the pole where it is evaluated.
@@ -1479,14 +1480,41 @@ unevaluated, a result too large to compute included, the value is the pole
 range, and the result is the nearest double. `FactorInteger` is the region
 `int.factors`, a list of pairs.
 
+A value of no declared type is an integer. An input whose binding declares no
+type (`readAs()`, `integerRead()` of `lower.ts`, the one place where the type
+of an input, and so its lane, is derived for every reader) is read as
+`integer` when its inferred type is `unknown`, `any` or a number type, and as
+`list<integer>` when it is a list of numbers; the report (`Program.inputs`,
+`freeSymbolTypes`) gives that type. An inferred type of another kind (a
+boolean, a collection of no settled shape) is kept. A parameter of a user function of no stated type
+(`signatureTypes()` of `lower-functions.ts`, `untypedAt`) whose lane is real or
+complex is on the integer lane, and keeps the shape of its argument
+(`point`, `open`); an inferred union of a parameter, as
+`collection<any> | value`, is a parameter of no stated type, as on JavaScript.
+An inferred scalar result of a real or complex lane is an integer, which a
+recursive call takes and which the body must give, and the first recursive
+call of a function of no result type assumes an integer (`fn.guess`). A
+declared `real`, `number`, `rational` or `complex` keeps its lane, and
+declines.
+
+The absent value of a number, where the interpreter gives `NaN` or `Missing`
+(an `If` with no else and a `Which` with no `True` clause of an integer arm,
+`conditional()`; `Max` and `Min` of an empty list, which fold from the first
+element or a scalar operand, `reduceItems()`; a `Find` with no match), is
+`absent.int` (`_SYS.babsent()`), which throws the pole `NaN`; its effect is
+`may-fail`, so no pass moves it out of its arm. A root tuple of scalars of two
+lanes (an integer and a boolean) is the array of its elements (`rootParts`).
+The index arithmetic of a build over a product of ranges, of a `Chunk`, a
+window and a `FlatMap`, and of a matrix read row by row, is `floordiv.int`
+where the other modes write `Floor(k/c)` (`floorDiv()` of `lower-lists.ts`).
+
 Declined, each with its cause: a real or complex value anywhere (an input that
-is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
+is declared other than a subtype of `integer`, a real literal, `Pi`, a row with no integer
 signature such as `Sqrt` or `Hypot`), so also a rational literal read as a
 value (`1/2`, `If(n > 0, 1/2, n)`), a sum of quotients by constants that is
 not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
-`Sqrt(n)` other than under a rounding;
-`If` with no else of a number and `Which` with no `True` clause (their value
-is `NaN`); `Max` and `Min` of a list (their identity is `±∞`); `Factorial2`
+`Sqrt(n)` other than under a rounding; `IsMissing`, `Coalesce` and
+`AssertPresent`, which read an absent value; `Factorial2`
 (`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
 value over the budget is `NaN`); a random frame, a draw and an integral; and
 the option `vars`. A decline of a node off the integer lane has the code
@@ -1504,7 +1532,8 @@ value where the interpreter has a rational, never another value):
   `(-1)^j` of an integer `j` is `1 − 2·Mod(j, 2)`.
 - A node that holds a quotient (`hasQuotient()`: a rational literal that is
   not an integer, or a `Divide`, under `Add`, `Subtract`, `Negate`,
-  `Multiply` and `Divide`) is read whole as a numerator over one common
+  `Multiply`, `Divide` and a `Power` by a literal exponent from 2 to 8, the
+  quotient of the powers) is read whole as a numerator over one common
   denominator (`ratio()`), a positive constant or a value known at run time,
   and is one `exactdiv.int` (`bexactDiv`): `n(n + 1)/2`, the canonical
   `Multiply(1/2, n, n + 1)`, is `exactdiv.int(n·(n + 1), 2)`, and
@@ -1519,12 +1548,22 @@ value where the interpreter has a rational, never another value):
   ties of the default `roundingTies`, away from zero; another one declines
   `Round`); of an integer, the integer; of `Sqrt(t)` of an integer `t`, the
   integer square root `s` (`integersqrt`), plus `Boole(s² < t)` for `Ceil`
-  and `Boole(s² + s < t)` for `Round`.
+  and `Boole(s² + s < t)` for `Round`. A value on the integer lane whose
+  engine type is not `integer` (a name of no declared type) is its own
+  rounding.
 - A comparison with an operand that holds a quotient compares the numerators
-  over the denominators: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`. A
-  denominator known at run time is its `exactdiv.int` there.
+  over the denominators, with no division (`comparedRatios()`): `n < 7/2` is
+  `2n < 7`, and `n = 1/2` is `2n = 1`. With a denominator known at run time,
+  `a/c < b/d` is `(a·d − b·c)·s < 0`, where `s` is the sign of the product
+  `D` of the run-time denominators as `floordiv.int(D, Abs(D))`, so that a
+  denominator 0 is the pole of that division. Each operand of a chain is read
+  once.
 - A bound of a `Sum` or a `Product` that is not an integer is its `Floor`
-  (`lower-lists.ts`, `aggregate()`), as the interpreter counts.
+  (`lower-lists.ts`, `aggregate()`), as the interpreter counts. The end of a
+  `Range` of an integer start and of a literal step, or none, is its `Floor`
+  for a positive step and its `Ceil` for a negative one; with no step, the
+  floor where it is not below the start, else the ceiling.
+- `Mean` of integers is `exactdiv.int` of the sum by the count.
 
 The ABI is in `docs/COMPILATION-MODEL.md`, "The `bigint` mode". An integer input
 takes a `bigint` or a safe-integer `number`; the code converts it with

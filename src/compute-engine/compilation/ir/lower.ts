@@ -3827,13 +3827,15 @@ function lowerOnce(
         // A root `Tuple` (or the last operand of a root `Block`) of tuples
         // or of elements not of one shape (`Tuple(H)` of a list of run-time
         // length) is no value of the program: the entry returns the array
-        // of its elements.
+        // of its elements. So is one of scalars of two lanes in the bigint
+        // mode, which has no record (`(a, a^2 == 9)`).
         if (
           e !== rootTuple ||
           (!parts.some((v) => tuples.has(v)) &&
             t.every(
               (x) => same(x.shape, t[0].shape) && !lengthValues(x).length
-            ))
+            ) &&
+            !(bigint && t.some((x) => x.lane !== t[0].lane)))
         ) {
           const v =
             records.literal(e, parts, true, readers.has(e)) ??
@@ -4007,6 +4009,9 @@ function lowerOnce(
         // only an exponent from 2 to 8: a larger one, or one known at run
         // time, is `pow.int`, whose helper estimates the size of the result
         // and reads a negative exponent (`_SYS.bpow`).
+        // The bigint mode: a power of a quotient, `(n/2)^2`, is the
+        // quotient of the powers (`quotient()`).
+        if (bigint && hasQuotient(e)) return quotient(e as Fn)!;
         const m = interval
           ? undefined
           : bigint
@@ -6177,8 +6182,9 @@ function lowerOnce(
   };
 
   /** The bigint mode: `x` holds a quotient, a rational literal that is not
-   *  an integer or a `Divide`, under `Add`, `Subtract`, `Negate` and
-   *  `Multiply` of the library: the nodes that `ratio()` reads. Each node
+   *  an integer or a `Divide`, under `Add`, `Subtract`, `Negate`,
+   *  `Multiply` and a `Power` from 2 to 8 of the library: the nodes that
+   *  `ratio()` reads. Each node
    *  is read once (`quotients`): each level of a nested sum asks again. */
   const quotients = new WeakMap<Expression, boolean>();
   const hasQuotient = (x: Expression): boolean => {
@@ -6188,6 +6194,9 @@ function lowerOnce(
     if (r !== undefined) q = r[1] !== 1n;
     else if (!isFunction(x) || !isLibrary(x)) q = false;
     else if (x.operator === 'Divide') q = x.nops === 2;
+    // A power from 2 to 8 of a quotient: the quotient of the powers.
+    else if (x.operator === 'Power')
+      q = smallExponent(x) !== undefined && hasQuotient(x.ops[0]);
     // Of the arity that `ratio()` reads: another one is lowered as written.
     else if (x.operator === 'Negate' && x.nops !== 1) q = false;
     else if (x.operator === 'Subtract' && x.nops !== 2) q = false;
@@ -6301,7 +6310,7 @@ function lowerOnce(
 
   /** The bigint mode: the value of `x` as a quotient of integers
    *  (`Ratio`). A rational literal is its numerator and its denominator;
-   *  `Add`, `Subtract`, `Negate`, `Multiply` and `Divide` combine the
+   *  `Add`, `Subtract`, `Negate`, `Multiply`, `Divide` and `Power` combine the
    *  quotients of their operands over a common denominator, a constant or
    *  a value known at run time; any other node is a value of the integer
    *  lane, with the denominator 1. The node that needs the value makes it
@@ -6324,6 +6333,13 @@ function lowerOnce(
           break;
         case 'Add':
           return ratioSum(x, x.ops.map(ratio));
+        case 'Power': {
+          const p = ratio(x.ops[0]);
+          return ratioProduct(
+            x,
+            Array.from({ length: smallExponent(x)! }, () => p)
+          );
+        }
         case 'Multiply': {
           const v = flooredQuotient(x);
           if (v !== undefined) return { num: v, den: 1n };
@@ -6416,7 +6432,14 @@ function lowerOnce(
     }
     if (isFunction(x, 'Sqrt') && isLibrary(x) && x.nops === 1)
       return roundedRoot(e, x.ops[0]);
-    if (!hasQuotient(x)) return undefined;
+    if (!hasQuotient(x)) {
+      // A value on the integer lane whose engine type is not `integer` (a
+      // name of no declared type, `n - 1`) is its own rounding too.
+      const v = value(x)!;
+      return type(v).lane === 'integer' && type(v).shape.length === 0
+        ? v
+        : undefined;
+    }
     if (e.operator === 'Round' && !SETTINGS.roundingTies(ce))
       decline(e, '`Round` with a roundingTies other than the default');
     const { num, den } = ratio(x);
@@ -6470,20 +6493,34 @@ function lowerOnce(
   };
 
   /** The bigint mode: a comparison with an operand that holds a quotient
-   *  (`n < 7/2`, `Equal(n, 1/2)`). Each operand is a quotient by a
-   *  positive constant (`settled()`), and `a/c < b/d` is `a·d < b·c`: the
-   *  comparison `2n < 7`, and `2n = 1`, which is `False` at every `n`. The
-   *  pairs of a chain are joined as `node()` joins them. */
+   *  (`n < 7/2`, `Equal(n, 1/2)`, `n/m < 3`), exact: no operand is divided.
+   *  `a/c < b/d` is `a·d < b·c` when `c` and `d` are constants (positive):
+   *  the comparison `2n < 7`, and `2n = 1`, which is `False` at every `n`.
+   *  With a denominator known at run time, the product `D` of those
+   *  denominators has either sign: the comparison is `(a·d − b·c)·s` with
+   *  0, where `s` is the sign of `D` as the floor division `⌊D/|D|⌋`, so
+   *  that a denominator 0 is the pole of that division (the interpreter's
+   *  `n/0` is not finite). Each operand of a chain is read once, and its
+   *  pairs are joined as `node()` joins them. */
   const comparedRatios = (e: Fn, r: OperatorRow): V => {
-    let prev = settled(e, ratio(e.ops[0]));
+    let prev = ratio(e.ops[0]);
     const pair = (i: number) => {
-      const q = settled(e, ratio(e.ops[i + 1]));
-      const p = apply(e, r, [
-        valueOf(times(e, [prev.num, q.den])),
-        valueOf(times(e, [q.num, prev.den])),
-      ]);
+      const q = ratio(e.ops[i + 1]);
+      const left = times(e, [prev.num, q.den]);
+      const right = times(e, [q.num, prev.den]);
+      const dens = [prev.den, q.den].filter(
+        (d): d is V => typeof d !== 'bigint'
+      );
       prev = q;
-      return p;
+      if (dens.length === 0)
+        return apply(e, r, [valueOf(left), valueOf(right)]);
+      const d = valueOf(times(e, dens));
+      const sign = apply(e, ofOp('floordiv.int'), [d, apply(e, 'Abs', [d])]);
+      const difference = apply(e, 'Subtract', [valueOf(left), valueOf(right)]);
+      return apply(e, r, [
+        apply(e, 'Multiply', [difference, sign]),
+        bigConstant(0n),
+      ]);
     };
     return lazily(e, false, pair(0), e.nops - 1, pair);
   };
@@ -7650,6 +7687,26 @@ function lowerOnce(
         );
   };
 
+  /** The bigint mode computes integers: the default type of an input of no
+   *  declared type (`untyped`: the program and the host declare none) is
+   *  `integer`. Its inferred type is `integer` when it is `unknown`, `any`
+   *  or a number type (`real`, `complex | infinity`), whatever reads it, and
+   *  `list<integer>` when it is a list of numbers of rank 1. A declared
+   *  type, and an inferred type that a use settles to another kind (a
+   *  boolean, a list of another shape), is `t`. */
+  const integerRead = (t: Type, untyped: boolean): Type => {
+    if (!untyped) return t;
+    if (isUntyped(t) || isSubtype(t, 'number')) return 'integer';
+    const r = resolveTypeAlias(t);
+    return typeof r === 'object' &&
+      r.kind === 'list' &&
+      !r.dimensions &&
+      !isUntyped(r.elements) &&
+      isSubtype(r.elements, 'number')
+      ? { ...r, elements: 'integer' }
+      : t;
+  };
+
   /** The IR type of an input of the engine type `t`; a tuple is the list of
    *  its elements, which `input()` marks a tuple. `any` is read as
    *  `unknown`: such an input is refused at the end (`program()`). */
@@ -7689,9 +7746,11 @@ function lowerOnce(
    *  `def` declares no type: `real` when the inferred type `t` is a number
    *  type that is not read as a real or an integer (`complex | infinity`,
    *  which the signature of `Gamma` gives `x`). Every value that a host
-   *  passes is a real interval, which is within `t`. A declared type, and
-   *  every type on another target, is `t`. */
+   *  passes is a real interval, which is within `t`. The bigint mode reads
+   *  it as `integerRead()` does. A declared type, and every type on another
+   *  target, is `t`. */
   const readAs = (t: Type, def: BoxedValueDefinition | undefined): Type => {
+    if (bigint) return integerRead(t, def?.inferredType !== false);
     if (!interval || def?.inferredType === false) return t;
     if (isUntyped(t) || !isSubtype(t, 'number')) return t;
     const lane = inputIR(t)?.lane;
@@ -7776,6 +7835,7 @@ function lowerOnce(
       )
         t = r.elements;
     }
+    if (bigint) t = integerRead(t, positional ? isUntyped(t) : def?.inferredType !== false);
     if (!positional) {
       note(name, t, def);
       given(name, t);
@@ -9156,6 +9216,11 @@ function lowerOnce(
           node
         );
       }
+      // The bigint mode: the absent value of an integer is the pole NaN
+      // (`absent.int`), which the interpreter's NaN (`If`) or `Missing`
+      // (`Which`) is not a finite value of.
+      if (bigint && t?.lane === 'integer' && t.shape.length === 0)
+        return apply(node as Fn, ofOp('absent.int'), []);
       if (
         !restriction ||
         t?.shape.length !== 1 ||

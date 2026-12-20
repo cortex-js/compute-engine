@@ -327,6 +327,14 @@ export function listLowering(
   const { b, type } = cx;
   const op = (name: string) => rowOfOp(cx.rows, name)!.row;
   const integer = (n: number) => b.constant(n, 'integer');
+  /** `⌊a/d⌋` of integers: the floor division of the bigint mode, which has
+   *  no real lane for the quotient. */
+  const floorDiv = (e: Fn, a: V, d: V): V =>
+    !cx.bigint
+      ? cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [a, d])])
+      : cx.constant(d) === 1
+        ? a
+        : cx.apply(e, op('floordiv.int'), [a, d]);
   const boundsOf = shaderBounds(
     cx.constant,
     (v) => b.defs.get(v),
@@ -564,10 +572,45 @@ export function listLowering(
     }
     if (e.nops < 2 || e.nops > 3)
       decline(e, `a \`Range\` of ${e.nops} operands`);
+    // The bigint mode has no real lane. Of an integer start and an integer
+    // step, the elements are integers, and an upper bound that is not one
+    // is its floor for a positive step and its ceiling for a negative one
+    // (`Range(1, n/2)` at `n = 7` is `[1, 2, 3]`); with no step, the
+    // floor where it is not below the start, else the ceiling.
+    const operand = (x: Expression, i: number, start?: V): V => {
+      if (
+        !cx.bigint ||
+        i !== 1 ||
+        !isFunction(x) ||
+        x.isInteger === true ||
+        x.isPure === false
+      )
+        return cx.scalar(x);
+      const step = e.ops[2];
+      const sign =
+        step === undefined
+          ? 0
+          : isNumber(step) && step.isInteger === true && step.re !== 0
+            ? Math.sign(step.re)
+            : undefined;
+      if (sign === undefined) return cx.scalar(x);
+      const rounded = (h: string) => cx.scalar(x.engine._fn(h, [x]));
+      if (sign !== 0) return rounded(sign > 0 ? 'Floor' : 'Ceil');
+      const f = rounded('Floor');
+      return cx.branch(
+        e,
+        cx.apply(e, 'LessEqual', [start!, f]),
+        () => f,
+        () => rounded('Ceil'),
+        true
+      )!;
+    };
     // Real operands: the elements are the reals `lo + k·step`, as the
     // interpreter's (`Range(0.5, 3.7)` is `[0.5, 1.5, 2.5, 3.5]`).
-    const [lo, hi, given] = e.ops.map((x) => {
-      const v = cx.scalar(x);
+    const operands: V[] = [];
+    const [lo, hi, given] = e.ops.map((x, i) => {
+      const v = operand(x, i, operands[0]);
+      operands.push(v);
       if (type(v).lane !== 'integer' && type(v).lane !== 'real')
         decline(x, 'a `Range` of an operand that is not a real number');
       const c = cx.constant(v);
@@ -1329,6 +1372,32 @@ export function listLowering(
       const one = items.length === 1 && type(items[0] as V).lane;
       if (one === 'real' || one === 'integer') return items[0] as V;
       return cx.apply(e, r, items as V[]);
+    }
+    // The bigint mode has no real lane for the identity `∓∞` of `Max` and
+    // `Min`: of integers, the fold starts from a scalar operand, or from
+    // the first element of the one list, whose absent value, at no
+    // element, is the pole NaN (`absent.int`), the interpreter's NaN.
+    if (
+      cx.bigint &&
+      (e.operator === 'Max' || e.operator === 'Min') &&
+      items.every((x) => {
+        const v = typeof x === 'number' ? x : elementOf(x);
+        return type(v).lane === 'integer' && type(v).shape.length === 0;
+      })
+    ) {
+      const scalar = items.find((x): x is V => typeof x === 'number');
+      if (scalar !== undefined) return reduce(e, r, items, scalar);
+      if (items.length === 1) {
+        const s = items[0] as Source;
+        const start = cx.branch(
+          e,
+          cx.apply(e, 'Equal', [s.length, integer(0)]),
+          () => cx.apply(e, op('absent.int'), []),
+          () => s.at(integer(0)),
+          true
+        )!;
+        return reduce(e, r, items, start);
+      }
     }
     const lane = Number.isFinite(red.identity) ? 'integer' : 'real';
     const init = b.constant(red.identity, lane);
@@ -2433,7 +2502,7 @@ export function listLowering(
           const q =
             sources.length === 1
               ? k
-              : cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, strides[j]])]);
+              : floorDiv(e, k, strides[j]);
           const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
           column = s.at(i);
           const [first, second] = binders[j];
@@ -3967,6 +4036,14 @@ export function listLowering(
 
   const mean = (e: Fn, items?: (Source | V)[]): V => {
     const { sum, n } = meanParts(e, items);
+    // The bigint mode: the checked exact division of integers (a mean that
+    // is not an integer throws; of no element, the pole NaN).
+    if (
+      cx.bigint &&
+      type(sum).lane === 'integer' &&
+      type(sum).shape.length === 0
+    )
+      return cx.apply(e, op('exactdiv.int'), [sum, n]);
     return cx.apply(e, 'Divide', [sum, n]);
   };
 
@@ -4590,7 +4667,11 @@ export function listLowering(
         const ceil = (): V =>
           a !== undefined && z !== undefined
             ? integer(Math.ceil(a / z))
-            : cx.apply(e, 'Ceil', [cx.apply(e, 'Divide', [n, q])]);
+            : cx.bigint
+              ? cx.apply(e, 'Negate', [
+                  floorDiv(e, cx.apply(e, 'Negate', [n]), q),
+                ])
+              : cx.apply(e, 'Ceil', [cx.apply(e, 'Divide', [n, q])]);
         // `Chunk`: `q` rows of `⌈n/q⌉` elements, the last ones shorter or
         // empty; `Partition`: `⌈n/q⌉` rows of `q` elements, the last one
         // shorter.
@@ -5529,9 +5610,7 @@ export function listLowering(
         int(
           e,
           'Add',
-          cx.apply(e, 'Floor', [
-            cx.apply(e, 'Divide', [int(e, 'Subtract', n, integer(c)), step]),
-          ]),
+          floorDiv(e, int(e, 'Subtract', n, integer(c)), step),
           one
         ),
         zero
@@ -5562,19 +5641,28 @@ export function listLowering(
           ? s.list
           : undefined;
       const numeric = h === 'Find' && mixed === undefined;
+      let integers = false;
       if (numeric) {
         const x = elementOf(s);
         if (type(x).shape.length > 0 || !isSubLane(type(x).lane, 'real'))
           decline(e, '`Find` in a list of other than real numbers');
+        integers = type(x).lane === 'integer';
       }
       const kept = where(e, s, e.ops[1]);
+      // No match: NaN, which the bigint mode has as the pole of an absent
+      // integer (`absent.int`).
       const result = when(
         e,
         'Less',
         zero,
         listSource(kept).length,
         () => (numeric ? s.at(head(kept)) : int(e, 'Add', head(kept), one)),
-        () => (numeric ? b.constant(NaN, 'real') : zero)
+        () =>
+          !numeric
+            ? zero
+            : cx.bigint && integers
+              ? cx.apply(e, op('absent.int'), [])
+              : b.constant(NaN, 'real')
       );
       // For a mixed list, read at the index given by IndexWhere. At
       // marks the element possibly absent and returns undefined at zero.
@@ -5633,9 +5721,7 @@ export function listLowering(
           ? integer(total * m)
           : cx.apply(e, 'Multiply', [n, integer(m)]);
       return built(e, length, (k) => {
-        const i = cx.apply(e, 'Floor', [
-          cx.apply(e, 'Divide', [k, integer(m)]),
-        ]);
+        const i = floorDiv(e, k, integer(m));
         const row = r.at(i);
         return listSource(row).at(cx.apply(e, 'Mod', [k, integer(m)]));
       });

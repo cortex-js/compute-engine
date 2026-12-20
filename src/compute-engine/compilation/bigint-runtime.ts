@@ -124,6 +124,12 @@ export function bfloorDiv(a: bigint, b: bigint): bigint {
   return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
 }
 
+/** The absent value of a number (`If(c, n)` at a false `c`, `Max` of an
+ *  empty list, a `Find` with no match): the interpreter's `NaN`, a pole. */
+export function babsent(): never {
+  throw new NonFiniteValue(NaN);
+}
+
 /** `a / b` where the code requires an integer: a quotient that is not an
  *  integer throws a `RangeError` (`(n^2 + n)/2` is computed as one quotient,
  *  so the check is on the whole value). */
@@ -575,6 +581,7 @@ export function bfromDigits(digits: readonly bigint[], base: bigint): bigint {
 /** The helpers of the mode, as they are added to `_SYS`. */
 export const BIGINT_HELPERS = {
   NonFiniteValue,
+  babsent,
   bfloorDiv,
   bexactDiv,
   bfloorMod,

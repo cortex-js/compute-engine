@@ -977,9 +977,10 @@ function signatureTypes(
     // In a partially annotated lambda the signature is derived. A union
     // inferred for a bare parameter (poly | value in scale(p: poly, c))
     // types the body only. Use the ordinary specialization key and binding
-    // for an undeclared parameter, including whole lists (CE-3266).
+    // for an undeclared parameter, including whole lists (CE-3266). The
+    // bigint mode reads such a parameter as an integer (`params`).
     if (
-      javascript &&
+      (javascript || bigint) &&
       !implementation &&
       (inferredParams || od?._derivedSignature === true) &&
       annotated(i) === undefined &&
@@ -1109,7 +1110,14 @@ function signatureTypes(
           // (`held()`; CE-1952).
           color: present(t) === 'color',
         };
-  });
+  }).map((x, i) =>
+    // The bigint mode computes integers: a parameter of no stated type
+    // whose lane is a number (a real, or a complex in `mode: 'complex'`)
+    // is an integer, and a list of numbers a list of integers.
+    bigint && untypedAt[i] && (x.lane === 'real' || x.lane === 'complex')
+      ? { ...x, lane: 'integer' as const }
+      : x
+  );
   // A user function declares its result as the type of its body
   // (`Typed(body, "boolean")`, also as the last statement of a `Block`).
   const typedBody =
@@ -3102,7 +3110,16 @@ export function functionLowering(
       precision: own.map(([, binding]) => binding.precision),
       numericLiterals: own.map(([, binding]) => binding.numericLiteral),
       real,
-      result,
+      // The bigint mode computes integers: an inferred scalar result of a
+      // number lane is an integer, which a recursive call takes, and which
+      // the body must give (`define()`).
+      result:
+        cx.bigint &&
+        sig.inferredResult &&
+        result?.shape.length === 0 &&
+        (result.lane === 'real' || result.lane === 'complex')
+          ? scalarType('integer')
+          : result,
       record: record || params.some((p) => p.lane === 'record'),
       nothing: sig.nothing,
       list:
@@ -3624,7 +3641,7 @@ export function functionLowering(
           fn.result = scalarType('real');
         // A real body of a complex result is converted.
         const v = fn.guess
-          ? cx.widen(body, 'real')
+          ? cx.widen(body, cx.bigint ? 'integer' : 'real')
           : fn.result?.lane === 'complex' && type(body).lane !== 'boolean'
             ? cx.widen(body, 'complex')
             : body;
@@ -4709,7 +4726,11 @@ export function functionLowering(
     }
     if (result === undefined) {
       fn.guess = e;
-      result = fn.result = { lane: 'real', shape: [] };
+      // The bigint mode has no real lane: the call assumes an integer.
+      result = fn.result = {
+        lane: cx.bigint ? 'integer' : 'real',
+        shape: [],
+      };
     }
     // A call of a function being lowered, in its own body, passes the
     // inputs when the body is lowered (`define()`); in another body (a

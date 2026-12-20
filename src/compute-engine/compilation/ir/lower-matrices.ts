@@ -163,7 +163,12 @@ export function matrixLowering(
     const columns = integer(c);
     return build(e, n, (k) =>
       at(
-        at(m, cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, columns])])),
+        at(
+          m,
+          cx.bigint
+            ? cx.apply(e, op('floordiv.int'), [k, columns])
+            : cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, columns])])
+        ),
         cx.apply(e, 'Mod', [k, columns])
       )
     );

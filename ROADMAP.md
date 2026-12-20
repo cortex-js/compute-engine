@@ -790,9 +790,6 @@ with a priority by how often each occurs. Example: with `n: integer`,
 **Witness:** corpus; Declines of the `bigint` mode, named for GitHub #503; check
 that #503 needs these shapes, else drop as declines.
 
-- **CE-715.2** (medium) A rational `Range` bound: `Range(1, n/2)` at `n = 7`
-  is `[1, 2, 3]`, where the code throws a `RangeError` (the bound is a checked
-  exact division; a `Sum` or a `Product` bound is its floor).
 - **CE-715.3** (high) Integer-typed heads that the mode does not spell
   (`NthPrime`), and every string head, `String` included: the
   interpreter prints `String(n^2)` at `n = 10^15` as `"1e+30"`, and the
@@ -801,13 +798,11 @@ that #503 needs these shapes, else drop as declines.
 - **CE-715.4** (low) A binding typed `integer | infinity` as a lane input.
 - **CE-715.5** (medium) A `bigint` output form for `broadcast()`,
   `broadcastAsync()` and the stored batch loaders.
-- **CE-715.8** (medium) Control and comparison shapes that the lane analysis
-  declines in the first version (user decision 2026-10-31): `Piecewise` (its
-  engine type is not a number type, so its branches need their own refined
-  type), a chained comparison (`a < n < b`), a `Block` with more than one
-  statement, an `If` with no else branch, and a `Which` with no final `True`
-  clause. With `n: integer`, `Piecewise(…)` over integer branches runs on the
-  interpreter in the mode today.
+- **CE-715.8** (medium) `Piecewise`, which the lane analysis declines in the
+  first version (user decision 2026-10-31): its engine type is not a number
+  type, so its branches need their own refined type. With `n: integer`,
+  `Piecewise(…)` over integer branches runs on the interpreter in the mode
+  today.
 
 ### CE-218. Compiled absence checks need a representation of `Nothing` distinct from `Missing`
 

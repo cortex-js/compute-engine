@@ -440,8 +440,10 @@ function mixed(n:integer) { read(if n>0 { result(n) } else { result([1,2]) }) }`
     for (const to of ['interval-js', 'glsl'] as const)
       expect(() => compile(expression, { to, fallback: false }))
         .toThrow(/`N` of a value of type/);
+    // The bigint mode reads the parameter of no declared type as an
+    // integer, and declines `N`.
     expect(() => compile(expression, { mode: 'bigint', fallback: false }))
-      .toThrow(/bigint mode/);
+      .toThrow(/`N` of a value of type/);
   });
 
   test('keeps the actual argument for other reads of the parameter', () => {

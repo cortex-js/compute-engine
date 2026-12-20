@@ -163,7 +163,11 @@ describe('IR slice: GLSL text', () => {
         'cdigamma', 'sphharmy'].includes(f))]);
     // The floor division and the checked exact division of integers, which
     // only the bigint mode makes.
-    const bigintOnly = new Set<string>(['floordiv.int', 'exactdiv.int']);
+    const bigintOnly = new Set<string>([
+      'floordiv.int',
+      'exactdiv.int',
+      'absent.int',
+    ]);
     // The read of a tuple cell of an array as one texel of four channels,
     // and of a colour cell (CE-1952).
     const glslOnly = new Set<string>(['arr.get4', 'arr.getcolor']);

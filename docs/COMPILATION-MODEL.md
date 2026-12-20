@@ -4271,12 +4271,18 @@ exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`,
 `PowerMod`, `ModularInverse`, `DigitSum`, `IntegerDigits`, `FromDigits`,
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `Xor`,
-`Equivalent`, `Nand`, `Nor`, `Implies`, `If` with
-an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
-integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
+`Equivalent`, `Nand`, `Nor`, `Implies`, `If`, `Which`, `Block`, `Sum` and
+`Product`, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
 `Reduce`, `Differences`, `ReplaceAt`, `Unique`, `Contains`, `IndexOf`,
-`Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Loop` and user
-functions with integer parameters compile. A loop and a build count their
+`Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Max` and `Min` of
+a list, `Find`, `Loop` and user functions with integer parameters compile.
+The absent value of a number, where the interpreter gives `NaN` or
+`Missing` (an `If` with no else at a false condition, a `Which` with no
+`True` clause where no condition holds, `Max` and `Min` of an empty list, a
+`Find` with no match), is the pole `NaN` (`_SYS.babsent()`), and the result
+is that `number`; `IsMissing`, `Coalesce` and `AssertPresent`, which read the
+absent value, decline. A root tuple of integers and booleans is an array of
+them (`(a, a^2 == 9)`). A loop and a build count their
 passes with a JavaScript number (a loop has at most 2^32 passes, 2^53 with an
 exit), and the index is the `bigint` of the first index plus the count, so
 `Sum(Mod(k, 7), k = 1..n)` is exact at any `n`; a read of an element at a
@@ -4296,8 +4302,11 @@ check is on the whole value: `n(n + 1)/2`, whose canonical form is
 `n/m + k/j` is `bexactDiv(n·j + k·m, m·j)`, `1` at `n = k = 1`,
 `m = j = 2`. A divisor 0 is the pole of the division (`n/0` gives
 `Infinity`, `0/0` gives `NaN`). Another node between the quotients ends the
-common denominator: in `Max(n/2, m)` and `(n/2)^2`, `n/2` is checked
-alone, so `(n/2)^2` throws at `n = 5`, where the interpreter gives `25/4`.
+common denominator: in `Max(n/2, m)`, `n/2` is checked alone. A power by
+a literal exponent from 2 to 8 of a quotient is the quotient of the powers:
+`(n/2)^2 + n/4` is `bexactDiv(n * n + n, 4)`, `3n` at `n = 3`, and
+`(n/2)^2` throws there, where the interpreter gives `9/4`; `4(n/2)^2` is
+`n * n`, with no division.
 
 `Floor`, `Ceil`, `Round` and `Truncate` of such a quotient are the
 rounded division of integers, with no check: `Floor(n/2)`,
@@ -4313,11 +4322,20 @@ are `s`, `Ceil` adds 1 when `s² < t`, and `Round` when `s² + s < t`. At
 `t < 0` they give the pole `NaN`, where the interpreter leaves the
 expression unevaluated. A comparison with a quotient by a constant compares
 integers: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`, `false` at
-every `n`. A quotient by a value known at run time in a comparison is its
-checked exact division: `n/m < 3` throws at `n = 5`, `m = 2`. A bound
-of a `Sum` or a `Product` that is a quotient is its floor, as the
-interpreter reads it: `Sum(i, i = 1..n/2)` at `n = 5` gives 3 (the `bigint`
-`3n`).
+every `n`. A comparison of quotients by values known at run time divides
+nothing: `a/c < b/d` is `(a·d − b·c)·s < 0`, where `s` is the sign of the
+product of the divisors known at run time, computed as the floor division
+`⌊D/|D|⌋` of that product `D`, so that a divisor 0 is the pole of that
+division: `n/m < 3` at `m = 0` gives `NaN`, whatever `n`, where the
+interpreter gives `False`.
+`n/m < 3` is `false` at `n = 7`, `m = 2`, and the middle operand of a chain
+(`1 < n/m < 3`) is computed once. A bound of a `Sum` or a `Product` that is
+a quotient is its floor, as the interpreter reads it: `Sum(i, i = 1..n/2)`
+at `n = 5` gives 3 (the `bigint` `3n`). Of a `Range` of an integer start
+and an integer step (a literal, or none), an end that is not an integer is
+its floor for a positive step and its ceiling for a negative one; with no
+step, its floor where that is not below the start, else its ceiling:
+`Range(1, n/2)` at `n = 7` is `[1n, 2n, 3n]`, as the interpreter's.
 
 **What declines.** A node off the integer lane declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
@@ -4331,12 +4349,36 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | `n + 1/3`                                     | a sum that is not an integer at any `n` (`(3n + 1)/3`)        |
 | `Sqrt(n)`                                     | a square root other than under a rounding                     |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
-| `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
+| `h(x: real) = x + 1`, `h(x: number) = x + 1` | a declared real or number type keeps its lane                 |
 | `NthPrime(n)`, `String(n)`                    | an operator that the mode does not spell                      |
 
-`Floor`, `Ceil`, `Round` and `Truncate`, `Max` and `Min` of a list, a
-`Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
+A `Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
 the option `vars` decline too.
+
+**A value of no declared type is an integer.** A name, a parameter of a
+user function and the result of a user function whose type neither the
+program nor the host declares are integers in the mode, whatever reads them
+(`n > 5`, `Max(n, m)`, `GCD(n, m)`, a bound of a `Sum`, an arm of an `If`,
+an element of a `List`, `Abs(n)`, a bare `n`): the type that the engine
+infers (`unknown`, `real` for `n` of `n + 1`, `number` for `x` of
+`f(x) = x / 2`, `complex | infinity` for `n` of `Abs(n)`) is a number type
+or no type, and the default type of the mode is `integer`. A use that makes
+the name another kind keeps that kind: `p` and `q` of `And(p, q)` are
+booleans, and `L` of `Length(L)`, which has no settled shape, declines as in
+the other modes. A list of numbers of no declared type is a list of
+integers; a parameter of no
+declared type also takes the shape of its argument, as in the other modes
+(`h(x) = 2x` maps over `h([1, 2])`). So `isLeap(y) = y % 4 == 0 and (y % 100
+!= 0 or y % 400 == 0)`, `f(n) = n * (n + 1) / 2` and the recursive
+`fact(n) = 1 if n <= 1 else n * fact(n - 1)` compile, and the free name `n`
+of `n * (n + 1) / 2` is an integer input (`BigInt(_.n)`), which
+`freeSymbolTypes` reports as `integer`, `provenance: 'inferred'`. A use that
+is not an integer still declines (`h(x) = sqrt(x)`, `x + 1.5`), and a body
+of a recursive function that is not an integer declines (`half(n) = 0 if n
+== 0 else half(n - 1) + 1/2`). A type that the program declares keeps its
+lane: `real`, `number`, `rational` and `complex` decline, and a boolean is a
+boolean. The other modes do not change: there, a name of no type
+(`unknown`) is refused, and one whose uses make it a number is a real.
 
 **A value that is not an integer throws.** Where the code needs the value
 of a quotient or of a power as an integer, and that value is a number but not
@@ -4370,7 +4412,7 @@ input: `"n" was compiled in mode 'bigint' as an integer, and received the
 number 1.5. Pass a bigint, or a number that is a safe integer.` With the
 checks off, a `number` that is not an integer throws the `RangeError` of
 `BigInt()`, and another value outside the type gives an unspecified result.
-A `list<integer>` input is an array of `bigint`. With the entry checks on,
+An input of no declared type is an integer input (above). A `list<integer>` input is an array of `bigint`. With the entry checks on,
 its `number` cells are converted in a copy, and a cell that is not an
 integer throws a `TypeError` that names the cell; with the checks off, the
 host must give `bigint` cells.
@@ -4426,7 +4468,7 @@ message starts `Code compiled in mode 'bigint' cannot be broadcast`. The
 code that `load()` rebuilds gives the same values as `run()`, because the
 conversion of the inputs and the catch are in the emitted code.
 
-Design and the deferred shapes (ROADMAP CE-715.2 to
+Design and the deferred shapes (ROADMAP CE-715.3 to
 CE-715.8): `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`.
 
 ## User functions and dispatch

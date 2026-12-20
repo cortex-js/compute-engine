@@ -229,6 +229,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // The quotient of two integers where the code requires an integer, which
   // the lowering makes in the bigint mode only: a remainder throws.
   row(undefined,      2,          [[[I, I], I, 'exactdiv.int']], { effect: 'may-fail' }),
+  // The absent value of a number (`If(c, n)` at a false `c`), which the
+  // lowering makes in the bigint mode only: the pole NaN.
+  row(undefined,      0,          [[[], I, 'absent.int']],       { effect: 'may-fail' }),
   row('Power',        2,          [...rc('pow', 2), [[I, I], I, 'pow.int']], { fold: realPow, constantOperand: { index: 0, value: Math.E, head: 'Exp' }, leaves: { nonnegative: 0, integer: 1 } }),
   row('Sqrt',         1,          rc('sqrt', 1),                 { fold: Math.sqrt, ...cut }),
   row('Abs',          1,          [...arith('abs', 1), [[C], R, 'cabs']], { fold: Math.abs }),
