@@ -575,6 +575,12 @@ recursive type needs no recursive layout. The returned object can be
 absent. `obj.absent` tests for `undefined` after the runtime translates
 a missing cell or a boxed absence marker. Object escape rules still apply.
 
+For a variable-length integer list field, `integers.box` boxes a flat
+integer list and `integers.append` joins one to a captured boxed prefix.
+They validate the new elements before the effectful `obj.store.boxedList`.
+The verifier requires the integer element type at the store, so the same
+lane cannot be used to replace a list of object references.
+
 For a real vector or matrix of fixed dimensions on a direct operand, the
 layout carries the declared shape. Both `obj.list` and `obj.store.list` are
 effectful. The former snapshots the boxed list into a numeric list and the

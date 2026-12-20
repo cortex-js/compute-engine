@@ -290,6 +290,20 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'integers.box' || i.op === 'integers.append') {
+          const values = type(i.args.at(-1)!);
+          if (
+            values.lane !== 'integer' || values.shape.length !== 1 ||
+            values.mayMiss || values.opaque ||
+            type(i.out).lane !== 'boxedList' || type(i.out).shape.length ||
+            type(i.out).proven !== 'integer' ||
+            (i.op === 'integers.append' &&
+              (type(i.args[0]).lane !== 'boxedList' ||
+                type(i.args[0]).proven !== 'integer'))
+          )
+            fail('invalid integer list replacement');
+          return;
+        }
         if (i.op === 'obj.at') {
           const list = type(i.args[0]);
           const element = list.proven;
@@ -328,6 +342,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           return;
         }
         if (
+          i.op === 'obj.store.boxedList' ||
           i.op === 'obj.store.stringList' ||
           i.op === 'obj.stringList' ||
           i.op === 'obj.boxedList' ||
@@ -358,6 +373,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               ? field.lane !== 'real' || !field.shape.length
               : field.lane !== lane || field.shape.length > 0) ||
             (lane === 'boxedList' && field.proven !== type(i.out).proven) ||
+            (lane === 'boxedList' && store &&
+              (field.proven !== 'integer' || type(i.args[2]).proven !== 'integer')) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )

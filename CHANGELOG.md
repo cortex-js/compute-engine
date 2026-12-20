@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Compiled JavaScript can append to and replace integer list fields.**
+  In the Monkey example, `emit` can add an instruction to the current
+  scope without changing a saved copy of the previous instructions.
+
 - **JavaScript can index lists of objects stored in a field.** A helper can use
   `c.scopes[-1]` to read the current scope. Updates through that reference are
   visible to every alias of the same scope.

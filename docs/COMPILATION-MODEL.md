@@ -6542,7 +6542,17 @@ and a stored absence marker. Before exposing a mutable reference the runtime
 checks the selected object's scoped type because a constructor can admit
 an incompatible element (CE-3606). A mismatch throws a `TypeError` before
 a write can reach the wrong object. Returning the object or list from the
-entry, or replacing the whole list, still declines.
+entry, or replacing a list of objects, still declines.
+
+For an unsized `list<integer>` field, JavaScript accepts a replacement in
+statement position from another such field or from an expression that
+compiles to a flat integer list, including `[]`. In
+`s.ins = [...s.ins, ...make(op, operands)]` it captures the previous list
+before calling `make`. The two-part join keeps the existing elements boxed.
+A non-integer or non-finite machine value in the new elements throws
+before the store. Earlier snapshots keep their
+contents. General reads of the integer list for indexing or slicing
+still decline.
 
 A direct object argument can also hold real vectors and matrices with
 fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.

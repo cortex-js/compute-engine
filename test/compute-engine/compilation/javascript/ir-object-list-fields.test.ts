@@ -88,7 +88,7 @@ test.each(['expose', 'copyAll'])('keep engine references private in %s', (name) 
     .toThrow(/Could not compile/);
 });
 
-test('Monkey lastIs follows the active compiler scope', () => {
+function monkey() {
   const ce = new ComputeEngine();
   ce.jit = 'off';
   const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
@@ -99,6 +99,11 @@ test('Monkey lastIs follows the active compiler scope', () => {
     `
   );
   expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value };
+}
+
+test('Monkey lastIs follows the active compiler scope', () => {
+  const { ce, value } = monkey();
   const call = ce.function('lastIs', [value, ce.expr('OpPop').evaluate()]);
   const code = compile(call, { fallback: false });
   expect(code.run!({})).toBe(false);
@@ -111,4 +116,89 @@ test('Monkey lastIs follows the active compiler scope', () => {
     expect(call.evaluate().symbol === 'True').toBe(expected);
     expect(code.run!({})).toBe(expected);
   }
+});
+
+test.each([false, true])('Monkey emit appends instructions, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const call = ce.function('emit', [
+    value, ce.number(0), ce.function('List', [ce.number(513)]),
+  ]);
+  const code = compile(call, { fallback: false, constantFold });
+  const read = (s: string) => executeEpsil(ce, s).value.toString();
+  expect(code.run!({})).toBe(0);
+  read('let saved = c0.scopes[-1].ins');
+  expect(code.run!({})).toBe(3);
+  expect(read('saved')).toBe('[0,2,1]');
+  expect(read('c0.scopes[-1].ins')).toBe('[0,2,1,0,2,1]');
+  expect(read('c0.scopes[-1].lastPos')).toBe('3');
+  read('enterScope(c0)');
+  expect(code.run!({})).toBe(0);
+  read('leaveScope(c0)');
+  expect(code.run!({})).toBe(6);
+});
+
+function buffer() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Buffer = object{xs: list<integer>}
+    function save(b: Buffer, dest: Buffer) {
+      dest.xs = b.xs
+      b.xs = [...b.xs, 9]
+      length(dest.xs)
+    }
+    function reset(b: Buffer) { b.xs = []; length(b.xs) }
+    function suffix(b: Buffer) -> list<integer> {
+      b.xs = [99]
+      [length(b.xs), 4]
+    }
+    function extend(b: Buffer) {
+      b.xs = [...b.xs, ...suffix(b)]
+      length(b.xs)
+    }
+    function invalid(b: Buffer) { b.xs = [1.5]; length(b.xs) }
+    function nested(b: Buffer) { b.xs = [[2, 3]]; length(b.xs) }
+    function fail(b: Buffer, i: integer) {
+      b.xs = [...b.xs, ...[2, i ^ 400]]
+      length(b.xs)
+    }
+    let buf = Buffer(xs: [7, 8])
+    buf
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value };
+}
+
+test('assigning another integer list field keeps its snapshot', () => {
+  const { ce, value } = buffer();
+  const dest = executeEpsil(ce, 'let dest = Buffer(xs: []); dest').value;
+  const call = ce.function('save', [value, dest]);
+  const code = compile(call, { fallback: false });
+  expect(code.run!({})).toBe(2);
+  expect(executeEpsil(ce, 'dest.xs').value.toString()).toBe('[7,8]');
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8,9]');
+});
+
+test('an append captures its prefix before the suffix replaces the field', () => {
+  const { ce, value } = buffer();
+  const run = (name: string) =>
+    compile(ce.function(name, [value]), { fallback: false }).run!({});
+  expect(run('extend')).toBe(4);
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8,1,4]');
+  expect(run('reset')).toBe(0);
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[]');
+});
+
+test.each(['invalid', 'nested'])('decline %s integer list replacements', (name) => {
+  const { ce, value } = buffer();
+  expect(() => compile(ce.function(name, [value]), { fallback: false }))
+    .toThrow(/Could not compile/);
+});
+
+test('a non-finite suffix cannot publish a partial list', () => {
+  const { ce, value } = buffer();
+  const call = ce.function('fail', [value, ce.number(10)]);
+  const code = compile(call, { fallback: false, constantFold: false });
+  expect(() => code.run!({})).toThrow(/Expected an integer/);
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8]');
 });

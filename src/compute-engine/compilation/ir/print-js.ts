@@ -443,6 +443,9 @@ export const JS: Syntax = deepFreeze({
     'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
     'chars.at': '_SYS.arrays.characterAt($0, $1)',
     'obj.stringList': '$0._field($1)',
+    'integers.box': '_SYS.arrays.integerList($0)',
+    'integers.append': '_SYS.arrays.integerList($1, $0)',
+    'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.integerDictionary': '$0._field($1)',
@@ -1257,6 +1260,10 @@ export function runtimeOf(
   const recorded = record === undefined ? undefined : recordRuntime(ce, record);
   if (recorded !== undefined)
     Object.defineProperty(sys, 'slots', { value: recorded.slots });
+  const appendList = (prefix: Expression, extra: Expression) => {
+    const parts = [prefix, extra];
+    return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
+  };
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -1360,14 +1367,19 @@ export function runtimeOf(
             throw new TypeError('Expected an integer.');
           return x.re;
         },
+        integerList(values: ArrayLike<number>, prefix?: Expression) {
+          const items = Array.from(values, (n) => {
+            if (!Number.isInteger(n)) throw new TypeError('Expected an integer.');
+            return ce.number(n);
+          });
+          const extra = ce.function('List', items);
+          return prefix === undefined ? extra : appendList(prefix, extra);
+        },
         appendString(xs: Expression, item: string) {
           if (typeof item !== 'string')
             throw new TypeError('Expected a string.');
           const extra = ce.function('List', [ce.string(item)]);
-          const parts = [xs, extra];
-          return (
-            snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts)
-          );
+          return appendList(xs, extra);
         },
         editDictionary(d: Expression, key: string, value: number | null) {
           if (!isDictionary(d) || typeof key !== 'string')

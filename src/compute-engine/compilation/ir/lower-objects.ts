@@ -394,6 +394,42 @@ export function objectLowering(
         field
       );
     }
+    if (!want && field?.lane === 'boxedList' && field.proven === 'integer') {
+      const storeList = (list: V) =>
+        b.op('obj.store.boxedList', [v, b.constant(name, 'string'), list], field);
+      const replacement = boxedList(rhs);
+      if (replacement !== undefined) {
+        if (type(replacement).proven !== 'integer')
+          decline(rhs, 'a replacement without an integer list field');
+        return storeList(replacement);
+      }
+      // Capture the old list before a call in the suffix can replace it.
+      let source = rhs;
+      let prefix: V | undefined;
+      if (isFunction(rhs, 'ListJoin') && cx.isLibrary(rhs) && rhs.nops === 2) {
+        prefix = boxedList(rhs.op1);
+        if (prefix !== undefined) {
+          if (type(prefix).proven !== 'integer')
+            decline(rhs, 'an append without an integer list field');
+          source = rhs.op2;
+        }
+      }
+      const x =
+        isFunction(source, 'List') && !source.nops && cx.isLibrary(source)
+          ? cx.emptyList(source, 'integer')
+          : cx.value(source)!;
+      const t = type(x);
+      if (
+        t.lane !== 'integer' || t.shape.length !== 1 ||
+        t.mayMiss || t.opaque || cx.tuples.has(x)
+      )
+        decline(source, 'a replacement without a flat list of integers');
+      const copy =
+        prefix === undefined
+          ? b.op('integers.box', [x], field)
+          : b.op('integers.append', [prefix, x], field);
+      return storeList(copy);
+    }
     // A fresh boxed array replaces the field. Existing aliases still
     // refer to the old array. Keep the assignment in statement position.
     if (
