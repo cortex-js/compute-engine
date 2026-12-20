@@ -162,9 +162,12 @@ Any other default is the diagnostic `default-value-invalid`, and so is a
 default that names a parameter of the same list (`(x, k = x) => …`), a
 default that is `Nothing`, and a default on a function with a rest
 parameter. A symbol default that is not constant is the static error
-`expected-a-literal-default`, reported when the function is defined. A default is not supported yet in a function with several
-clauses (a [literal parameter](#multiple-clauses-literal-parameters) makes
-one), on a [`bind` parameter](#bound-variable-parameters-bind), or in a
+`expected-a-literal-default`, reported when the function is defined, and so is
+such a default in the function type of a `let`
+(`let g: (x: number, k: number = n) -> number = …`). A default is not
+supported yet in a function with several clauses (a
+[literal parameter](#multiple-clauses-literal-parameters) makes one), on a
+[`bind` parameter](#bound-variable-parameters-bind), or in a
 [protocol](/epsil/protocols/) requirement.
 
 ### Which form to use

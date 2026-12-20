@@ -2300,6 +2300,16 @@ function canonicalizationDiagnostics(
             continue;
           siteRange = moduleItemRange(statement, code, name);
         }
+        // A `let` whose type has a parameter default that is not a constant
+        // is reported at the type (`declarationRefusalSite()`).
+        if (code === 'expected-a-literal-default') {
+          const site = declarationRefusalSite(firstTwin(error));
+          if (site !== undefined) {
+            let from = site[0];
+            while (from < site[1] && /\s/.test(source[from])) from += 1;
+            siteRange = [from, site[1]];
+          }
+        }
         const description = describeError(error);
         // Dedup and authored-subtraction key on the SITE-LESS description
         // (`dedupKey`): the site operand the engine now attaches names WHERE,

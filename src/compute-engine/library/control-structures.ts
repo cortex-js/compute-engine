@@ -14,7 +14,10 @@ import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
   boxParameterDefault,
+  checkParameterDefaultsUnboxed,
   literalConstantDeclarationDefault,
+  topLevelSignatureWithDefaults,
+  typeHasParameterDefault,
   uncanonicalParameterDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
@@ -5107,6 +5110,40 @@ function assignsOuterName(expr: Expression, name: string): boolean {
   return expr.ops.some((x) => assignsOuterName(x, name));
 }
 
+/**
+ * The error that refuses the declaration of the local `name` with the type
+ * `t`, when `t` has a parameter default that a declaration refuses, or
+ * `undefined`. The checks are those that installing the type makes
+ * (`checkParameterDefaultsUnboxed()`), run in `scope`, the scope that
+ * receives the declaration. A default in a position where none is allowed
+ * (a nested signature, an overloaded signature) gives the reason as its
+ * message; a default that is not a constant, or does not fit its parameter
+ * type, gives the error `expected-a-literal-default`, as for a parameter of
+ * a function literal.
+ */
+function parameterDefaultRefusal(
+  ce: ComputeEngine,
+  name: string,
+  t: Type,
+  scope: Scope
+): Expression | undefined {
+  if (!typeHasParameterDefault(t)) return undefined;
+  const subject = `Symbol \`${name}\``;
+  const reason = (error: unknown): string =>
+    error instanceof Error ? error.message : String(error);
+  try {
+    topLevelSignatureWithDefaults(subject, t);
+  } catch (error) {
+    return ce.error(reason(error));
+  }
+  try {
+    ce._inScope(scope, () => checkParameterDefaultsUnboxed(ce, subject, t));
+  } catch (error) {
+    return ce.error(['expected-a-literal-default', reason(error)]);
+  }
+  return undefined;
+}
+
 export function staticDeclarations(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -5313,6 +5350,10 @@ export function programInterruption(error: unknown) {
     : undefined;
 }
 const PROGRAM_BATCHES = new WeakMap<Expression, number>();
+/** The source range that the error refusing a declaration names, keyed on
+ * the first operand of the error: the first declaration of the name for
+ * a `variable-redeclaration`, the type operand for a refused parameter
+ * default (`parameterDefaultRefusal()`). */
 const DECLARATION_REFUSAL_SITES = new WeakMap<
   Expression,
   readonly [number, number]
@@ -6173,6 +6214,34 @@ function canonicalSequence(
       markCallableHome(existing, scope);
       return;
     }
+    const knownType = declaredTypes.get(name);
+    // A declared type with a parameter default that the declaration refuses
+    // (`(x: number, k: number = zzz) -> number`, a default in a nested
+    // signature): the `Declare` that states it is refused with the reason,
+    // and the name is not hoisted, so that a binding of an earlier program
+    // stays as it was. Installing the type would throw, and the exception
+    // would stop the canonicalization of the whole block.
+    const refusal =
+      knownType === undefined
+        ? undefined
+        : parameterDefaultRefusal(ce, name, knownType, scope);
+    if (refusal !== undefined) {
+      // The `Declare` whose type `staticDeclarations()` kept: the last one
+      // of the name.
+      const statement = [...acceptedStatements].reverse().find((s) => {
+        const op = typedStatement(s);
+        return isFunction(op, 'Declare') && sym(op.op1) === name;
+      });
+      if (statement !== undefined) {
+        refused.set(statement, refusal);
+        const declaration = typedStatement(statement);
+        const typeOp = isFunction(declaration) ? declaration.ops[1] : undefined;
+        const span = isString(typeOp) ? typeOp.sourceOffsets : undefined;
+        if (span !== undefined && isFunction(refusal, 'Error'))
+          DECLARATION_REFUSAL_SITES.set(refusal.op1, span);
+      }
+      return;
+    }
     if (program && existing !== undefined)
       previousBindings!.set(name, existing);
     // A view left by an earlier program is replaced as any binding of an
@@ -6180,7 +6249,6 @@ function canonicalSequence(
     // puts it back (`declareSteps()`, `library/core.ts`).
     if (program && !importedLocals.has(name))
       removeImportView(ce, scope, name, true);
-    const knownType = declaredTypes.get(name);
     const persistentType =
       knownType !== undefined &&
       !explicitlyDeclared.has(name) &&

@@ -1602,6 +1602,19 @@ function* executeEpsilSteps(
                 d.message[0] === 'variable-redeclaration' &&
                 d.message[1] === redeclared
             )) ||
+          // A parameter default that is not a constant, in the type of a
+          // `let` or in a function literal, also in a function body: the
+          // static check reports it in this statement, at the type or at the
+          // parameter.
+          (refusalCode === 'expected-a-literal-default' &&
+            diagnostics.some(
+              (d) =>
+                Array.isArray(d.message) &&
+                d.message[0] === 'static-type-error' &&
+                d.message[3] === refusalCode &&
+                d.range[0] >= range[0] &&
+                d.range[1] <= range[1]
+            )) ||
           (markerName !== undefined &&
             diagnostics.some(
               (d) =>

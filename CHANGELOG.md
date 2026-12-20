@@ -210,6 +210,21 @@
 
 ### Resolved Issues
 
+- **An Epsil `let` whose function type has a default value that is not a
+  constant is an error** (CE-3511). In
+  `let g: (x: number, k: number = zzz) -> number = (x, k) => x`, the
+  program did not run and `epsil check` reported nothing: the reason was
+  only a console message. `epsil check` and the run now report the error
+  `expected-a-literal-default` at the type, and the other statements of
+  the program are checked and run. The same applies to a default that does
+  not match its parameter type (`k: number = "a"`). Such a default in a
+  function body, also in a function literal
+  (`function f() { let h = (x, k = zzz) => x; h(2) }`), is now reported
+  once, not a second time when the program runs. A default in a
+  function type inside another type
+  (`let g: list<(k: number = 2) -> number> = []`) is now an error when the
+  program runs, but `epsil check` does not report it yet.
+
 - **An Epsil local whose first value holds a record accepts a later record
   with a real or a longer list in a field** (CE-3528). The type of such a
   local keeps the keys of the record and widens the type of each field, as
