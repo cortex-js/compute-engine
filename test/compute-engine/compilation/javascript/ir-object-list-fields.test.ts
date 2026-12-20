@@ -806,3 +806,147 @@ test('capture a list argument before another argument replaces the field', () =>
   expect(code.run!({})).toEqual([2, 3]);
   expect(code.run!({})).toEqual([3, 4]);
 });
+
+test.each([false, true])('compile nested Monkey closures, folding %s', (constantFold) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
+  const { value, diagnostics } = executeEpsil(ce,
+    app.slice(0, app.indexOf('function vmRun')) + `
+      function runPass(c: Compiler, n: node) {
+        compileNode(c, n)
+        length(c.scopes)
+      }
+      let c0 = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+      c0
+    `
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  // Capture y before x, pass both through an intermediate scope, and
+  // reuse y. The last capture belongs to the immediate parent.
+  const src = ce.string(
+    'let outer = fn(x, y) { fn(z) { fn() { y + x + z + y } } }; outer(1, 2)(3)();'
+  );
+  const node = ce.function('parse', [src]).evaluate();
+  const expected = ce.function('compileSource', [src]).evaluate();
+  const root = executeEpsil(ce, 'c0.syms').value;
+  const call = ce.function('runPass', [value, node]);
+  const code = compile(call, { fallback: false, constantFold });
+  expect(code.run!({})).toBe(1);
+  expect(executeEpsil(ce, 'c0.syms').value).toBe(root);
+  const actual = executeEpsil(ce,
+    'bytecode(c0.scopes[1].ins, c0.consts, c0.errors)'
+  ).value;
+  expect(actual.json).toEqual(expected.json);
+  expect(ce.function('runVM', [actual]).evaluate().toString()).toBe('intV(8)');
+});
+
+test('iterate captured tuples after replacing the field and during an append', () => {
+  const { ce } = monkey();
+  const { diagnostics } = executeEpsil(ce, `
+    function collect(t: SymTab) {
+      let free = t.free
+      defineFree(t, sym("next", "LOCAL", 5))
+      let n = 0
+      for f in free { n = n * 10 + f.index }
+      for f in t.free { defineFree(t, f) }
+      (n, length(free), length(t.free))
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const table = executeEpsil(ce, 'c0.syms').value;
+  const code = compile(ce.function('collect', [table]), { fallback: false });
+  expect(code.run!({})).toEqual([0, 0, 2]);
+  expect(code.run!({})).toEqual([55, 2, 6]);
+});
+
+test.each([2, -2, 0, 10])('take %i object references without copying them', (n) => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    function retain(s: Stack, count: integer) {
+      s.items = take(s.items, count)
+      length(s.items)
+    }
+    stack.items = [a, a, b]
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const before = executeEpsil(ce, 'stack.items').value;
+  const call = ce.function('retain', [value, ce.number(n)]);
+  const count = Math.min(3, Math.abs(n));
+  expect(compile(call, { fallback: false }).run!({})).toBe(count);
+  const after = executeEpsil(ce, 'stack.items').value;
+  for (let i = 1; i <= count; i++)
+    expect(after.at(i)).toBe(before.at(n < 0 ? 3 - count + i : i));
+});
+
+test('decline a captured tuple list returned inside a record', () => {
+  const { ce, value } = monkey();
+  executeEpsil(ce, `
+    function leak(c: Compiler) { let free = c.syms.free; (free, 1) }
+  `);
+  expect(() => compile(ce.function('leak', [value]), { fallback: false }))
+    .toThrow(/a local object used outside/);
+});
+
+test('keep saved instruction bytes after replacing an integer list', () => {
+  const { ce, value } = monkey();
+  const { diagnostics } = executeEpsil(ce, `
+    function save(c: Compiler) -> list<integer> {
+      let ins = c.scopes[-1].ins
+      emit(c, OpPop)
+      ins
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const code = compile(ce.function('save', [value]), { fallback: false });
+  expect(code.run!({})).toEqual([]);
+  expect(code.run!({})).toEqual([ce.expr('OpPop').evaluate().re]);
+});
+
+test('take captures its source before evaluating the count', () => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    function extend(s: Stack) {
+      s.items = [...s.items, Entry(pos: 25)]
+      -1
+    }
+    function retain(s: Stack) {
+      s.items = take(s.items, extend(s))
+      s.items[1].pos
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('retain', [value]);
+  expect(compile(call, { fallback: false }).run!({})).toBe(3);
+  expect(isObject(value) && value._field('items')?.operator).toBe('Take');
+});
+
+test('a tuple loop recognizes a stored absence marker', () => {
+  const { ce } = monkey();
+  const { value, diagnostics } = executeEpsil(ce, `
+    function absentCount(t: SymTab) {
+      let count = 0
+      for f in t.free { if isMissing(f) { count = count + 1 } }
+      count
+    }
+    SymTab(store: {}, outer: [], numDefs: 0, free: [missing, sym("x", "LOCAL", 0)])
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('absentCount', [value]);
+  expect(call.evaluate().re).toBe(1);
+  expect(compile(call, { fallback: false }).run!({})).toBe(1);
+});
+
+test('an absent parent fails before replacing the child', () => {
+  const { ce, value } = monkey();
+  const root = executeEpsil(ce, 'c0.syms').value;
+  executeEpsil(ce, `
+    function restore(c: Compiler) {
+      c.syms = c.syms.outer[1]?!
+      c.syms.numDefs
+    }
+  `);
+  const code = compile(ce.function('restore', [value]), { fallback: false });
+  expect(() => code.run!({})).toThrow(/expected-present/);
+  expect(executeEpsil(ce, 'c0.syms').value).toBe(root);
+});

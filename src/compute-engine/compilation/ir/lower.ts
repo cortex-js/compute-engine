@@ -9614,9 +9614,10 @@ function lowerOnce(
     const t = type(v);
     const scalarSum = t.lane === 'sum' && t.shape.length === 0;
     if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
-    // This producer always uses undefined for a miss, even in programs
+    // These reads always use undefined for a miss, even in programs
     // that also index an unrelated list of records.
-    if (b.defs.get(v)?.op === 'dict.record')
+    const producer = b.defs.get(v)?.op;
+    if (producer === 'dict.record' || producer === 'records.element')
       return b.op('record.absent', [v], scalarType('boolean'));
     if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
       checkRecord(node, t.mayMiss ? t.nominal : undefined, false);
@@ -9929,6 +9930,7 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
+    if (t.object) return b.op('obj.present', [m, v], presentSum(t));
     if (
       (t.variant ||
         t.lane === 'sum' ||
@@ -10804,6 +10806,13 @@ function lowerOnce(
           ].includes(typeName)
             ? undefined
             : ce.type(typeName).type;
+          if (!written && typeName === 'unknown') {
+            const snapshot = objects.snapshot(value, lists);
+            if (snapshot !== undefined) {
+              frame.names.set(name.symbol, { v: snapshot, role: 'constant' });
+              return void (result = snapshot);
+            }
+          }
           // A local of an array type: an array of those cells, which a write
           // replaces with another (`assign()`).
           if (stated !== undefined && arrayCells(stated) !== undefined) {
@@ -11564,7 +11573,7 @@ function lowerOnce(
           return;
         }
       }
-      const s = lists.source(c.ops[1]);
+      const s = objects.recordSource(c.ops[1]) ?? lists.source(c.ops[1]);
       const lo = b.constant(0, 'integer');
       const hi = apply(c, 'Subtract', [s.length, b.constant(1, 'integer')]);
       counted(

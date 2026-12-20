@@ -411,6 +411,27 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           )
             fail('invalid empty collection element type');
         }
+        if (i.op === 'obj.present') {
+          const out = type(i.out);
+          if (
+            !out.object ||
+            out.mayMiss ||
+            !equal(type(i.args[0]), scalarType('boolean')) ||
+            type(i.args[1]).object?.key !== out.object.key
+          )
+            fail('invalid present object');
+          return;
+        }
+        if (i.op === 'obj.take') {
+          const owner = objectListOwner(type(i.out));
+          if (
+            !owner ||
+            objectListOwner(type(i.args[0])) !== owner ||
+            !equal(type(i.args[1]), scalarType('integer'))
+          )
+            fail('invalid object list slice');
+          return;
+        }
         if (i.op === 'obj.singleton') {
           const owner = objectListOwner(type(i.out));
           const item = type(i.args[0]);
@@ -428,6 +449,17 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             objectListOwner(type(i.out)) !== owner
           )
             fail('invalid object list append');
+          return;
+        }
+        if (i.op === 'records.element') {
+          const layout = recordListLayout(type(i.args[0]));
+          if (
+            !layout ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            layout.nominal !== strings.get(i.args[2]) ||
+            !equal(type(i.out), layout)
+          )
+            fail('invalid record list element');
           return;
         }
         if (i.op === 'records.append') {

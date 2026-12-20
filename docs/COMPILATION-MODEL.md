@@ -6788,7 +6788,9 @@ reference through a list (CE-3606). A mismatch throws a `TypeError`.
 An assignment statement may replace the child with a present object
 of the same declared type. A saved alias still points to the old child.
 A possibly absent reference, such as an unchecked list lookup, cannot
-replace the child. Returning the child from the entry still declines.
+replace the child. An explicit presence assertion such as
+`c.syms = c.syms.outer[1]?!` throws before the write on a miss.
+Returning the child from the entry still declines.
 
 On a live object, JavaScript can read the length of a `list<integer>` or
 a list of named, non-generic objects with no stated length. A scalar integer
@@ -6805,8 +6807,10 @@ A statement can append one present object to a list field, as in
 `c.scopes = [...c.scopes, newScope()]`. Both lists and the object must
 have the same scoped element type. The append captures the source list
 before evaluating the element and stores a new list. The old list keeps
-its length and both lists share the original objects. Other replacements
-of object lists still decline.
+its length and both lists share the original objects. A statement can
+also store `take(c.scopes, n)` in a matching object list field. The
+integer count selects a prefix or, for negative counts, a suffix.
+Other replacements of object lists still decline.
 
 A JavaScript helper parameter declared as an unsized list of a named,
 non-generic object accepts an empty list, a singleton of a present
@@ -6828,6 +6832,15 @@ value must prove that tuple type and be present. A possibly missing lookup
 needs a discharge such as `?!`. The append reads the prefix before the
 element and preserves earlier references to the list. Indexing the tuple
 list and returning it to the host still decline.
+
+A local of inferred type that is never reassigned can save a named
+tuple list field. A `for` loop can read the saved list or the field
+directly. The loop captures the list once and reads one tuple per pass
+in list order. In Monkey, `let free = c.syms.free` keeps the captured
+symbols while `leaveScope(c)` restores the parent. The following loop
+`for f in free { loadSymbol(c, f) }` writes to the parent scope. A local
+initialized from an integer list field such as `let ins = c.scopes[-1].ins`
+gets a numeric snapshot that a compiled helper can return.
 
 For an unsized list of a named, non-generic declared sum, JavaScript
 can read the length and append one value in a statement such as

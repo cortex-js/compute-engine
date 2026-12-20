@@ -462,7 +462,9 @@ export const JS: Syntax = deepFreeze({
     'obj.emptyList': '_SYS.arrays.objectList()',
     'obj.emptyDictionary': '_SYS.arrays.emptyDictionary()',
     'obj.singleton': '_SYS.arrays.objectList($0)',
+    'obj.take': '_SYS.arrays.takeObjects($0, $1)',
     'obj.append': '_SYS.arrays.appendObject($0, $1)',
+    'records.element': '_SYS.arrays.recordElement($0, $1, $2)',
     'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
     'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
@@ -570,6 +572,7 @@ export const JS: Syntax = deepFreeze({
         // `sum.present` shares `_present` because its first argument already
         // says whether the value is absent.
         'sum.present',
+        'obj.present',
         'present.int',
         'present',
         'cpresent',
@@ -1510,6 +1513,30 @@ export function runtimeOf(
     pinNominals(ce, t);
     collectionRecords.set(t.nominal!, t);
   }
+  const readRecord = (x: Expression | undefined, owner: string) => {
+    if (x === undefined || isMissingValue(x)) return undefined;
+    const t = collectionRecords.get(owner)!;
+    const ref = x.type.type;
+    if (
+      !isFunction(x) ||
+      typeof ref !== 'object' ||
+      ref.kind !== 'reference' ||
+      recordKey(ref) !== owner ||
+      x.operator !== keyName(owner) ||
+      x.nops !== t.fields!.length
+    )
+      throw new TypeError('Expected a value of ' + keyName(owner));
+    return Object.fromEntries(
+      x.ops.map((op, i) => {
+        const lane = t.fields![i].lane;
+        const name = t.names![i];
+        if (lane === 'string' && isString(op)) return [name, op.string];
+        if (lane === 'integer' && isNumber(op) && op.isInteger)
+          return [name, op.re];
+        throw new TypeError('Expected ' + lane + ' in ' + name);
+      })
+    );
+  };
   const boxRecord = (owner: string, value: unknown) => {
     const item = boxValue(ce, collectionRecords.get(owner)!, undefined, value);
     if (!item.isValid) throw new TypeError('Invalid record entry.');
@@ -1604,28 +1631,10 @@ export function runtimeOf(
         lookupRecord(d: Expression, key: string, owner: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
           const x = d.get(key);
-          if (x === undefined || isMissingValue(x)) return undefined;
-          const t = collectionRecords.get(owner)!;
-          const ref = x.type.type;
-          if (
-            !isFunction(x) ||
-            typeof ref !== 'object' ||
-            ref.kind !== 'reference' ||
-            recordKey(ref) !== owner ||
-            x.operator !== keyName(owner) ||
-            x.nops !== t.fields!.length
-          )
-            throw new TypeError('Expected a value of ' + keyName(owner));
-          return Object.fromEntries(
-            x.ops.map((op, i) => {
-              const lane = t.fields![i].lane;
-              const name = t.names![i];
-              if (lane === 'string' && isString(op)) return [name, op.string];
-              if (lane === 'integer' && isNumber(op) && op.isInteger)
-                return [name, op.re];
-              throw new TypeError('Expected ' + lane + ' in ' + name);
-            })
-          );
+          return readRecord(x, owner);
+        },
+        recordElement(xs: Expression, k: number, owner: string) {
+          return readRecord(xs.at(k + 1), owner);
         },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
@@ -1656,6 +1665,9 @@ export function runtimeOf(
         },
         emptyDictionary() {
           return ce.function('Dictionary', []);
+        },
+        takeObjects(xs: Expression, n: number) {
+          return ce.function('Take', [xs, ce.number(n)]);
         },
         appendObject(xs: Expression, item: Expression) {
           return appendList(xs, ce.function('List', [item]));

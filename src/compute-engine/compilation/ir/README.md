@@ -615,6 +615,19 @@ record against the same layout. Lists and dictionaries share
 `collectionRecords` so both box the value with the pinned constructor.
 The append uses the interpreter’s snapshot join before `obj.store.boxedList`.
 
+A read-only local can keep the boxed list of named tuples across a field
+replacement. `recordSource` supplies a counted loop with the captured
+length and a zero-based `records.element` read. The runtime converts to
+one-based indexing and shares the dictionary reader’s scoped type and
+field checks. The list cannot escape through the result or a record.
+For an integer list local, the ordinary list builder reads `integers.at`
+so that a helper can return the numeric snapshot.
+
+`obj.take` keeps the engine’s lazy view over the captured list when a
+statement replaces an object list with a prefix or suffix.
+`obj.present` checks the presence of an indexed object before a child
+store. Both the input and result must carry the same scoped object key.
+
 For a list of declared sums, `variants.append` takes a boxed prefix, one sum
 value and the scoped owner key. In a program without entry parameters or host
 calls, `variantListPlans` collects the constructor layouts before optimization.
