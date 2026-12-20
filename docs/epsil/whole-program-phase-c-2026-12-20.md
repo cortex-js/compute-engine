@@ -202,3 +202,82 @@ with an application check procedure that updates the enclosing counters.
 Keep the mutable reference inside the helper and pass only its numerical
 result to the procedure. This tests whether the blanket restriction on
 nominals and captured writes can be narrowed safely.
+
+## Numerical helpers alongside procedures
+
+At `0682b0642` the compiler accepts a procedure that updates captured
+counters alongside a numerical calculation that owns mutable objects.
+The procedure and its counters live in the entry. Each numerical call
+creates its own objects. Only real arguments and a real scalar result
+cross this boundary.
+
+The [front end](../../src/epsil/compile-program.ts) installs the closed
+numerical definitions together in the scratch engine. The program's
+binding sites identify which functions the entry and its procedures
+call. Those functions each get a callable with real input slots. Inside
+each callable the existing IR can specialize a helper on a tuple and a
+mutable object, for example. The callable's preamble is shared across
+invocations. Separate callables may specialize the same helper separately.
+
+The static pass reports the effects of the program's functions. A
+function with the `scope` effect goes to the procedure compiler, which
+still requires an explicit contract. A procedure that invokes a stateful
+helper must allow `state` too. The compiler checks each call against the
+collected effects, including calls to functions defined later. A missing
+or unrestricted summary declines. An inferred summary that does not yet
+include the effects of a later definition can therefore cause a decline.
+
+The [integration tests](../../test/epsil/program-effects.test.ts) use
+the check procedures and the original `stepSection` and `pidStep`
+definitions from signal processing and circuits and control. Small wrappers
+own the delay and controller objects. The tests compare the compiled
+summaries with interpretation, including a failing filter check, ordered
+output and fresh state on replay. A helper that reads an implicit input,
+captures the outer counter, calls back into a procedure or returns an
+object to the procedure layer still declines before entry.
+
+### Paired census and validation
+
+The whole-program probe covers the 35 top-level application files. It
+records the first diagnostic per route. A change of diagnostic measures
+how far admission got, not whether the remaining program can compile.
+
+Comparing `a97b03ebb` with `0682b0642`, all nine files that first stopped
+at the combination of nominal types and captured writes got further.
+Computational geometry reached `Dot`. Chemistry reached the implicit
+capture of `upper` in `isUpper`. Seven reached a documented function.
+Data wrangling had already stopped there. No complete application compiled
+on either revision. All 35 cell decisions, messages and ranges agreed.
+
+On `0682b0642`, the core and focused tests passed (43 suites, 6,240
+tests passed, 12 skipped, 1,357 snapshots unchanged). Both prelude
+fixtures passed against Tycho's installed engine (0.230.1). The
+notebook trial replayed four machine cells and selected none at 50 digits.
+
+### Function documentation
+
+The parser puts a doc comment in the same attribute dictionary as
+`hold`, binding rules and algebraic properties. At `5d2eba5c9` standalone
+compilation erases a lone description after static diagnostics and
+binding analysis. It preserves the source range. Every other dictionary
+still declines. Tests compare emitted code with and without comments on
+a numerical function and a procedure, and check that a documented
+`hold` definition still declines.
+
+Comparing `fc790fd5d` with `5d2eba5c9` isolates this change from the
+intervening constructor work. All eight files advanced.
+
+| Application | Next standalone diagnostic |
+| --- | --- |
+| Circuits and control | Implicit capture in a numerical helper |
+| Compression codecs | `ListFrom` |
+| Data wrangling | Cannot verify the effects of `parseCsvLine` |
+| Linear algebra and signal processing | `Max` |
+| Logic and sets | `Or` |
+| Number theory | `ArrayFrom` |
+| Statistics | `Sum` |
+
+Both revisions had 33 declines and two files requiring LaTeX support
+on each route. All cell messages and ranges agreed. On `5d2eba5c9` the
+same 43 suites passed (6,243 passed, 12 skipped, 1,357 snapshots
+unchanged). Repeating both Tycho trials gave the same results.
