@@ -2681,9 +2681,11 @@ function hasInexactRationalComponent(d: OperandDescriptor): boolean {
  * `undefined` when the type carries none — a bare kind name (`'list'`), a
  * tuple, a set, or a scalar. Used by the `Multiply` type handler to tell a
  * collection of scalars (which scales a paired point list element-wise) from
- * one whose elements are themselves shaped.
+ * one whose elements are themselves shaped. An index span (`range`) is a list
+ * of integers.
  */
 function collectionElementTypeOf(t: Type): Type | undefined {
+  if (t === 'range') return 'integer';
   if (typeof t === 'string') return undefined;
   // A list is read by `collectionElementType`: the elements of a plain
   // `list<E>` are `E`, the elements of a matrix are its rows, and the
@@ -13489,6 +13491,35 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           ops.some((x) => scalesPoint(x) && !couldBeTuple(x)) &&
           ops.some(couldBeTuple)
         ) {
+          // Two or more shaped factors beside the point: the value path
+          // multiplies them as if the point were a scalar (the matrix
+          // product of `mulTensors`, or the broadcast that keeps the point
+          // whole), and then scales the point by each cell of that product.
+          // So the product is typed as the product of the other factors
+          // times the point. `L · v · (1, 2)` with `L: list<list<number>>`
+          // and `v: list<number>` is `(L · v) · (1, 2)`, a list of points
+          // with `number` coordinates; the code below read the cells of `L`
+          // as rows, not as numbers, and kept the integer coordinates of the
+          // point.
+          const pointFactors = ops.filter(couldBeTuple);
+          const otherFactors = ops.filter((x) => !couldBeTuple(x));
+          if (
+            otherFactors.filter((x) => !isSubtype(x.type, 'number')).length > 1
+          ) {
+            const others = derive('Multiply', otherFactors);
+            const product =
+              others === undefined
+                ? undefined
+                : derive('Multiply', [describeType(others), ...pointFactors]);
+            // `describeType` keeps no literal, so a float literal with an
+            // integer value (`1.0`) is widened here, on the operands as
+            // written.
+            if (product !== undefined)
+              return BoxedType.forResult(
+                withFloatRationalCellsAsReal(ops, product),
+                engine._typeResolver
+              );
+          }
           // Only the TUPLE arms of a point operand reach the cell: a
           // point-or-point-list operand (`tuple<…> | list<tuple<…>>`) beside
           // a list factor gives a list of scaled points whichever arm it
@@ -13865,6 +13896,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               ? (pointRank(tupleCollections[0].type) ?? 1)
               : 1;
           const scalarSiblings: Type[] = [];
+          // A sibling of numbers with more levels than the point collection
+          // has above its points (`A: list<matrix<number>>` beside
+          // `Q: list<list<tuple<…>>>`): see the `deeperSibling` branch below.
+          let deeperSibling = false;
           const siblingsAreRank1Scalars =
             tupleCollections.length === 1 &&
             collectionOps.every((x) => {
@@ -13885,10 +13920,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 const next = collectionElementTypeOf(resolveTypeAlias(el));
                 if (next === undefined) break;
                 depth += 1;
-                if (depth > pointsRank) return false;
+                // A list type that names itself through an alias has no
+                // leaves.
+                if (depth > 8) return false;
                 el = next;
               }
               if (depth === 0 || !factsOf(el).belowNumber) return false;
+              if (depth > pointsRank) {
+                deeperSibling = true;
+                return false;
+              }
               scalarSiblings.push(el);
               return true;
             });
@@ -13911,6 +13952,51 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               ),
               engine._typeResolver
             );
+          // A sibling of numbers with more levels than the point collection
+          // has above its points: the broadcast pairs the elements of the
+          // collections, so each element of the product is the product of
+          // the paired elements, typed by this handler. `A · Q` with
+          // `A: list<matrix<number>>` and `Q: list<list<tuple<…>>>` pairs a
+          // matrix with a row of points, a matrix of points, so the product
+          // is a list of matrices of points. The elements of a list with
+          // dimensions are its rows; a tensor of unknown rank has no element
+          // type of its own, so it is not read here.
+          //
+          // This is read only for ONE collection of numbers beside the
+          // points. With two or more, the value path multiplies them first
+          // (a matrix product when their shapes say so), so their elements
+          // are not paired (`P · B · w` is `(B · w) · P`): such a product
+          // keeps the join below (CE-3613).
+          //
+          // `describeType` keeps no literal, so a float literal with an
+          // integer value (`1.0`) is widened on the operands as written.
+          if (deeperSibling && collectionOps.length === 2) {
+            const elements = collectionOps.map((x) => {
+              const t = resolveTypeAlias(x.type);
+              return typeof t === 'object' &&
+                t.kind === 'list' &&
+                t.dimensions !== null
+                ? collectionElementTypeOf(t)
+                : undefined;
+            });
+            if (elements.every((t) => t !== undefined)) {
+              const element = derive(
+                'Multiply',
+                ops.map((x) => {
+                  const i = collectionOps.indexOf(x);
+                  return i < 0 ? x : describeType(elements[i]!);
+                })
+              );
+              if (element !== undefined)
+                return BoxedType.forResult(
+                  withFloatRationalCellsAsReal(ops, {
+                    kind: 'list',
+                    elements: element,
+                  }),
+                  engine._typeResolver
+                );
+            }
+          }
           // A product of vectors and matrices with a matrix factor is the
           // matrix product, and its dimensions are those of the matrix
           // product (`matrixProductType()`): `matrix<2x3> · matrix<3x2>` is

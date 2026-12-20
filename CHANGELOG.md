@@ -171,6 +171,16 @@
 
 ### Resolved Issues
 
+- **A list of rows of points times a range has the type of its value**
+  (CE-3533). In Epsil, `let z = Q * (1..2)` with `Q = [[(1, 2)], [(3, 4)]]`
+  gave `z` the type `list<list<list<tuple<number, number>>>>`, with one list
+  level too many, and `z = Q` was an error. A range now scales the rows of
+  points as a list of integers does. Two other products with points have the
+  type of their value too: `L · v · (1, 2)` with `L: list<list<number>>` and
+  `v: list<number>` is the product `L · v` times the point, and `A · Q` with
+  `A: list<matrix<number>>` and `Q: list<list<tuple<number, number>>>` is
+  `list<matrix<tuple<number, number>>>`.
+
 - **A sum of points whose coordinates have no known type is typed as a point**
   (CE-3524, CE-2908). With `g(p, t) := (PointX(p), t)`, the function
   `f(p, t, n) := ∑_{k=0}^{n-1} g(k p, t)` had the result type `number`,
