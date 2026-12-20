@@ -83,12 +83,20 @@ function identityDefect(a: Expression, b: Expression): number {
   return defect;
 }
 
+/** The operator of `e`, or the code of the error when `e` is one. */
+const outcome = (e: Expression): string =>
+  e.operator === 'Error' ? (e as any).op1.toString() : e.operator;
+
 describe('Inverse of a matrix with exact and decimal entries', () => {
+  // A singular matrix of real numbers gives the `singular-matrix` error,
+  // decided on the exact rationals of its cells (CE-3553). One with a
+  // complex cell stays unevaluated.
   for (const [name, m] of SINGULAR) {
-    it(`a singular matrix stays unevaluated: ${name}`, () => {
+    const want = name.startsWith('i ') ? 'Inverse' : '"singular-matrix"';
+    it(`a singular matrix has no inverse: ${name}`, () => {
       const inverse = ce.box(['Inverse', list(m)]);
-      expect(inverse.evaluate().operator).toBe('Inverse');
-      expect(inverse.N().operator).toBe('Inverse');
+      expect(outcome(inverse.evaluate())).toBe(want);
+      expect(outcome(inverse.N())).toBe(want);
     });
   }
 
@@ -97,15 +105,17 @@ describe('Inverse of a matrix with exact and decimal entries', () => {
     // The pseudoinverse of a matrix of lower rank has a value
     // (`pseudo-inverse-rank-deficient.test.ts`).
     expect(ce.box(['PseudoInverse', m]).evaluate().operator).toBe('List');
-    expect(ce.box(['MatrixPower', m, -1]).evaluate().operator).toBe('Inverse');
+    expect(outcome(ce.box(['MatrixPower', m, -1]).evaluate())).toBe(
+      '"singular-matrix"'
+    );
   });
 
-  it('a singular matrix stays unevaluated at a precision of 50 digits', () => {
+  it('a singular matrix has no inverse at a precision of 50 digits', () => {
     const engine = new ComputeEngine();
     engine.precision = 50;
     const inverse = engine.box(['Inverse', list(SINGULAR[0][1])]);
-    expect(inverse.evaluate().operator).toBe('Inverse');
-    expect(inverse.N().operator).toBe('Inverse');
+    expect(outcome(inverse.evaluate())).toBe('"singular-matrix"');
+    expect(outcome(inverse.N())).toBe('"singular-matrix"');
   });
 
   it('a regular matrix has an inverse at the precision of the engine', () => {

@@ -318,7 +318,7 @@ describe('MATRIX OPERATORS: THE INTERPRETER VALUE ON JAVASCRIPT', () => {
     ).toBe('(-4, 8, -4)');
   });
 
-  // Where the interpreter leaves the operator unevaluated, the compiled
+  // Where the interpreter gives the `singular-matrix` error, the compiled
   // value is a matrix of NaN of the shape of the result.
   it('Inverse and a negative MatrixPower of a singular matrix are NaN', () => {
     const singular = [
@@ -345,14 +345,14 @@ describe('MATRIX OPERATORS: THE INTERPRETER VALUE ON JAVASCRIPT', () => {
       /past the cap/
     );
     const ce = new ComputeEngine();
-    expect(ce.box(['Inverse', toJson(singular)]).evaluate().operator).toBe(
-      'Inverse'
+    expect(ce.box(['Inverse', toJson(singular)]).evaluate().toString()).toBe(
+      'Error("singular-matrix", "[[1,2],[2,4]]")'
     );
   });
 
   // Exactly singular integer matrices whose elimination in doubles leaves a
   // rounding residue in place of a zero pivot: NaN, where the interpreter
-  // leaves `Inverse` unevaluated, with `evaluate()` and with `.N()`
+  // gives the `singular-matrix` error, with `evaluate()` and with `.N()`
   // (`numberMatrixInverse()` of `numerics/linear-algebra.ts`, CE-1542).
   it('Inverse of a singular matrix with a rounding residue is NaN', () => {
     const SINGULAR: Array<[string, number[][]]> = [
@@ -401,19 +401,17 @@ describe('MATRIX OPERATORS: THE INTERPRETER VALUE ON JAVASCRIPT', () => {
     ];
     for (const [name, m] of SINGULAR) {
       const ce = new ComputeEngine();
-      expect(ce.box(['Inverse', toJson(m)]).evaluate().operator).toBe(
-        'Inverse'
-      );
-      expect(ce.box(['Inverse', toJson(m)]).N().operator).toBe('Inverse');
+      const singularError = (e: { json: unknown }) =>
+        expect(JSON.stringify(e.json)).toContain('singular-matrix');
+      singularError(ce.box(['Inverse', toJson(m)]).evaluate());
+      singularError(ce.box(['Inverse', toJson(m)]).N());
       // The pseudoinverse of a matrix of lower rank has a value
       // (`pseudo-inverse-rank-deficient.test.ts`).
       expect(ce.box(['PseudoInverse', toJson(m)]).N().operator).toBe('List');
       // Entries such as 1.5 are machine numbers: `evaluate()` takes the
       // numeric kernel too.
       const halves = m.map((row) => row.map((x) => x * 0.5));
-      expect(ce.box(['Inverse', toJson(halves)]).evaluate().operator).toBe(
-        'Inverse'
-      );
+      singularError(ce.box(['Inverse', toJson(halves)]).evaluate());
       const n = m.length;
       expect(compiled(['Inverse', name]).run({ [name]: m })).toEqual(nan(n, n));
       expect(compiled(['MatrixPower', name, -2]).run({ [name]: m })).toEqual(

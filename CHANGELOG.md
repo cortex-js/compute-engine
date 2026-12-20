@@ -176,6 +176,17 @@
   0.02 ms instead of 0.14 ms, `034-digit-factorials` 0.36 ms instead of
   0.61 ms, and `collatz-conjecture` 0.008 ms instead of 0.016 ms.
 
+### Behavior Changes
+
+- **`Inverse` and `LinearSolve` of a singular matrix give the
+  `singular-matrix` error** (CE-3553). `Inverse([[1, 2], [2, 4]])` stayed
+  unevaluated, and is now `Error("singular-matrix", "[[1,2],[2,4]]")`. The
+  same applies to `LinearSolve`, to a negative power (`MatrixPower(A, -2)`,
+  `A^{-1}`), and to `N()`. In Epsil,
+  `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` now holds this error. A
+  singular matrix with a cell that is not a real number, or with a radical
+  cell, still leaves the call unevaluated.
+
 ### Resolved Issues
 
 - **`N()` of the determinant of a matrix of fractions is exact to the last

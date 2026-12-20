@@ -289,12 +289,20 @@ L * U
 // ➔ [[4,3],[2,1]]
 ```
 
-An operation that has no result for its argument stays unevaluated. For
+An operation that has no result for its argument gives an error. For
 example, a singular matrix has no inverse:
 
 ```epsil
 inverse([[1, 2], [2, 4]])
-// ➔ Inverse([[1,2],[2,4]])
+// ➔ Error("singular-matrix", "[[1,2],[2,4]]")
+```
+
+An operation that cannot decide its result stays unevaluated. This matrix
+is singular too, but its radical cells keep the engine from telling:
+
+```epsil
+inverse([[1, sqrt(2)], [sqrt(2), 2]])
+// ➔ Inverse([[1,sqrt(2)],[sqrt(2),2]])
 ```
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
@@ -592,7 +600,7 @@ identityMatrix(3)
 
 MathJSON `Inverse` · `(matrix) -> matrix`
 
-- argument 1 — The square matrix; a matrix that is not square gives an error, and a singular matrix leaves the call unevaluated. Sample: `[[1, 2], [3, 4]]`.
+- argument 1 — The square matrix; a matrix that is not square gives an error, and so does a singular matrix of real numbers. A singular matrix with a cell that is not a real number, or is an exact number that is not rational (a radical), leaves the call unevaluated. Sample: `[[1, 2], [3, 4]]`.
 
 Multiplicative inverse of a square matrix.
 
@@ -684,7 +692,7 @@ luDecomposition([[4, 3], [2, 1]])
 
 MathJSON `LinearSolve` · `(matrix, matrix | vector) -> matrix | vector`
 
-- argument 1 — The square matrix A of the coefficients; a singular matrix leaves the call unevaluated. Sample: `[[2, 1], [1, 3]]`.
+- argument 1 — The square matrix A of the coefficients; a singular matrix of real numbers gives an error. A singular matrix with a cell that is not a real number, or is an exact number that is not rational (a radical), leaves the call unevaluated. Sample: `[[2, 1], [1, 3]]`.
 - argument 2 — The right-hand side b: a vector with one element for each row of A, or a matrix with one row for each row of A. Sample: `[3, 5]`.
 
 Return the solution x of the linear system A·x = b, of the shape of b.
@@ -753,7 +761,7 @@ matrixMultiply([[1, 2], [3, 4]], [[5, 6], [7, 8]])
 MathJSON `MatrixPower` · `(matrix, real) -> matrix`
 
 - argument 1 — The square matrix to raise to a power. Sample: `[[1, 1], [1, 0]]`.
-- argument 2 — The exponent: 0 gives the identity matrix, and a negative integer a power of the inverse. Sample: `10`.
+- argument 2 — The exponent: 0 gives the identity matrix, and a negative integer a power of the inverse, with the error of `Inverse` for a singular matrix. Sample: `10`.
 
 Square matrix raised to a power. Integer powers are the repeated matrix product; a half-integer power (e.g. 1/2) of an exact 2×2 positive-semidefinite matrix is the principal matrix square root.
 

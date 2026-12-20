@@ -295,37 +295,75 @@ describe('a ListJoin snapshots a finite lazy operand (MathJSON)', () => {
 });
 
 //
-// CE-3553: a call whose evaluation declines, and whose result type names a
-// length (`LinearSolve` of a singular matrix has the type `vector<real^2>`),
-// has elements that cannot be computed now. A walk of it records an
-// incomplete walk (`declinedWithElements()` in `boxed-function.ts`), so a
-// list literal that spreads it stays a `ListJoin` view. Before, the view was
-// listed without the elements of the call: `[1]`. The issue expects an
-// error for the witness; that is a decision of the board. The value below
-// is the unevaluated view, as for `[1, ...foo(2)]`.
+// CE-3553: `LinearSolve` and `Inverse` of a singular matrix of real numbers
+// give the `singular-matrix` error, so a list literal that spreads one holds
+// the error, as it holds the `expected-square-matrix` error of a matrix that
+// is not square. Before, the call stayed unevaluated, and the literal was
+// listed without its elements: `[1]`.
 //
-describe('CE-3553 a spread of a declined call stays a view', () => {
-  const VIEW = 'ListJoin([1], LinearSolve([[1,2],[2,4]], [1,1]))';
+describe('CE-3553 a spread of the solution of a singular system is an error', () => {
+  const ERROR = 'Error("singular-matrix", "[[1,2],[2,4]]")';
   const value = (source: string): string => run(source).value.toString();
 
   test.each([
     // The witness
-    ['[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]', VIEW],
+    [
+      '[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]',
+      `ListJoin([1], ${ERROR})`,
+    ],
     [
       'f(A: matrix, b: vector) = [1, ...linearSolve(A, b)]\nf([[1, 2], [2, 4]], [1, 1])',
-      VIEW,
+      ERROR,
     ],
-    ['f(A, b) = [1, ...linearSolve(A, b)]\nf([[1, 2], [2, 4]], [1, 1])', VIEW],
-    [
-      '[1, ...inverse([[1, 2], [2, 4]])]',
-      'ListJoin([1], Inverse([[1,2],[2,4]]))',
-    ],
-    [
-      'join([1], linearSolve([[1, 2], [2, 4]], [1, 1]))',
-      'Join([1], LinearSolve([[1,2],[2,4]], [1,1]))',
-    ],
+    ['f(A, b) = [1, ...linearSolve(A, b)]\nf([[1, 2], [2, 4]], [1, 1])', ERROR],
+    ['[1, ...inverse([[1, 2], [2, 4]])]', `ListJoin([1], ${ERROR})`],
+    ['join([1], linearSolve([[1, 2], [2, 4]], [1, 1]))', `Join([1], ${ERROR})`],
+    ['length([1, ...linearSolve([[1, 2], [2, 4]], [1, 1])])', ERROR],
     // A regular matrix: the solution is spread.
     ['[1, ...linearSolve([[1, 2], [3, 4]], [1, 1])]', '[1,-1,1]'],
+  ])('%s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test('the value of the witness is not valid', () => {
+    expect(
+      run('[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]').value.isValid
+    ).toBe(false);
+  });
+
+  test('a statement that is not the last reports the error', () => {
+    const { value, diagnostics } = run(
+      '[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]\n2'
+    );
+    expect(value.toString()).toBe('2');
+    expect(diagnostics).toHaveLength(1);
+    expect(JSON.stringify(diagnostics[0].message)).toContain('singular-matrix');
+  });
+});
+
+//
+// CE-3553: a call whose evaluation declines, and whose result type names a
+// length (`LinearSolve` of a singular matrix with a radical cell has the type
+// `vector<2>` and stays unevaluated), has elements that cannot be computed
+// now. A walk of it records an incomplete walk (`declinedWithElements()` in
+// `boxed-function.ts`), so a list literal that spreads it stays a `ListJoin`
+// view, as for `[1, ...foo(2)]`. Before, the view was listed without the
+// elements of the call: `[1]`.
+//
+describe('CE-3553 a spread of a declined call stays a view', () => {
+  const VIEW = 'ListJoin([1], LinearSolve([[1,sqrt(2)],[sqrt(2),2]], [1,1]))';
+  const value = (source: string): string => run(source).value.toString();
+
+  test.each([
+    ['[1, ...linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1])]', VIEW],
+    [
+      '[1, ...inverse([[1, sqrt(2)], [sqrt(2), 2]])]',
+      'ListJoin([1], Inverse([[1,sqrt(2)],[sqrt(2),2]]))',
+    ],
+    [
+      'join([1], linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1]))',
+      'Join([1], LinearSolve([[1,sqrt(2)],[sqrt(2),2]], [1,1]))',
+    ],
   ])('%s', (source, expected) => {
     expect(value(source)).toBe(expected);
   });
@@ -340,7 +378,7 @@ describe('CE-3553 a spread of a declined call stays a view', () => {
           'Spread',
           [
             'LinearSolve',
-            ['List', ['List', 1, 2], ['List', 2, 4]],
+            ['List', ['List', 1, ['Sqrt', 2]], ['List', ['Sqrt', 2], 2]],
             ['List', 1, 1],
           ],
         ],

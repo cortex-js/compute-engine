@@ -24761,10 +24761,11 @@ function zipLiftingUnindexed(
  *
  * An operator with no `elementCount` handler and with a result type that
  * names a length is read by the count of its static shape (`staticShape`).
- * `LinearSolve([[1, 2], [2, 4]], [1, 1])` has the type `vector<real^2>`,
- * but the matrix is singular, so the call stays unevaluated. Without this,
- * the list literal `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` was
- * listed as `[1]`.
+ * `LinearSolve([[1, √2], [√2, 2]], [1, 1])` has the type `vector<2>`, but
+ * the matrix is singular and has a radical cell, so the call stays
+ * unevaluated. Without this, the list literal
+ * `[1, ...linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1])]` was listed as
+ * `[1]`.
  *
  * The count of an arithmetic broadcast comes from its operands (`2P` for a
  * point `P` with no value has the count 2) and does not tell that elements

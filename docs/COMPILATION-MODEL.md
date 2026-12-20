@@ -363,6 +363,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   of the length of `Sum(M + A)`, the list of the sums of the columns, which
   reads the row length only: `Length(Sum(M + A))` gives `2` at an `M` of
   three rows and an `A` of two, of two columns each.
+- `javascript` (crafted), `M: matrix<real>`: the inverse of a singular
+  matrix is a matrix of NaN of the order of `M`, so a reader of its lengths
+  only gets a finite value: `Length(Inverse(M))` gives `2`,
+  `Shape(Inverse(M))` gives `[2, 2]`, and `Length(LinearSolve(M, [1, 1]))`
+  gives `2` at `M = [[1, 2], [2, 4]]`, where the interpreter gives
+  `singular-matrix`.
 - `javascript` (crafted), `A, B: matrix<real>`, `x: real`: the comparison of
   the row lengths of two matrices under an operation on their elements
   reads the row lengths of the inputs, also where a `Filter` kept no row of
@@ -3201,7 +3207,7 @@ result is read (`Length(Inverse(M))`, `Shape(MatrixPower(M, 2))`). At `M = [[1, 
 `[1, 5]`, and `Determinant(M)` and `Length(Inverse(M))` throw
 `RangeError: expected-square-matrix: a matrix of 2 rows and 3 columns`.
 `Inverse` of a singular matrix is a matrix of NaN, as for a matrix of
-stated order. `Reshape` of such a list of
+stated order, where the interpreter gives the `singular-matrix` error. `Reshape` of such a list of
 rank 2 declines; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
 On JavaScript, these compile for a matrix of reals of a stated or of a run-time
