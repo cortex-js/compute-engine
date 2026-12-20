@@ -69,7 +69,7 @@ if (mode === 'whole') {
       writes: [{ name: 'a', value: 3 }, { name: 'a', value: 7 }],
       diagnostics: [],
     });
-  assert.equal(compileEpsil('print(7)\nsin(3)').kind, 'declined');
+  assert.equal(compileEpsil('print(7)\ntan(3)').kind, 'declined');
   assert.deepEqual(logs, [7, 7, 7, 7]);
 } else {
   const result = reference(control, 'control');
@@ -97,7 +97,6 @@ for (const file of files) {
       ? compileEpsil(source)
       : compileCell(source, frame);
     const compileMs = performance.now() - start;
-    // Both private entries currently lack the string result representation.
     // Require a value, effect and repeatability comparison before counting
     // any new success. Do not silently accept an unexpected result.
     assert(result.kind !== 'compiled', file + ': needs execution comparison');

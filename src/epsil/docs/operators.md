@@ -695,9 +695,11 @@ std::floor(2.5) + floor
 ```
 
 The `::` must follow the module name with no space, as the `.` of a field
-follows its base. `std` is the only module name; any other name before `::`
-is the error `unknown-module`. A qualified name does not nest (`std::a::b`
-is an error). See [Naming Conventions](/epsil/naming/) for the rules of
+follows its base. A module name is `std`, or a namespace that the program
+imports with `import "./file.epsil" as name` (see
+[Importing a file module as a namespace](/epsil/modules/#importing-a-file-module-as-a-namespace));
+any other name before `::` is the error `unknown-module`. A qualified name
+does not nest (`std::a::b` is an error). See [Naming Conventions](/epsil/naming/) for the rules of
 shadowing.
 
 ## Spread: `...` {#spread}
@@ -1036,9 +1038,9 @@ means `not (x == y)`. The prefix symbols `!` and `¬` bind more tightly:
   booleans (`[true, false] and xs`) makes the result a list, cell by cell, and
   every operand is then evaluated once.
 
-The word forms `and`, `or`, and `not`, and the equivalence infix operator
-`<=>`, are reserved but not implemented. The token `=>` is not available as
-logical implication: it is the mapsto arrow (see
+The equivalence infix operator `<=>` is reserved but not implemented: write
+`equivalent(a, b)`. The token `=>` is not available as logical implication
+(write `implies(a, b)`): it is the mapsto arrow (see
 [Function literals](#anonymous-functions)), which is also what separates a
 `match` pattern from its result.
 

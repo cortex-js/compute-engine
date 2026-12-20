@@ -2616,13 +2616,24 @@ function quotientShapeType(
       return t;
     return quotientComponentType(t, den, floatNumerator, zeroTypedByCaller);
   }
-  if (t.kind === 'union')
+  if (t.kind === 'union') {
+    const types = t.types.map((a) =>
+      quotientShapeType(a, den, floatNumerator, zeroTypedByCaller, seen)
+    );
+    // The number arms are reduced: different arms can have the same quotient
+    // type (each arm of `nan | real | signed_infinity` over a divisor that may
+    // be infinite gives `number`), and a union that repeats it is not read as
+    // a scalar cell. The arms that are shapes are kept as declared.
+    const isNumber = (a: Type) => a !== 'unknown' && isSubtype(a, 'number');
+    const numbers = types.filter(isNumber);
+    if (numbers.length < 2) return { kind: 'union', types };
+    const reduced = reduceType({ kind: 'union', types: numbers });
+    if (numbers.length === types.length) return reduced;
     return {
       kind: 'union',
-      types: t.types.map((a) =>
-        quotientShapeType(a, den, floatNumerator, zeroTypedByCaller, seen)
-      ),
+      types: [...types.filter((a) => !isNumber(a)), reduced],
     };
+  }
   if (t.kind === 'tuple')
     return {
       kind: 'tuple',

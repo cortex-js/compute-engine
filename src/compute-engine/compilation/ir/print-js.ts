@@ -459,6 +459,13 @@ export const JS: Syntax = deepFreeze({
     'integers.box': '_SYS.arrays.integerList($0)',
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.emptyList': '_SYS.arrays.objectList()',
+    'obj.emptyDictionary': '_SYS.arrays.emptyDictionary()',
+    'obj.singleton': '_SYS.arrays.objectList($0)',
+    'obj.take': '_SYS.arrays.takeObjects($0, $1)',
+    'obj.append': '_SYS.arrays.appendObject($0, $1)',
+    'records.element': '_SYS.arrays.recordElement($0, $1, $2)',
+    'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
     'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
@@ -466,11 +473,20 @@ export const JS: Syntax = deepFreeze({
     'dict.delete': '_SYS.arrays.editDictionary($0, $1, null)',
     'dict.replace': '_SYS.arrays.editDictionary($0, $1, $2)',
     'obj.store.boxedDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'record.missing': 'undefined',
     'record.absent': '($0 === undefined)',
     'dict.record': '_SYS.arrays.lookupRecord($0, $1, $2)',
     'dict.put': '_SYS.arrays.editDictionary($0, $1, $3, $2)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.nested': {
+      text: '_lookup(_lookup($0, $1, {}), $2, NaN)',
+      helpers: ['_lookup'],
+    },
+    'lookup.variant': {
+      text: '_lookup($0, $1, undefined)',
+      helpers: ['_lookup'],
+    },
     'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
     'lookup.string': {
       text: '_lookup($0, $1, undefined)',
@@ -564,6 +580,7 @@ export const JS: Syntax = deepFreeze({
         // `sum.present` shares `_present` because its first argument already
         // says whether the value is absent.
         'sum.present',
+        'obj.present',
         'present.int',
         'present',
         'cpresent',
@@ -1499,11 +1516,40 @@ export function runtimeOf(
     const parts = [prefix, extra];
     return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
   };
-  const dictionaryRecords = new Map<string, FieldType>();
-  for (const t of arrays?.dictionaryRecords ?? []) {
+  const collectionRecords = new Map<string, FieldType>();
+  for (const t of arrays?.collectionRecords ?? []) {
     pinNominals(ce, t);
-    dictionaryRecords.set(t.nominal!, t);
+    collectionRecords.set(t.nominal!, t);
   }
+  const readRecord = (x: Expression | undefined, owner: string) => {
+    if (x === undefined || isMissingValue(x)) return undefined;
+    const t = collectionRecords.get(owner)!;
+    const ref = x.type.type;
+    if (
+      !isFunction(x) ||
+      typeof ref !== 'object' ||
+      ref.kind !== 'reference' ||
+      recordKey(ref) !== owner ||
+      x.operator !== keyName(owner) ||
+      x.nops !== t.fields!.length
+    )
+      throw new TypeError('Expected a value of ' + keyName(owner));
+    return Object.fromEntries(
+      x.ops.map((op, i) => {
+        const lane = t.fields![i].lane;
+        const name = t.names![i];
+        if (lane === 'string' && isString(op)) return [name, op.string];
+        if (lane === 'integer' && isNumber(op) && op.isInteger)
+          return [name, op.re];
+        throw new TypeError('Expected ' + lane + ' in ' + name);
+      })
+    );
+  };
+  const boxRecord = (owner: string, value: unknown) => {
+    const item = boxValue(ce, collectionRecords.get(owner)!, undefined, value);
+    if (!item.isValid) throw new TypeError('Invalid record entry.');
+    return item;
+  };
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -1593,28 +1639,10 @@ export function runtimeOf(
         lookupRecord(d: Expression, key: string, owner: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
           const x = d.get(key);
-          if (x === undefined || isMissingValue(x)) return undefined;
-          const t = dictionaryRecords.get(owner)!;
-          const ref = x.type.type;
-          if (
-            !isFunction(x) ||
-            typeof ref !== 'object' ||
-            ref.kind !== 'reference' ||
-            recordKey(ref) !== owner ||
-            x.operator !== keyName(owner) ||
-            x.nops !== t.fields!.length
-          )
-            throw new TypeError('Expected a value of ' + keyName(owner));
-          return Object.fromEntries(
-            x.ops.map((op, i) => {
-              const lane = t.fields![i].lane;
-              const name = t.names![i];
-              if (lane === 'string' && isString(op)) return [name, op.string];
-              if (lane === 'integer' && isNumber(op) && op.isInteger)
-                return [name, op.re];
-              throw new TypeError('Expected ' + lane + ' in ' + name);
-            })
-          );
+          return readRecord(x, owner);
+        },
+        recordElement(xs: Expression, k: number, owner: string) {
+          return readRecord(xs.at(k + 1), owner);
         },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
@@ -1640,6 +1668,22 @@ export function runtimeOf(
           const extra = ce.function('List', items);
           return prefix === undefined ? extra : appendList(prefix, extra);
         },
+        objectList(...items: Expression[]) {
+          return ce.function('List', items);
+        },
+        emptyDictionary() {
+          return ce.function('Dictionary', []);
+        },
+        takeObjects(xs: Expression, n: number) {
+          return ce.function('Take', [xs, ce.number(n)]);
+        },
+        appendObject(xs: Expression, item: Expression) {
+          return appendList(xs, ce.function('List', [item]));
+        },
+        appendRecord(xs: Expression, value: unknown, owner: string) {
+          const item = boxRecord(owner, value);
+          return appendList(xs, ce.function('List', [item]));
+        },
         appendVariant: variantAppender(ce, arrays.variantLists, appendList),
         appendString(xs: Expression, item: string) {
           if (typeof item !== 'string')
@@ -1657,9 +1701,7 @@ export function runtimeOf(
             throw new TypeError('Expected a dictionary and string key.');
           let item: Expression | undefined;
           if (owner !== undefined) {
-            const t = dictionaryRecords.get(owner)!;
-            item = boxValue(ce, t, undefined, value);
-            if (!item.isValid) throw new TypeError('Invalid dictionary entry.');
+            item = boxRecord(owner, value);
           } else if (value !== null) {
             if (typeof value !== 'number' || !Number.isInteger(value))
               throw new TypeError('Expected an integer.');

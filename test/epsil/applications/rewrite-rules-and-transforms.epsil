@@ -1,0 +1,929 @@
+// Rewrite Rules and Transforms
+//
+// A small computer-algebra toolkit written on top of the language, the way a
+// user builds one: the transformations are written as `match` patterns and
+// as `Rule`s with wildcards, and the results are checked against the
+// library. The parts are an inspector of expressions (operator, operands,
+// free variables, size), a step-by-step differentiator that names each rule
+// it applies, a rewriting engine that applies a list of rules to a fixed
+// point and counts the steps, a Laplace transform table written as rules
+// (linearity, shifts, multiplication by t) with the inverse transform through
+// partial fractions, a trigonometric identity prover, a normal form for the
+// boolean ring (xor and and), the library's rational-function operations,
+// and the effect of assumptions on `simplify`.
+//
+// `symbolic-calculus.epsil` covers the library's own calculus functions and a
+// differentiator that works on a tree type; this program works on the
+// engine's expressions directly.
+//
+// Expected values come from the sympy script `reference.py` (sympy `diff`,
+// `laplace_transform`, `inverse_laplace_transform`, `apart`, `together`,
+// `factor`, `trigsimp`, mpmath `quad`), from the documentation page named
+// next to a check, or from a textbook identity.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// Two symbolic results agree when their difference simplifies to 0.
+function checkSame(name: string, actual, expected) scope console {
+  check(name, simplify(actual - expected), 0)
+}
+
+// The value of an expression of `v` at the point `p`.
+function at(e, v, p) { N(replaceAll(evaluate(e), Rule(evaluate(v), p))) }
+
+// Two expressions of `v` agree at every point of `points`.
+function agreeAt(e1, e2, v, points) -> boolean {
+  all(map(p => abs(at(e1, v, p) - at(e2, v, p)) < 1e-9, points))
+}
+
+// `u` does not depend on `v`: replacing `v` with a new name leaves it as it is.
+function freeOf(u, v) -> boolean {
+  replaceAll(evaluate(u), Rule(evaluate(v), freshSymbol)) === u
+}
+
+// ---------------------------------------------------------------------------
+// 1. Inspecting an expression
+// ---------------------------------------------------------------------------
+
+// A hold function receives what the caller wrote; an ordinary one receives
+// the value (control-flow.md, "Hold functions": `f(a + 1)` with `a = 3`).
+hold writtenHead(e) = head(e)
+valueHead(e) = head(e)
+let a3 = 3
+check("hold sees the sum", writtenHead(a3 + 1), Add)
+check("value is a number", valueHead(a3 + 1), Integer)
+
+const sample = x^2 + y * sin(t) + exp(a * b)
+let sampleOps = [tail(sample)]
+check("operator of a sum", head(sample), Add)
+check("operands of a sum", length(sampleOps), 3)
+check("operator of a power", head(x^2), Power)
+
+// A number or a symbol has no operands.
+function isLeaf(w) -> boolean {
+  match head(w) {
+    = Symbol | = Integer | = Rational | = Real => true
+    _ => false
+  }
+}
+
+// The free symbols and the number of nodes. A walk over the operands keeps a
+// list of the subexpressions still to visit.
+// workaround (CE-3798): the natural code is the recursion
+// `if head(u) === Symbol { [u] } else { flatten(map(w => symbolsOf(w), [tail(u)])) }`,
+// which stays unevaluated as `symbolsOf(x * y)`: a recursive function is not
+// applied to an argument that holds a free symbol.
+function symbolsOf(u) {
+  let todo = [u]
+  let found = []
+  while length(todo) > 0 {
+    let w = first(todo)
+    todo = rest(todo)
+    if head(w) === Symbol {
+      // A constant such as `e` has a numeric value; a free symbol has none.
+      let nm = String(w)
+      if not isTrue(N(w) is real) and not (nm in found) {
+        found = [...found, nm]
+      }
+    } else if not isLeaf(w) {
+      let ops = [tail(w)]
+      todo = [...todo, ...ops]
+    }
+  }
+  sort(found)
+}
+function nodeCount(u) -> integer {
+  let todo = [u]
+  let n = 0
+  while length(todo) > 0 {
+    let w = first(todo)
+    todo = rest(todo)
+    n = n + 1
+    if not isLeaf(w) {
+      let ops = [tail(w)]
+      todo = [...todo, ...ops]
+    }
+  }
+  n
+}
+// sympy: (x**2 + y*sin(t) + exp(a*b)).free_symbols; `e` is a constant.
+check("free symbols", symbolsOf(sample), ["a", "b", "t", "x", "y"])
+// Counted by hand: Add(Power(x, 2), Multiply(y, Sin(t)), Power(e, Multiply(a, b)))
+// has 4 operators and 9 leaves.
+check("node count", nodeCount(sample), 13)
+
+// Structural equality compares the trees, `==` compares the values
+// (relop.md, `isSame`; core.intro.md, "Comparing expressions").
+check(
+  "isSame as written",
+  [isSame(x + 1, x + 1), isSame(x + 1, 1 + x)],
+  [true, false],
+)
+check("=== after evaluation", x + 1 === 1 + x, true)
+
+// Map a function over the operands and rebuild the expression with the same
+// operator.
+// workaround (CE-3804): `map(f, [tail(e)])` written in one call with a variable
+// `e` passes the operands as one product to `f`; read the operands into a
+// local first.
+function mapOperands(f, e) {
+  let ops = [tail(e)]
+  apply(head(e), ...map(f, ops))
+}
+check(
+  "map over a sum",
+  mapOperands(w => 2 * w, x^2 + sin(y) + 3),
+  2x^2 + 2 * sin(y) + 6,
+)
+check("map over a product", mapOperands(w => w^2, x * sin(y)), x^2 * sin(y)^2)
+
+// A quotation keeps the expression as written until it is released.
+let quoted = Hold(2 + 3 * 4)
+// workaround (CE-3818): `head(quoted) == Hold` is false; `===` compares the
+// symbols.
+check("quotation operator", head(quoted) === Hold, true)
+check("release evaluates", ReleaseHold(quoted), 14)
+
+// ---------------------------------------------------------------------------
+// 2. A step-by-step differentiator
+// ---------------------------------------------------------------------------
+
+// The rules of differentiation as the cases of a `match` on a held
+// expression. Each step gives the derivative and the names of the rules it
+// used, in the order of a walk of the expression.
+// A step: the derivative `d` of one rule, named `name`, after the steps of
+// the operands it used.
+function step(d, name: string, ...inner) {
+  (d, [name, ...flatten(map(st => st[2], inner))])
+}
+// The function is a binder, as `D` is: the variable is a `bind` parameter.
+// workaround (CE-3810): the natural code keeps the trace in a global list
+// (`applied = [...applied, "sum"]` in each case, with the `scope` effect);
+// a `hold` function with a `bind` parameter and the `scope` effect gives the
+// error "Incompatible clause effects", so each step returns the trace.
+// workaround (CE-3798): the natural cases bind the parts, as in
+// `w^n if freeOf(n, v) => n * w^(n - 1) * deriv(w, v)`; a case entered again
+// inside itself (the power case for (x^2 + 1)^5) then stays an unevaluated
+// `Apply`. The cases below bind nothing, and read the operands with `tail`.
+hold function deriv(u, bind v) {
+  let e = u
+  let ops = [tail(e)]
+  match e {
+    = v => (1, ["identity"])
+    _ if freeOf(e, v) => (0, ["constant"])
+    _ + ..._ => {
+      let p = deriv(first(ops), v)
+      let r = deriv(apply(Add, ...rest(ops)), v)
+      step(p[1] + r[1], "sum", p, r)
+    }
+    -_ => {
+      let w = deriv(ops[1], v)
+      step(-w[1], "negation", w)
+    }
+    _ * ..._ if freeOf(first(ops), v) => {
+      let w = deriv(apply(Multiply, ...rest(ops)), v)
+      step(first(ops) * w[1], "constant multiple", w)
+    }
+    _ * ..._ => {
+      let (f, g) = (first(ops), apply(Multiply, ...rest(ops)))
+      let (df, dg) = (deriv(f, v), deriv(g, v))
+      step(df[1] * g + f * dg[1], "product", df, dg)
+    }
+    _ / _ => {
+      let (f, g) = (ops[1], ops[2])
+      let (df, dg) = (deriv(f, v), deriv(g, v))
+      step((df[1] * g - f * dg[1]) / g^2, "quotient", df, dg)
+    }
+    (= exponentialE)^_ => {
+      let w = deriv(ops[2], v)
+      step(e * w[1], "exp", w)
+    }
+    sqrt(_) => {
+      let w = deriv(ops[1], v)
+      step(w[1] / (2 * sqrt(ops[1])), "sqrt", w)
+    }
+    _^_ if freeOf(ops[2], v) => {
+      let (b, n) = (ops[1], ops[2])
+      let w = deriv(b, v)
+      step(n * b^(n - 1) * w[1], "power", w)
+    }
+    _^_ if freeOf(ops[1], v) => {
+      let w = deriv(ops[2], v)
+      step(ln(ops[1]) * e * w[1], "exponential", w)
+    }
+    // f^g = e^(g ln f), so (f^g)' = f^g (g' ln f + g f' / f).
+    _^_ => {
+      let (f, g) = (ops[1], ops[2])
+      let (df, dg) = (deriv(f, v), deriv(g, v))
+      step(e * (dg[1] * ln(f) + g * df[1] / f), "general power", df, dg)
+    }
+    // The chain rule for the elementary functions.
+    sin(_) => {
+      let w = deriv(ops[1], v)
+      step(cos(ops[1]) * w[1], "sin", w)
+    }
+    cos(_) => {
+      let w = deriv(ops[1], v)
+      step(-sin(ops[1]) * w[1], "cos", w)
+    }
+    tan(_) => {
+      let w = deriv(ops[1], v)
+      step(sec(ops[1])^2 * w[1], "tan", w)
+    }
+    ln(_) => {
+      let w = deriv(ops[1], v)
+      step(w[1] / ops[1], "ln", w)
+    }
+    arctan(_) => {
+      let w = deriv(ops[1], v)
+      step(w[1] / (1 + ops[1]^2), "arctan", w)
+    }
+    _ => (RuntimeError("no-rule"), ["none"])
+  }
+}
+
+// Each function with its derivative from sympy `diff`.
+let derivCases = [
+  (x^3 + 2x, 3x^2 + 2),
+  (sin(x^2) * exp(x), 2x * exp(x) * cos(x^2) + exp(x) * sin(x^2)),
+  (x / (1 + x^2), -2x^2 / (x^2 + 1)^2 + 1 / (x^2 + 1)),
+  (sqrt(1 + x^2), x / sqrt(x^2 + 1)),
+  (2^x, 2^x * ln(2)),
+  (x^x, x^x * (ln(x) + 1)),
+  (tan(3x), 3 * tan(3x)^2 + 3),
+  (ln(cos(x)), -sin(x) / cos(x)),
+  (arctan(x^2), 2x / (x^4 + 1)),
+  (exp(-x^2) * cos(x), -2x * exp(-x^2) * cos(x) - exp(-x^2) * sin(x)),
+  (sin(cos(x)), -sin(x) * cos(cos(x))),
+  ((x^2 + 1)^5, 10x * (x^2 + 1)^4),
+]
+// The derivative in x of a stored expression, with the trace.
+// workaround (CE-3812): the `x` in the value of a hold function with a `bind`
+// parameter prints as `x` but is not the caller's `x` (`deriv(x^3, x)[1] -
+// 3x^2` stays `-3x^2 + 3x^2`); a rule `x -> x` puts back the caller's `x`.
+function dx(f) {
+  let (d, rules) = deriv(f, x)
+  (replaceAll(evaluate(d), Rule(x, x)), rules)
+}
+let derivIndex = 0
+for (f, expected) in derivCases {
+  derivIndex = derivIndex + 1
+  let (d, _) = dx(f)
+  // Compared with sympy at two points, and with the library's `D` at a
+  // third point.
+  check(
+    "deriv {derivIndex} vs sympy",
+    agreeAt(d, expected, x, [0.37, 1.3]),
+    true,
+  )
+  check(
+    "deriv {derivIndex} vs D",
+    agreeAt(d, D(evaluate(f), x), x, [0.81]),
+    true,
+  )
+}
+// The values of sympy at x = 0.37 and 1.3.
+checkNear("x^x' at 0.37", at(dx(x^x)[1], x, 0.37), 0.003978604267940034)
+checkNear("tan(3x)' at 0.37", at(dx(tan(3x))[1], x, 0.37), 15.172675326905078)
+checkNear(
+  "(x^2+1)^5' at 1.3",
+  at(dx((x^2 + 1)^5)[1], x, 1.3),
+  680.69486173,
+  1e-7,
+)
+
+// Structural agreement after `simplify`.
+checkSame("polynomial structurally", dx(x^3 + 2x)[1], 3x^2 + 2)
+checkSame("chain rule structurally", dx(sin(x^2))[1], 2x * cos(x^2))
+checkSame(
+  "quotient structurally",
+  dx(x / (1 + x^2))[1],
+  (1 - x^2) / (1 + x^2)^2,
+)
+checkSame(
+  "against D structurally",
+  dx(exp(-x^2) * cos(x))[1],
+  D(exp(-x^2) * cos(x), x),
+)
+
+// The rules applied, read off the cases of `deriv` by hand: x^3 + 2x is a
+// sum of a power of the variable and a constant multiple of the variable.
+check("trace of x^3 + 2x", dx(x^3 + 2x)[2], [
+  "sum", "power", "identity", "constant multiple", "identity",
+])
+check("trace of sin(x^2)", dx(sin(x^2))[2], ["sin", "power", "identity"])
+check("trace of e^(3x)", dx(exp(3x))[2], [
+  "exp", "constant multiple", "identity",
+])
+check("trace of x^x", dx(x^x)[2], ["general power", "identity", "identity"])
+check("trace of e^(-x^2)", dx(exp(-x^2))[2], [
+  "exp", "negation", "power", "identity",
+])
+// The variable is bound by the call: another name works the same way (with
+// the rule of CE-3812 for `w`).
+let (dw, _) = deriv(w^3 + w, w)
+check("bind another variable", replaceAll(evaluate(dw), Rule(w, w)), 3w^2 + 1)
+check("a constant in another variable", dx(y^2 * sin(x))[1], y^2 * cos(x))
+
+// Higher derivatives by iterating the differentiator: d^4/dx^4 sin(x) = sin(x).
+let higher = sin(x)
+for _ in 1..4 { higher = dx(higher)[1] }
+check("fourth derivative of sin", higher, sin(x))
+
+// ---------------------------------------------------------------------------
+// 3. Rules applied to a fixed point
+// ---------------------------------------------------------------------------
+
+// Apply a list of rules, then expand, until nothing changes. The result and
+// the number of passes that changed the expression.
+function rewrite(e, rules) {
+  let current = e
+  let steps = 0
+  let changed = true
+  while changed {
+    let next = expand(replaceAll(evaluate(current), rules))
+    changed = not (next === current)
+    if changed {
+      steps = steps + 1
+      current = next
+    }
+  }
+  (current, steps)
+}
+
+// One rule with a named wildcard, and the same rule with a predicate.
+check(
+  "one rule",
+  replaceAll(sin(x + y) + sin(2z), Rule(sin(_u), cos(_u))),
+  cos(x + y) + cos(2z),
+)
+check(
+  "rule with a predicate",
+  replaceAll(sin(1) + sin(2) + sin(3), Rule(sin(_u), 0, u => u > 1)),
+  sin(1),
+)
+// A sequence wildcard captures several operands.
+check(
+  "sequence wildcard",
+  replaceAll(f(1, 2, 3), Rule(f(__args), g(__args))),
+  g(1, 2, 3),
+)
+// The power rule of calculus as a rule on monomials.
+check(
+  "power rule as a rule",
+  replaceAll(x^2 + x^5, Rule(x^_n, _n * x^(_n - 1))),
+  5x^4 + 2x,
+)
+// `replaceAll` matches the name of a variable as written: the expression in
+// a local is read with `evaluate` (evaluation.md, "Asking for a value
+// explicitly").
+let stored = x^2 + 1
+check("a name is matched as written", replaceAll(stored, Rule(x, 3)), stored)
+check("evaluate reads the value", replaceAll(evaluate(stored), Rule(x, 3)), 10)
+
+// cos^4 + sin^2 with cos^2 -> 1 - sin^2: one pass rewrites both powers of
+// cos (cos^4 = (cos^2)^2 is not matched, so the rule has the power 4 too),
+// and the second pass changes nothing.
+let (pyth, pythSteps) = rewrite(cos(x)^4 + sin(x)^2, [
+  Rule(cos(_u)^2, 1 - sin(_u)^2),
+  Rule(cos(_u)^4, (1 - sin(_u)^2)^2),
+])
+// cos^4 + sin^2 = 1 - sin^2 + sin^4 (expand (1 - s^2)^2 + s^2).
+check("fixed point value", pyth, 1 - sin(x)^2 + sin(x)^4)
+check("fixed point steps", pythSteps, 1)
+// The library's `fixedPoint` reaches the same expression.
+check(
+  "library fixedPoint",
+  fixedPoint(
+    e => expand(replaceAll(evaluate(e), Rule(cos(_u)^4, (1 - sin(_u)^2)^2))),
+    cos(x)^4,
+  ),
+  1 - 2 * sin(x)^2 + sin(x)^4,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Laplace transforms from a table of rules
+// ---------------------------------------------------------------------------
+
+// The table pairs a function of t with its transform in s. Each rule is
+// anchored on the inert operator `LT`, so that a rule matches the whole term
+// and not a part of it (without `LT`, the rule `t -> 1/s^2` would rewrite
+// the `t` inside `cos(t)`).
+let LT: (any) -> any
+const laplaceTable = [
+  Rule(LT(t), 1 / s^2),
+  Rule(LT(t^_n), _n! / s^(_n + 1), n => n is integer and n > 0),
+  Rule(LT(exp(t)), 1 / (s - 1)),
+  // workaround: `-t` is a negation, not a product, so `_k * t` does not
+  // match it.
+  Rule(LT(exp(-t)), 1 / (s + 1)),
+  Rule(LT(exp(_k * t)), 1 / (s - _k)),
+  Rule(LT(sin(t)), 1 / (s^2 + 1)),
+  Rule(LT(sin(_k * t)), _k / (s^2 + _k^2)),
+  Rule(LT(cos(t)), s / (s^2 + 1)),
+  Rule(LT(cos(_k * t)), s / (s^2 + _k^2)),
+]
+
+// The transform from the table, or `missing` when no rule matches.
+function lookup(g) {
+  // workaround: inside `replaceAll`, an escape in a quotation is not run
+  // before the match ("up to the next quotation", evaluation.md), so the
+  // quotation is built first.
+  let held = Hold(LT(evaluate(g)))
+  let r = replaceAll(evaluate(held), laplaceTable)
+  match r {
+    Hold(LT(_)) => missing
+    _ => ReleaseHold(r)
+  }
+}
+
+// Multiplication by t^n: L[t^n g] = (-1)^n d^n/ds^n L[g].
+function timesT(g) {
+  let F = lookup(g)
+  if not isMissing(F) {
+    F
+  } else {
+    match g {
+      (= t) * h => -D(evaluate(lookup(h)), s)
+      (= t)^n * h if n is integer =>
+        (-1)^n * D(evaluate(lookup(h)), [s, evaluate(n)])
+      _ => missing
+    }
+  }
+}
+
+// The shift theorem: L[e^(a t) g] = L[g](s - a).
+function shifted(g) {
+  match g {
+    (= exponentialE)^w * h if freeOf(w / t, t) =>
+      replaceAll(evaluate(timesT(h)), Rule(s, s - evaluate(w / t)))
+    _ => timesT(g)
+  }
+}
+
+// Linearity: each term of the expanded sum, with its factors that do not
+// depend on t taken out.
+function laplace(f) {
+  let e = expand(f)
+  let terms = if head(e) === Add { [tail(e)] } else { [e] }
+  let total = 0
+  for signed in terms {
+    // A negated term is -1 times the term.
+    let (k, term) = match signed {
+      -w => (-1, w)
+      _ => (1, signed)
+    }
+    let g = 1
+    let factors = if head(term) === Multiply { [tail(term)] } else { [term] }
+    for u in factors { if freeOf(u, t) { k = k * u } else { g = g * u } }
+    total = total + k * (1 / s if g === 1 else shifted(g))
+  }
+  total
+}
+
+// Each function with its transform from sympy `laplace_transform`.
+let laplaceCases = [
+  (1, 1 / s),
+  (t^3, 6 / s^4),
+  (exp(-2t), 1 / (s + 2)),
+  (sin(3t), 3 / (s^2 + 9)),
+  (cos(2t), s / (s^2 + 4)),
+  (exp(-t) * sin(2t), 2 / ((s + 1)^2 + 4)),
+  (t * exp(3t), 1 / (s - 3)^2),
+  (3 - 2t + 5 * exp(-4t), 2 * (4s^2 + 5s - 4) / (s^2 * (s + 4))),
+  (t * sin(t), 2s / (s^4 + 2s^2 + 1)),
+  (exp(2t) * cos(3t), (s - 2) / ((s - 2)^2 + 9)),
+]
+let lIndex = 0
+for (f, expected) in laplaceCases {
+  lIndex = lIndex + 1
+  checkSame("laplace {lIndex}", laplace(f), expected)
+}
+// t^2 cos(t): sympy gives 1/(s + i)^3 + 1/(s - i)^3 = 2s(s^2 - 3)/(s^2 + 1)^3.
+// workaround (CE-3820): `simplify` leaves the difference of the two forms of
+// this rational function as a sum of two fractions; `together` gives 0.
+// workaround: `together` holds its operand, and a call in it is combined as
+// it is written, so the transform is computed first.
+let tSquaredCos = laplace(t^2 * cos(t))
+check(
+  "laplace t^2 cos t",
+  together(tSquaredCos - 2s * (s^2 - 3) / (s^2 + 1)^3),
+  0,
+)
+check("constants are factored out", laplace(a * b * sin(t)), a * b / (s^2 + 1))
+
+// The definition, integral from 0 to infinity of f(t) e^(-s t), at s = 5
+// (mpmath quad in reference.py gives the same values as the closed forms).
+// workaround (CE-3806): `nIntegrate(evaluate(f * exp(-5t)), 0, Infinity)` gives
+// a wrong value (NaN or +oo); the integrand is stored in a local first.
+for (f, _) in [
+  laplaceCases[4],
+  laplaceCases[6],
+  laplaceCases[8],
+  laplaceCases[9],
+] {
+  let integrand = f * exp(-5t)
+  checkNear(
+    "definition at s = 5 for {f}",
+    nIntegrate(integrand, 0, Infinity),
+    at(laplace(f), s, 5),
+    1e-7,
+  )
+}
+
+// The inverse transform of a rational function: its partial fractions, each
+// one inverted by its form (a simple pole, a double pole, or an irreducible
+// quadratic, written as (A (s + alpha) + B) / ((s + alpha)^2 + beta^2)).
+function inverseTerm(term) {
+  let num = numerator(term)
+  let den = denominator(term)
+  match den {
+    w^2 if polynomialDegree(w, s) == 1 => match coefficientList(w, s) {
+      [w1, w0] => num / w1^2 * t * exp(-w0 / w1 * t)
+    }
+    _ => match coefficientList(den, s) {
+      [d1, d0] => num / d1 * exp(-d0 / d1 * t)
+      [d2, d1, d0] => {
+        let alpha = d1 / (2 * d2)
+        let beta = sqrt(d0 / d2 - alpha^2)
+        let A = coefficientList(num, s)[1] / d2 if polynomialDegree(num, s) == 1
+          else 0
+        let B = num / d2 - A * (s + alpha)
+        exp(-alpha * t) * (A * cos(beta * t) + B / beta * sin(beta * t))
+      }
+      _ => RuntimeError("no-inverse")
+    }
+  }
+}
+function inverseLaplace(F) {
+  let pf = partialFraction(F, s)
+  let terms = if head(pf) === Add { [tail(pf)] } else { [pf] }
+  let total = 0
+  for term in terms { total = total + inverseTerm(term) }
+  total
+}
+
+// Each transform with its inverse from sympy `inverse_laplace_transform`.
+let inverseCases = [
+  ((s + 3) / ((s + 1) * (s + 2)), 2 * exp(-t) - exp(-2t)),
+  (
+    (2s + 3) / ((s + 1) * (s^2 + 4)),
+    11 / 10 * sin(2t) - cos(2t) / 5 + exp(-t) / 5,
+  ),
+  (1 / ((s + 1)^2 * (s + 2)), (t - 1) * exp(-t) + exp(-2t)),
+  ((s^2 + 1) / (s * (s - 1) * (s + 3)), exp(t) / 2 - 1 / 3 + 5 / 6 * exp(-3t)),
+  ((s + 5) / (s^2 + 2s + 5), (2 * sin(2t) + cos(2t)) * exp(-t)),
+]
+let iIndex = 0
+for (F, expected) in inverseCases {
+  iIndex = iIndex + 1
+  checkSame("inverse {iIndex}", inverseLaplace(F), expected)
+  // The round trip through the table gives F back.
+  checkSame("round trip {iIndex}", laplace(inverseLaplace(F)), F)
+}
+// sympy: f(0.7) for the second inverse.
+checkNear(
+  "inverse 2 at 0.7",
+  at(inverseLaplace(inverseCases[2][1]), t, 0.7),
+  1.1493183351655399,
+)
+
+// The partial fractions themselves, from sympy `apart`.
+checkSame(
+  "partial fractions",
+  partialFraction((2s + 3) / ((s + 1) * (s^2 + 4)), s),
+  -(s - 11) / (5 * (s^2 + 4)) + 1 / (5 * (s + 1)),
+)
+check(
+  "apart is partialFraction",
+  apart((s + 3) / ((s + 1) * (s + 2)), s),
+  2 / (s + 1) - 1 / (s + 2),
+)
+
+// y'' + 2y' + 5y = 0 with y(0) = 1, y'(0) = 3. The transform of the equation
+// is s^2 Y - s - 3 + 2(s Y - 1) + 5 Y = 0, solved for Y, then inverted.
+let Y = solve(s^2 * YY - s - 3 + 2 * (s * YY - 1) + 5 * YY == 0, YY)[1]
+let yOfT = inverseLaplace(Y)
+// sympy dsolve: (2 sin(2t) + cos(2t)) e^(-t).
+checkSame("ODE by Laplace", yOfT, (2 * sin(2t) + cos(2t)) * exp(-t))
+check("ODE initial value", at(yOfT, t, 0), 1)
+checkNear(
+  "ODE residual",
+  at(D(evaluate(yOfT), t, t) + 2 * D(evaluate(yOfT), t) + 5 * yOfT, t, 0.9),
+  0,
+)
+
+// ---------------------------------------------------------------------------
+// 5. A trigonometric identity prover
+// ---------------------------------------------------------------------------
+
+// Our own rules: tan, sec, csc and cot in sines and cosines, the double
+// angle, and the Pythagorean identity for even and odd powers of cos.
+const toSinCos = [
+  Rule(tan(_u), sin(_u) / cos(_u)),
+  Rule(sec(_u), 1 / cos(_u)),
+  Rule(csc(_u), 1 / sin(_u)),
+  Rule(cot(_u), cos(_u) / sin(_u)),
+]
+const doubleAngle = [
+  Rule(sin(2 * _u), 2 * sin(_u) * cos(_u)),
+  Rule(cos(2 * _u), 1 - 2 * sin(_u)^2),
+]
+const pythagorean = [
+  Rule(
+    cos(_u)^_n,
+    (1 - sin(_u)^2)^(_n / 2),
+    (u, n) => n is integer and n >= 2 and n % 2 == 0,
+  ),
+  Rule(
+    cos(_u)^_n,
+    cos(_u) * (1 - sin(_u)^2)^((_n - 1) / 2),
+    (u, n) => n is integer and n >= 3 and n % 2 == 1,
+  ),
+]
+
+// The normal form of a difference: the rules above, `trigExpand` for sums
+// and multiples of angles, then the numerator over a common denominator.
+function trigNormal(d) {
+  let (a1, s1) = rewrite(d, toSinCos)
+  let (a2, s2) = rewrite(a1, doubleAngle)
+  let (a3, s3) = rewrite(expand(trigExpand(a2)), pythagorean)
+  let (a4, s4) = rewrite(expand(numerator(together(a3))), pythagorean)
+  (a4, s1 + s2 + s3 + s4)
+}
+
+// A difference that is 0 at five random points of the plane.
+function numericallyZero(d) -> boolean {
+  let pts =
+    withRandomSeed(7, map(_ => (random() * 3 - 1.5, random() * 3 - 1.5), 1..5))
+  all(
+    map(
+      p =>
+        abs(N(replaceAll(evaluate(d), [Rule(x, p[1]), Rule(y, p[2])]))) < 1e-9,
+      pts,
+    )
+  )
+}
+
+// How an identity is proved: by our rules, or, when they do not close it,
+// only numerically.
+function prove(lhs, rhs) {
+  let d = lhs - rhs
+  if isTrue(trigNormal(d)[1] == 0) {
+    "rules"
+  } else if numericallyZero(d) {
+    "numeric"
+  } else {
+    "false"
+  }
+}
+
+// Each identity is true (sympy `trigsimp` of the difference is 0, and its
+// value at (0.4, 1.1) is 0 to 1e-15), except the last one, whose difference
+// is -0.2831 at (0.4, 1.1).
+let identities = [
+  (sin(2x), 2 * sin(x) * cos(x)),
+  (cos(2x), 1 - 2 * sin(x)^2),
+  (tan(x) * cos(x), sin(x)),
+  (sin(x)^4 - cos(x)^4, sin(x)^2 - cos(x)^2),
+  (sin(3x), 3 * sin(x) - 4 * sin(x)^3),
+  (cos(x + y) * cos(x - y), cos(x)^2 - sin(y)^2),
+  ((1 - cos(2x)) / sin(2x), tan(x)),
+  (sin(x) + sin(y), 2 * sin((x + y) / 2) * cos((x - y) / 2)),
+  (1 / (1 + sin(x)) + 1 / (1 - sin(x)), 2 * sec(x)^2),
+  (cos(x)^6 + sin(x)^6, 1 - 3 * sin(x)^2 * cos(x)^2),
+  (sin(x)^2 * cos(x)^2, (1 - cos(4x)) / 8),
+  (cos(x)^3, (3 * cos(x) + cos(3x)) / 4),
+  (sin(x + y), sin(x) + sin(y)),
+]
+// The rules close every true identity but the sum-to-product formula: no
+// rule relates sin(x) to the half angle x/2. That one is checked
+// numerically, and the false identity fails both.
+check("verdicts", map(p => prove(p[1], p[2]), identities), [
+  "rules", "rules", "rules", "rules", "rules", "rules", "rules", "numeric",
+  "rules", "rules", "rules", "rules", "false",
+])
+// `trigReduce` turns the product of the sum-to-product formula back into a
+// sum (its purpose, trigonometry.md), which closes it.
+check(
+  "trigReduce closes sum to product",
+  trigReduce(identities[8][1] - identities[8][2]),
+  0,
+)
+// Documented examples (trigonometry.intro.md).
+check("simplify Pythagorean", simplify(sin(x)^2 + cos(x)^2), 1)
+check("simplify 1 + tan^2", simplify(1 + tan(x)^2), sec(x)^2)
+check("trigReduce sin^2", trigReduce(sin(x)^2), 1 / 2 - cos(2x) / 2)
+// sympy expand_trig: sin(3x) = 3 sin x - 4 sin^3 x.
+checkSame("trigExpand sin(3x)", trigExpand(sin(3x)), 3 * sin(x) - 4 * sin(x)^3)
+// The rules on tan(x) cos(x) - sin(x): one pass of `toSinCos`, nothing else.
+check("steps for tan(x) cos(x)", trigNormal(tan(x) * cos(x) - sin(x))[2], 1)
+
+// ---------------------------------------------------------------------------
+// 6. A normal form for the boolean ring
+// ---------------------------------------------------------------------------
+
+// Boolean algebra as a ring with two elements: `+` is xor and `*` is and.
+// The other connectives are polynomials, and a formula has one normal form:
+// a sum of distinct products of distinct variables (the algebraic normal
+// form). The rules are x^n = x (and is idempotent) and 2 = 0 (xor of a
+// value with itself).
+bnot(p) = 1 + p
+bor(p, q) = p + q + p * q
+bimp(p, q) = 1 + p + p * q
+
+const idempotent = [Rule(_v^_n, _v, (v, n) => n is integer and n >= 2)]
+
+// workaround (CE-3808): the natural rule is
+// `Rule(_k * __m, Mod(_k, 2) * Multiply(__m), (k, m) => k is integer)`, but
+// the matcher binds `_k` to the last factor of `3 b c` and does not try the
+// others when the predicate refuses it. A `match` on each term tries them.
+function reduceCoefficient(term) {
+  match term {
+    k: integer => k % 2
+    k * ...m if k is integer => k % 2 * m
+    _ => term
+  }
+}
+function charTwo(e) {
+  let terms = if head(e) === Add { [tail(e)] } else { [e] }
+  sum(map(reduceCoefficient, terms))
+}
+
+function booleanNormal(e) {
+  let current = expand(e)
+  let steps = 0
+  let changed = true
+  while changed {
+    let next = charTwo(expand(replaceAll(evaluate(current), idempotent)))
+    changed = not (next === current)
+    if changed {
+      steps = steps + 1
+      current = next
+    }
+  }
+  (current, steps)
+}
+
+// The normal forms of reference.py: sympy `expand`, then x^k -> x and the
+// coefficients mod 2.
+check("absorption", booleanNormal(a * bor(a, b))[1], a)
+check("xor cancels", booleanNormal(a + b + a)[1], b)
+check("excluded middle", booleanNormal(bor(a, bnot(a)))[1], 1)
+check(
+  "De Morgan",
+  booleanNormal(bnot(bor(a, b)))[1] === booleanNormal(bnot(a) * bnot(b))[1],
+  true,
+)
+check(
+  "De Morgan normal form",
+  booleanNormal(bnot(bor(a, b)))[1],
+  a * b + a + b + 1,
+)
+check(
+  "distribution",
+  booleanNormal(a * bor(b, c))[1] === booleanNormal(bor(a * b, a * c))[1],
+  true,
+)
+check(
+  "majority",
+  booleanNormal(bor(bor(a * b, b * c), a * c))[1],
+  a * b + a * c + b * c,
+)
+check(
+  "implication chain",
+  booleanNormal(bimp(a, b) * bimp(b, c))[1],
+  a * b + a + b * c + b + 1,
+)
+check(
+  "consensus theorem",
+  booleanNormal(bor(bor(a * b, bnot(a) * c), b * c))[1]
+    === booleanNormal(bor(a * b, bnot(a) * c))[1],
+  true,
+)
+// One pass reaches the normal form: after x^n -> x and the collection of
+// like terms, reducing the coefficients creates no new power. The second
+// pass only confirms it. An expression already in normal form takes none.
+check("steps of absorption", booleanNormal(a * bor(a, b))[2], 1)
+check("steps of a normal form", booleanNormal(a * b + c)[2], 0)
+
+// The normal form of the majority function agrees with the language's own
+// boolean operators on the 8 rows of its truth table.
+let majority = booleanNormal(bor(bor(a * b, b * c), a * c))[1]
+let rows = []
+for p in [false, true] {
+  for q in [false, true] {
+    for r in [false, true] {
+      let bit = v => 1 if v else 0
+      let ring = replaceAll(evaluate(majority), [
+        Rule(a, bit(p)),
+        Rule(b, bit(q)),
+        Rule(c, bit(r)),
+      ])
+      let logic = (p and q) or (q and r) or (p and r)
+      rows = [...rows, ring % 2 == bit(logic)]
+    }
+  }
+}
+check("majority truth table", all(rows), true)
+check("majority row count", length(rows), 8)
+
+// ---------------------------------------------------------------------------
+// 7. Rational functions
+// ---------------------------------------------------------------------------
+
+// Each result is compared with sympy, structurally after `simplify` and at
+// two points.
+let rationalCases = [
+  ("together 1", together(1 / x + 1 / (x + 1)), (2x + 1) / (x * (x + 1))),
+  ("together 2", together(1 / (x - 1) - 1 / (x + 1)), 2 / ((x - 1) * (x + 1))),
+  ("cancel", cancel((x^3 - 1) / (x^2 - 1), x), (x^2 + x + 1) / (x + 1)),
+  ("apart 1", apart((x^3 + 1) / (x^2 - 1), x), x + 1 / (x - 1)),
+  (
+    "apart 2",
+    apart((5x + 1) / ((x - 1) * (x + 2)^2), x),
+    -2 / (3 * (x + 2)) + 3 / (x + 2)^2 + 2 / (3 * (x - 1)),
+  ),
+  ("factor 1", factor(x^4 - 5x^2 + 4), (x - 2) * (x - 1) * (x + 1) * (x + 2)),
+  (
+    "factor 2",
+    factor(x^6 - 1, x),
+    (x - 1) * (x + 1) * (x^2 - x + 1) * (x^2 + x + 1),
+  ),
+  ("expand", expand((x + 2)^3 * (x - 1)), x^4 + 5x^3 + 6x^2 - 4x - 8),
+]
+for (name, actual, expected) in rationalCases {
+  checkSame(name, actual, expected)
+  check("{name} at points", agreeAt(actual, expected, x, [0.3, 2.7]), true)
+}
+// The forms, not only the values: `together` gives one fraction, `factor` a
+// product, `expand` a sum.
+// workaround: `head` reads its argument as written, so `head(evaluate(e))`
+// is `Evaluate`; the value is read into a local first.
+let forms = map(c => c[2], rationalCases)
+let (r1, r7, r8) = (forms[1], forms[7], forms[8])
+check("together is a quotient", head(r1), Divide)
+check("factor is a product", head(r7), Multiply)
+check("expand is a sum", head(r8), Add)
+check("coefficients", coefficientList(expand((x + 2)^3 * (x - 1)), x), [
+  1, 5, 6, -4, -8,
+])
+// sympy: factor(x**3 + 2*x**2*y + x*y**2) = x (x + y)^2.
+checkSame(
+  "factor in two variables",
+  factor(x^3 + 2x^2 * y + x * y^2),
+  x * (x + y)^2,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Assumptions
+// ---------------------------------------------------------------------------
+
+// sqrt(p^2) is |p| for a real p; it is p once p is known to be positive
+// (core.md, `simplify`: `simplify(sqrt(x^2), x > 0)` is `x`). The second
+// argument of `simplify` holds for that call only.
+check("sqrt of a square", simplify(sqrt(p^2)), abs(p))
+check("with a local assumption", simplify(sqrt(p^2), p > 0), p)
+check("the local assumption is gone", simplify(sqrt(p^2)), abs(p))
+// `assume` reports its outcome (core.intro.md, "Declaring, assigning and
+// assuming").
+check(
+  "assume outcomes",
+  [assume(p > 0), assume(p > -1), assume(p < 0), assume(42)],
+  ["ok", "tautology", "contradiction", "not-a-predicate"],
+)
+check("sqrt under assume", simplify(sqrt(p^2)), p)
+check("abs under assume", abs(p), p)
+// An assumption made in a function holds while the function runs, and is
+// removed when it returns: the documentation names no function that removes
+// an assumption.
+function positiveSqrt() scope {
+  assume(q > 0)
+  simplify(sqrt(q^2))
+}
+check("assumption in a function", positiveSqrt(), q)
+check("assumption removed after it", simplify(sqrt(q^2)), abs(q))
+// A real symbol: exp and ln are inverse on the real line.
+check("real assumption", assume(r in real), "ok")
+check("ln of exp of a real", simplify(ln(exp(r))), r)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "144 passed, 0 failed"

@@ -26,13 +26,17 @@ results of the first run are in
   is for what the library does not have, such as `add32`, the sum modulo 2^32.
 - A program is in the style of `epsil fix`:
   `npx tsx src/cli/epsil.ts fix --write <file>`.
+- A program made of several files is a folder: `main.epsil` and the modules it
+  imports, next to it. `main.epsil` holds the checks and the final string, and
+  the size of the program is the size of its files together.
+  `benchmarks/epsil-applications.mts` measures the one-file programs only.
 
 ## Running
 
 One program:
-`npx tsx src/cli/epsil.ts --time-limit 0 test/epsil/applications/<name>.epsil`.
-`monkey-interpreter`, `ode-solvers` and `polynomial-algebra` can take more than
-the default time limit of 10 seconds.
+`npx tsx src/cli/epsil.ts --time-limit 0 test/epsil/applications/<name>.epsil`
+(`<name>/main.epsil` for a folder). `monkey-interpreter`, `ode-solvers` and
+`polynomial-algebra` can take more than the default time limit of 10 seconds.
 
 All of them, in the nightly run:
 `CE_NIGHTLY=1 npx jest --config ./config/jest.config.cjs -w 2 -- test/compute-engine/nightly/epsil-applications.test.ts`.

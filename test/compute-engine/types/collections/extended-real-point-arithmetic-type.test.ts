@@ -9,6 +9,7 @@
  * `tuple<real | signed_infinity | nan, …>` could not be assigned them.
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
 
 const E = 'real | signed_infinity | nan';
 const ET = 'nan | real | signed_infinity';
@@ -241,5 +242,54 @@ describe('NESTED POINT LIST SUM', () => {
     ce.assign('A', ce.box(['List', ['Tuple', ['Tuple', 'ImaginaryUnit', 'ImaginaryUnit'], 1]]));
     ce.assign('B', ce.box(['List', ['Tuple', ['Tuple', ['Negate', 'ImaginaryUnit'], ['Negate', 'ImaginaryUnit']], 2]]));
     expect(e.evaluate().type.matches(e.type)).toBe(true);
+  });
+});
+
+// Each arm of `real | signed_infinity | nan` over a divisor that may be
+// infinite gives `number`. The cell type repeated it
+// (`list<number | number | number | number^2>`), and the compiler did not read
+// that type as a scalar.
+describe('A LIST OF EXTENDED REALS OVER AN EXTENDED REAL (CE-3758)', () => {
+  test.each<[string, string]>([
+    ['\\frac{[a,b]}{b}', 'vector<2>'],
+    ['\\frac{[[a,b],[b,a]]}{b}', 'matrix<2x2>'],
+  ])('%s', (latex, type) => {
+    expect(engine().parse(latex).type.toString()).toBe(type);
+  });
+
+  test('the number arms beside a point arm are reduced', () => {
+    const ce = engine();
+    ce.declare('U', `list<tuple<${E}, ${E}> | ${E}>`);
+    expect(ce.parse('\\frac{U}{b}').type.toString()).toBe(
+      'list<number | tuple<number, number>>'
+    );
+  });
+
+  describe.each([E, `broadcastable<${E}>`])('parameters of type %s', (t) => {
+    const call = () => {
+      const ce = new ComputeEngine();
+      for (const name of ['x', 'y', 'u']) ce.declare(name, 'real');
+      ce.assign(
+        'F',
+        ce.expr([
+          'Function',
+          ce.parse('\\frac{[-y,x]}{xx+yy}').json,
+          ['Typed', 'x', `'${t}'`],
+          ['Typed', 'y', `'${t}'`],
+        ])
+      );
+      return ce.expr(['At', ['F', 'u', 2], 1]);
+    };
+
+    test.each(['javascript', 'interval-js', 'glsl'])('%s compiles', (to) => {
+      expect(compile(call(), { to, fallback: false }).success).toBe(true);
+    });
+
+    test('javascript gives the value of the interpreter', () => {
+      const e = call();
+      const run = compile(e, { to: 'javascript', fallback: false }).run!;
+      for (const u of [-3, 0, 1.5])
+        expect(run({ u })).toBeCloseTo(e.subs({ u }).N().re, 12);
+    });
   });
 });

@@ -10,8 +10,8 @@
  * (`text.in`), a literal by the engine, a result here. So the helpers read
  * their operands as they are, except the elements of an input list of
  * strings, which the entry passes as the host gave them: each read of an
- * element (`tel`, `tat`), `tjoinl` and `tord` condition them (CE-1556,
- * CE-1574).
+ * element (`tel`, `tat`), `tjoinl`, `tindex` and `tord` condition them
+ * (CE-1556, CE-1574).
  *
  * An operand that the interpreter answers with an error value (a negative
  * or too large count, an empty pad or target) throws a `RangeError` that
@@ -216,6 +216,12 @@ export const TEXT_HELPERS = {
   /** The order of two strings: by UTF-16 code units, the interpreter's `<`
    *  of two strings (`cmp()` of `boxed-expression/compare.ts`; CE-1574). */
   cmpu: (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0),
+  /** First one-based match, or zero. Condition only the prefix read. */
+  tindex: (l: readonly string[], needle: string): number => {
+    for (let i = 0; i < l.length; i++)
+      if (textElement(l, i) === needle) return i + 1;
+    return 0;
+  },
   /** `Sort` of a list of strings, or of characters (`points`): the indices
    *  from 0 of the elements, each conditioned, in the order of `cmpu`, or of
    *  `cmpc`; stable, as the interpreter's sort (CE-1574). */

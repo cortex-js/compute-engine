@@ -1,0 +1,1243 @@
+// Combinatorics and integer sequences
+//
+// Counting problems and integer sequences, each answer obtained in three ways
+// that must agree: by enumerating the objects, by a closed form or a library
+// function, and by a recurrence. Permutations by fixed points, cycles,
+// descents and involutions; ranking and unranking of permutations and
+// combinations; subsets, compositions and integer partitions (Euler's
+// pentagonal recurrence, generating functions as truncated coefficient
+// lists, coin change); set partitions, Bell and Stirling numbers and
+// surjections; Dyck words and Catalan numbers; necklaces by Burnside's lemma;
+// Gray codes; linear recurrences solved with `rSolve`; Bernoulli numbers by
+// their recurrence in exact rationals; lazy infinite sequences (Collatz,
+// primes of a form, first terms with a property); symbolic sums in closed
+// form.
+//
+// Inspiration: Knuth, "The Art of Computer Programming" vol. 4A (generating
+// permutations, combinations, partitions and Gray codes), Stanley,
+// "Enumerative Combinatorics" vol. 1, and Graham-Knuth-Patashnik, "Concrete
+// Mathematics". Expected values come from a separate Python script
+// (`itertools`, `sympy.functions.combinatorial`, `sympy.ntheory`,
+// `sympy.rsolve`, `sympy.summation`) or from the OEIS terms named next to the
+// check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Permutations by a statistic
+// ---------------------------------------------------------------------------
+
+// The number of fixed points, cycles, descents of a permutation of 1..n,
+// given as the list of its images.
+function fixedPoints(p: list<integer>) -> integer {
+  countIf(1..length(p), i => p[i] == i)
+}
+
+function cycleCount(p: list<integer>) -> integer {
+  let seen = arrayFrom(repeat(false, length(p)), "boolean")
+  let cycles = 0
+  for i in 1..length(p) {
+    if not seen[i] {
+      cycles += 1
+      let j = i
+      while not seen[j] {
+        seen[j] = true
+        j = p[j]
+      }
+    }
+  }
+  cycles
+}
+
+function descents(p: list<integer>) -> integer {
+  countIf(1..(length(p) - 1), i => p[i] > p[i + 1])
+}
+
+function isInvolution(p: list<integer>) -> boolean {
+  all(1..length(p), i => p[p[i]] == i)
+}
+
+let perms6 = permutations(6)
+
+// Derangements: by enumeration, by the library, and by the recurrence
+// D(n) = (n - 1) (D(n - 1) + D(n - 2)), written as clauses.
+derangements(0) = 1
+derangements(1) = 0
+derangements(n: integer) = (n - 1) * (derangements(n - 1) + derangements(n - 2))
+
+// Python itertools.permutations of 1..6, counting fixed-point-free ones: 265.
+check(
+  "derangements by enumeration",
+  countIf(perms6, p => fixedPoints(p) == 0),
+  265,
+)
+check("subfactorial(6)", subfactorial(6), 265)
+// OEIS A000166: 1, 0, 1, 2, 9, 44, 265, 1854, 14833, 133496, 1334961, ...
+check("derangements by recurrence", map(derangements, 0..12), [
+  1, 0, 1, 2, 9, 44, 265, 1854, 14833, 133496, 1334961, 14684570, 176214841,
+])
+check("subfactorial 0..12", map(subfactorial, 0..12), map(derangements, 0..12))
+// sympy subfactorial(20); also round(20!/e).
+check("subfactorial(20)", subfactorial(20), 895014631192902121)
+check("subfactorial(20) = round(20!/e)", round(20! / e), subfactorial(20))
+
+// Permutations by number of cycles: the unsigned Stirling numbers of the
+// first kind. Python: [120, 274, 225, 85, 15, 1] for n = 6.
+// `tally` lists the values in the order of their first occurrence (the
+// identity, with 6 cycles, comes first), so the pairs are sorted by value.
+let (cycleValues, cycleTally) = tally(map(cycleCount, perms6))
+let cycleCounts = sort(zip(cycleValues, cycleTally), by(_[1]))[.., 2]
+check("cycle counts of 6-permutations", cycleCounts, [120, 274, 225, 85, 15, 1])
+check("cycle values", sort(cycleValues), [1, 2, 3, 4, 5, 6])
+check("|stirlingS1(6, k)|", [abs(stirlingS1(6, k)) for k in 1..6], cycleCounts)
+// The unsigned numbers satisfy c(n, k) = c(n - 1, k - 1) + (n - 1) c(n - 1, k).
+// Row n of the triangle, c(n, 0..n), the k-th entry at position k + 1.
+function cycleRow(n: integer) -> list {
+  let row = [1]
+  for m in 1..n {
+    // `at(row, k, 0)`-style reads: the entries outside 0..m-1 are 0.
+    row = [
+      (row[k] if k >= 1 else 0) + (m - 1) * (row[k + 1] if k < m else 0)
+      for k in 0..m
+    ]
+  }
+  row
+}
+check("unsigned Stirling recurrence", drop(cycleRow(6), 1), cycleCounts)
+
+// Permutations by number of descents: the Eulerian numbers. The library's
+// `eulerian(n, m)` counts ascents, the same distribution by symmetry
+// (reversal). Python: [1, 57, 302, 302, 57, 1].
+let descentGroups = groupBy(perms6, descents)
+let byDescents = [length(descentGroups["{k}"]) for k in 0..5]
+check("descent distribution", byDescents, [1, 57, 302, 302, 57, 1])
+check("eulerian(6, k)", [eulerian(6, k) for k in 0..5], byDescents)
+// Explicit formula A(n, m) = sum_{j=0}^{m+1} (-1)^j C(n+1, j) (m+1-j)^n.
+check(
+  "Eulerian by inclusion-exclusion",
+  [
+    sum([(-1)^j * binomial(7, j) * (m + 1 - j)^6 for j in 0..(m + 1)])
+    for m in 0..5
+  ],
+  byDescents,
+)
+// Worpitzky: the row sums to n!.
+check("Eulerian row sum", sum(byDescents), 6!)
+
+// Involutions: I(n) = I(n - 1) + (n - 1) I(n - 2), OEIS A000085:
+// 1, 1, 2, 4, 10, 26, 76, 232, 764, 2620, 9496.
+involutions(0) = 1
+involutions(1) = 1
+involutions(n: integer) = involutions(n - 1) + (n - 1) * involutions(n - 2)
+check(
+  "involutions by enumeration",
+  [countIf(permutations(n), isInvolution) for n in 1..6],
+  [1, 2, 4, 10, 26, 76],
+)
+check("involutions by recurrence", map(involutions, 0..10), [
+  1, 1, 2, 4, 10, 26, 76, 232, 764, 2620, 9496,
+])
+// Closed form: sum over k of n! / ((n - 2k)! 2^k k!), the number of k
+// disjoint transpositions.
+check(
+  "involutions closed form",
+  [
+    sum([n! / ((n - 2 * k)! * 2^k * k!) for k in 0..floor(n / 2)])
+    for n in 0..10
+  ],
+  map(involutions, 0..10),
+)
+
+// ---------------------------------------------------------------------------
+// 2. Lexicographic order: successor, rank and unrank
+// ---------------------------------------------------------------------------
+
+// Knuth's Algorithm L: the next permutation in lexicographic order, or the
+// empty list after the last one.
+function nextPermutation(p: list<integer>) -> list {
+  let a = p
+  let n = length(a)
+  let j = n - 1
+  while j >= 1 and a[j] >= a[j + 1] { j -= 1 }
+  if j == 0 {
+    []
+  } else {
+    let l = n
+    while a[j] >= a[l] { l -= 1 }
+    let t = a[j]
+    a[j] = a[l]
+    a[l] = t
+    [...take(a, j), ...reverse(drop(a, j))]
+  }
+}
+
+// The 1-based rank of a permutation by its Lehmer code: digit i counts the
+// later elements smaller than p[i], with weight (n - i)!.
+function permutationRank(p: list<integer>) -> integer {
+  let n = length(p)
+  1 + sum([countIf(drop(p, i), x => x < p[i]) * (n - i)! for i in 1..n])
+}
+
+// The inverse: read the factorial digits of rank - 1 and pick from the
+// remaining elements.
+function permutationUnrank(n: integer, rank: integer) -> list {
+  let r = rank - 1
+  let pool = listFrom(1..n)
+  let out = []
+  for i in 1..n {
+    let f = (n - i)!
+    let d = floor(r / f)
+    r = r % f
+    out = [...out, pool[d + 1]]
+    pool = deleteAt(pool, d + 1)
+  }
+  out
+}
+
+// Successors from the identity visit `permutations(5)` in order.
+let walk = [[1, 2, 3, 4, 5]]
+let cursor = nextPermutation([1, 2, 3, 4, 5])
+while cursor != [] {
+  walk = [...walk, cursor]
+  cursor = nextPermutation(cursor)
+}
+let perms5 = permutations(5)
+check("successor walk length", length(walk), 5!)
+check("successor walk = permutations(5)", walk, listFrom(perms5))
+// Python: sorted(permutations(1..5)) after (1,5,4,3,2) comes (2,1,3,4,5).
+check("next of [1,5,4,3,2]", nextPermutation([1, 5, 4, 3, 2]), [2, 1, 3, 4, 5])
+// Python: list(permutations(1..5)).index((3,1,4,2,5)) + 1 = 51, and the
+// 100th permutation is (5, 1, 3, 4, 2).
+check("rank of [3,1,4,2,5]", permutationRank([3, 1, 4, 2, 5]), 51)
+check("unrank 100", permutationUnrank(5, 100), [5, 1, 3, 4, 2])
+check(
+  "rank o unrank = id",
+  all(1..120, r => permutationRank(permutationUnrank(5, r)) == r),
+  true,
+)
+check(
+  "rank of the k-th permutation",
+  [permutationRank(perms5[k]) for k in [1, 17, 64, 120]],
+  [1, 17, 64, 120],
+)
+
+// Combinations in lexicographic order, ranked through the combinatorial
+// number system: the combinations before c (1-based, from 1..n) are counted
+// position by position.
+function combinationRank(c: list<integer>, n: integer) -> integer {
+  let k = length(c)
+  let r = 1
+  let prev = 0
+  for i in 1..k {
+    for v in (prev + 1)..(c[i] - 1) { r += binomial(n - v, k - i) }
+    prev = c[i]
+  }
+  r
+}
+
+function combinationUnrank(n: integer, k: integer, rank: integer) -> list {
+  let r = rank - 1
+  let out = []
+  let v = 1
+  for i in 1..k {
+    // Skip the blocks of combinations that start with a smaller value.
+    while r >= binomial(n - v, k - i) {
+      r -= binomial(n - v, k - i)
+      v += 1
+    }
+    out = [...out, v]
+    v += 1
+  }
+  out
+}
+
+let comb83 = combinations(1..8, 3)
+check("combinations(8, 3) count", length(comb83), binomial(8, 3))
+// Python: list(combinations(1..8, 3)).index((2,5,7)) + 1 = 32, and the 40th
+// is (3, 4, 8).
+check("rank of [2,5,7]", combinationRank([2, 5, 7], 8), 32)
+check("unrank 40", combinationUnrank(8, 3, 40), [3, 4, 8])
+check(
+  "ranks follow combinations()",
+  [combinationRank(c, 8) for c in comb83],
+  listFrom(1..56),
+)
+check(
+  "unrank every rank",
+  [combinationUnrank(8, 3, r) for r in 1..56],
+  listFrom(comb83),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Subsets, compositions and integer partitions
+// ---------------------------------------------------------------------------
+
+// k-subsets of a 7-set, grouped by size: the row of Pascal's triangle.
+let subsets7 = listFrom(powerSet(setFrom(1..7)))
+check("power set size", length(subsets7), 2^7)
+let bySize = groupBy(subsets7, count)
+check(
+  "subsets by size",
+  [length(bySize["{k}"]) for k in 0..7],
+  [binomial(7, k) for k in 0..7],
+)
+check(
+  "combinations match choose",
+  [length(combinations(1..7, k)) for k in 0..7],
+  [choose(7, k) for k in 0..7],
+)
+// Pascal's rule as a running computation: each row from the previous one.
+let pascal = take(
+  iterate(
+    row => [1, ...[row[i] + row[i + 1] for i in 1..(length(row) - 1)], 1],
+    [1],
+  ),
+  7,
+)
+check("Pascal row 7 by iteration", pascal[7], [binomial(7, k) for k in 0..7])
+
+// Compositions of n (ordered sums of positive parts), generated by the
+// first part. There are 2^(n-1), and C(n-1, k-1) with k parts.
+function compositions(n: integer) -> list {
+  if n == 0 {
+    [[]]
+  } else {
+    [[first, ...rest] for first in 1..n, rest in compositions(n - first)]
+  }
+}
+let comps6 = compositions(6)
+check("compositions of 6", length(comps6), 2^5)
+check(
+  "compositions of 6 into 3 parts",
+  countIf(comps6, c => length(c) == 3),
+  binomial(5, 2),
+)
+// The same count from the Cartesian product of three part sizes; Python
+// itertools.product gives 10.
+check(
+  "3-part compositions by product",
+  countIf(
+    listFrom(cartesianProduct(setFrom(1..6), setFrom(1..6), setFrom(1..6))),
+    t => t[1] + t[2] + t[3] == 6,
+  ),
+  10,
+)
+
+// Integer partitions. The library enumerates them; `partitionsP` counts
+// them. OEIS A000041: p(0..20).
+let pTable = [
+  1, 1, 2, 3, 5, 7, 11, 15, 22, 30, 42, 56, 77, 101, 135, 176, 231, 297, 385,
+  490, 627,
+]
+check(
+  "count(integerPartitions(n))",
+  [count(integerPartitions(n)) for n in 0..20],
+  pTable,
+)
+check("partitionsP 0..20", map(partitionsP, 0..20), pTable)
+
+// Euler's pentagonal number theorem: p(n) = sum over k != 0 of
+// (-1)^(k+1) p(n - k(3k-1)/2), with a list as the table of earlier values.
+function partitionsUpTo(n: integer) -> list {
+  let p = [1]
+  for m in 1..n {
+    let total = 0
+    let k = 1
+    while k * (3 * k - 1) / 2 <= m {
+      let sign = 1 if k % 2 == 1 else -1
+      total += sign * p[m - k * (3 * k - 1) / 2 + 1]
+      if k * (3 * k + 1) / 2 <= m {
+        total += sign * p[m - k * (3 * k + 1) / 2 + 1]
+      }
+      k += 1
+    }
+    p = [...p, total]
+  }
+  p
+}
+let pentagonal = partitionsUpTo(200)
+check("pentagonal recurrence 0..20", take(pentagonal, 21), pTable)
+// sympy npartitions(100) and npartitions(200) (Hardy-Ramanujan-Rademacher).
+check("p(100)", pentagonal[101], 190569292)
+check("p(200)", pentagonal[201], 3972999029388)
+check("partitionsP(200)", partitionsP(200), 3972999029388)
+// The divisor-sum recurrence n p(n) = sum_{k=1}^{n} sigma(k) p(n - k).
+check(
+  "sigma recurrence",
+  all(
+    1..40,
+    n => n * pentagonal[n + 1]
+      == sum([divisorSigma(1, k) * pentagonal[n - k + 1] for k in 1..n]),
+  ),
+  true,
+)
+
+// Distinct parts and odd parts (Euler): both counts are q(n).
+let parts20 = integerPartitions(20)
+let distinct20 = countIf(parts20, p => length(unique(p)) == length(p))
+let odd20 = countIf(parts20, p => all(p, x => x % 2 == 1))
+// OEIS A000009: q(20) = 64, q(30) = 296.
+check("distinct parts of 20", distinct20, 64)
+check("odd parts of 20", odd20, distinct20)
+check("partitionsQ", [partitionsQ(20), partitionsQ(30)], [64, 296])
+// Partitions into exactly 3 parts, from the library's part-count option.
+check(
+  "partitions of 12 into 3 parts",
+  count(integerPartitions(12, [3])),
+  countIf(integerPartitions(12), p => length(p) == 3),
+)
+
+// Partitions of n into parts of size at most k, p(n, k) = p(n, k - 1) +
+// p(n - k, k): a clause for n = 0 and guards for the other edge cases. By
+// conjugation of the Young diagram it also counts the partitions with at most
+// k parts, the library's `integerPartitions(n, k)`.
+partsAtMost(0, k: integer) = 1
+function partsAtMost(n: integer, k: integer) -> integer {
+  match k {
+    _ if n < 0 or k == 0 => 0
+    _ if k > n => partsAtMost(n, n)
+    _ => partsAtMost(n, k - 1) + partsAtMost(n - k, k)
+  }
+}
+check(
+  "parts at most k = at most k parts",
+  [partsAtMost(12, k) for k in 1..12],
+  [count(integerPartitions(12, k)) for k in 1..12],
+)
+check(
+  "partsAtMost(n, n) = p(n)",
+  [partsAtMost(m, m) for m in 0..12],
+  take(pTable, 13),
+)
+
+// ---------------------------------------------------------------------------
+// 4. Set partitions, Bell and Stirling numbers, surjections
+// ---------------------------------------------------------------------------
+
+// The set partitions of 1..n, as lists of blocks: element n joins one of the
+// blocks of a partition of 1..n-1, or starts a block of its own.
+function setPartitions(n: integer) -> list {
+  if n == 0 {
+    [[]]
+  } else {
+    let out = []
+    for p in setPartitions(n - 1) {
+      for i in 1..length(p) {
+        out = [...out, [...take(p, i - 1), [...p[i], n], ...drop(p, i)]]
+      }
+      out = [...out, [...p, [n]]]
+    }
+    out
+  }
+}
+
+let parts5 = setPartitions(5)
+// OEIS A000110: 1, 1, 2, 5, 15, 52, 203, 877, 4140, 21147, 115975.
+let bellTable = [1, 1, 2, 5, 15, 52, 203, 877, 4140, 21147, 115975]
+check("set partitions of 5", length(parts5), bellTable[6])
+check("bellNumber 0..10", map(bellNumber, 0..10), bellTable)
+check(
+  "partitions of 5 by blocks",
+  [countIf(parts5, p => length(p) == k) for k in 1..5],
+  [stirlingS2(5, k) for k in 1..5],
+)
+check(
+  "every block partition covers 1..5",
+  all(parts5, p => sort(flatMap(p, b => b)) == [1, 2, 3, 4, 5]),
+  true,
+)
+
+// The Bell triangle (Aitken's array): each row starts with the last entry of
+// the previous row, and each entry adds its left neighbour to the entry above
+// it. The first entries of the rows are the Bell numbers.
+function bellTriangle(n: integer) -> list {
+  let row = [1]
+  let firsts = [1]
+  for m in 1..n {
+    row = [last(row), ...scan(row, (acc, x) => acc + x, last(row))]
+    firsts = [...firsts, row[1]]
+  }
+  firsts
+}
+check("Bell triangle", bellTriangle(10), bellTable)
+// Dobinski-type finite form: B(n) = sum_k S(n, k).
+check(
+  "Bell as a sum of S(n, k)",
+  [sum([stirlingS2(n, k) for k in 0..n]) for n in 0..10],
+  bellTable,
+)
+// The recurrence B(n+1) = sum_k C(n, k) B(k), with an accumulator.
+// workaround: a default value is a literal or a constant, and `[1]` is not a
+// literal default, so the seed is a `const` written before the function.
+const bellSeed = [1]
+function bellByRecurrence(n: integer, acc: list = bellSeed) -> list {
+  if length(acc) > n {
+    acc
+  } else {
+    let m = length(acc) - 1
+    bellByRecurrence(n, [
+      ...acc,
+      sum([binomial(m, k) * acc[k + 1] for k in 0..m]),
+    ])
+  }
+}
+check("Bell recurrence with accumulator", bellByRecurrence(10), bellTable)
+check("bellNumber(5, 1) = bellNumber(5)", bellNumber(5, 1), 52)
+
+// Stirling numbers of the second kind: S(n, k) = k S(n-1, k) + S(n-1, k-1).
+stirling2(0, 0) = 1
+stirling2(n: integer, k: integer) = if n == 0 or k == 0 {
+  0
+} else {
+  k * stirling2(n - 1, k) + stirling2(n - 1, k - 1)
+}
+// sympy stirling(7, k) for k = 0..7: [0, 1, 63, 301, 350, 140, 21, 1].
+check(
+  "stirlingS2(7, k)",
+  [stirlingS2(7, k) for k in 0..7],
+  [0, 1, 63, 301, 350, 140, 21, 1],
+)
+check(
+  "Stirling recurrence",
+  [stirling2(7, k) for k in 0..7],
+  [stirlingS2(7, k) for k in 0..7],
+)
+check("stirling = stirlingS2", stirling(9, 4), stirlingS2(9, 4))
+
+// Surjections from an n-set onto a k-set, by inclusion-exclusion and as
+// k! S(n, k), and by enumerating the functions as tuples.
+surjections(n: integer, k: integer) =
+  sum([(-1)^j * binomial(k, j) * (k - j)^n for j in 0..k])
+// sympy: 3! * stirling(7, 3) = 1806.
+check("surjections 7 -> 3", surjections(7, 3), 1806)
+check(
+  "surjections = k! S(n, k)",
+  [surjections(6, k) for k in 1..6],
+  [k! * stirlingS2(6, k) for k in 1..6],
+)
+let maps53 = listFrom(cartesianProduct(...repeat(set(1, 2, 3), 5)))
+check("functions 5 -> 3", length(maps53), 3^5)
+check(
+  "onto functions 5 -> 3",
+  countIf(maps53, t => count(setFrom(t)) == 3),
+  surjections(5, 3),
+)
+// The ordered Bell (Fubini) numbers sum the surjections: OEIS A000670
+// 1, 1, 3, 13, 75, 541, 4683.
+check(
+  "Fubini numbers",
+  [sum([surjections(n, k) for k in 0..n]) for n in 0..6],
+  [1, 1, 3, 13, 75, 541, 4683],
+)
+
+// Multinomial coefficients: the arrangements of MISSISSIPPI.
+// Python: 11! / (1! 4! 4! 2!) = 34650.
+let letterCounts = tally(characters("MISSISSIPPI"))[2]
+check("multinomial MISSISSIPPI", multinomial(...letterCounts), 34650)
+check(
+  "multinomial as factorials",
+  11! / product(map(k => k!, letterCounts)),
+  34650,
+)
+// The distinct arrangements of a shorter word, by enumeration.
+check(
+  "arrangements of BANANA",
+  length(unique(permutations("BANANA"))),
+  multinomial(1, 3, 2),
+)
+
+// ---------------------------------------------------------------------------
+// 5. Catalan numbers, Dyck words and lattice paths
+// ---------------------------------------------------------------------------
+
+// The balanced strings of n pairs of parentheses, built from the open and
+// close counts: an open bracket while one is left, a close bracket while it
+// keeps the prefix balanced.
+function dyckWords(n: integer) -> list<string> {
+  function grow(prefix: string, open: integer, close: integer) -> list<string> {
+    if open == n and close == n {
+      [prefix]
+    } else {
+      [
+        ...(grow("{prefix}(", open + 1, close) if open < n else []),
+        ...(grow("{prefix})", open, close + 1) if close < open else []),
+      ]
+    }
+  }
+  grow("", 0, 0)
+}
+
+// A string is balanced when no prefix has more ")" than "(", tested with the
+// running depth.
+function isBalanced(w: string) -> boolean {
+  let depth =
+    scan(map(c => 1 if c == "(" else -1, characters(w)), (a, b) => a + b, 0)
+  all(depth, d => d >= 0) and last(depth) == 0
+}
+
+// OEIS A000108: 1, 1, 2, 5, 14, 42, 132, 429, 1430, 4862, 16796, 58786, 208012.
+let catalanTable =
+  [1, 1, 2, 5, 14, 42, 132, 429, 1430, 4862, 16796, 58786, 208012]
+check(
+  "Dyck words by generation",
+  [length(dyckWords(n)) for n in 0..7],
+  take(catalanTable, 8),
+)
+check("dyckWords(3)", dyckWords(3), [
+  "((()))", "(()())", "(())()", "()(())", "()()()",
+])
+// Brute force over all 2^8 strings of 4 pairs, kept when balanced.
+// Each element of the product is a tuple, so it is listed before the join.
+let allWords8 = [
+  stringJoin(listFrom(t))
+  for t in listFrom(cartesianProduct(...repeat(set("(", ")"), 8)))
+]
+check(
+  "balanced words of length 8",
+  countIf(allWords8, isBalanced),
+  catalanNumber(4),
+)
+check("catalanNumber 0..12", map(catalanNumber, 0..12), catalanTable)
+check(
+  "Catalan closed form",
+  [binomial(2 * n, n) / (n + 1) for n in 0..12],
+  catalanTable,
+)
+// Segner's recurrence C(n+1) = sum_i C(i) C(n-i), built in a list.
+let segner = [1]
+for n in 0..11 {
+  segner = [...segner, sum([segner[i + 1] * segner[n - i + 1] for i in 0..n])]
+}
+check("Segner recurrence", segner, catalanTable)
+// The ratio recurrence C(n+1) = 2(2n+1)/(n+2) C(n): exact rationals at every
+// step, an integer at the end.
+check(
+  "Catalan ratio recurrence",
+  scan(1..12, (c, n) => c * 2 * (2 * n - 1) / (n + 1), 1),
+  drop(catalanTable, 1),
+)
+check("C(30) exact", catalanNumber(30), binomial(60, 30) / 31)
+
+// Monotone lattice paths in a 6 x 4 grid: by the grid recurrence and by
+// C(10, 4) = 210 (Python binomial).
+function latticePaths(w: integer, h: integer) -> integer {
+  let row = arrayFrom(repeat(1, w + 1), "integer")
+  for j in 1..h { for i in 2..(w + 1) { row[i] = row[i] + row[i - 1] } }
+  row[w + 1]
+}
+check("lattice paths 6x4", latticePaths(6, 4), 210)
+check("lattice paths = binomial", latticePaths(6, 4), binomial(10, 4))
+// The paths that never go above the diagonal of an n x n grid are Dyck paths.
+function diagonalPaths(n: integer) -> integer {
+  // Row y holds the number of paths to each (x, y), and x >= y.
+  let row = [1 for i in 1..(n + 1)]
+  for j in 1..n {
+    let next = [0 for i in 1..(n + 1)]
+    for i in 1..(n + 1) {
+      if i - 1 >= j { next[i] = (next[i - 1] if i > 1 else 0) + row[i] }
+    }
+    row = next
+  }
+  row[n + 1]
+}
+check(
+  "paths under the diagonal",
+  [diagonalPaths(n) for n in 1..8],
+  take(drop(catalanTable, 1), 8),
+)
+
+// ---------------------------------------------------------------------------
+// 6. Generating functions as truncated coefficient lists
+// ---------------------------------------------------------------------------
+
+// A power series is the list of its coefficients c_0 .. c_(N-1).
+const terms = 21
+
+function seriesMul(a: list, b: list) -> list {
+  [sum([a[i + 1] * b[k - i + 1] for i in 0..k]) for k in 0..(terms - 1)]
+}
+
+// The inverse of a series with a nonzero constant term, term by term.
+function seriesInverse(a: list) -> list {
+  let b = [1 / a[1]]
+  for k in 1..(terms - 1) {
+    b = [...b, -sum([a[i + 1] * b[k - i + 1] for i in 1..k]) / a[1]]
+  }
+  b
+}
+
+// 1 / (1 - x^k) as the coefficient list 1, 0.., 1, 0.., 1 ...
+geometric(k: integer) = [1 if i % k == 0 else 0 for i in 0..(terms - 1)]
+
+// Partitions: the product over k of 1 / (1 - x^k).
+let partitionSeries =
+  fold((acc, k) => seriesMul(acc, geometric(k)), geometric(1), 2..(terms - 1))
+check("partition generating function", partitionSeries, pTable)
+// Euler's product prod (1 - x^k) has the pentagonal coefficients; its
+// inverse gives p(n) again.
+let eulerProduct = fold(
+  (acc, k) => seriesMul(acc, [
+    1 if i == 0 else (-1 if i == k else 0)
+    for i in 0..(terms - 1)
+  ]),
+  geometric(terms),
+  1..(terms - 1),
+)
+check(
+  "pentagonal coefficients",
+  [i for i in 0..(terms - 1) if eulerProduct[i + 1] != 0],
+  [0, 1, 2, 5, 7, 12, 15],
+)
+check("inverse of Euler's product", seriesInverse(eulerProduct), pTable)
+
+// Coin change: 1 / ((1 - x)(1 - x^5)(1 - x^10)(1 - x^25)(1 - x^50)) up to
+// x^100 needs longer lists, so the ways are counted by the usual update of
+// one array, which is the same product.
+function coinWays(n: integer, coins: list<integer>) -> integer {
+  let ways = arrayFrom([1 if i == 0 else 0 for i in 0..n], "integer")
+  for c in coins {
+    for i in (c + 1)..(n + 1) { ways[i] = ways[i] + ways[i - c] }
+  }
+  ways[n + 1]
+}
+// Python dynamic programme: 292 ways for 100 cents in US coins, 73682 ways
+// for 200 pence in UK coins (Project Euler 31).
+check("coin change 100", coinWays(100, [1, 5, 10, 25, 50]), 292)
+check(
+  "coin change = integerPartitions",
+  coinWays(100, [1, 5, 10, 25, 50]),
+  count(integerPartitions(100, 100, [1, 5, 10, 25, 50])),
+)
+check("UK coins 200", coinWays(200, [1, 2, 5, 10, 20, 50, 100, 200]), 73682)
+check(
+  "coin series up to 20",
+  [coinWays(n, [1, 5, 10]) for n in 0..(terms - 1)],
+  seriesMul(seriesMul(geometric(1), geometric(5)), geometric(10)),
+)
+
+// Catalan numbers: C(x) = 1 + x C(x)^2, iterated from C = 1; each pass fixes
+// one more coefficient.
+let catalanSeries = [1, ...repeat(0, terms - 1)]
+for pass in 1..terms {
+  let sq = seriesMul(catalanSeries, catalanSeries)
+  catalanSeries = [1, ...take(sq, terms - 1)]
+}
+check("Catalan generating function", take(catalanSeries, 13), catalanTable)
+// Fibonacci: 1 / (1 - x - x^2), by the inverse and by the library's series.
+let fibSeries = seriesInverse([1, -1, -1, ...repeat(0, terms - 3)])
+check("Fibonacci series by inverse", fibSeries, [
+  fibonacci(n + 1)
+  for n in 0..(terms - 1)
+])
+check(
+  "library series of 1/(1-x-x^2)",
+  series(1 / (1 - x - x^2), x, 0, 8)
+    - sum([fibonacci(n + 1) * x^n for n in 0..8]),
+  bigO(x^9),
+)
+
+// ---------------------------------------------------------------------------
+// 7. Necklaces (Burnside) and Gray codes
+// ---------------------------------------------------------------------------
+
+// Burnside's lemma for the cyclic group: a rotation by r fixes k^gcd(n, r)
+// colourings, which groups by divisor to (1/n) sum_{d | n} phi(d) k^(n/d).
+necklaces(n: integer, k: integer) =
+  sum([totient(d) * k^(n / d) for d in divisors(n)]) / n
+necklacesByRotations(n: integer, k: integer) =
+  sum([k^gcd(n, r) for r in 0..(n - 1)]) / n
+
+// By enumeration: the words over 0..k-1 whose rotations are all at least
+// the word itself are the representatives of the orbits.
+function rotations(w: list) -> list {
+  [[...drop(w, r), ...take(w, r)] for r in 0..(length(w) - 1)]
+}
+function isLeastRotation(w: list) -> boolean {
+  all(rotations(w), v => not isTrue(lexLess(v, w)))
+}
+function lexLess(a: list, b: list) -> boolean {
+  let i = 1
+  while i <= length(a) and a[i] == b[i] { i += 1 }
+  i <= length(a) and a[i] < b[i]
+}
+let words62 =
+  [listFrom(t) for t in listFrom(cartesianProduct(...repeat(set(0, 1), 6)))]
+// sympy: (1/n) sum phi(d) k^(n/d) gives 14, 834 and 352 (OEIS A000031,
+// A027375-adjacent table A054631).
+check("necklaces(6, 2) by enumeration", countIf(words62, isLeastRotation), 14)
+check("necklaces(6, 2) by Burnside", necklaces(6, 2), 14)
+check(
+  "Burnside over rotations",
+  [necklacesByRotations(n, 3) for n in 1..8],
+  [necklaces(n, 3) for n in 1..8],
+)
+check("necklaces(8, 3)", necklaces(8, 3), 834)
+check("necklaces(12, 2)", necklaces(12, 2), 352)
+// The orbits as sets of rotations: their sizes divide n and add up to 2^6.
+let orbits = setFrom([setFrom(rotations(w)) for w in words62])
+check("orbit count", count(orbits), 14)
+check("orbit sizes", sum([count(o) for o in orbits]), 2^6)
+
+// The binary reflected Gray code: g(i) = i xor (i >> 1), and the recursive
+// construction by reflection.
+gray(i: integer) = bitXor(i, bitShiftRight(i, 1))
+function grayReflected(bits: integer) -> list<integer> {
+  if bits == 0 {
+    [0]
+  } else {
+    let g = grayReflected(bits - 1)
+    [...g, ...[x + 2^(bits - 1) for x in reverse(g)]]
+  }
+}
+// Python [i ^ (i >> 1) for i in range(16)].
+let gray4 = [gray(i) for i in 0..15]
+check("Gray code 4 bits", gray4, [
+  0, 1, 3, 2, 6, 7, 5, 4, 12, 13, 15, 14, 10, 11, 9, 8,
+])
+check("Gray by reflection", grayReflected(4), gray4)
+check(
+  "Gray neighbours differ in one bit",
+  all(1..15, i => digitSum(bitXor(gray4[i], gray4[i + 1]), 2) == 1),
+  true,
+)
+check("Gray code is a permutation", sort(gray4), listFrom(0..15))
+// Decoding: the prefix xor of the bits, a reduction over the shifts.
+grayDecode(g: integer) =
+  reduce(0..5, (acc, s) => bitXor(acc, bitShiftRight(g, s)), 0)
+check("Gray decode", map(grayDecode, gray4), listFrom(0..15))
+
+// ---------------------------------------------------------------------------
+// 8. Linear recurrences: iteration, clauses and rSolve
+// ---------------------------------------------------------------------------
+
+// Fibonacci with an accumulator: the pair (F(k), F(k+1)) walks forward, so
+// F(n) costs n additions of big integers.
+function fibIter(n: integer, a: integer = 0, b: integer = 1) -> integer {
+  if n == 0 { a } else { fibIter(n - 1, b, a + b) }
+}
+// sympy fibonacci(300), 63 digits.
+let f300 = 222232244629420445529739893461909967206666939096499764990979600
+check("fibonacci(300)", fibonacci(300), f300)
+// workaround (CE-3786): the recursion limit is documented as 256 nested calls
+// of user functions (evaluation.md), but a function that calls itself fails
+// with "Recursion limit exceeded" from about 80 calls deep, so
+// `fibIter(300)` fails. The recursion stops at F(70) and a fold walks to
+// F(300).
+check("fibIter(70)", fibIter(70), fibonacci(70))
+check(
+  "F(300) by a fold over pairs",
+  fold((pair, k) => (pair[2], pair[1] + pair[2]), (0, 1), 1..300)[1],
+  f300,
+)
+check("F(300) digits", length(integerDigits(f300)), 63)
+// Cassini: F(n-1) F(n+1) - F(n)^2 = (-1)^n, exact at n = 300.
+check("Cassini at 300", fibonacci(299) * fibonacci(301) - f300^2, 1)
+// Lucas numbers L(n) = F(n-1) + F(n+1); sympy lucas(20) = 15127.
+check("lucasL(20)", lucasL(20), 15127)
+check(
+  "Lucas from Fibonacci",
+  [lucasL(n) for n in 1..20],
+  [fibonacci(n - 1) + fibonacci(n + 1) for n in 1..20],
+)
+
+// rSolve: the closed form of the Fibonacci recurrence is Binet's formula.
+let binet = rSolve([a(n + 2) == a(n + 1) + a(n), a(0) == 0, a(1) == 1], a, n)
+// An equation is not a collection: `tail` lists its two sides.
+// workaround (CE-3824): `tail(binet[1])` lists the operands of the index
+// expression `At(binet, 1)` (the list and 1), not those of the equation, so
+// the equation is named first.
+let binetEq = binet[1]
+let binetRhs = [tail(binetEq)][2]
+// workaround (CE-3788): `evaluateAt(binetRhs, k)` is the error "Expected a
+// function, got number" although an expression of its free variables is
+// documented; `evaluateAt(n^2 + 1, 3)` written out works. A rule replaces
+// `n` instead.
+check(
+  "Binet at n = 0..15",
+  [simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15],
+  [fibonacci(k) for k in 0..15],
+)
+check(
+  "Binet at n = 50, numerically",
+  round(N(replaceAll(evaluate(binetRhs), Rule(n, 50)))),
+  fibonacci(50),
+)
+
+// The Jacobsthal numbers a(n+2) = a(n+1) + 2 a(n), OEIS A001045:
+// 0, 1, 1, 3, 5, 11, 21, 43, 85, 171, 341. sympy rsolve: (2^n - (-1)^n)/3.
+jacobsthal(0) = 0
+jacobsthal(1) = 1
+jacobsthal(n: integer) = jacobsthal(n - 1) + 2 * jacobsthal(n - 2)
+let jacEq =
+  rSolve([a(n + 2) == a(n + 1) + 2 * a(n), a(0) == 0, a(1) == 1], a, n)[1]
+let jac = [tail(jacEq)][2]
+check("Jacobsthal clauses", map(jacobsthal, 0..10), [
+  0, 1, 1, 3, 5, 11, 21, 43, 85, 171, 341,
+])
+check(
+  "Jacobsthal rSolve",
+  [replaceAll(evaluate(jac), Rule(n, k)) for k in 0..20],
+  [(2^k - (-1)^k) / 3 for k in 0..20],
+)
+check(
+  "rSolve vs iteration",
+  [replaceAll(evaluate(jac), Rule(n, k)) for k in 0..10],
+  map(jacobsthal, 0..10),
+)
+
+// A recurrence with a negative coefficient, a(n+2) = 3 a(n+1) - 2 a(n):
+// sympy rsolve gives 2^n - 1 (the Mersenne numbers).
+// workaround (CE-3784): rSolve of `a(n + 2) == 3a(n + 1) - 2a(n)` (any
+// subtraction on the right) is the error "Not canonical"; the same recurrence
+// written with the negative term on the left is solved.
+let mersenne =
+  rSolve([a(n + 2) + 2 * a(n) == 3 * a(n + 1), a(0) == 0, a(1) == 1], a, n)
+let mersenneEq = mersenne[1]
+let mersenneRhs = [tail(mersenneEq)][2]
+check(
+  "Mersenne recurrence",
+  [replaceAll(evaluate(mersenneRhs), Rule(n, k)) for k in 0..12],
+  [2^k - 1 for k in 0..12],
+)
+// First order: a(n+1) = 2 a(n) with a(0) = 3.
+check("geometric rSolve", rSolve([a(n + 1) == 2 * a(n), a(0) == 3], a, n), [
+  a(n) == 3 * 2^n
+])
+
+// Pochhammer symbols, rising factorials: (x)_n = x (x+1) ... (x+n-1).
+// sympy rf(5, 4) = 1680 and rf(1/2, 3) = 15/8.
+check("pochhammer(5, 4)", pochhammer(5, 4), 1680)
+check("pochhammer(1/2, 3)", pochhammer(1 / 2, 3), 15 / 8)
+check(
+  "pochhammer as a product",
+  pochhammer(5, 4),
+  product([5 + j for j in 0..3]),
+)
+// Rising factorials of 1 are factorials, and (n - k + 1)_k / k! = C(n, k).
+check(
+  "pochhammer(1, n) = n!",
+  [pochhammer(1, n) for n in 0..10],
+  [n! for n in 0..10],
+)
+check(
+  "binomial via pochhammer",
+  [pochhammer(10 - k + 1, k) / k! for k in 0..10],
+  [binomial(10, k) for k in 0..10],
+)
+
+// Big integers: 100! has 158 digits, 24 of them trailing zeros
+// (Legendre: floor(100/5) + floor(100/25)).
+let f100 = 100!
+check(
+  "100! exact", f100,
+  93326215443944152681699238856266700490715968264381621468592963895217599993229915608941463976156518286253697920827223758251185210916864000000000000000000000000,
+)
+check("100! digits", length(integerDigits(f100)), 158)
+check("100! as a fold", fold((acc, k) => acc * k, 1, 1..100), f100)
+check(
+  "trailing zeros of 100!",
+  length(takeWhile(reverse(integerDigits(f100)), d => d == 0)),
+  floor(100 / 5) + floor(100 / 25),
+)
+
+// ---------------------------------------------------------------------------
+// 9. Bernoulli numbers in exact rationals
+// ---------------------------------------------------------------------------
+
+// sum_{k=0}^{m} C(m+1, k) B(k) = 0 for m >= 1, solved for B(m), with B(1) =
+// -1/2 (the library's convention).
+function bernoulliUpTo(n: integer) -> list {
+  let b = [1]
+  for m in 1..n {
+    b = [
+      ...b,
+      -sum([binomial(m + 1, k) * b[k + 1] for k in 0..(m - 1)]) / (m + 1),
+    ]
+  }
+  b
+}
+let bern = bernoulliUpTo(30)
+// sympy bernoulli(0..12) with B(1) = -1/2, and bernoulli(30).
+check("Bernoulli 0..12", take(bern, 13), [
+  1,
+  -1 / 2,
+  1 / 6,
+  0,
+  -1 / 30,
+  0,
+  1 / 42,
+  0,
+  -1 / 30,
+  0,
+  5 / 66,
+  0,
+  -691 / 2730,
+])
+check("B(30)", bern[31], 8615841276005 / 14322)
+check("bernoulliB matches the recurrence", [bernoulliB(m) for m in 0..30], bern)
+check(
+  "odd Bernoulli numbers vanish",
+  all(Range(3, 29, 2), m => bern[m + 1] == 0),
+  true,
+)
+// Faulhaber: sum_{k=1}^{n} k^p = 1/(p+1) sum_j C(p+1, j) B+(j) n^(p+1-j),
+// with B+(1) = +1/2. sympy summation(k^4, (k, 1, 20)) = 722666.
+faulhaber(p: integer, n: integer) = sum([
+  binomial(p + 1, j) * (1 / 2 if j == 1 else bern[j + 1]) * n^(p + 1 - j)
+  for j in 0..p
+])
+  / (p + 1)
+check("Faulhaber p = 4, n = 20", faulhaber(4, 20), 722666)
+check(
+  "Faulhaber against direct sums",
+  [faulhaber(p, 30) for p in 1..8],
+  [sum([k^p for k in 1..30]) for p in 1..8],
+)
+// The harmonic numbers stay exact: H(20), sympy 55835135/15519504.
+check("H(20)", sum([1 / k for k in 1..20]), 55835135 / 15519504)
+check(
+  "H(20) by scan",
+  last(scan(1..20, (h, k) => h + 1 / k, 0)),
+  55835135 / 15519504,
+)
+
+// ---------------------------------------------------------------------------
+// 10. Lazy and infinite sequences
+// ---------------------------------------------------------------------------
+
+// The first ten primes of the form 4k + 1 (Fermat: sums of two squares),
+// from a comprehension over an infinite range with a filter.
+// Python [p for p in primerange(2, 200) if p % 4 == 1][:10].
+// workaround (CE-3790): `take` of a comprehension with a filter over `1..oo`
+// prints as the expected list, but `==` with that list is not true; the
+// prefix is listed first.
+let pythagoreanPrimes =
+  listFrom(take([p for p in 1..oo if p % 4 == 1 and isPrime(p)], 10))
+check("primes 4k+1", pythagoreanPrimes, [5, 13, 17, 29, 37, 41, 53, 61, 73, 89])
+check(
+  "each is a sum of two squares",
+  all(pythagoreanPrimes, p => any(1..floor(sqrt(p)), a => isSquare(p - a^2))),
+  true,
+)
+// The positive integers as a set: membership tests, not an indexed source
+// (collections.intro.md: `take` and `first` reject a number set).
+// workaround (CE-3796): `filter(positiveIntegers, x => x < 5)`, documented to be
+// a set, hangs when its value is printed or is the value of the program;
+// only `in` is used on the number sets.
+check(
+  "set membership",
+  [
+    5 in positiveIntegers,
+    0 in positiveIntegers,
+    0 in nonNegativeIntegers,
+    7 in primes,
+  ],
+  [true, false, true, true],
+)
+// workaround (CE-3792): `takeWhile` on an infinite source stays unevaluated
+// (`listFrom(takeWhile(1..oo, x => x^2 < 50))` is returned as written, and
+// `takeWhile(1..oo, …)` prints the first elements of the whole source), so
+// each source below is cut to a finite prefix with `take` first.
+check(
+  "primes below 50 from the set of primes",
+  listFrom(takeWhile(take(filter(1..oo, p => p in primes), 100), p => p < 50)),
+  [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47],
+)
+
+// Triangular numbers under 100 by `takeWhile` on an infinite comprehension.
+let triangular = [k * (k + 1) / 2 for k in 1..oo]
+check(
+  "triangular < 100",
+  listFrom(takeWhile(take(triangular, 100), t => t < 100)),
+  [1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91],
+)
+check(
+  "isTriangular agrees",
+  all(1..100, m => isTriangular(m) == (m in listFrom(take(triangular, 14)))),
+  true,
+)
+// The squares past 1000, by `dropWhile`, then the first three.
+check(
+  "first squares above 1000",
+  listFrom(take(dropWhile(map(k => k^2, 1..oo), s => s <= 1000), 3)),
+  [1024, 1089, 1156],
+)
+
+// Collatz: the trajectory is an `iterate` of the step map, cut by `takeWhile`.
+collatzStep(x: integer) = x / 2 if x % 2 == 0 else 3 * x + 1
+// `iterate(f, x)` starts at f(x), so the steps are one more than the
+// elements before the first 1.
+stoppingTime(1) = 0
+// workaround (CE-3792): the trajectory is cut to 1000 steps before
+// `takeWhile`.
+stoppingTime(x: integer) =
+  1 + length(takeWhile(take(iterate(collatzStep, x), 1000), y => y != 1))
+// OEIS A006577: 0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4, 12, 20, 20, 7.
+check("Collatz stopping times 1..20", map(stoppingTime, 1..20), [
+  0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4, 12, 20, 20, 7,
+])
+check("stopping time of 27", stoppingTime(27), 111)
+// The longest trajectory below 100: a search with `argMax`; Python gives
+// 97, with 118 steps.
+let stopping100 = map(stoppingTime, 1..99)
+check(
+  "longest Collatz below 100",
+  (argMax(stopping100), max(stopping100)),
+  (97, 118),
+)
+
+// The first terms with a property, from a filtered infinite source.
+// Python: the first Fibonacci number with 100 digits is F(476), and the
+// first n with sigma(n) > 3n is 180 (OEIS A023197).
+check(
+  "first F(n) with 100 digits",
+  first(filter(1..oo, k => fibonacci(k) >= 10^99)),
+  476,
+)
+check(
+  "first 3-abundant number",
+  first([m for m in 1..oo if divisorSigma(1, m) > 3 * m]),
+  180,
+)
+
+// `cycle`: the last digits of the Fibonacci numbers repeat with the Pisano
+// period 60 (Python), so a cycle of the first 60 gives the next ones.
+let lastDigits = [fibonacci(k) % 10 for k in 0..59]
+check("Pisano period 60", (fibonacci(60) % 10, fibonacci(61) % 10), (0, 1))
+check("cycle of the Pisano period", listFrom(take(cycle(lastDigits), 200)), [
+  fibonacci(k) % 10
+  for k in 0..199
+])
+// The decimal digits of 1/7 cycle with period 6.
+check("digits of 1/7", listFrom(take(cycle([1, 4, 2, 8, 5, 7]), 12)), [
+  floor(10^k / 7) % 10
+  for k in 1..12
+])
+
+// ---------------------------------------------------------------------------
+// 11. Sums and products in closed form
+// ---------------------------------------------------------------------------
+
+// `sum` with a symbolic bound stays a sum; `simplify` gives its closed form,
+// which is checked against the numeric sum at several values of n.
+// sympy summation: n(2n^2 + 3n + 1)/6, n^2(n + 1)^2/4, binomial(2n, n),
+// n n! + n! - 1.
+let squaresClosed = simplify(sum(k^2, (k, 1, n)))
+let cubesClosed = simplify(sum(k^3, (k, 1, n)))
+check(
+  "sum of squares closed form",
+  expand(squaresClosed),
+  expand(n * (2 * n^2 + 3 * n + 1) / 6),
+)
+// workaround (CE-3794): `expand((n * (n + 1) / 2)^2)` stays a power, although
+// `expand` is documented to expand positive integer powers; the square is
+// written as a product of powers, which `expand` expands.
+check(
+  "sum of cubes closed form",
+  expand(cubesClosed),
+  expand(n^2 * (n + 1)^2 / 4),
+)
+check(
+  "closed forms at n = 1..25",
+  all(
+    1..25,
+    m => replaceAll(evaluate(squaresClosed), Rule(n, m))
+      == sum([k^2 for k in 1..m])
+      and replaceAll(evaluate(cubesClosed), Rule(n, m))
+        == sum([k^3 for k in 1..m]),
+  ),
+  true,
+)
+check("sum of 2^k", simplify(sum(2^k, (k, 0, n))), 2^(n + 1) - 1)
+check("row sum of Pascal", simplify(sum(binomial(n, k), (k, 0, n))), 2^n)
+check(
+  "weighted row sum",
+  simplify(sum(k * binomial(n, k), (k, 0, n))),
+  n * 2^(n - 1),
+)
+check("product of 2k", simplify(product(2 * k, (k, 1, n))), 2^n * n!)
+// Numeric sums and products with bounds.
+check("sum k^2 to 100", sum(k^2, (k, 1, 100)), 100 * 101 * 201 / 6)
+// sympy: prod_{k=2}^{50} (1 - 1/k^2) = 51/100, (n+1)/(2n) telescoped.
+check("telescoping product", product(1 - 1 / k^2, (k, 2, 50)), 51 / 100)
+// sympy: sum_{k=0}^{10} k k! = 11! - 1 = 39916799.
+check("sum of k k!", sum(k * k!, (k, 0, 10)), 11! - 1)
+
+// Vandermonde's identity sum_k C(m, k) C(p, r - k) = C(m + p, r), by the
+// library sum and by counting r-subsets of a union of two sets.
+// sympy: sum_k C(6, k) C(9, 5 - k) = C(15, 5) = 3003.
+check(
+  "Vandermonde (6, 9, 5)",
+  sum(binomial(6, k) * binomial(9, 5 - k), (k, 0, 5)),
+  binomial(15, 5),
+)
+check("Vandermonde value", binomial(15, 5), 3003)
+let men = ["a1", "a2", "a3", "a4"]
+let women = ["b1", "b2", "b3", "b4", "b5"]
+let committees = combinations([...men, ...women], 4)
+let byMen = groupBy(committees, c => countIf(c, x => x in men))
+check(
+  "committees by number of men",
+  [length(byMen["{k}"]) for k in 0..4],
+  [binomial(4, k) * binomial(5, 4 - k) for k in 0..4],
+)
+// The sum of squares of a row of Pascal's triangle is the central coefficient.
+check(
+  "sum of squared binomials",
+  [sum([binomial(m, k)^2 for k in 0..m]) for m in 0..12],
+  [binomial(2 * m, m) for m in 0..12],
+)
+
+// ---------------------------------------------------------------------------
+// 12. A table of sequences
+// ---------------------------------------------------------------------------
+
+// The counts of this program for n = 1..8, as records, sorted and grouped.
+let sequences = [
+  {
+    name: "derangements",
+    oeis: "A000166",
+    terms: [subfactorial(m) for m in 1..8],
+  },
+  {name: "involutions", oeis: "A000085", terms: [involutions(m) for m in 1..8]},
+  {name: "Bell", oeis: "A000110", terms: [bellNumber(m) for m in 1..8]},
+  {name: "Catalan", oeis: "A000108", terms: [catalanNumber(m) for m in 1..8]},
+  {name: "partitions", oeis: "A000041", terms: [partitionsP(m) for m in 1..8]},
+  {
+    name: "Fubini",
+    oeis: "A000670",
+    terms: [sum([surjections(m, j) for j in 0..m]) for m in 1..8],
+  },
+  {name: "necklaces", oeis: "A000031", terms: [necklaces(m, 2) for m in 1..8]},
+]
+// Sorted by the 8th term: partitions 22, necklaces 36, involutions 764,
+// Catalan 1430, Bell 4140, derangements 14833, Fubini 545835.
+check("sorted by growth", sort(sequences, by(_.terms[8]))["name"], [
+  "partitions", "necklaces", "involutions", "Catalan", "Bell", "derangements",
+  "Fubini",
+])
+// Grouped by the parity of the 8th term.
+let byParity = groupBy(sequences, s => s.terms[8] % 2)
+// Strings sort by code point, capitals first.
+check("odd 8th terms", sort(byParity["1"]["name"]), ["Fubini", "derangements"])
+// Which ones are bounded by n! for every n of the table, by `zip` (Python:
+// the necklaces fail at n = 1, the Fubini numbers at n = 2).
+check(
+  "bounded by n!",
+  [s.name for s in sequences if all(zip(s.terms, 1..8), ((t, m)) => t <= m!)],
+  ["derangements", "involutions", "Bell", "Catalan", "partitions"],
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "164 passed, 0 failed"

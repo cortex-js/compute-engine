@@ -758,26 +758,27 @@ function define(t: SymTab, name: string) -> sym {
 
 function defineFree(t: SymTab, original: sym) -> sym {
   t.free = [...t.free, original]
-  let s = sym(original.name, "FREE", length(t.free) - 1)
+  let count: integer = length(t.free)
+  let s = sym(original.name, "FREE", count - 1)
   t.store = replaceAt(t.store, original.name, s)
   s
 }
 
-function resolve(t: SymTab, name: string) {
+function resolve(t: SymTab, name: string) -> sym | missing {
   let s = t.store[name]
   if not isMissing(s) {
     s
   } else if length(t.outer) == 0 {
-    let k = indexOf(builtinNames, name)
+    let k: integer = indexOf(builtinNames, name)
     if k == 0 { missing } else { sym(name, "BUILTIN", k - 1) }
   } else {
     let o = resolve(t.outer[1], name)
     if isMissing(o) {
-      missing
+      o
     } else if o.scope == "GLOBAL" or o.scope == "BUILTIN" {
       o
     } else {
-      defineFree(t, o)
+      defineFree(t, o?!)
     }
   }
 }
@@ -847,7 +848,7 @@ function enterScope(c: Compiler) {
 function leaveScope(c: Compiler) -> list<integer> {
   let ins = c.scopes[-1].ins
   c.scopes = take(c.scopes, length(c.scopes) - 1)
-  c.syms = c.syms.outer[1]
+  c.syms = c.syms.outer[1]?!
   ins
 }
 

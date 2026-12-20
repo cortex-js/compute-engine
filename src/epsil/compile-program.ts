@@ -1,13 +1,14 @@
 /**
- * Private standalone experiment (gates 1–3 of the Epsil program plan).
- * Compile straight-line real computations with an optional symbolic result. The
- * program owns its locals. The caller supplies real inputs and optional services.
+ * Private whole-program compiler.
+ * Each invocation owns its locals. The host supplies real inputs and
+ * links the numerical, console and symbolic services the source needs.
  */
 import { ComputeEngine } from '../compute-engine.js';
 import {
   isFunction,
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
+import { isMintedConstructor } from '../compute-engine/type-constructors.js';
 import { resolveTypeAlias } from '../common/type/utils.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -39,6 +40,7 @@ import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import { lowerEffects, UnsupportedEffect } from './program-effects.js';
 import {
   linkSymbolic,
   symbolicTail,
@@ -47,10 +49,14 @@ import {
 } from './program-symbolic.js';
 
 type Values = Record<string, number>;
+type ProgramValue = SymbolicValue | string | string[];
 type Runtime = {
   symbolic?: Partial<SymbolicServices>;
   print?: (value: number) => void;
-  /** Throw to cancel before the indicated statement, or at program exit. */
+  /** One formatted console line from a procedure. */
+  log?: (line: string) => void;
+  /** Throw to cancel at statement entry, in a loop of that statement
+   * (the range repeats), or at program exit. */
   check?: (start: number, end: number) => void;
 };
 type Range = [number, number];
@@ -61,7 +67,7 @@ type Compilation =
       program: {
         code: string;
         services: readonly string[];
-        link(runtime?: Runtime): { run(values?: Values): SymbolicValue };
+        link(runtime?: Runtime): { run(values?: Values): ProgramValue };
       };
     }
   | { kind: 'invalid' | 'declined'; message: string; range: Range };
@@ -163,11 +169,104 @@ export function compileTree(
       message,
       range: rangeOf(node, source),
     });
+    const statements = operands(ast);
+    const defs = statements.filter((s) => operator(s) === 'DefineFunction');
+    const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
+    const types = statements.filter(
+      (s) =>
+        operator(s) === 'DeclareType' ||
+        (!cell && operator(s) === 'DeclareSumType')
+    );
+    // The site walk precedes installation of the program's constructors.
+    // Admit only the call heads minted by this scratch engine.
+    const variants = new Set<string>();
+    for (const t of types) {
+      if (operator(t) !== 'DeclareSumType') continue;
+      for (const tuple of operands(t).slice(1)) {
+        if (operator(tuple) !== 'Tuple')
+          return decline('Expected a concrete sum type.', t);
+        const name = stringValue(operand(tuple, 1));
+        if (
+          !name ||
+          variants.has(name) ||
+          ce.lookupDefinition(name) ||
+          sites.bindings.some((b) => b.name === name && b.kind !== 'unresolved')
+        )
+          return decline('Expected a distinct constructor name.', tuple);
+        variants.add(name);
+      }
+    }
+    if (!ce.box(['Program', ...types]).isValid)
+      return decline('Cannot install the type declarations.');
+    for (const name of variants) {
+      if (
+        !ce._typeResolver.resolve(name)?._sumOf ||
+        !isMintedConstructor(ce.lookupDefinition(name))
+      )
+        return decline('Cannot resolve a sum constructor.');
+    }
+
+    // Named tuples have an engine constructor. A record acquires a
+    // constructor only through a function of the same name in the source.
+    const nominals = new Set(variants);
+    const records = new Set<string>();
+    for (const t of types) {
+      if (operator(t) === 'DeclareSumType') continue;
+      const name = symbol(operand(t, 1));
+      const type = name && ce._typeResolver.resolve(name);
+      if (!name || !type) return decline('Cannot resolve the type.', t);
+      if (type.alias) continue;
+      const def = type.def;
+      if (
+        cell ||
+        type.typeParams?.length ||
+        typeof def !== 'object' ||
+        (def.kind !== 'record' &&
+          !(def.kind === 'tuple' && def.elements.every((e) => e.name))) ||
+        sites.bindings.some((b) => b.name === name && b.form !== 'type')
+      )
+        return decline('Expected a concrete named tuple or record.', t);
+      if (def.kind === 'record') {
+        records.add(name);
+      } else if (
+        functions.has(name) ||
+        !isMintedConstructor(ce.lookupDefinition(name))
+      )
+        return decline('Expected an automatic tuple constructor.', t);
+      nominals.add(name);
+    }
+
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
     const free = new Map<number, string>();
+    const usesNominal = new Set<Node>();
+    const captures = new Set<Node>();
+    let capturedWrites = false;
     for (const site of cell ? [] : sites.sites) {
       const binding = sites.bindings[site.binding];
+      if (
+        nominals.has(binding.name) &&
+        (site.role === 'read' || site.role === 'reference')
+      ) {
+        const statement = statements[site.statement];
+        if (
+          site.role === 'read' &&
+          records.has(binding.name) &&
+          !functions.has(binding.name)
+        )
+          return decline('Expected a record constructor function.', statement);
+        usesNominal.add(statement);
+        continue;
+      }
+      if (
+        site.deferred &&
+        site.role !== 'reference' &&
+        (binding.kind === 'program' || binding.kind === 'external')
+      ) {
+        captures.add(statements[site.statement]);
+        if (site.role === 'write' || site.role === 'read-write')
+          capturedWrites = true;
+      }
       if (
         binding.kind === 'unresolved' &&
         site.role === 'read' &&
@@ -188,13 +287,12 @@ export function compileTree(
         };
     }
 
-    const statements = operands(ast);
-    const types = statements.filter((s) => operator(s) === 'DeclareType');
-    const defs = statements.filter((s) => operator(s) === 'DefineFunction');
+    if (capturedWrites && nominals.size)
+      return decline('Cannot use nominal types in a procedure program.');
+
     const body = statements.filter(
-      (s) => operator(s) !== 'DeclareType' && operator(s) !== 'DefineFunction'
+      (s) => !types.includes(s) && operator(s) !== 'DefineFunction'
     );
-    const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     if (functions.size !== defs.length)
       return decline('Multiple clauses of a function are not supported.');
     if (
@@ -203,6 +301,8 @@ export function compileTree(
       )
     )
       return decline('The program shadows a service.');
+    if (!cell && defs.some((d) => NUMERICAL.has(symbol(operand(d, 1)) ?? '')))
+      return decline('The program shadows a numerical operation.');
     const last = body.at(-1);
     if (
       last === undefined ||
@@ -210,14 +310,9 @@ export function compileTree(
     )
       return decline('A final expression is required.', last);
 
-    // Install aliases for the lexical block. A nominal type may introduce
-    // constructors or observable identity and cannot be dropped this way.
-    ce.box(['Program', ...types]);
-    for (const t of types) {
-      const name = symbol(operand(t, 1));
-      if (!name || !ce._typeResolver.resolve(name)?.alias)
-        return decline('Only type aliases can be erased.', t);
-    }
+    // A captured write cannot be implemented by passing the current value
+    // to a numerical function. Keep the mutable bindings in the entry.
+    const procedures: Node[] = [];
 
     // The scalar IR checks a local annotation by lane. Resolve aliases only
     // after static diagnostics and before handing that check to the IR.
@@ -246,8 +341,15 @@ export function compileTree(
 
     const unsupported = (node: Node): Node | undefined => {
       const head = operator(node);
-      if (!head) return undefined;
-      if (!functions.has(head) && !STRAIGHT_LINE.has(head)) return node;
+      if (!head) return nominals.has(symbol(node) ?? '') ? node : undefined;
+      if (
+        !nominals.has(head) &&
+        !functions.has(head) &&
+        !STRAIGHT_LINE.has(head)
+      ) {
+        if (cell || !NUMERICAL.has(head)) return node;
+        if (head === 'N' && operands(node).length !== 1) return node;
+      }
       for (const child of operands(node)) {
         const problem = unsupported(child);
         if (problem !== undefined) return problem;
@@ -255,18 +357,48 @@ export function compileTree(
       return undefined;
     };
     const outside = (node: Node) =>
-      decline(`Unsupported operation \`${operator(node)}\`.`, node);
+      decline(
+        `Unsupported operation \`${operator(node) || symbol(node)}\`.`,
+        node
+      );
 
     const helpers: Node[] = [];
     for (const d of defs) {
       const [name, literal] = operands(d);
       if (operator(literal) !== 'Function' || operands(d).length !== 2)
         return decline('Expected a simple function definition.', d);
+      const [result, ...parameters] = operands(literal);
+      if (capturedWrites && operator(result) === 'Typed') {
+        const type = stringValue(operand(result, 2));
+        const signature = type && ce.type(type).type;
+        if (typeof signature === 'object' && signature?.kind === 'signature') {
+          procedures.push(d);
+          continue;
+        }
+      }
+      if (capturedWrites && captures.has(d))
+        return decline('Pass numerical inputs as explicit arguments.', d);
       for (const part of operands(literal)) {
         const problem = unsupported(part);
         if (problem !== undefined) return outside(problem);
       }
-      const [result, ...parameters] = operands(literal);
+      const id = symbol(name)!;
+      if (usesNominal.has(d) || records.has(id)) {
+        // A block-local function cannot capture a constructor. Install a
+        // closed definition beside its type so the existing function lowerer
+        // sees both the signature and the engine's constructor identities.
+        if (
+          captures.has(d) ||
+          ce.lookupDefinition(id) ||
+          !ce.box(['Program', d]).isValid
+        )
+          return decline('Expected a closed function over a nominal type.', d);
+        // A valid definition node does not guarantee that an ambiguous
+        // constructor signature was installed.
+        if (records.has(id) && !isMintedConstructor(ce.lookupDefinition(id)))
+          return decline('Cannot install the record constructor.', d);
+        continue;
+      }
       let block = result;
       if (operator(result) === 'Typed') {
         const type = stringValue(operand(result, 2));
@@ -305,6 +437,43 @@ export function compileTree(
       ]);
     }
 
+    if (capturedWrites) {
+      // Compile one callable per closed numerical definition. Its inputs
+      // are real slots and its locals live for one call.
+      const kernels = new Map<string, EntryPlan>();
+      for (const helper of helpers) {
+        const name = symbol(operand(helper, 1))!;
+        const args = operands(operand(helper, 2))
+          .slice(1)
+          .map(() => {
+            const key = fresh('epsilArgument');
+            ce.declare(key, 'real');
+            return key;
+          });
+        const kernel = lowerProgram(
+          ce,
+          args,
+          [helper],
+          [[name, ...args]],
+          source
+        );
+        kernels.set(name, kernel);
+      }
+      return artifact({
+        ...lowerEffects(
+          ce,
+          procedures,
+          body,
+          names,
+          free,
+          checkpoints,
+          kernels
+        ),
+        names,
+        ranges: checkpoints ? body.map((s) => rangeOf(s, source)) : undefined,
+      });
+    }
+
     // Restrict the source before canonicalization can remove an unused
     // operation. In particular there is no implicit interpreter fallback.
     const scalars = new Set(names);
@@ -326,18 +495,15 @@ export function compileTree(
       if (problem !== undefined) return outside(problem);
     }
 
-    return lowerProgram(
-      ce,
-      names,
-      helpers,
-      body,
-      tail,
-      prints,
-      checkpoints ? fresh('epsilCheckpoint') : undefined,
-      source
+    return artifact(
+      lowerProgram(ce, names, helpers, body, source, {
+        tail,
+        prints,
+        marker: checkpoints ? fresh('epsilCheckpoint') : undefined,
+      })
     );
   } catch (e) {
-    if (e instanceof UnsupportedSymbolic)
+    if (e instanceof UnsupportedSymbolic || e instanceof UnsupportedEffect)
       return {
         kind: 'declined',
         message: e.message,
@@ -366,6 +532,30 @@ export function compileTree(
   }
 }
 
+// Only the standalone entry admits local control flow. The cell adapter
+// relies on a straight-line sequence of publication events. Keep N and
+// the loop in the slice so the backend checks their operands and scopes.
+const NUMERICAL = new Set([
+  'Match',
+  'MatchCase',
+  'Divide',
+  'N',
+  'Abs',
+  'Sin',
+  'Cos',
+  'List',
+  'At',
+  'Greater',
+  'Less',
+  'Not',
+  'And',
+  'If',
+  'Loop',
+  'Break',
+  'Element',
+  'Range',
+]);
+
 const STRAIGHT_LINE = new Set([
   'Add',
   'Subtract',
@@ -385,11 +575,17 @@ function lowerProgram(
   names: string[],
   helpers: Node[],
   body: Node[],
-  tail: SymbolicTail | undefined,
-  prints: boolean,
-  marker: string | undefined,
-  source: string
-): Compilation {
+  source: string,
+  {
+    tail,
+    prints,
+    marker,
+  }: {
+    tail?: SymbolicTail;
+    prints?: boolean;
+    marker?: string;
+  } = {}
+): EntryPlan {
   // Rebox as lexical locals. Reusing the boxed operands of Program
   // would bind a read in a function to the engine's top-level variable,
   // bypassing later assignments to the block local.
@@ -451,43 +647,69 @@ function lowerProgram(
     undefined,
     true
   );
-  return artifact(
-    preambleOnce,
-    tail
+  return {
+    preamble: preambleOnce,
+    code: tail
       ? `(() => { const _numbers = ${count > 1 ? code : `[${code}]`};\n${tail.code} })()`
       : code,
-    tail?.calls,
+    calls: tail?.calls,
     names,
     prints,
-    marker ? body.map((s) => rangeOf(s, source)) : undefined
-  );
+    ranges: marker ? body.map((s) => rangeOf(s, source)) : undefined,
+  };
 }
 
-function artifact(
-  preamble: string,
-  expression: string,
-  calls: SymbolicTail['calls'] | undefined,
-  names: string[],
-  prints: boolean,
-  ranges?: Range[]
-): Compilation {
+// Both paths use one link contract. A generated entry has no dependencies
+// on the parser or the engine that prepared it.
+type EntryPlan = {
+  preamble?: string;
+  code: string;
+  names: string[];
+  ranges?: Range[];
+  calls?: SymbolicTail['calls'];
+  symbols?: string[];
+  prints?: boolean;
+  logs?: boolean;
+};
+
+function artifact({
+  preamble = '',
+  code,
+  names,
+  ranges,
+  calls,
+  symbols = [],
+  prints,
+  logs,
+}: EntryPlan): Compilation {
+  const sys = createSysRuntime();
   const run = twoStageRunner(
-    createSysRuntime(),
+    sys,
     preamble,
-    ['_', '_print', '_check', '_services'],
-    `return ${expression};`
+    ['_', '_print', '_check', '_services', '_log'],
+    `return ${code};`
   );
   return {
     kind: 'compiled',
     program: {
-      code: `${preamble}\n${expression}`,
+      code: `${preamble}\n${code}`,
       services: [
         ...(prints ? ['print'] : []),
+        ...(logs ? ['log'] : []),
+        ...(symbols.length ? ['requireFree'] : []),
         ...(ranges ? ['check'] : []),
         ...(calls?.some((c) => c.freeName) ? ['requireFree'] : []),
         ...(calls ? ['owns', ...new Set(calls.map((c) => c.operation))] : []),
       ],
-      link({ print, check, symbolic } = {}) {
+      link({ print, check, symbolic, log } = {}) {
+        if (logs && typeof log !== 'function')
+          throw new TypeError('This program requires a log service.');
+        const requireFree = symbols.length
+          ? symbolic?.requireFree?.bind(symbolic)
+          : undefined;
+        if (symbols.length && !requireFree)
+          throw new TypeError('Missing symbolic service requireFree.');
+        if (requireFree) symbols.forEach((name) => requireFree(name));
         const linked = calls ? linkSymbolic(calls, symbolic) : undefined;
         if (ranges && typeof check !== 'function')
           throw new TypeError('This program requires a checkpoint service.');
@@ -506,19 +728,42 @@ function artifact(
               slots[name] = values[name];
             }
             linked?.validate();
+            if (requireFree) symbols.forEach((name) => requireFree(name));
             const services = linked?.services;
             if (!ranges || !check)
-              return run(slots, print, undefined, services) as SymbolicValue;
+              return run(
+                slots,
+                print,
+                undefined,
+                services,
+                log
+              ) as ProgramValue;
+            // The IR already polls at loop chunk boundaries, including
+            // in shared functions. The active statement owns those polls.
+            // A synchronous host can re-enter through any linked instance.
             let index = 0;
-            const value = run(
-              slots,
-              print,
-              () => check(...ranges[index++]),
-              services
-            );
-            const end = ranges[ranges.length - 1][1];
-            check(end, end);
-            return value as SymbolicValue;
+            let ticks = 0;
+            const previous = sys.tick;
+            sys.tick = (passes = 1) => {
+              ticks += passes;
+              if (ticks < 1024) return;
+              ticks %= 1024;
+              check(...ranges[Math.max(0, index - 1)]);
+            };
+            try {
+              const value = run(
+                slots,
+                print,
+                () => check(...ranges[index++]),
+                services,
+                log
+              );
+              const end = ranges[ranges.length - 1][1];
+              check(end, end);
+              return value as ProgramValue;
+            } finally {
+              sys.tick = previous;
+            }
           },
         };
       },

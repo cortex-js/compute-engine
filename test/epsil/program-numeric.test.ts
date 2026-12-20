@@ -1,0 +1,114 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { compileCell } from '../../src/epsil/compile-cell.js';
+import { compileEpsil } from '../../src/epsil/compile-program.js';
+import { ProgramFrame } from '../../src/epsil/program-frame.js';
+import { createProgramRuntime } from '../../src/epsil/program-runtime.js';
+
+const inputs = { offset: 'real' } as const;
+
+describe('Standalone numerical Epsil programs', () => {
+  test.each([
+    ['offset * 2', 6, -12],
+    ['offset / 3', 1, -2],
+    ['if offset > 0 { offset } else { -offset }', 3, 6],
+    ['[offset, offset*2][2]', 6, -12],
+    ['let a = offset\nfor i in 1..3 { a = a + i }\na', 9, 0],
+    ['let a = offset\nif offset > 0 { a = a + 1 }\na', 4, -6],
+  ] as const)('reuse with both signs of the input: %s', (source, pos, neg) => {
+    const result = compileEpsil(source, { inputs });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 3 })).toBe(pos);
+    expect(entry.run({ offset: -6 })).toBe(neg);
+  });
+
+  test('Newton iteration and call compile together without host services', () => {
+    const file = readFileSync(
+      join(__dirname, 'applications/orbital-mechanics.epsil'),
+      'utf8'
+    );
+    const definition = file.match(/^function keplerE\([^]*?^}/m)?.[0];
+    if (!definition) throw Error('Expected the keplerE definition');
+    const result = compileEpsil(definition + '\nkeplerE(angle,ecc)', {
+      inputs: { angle: 'real', ecc: 'real' },
+    });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.services).toEqual([]);
+    expect(result.program.code).toContain('Math.sin(');
+    expect(result.program.code).toContain('Math.cos(');
+    const entry = result.program.link();
+    expect(entry.run({ angle: Math.PI / 6, ecc: 0.1 })).toBeCloseTo(
+      0.5782551344400951,
+      13
+    );
+    expect(entry.run({ angle: 1, ecc: 0 })).toBe(1);
+  });
+
+  test('a symbolic service sees the updated scalar after a loop', () => {
+    const result = compileEpsil(
+      'let a = offset\nfor i in 1..3 { a = a + i }\nsimplify(a*x)',
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const symbolic = createProgramRuntime(new ComputeEngine());
+    const value = result.program.link({ symbolic }).run({ offset: 3 });
+    if (!symbolic.owns(value)) throw Error('Expected a symbolic result');
+    expect(symbolic.unwrap(value).json).toEqual(['Multiply', 9, 'x']);
+  });
+
+  test.each([
+    'if false { tan(offset) } else { 1 }',
+    'N(offset, 50)',
+    'function Sin(t) { t + 1 }\nsin(offset)',
+    'function f(t) -> real { [t,t] }\nf(offset)\n1',
+    'let a = [offset, 1]\nsimplify(a*x)',
+  ])('decline unsupported operations or representations: %s', (source) => {
+    expect(compileEpsil(source, { inputs }).kind).toBe('declined');
+  });
+
+  test.each(['sin("a")\n1', 'if false { sin("a") } else { 1 }'])(
+    'detect a static error even when its value is unused: %s',
+    (source) => {
+      expect(compileEpsil(source).kind).toBe('invalid');
+    }
+  );
+
+  test.each(['1/3', '[1,2][1]', 'if true { 1 } else { 2 }'])(
+    'preserve the cell admission policy: %s',
+    (source) => {
+      expect(compileCell(source, new ProgramFrame()).kind).toBe('declined');
+    }
+  );
+});
+
+test('loop polls belong to the current statement even after a nested run throws', () => {
+  const loop = 'for i in 1..4096 { a = a + i }';
+  const source = 'let a = 0\n' + loop + '\nprint(a)\na';
+  const result = compileEpsil(source, { checkpoints: true });
+  if (result.kind !== 'compiled') throw Error(result.message);
+  const print = jest.fn();
+  let innerVisits = 0;
+  const inner = result.program.link({
+    print,
+    check(start, end) {
+      if (source.slice(start, end) === loop && ++innerVisits === 2)
+        throw Error('inner');
+    },
+  });
+  const seen: string[] = [];
+  const outer = result.program.link({
+    print,
+    check(start, end) {
+      seen.push(source.slice(start, end));
+      if (seen.length === 3) expect(() => inner.run()).toThrow('inner');
+      if (seen.length === 4) throw Error('outer');
+    },
+  });
+  expect(() => outer.run()).toThrow('outer');
+  expect(seen).toEqual(['let a = 0', loop, loop, loop]);
+  expect(print).not.toHaveBeenCalled();
+  expect(result.program.link({ print, check() {} }).run()).toBe(8390656);
+  expect(print.mock.calls).toEqual([[8390656]]);
+});

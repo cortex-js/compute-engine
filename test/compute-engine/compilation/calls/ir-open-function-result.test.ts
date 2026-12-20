@@ -225,3 +225,112 @@ describe('A user function whose declared unknown result is narrowed to complex',
     expect(v.im).toBeCloseTo(Math.sin(0.7) * Math.sqrt(3), 14);
   });
 });
+
+/**
+ * A function that states the type of its parameter and no result type, whose
+ * body has the static type `complex` (`Sqrt(1 + t)` with `t: real`). In
+ * `mode: 'strict'` the result was converted to a complex: `interval-js`,
+ * which has no complex lane, declined the call, GLSL returned a `vec2`, and
+ * a `real` parameter refused the result (CE-3760).
+ */
+describe('A user function whose inferred result is complex', () => {
+  const ROOT = ['Sqrt', ['Add', 't', 1]];
+
+  function engineOf(body: Json, type = 'real') {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.assign(
+      'f',
+      ce.box(['Function', body, ['Typed', 't', `'${type}'`]] as never)
+    );
+    ce.assign(
+      'g',
+      ce.box(['Function', ['Add', 't', 1], ['Typed', 't', "'real'"]] as never)
+    );
+    return ce;
+  }
+
+  function compiled(ce: ComputeEngine, json: Json, options: object) {
+    return compile(ce.box(json as never), {
+      fallback: false,
+      ...options,
+    } as never) as unknown as {
+      code: string;
+      preamble?: string;
+      run: (a: object) => any;
+    };
+  }
+
+  describe.each([
+    'real',
+    'broadcastable<real>',
+    'broadcastable<real | signed_infinity | nan>',
+  ])('a parameter of type %s', (type) => {
+    test.each<[string, Json, number]>([
+      ['a square root', ROOT, 0.5],
+      ['an arcsine', ['Arcsin', 't'], 0.5],
+      ['a branch', ['If', ['Less', 't', 0], 1, ['Sqrt', 't']], 2.25],
+    ])('%s', (_, body, u) => {
+      const ce = engineOf(body, type);
+      const expected = interpret(ce, ['f', 'u'], { u });
+
+      const js = compiled(ce, ['f', 'u'], { to: 'javascript' });
+      expect(js.preamble).not.toMatch(/cplx/);
+      expect(js.run({ u })).toBeCloseTo(expected, 12);
+
+      const interval = compiled(ce, ['f', 'u'], { to: 'interval-js' });
+      const { lo, hi } = interval.run({ u: { lo: u, hi: u } }).value;
+      expect(lo).toBeLessThanOrEqual(expected);
+      expect(hi).toBeGreaterThanOrEqual(expected);
+      expect(hi - lo).toBeLessThan(1e-12);
+
+      const glsl = compiled(ce, ['f', 'u'], { to: 'glsl' });
+      expect(glsl.preamble).toMatch(/^float _fn_ir_u0_f\(/m);
+    });
+  });
+
+  test('outside the domain: NaN, and the empty interval', () => {
+    const ce = engineOf(ROOT);
+    expect(
+      compiled(ce, ['f', 'u'], { to: 'javascript' }).run({ u: -5 })
+    ).toBeNaN();
+    expect(
+      compiled(ce, ['f', 'u'], { to: 'interval-js' }).run({
+        u: { lo: -5, hi: -5 },
+      })
+    ).toEqual({ kind: 'empty' });
+  });
+
+  test('the result is an argument of a real parameter', () => {
+    const ce = engineOf(ROOT);
+    const r = compiled(ce, ['g', ['f', 'u']], { to: 'javascript' });
+    expect(r.run({ u: 3 })).toBe(3);
+  });
+
+  test('a complex body stays complex', () => {
+    const ce = engineOf(['Add', 't', ['Complex', 0, 2]]);
+    const r = compiled(ce, ['f', 'u'], { to: 'javascript' });
+    expect(r.run({ u: 3 })).toEqual({ re: 3, im: 2 });
+    expect(() => compiled(ce, ['f', 'u'], { to: 'interval-js' })).toThrow(
+      /complex/
+    );
+  });
+
+  test('one complex branch makes the result complex', () => {
+    const ce = engineOf([
+      'If',
+      ['Less', 't', 0],
+      ['Add', 't', ['Complex', 0, 2]],
+      ['Sqrt', 't'],
+    ]);
+    const r = compiled(ce, ['f', 'u'], { to: 'javascript' });
+    expect(r.run({ u: -1 })).toEqual({ re: -1, im: 2 });
+    expect(r.run({ u: 2.25 })).toBe(1.5);
+  });
+
+  test('the complex mode keeps the complex value', () => {
+    const ce = engineOf(ROOT);
+    const r = compiled(ce, ['f', 'u'], { to: 'javascript', mode: 'complex' });
+    expect(r.run({ u: -5 })).toEqual({ re: 0, im: 2 });
+  });
+});

@@ -527,7 +527,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // read names; and `Nothing`, the value of a field of the lane `nothing`.
   row(undefined,      2,          [[['record', I], 'record', 'field']], { threads: false }),
   row(undefined,      2,          [[['record', I], I, 'field.len']], { threads: false }),
-  row(undefined,      2,          [[['record', S], I, 'lookup.integer'], [['record', S], R, 'lookup.real'], [['record', S], S, 'lookup.string']], { threads: false }),
+  row(undefined,      3,          [[['record', S, S], R, 'lookup.nested']], { threads: false }),
+  row(undefined,      2,          [[['record', S], I, 'lookup.integer'], [['record', S], R, 'lookup.real'], [['record', S], S, 'lookup.string'], [['record', S], 'variant', 'lookup.variant']], { threads: false }),
   row(undefined,      0,          [[[], 'nothing', 'nothing']], { threads: false }),
   // A list local written in place (`lower.ts`, `README.md`, "Lists"): the
   // array that the local owns, a copy of its value (`copy`); the index from
@@ -570,6 +571,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      3,          [[['boxedList', I, S], 'object', 'obj.at']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['boxedList'], I, 'obj.length']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['object'], B, 'obj.absent']], list),
+  row(undefined,      2,          [[[B, 'object'], 'object', 'obj.present']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedList', I], 'boxedList', 'obj.take']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['object', S], R, 'obj.list']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['object', S, 'list'], R, 'obj.store.list']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
@@ -579,6 +582,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[['list'], 'boxedList', 'integers.box']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['boxedList', 'list'], 'boxedList', 'integers.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'boxedList'], 'boxedList', 'obj.store.boxedList']], { ...list, effect: 'effectful' }),
+  row(undefined,      0,          [[[], 'boxedList', 'obj.emptyList']], list),
+  row(undefined,      0,          [[[], 'boxedDictionary', 'obj.emptyDictionary']], list),
+  row(undefined,      1,          [[['object'], 'boxedList', 'obj.singleton']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedList', 'object'], 'boxedList', 'obj.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', I, S], 'record', 'records.element']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', 'record', S], 'boxedList', 'records.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['boxedList', 'variant', S], 'boxedList', 'variants.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['stringList', S], 'stringList', 'strings.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'stringList'], 'stringList', 'obj.store.stringList']], { ...list, effect: 'effectful' }),
@@ -590,6 +599,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['boxedDictionary', S], 'boxedDictionary', 'dict.delete']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['boxedDictionary', S, I], 'boxedDictionary', 'dict.replace']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'boxedDictionary'], 'boxedDictionary', 'obj.store.boxedDictionary']], { ...list, effect: 'effectful' }),
+  row(undefined,      0,          [[[], 'record', 'record.missing']], list),
   row(undefined,      1,          [[['record'], B, 'record.absent']], list),
   row(undefined,      3,          [[['boxedDictionary', S, S], 'record', 'dict.record']], { ...list, effect: 'may-fail' }),
   row(undefined,      4,          [[['boxedDictionary', S, S, 'record'], 'boxedDictionary', 'dict.put']], { ...list, effect: 'may-fail' }),
@@ -745,6 +755,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the indices from 0 that sort a list of strings, or of characters by
   // code points, each element conditioned, stable (`Sort`).
   row(undefined,      2,          [[[S, S], I, 'text.cmpu']],    list),
+  row(undefined,      2,          [[['list', S], I, 'text.indexOf']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering.cp']], list),
   row(undefined,      1,          [[['list'], 'real-element', 'median']], list),
@@ -1503,6 +1514,12 @@ export function resultType(
   if (result === 'rows') return { lane: result, shape: [] };
   // One cell of a row of integer pairs is a point of two coordinates.
   if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
+  if (signature[2] === 'text.indexOf')
+    return types[0].lane === S &&
+      types[0].shape.length === 1 &&
+      types[1].shape.length === 0
+      ? { lane: I, shape: [] }
+      : undefined;
   if (signature[2] === 'chars.join')
     return types[1].lane === I && types[1].shape.length === 1
       ? { lane: S, shape: [] }

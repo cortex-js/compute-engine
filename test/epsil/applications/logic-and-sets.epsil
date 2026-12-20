@@ -1,0 +1,1149 @@
+// Logic and sets toolkit
+//
+// The exercises of a discrete-mathematics and digital-design course, written
+// as a small library and its self-test: propositional formulas as a sum type
+// (evaluation, truth tables, negation normal form, CNF as clause lists), a
+// DPLL SAT solver run on the pigeonhole principle, 4-queens, graph
+// 3-coloring and a Latin square, a Quine-McCluskey minimizer with an exact
+// cover (3- and 4-variable functions and a 7-segment decoder with don't-care
+// inputs), gate-level adders and a multiplexer, relations on finite sets
+// (reflexive, symmetric, transitive, antisymmetric, equivalence classes,
+// Warshall's transitive closure, the Hasse diagram of divisibility, functions
+// as relations), set algebra over every subset of a small universe, and the
+// symbolic logic of the library (`toCNF`, `toDNF`, `minimalDNF`,
+// `primeImplicants`, `isTautology`, ...).
+//
+// Inspiration: Rosen, "Discrete Mathematics and Its Applications" (chapters 1,
+// 2 and 9), Harris & Harris, "Digital Design and Computer Architecture"
+// (chapter 2), and the `sympy.logic` package. Expected values come from a
+// separate Python script (`itertools` brute force over every assignment,
+// `sympy.logic.simplify_logic`, `to_cnf`, `satisfiable`) or from the closed
+// forms named next to each check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helper makes it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Propositional formulas
+// ---------------------------------------------------------------------------
+
+// A formula over the variables 1, 2, 3, ...: the representation of a course
+// project, where the library's symbolic propositions are the reference.
+type formula = atom(n: integer)
+  | neg(a: formula)
+  | conj(a: formula, b: formula)
+  | disj(a: formula, b: formula)
+  | imp(a: formula, b: formula)
+  | xr(a: formula, b: formula)
+  | konst(v: boolean)
+
+/// The value of a formula when variable k has the value env[k].
+function holds(f: formula, env: list<boolean>) -> boolean {
+  match f {
+    atom(n) => env[n]
+    neg(a) => not holds(a, env)
+    conj(a, b) => holds(a, env) and holds(b, env)
+    disj(a, b) => holds(a, env) or holds(b, env)
+    imp(a, b) => implies(holds(a, env), holds(b, env))
+    xr(a, b) => xor(holds(a, env), holds(b, env))
+    konst(v) => v
+  }
+}
+
+/// The largest variable index of a formula.
+function arity(f: formula) -> integer {
+  match f {
+    atom(n) => n
+    neg(a) => arity(a)
+    conj(a, b) => max(arity(a), arity(b))
+    disj(a, b) => max(arity(a), arity(b))
+    imp(a, b) => max(arity(a), arity(b))
+    xr(a, b) => max(arity(a), arity(b))
+    konst(_) => 0
+  }
+}
+
+/// Every assignment of n variables, in the order of a printed truth table:
+/// variable 1 is the most significant bit, and false comes before true.
+function assignments(n: integer) -> list<list<boolean>> {
+  [[floor(r / 2^(n - k)) % 2 == 1 for k in 1..n] for r in 0..(2^n - 1)]
+}
+
+/// Each row: the assignment followed by the value of the formula.
+function truthRows(f: formula, n: integer) -> list<list<boolean>> {
+  [[...env, holds(f, env)] for env in assignments(n)]
+}
+
+/// Negation normal form: negations only on variables, no `imp` or `xr`.
+function nnf(f: formula) -> formula {
+  match f {
+    neg(neg(a)) => nnf(a)
+    neg(conj(a, b)) => disj(nnf(neg(a)), nnf(neg(b)))
+    neg(disj(a, b)) => conj(nnf(neg(a)), nnf(neg(b)))
+    neg(imp(a, b)) => conj(nnf(a), nnf(neg(b)))
+    neg(xr(a, b)) => nnf(xr(a, neg(b)))
+    neg(konst(v)) => konst(not v)
+    neg(atom(_)) => f
+    imp(a, b) => disj(nnf(neg(a)), nnf(b))
+    xr(a, b) => disj(conj(nnf(a), nnf(neg(b))), conj(nnf(neg(a)), nnf(b)))
+    conj(a, b) => conj(nnf(a), nnf(b))
+    disj(a, b) => disj(nnf(a), nnf(b))
+    _ => f
+  }
+}
+
+function isNNF(f: formula) -> boolean {
+  match f {
+    atom(_) => true
+    konst(_) => true
+    neg(atom(_)) => true
+    conj(a, b) => isNNF(a) and isNNF(b)
+    disj(a, b) => isNNF(a) and isNNF(b)
+    _ => false
+  }
+}
+
+/// CNF as a list of clauses; a clause is a list of signed variable indexes,
+/// -k for "not variable k". The product of two clause lists distributes `disj`
+/// over `conj`; a clause that holds a literal and its negation is dropped.
+function cnfClauses(f: formula) -> list<list<integer>> {
+  let clauses = match nnf(f) {
+    atom(n) => [[n]]
+    neg(atom(n)) => [[-n]]
+    konst(v) => [] if v else [[]]
+    conj(a, b) => [...cnfClauses(a), ...cnfClauses(b)]
+    disj(a, b) =>
+      [unique([...c, ...d]) for c in cnfClauses(a), d in cnfClauses(b)]
+    _ => [[]]
+  }
+  [c for c in clauses if notExists(l in c, -l in c)]
+}
+
+/// The proposition variable named by a signed index: `x3`, or `not x4`.
+function literal(l: integer) {
+  symbol("x", l) if l > 0 else not symbol("x", -l)
+}
+
+/// A clause list as a symbolic proposition of the library.
+function clausesExpr(clauses: list<list<integer>>) {
+  And(...[Or(...[literal(l) for l in c]) for c in clauses])
+}
+
+/// The formula as a symbolic proposition over the variables with the given
+/// names.
+// workaround (CE-3798): the names are strings, made symbols by `symbol`. With
+// `names: list` holding the symbols themselves (`[p, q, r]`), a call that
+// recurses twice stays unevaluated: `toExpr(neg(neg(atom(1))), [p])` gives
+// itself.
+function toExpr(f: formula, names: list<string>) {
+  match f {
+    atom(n) => symbol(names[n])
+    neg(a) => not toExpr(a, names)
+    conj(a, b) => toExpr(a, names) and toExpr(b, names)
+    disj(a, b) => toExpr(a, names) or toExpr(b, names)
+    imp(a, b) => {
+      // workaround (CE-3826): `implies(toExpr(a, names), toExpr(b, names))`
+      // gives `Implies(toExpr(…), toExpr(…))`: the calls in its operands stay
+      // unevaluated when the first one is not True or False. The operands are
+      // evaluated first.
+      let lhs = toExpr(a, names)
+      let rhs = toExpr(b, names)
+      implies(lhs, rhs)
+    }
+    xr(a, b) => xor(toExpr(a, names), toExpr(b, names))
+    konst(v) => v
+  }
+}
+
+// The truth table of a formula with each connective.
+let names = ["p", "q", "r"]
+let f1 = imp(conj(atom(1), atom(2)), xr(atom(1), neg(atom(3))))
+let f1Expr = toExpr(f1, names)
+// The library's table has a header row, then the same rows in the same order.
+check(
+  "truth table of (p and q) => (p xor not r)",
+  truthRows(f1, 3),
+  drop(truthTable(f1Expr), 1),
+)
+check("truth table header", truthTable(f1Expr)[1], ["p", "q", "r", "Result"])
+// By hand: false only when p and q and r are true (p xor not r is false).
+check(
+  "number of true rows",
+  sum([boole(last(row)) for row in truthRows(f1, 3)]),
+  7,
+)
+
+let f2 = xr(imp(atom(1), atom(2)), disj(atom(2), neg(atom(3))))
+let f3 =
+  neg(conj(disj(atom(1), konst(false)), imp(atom(2), xr(atom(3), atom(1)))))
+for (label, f) in [("f1", f1), ("f2", f2), ("f3", f3)] {
+  let n = arity(f)
+  let g = nnf(f)
+  check("NNF of {label} is in normal form", isNNF(g), true)
+  check("NNF of {label} has the same table", truthRows(g, n), truthRows(f, n))
+  let cs = cnfClauses(f)
+  check(
+    "CNF clauses of {label} agree on every row",
+    forAll(
+      env in assignments(n),
+      equivalent(
+        holds(f, env),
+        forAll(c in cs, exists(l in c, env[abs(l)] == (l > 0))),
+      ),
+    ),
+    true,
+  )
+  // The library is the reference: the clause list and the formula are
+  // equivalent propositions.
+  let fx = toExpr(f, ["x1", "x2", "x3"])
+  check(
+    "CNF clauses of {label} equivalent to the formula",
+    isTautology(equivalent(clausesExpr(cs), fx)),
+    true,
+  )
+}
+
+// A classical tautology and a contradiction, written as formulas.
+// Peirce's law: ((p => q) => p) => p.
+let peirce = imp(imp(imp(atom(1), atom(2)), atom(1)), atom(1))
+check(
+  "Peirce's law on every row",
+  forAll(env in assignments(2), holds(peirce, env)),
+  true,
+)
+check("Peirce's law, library", isTautology(toExpr(peirce, names)), true)
+check("Peirce's law has an empty CNF", cnfClauses(peirce), [])
+let contradiction = conj(xr(atom(1), atom(2)), neg(xr(atom(2), atom(1))))
+check(
+  "p xor q and not (q xor p) is unsatisfiable",
+  isSatisfiable(toExpr(contradiction, names)),
+  false,
+)
+check(
+  "no row satisfies it",
+  notExists(env in assignments(2), holds(contradiction, env)),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 2. A DPLL SAT solver
+// ---------------------------------------------------------------------------
+
+/// The clauses left when literal l is true: the clauses that hold l are
+/// satisfied, and -l is removed from the others.
+function assign(
+  clauses: list<list<integer>>,
+  l: integer,
+) -> list<list<integer>> {
+  [filter(c, k => k != -l) for c in clauses if not (l in c)]
+}
+
+/// Davis-Putnam-Logemann-Loveland: unit propagation, pure literals, then a
+/// branch on a literal of the shortest clause. The result is (satisfiable, the
+/// literals set true); a variable that is not in the model is free.
+function dpll(
+  clauses: list<list<integer>>,
+  model: list<integer> = [],
+) -> tuple<boolean, list<integer>> {
+  let cs = clauses
+  let m = model
+  let conflict = false
+  let propagating = true
+  while propagating {
+    if exists(c in cs, length(c) == 0) {
+      conflict = true
+      propagating = false
+    } else {
+      let units = [c[1] for c in cs if length(c) == 1]
+      if length(units) == 0 {
+        propagating = false
+      } else {
+        cs = assign(cs, units[1])
+        m = [...m, units[1]]
+      }
+    }
+  }
+  if conflict {
+    (false, [])
+  } else if length(cs) == 0 {
+    (true, m)
+  } else {
+    let lits = union(...cs)
+    let pure = [l for l in lits if -l not in lits]
+    if length(pure) > 0 {
+      dpll(assign(cs, pure[1]), [...m, pure[1]])
+    } else {
+      let v = minBy(cs, c => length(c))[1]
+      let (ok, found) = dpll(assign(cs, v), [...m, v])
+      if ok { (true, found) } else { dpll(assign(cs, -v), [...m, -v]) }
+    }
+  }
+}
+
+/// A model satisfies a clause list when every clause has a true literal.
+/// A free variable is false.
+function satisfies(
+  clauses: list<list<integer>>,
+  model: list<integer>,
+) -> boolean {
+  let trueLits = setFrom(model)
+  forAll(
+    c in clauses,
+    exists(l in c, l in trueLits or (l < 0 and -l not in trueLits)),
+  )
+}
+
+/// The number of models over the variables 1..n: each model found is made
+/// total (a free variable false) and blocked by a clause.
+function countModels(clauses: list<list<integer>>, n: integer) -> integer {
+  let cs = clauses
+  let k = 0
+  let searching = true
+  while searching {
+    let (ok, m) = dpll(cs)
+    if ok {
+      let total = [(v if v in m else -v) for v in 1..n]
+      cs = [...cs, [-l for l in total]]
+      k += 1
+    } else {
+      searching = false
+    }
+  }
+  k
+}
+
+// Pigeonhole: 3 pigeons in 2 holes. Variable 2(i-1)+j: pigeon i in hole j.
+let pigeons = [
+  ...[[2 * (i - 1) + 1, 2 * (i - 1) + 2] for i in 1..3],
+  ...[
+    [-(2 * (i - 1) + j), -(2 * (k - 1) + j)]
+    for j in 1..2, i in 1..3, k in (i + 1)..3
+  ],
+]
+check("pigeonhole clause count", length(pigeons), 9) // Python: 9
+check("pigeonhole 3 into 2 is unsatisfiable", dpll(pigeons)[1], false)
+check("pigeonhole, library", isSatisfiable(clausesExpr(pigeons)), false)
+
+// 4-queens: variable 4(r-1)+c is a queen on row r, column c. One queen per
+// row, and no two queens on a row, a column or a diagonal.
+let n = 4
+function queen(r: integer, c: integer) -> integer { n * (r - 1) + c }
+let cells = [(r, c) for r in 1..n, c in 1..n]
+let queens = [
+  ...[[queen(r, c) for c in 1..n] for r in 1..n],
+  ...[
+    [-queen(r1, c1), -queen(r2, c2)]
+    for (r1, c1) in cells, (r2, c2) in cells
+    if queen(r1, c1) < queen(r2, c2)
+      and (r1 == r2 or c1 == c2 or abs(r1 - r2) == abs(c1 - c2))
+  ],
+]
+check("4-queens clause count", length(queens), 80) // Python: 80
+let (queensOk, queensModel) = dpll(queens)
+check("4-queens is satisfiable", queensOk, true)
+check(
+  "4-queens model satisfies every clause",
+  satisfies(queens, queensModel),
+  true,
+)
+let placed = [(r, c) for (r, c) in cells if queen(r, c) in queensModel]
+check("4 queens placed", length(placed), 4)
+check("4-queens solutions", countModels(queens, 16), 2) // Python: 2
+check("4-queens, library", isSatisfiable(clausesExpr(queens)), true)
+
+// 3-coloring: variable 3(v-1)+k is vertex v with color k. Each vertex has
+// exactly one color, and the two ends of an edge differ.
+function coloring(
+  vertices: integer,
+  edges: list<tuple<integer, integer>>,
+) -> list<list<integer>> {
+  let color = (v, k) => 3 * (v - 1) + k
+  [
+    ...[[color(v, 1), color(v, 2), color(v, 3)] for v in 1..vertices],
+    ...[
+      [-color(v, k1), -color(v, k2)]
+      for v in 1..vertices, k1 in 1..3, k2 in (k1 + 1)..3
+    ],
+    ...[[-color(u, k), -color(v, k)] for (u, v) in edges, k in 1..3],
+  ]
+}
+// The wheel W4: hub 1 and the rim 2-3-4-5; W5 has an odd rim, so it needs 4
+// colors.
+let wheel4 = [(1, 2), (2, 3), (3, 4), (4, 5), (5, 2), (1, 3), (1, 4), (1, 5)]
+let wheel5 = [
+  (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 2), (1, 3), (1, 4), (1, 5),
+  (1, 6),
+]
+let w4 = coloring(5, wheel4)
+let w5 = coloring(6, wheel5)
+check("W4 coloring clauses", length(w4), 44) // Python: 44
+check("W4 is 3-colorable", satisfies(w4, dpll(w4)[2]), true)
+// Python: 6 = 3 colors of the hub, then 2 alternating colorings of the rim.
+check("proper 3-colorings of W4", countModels(w4, 15), 6)
+check("W5 is not 3-colorable", dpll(w5)[1], false)
+check("W5, library", isSatisfiable(clausesExpr(w5)), false)
+
+// A 3x3 Latin square: variable 9(r-1)+3(c-1)+s is symbol s in cell (r, c).
+function latin(r: integer, c: integer, s: integer) -> integer {
+  9 * (r - 1) + 3 * (c - 1) + s
+}
+let pairs3 = [(a, b) for a in 1..3, b in (a + 1)..3]
+let square = [
+  ...[[latin(r, c, s) for s in 1..3] for r in 1..3, c in 1..3],
+  ...[
+    [-latin(r, c, s1), -latin(r, c, s2)]
+    for r in 1..3, c in 1..3, (s1, s2) in pairs3
+  ],
+  ...[
+    [-latin(r, c1, s), -latin(r, c2, s)]
+    for s in 1..3, r in 1..3, (c1, c2) in pairs3
+  ],
+  ...[
+    [-latin(r1, c, s), -latin(r2, c, s)]
+    for s in 1..3, c in 1..3, (r1, r2) in pairs3
+  ],
+]
+check("Latin square clauses", length(square), 90) // Python: 90
+// The 3x3 Latin squares number 12 (OEIS A002860); fixing the
+// first row to 1 2 3 divides the count by 3! = 6.
+let firstRow = [[latin(1, 1, 1)], [latin(1, 2, 2)], [latin(1, 3, 3)]]
+check(
+  "3x3 Latin squares with a fixed first row",
+  countModels([...square, ...firstRow], 27) * 3!,
+  12,
+)
+// Three given cells leave one completion (Python).
+let puzzle = [...square, [latin(1, 1, 1)], [latin(1, 2, 2)], [latin(2, 1, 3)]]
+let (puzzleOk, puzzleModel) = dpll(puzzle)
+let grid = [
+  [first([s for s in 1..3 if latin(r, c, s) in puzzleModel]) for c in 1..3]
+  for r in 1..3
+]
+check("Latin square completion", grid, [[1, 2, 3], [3, 1, 2], [2, 3, 1]])
+check(
+  "every row and column of the completion is a permutation",
+  forAll(
+    k in 1..3,
+    setFrom(grid[k]) == set(1, 2, 3)
+      and setFrom([row[k] for row in grid]) == set(1, 2, 3),
+  ),
+  true,
+)
+
+// The solver on the clauses of the formulas of section 1.
+for (label, f) in [
+  ("f1", f1), ("f2", f2), ("f3", f3), ("contradiction", contradiction),
+] {
+  let fx = toExpr(f, ["x1", "x2", "x3"])
+  check(
+    "DPLL agrees with isSatisfiable on {label}",
+    dpll(cnfClauses(f))[1],
+    isSatisfiable(fx),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 3. Quine-McCluskey minimization
+// ---------------------------------------------------------------------------
+
+// A cube is a pair (value, dashes) of n-bit integers: a bit of `dashes` is a
+// variable that the cube leaves free (a "-" in the textbook tables), and that
+// bit of `value` is 0. Variable 1 is the most significant bit.
+type alias cube = tuple<integer, integer>
+
+function covers(c: cube, m: integer) -> boolean {
+  let (v, d) = c
+  bitOr(m, d) == v + d
+}
+
+/// Two cubes with the same dashes whose values differ in one bit merge into a
+/// cube with a dash there: a list of that cube, or the empty list.
+function merge(a: cube, b: cube) -> list<cube> {
+  let x = bitXor(a[1], b[1])
+  if a[2] == b[2] and x > 0 and bitAnd(x, x - 1) == 0 {
+    [(bitAnd(a[1], b[1]), a[2] + x)]
+  } else {
+    []
+  }
+}
+
+/// The prime implicants: merge cubes until no pair merges; a cube that never
+/// merged is prime. Don't-care minterms take part in the merging.
+function primeCubes(
+  ones: list<integer>,
+  dontCare: list<integer> = [],
+) -> list<cube> {
+  let current: list<cube> = [(m, 0) for m in [...ones, ...dontCare]]
+  let primes = []
+  while length(current) > 0 {
+    let used = set()
+    let next = []
+    for i in 1..length(current) {
+      for j in (i + 1)..length(current) {
+        let merged = merge(current[i], current[j])
+        if length(merged) > 0 {
+          used = union(used, set(i, j))
+          next = [...next, ...merged]
+        }
+      }
+    }
+    primes =
+      [...primes, ...[current[i] for i in 1..length(current) if i not in used]]
+    current = unique(next)
+  }
+  // A prime that covers only don't-care minterms is never needed.
+  [c for c in unique(primes) if exists(m in ones, covers(c, m))]
+}
+
+/// A cover with the fewest primes, by branching on the first minterm left.
+function minCover(primes: list<cube>, ones: list<integer>) -> list<cube> {
+  if length(ones) == 0 {
+    []
+  } else {
+    let best = []
+    let bestSize = 1000
+    for c in filter(primes, c => covers(c, ones[1])) {
+      let candidate =
+        [c, ...minCover(primes, [m for m in ones if not covers(c, m)])]
+      if length(candidate) < bestSize {
+        best = candidate
+        bestSize = length(candidate)
+      }
+    }
+    best
+  }
+}
+
+/// A cube as a conjunction of literals over the given names.
+function cubeExpr(c: cube, vars: list) {
+  let n = length(vars)
+  let (v, d) = c
+  And(
+    ...[
+      (vars[k] if bitGet(v, n - k) == 1 else not vars[k])
+      for k in 1..n
+      if bitGet(d, n - k) == 0
+    ]
+  )
+}
+
+function sumOfProducts(cs: list<cube>, vars: list) {
+  Or(...[cubeExpr(c, vars) for c in cs])
+}
+
+let abc = [a, b, c]
+let abcd = [a, b, c, d]
+
+// f(a, b, c) = Σm(0, 1, 2, 5, 6, 7): the cyclic function, six primes and two
+// minimal covers of three terms (Python brute force).
+let ones3 = [0, 1, 2, 5, 6, 7]
+let g3 = sumOfProducts([(m, 0) for m in ones3], abc)
+let primes3 = primeCubes(ones3)
+check("primes of the cyclic function", length(primes3), 6)
+check("primeImplicants agrees", length(primeImplicants(g3)), 6)
+let cover3 = minCover(primes3, ones3)
+check("minimal cover of the cyclic function", length(cover3), 3)
+// workaround (CE-3824): `[tail(minimalDNF(g3))]` lists the operands of the
+// call before it is evaluated, `[g3]`; the result is stored first.
+let min3 = minimalDNF(g3)
+check("minimalDNF has as many terms", length([tail(min3)]), 3)
+check(
+  "the cover has the truth table of f",
+  truthTable(sumOfProducts(cover3, abc)),
+  truthTable(g3),
+)
+// Prime implicates: the off-set {3, 4} has two isolated minterms (Python).
+check("prime implicates of the cyclic function", length(primeImplicates(g3)), 2)
+
+// f(a, b, c, d) = Σm(0, 1, 2, 5, 6, 7, 8, 9, 10, 14). sympy's simplify_logic
+// gives (c ∧ ¬d) ∨ (¬b ∧ ¬c) ∨ (¬a ∧ b ∧ d), and in CNF
+// (¬b ∨ c ∨ d) ∧ (b ∨ ¬c ∨ ¬d) ∧ (¬a ∨ ¬b ∨ ¬d).
+let ones4 = [0, 1, 2, 5, 6, 7, 8, 9, 10, 14]
+let g4 = sumOfProducts([(m, 0) for m in ones4], abcd)
+let primes4 = primeCubes(ones4)
+check("primes of the 4-variable function", length(primes4), 6) // Python: 6
+check("primeImplicants agrees on 4 variables", length(primeImplicants(g4)), 6)
+let cover4 = minCover(primes4, ones4)
+check("minimal cover of the 4-variable function", length(cover4), 3)
+check(
+  "the cover is equivalent to minimalDNF",
+  isTautology(equivalent(sumOfProducts(cover4, abcd), minimalDNF(g4))),
+  true,
+)
+check(
+  "minimalDNF equals sympy's form",
+  isTautology(
+    equivalent(
+      minimalDNF(g4),
+      (c and not d) or (not b and not c) or (not a and b and d),
+    )
+  ),
+  true,
+)
+let cnfMin4 = minimalCNF(g4)
+check("minimalCNF has three clauses", length([tail(cnfMin4)]), 3)
+check(
+  "minimalCNF equals sympy's form",
+  isTautology(
+    equivalent(
+      minimalCNF(g4),
+      (not b or c or d) and (b or not c or not d) and (not a or not b or not d),
+    )
+  ),
+  true,
+)
+check(
+  "prime implicates of the 4-variable function",
+  length(primeImplicates(g4)),
+  5,
+) // Python: 5
+
+// With don't-cares: Σm(4, 8, 10, 11, 12, 15) + d(9, 14), Python: 4 primes,
+// 3 terms.
+let primesDc = primeCubes([4, 8, 10, 11, 12, 15], [9, 14])
+check("primes with don't-cares", length(primesDc), 4)
+check(
+  "cover with don't-cares",
+  length(minCover(primesDc, [4, 8, 10, 11, 12, 15])),
+  3,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Digital design
+// ---------------------------------------------------------------------------
+
+/// A half adder from an XOR and two NAND gates: (sum, carry).
+function halfAdder(x: boolean, y: boolean) -> tuple<boolean, boolean> {
+  let n = nand(x, y)
+  (xor(x, y), nand(n, n))
+}
+
+/// A full adder: sum = x xor y xor cin, carry = NAND of two NANDs.
+function fullAdder(
+  x: boolean,
+  y: boolean,
+  cin: boolean,
+) -> tuple<boolean, boolean> {
+  let s = xor(x, y)
+  (xor(s, cin), nand(nand(x, y), nand(cin, s)))
+}
+
+/// Bits of an integer, the least significant first.
+function bitsOf(v: integer, width: integer) -> list<boolean> {
+  [floor(v / 2^k) % 2 == 1 for k in 0..(width - 1)]
+}
+
+function valueOf(bits: list<boolean>) -> integer {
+  sum([boole(bits[k]) * 2^(k - 1) for k in 1..length(bits)])
+}
+
+/// A ripple-carry adder: the carry of each stage feeds the next.
+function rippleAdd(
+  xs: list<boolean>,
+  ys: list<boolean>,
+  cin: boolean = false,
+) -> list<boolean> {
+  let carry = cin
+  let out = []
+  for k in 1..length(xs) {
+    let (s, c) = fullAdder(xs[k], ys[k], carry)
+    out = [...out, s]
+    carry = c
+  }
+  [...out, carry]
+}
+
+check(
+  "half adder truth table",
+  [halfAdder(x, y) for x in [false, true], y in [false, true]],
+  [(false, false), (true, false), (true, false), (false, true)],
+)
+check(
+  "full adder: sum + 2 carry = x + y + cin",
+  forAll(
+    env in assignments(3),
+    do {
+      let (s, c) = fullAdder(env[1], env[2], env[3])
+      boole(s) + 2 * boole(c) == sum(boole(env))
+    },
+  ),
+  true,
+)
+// The 4-bit adder against integer addition over every input.
+let adderErrors = [
+  (x, y, cin)
+  for x in 0..15, y in 0..15, cin in [false, true]
+  if valueOf(rippleAdd(bitsOf(x, 4), bitsOf(y, 4), cin)) != x + y + boole(cin)
+]
+check("4-bit ripple-carry adder over 512 inputs", adderErrors, [])
+check(
+  "15 + 15 + 1 sets the carry out",
+  rippleAdd(bitsOf(15, 4), bitsOf(15, 4), true),
+  [true, true, true, true, true],
+)
+
+/// A 4-to-1 multiplexer in two-level NAND logic: select = 2 s1 + s0.
+function mux4(d: list<boolean>, s1: boolean, s0: boolean) -> boolean {
+  let n1 = nor(s1, s1)
+  let n0 = nor(s0, s0)
+  nand(
+    nand(d[1], n1, n0),
+    nand(d[2], n1, s0),
+    nand(d[3], s1, n0),
+    nand(d[4], s1, s0),
+  )
+}
+check(
+  "multiplexer selects the input over all 64 cases",
+  forAll(
+    env in assignments(6),
+    mux4(take(env, 4), env[5], env[6])
+      == env[1 + 2 * boole(env[5]) + boole(env[6])],
+  ),
+  true,
+)
+
+// A BCD to 7-segment decoder: the digits that light each segment (Harris &
+// Harris, figure 2.47); the inputs 10 to 15 never occur and are don't-cares.
+let segments = {
+  a: [0, 2, 3, 5, 6, 7, 8, 9],
+  b: [0, 1, 2, 3, 4, 7, 8, 9],
+  c: [0, 1, 3, 4, 5, 6, 7, 8, 9],
+  d: [0, 2, 3, 5, 6, 8, 9],
+  e: [0, 2, 6, 8],
+  f: [0, 4, 5, 6, 8, 9],
+  g: [2, 3, 4, 5, 6, 8, 9],
+}
+let decoder = {
+  s: minCover(primeCubes(segments[s], 10..15 |> listFrom), segments[s])
+  for s in keys(segments)
+}
+// Python (exact cover by brute force): the fewest product terms per segment.
+check(
+  "terms per segment",
+  [length(decoder[s]) for s in keys(segments)],
+  [4, 3, 3, 5, 2, 4, 4],
+)
+check(
+  "the minimized decoder lights the right segments for 0-9",
+  forAll(
+    s in keys(segments),
+    forAll(
+      digit in 0..9,
+      exists(c in decoder[s], covers(c, digit)) == (digit in segments[s]),
+    ),
+  ),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Relations and quantifiers over finite domains
+// ---------------------------------------------------------------------------
+
+// workaround (CE-3828): `(x, y) in rel` stays unevaluated, not False, when the
+// pair is not in the set (a pair that is in it gives True); `isTrue` makes the
+// undecided test false.
+function isReflexive(rel: set, dom: set) -> boolean {
+  forAll(x in dom, isTrue((x, x) in rel))
+}
+function isSymmetric(rel: set, dom: set) -> boolean {
+  forAll(
+    x in dom,
+    forAll(y in dom, implies(isTrue((x, y) in rel), isTrue((y, x) in rel))),
+  )
+}
+function isAntisymmetric(rel: set, dom: set) -> boolean {
+  forAll(
+    x in dom,
+    forAll(
+      y in dom,
+      implies(isTrue((x, y) in rel) and isTrue((y, x) in rel), x == y),
+    ),
+  )
+}
+function isTransitive(rel: set, dom: set) -> boolean {
+  forAll(
+    x in dom,
+    forAll(
+      y in dom,
+      implies(
+        isTrue((x, y) in rel),
+        forAll(z in dom, implies(isTrue((y, z) in rel), isTrue((x, z) in rel))),
+      ),
+    ),
+  )
+}
+
+// Congruence modulo 3 on 1..9 is an equivalence relation with three classes.
+let nine = setFrom(1..9)
+let mod3 = setFrom([(x, y) for x in nine, y in nine if (x - y) % 3 == 0])
+check("congruence mod 3 has 27 pairs", count(mod3), 27)
+check(
+  "congruence mod 3 is an equivalence",
+  [isReflexive(mod3, nine), isSymmetric(mod3, nine), isTransitive(mod3, nine)],
+  [true, true, true],
+)
+let classes =
+  setFrom([setFrom([y for y in nine if isTrue((x, y) in mod3)]) for x in nine])
+check(
+  "equivalence classes",
+  classes,
+  set(set(1, 4, 7), set(2, 5, 8), set(3, 6, 9)),
+)
+// workaround: a set does not spread in a call, only a list or a tuple.
+check("the classes partition the domain", union(...listFrom(classes)), nine)
+
+// Every relation on a 3-element set: 2^9 of them. Python counts 5 equivalence
+// relations (the Bell number B3) and 19 partial orders.
+let three = set(1, 2, 3)
+let relations = powerSet(cartesianProduct(three, three))
+check("relations on a 3-set", count(relations), 512)
+let equivalences = count(
+  filter(
+    relations,
+    rel => isReflexive(rel, three)
+      and isSymmetric(rel, three)
+      and isTransitive(rel, three),
+  )
+)
+check("equivalence relations on a 3-set", equivalences, bellNumber(3))
+let partialOrders = count(
+  filter(
+    relations,
+    rel => isReflexive(rel, three)
+      and isAntisymmetric(rel, three)
+      and isTransitive(rel, three),
+  )
+)
+check("partial orders on a 3-set", partialOrders, 19)
+
+/// Warshall's algorithm on the adjacency matrix of a relation on 1..n.
+function warshall(rel: set, n: integer) -> set {
+  let m = [[isTrue((i, j) in rel) for j in 1..n] for i in 1..n]
+  for k in 1..n {
+    m = [[m[i][j] or (m[i][k] and m[k][j]) for j in 1..n] for i in 1..n]
+  }
+  setFrom([(i, j) for i in 1..n, j in 1..n if m[i][j]])
+}
+let edges = set((1, 2), (2, 3), (3, 1), (4, 5), (5, 6))
+let closure = warshall(edges, 6)
+// Python, by iterating composition to a fixed point: 12 pairs.
+check("transitive closure size", count(closure), 12)
+check("the closure is transitive", isTransitive(closure, setFrom(1..6)), true)
+check("the closure contains the relation", subsetEqual(edges, closure), true)
+check(
+  "the cycle 1-2-3 closes on itself",
+  forAll(x in three, isTrue((x, x) in closure)),
+  true,
+)
+check(
+  "no path back from 6",
+  notExists(y in setFrom(1..5), isTrue((6, y) in closure)),
+  true,
+)
+
+// Divisibility on 1..12 is a partial order; its Hasse diagram keeps the pairs
+// with nothing in between.
+let twelve = setFrom(1..12)
+let divides = setFrom([(x, y) for x in twelve, y in twelve if y % x == 0])
+check("divisibility pairs", count(divides), 35) // Python: 35
+check(
+  "divisibility is a partial order",
+  isReflexive(divides, twelve)
+    and isAntisymmetric(divides, twelve)
+    and isTransitive(divides, twelve),
+  true,
+)
+check("divisibility is not symmetric", isSymmetric(divides, twelve), false)
+let hasse = [
+  (x, y)
+  for (x, y) in listFrom(divides)
+  if x != y
+    and notExists(z in twelve, z != x and z != y and z % x == 0 and y % z == 0)
+]
+// Python: 14 covering pairs.
+check(
+  "Hasse diagram edges",
+  setFrom(hasse),
+  set(
+    (1, 2), (1, 3), (1, 5), (1, 7), (1, 11), (2, 4), (2, 6), (2, 10), (3, 6),
+    (3, 9), (4, 8), (4, 12), (5, 10), (6, 12),
+  ),
+)
+check(
+  "1 is the unique minimal element",
+  existsUnique(x in twelve, forAll(y in twelve, y % x == 0)),
+  true,
+)
+check(
+  "there is no greatest element",
+  notExists(y in twelve, forAll(x in twelve, y % x == 0)),
+  true,
+)
+
+// Functions as relations: a relation is a function when each x has exactly
+// one image.
+function isFunction(rel: set, dom: set, codom: set) -> boolean {
+  forAll(x in dom, existsUnique(y in codom, isTrue((x, y) in rel)))
+}
+let four = set(1, 2, 3, 4)
+check(
+  "a graph of a function",
+  isFunction(set((1, 2), (2, 2), (3, 4)), three, four),
+  true,
+)
+check(
+  "two images of 1",
+  isFunction(set((1, 2), (1, 3), (2, 2), (3, 4)), three, four),
+  false,
+)
+check(
+  "3 has no image",
+  notForAll(
+    x in three,
+    exists(y in four, isTrue((x, y) in set((1, 2), (2, 2)))),
+  ),
+  true,
+)
+// The functions 3 -> 4 are the tuples of images; the injective ones number
+// 4·3·2 = 24, and the surjections 4 -> 3 number Σ (-1)^k C(3, k) (3 - k)^4 = 36
+// by inclusion-exclusion.
+let maps34 = listFrom(cartesianProduct(four, four, four))
+check("functions 3 -> 4", length(maps34), 4^3)
+check(
+  "injections 3 -> 4",
+  count(filter(maps34, f => count(setFrom(f)) == 3)),
+  24,
+)
+let maps43 = listFrom(cartesianProduct(three, three, three, three))
+check(
+  "surjections 4 -> 3",
+  count(filter(maps43, f => setFrom(f) == three)),
+  sum([(-1)^k * choose(3, k) * (3 - k)^4 for k in 0..3]),
+)
+// A permutation is a bijection; kroneckerDelta counts its fixed points. Over
+// S4 the fixed points total 4! (each point is fixed by 3! permutations), and
+// the derangements are the subfactorial.
+let s4 = permutations(4)
+check(
+  "fixed points over S4",
+  sum([sum([kroneckerDelta(p[i], i) for i in 1..4]) for p in s4]),
+  24,
+)
+check(
+  "derangements of 4",
+  count(filter(s4, p => forAll(i in 1..4, kroneckerDelta(p[i], i) == 0))),
+  subfactorial(4),
+)
+
+// ---------------------------------------------------------------------------
+// 6. Set algebra
+// ---------------------------------------------------------------------------
+
+let universe = setFrom(1..4)
+let subsets = listFrom(powerSet(universe))
+check("|P(U)| = 2^4", length(subsets), 2^4)
+check("|U × U| = 16", count(cartesianProduct(universe, universe)), 16)
+// De Morgan's laws over all 256 pairs of subsets, with the complement in U.
+check(
+  "De Morgan: (A ∪ B)' = A' ∩ B'",
+  forAll(
+    A in subsets,
+    forAll(
+      B in subsets,
+      setMinus(universe, union(A, B))
+        == intersection(setMinus(universe, A), setMinus(universe, B)),
+    ),
+  ),
+  true,
+)
+check(
+  "De Morgan: (A ∩ B)' = A' ∪ B'",
+  forAll(
+    A in subsets,
+    forAll(
+      B in subsets,
+      complement(universe, intersection(A, B))
+        == union(complement(universe, A), complement(universe, B)),
+    ),
+  ),
+  true,
+)
+check(
+  "symmetric difference is (A ∪ B) \\ (A ∩ B)",
+  forAll(
+    A in subsets,
+    forAll(
+      B in subsets,
+      symmetricDifference(A, B) == setMinus(union(A, B), intersection(A, B)),
+    ),
+  ),
+  true,
+)
+// The distributive laws over all 512 triples of subsets of {1, 2, 3}.
+let small = listFrom(powerSet(three))
+check(
+  "A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C)",
+  forAll(
+    A in small,
+    forAll(
+      B in small,
+      forAll(
+        C in small,
+        intersection(A, union(B, C))
+          == union(intersection(A, B), intersection(A, C)),
+      ),
+    ),
+  ),
+  true,
+)
+check(
+  "A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C)",
+  forAll(
+    A in small,
+    forAll(
+      B in small,
+      forAll(
+        C in small,
+        union(A, intersection(B, C)) == intersection(union(A, B), union(A, C)),
+      ),
+    ),
+  ),
+  true,
+)
+// Pairs A ⊆ B number 3^n (each element is in neither, in B only, or in both);
+// the strict ones are 3^4 - 2^4 = 65.
+check(
+  "pairs A ⊆ B",
+  count([1 for A in subsets, B in subsets if subsetEqual(A, B)]),
+  3^4,
+)
+check(
+  "pairs A ⊂ B",
+  count([1 for A in subsets, B in subsets if subset(A, B)]),
+  3^4 - 2^4,
+)
+check(
+  "a set is not a strict subset of itself",
+  exists(A in subsets, subset(A, A)),
+  false,
+)
+check("the empty set is in P(U)", emptySet ∈ setFrom(subsets), true)
+// Subsets of size 2 are the combinations.
+check(
+  "2-subsets",
+  setFrom(filter(subsets, s => count(s) == 2)),
+  setFrom([setFrom(c) for c in combinations([1, 2, 3, 4], 2)]),
+)
+
+// Membership in the number sets.
+let samples = [-4, 0, 7, 1 / 2, sqrt(2), pi]
+check(
+  "integers",
+  [x ∈ integers for x in samples],
+  [true, true, true, false, false, false],
+)
+check(
+  "positive integers",
+  [x ∈ positiveIntegers for x in samples],
+  [false, false, true, false, false, false],
+)
+check(
+  "non-negative integers",
+  [x ∈ nonNegativeIntegers for x in samples],
+  [false, true, true, false, false, false],
+)
+check(
+  "rational numbers",
+  [x ∈ rationalNumbers for x in samples],
+  [true, true, true, true, false, false],
+)
+check(
+  "real numbers",
+  [x ∈ realNumbers for x in samples],
+  [true, true, true, true, true, true],
+)
+check("primes below 30", filter(1..30, x => x ∈ primes), [
+  2, 3, 5, 7, 11, 13, 17, 19, 23, 29,
+])
+
+// ---------------------------------------------------------------------------
+// 7. Symbolic logic
+// ---------------------------------------------------------------------------
+
+// sympy's to_cnf gives the same forms.
+check(
+  "toCNF(a ∧ (b ∨ c)) is already CNF",
+  toCNF(a and (b or c)),
+  a and (b or c),
+)
+check("toCNF of an implication", toCNF(implies(p, q)), not p or q)
+let cnf4 = toCNF((a and b) or (c and d))
+check("toCNF distributes into four clauses", length([tail(cnf4)]), 4)
+check(
+  "toCNF keeps the meaning",
+  isTautology(equivalent(cnf4, (a and b) or (c and d))),
+  true,
+)
+check(
+  "toDNF((a ∨ b) ∧ c)",
+  isTautology(equivalent(toDNF((a or b) and c), (a and c) or (b and c))),
+  true,
+)
+let dnf = toDNF((a or b) and c)
+check("toDNF has two terms", length([tail(dnf)]), 2)
+
+// The rules of inference of Rosen's table 1.6.1 are tautologies; the two
+// fallacies are not.
+let rules = [
+  implies(p and implies(p, q), q), // modus ponens
+  implies(not q and implies(p, q), not p), // modus tollens
+  implies(implies(p, q) and implies(q, r), implies(p, r)), // hypothetical syllogism
+  implies((p or q) and not p, q), // disjunctive syllogism
+  implies((p or q) and (not p or r), q or r), // resolution
+  equivalent(not (p and q), not p or not q), // De Morgan
+  equivalent(implies(p, q), implies(not q, not p)), // contraposition
+  equivalent(xor(p, q), (p or q) and nand(p, q)),
+  equivalent(nor(p, q), not p and not q),
+]
+check(
+  "rules of inference are tautologies",
+  forAll(rule in rules, isTautology(rule)),
+  true,
+)
+check(
+  "affirming the consequent",
+  isTautology(implies(q and implies(p, q), p)),
+  false,
+)
+check(
+  "denying the antecedent",
+  isTautology(implies(not p and implies(p, q), not q)),
+  false,
+)
+// A non-tautology is still satisfiable.
+check(
+  "the fallacies are satisfiable",
+  isSatisfiable(implies(q and implies(p, q), p)),
+  true,
+)
+
+// isTrue decides a test that is neither true nor false as false.
+check(
+  "isTrue of an undecided test",
+  [isTrue(p), isTrue(not isTrue(p)), isTrue(1 < 2)],
+  [false, true, true],
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "120 passed, 0 failed"

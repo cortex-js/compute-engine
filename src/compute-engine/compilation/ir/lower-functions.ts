@@ -21,7 +21,11 @@ import {
 import { declaredHolds, listProves } from './declared-type.js';
 import { exactScale } from './lower-strings.js';
 import { variantType } from './lower-variants.js';
-import { isBoxedDictionaryField, objectReference } from './lower-objects.js';
+import {
+  isBoxedDictionaryField,
+  objectReference,
+  optionalRecord,
+} from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
   ListType,
@@ -1047,6 +1051,12 @@ function signatureTypes(
         d.kind === 'list' &&
         !d.dimensions
       ) {
+        if (objectReference(d.elements))
+          return {
+            lane: 'boxedList' as const,
+            shape: [],
+            objectKey: recordKey(d.elements),
+          };
         const item = variantType(e.engine, d.elements);
         if (item)
           return { lane: item.lane, shape: ['run-time' as const], type: item };
@@ -1161,11 +1171,14 @@ function signatureTypes(
     isFunction(literal.ops[0], 'Typed') ||
     (isFunction(literal.ops[0], 'Block') &&
       isFunction(literal.ops[0].ops.at(-1), 'Typed'));
-  const declaredResult = implementation
+  const rawResult = implementation
     ? typedBody && typeof own === 'object' && own.kind === 'signature'
-      ? present(own.result)
+      ? own.result
       : undefined
-    : signature?.result && present(signature.result);
+    : signature?.result;
+  const declaredResult = rawResult && present(rawResult);
+  const optional =
+    javascript && !bigint ? optionalRecord(rawResult) : undefined;
   // Keep the declared tree even when the body is a more specific list.
   // A recursive call must see the same alias as the outer call.
   const tree =
@@ -1250,15 +1263,17 @@ function signatureTypes(
   // of that many numbers (`points`). A `value` result (declared, or a
   // declared `unknown` that the engine narrowed to the type of a `Dot` of
   // open parameters) states no shape either: the body decides, as for `any`
-  // (CE-1497). In `strict`, a result written `unknown` that the engine
-  // refined to a complex scalar states no lane either: the body decides, so
-  // a real body stays real, as it is in place (CE-1588).
+  // (CE-1497). In `strict`, an inferred result, or one written `unknown`,
+  // that the engine refined to a complex scalar states no lane either: the
+  // body decides, so a real body stays real, as it is in place (CE-1588,
+  // CE-3760).
   const refined = r === undefined ? undefined : inputType(r);
   const refinedComplex =
     wide === 'real' &&
-    typeof written === 'object' &&
-    written.kind === 'signature' &&
-    loose(present(written.result)) &&
+    (inferredResult ||
+      (typeof written === 'object' &&
+        written.kind === 'signature' &&
+        loose(present(written.result)))) &&
     refined?.lane === 'complex' &&
     refined.shape.length === 0;
   // A declared result `nothing` (`draw(...args) -> nothing`): the value is
@@ -1350,7 +1365,7 @@ function signatureTypes(
     effectsOnly: false,
     params,
     declaredTypes,
-    result,
+    result: optional ?? result,
     record,
     list,
     tuple,
@@ -1625,8 +1640,8 @@ type UserFunction = {
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
-  /** A parameter or the declared result is a record: a recursive call
-   *  declines (`call()`). */
+  /** An unsettled record result prevents a
+   *  recursive call (`checkCycle()`). */
   record: boolean;
   /** The declared result is `nothing` (CE-1652, step 5): a recursive call
    *  is read only where a call of such a function is (`nothingPlace()`). */
@@ -1705,6 +1720,7 @@ export function functionLowering(
     listRecord(e: Expression, values: V[]): V;
     copying<T>(op: Expression, f: () => T): T;
   },
+  objectList: (x: Expression, d: Type) => V,
   /** The target holds records and text (JavaScript, not the interval or
    *  the `bigint` mode). */
   javascript = false,
@@ -2070,6 +2086,15 @@ export function functionLowering(
     if (v === undefined) return undefined;
     const t = type(v);
     if ('objectKey' in p && p.objectKey !== undefined) {
+      if (p.lane === 'boxedList') {
+        if (
+          t.lane !== 'boxedList' ||
+          !objectReference(t.proven) ||
+          recordKey(t.proven) !== p.objectKey
+        )
+          decline(op ?? cx.root, 'an object list of a different type');
+        return t;
+      }
       if (t.object?.key !== p.objectKey)
         decline(op ?? cx.root, 'a local object of a different type');
       return t;
@@ -2356,7 +2381,7 @@ export function functionLowering(
   /** A call `e` of a function of the binding `key` (or of the function
    *  `fn` when it has none) while a function of it is being lowered: a
    *  recursive call. It declines when a function on the cycle of calls
-   *  has a record parameter or result, or when the arguments `args` hold
+   *  has a changing record parameter or an unsettled record result, or `args` hold
    *  a record: the type of a record on a cycle is a fixed point that the
    *  lowering does not compute (and a record that grows at each call
    *  would lower a new function at each). */
@@ -2374,9 +2399,22 @@ export function functionLowering(
     const incoming = sig?.params.map((_, i) =>
       heldArgument(sig, i, args, operands, '')
     );
+    // A direct self-call can pass the very same dictionary parameter.
+    // Check before specializing and again for calls via the pending name.
+    // With scalar parameters there are no intervening length parameters.
+    const unchanged = (i: number) =>
+      javascript &&
+      cycle.length === 1 &&
+      cycle[0].params.every((p) => !p.shape.length) &&
+      cycle[0].params[i]?.type?.head === 'Dictionary' &&
+      args?.[i] !== undefined &&
+      args[i] === cycle[0].ir.body.params[i];
     if (
       cycle.some((f) => f.record) ||
-      incoming?.some((t) => t?.lane === 'record')
+      cycle.some((f) =>
+        f.params.some((p, i) => p.lane === 'record' && !unchanged(i))
+      ) ||
+      incoming?.some((t, i) => t?.lane === 'record' && !unchanged(i))
     )
       decline(
         e,
@@ -2806,6 +2844,7 @@ export function functionLowering(
       // point of a proven static type (CE-1968): a point parameter.
       if (
         h?.proven !== undefined &&
+        h.lane !== 'boxedList' &&
         h.lane !== 'record' &&
         // A sum holds its static type too (`heldOf()`): a scalar.
         h.lane !== 'sum'
@@ -3224,7 +3263,9 @@ export function functionLowering(
             (result.lane === 'real' || result.lane === 'complex')
           ? scalarType('integer')
           : result,
-      record: record || params.some((p) => p.lane === 'record'),
+      // A declared optional tuple has a fixed layout before the first
+      // recursive call. The body must still prove that layout below.
+      record: record && result?.lane !== 'record',
       nothing: sig.nothing,
       effectsOnly: sig.effectsOnly,
       list:
@@ -3427,8 +3468,12 @@ export function functionLowering(
         // at `-> tuple<x: real, s: string>`, for `(P(t, t), t)` at
         // `-> tuple<tuple<x: real, y: real>, real>` and for `XS(t, "a")` at
         // `-> tuple<x: real, s: string> | nothing` (`taggedValueConforms()`).
-        // The static type of the body settles it (`nominalMisfit()`).
-        if (r !== undefined) {
+        // The static type of the body settles it (`nominalMisfit()`). The
+        // interpreter checks a stated result only. An inferred result can be
+        // the type of the answer of a host's `compile` handler
+        // (`answeredResult()`), a record where the body is of a nominal type
+        // (CE-3696).
+        if (r !== undefined && !sig.inferredResult) {
           const s = unascribed(literal.ops[0]).type.type;
           if (!isUntyped(s) && nominalMisfit(s, r))
             decline(
@@ -4365,6 +4410,8 @@ export function functionLowering(
         const stores = cx.recordStores();
         const lowerArgument = (op: Expression, i: number): V => {
           const p = sig.params[i];
+          if (p?.lane === 'boxedList')
+            return objectList(op, sig.declaredTypes[i]);
           if (
             strings &&
             isCharacter(op) &&
@@ -4622,7 +4669,7 @@ export function functionLowering(
     if (fn.effectsOnly && !discard)
       decline(e, 'a recursive call that reads a discarded loop result');
     if (lowering.has(fn)) {
-      checkCycle(e, [fn]);
+      checkCycle(e, [fn], undefined, early);
       fn.recursive.push([e, nanForAbsent]);
     }
     if (ops.length !== fn.params.length)

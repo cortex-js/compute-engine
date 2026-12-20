@@ -119,6 +119,7 @@ import {
   SEVERAL_SPACES,
   elementType,
   dictionaryLane,
+  numericTable,
   isRecord,
   withShape,
   fitsHeldCell,
@@ -298,7 +299,7 @@ import {
   isEnclosureCollection,
   isEnclosureNode,
 } from './lower-enclosure.js';
-import { objectLowering } from './lower-objects.js';
+import { objectLowering, optionalRecord } from './lower-objects.js';
 import { assignmentLowering } from './lower-assignments.js';
 import { calculusLowering } from './lower-calculus.js';
 import {
@@ -2610,23 +2611,31 @@ function lowerOnce(
     return arrays.element(e, a, cell.ops[1], k);
   };
 
-  /** The first `At` of a list of records at an index not proven in range,
-   *  and the first discharge (`IsMissing`, `Coalesce`, `AssertPresent`) of
-   *  a record, of this lowering (`absent()`). */
-  let recordAt: Expression | undefined;
-  let recordDischarge: Expression | undefined;
-  /** Out of range, `At` of a list of records gives a value that no
-   *  discharge reads as absent. Except for a known dictionary lookup, a
-   *  lowering with both an `At` of a list of records whose index is not
-   *  proven in range and a discharge of a record declines (README,
-   *  "Records"), checked as each is lowered, before the passes fold a read
-   *  away. */
-  const absentRecord = (): void => {
-    if (recordAt !== undefined && recordDischarge !== undefined)
-      decline(
-        recordDischarge,
-        `\`${recordDischarge.operator}\` of a record, in a program with ${recordAt.toString()}, an element of a list of records at an index that can be out of range (compiled code does not read the absent record)`
-      );
+  // A possibly out-of-range record read cannot supply a discharge.
+  // Keep the first witness per scoped type, in either lowering order.
+  // Without a nominal key, retain the conservative program-wide check.
+  const recordReads = new Map<string | undefined, Expression>();
+  const recordTests = new Map<string | undefined, Expression>();
+  const checkRecord = (
+    e: Expression,
+    key: string | undefined,
+    read: boolean
+  ) => {
+    const own = read ? recordReads : recordTests;
+    if (own.has(key)) return;
+    own.set(key, e);
+    const other = read ? recordTests : recordReads;
+    const conflict =
+      key === undefined
+        ? other.values().next().value
+        : (other.get(key) ?? other.get(undefined));
+    if (!conflict) return;
+    const at = read ? e : conflict;
+    const test = read ? conflict : e;
+    decline(
+      test,
+      `\`${test.operator}\` of a record, in a program with ${at.toString()}, an element of a list of records at an index that can be out of range (compiled code does not read the absent record)`
+    );
   };
 
   /** A numeric cell of a list of rows. The read checks both indices,
@@ -2724,8 +2733,7 @@ function lowerOnce(
       const n = t.shape[0];
       const length = typeof n === 'number' ? n : constant(n.v);
       if (elementIndex(length, constant(i)) === undefined) {
-        recordAt ??= e;
-        absentRecord();
+        checkRecord(e, t.nominal, true);
       }
     }
     const [n, k] = [t.shape[0], constant(i)];
@@ -5596,11 +5604,39 @@ function lowerOnce(
     if (element !== undefined) return element;
     const array = arrayBase(e.ops[0]);
     if (array !== undefined) return arrays.at(e, array);
+    const outer = e.ops[0];
+    // Fuse the two reads so a missing row never becomes a record value.
+    // Preserve the base and both key evaluations in source order.
+    if (
+      javascript &&
+      isFunction(outer, 'At') &&
+      outer.nops === 2 &&
+      isLibrary(outer) &&
+      !isString(outer.op2) &&
+      outer.type.type !== 'error' &&
+      outer.op1.type.matches('dictionary<dictionary<number>>') &&
+      outer.op2.type.matches('string') &&
+      e.op2.type.matches('string')
+    ) {
+      const d = value(outer.op1)!;
+      const i = scalar(outer.op2);
+      const j = scalar(e.op2);
+      // A local can also name a known row. Keep its field types, in
+      // particular the integer lane of an all-integer row.
+      const key = b.constants.get(i);
+      if (
+        !(typeof key === 'string' && type(d).names?.includes(key)) &&
+        numericTable(type(d)) &&
+        type(i).lane === 'string' &&
+        type(j).lane === 'string'
+      )
+        return b.op('lookup.nested', [d, i, j], scalarType('real'));
+      return at(e, at(outer, d, i), j);
+    }
     // An element of a list of rows whose lengths can differ (an input
     // or a parameter of the lane `rows`): `At(At(g, i), j)`, NaN where
     // an index is out of range of the list or of its row, as `At` of a
     // number.
-    const outer = e.ops[0];
     const lane =
       isFunction(outer, 'At') && outer.ops[0] !== undefined
         ? rowsLaneOf(outer.ops[0])
@@ -8362,7 +8398,7 @@ function lowerOnce(
       x: V,
       y: V,
       cause: string,
-      whole?: { points?: boolean },
+      whole?: Binding['whole'],
       sum = makeSum && cause === ARMS_OF_TWO_TYPES
     ): V => {
       const points =
@@ -8516,9 +8552,10 @@ function lowerOnce(
       // of booleans or strings.
       const [n, m] = [type(x).shape, type(y).shape];
       const lane =
-        tx.lane === 'held' && ty.lane === 'held'
+        whole?.element ??
+        (tx.lane === 'held' && ty.lane === 'held'
           ? joinType(elementType(tx), elementType(ty))
-          : joinType(scalarType(type(x).lane), scalarType(type(y).lane));
+          : joinType(scalarType(type(x).lane), scalarType(type(y).lane)));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
       const inner = n.slice(1);
       if (
@@ -8531,7 +8568,8 @@ function lowerOnce(
         m.length === n.length &&
         inner.every((l, k) => l === m[k + 1]) &&
         tuples.get(x) === tuples.get(y) &&
-        (lane?.lane === 'held' ||
+        (whole?.element !== undefined ||
+          lane?.lane === 'held' ||
           isSubLane(lane?.lane ?? 'boolean', 'real') ||
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
@@ -8657,25 +8695,31 @@ function lowerOnce(
     if (want) {
       if (a.result === undefined || c.result === undefined)
         decline(node, 'an arm with no value');
-      // A written Missing can stand for a point of NaNs only where no
-      // reader can observe its width (as for a partial Which). Lower both
-      // arms first so shadowed names and effects follow the usual rules.
-      const pointArm = (region: Region, v: V, other: V, i: number): V => {
+      // Lower both arms first to check the binding of Missing and keep
+      // effects. Only a literal Missing can adopt the other arm's layout.
+      const absentArm = (region: Region, v: V, other: V, i: number): V => {
         if (
           !javascript ||
-          makeSum ||
           !isFunction(node, 'If') ||
           node.nops !== 3 ||
-          !Number.isNaN(constant(v)) ||
-          tuples.get(other) !== 0
+          !Number.isNaN(constant(v))
         )
           return v;
         const x = node.ops[i];
         const field = isFunction(x, 'Block') && x.nops === 1 ? x.ops[0] : x;
+        if (!isSymbol(field, 'Missing')) return v;
         const t = type(other);
+        if (isRecord(t)) {
+          const layout = optionalRecord(node.type.type);
+          if (layout && isSubType(t, layout))
+            return b.reopen(region, () => b.op('record.missing', [], layout));
+          return v;
+        }
+        // A point of NaNs works only where no reader observes its width.
         const [width] = t.shape;
         if (
-          !isSymbol(field, 'Missing') ||
+          makeSum ||
+          tuples.get(other) !== 0 ||
           t.shape.length !== 1 ||
           typeof width !== 'number' ||
           !isSubLane(t.lane, 'real') ||
@@ -8691,8 +8735,8 @@ function lowerOnce(
         );
       };
       result = join(
-        pointArm(a.region, a.result, c.result, 1),
-        pointArm(c.region, c.result, a.result, 2),
+        absentArm(a.region, a.result, c.result, 1),
+        absentArm(c.region, c.result, a.result, 2),
         ARMS_OF_TWO_TYPES
       );
     }
@@ -9600,13 +9644,13 @@ function lowerOnce(
     const t = type(v);
     const scalarSum = t.lane === 'sum' && t.shape.length === 0;
     if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
-    // This producer always uses undefined for a miss, even in programs
+    // These reads always use undefined for a miss, even in programs
     // that also index an unrelated list of records.
-    if (b.defs.get(v)?.op === 'dict.record')
+    const producer = b.defs.get(v)?.op;
+    if (producer === 'dict.record' || producer === 'records.element')
       return b.op('record.absent', [v], scalarType('boolean'));
     if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
-      recordDischarge ??= node;
-      absentRecord();
+      checkRecord(node, t.mayMiss ? t.nominal : undefined, false);
     }
     // Out of range, the read of a tuple cell of a nominal type is the
     // interpreter's tuple of four NaN, which is absent; the record of four
@@ -9714,8 +9758,8 @@ function lowerOnce(
       };
       return check(0);
     }
-    // A lookup in a dictionary of named tuples returns undefined on a
-    // miss. Test the value even after passage through a local or a call.
+    // Optional tuples and dictionary lookups use undefined for a miss.
+    // Test the value even after passage through a local or a call.
     if (
       options.javascript &&
       isRecord(t) &&
@@ -9916,6 +9960,7 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
+    if (t.object) return b.op('obj.present', [m, v], presentSum(t));
     if (
       (t.variant ||
         t.lane === 'sum' ||
@@ -10791,6 +10836,13 @@ function lowerOnce(
           ].includes(typeName)
             ? undefined
             : ce.type(typeName).type;
+          if (!written && typeName === 'unknown') {
+            const snapshot = objects.snapshot(value, lists);
+            if (snapshot !== undefined) {
+              frame.names.set(name.symbol, { v: snapshot, role: 'constant' });
+              return void (result = snapshot);
+            }
+          }
           // A local of an array type: an array of those cells, which a write
           // replaces with another (`assign()`).
           if (stated !== undefined && arrayCells(stated) !== undefined) {
@@ -10913,6 +10965,31 @@ function lowerOnce(
           if (kind !== undefined) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
+            if (typeof kind === 'object' && 'lanes' in kind) {
+              const v = emptyList(value, 'integer', () => {
+                const fields = kind.lanes.map((lane) =>
+                  lane === 'list'
+                    ? emptyList(value, 'real')
+                    : b.constant(0, lane)
+                );
+                return kind.names
+                  ? records.dictionaryOf(s, kind.names, fields)
+                  : records.make(s, fields);
+              });
+              // A coefficient list can grow independently of the outer list.
+              const element = looseRecord(elementType(type(v)), false);
+              frame.names.set(name.symbol, {
+                v,
+                role: 'local',
+                lane: 'record',
+                whole: {
+                  inner: [],
+                  points: false,
+                  element: { ...element, shape: [] },
+                },
+              });
+              return void (result = v);
+            }
             if (typeof kind === 'object') {
               const v = emptyList(value, 'integer', (zero) =>
                 tuple(s, Array<V>(kind.width).fill(zero))
@@ -11367,7 +11444,7 @@ function lowerOnce(
         }
         const n = b.newValue(scalarType('integer'));
         const shape = [{ v: n }, ...x.whole.inner];
-        const l = b.newValue({ lane: x.lane!, shape });
+        const l = b.newValue({ lane: x.lane!, ...x.whole.element, shape });
         if (x.whole.points) tuples.set(l, 1);
         return [n, l];
       });
@@ -11528,7 +11605,7 @@ function lowerOnce(
           return;
         }
       }
-      const s = lists.source(c.ops[1]);
+      const s = objects.recordSource(c.ops[1]) ?? lists.source(c.ops[1]);
       const lo = b.constant(0, 'integer');
       const hi = apply(c, 'Subtract', [s.length, b.constant(1, 'integer')]);
       counted(
@@ -12124,14 +12201,6 @@ function lowerOnce(
     options.glsl === true && cx.wide !== 'complex',
     recordsHeld
   );
-  const fns = functionLowering(
-    cx,
-    lists,
-    records,
-    javascript,
-    assumption,
-    lengths
-  );
   const { integral, numericDerivative, elementLeaves } = calculusLowering(
     cx,
     lists,
@@ -12178,6 +12247,15 @@ function lowerOnce(
     cx,
     arrays,
     javascript && cx.wide !== 'complex'
+  );
+  const fns = functionLowering(
+    cx,
+    lists,
+    records,
+    objects.objectList,
+    javascript,
+    assumption,
+    lengths
   );
   const {
     local,

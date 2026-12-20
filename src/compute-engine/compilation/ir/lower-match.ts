@@ -718,7 +718,8 @@ export function matchLowering(
     names: (string | undefined)[],
     values: V[],
     want: boolean,
-    inferred?: ReadonlyMap<string, Type>
+    inferred?: ReadonlyMap<string, Type>,
+    present?: { dictionary: V; position: number }
   ): V | undefined => {
     const bound = names.filter((n): n is string => n !== undefined);
     const closure = inScope(e, () =>
@@ -732,6 +733,11 @@ export function matchLowering(
         const v = values[k];
         frame.names.set(n, { v, lane: cx.type(v).lane, role: 'constant' });
       });
+      if (present)
+        frame.presentEntry = {
+          dictionary: present.dictionary,
+          key: values[present.position],
+        };
       const scope = closure.localScope;
       if (scope !== undefined) cx.scopes.push(scope);
       try {
@@ -936,15 +942,34 @@ export function matchLowering(
             tags.delete(p.operator);
         });
       } else visit(pattern, t, () => subject, left);
-      const evaluate = (body: Expression, needed: boolean) =>
-        caseBody(
+      // The guard and the body project the same immutable constructor
+      // fields separately. Match the checked key by its binding position.
+      let present: { dictionary: V; position: number } | undefined;
+      const evaluate = (body: Expression, needed: boolean) => {
+        const values = [...bindings.values()].map((read) => read());
+        const v = caseBody(
           e,
           body,
           [...bindings.keys()],
-          [...bindings.values()].map((read) => read()),
+          values,
           needed,
-          inferred
+          inferred,
+          present
         );
+        if (body === guard && v !== undefined) {
+          const neg = b.defs.get(v);
+          const absent = neg?.op === 'not' && b.defs.get(neg.args[0]);
+          const get =
+            absent &&
+            absent.op === 'variant.absent' &&
+            b.defs.get(absent.args[0]);
+          if (get && get.op === 'lookup.variant') {
+            const position = values.indexOf(get.args[1]);
+            if (position >= 0) present = { dictionary: get.args[0], position };
+          }
+        }
+        return v;
+      };
       if (guard)
         tests.push(() => {
           const before = b.changes();

@@ -5,8 +5,7 @@ import type { Expression } from '../../../src/compute-engine/global-types';
 // function bodies that applied the name while it had no definition
 // (`repairProvisionalDependents()`, `provisional-repair.ts`). Only a body that
 // can see the new binding needs this: one made in the scope that holds the
-// binding, or in a scope under it, or a function that assigns the name as a
-// local of its own body (`closure-reroot-frames.test.ts` has that case).
+// binding, or in a scope under it.
 // Three callers ran the repair without the
 // scope of the binding (`setSymbolValue()`, the repair that follows a
 // rebuild, the deferred repair), and then every waiting body was re-derived,

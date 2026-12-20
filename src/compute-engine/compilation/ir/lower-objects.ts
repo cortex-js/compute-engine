@@ -13,7 +13,12 @@ import type {
 } from '../../global-types.js';
 import { variantListPlans } from './lower-variants.js';
 import { recordKey } from '../../scoped-registry.js';
-import { isFunction, isString } from '../../boxed-expression/type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isString,
+  isSymbol,
+} from '../../boxed-expression/type-guards.js';
 import {
   argsOf,
   entryOf,
@@ -35,7 +40,7 @@ import type { listLowering } from './lower-lists.js';
 import { arrayType, type arrayLowering } from './lower-arrays.js';
 
 export function objectReference(
-  t: Type
+  t: Type | undefined
 ): t is TypeReference & { def: ObjectType } {
   return (
     typeof t === 'object' &&
@@ -75,15 +80,16 @@ function privateList(t: Type | undefined): IRType | undefined {
   if (
     t.elements === 'integer' ||
     objectReference(t.elements) ||
-    sumReference(t.elements)
+    sumReference(t.elements) ||
+    namedTupleLayout(t.elements)
   )
     return { lane: 'boxedList', shape: [], proven: t.elements };
   return undefined;
 }
 
-// A dictionary has no sample entry at compile time. Derive the layout
-// from the declaration, including the scoped identity of its constructor.
-function dictionaryRecord(t: Type | undefined): IRType | undefined {
+// Neither a collection nor a recursive call needs a sample value at
+// compile time. Derive the layout from the scoped declaration.
+function namedTupleLayout(t: Type | undefined): IRType | undefined {
   if (
     typeof t !== 'object' ||
     t.kind !== 'reference' ||
@@ -104,9 +110,21 @@ function dictionaryRecord(t: Type | undefined): IRType | undefined {
   return { lane: 'record', shape: [], nominal: recordKey(t), names, fields };
 }
 
+export function optionalRecord(t: Type | undefined): IRType | undefined {
+  if (
+    typeof t !== 'object' ||
+    t.kind !== 'union' ||
+    t.types.length !== 2 ||
+    !t.types.includes('missing')
+  )
+    return undefined;
+  const layout = namedTupleLayout(t.types.find((x) => x !== 'missing'));
+  return layout && { ...layout, mayMiss: true };
+}
+
 function boxedDictionary(t: Type | undefined): IRType | undefined {
   if (typeof t !== 'object' || t.kind !== 'dictionary') return undefined;
-  if (t.values !== 'integer' && !dictionaryRecord(t.values)) return undefined;
+  if (t.values !== 'integer' && !namedTupleLayout(t.values)) return undefined;
   return { lane: 'boxedDictionary', shape: [], proven: t.values };
 }
 
@@ -131,6 +149,38 @@ export function objectLowering(
 ) {
   const { b, type } = cx;
   const sums = new Map<string, TypeReference>();
+  const payloads = new Set<V>();
+  let usesObjectLists = false;
+  // Keep a list of live references boxed across a helper call. A literal
+  // has no element type of its own when empty, so use the declaration.
+  const objectList = (x: Expression, d: Type): V => {
+    const list = privateList(d);
+    if (!javascript || !list || !objectReference(list.proven))
+      decline(x, 'an object list without a declared element type');
+    arrays.site(x);
+    usesObjectLists = true;
+    const owner = recordKey(list.proven);
+    if (isFunction(x, 'List') && cx.isLibrary(x)) {
+      if (!x.nops) return b.op('obj.emptyList', [], list);
+      if (x.nops !== 1) decline(x, 'a literal with several object references');
+      const item = cx.value(x.op1)!;
+      const t = type(item);
+      if (t.object?.key !== owner || t.mayMiss)
+        decline(x, 'a list without a present object of the declared type');
+      return b.op('obj.singleton', [item], list);
+    }
+    const v = boxedList(x) ?? cx.value(x)!;
+    const t = type(v);
+    if (
+      t.lane !== 'boxedList' ||
+      !objectReference(t.proven) ||
+      recordKey(t.proven) !== owner ||
+      t.mayMiss
+    )
+      decline(x, 'an object list of a different type');
+    return v;
+  };
+
   const construct = (e: Fn): V | undefined => {
     if (!javascript) return undefined;
     const od = e.operatorDefinition as
@@ -144,9 +194,30 @@ export function objectLowering(
       decline(e, 'an object without a value for each stored field');
     // Canonical arguments are already in declaration order. Keep the
     // positional payload separate from the mutable reference.
-    const values = e.ops.map((x) => cx.value(x)!);
-    const fields = values.map((v, k) => {
+    const values: V[] = [];
+    const fields = e.ops.map((x, k) => {
       const d = t.def.elements[names[k]];
+      const list = privateList(d);
+      if (
+        list?.lane === 'boxedList' &&
+        isFunction(x, 'List') &&
+        !x.nops &&
+        cx.isLibrary(x)
+      ) {
+        values.push(b.op('obj.emptyList', [], list));
+        return list;
+      }
+      if (list && objectReference(list.proven)) {
+        values.push(objectList(x, d));
+        return list;
+      }
+      const dict = boxedDictionary(d);
+      if (dict && isDictionary(x) && !x.values.length) {
+        values.push(b.op('obj.emptyDictionary', [], dict));
+        return dict;
+      }
+      const v = cx.value(x)!;
+      values.push(v);
       const f = type(v);
       if (f.mayMiss || f.opaque || f.engine !== undefined)
         decline(e, 'an object field without a concrete value');
@@ -166,6 +237,7 @@ export function objectLowering(
       );
     });
     const payload = cx.pack(e, values);
+    payloads.add(payload);
     const layout = { key: recordKey(t), names, fields };
     const index =
       arrays.objects.push({ name: t.name, pinned: e.type, layout }) - 1;
@@ -276,7 +348,8 @@ export function objectLowering(
   // Reading one cell must not copy objects or regroup graphemes.
   const listField = (
     f: Expression,
-    lane: 'characterList' | 'stringList' | 'boxedList'
+    lane: 'characterList' | 'stringList' | 'boxedList',
+    only?: 'snapshot' | 'records'
   ): V | undefined => {
     if (
       !javascript ||
@@ -284,26 +357,62 @@ export function objectLowering(
       !cx.isLibrary(f) ||
       f.nops !== 2 ||
       !isString(f.op2) ||
-      !objectReference(f.op1.type.type) ||
-      privateList(f.op1.type.type.def.elements[f.op2.string])?.lane !== lane
+      !objectReference(f.op1.type.type)
+    )
+      return undefined;
+    const name = f.op2.string;
+    const list = privateList(f.op1.type.type.def.elements[name]);
+    if (list?.lane !== lane) return undefined;
+    if (
+      only &&
+      !(only === 'snapshot' && list.proven === 'integer') &&
+      !namedTupleLayout(list.proven)
     )
       return undefined;
     arrays.site(f);
     const v = cx.value(f.op1)!;
     const layout = type(v).object;
-    const name = f.op2.string;
     const field = layout?.fields[layout.names.indexOf(name)];
     if (field?.lane !== lane) decline(f, 'an unproven list field');
     return b.op('obj.' + lane, [v, b.constant(name, 'string')], field);
   };
 
   const characters = (f: Expression) => listField(f, 'characterList');
-  const boxedList = (f: Expression) => listField(f, 'boxedList');
+  const boxedList = (f: Expression, recordsOnly = false) => {
+    const v = javascript && isSymbol(f) ? cx.bound(f.symbol) : undefined;
+    if (
+      v !== undefined &&
+      type(v).lane === 'boxedList' &&
+      ((!recordsOnly && objectReference(type(v).proven)) ||
+        namedTupleLayout(type(v).proven))
+    )
+      return cx.value(f);
+    return listField(f, 'boxedList', recordsOnly ? 'records' : undefined);
+  };
 
-  const dictionaryKey = (record: IRType) => {
-    if (!arrays.dictionaryRecords.some((r) => r.nominal === record.nominal))
-      arrays.dictionaryRecords.push(record);
+  const collectionKey = (record: IRType) => {
+    if (!arrays.collectionRecords.some((r) => r.nominal === record.nominal))
+      arrays.collectionRecords.push(record);
     return b.constant(record.nominal!, 'string');
+  };
+
+  // A captured tuple list stays boxed. Read one record per loop pass.
+  // Integer lists can leave a helper, so build the usual numeric value.
+  const snapshot = (x: Expression, lists: ReturnType<typeof listLowering>) => {
+    if (!isFunction(x, 'Field')) return undefined;
+    const xs = listField(x, 'boxedList', 'snapshot');
+    if (xs === undefined || type(xs).proven !== 'integer') return xs;
+    return lists.over(x, integerItems(x, xs), '', (item) => item, false, x);
+  };
+  const recordSource = (x: Expression) => {
+    const xs = boxedList(x, true);
+    if (xs === undefined) return undefined;
+    const record = namedTupleLayout(type(xs).proven)!;
+    const key = collectionKey(record);
+    return {
+      length: b.op('obj.length', [xs], scalarType('integer')),
+      at: (k: V) => b.op('records.element', [xs, k, key], record),
+    };
   };
 
   const dictionaryEntry = (
@@ -339,6 +448,9 @@ export function objectLowering(
     if (xs === undefined) return undefined;
     if (type(xs).proven !== 'integer')
       decline(e, 'a slice without an integer list field');
+    return integerItems(e, xs);
+  };
+  const integerItems = (e: Fn, xs: V) => {
     return {
       length: b.op('obj.length', [xs], scalarType('integer')),
       read: (i: V) => integerAt(xs, i),
@@ -386,9 +498,9 @@ export function objectLowering(
     const f = e.op1;
     if (!javascript || !isBoxedDictionaryField(cx, f)) return undefined;
     const [dict, key] = dictionaryEntry(f, e.op2);
-    const record = dictionaryRecord(type(dict).proven);
+    const record = namedTupleLayout(type(dict).proven);
     if (record)
-      return b.op('dict.record', [dict, key, dictionaryKey(record)], record);
+      return b.op('dict.record', [dict, key, collectionKey(record)], record);
     return b.op('dict.integer', [dict, key], scalarType('integer'));
   };
 
@@ -503,8 +615,8 @@ export function objectLowering(
       const [dict, key] = dictionaryEntry(rhs.op1, rhs.op2);
       if (!stringSource(rhs.op2, key))
         decline(rhs, 'a dictionary update without a proven string key');
-      const record = dictionaryRecord(field.proven);
-      if (dictionaryRecord(type(dict).proven)?.nominal !== record?.nominal)
+      const record = namedTupleLayout(field.proven);
+      if (namedTupleLayout(type(dict).proven)?.nominal !== record?.nominal)
         decline(rhs, 'a dictionary copy between different value types');
       const args = [dict, key];
       if (rhs.nops === 3) {
@@ -512,7 +624,7 @@ export function objectLowering(
         if (record) {
           if (!isSubType(type(item), record))
             decline(rhs, 'a dictionary value of another tuple type');
-          args.push(dictionaryKey(record));
+          args.push(collectionKey(record));
         } else if (type(item).lane !== 'integer' || type(item).shape.length)
           decline(rhs, 'a dictionary value other than an integer');
         args.push(item);
@@ -528,12 +640,45 @@ export function objectLowering(
         field
       );
     }
+    const storeList = (list: V, layout: IRType) =>
+      b.op(
+        'obj.store.boxedList',
+        [v, b.constant(name, 'string'), list],
+        layout
+      );
+    const record =
+      field?.lane === 'boxedList' ? namedTupleLayout(field.proven) : undefined;
+    const childType =
+      field?.lane === 'boxedList' && objectReference(field.proven)
+        ? field.proven
+        : undefined;
+    if (
+      !want &&
+      field &&
+      childType &&
+      isFunction(rhs, 'Take') &&
+      rhs.nops === 2 &&
+      cx.isLibrary(rhs)
+    ) {
+      const prefix = boxedList(rhs.op1);
+      const source = prefix === undefined ? undefined : type(prefix).proven;
+      if (
+        prefix === undefined ||
+        !objectReference(source) ||
+        recordKey(source) !== recordKey(childType)
+      )
+        decline(rhs, 'a slice without a matching object list');
+      const count = cx.value(rhs.op2)!;
+      if (!isSubType(type(count), scalarType('integer')))
+        decline(rhs, 'a slice without an integer count');
+      return storeList(b.op('obj.take', [prefix, count], field), field);
+    }
     // An append snapshots the source before evaluating the new element.
-    // The list itself never crosses a call or becomes a JavaScript array.
     if (
       !want &&
       (field?.lane === 'stringList' ||
-        (field?.lane === 'boxedList' && sumReference(field.proven))) &&
+        (field?.lane === 'boxedList' &&
+          (childType || record || sumReference(field.proven)))) &&
       isFunction(rhs, 'ListJoin') &&
       cx.isLibrary(rhs) &&
       rhs.nops === 2 &&
@@ -545,6 +690,37 @@ export function objectLowering(
       if (old === undefined) decline(rhs, 'an append without a list field');
       const element = rhs.op2.op1;
       const item = cx.value(element)!;
+      if (childType) {
+        // As for obj.store.child, the object layout identifies a live
+        // engine reference from obj.ref, obj.new or a checked field read.
+        const source = type(old).proven;
+        const owner = recordKey(childType);
+        const t = type(item);
+        if (
+          !objectReference(source) ||
+          recordKey(source) !== owner ||
+          t.object?.key !== owner ||
+          t.mayMiss
+        )
+          decline(
+            rhs,
+            'an append without a present object of the declared type'
+          );
+        return storeList(b.op('obj.append', [old, item], field), field);
+      }
+      if (record) {
+        if (
+          namedTupleLayout(type(old).proven)?.nominal !== record.nominal ||
+          !isSubType(type(item), record)
+        )
+          decline(rhs, 'an append outside the declared tuple type');
+        const copy = b.op(
+          'records.append',
+          [old, item, collectionKey(record)],
+          field
+        );
+        return storeList(copy, field);
+      }
       if (sumReference(field.proven)) {
         const owner = recordKey(field.proven);
         const source = type(old).proven;
@@ -564,11 +740,7 @@ export function objectLowering(
           [old, item, b.constant(owner, 'string')],
           field
         );
-        return b.op(
-          'obj.store.boxedList',
-          [v, b.constant(name, 'string'), copy],
-          field
-        );
+        return storeList(copy, field);
       }
       if (
         !stringSource(element, item) ||
@@ -585,17 +757,11 @@ export function objectLowering(
       );
     }
     if (!want && field?.lane === 'boxedList' && field.proven === 'integer') {
-      const storeList = (list: V) =>
-        b.op(
-          'obj.store.boxedList',
-          [v, b.constant(name, 'string'), list],
-          field
-        );
       const replacement = boxedList(rhs);
       if (replacement !== undefined) {
         if (type(replacement).proven !== 'integer')
           decline(rhs, 'a replacement without an integer list field');
-        return storeList(replacement);
+        return storeList(replacement, field);
       }
       // Capture the old list before a call in the suffix can replace it.
       let source = rhs;
@@ -625,7 +791,7 @@ export function objectLowering(
         prefix === undefined
           ? b.op('integers.box', [x], field)
           : b.op('integers.append', [prefix, x], field);
-      return storeList(copy);
+      return storeList(copy, field);
     }
     // A fresh boxed array replaces the field. Existing aliases still
     // refer to the old array. Keep the assignment in statement position.
@@ -648,16 +814,21 @@ export function objectLowering(
     return numericStore(e, v, name, field, cx.value(e.ops[1])!);
   };
 
-  // An object may cross a call between compiled functions. It never
-  // enters a container, a host call, a callback slot or the entry result.
+  // References may cross helper calls and enter private object fields.
+  // Only a constructor payload can pack a boxed list in a record.
   const check = (
     p: Program,
     assignmentCount: number,
     closed: boolean
   ): void => {
-    if (!arrays.objects.length && !arrays.objectRefs.length) return;
+    if (!usesObjectLists && !arrays.objects.length && !arrays.objectRefs.length)
+      return;
     arrays.variantLists.push(...variantListPlans(cx, sums, p.types, closed));
-    const object = (v: V) => type(v).lane === 'object';
+    const object = (v: V) =>
+      type(v).lane === 'object' ||
+      (type(v).lane === 'boxedList' &&
+        (objectReference(type(v).proven) ||
+          !!namedTupleLayout(type(v).proven)));
     // A character read gives text or undefined. Follow it through branch
     // and helper results, including recursion. A host argument, for example,
     // would rebox the text as a string and lose the character's identity.
@@ -675,7 +846,13 @@ export function objectLowering(
       for (const i of r.body) {
         if (
           i.k !== 'call' &&
-          !(i.k === 'op' && i.op.startsWith('obj.')) &&
+          !(
+            i.k === 'op' &&
+            (i.op.startsWith('obj.') ||
+              i.op === 'records.element' ||
+              i.op === 'records.append')
+          ) &&
+          !(i.k === 'list' && payloads.has(i.out)) &&
           argsOf(i).some(object)
         )
           decline(
@@ -723,11 +900,14 @@ export function objectLowering(
   };
   return {
     construct,
+    objectList,
     ref,
     read,
     characters,
     boxedList,
     integerSource,
+    snapshot,
+    recordSource,
     lookup,
     join,
     store,

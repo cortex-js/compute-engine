@@ -1,0 +1,145 @@
+// Joint and Cartesian trajectories
+//
+// Point-to-point motion of one joint: the cubic polynomial (given end
+// velocities), the quintic polynomial (rest to rest, zero end velocities and
+// accelerations), and the trapezoidal velocity profile, which reaches its
+// cruise speed or, for a short move, becomes a triangle. Then a straight line
+// of the end effector in Cartesian space, followed by solving the inverse
+// kinematics of the 2R arm at each point (Craig, "Introduction to Robotics",
+// chapter 7; Lynch and Park, "Modern Robotics", chapter 9).
+
+from "./arm.epsil" import ik2R, fk2R, Pose
+from "./vec.epsil" import angleDiff
+
+/// The coefficients [a0, a1, a2, a3] of the cubic that goes from q0 at
+/// t = 0 with velocity v0 to qf at t = T with velocity vf.
+function cubicCoefficients(
+  q0: real,
+  qf: real,
+  v0: real,
+  vf: real,
+  T: real,
+) -> list<real> {
+  let M = [[1, 0, 0, 0], [0, 1, 0, 0], [1, T, T^2, T^3], [0, 1, 2T, 3 * T^2]]
+  linearSolve(M, [q0, v0, qf, vf])
+}
+
+/// The position on the cubic at time t, clamped to [0, T].
+function cubic(
+  q0: real,
+  qf: real,
+  T: real,
+  t: real,
+  v0: real = 0,
+  vf: real = 0,
+) -> real {
+  let c = cubicCoefficients(q0, qf, v0, vf, T)
+  let s = max(0, min(T, t))
+  c[1] + c[2] * s + c[3] * s^2 + c[4] * s^3
+}
+
+/// The rest-to-rest quintic: q0 + (qf - q0)(10 s^3 - 15 s^4 + 6 s^5), with
+/// s = t / T.
+function quintic(q0: real, qf: real, T: real, t: real) -> real {
+  let s = max(0, min(1, t / T))
+  q0 + (qf - q0) * (10 * s^3 - 15 * s^4 + 6 * s^5)
+}
+
+/// The rest-to-rest quintic as a formula of the time symbol t, for `D`. The
+/// caller passes its own symbol: a symbol written here would be this file's.
+function quinticFormula(q0: real, qf: real, T: real, t) {
+  q0 + (qf - q0) * (10 * (t / T)^3 - 15 * (t / T)^4 + 6 * (t / T)^5)
+}
+
+/// The timing of a trapezoidal profile over a distance d with the limits
+/// vmax and amax: the acceleration time, the total time and the top speed.
+/// When d is too short to reach vmax, the profile is a triangle.
+function trapezoidTiming(
+  d: real,
+  vmax: real,
+  amax: real,
+) -> record{ta: real, total: real, vpeak: real} {
+  if d * amax >= vmax^2 {
+    {ta: vmax / amax, total: d / vmax + vmax / amax, vpeak: vmax}
+  } else {
+    let ta = sqrt(d / amax)
+    {ta, total: 2 * ta, vpeak: amax * ta}
+  }
+}
+
+/// The position at time t of a trapezoidal move from q0 to qf.
+function trapezoid(
+  q0: real,
+  qf: real,
+  vmax: real,
+  amax: real,
+  t: real,
+) -> real {
+  let d = abs(qf - q0)
+  let sgn = sign(qf - q0)
+  let timing = trapezoidTiming(d, vmax, amax)
+  let (ta, total, vpeak) = (timing.ta, timing.total, timing.vpeak)
+  let s = if t <= 0 {
+    0
+  } else if t <= ta {
+    amax * t^2 / 2
+  } else if t <= total - ta {
+    vpeak * ta / 2 + vpeak * (t - ta)
+  } else if t < total {
+    d - amax * (total - t)^2 / 2
+  } else {
+    d
+  }
+  q0 + sgn * s
+}
+
+/// n + 1 points evenly spaced on the segment from p0 to p1.
+function linePoints(
+  p0: list<real>,
+  p1: list<real>,
+  n: integer,
+) -> list<list<real>> {
+  [p0 + (k / n) * (p1 - p0) for k in 0..n]
+}
+
+/// The joint path of a straight line of the end effector of a 2R arm: at
+/// each point, the inverse kinematics solution of the same elbow (the first
+/// solution, elbow down). An empty list when a point is out of reach.
+function cartesianLine(
+  l1: real,
+  l2: real,
+  p0: list<real>,
+  p1: list<real>,
+  n: integer,
+) -> list<list<real>> {
+  let solutions = [ik2R(l1, l2, p[1], p[2]) for p in linePoints(p0, p1, n)]
+  if any(solutions, s => length(s) == 0) { [] } else { map(first, solutions) }
+}
+
+/// The largest joint step between two consecutive points of a joint path.
+function largestJointStep(path: list<list<real>>) -> real {
+  max(
+    ...[
+      max(...[abs(angleDiff(path[k][j], path[k + 1][j])) for j in 1..2])
+      for k in 1..(length(path) - 1)
+    ],
+  )
+}
+
+/// The planar poses of a 2R end effector along a joint path, with the
+/// orientation of the second link.
+function posesAlong(l1: real, l2: real, path: list<list<real>>) -> list<Pose> {
+  [
+    do {
+      let p = fk2R(l1, l2, q[1], q[2])
+      Pose(p[1], p[2], q[1] + q[2])
+    }
+    for q in path
+  ]
+}
+
+// workaround: an export list has no parenthesized form (an import list
+// has one), so the long list is split in three.
+export cubicCoefficients, cubic, quintic, quinticFormula
+export trapezoidTiming, trapezoid as trapezoidal
+export linePoints, cartesianLine, largestJointStep, posesAlong

@@ -313,7 +313,7 @@ export function arrayLowering(
   const refs: Expression[] = [];
   const makers: ArrayMaker[] = [];
   const objects: ObjectMaker[] = [];
-  const dictionaryRecords: IRType[] = [];
+  const collectionRecords: IRType[] = [];
   const variantLists: VariantListPlan[] = [];
   const objectRefs: NonNullable<ArrayUse['objectRefs']>[number][] = [];
   /** The bindings of the names whose value is an array (`named()`): a read
@@ -778,13 +778,13 @@ export function arrayLowering(
             objects,
             objectRefs,
             variantLists,
-            dictionaryRecords,
+            collectionRecords,
           }
         : undefined,
 
     site,
     objects,
-    dictionaryRecords,
+    collectionRecords,
     variantLists,
     objectRefs,
 

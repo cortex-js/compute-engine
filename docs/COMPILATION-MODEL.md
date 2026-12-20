@@ -869,7 +869,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ToUpperCase(Coalesce(At(L, i), ""))`, inside the function for a call.
   CE-1556.
 - `javascript` (plausible), `s: string`, `L: list<string>`: `Max(L)`
-  declines; so do `Contains(L, "x")`, `IndexOf(L, "x")` and `Find` of a
+  declines; so do `Contains(L, "x")` and `Find` of a
   list of strings, and `Reduce` or `Fold` of `String` over `Characters(s)`
   (the reductions read real numbers only). `Sort(L)`, `Unique(L)` and
   `Less(s, "b")` compile (CE-1574); an order of a character and a string
@@ -5572,7 +5572,18 @@ write copies (`out.kind` above) keeps its value at compile time, so a
   real at the parameter `n: integer`;
 - a held list that the declared list type does not admit, and a `Length`
   of a list of several lanes (`length(geom)` of `geom` given `[t, 2, "a"]`);
-- a recursive function whose parameter or result is a record.
+- a recursive function with a record parameter or a record result whose
+  layout is unknown at the recursive call. Default JavaScript permits a
+  direct self-call with scalar parameters that passes a dictionary
+  parameter unchanged in the same position.
+
+In default JavaScript, a function can declare a result such as
+`Entry | missing` and return a named tuple in one arm of an `if`
+and `missing` in the other. The compiler knows the layout before
+a recursive call. As for a dictionary entry, the tuple must be
+non-generic with named string or integer fields, including at least
+one string. A hit returns an object with the field names. A miss
+returns `undefined`. Use `isMissing`, `??` or `?!` before reading a field.
 
 A dictionary literal is a record of its keys, and a key of the value
 `Nothing` is a field that is `null`: `{a -> t, alpha -> nothing}` gives
@@ -5622,8 +5633,9 @@ These decline:
   range (`isMissing(figs(n)[i])`): out of range the interpreter's value is
   `Missing`, and compiled code does not recognize that list element as
   absent. A direct dictionary lookup has its own absence marker and can
-  still be tested in such a program. The value
-  of such an element that no discharge reads is unspecified;
+  still be tested in such a program. An optional tuple can also be
+  tested when every unchecked read is of a different named record type.
+  The value of an element that no discharge reads is unspecified;
 - a list of lists of records (`[figs(k) for k in 1..n]`), and a list of
   records given to a function of the host other than a literal list (the interpreter can hold
   a comprehension as a lazy collection; `draw([P(1, t), P(2, t)])` gives the
@@ -5929,6 +5941,13 @@ numeric tuples. It receives the two tuples, so it can order distances
 by the first coordinate and break ties with the second. A scalar
 `NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
 comparator.
+
+In JavaScript, including bigint mode, `IndexOf(L, s)` accepts a flat
+`list<string>` and a string. It reads the list in order, normalizes
+each element as the interpreter does and stops at the first match.
+The result is its one-based position or zero. An empty list literal
+also gives zero. Effectful searches, nested string lists and a string
+needle from a possibly out-of-range read without a discharge decline.
 
 For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
 a local numeric list has integer elements from the compiled list.
@@ -6331,6 +6350,15 @@ write must join the local or lists of strings. A character in place of
 a string can change sort order and still declines. Returning a raw
 input list through a branch still declines.
 
+A counted loop can give an unannotated `[]` a record layout on
+JavaScript. In `amortize`, each installment is a dictionary literal
+with numeric fields. The field names, order and integer or real lanes
+must agree on every write. A conditional append can leave the list
+empty. In `cyclotomic`, each pair holds an integer divisor and a list
+of real coefficients. The coefficient lists can differ in length.
+Each write must append a tuple literal. Replacing the pair with a
+two-element list declines.
+
 On JavaScript outside bigint and interval modes, `ReplaceAt` also copies
 a list of numeric tuples. The replacement must be a tuple of the same
 width. Its coordinates and the original coordinates must fit a common
@@ -6373,7 +6401,16 @@ dictionary once. A run-time string key can select a field of a nonempty
 dictionary literal whose values are all strings or all machine integers
 and reals. Only own keys count. An absent key gives `undefined` for strings
 or `NaN` for numbers, including for an absent constant string key.
-A pipe into such a dictionary looks up one string or maps the lookup
+Default JavaScript also compiles two computed string keys in `d[r][c]`
+when each row is a nonempty numeric dictionary. Rows can have different
+keys. A miss at either level gives `NaN`.
+A computed key can select a tagged value from a dictionary of constructors
+of one non-generic sum type. A miss gives `undefined`. In a constructor
+case guarded by `not isMissing(s[n])`, the body can use the entry as a
+present value if the dictionary and the bound key are unchanged. An empty
+dictionary with a known sum value type always misses.
+
+A pipe into a dictionary of strings or numbers looks up one string or maps the lookup
 over a list of strings. A dictionary of functions follows the branch
 rules instead. A numeric index (`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its
@@ -6763,7 +6800,9 @@ reference through a list (CE-3606). A mismatch throws a `TypeError`.
 An assignment statement may replace the child with a present object
 of the same declared type. A saved alias still points to the old child.
 A possibly absent reference, such as an unchecked list lookup, cannot
-replace the child. Returning the child from the entry still declines.
+replace the child. An explicit presence assertion such as
+`c.syms = c.syms.outer[1]?!` throws before the write on a miss.
+Returning the child from the entry still declines.
 
 On a live object, JavaScript can read the length of a `list<integer>` or
 a list of named, non-generic objects with no stated length. A scalar integer
@@ -6774,7 +6813,46 @@ and a stored absence marker. Before exposing a mutable reference the runtime
 checks the selected object's scoped type because a constructor can admit
 an incompatible element (CE-3606). A mismatch throws a `TypeError` before
 a write can reach the wrong object. Returning the object or list from the
-entry, or replacing a list of objects, still declines.
+entry still declines.
+
+A statement can append one present object to a list field, as in
+`c.scopes = [...c.scopes, newScope()]`. Both lists and the object must
+have the same scoped element type. The append captures the source list
+before evaluating the element and stores a new list. The old list keeps
+its length and both lists share the original objects. A statement can
+also store `take(c.scopes, n)` in a matching object list field. The
+integer count selects a prefix or, for negative counts, a suffix.
+Other replacements of object lists still decline.
+
+A JavaScript helper parameter declared as an unsized list of a named,
+non-generic object accepts an empty list, a singleton of a present
+object, a matching list field or another such parameter. The helper can
+read the length, index the list and pass it to a constructor. For
+example, `newSymTab([c.syms])` stores a reference to the current table
+in the new table's `outer` field. A literal with several objects and a
+list returned to the host, even inside a tuple, still decline.
+
+An object constructor accepts these same object lists. It also accepts
+`[]` for unsized lists of integers, supported named tuples or declared
+sums and `{}` for dictionaries of integers or supported named tuples.
+
+For an unsized list of named tuples, JavaScript accepts length and a
+single append in statement position, as in `t.free = [...t.free, original]`.
+The source and destination must declare the same non-generic tuple with
+named string and integer fields, including at least one string. The new
+value must prove that tuple type and be present. A possibly missing lookup
+needs a discharge such as `?!`. The append reads the prefix before the
+element and preserves earlier references to the list. Indexing the tuple
+list and returning it to the host still decline.
+
+A local of inferred type that is never reassigned can save a named
+tuple list field. A `for` loop can read the saved list or the field
+directly. The loop captures the list once and reads one tuple per pass
+in list order. In Monkey, `let free = c.syms.free` keeps the captured
+symbols while `leaveScope(c)` restores the parent. The following loop
+`for f in free { loadSymbol(c, f) }` writes to the parent scope. A local
+initialized from an integer list field such as `let ins = c.scopes[-1].ins`
+gets a numeric snapshot that a compiled helper can return.
 
 For an unsized list of a named, non-generic declared sum, JavaScript
 can read the length and append one value in a statement such as

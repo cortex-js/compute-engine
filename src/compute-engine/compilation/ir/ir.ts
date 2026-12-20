@@ -266,7 +266,8 @@ export type IRType = {
    *  JavaScript tells apart from the others in constant time (`sumArm()`).
    *  The value is the value of its arm, unchanged. */
   readonly arms?: readonly FieldType[];
-  /** A sum or a held value selected at an index that can be out of range.
+  /** An optional named tuple, or a sum or held value selected at an
+   *  index that can be out of range.
    *  A type test cannot discharge absence. On a list this describes its
    *  elements. */
   readonly mayMiss?: true;
@@ -653,8 +654,8 @@ export type ArrayUse = {
   readonly makers: readonly ArrayMaker[];
   /** Local objects share the same engine and callback restrictions. */
   readonly objects?: readonly ObjectMaker[];
-  /** Pinned value layouts of dictionaries of named tuples. */
-  readonly dictionaryRecords?: readonly IRType[];
+  /** Pinned named tuple layouts for dictionary and list fields. */
+  readonly collectionRecords?: readonly IRType[];
   /** How to restore the declared constructors before a list field store. */
   readonly variantLists?: readonly VariantListPlan[];
   /** Engine objects supplied directly as operands. Only the reference
@@ -1008,6 +1009,7 @@ export function withShape(t: IRType, shape: readonly Length[]): IRType {
     ...(nominal === undefined ? {} : { nominal }),
     ...(names === undefined ? {} : { names }),
     ...(head === undefined ? {} : { head }),
+    ...(t.mayMiss ? { mayMiss: true } : {}),
   };
 }
 
@@ -1041,6 +1043,64 @@ export function dictionaryLane(
   if (t.fields.every((f) => f.lane === 'integer')) return 'integer';
   if (t.fields.every((f) => isSubLane(f.lane, 'real'))) return 'real';
   return undefined;
+}
+
+/** A dynamic key can select any constructor in the dictionary or miss.
+ *  An empty dictionary has only the miss, with the expected sum type. */
+export function lookupVariant(
+  t: FieldType,
+  empty?: IRType
+): IRType | undefined {
+  if (
+    !isRecord(t) ||
+    t.head !== 'Dictionary' ||
+    t.nominal !== undefined ||
+    t.mayMiss ||
+    !t.fields
+  )
+    return undefined;
+  if (!t.fields.length)
+    return empty?.variant && !empty.shape.length
+      ? { ...empty, mayMiss: true }
+      : undefined;
+  const owner = t.fields[0].variant?.owner;
+  if (
+    !owner ||
+    t.fields.some(
+      (f) =>
+        f.shape.length ||
+        f.opaque ||
+        f.mayMiss ||
+        f.variant?.owner !== owner ||
+        f.variant.args.length ||
+        f.variant.layout?.kind !== 'tagged'
+    )
+  )
+    return undefined;
+  const tags = [...new Set(t.fields.flatMap((f) => f.variant!.tags))].sort();
+  return {
+    lane: 'variant',
+    shape: [],
+    mayMiss: true,
+    variant: { owner, args: [], tags },
+  };
+}
+
+/** Two string keys select a numeric cell. Each row can have its own keys. */
+export function numericTable(t: FieldType): boolean {
+  return (
+    isRecord(t) &&
+    t.head === 'Dictionary' &&
+    t.nominal === undefined &&
+    !t.mayMiss &&
+    !!t.fields?.length &&
+    t.fields.every((f) => {
+      if (f.opaque || f.engine !== undefined || f.functions || f.mayMiss)
+        return false;
+      const lane = dictionaryLane(f);
+      return lane === 'real' || lane === 'integer';
+    })
+  );
 }
 
 /** A value of the lane `a` is read as is where `b` is read. A real read
@@ -1181,6 +1241,7 @@ export function sameFields(
       a.mayMiss === b.mayMiss
     );
   if (a.lane !== 'record' && b.lane !== 'record') return true;
+  if (constants === 'sub' && a.mayMiss && !b.mayMiss) return false;
   const [f, g] = [a.fields ?? [], b.fields ?? []];
   const [m, n] = [a.marks ?? [], b.marks ?? []];
   return (
@@ -1394,6 +1455,7 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
     ...rest,
     shape,
     ...(proven === undefined || proven !== b.proven ? {} : { proven }),
+    ...(b.mayMiss ? { mayMiss: true } : {}),
     fields: a.fields?.map((f, k) => commonConstants(f, b.fields![k])),
   } as T;
 }

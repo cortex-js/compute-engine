@@ -461,7 +461,7 @@ function functionFieldRefusal(p: Program): Refusal | undefined {
  * a filter of a list operator), or it is a parameter of the entry or of a
  * user function; and it is
  * read only as the list operand of `TEXT_LIST_READS` (`StringJoin`, an
- * element, `At`, the order of `Sort`), each of which conditions what it
+ * element, `At`, `IndexOf`, the order of `Sort`), each of which conditions what it
  * reads, or, when it is not a parameter, it is a result of the entry. A
  * field of a record (a `list` of the lane `record`) and an argument of a
  * function of the host (`call.host<k>`) hold it as it is (`boxValue()` of
@@ -576,7 +576,11 @@ function stringListRefusal(p: Program): Refusal | undefined {
         return refusal;
       const read = i.k === 'op' && TEXT_LIST_READS.includes(i.op);
       if (read && !listOf(i.args[0])) {
-        const head = i.op.startsWith('text.joinl') ? 'StringJoin' : 'At';
+        const head = i.op.startsWith('text.joinl')
+          ? 'StringJoin'
+          : i.op === 'text.indexOf'
+            ? 'IndexOf'
+            : 'At';
         return { head, cause: `\`${head}\` of a list that is not of strings` };
       }
       // A field of a record, and an argument of a function of the host,
@@ -604,6 +608,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
             ) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
+            !(i.k === 'op' && i.op === 'lookup.nested' && k > 0) &&
             !(i.k === 'op' && i.op === 'text.present' && k === 1)
         )
       )

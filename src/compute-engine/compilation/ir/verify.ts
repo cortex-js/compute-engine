@@ -18,6 +18,8 @@ import {
   fitsHeldCell,
   elementType,
   dictionaryLane,
+  lookupVariant,
+  numericTable,
   elementIndex,
   isRecord,
   isSubLane,
@@ -80,6 +82,19 @@ export function passChecksOn(): boolean {
   return passChecks;
 }
 
+function objectListOwner(t: IRType): string | undefined {
+  const ref = t.proven;
+  if (
+    t.lane === 'boxedList' &&
+    typeof ref === 'object' &&
+    ref.kind === 'reference' &&
+    typeof ref.def === 'object' &&
+    ref.def.kind === 'object'
+  )
+    return recordKey(ref);
+  return undefined;
+}
+
 function sumListOwner(t: IRType): string | undefined {
   const sum = t.proven;
   return t.lane === 'boxedList' &&
@@ -91,6 +106,17 @@ function sumListOwner(t: IRType): string | undefined {
 }
 
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
+  const recordListLayout = (t: IRType) => {
+    const ref = t.proven;
+    if (
+      t.lane !== 'boxedList' ||
+      typeof ref !== 'object' ||
+      ref.kind !== 'reference'
+    )
+      return undefined;
+    const key = recordKey(ref);
+    return p.arrays?.collectionRecords?.find((r) => r.nominal === key);
+  };
   const defined = new Set<V>();
   const constants = new Map<V, number>();
   const strings = new Map<V, string>();
@@ -319,12 +345,29 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid integer list replacement');
           return;
         }
+        if (i.op === 'record.missing') {
+          const t = type(i.out);
+          if (
+            i.args.length ||
+            !isRecord(t) ||
+            !t.nominal ||
+            !t.mayMiss ||
+            !t.names ||
+            !t.fields?.some((f) => f.lane === 'string') ||
+            t.fields.some(
+              (f) =>
+                f.shape.length || (f.lane !== 'string' && f.lane !== 'integer')
+            )
+          )
+            fail('invalid missing record');
+          return;
+        }
         if (i.op === 'dict.record' || i.op === 'dict.put') {
           const [dict, key, tag, item] = i.args;
           const source = type(dict);
           const ref = source.proven;
           const owner = strings.get(tag);
-          const layout = p.arrays?.dictionaryRecords?.find(
+          const layout = p.arrays?.collectionRecords?.find(
             (r) => r.nominal === owner
           );
           if (
@@ -354,6 +397,86 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             (i.op !== 'dict.integer' && type(i.out).proven !== ref)
           )
             fail('inconsistent dictionary value type');
+        }
+        if (i.op === 'obj.emptyList' || i.op === 'obj.emptyDictionary') {
+          const t = type(i.out);
+          const ref = t.proven;
+          const tuple =
+            typeof ref === 'object' &&
+            ref.kind === 'reference' &&
+            typeof ref.def === 'object' &&
+            ref.def.kind === 'tuple';
+          if (
+            ref !== 'integer' &&
+            !tuple &&
+            !objectListOwner(t) &&
+            !sumListOwner(t)
+          )
+            fail('invalid empty collection element type');
+        }
+        if (i.op === 'obj.present') {
+          const out = type(i.out);
+          if (
+            !out.object ||
+            out.mayMiss ||
+            !equal(type(i.args[0]), scalarType('boolean')) ||
+            type(i.args[1]).object?.key !== out.object.key
+          )
+            fail('invalid present object');
+          return;
+        }
+        if (i.op === 'obj.take') {
+          const owner = objectListOwner(type(i.out));
+          if (
+            !owner ||
+            objectListOwner(type(i.args[0])) !== owner ||
+            !equal(type(i.args[1]), scalarType('integer'))
+          )
+            fail('invalid object list slice');
+          return;
+        }
+        if (i.op === 'obj.singleton') {
+          const owner = objectListOwner(type(i.out));
+          const item = type(i.args[0]);
+          if (!owner || item.object?.key !== owner || item.mayMiss)
+            fail('invalid singleton object list');
+          return;
+        }
+        if (i.op === 'obj.append') {
+          const owner = objectListOwner(type(i.args[0]));
+          const item = type(i.args[1]);
+          if (
+            !owner ||
+            item.object?.key !== owner ||
+            item.mayMiss ||
+            objectListOwner(type(i.out)) !== owner
+          )
+            fail('invalid object list append');
+          return;
+        }
+        if (i.op === 'records.element') {
+          const layout = recordListLayout(type(i.args[0]));
+          if (
+            !layout ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            layout.nominal !== strings.get(i.args[2]) ||
+            !equal(type(i.out), layout)
+          )
+            fail('invalid record list element');
+          return;
+        }
+        if (i.op === 'records.append') {
+          const source = type(i.args[0]);
+          const layout = recordListLayout(source);
+          if (
+            !layout ||
+            layout.nominal !== strings.get(i.args[2]) ||
+            !isSubType(type(i.args[1]), layout) ||
+            !equal(source, type(i.out)) ||
+            recordListLayout(type(i.out)) !== layout
+          )
+            fail('invalid record list append');
+          return;
         }
         if (i.op === 'variants.append') {
           const source = type(i.args[0]);
@@ -467,14 +590,31 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               store &&
               (type(i.args[2]).proven !== field.proven ||
                 (field.proven !== 'integer' &&
-                  sumListOwner(field) === undefined))) ||
+                  objectListOwner(field) === undefined &&
+                  sumListOwner(field) === undefined &&
+                  !recordListLayout(field)))) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )
             fail('invalid object field access');
           return;
         }
-        if (i.op.startsWith('lookup.')) {
+        if (i.op === 'lookup.variant') {
+          const out = type(i.out);
+          const expected = lookupVariant(type(i.args[0]), out);
+          if (
+            i.args.length !== 2 ||
+            !equal(type(i.args[1]), scalarType('string')) ||
+            !expected ||
+            !equal(expected, out)
+          )
+            fail('invalid dictionary lookup of a variant');
+          return;
+        }
+        if (i.op === 'lookup.nested') {
+          if (!numericTable(type(i.args[0])))
+            fail('invalid nested numeric dictionary lookup');
+        } else if (i.op.startsWith('lookup.')) {
           const lane = dictionaryLane(type(i.args[0]));
           if (!lane || !isSubLane(lane, type(i.out).lane))
             fail('dictionary fields do not fit the lookup result');

@@ -1886,3 +1886,151 @@ in a loop. The six function-value leaves still span five programs.
 We rechecked `simpleGraph` in both folding modes against the tagged
 interpreter dictionary and all 78 karate and 15 Petersen unit edges
 in order. The typed entry still has no element type for `pairs`.
+
+## Carrying records through a loop, December 20
+
+Two of the seven blocked functions can use the existing JavaScript
+loop with a list and its length. We give the empty list a candidate
+record layout from the appended literal. Each actual write must
+preserve the field names, order, lanes and tuple marks. A branch can
+skip an append. We keep the layout through the branch and check
+positional pairs separately because a list of unlike elements can
+have the same internal representation as a tuple.
+
+- In quantitative finance, `amortize(10000, 6/100, 12)` appends
+  `{k, interest, principal: toPrincipal, balance}`. An independent
+  calculation used integer cents, a rational monthly rate and
+  half-up rounding of the payment and each month's interest. We checked
+  every field in 94 rows across nine schedules, including half-cent
+  ties. The last payment clears the outstanding balance.
+- In polynomial algebra, `cyclotomic(1)` is the selected call. The
+  local holds pairs of an integer and a coefficient list. Giving
+  the list field its own length lets the fold read polynomials of
+  different degrees. For every n from 1 through 24, multiplying
+  the polynomials for all positive divisors of n gave x^n − 1.
+  We also checked −6 through −1 against the interpreter.
+
+For both functions we ran the census function literal directly and
+compiled the closed calls separately, with folding on and off and
+fallback disabled. Neither form had free symbols. All results agreed
+with the interpreter. Only the month count is explicitly typed in
+`amortize`. The two unknown parameters were tested with numeric inputs.
+
+### Paired census
+
+Both worktrees used `a0fc28b9c` and the same 26 source files, before
+other sessions changed Monkey. We ran a scratch copy of
+`benchmarks/epsil-applications.mts` following the December 17 method,
+using the ledger ordinal when reachable and otherwise invocation one.
+Node 26.13.0, default precision, three children under each box lock,
+no warmup and no timing loop. Starting loads on 18 cores were
+5.66/6.77/8.76 and 14.46/18.81/14.22.
+
+The nightly failure at this revision is CE-3692. The two `luSolve`
+calls reject the local factorization's inferred type. In both runs,
+automatic and interpreted execution passed 1,590 checks and failed
+the same five in linear algebra. All 26 whole sources declined at
+the CLI. Four calls from the preceding census were absent from both
+selections (`inverseIteration`, `luInverse`, `pigeons`, `queensCNF`).
+We count only gains within this pair.
+
+The 785 calls matched by name, ordinal, argument hash, signature and
+both sets of direct callees. Only chemistry's `channel` varied in
+invocation count (1,902 to 1,890). Application logs were identical.
+After excluding 56 check helpers, 676 selections matched the historical
+pins. The same three differences and four throws remained. No success
+was lost.
+
+| 729 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 405 | 403 |
+| Ordinary matches | 255 | 257 |
+| Uncompared (45 live) | 62 | 62 |
+| Typed successes (both gains verified) | 127 | 129 |
+| Selected edges / callers / callees / leaves | 193 / 141 / 118 / 264 | 193 / 141 / 118 / 262 |
+| All edges / callers / callees / leaves | 225 / 146 / 135 / 259 | 225 / 146 / 135 / 257 |
+| Diagnostic suffixes / shared | 205 / 38 | 205 / 38 |
+
+### Remaining opportunities
+
+The five remaining loop refusals span four programs. In scratch
+lowerings, `configuration` reached a dictionary lookup for an
+exception, and `distinctDegree` reached a computed list on the
+right of a parallel assignment in `fgcd`. Neither probe shipped.
+`findOrfs` needs a string field, `needlemanWunsch` prepends indexed
+characters and gaps, and `parseCsv` builds nested string lists.
+
+The first diagnostics include ten locals of list type in three
+applications (five leaves), including lists of declared values.
+None directly names a list of declared records. Six boxed characters
+in four programs still reach the generic unsupported value diagnostic
+(four leaves). The six function values in five programs are all leaves.
+The eight dynamic dictionary reads in three programs have four leaves.
+The seven stores outside numeric object fields span three programs
+and have five leaves.
+
+`simpleGraph` still lacks a typed element for `pairs: list`. We checked
+the closed calls separately with folding on and off. The interpreted
+tagged dictionary and the compiled graph agreed with the original 78
+karate and 15 Petersen pairs in order, each with unit weight.
+
+## Computed dictionary keys, December 20
+
+The eight dictionary refusals in three programs had four leaves.
+Two kinds of read account for six refusals. Default JavaScript now
+compiles both, giving four new closed matches across two programs.
+
+- `forward` reads transition and emission weights with two string
+  keys. We checked three and seven observations by enumerating all
+  8 and 128 state paths and summing their weights independently.
+  The interpreter and JavaScript with folding off and on agreed
+  (0.03628 and 0.00032847569088). `viterbi` now stops at `IndexOf`
+  on scores that the interpreter may hold exactly.
+- `walk`, `occurs` and `resolve` use a dictionary of tagged terms.
+  The guard in `walk` proves only the checked entry present. The
+  self-call carries the dictionary unchanged. A replacement still
+  declines, even with the same keys. `unify` now stops at the
+  dictionary field of `bindings`. A typed dictionary input still
+  lacks a fixed layout. No typed gain is claimed.
+
+`exactCover` needs a list of integers at each key. Template `lookup`
+reads from a changing accumulator in a reduction. Neither has the
+representation proved here.
+
+### Paired census
+
+Both runs used the same 26 programs at `2f2c40193`, before and after
+the compiler changes. The five programs added later are outside this
+pair. Node 26.13.0, default precision, three children under each box
+lock, no warmup or timing loop. Initial loads on 18 cores were
+2.12/2.73/6.47 and 6.85/10.07/10.81.
+
+All 785 selections matched by name, ordinal, argument hash, signature
+and both sets of direct callees. Only the invocation count of
+chemistry's `channel` changed (1,921 to 1,876). After excluding 56
+check helpers, 676 calls matched the historical pins. Application
+logs were identical. Both modes passed 1,590 checks with the same
+five linear algebra failures (CE-3692). All 26 whole sources still
+declined at the CLI. No prior success was lost. The same three
+differences and four throws remain.
+
+| 729 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 401 | 397 |
+| Ordinary matches | 257 | 261 |
+| Uncompared (47 live) | 64 | 64 |
+| Typed successes | 129 | 129 |
+| Selected edges / callers / callees / leaves | 192 / 140 / 117 / 261 | 189 / 137 / 116 / 260 |
+| All edges / callers / callees / leaves | 223 / 145 / 133 / 256 | 219 / 142 / 131 / 255 |
+| Diagnostic suffixes / shared | 205 / 38 | 206 / 38 |
+
+### Remaining opportunities
+
+Two dictionary diagnostics remain, one a leaf. Ten list locals in
+three programs include five leaves. These include Monkey tokens and
+nodes, codec trees and tokens, strings and `upgma` clusters. No first
+diagnostic directly names a list of declared records. Six unsupported
+boxed characters in four programs have four leaves. All six function
+values in five programs are leaves. The two original `simpleGraph`
+calls again preserved all 78 and 15 ordered unit edges with folding
+off and on. The bare `pairs: list` still gives no typed element proof.
