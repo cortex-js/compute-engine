@@ -155,6 +155,11 @@
 
 ### Resolved Issues
 
+- **A function with no arguments follows a later definition through another
+  function** (CE-3607). If `displayX()` calls `reading()` and `reading()` calls
+  `sourceX()`, defining `sourceX()` as a random draw updates both callers to
+  `() random -> real`.
+
 - **A local variable can share a name with a captured variable** (CE-3605). If a
   function reads the local first, a later cell that changes the outer variable's
   type now updates the function's result type too.

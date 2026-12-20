@@ -234,6 +234,7 @@ import {
 import {
   isProvisionalCaptureOpen,
   noteProvisionalCall,
+  provisionalLiteral,
 } from './provisional-application.js';
 import { curriedSignature } from './call-result-type.js';
 import { isFunctionStatementLocal } from './declared-local.js';
@@ -4713,18 +4714,18 @@ function makeCanonicalFunctionCore(
         assigned === undefined ? undefined : assigned.type.type;
       if (assignedType !== undefined)
         narrowArgsFromInferredSignature(assignedType, boxedOps);
-    }
 
-    // A sealed import whose value cannot change is not waited on: no
-    // definition can supersede its value, so the call is final. A Document
-    // row that applies such an import (declared `function`, with a
-    // `Function` literal value) was refused with `provisional heads`
-    // (CE-1705).
-    if (wildcardCallee || inferredFunctionValue) {
+      // The result and effects of a call without arguments depend on
+      // the assigned body, including the first assignment to a wildcard.
+      // A call with arguments can also be waiting for the body itself
+      // to resolve. A sealed import cannot change (CE-1705).
       if (
         isProvisionalCaptureOpen() &&
-        hasNarrowableArg(boxedOps) &&
-        !isSealedImportValue(def.value)
+        !isSealedImportValue(def.value) &&
+        (boxedOps.length === 0 ||
+          assigned === undefined ||
+          provisionalLiteral(assigned) !== undefined ||
+          hasNarrowableArg(boxedOps))
       )
         noteProvisionalCall(name);
     }
@@ -5123,10 +5124,6 @@ function isCollectionOnlyType(t: Type): boolean {
 /**
  * True when at least one operand is a symbol `narrowArgsFromInferredSignature`
  * could still write evidence onto: its type is INFERRED and still `unknown`.
- * That is the only case a re-derivation of the enclosing `Function` literal
- * could learn something from, so it gates the noting of a call through a
- * variable that holds an inferred function (`noteProvisionalCall`): such a
- * call with closed or already-typed arguments waits on nothing.
  */
 function hasNarrowableArg(args: ReadonlyArray<Expression>): boolean {
   return args.some(
@@ -5974,9 +5971,13 @@ function applyOperatorDefinition(
   // the callee's parameters still narrows unknown symbol arguments (see
   // `narrowArgsFromInferredSignature`).
   if (opDef.inferredSignature) {
-    // As in the lazy path above: an inferred signature is a guess, so wait on
-    // a redefinition of `name` that could supersede it with real evidence.
-    if (isProvisionalCaptureOpen() && hasNarrowableArg(args))
+    // A stored function can change its result and effects even when
+    // there is no argument to narrow (CE-3607). A placeholder without
+    // a body still needs the parameter evidence from a later definition.
+    if (
+      isProvisionalCaptureOpen() &&
+      (opDef._lambdaLiteral !== undefined || hasNarrowableArg(args))
+    )
       noteProvisionalCall(name);
     narrowArgsFromInferredSignature(opDef.signature.type, args);
   }
