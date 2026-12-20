@@ -108,7 +108,6 @@ import { parseType } from '../../common/type/parse.js';
 import { withoutNothing } from '../../common/type/omission.js';
 import { typeToString } from '../../common/type/serialize.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
-import { widenValueTypes } from '../../common/type/widen-value.js';
 import {
   absentCellsArePoints,
   cellsArePoints,
@@ -3022,6 +3021,17 @@ function isCollectionKindArm(a: Type): boolean {
  * not match `record{a: integer<0..9>}`. With `fieldsMayOverlap`, a record
  * whose fields can fit is admitted at a record parameter
  * (`dictionaryFieldsCouldFit()`).
+ *
+ * A dictionary is refused when its entries refuse it
+ * (`dictionaryEntriesRefuted()`): the type `record{x: integer, y: real}` of
+ * `{x: 1, y: 2.5}` overlaps `dictionary<integer>`, but the value `2.5` is not
+ * an integer. This test does not refuse a `NaN` or an absent entry at a
+ * numeric type, nor an entry with no value whose type can fit.
+ * `admissionOf()` is not used for the refusal: it also refutes by the types,
+ * and the type `nan` of a `NaN` field is disjoint from `real`, which would
+ * refuse `{a: 3.5, b: NaN}` at `record{a: real<0..9>, b: real}`. (A literal
+ * dictionary with a `NaN` or an absent entry is still refused at
+ * `dictionary<real>` before this test, by its type: CE-3641.)
  */
 function admittedByDeferredOverlap(
   op: Expression,
@@ -3038,6 +3048,8 @@ function admittedByDeferredOverlap(
     freeTypeVariables(param).size === 0
   ) {
     if (admissionOf(op, param) === 'admit') return true;
+    if (isDictionary(op) && dictionaryEntriesRefuted(op, param, true))
+      return false;
   }
   const widened = widenedDictionaryLocalAdmission(op, param, entriesChecked);
   if (widened !== undefined) return widened;
@@ -3221,9 +3233,9 @@ function holdsLazyCollection(x: Expression): boolean {
  * (`acceptsAbsentOrNaNTypeAt()`).
  * The call of a user function checks the value when it runs: a record
  * parameter refuses a missing field, a field that it does not have and a
- * value of another type, and a dictionary parameter refuses a value whose type
- * is disjoint from its value type (a dictionary that holds `1.5` is accepted
- * at `dictionary<integer>`, as the literal `{x: 1.5}` is). The call of the
+ * value of another type, and a dictionary parameter refuses a value that is
+ * not of its value type (a dictionary that holds `1.5` is refused at
+ * `dictionary<integer>`, as the literal `{x: 1.5}` is). The call of the
  * constructor of an object type or of a host operator checks it in the same
  * way before the handler runs (`dictionaryEntriesRefuted()`).
  *
@@ -3962,9 +3974,9 @@ function otherLength(
  * - At a record type, a dictionary is refused when a required field is
  *   missing, when it has a key that the record does not have, or when the
  *   value of a field is refused.
- * - At a `dictionary<V>` type, it is refused when the type of a value is
- *   disjoint from `V`, as a user function refuses it: `{x: 1.5}` is accepted
- *   at `dictionary<integer>`.
+ * - At a `dictionary<V>` type, it is refused when a value is refused at `V`,
+ *   as the value of a field is: `{x: 1.5}` is refused at
+ *   `dictionary<integer>`, as a user function refuses it.
  * - At a nominal type, it is refused: a value of that type is tagged.
  * - A list, a set or a tuple is refused by its length and by an element that
  *   is refused, when its type describes the entries of a dictionary or when it
@@ -4021,16 +4033,7 @@ function dictionaryEntriesRefuted(
       }
       if (r.kind === 'dictionary')
         return v.values.some((x) =>
-          describesDictionaryEntries(r.values)
-            ? dictionaryEntriesRefuted(x, r.values, acceptsNaN, true)
-            : x.isValid &&
-              !isAbsentSymbol(x) &&
-              !(
-                acceptsNaN &&
-                x.isNaN === true &&
-                isSubtype(r.values, 'number')
-              ) &&
-              provablyDisjoint(widenValueTypes(x.type.type), r.values)
+          dictionaryEntriesRefuted(x, r.values, acceptsNaN, true)
         );
     }
     // The value of a nominal type is tagged, so a dictionary with the fields

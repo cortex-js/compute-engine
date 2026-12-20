@@ -178,6 +178,12 @@
 
 ### Behavior Changes
 
+- **The constructor of an object type refuses a dictionary with a value that
+  is not of the value type of its field** (CE-3475). After
+  `type t = object{c: dictionary<integer>}`, `t(c: {k: 1.5})` gave an object
+  with `c` equal to `{"k" -> 1.5}`. It now gives an `incompatible-type`
+  error, as a function with a `dictionary<integer>` parameter does.
+
 - **`Inverse` and `LinearSolve` of a singular matrix give the
   `singular-matrix` error** (CE-3553). `Inverse([[1, 2], [2, 4]])` stayed
   unevaluated, and is now `Error("singular-matrix", "[[1,2],[2,4]]")`. The
@@ -203,6 +209,14 @@
   value.
 
 ### Resolved Issues
+
+- **A `dictionary<V>` parameter refuses a dictionary with a value that is not
+  a `V`** (CE-3475). With `f(d: dictionary<integer>) = d["y"]`,
+  `f({x: 1, y: 2.5})` gave `2.5`, where the type of `f` promises an integer.
+  It now gives an `incompatible-type` error, as `f({x: 1, y: "s"})` does,
+  also for a variable that holds the dictionary, for a copy of it
+  (`f({...a, x: 2})`) and for a value computed when the call runs. Before,
+  only a value whose type could never be a `V` was refused.
 
 - **A constant made from a variable with no declared type that holds a record
   is accepted where the record is expected** (CE-3473). After
