@@ -365,3 +365,28 @@ ${summary}`;
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');
   });
 });
+
+test('standalone code erases docs on numerical helpers and scope procedures', () => {
+  const helper = '/// Double the sample.\ntwice(x) = 2 * x';
+  for (const source of [
+    '/// Double the sample.\nfunction twice(x) { 2 * x }\ntwice(3)',
+    `let total = 0
+/** Accumulate a sample. */
+function collect(x) scope { total = total + x }
+${helper}
+collect(twice(3))
+total`,
+  ]) {
+    const plain = source.replace(/^\/\/\/.*\n|^\/\*\*.*\n/gm, '');
+    const program = prepare(source);
+    expect(program.code).toEqual(prepare(plain).code);
+    expect(program.link({}).run()).toBe(6);
+  }
+});
+
+test('a doc comment does not erase hold semantics', () => {
+  expect(compileEpsil('/// Deferred.\nhold delay(x) = x\ndelay(3)')).toMatchObject({
+    kind: 'declined',
+    message: 'Expected a simple function definition.',
+  });
+});

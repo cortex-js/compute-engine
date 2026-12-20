@@ -110,6 +110,27 @@ function rangeOf(node: Node | undefined, source: string): Range {
   );
 }
 
+// The parser stores doc comments alongside semantic attributes such as
+// hold. Erase only a lone description, after diagnostics and site analysis.
+function eraseFunctionDoc(node: Node, source: string): Node {
+  if (operator(node) !== 'DefineFunction' || operands(node).length !== 3)
+    return node;
+  const [name, literal, attrs] = operands(node);
+  if (operator(attrs) !== 'Dictionary' || operands(attrs).length !== 1)
+    return node;
+  const pair = operand(attrs, 1);
+  if (
+    operator(pair) !== 'KeyValuePair' ||
+    symbol(operand(pair, 1)) !== 'description' ||
+    stringValue(operand(pair, 2)) === null
+  )
+    return node;
+  return {
+    fn: ['DefineFunction', name, literal],
+    sourceOffsets: rangeOf(node, source),
+  };
+}
+
 export function compileEpsil(
   source: string,
   {
@@ -189,7 +210,9 @@ export function compileTree(
       message,
       range: rangeOf(node, source),
     });
-    const statements = operands(ast);
+    const statements = cell
+      ? operands(ast)
+      : operands(ast).map((s) => eraseFunctionDoc(s, source));
     const defs = statements.filter((s) => operator(s) === 'DefineFunction');
     const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     const types = statements.filter(
