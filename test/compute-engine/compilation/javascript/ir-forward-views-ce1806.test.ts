@@ -399,8 +399,8 @@ describe('a view that stays a list', () => {
   test('a callback that can fail', () => {
     // A search runs its predicate up to the element that decides, where the
     // interpreter stops, and a read of one element runs the callback at
-    // that element. A `Map` that a search reads is made first
-    // (`docs/COMPILATION-MODEL.md`, "Known limitations").
+    // that element. A `Map` that a search reads is not made: its callback
+    // runs up to the element that decides too.
     const ce = new ComputeEngine();
     ce.declare('L', 'list<real>');
     ce.declare('M', 'list<real>');
@@ -427,8 +427,9 @@ describe('a view that stays a list', () => {
       ]),
       { to: 'javascript', fallback: false } as any
     );
-    expect(arrays(searched.code)).toBe(1);
-    expect(() => searched.run!({ L: [1, 5], M: [1] })).toThrow(
+    expect(arrays(searched.code)).toBe(0);
+    expect(searched.run!({ L: [1, 5], M: [1] })).toBe(true);
+    expect(() => searched.run!({ L: [5, 1], M: [1] })).toThrow(
       'expected-present'
     );
   });

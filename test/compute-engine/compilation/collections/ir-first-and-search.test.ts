@@ -10,9 +10,12 @@
  *   time; out of range the value is the interpreter's NaN (in the bigint
  *   mode the pole `NaN`).
  * - `First` and `Last` of a `Filter` are a loop that stops at the first
- *   element kept, from the start or from the end.
+ *   element kept, from the start or from the end; the element of another
+ *   position (`Filter(L, f)[k]`) is a loop that counts the elements kept
+ *   and stops at that one.
  * - `All` stops at the first element that fails, as `Any` and `Find` stop
- *   at the first that holds.
+ *   at the first that holds. `Find` carries the element found, so the list
+ *   that it searches (a `Map`, a `Filter`) is not made.
  * - A predicate or a body that can fail and has no effect (a call of a
  *   recursive function, `AssertPresent`; in the bigint mode a remainder by
  *   a divisor that can be 0, a quotient that may not be an integer) does
@@ -308,11 +311,24 @@ describe('a search in the list of a filter', () => {
     stops(agrees('any(filter(1..5000, c => c % 3 == 0), c => c > 10)'));
   });
 
+  test('Find of a Filter, a Map or a Reverse makes no list', () => {
+    stops(agrees('find(filter(xs, c => c > 2), c => c % 2 == 0)', XS, lists));
+    stops(agrees('find(map(a => a * a, xs), c => c > 30)', XS, lists));
+    stops(agrees('find(map(a => a * a, 1..5000), c => c > 100)'));
+    stops(agrees('find(map(a => a * a, 1..5000), c => c < 0)'));
+    stops(agrees('find(reverse(xs), c => c > 4)', XS, lists));
+    stops(
+      agrees('find(map(a => a + n, filter(xs, c => c > 2)), c => c > 9)', {
+        ...XS,
+        ...N,
+      }, lists.flatMap((x) => [{ ...x, n: 3 }, { ...x, n: -3 }]))
+    );
+  });
+
   test('a reader that is not one loop from the first element keeps the list', () => {
-    // `Find` reads the list in its loop and at the index found, `Last`
-    // from the end, and `TakeWhile` in its search and in its sum.
+    // `Last` reads the list from the end, `IndexWhere` counts its
+    // elements, and `TakeWhile` reads it in its search and in its sum.
     for (const source of [
-      'find(filter(xs, c => c > 2), c => c % 2 == 0)',
       'last(filter(filter(xs, c => c > 2), c => c % 2 == 0))',
       'indexWhere(filter(xs, c => c > 2), c => c % 2 == 0)',
       'sum(takeWhile(filter(xs, c => c > 2), c => c < 7))',
@@ -322,8 +338,129 @@ describe('a search in the list of a filter', () => {
   });
 });
 
+describe('the element of a position of a filter', () => {
+  const lists = [
+    { xs: [1, 3, 5, 6, 8] },
+    { xs: [9, 1, 2, 7] },
+    { xs: [4] },
+    { xs: [1, 2] },
+    { xs: [] },
+  ];
+
+  test('a constant position: the loop stops at that element kept', () => {
+    // 500 elements kept: the interpreter reads at most `ce.iterationLimit`
+    // (1024) elements of a filter to count them from the end.
+    stops(agrees('second(filter(1..5000, c => c % 10 == 0))'));
+    stops(agrees('filter(1..5000, c => c % 10 == 0)[5]'));
+    stops(agrees('filter(1..5000, c => c % 10 == 0)[-2]'));
+    // No such element: the loop runs to its end.
+    stops(agrees('filter(1..50, c => c % 3 == 0)[17]'));
+    stops(agrees('filter(1..50, c => c % 3 == 0)[-17]'));
+    for (const position of ['[2]', '[3]', '[4]', '[5]', '[-2]', '[-4]', '[-5]'])
+      stops(agrees(`filter(xs, c => c > 2)${position}`, XS, lists));
+    stops(agrees('third(filter(xs, c => c > 2))', XS, lists));
+    stops(agrees('filter(map(a => a * a, xs), c => c > 20)[2]', XS, lists));
+  });
+
+  test('a position known at run time, from the end when it is negative', () => {
+    const XK = { xs: 'list<integer>', k: 'integer' };
+    const positions = [1, 2, 3, 4, 5, 0, -1, -2, -4, -5];
+    stops(
+      agrees(
+        'filter(xs, c => c > 2)[k]',
+        XK,
+        lists.flatMap((x) => positions.map((k) => ({ ...x, k })))
+      )
+    );
+    stops(
+      agrees(
+        'filter(1..5000, c => c % 10 == 0)[k]',
+        { k: 'integer' },
+        [7, -7, 500, 501, -500, -501, 0].map((k) => ({ k }))
+      )
+    );
+    // The divisors of `n`: the largest proper one.
+    stops(
+      agrees('filter(1..n, c => n % c == 0)[k]', NK, [
+        { n: 360, k: -2 },
+        { n: 360, k: 3 },
+        { n: 7, k: -2 },
+        { n: 7, k: 3 },
+      ], true)
+    );
+  });
+
+  test('a position computed after the filter: the loop is where the read is', () => {
+    const XK = { xs: 'list<integer>', k: 'integer' };
+    const at = lists.flatMap((x) => [2, 0, -1, -3, 9].map((k) => ({ ...x, k })));
+    stops(agrees('filter(xs, c => c > 2)[k + 1]', XK, at));
+    stops(agrees('filter(xs, c => c > 2)[(2 if k > 1 else k)]', XK, at));
+    stops(
+      agrees('let f = filter(xs, c => c > 2)\n(f[k - 1] if k > 0 else 0)', XK, at)
+    );
+    stops(
+      agrees('filter(1..n, c => n % c == 0)[n - 358]', N, [{ n: 360 }], true)
+    );
+  });
+
+  test('a count read beside the element of a position keeps the list', () => {
+    // The loop that counts up to a rank does not tell whether an element
+    // is kept: one element kept and no second one.
+    const one = [{ xs: [3] }, { xs: [3, 9] }, { xs: [1] }, { xs: [] }];
+    for (const source of [
+      'let f = filter(xs, c => c > 2)\n(1 if length(f) > 0 else f[2])',
+      'let f = filter(xs, c => c > 2)\n(f[2] if length(f) > 0 else 7)',
+      'let f = filter(xs, c => c > 2)\n(f[-2] if length(f) > 0 else 7)',
+    ])
+      for (const code of Object.values(agrees(source, XS, one)))
+        expect(code).toMatch(LIST);
+    const XK = { xs: 'list<integer>', k: 'integer' };
+    for (const code of Object.values(
+      agrees(
+        'let f = filter(xs, c => c > 2)\n(f[k] if length(f) > 0 else 7)',
+        XK,
+        one.flatMap((x) => [1, 2, -1, 0].map((k) => ({ ...x, k })))
+      )
+    ))
+      expect(code).toMatch(LIST);
+    // The first element: the loop stops where the count is above 0.
+    stops(
+      agrees('let f = filter(xs, c => c > 2)\n(f[1] if length(f) > 0 else 7)', XS, one)
+    );
+  });
+
+  test('a position that is a real number keeps the list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('xs', 'list<real>');
+    ce.declare('r', 'real');
+    const r = compile(
+      ce.box(['At', ['Filter', 'xs', ['Function', ['Greater', 'c', 2], 'c']], 'r']),
+      { fallback: false } as never
+    ) as CompilationResult<'javascript'>;
+    expect(r.code).toMatch(LIST);
+    expect(r.run!({ xs: [1, 3, 5, 6], r: 2 } as never)).toBe(5);
+    expect(r.run!({ xs: [1, 3, 5, 6], r: 1.5 } as never)).toBeNaN();
+  });
+});
+
 describe('a predicate or a body that calls a recursive function', () => {
   const fib = 'fib(n) = n if n < 2 else fib(n - 1) + fib(n - 2)';
+
+  test('a search in a map stops at the element that decides', () => {
+    // `fib(12)` is 144: the map is not made, and `fib` is not called at a
+    // later element.
+    stops(agrees(`${fib}\nfind(map(fib, 1..22), x => x > 100)`));
+    stops(agrees(`${fib}\nany(map(fib, 1..22), x => x > 100)`));
+    stops(agrees(`${fib}\nall(map(fib, 1..22), x => x < 100)`));
+    stops(agrees(`${fib}\nindexWhere(map(fib, 1..22), x => x > 100)`));
+    stops(agrees(`${fib}\nfirst(filter(map(fib, 1..22), x => x > 100))`));
+    stops(agrees(`${fib}\nfilter(map(fib, 1..22), x => x % 2 == 0)[3]`));
+  });
+
+  test('a reducer of a map makes no list', () => {
+    noList(agrees(`${fib}\nsum(map(fib, 1..15))`));
+    noList(agrees(`${fib}\nmax(map(a => fib(a) % 7, 1..15))`));
+  });
 
   test('the searches stop at the element that decides', () => {
     // `fib(12)` is 144: no later element is computed.
@@ -369,6 +506,14 @@ describe('a predicate or a body that calls a recursive function', () => {
     );
     // Before the element that decides, the predicate still throws.
     expect(() => run(any, { L: [5, 1], M: [1] })).toThrow('expected-present');
+    // A `Map` that a search reads is not made either.
+    const mapped = ['Map', ['Function', ['AssertPresent', ['At', 'M', 'a']], 'a'], 'L'];
+    const positive = ['Function', ['Greater', 'b', 0], 'b'];
+    expect(run(['Any', mapped, positive], { L: [1, 5], M: [1] })).toBe(true);
+    expect(run(['Find', mapped, positive], { L: [1, 5], M: [1] })).toBe(1);
+    expect(() => run(['Any', mapped, positive], { L: [5, 1], M: [1] })).toThrow(
+      'expected-present'
+    );
   });
 });
 
@@ -396,6 +541,27 @@ describe('bigint mode: a predicate or a body that can fail', () => {
       [{ xs: [3, 4, 5] }],
       true
     );
+  });
+
+  test('Last of a Filter scans from the end', () => {
+    // The interpreter does not keep 0, where the remainder has no value.
+    // The scan from the end stops at 3, before 0; the code with no pass
+    // makes the list, whose element 0 is the pole.
+    const last = 'last(filter(-3..3, a => 12 % a == 0))';
+    stops(agrees(last, {}, [{}], true));
+    expect(unoptimized(last, {}, {})).toBeNaN();
+    stops(agrees('filter(-3..3, a => 12 % a == 0)[-2]', {}, [{}], true));
+    stops(
+      agrees('last(filter(1..n, a => n % a == 0 and a < n))', N, [
+        { n: 360 },
+        { n: 7 },
+        { n: 1 },
+      ])
+    );
+    // From the end, 0 comes before -1, the last element kept: the pole.
+    const before = 'last(filter(-3..0, a => 12 % a == 0))';
+    expect(engineValue(before, {}, {})).toEqual('-1');
+    expect(inBigint(before, {}, {})).toBeNaN();
   });
 
   test('a divisor that is 0 before the match is the pole', () => {

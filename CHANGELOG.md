@@ -230,6 +230,22 @@
   `find(1..10, a => 10 % (5 - a) == 0)` is `3n` in the `bigint` mode, where it
   was `NaN`.
 
+- **Compiled JavaScript searches a `map` or a `filter` without making its
+  list.** `find(map(f, xs), p)` and `find(filter(xs, q), p)` are one loop that
+  stops at the element found: `find(map(a => a * a, 1..1000000), x => x > 100)`
+  went from 1.5 ms to 0.002 ms, and from 44 ms to 0.002 ms in the `bigint`
+  compile mode. A search or a reducer of a `map` whose callback calls a
+  recursive function no longer makes the list first, so a search calls the
+  function up to the element that decides only, as the interpreter does: with a
+  recursive `fib`, `find(map(fib, 1..27), x => x > 100)` went from 6.1 ms to
+  0.005 ms. The element of a position of a `filter`, `filter(xs, p)[k]` with a
+  constant or an integer `k`, is a loop that stops at the `k`-th element kept,
+  from the end for a negative `k`: `filter(1..1000000, c => c % 3 == 0)[5]` went
+  from 3.1 ms to 0.001 ms. In the `bigint` mode, `last` of a `filter` whose
+  predicate has a remainder or a quotient scans from the end too, and gives the
+  interpreter's value where the predicate has no value at an earlier element:
+  `last(filter(-3..3, a => 12 % a == 0))` is `3n`, where it was `NaN`.
+
 ## 0.230.1 _2026-12-20_
 
 ### New Features
