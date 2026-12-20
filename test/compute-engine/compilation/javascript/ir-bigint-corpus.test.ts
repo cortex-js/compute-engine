@@ -180,6 +180,7 @@ describe('bigint mode: the Epsil corpus', () => {
     'euler/001-multiples-of-3-or-5.epsil',
     'euler/002-even-fibonacci.epsil',
     'euler/003-largest-prime-factor.epsil',
+    'euler/004-largest-palindrome-product.epsil',
     'euler/005-smallest-multiple.epsil',
     'euler/006-sum-square-difference.epsil',
     'euler/007-10001st-prime.epsil',
@@ -239,8 +240,10 @@ describe('bigint mode: the Epsil corpus', () => {
     'translated/running-total.epsil',
     'translated/spread-append.epsil',
     'translated/while-countdown.epsil',
+    'workflows/qualifying.epsil',
     'workflows/station-balance.epsil',
     'workflows/stereo.epsil',
+    'workflows/ticket-sales.epsil',
     ]);
   });
 });

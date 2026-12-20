@@ -413,11 +413,7 @@ describe('bigint mode: the declines that remain', () => {
     ['Coalesce(At(J, i), 0)', ['Coalesce', ['At', 'J', 'i'], 0]],
     // A boolean and a list have no text in compiled code.
     ['String(n > 1)', ['String', ['Greater', 'n', 1]]],
-    // A record.
-    [
-      'Dictionary',
-      ['At', ['Dictionary', ['KeyValuePair', str('a'), 1]], 's'],
-    ],
+    // A record and a dictionary compile (`ir-bigint-records.test.ts`).
   ])('%s', (_, json) => {
     expect(declines(json)).toBe(true);
   });

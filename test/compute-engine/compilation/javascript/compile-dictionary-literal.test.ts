@@ -225,16 +225,8 @@ describe('a dictionary declines', () => {
     ).toThrow(/an `If` with no else of a list arm/);
   });
 
-  test('the bigint mode', () => {
-    const { ce } = engine('let d = {w: 2}; d.w');
-    expect(() =>
-      compile(ce.box(['f', 't']) as any, {
-        to: 'javascript',
-        mode: 'bigint',
-        fallback: false,
-      } as any)
-    ).toThrow(/records compile on javascript only/);
-  });
+  // The bigint mode compiles a dictionary of integers:
+  // `ir-bigint-records.test.ts`.
 
   test('two arms of two sets of keys', () =>
     expectDeclines(

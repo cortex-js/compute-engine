@@ -440,14 +440,21 @@ describe('a record declines', () => {
     }
   });
 
-  test('in the bigint mode', () => {
+  // The bigint mode compiles a record of integers, whose fields are
+  // `bigint` values (`ir-bigint-records.test.ts`); one of a real field
+  // declines there, as a real does.
+  test('in the bigint mode, of a real field (one of integers compiles)', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('n', 'integer');
     executeEpsil(ce2, 'type Z = tuple<a: integer, b: integer>');
+    executeEpsil(ce2, 'type W = tuple<a: integer, b: real>');
+    const r = compileTo(ce2, ['Z', 'n', 2], 'javascript', 'bigint');
+    if (!r.ok) throw new Error(r.message);
+    expect(r.result.run({ n: 2n ** 70n })).toEqual({ a: 2n ** 70n, b: 2n });
     expectDeclines(
       ce2,
-      ['Z', 'n', 2],
-      /records compile on javascript only/,
+      ['W', 'n', 2],
+      /a field of the lane real/,
       'javascript',
       'bigint'
     );

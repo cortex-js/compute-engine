@@ -13,13 +13,20 @@
  * - A bound of `Range` that is not an integer is its floor or its ceiling.
  * - The index arithmetic of a product of ranges is the floor division.
  * - A root tuple of an integer and a boolean.
+ * - A comprehension of several clauses whose last range depends on the
+ *   indices before it, with `bigint` bounds.
  */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { compile } from '../../../../src/compile.js';
 import type { CompilationResult } from '../../../../src/compute-engine/compilation/types.js';
+import { compileSlice } from '../../../../src/compute-engine/compilation/ir/index.js';
 import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
+  isFunction,
   isNumber,
   isSymbol,
 } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
@@ -538,5 +545,98 @@ describe('bigint mode: the sign division of a comparison stays behind its guard'
     expect(r.run!({ n: 5n, m: 0n } as never)).toBe(false);
     expect(interpreted(x, { n: 5, m: 0 })).toBe(false);
     agrees(x, grid([-4, -1, 0, 2, 7], ['n', 'm']));
+  });
+});
+
+/** A value of compiled code with each `bigint` as its digits; a `number`
+ *  is marked with `#`, so that it never equals an integer of the
+ *  interpreter. */
+const digits = (x: unknown): unknown =>
+  typeof x === 'bigint'
+    ? String(x)
+    : typeof x === 'number'
+      ? `#${x}`
+      : Array.isArray(x)
+        ? x.map(digits)
+        : x;
+
+/** The interpreter's value in the terms of `digits()`: a list or a tuple
+ *  is the array of its elements. */
+const engineDigits = (e: Expression): unknown =>
+  isNumber(e) && e.isInteger === true
+    ? String(toBigint(e))
+    : isFunction(e, 'List') || isFunction(e, 'Tuple')
+      ? e.ops.map(engineDigits)
+      : e.isFiniteCollection === true
+        ? [...e.each()].map(engineDigits)
+        : e.toString();
+
+/** The Epsil program `source` compiles in the mode, and its value, with
+ *  the passes and with none, is the interpreter's. The code with the
+ *  passes. */
+function sameValue(source: string): string {
+  const box = () => {
+    const engine = new ComputeEngine();
+    const { ast } = parseSource(source, 'test.epsil', engine);
+    resolveLibraryNames(ast!, source, engine);
+    const e = engine.box(ast!);
+    return isFunction(e, 'Program') ? engine._fn('Block', e.ops) : e;
+  };
+  const r = compile<'javascript'>(box(), {
+    mode: 'bigint',
+    fallback: false,
+  } as never) as CompilationResult<'javascript'>;
+  const plain = compileSlice(box(), {
+    target: 'javascript',
+    mode: 'bigint',
+    passes: false,
+  });
+  const want = engineDigits(box().evaluate());
+  expect(digits(r.run!({} as never))).toEqual(want);
+  expect(digits(plain.run({}))).toEqual(want);
+  return r.code;
+}
+
+describe('bigint mode: a comprehension whose last range depends on an earlier index', () => {
+  test('Project Euler 4 (corpus): the value that the program states', () => {
+    const source = readFileSync(
+      join(
+        __dirname,
+        '../../../epsil/corpus/euler/004-largest-palindrome-product.epsil'
+      ),
+      'utf8'
+    );
+    expect(source).toMatch(/^\/\/ ➔ 906609$/m);
+    const { got, result } = program(source);
+    expect(got).toBe('"906609"');
+    expect(result.code).toMatch(/_SYS\.brangeCount/);
+  });
+
+  test('a range empty for some outer index, reversed, of one element, and an empty outer range', () => {
+    sameValue(`
+      f(n, m) = [a * b for a in 1..n, b in a..m]
+      g(n) = [a * b for a in 1..n, b in n..a]
+      h(n) = [a * b for a in 1..n, b in a..a]
+      (f(4, 4), f(4, 2), f(0, 4), f(4, 1), f(-2, 3), g(4), g(1), h(3))`);
+  });
+
+  test('bounds beyond 2^53', () => {
+    sameValue('[a * b for a in 2^70..2^70 + 2, b in a..2^70 + 2]');
+    sameValue('[b - a for a in -(2^60)..-(2^60) + 1, b in a..a + 2]');
+  });
+
+  test('three clauses, a pair element and a guard of the last clause', () => {
+    sameValue(`
+      ([a * b * c for a in 1..3, b in 1..3, c in b..3],
+       [(a, b) for a in 1..3, b in a..3],
+       [(a, b) for a in 1..3, b in a..3 if a + b > 3],
+       [a + b for a in 1..5, b in a..5 if isPrime(a + b)],
+       [a + b for a in 1..5, b in 1..5 if isPrime(a + b)])`);
+  });
+
+  test('a dependent clause that is not the last one declines, as in the default mode', () => {
+    expect(
+      programDeclines('[a * b for a in 1..3, b in a..3, c in 1..2]')
+    ).toMatch(/unsupported dependent source/);
   });
 });

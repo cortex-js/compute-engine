@@ -2430,8 +2430,12 @@ export function listLowering(
     const binders: [string, string?][] = [];
     const before = b.changes();
     const last = e.ops[e.nops - 1];
+    // A guard of the last clause, a dependent last clause and a pair of
+    // names: JavaScript, the `bigint` mode included, whose bounds are
+    // `bigint` values and whose builds count with numbers.
+    const eager = (sums && checks) || cx.bigint;
     const condition =
-      checks && isFunction(last, 'Element') && last.nops === 3
+      (checks || cx.bigint) && isFunction(last, 'Element') && last.nops === 3
         ? last.ops[2]
         : undefined;
     const sources: Source[] = [];
@@ -2448,8 +2452,7 @@ export function listLowering(
       const [pattern, list] = c.ops;
       if (names.length > 0 && list.has(names)) {
         if (
-          sums &&
-          checks &&
+          eager &&
           c === last &&
           isFunction(list) &&
           cx.isLibrary(list) &&
@@ -2469,8 +2472,7 @@ export function listLowering(
       let group: [string, string?];
       if (isSymbol(pattern)) group = [pattern.symbol];
       else if (
-        sums &&
-        checks &&
+        eager &&
         isFunction(pattern, 'Tuple') &&
         pattern.nops === 2 &&
         isSymbol(pattern.op1) &&
@@ -3580,7 +3582,7 @@ export function listLowering(
    *  numeric key negates it before sorting, preserving ties and NaN last.
    *  Comparators have a different call schedule and stay interpreted. */
   const byKeys = (e: Fn) => {
-    if (!checks || e.nops !== 2) return undefined;
+    if (!(checks || cx.bigint) || e.nops !== 2) return undefined;
     const keys: ((x: V) => V)[] = [];
     const add = (part: Expression, reverse: boolean): void => {
       if (isFunction(part, 'Reverse') && cx.isLibrary(part) && part.nops === 1)
@@ -3622,22 +3624,28 @@ export function listLowering(
     return keys;
   };
 
-  /** Strict numeric order, including NaN after every present key. */
+  /** Strict numeric order, including NaN after every present key. No
+   *  value of the `bigint` mode is NaN. */
   const precedes = (e: Fn, x: V, y: V) =>
-    cx.apply(e, 'Or', [
-      cx.apply(e, 'Less', [x, y]),
-      cx.apply(e, 'And', [
-        cx.apply(e, op('isnan'), [y]),
-        cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [x])]),
-      ]),
-    ]);
+    cx.bigint
+      ? cx.apply(e, 'Less', [x, y])
+      : cx.apply(e, 'Or', [
+          cx.apply(e, 'Less', [x, y]),
+          cx.apply(e, 'And', [
+            cx.apply(e, op('isnan'), [y]),
+            cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [x])]),
+          ]),
+        ]);
 
   /** The earliest minimum of one key. The first position wins even if
-   *  every key is NaN. An empty input uses the ordinary out-of-range read. */
+   *  every key is NaN. An empty input uses the ordinary out-of-range read.
+   *  Not in the bigint mode, whose keys are never NaN and which has no real
+   *  score: `First` then reads the sorted list (`ordered()`). */
   const firstBy = (
     e: Fn,
     readRow: (e: Fn, rows: Rows, i: V) => V
   ): V | undefined => {
+    if (cx.bigint) return undefined;
     const keys = byKeys(e);
     if (!keys || keys.length !== 1) return undefined;
     const rows = cx.rowsLaneOf(e.op1) === undefined ? undefined : chunks(e.op1);
@@ -3913,8 +3921,10 @@ export function listLowering(
               above
             );
           };
-          // A string or tuple is never itself NaN, even with a NaN coordinate.
-          if (tuple || type(x).lane === 'string') return [compare()];
+          // A string or tuple is never itself NaN, even with a NaN coordinate,
+          // and no value of the `bigint` mode is NaN.
+          if (tuple || type(x).lane === 'string' || cx.bigint)
+            return [compare()];
           return [
             sign(
               nan(x),

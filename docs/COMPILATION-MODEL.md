@@ -4391,8 +4391,24 @@ text meets an integer, the integer is a `bigint`, with `s: string` and
   where the interpreter writes `"5/2"`.
 
 The text operators that decline on `javascript` decline in the mode, and so
-do a dictionary, a record, a colour (`ColorToString`) and `String` of a
-`real` input.
+do a colour (`ColorToString`) and `String` of a `real` input.
+
+**Records and dictionaries.** A record and a dictionary are the object of
+their fields (an array for a record with no names), as on `javascript`
+("Records", "Dictionary literals"), and a field that holds an integer holds
+a `bigint`: `{a: 2^70, b: 3}` gives `{ a: 1180591620717411303424n, b: 3n }`.
+A field read, a value of a nominal tuple type of integers or of a declared
+record type, a record that a user function makes or reads, a list of records
+(a filter on a field, a sort by the keys of `By` or by a comparator, the
+projection `xs["v"]`, a reduction over a field), `Keys`, `DictionaryFrom`
+and a dictionary of pipe branches (`xs |> {count: length, total: sum}`)
+compile. A key known only at run time reads a dictionary of integers with
+`_SYS.blookup`: with `d = {a: 1, b: 2}`, `["a", "c"] |> d` gives the pole
+`NaN`, where the interpreter gives `[1, NaN]`. A dictionary of strings gives
+the absent string `undefined` for a key it does not hold, as on `javascript`.
+A field that holds a real
+(`{a: 1.5}`) declines, and so does a record of a type that declares a real
+field (`P(2, 3)` of `type P = tuple<x: real, y: real>`), as a real does.
 
 **What declines.** A real or a complex node declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
@@ -5409,9 +5425,10 @@ any other read declines, also a return of the field or a call of the host
 with it ("a read of the field fillPaint of Figure, of a union type"). The
 record itself is returned and given to the host as any record. A colour
 that can be of several spaces, a list of colours, or a record at such a field
-keeps the shape of today. `interval-js` and the `bigint` mode
-decline a record (user decision), and so does GLSL, but for a vector ("On
-GLSL" below).
+keeps the shape of today. `interval-js` declines a record (user
+decision), and so does GLSL, but for a vector ("On GLSL" below). The
+`bigint` mode compiles records, whose integer fields are `bigint` values
+("The `bigint` mode").
 
 When the static type of a constructor argument leaves its shape open,
 lowering can prove the field declaration from the shape of the argument,
@@ -5967,16 +5984,18 @@ program writes `Filter(L, f)`.
 
 A literal tuple of branches such as `xs |> (sum, max)` can compile on
 all three targets where the corresponding tuple of calls compiles.
-JavaScript also accepts a literal dictionary such as
-`xs |> {count: length, total: sum}`. Each branch receives the same
+JavaScript, the `bigint` mode included, also accepts a literal dictionary
+such as `xs |> {count: length, total: sum}`. Each branch receives the same
 whole list. The compiler lowers the input once and preserves the order
 of the fields. This case requires a flat real or integer list with no
 observable effects and branches named by the library's `Sum`, `Min`,
 `Max`, `Mean`, `Length`, `First` or `Last`. A tuple with `First` or `Last`
 must also include `Length`. Otherwise the tuple of two `Missing` values
 from an empty list could appear to be an absent point. The usual target limits on
-shapes apply. Bigint mode, shadowed names, computed branches and stored
-branch containers decline.
+shapes apply. In the `bigint` mode `First` and `Last` of an empty list
+are the pole `NaN`, and a `Mean` that is not an integer throws a
+`RangeError`. Shadowed names, computed branches and stored branch
+containers decline.
 
 A symbol declared `any` or `value` can hold a number or a list, and compiled
 code does not test the shape of a value at run time. The JavaScript
@@ -6089,11 +6108,12 @@ A slice whose elements are read one by one is no copy:
 `drop(xs, 1) - take(xs, n - 1)` builds only its result.
 Two reductions of one list run one loop, `max(xs) - min(xs)` too.
 A comprehension of several generators can have a condition after the last
-one (`[i * j for i in 1..n, j in 1..n if i < j]`). In default JavaScript
-mode the final generator can instead use a range that reads earlier
-indices. For example, `[i*j for i in 1..3, j in i+1..3]` gives
-`[2, 3, 6]`. It can also read the corresponding row in
-`i in 1..length(A), (v, _) in A[i]`. The outer range proves the row
+one (`[i * j for i in 1..n, j in 1..n if i < j]`). On JavaScript outside
+the interval mode, the `bigint` mode included, the final generator can instead use a range that
+reads earlier indices. For example, `[i*j for i in 1..3, j in i+1..3]` gives
+`[2, 3, 6]` (`[2n, 3n, 6n]` in the `bigint` mode). It can also read the
+corresponding row in `i in 1..length(A), (v, _) in A[i]`. The outer range proves
+the row
 exists. A generator can bind a pair of integers to two distinct names.
 An unused second field in the last generator can be written `_`.
 A condition before the last generator, other dependent sources and
@@ -6281,9 +6301,9 @@ as a lazy collection (`{p -> Range(1, 3)}`, `{p -> [t, 1] + 1}`) declines, as
 it does in a tuple given to a function of the host. A parameter of no stated
 type, of type `any` or of a `dictionary` type holds a dictionary literal, also
 the default of an optional parameter
-(`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL, the interval mode
-and the `bigint` mode decline a dictionary literal ("records compile on
-javascript only").
+(`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL and the
+interval mode decline a dictionary literal ("records compile on javascript
+only"); the `bigint` mode compiles it ("The `bigint` mode").
 
 `DictionaryFrom` of a list of pairs whose keys are strings known when the
 code is emitted is the dictionary of these keys (CE-1925): array index keys come

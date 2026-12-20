@@ -1187,6 +1187,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'elem': '$0[Number($1)]',
     'at': '_SYS.bat($0, $1)',
     'sort.int': '_SYS.bsort($0)',
+    'ordering': '_SYS.bordering($0)',
     'wix': '_SYS.bwix($0, $1)',
     'wixs': { text: '_bwixs($0, $1)', helpers: ['_bwixs'] },
     'rows.agree': { text: '_bagree($0, $1)', helpers: ['_bagree'] },
@@ -1200,6 +1201,18 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'getatu': '_SYS.bat($0, $1)',
     'rangecount': '_SYS.brangeCount($0, $1, $2)',
     'rangestep': '($1 >= $0 ? 1n : -1n)',
+    // A record (README, "Records"): the printer spells a field read with
+    // `field` of the syntax, at a constant index in range, which cannot
+    // throw (`bigintRows()`). A key that a dictionary of integers does not
+    // own is the pole `NaN`, where the double mode gives NaN.
+    'field': JS.ops.field,
+    'field.len': JS.ops['field.len'],
+    'nothing': JS.ops.nothing,
+    'lookup.integer': '_SYS.blookup($0, $1)',
+    'lookup.string': JS.ops['lookup.string'],
+    // The count of a span, checked against its list: the helper of
+    // JavaScript, whose comparisons read `bigint` operands as they are.
+    'span.count': JS.ops['span.count'],
     // The length of a list that is not built (the pass `forward`).
     'listlen': JS.ops.listlen,
     // The string lane, with a `bigint` at each boundary with an integer.
@@ -1214,6 +1227,15 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'int.divisors': helperList('blist.divisors', bigint),
     'int.primefactors': helperList('blist.primefactors', bigint),
     'int.factors': helperList('blist.factors', bigint),
+    // The indices from 0 sorted by a comparison, as the region of
+    // JavaScript: each index is a `bigint`, and so is the comparison that
+    // the region yields, which `Array.prototype.sort` reads as a number.
+    'sortby': ({ outs: [out], args: [n], params: [i, j] }) => ({
+      open: [
+        `const ${out} = Array.from({ length: Number(${n}) }, (_, k) => BigInt(k)).sort((${i}, ${j}) => {`,
+      ],
+      close: ([y]) => [`  return Number(${y});`, '});'],
+    }),
   },
   loopOpen: bigintLoopOpen,
   constant: (l) =>
@@ -1309,7 +1331,9 @@ export function bigintRows(
     const atZero: Record<string, number> = {};
     for (const [, , op] of row.signatures) {
       const s = spellingOf(JS_BIGINT, op);
-      if (s === undefined) continue;
+      // A field read is printed by `field` of the syntax at a constant
+      // index of the record's type (`verify()`), not by its spelling.
+      if (s === undefined || op === 'field' || op === 'field.len') continue;
       const f = bigintFailure(s);
       if (f === false) continue;
       fails = true;

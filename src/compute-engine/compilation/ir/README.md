@@ -1441,8 +1441,8 @@ the mode is NaN, and `isnan` has no spelling there),
 `Max`, `Min` and `Mean` of a list, `Find`, `Loop`, a list local that its block
 writes in place or whole ("Lists"), user functions with integer
 parameters (declared, as `(integer) -> integer`, or of no declared type), and a
-root function literal with integer parameters, and the operators of the
-string lane (below). A
+root function literal with integer parameters, the operators of the
+string lane (below), and records and dictionaries (below). A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
 a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as
 written, so its helper throws the pole where it is evaluated.
@@ -1506,8 +1506,8 @@ of run-time lengths builds no list.
 The string lane is the one of JavaScript ("The string lane"), with the same
 rows, regions and helpers, and the lowering of a user function reads a text
 argument and a list of strings as there (`strings` of `functionLowering()`,
-where `javascript` stays false for the records and the other kinds that the
-mode declines). The spellings are `TEXT_BIGINT` and `TEXT_REGIONS_BIGINT` of
+where `javascript` stays false for the kinds that the mode declines). The
+spellings are `TEXT_BIGINT` and `TEXT_REGIONS_BIGINT` of
 `print-js-text.ts`, those of JavaScript except at a boundary with an integer:
 an integer that a helper gives (`text.length`, `text.compare`, `text.cmpu`,
 the indices of `text.ordering`, the code points of `text.scalars`, the count
@@ -1532,6 +1532,27 @@ interpreter's decimal), and the pole for `oo` and `NaN`;
 the effect of its row states: `bigintFailure()` classes it as one that cannot
 fail. A discharge of a string (`text.isundef`, `text.present`) compiles, as on
 JavaScript: the absent string is `undefined`, not a pole.
+
+Records and dictionaries are those of JavaScript ("Records"; `recordsHeld`
+of `lower.ts`, the `records` of `recordLowering()`, where `javascript`
+stays false for an opaque field and a table of rows): an object of the
+fields, a field that holds an integer a `bigint`. The spellings are those of
+JavaScript (`field`, `field.len`, `nothing`, `lookup.string`,
+`span.count`), except `lookup.integer`, `_SYS.blookup`, whose key that the
+dictionary does not own is the pole `NaN` (the double mode gives NaN), and
+`bigintRows()` classes `field` and `field.len` as reads that cannot fail:
+the printer spells them at a constant index of the record's type. `admits()`
+refuses a record whose field, at any depth, is of a lane that the mode does
+not hold (`refusedField()`), so a field declared `real` declines as a real
+does. A list of records sorts by the keys of `By` (`byKeys()` of
+`lower-lists.ts`; `precedes()` is `Less`, no value of the mode is NaN):
+of one key `ordering` (`_SYS.bordering`, the indices from 1 as `bigint`
+values), of several the region `sortby`, whose indices are `bigint` values
+and whose comparison `Array.prototype.sort` reads with `Number()`; a
+comparator of `Sort` is the same region, with no test of NaN. A
+membership stage and a dictionary stage of `Pipe`, a dictionary of pipe
+branches, `Keys`, `DictionaryFrom` and a loop over the keys of a dictionary
+compile as on JavaScript.
 
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
@@ -1587,7 +1608,7 @@ not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
 `AssertPresent` of a number, which read an absent value; `Factorial2`
 (`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
 value over the budget is `NaN`); a random frame, a draw and an integral; and
-the option `vars`; a dictionary and a record. A decline of a real or a complex
+the option `vars`. A decline of a real or a complex
 node has the code `'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
 `'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
 
@@ -2791,9 +2812,10 @@ product, the last index the fastest
 (`Comprehension(10k + j, Element(k, Range(1, 2)), Element(j, Range(1, 3)))` is
 `[11, 12, 13, 21, 22, 23]`): one build over the product of the lengths, whose
 index `k` gives the index of clause `j` as `Floor(k / s_j) mod n_j`, with `s_j`
-the product of the lengths after it. On JavaScript, outside the bigint and the
-interval modes, the last clause can have a condition (CE-3498): a `filter` of
-the index of the product, then the build over the indices kept, which the pass
+the product of the lengths after it. On JavaScript outside the interval mode,
+the `bigint` mode included, the last clause can have a condition (CE-3498): a
+`filter` of the index of the product, then the build over the indices kept,
+which the pass
 `filters` makes one loop. A condition of an earlier clause and an effect in a
 clause or in the body decline.
 
@@ -5412,17 +5434,18 @@ its fields in the order of its names, a name that is not an identifier quoted
 record with no names the array of its fields; a `nothing` field is `null` (the
 operation `nothing`). A name `__proto__` declines, for every record: in an
 object literal it sets the prototype. Records compile on JavaScript only (user
-decision Q3 of the plan of CE-1652): in the interval mode and in the `bigint`
-mode a constructor declines ("records compile on javascript only"), also when a
-field read would fold the record away, and a `Tuple` or a `List` of several
-lanes is lowered as before ("elements of two types"); `admits()` refuses the
-lane there too. GLSL (CE-1870) holds a vector only: the record of a nominal
-tuple type of two to four fields, each declared a real or an integer
+decision Q3 of the plan of CE-1652), the `bigint` mode included: in the
+interval mode a constructor declines ("records compile on javascript only"),
+also when a field read would fold the record away, and a `Tuple` or a `List`
+of several lanes is lowered as before ("elements of two types"); `admits()`
+refuses the lane there too. GLSL (CE-1870) holds a vector only: the record of
+a nominal tuple type of two to four fields, each declared a real or an integer
 (`vectorRecord()` of `ir.ts`). The constructor of another nominal type declines
 with the cause (`notVector()` of `lower-records.ts`,
-`recordLowering(cx, javascript, vectors)`), `admits()` refuses every other
-record (`Profile.vectorRecords`), and the printer spells the record `vecN`, its
-`list` instruction `vecN(…)` and a `field` as an element. The rest is the
+`recordLowering(cx, javascript, vectors, records)`), `admits()` refuses every
+other record (`Profile.vectorRecords`), and the printer spells the record
+`vecN`, its `list` instruction `vecN(…)` and a `field` as an element. The rest
+is the
 lowering of records of JavaScript: the nominal name in `sameFields()`, the
 equality of the fields of one nominal type, the declines of a record against a
 tuple, the discharges of `absent()`.

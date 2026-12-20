@@ -78,6 +78,17 @@
   31 digits. `numberFrom` of a numeral with a decimal point, such as `"1.5"`,
   throws a `RangeError` in the mode.
 
+- **The `bigint` compile mode compiles records, dictionaries and
+  comprehensions whose last range depends on an earlier index.** A field that
+  holds an integer is a `bigint`, so `{a: 2^70, b: 3}` gives
+  `{ a: 1180591620717411303424n, b: 3n }`. A list of records can be filtered
+  on a field, sorted with `by(_.laps)`, and projected with `xs["runner"]`, and
+  `["child", "adult"] |> {adult: 12, child: 6}` reads a dictionary. A key that
+  a dictionary of integers does not hold gives `NaN`.
+  `[a * b for a in 900..999, b in a..999]` ran on the interpreter before and
+  now compiles. 67 of the 154 programs of the Epsil corpus compile in the mode,
+  up from 64. A field that holds a real still declines.
+
 - **The `bigint` compile mode runs the optimization passes.** The mode had
   turned off the passes that move or fold code, because an operation that
   throws in the mode (`Mod(n, m)` at `m = 0`, `n!` of a negative `n`, a list

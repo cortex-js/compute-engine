@@ -849,6 +849,9 @@ function lowerOnce(
   const bigint = options.mode === 'bigint';
   const interval = options.mode === 'interval';
   const javascript = options.javascript === true && !bigint && !interval;
+  /** The target holds records and dictionaries: JavaScript, the `bigint`
+   *  mode included (README, "Records"). */
+  const recordsHeld = javascript || bigint;
   const callee = (name: string) => fns.effect(name);
   const effect = (i: Instr) => ownEffect(rows, i, callee);
   const inputBounds = new Map<V, readonly [number, number]>();
@@ -3828,7 +3831,7 @@ function lowerOnce(
         // or of elements not of one shape (`Tuple(H)` of a list of run-time
         // length) is no value of the program: the entry returns the array
         // of its elements. So is one of scalars of two lanes in the bigint
-        // mode, which has no record (`(a, a^2 == 9)`).
+        // mode (`(a, a^2 == 9)`), the array that its record would be.
         if (
           e !== rootTuple ||
           (!parts.some((v) => tuples.has(v)) &&
@@ -3867,7 +3870,7 @@ function lowerOnce(
       case 'DictionaryFrom':
         return dictionaryFrom(e);
       case 'Keys': {
-        if (!javascript || e.nops !== 1) decline(e, 'unsupported `Keys`');
+        if (!recordsHeld || e.nops !== 1) decline(e, 'unsupported `Keys`');
         const t = type(value(e.ops[0])!);
         if (!isRecord(t) || t.head !== 'Dictionary')
           decline(e, '`Keys` of a value other than a dictionary');
@@ -4679,7 +4682,9 @@ function lowerOnce(
         return apply(e, 'Boole', [same]);
       }
       case 'Pipe': {
-        if (javascript && e.nops === 2) {
+        // A membership stage and a dictionary stage: JavaScript, the
+        // `bigint` mode included.
+        if (recordsHeld && e.nops === 2) {
           const stage = e.op2;
           if (membershipStage(stage))
             return lists.membership(e, pipeOperand(e.op1), stage);
@@ -5222,7 +5227,7 @@ function lowerOnce(
         if (!rows && !grid)
           decline(e, 'a column requires numeric rows or points');
       } else if (
-        (!numeric && !(javascript && t.head === 'Dictionary')) ||
+        (!numeric && !(recordsHeld && t.head === 'Dictionary')) ||
         t.shape.length !== 1 ||
         tuples.has(l)
       )
@@ -5337,7 +5342,7 @@ function lowerOnce(
       }
     }
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
-    if (javascript && membershipStage(e.op2))
+    if (recordsHeld && membershipStage(e.op2))
       return lists.membership(e, e.op1, e.op2);
     const lookupField = objects.lookup(e);
     if (lookupField !== undefined) return lookupField;
@@ -5441,7 +5446,7 @@ function lowerOnce(
     const rows = lists.chunks(listOperand(e.ops[0]));
     if (rows !== undefined && typeof rows !== 'number') return readRow(e, rows);
     const l = rows ?? value(listOperand(e.ops[0]))!;
-    if (javascript && type(l).head === 'Dictionary') {
+    if (recordsHeld && type(l).head === 'Dictionary') {
       const index = e.op2;
       // A plain empty list is a gather of zero positions.
       const keys =
@@ -9504,7 +9509,6 @@ function lowerOnce(
       : isFunction(stage, 'Tuple') && isLibrary(stage)
         ? stage.ops
         : [];
-    if (bigint) decline(e, 'Pipe branches cannot compile in `bigint` mode');
     if (!branches.length)
       decline(e, 'Expected a nonempty tuple or dictionary of pipe branches');
     const scope = scopes.at(-1);
@@ -10426,7 +10430,7 @@ function lowerOnce(
             .slice(i + 1)
             .some((x) => writesList(x, name.symbol));
           if (
-            javascript &&
+            (javascript || bigint) &&
             !declared &&
             !written &&
             i + 1 < e.nops &&
@@ -11202,7 +11206,7 @@ function lowerOnce(
       // in a `ParallelLoop`, the ordinary list loop reads the keys below.
       const keys = c.ops[1];
       if (
-        javascript &&
+        recordsHeld &&
         heads === 0 &&
         !parallel &&
         isSymbol(index) &&
@@ -11546,7 +11550,7 @@ function lowerOnce(
    *  the value of the last pair for each key. Otherwise, and on another
    *  target, it declines. */
   const dictionaryFrom = (e: Fn): V => {
-    if (!isLibrary(e) || e.nops !== 1 || !options.javascript || bigint)
+    if (!isLibrary(e) || e.nops !== 1 || !recordsHeld)
       decline(
         e,
         '`DictionaryFrom` other than of a list of pairs (JavaScript only)'
@@ -11836,7 +11840,8 @@ function lowerOnce(
   const records = recordLowering(
     cx,
     javascript,
-    options.glsl === true && cx.wide !== 'complex'
+    options.glsl === true && cx.wide !== 'complex',
+    recordsHeld
   );
   const fns = functionLowering(
     cx,

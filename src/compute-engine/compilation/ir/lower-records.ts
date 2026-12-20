@@ -218,17 +218,20 @@ function settledList(
  *  (`withFunctions()`): the code holds the body of each one at each call. */
 const MAX_FIELD_FUNCTIONS = 16;
 
-/** `javascript`: the target holds records (JavaScript, not the interval
- *  or the `bigint` mode). Elsewhere a constructor declines and a `Tuple`
- *  or a `List` of several lanes is lowered as before (user decision Q3 of
- *  the plan of CE-1652). `vectors`: the target holds the records of a
- *  nominal tuple type of two to four real or integer numbers
- *  (`type P2 = tuple<x: real, y: real>`, a pixel) and no other (GLSL in
- *  the default mode, where such a record is a `vec2` to a `vec4`). */
+/** `records`: the target holds records (JavaScript, the `bigint` mode
+ *  included, not the interval mode). Elsewhere a constructor declines and a
+ *  `Tuple` or a `List` of several lanes is lowered as before (user
+ *  decision Q3 of the plan of CE-1652). `javascript`: the default mode of
+ *  JavaScript, which also holds an opaque field and a table of rows.
+ *  `vectors`: the target holds the records of a nominal tuple type of two
+ *  to four real or integer numbers (`type P2 = tuple<x: real, y: real>`, a
+ *  pixel) and no other (GLSL in the default mode, where such a record is a
+ *  `vec2` to a `vec4`). */
 export function recordLowering(
   cx: Lowering,
   javascript: boolean,
-  vectors = false
+  vectors = false,
+  records = javascript
 ) {
   const { b, type, tuples } = cx;
   /** The values of the fields of each record made in this lowering: a
@@ -384,7 +387,7 @@ export function recordLowering(
     tuple: boolean,
     known = false
   ): V | undefined =>
-    !javascript || fitsList(elements, tuple)
+    !records || fitsList(elements, tuple)
       ? undefined
       : make(
           e,
@@ -471,12 +474,12 @@ export function recordLowering(
    *  `nothing`. */
   const construct = (e: Fn): V => {
     const c = recordConstructor(e)!;
-    if (!javascript && !vectors)
+    if (!records && !vectors)
       decline(
         e,
         `a value of the type \`${keyName(c.nominal)}\`, a record: records compile on javascript only`
       );
-    if (!javascript) {
+    if (!records) {
       const why = notVector(c);
       if (why !== undefined)
         decline(
@@ -615,7 +618,7 @@ export function recordLowering(
     copies?: (key: string) => boolean,
     callback?: (literal: Fn) => V | undefined
   ): V => {
-    if (!javascript)
+    if (!records)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tagged = isString(e.get('__tag'));
     if (tagged && e.hasKey('re') && e.hasKey('im'))
@@ -667,7 +670,7 @@ export function recordLowering(
     names: readonly string[],
     values: V[]
   ): V => {
-    if (!javascript)
+    if (!records)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tag = names.indexOf('__tag');
     if (
@@ -807,7 +810,7 @@ export function recordLowering(
     def: TupleType
   ): V => {
     const what = `a value of the type \`${keyName(d.nominal)}\``;
-    if (!javascript)
+    if (!records)
       decline(e, `${what}, a record: records compile on javascript only`);
     if (sumVariantInfo(e.engine, d.type) !== undefined)
       decline(e, `${what}, a variant of a sum`);

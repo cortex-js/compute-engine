@@ -465,9 +465,29 @@ export function bwix(n: bigint, i: bigint): bigint {
   throw new Error(`out-of-range: the index ${i} of a list of ${n} elements`);
 }
 
+/** The value of the key `k` of the dictionary `d` (an object of its
+ *  keys), of integer values: a key that `d` does not own has no value, the
+ *  interpreter's `NaN`, a pole. `lookup.integer` of the double mode
+ *  (`_lookup` of `print-js.ts`) gives NaN there. */
+export function blookup(
+  d: Readonly<Record<string, bigint>>,
+  k: unknown
+): bigint {
+  if (typeof k === 'string' && Object.hasOwn(d, k)) return d[k];
+  throw new NonFiniteValue(NaN);
+}
+
 /** `Sort(list)` of integers: a sorted copy, ascending. */
 export function bsort(list: ReadonlyArray<bigint>): bigint[] {
   return [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** `Ordering(list)` of integers: the indices from 1 of the elements in
+ *  ascending order, stable (`_ordering` of `print-js.ts`). */
+export function bordering(list: ReadonlyArray<bigint>): bigint[] {
+  return Array.from(list, (_, i) => i)
+    .sort((i, j) => (list[i] < list[j] ? -1 : list[i] > list[j] ? 1 : 0))
+    .map((i) => BigInt(i + 1));
 }
 
 /** The element count of the range `lo..hi` by `step`: `0` for a zero step
@@ -708,7 +728,9 @@ export const BIGINT_HELPERS = {
   bnumfrom,
   bnumfromb,
   bat,
+  blookup,
   bsort,
+  bordering,
   bwix,
   brangeCount,
 };
@@ -764,7 +786,9 @@ export const HELPER_FAILURES: Readonly<
   bnumfrom: true,
   bnumfromb: true,
   bat: true,
+  blookup: true,
   bsort: false,
+  bordering: false,
   bwix: true,
   brangeCount: false,
 };

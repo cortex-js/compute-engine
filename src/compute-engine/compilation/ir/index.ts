@@ -88,6 +88,7 @@ import {
   useIndex,
   vectorRecord,
   fieldValueType,
+  type FieldType,
   type IRType,
   type Instr,
   nativeVectorArithmetic,
@@ -214,6 +215,20 @@ export type Refusal = {
   readonly cause: string;
 };
 
+/** The lane of a field of the record type `t`, at any depth, that is not
+ *  one of `lanes`, or `undefined`. */
+function refusedField(
+  t: FieldType,
+  lanes: readonly Lane[]
+): Lane | undefined {
+  for (const f of t.fields ?? []) {
+    if (!lanes.includes(f.lane)) return f.lane;
+    const inner = refusedField(f, lanes);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
 export function admits(
   p: Program,
   profile: Profile,
@@ -230,6 +245,11 @@ export function admits(
         vectorRecord(t) === undefined)
     )
       return { cause: `${what}: the lane ${t.lane}` };
+    // A field of a record holds a value of an admitted lane too: in the
+    // `bigint` mode, a field declared `real` declines as a real does.
+    const field = refusedField(t, profile.lanes);
+    if (field !== undefined)
+      return { cause: `${what}: a field of the lane ${field}` };
     if (profile.scalarLanes.includes(t.lane) && t.shape.length > 0)
       return {
         cause: `${what}: a list of ${t.lane === 'color' ? 'colours' : t.lane === 'string' ? 'strings' : t.lane === 'rows' ? 'lists of rows' : t.lane === 'record' ? 'records' : t.lane === 'nothing' ? 'Nothing' : t.lane === 'array' ? 'arrays' : t.lane === 'object' ? 'objects' : 'complex numbers'}`,
@@ -1349,7 +1369,7 @@ export function sliceProgram(
   }
   verify(p, rows);
   const lanes: Lane[] = bigint
-    ? ['integer', 'boolean', 'string']
+    ? ['integer', 'boolean', 'string', 'record', 'nothing']
     : interval
       ? ['real', 'integer', 'boolean']
       : [...profile.lanes];
