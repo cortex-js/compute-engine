@@ -1354,9 +1354,13 @@ export class BoxedNumber
   ): Expression | null {
     // Apply the replace on the structural version of the number.
     // This will allow transformations to be applied on ["Rational", 3, 4]
-    // for example.
+    // for example. A replacement of the structural form takes the form of
+    // the number (`√2` with `Sqrt(_a) → _a + 1` is `3`).
     const result =
-      replace(this.structural, rules, options).at(-1)?.value ?? null;
+      replace(this.structural, rules, {
+        ...options,
+        contextForm: this.isCanonical ? 'canonical' : 'structural',
+      }).at(-1)?.value ?? null;
     // A rule whose replacement boxes to this number (`√(-1) → i`, both
     // `Complex(0, 1)`) changes only the form of the structural subject, which
     // `replace()` counts as a step. Relative to the number, it is no change.

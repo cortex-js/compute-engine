@@ -22,6 +22,16 @@
 
 ### Resolved Issues
 
+- **A rule applied to a symbol or a number gives a canonical result**
+  (CE-3627), as the same rule applied to a call does. After
+  `ce.parse('x').replace({ match: 'x', replace: ['Pair', 1, ['Add', 1, 1]] })`
+  the result is `["Tuple", 1, 2]`, where it was `["Pair", 1, ["Add", 1, 1]]`,
+  and `ce.parse('-3').replace({ match: ['Negate', '_a'], replace: ['Add', '_a',
+  1] })` is `4`, where it was `["Add", 3, 1]`. The same holds for a rule that
+  matches the structural form of a number: `√2` with `Sqrt(_a) → _a + 1` is
+  `3`. A replacement inside a canonical call (`f(x)` with `recursive: true`) is
+  canonical too; inside a raw or structural call, and in an operand that a
+  call keeps as written (`Hold(x)`), it keeps the structural form.
 - **`solve` of a system removes a solution that an assumption on two of its
   unknowns excludes** (CE-3623). After `ce.assume(ce.parse('x > y'))`, the
   system `x + y = 1, x - y = -3` gave `{x: -1, y: 2}`; it gives `[]` now. A
