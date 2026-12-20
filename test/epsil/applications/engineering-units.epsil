@@ -401,7 +401,7 @@ let drops = map(r => wallDT * (r / totalR), resistances)
 check("largest drop is the insulation", argMax(drops), 3)
 
 // Radiation from a plate (ε = 0.8, 2 m²) at 150 °C to surroundings at 25 °C,
-// q = ε σ A (T_s⁴ - T_a⁴), with the temperatures in kelvin.
+// q = ε σ A (T_s⁴ - T_a⁴).
 function radiation(
   emissivity: number,
   area: quantity,
@@ -410,10 +410,9 @@ function radiation(
 ) -> quantity {
   let epsilon = emissivity
   let sigma = stefanBoltzmannConstant
-  // workaround (CE-3700): `(150 degC)^4` is `100000000 degC^4`, so the readings
-  // are converted to kelvin first.
-  let T_s = unitConvert(surface, K)
-  let T_a = unitConvert(ambient, K)
+  // The power of a reading in degC is a power of the temperature in kelvin.
+  let T_s = surface
+  let T_a = ambient
   // workaround (CE-3704): `σ A (T_s^4 - T_a^4)` in a LaTeX island reads `A(…)` as
   // a call of the quantity `A`; the `\cdot` makes it a product.
   // workaround (CE-3706): `\varepsilon` is the Epsil name `epsilonSymbol`, not

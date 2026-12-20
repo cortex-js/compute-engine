@@ -36,6 +36,22 @@
   stops at the first matching string and returns its one-based position,
   or zero when no string matches. This also works in bigint mode.
 
+### Behavior Changes
+
+- **A temperature reading in `degC` or `degF` is read in kelvin when it is
+  multiplied or divided by another quantity, when it divides a number, and
+  when it is raised to a power** (CE-3700). A formula with an absolute
+  temperature now gives the same value for a reading on any scale:
+  `2 J/K * 100 degC` is `746.3 J` (was `200 J`), `(20 degC)/(300 degC)` is
+  `5863/11463` (was `1/15`), `1/(100 degC)` is `20/7463 K^-1` (was
+  `1/100 degC^-1`), and `(100 degC)^4` is the fourth power of 373.15 K (was
+  `100000000 degC^4`). A product or a quotient by a plain number still scales
+  the number of degrees: `2 * 100 degC` is `200 degC`. A degree that a product
+  of compound units leaves is a difference: `3 degC/m * 2 m` is `6 deltaK`
+  (was `6 degC`). A reading with a minus sign in front of it is the negated
+  temperature: with `t = 5 degC`, `-t * 2 J/K` is `-556.3 J` (was `-10 J`);
+  the literal `-5 degC` is the reading 268.15 K.
+
 ### Resolved Issues
 
 - **A call of a function whose body is a square root compiles for interval

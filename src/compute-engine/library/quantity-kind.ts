@@ -62,9 +62,12 @@ import {
   computedUnit,
   unitArgument,
 } from './units.js';
+import { libraryFn } from '../library-shadowing.js';
 import { isMeasurement } from './measurement-arithmetic.js';
 import { refusedEnclosureOperands } from './arithmetic.js';
 import {
+  hasDimension,
+  isNegatedOperand,
   isTemperatureReading,
   isQuantity,
   type QuantityExpr,
@@ -72,7 +75,9 @@ import {
   quantityDivide,
   quantityMultiply,
   quantityNegate,
+  productReadsKelvin,
   quantityPower,
+  readingInKelvin,
 } from './quantity-arithmetic.js';
 import {
   compareQuantities,
@@ -215,6 +220,34 @@ function withoutNegations(xs: ReadonlyArray<Expression>): {
 }
 
 /**
+ * The operands `evaluated` of a product, a quotient or a power of quantities
+ * with each temperature reading on a scale with an offset that is written
+ * as a negation replaced by the negated temperature in kelvin.
+ *
+ * These operations read such a reading in kelvin (`readingInKelvin()`,
+ * `quantity-arithmetic.ts`), so the sign of a factor is not the sign of its
+ * number of degrees: with `t = 5 degC`, `-t * 2 J/K` is
+ * `-278.15 K * 2 J/K`, and the evaluated factor `-5 degC` would be read as
+ * 268.15 K. The operand as written (`written`, `isNegatedOperand()`) tells
+ * the negation of a reading from a reading below zero: the literal
+ * `-5 degC` is a quantity, not a negation.
+ */
+function writtenNegationsInKelvin(
+  ce: ComputeEngine,
+  evaluated: ReadonlyArray<Expression>,
+  written: ReadonlyArray<Expression | undefined>
+): Expression[] {
+  return evaluated.map((x, i) => {
+    if (!isQuantity(x) || !isNegatedOperand(written[i])) return x;
+    const reading = quantityNegate(ce, x);
+    if (reading === undefined || !isQuantity(reading)) return x;
+    const kelvin = readingInKelvin(ce, reading);
+    if (kelvin === undefined || kelvin === reading) return x;
+    return quantityNegate(ce, kelvin) ?? x;
+  });
+}
+
+/**
  * The negation of `v`, the value of a product or a quotient of quantities:
  * a temperature reading stays `Negate(v)`, so that a sum of
  * temperatures reads the sign of the term (`quantityTerm()`):
@@ -224,8 +257,8 @@ function withoutNegations(xs: ReadonlyArray<Expression>): {
  */
 function negatedValue(ce: ComputeEngine, v: Expression): Expression {
   if (!isQuantity(v)) return v.neg();
-  if (isReading(v)) return ce._fn('Negate', [v]);
-  return quantityNegate(ce, v) ?? ce._fn('Negate', [v]);
+  if (isReading(v)) return libraryFn<Expression>(ce, 'Negate', [v]);
+  return quantityNegate(ce, v) ?? libraryFn<Expression>(ce, 'Negate', [v]);
 }
 
 /**
@@ -310,7 +343,7 @@ function quantityAddFolds(
       const negated = quantityNegate(ce, term.quantity);
       if (negated === undefined) break;
       values.push(negated);
-      written.push(ce._fn('Negate', [term.quantity]));
+      written.push(libraryFn<Expression>(ce, 'Negate', [term.quantity]));
     }
     if (values.length !== indices.length) continue;
     const value = quantityAdd(ce, values, written);
@@ -359,8 +392,24 @@ function quantityMultiplyFolds(
   });
   if (quantities === 0 || indices.length < 2) return undefined;
   // A negated temperature reading is multiplied as the temperature,
-  // and the product is negated (`negatedValue()`).
-  const factors = withoutNegations(indices.map((i) => ops.evaluated[i]));
+  // and the product is negated (`negatedValue()`). In a product that reads
+  // its readings in kelvin, a reading written as a negation is the negated
+  // temperature in kelvin (`writtenNegationsInKelvin()`).
+  const evaluated = indices.map((i) => ops.evaluated[i]);
+  const terms: QuantityExpr[] = [];
+  for (const x of evaluated) {
+    const term = quantityTerm(x);
+    if (term !== undefined) terms.push(term.quantity);
+  }
+  const factors = withoutNegations(
+    productReadsKelvin(terms)
+      ? writtenNegationsInKelvin(
+          ce,
+          evaluated,
+          indices.map((i) => ops.written[i])
+        )
+      : evaluated
+  );
   const product = quantityMultiply(ce, factors.operands);
   if (product === undefined) return undefined;
   const value = factors.negated ? negatedValue(ce, product) : product;
@@ -583,7 +632,16 @@ export const QUANTITY_ARITHMETIC: ArithmeticDefinition = {
     if (quantityTerm(x) === undefined && quantityTerm(y) === undefined)
       return undefined;
     if (!isMultiplyOperand(x) || !isMultiplyOperand(y)) return undefined;
-    const { operands, negated } = withoutNegations([x, y]);
+    // A quotient by a quantity whose unit has a dimension reads its
+    // readings in kelvin (`quantityDivide()`): a reading written as a
+    // negation is the negated temperature in kelvin
+    // (`writtenNegationsInKelvin()`).
+    const divisor = quantityTerm(y);
+    const { operands, negated } = withoutNegations(
+      divisor !== undefined && hasDimension(divisor.quantity)
+        ? writtenNegationsInKelvin(engine, [x, y], [a.written, b.written])
+        : [x, y]
+    );
     const quotient = quantityDivide(engine, operands[0], operands[1]);
     if (quotient === undefined) return undefined;
     return numericIf(
@@ -604,6 +662,25 @@ export const QUANTITY_ARITHMETIC: ArithmeticDefinition = {
       if (isNumber(exact)) e = exact;
     }
     if (holdsKindValue(e)) return undefined;
+    // A reading written as a negation is raised as the negated temperature
+    // in kelvin (`writtenNegationsInKelvin()`): with `t = 5 degC`, `(-t)^2`
+    // is `(-278.15 K)^2`. A power with no value (a symbolic exponent) keeps
+    // the negation of the reading as written: the evaluated base `-5 degC`
+    // would later be read as 268.15 K, and the base in kelvin would give
+    // `-278.15 K` for the exponent 1, where the power is `-5 degC`.
+    if (e.re !== 1 || e.im !== 0) {
+      const [kelvin] = writtenNegationsInKelvin(engine, [b], [base.written]);
+      if (kelvin !== b) {
+        const power = quantityPower(engine, kelvin, e);
+        if (power !== undefined) return numericIf(power, numericApproximation);
+        const reading = quantityNegate(engine, b);
+        if (reading === undefined) return undefined;
+        return engine._fn('Power', [
+          libraryFn<Expression>(engine, 'Negate', [reading]),
+          e,
+        ]);
+      }
+    }
     return numericIf(quantityPower(engine, b, e), numericApproximation);
   },
   // The order of two quantities of one dimension after the conversion to the
