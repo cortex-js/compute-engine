@@ -79,8 +79,14 @@
   `n`-th element. It stays unknown when the source has an effect, when `n` is
   more than `maxCollectionSize`, and when the walk stops at the iteration limit
   (a filter that keeps no element).
-- **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
-  as the same rule applied to a call does. After
+- **The derivative of a point-valued symbol has the type of a point**
+  (CE-3848). With `q` declared `tuple<number, number, number>`,
+  `["D", "q", "u"]` has the type `tuple<number, number, number>`, where it was
+  `number`; its value is still `(0, 0, 0)`. A function `p ↦ D(p, u)` whose
+  parameter is a point, or a `broadcastable` point, now has a point result.
+  With `q` declared `broadcastable<tuple<number, number, number>>` (a point or
+  an array of points), the derivative stays unevaluated, where it was the
+  scalar `0`, a zero for neither.
 - **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
   as the same rule applied to a call does. After
   `ce.parse('x').replace({ match: 'x', replace: ['Pair', 1, ['Add', 1, 1]] })`
