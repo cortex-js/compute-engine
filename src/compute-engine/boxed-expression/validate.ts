@@ -152,6 +152,7 @@ import { fuzzyStringMatch } from '../../common/fuzzy-string-match.js';
 import { isOperatorDef, isValueDef } from './utils.js';
 import {
   constructorFunctionType,
+  isHostFunctionDefinition,
   isTagConstructor,
 } from './definition-guards.js';
 import { isWildcard } from './pattern-utils.js';
@@ -5739,9 +5740,12 @@ export interface ValidateArgumentsInternals {
    * runs, so that a dictionary merge whose keys are not known yet is admitted
    * (`widenedDictionaryLocalAdmission`), and a dictionary with a field whose
    * value is not known yet (`dictionaryFieldsCouldFit`). Unset, the answer is
-   * false for a library or host operator, whose handler receives the value as
-   * it is, and true for the constructor of a nominal type, which checks its
-   * payload, and for a user function (`userFunction`). It is false for a
+   * false for a library operator, whose handler receives the value as it is,
+   * and true for the constructor of a nominal type, which checks its payload,
+   * for the constructor of an object type and a function of the host, whose
+   * call checks the entries before the handler runs
+   * (`runtimeChecksDictionaryEntries`), and for a user function
+   * (`userFunction`). It is false for a
    * function literal
    * with a parameter that has no annotation and that the signature declares
    * as a dictionary or a record (a host declared the signature): the
@@ -5803,7 +5807,7 @@ function checksDictionaryEntries(
   if (internals?.dictionaryEntryCheck !== undefined)
     return internals.dictionaryEntryCheck;
   const def = internals?.operatorDefinition;
-  if (isTagConstructor(def)) return true;
+  if (isTagConstructor(def) || runtimeChecksDictionaryEntries(def)) return true;
   if (internals?.userFunction !== true) return false;
   const literal = def?._lambdaLiteral;
   if (def === undefined || literal === undefined || !isFunction(literal))
@@ -5820,6 +5824,25 @@ function checksDictionaryEntries(
       )
     );
   });
+}
+
+/**
+ * Whether the dispatch checks the entries of each dictionary argument of a
+ * call of `def` before its handler runs (`genericRuntimeConformance()`,
+ * `boxed-function.ts`): the constructor of an object type and a function of
+ * the host (`isHostFunctionDefinition()`, also with only an `evaluateAsync`
+ * handler) with no `canonical` handler and a signature that is not inferred. The check runs only in a strict engine, as
+ * for a variable that holds the whole argument (`let a = {x: 1}`, `t(c: a)`).
+ */
+function runtimeChecksDictionaryEntries(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  return (
+    def !== undefined &&
+    isHostFunctionDefinition(def, true) &&
+    def.canonical === undefined &&
+    def.inferredSignature !== true
+  );
 }
 
 /**

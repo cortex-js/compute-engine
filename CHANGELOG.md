@@ -210,6 +210,16 @@
 
 ### Resolved Issues
 
+- **The constructor of an object type accepts a record with a field that is a
+  `let` variable** (CE-3523). After
+  `type alias box = record{p: record{x: number}}`, `type o = object{b: box}`
+  and `let a = {x: 1}`, `o(b: {p: a})` gave an `incompatible-type` error. It
+  now makes the object, as `o(b: {p: {x: 1}})` does. A value that does not
+  fit, such as `let a = {y: 1}`, still gives the error. The same applies to a
+  function declared with `ce.declare()` that takes such a record: the call is
+  accepted, and in a strict engine the value is checked before its `evaluate`
+  or `evaluateAsync` handler runs.
+
 - **A `dictionary<V>` parameter refuses a dictionary with a value that is not
   a `V`** (CE-3475). With `f(d: dictionary<integer>) = d["y"]`,
   `f({x: 1, y: 2.5})` gave `2.5`, where the type of `f` promises an integer.
