@@ -5453,21 +5453,20 @@ function conformsUnderBroadcast(
 
 /**
  * Does the tagged value `value`, whose type is not a subtype of `type`,
- * conform to `type`? It does in three cases:
+ * conform to `type`? It does in two cases:
  *
  * - its type is not known;
  * - a member of `type` is the same nominal type with type arguments that are
  *   not disjoint from its own: a numeric approximation gives a `some<real>`
- *   where `some<rational>` is declared;
- * - a member of `type` is not a nominal type, and is not disjoint from the type
- *   of `value`. `provablyDisjoint()` reads the definition of a nominal type, so
- *   with `type XS = tuple<x: real, s: string>` a function declared
- *   `-> tuple<x: real, s: string>` can return `XS(1, "a")`. Compiled code
- *   returns that value too.
+ *   where `some<rational>` is declared.
  *
- * Two nominal types are never one type, also when their definitions are the
- * same: with `type meters = real` and `type feet = real`, `feet(3)` is not a
- * `meters`.
+ * A value of a nominal type is not a value of a type that is not nominal and
+ * does not admit every value (`value`), also when that type is the
+ * definition: with `type meters = real`, a function
+ * declared `-> real` cannot return `meters(3)`, as a parameter typed `real`
+ * does not take it. Two nominal types are never one type, also when their
+ * definitions are the same: with `type meters = real` and `type feet = real`,
+ * `feet(3)` is not a `meters`.
  */
 function taggedValueConforms(value: Expression, type: Type): boolean {
   if (value.type.isUnknown) return true;
@@ -5476,10 +5475,12 @@ function taggedValueConforms(value: Expression, type: Type): boolean {
 
 /** Whether a value of type `actual` can be a value of type `expected`, as
  * `provablyDisjoint()` decides, with one difference: a nominal type is not
- * read through its definition when `expected` names it. Two nominal types have
- * a common value only when they are one type with type arguments that can fit,
- * and a number, a string, a boolean or a plain collection is not a value of a
- * nominal type. */
+ * read through its definition, on either side. Two nominal types have a common
+ * value only when they are one type with type arguments that can fit; a
+ * number, a string, a boolean or a plain collection is not a value of a
+ * nominal type; and a value of a nominal type is a value of a type that is not
+ * nominal only when that type admits every value (`value`, `any`), or the
+ * nominal type is a subtype of it. */
 function typeMayFit(actual: Type, expected: Type): boolean {
   return unionMembers(actual).some((a) => {
     const source = resolveTypeAlias(a);
@@ -5505,7 +5506,8 @@ function typeMayFit(actual: Type, expected: Type): boolean {
             isSubtype(source, COLLECTION_SHAPE_TYPE))
         )
           return false;
-      }
+      } else if (isNominalType(source))
+        return isSubtype(source, t) || isSubtype('value', t);
       return !provablyDisjoint(source, t);
     });
   });

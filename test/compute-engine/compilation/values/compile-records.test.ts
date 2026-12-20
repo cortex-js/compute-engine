@@ -293,6 +293,14 @@ describe('review fixes', () => {
     type YS = tuple<y: real, s: string>
     function drawn(t: real) { if K(Nothing, random() + t).p is nothing { t } else { 2 } }
     function namesOk(t: real) -> tuple<x: real, s: string> { XS(t, "a") }
+    function namesList(t: real) -> list<tuple<x: real, s: string>> { [XS(t, "a")] }
+    function xsList(t: real) -> list<XS> { [XS(t, "a")] }
+    function xsOrNothing(t: real) -> tuple<x: real, s: string> | nothing { XS(t, "a") }
+    function xsInTuple(t: real) -> tuple<tuple<x: real, s: string>, real> { (XS(t, "a"), t) }
+    function xsAtValue(t: real) -> value { XS(t, "a") }
+    function xsListAtValue(t: real) -> list<value> { [XS(t, "a")] }
+    function xsTuple(t: real) -> tuple<XS, real> { (XS(t, "a"), t) }
+    function xsTwice(t: real) -> tuple<XS, tuple<x: real, s: string>> { (XS(t, "a"), XS(t, "b")) }
     function otherNames(t: real) -> tuple<x: real, s: string> { YS(t, "a") }
     function noNames(t: real) -> tuple<x: real, s: string> { (t, "a") }
   `
@@ -338,11 +346,42 @@ describe('review fixes', () => {
   });
 
   test('a structural result type with field names requires those names', () => {
-    expectAgrees(ce, ['namesOk', 't']);
+    // A value of the named type `XS` is not a value of the structural type
+    // that defines it: the interpreter gives an error (CE-3431).
+    expectDeclines(
+      ce,
+      ['namesOk', 't'],
+      /a body of `namesOk` that is not `tuple<x: real, s: string>`/
+    );
+    expectDeclines(
+      ce,
+      ['namesList', 't'],
+      /a body of `namesList` that is not `list<tuple<x: real, s: string>>`/
+    );
+    expectAgrees(ce, ['xsList', 't']);
+    expectDeclines(
+      ce,
+      ['xsOrNothing', 't'],
+      /a body of `xsOrNothing` that is not `nothing \| tuple<x: real, s: string>`/
+    );
+    expectDeclines(
+      ce,
+      ['xsInTuple', 't'],
+      /a body of `xsInTuple` that is not `tuple<tuple<x: real, s: string>, real>`/
+    );
+    expectDeclines(
+      ce,
+      ['xsTwice', 't'],
+      /a body of `xsTwice` that is not `tuple<XS, tuple<x: real, s: string>>`/
+    );
+    // A type that admits every value takes a value of a named type.
+    expectAgrees(ce, ['xsAtValue', 't']);
+    expectAgrees(ce, ['xsListAtValue', 't']);
+    expectAgrees(ce, ['xsTuple', 't']);
     expectDeclines(
       ce,
       ['otherNames', 't'],
-      /a body of `otherNames` that is not a record of the field names of `tuple<x: real, s: string>`/
+      /a body of `otherNames` that is not `tuple<x: real, s: string>`/
     );
     expectDeclines(
       ce,

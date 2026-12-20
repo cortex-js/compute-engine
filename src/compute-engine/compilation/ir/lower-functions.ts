@@ -1426,6 +1426,65 @@ function listPositions(
   return lists;
 }
 
+/** Whether a value of the static type `s` holds, at some position, a value of
+ *  a nominal type where the type `r` declares a type that is not nominal and
+ *  does not admit every value (`value`): the interpreter's check of a result
+ *  refuses such a value (`taggedValueConforms()`). With
+ *  `type XS = tuple<x: real, s: string>`: `XS` at `tuple<x: real, s: string>`
+ *  or at `tuple<x: real, s: string> | nothing`, and `tuple<XS, real>` at
+ *  `tuple<tuple<x: real, s: string>, real>`. A position whose two types are
+ *  not of one kind (a tuple and a list) is left to the other checks of the
+ *  result, and so is a nominal type at a nominal type. An alias is read
+ *  through its definition, to a fixed depth (an alias can name itself). */
+function nominalMisfit(s: Type, r: Type, depth = 0): boolean {
+  if (depth > 16) return false;
+  const next = (a: Type, b: Type) => nominalMisfit(a, b, depth + 1);
+  s = resolveTypeAlias(s);
+  r = resolveTypeAlias(r);
+  if (typeof s === 'object' && s.kind === 'union')
+    return s.types.some((m) => next(m, r));
+  if (
+    typeof s === 'object' &&
+    s.kind === 'reference' &&
+    !s.alias &&
+    s.def !== undefined
+  ) {
+    if (typeof r === 'object' && r.kind === 'union')
+      return r.types.every((m) => next(s, m));
+    return (
+      !(typeof r === 'object' && r.kind === 'reference') &&
+      !isSubtype(s, r) &&
+      !isSubtype('value', r)
+    );
+  }
+  if (typeof s !== 'object') return false;
+  // The members of `r` of the kind of `s`: a value that another member
+  // admits is not a misfit.
+  const members = typeof r === 'object' && r.kind === 'union' ? r.types : [r];
+  if (members.some((m) => isSubtype(s, m))) return false;
+  const sameKind = members.filter(
+    (m) =>
+      typeof m === 'object' &&
+      m.kind === s.kind &&
+      (s.kind !== 'tuple' ||
+        (m.kind === 'tuple' && m.elements.length === s.elements.length))
+  );
+  return (
+    sameKind.length > 0 &&
+    sameKind.every((m) => {
+      if (s.kind === 'tuple' && typeof m === 'object' && m.kind === 'tuple')
+        return s.elements.some((x, i) => next(x.type, m.elements[i].type));
+      if (
+        (s.kind === 'list' || s.kind === 'set') &&
+        typeof m === 'object' &&
+        (m.kind === 'list' || m.kind === 'set')
+      )
+        return next(s.elements, m.elements);
+      return false;
+    })
+  );
+}
+
 /** Whether a call of a user function of the signature `sig` over a list of
  *  points at the parameter `i` is lowered as a map, one point per call: a
  *  parameter declared `broadcastable<T>` where `T` holds a point (a point
@@ -3358,6 +3417,22 @@ export function functionLowering(
             : isFunction(x, 'Typed')
               ? unascribed(x.ops[0])
               : x;
+        // A value of a nominal type, at any depth of the body, is not a
+        // value of a structural type that does not admit every value: the
+        // interpreter gives an `incompatible-type` error for `XS(t, "a")`
+        // at `-> tuple<x: real, s: string>`, for `(P(t, t), t)` at
+        // `-> tuple<tuple<x: real, y: real>, real>` and for `XS(t, "a")` at
+        // `-> tuple<x: real, s: string> | nothing` (`taggedValueConforms()`).
+        // The static type of the body settles it (`nominalMisfit()`).
+        if (r !== undefined) {
+          const s = unascribed(literal.ops[0]).type.type;
+          if (!isUntyped(s) && nominalMisfit(s, r))
+            decline(
+              literal,
+              `a body of \`${e.operator}\` that is not \`${engineTypeToString(r)}\``,
+              typeMismatch(engineTypeToString(r), engineTypeToString(s))
+            );
+        }
         const union = r === undefined ? undefined : declaredSum(r, 'result');
         // A list arm must also have the declared width and element lane.
         // A declared union that gives no such proof cannot admit it.

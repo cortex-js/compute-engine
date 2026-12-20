@@ -364,11 +364,6 @@ function h(s: sps) { 1 }
       'type s = list<integer>\nfunction make(k) -> s | list<integer> { [Missing, k] }\nmake(1)',
       '["Missing",1]',
     ],
-    // The definition of the type, as compiled code accepts it.
-    [
-      'type XS = tuple<x: real, s: string>\nfunction make(k: real) -> tuple<x: real, s: string> { XS(k, "a") }\nmake(3)',
-      'XS(3, "a")',
-    ],
     // A type that admits every value.
     [
       `${UNITS}function make(k: real) -> value { meters(k) }\nmake(3)`,

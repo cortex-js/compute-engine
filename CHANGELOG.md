@@ -187,6 +187,21 @@
   singular matrix with a cell that is not a real number, or with a radical
   cell, still leaves the call unevaluated.
 
+- **Epsil: a function declared to return a structural type does not return a
+  value of a named type** (CE-3431). With `type meters = real`, the function
+  `function make(k: real) -> real { meters(k) }` returned `meters(3)`, and the
+  error came only where another function received it. Now `make(3)` is an
+  `incompatible-type` error, as `meters(3)` is for a parameter typed `real`,
+  and `epsil check` reports `meters(k)`. The same holds for a `let` with a
+  declared type in `epsil check`, and for a record: with
+  `type XS = tuple<x: real, s: string>`, a function declared
+  `-> tuple<x: real, s: string>` does not return `XS(t, "a")`, and its
+  JavaScript compilation now declines. A value of a named type inside a list
+  or a tuple (`[meters(k)]` at `-> list<real>`) is an error when the program
+  runs too, but `epsil check` does not report it. Declare the result
+  `-> meters` or `-> XS`; a result declared `value` or `any` still takes the
+  value.
+
 ### Resolved Issues
 
 - **`N()` of the determinant of a matrix of fractions is exact to the last

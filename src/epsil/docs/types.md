@@ -463,7 +463,11 @@ declare types with the same name, the diagnostic names both modules.
 
 A declared result is checked in the same way. A function declared `-> celsius`
 returns a value that `celsius(…)` made: a plain number, or a `fahrenheit`, is an
-`incompatible-type` error at that function. With `type temps = list<celsius>`,
+`incompatible-type` error at that function. The reverse holds too: a
+`celsius` is not a `number`, so a function declared `-> number` that returns
+`celsius(v)` is an `incompatible-type` error, as a parameter typed `number`
+refuses `celsius(v)`. A result declared `value` or `any` takes a value of
+every type. With `type temps = list<celsius>`,
 the list `[celsius(1)]` is a plain list, so a function declared `-> temps`
 returns `temps([celsius(1)])`:
 
