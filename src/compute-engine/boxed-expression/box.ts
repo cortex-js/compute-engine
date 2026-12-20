@@ -57,6 +57,7 @@ import {
   NUMERIC_CANONICAL_NAMES,
   canonicalNumericOperator,
   canonicalProductOperands,
+  hasNestedProductOperand,
 } from './canonical-numeric.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
@@ -1300,10 +1301,62 @@ function mayPreboxOperands(
   // A LAZY operator receives its operands raw and unbound and decides itself
   // what to canonicalize; a SCOPED one canonicalizes its operands in a scope
   // that does not exist yet when this runs. Boxing an operand up front would
-  // take that decision away from both.
-  if (def !== undefined && !isValueDef(def))
-    if (def.operator.lazy || def.operator.scoped) return false;
+  // take that decision away from both. One exception: a lazy arithmetic
+  // operator whose canonical form is computed by name makes each operand
+  // canonical on its own (`numericRouteBoxesOperands`).
+  if (def !== undefined && !isValueDef(def)) {
+    if (def.operator.scoped) return false;
+    if (def.operator.lazy && !numericRouteBoxesOperands(ce, name, ops))
+      return false;
+  }
 
+  return true;
+}
+
+/**
+ * The lazy arithmetic operators whose by-name canonical form
+ * (`makeNumericFunction`) makes each operand canonical on its own, with no
+ * options, before it reads the operand (`semiCanonical`). `Negate` and
+ * `Divide` are not in the list: `boxFunctionInternal()` reads their raw
+ * operands first.
+ */
+const PREBOX_NUMERIC_HEADS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'Square',
+  'Sqrt',
+  'Exp',
+  'Ln',
+  'Log',
+  'Power',
+  'Root',
+]);
+
+/**
+ * True when the construction of `name(…ops)` takes the by-name route of
+ * `makeNumericFunction()` and that route boxes each operand on its own, in
+ * order, as the work stack of `preboxDeepOperands()` does. Without this, a
+ * deep sum or product (a polynomial in Horner form) recursed at every level.
+ *
+ * The route is not taken when a definition of the program shadows the
+ * library operator (`shadowsLibraryName`). A product reads an operand that
+ * can be a nested product before it is canonical, to splice its factors
+ * (`canonicalProductOperands`), so such a product is left to the recursion.
+ * The test declines while `ce._qualifiedHead` is set: during the walk it holds
+ * the head of the construction that started the walk, and the boxing of an
+ * operand clears it, so a test of an operand here would read another value
+ * than the recursion reads.
+ */
+function numericRouteBoxesOperands(
+  ce: ComputeEngine,
+  name: string,
+  ops: ReadonlyArray<ExpressionInput>
+): boolean {
+  if (!PREBOX_NUMERIC_HEADS.has(name)) return false;
+  if (ce._qualifiedHead !== undefined) return false;
+  if (shadowsLibraryName(ce, name) && !keepsNumericCanonicalForm(ce, name))
+    return false;
+  if (name === 'Multiply' && hasNestedProductOperand(ops)) return false;
   return true;
 }
 

@@ -218,6 +218,15 @@
 
 ### Resolved Issues
 
+- **A deeply nested sum or product given as MathJSON can be boxed**
+  (CE-3521). `ce.box()` of a polynomial of degree 145 in Horner form,
+  `["Add", 1, ["Multiply", "x", ["Add", 2, …]]]`, threw
+  `RangeError: Maximum call stack size exceeded`. It now gives the
+  expression, also at a degree of 1,000. The same applies to other deep
+  trees that hold a sum at each level, such as a nest of 1,500
+  `["Sqrt", ["Add", …, 1]]`. The value at a point of a polynomial of a
+  degree of a few hundred still overflows the stack (CE-3665).
+
 - **The derivative of another library function uses the library operators
   after a program defines a function with the name of a library operator**
   (CE-3599). With `f = ce.parse("\\arctan(x)")` made before
