@@ -86,14 +86,19 @@ const profile: SliceOptions = {
 };
 
 function rangeOf(node: Node | undefined, source: string): Range {
-  return (typeof node === 'object' && 'sourceOffsets' in node
-    ? node.sourceOffsets
-    : undefined) ?? [0, source.length];
+  return (
+    (typeof node === 'object' && 'sourceOffsets' in node
+      ? node.sourceOffsets
+      : undefined) ?? [0, source.length]
+  );
 }
 
 export function compileEpsil(
   source: string,
-  { inputs = {}, checkpoints = false }: {
+  {
+    inputs = {},
+    checkpoints = false,
+  }: {
     inputs?: Record<string, 'real'>;
     checkpoints?: boolean;
   } = {}
@@ -108,7 +113,11 @@ export function compileTree(
   checkpoints: boolean,
   cell?: {
     types: string[];
-    prepare(ast: Node, sites: EpsilProgramSites, ce: ComputeEngine): {
+    prepare(
+      ast: Node,
+      sites: EpsilProgramSites,
+      ce: ComputeEngine
+    ): {
       tree: Node;
       slots: string[];
       reserved: Set<string>;
@@ -159,7 +168,11 @@ export function compileTree(
     const free = new Map<number, string>();
     for (const site of cell ? [] : sites.sites) {
       const binding = sites.bindings[site.binding];
-      if (binding.kind === 'unresolved' && site.role === 'read' && !site.deferred) {
+      if (
+        binding.kind === 'unresolved' &&
+        site.role === 'read' &&
+        !site.deferred
+      ) {
         free.set(site.start, binding.name);
         continue;
       }
@@ -184,10 +197,17 @@ export function compileTree(
     const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     if (functions.size !== defs.length)
       return decline('Multiple clauses of a function are not supported.');
-    if (['Print', 'Simplify', 'Expand', 'Add', 'Multiply'].some((h) => functions.has(h)))
+    if (
+      ['Print', 'Simplify', 'Expand', 'Add', 'Multiply'].some((h) =>
+        functions.has(h)
+      )
+    )
       return decline('The program shadows a service.');
     const last = body.at(-1);
-    if (last === undefined || ['Declare', 'Assign', 'Print'].includes(operator(last)))
+    if (
+      last === undefined ||
+      ['Declare', 'Assign', 'Print'].includes(operator(last))
+    )
       return decline('A final expression is required.', last);
 
     // Install aliases for the lexical block. A nominal type may introduce
@@ -251,7 +271,10 @@ export function compileTree(
       if (operator(result) === 'Typed') {
         const type = stringValue(operand(result, 2));
         if (!type || resolveTypeAlias(ce.type(type).type) !== 'real')
-          return decline('Only a real result annotation can be erased.', result);
+          return decline(
+            'Only a real result annotation can be erased.',
+            result
+          );
         // A block-local function with a return marker cannot be lowered.
         // Transfer its contract to the last local instead. The IR must
         // prove the actual lane at every specialization, even for a call
@@ -275,7 +298,11 @@ export function compileTree(
       }
       if (operator(block) !== 'Block')
         return decline('Expected a function body.', d);
-      helpers.push(['DefineFunction', name, ['Function', block, ...parameters]]);
+      helpers.push([
+        'DefineFunction',
+        name,
+        ['Function', block, ...parameters],
+      ]);
     }
 
     // Restrict the source before canonicalization can remove an unused
@@ -284,7 +311,9 @@ export function compileTree(
     for (const binding of sites.bindings)
       if (binding.kind === 'program' && binding.form === 'variable')
         scalars.add(binding.name);
-    const tail = cell ? undefined : symbolicTail(body, free, scalars, checkpoints);
+    const tail = cell
+      ? undefined
+      : symbolicTail(body, free, scalars, checkpoints);
     if (free.size) return decline('Cannot resolve a free symbol.');
     const prefix = tail ? body.slice(0, tail.start) : body;
     let prints = false;
@@ -309,7 +338,11 @@ export function compileTree(
     );
   } catch (e) {
     if (e instanceof UnsupportedSymbolic)
-      return { kind: 'declined', message: e.message, range: rangeOf(e.node, source) };
+      return {
+        kind: 'declined',
+        message: e.message,
+        range: rangeOf(e.node, source),
+      };
     if (e instanceof FatalParsingError)
       return { kind: 'invalid', message: e.message, range: [0, source.length] };
     if (e instanceof RangeError && /call stack/.test(e.message))
@@ -362,14 +395,13 @@ function lowerProgram(
   // bypassing later assignments to the block local.
   // Initializers read the enclosing bindings. The new locals make
   // host inputs available to the same capture analysis.
-  const locals = names.map(
-    (n): Node => ['Declare', n, { str: 'real' }, n]
-  );
+  const locals = names.map((n): Node => ['Declare', n, { str: 'real' }, n]);
   let options = profile;
   let steps = body;
   const count = tail?.numbers.length ?? 0;
   if (tail) {
-    const output: Node = count > 1 ? ['List', ...tail.numbers] : tail.numbers[0] ?? 0;
+    const output: Node =
+      count > 1 ? ['List', ...tail.numbers] : (tail.numbers[0] ?? 0);
     steps = [...body.slice(0, tail.start), output];
   }
   if (marker) {
@@ -382,7 +414,10 @@ function lowerProgram(
   }
   const block = ce.box(['Block', ...locals, ...helpers, ...steps]);
   if (!block.isValid || block.type.type === 'error')
-    throw new Decline('program', 'Cannot represent the program as a lexical block.');
+    throw new Decline(
+      'program',
+      'Cannot represent the program as a lexical block.'
+    );
   const ir = sliceProgram(block, options);
   const entry = entryOf(ir);
   if (
@@ -390,7 +425,8 @@ function lowerProgram(
     entry.paramNames.some((n) => !names.includes(n)) ||
     entry.results.length !== 1 ||
     (count > 1
-      ? entry.results[0].shape.length !== 1 || entry.results[0].shape[0] !== count
+      ? entry.results[0].shape.length !== 1 ||
+        entry.results[0].shape[0] !== count
       : entry.results[0].shape.length !== 0) ||
     !['real', 'integer'].includes(entry.results[0].lane) ||
     ir.arrays ||
@@ -399,7 +435,10 @@ function lowerProgram(
     ir.hosts?.length ||
     recursiveFunctions(ir.functions).size
   )
-    throw new Decline('program', 'Expected a closed computation of a real value.');
+    throw new Decline(
+      'program',
+      'Expected a closed computation of a real value.'
+    );
   const { rows, syntax } = tables(options, ir);
   // Ask the printer for source only. Construct the entry once with a
   // per-call service argument so independent links can run reentrantly.
@@ -471,7 +510,12 @@ function artifact(
             if (!ranges || !check)
               return run(slots, print, undefined, services) as SymbolicValue;
             let index = 0;
-            const value = run(slots, print, () => check(...ranges[index++]), services);
+            const value = run(
+              slots,
+              print,
+              () => check(...ranges[index++]),
+              services
+            );
             const end = ranges[ranges.length - 1][1];
             check(end, end);
             return value as SymbolicValue;

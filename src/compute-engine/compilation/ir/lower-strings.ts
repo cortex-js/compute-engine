@@ -236,6 +236,7 @@ export function stringOf(
     /** `v` is an input that the host gives: a parameter of the entry
      *  that does not hold the value of a variable of the engine. */
     isInput: (v: V) => boolean;
+    integerField: (v: V) => boolean;
     text: (s: string) => V;
     apply: (op: string, args: V[]) => V;
   }
@@ -255,10 +256,20 @@ export function stringOf(
     if (lane === 'string') return v;
     if (
       (lane === 'integer' || lane === 'real') &&
-      (isSubtype(x.type.type, 'integer') || cx.isInput(v) || cx.bigint)
+      (isSubtype(x.type.type, 'integer') ||
+        cx.isInput(v) ||
+        cx.bigint ||
+        cx.integerField(v))
     )
       return cx.apply('text.num', [v]);
     if (lane === 'integer') {
+      // Map reads one element at a time from a declared integer list.
+      const op = cx.b.defs.get(v);
+      if (op?.op === 'elem') {
+        const source = cx.b.defs.get(op.args[0]);
+        if (source?.op === 'variant.field' || source?.op === 'variant.value')
+          return cx.apply('text.num', [v]);
+      }
       if (scaledPart(v, cx.b, cx.frames)) return cx.apply('text.num', [v]);
       const bit = binaryDigit(x, v, cx);
       if (bit !== undefined) return cx.apply('text.num', [bit]);

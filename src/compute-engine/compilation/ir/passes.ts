@@ -808,7 +808,11 @@ const fold = (
       i.k === 'op' &&
       (fx.speculatable(i) || failing) &&
       i.args.every((a) => constants.has(a)) &&
-      (!failing || cheaply(i.op, i.args.map((a) => constants.get(a)!)))
+      (!failing ||
+        cheaply(
+          i.op,
+          i.args.map((a) => constants.get(a)!)
+        ))
     ) {
       const args = i.args.map((a) => constants.get(a)!);
       const value =
@@ -2989,10 +2993,7 @@ const forward = (
     // A body that can fail, with no effect (`failing`, above).
     const failable = failing === true && !staticOnly;
     if (
-      !forwardable(
-        (x) => safe(x) || (failable && fx.of(x) !== 'effectful'),
-        i
-      )
+      !forwardable((x) => safe(x) || (failable && fx.of(x) !== 'effectful'), i)
     )
       continue;
     const fails = failable && !forwardable(safe, i);
@@ -3527,8 +3528,7 @@ const filters = (
       x.regions.length !== 1 ||
       body.params.length !== 1 ||
       body.yields.length !== 2 ||
-      (!whole &&
-        !(failing && body.body.every((y) => fx.of(y) !== 'effectful')))
+      (!whole && !(failing && body.body.every((y) => fx.of(y) !== 'effectful')))
     )
       continue;
     const [count, list] = x.outs;

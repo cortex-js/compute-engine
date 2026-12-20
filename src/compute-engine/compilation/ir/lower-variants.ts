@@ -17,9 +17,50 @@ import {
   type FieldType,
   type IRType,
   type Variant,
+  type VariantListPlan,
   type V,
 } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
+
+/** The parameter of an append helper can name a recursive sum with
+ *  constructors the program never uses. In a closed program every value
+ *  comes from a constructor in the IR. Keep only those layouts. */
+export function variantListPlans(
+  cx: Lowering,
+  sums: ReadonlyMap<string, TypeReference>,
+  types: readonly IRType[],
+  closed: boolean
+): VariantListPlan[] {
+  if (!sums.size) return [];
+  if (!closed) decline(cx.root, 'a sum list append with external inputs');
+  const layouts = new Map<
+    string,
+    Map<string, NonNullable<Variant['layout']>>
+  >();
+  for (const { variant } of types) {
+    if (!variant?.layout || !sums.has(variant.owner)) continue;
+    if (!layouts.has(variant.owner)) layouts.set(variant.owner, new Map());
+    layouts.get(variant.owner)!.set(variant.tags[0], variant.layout);
+  }
+  return [...sums].map(([owner, sum]) => {
+    const cases = layouts.get(owner);
+    if (!cases) decline(cx.root, 'a sum list without known constructors');
+    const constructors = [...cases].map(([tag, layout]) => {
+      const record = variantOfSum(sum, tag);
+      const info = record && sumVariantInfo(cx.root.engine, record);
+      const key = layout.kind === 'tagged' ? tag : info?.bucket;
+      if (!record || !key || !layout.operands.every(boxablePayload))
+        decline(cx.root, 'a sum list with an unsupported payload');
+      return { record, layout, key };
+    });
+    return { owner, constructors };
+  });
+}
+
+function boxablePayload(t: FieldType): boolean {
+  if (t.shape.length) return t.shape.length === 1 && t.lane === 'integer';
+  return ['integer', 'real', 'string', 'boolean'].includes(t.lane);
+}
 
 function family(ce: IComputeEngine, ref: TypeReference) {
   const d = declarationOf(ref);
@@ -261,4 +302,48 @@ export function constructVariant(cx: Lowering, e: Fn): number | undefined {
       layout: { kind: layout.kind, keys: layout.keys, operands },
     },
   });
+}
+
+/** Compare a tagged sum value with a constructor whose only field is
+ *  an empty list, as in an AST's block([]). Only read the length in
+ *  the branch where the tag proves the field exists. */
+export function equalsEmptyVariant(
+  cx: Lowering,
+  node: Expression,
+  x: V,
+  y: V
+): V | undefined {
+  const { b } = cx;
+  const a = cx.type(x);
+  const c = cx.type(y).variant!;
+  const layout = c.layout;
+  const ctor = b.producers.get(y);
+  if (
+    a.shape.length ||
+    a.mayMiss ||
+    cx.type(y).shape.length ||
+    a.variant!.owner !== c.owner ||
+    c.args.length ||
+    a.variant!.args.length ||
+    layout?.kind !== 'tagged' ||
+    layout.operands.length !== 1 ||
+    layout.operands[0].shape.length !== 1 ||
+    ctor?.k !== 'list' ||
+    ctor.args.length !== 1
+  )
+    return undefined;
+  const list = b.producers.get(ctor.args[0]);
+  if (list?.k !== 'list' || list.args.length) return undefined;
+  const tag = b.constant(c.tags[0], 'string');
+  return cx.branch(
+    node,
+    b.op('variant.tag', [x, tag], scalarType('boolean')),
+    () => {
+      const key = b.constant(layout.keys[0], 'string');
+      const n = b.op('variant.length', [x, tag, key], scalarType('integer'));
+      return cx.apply(node, 'Equal', [n, b.constant(0, 'integer')]);
+    },
+    () => b.constant(false, 'boolean'),
+    true
+  );
 }

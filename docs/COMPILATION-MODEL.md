@@ -3400,6 +3400,13 @@ integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
 
+JavaScript can format an integer captured by a constructor pattern
+and the elements of a captured `list<integer>`. In a program without
+entry parameters or host calls, it can also format a captured
+`number` when every construction of that field supplies an integer
+literal. A second call with a fraction rules out this proof, even if
+the first call has already been lowered.
+
 JavaScript recognizes the integer digit in `String(Floor(m / 2^k) % 2)`
 for integer `m` and `k` even when the remainder has type `real | nan`.
 A right shift preserves the sign for large positions where the power of
@@ -5619,7 +5626,9 @@ These decline:
 - `IsMissing`, `Coalesce` and `AssertPresent` of a record in a program that
   reads an element of a list of records at an index that can be out of
   range (`isMissing(figs(n)[i])`): out of range the interpreter's value is
-  `Missing`, and compiled code does not read a record as absent. The value
+  `Missing`, and compiled code does not recognize that list element as
+  absent. A direct dictionary lookup has its own absence marker and can
+  still be tested in such a program. The value
   of such an element that no discharge reads is unspecified;
 - a list of lists of records (`[figs(k) for k in 1..n]`), and a list of
   records given to a function of the host other than a literal list (the interpreter can hold
@@ -6693,6 +6702,18 @@ flat lists of these. A scalar string captured by a constructor pattern
 supports `Length`, `At`, `StartsWith` and `EndsWith` even when the symbol's
 provisional type still allows a collection.
 
+A recursive printer can use `stringJoin(map(show, args), ", ")` when
+lowering the map proves a flat list of strings. A tagged constructor
+can hold a list of strings built by the program. A list of strings
+projected from a tagged value follows the input rules. A join conditions
+each element, while returning the raw list directly declines.
+
+JavaScript can compare a value of a non-generic tagged sum with a
+constructor whose only argument is an empty list, as in `e == block([])`.
+It checks the tag before reading the length. A different constructor
+with an empty list compares unequal. This does not establish equality
+of two arbitrary values of the sum.
+
 A real value can initialize a `number` field, but projecting an arbitrary
 `number` field as a real declines because the host could supply a complex
 number. A pattern in a program with
@@ -6733,6 +6754,16 @@ requires a numeric literal with zero imaginary part and throws a
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
 
+On a live object, a field declared as a named, non-generic object
+provides the same reference to a local or helper. Each read follows
+the current reference. The runtime checks the child's scoped type before
+exposing its fields, since a constructor can admit an incompatible
+reference through a list (CE-3606). A mismatch throws a `TypeError`.
+An assignment statement may replace the child with a present object
+of the same declared type. A saved alias still points to the old child.
+A possibly absent reference, such as an unchecked list lookup, cannot
+replace the child. Returning the child from the entry still declines.
+
 On a live object, JavaScript can read the length of a `list<integer>` or
 a list of named, non-generic objects with no stated length. A scalar integer
 index into the latter returns the original object for field access and
@@ -6744,15 +6775,38 @@ an incompatible element (CE-3606). A mismatch throws a `TypeError` before
 a write can reach the wrong object. Returning the object or list from the
 entry, or replacing a list of objects, still declines.
 
+For an unsized list of a named, non-generic declared sum, JavaScript
+can read the length and append one value in a statement such as
+`c.consts = [...c.consts, o]`. Both lists and the value must use the
+same scoped sum. The append captures the source list before evaluating
+the new element, restores its constructor in the declaring scope and
+uses the interpreter's snapshot budget for the join.
+
+An append requires a program without entry parameters or host calls.
+A helper parameter can name the whole sum, so the compiler checks every
+constructor of that sum built in the program. Unused alternatives impose
+no payload requirements. A constructor can be fieldless or carry
+integers, reals, booleans, strings or flat integer lists. A nested sum
+payload such as `branch(leaf(1), leaf(2))` declines. Indexing the list
+of sums and returning it to the host still decline.
+
 For an unsized `list<integer>` field, JavaScript accepts a replacement in
 statement position from another such field or from an expression that
 compiles to a flat integer list, including `[]`. In
 `s.ins = [...s.ins, ...make(op, operands)]` it captures the previous list
 before calling `make`. The two-part join keeps the existing elements boxed.
 A non-integer or non-finite machine value in the new elements throws
-before the store. Earlier snapshots keep their
-contents. General reads of the integer list for indexing or slicing
-still decline.
+before the store. Earlier snapshots keep their contents.
+
+An integer list field supports a scalar integer index, a flat list of
+integer positions, bracket spans, `Take`, `Drop`, `Rest`, `Most` and
+`Reverse`. The read captures the field before evaluating the index or
+bounds. Negative scalar indexes count from the end. Zero, out-of-range
+positions and absent cells give `NaN` for the missing-value operations.
+Slices read the selected cells through the engine list, including when
+a previous interpreter call left a view in the field. A bracket span
+consumed directly by `Sum` uses one loop. Returning the field itself to
+the host still declines.
 
 A direct object argument can also hold real vectors and matrices with
 fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.
@@ -6769,7 +6823,7 @@ A direct object argument can have additional fields. The compiler
 declines if the call accesses an unsupported field. A constructor
 still needs proof for every field. A named function can receive a
 boxed character at an unannotated parameter used only in string
-interpolation or keys of integer dictionary fields. Passing the character
+interpolation or keys of supported dictionary fields. Passing the character
 on to a host function still declines to preserve its type.
 A string or character key can read a direct argument's
 `dictionary<integer>` field. The dictionary is read
@@ -6788,6 +6842,17 @@ the new field and aliases of the original dictionary keep its entries.
 Deleting an absent key leaves the dictionary unchanged. An invalid
 replacement such as an empty key throws before the store. Returning a
 dictionary or assigning a dictionary directly still declines.
+
+A dictionary field can also hold a named, non-generic tuple with
+named fields of type `string` or `integer` and at least one string.
+For Monkey's `store: dictionary<sym>`, a lookup such as `t.store[name]`
+returns the symbol or JavaScript `undefined` for a missing entry.
+`IsMissing`, `Coalesce` and `AssertPresent` recognize that marker.
+The read checks the constructor's scoped identity and each field.
+`ReplaceAt` and `DeleteAt` follow the same copy and evaluation order
+as integer dictionaries. Both dictionaries must have the same value
+type. The compiler uses the declaration even for an empty table.
+`dictionary<any>` and all-numeric tuple entries still decline.
 
 A statement can append one string to a `list<string>` field of a direct
 argument with `t.errors = [...t.errors, msg]`. It reads the list before

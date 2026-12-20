@@ -52,7 +52,7 @@ export type Lane =
   | 'stringList'
   | 'boxedList'
   | 'characterList'
-  | 'integerDictionary'
+  | 'boxedDictionary'
   // Immutable values that the program moves without inspecting their
   // representation. The CE alias identifies the elements of the stack.
   | 'held'
@@ -245,6 +245,8 @@ export type IRType = {
     readonly key: string;
     readonly names: readonly string[];
     readonly fields: readonly IRType[];
+    /** Direct object fields, expanded one level at each read. */
+    readonly children?: ReadonlyMap<string, TypeReference>;
   };
   /** A value of the engine that the code does not hold (lane `nothing`,
    *  shape `[]`; CE-1911): the index of a function expression in the
@@ -651,6 +653,10 @@ export type ArrayUse = {
   readonly makers: readonly ArrayMaker[];
   /** Local objects share the same engine and callback restrictions. */
   readonly objects?: readonly ObjectMaker[];
+  /** Pinned value layouts of dictionaries of named tuples. */
+  readonly dictionaryRecords?: readonly IRType[];
+  /** How to restore the declared constructors before a list field store. */
+  readonly variantLists?: readonly VariantListPlan[];
   /** Engine objects supplied directly as operands. Only the reference
    *  and its pinned layout are fixed across calls. */
   readonly objectRefs?: readonly {
@@ -659,6 +665,16 @@ export type ArrayUse = {
   }[];
   readonly stores: boolean;
   readonly cellAccess: boolean;
+};
+
+export type VariantListPlan = {
+  readonly owner: string;
+  readonly constructors: readonly {
+    readonly record: TypeReference;
+    readonly layout: NonNullable<Variant['layout']>;
+    /** Constructor name when tagged, JavaScript representation otherwise. */
+    readonly key: string;
+  }[];
 };
 
 export type ObjectMaker = {

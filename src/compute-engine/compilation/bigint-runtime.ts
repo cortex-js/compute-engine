@@ -869,7 +869,10 @@ export const BIGINT_HELPERS = {
  *   `blist`, which can also run for a very long time (a factorization).
  */
 export const HELPER_FAILURES: Readonly<
-  Record<Exclude<keyof typeof BIGINT_HELPERS, 'NonFiniteValue'>, boolean | number>
+  Record<
+    Exclude<keyof typeof BIGINT_HELPERS, 'NonFiniteValue'>,
+    boolean | number
+  >
 > = {
   bfloorDiv: 1,
   bexactDiv: true,

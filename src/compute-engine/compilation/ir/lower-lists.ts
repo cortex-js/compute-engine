@@ -2520,10 +2520,7 @@ export function listLowering(
     const at = (k: V, f: () => V): V =>
       cx.withFrame(true, (frame) => {
         sources.forEach((s, j) => {
-          const q =
-            sources.length === 1
-              ? k
-              : floorDiv(e, k, strides[j]);
+          const q = sources.length === 1 ? k : floorDiv(e, k, strides[j]);
           const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
           column = s.at(i);
           const [first, second] = binders[j];
@@ -5940,14 +5937,16 @@ export function listLowering(
     const effects = b.changes();
     // A slice moves whole elements. A count reads only the length.
     const lengthOnly = h === 'Count' || h === 'IsEmpty';
-    const s = source(
-      lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]
-    );
+    const field = SLICES.has(h) ? cx.integerSource(e) : undefined;
+    const s =
+      field ??
+      source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
     const n = s.length;
     if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);
     // The interpreter's list is lazy: it reads the elements kept only.
-    if (b.changes() > effects) decline(e, `${h} of a list with an effect`);
+    if (!field && b.changes() > effects)
+      decline(e, `${h} of a list with an effect`);
     const [zero, one] = [integer(0), integer(1)];
     if (h === 'Rest' || h === 'Most') {
       const length = int(e, 'Max', int(e, 'Subtract', n, one), zero);

@@ -39,7 +39,11 @@
  * call.
  */
 
-import { constructVariant, variantType } from './lower-variants.js';
+import {
+  constructVariant,
+  equalsEmptyVariant,
+  variantType,
+} from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import { localProof, loweredTypeOf } from './declared-type.js';
@@ -1636,8 +1640,10 @@ function lowerOnce(
       return true;
     if (!isSymbol(x)) return false;
     const v = bound(x.symbol);
-    return v !== undefined &&
-      (b.defs.get(v)?.op === 'sum.take.string' || variantString(cx, v));
+    return (
+      v !== undefined &&
+      (b.defs.get(v)?.op === 'sum.take.string' || variantString(cx, v))
+    );
   };
 
   const savedReads = (e: Expression): SavedValue['reads'] =>
@@ -2339,7 +2345,8 @@ function lowerOnce(
     ]);
   };
 
-  /** `Equal(x, y)` of two booleans, and of two lists or two tuples of real
+  /** `Equal(x, y)` of a variant against an empty constructor, of two
+   *  booleans, and of two lists or two tuples of real
    *  numbers, which the row of `Equal` does not compare; `undefined` for
    *  any other pair, which `apply()` gives to the row or declines.
    *
@@ -2358,6 +2365,10 @@ function lowerOnce(
    *  heads compares them (`colors.equal()`). */
   const equality = (node: Expression, x: V, y: V): V | undefined => {
     const [s, t] = [type(x), type(y)];
+    if (s.variant && t.variant)
+      return (
+        equalsEmptyVariant(cx, node, x, y) ?? equalsEmptyVariant(cx, node, y, x)
+      );
     // Two colours: the same colour within 1e-6 (`colors.equal()`).
     if (
       s.lane === 'color' &&
@@ -2604,8 +2615,8 @@ function lowerOnce(
    *  a record, of this lowering (`absent()`). */
   let recordAt: Expression | undefined;
   let recordDischarge: Expression | undefined;
-  /** A record is not absent in compiled code: out of range, `At` of a list
-   *  of records gives a value that no discharge reads as absent. So a
+  /** Out of range, `At` of a list of records gives a value that no
+   *  discharge reads as absent. Except for a known dictionary lookup, a
    *  lowering with both an `At` of a list of records whose index is not
    *  proven in range and a discharge of a record declines (README,
    *  "Records"), checked as each is lowered, before the passes fold a read
@@ -2648,10 +2659,7 @@ function lowerOnce(
     const update = b.producers.get(next);
     if (update?.k !== 'if') return false;
     const k = update.outs.indexOf(next);
-    if (
-      update.then.yields[k] !== x ||
-      incremented(update.else.yields[k]) !== x
-    )
+    if (update.then.yields[k] !== x || incremented(update.else.yields[k]) !== x)
       return false;
     const test = testOnPass(update.cond);
     if (test === undefined) return false;
@@ -3794,7 +3802,10 @@ function lowerOnce(
       }
       if (javascript) {
         const variant = constructVariant(cx, e);
-        if (variant !== undefined) return variant;
+        if (variant !== undefined) {
+          matches.noteConstructor(e);
+          return variant;
+        }
       }
       // A named tuple constructor supplies each field's expected type.
       if (d !== undefined && recordConstructor(e) !== undefined)
@@ -3815,6 +3826,26 @@ function lowerOnce(
     // the kind, before a closed node is evaluated.
     if (interval && isEnclosureCollection(e.type.type)) decline(e, COLLECTION);
     if (interval && isEnclosureNode(e)) return enclosures(e);
+    // The element type of a recursive Map may be unknown until the
+    // callback has been lowered. Require a flat list of text then.
+    if (
+      javascript &&
+      e.operator === 'StringJoin' &&
+      (e.nops === 1 || e.nops === 2) &&
+      isFunction(e.op1, 'Map') &&
+      isLibrary(e.op1) &&
+      !isSubtype(e.op1.type.type, 'list<string | character>')
+    ) {
+      const args = e.ops.map((x) => value(x)!);
+      const list = type(args[0]);
+      if (
+        list.lane !== 'string' ||
+        list.shape.length !== 1 ||
+        tuples.has(args[0])
+      )
+        decline(e, '`StringJoin` of an operand that is not a list of strings');
+      return apply(e, rowOfHead(rows, 'StringJoin', e.nops)!, args);
+    }
     checkTextDomains(e);
     checkIntegerDomains(e);
     const closed = closedValue(e);
@@ -4276,6 +4307,7 @@ function lowerOnce(
           b,
           numbers: javascript || bigint,
           bigint,
+          integerField: (v) => matches.integerField(v, e),
           value: (x) => value(x)!,
           lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),
           // A parameter of the entry that the host gives (a declared input,
@@ -4978,6 +5010,19 @@ function lowerOnce(
         .some((l) => isFunction(l, 'Limits') && facts(l).writes.size > 0)
     )
       decline(e, `a bound of \`${e.operator}\` that assigns a name outside it`);
+    if (
+      e.operator === 'Sum' &&
+      e.nops === 1 &&
+      isFunction(e.op1, 'At') &&
+      e.op1.nops === 2 &&
+      isLibrary(e.op1) &&
+      isFunction(e.op1.op2, '_IndexSpan') &&
+      e.op1.op2.nops === 3 &&
+      isLibrary(e.op1.op2)
+    ) {
+      const source = integerSpan(e.op1, e.op1.op2);
+      if (source) return lists.reduceItems(e, r, [source]);
+    }
     if (reduction !== undefined) return lists.reduction(e, r);
     // Of a list of booleans, every operand is lowered and the operation
     // threads (`apply()`), as the interpreter's; an effect declines.
@@ -5344,6 +5389,16 @@ function lowerOnce(
     };
   };
 
+  // Both a materialized span and an immediate reduction walk the
+  // captured field at the one-based positions supplied by spanWalk.
+  const integerSpan = (e: Fn, span: Fn): Source | undefined => {
+    if (e.nops !== 2) return undefined;
+    const field = objects.integerSource(e);
+    if (!field) return undefined;
+    const walk = spanWalk(e, span, field.length);
+    return { length: walk.length, at: (k) => field.read(walk.at(k)) };
+  };
+
   const spanRead = (e: Fn, span: Fn): V => {
     const before = b.changes();
     const base = e.ops[0];
@@ -5462,8 +5517,12 @@ function lowerOnce(
       isFunction(span, '_IndexSpan') &&
       span.nops === 3 &&
       isLibrary(span)
-    )
-      return spanRead(e, span);
+    ) {
+      const source = integerSpan(e, span);
+      return source
+        ? lists.over(e, source, '', (x) => x, false, e)
+        : spanRead(e, span);
+    }
     // Two scalar indices read a cell even when the rows differ in
     // length. A collection index selects several elements instead.
     if (javascript && e.nops === 3) {
@@ -5519,7 +5578,7 @@ function lowerOnce(
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
     if (recordsHeld && membershipStage(e.op2))
       return lists.membership(e, e.op1, e.op2);
-    const lookupField = objects.lookup(e);
+    const lookupField = objects.lookup(e, lists);
     if (lookupField !== undefined) return lookupField;
     const cell = arrays.rowCell(e);
     if (cell !== undefined) return cell;
@@ -8022,7 +8081,11 @@ function lowerOnce(
       )
         t = r.elements;
     }
-    if (bigint) t = integerRead(t, positional ? isUntyped(t) : def?.inferredType !== false);
+    if (bigint)
+      t = integerRead(
+        t,
+        positional ? isUntyped(t) : def?.inferredType !== false
+      );
     if (!positional) {
       note(name, t, def);
       given(name, t);
@@ -9537,6 +9600,10 @@ function lowerOnce(
     const t = type(v);
     const scalarSum = t.lane === 'sum' && t.shape.length === 0;
     if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
+    // This producer always uses undefined for a miss, even in programs
+    // that also index an unrelated list of records.
+    if (b.defs.get(v)?.op === 'dict.record')
+      return b.op('record.absent', [v], scalarType('boolean'));
     if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
       recordDischarge ??= node;
       absentRecord();
@@ -9582,10 +9649,14 @@ function lowerOnce(
         typeof ot === 'object' && ot.kind === 'tuple'
           ? ot.elements.map((x) => x.type)
           : [ot];
-      // A string key in a dictionary of integers returns an integer or
-      // the absence marker, even if At has the static type number.
+      // An integer lookup returns an integer or the absence marker,
+      // even if At has the static type number.
       const source = b.defs.get(v)?.op;
-      if (source === 'dict.integer' || source === 'lookup.integer')
+      if (
+        source === 'dict.integer' ||
+        source === 'lookup.integer' ||
+        source === 'integers.at'
+      )
         return nan(v);
       if (kinds.some((k) => typesOverlap(k, 'imaginary')))
         decline(
@@ -9643,6 +9714,15 @@ function lowerOnce(
       };
       return check(0);
     }
+    // A lookup in a dictionary of named tuples returns undefined on a
+    // miss. Test the value even after passage through a local or a call.
+    if (
+      options.javascript &&
+      isRecord(t) &&
+      t.nominal &&
+      t.fields?.some((f) => f.lane === 'string')
+    )
+      return b.op('record.absent', [v], scalarType('boolean'));
     if (t.object && t.mayMiss)
       return b.op('obj.absent', [v], scalarType('boolean'));
     if (t.variant && !t.shape.length)
@@ -9837,7 +9917,10 @@ function lowerOnce(
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
     if (
-      (t.variant || t.lane === 'sum' || t.lane === 'held') &&
+      (t.variant ||
+        t.lane === 'sum' ||
+        t.lane === 'held' ||
+        b.defs.get(m)?.op === 'record.absent') &&
       t.shape.length === 0
     )
       return b.op('sum.present', [m, v], presentSum(t));
@@ -11918,6 +12001,7 @@ function lowerOnce(
     moved,
     initializer,
     listOperand,
+    integerSource: (e) => objects.integerSource(e),
     passed,
     scalar,
     wholeRows,
@@ -12154,7 +12238,8 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
-    matches.checkFields(entryOf(p).body.params.length === 0 && !hosts.length);
+    const closed = entryOf(p).body.params.length === 0 && !hosts.length;
+    matches.checkFields(closed);
     checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);
@@ -12207,7 +12292,7 @@ function lowerOnce(
         parallel,
         `a ${parallelKind} in a program that gives the host a function literal that reads \`${recordSlots[0].name}\`, a local of the compiled code (the record of compiled code)`
       );
-    objects.check(p, assigns.length);
+    objects.check(p, assigns.length, closed);
     const used = arrays.use();
     if (used !== undefined) {
       // An array is a reference of the engine, which a pool loop and the

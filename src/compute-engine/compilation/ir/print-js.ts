@@ -443,6 +443,8 @@ export const JS: Syntax = deepFreeze({
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
     'obj.boxedList': '$0._field($1)',
+    'obj.child': '_SYS.arrays.checkedObject($0._field($1), $2)',
+    'obj.store.child': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.at': '_SYS.arrays.objectAt($0, $1, $2)',
     'obj.length': 'Number($0.count)',
     'obj.absent': '($0 === undefined)',
@@ -453,15 +455,20 @@ export const JS: Syntax = deepFreeze({
     'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
     'chars.at': '_SYS.arrays.characterAt($0, $1)',
     'obj.stringList': '$0._field($1)',
+    'integers.at': '_SYS.arrays.integerAt($0, $1)',
     'integers.box': '_SYS.arrays.integerList($0)',
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
-    'obj.integerDictionary': '$0._field($1)',
+    'obj.boxedDictionary': '$0._field($1)',
     'dict.delete': '_SYS.arrays.editDictionary($0, $1, null)',
     'dict.replace': '_SYS.arrays.editDictionary($0, $1, $2)',
-    'obj.store.integerDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.store.boxedDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'record.absent': '($0 === undefined)',
+    'dict.record': '_SYS.arrays.lookupRecord($0, $1, $2)',
+    'dict.put': '_SYS.arrays.editDictionary($0, $1, $3, $2)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
     'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
@@ -1368,7 +1375,10 @@ export function bigintRows(
 
 /** The function of the spelling of each operation that `bigintFold()`
  *  computes, by its name. */
-const BIGINT_FOLDS = new Map<string, ((...args: unknown[]) => unknown) | null>();
+const BIGINT_FOLDS = new Map<
+  string,
+  ((...args: unknown[]) => unknown) | null
+>();
 
 /**
  * The value of the operation `op` of the bigint mode on the constants
@@ -1471,10 +1481,29 @@ export function runtimeOf(
   const recorded = record === undefined ? undefined : recordRuntime(ce, record);
   if (recorded !== undefined)
     Object.defineProperty(sys, 'slots', { value: recorded.slots });
+  // CE-3606: a constructor can admit an incompatible reference through
+  // a list. Never allow writes through another scoped type's layout.
+  const checkedObject = (x: Expression | undefined, key: string) => {
+    if (isObject(x)) {
+      const t = x.type.type;
+      if (
+        typeof t === 'object' &&
+        t.kind === 'reference' &&
+        recordKey(t) === key
+      )
+        return x;
+    }
+    throw new TypeError('Expected an object of type ' + keyName(key) + '.');
+  };
   const appendList = (prefix: Expression, extra: Expression) => {
     const parts = [prefix, extra];
     return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
   };
+  const dictionaryRecords = new Map<string, FieldType>();
+  for (const t of arrays?.dictionaryRecords ?? []) {
+    pinNominals(ce, t);
+    dictionaryRecords.set(t.nominal!, t);
+  }
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -1537,21 +1566,12 @@ export function runtimeOf(
               }
           ) ?? []
         ),
+        checkedObject,
         objectAt(xs: Expression, i: number, key: string) {
           const x = xs.at(i);
-          // CE-3606: a constructor can admit a different object into this
-          // list. Its fields cannot be written under the declared layout.
-          if (isObject(x)) {
-            const t = x.type.type;
-            if (
-              typeof t === 'object' &&
-              t.kind === 'reference' &&
-              recordKey(t) === key
-            )
-              return x;
-          }
-          if (x === undefined || isMissingValue(x)) return undefined;
-          throw new TypeError('Expected an object of type ' + keyName(key) + '.');
+          return x === undefined || isMissingValue(x)
+            ? undefined
+            : checkedObject(x, key);
         },
         characterList(x: Expression) {
           if (!isFunction(x, 'List')) throw new TypeError('Expected a list.');
@@ -1570,6 +1590,32 @@ export function runtimeOf(
           if (!isCharacter(x)) throw new TypeError('Expected a character.');
           return x.string;
         },
+        lookupRecord(d: Expression, key: string, owner: string) {
+          if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
+          const x = d.get(key);
+          if (x === undefined || isMissingValue(x)) return undefined;
+          const t = dictionaryRecords.get(owner)!;
+          const ref = x.type.type;
+          if (
+            !isFunction(x) ||
+            typeof ref !== 'object' ||
+            ref.kind !== 'reference' ||
+            recordKey(ref) !== owner ||
+            x.operator !== keyName(owner) ||
+            x.nops !== t.fields!.length
+          )
+            throw new TypeError('Expected a value of ' + keyName(owner));
+          return Object.fromEntries(
+            x.ops.map((op, i) => {
+              const lane = t.fields![i].lane;
+              const name = t.names![i];
+              if (lane === 'string' && isString(op)) return [name, op.string];
+              if (lane === 'integer' && isNumber(op) && op.isInteger)
+                return [name, op.re];
+              throw new TypeError('Expected ' + lane + ' in ' + name);
+            })
+          );
+        },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
           const x = d.get(key);
@@ -1578,30 +1624,52 @@ export function runtimeOf(
             throw new TypeError('Expected an integer.');
           return x.re;
         },
+        integerAt(xs: Expression, i: number) {
+          const x = xs.at(i);
+          if (x === undefined || isMissingValue(x)) return NaN;
+          if (!isNumber(x) || !x.isInteger)
+            throw new TypeError('Expected an integer.');
+          return x.re;
+        },
         integerList(values: ArrayLike<number>, prefix?: Expression) {
           const items = Array.from(values, (n) => {
-            if (!Number.isInteger(n)) throw new TypeError('Expected an integer.');
+            if (!Number.isInteger(n))
+              throw new TypeError('Expected an integer.');
             return ce.number(n);
           });
           const extra = ce.function('List', items);
           return prefix === undefined ? extra : appendList(prefix, extra);
         },
+        appendVariant: variantAppender(ce, arrays.variantLists, appendList),
         appendString(xs: Expression, item: string) {
           if (typeof item !== 'string')
             throw new TypeError('Expected a string.');
           const extra = ce.function('List', [ce.string(item)]);
           return appendList(xs, extra);
         },
-        editDictionary(d: Expression, key: string, value: number | null) {
+        editDictionary(
+          d: Expression,
+          key: string,
+          value: unknown,
+          owner?: string
+        ) {
           if (!isDictionary(d) || typeof key !== 'string')
             throw new TypeError('Expected a dictionary and string key.');
-          if (value !== null && !Number.isInteger(value))
-            throw new TypeError('Expected an integer.');
+          let item: Expression | undefined;
+          if (owner !== undefined) {
+            const t = dictionaryRecords.get(owner)!;
+            item = boxValue(ce, t, undefined, value);
+            if (!item.isValid) throw new TypeError('Invalid dictionary entry.');
+          } else if (value !== null) {
+            if (typeof value !== 'number' || !Number.isInteger(value))
+              throw new TypeError('Expected an integer.');
+            item = ce.number(value);
+          }
           const k = ce.string(key);
           const result =
-            value === null
+            item === undefined
               ? deleteDictionaryKey(ce, d, k)
-              : writeDictionaryKey(ce, d, k, ce.number(value));
+              : writeDictionaryKey(ce, d, k, item);
           // An invalid key must not replace the field with an error.
           if (!result || !isDictionary(result))
             throw new TypeError(result?.toString() ?? 'Expected a dictionary.');
@@ -1622,9 +1690,13 @@ export function runtimeOf(
         },
         storeListField(o: ObjectInterface, name: string, x: unknown) {
           const box = (v: unknown): Expression => {
-            if (typeof v === 'number' && Number.isFinite(v)) return ce.number(v);
+            if (typeof v === 'number' && Number.isFinite(v))
+              return ce.number(v);
             if (Array.isArray(v) || ArrayBuffer.isView(v))
-              return ce.function('List', Array.from(v as ArrayLike<unknown>, box));
+              return ce.function(
+                'List',
+                Array.from(v as ArrayLike<unknown>, box)
+              );
             throw new TypeError('Expected a finite real.');
           };
           // Finish boxing every row before publishing the new field.
@@ -2238,6 +2310,52 @@ function applyConstructor(
   return ce._inScope(scope as typeof ce.context.lexicalScope, () =>
     ce.function(name, ops)
   );
+}
+
+/** Restore the constructor in its declaring scope. Tagged and erased
+ *  representations use the same layout as the JavaScript printer. */
+function variantAppender(
+  ce: ComputeEngine,
+  plans: ArrayUse['variantLists'],
+  append: (xs: Expression, extra: Expression) => Expression
+) {
+  type Boxer = (item: unknown) => Expression;
+  const families = new Map<string, Map<string, Boxer>>();
+  for (const { owner, constructors } of plans ?? []) {
+    const cases = new Map<string, Boxer>();
+    families.set(owner, cases);
+    for (const { record, layout, key } of constructors) {
+      const pinned = { record, scope: liveRecordScope(record) };
+      cases.set(key, (x) => {
+        const ops = layout.operands.map((t, k) => {
+          const field = layout.kind === 'tagged' ? layout.keys[k] : k;
+          const v =
+            layout.kind === 'value' ? x : (x as Record<string, unknown>)[field];
+          if (t.lane === 'integer') {
+            const valid = t.shape.length
+              ? (v as number[]).every(Number.isInteger)
+              : Number.isInteger(v);
+            if (!valid) throw new TypeError('Expected an integer.');
+          }
+          return boxValue(ce, t, undefined, v);
+        });
+        return applyConstructor(ce, recordKey(record), ops, pinned);
+      });
+    }
+  }
+  return (xs: Expression, item: unknown, owner: string) => {
+    let key: string;
+    if (item === null) key = 'null';
+    else if (Array.isArray(item) || ArrayBuffer.isView(item)) key = 'array';
+    else if (typeof item === 'object') key = (item as { _tag: string })._tag;
+    else key = typeof item;
+    const box = families.get(owner)?.get(key);
+    if (!box)
+      throw new TypeError('Expected a constructor of ' + keyName(owner));
+    const value = box(item);
+    if (!value.isValid) throw new TypeError('Invalid variant payload');
+    return append(xs, ce.function('List', [value]));
+  };
 }
 
 function boxValue(

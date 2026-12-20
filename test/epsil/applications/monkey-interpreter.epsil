@@ -740,7 +740,7 @@ function disassemble(ins: list<integer>) -> list<string> {
 
 type sym = tuple<name: string, scope: string, index: integer>
 type SymTab = object{
-  store: dictionary<any>,
+  store: dictionary<sym>,
   outer: list<SymTab>,
   numDefs: integer,
   free: list<sym>

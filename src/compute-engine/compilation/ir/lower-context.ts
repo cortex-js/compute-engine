@@ -845,6 +845,8 @@ export type Lowering = {
   initializer(x: Expression): Expression;
   /** Admit a flat list of sums as a container, never as a scalar. */
   listOperand(x: Expression): Expression;
+  /** An integer list field captured once for a slice. */
+  integerSource(e: Fn): Source | undefined;
   /** One-based At, including an absent result for index zero. */
   at(e: Expression, l: V, i: V): V;
   /** `x`, admitted as `moved()` does when the node being lowered is: its

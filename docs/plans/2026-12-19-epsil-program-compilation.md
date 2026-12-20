@@ -1,6 +1,6 @@
 # Compiling an Epsil program as one unit
 
-**Gate 1 prototype, 2026-12-19.** The agreed direction is machine arithmetic,
+**Private prototype through Gate 5, 2026-12-19.** The agreed direction is machine arithmetic,
 type erasure, one executable and explicit runtime services. The API, linking
 rules and rollout below are proposals. Existing entry points keep their
 contracts while we test the design.
@@ -326,9 +326,31 @@ new link and a previously linked run before output.
   A declaration-only cell returns `undefined` for `Nothing`.
 
 The cell experiment declines library-name shadowing, writes to constants,
-nested writes, function captures of host inputs or other functions,
+nested writes, function captures of host inputs,
 symbolic session values and general error handling. Module imports and
 publication into a live interpreter or Tycho remain outside the trial.
+
+### Gate 4 result
+
+The [application measurements](../epsil/whole-program-gate-4-2026-12-19.md)
+cover both private entries, the existing statement runner and two interpreter
+precisions. Neither private entry accepts an entire application yet. All 26
+programs maintain check state across function calls and return a string.
+
+A Tycho prelude calls a function that calls a later-defined helper. Cells
+now track those dependencies through all referenced definitions. Changing
+a helper invalidates linked callers before effects. A consumer declines if
+a helper is shadowed, replaced or omitted from the producer's exposed names.
+This also matters for helpers such as `check` calling `record` in finance
+and text processing. Those programs still require writes through captures,
+branching and collection operations.
+
+### Gate 5 result
+
+The [Tycho trial](../epsil/whole-program-gate-5-2026-12-19.md) compared two
+preludes and replayed four private notebook artifacts across precision
+changes. Publication order, limit diagnostics and exact fractions still
+differ. Keep the trial opt-in and retain the existing runners.
 
 ## Erasure and runtime services
 

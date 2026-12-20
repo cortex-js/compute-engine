@@ -193,6 +193,6 @@ export const TEXT_REGIONS_BIGINT: Record<string, RegionSpelling> = {
     ],
     close: () => [],
   }),
-  'text.split':helperList('tsplit', (n) => `BigInt(${n})`),
+  'text.split': helperList('tsplit', (n) => `BigInt(${n})`),
   'text.split.sep': helperList('tsplitsep', (n) => `BigInt(${n})`),
 };

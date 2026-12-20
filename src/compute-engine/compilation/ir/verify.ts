@@ -80,6 +80,16 @@ export function passChecksOn(): boolean {
   return passChecks;
 }
 
+function sumListOwner(t: IRType): string | undefined {
+  const sum = t.proven;
+  return t.lane === 'boxedList' &&
+    typeof sum === 'object' &&
+    sum.kind === 'reference' &&
+    sum._sumVariants
+    ? recordKey(sum)
+    : undefined;
+}
+
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const defined = new Set<V>();
   const constants = new Map<V, number>();
@@ -147,7 +157,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'stringList',
           'boxedList',
           'characterList',
-          'integerDictionary',
+          'boxedDictionary',
           'held',
           'variant',
           'sum',
@@ -290,18 +300,95 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'integers.at' && type(i.args[0]).proven !== 'integer')
+          fail('invalid integer list access');
         if (i.op === 'integers.box' || i.op === 'integers.append') {
           const values = type(i.args.at(-1)!);
           if (
-            values.lane !== 'integer' || values.shape.length !== 1 ||
-            values.mayMiss || values.opaque ||
-            type(i.out).lane !== 'boxedList' || type(i.out).shape.length ||
+            values.lane !== 'integer' ||
+            values.shape.length !== 1 ||
+            values.mayMiss ||
+            values.opaque ||
+            type(i.out).lane !== 'boxedList' ||
+            type(i.out).shape.length ||
             type(i.out).proven !== 'integer' ||
             (i.op === 'integers.append' &&
               (type(i.args[0]).lane !== 'boxedList' ||
                 type(i.args[0]).proven !== 'integer'))
           )
             fail('invalid integer list replacement');
+          return;
+        }
+        if (i.op === 'dict.record' || i.op === 'dict.put') {
+          const [dict, key, tag, item] = i.args;
+          const source = type(dict);
+          const ref = source.proven;
+          const owner = strings.get(tag);
+          const layout = p.arrays?.dictionaryRecords?.find(
+            (r) => r.nominal === owner
+          );
+          if (
+            source.lane !== 'boxedDictionary' ||
+            typeof ref !== 'object' ||
+            ref.kind !== 'reference' ||
+            recordKey(ref) !== owner ||
+            !equal(type(key), scalarType('string')) ||
+            !layout ||
+            (i.op === 'dict.record'
+              ? !equal(type(i.out), layout)
+              : !isSubType(type(item), layout) ||
+                !equal(source, type(i.out)) ||
+                ref !== type(i.out).proven)
+          )
+            fail('invalid dictionary record');
+          return;
+        }
+        if (
+          i.op === 'dict.integer' ||
+          i.op === 'dict.replace' ||
+          i.op === 'dict.delete'
+        ) {
+          const ref = type(i.args[0]).proven;
+          if (
+            (i.op !== 'dict.delete' && ref !== 'integer') ||
+            (i.op !== 'dict.integer' && type(i.out).proven !== ref)
+          )
+            fail('inconsistent dictionary value type');
+        }
+        if (i.op === 'variants.append') {
+          const source = type(i.args[0]);
+          const item = type(i.args[1]);
+          const owner = strings.get(i.args[2]);
+          if (
+            owner === undefined ||
+            sumListOwner(source) !== owner ||
+            sumListOwner(type(i.out)) !== owner ||
+            item.variant?.owner !== owner ||
+            item.shape.length ||
+            item.mayMiss ||
+            !p.arrays?.variantLists?.some((s) => s.owner === owner) ||
+            !equal(source, type(i.out))
+          )
+            fail('invalid sum list append');
+          return;
+        }
+        if (i.op === 'obj.child' || i.op === 'obj.store.child') {
+          const [parent, field, arg] = i.args;
+          const name = strings.get(field);
+          const child =
+            name === undefined
+              ? undefined
+              : type(parent).object?.children?.get(name);
+          const out = type(i.out);
+          if (
+            !child ||
+            out.object?.key !== recordKey(child) ||
+            out.mayMiss ||
+            (i.op === 'obj.child'
+              ? strings.get(arg) !== recordKey(child)
+              : type(arg).mayMiss || !equal(type(arg), out))
+          )
+            fail('invalid nested object field');
           return;
         }
         if (i.op === 'obj.at') {
@@ -347,13 +434,13 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           i.op === 'obj.stringList' ||
           i.op === 'obj.boxedList' ||
           i.op === 'obj.characterList' ||
-          i.op === 'obj.integerDictionary' ||
+          i.op === 'obj.boxedDictionary' ||
           i.op === 'obj.list' ||
           i.op === 'obj.store.list' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
           i.op === 'obj.real' ||
-          i.op === 'obj.store.integerDictionary' ||
+          i.op === 'obj.store.boxedDictionary' ||
           i.op === 'obj.store.array' ||
           i.op === 'obj.store.real' ||
           i.op === 'obj.store'
@@ -372,9 +459,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             (lane === 'list'
               ? field.lane !== 'real' || !field.shape.length
               : field.lane !== lane || field.shape.length > 0) ||
+            (lane === 'boxedDictionary' &&
+              (field.proven !== type(i.out).proven ||
+                (store && field.proven !== type(i.args[2]).proven))) ||
             (lane === 'boxedList' && field.proven !== type(i.out).proven) ||
-            (lane === 'boxedList' && store &&
-              (field.proven !== 'integer' || type(i.args[2]).proven !== 'integer')) ||
+            (lane === 'boxedList' &&
+              store &&
+              (type(i.args[2]).proven !== field.proven ||
+                (field.proven !== 'integer' &&
+                  sumListOwner(field) === undefined))) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )
@@ -603,13 +696,16 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const out = type(i.out);
           if (
             i.args.length !== 2 ||
-            (!out.variant && out.lane !== 'sum' && out.lane !== 'held') ||
+            (!out.variant &&
+              out.lane !== 'sum' &&
+              out.lane !== 'held' &&
+              !isRecord(out)) ||
             out.mayMiss ||
             out.shape.length !== 0 ||
             !equal(type(i.args[0]), scalarType('boolean')) ||
             !isSubType(type(i.args[1]), { ...out, mayMiss: true }, constant)
           )
-            fail('sum.present: expected a boolean and a scalar sum');
+            fail('sum.present: expected a boolean and a scalar value');
           return;
         }
         if (i.op.startsWith('sum.')) {

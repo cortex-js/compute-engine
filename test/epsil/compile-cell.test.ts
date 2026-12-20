@@ -259,3 +259,40 @@ describe('Cell invocation isolation', () => {
     expect(cell('f(3)', frame).link(frame).run().value).toBe(5);
   });
 });
+
+describe('Linked function dependencies', () => {
+  // Tycho tests/node/plot/prelude-runner.test.ts, forward declarations.
+  const prelude = 'let a1 = g(2)\nfunction g(n) { h(n) + 1 }\nfunction h(n) { n * 2 }';
+
+  test('a prelude can use a function before its helper is defined', () => {
+    const frame = new ProgramFrame();
+    const result = cell(prelude, frame).link(frame).run();
+    expect(result.writes).toEqual([{ name: 'a1', value: 5 }]);
+    const consumer = cell('print(7)\ng(a1)', frame);
+    const print = jest.fn();
+    const linked = consumer.link(frame, { print });
+    expect(linked.run().value).toBe(11);
+    cell('function h(n) { n * 3 }', frame).link(frame).run();
+    expect(() => linked.run()).toThrow(/stale/i);
+    expect(() => consumer.link(frame, { print })).toThrow(/stale/i);
+    expect(print.mock.calls).toEqual([[7]]);
+    expect(compileCell('g(2)', frame).kind).toBe('declined');
+  });
+
+  test('a shared helper keeps its original capture across cells', () => {
+    const frame = new ProgramFrame();
+    cell('let a = 2\nfunction double(n) { a * n }', frame).link(frame).run();
+    cell('function f(t) { double(t) + 1 }\nfunction g(t) { double(t) + 2 }', frame)
+      .link(frame).run();
+    const program = cell('let a = 100\nf(3) + g(4) + a', frame);
+    expect(program.link(frame.fork()).run().value).toBe(117);
+    expect(compileCell('let double = 99\nf(1)', frame).kind).toBe('declined');
+  });
+
+  test('the decline of a nonlocal write points to its target', () => {
+    const source = 'let passed = 0\nfunction check(n) { passed = n }\ncheck(1)';
+    const result = compileCell(source, new ProgramFrame());
+    if (result.kind !== 'declined') throw Error('Expected a decline');
+    expect(source.slice(...result.range)).toBe('passed');
+  });
+});

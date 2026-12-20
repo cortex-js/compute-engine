@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isObject } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 
@@ -201,4 +202,434 @@ test('a non-finite suffix cannot publish a partial list', () => {
   const code = compile(call, { fallback: false, constantFold: false });
   expect(() => code.run!({})).toThrow(/Expected an integer/);
   expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8]');
+});
+
+test.each([false, true])('Monkey addConst restores the payload, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const read = (s: string) => executeEpsil(ce, s).value;
+  const other = read('Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])');
+  const actual = () => read('c0.consts');
+  const before = actual();
+  for (const text of ['intV(7)', 'strV("abc")', 'compiledV([0, 2], 1, 1)']) {
+    const arg = read(text);
+    const call = ce.function('addConst', [value, arg]);
+    const code = compile(call, { fallback: false, constantFold });
+    for (let i = 0; i < 2; i++) {
+      const expected = ce.function('addConst', [other, arg]).evaluate();
+      expect(code.run!({})).toBe(expected.re);
+      expect(actual().at(-1)?.json).toEqual(arg.json);
+      expect(actual().at(-1)?.type.toString()).toBe(arg.type.toString());
+    }
+  }
+  expect(before.count).toBe(0);
+  expect(actual().count).toBe(6);
+});
+
+test.each(['num(integer)', 'num(v: integer)'])('restore each representation with %s', (num) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type item = ${num} | word(string) | flag(boolean) | blank | pair(integer, integer)
+    type Bag = object{items: list<item>}
+    function add(b: Bag, x: item) { b.items = [...b.items, x]; length(b.items) }
+    function many(b: Bag) {
+      add(b, num(3))
+      add(b, word("red"))
+      add(b, flag(true))
+      add(b, blank())
+      add(b, pair(2, 3))
+    }
+    let b = Bag(items: [])
+    b
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('many', [value]);
+  const code = compile(call, { fallback: false });
+  const expected = executeEpsil(ce, 'let ref = Bag(items: []); many(ref); ref.items').value;
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type item = num(s: string) | word(integer)');
+    expect(code.run!({})).toBe(5);
+  } finally {
+    ce.popScope();
+  }
+  expect(executeEpsil(ce, 'b.items').value.json).toEqual(expected.json);
+});
+
+test('decline a sum append with a nested payload before changing the field', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value } = executeEpsil(ce, `
+    type tree = leaf(integer) | branch(tree, tree)
+    type Forest = object{trees: list<tree>}
+    function grow(f: Forest) {
+      f.trees = [...f.trees, branch(leaf(1), leaf(2))]
+      length(f.trees)
+    }
+    let forest = Forest(trees: [])
+    forest
+  `);
+  expect(() => compile(ce.function('grow', [value]), { fallback: false }))
+    .toThrow(/unsupported payload/);
+  expect(executeEpsil(ce, 'forest.trees').value.count).toBe(0);
+});
+
+test('a sum append reads the old list first and validates before storing', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type entry = line(integer) | note(string)
+    type Log = object{entries: list<entry>}
+    function during(t: Log) -> entry {
+      t.entries = [...t.entries, note("inner")]
+      line(2)
+    }
+    function ordered(t: Log) {
+      t.entries = [...t.entries, during(t)]
+      length(t.entries)
+    }
+    function overflow(t: Log, n: integer) {
+      t.entries = [...t.entries, line(n ^ 400)]
+      length(t.entries)
+    }
+    let logbook = Log(entries: [line(1)])
+    logbook
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const options = { fallback: false, constantFold: false };
+  const ordered = compile(ce.function('ordered', [value]), options);
+  expect(ordered.run!({})).toBe(2);
+  const entries = () => executeEpsil(ce, 'logbook.entries').value;
+  const saved = entries();
+  expect(saved.toString()).toBe('[line(1),line(2)]');
+  const fail = compile(ce.function('overflow', [value, ce.number(10)]), options);
+  expect(() => fail.run!({})).toThrow(/Expected an integer/);
+  expect(entries().json).toEqual(saved.json);
+});
+
+test.each([false, true])('Monkey patches active instructions, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const read = (source: string) => executeEpsil(ce, source).value;
+  read(`
+    function trim(c: Compiler) { removeLastPop(c); length(c.scopes[-1].ins) }
+    function patch(c: Compiler) { changeOperand(c, 1, 513); length(c.scopes[-1].ins) }
+    let other = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+  `);
+  const options = { fallback: false, constantFold };
+  const trim = compile(ce.function('trim', [value]), options);
+  const patch = compile(ce.function('patch', [value]), options);
+  for (const c of ['c0', 'other'])
+    read(`emit(${c}, OpPop); emit(${c}, OpConstant, [1]); emit(${c}, OpPop); emit(${c}, OpPop)`);
+  const ins = (c: string) => read(`[${c}.scopes[-1].ins[..], ${c}.scopes[-1].lastOp]`).json;
+  const saved = read('c0.scopes[-1].ins');
+  expect(trim.run!({})).toBe(read('trim(other)').re);
+  expect(ins('c0')).toEqual(ins('other'));
+  expect(patch.run!({})).toBe(read('patch(other)').re);
+  expect(ins('c0')).toEqual(ins('other'));
+  expect(read('c0.scopes[-1].ins').toString()).toBe('[2,0,2,1,2]');
+  expect(saved.toString()).toBe('[2,0,0,1,2,2]');
+});
+
+function integerRead(expr: string) {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Box = object{xs: list<integer>}
+    function change(b: Box) { b.xs = [99]; 2 }
+    function selectBytes(b: Box) { ${expr} }
+    let buf = Box(xs: [2, 4, 6])
+    buf
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('selectBytes', [value]);
+  const code = compile(call, { fallback: false });
+  return { ce, run: () => code.run!({}), source: (code.preamble ?? '') + code.code };
+}
+
+test.each([
+  ['b.xs[-1]', 6],
+  ['b.xs[0] ?? 9', 9],
+  ['isMissing(b.xs[4])', true],
+  ['b.xs[[3, 0, -2, 4]]', [6, NaN, 4, NaN]],
+  ['b.xs[1..2]', [2, 4]],
+  ['b.xs[1..2 by 1]', [2, 4]],
+  ['b.xs[..1 by -1]', [6, 4, 2]],
+  ['b.xs[..5]', [2, 4, 6, NaN, NaN]],
+  ['b.xs[..1 by -1] |> sum', 12],
+  ['take(b.xs, -2)', [4, 6]],
+  ['drop(b.xs, -2)', [2]],
+  ['take(b.xs, 0)', []],
+  ['drop(b.xs, 9)', []],
+  ['b.xs[change(b)]', 4],
+  ['b.xs[..change(b)]', [2, 4]],
+  ['take(b.xs, change(b))', [2, 4]],
+] as const)('integer field read %s', (expr, expected) => {
+  const { ce, run } = integerRead(expr);
+  expect(run()).toEqual(expected);
+  if (expr.includes('change')) expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[99]');
+});
+
+test('the same integer field read sees a later view or empty list', () => {
+  const { ce, run } = integerRead('b.xs[-1] ?? 0');
+  expect(run()).toBe(6);
+  executeEpsil(ce, 'buf.xs = take([8, 7, 6], 2)');
+  expect(run()).toBe(7);
+  executeEpsil(ce, 'buf.xs = []');
+  expect(run()).toBe(0);
+});
+
+test('a span piped to sum only visits the requested integer positions', () => {
+  const { ce, run, source } = integerRead('b.xs[2..] |> sum');
+  expect(run()).toBe(10);
+  expect(source.match(/_SYS.tick/g)).toHaveLength(1);
+  expect(source).not.toContain('new Array');
+  executeEpsil(ce, 'buf.xs = []');
+  expect(run()).toBe(0);
+  const prefix = integerRead('b.xs[..2] |> sum');
+  executeEpsil(prefix.ce, 'buf.xs = 1..1000000');
+  expect(prefix.run()).toBe(3);
+});
+
+test('Monkey reads the current symbol table through the compiler', () => {
+  const { ce, value } = monkey();
+  const read = (source: string) => executeEpsil(ce, source).value;
+  read(`
+    function symbolCount(c: Compiler) { c.syms.numDefs }
+    function scopeDepth(c: Compiler) { length(c.syms.outer) }
+  `);
+  const helper = (name: string) => {
+    const call = ce.function(name, [value]);
+    const code = compile(call, { fallback: false });
+    return () => {
+      const actual = code.run!({});
+      expect(actual).toBe(call.evaluate().re);
+      return actual;
+    };
+  };
+  const count = helper('symbolCount');
+  const depth = helper('scopeDepth');
+  expect(count()).toBe(0);
+  read('define(c0.syms, "a")');
+  expect(count()).toBe(1);
+  read('enterScope(c0)');
+  expect(depth()).toBe(1);
+  expect(count()).toBe(0);
+  read('leaveScope(c0)');
+  expect(depth()).toBe(0);
+  expect(count()).toBe(1);
+});
+
+function nestedObjects() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Counter = object{n: integer}
+    type Holder = object{current: Counter, choices: list<Counter>}
+    type Root = object{holder: Holder}
+    function inc(c: Counter) { c.n = c.n + 1; c.n }
+    function swap(r: Root, c: Counter) {
+      let saved = r.holder.current
+      r.holder.current = c
+      inc(saved)
+      inc(r.holder.current)
+      (saved.n, r.holder.current.n)
+    }
+    function replace(h: Holder, c: Counter) { h.current = c; 42 }
+    function ordered(r: Root, c: Counter) {
+      r.holder.current.n = replace(r.holder, c)
+      r.holder.current.n
+    }
+    function uncertain(r: Root) {
+      r.holder.current = r.holder.choices[1]
+      1
+    }
+    function expose(r: Root) { r.holder.current }
+    let firstCounter = Counter(n: 3)
+    let secondCounter = Counter(n: 10)
+    let root = Root(holder: Holder(current: firstCounter, choices: []))
+    root
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value, second: ce.expr('secondCounter').evaluate() };
+}
+
+test.each([false, true])('nested aliases and replacements, folding %s', (constantFold) => {
+  const { ce, value, second } = nestedObjects();
+  const call = ce.function('swap', [value, second]);
+  const code = compile(call, { fallback: false, constantFold });
+  expect(code.run!({})).toEqual([4, 11]);
+  expect(ce.expr('firstCounter').evaluate().toString()).toBe('Counter(n: 4)');
+  expect(code.run!({})).toEqual([13, 13]);
+  executeEpsil(ce, 'root.holder = Holder(current: firstCounter, choices: [])');
+  expect(code.run!({})).toEqual([5, 14]);
+});
+
+test('capture a nested receiver before the right side changes its parent', () => {
+  const { ce, value, second } = nestedObjects();
+  const call = ce.function('ordered', [value, second]);
+  const code = compile(call, { fallback: false });
+  expect(code.run!({})).toBe(10);
+  expect(ce.expr('firstCounter').evaluate().toString()).toBe('Counter(n: 42)');
+});
+
+test.each(['uncertain', 'expose'])('decline unsafe nested reference in %s', (name) => {
+  const { ce, value } = nestedObjects();
+  expect(() => compile(ce.function(name, [value]), { fallback: false }))
+    .toThrow(/Could not compile/);
+});
+
+test('reject a different scoped child before a write reaches its slots', () => {
+  const { ce, value, second } = nestedObjects();
+  const call = ce.function('ordered', [value, second]);
+  const code = compile(call, { fallback: false });
+  const holder = executeEpsil(ce, 'root.holder').value;
+  if (!isObject(holder)) throw new Error('Expected a holder');
+  ce.pushScope();
+  try {
+    const { value: child } = executeEpsil(ce, `
+      type Counter = object{n: string}
+      Counter(n: "untouched")
+    `);
+    // Simulate a malformed field independently of constructor checks (CE-3606).
+    holder._store('current', child);
+    expect(() => code.run!({})).toThrow(/Expected an object of type Counter/);
+    expect(holder._field('current')).toBe(child);
+    expect(child.toString()).toBe('Counter(n: "untouched")');
+  } finally {
+    ce.popScope();
+  }
+});
+
+test.each([false, true])('Monkey defines and looks up symbols, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const setup = executeEpsil(ce, `
+    function register(c: Compiler, key: string) {
+      define(c.syms, key)
+      c.syms.numDefs
+    }
+    function position(c: Compiler, key: string) {
+      let s = c.syms.store[key]
+      if isMissing(s) { -1 } else { s.index }
+    }
+  `);
+  expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const args = [value, ce.string('a')];
+  const options = { fallback: false, constantFold };
+  const read = ce.function('position', args);
+  const get = compile(read, options);
+  const put = compile(ce.function('register', args), options);
+  const check = (index: number) => {
+    expect(get.run!({})).toBe(index);
+    expect(read.evaluate().re).toBe(index);
+  };
+  check(-1);
+  expect(put.run!({})).toBe(1);
+  check(0);
+  expect(put.run!({})).toBe(2);
+  check(1);
+  executeEpsil(ce, 'enterScope(c0)');
+  check(-1);
+  expect(put.run!({})).toBe(1);
+  check(0);
+  expect(executeEpsil(ce, 'c0.syms.store["a"].scope').value.string).toBe('LOCAL');
+  executeEpsil(ce, 'leaveScope(c0)');
+  check(1);
+});
+
+function directory() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Entry = tuple<label: string, pos: integer>
+    type Book = object{items: dictionary<Entry>}
+    function recordAt(b: Book, k: string) { b.items[k] }
+    function missingAt(b: Book, k: string) { isMissing(recordAt(b, k)) }
+    function lookup(b: Book, k: string) {
+      let e = b.items[k]
+      if isMissing(e) { -1 } else { e.pos }
+    }
+    function requireEntry(b: Book, k: string) {
+      let e = b.items[k]?!
+      e.pos
+    }
+    function fallback(b: Book, k: string) {
+      let e = b.items[k] ?? Entry("default", 12)
+      e.pos
+    }
+    function change(b: Book) {
+      b.items = replaceAt(b.items, "side", Entry("side", 2))
+      "a"
+    }
+    function save(b: Book, k: string) {
+      b.items = replaceAt(b.items, k, Entry(k, 7))
+      b.items[k].label
+    }
+    function capture(b: Book) {
+      b.items = replaceAt(b.items, change(b), Entry("outer", 4))
+      lookup(b, "side")
+    }
+    function remove(b: Book, k: string) {
+      b.items = deleteAt(b.items, k)
+      lookup(b, k)
+    }
+    let book = Book(items: {"a": missing})
+    book
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const build = (name: string, key?: string) =>
+    compile(ce.function(name, key === undefined ? [value] : [value, ce.string(key)]),
+      { fallback: false });
+  return { ce, build };
+}
+
+test('record dictionary reads, deletion and source capture before the key', () => {
+  const { build } = directory();
+  const missing = build('missingAt', 'a');
+  const required = build('requireEntry', 'a');
+  const fallback = build('fallback', 'a');
+  const lookup = build('lookup', 'a');
+  const save = build('save', 'a');
+  const remove = build('remove', 'a');
+  expect(missing.run!({})).toBe(true);
+  expect(() => required.run!({})).toThrow(/expected-present/);
+  expect(fallback.run!({})).toBe(12);
+  expect(save.run!({})).toBe('a');
+  expect(required.run!({})).toBe(7);
+  expect(fallback.run!({})).toBe(7);
+  expect(missing.run!({})).toBe(false);
+  expect(lookup.run!({})).toBe(7);
+  expect(build('capture').run!({})).toBe(-1);
+  expect(lookup.run!({})).toBe(4);
+  expect(remove.run!({})).toBe(-1);
+  expect(remove.run!({})).toBe(-1);
+  expect(missing.run!({})).toBe(true);
+});
+
+test('dictionary writes retain the original scoped constructor', () => {
+  const { ce, build } = directory();
+  const save = build('save', 'a');
+  const read = build('lookup', 'a');
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type Entry = tuple<label: integer, pos: string>');
+    expect(save.run!({})).toBe('a');
+    expect(read.run!({})).toBe(7);
+  } finally {
+    ce.popScope();
+  }
+});
+
+test.each(['any', 'Point'])('decline dictionary<%s> without a supported layout', (type) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Point = tuple<x: integer, y: integer>
+    type Table = object{items: dictionary<${type}>}
+    function absent(t: Table) { isMissing(t.items["a"]) }
+    Table(items: {"a": Point(1, 2)})
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('absent', [value]);
+  expect(call.evaluate().symbol).toBe('False');
+  expect(() => compile(call, { fallback: false })).toThrow(/Could not compile/);
 });

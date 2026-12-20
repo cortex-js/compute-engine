@@ -1808,3 +1808,81 @@ programs. We checked `simpleGraph` against the tagged interpreter
 dictionary and all 78 karate and 15 Petersen unit edges in order.
 The typed `pairs: list` still lacks an element type. String conversion
 accounts for eight declines in five programs, six leaves.
+
+## Printing recursive values and routes, December 19
+
+At `e7da36fff` the baseline had 415 closed declines, two fewer than the
+preceding run, and two more uncompared calls with live object operands.
+We measured only the change within this pair. We used the same ledger
+and selection rules in separate checkouts and box locks with
+`node --import tsx benchmarks/auditR.mts --child PROGRAM no-timing FILE.json`
+(Node 26.13.0, default precision, three children, no timing loop or
+warmup, starting loads 4.4/2.8/2.6 and 2.8/3.7/4.1 on 18 cores).
+
+Both sides selected 789 calls across the 26 unchanged applications.
+All ordinals, argument hashes, signatures and both sets of callees
+matched, with 680 historical pins. Only chemistry's `channel` varied in
+call count (1,922 → 1,928). The interpreter and automatic execution
+each passed all 1,595 checks on both sides. The CLI declined all 26
+whole sources. The three differences and four throws were unchanged.
+No success was lost.
+
+| Excluding 56 check helpers | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 415 | 411 |
+| Ordinary matches | 253 | 257 |
+| Uncompared (41 live) | 58 | 58 |
+| Typed successes | 126 | 129 |
+| Selected edges / callers / callees / leaves | 199 / 143 / 121 / 272 | 197 / 143 / 120 / 268 |
+| All edges / callers / callees / leaves | 235 / 148 / 142 / 267 | 233 / 148 / 141 / 263 |
+| Diagnostic suffixes / shared | 207 / 39 | 207 / 38 |
+
+### Four matching calls and three typed proofs
+
+A mapped collection can have a provisional element type even though
+its lowered callback returns one string. Checking the lowered list
+lets a recursive printer join the text of its children. For the
+following three functions we executed both the closed and the census
+typed forms with folding off and on, fallback disabled and no free
+symbols. Each result agreed with the interpreter and expected text.
+
+- Search and puzzles' `show` (call 5) printed 13 terms, including
+  `f(X, g(a, Y))` and functions with zero to ten arguments.
+- Monkey's `show` (119) printed 17 nodes. An absent else branch is
+  represented by `block([])`. The tag must match before the list
+  length is read. An empty program in that position still prints
+  the else keyword. Function parameters exercise a list of strings.
+- Monkey's `inspect` (44) printed eight objects, including the selected
+  array `[2, 4, 6, 8]`. It needs the node printer for function bodies.
+
+Graph algorithms' `describe` (1) printed `17: 1 → 13 → 24 → 40`.
+The path is a declared integer list. The distance is a `number`, so we
+require a closed program and an integer literal at that position at
+every constructor site. With both folding settings, 21 closed routes
+agreed, including empty paths and negative distances. A second route
+with distance 1/3 still forces a decline. The typed input cannot give
+that guarantee and stays out of the gains.
+
+### Joint opportunities
+
+The declining graph lost the edges from `interpret` and `vmRun` to
+`inspect`. The first diagnostic for `String` fell from eight calls in
+five programs to three in three. The remaining operands are a list
+length in `callBuiltin`, a real split threshold in machine learning's
+`describe` and the half-even amount in `money`. Forcing conversion in
+a scratch probe exposed a possibly absent argument, a string `Join`
+and a computed character partition respectively. None of these
+assumptions shipped. `StringJoin` fell from three leaves to one,
+`parseFasta`.
+
+Three calls reached other blockers. `interpret` needs a local
+`list<token>`, `dumps` a pattern field holding a list of key-value
+tuples, and `render` a pipeline stage in `inline`. No first diagnostic
+uses the old unsupported boxed value or list of declared records
+message. Ten declines in three programs (five leaves) name a local
+of list type, including lists of declared values. Seven calls in
+five programs (six leaves) write a list with statically known elements
+in a loop. The six function-value leaves still span five programs.
+We rechecked `simpleGraph` in both folding modes against the tagged
+interpreter dictionary and all 78 karate and 15 Petersen unit edges
+in order. The typed entry still has no element type for `pairs`.

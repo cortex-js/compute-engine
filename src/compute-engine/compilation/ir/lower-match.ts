@@ -29,6 +29,7 @@ import {
   decline,
   isDictionaryType,
   isUntyped,
+  provenInteger,
   STATIC_TYPE_ERROR,
   tupleArmTest,
   type Fn,
@@ -744,16 +745,40 @@ export function matchLowering(
   // Remember the first projection that relies on the constructor proof.
   let numberField: Expression | undefined;
 
+  // A number field can contain an exact fraction or radical. Formatting
+  // its double would lose that spelling. Check every constructor site,
+  // including ones lowered after the function that formats the field.
+  const numbers = new Map<V, [string, number]>();
+  const constructors = new Map<string, Fn[]>();
+  const noteConstructor = (e: Fn) => {
+    const sites = constructors.get(e.operator);
+    if (sites) sites.push(e);
+    else constructors.set(e.operator, [e]);
+  };
+  const printed = new Map<V, Expression>();
+  const integerField = (v: V, use: Expression): boolean => {
+    if (provenInteger(cx, v)) return true;
+    if (!numbers.has(v)) return false;
+    printed.set(v, use);
+    return true;
+  };
+
   // Each test runs inside the preceding success branch. A failed nested
   // pattern or guard has one continuation, the rest of the cases.
-  const constructorMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
+  const constructorMatch = (
+    e: Fn,
+    subject: V,
+    want: boolean
+  ): V | undefined => {
     const t = cx.type(subject);
     if (t.shape.length || t.mayMiss)
       decline(e, 'a constructor pattern requires one present variant');
     const left = new Set(t.variant?.tags);
     // Each position has its own possible constructors. Falling through
     // (empty(), _) rules out empty only in the first position.
-    const remaining = t.fields?.map((f) => f.variant && new Set(f.variant.tags));
+    const remaining = t.fields?.map(
+      (f) => f.variant && new Set(f.variant.tags)
+    );
     const bool = scalarType('boolean');
     const chain = (index: number): V | undefined => {
       const c = e.ops[index];
@@ -790,7 +815,13 @@ export function matchLowering(
         }
         // A nominal tuple has no run-time tag. Its declaration fixes
         // both the constructor name and the order of its fields.
-        if (!t.variant && isFunction(p) && isRecord(type) && type.nominal && !type.mayMiss) {
+        if (
+          !t.variant &&
+          isFunction(p) &&
+          isRecord(type) &&
+          type.nominal &&
+          !type.mayMiss
+        ) {
           const ce = e.engine as unknown as IComputeEngine;
           const d = recordOfKey(ce._typeRegistry, type.nominal);
           const def = d?.def;
@@ -816,7 +847,12 @@ export function matchLowering(
           });
           return;
         }
-        if (!isFunction(p) || !type.variant || type.shape.length || type.mayMiss)
+        if (
+          !isFunction(p) ||
+          !type.variant ||
+          type.shape.length ||
+          type.mayMiss
+        )
           decline(p, 'an unsupported variant pattern');
         const tag = p.operator;
         const layout = variantLayout(e.engine, type.variant, tag);
@@ -862,11 +898,13 @@ export function matchLowering(
                   },
                 ]
               : [];
-            return b.op(
+            const v = b.op(
               layout.kind === 'value' ? 'variant.value' : 'variant.field',
               args,
               { ...field, shape }
             );
+            if (layout.fields[k].type === 'number') numbers.set(v, [tag, k]);
+            return v;
           });
         });
       };
@@ -959,13 +997,17 @@ export function matchLowering(
       isRecord(t) &&
       t.names === undefined &&
       t.nominal === undefined &&
-      t.fields!.every((f) => !f.shape.length && !f.mayMiss && (f.variant || f.nominal)) &&
-      e.ops.slice(1).some(
-        (c) =>
-          isFunction(c, 'MatchCase') &&
-          isFunction(c.ops[0], 'Tuple') &&
-          c.ops[0].ops.some((p) => isFunction(p))
-      );
+      t.fields!.every(
+        (f) => !f.shape.length && !f.mayMiss && (f.variant || f.nominal)
+      ) &&
+      e.ops
+        .slice(1)
+        .some(
+          (c) =>
+            isFunction(c, 'MatchCase') &&
+            isFunction(c.ops[0], 'Tuple') &&
+            c.ops[0].ops.some((p) => isFunction(p))
+        );
     if (t.variant || constructors) return constructorMatch(e, s, want);
     const arms = e.ops.slice(1).map(arm);
     const point = cx.tuples.get(s) === 0 && t.shape.length === 1;
@@ -1094,6 +1136,26 @@ export function matchLowering(
   const checkFields = (closed: boolean) => {
     if (numberField && !closed)
       decline(numberField, 'a pattern field without a settled type');
+    for (const [v, use] of printed) {
+      const [tag, k] = numbers.get(v)!;
+      const sites = constructors.get(tag);
+      if (
+        !sites ||
+        !sites.every((site) => {
+          const x = site.ops[k];
+          return isNumber(x) && isSubtype(x.type.type, 'integer');
+        })
+      )
+        decline(use, 'String of a number field without an integer proof');
+    }
   };
-  return { numeric, matchesType, element, match, checkFields };
+  return {
+    numeric,
+    matchesType,
+    element,
+    match,
+    checkFields,
+    noteConstructor,
+    integerField,
+  };
 }
