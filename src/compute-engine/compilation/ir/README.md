@@ -568,6 +568,12 @@ value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
 
+A constructor keeps each child in the positional payload of `obj.new`.
+It also records the declaration in `children`, so later reads follow the
+current reference even after replacement. Lowering and verification check
+that the child is present and has the declared scoped key. An empty
+`list<string>` field uses `obj.emptyStrings` to retain its private list type.
+
 The live layout keeps each nested object declaration in `children`. An effectful
 `obj.child` read expands one level and checks the scoped type of the reference
 with the same runtime helper as `obj.at`. `obj.store.child` requires a present
@@ -586,9 +592,9 @@ For a variable-length integer list field, `integers.box` boxes a flat integer
 list and `integers.append` joins one to a captured boxed prefix. They validate
 the new elements before the effectful `obj.store.boxedList`. A store requires
 matching element types. A constructor uses its declared field types for
-`obj.emptyList` and `obj.emptyDictionary`. The runtime creates engine
-collections so later field replacements use the same operations as on a live
-argument.
+`obj.emptyList`, `obj.emptyStrings` and `obj.emptyDictionary`. The runtime
+creates engine collections so later field replacements use the same operations
+as on a live argument.
 
 For a declared list of objects, a helper parameter holds a scalar `boxedList`
 with the scoped element type in `proven`. A call can supply a field, another

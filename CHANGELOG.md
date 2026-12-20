@@ -1,3 +1,11 @@
+## [Unreleased]
+
+### New Features
+
+- **JavaScript can construct nested Epsil objects.** A new parent can
+  hold a fresh child or share one with another object. Constructors can
+  also initialize a `list<string>` field with `[]`.
+
 ## 0.230.1 _2026-12-20_
 
 ### New Features

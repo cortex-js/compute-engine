@@ -583,6 +583,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['boxedList', 'list'], 'boxedList', 'integers.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'boxedList'], 'boxedList', 'obj.store.boxedList']], { ...list, effect: 'effectful' }),
   row(undefined,      0,          [[[], 'boxedList', 'obj.emptyList']], list),
+  row(undefined,      0,          [[[], 'stringList', 'obj.emptyStrings']], list),
   row(undefined,      0,          [[[], 'boxedDictionary', 'obj.emptyDictionary']], list),
   row(undefined,      1,          [[['object'], 'boxedList', 'obj.singleton']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['boxedList', 'object'], 'boxedList', 'obj.append']], { ...list, effect: 'may-fail' }),

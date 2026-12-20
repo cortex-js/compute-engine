@@ -546,7 +546,14 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             !isRecord(payload) ||
             payload.names ||
             payload.fields?.length !== layout.fields.length ||
-            layout.fields.some((f, k) => !isSubType(payload.fields![k], f))
+            layout.fields.some((f, k) => {
+              const value = payload.fields![k];
+              if (!isSubType(value, f)) return true;
+              const child = layout.children?.get(layout.names[k]);
+              return child
+                ? value.mayMiss || value.object?.key !== recordKey(child)
+                : !!value.object;
+            })
           )
             fail('invalid object constructor');
           return;
