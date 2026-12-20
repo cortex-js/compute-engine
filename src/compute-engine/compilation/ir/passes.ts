@@ -2682,6 +2682,24 @@ const forward = (
       equal(m, n)
     );
   };
+  /** The instruction `x` of the body of the build `i` reads an element of
+   *  a list at the index of the build, which is below a length at most that
+   *  of the list (`atMost()`, also through a check of lengths): it cannot
+   *  fail. In the bigint mode an `elem` can fail (`bigintRows()`), and the
+   *  build of `L + M` reads `L` and `M` at an index below their checked
+   *  length. */
+  const inRange = (x: Instr, i: Instr & { k: 'region' }): boolean => {
+    if (x.k !== 'op' || x.op !== 'elem') return false;
+    const m = p.types[x.args[0]].shape[0];
+    const n = constants.get(i.args[0]);
+    return (
+      x.args[1] === i.regions[0].params[0] &&
+      m !== undefined &&
+      (typeof m === 'number'
+        ? typeof n === 'number' && n <= m
+        : atMost(i.args[0], m.v))
+    );
+  };
   // Whether the read `i`, inside the instructions `between` from the region
   // of its build of `n` elements, computes each element at most once per
   // run of the build, at an index below `n`: a loop from 0 to `m - 1`, or a
@@ -2876,7 +2894,13 @@ const forward = (
       )
         scalar.set(read.i, i);
     }
-    if (!forwardable(total, i)) continue;
+    if (
+      !forwardable(
+        (x) => total(x) || (i.k === 'region' && inRange(x, i)),
+        i
+      )
+    )
+      continue;
     if (staticOnly && !bounded.has(i.args[0])) continue;
     const readers = only(i.outs[0]) ?? [];
     const [read] = readers;

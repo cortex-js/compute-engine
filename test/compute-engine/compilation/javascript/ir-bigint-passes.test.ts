@@ -32,6 +32,7 @@ type Input = bigint | (bigint | number)[];
 const ce = new ComputeEngine();
 for (const name of ['n', 'm', 'j']) ce.declare(name, 'integer');
 ce.declare('J', 'list<integer>');
+ce.declare('K', 'list<integer>');
 ce.declare('sq', '(integer, integer) -> integer');
 ce.assign(
   'sq',
@@ -519,7 +520,8 @@ describe('IR bigint passes: random programs with and with no pass', () => {
   // filters, maps, `All` and `Any` over ranges, with such operators in their
   // bodies, reach the rules of `filters` and `forward` (a count in place, a
   // fusion with a reduction, the early exit of `Any`). A list local that a
-  // loop writes, in place or whole, reaches the effects of its writes.
+  // loop writes, in place or whole, reaches the effects of its writes. Two
+  // lists of two lengths reach the check of their lengths.
   test('400 programs', () => {
     const random = mulberry32(2026);
     const pick = <T>(xs: readonly T[]): T =>
@@ -548,7 +550,7 @@ describe('IR bigint passes: random programs with and with no pass', () => {
       const a = () => int(d - 1, index);
       switch (
         pick([
-          0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+          0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
         ] as const)
       ) {
         case 11:
@@ -584,6 +586,19 @@ describe('IR bigint passes: random programs with and with no pass', () => {
             [pick(['Sum', 'Length', 'Max']), 'L'],
           ];
         }
+        case 16:
+          // Two lists whose lengths can differ: the check of their lengths.
+          return pick([
+            () => ['Dot', 'J', 'K'],
+            () => [
+              pick(['Sum', 'Max', 'Length']),
+              [
+                pick(['Add', 'Subtract', 'Multiply']),
+                'J',
+                ['Multiply', 'K', a()],
+              ],
+            ],
+          ])();
         case 0:
           return ['Add', a(), a()];
         case 1:
@@ -634,6 +649,7 @@ describe('IR bigint passes: random programs with and with no pass', () => {
       compiled: 0,
       regions: 0,
       locals: 0,
+      lengths: 0,
       declined: 0,
       compared: 0,
     };
@@ -673,10 +689,12 @@ describe('IR bigint passes: random programs with and with no pass', () => {
       counts.compiled++;
       if (/"(Filter|Map|All|Any|Count)"/.test(text(json))) counts.regions++;
       if (/"Declare"/.test(text(json))) counts.locals++;
+      if (/"K"/.test(text(json))) counts.lengths++;
       for (let k = 0; k < 4; k++) {
         const point: Record<string, Input> = {
           ...Object.fromEntries(inputs.map((x) => [x, pick(values)])),
           J: pick(lists),
+          K: pick(lists),
         };
         const [a, b] = [outcome(optimized, point), outcome(plain, point)];
         counts.compared++;
@@ -688,12 +706,13 @@ describe('IR bigint passes: random programs with and with no pass', () => {
     }
     if (process.env.CE_TEST_REPORT)
       console.log(
-        `ir bigint passes random: ${counts.compiled} compiled (${counts.regions} with a filter, a map, All, Any or Count, ${counts.locals} with a list local), ${counts.declined} declined, ${counts.compared} compared`
+        `ir bigint passes random: ${counts.compiled} compiled (${counts.regions} with a filter, a map, All, Any or Count, ${counts.locals} with a list local, ${counts.lengths} with two lists), ${counts.declined} declined, ${counts.compared} compared`
       );
     expect(failures).toEqual([]);
     expect(counts.compiled).toBeGreaterThan(200);
     expect(counts.regions).toBeGreaterThan(100);
     expect(counts.locals).toBeGreaterThan(10);
+    expect(counts.lengths).toBeGreaterThan(10);
   });
 });
 

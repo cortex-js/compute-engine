@@ -406,9 +406,12 @@ export function listLowering(
     return cx.region('build', [length], [k], () => [f(k)], site)[0];
   };
 
-  /** JavaScript outside the interval and the bigint modes: the target
-   *  where two lengths are compared at run time (`agree()`). */
-  const checks = cx.runtimeLengths && !cx.interval && !cx.bigint;
+  /** JavaScript, also in the bigint mode: the target where two lengths are
+   *  compared at run time (`agree()`). */
+  const agreements = cx.runtimeLengths && !cx.interval;
+  /** JavaScript outside the interval and the bigint modes: the paths below
+   *  that read numbers as doubles, or that the bigint mode does not spell. */
+  const checks = agreements && !cx.bigint;
   /** The checks that `agree()` made: the lengths that each one proves
    *  equal (`members`), while the region where it is made is open. */
   const agreed: {
@@ -447,7 +450,7 @@ export function listLowering(
       (cx.constant(x) !== undefined && cx.constant(x) === cx.constant(y))
     )
       return { base: x };
-    if (!checks) return undefined;
+    if (!agreements) return undefined;
     const open = agreed.filter((a) => b.isOpen(a.region));
     const known = open.find(
       (a) => a.check === check && a.members.has(x) && a.members.has(y)
@@ -6023,6 +6026,7 @@ export function listLowering(
     int,
     built,
     checks,
+    agreements,
     agree,
     agreedLength,
     // The false arm of a restriction can read any input whose length

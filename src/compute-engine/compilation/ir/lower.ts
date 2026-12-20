@@ -2172,7 +2172,7 @@ function lowerOnce(
       // first list (`resultType()`).
       const flat = given.filter((v) => type(v).shape.length > 0);
       if (
-        lists.checks &&
+        lists.agreements &&
         r.threads &&
         !lanes.includes('list') &&
         tuple === undefined &&
@@ -8961,7 +8961,7 @@ function lowerOnce(
     // it; the check throws also where none does (`docs/COMPILATION-MODEL.md`,
     // the known limitations). Not for a restriction, which zips them.
     let length = masks.length;
-    if (!restriction && lists.checks)
+    if (!restriction && lists.agreements)
       for (const v of [...conds.slice(1), ...values]) {
         const n = type(v).shape[0];
         if (!listed(v) || same([uncheckedLength(n)], [masked!])) continue;

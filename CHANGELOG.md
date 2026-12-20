@@ -107,6 +107,15 @@
   function reads the local first, a later cell that changes the outer variable's
   type now updates the function's result type too.
 
+- **The `bigint` compile mode compares the lengths of two lists.** With `L` and
+  `M` declared `list<integer>`, `L + M` at `L = [1, 2]` and `M = [10, 20, 30]`
+  gave `[11n, 22n]`, and a `TypeError` with the lengths the other way round.
+  It now throws `RangeError: incompatible-dimensions: lists of lengths 2 and 3`,
+  as the default JavaScript mode does. So do `L - M`, `L < M`, `Dot(L, M)` and a
+  selection at each position (`If(L > 0, M, L)`), which gave a value of the
+  length of one of the lists. A selection write whose replacement has a
+  run-time length (`ys[ps] = rs`) now compiles, with the same check.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features

@@ -187,8 +187,9 @@ export function matrixLowering(
     x === y ||
     (cx.constant(x) !== undefined && cx.constant(x) === cx.constant(y));
 
-  /** JavaScript outside the interval and the bigint modes: the target
-   *  where two lengths are compared at run time (`agree()`). */
+  /** JavaScript outside the interval and the bigint modes: the paths that
+   *  read doubles or that the bigint mode does not spell. `agree()` itself
+   *  also compares two lengths in the bigint mode (`lists.agreements`). */
   const checks = cx.runtimeLengths && !cx.interval && !cx.bigint;
 
   /** The initial value 0 of the sums of an operator that reads two

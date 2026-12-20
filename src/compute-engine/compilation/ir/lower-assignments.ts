@@ -803,11 +803,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const i =
       isFunction(index, '_IndexSpan') || predicate ? undefined : value(index)!;
     if (i === undefined || type(i).shape.length) {
-      // JavaScript, also in the bigint mode, where the lengths that an
-      // update reads must be one value or equal constants (`agree()`).
-      const javascript =
-        lists.checks || (bigint && options.javascript && options.runtimeLengths);
-      if (!javascript || !isSubLane(t.lane, 'real'))
+      if (!lists.agreements || !isSubLane(t.lane, 'real'))
         decline(
           e,
           'selection writes require a numeric list local on JavaScript'

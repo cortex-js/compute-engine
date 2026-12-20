@@ -3221,7 +3221,8 @@ with `g: list<list<integer>>`, `Transpose(g)` and
 `outside-profile`, so the interpreter evaluates them.
 Two flat lists that an operation reads at each index, whose lengths the
 compiler does not prove equal (one value, or equal constants), are compared
-the same way on `javascript` (not in the bigint and interval modes): an
+the same way on `javascript` (not in the interval mode; in the bigint mode
+the check is `_bagree`, with the same `RangeError`): an
 element-wise operation (`L + M`, `L < M`, `Arctan2(L, M)`, `L + [1, 2, 3]`),
 `Dot(L, M)`, and a user function mapped over two lists at its
 `broadcastable<real>` parameters (`h(L, M)`). The comparison runs once, before the loops of the operation,
@@ -4291,6 +4292,11 @@ A list local that its block writes compiles as in the default JavaScript
 mode ("List updates"): in place (`xs[i] = v`, `xs[i] += v`, a selection),
 where an index 0 or out of range throws `out-of-range`, and whole
 (`xs = [...xs, v]`), where an append in a loop adds to one array.
+Two lists of lengths known at run time only (`L + M`, `Dot(L, M)`) are
+compared once, before the loops, as in the default JavaScript mode: with
+`L, M: list<integer>`, `L + M` at `L = [1, 2]`, `M = [10, 20, 30]` throws
+`RangeError: incompatible-dimensions: lists of lengths 2 and 3`, where the
+interpreter gives `incompatible-dimensions`.
 The absent value of a number, where the interpreter gives `NaN` or
 `Missing` (an `If` with no else at a false condition, a `Which` with no
 `True` clause where no condition holds, `Max` and `Min` of an empty list, a
@@ -6159,10 +6165,8 @@ checks bounds and uniqueness after resolving negative positions, evaluates
 the replacement once and checks its length before the first store.
 Invalid constant positions in a fixed list can decline at compile time.
 A failed run-time check throws. A gather on the same local reads a snapshot,
-so `ys[[1,2]] = ys[[2,1]]` swaps the original values. In the `bigint`
-mode the code checks no length: a flat replacement whose length is not
-the length of the selection at compile time (one value or equal
-constants) declines.
+so `ys[[1,2]] = ys[[2,1]]` swaps the original values. The `bigint` mode
+checks the lengths too.
 
 A parallel loop can add or subtract at positional selections of an outer
 numeric list. Positions must be distinct within an update. Across passes

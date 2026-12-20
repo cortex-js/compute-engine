@@ -1497,7 +1497,11 @@ through a chain of `+` and `−` of constants (`J[k − 1]` of `k` in
 `[1, 0]`.
 `L[i]` of `for i in 1..length(L)` then reads `L[k_i]`, the number that counts
 the passes, with no `bigint` and no call of `bat`. Another read keeps `bat`: no
-check before the loop is written.
+check before the loop is written. `forward` reads a build at its place also
+where its body reads an element of a list at the index of the build, below a
+length at most that of the list (`inRange()`: `atMost()`, also through the
+check of two lengths), as an `elem` there cannot fail: `Sum(L·M)` of two lists
+of run-time lengths builds no list.
 
 The string lane is the one of JavaScript ("The string lane"), with the same
 rows, regions and helpers, and the lowering of a user function reads a text
@@ -2604,9 +2608,8 @@ zero-based positions. The replacement is evaluated once. A length agreement
 check precedes the store loop for a list replacement. The loop emits the usual
 `set` or `get`, add and `set` instructions, so the outliner can recognize the
 same accumulator and check for other reads of it. In the `bigint` mode `wixs`
-is `_bwixs`, of `_SYS.bwix`, and `lists.checks` is false: the lengths of the
-selection and of a flat replacement must be one value or equal constants
-(`broadcastLength()`), else the write declines.
+is `_bwixs`, of `_SYS.bwix`, and the check of the two lengths is `_bagree`
+(`lists.agreements`, "Matrices").
 
 The declaration copies the value (`copy`, `$0.slice()`), so the local owns its
 array, also when the value is an input (`let L = H`) or a list computed once.
@@ -3635,8 +3638,9 @@ same matrices reads the same check; a reader of one length only
 (`Length(A + B)`) runs the comparison of that length only (a known limitation of
 `docs/COMPILATION-MODEL.md`). Two lengths that are two constants
 (`knownLength()`), a matrix with a list (`A + v`, whose value in the interpreter
-adds `v[i]` to the row `i`), a tuple operand, a target that compares no length
-(`checks`) and a row that does not thread decline as before ("lists of different
+adds `v[i]` to the row `i`), a tuple operand, a target where `lists.checks` is
+false (GLSL, the interval and the bigint modes) and a row that does not thread
+decline as before ("lists of different
 lengths or ranks"). The result is a list of rank 2 of run-time lengths, which
 the matrix operators read as any matrix; `Reshape` of it declines. Where a value
 of the lane `rows` is read whole (`wholeRows()`), it is its rows (`rows.of`): a
@@ -3675,8 +3679,10 @@ equal (one value, or equal constants) are compared once at run time on
 JavaScript, in one place, `agree()` of `lower-lists.ts` (user decision
 2026-11-25), which the element-wise operations of two lists, `Dot` and a user
 function mapped over lists read too ("Lists"): the operation `rows.agree` or
-`rows.square` (`may-fail`; `_agree`, `_square` of the JavaScript printer), made
-once before the builds, gives 0, the initial value of each sum of the operator,
+`rows.square` (`may-fail`; `_agree`, `_square` of the JavaScript printer, and
+`_bagree`, `_bsquare` of the bigint mode, whose 0 is `0n`; `lists.agreements`,
+also in that mode, where `lists.checks`, which gates the paths that read
+doubles, is false), made once before the builds, gives 0, the initial value of each sum of the operator,
 so `dce` keeps it and no count or length changes (a sum of a constant length
 stays written out), and it throws a `RangeError`
 (`incompatible-dimensions: lists of lengths …`, `expected-square-matrix: …`)
@@ -3700,7 +3706,7 @@ statement whose value is dropped do not (a known limitation). A matrix of which
 one length only is known at run time (a build of a constant row length,
 `P: list<list<real^2>>`) is read the same way, so its order is checked the same
 way (`kernel()`), and its transpose has rows of a run-time length. In the bigint
-mode, which compares no length and has no value of the lane `rows`, `Trace`, the
+mode, which has no value of the lane `rows`, `Trace`, the
 transpose and the kernels of a matrix of a size known at run time decline. The
 matrix operators (`lower-matrices.ts`) settle the shape of their value from the
 shapes of their operands; a tuple, a list of tuples, complex and boolean
@@ -3736,9 +3742,10 @@ elements, a rank above 2 and another number of operands decline. On JavaScript:
   with the other by `agree()` (above), a `RangeError` where they differ; a
   stated inner length beside a run-time one keeps its sum written out, from the
   0 of the check (`MatrixMultiply(K, v)` of `K: matrix<real^2x3>` and
-  `v: list<real>`). GLSL (which has no list of rank 2 and no list of a run-time
-  length) and the bigint mode compare no run-time length: such lengths that
-  differ give an unspecified value there. On JavaScript outside interval and
+  `v: list<real>`). GLSL has no list of rank 2 and no list of a run-time
+  length; the bigint mode declines a list of lists of run-time length, and
+  compares the lengths of the two lists of `Dot` and of `MatrixMultiply`
+  (`_bagree`). On JavaScript outside interval and
   bigint modes, a matrix product with all dimensions stated, inner length above
   16 and at least eight output columns uses `rows.product`. Its helper reads the
   original rows, updates eight sums together in inner-index order and finishes

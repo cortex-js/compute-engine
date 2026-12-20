@@ -888,6 +888,11 @@ export const JS: Syntax = deepFreeze({
     // `incompatible-dimensions` or `expected-square-matrix`.
     _agree:
       'const _agree = (a, b) => { if (a !== b) throw new RangeError(`incompatible-dimensions: lists of lengths ${a} and ${b}`); return 0; };',
+    // `_agree` of the bigint mode: its value 0 is added to a `bigint` length.
+    _bagree:
+      'const _bagree = (a, b) => { if (a !== b) throw new RangeError(`incompatible-dimensions: lists of lengths ${a} and ${b}`); return 0n; };',
+    _bsquare:
+      'const _bsquare = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: Trace of a matrix of ${a} rows and ${b} columns`); return 0n; };',
     _square:
       'const _square = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: Trace of a matrix of ${a} rows and ${b} columns`); return 0; };',
     // The order of the matrix of `Determinant`, `Inverse` and
@@ -1184,6 +1189,8 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'sort.int': '_SYS.bsort($0)',
     'wix': '_SYS.bwix($0, $1)',
     'wixs': { text: '_bwixs($0, $1)', helpers: ['_bwixs'] },
+    'rows.agree': { text: '_bagree($0, $1)', helpers: ['_bagree'] },
+    'rows.square': { text: '_bsquare($0, $1)', helpers: ['_bsquare'] },
     // A list local written in place: the index of `get` and `set` is the
     // position from 0 of `wix`, a `bigint`.
     'copy': JS.ops.copy,
