@@ -2899,6 +2899,16 @@ list of no stated type takes the integer lane, which a write of reals widens
 The `bigint` mode compiles it; `emptyListKind()` gives no kind there, as the
 mode declines points, strings and records.
 
+For a declared empty list in default JavaScript, `variantType()` or
+`namedTupleLayout()` can supply the element type. The initial `list`
+instruction has no operands and its length value is the integer zero.
+`Binding.whole.element` carries the declared layout through branches and
+loops. `fitWhole()` checks the element subtype at each write, so a first
+write of one constructor need not fix the tags of the next iteration.
+The positional tuple check applies only to unnamed records. A literal
+list of possibly missing variants declines before `withShape()` would
+drop the absence marker.
+
 A list operator that declines an effect in an element, in its function or in a
 list operand, because the interpreter evaluates fewer elements, in another order
 or lazily (each "with an effect declines" of this section, and `Zip`), does not

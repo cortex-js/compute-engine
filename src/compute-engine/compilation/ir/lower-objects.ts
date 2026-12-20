@@ -89,7 +89,7 @@ function privateList(t: Type | undefined): IRType | undefined {
 
 // Neither a collection nor a recursive call needs a sample value at
 // compile time. Derive the layout from the scoped declaration.
-function namedTupleLayout(t: Type | undefined): IRType | undefined {
+export function namedTupleLayout(t: Type | undefined): IRType | undefined {
   if (
     typeof t !== 'object' ||
     t.kind !== 'reference' ||

@@ -293,7 +293,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       const r = e.ops[1];
       // A heterogeneous list can have the same positional record as a
       // tuple. Require a tuple literal at every append to this local.
-      if (binding.whole.element && !binding.whole.element.names) {
+      if (
+        binding.whole.element?.lane === 'record' &&
+        !binding.whole.element.names
+      ) {
         const suffix = isSymbol(name)
           ? appendedList(r, name.symbol)
           : undefined;
@@ -494,7 +497,12 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     // Only assign() checks the literal appended to a list of pairs and
     // the lane of a list of lists of run-time length.
     if (binding.whole?.element)
-      decline(e, 'a parallel write to a list of records');
+      decline(
+        e,
+        binding.whole.element.variant
+          ? 'a parallel write to a list of variants'
+          : 'a parallel write to a list of records'
+      );
     if (binding.record !== undefined)
       decline(e, `a parallel write of ${name}, a local that holds a record`);
     if (binding.lane === 'rows')
@@ -1320,9 +1328,14 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         x === undefined ||
         t.shape.length !== 1 ||
         tuples.has(x) ||
-        !sameFields(t, whole.element)
+        !isSubType(elementType(t), whole.element)
       )
-        decline(e, 'a write to a list of records with a different layout');
+        decline(
+          e,
+          whole.element.variant
+            ? 'a write to a list of variants with a different layout'
+            : 'a write to a list of records with a different layout'
+        );
       return x;
     }
     const size = whole.tupleLength;

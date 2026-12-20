@@ -299,7 +299,11 @@ import {
   isEnclosureCollection,
   isEnclosureNode,
 } from './lower-enclosure.js';
-import { objectLowering, optionalRecord } from './lower-objects.js';
+import {
+  namedTupleLayout,
+  objectLowering,
+  optionalRecord,
+} from './lower-objects.js';
 import { assignmentLowering } from './lower-assignments.js';
 import { calculusLowering } from './lower-calculus.js';
 import {
@@ -10106,6 +10110,10 @@ function lowerOnce(
     // A list of records of one record type, on JavaScript (README,
     // "Records"); a list of lists of records declines.
     if (t.lane === 'nothing') decline(e, 'a list of Nothing');
+    // withShape() describes present variants. A read at an unproved
+    // index may be missing and cannot supply an element of that list.
+    if (t.variant && t.mayMiss)
+      decline(e, 'a list of possibly missing variants');
     if (t.lane === 'record' && (t.shape.length > 0 || !options.javascript))
       decline(
         e,
@@ -11019,20 +11027,41 @@ function lowerOnce(
             });
             return void (result = v);
           }
-          // An explicit empty table has no row from which to infer the
-          // cell type. Keep an unannotated [] on its usual flat lane.
+          // A declared element type supplies the layout before the first
+          // write, even when different branches append different tags.
           if (
             javascript &&
             rebuilt &&
             isEmptyList(value) &&
             typeof stated === 'object' &&
             stated.kind === 'list' &&
-            stated.dimensions === undefined &&
-            typeof stated.elements === 'object' &&
-            stated.elements.kind === 'list' &&
-            stated.elements.dimensions === undefined
+            stated.dimensions === undefined
           ) {
-            const lane = stated.elements.elements;
+            const element =
+              variantType(ce, stated.elements) ??
+              namedTupleLayout(stated.elements);
+            if (element && !element.variant?.args.length) {
+              if (isSymbol(constant, 'True'))
+                decline(s, 'a write to a constant list local');
+              const length = b.constant(0, 'integer');
+              const v = b.list([], withShape(element, [{ v: length }]));
+              frame.names.set(name.symbol, {
+                v,
+                role: 'local',
+                lane: element.lane,
+                whole: { inner: [], points: false, element },
+              });
+              return void (result = v);
+            }
+            // An explicit empty table has no row from which to infer the
+            // cell type. Keep an unannotated [] on its usual flat lane.
+            const row = stated.elements;
+            const lane =
+              typeof row === 'object' &&
+              row.kind === 'list' &&
+              row.dimensions === undefined
+                ? row.elements
+                : undefined;
             if (lane === 'real' || lane === 'integer') {
               if (isSymbol(constant, 'True'))
                 decline(s, 'a write to a constant list local');

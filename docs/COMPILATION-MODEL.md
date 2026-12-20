@@ -6349,6 +6349,15 @@ write must join the local or lists of strings. A character in place of
 a string can change sort order and still declines. Returning a raw
 input list through a branch still declines.
 
+In default JavaScript, a local initialized with `[]` can use a declaration
+such as `let out: list<lzToken> = []` to set the element type before a
+loop. For a non-generic sum, different branches can append different
+constructors of that sum. The compiler also accepts named tuples with
+string and integer fields, at least one of them a string. Each whole
+write must prove the same declared type. A different nominal type with
+the same fields declines, as does a literal list containing a variant
+read at a possibly out-of-range index.
+
 A counted loop can give an unannotated `[]` a record layout on
 JavaScript. In `amortize`, each installment is a dictionary literal
 with numeric fields. The field names, order and integer or real lanes
