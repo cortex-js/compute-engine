@@ -103,11 +103,11 @@ function monkey() {
   return { ce, value };
 }
 
-test.each([false, true])('append fresh Monkey scopes, folding %s', (constantFold) => {
+test.each([false, true])('enter fresh Monkey scopes, folding %s', (constantFold) => {
   const { ce, value } = monkey();
   const { diagnostics } = executeEpsil(ce, `
     function pushScope(c: Compiler) {
-      c.scopes = [...c.scopes, newScope()]
+      enterScope(c)
       emit(c, OpPop)
       length(c.scopes)
     }
@@ -119,9 +119,29 @@ test.each([false, true])('append fresh Monkey scopes, folding %s', (constantFold
   }).run!;
   const read = (expr: string) => executeEpsil(ce, expr).value;
   const original = read('c0.scopes');
+  const root = read('c0.syms');
   expect(run({})).toBe(2);
   const first = read('c0.scopes[-1]');
+  const outer = read('c0.syms');
+  expect(read('c0.syms.outer[1]')).toBe(root);
+  read('define(c0.syms, "localName")');
   expect(run({})).toBe(3);
+  expect(read('c0.syms')).not.toBe(outer);
+  expect(read('c0.syms.outer[1]')).toBe(outer);
+  expect(read('c0.syms.outer[1].outer[1]')).toBe(root);
+  expect(read('c0.syms.numDefs').re).toBe(0);
+  expect(read('c0.syms.outer[1].numDefs').re).toBe(1);
+  expect(read('isMissing(c0.syms.store["localName"])').symbol).toBe('True');
+  expect(read('length(c0.syms.free)').re).toBe(0);
+  const capture = ce.function('resolve', [
+    read('c0.syms'),
+    ce.string('localName'),
+  ]);
+  expect(compile(capture, { fallback: false }).run!({})).toEqual({
+    name: 'localName', scope: 'FREE', index: 0,
+  });
+  expect(read('length(c0.syms.free)').re).toBe(1);
+  expect(read('length(c0.syms.outer[1].free)').re).toBe(0);
   expect(original.toString()).toBe(read('[c0.scopes[1]]').toString());
   expect(read('c0.scopes[2]')).toBe(first);
   expect(read('c0.scopes[3]')).not.toBe(first);
@@ -733,4 +753,56 @@ test.each(['any', 'Point'])('decline dictionary<%s> without a supported layout',
   const call = ce.function('absent', [value]);
   expect(call.evaluate().symbol).toBe('False');
   expect(() => compile(call, { fallback: false })).toThrow(/Could not compile/);
+});
+
+test('object list helpers accept empty, singleton and live field arguments', () => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    function visitList(xs: list<Entry>) {
+      if length(xs) == 0 { 0 } else { bump(xs[-1]) }
+    }
+    function forward(xs: list<Entry>) { visitList(xs) }
+    function walk(s: Stack, entry: Entry) {
+      let n = forward([])
+      let m = forward([entry])
+      let k = forward(s.items)
+      (n, m, k)
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const arg = ce.expr('b').evaluate();
+  const call = ce.function('walk', [value, arg]);
+  const code = compile(call, { fallback: false });
+  expect(code.run!({})).toEqual([0, 11, 4]);
+  executeEpsil(ce, 'stack.items = [b]');
+  expect(code.run!({})).toEqual([0, 12, 13]);
+});
+
+test.each(['xs', '(xs, 2)'])('keep helper result %s private', (result) => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    function wrapList(xs: list<Entry>) { ${result} }
+    function leak(s: Stack) { wrapList(s.items) }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('leak', [value]);
+  expect(() => compile(call, { fallback: false })).toThrow(
+    /a local object used outside|not a scalar/
+  );
+});
+
+test('capture a list argument before another argument replaces the field', () => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    function grow(s: Stack) {
+      s.items = [...s.items, Entry(pos: 7)]
+      length(s.items)
+    }
+    function sizes(xs: list<Entry>, n: integer) { (length(xs), n) }
+    function measure(s: Stack) { sizes(s.items, grow(s)) }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const code = compile(ce.function('measure', [value]), { fallback: false });
+  expect(code.run!({})).toEqual([2, 3]);
+  expect(code.run!({})).toEqual([3, 4]);
 });

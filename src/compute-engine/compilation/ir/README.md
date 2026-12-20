@@ -585,8 +585,18 @@ marker. Object escape rules still apply.
 For a variable-length integer list field, `integers.box` boxes a flat integer
 list and `integers.append` joins one to a captured boxed prefix. They validate
 the new elements before the effectful `obj.store.boxedList`. A store requires
-matching element types. A constructor can use `integers.box` to initialize
-an unsized integer list field from an empty list literal.
+matching element types. A constructor uses its declared field types for
+`obj.emptyList` and `obj.emptyDictionary`. The runtime creates engine
+collections so later field replacements use the same operations as on a
+live argument.
+
+For a declared list of objects, a helper parameter holds a scalar
+`boxedList` with the scoped element type in `proven`. A call can supply a
+field, another parameter, `obj.emptyList` or `obj.singleton`. The singleton
+requires a present reference of the declared type. The list stays boxed
+through helper calls, `obj.length` and `obj.at`. Only the positional payload
+of `obj.new` may pack these lists in a record. The escape check runs even
+when the only list is an empty argument and the program builds no objects.
 
 For a list of objects, `obj.append` joins the captured prefix with a singleton
 containing the original object reference. Lowering and verification require

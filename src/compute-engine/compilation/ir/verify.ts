@@ -395,6 +395,29 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           )
             fail('inconsistent dictionary value type');
         }
+        if (i.op === 'obj.emptyList' || i.op === 'obj.emptyDictionary') {
+          const t = type(i.out);
+          const ref = t.proven;
+          const tuple =
+            typeof ref === 'object' &&
+            ref.kind === 'reference' &&
+            typeof ref.def === 'object' &&
+            ref.def.kind === 'tuple';
+          if (
+            ref !== 'integer' &&
+            !tuple &&
+            !objectListOwner(t) &&
+            !sumListOwner(t)
+          )
+            fail('invalid empty collection element type');
+        }
+        if (i.op === 'obj.singleton') {
+          const owner = objectListOwner(type(i.out));
+          const item = type(i.args[0]);
+          if (!owner || item.object?.key !== owner || item.mayMiss)
+            fail('invalid singleton object list');
+          return;
+        }
         if (i.op === 'obj.append') {
           const owner = objectListOwner(type(i.args[0]));
           const item = type(i.args[1]);

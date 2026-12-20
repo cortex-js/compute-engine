@@ -13,7 +13,12 @@ import type {
 } from '../../global-types.js';
 import { variantListPlans } from './lower-variants.js';
 import { recordKey } from '../../scoped-registry.js';
-import { isFunction, isString } from '../../boxed-expression/type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isString,
+  isSymbol,
+} from '../../boxed-expression/type-guards.js';
 import {
   argsOf,
   entryOf,
@@ -144,6 +149,38 @@ export function objectLowering(
 ) {
   const { b, type } = cx;
   const sums = new Map<string, TypeReference>();
+  const payloads = new Set<V>();
+  let usesObjectLists = false;
+  // Keep a list of live references boxed across a helper call. A literal
+  // has no element type of its own when empty, so use the declaration.
+  const objectList = (x: Expression, d: Type): V => {
+    const list = privateList(d);
+    if (!javascript || !list || !objectReference(list.proven))
+      decline(x, 'an object list without a declared element type');
+    arrays.site(x);
+    usesObjectLists = true;
+    const owner = recordKey(list.proven);
+    if (isFunction(x, 'List') && cx.isLibrary(x)) {
+      if (!x.nops) return b.op('obj.emptyList', [], list);
+      if (x.nops !== 1) decline(x, 'a literal with several object references');
+      const item = cx.value(x.op1)!;
+      const t = type(item);
+      if (t.object?.key !== owner || t.mayMiss)
+        decline(x, 'a list without a present object of the declared type');
+      return b.op('obj.singleton', [item], list);
+    }
+    const v = boxedList(x) ?? cx.value(x)!;
+    const t = type(v);
+    if (
+      t.lane !== 'boxedList' ||
+      !objectReference(t.proven) ||
+      recordKey(t.proven) !== owner ||
+      t.mayMiss
+    )
+      decline(x, 'an object list of a different type');
+    return v;
+  };
+
   const construct = (e: Fn): V | undefined => {
     if (!javascript) return undefined;
     const od = e.operatorDefinition as
@@ -160,13 +197,24 @@ export function objectLowering(
     const values: V[] = [];
     const fields = e.ops.map((x, k) => {
       const d = t.def.elements[names[k]];
-      if (isFunction(x, 'List') && !x.nops && cx.isLibrary(x)) {
-        const list = privateList(d);
-        if (list?.proven === 'integer') {
-          const empty = cx.emptyList(x, 'integer');
-          values.push(b.op('integers.box', [empty], list));
-          return list;
-        }
+      const list = privateList(d);
+      if (
+        list?.lane === 'boxedList' &&
+        isFunction(x, 'List') &&
+        !x.nops &&
+        cx.isLibrary(x)
+      ) {
+        values.push(b.op('obj.emptyList', [], list));
+        return list;
+      }
+      if (list && objectReference(list.proven)) {
+        values.push(objectList(x, d));
+        return list;
+      }
+      const dict = boxedDictionary(d);
+      if (dict && isDictionary(x) && !x.values.length) {
+        values.push(b.op('obj.emptyDictionary', [], dict));
+        return dict;
       }
       const v = cx.value(x)!;
       values.push(v);
@@ -189,6 +237,7 @@ export function objectLowering(
       );
     });
     const payload = cx.pack(e, values);
+    payloads.add(payload);
     const layout = { key: recordKey(t), names, fields };
     const index =
       arrays.objects.push({ name: t.name, pinned: e.type, layout }) - 1;
@@ -321,7 +370,16 @@ export function objectLowering(
   };
 
   const characters = (f: Expression) => listField(f, 'characterList');
-  const boxedList = (f: Expression) => listField(f, 'boxedList');
+  const boxedList = (f: Expression) => {
+    const v = javascript && isSymbol(f) ? cx.bound(f.symbol) : undefined;
+    if (
+      v !== undefined &&
+      type(v).lane === 'boxedList' &&
+      objectReference(type(v).proven)
+    )
+      return cx.value(f);
+    return listField(f, 'boxedList');
+  };
 
   const collectionKey = (record: IRType) => {
     if (!arrays.collectionRecords.some((r) => r.nominal === record.nominal))
@@ -702,16 +760,19 @@ export function objectLowering(
     return numericStore(e, v, name, field, cx.value(e.ops[1])!);
   };
 
-  // An object may cross a call between compiled functions. It never
-  // enters a container, a host call, a callback slot or the entry result.
+  // References may cross helper calls and enter private object fields.
+  // Only a constructor payload can pack a boxed list in a record.
   const check = (
     p: Program,
     assignmentCount: number,
     closed: boolean
   ): void => {
-    if (!arrays.objects.length && !arrays.objectRefs.length) return;
+    if (!usesObjectLists && !arrays.objects.length && !arrays.objectRefs.length)
+      return;
     arrays.variantLists.push(...variantListPlans(cx, sums, p.types, closed));
-    const object = (v: V) => type(v).lane === 'object';
+    const object = (v: V) =>
+      type(v).lane === 'object' ||
+      (type(v).lane === 'boxedList' && objectReference(type(v).proven));
     // A character read gives text or undefined. Follow it through branch
     // and helper results, including recursion. A host argument, for example,
     // would rebox the text as a string and lose the character's identity.
@@ -730,6 +791,7 @@ export function objectLowering(
         if (
           i.k !== 'call' &&
           !(i.k === 'op' && i.op.startsWith('obj.')) &&
+          !(i.k === 'list' && payloads.has(i.out)) &&
           argsOf(i).some(object)
         )
           decline(
@@ -777,6 +839,7 @@ export function objectLowering(
   };
   return {
     construct,
+    objectList,
     ref,
     read,
     characters,

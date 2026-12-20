@@ -1051,6 +1051,12 @@ function signatureTypes(
         d.kind === 'list' &&
         !d.dimensions
       ) {
+        if (objectReference(d.elements))
+          return {
+            lane: 'boxedList' as const,
+            shape: [],
+            objectKey: recordKey(d.elements),
+          };
         const item = variantType(e.engine, d.elements);
         if (item)
           return { lane: item.lane, shape: ['run-time' as const], type: item };
@@ -1712,6 +1718,7 @@ export function functionLowering(
     listRecord(e: Expression, values: V[]): V;
     copying<T>(op: Expression, f: () => T): T;
   },
+  objectList: (x: Expression, d: Type) => V,
   /** The target holds records and text (JavaScript, not the interval or
    *  the `bigint` mode). */
   javascript = false,
@@ -2077,6 +2084,15 @@ export function functionLowering(
     if (v === undefined) return undefined;
     const t = type(v);
     if ('objectKey' in p && p.objectKey !== undefined) {
+      if (p.lane === 'boxedList') {
+        if (
+          t.lane !== 'boxedList' ||
+          !objectReference(t.proven) ||
+          recordKey(t.proven) !== p.objectKey
+        )
+          decline(op ?? cx.root, 'an object list of a different type');
+        return t;
+      }
       if (t.object?.key !== p.objectKey)
         decline(op ?? cx.root, 'a local object of a different type');
       return t;
@@ -2813,6 +2829,7 @@ export function functionLowering(
       // point of a proven static type (CE-1968): a point parameter.
       if (
         h?.proven !== undefined &&
+        h.lane !== 'boxedList' &&
         h.lane !== 'record' &&
         // A sum holds its static type too (`heldOf()`): a scalar.
         h.lane !== 'sum'
@@ -4376,6 +4393,8 @@ export function functionLowering(
         const stores = cx.recordStores();
         const lowerArgument = (op: Expression, i: number): V => {
           const p = sig.params[i];
+          if (p.lane === 'boxedList')
+            return objectList(op, sig.declaredTypes[i]);
           if (
             strings &&
             isCharacter(op) &&

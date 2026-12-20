@@ -6806,8 +6806,19 @@ A statement can append one present object to a list field, as in
 have the same scoped element type. The append captures the source list
 before evaluating the element and stores a new list. The old list keeps
 its length and both lists share the original objects. Other replacements
-of object lists still decline. An object constructor can initialize an
-unsized `list<integer>` field with `[]`, as Monkey does for instructions.
+of object lists still decline.
+
+A JavaScript helper parameter declared as an unsized list of a named,
+non-generic object accepts an empty list, a singleton of a present
+object, a matching list field or another such parameter. The helper can
+read the length, index the list and pass it to a constructor. For
+example, `newSymTab([c.syms])` stores a reference to the current table
+in the new table's `outer` field. A literal with several objects and a
+list returned to the host, even inside a tuple, still decline.
+
+An object constructor accepts these same object lists. It also accepts
+`[]` for unsized lists of integers, supported named tuples or declared
+sums and `{}` for dictionaries of integers or supported named tuples.
 
 For an unsized list of named tuples, JavaScript accepts length and a
 single append in statement position, as in `t.free = [...t.free, original]`.

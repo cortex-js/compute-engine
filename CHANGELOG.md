@@ -7,6 +7,10 @@
   fields or pairs of an integer and a list of real numbers. The inner lists
   can have different lengths.
 
+- **Compiled JavaScript helpers can take lists of Epsil objects.** Monkey
+  can now enter a scope with a fresh symbol table whose outer table stays
+  live. Helpers can read the length and access objects by index.
+
 - **JavaScript can append an object to a list field in Epsil.** For
   example, `c.scopes = [...c.scopes, newScope()]` adds a fresh scope.
   Appending an existing object preserves references to it.

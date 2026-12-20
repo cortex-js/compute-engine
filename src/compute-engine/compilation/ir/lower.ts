@@ -12160,14 +12160,6 @@ function lowerOnce(
     options.glsl === true && cx.wide !== 'complex',
     recordsHeld
   );
-  const fns = functionLowering(
-    cx,
-    lists,
-    records,
-    javascript,
-    assumption,
-    lengths
-  );
   const { integral, numericDerivative, elementLeaves } = calculusLowering(
     cx,
     lists,
@@ -12214,6 +12206,15 @@ function lowerOnce(
     cx,
     arrays,
     javascript && cx.wide !== 'complex'
+  );
+  const fns = functionLowering(
+    cx,
+    lists,
+    records,
+    objects.objectList,
+    javascript,
+    assumption,
+    lengths
   );
   const {
     local,
