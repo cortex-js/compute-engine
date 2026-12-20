@@ -81,8 +81,8 @@ that operand. A call bound to the library keeps its binding (see "Callable
 resolution"), and in a scope that shadows `f` it is written
 `["Apply", ["Module", f], …]`, which boxes again to the same call. The
 canonical form of its structural form is the library call again, also in
-such a scope (`isLibraryCall()`, `library-shadowing.ts`); the canonical form
-of every other structural call binds its name in the current scope (see
+such a scope (`isLibraryCall()`, `library-shadowing.ts`). The canonical form
+of every other structural call keeps the binding of the call too (see
 "Callable resolution"). A
 `Declare`, an `Assign` or a `DefineFunction` of `Module` defines nothing and
 evaluates to the `module-binding` error, and a block does not hoist such a
@@ -386,11 +386,17 @@ rebuild uses `withCallableBinding()` (`boxed-expression/binders.ts`), which
 pushes a temporary scope only when the binding of the call differs from the
 current definition of its name. A name that the rebuild declares
 automatically goes to the enclosing scope, not to the temporary scope. The
-canonical form (`.canonical`) of a raw or a structural call still binds its
-name in the current scope. So a raw result (`subs(…, {canonical: false})`) or
-a structural result of these operations reads the inner function when it is
-made canonical or evaluated: in the example above,
-`e.subs({a: k}, {canonical: false}).canonical.evaluate()` is 101. The
+canonical form (`.canonical`) of a raw call still binds its name in the
+current scope. So a raw result (`subs(…, {canonical: false})`) of these
+operations reads the inner function when it is made canonical or evaluated:
+in the example above, `e.subs({a: k}, {canonical: false}).canonical.evaluate()`
+is 101. A structural call is bound, and its canonical form keeps that binding
+(`withCallableBinding()` in the getter `canonical`, `boxed-function.ts`):
+`e.structural.canonical` is the call `h(a) + 1` of the outer `h`, and its
+value is `a·x + 1`. With a user `Multiply` declared after `2yz` is parsed,
+`s.structural.evaluate()` is `2y·z`, as `s.evaluate()` is. A raw operand call
+of the same name in a structural call still reads its name in the current
+scope. The
 substitution of the variable of `D`, `Series` or an indefinite `Integrate`
 (`EvaluateAt(Function(D(f, x), x), p)`) boxes the node again from a raw form
 as the body of the literal; each call of that raw form keeps the definition of

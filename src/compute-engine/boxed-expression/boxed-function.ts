@@ -3334,9 +3334,9 @@ export class BoxedFunction
         // as the library call: a rebuild by name would bind it to the user
         // definition. `ce._libraryCall()` canonicalizes the operands in the
         // current scope, so a call of the user function in an operand keeps
-        // its binding. Every other node is rebuilt by its name in the
-        // current scope, also when it is bound to the library definition
-        // (`docs/SCOPING-MODEL.md`).
+        // its binding. Every other structural node keeps its binding too (at
+        // the end of this function); a raw node is rebuilt by its name in
+        // the current scope (`docs/SCOPING-MODEL.md`).
         //
         // A raw call that the substitution at a point made from a bound call
         // (`keptBindingOf()`) is bound to the definition of that call when
@@ -3379,7 +3379,32 @@ export class BoxedFunction
           const call = this.engine._libraryCall(this._operator, ops, options);
           if (call !== undefined) return call;
         }
-        return this.engine.function(this._operator, ops, options);
+        // A structural call keeps the definition it is bound to, as its
+        // structural form does (`_withLibraryBinding()`): with a user
+        // `Multiply` declared after `2yz` is parsed, `s.structural.evaluate()`
+        // and `s.evaluate()` both read the library `Multiply`. The binding is
+        // tested before the build (`withCallableBinding()`), not after it as
+        // in `_withLibraryBinding()`: a canonical handler can return another
+        // node (`Sqrt(4)` is `2`). A raw call has no binding (`_def` is
+        // `null`) and is bound by its name: a raw operand call of the same
+        // name is made canonical before, in the current scope, which a
+        // borrowed binding would otherwise replace. The operands of a lazy or
+        // a scoped operator are left to its own canonical handler.
+        if (!def) return this.engine.function(this._operator, ops, options);
+        const opDef = this.operatorDefinition;
+        const callOps =
+          opDef?.lazy || opDef?.scoped
+            ? ops
+            : ops.map((x) =>
+                isFunction(x, this._operator) &&
+                !x.isCanonical &&
+                !x.isStructural
+                  ? x.canonical
+                  : x
+              );
+        return withCallableBinding(this, () =>
+          this.engine.function(this._operator, callOps, options)
+        );
       });
       preserveConstruction(this, result);
       memo.set(this, { scope, result });

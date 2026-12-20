@@ -178,6 +178,14 @@
 
 ### Behavior Changes
 
+- **The canonical form of a structural call keeps the function the call is
+  bound to** (CE-3429). With `s = ce.parse('2yz')`, then a scope that
+  declares a user function `Multiply`, `s.structural.evaluate()` gave the
+  value of the user function, while `s.evaluate()` gave `2y * z`. Both now
+  give `2y * z`: the structural form, its canonical form and its value read
+  the library `Multiply`, as the call does. The canonical form of a raw call
+  still reads its name in the current scope.
+
 - **The constructor of an object type refuses a dictionary with a value that
   is not of the value type of its field** (CE-3475). After
   `type t = object{c: dictionary<integer>}`, `t(c: {k: 1.5})` gave an object
