@@ -109,6 +109,8 @@ import { computeBroadcastCell } from '../boxed-expression/broadcast-cell-widenin
 
 import {
   basicIndexedCollectionHandlers,
+  hasTailElement,
+  splicedTailElements,
   broadcastOverIndexedCollections,
   canEnumerateFiniteSource,
   canEnumerateOperand,
@@ -5718,6 +5720,68 @@ function withFirst(
 // Shared instance of the basic handlers, used by the `Set` handlers to
 // delegate the literal (non-comprehension) cases.
 const SET_BASE_HANDLERS = basicIndexedCollectionHandlers();
+
+/**
+ * The set literal that the `Set` handlers read for `expr`: `expr` itself, or,
+ * for a literal with a `Tail` element (`Set(Tail(u))`), the set of its
+ * elements with the operands of `u` spliced (`splicedTailElements()`) and the
+ * repeated ones removed. Read as written, the literal had one element, the
+ * `Tail` call; read with the spliced operands of the basic handlers, it could
+ * repeat an element. Only the `Tail` elements are evaluated, so the other
+ * elements are read as in any other set literal, and an impure one does not
+ * run again at each read.
+ */
+function readableSetLiteral(expr: Expression): Expression {
+  // A comprehension (`Set(Tail(k), Element(k, S))`) substitutes its body
+  // before it evaluates it: its `Tail` is not an element.
+  if (
+    !hasTailElement(expr) ||
+    !isFunction(expr) ||
+    parseSetComprehension(expr.ops) !== null
+  )
+    return expr;
+  // In the canonical order, as `canonicalSet` stores the elements.
+  const set = distinctSetElements(splicedTailElements(expr));
+  return expr.engine._fn(
+    'Set',
+    isUnorderedSet('Set', set) ? sortSetElements(set) : set
+  );
+}
+
+/**
+ * The elements of a set literal, each one once (`isSameValue()`: two type
+ * values of one text that name other types are two elements). A `Nothing`
+ * element is an element as any other.
+ *
+ * Two `isSame` elements always have the same hash, so an element is compared
+ * only with the elements already kept that have its hash: the cost is linear
+ * in the number of elements when their hashes are distinct, where a
+ * comparison with every element kept was quadratic (20,000 elements took
+ * about 3 s). Two occurrences of a term with a known effect (`Random()`, a
+ * call of a function declared with the `random` effect) are two draws, not
+ * one value, so both are kept (`isMergeable()`): merging them would change
+ * how many times the program draws. Such an element is kept without entering
+ * the buckets, so a long run of the same draw does not make each later
+ * element scan a long bucket. `isMergeable()` answers at once for a pure
+ * element.
+ */
+function distinctSetElements(ops: ReadonlyArray<Expression>): Expression[] {
+  const set: Expression[] = [];
+  const kept = new Map<number, Expression[]>();
+  for (const op of ops) {
+    if (!isMergeable(op)) {
+      set.push(op);
+      continue;
+    }
+    const h = op.hash;
+    const bucket = kept.get(h);
+    if (bucket === undefined) kept.set(h, [op]);
+    else if (bucket.some((y) => isSameValue(y, op))) continue;
+    else bucket.push(op);
+    set.push(op);
+  }
+  return set;
+}
 
 // Build the result type of `Map`: a collection with the same shape and
 // indexed-ness as the `source` collection, but whose elements are the
@@ -14965,16 +15029,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // A comprehension computes its elements on demand
       isLazy: (expr) =>
         isFunction(expr) && parseSetComprehension(expr.ops) !== null,
-      count: (expr) => {
-        if (!isFunction(expr)) return 0;
+      count: (written) => {
+        if (!isFunction(written)) return 0;
+        const expr = readableSetLiteral(written);
+        if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp === null) return expr.nops;
         // Cardinality of the comprehension: number of distinct substituted
         // bodies. Symbolic or infinite domains are not enumerable: undefined.
         return enumerateSetComprehension(comp)?.length;
       },
-      isEmpty: (expr) => {
-        if (!isFunction(expr)) return true;
+      isEmpty: (written) => {
+        if (!isFunction(written)) return true;
+        const expr = readableSetLiteral(written);
+        if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp === null) return expr.nops === 0;
         const elements = enumerateSetComprehension(comp);
@@ -14991,8 +15059,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (comp.domain?.isFiniteCollection === true) return true;
         return undefined;
       },
-      iterator: (expr) => {
-        if (!isFunction(expr)) return SET_BASE_HANDLERS.iterator(expr);
+      iterator: (written) => {
+        if (!isFunction(written)) return SET_BASE_HANDLERS.iterator(written);
+        const expr = readableSetLiteral(written);
+        if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp === null) return SET_BASE_HANDLERS.iterator(expr);
         const elements = enumerateSetComprehension(comp);
@@ -15011,7 +15081,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // only when every element is definitively different from `target`
       // (concrete values), `undefined` otherwise — e.g. a symbolic target
       // (`Element(ω, {-1, 1})`) is indeterminate, not refuted.
-      contains: (expr, target) => {
+      contains: (written, target) => {
+        if (!isFunction(written)) return undefined;
+        const expr = readableSetLiteral(written);
         if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp !== null) return setComprehensionContains(comp, target);
@@ -28775,34 +28847,7 @@ function canonicalSet(
   // its syntactic operands (body + indexing set)
   if (parseSetComprehension(ops) !== null) return engine._fn('Set', [...ops]);
 
-  // Check that each element is only present once (`isSameValue()`: two type
-  // values of one text that name other types are two elements). (A
-  // `Nothing` element is an element as any other.) Two `isSame` elements
-  // always have the same hash, so an element is compared only with the
-  // elements already kept that have its hash: the cost is linear in the
-  // number of elements when their hashes are distinct, where a comparison
-  // with every element kept was quadratic (20,000 elements took about 3 s).
-  // Two occurrences of a term with a known effect (`Random()`, a call of a
-  // function declared with the `random` effect) are two draws, not one
-  // value, so both are kept (`isMergeable()`): merging them would change how
-  // many times the program draws. Such an element is kept without entering
-  // the buckets, so a long run of the same draw does not make each later
-  // element scan a long bucket. `isMergeable()` answers at once for a pure
-  // element.
-  const set: Expression[] = [];
-  const kept = new Map<number, Expression[]>();
-  for (const op of ops) {
-    if (!isMergeable(op)) {
-      set.push(op);
-      continue;
-    }
-    const h = op.hash;
-    const bucket = kept.get(h);
-    if (bucket === undefined) kept.set(h, [op]);
-    else if (bucket.some((y) => isSameValue(y, op))) continue;
-    else bucket.push(op);
-    set.push(op);
-  }
+  const set = distinctSetElements(ops);
 
   // The elements are stored in the canonical order, not in the written
   // order, so every operator that walks the set (`ListFrom`, `Reduce`,

@@ -62,6 +62,14 @@
 
 ### Resolved Issues
 
+- **`Map` over the operands of an expression gives one element for each
+  operand** (CE-3804). With `u = x^2 + sin(y) + 3`, the Epsil
+  `map(w => w * 2, [tail(u)])` now gives `[2x^2, 2sin(y), 6]`, where it gave
+  `[6sin(y)x^2]`. `filter`, `sum` and the other operations that read a list
+  without evaluating it read the operands of `[tail(u)]` too. `tail` of an
+  Epsil chain such as `x^2 + sin(y) + 3` now gives its three terms, where it
+  gave `x^2 + sin(y)` and `3`.
+
 - **Epsil: the value of a filter of an infinite collection prints**
   (CE-3796). The value of `filter(positiveIntegers, x => x < 5)`,
   `filter(1..oo, x => x < 5)` or `[p for p in 1..oo if p < 5]` now prints

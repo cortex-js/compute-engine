@@ -141,12 +141,8 @@ check("=== after evaluation", x + 1 === 1 + x, true)
 
 // Map a function over the operands and rebuild the expression with the same
 // operator.
-// workaround (CE-3804): `map(f, [tail(e)])` written in one call with a variable
-// `e` passes the operands as one product to `f`; read the operands into a
-// local first.
 function mapOperands(f, e) {
-  let ops = [tail(e)]
-  apply(head(e), ...map(f, ops))
+  apply(head(e), ...map(f, [tail(e)]))
 }
 check(
   "map over a sum",
