@@ -282,6 +282,7 @@ import {
   tupleListLayout,
   tupleOrInputType,
   tupleParts,
+  pointsOf,
 } from './lower-functions.js';
 import {
   COLLECTION,
@@ -8127,6 +8128,45 @@ function lowerOnce(
         if (tupleLiterals.has(y)) y = positional(c.region, y);
       }
       let t = joinType(type(x), type(y));
+      // Only Tuple proves the positional layout. A list of unlike values
+      // can also use a record. Keep the proof across nested Match cases.
+      const tupleArms =
+        cause === ARMS_OF_TWO_TYPES &&
+        cx.tupleProofs.get(x) === 'record' &&
+        cx.tupleProofs.get(y) === 'record';
+      if (
+        tupleArms &&
+        t === undefined &&
+        pointsOf(tx) &&
+        pointsOf(ty) &&
+        tx.fields!.length === ty.fields!.length
+      ) {
+        // A point or scalar that is integral in one arm can occupy a
+        // real field in the other. Rebuild only the arm that widens.
+        // The ordinary record join still checks all widths and marks.
+        const promote = (r: Region, v: V, other: IRType) => {
+          const fields = type(v).fields!;
+          const widen = fields.map(
+            (f, k) => f.lane === 'integer' && other.fields![k].lane === 'real'
+          );
+          if (!widen.some(Boolean)) return v;
+          return b.reopen(r, () => {
+            const values = fields.map((_, k) => records.field(node, v, k));
+            return records.make(
+              node,
+              values,
+              undefined,
+              values.map((z, k) =>
+                widen[k] ? { ...type(z), lane: 'real' } : undefined
+              ),
+              type(v).head
+            );
+          });
+        };
+        x = promote(a.region, x, ty);
+        y = promote(c.region, y, tx);
+        t = joinType(type(x), type(y));
+      }
       // An empty list and a list of lists of reals or integers (an input, a
       // literal, a build; CE-2569): both of the lane `rows`, the empty list
       // as a value of no row, on a target with run-time lengths.
@@ -8261,6 +8301,7 @@ function lowerOnce(
       c.region.yields.push(widenIn(c.region, y, t));
       outs.push(keep(x, b.newValue(t)));
       const out = outs[outs.length - 1];
+      if (tupleArms && isRecord(t)) cx.tupleProofs.set(out, 'record');
       if (sums && t.shape.length === 1 && plainList(x) && plainList(y))
         plainChoices.add(out);
       if (gated) {
@@ -10521,6 +10562,14 @@ function lowerOnce(
           if (kind !== undefined) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
+            if (typeof kind === 'object') {
+              const v = emptyList(value, 'integer', (zero) =>
+                tuple(s, Array<V>(kind.width).fill(zero))
+              );
+              const owned = wholeLocal(s, v, undefined, typeName);
+              frame.names.set(name.symbol, owned);
+              return void (result = owned.v);
+            }
             if (kind === 'strings') {
               const owned = wholeLocal(
                 s,

@@ -6094,6 +6094,18 @@ of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
 
+On JavaScript outside bigint and interval modes, appending a numeric
+tuple literal to an untyped empty list can establish the width of its
+points. For example, `let ps = []` followed by `ps = [...ps, (k, k/2)]`
+in a loop produces pairs even when the loop runs only once. Every write
+must fit that width. A later triple or a flat list of numbers declines.
+
+In the same modes, an `If` or `Match` can return a tuple of numbers and
+points with integral fields in one arm and real fields in another.
+For example, `((1, 2), 0.5) if n == 1 else ((n/2, 3), 4)` has a point
+and a number in both arms. The positions of the points and their widths
+must agree.
+
 A counted loop that appends strings can instead give `let lines = []`
 its element type. In the text application, `lines = [...lines, current]`
 appends a string. The loop carries the list and its length. The final
@@ -6500,6 +6512,17 @@ requires a numeric literal with zero imaginary part and throws a
 `TypeError` for a symbolic or complex value. Initializing or updating
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
+
+A direct object argument can also hold real vectors and matrices with
+fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.
+Each read takes a numeric snapshot of the current list. Exact constants
+are approximated and an element without a real numeric value throws a
+`TypeError`. A whole-field replacement needs a proven list of the declared
+shape with integer or real elements. The store boxes a new list and rejects
+non-finite elements before updating the object. Earlier snapshots keep
+their values. A field declared `list<real>` or `list<list<real>>` still
+declines on access because its initial contents cannot prove its future
+dimensions. These list fields still decline in a compiled constructor.
 
 A direct object argument can have additional fields. The compiler
 declines if the call accesses an unsupported field. A constructor

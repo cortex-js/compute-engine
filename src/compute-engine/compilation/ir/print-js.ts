@@ -449,6 +449,8 @@ export const JS: Syntax = deepFreeze({
       text: '_lookup($0, $1, undefined)',
       helpers: ['_lookup'],
     },
+    'obj.list': '_SYS.arrays.readListField($0, $1)',
+    'obj.store.list': '_SYS.arrays.storeListField($0, $1, $2)',
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
     'obj.store.array': '_SYS.arrays.storeBoxedField($0, $1, $2)',
@@ -1358,6 +1360,30 @@ export function runtimeOf(
           if (!result || !isDictionary(result))
             throw new TypeError(result?.toString() ?? 'Expected a dictionary.');
           return result;
+        },
+        readListField(o: ObjectInterface, name: string) {
+          // A new snapshot at every read. Another alias may replace the
+          // field before the next read, including within this call.
+          const read = (x: Expression | undefined): number | unknown[] => {
+            if (isFunction(x, 'List')) return x.ops.map(read);
+            // Exact constants such as Pi can still be boxed as symbols.
+            const n = isNumber(x) ? x : x?.N();
+            if (!isNumber(n) || n.isComplex)
+              throw new TypeError('Expected a real numeric field.');
+            return n.re;
+          };
+          return read(o._field(name));
+        },
+        storeListField(o: ObjectInterface, name: string, x: unknown) {
+          const box = (v: unknown): Expression => {
+            if (typeof v === 'number' && Number.isFinite(v)) return ce.number(v);
+            if (Array.isArray(v) || ArrayBuffer.isView(v))
+              return ce.function('List', Array.from(v as ArrayLike<unknown>, box));
+            throw new TypeError('Expected a finite real.');
+          };
+          // Finish boxing every row before publishing the new field.
+          o._store(name, box(x));
+          return x;
         },
         readRealField(o: ObjectInterface, name: string) {
           const x = o._field(name);

@@ -314,6 +314,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           i.op === 'obj.stringList' ||
           i.op === 'obj.characterList' ||
           i.op === 'obj.integerDictionary' ||
+          i.op === 'obj.list' ||
+          i.op === 'obj.store.list' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
           i.op === 'obj.real' ||
@@ -333,7 +335,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             i.op === 'obj.store' ? 'integer' : i.op.split('.').at(-1);
           if (
             !field ||
-            field.lane !== lane ||
+            (lane === 'list'
+              ? field.lane !== 'real' || !field.shape.length
+              : field.lane !== lane || field.shape.length > 0) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )

@@ -554,7 +554,8 @@ marker `record` only from a tuple. A numeric point keeps a bit for each integer
 component before widening. Destructuring recovers a proved component with
 `tuple.int`, an identity operation. Dynamic indexing still reads the common
 lane. A completed nonrecursive helper can forward either proof from its result.
-A new value at a control flow join inherits neither.
+A conditional record result keeps the tuple marker when both arms have it.
+A control flow join drops the individual integer proofs.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.
@@ -566,6 +567,13 @@ the engine. A `real` or `number` field takes the real lane even if its initial
 value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
+
+For a real vector or matrix of fixed dimensions on a direct operand, the
+layout carries the declared shape. Both `obj.list` and `obj.store.list` are
+effectful. The former snapshots the boxed list into a numeric list and the
+latter boxes a fresh list before replacing the field. The verifier checks
+the full shape against the layout on both operations. No length comes from
+the object contents at compile time.
 
 The direct argument layout lists just the supported fields of the pinned
 declaration. A field omitted here declines at a read or write. For a
@@ -2568,6 +2576,18 @@ entry and on the back edge. A change of width declines, including an unrelated
 growing vector of that width. For a callback field, `mappedLists` identifies the
 specific mapped result. A threading operation can also prove a list result. The
 shape alone cannot distinguish a range.
+
+`emptyListKind()` can take a candidate point width from a single
+numeric tuple appended to an untyped empty list. The empty build has
+that tuple axis and starts with integer coordinates. `fitWhole()` checks
+each assignment and can request the usual retry with real coordinates.
+
+For a conditional returning tuples, `tupleProofs` distinguishes positional
+records from heterogeneous lists. If both arms consist of numbers and
+points (`pointsOf()`), `branch()` can rebuild the record in each arm
+that needs an integer field widened to real. The join checks the field
+shapes and tuple marks. A joined tuple keeps the proof for enclosing
+cases and for destructuring.
 
 `emptyListKind()` can select a whole string list for an untyped `[]` when a
 counted loop appends a literal list of strings. This uses the same

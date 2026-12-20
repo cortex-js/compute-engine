@@ -625,7 +625,7 @@ function pointLength(t: Type): number | undefined {
  *  `Tuple` literal has the head `Tuple` in a lowering that tracks the
  *  values given to a function of the host (`literal()` of
  *  `lower-records.ts`; CE-2098). Otherwise `undefined`. */
-function pointsOf(t: IRType): TupleType | undefined {
+export function pointsOf(t: IRType): TupleType | undefined {
   if (
     !isRecord(t) ||
     t.nominal !== undefined ||

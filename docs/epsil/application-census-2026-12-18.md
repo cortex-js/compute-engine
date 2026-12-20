@@ -1590,3 +1590,75 @@ stored callback. The census still skips comparing the live graph from
 compiled graph with both folding settings, including all 78 karate
 and 15 Petersen edges with unit weights in source order. The bare
 `pairs: list` parameter still lacks an element layout.
+
+## Points in branches and empty accumulators, December 19
+
+At `5f18c929c` (0.229.1), nine selected calls in seven programs still
+declined with “arms of two types”. Two now compile and agree. Seven
+remain in five programs, four of them leaves across all invocations.
+
+We used the preceding section's instrumented runner in one detached
+checkout, under separate box locks before and after the change. Node
+26.13.0, default precision, three children, no timing comparisons.
+The 26 unchanged programs gave 789 rows, 733 after excluding checks.
+Both sides matched 682 historical pins. Selected ordinals, argument
+hashes, signatures and observed edges agreed. The only call count that
+changed was chemistry's `channel` (1,826 to 1,907).
+
+| Selected calls | Before | After |
+| --- | ---: | ---: |
+| Closed compilations | 306 | 308 |
+| Declines | 427 | 425 |
+| Ordinary matches | 246 | 248 |
+| Typed compilations | 124 | 124 |
+
+Neither gain extends to the declared parameter. There were no losses
+or new differences. The same three differences, four throws and 53
+uncompared results (37 live objects) remain. Each side passed 1,595
+checks in each of interpreter and automatic mode. Whole-program
+compilation still declined on all 26 programs.
+
+### What the compiler can prove
+
+- Geometry's `circleFrom` (18) chooses a pair of a point and a squared
+  radius. The fields can widen from integers to reals independently.
+  A tuple proof on both arms and matching coordinate widths suffice.
+  The empty input still supplies no point width, which also blocks
+  `welzl`. The declared input `list<P>` still declines.
+- Polynomial algebra's `isolate` (2) appends a pair of endpoints to an
+  initially empty list. A literal tuple supplies a candidate width.
+  Every lowered write must fit, including after integer coordinates
+  widen to reals. For coefficients `[2,-4,0,0,0,1]` the intervals are
+  `[(-5,0),(0,0.625),(0.625,1.25)]`. The `poly` parameter still declines.
+
+With fallback off and no free symbols, both folding modes agreed with
+the interpreter for 30 sets of one to three points and five polynomials.
+For these 70 runs we also checked distances to the center, the one-
+and two-point centers, and ordered, disjoint intervals containing the
+known real roots. A complex coordinate, a changed width or a list
+in place of a tuple still declines.
+
+### Remaining opportunities
+
+The selected-call graph still has 207 edges, 150 callers and 127
+callees, now with 275 leaves. Across all invocations the edge from
+`welzl` to `circleFrom` drops out, leaving 246 edges, 155 callers,
+149 callees and 270 leaves. There are still 207 diagnostic suffixes,
+39 shared across programs. Potentially out-of-range reads account for
+nine calls in six programs, four leaves. Unsupported match patterns
+account for eight in seven programs, six leaves.
+
+Three chemistry callers still join species with different atom keys.
+In a probe using `parseReaction` and `allSpecies`, `H -> H` compiled.
+Changing just the second species to oxygen produced incompatible
+dictionary fields. In `ibwt`, the indexed character has type
+`character | string`. Treating it as a string would lose the ordering
+distinction and the index still needs a bounds proof. `combine` and
+`twoColouring` need an absent string and an absent list respectively.
+`kraus` chooses between four complex and two real 2-by-2 matrices.
+
+No first diagnostic names unsupported boxed values or a list of
+declared records. The same six function-value leaves span five
+programs. We rechecked `simpleGraph` separately in both folding modes
+against the tagged interpreter value and all 78 karate and 15 Petersen
+edges. Its untyped list elements still block the typed entry.

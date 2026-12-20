@@ -1,24 +1,31 @@
 ## [Unreleased]
 
-- **A local variable can share a name with a captured variable** (CE-3605).
-  If a function reads the local first, a later cell that changes the outer
-  variable's type now updates the function's result type too.
+### New Features
 
+- **Compile updates to fixed-size vectors and matrices on Epsil objects.**
+  JavaScript can read and replace real weights and biases on an object passed
+  directly to a compiled call. The machine-learning example now compiles both
+  inference and training for its XOR network.
+
+- **JavaScript compiles more Epsil programs that use points.** A loop can start
+  with `let ps = []` and append `ps = [...ps, (k, k/2)]`. A conditional can
+  choose between `((1, 2), 0.5)` and `((n/2, 3), 4)`. Both used to fall back to
+  the interpreter.
 - **A function that copies a variable into a local follows a replacement
   constant** (CE-3595). After `let x = 3` and `function g() { let a = x; a }`, a
   later `const x = [1, 2]` lets a list variable accept `g()`. With a subsequent
   `let x = 5`, the same call returns `5`.
 
-- **The `bigint` compile mode compiles the searches of a list of integers,
-  and its helpers cost less.** `Unique`, `Contains`, `IndexOf`, `Element`,
+- **The `bigint` compile mode compiles the searches of a list of integers, and
+  its helpers cost less.** `Unique`, `Contains`, `IndexOf`, `Element`,
   `StartsWith`, `EndsWith` and `ContainsSequence` declined in the mode and now
   give the values of `evaluate()`. `Power` no longer converts its base to
   decimal text to test the size limit of 1,000,000 digits where a bound of the
-  digit count decides, and `2^k` is a shift; the limit and the powers it
-  refuses are unchanged. `Min`, `Max`, `GCD` and `LCM` make no array at each
-  call, and a list read makes no `bigint` of the length. For 1,000,000 calls
-  of the helper: `k^3` 97 ms to 77 ms, `2^(k mod 60)` 62 ms to 36 ms, `LCM`
-  63 ms to 42 ms, `Max` 21 ms to 17 ms, a list read 30 ms to 26 ms.
+  digit count decides, and `2^k` is a shift; the limit and the powers it refuses
+  are unchanged. `Min`, `Max`, `GCD` and `LCM` make no array at each call, and a
+  list read makes no `bigint` of the length. For 1,000,000 calls of the helper:
+  `k^3` 97 ms to 77 ms, `2^(k mod 60)` 62 ms to 36 ms, `LCM` 63 ms to 42 ms,
+  `Max` 21 ms to 17 ms, a list read 30 ms to 26 ms.
 
 - **Loops compiled in the `bigint` mode count with JavaScript numbers.** A loop
   and a list build count their passes with a number, a list read at the loop
@@ -30,12 +37,18 @@
 
 - **The `bigint` compile mode compiles quotients and powers of any integer
   exponent.** With `mode: 'bigint'`, `n(n + 1)/2`, `Binomial(2n, n)/(n + 1)`,
-  `2^(k - 1)`, `Ceil(n/m)`, `Round(n/m)`, `Floor(Sqrt(n))` and `n < 7/2`
-  compile instead of running on the interpreter. A value that is not an
-  integer throws a `RangeError` at run time: `n/2` at `n = 7`, `2^m` at
-  `m = -1`. A sum of quotients is checked as one value, so `(n^2 + n)/2` gives
-  an integer at every `n`. `n^2` to `n^8` compile to products, and
-  `Sum(i, i = 1..n/2)` counts to the floor of `n/2`, as the interpreter does.
+  `2^(k - 1)`, `Ceil(n/m)`, `Round(n/m)`, `Floor(Sqrt(n))` and `n < 7/2` compile
+  instead of running on the interpreter. A value that is not an integer throws a
+  `RangeError` at run time: `n/2` at `n = 7`, `2^m` at `m = -1`. A sum of
+  quotients is checked as one value, so `(n^2 + n)/2` gives an integer at every
+  `n`. `n^2` to `n^8` compile to products, and `Sum(i, i = 1..n/2)` counts to
+  the floor of `n/2`, as the interpreter does.
+
+### Resolved Issues
+
+- **A local variable can share a name with a captured variable** (CE-3605). If a
+  function reads the local first, a later cell that changes the outer variable's
+  type now updates the function's result type too.
 
 ## 0.229.1 _2026-12-19_
 
