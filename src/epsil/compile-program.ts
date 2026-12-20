@@ -492,8 +492,11 @@ export function compileTree(
           temporary,
         ];
       }
-      if (operator(block) !== 'Block')
-        return decline('Expected a function body.', d);
+      if (operator(block) !== 'Block') {
+        if (cell) return decline('Expected a function body.', d);
+        // The expression in f(x) = expr is the entire local body.
+        block = ['Block', block];
+      }
       helpers.push([
         'DefineFunction',
         name,
@@ -635,11 +638,20 @@ const NUMERICAL = new Set([
   'Sin',
   'Cos',
   'List',
+  'Tuple',
+  'ListFrom',
+  'SetFrom',
+  'Length',
+  'Flatten',
+  'Sum',
+  'Max',
+  'Dot',
   'At',
   'Greater',
   'Less',
   'Not',
   'And',
+  'Or',
   'If',
   'Loop',
   'Break',
