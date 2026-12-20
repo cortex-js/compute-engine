@@ -1207,7 +1207,11 @@ or as a result of the entry. For `At(s, i)` on a string, the source of `text.at`
 is the list from `text.chars`, as for `At(Characters(s), i)`. These character
 reads can also feed `text.eq`, `text.ne`, the needle of `text.indexOf` and
 `text.render` directly. The latter renders an absent character as
-`"missing"` before the rest of a `String` call. Any other use refuses ("a
+`"missing"` before the rest of a `String` call. A compiled helper can
+also receive a character read when each use of the corresponding parameter
+is a `text.eq` or `text.ne`. The check includes nested regions and rejects
+any yield of that parameter, even from a single branch. It does not follow
+forwarded arguments. Any other use refuses ("a
 string read of a list that can be out of range"; the remedy is
 `Coalesce(At(L, i), "")`). This is a check of the program after the passes, not
 of the passes: no pass makes `text.elem` or `text.at`, and a pass that

@@ -104,7 +104,9 @@ when it compiles. A difference that this list does not name is a defect.
   while `Coalesce` and `AssertPresent` keep the colour as their value. A
   string read out of range is `undefined` on `javascript`. A discharge
   or the result can read it. Equality and inequality can also use a
-  character read from a string or its grapheme clusters. The result of
+  character read from a string or its grapheme clusters. A compiled
+  helper can take that read when it uses the parameter only for direct
+  text equality or inequality, including inside a loop. The result of
   a comparison involving an absent character is unspecified. Other
   uses of a possibly absent string decline after the passes (CE-1556). A point (a
   tuple of numbers, `tuple<real,
@@ -6945,7 +6947,8 @@ A direct object argument can have additional fields. The compiler
 declines if the call accesses an unsupported field. A constructor
 still needs proof for every field. A named function can receive a
 boxed character at an unannotated parameter used only in string
-interpolation or keys of supported dictionary fields. Passing the character
+interpolation, binary equality or inequality against text, or keys of
+supported dictionary fields. Passing the character
 on to a host function still declines to preserve its type.
 A string or character key can read a direct argument's
 `dictionary<integer>` field. The dictionary is read

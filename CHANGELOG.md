@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can pass a character to a comparison helper.** An Epsil
+  pattern matcher can pass an indexed character to a recursive helper
+  that uses it only for text equality or inequality.
+
 - **The Monkey lexer now compiles to JavaScript.** Text searches accept
   captured character lists. A lexer can join an indexed range of text
   and use a character from the input in a search or interpolation.

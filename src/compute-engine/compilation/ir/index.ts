@@ -554,7 +554,28 @@ function stringListRefusal(p: Program): Refusal | undefined {
   }
   // The bodies of the user functions: a parameter there holds the list of
   // strings of its argument, read under the same rules (CE-1949).
-  const bodies = new Set(p.functions.map((f) => f.body));
+  const byName = new Map(p.functions.map((f) => [f.name, f.body]));
+  const bodies = new Set(byName.values());
+  // A helper can take an absent character if every use compares it
+  // directly. Include nested regions and reject returns and forwarding.
+  const compared = new Map<V, boolean>();
+  const comparesOnly = (fn: string, k: number): boolean => {
+    const body = byName.get(fn)!;
+    const v = body.params[k];
+    const known = compared.get(v);
+    if (known !== undefined) return known;
+    const safe = (r: Region): boolean =>
+      !r.yields.includes(v) &&
+      r.body.every(
+        (i) =>
+          (!argsOf(i).includes(v) ||
+            (i.k === 'op' && (i.op === 'text.eq' || i.op === 'text.ne'))) &&
+          regionsOf(i).every(safe)
+      );
+    const result = safe(body);
+    compared.set(v, result);
+    return result;
+  };
   const walk = (
     r: Region,
     guard?: V,
@@ -609,6 +630,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
                 i.op === 'text.render' ||
                 (i.op === 'text.indexOf' && k === 1))
             ) &&
+            !(characters.has(v) && i.k === 'call' && comparesOnly(i.fn, k)) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
             !(i.k === 'op' && i.op === 'lookup.nested' && k > 0) &&

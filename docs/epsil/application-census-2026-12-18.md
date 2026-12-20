@@ -2175,3 +2175,73 @@ leaves. No first diagnostic directly names a list of declared records.
 Six function values in five programs are all leaves. The two closed
 `simpleGraph` checks preserved all 78 and 15 ordered unit edges with
 folding off and on. The bare `pairs: list` still lacks a typed element.
+
+## Passing characters to comparison helpers, December 20
+
+The first run on `b832afb0d` reproduced 396 closed declines and 132
+typed compilations. Eleven calls in five programs first encountered
+boxed characters. The separate Monkey lexer change in `62885f731`
+removed five of those diagnostics and compiled `tokenize`. Both sides
+of the comparison below include that change.
+
+### The recursive pattern matcher
+
+In `search-and-puzzles`, `matchHere` passes `re[i]` to `matchStar`.
+The latter compares the character with a character of the subject
+or with `"."` inside a loop. A possibly absent character can cross
+this call when every use of the parameter in the compiled helper is
+text equality or inequality. The check includes nested branches and
+loops. It rejects a return, a forwarded argument or a second use that
+could observe the value as a string. The selected closed `matchStar`
+also needs a boxed character argument. For that case we checked the
+uses of the unannotated parameter in the source before lowering it.
+
+All three closed calls agreed, at invocations 15 of `matchHere`, 2 of
+`matchStar` and 5 of `regexMatch`. The unchanged typed wrappers for
+`matchHere` and `regexMatch` agreed on all 42 and 10 recorded calls
+respectively, with folding off and on, no fallback and no free symbols.
+
+**Two proven typed gains.** The harness reports three new compilations.
+The first parameter of `matchStar` is `unknown`. As a positional
+parameter of the root function it defaults to a real number (CE-2104).
+Passing the recorded characters to that numeric entry gave false
+where the interpreter gave true on three of five calls in each mode.
+With a numeric control (1), all five agreed. A separate wrapper
+declaring that parameter as `character` agreed on all five original
+calls in both modes. Neither control earns a gain for the original
+wrapper. A closed call or a call from `matchHere` has the character
+argument available during compilation.
+
+### Paired census on `62885f731`
+
+We ran the original 26 programs under the box lock with three children,
+Node 26.13.0, default precision, no timing or warmup and starting loads
+of 26.91/19.56/17.58 and 8.72/15.02/16.03 on 18 cores. All 791 selections
+matched by ordinal, argument hash, signature and both sets of direct
+callees. Only the invocation count of chemistry's `channel` changed
+(1,900 to 1,906). After excluding 56 check helpers, 680 calls matched
+historical pins. Logs matched and both execution modes passed 1,595
+checks. The three existing closed differences and four throws stayed
+the same. All 26 whole sources still declined at the CLI.
+
+| 735 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 395 | 392 |
+| Ordinary matches | 265 | 268 |
+| Uncompared by harness (live) | 68 (50) | 68 (50) |
+| Typed compilations before replay | 133 | 136 |
+| Selected edges / callers / callees / leaves | 188 / 138 / 116 / 257 | 186 / 136 / 115 / 256 |
+| All edges / callers / callees / leaves | 216 / 142 / 129 / 253 | 213 / 139 / 127 / 253 |
+| Diagnostic suffixes / shared | 204 / 38 | 204 / 38 |
+
+Five closed calls in four programs still stop at boxed characters.
+The four leaves are `readCount`, `rleEncode`, `argMaxBy` and `eliminate`.
+The last three store characters in records, pass them to a callback
+or carry them in pairs. The typed `readCount` now reaches a possibly
+absent read. Four other leaves in three programs reach that diagnostic
+in closed calls (`mazeMoves`, `winner`, `bwt` and `literal`).
+Six function values in five programs are leaves, including four
+helpers that produce a closure and `counted`, which also mutates a
+counter. Four list locals remain in three programs, three leaves.
+No first diagnostic names a list of declared records. `simpleGraph`
+still compiles closed and its bare `pairs: list` still declines typed.
