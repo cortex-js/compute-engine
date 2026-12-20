@@ -117,6 +117,19 @@ describe('A COLLECTION FIELD THAT GETS ITS VALUE THROUGH A PARAMETER', () => {
     expect(run(M + 'g([[1, 2], [3, 4]]).c')).toBe('[[1,2],[3,4]]');
   });
 
+  test('CE-3687 checks the rank even when the outer length matches', () => {
+    const V = 'type t = object{c: vector<2>}\ng(b) = t(c: b)\n';
+    const M = 'type t = object{c: matrix<2x2>}\ng(b) = t(c: b)\n';
+    expect(run(V + 'g([[1,2],[3,4]]).c')).toMatch(/incompatible-type/);
+    expect(run(M + 'g([Pi,Pi]).c')).toMatch(/incompatible-type/);
+    expect(run(M + 'g([true,false]).c')).toMatch(/incompatible-type/);
+    expect(run(M + 'g([[[1],2],[3,4]]).c')).toMatch(/incompatible-type/);
+    expect(run(V + 'g([Pi,Pi]).c')).toBe('[pi,pi]');
+    const ce = withHost('(vector<2>) -> string');
+    expect(run('g(b) = h(b)\ng([[1,2],[3,4]])', ce)).toMatch(/incompatible-type/);
+    expect(calls).toBe(0);
+  });
+
   test('Nothing is not a collection', () => {
     const ce = withHost('(list<number>) -> string');
     expect(run('let z = Nothing\nh(z)', ce)).toMatch(/incompatible-type/);

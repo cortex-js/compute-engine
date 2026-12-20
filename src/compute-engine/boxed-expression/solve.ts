@@ -2948,6 +2948,23 @@ const GENERATOR_OPERATORS = new Set([
   'Sqrt',
 ]);
 
+/** A linear exponent must have a nonzero rate before the substitution:
+ * the ratio of `-k·x` to `k·x` simplifies to `-1` even when `k` can be zero.
+ * At zero the generator is constant and its inverse can be every `x`. */
+function usableExponent(exponent: Expression, x: string): boolean {
+  if (polynomialDegree(exponent, x) !== 1) return true;
+  const rate = getPolynomialCoefficients(exponent, x)?.[1];
+  return rate !== undefined && nonzeroRate(rate);
+}
+
+function nonzeroRate(rate: Expression): boolean {
+  return (
+    rate.isEqual(0) === false ||
+    rate.isPositive === true ||
+    rate.isNegative === true
+  );
+}
+
 /** Collect the distinct candidate generators `g(x)` occurring in `expr`,
  * innermost (shortest) first — so `ln x` is tried before `√(ln x)`. */
 function collectGenerators(expr: Expression, x: string): Expression[] {
@@ -2956,7 +2973,10 @@ function collectGenerators(expr: Expression, x: string): Expression[] {
     if (!isFunction(node) || !node.has(x)) return;
     const isGen =
       GENERATOR_OPERATORS.has(node.operator) ||
-      (node.operator === 'Power' && !node.op1.has(x) && node.op2.has(x)); // bˣ
+      (node.operator === 'Power' &&
+        !node.op1.has(x) &&
+        node.op2.has(x) &&
+        usableExponent(node.op2, x));
     if (isGen) found.set(node.toString(), node);
     for (const o of node.ops!) walk(o);
   };
@@ -3025,7 +3045,7 @@ function commonExponentialGenerator(
   const ce = expr.engine;
   const { base, a: a0 } = powers[0];
   if (!powers.every((p) => p.base.isSame(base))) return undefined;
-  if (a0.isEqual(0) !== false) return undefined;
+  if (!nonzeroRate(a0)) return undefined;
   const ratios: [number, number][] = [];
   for (const { a } of powers) {
     const ratio = a.div(a0).evaluate();

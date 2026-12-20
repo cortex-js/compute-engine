@@ -82,6 +82,22 @@
   `x2 + 1/2`. A sum whose bounds are not integer literals (`k in 1..n`) still
   stays unevaluated.
 
+- **Differentiation includes free variables in a called function** (CE-3683).
+  With `f(t: broadcastable<real>) = t·u`, the derivative of `f(u)` with respect
+  to `u` is again `2u`. It gave `u` because only the argument was differentiated.
+- **Solving an exponential equation checks whether the rate can vanish**
+  (CE-3685). For real `k`, the solver now declines to give just `t = 0` for
+  `e^{kt} + e^{-kt} = 2`. At `k = 0` every real `t` is a solution. A strictly
+  positive or negative `k` still gives the single root `0`.
+- **Object constructors and host functions check the rank of list arguments**
+  (CE-3687). Passing a two-row matrix through an untyped parameter to a
+  `vector<2>` field now gives `incompatible-type`, as does passing `[Pi, Pi]`
+  to a `matrix<2x2>` field.
+- **A numeric limit can detect decay after a late peak** (CE-3689).
+  At positive infinity, `1 + (2 + (-1)^⌊x⌋)·x^0.9/(10¹¹ + x)` again gives
+  approximately `1`. Its oscillation grows past the first two groups of
+  samples but decreases across the last three.
+
 - **`N()` of the determinant of an integer power of a matrix of square roots
   has correct digits** (CE-3635). The cells of the power have no exact form, so
   they were rounded, and the elimination lost every digit: for the 8×8 matrix

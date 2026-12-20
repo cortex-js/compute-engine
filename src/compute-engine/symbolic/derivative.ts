@@ -40,6 +40,7 @@ import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
 import { signatureParamsAreScalar } from '../boxed-expression/callback-broadcast-admission.js';
 import {
   collectBinderNames,
+  namesReadByCalledFunctions,
   isOperatorDef,
   liftIntegrand,
   rebindEscaping,
@@ -6370,10 +6371,10 @@ function hasSymbolNamed(
  * respect to a number, so each variable whose type is `broadcastable<T>`,
  * with `T` a number type, is replaced in `expr` by a symbol of type `T`,
  * `derive` runs on the result with the names of these symbols, and the
- * variables are written back in its value. `derive` runs on `expr` and
- * `vars` as they are when no variable has such a type, when a binder of
- * `expr` has the name of the variable, and when a variable cannot be
- * written back (`writeBackVariable()`).
+ * variables are written back in its value. A variable keeps its name if a
+ * binder of `expr` uses it or a called body reads it. If a variable cannot
+ * be written back (`writeBackVariable()`), `derive` runs on the original
+ * expression and variables.
  */
 export function withScalarVariables(
   expr: Expression,
@@ -6383,6 +6384,7 @@ export function withScalarVariables(
   const ce = expr.engine;
   const scalars: [string, Expression & SymbolInterface][] = [];
   const binders = collectBinderNames(expr);
+  let calledNames: Set<string> | undefined;
   let scalarExpr = expr;
   for (const v of new Set(vars)) {
     const t = ce.symbol(v).type.type;
@@ -6394,6 +6396,10 @@ export function withScalarVariables(
       !scalarExpr.has(v)
     )
       continue;
+    // D reads a free variable in a called body by name. For f(t) = t·u,
+    // renaming u in f(u) alone would lose the derivative of the second factor.
+    calledNames ??= namesReadByCalledFunctions(expr);
+    if (calledNames.has(v)) continue;
     const scalar = scalarStandIn(scalarExpr, v, t.elements, [
       ...vars,
       ...scalars.map(([, s]) => s.symbol),
