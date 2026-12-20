@@ -9,6 +9,7 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isMintedConstructor } from '../compute-engine/type-constructors.js';
+import { isEffectSubset } from '../common/type/effects.js';
 import { resolveTypeAlias } from '../common/type/utils.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -36,7 +37,7 @@ import {
 } from '../compute-engine/compilation/javascript-runtime.js';
 import { parseEpsil } from './parse-epsil.js';
 import { resolveLibraryNames } from './resolve-library-names.js';
-import { staticDiagnostics } from './static-diagnostics.js';
+import { staticDiagnostics, type EffectSummary } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
@@ -164,8 +165,17 @@ export function compileTree(
         names.push(name);
       }
     }
+    const capturedWrites =
+      !cell &&
+      sites.sites.some(
+        (site) =>
+          site.deferred &&
+          (site.role === 'write' || site.role === 'read-write') &&
+          sites.bindings[site.binding].kind === 'program'
+      );
+    const effects: EffectSummary[] | undefined = capturedWrites ? [] : undefined;
     if (!diagnostics.some((d) => d.severity === 'error'))
-      staticDiagnostics(ce, ast, source, diagnostics);
+      staticDiagnostics(ce, ast, source, diagnostics, { effects });
     const error = diagnostics.find((d) => d.severity === 'error');
     if (error)
       return {
@@ -262,7 +272,6 @@ export function compileTree(
     const free = new Map<number, string>();
     const usesNominal = new Set<Node>();
     const captures = new Set<Node>();
-    let capturedWrites = false;
     for (const site of cell ? [] : sites.sites) {
       const binding = sites.bindings[site.binding];
       if (
@@ -282,12 +291,10 @@ export function compileTree(
       if (
         site.deferred &&
         site.role !== 'reference' &&
-        (binding.kind === 'program' || binding.kind === 'external')
-      ) {
+        (binding.kind === 'program' || binding.kind === 'external') &&
+        !(capturedWrites && binding.form === 'function' && site.role === 'read')
+      )
         captures.add(statements[site.statement]);
-        if (site.role === 'write' || site.role === 'read-write')
-          capturedWrites = true;
-      }
       if (
         binding.kind === 'unresolved' &&
         site.role === 'read' &&
@@ -307,9 +314,6 @@ export function compileTree(
           range: [site.start, site.end],
         };
     }
-
-    if (capturedWrites && nominals.size)
-      return decline('Cannot use nominal types in a procedure program.');
 
     const body = statements.filter(
       (s) => !types.includes(s) && operator(s) !== 'DefineFunction'
@@ -389,26 +393,37 @@ export function compileTree(
       );
 
     const helpers: Node[] = [];
+    const contracts = new Map(effects?.map((e) => [e.name, e.effects]));
+    const numerical = new Set<Node>();
     for (const d of defs) {
       const [name, literal] = operands(d);
       if (operator(literal) !== 'Function' || operands(d).length !== 2)
         return decline('Expected a simple function definition.', d);
       const [result, ...parameters] = operands(literal);
-      if (capturedWrites && operator(result) === 'Typed') {
-        const type = stringValue(operand(result, 2));
-        const signature = type && ce.type(type).type;
-        if (typeof signature === 'object' && signature?.kind === 'signature') {
+      const id = symbol(name)!;
+      if (capturedWrites) {
+        // A rejected definition can lack an arrow until evaluation
+        // reports the effect mismatch. Never emit it as a procedure.
+        const contract = contracts.get(id);
+        if (!contract || contract === 'any')
+          return decline(`Cannot verify the effects of \`${id}\`.`, d);
+        if (contract.includes('scope')) {
           procedures.push(d);
           continue;
         }
+        if (captures.has(d))
+          return decline('Pass numerical inputs as explicit arguments.', d);
       }
-      if (capturedWrites && captures.has(d))
-        return decline('Pass numerical inputs as explicit arguments.', d);
       for (const part of operands(literal)) {
         const problem = unsupported(part);
         if (problem !== undefined) return outside(problem);
       }
-      const id = symbol(name)!;
+      if (capturedWrites) {
+        if (ce.lookupDefinition(id))
+          return decline('Expected a distinct numerical function name.', d);
+        numerical.add(d);
+        continue;
+      }
       if (usesNominal.has(d) || records.has(id)) {
         // A block-local function cannot capture a constructor. Install a
         // closed definition beside its type so the existing function lowerer
@@ -464,11 +479,43 @@ export function compileTree(
     }
 
     if (capturedWrites) {
-      // Compile one callable per closed numerical definition. Its inputs
-      // are real slots and its locals live for one call.
+      // Install the closed numerical definitions together. Only calls from
+      // statements or procedures cross the real-valued boundary. Within a
+      // numerical call the shared IR specializes helpers on actual layouts.
+      const roots = new Set<string>();
+      for (const [index, { reads }] of sites.statements.entries()) {
+        const statement = statements[index];
+        const caller =
+          operator(statement) === 'DefineFunction'
+            ? symbol(operand(statement, 1))
+            : undefined;
+        for (const binding of reads) {
+          const { name, form } = sites.bindings[binding];
+          if (form !== 'function') continue;
+          // A forward reference may have been checked before its
+          // callee's effects were known.
+          if (
+            caller &&
+            !isEffectSubset(contracts.get(name), contracts.get(caller))
+          )
+            return decline(
+              `Cannot call \`${name}\` with these effects.`,
+              statement
+            );
+          if (!numerical.has(statement)) roots.add(name);
+        }
+      }
+      if (!ce.box(['Program', ...numerical]).isValid)
+        return decline('Cannot install the numerical functions.');
       const kernels = new Map<string, EntryPlan>();
-      for (const helper of helpers) {
+      for (const helper of numerical) {
         const name = symbol(operand(helper, 1))!;
+        if (
+          records.has(name) &&
+          !isMintedConstructor(ce.lookupDefinition(name))
+        )
+          return decline('Cannot install the record constructor.', helper);
+        if (!roots.has(name)) continue;
         const args = operands(operand(helper, 2))
           .slice(1)
           .map(() => {
@@ -476,13 +523,7 @@ export function compileTree(
             ce.declare(key, 'real');
             return key;
           });
-        const kernel = lowerProgram(
-          ce,
-          args,
-          [helper],
-          [[name, ...args]],
-          source
-        );
+        const kernel = lowerProgram(ce, args, [], [[name, ...args]], source);
         kernels.set(name, kernel);
       }
       return artifact({

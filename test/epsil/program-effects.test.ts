@@ -219,3 +219,149 @@ show(inverse(offset))
   expect(linked.run({ offset: 0 })).toBe('result +oo');
   expect(log.mock.calls).toEqual([['value 0.3333333333333333'], ['value +oo']]);
 });
+
+describe('Numerical helpers with private mutable state', () => {
+  const inputs = { offset: 'real' } as const;
+  const file = 'signal-processing';
+  const { prefix, summary } = fixture(file);
+  const filter = readFileSync(
+    join(__dirname, 'applications', file + '.epsil'),
+    'utf8'
+  );
+  const section = filter.match(/^type biquad = .*$/m)?.[0];
+  const step = filter.match(/^type delays = [^]*?^}/m)?.[0];
+  if (!section || !step) throw Error('Expected the filter section and step');
+
+  const response = `function response(x: real) -> real {
+  let s = biquad(1,2,3,4,5)
+  let d = delays(s1: 0, s2: 0)
+  stepSection(s,d,x)
+  stepSection(s,d,0)
+}`;
+
+  test('a check receives the scalar result and each call gets fresh delays', () => {
+    const source = [
+      prefix,
+      section,
+      step,
+      response,
+      'check("first", response(offset), -4)',
+      'check("wrong", response(3), 0)',
+      'check("last", response(1), -2)',
+      summary,
+    ].join('\n');
+    const program = prepare(source, { inputs });
+    expect(program.services).toEqual(['log']);
+    expect(program.code.match(/const _objects =/g)).toHaveLength(1);
+    const log = jest.fn();
+    const entry = program.link({ log });
+    for (const offset of [2, 4, 2]) {
+      log.mockClear();
+      const ce = new ComputeEngine({ precision: 'machine' });
+      ce.jit = 'off';
+      ce.assign('offset', offset);
+      const lines: string[] = [];
+      ce.effects = {
+        console: { log: (s) => lines.push(s), readLine: () => undefined },
+      };
+      const reference = executeEpsil(ce, source, { mode: 'interpret' });
+      expect(reference.diagnostics).toEqual([]);
+      if (!isString(reference.value)) throw Error('Expected the check summary');
+      expect(entry.run({ offset })).toBe(reference.value.string);
+      expect(log.mock.calls).toEqual(lines.map((s) => [s]));
+      expect(lines.at(-1)).toBe('FAIL wrong: -6 expected 0');
+    }
+  });
+
+  test('a scope procedure can call a controller with a state effect', () => {
+    const { prefix, summary } = fixture('circuits-and-control');
+    const file = readFileSync(
+      join(__dirname, 'applications/circuits-and-control.epsil'),
+      'utf8'
+    );
+    const controller = file.match(
+      /^type pid = [^]*?^function pidStep[^]*?^}/m
+    )?.[0];
+    if (!controller) throw Error('Expected the PID controller');
+    const source = `${prefix}
+${controller}
+function control(x: real) state -> real {
+  let c = pid(kp: 2, ki: 2, kd: 1, dt: 1, integ: 0, prev: 1)
+  pidStep(c,x)
+  pidStep(c,1)
+}
+function verify(x: real) scope console state {
+  check("pid", control(x), x + 5)
+}
+verify(offset)
+verify(2)
+${summary}`;
+    const log = jest.fn();
+    const entry = prepare(source, { inputs }).link({ log });
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    ce.assign('offset', 5);
+    const reference = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(reference.diagnostics).toEqual([]);
+    if (!isString(reference.value)) throw Error('Expected the check summary');
+    expect(reference.value.string).toBe('2 passed, 0 failed');
+    expect(entry.run({ offset: 5 })).toBe(reference.value.string);
+    const missingState = source.replace('scope console state', 'scope console');
+    expect(compileEpsil(missingState, { inputs }).kind).toBe('declined');
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test('a forward call cannot hide a missing state effect', () => {
+    const source = `${prefix}
+function verify(x: real) scope console {
+  check("reading", sample(x), x)
+}
+function sample(x: real) state -> real { x }
+verify(offset)
+${summary}`;
+    expect(compileEpsil(source, { inputs }).kind).toBe('declined');
+    const allowed = source.replace('verify(x: real) scope', 'verify(x: real) state scope');
+    const entry = prepare(allowed, { inputs }).link({ log: jest.fn() });
+    expect(entry.run({ offset: 2 })).toBe('1 passed, 0 failed');
+  });
+
+  test('two scalar entry points can use the same object helper', () => {
+    const source = `${prefix}
+type meter = object{n: real}
+function advance(m: meter, delta: real) { m.n = m.n + delta; m.n }
+function up(x: real) { let m = meter(n: x); advance(m,1) }
+function down(x: real) { let m = meter(n: x); advance(m,-1) }
+check("up", up(offset), 3)
+check("down", down(offset), 1)
+${summary}`;
+    const log = jest.fn();
+    const entry = prepare(source, { inputs }).link({ log });
+    expect(entry.run({ offset: 2 })).toBe('2 passed, 0 failed');
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a captured counter', response.replace('stepSection(s,d,0)', 'passed')],
+    ['an implicit input', response.replace('stepSection(s,d,0)', 'offset')],
+    [
+      'a call back into a procedure',
+      response.replace('stepSection(s,d,0)', 'check("inner", 1, 1)\n  x'),
+    ],
+    [
+      'an escaping reference',
+      response.replace(' -> real', '').replace('stepSection(s,d,0)', 'd'),
+    ],
+    ['a recursive call', response.replace('stepSection(s,d,0)', 'response(x)')],
+  ])('declines %s before running the first check', (_, helper) => {
+    const source = [
+      prefix,
+      section,
+      step,
+      helper,
+      'check("early", 0, 1)',
+      'check("result", response(offset), 1)',
+      summary,
+    ].join('\n');
+    expect(compileEpsil(source, { inputs }).kind).toBe('declined');
+  });
+});
