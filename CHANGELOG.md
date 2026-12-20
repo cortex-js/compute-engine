@@ -210,6 +210,17 @@
 
 ### Resolved Issues
 
+- **A numeric limit at infinity no longer hides a small oscillation of
+  `⌊x⌋`** (CE-3575). `\lim_{x\to\infty}(1+10^{-5}(-1)^{\lfloor x\rfloor}+x^{-1/4})`
+  gave `1.00001` with `.N()`, but the function oscillates and has no limit.
+  Every double from 2^53 up is an even integer, so the samples there do not
+  show the oscillation. The limit is now `NaN` when the jumps of the
+  function between x, x + 1/2, …, x + 4 do not get smaller from about 2^18
+  or from about 2^32 to about 2^48. A damped oscillation, such as
+  `1 + (2 + (-1)^{\lfloor x\rfloor})x^{-1/10}`, keeps its limit. A jump of a
+  longer period, such as that of `(-1)^{\lfloor x/16\rfloor}`, can still be
+  missed (CE-3649).
+
 - **An Epsil `let` whose function type has a default value that is not a
   constant is an error** (CE-3511). In
   `let g: (x: number, k: number = zzz) -> number = (x, k) => x`, the
