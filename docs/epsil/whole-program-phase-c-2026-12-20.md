@@ -281,3 +281,59 @@ Both revisions had 33 declines and two files requiring LaTeX support
 on each route. All cell messages and ranges agreed. On `5d2eba5c9` the
 same 43 suites passed (6,243 passed, 12 skipped, 1,357 snapshots
 unchanged). Repeating both Tycho trials gave the same results.
+
+## Expression definitions and collection operations
+
+At `93a3be2a0` the standalone compiler treats the expression of a local
+`f(x) = expr` definition as a one-expression block. It uses the same
+lexical bindings as a function written with braces. The numerical front
+end passes `Tuple`, `ListFrom`, `SetFrom`, `Length`, `Flatten`, `Sum`,
+`Max`, `Dot` and `Or` to the existing IR. The IR must still settle the
+shape and lane of each value. No new runtime service is required.
+
+[The tests](../../test/epsil/program-numeric.test.ts) extract three
+definitions from applications and compare two runs of each compiled
+entry with the machine interpreter. All three run without host services.
+
+| Application | Definition | What the test exercises |
+| --- | --- | --- |
+| Statistics | `avg` | Sum divided by list length, also called through a procedure |
+| Linear algebra | `maxDiff` | Maximum absolute difference of flattened matrices |
+| Computational geometry | `dist2` | Dot product of two differences using the original point alias |
+
+The signal-processing `maxDiff` instead declares its inputs as `list`.
+The IR cannot establish numeric elements for `N(a)` from this annotation.
+A list of known real elements works. The compression example can convert
+a set of strings to a list, while an unsorted set of dynamic reals still
+declines because its order is uncertain. The number-theory sieve needs
+`ArrayFrom`, whose storage the standalone entry cannot supply.
+
+### Paired census and validation
+
+Comparing `b832afb0d` with `93a3be2a0`, six of eight applications whose
+first diagnostic named an unsupported operation moved to a later one.
+The other 27 standalone diagnostics and all 35 cell diagnostics retained
+their messages and source ranges. Neither revision compiled a whole file.
+Each route declined 33 files and reported missing LaTeX support for two.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Bioinformatics | `Function` | The local `flush` closure still captures `header` and `body` |
+| Compression codecs | `ListFrom` | `Comprehension` over symbols |
+| Computational geometry | `Dot` | `Sign` |
+| Linear algebra | `Max` | `Comprehension` over rows |
+| Logic and sets | `Or` | `Implies` |
+| Number theory | `ArrayFrom` | Still needs array storage |
+| Signal processing | `Max` | Nested `Comprehension` |
+| Statistics | `Sum` | `Power` |
+
+The separate [static inventory](../../scripts/epsil-capabilities.mts)
+requires a clean parse. I excluded engineering units and mathematical
+physics from that count because they require LaTeX. Among 33 files,
+30 use comprehensions (816 occurrences) and 30 use powers (834).
+These counts include all syntax sites and say nothing about the
+number of calls that would compile.
+
+All 43 core and focused suites passed (6,260 tests passed, 12 skipped,
+1,357 unchanged snapshots). Both Tycho trials, the six numerical
+controls and the two Kepler cases passed.
