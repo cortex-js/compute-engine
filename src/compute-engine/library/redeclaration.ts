@@ -1,5 +1,4 @@
 import type {
-  BoxedDefinition,
   BoxedOperatorDefinition,
   Expression,
   IComputeEngine as ComputeEngine,
@@ -31,61 +30,33 @@ import { refreshInferredLocals } from './local-contract.js';
  * `name` reads that binding, and is left as it is.
  *
  * The static check of a program declares the name in a scope that stands
- * for `scope` (`isStandInScope()`), and leaves the binding of `scope` in
- * place: `replacement` is then the binding of the stand-in scope, and it is
- * the binding of `name` in `scope` while the results are derived. The
- * restore point of the check puts the signatures back when it ends. When no
- * function of `scope` reads `name`, nothing is installed.
+ * for `scope` (`isStandInScope()`), and puts that binding in `scope` for
+ * the time of the check (`canonicalBlock()`, `control-structures.ts`). The
+ * restore point of the check puts the bindings and the signatures back
+ * when it ends.
  */
 export function rederiveReadersOfRedeclared(
   ce: ComputeEngine,
   names: ReadonlyArray<string>,
-  scope: Scope,
-  replacements?: ReadonlyMap<string, BoxedDefinition>
+  scope: Scope
 ): void {
   const all = userFunctionsOf(scope);
   if (all.length === 0 || names.length === 0) return;
   const readers = indexReaders(all, scope, names);
   const initial = readers(names);
   if (initial.length === 0) return;
-  // A change of a binding of `scope` is reported as a declaration: the
-  // reads of a symbol by name and the types cached on them are kept under
-  // the version that a declaration moves (`homeChainBinding()`,
+  // The caller changed the bindings of `scope`: that change is reported as
+  // a declaration, so that the types cached with the other binding are not
+  // read. The reads of a symbol by name and the types cached on them are
+  // kept under the version that a declaration moves (`homeChainBinding()`,
   // `binders.ts`).
-  const install = (name: string, binding: BoxedDefinition): void => {
-    scope.bindings.set(name, binding);
-    noteScopeDeclaration(scope);
-    ce._noteStateEvent({
-      kind: 'declare',
-      callable: isOperatorDef(binding),
-      shadowsCallable: false,
-    });
-  };
-  // Every replacement is in place together: a function that reads two
-  // variables declared again reads both new bindings.
-  const previous: [string, BoxedDefinition][] = [];
-  // Without replacements, the caller changed the bindings of `scope` (a
-  // refused declaration puts the earlier one back): that change is
-  // reported, so that the types cached with the other binding are not read.
-  if (replacements === undefined) {
-    noteScopeDeclaration(scope);
-    ce._noteStateEvent({
-      kind: 'declare',
-      callable: false,
-      shadowsCallable: false,
-    });
-  }
-  try {
-    for (const [name, binding] of replacements ?? []) {
-      const earlier = scope.bindings.get(name);
-      if (earlier === undefined) continue;
-      previous.push([name, earlier]);
-      install(name, binding);
-    }
-    rederiveWave(ce, all, initial, readers);
-  } finally {
-    for (const [name, binding] of previous) install(name, binding);
-  }
+  noteScopeDeclaration(scope);
+  ce._noteStateEvent({
+    kind: 'declare',
+    callable: false,
+    shadowsCallable: false,
+  });
+  rederiveWave(ce, all, initial, readers);
 }
 
 type UserFunctionDefinition = BoxedOperatorDefinition & {

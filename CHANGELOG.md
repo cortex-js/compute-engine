@@ -210,6 +210,16 @@
 
 ### Resolved Issues
 
+- **A function held in a variable reads a variable declared again in the same
+  program** (CE-3541). In a session, after `let x = 3` and
+  `let g = (n: integer) => if n == 1 { x } else { 0 }`, the program
+  `let x = [1, 2]`, `let z = [1]`, `z = g(1)` gave the value `[1, 2]` but
+  also the false diagnostic "`z` has the type `list<number>`, and the value
+  has the type `number`". The static check of a program now puts the new
+  declaration of `x` in place of the earlier one, as the run does, and the
+  program gives no diagnostic. The initializer of the declaration still reads
+  the earlier value (`let x = [x, 1]`).
+
 - **A recursive function that reads a variable declared again gets the type of
   a fresh definition** (CE-3597). In a session, after `let x = 3` and
   `function g(n: integer) { let a = x; if n == 0 { a } else { g(n - 1) } }`,

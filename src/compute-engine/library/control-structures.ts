@@ -1,4 +1,6 @@
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
+import { beforeScopeWrite } from '../boxed-expression/definition-restore-point.js';
+import { noteScopeDeclaration } from '../scope-declaration-count.js';
 import { isMultiPosition, selectionWrite } from './selection-write.js';
 import {
   declarationScope,
@@ -5775,6 +5777,13 @@ function canonicalSequence(
   const previousBindings = program
     ? new Map<string, BoxedDefinition>()
     : undefined;
+  // The binding that the initializer of a declaration of the program reads
+  // for its own name: the binding of an earlier program that the
+  // declaration replaces, in the scope of the program or, in the static
+  // check, in the scope that the check stands for (`standInDeclared()`).
+  const initializerOuters = program
+    ? new Map<string, BoxedDefinition>()
+    : undefined;
   const sourceIndex = program
     ? new Map(source.map((statement, i) => [statement, i]))
     : undefined;
@@ -5816,7 +5825,7 @@ function canonicalSequence(
           constantDeclarations,
           earlier,
           () =>
-            withProgramInitializerOuters(previousBindings!, () =>
+            withProgramInitializerOuters(initializerOuters!, () =>
               withProgramStatement(() =>
                 withPairedFunctionNames(functions, canonicalize)
               )
@@ -6177,15 +6186,15 @@ function canonicalSequence(
   // The variables of an earlier program that this program declares again
   // with a type known only once its `Declare` is canonicalized.
   const rederiveAfterDeclare = new Set<string>();
-  // The bindings of the static check that stand for a binding of the parent
-  // scope, once they have their type (see `rederiveRedeclared`).
-  const standInBindings = new Map<string, BoxedDefinition>();
+  // The variables of an earlier program that the static check of this
+  // program declares again (`standInDeclared()`).
+  const standInNames = new Set<string>();
   // Derive again the user functions that read `names`, variables that this
   // program declares again (`rederiveReadersOfRedeclared()`). The static
   // check of the program declares them in a scope that stands for the scope
-  // of the run (`isStandInScope()`), where the earlier bindings are in the
-  // parent: every binding of the check that has its type then takes the
-  // place of the earlier one while the functions are derived.
+  // of the run (`isStandInScope()`), and puts them in place of the earlier
+  // bindings of the parent (`standInDeclared()`): the functions there are
+  // derived again.
   const rederiveRedeclared = (scope: Scope, names: string[]): void => {
     if (!program) return;
     const own: string[] = [];
@@ -6193,19 +6202,43 @@ function canonicalSequence(
     for (const name of names) {
       if (functions.has(name)) continue;
       if (previousBindings!.has(name)) own.push(name);
-      else if (
-        isStandInScope(scope) &&
-        scope.parent?.bindings.has(name) === true
-      ) {
-        const hoisted = scope.bindings.get(name);
-        if (hoisted === undefined) continue;
-        standInBindings.set(name, hoisted);
-        standIns.push(name);
-      }
+      else if (standInNames.has(name)) standIns.push(name);
     }
     if (own.length > 0) rederiveReadersOfRedeclared(ce, own, scope);
     if (standIns.length > 0 && scope.parent)
-      rederiveReadersOfRedeclared(ce, standIns, scope.parent, standInBindings);
+      rederiveReadersOfRedeclared(ce, standIns, scope.parent);
+  };
+  // The static check of a program declares `name` in a scope that stands
+  // for the scope of the run (`isStandInScope()`). When the parent binds
+  // `name`, the declaration `hoisted` takes the place of that binding for
+  // the rest of the check, as it does in the run: a function literal of an
+  // earlier program that reads `name` (`let g = (n) => x`) is typed with
+  // the new binding when a statement calls it. The initializer of the
+  // declaration still reads the earlier binding (`let x = x + 1`). The
+  // restore point of the check puts the earlier binding back
+  // (`beforeScopeWrite()`). An earlier constant stays: a literal that reads
+  // it keeps its value in the run.
+  const standInDeclared = (
+    scope: Scope,
+    name: string,
+    hoisted: BoxedDefinition
+  ): void => {
+    const parent = scope.parent;
+    if (!program || !parent || functions.has(name) || !isStandInScope(scope))
+      return;
+    const earlier = parent.bindings.get(name);
+    if (earlier === undefined || earlier === hoisted) return;
+    if (isValueDef(earlier) && earlier.value.isConstant) return;
+    initializerOuters!.set(name, earlier);
+    standInNames.add(name);
+    beforeScopeWrite(ce, parent, name);
+    parent.bindings.set(name, hoisted);
+    noteScopeDeclaration(parent);
+    ce._noteStateEvent({
+      kind: 'declare',
+      callable: false,
+      shadowsCallable: isOperatorDef(earlier),
+    });
   };
   const hoistDeclared = (scope: Scope, name: string): void => {
     if (UNBINDABLE_NAMES.has(name)) return;
@@ -6242,8 +6275,10 @@ function canonicalSequence(
       }
       return;
     }
-    if (program && existing !== undefined)
+    if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
+      initializerOuters!.set(name, existing);
+    }
     // A view left by an earlier program is replaced as any binding of an
     // earlier program: its initializer reads it, and a failed declaration
     // puts it back (`declareSteps()`, `library/core.ts`).
@@ -6267,6 +6302,7 @@ function canonicalSequence(
       },
       scope
     );
+    standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {
       hoisted.value._blockLocal = !program || !functions.has(name);
