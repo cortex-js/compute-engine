@@ -1,6 +1,6 @@
 # Compiling an Epsil program as one unit
 
-**Private prototype through Gate 4, 2026-12-19.** The agreed direction is machine arithmetic,
+**Private prototype through Gate 5, 2026-12-19.** The agreed direction is machine arithmetic,
 type erasure, one executable and explicit runtime services. The API, linking
 rules and rollout below are proposals. Existing entry points keep their
 contracts while we test the design.
@@ -344,6 +344,13 @@ a helper is shadowed, replaced or omitted from the producer's exposed names.
 This also matters for helpers such as `check` calling `record` in finance
 and text processing. Those programs still require writes through captures,
 branching and collection operations.
+
+### Gate 5 result
+
+The [Tycho trial](../epsil/whole-program-gate-5-2026-12-19.md) compared two
+preludes and replayed four private notebook artifacts across precision
+changes. Publication order, limit diagnostics and exact fractions still
+differ. Keep the trial opt-in and retain the existing runners.
 
 ## Erasure and runtime services
 
