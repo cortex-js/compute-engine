@@ -517,8 +517,12 @@ const NUMBER_FACTS: Facts = Object.freeze({
 /** The largest closed node, counted on every path, that the walk evaluates
  *  with `N()`: the interpreter walks every path of a shared node, so a
  *  closed tower of shared nodes would take a time exponential in its
- *  depth. A larger node is lowered, and its parts are folded. */
-const CLOSED_SIZE = 10_000;
+ *  depth. A larger node is lowered, and its parts are folded. It is also
+ *  the largest closed form of a derivative, of a `PDF` or of a `CDF`, and
+ *  the largest closed limit (`closedForm()`). The derivative of a curve
+ *  made of 29 Bézier pieces has a closed form of about 22,600 nodes, which
+ *  compiles in about one second. */
+const CLOSED_SIZE = 100_000;
 
 /** The frame names of the flags of a `Loop` (`loop()`): no symbol has a
  *  name that starts with a space. */

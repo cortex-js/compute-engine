@@ -1864,7 +1864,7 @@ describe('IR slice: the fixes of the review of 2026-11-12', () => {
   });
   test('a closed tower of shared nodes of depth 40 is not evaluated on every path', () => {
     // `N()` walks every path of a shared node: the walk evaluates only a
-    // closed node of at most 10,000 nodes counted on every path.
+    // closed node of at most 100,000 nodes counted on every path.
     let e: Expression = ce.box(['Add', 2, ['Sqrt', 3]] as never);
     for (let k = 0; k < 40; k++) e = ce._fn('Add', [e, e]);
     const shared = compileSlice(e, { target: 'javascript' });

@@ -155,12 +155,13 @@ const MAX_DERIVATIVE_NODES = 25_000;
  * The largest value, in nodes, of the derivative of `Min` or `Max` of a
  * list, `At(L′, ArgMin(L))`: the two lists written out.
  *
- * It is the largest closed form of a derivative that the compiler accepts
- * (`CLOSED_SIZE` in `compilation/ir/lower.ts`). The compiler declines a `D`
- * whose closed form is larger, on every target, while a `D` with no closed
- * form compiles to a numeric derivative on JavaScript. So a larger value
- * here would make the compilation of `D(Min(L), x)` decline for a long
- * list, where it gives a numeric derivative when the rule declines.
+ * It must not exceed the largest closed form of a derivative that the
+ * compiler accepts (`CLOSED_SIZE` in `compilation/ir/lower.ts`). The compiler
+ * declines a `D` whose closed form is larger, on every target, while a `D`
+ * with no closed form compiles to a numeric derivative on JavaScript. So a
+ * value above that limit would make the compilation of `D(Min(L), x)`
+ * decline for a long list, where it gives a numeric derivative when the
+ * rule declines.
  */
 const MAX_SELECTED_ELEMENT_NODES = 10_000;
 

@@ -21,6 +21,12 @@
 
 ### Behavior Changes
 
+- **Compiled derivatives with large closed forms.** A compiled derivative can
+  now have up to 100,000 nodes; it was limited to 10,000. For example, a curve
+  made of 29 Bézier pieces has a derivative of about 22,600 nodes. It now
+  compiles to its exact derivative instead of being declined. The same limit
+  applies to the closed forms of `PDF`, `CDF` and `Limit`, and to the
+  constants folded at compile time.
 - **Computed symbols read a numeric definition once** (CE-3837).
   When `n` computes a number, `Symbol(n)` used to run its definition twice
   and return the second result. It now gives the first result, as `n` does.
