@@ -13,7 +13,10 @@ import type {
   IComputeEngine as ComputeEngine,
   Scope,
 } from '../global-types.js';
-import { isStoredPlace, tuplePatternNames } from '../boxed-expression/tuple-pattern.js';
+import {
+  isStoredPlace,
+  tuplePatternNames,
+} from '../boxed-expression/tuple-pattern.js';
 import {
   isDictionary,
   isFunction,
@@ -23,7 +26,10 @@ import {
 } from '../boxed-expression/type-guards.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import { initializeLocalContract } from '../boxed-expression/boxed-value-definition.js';
-import { isMappedNumberApplication } from '../boxed-expression/validate.js';
+import {
+  hasRunTimeDictionaryEntries,
+  isMappedNumberApplication,
+} from '../boxed-expression/validate.js';
 import { DefinitionRestorePoint } from '../boxed-expression/definition-restore-point.js';
 
 /**
@@ -108,7 +114,9 @@ export function tuplePatternLeafTypes(
 
 /** True when the attributes dictionary `attributes` of a `Declare` holds
  * `constant -> True`. */
-export function hasConstantAttribute(attributes: Expression | undefined): boolean {
+export function hasConstantAttribute(
+  attributes: Expression | undefined
+): boolean {
   if (!isDictionary(attributes)) return false;
   const flag = attributes.get('constant');
   return (
@@ -131,15 +139,33 @@ export function recordInitializerContract(
     second !== undefined &&
     !(isString(second) && second.string === 'unknown') &&
     !isSymbol(second, 'unknown')
-  ) return;
-  const value = parts.length === 2 && isDictionary(second)
-    ? second.get('value')
-    : third;
+  )
+    return;
+  const value =
+    parts.length === 2 && isDictionary(second) ? second.get('value') : third;
   if (!value) return;
   const constant = hasConstantAttribute(attrs);
-  const type = value.isValid ? (initializationType(value) ?? 'unknown') : 'unknown';
+  const type = value.isValid
+    ? (initializationType(value) ?? 'unknown')
+    : 'unknown';
+  // A constant made from a local with no declared type that holds a
+  // dictionary, or from a merge that spreads one, is read as that local.
+  const dictionaryInitializer = (x: Expression | undefined) =>
+    constant &&
+    x !== undefined &&
+    value.isValid &&
+    hasRunTimeDictionaryEntries(x)
+      ? x
+      : undefined;
   if (isSymbol(target)) {
-    const local = initializeLocalContract(ce, target.symbol, type, constant, changed);
+    const local = initializeLocalContract(
+      ce,
+      target.symbol,
+      type,
+      constant,
+      changed,
+      dictionaryInitializer(value)
+    );
     // A mapped numeric call with untyped parameters can return a list
     // even when its static type is number (CE-2259).
     if (local)
@@ -147,8 +173,28 @@ export function recordInitializerContract(
         value.isValid && isMappedNumberApplication(value) ? value : undefined;
   } else if (isFunction(target, 'Tuple')) {
     const leaves = tuplePatternLeafTypes(target, type);
+    // The component of a literal tuple that each name of the pattern gets,
+    // also in a nested pattern.
+    const components = new Map<string, Expression>();
+    const match = (pattern: Expression, x: Expression) => {
+      if (isSymbol(pattern)) components.set(pattern.symbol, x);
+      else if (
+        isFunction(pattern, 'Tuple') &&
+        isFunction(x, 'Tuple') &&
+        x.nops === pattern.nops
+      )
+        pattern.ops.forEach((leaf, i) => match(leaf, x.ops[i]));
+    };
+    match(target, value);
     for (const name of tuplePatternNames(target))
-      initializeLocalContract(ce, name, leaves?.get(name) ?? 'unknown', constant, changed);
+      initializeLocalContract(
+        ce,
+        name,
+        leaves?.get(name) ?? 'unknown',
+        constant,
+        changed,
+        dictionaryInitializer(components.get(name))
+      );
   }
 }
 

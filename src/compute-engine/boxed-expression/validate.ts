@@ -3201,6 +3201,11 @@ function holdsLazyCollection(x: Expression): boolean {
  *   otherwise when the type of its values can fit. The held value does not
  *   refuse the call: it can be the value of an earlier program, before a
  *   write adds a key (`p["h"] = 3; area(p)`).
+ * - A symbol that names a constant whose initializer is such a local or a
+ *   merge that spreads one (`const c = {...e, b -> 2}`), read as its
+ *   initializer (`_dictionaryInitializer`, `initializeLocalContract()`,
+ *   `boxed-value-definition.ts`): `const c = {...e, z -> 2}` is refused at
+ *   a record parameter that has no field `z`, as the merge is.
  * - A merge that spreads such a local, or a value with no known type:
  *   `{...e, b -> 2}`. The keys written in the merge are known, so a key that
  *   a record parameter does not have is not admitted, and a written value is
@@ -3222,8 +3227,8 @@ function holdsLazyCollection(x: Expression): boolean {
  * constructor of an object type or of a host operator checks it in the same
  * way before the handler runs (`dictionaryEntriesRefuted()`).
  *
- * A local with a declared type, a constant and any other operand keep the
- * general admission: `let d: dictionary<real>` is refused at a
+ * A local with a declared type, another constant and any other operand keep
+ * the general admission: `let d: dictionary<real>` is refused at a
  * `dictionary<integer>` parameter. A merge that is not admitted here also
  * gets the general admission, which refuses it by its dictionary type unless
  * its values are typed `any`.
@@ -3292,8 +3297,21 @@ type DictionaryOperandEntries = {
 };
 
 /**
+ * True when the keys of the dictionary `value` are known only when the
+ * program runs although no declaration gave it its type: a local with no
+ * declared type that holds a dictionary or a record, or a merge that spreads
+ * one (`dictionaryOperandEntries()`). A constant with such an initializer is
+ * read as its initializer (`initializeLocalContract()`).
+ */
+export function hasRunTimeDictionaryEntries(value: Expression): boolean {
+  return dictionaryOperandEntries(value)?.decidedAtRunTime === true;
+}
+
+/**
  * The entries of a local whose type is a widened dictionary
- * (`_widenedDictionaryContract`), or of a dictionary merge
+ * (`_widenedDictionaryContract`; a constant whose initializer is such a
+ * local or a merge that spreads one has the entries of its initializer), or
+ * of a dictionary merge
  * (`DictionaryFrom(Join(segments))`, the canonical form of `{...e, b -> 2}`).
  * `undefined` for any other operand, and for a merge that spreads a value
  * whose entries cannot be read (a dictionary with a declared type, a record
@@ -3310,12 +3328,13 @@ function dictionaryOperandEntries(
     const t = op.type.type;
     if (typeof t !== 'object' || t.kind !== 'dictionary') return undefined;
     const def = op.valueDefinition;
-    if (
-      def === undefined ||
-      def.isConstant ||
-      def._widenedDictionaryContract !== true
-    )
+    if (def === undefined || def._widenedDictionaryContract !== true)
       return undefined;
+    // A constant has the entries of its initializer, whose written keys are
+    // known. The initializer of a constant does not read the constant.
+    const initializer = def._dictionaryInitializer;
+    if (initializer !== undefined && initializer !== op)
+      return dictionaryOperandEntries(initializer);
     return { known: new Map(), open: [t.values], decidedAtRunTime: true };
   }
 

@@ -204,6 +204,19 @@
 
 ### Resolved Issues
 
+- **A constant made from a variable with no declared type that holds a record
+  is accepted where the record is expected** (CE-3473). After
+  `type alias bond = record{face: number, coupon: number}`,
+  `price(b: bond) = b.face * b.coupon` and
+  `let b5 = {face: 100, coupon: 0.05}`, `const c = {...b5, coupon: 2}`
+  followed by `price(c)` gave ``error: Expected `bond`, got
+  `dictionary<number>` ``. It now gives `200`, and `const c = b5` followed by
+  `price(c)` gives `5`. The constant is read as its initializer: its fields
+  are checked when the call runs, and a written field that the record does
+  not have (`const c = {...b5, z: 2}`) is still refused before the program
+  runs. The same holds for a constant of a destructuring declaration,
+  `const (x, y) = (b5, {...b5, coupon: 2})`.
+
 - **`N()` of the determinant of a matrix of fractions is exact to the last
   digit, and is `0` for a singular matrix** (CE-3565). The cells were rounded
   before the elimination: the determinant of `[[1/3, 2/7], [2/3, 4/7]]` gave

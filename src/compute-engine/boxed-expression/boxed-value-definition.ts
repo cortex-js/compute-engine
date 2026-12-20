@@ -357,9 +357,15 @@ export class _BoxedValueDefinition
 
   /** The contract of this local is a dictionary type that its initializer
    * gave, widened from a dictionary or a record (`widenLocalType()`), not a
-   * written annotation. Read by `widenedDictionaryLocalAdmission()`
+   * written annotation, or the type of a constant whose initializer is such
+   * a local or a merge that spreads one (`_dictionaryInitializer`,
+   * `initializeLocalContract()`).
+   * Read by `widenedDictionaryLocalAdmission()`
    * (`validate.ts`). */
   _widenedDictionaryContract = false;
+
+  /** See `types-definitions.ts`. */
+  _dictionaryInitializer: Expression | undefined = undefined;
 
   /** See `types-definitions.ts`. */
   _requiresInitialization = false;
@@ -1041,6 +1047,7 @@ export class _BoxedValueDefinition
       _fixedInitializationType: this._fixedInitializationType,
       _mappedNumberInitializer: this._mappedNumberInitializer,
       _widenedDictionaryContract: this._widenedDictionaryContract,
+      _dictionaryInitializer: this._dictionaryInitializer,
       _requiresInitialization: this._requiresInitialization,
       _initializedByDeclaration: this._initializedByDeclaration,
       // Effects annotation provenance rides in the tuple: the typed-`let`
@@ -1080,6 +1087,7 @@ export class _BoxedValueDefinition
       _fixedInitializationType: boolean;
       _mappedNumberInitializer: Expression | undefined;
       _widenedDictionaryContract: boolean;
+      _dictionaryInitializer: Expression | undefined;
       _requiresInitialization: boolean;
       _initializedByDeclaration: boolean;
       effectsDeclared: boolean;
@@ -1088,6 +1096,7 @@ export class _BoxedValueDefinition
     this._fixedInitializationType = s._fixedInitializationType;
     this._mappedNumberInitializer = s._mappedNumberInitializer;
     this._widenedDictionaryContract = s._widenedDictionaryContract;
+    this._dictionaryInitializer = s._dictionaryInitializer;
     this._requiresInitialization = s._requiresInitialization;
     this._initializedByDeclaration = s._initializedByDeclaration;
     this._placeholderSkeleton = s._placeholderSkeleton;
@@ -1152,6 +1161,7 @@ export class _BoxedValueDefinition
       _signatureSkeleton: this._signatureSkeleton,
       _fixedInitializationType: this._fixedInitializationType,
       _widenedDictionaryContract: this._widenedDictionaryContract,
+      _dictionaryInitializer: this._dictionaryInitializer,
       _requiresInitialization: this._requiresInitialization,
       _initializedByDeclaration: this._initializedByDeclaration,
       _mappedNumberInitializer: this._mappedNumberInitializer,
@@ -1204,6 +1214,8 @@ export class _BoxedValueDefinition
     this._signatureSkeleton = s._signatureSkeleton as Type | undefined;
     this._fixedInitializationType = s._fixedInitializationType as boolean;
     this._widenedDictionaryContract = s._widenedDictionaryContract as boolean;
+    this._dictionaryInitializer = s._dictionaryInitializer as
+      Expression | undefined;
     this._requiresInitialization = s._requiresInitialization as boolean;
     this._initializedByDeclaration = s._initializedByDeclaration as boolean;
     this._mappedNumberInitializer = s._mappedNumberInitializer as
@@ -2756,13 +2768,22 @@ export function isWidenedDictionary(type: Type, widened: Type): boolean {
   });
 }
 
-/** Establish a sequence local's contract from its initializer, without evaluating it. */
+/** Establish a sequence local's contract from its initializer, without
+ * evaluating it.
+ *
+ * `dictionaryInitializer` is the initializer of a constant when it is a
+ * dictionary whose keys are known only when the program runs
+ * (`hasRunTimeDictionaryEntries()`, `validate.ts`). Such a constant keeps
+ * its dictionary type, is marked `_widenedDictionaryContract` as the local
+ * it reads, and keeps the initializer, whose written keys are known
+ * (`_dictionaryInitializer`). */
 export function initializeLocalContract(
   ce: ComputeEngine,
   name: string,
   type: Type,
   constant = false,
-  changed?: Set<BoxedValueDefinition>
+  changed?: Set<BoxedValueDefinition>,
+  dictionaryInitializer?: Expression
 ): BoxedValueDefinition | undefined {
   const binding = ce.context.lexicalScope.bindings.get(name);
   if (!binding || !('value' in binding) || binding.value._blockLocal !== true)
@@ -2771,13 +2792,17 @@ export function initializeLocalContract(
   if (target._fixedInitializationType && !changed) return undefined;
   if (changed && target._programVariable) return undefined;
   const next = constant ? type : widenLocalType(ce, type);
-  const widened = !constant && isWidenedDictionary(type, next);
+  const widened =
+    (!constant || dictionaryInitializer !== undefined) &&
+    isWidenedDictionary(type, next);
+  const initializer = constant && widened ? dictionaryInitializer : undefined;
   if (changed) {
     const old = target.type;
     if (
       (old.type === next ||
         (old.toString() === typeToString(next) && old.is(next))) &&
-      !!target._widenedDictionaryContract === widened
+      !!target._widenedDictionaryContract === widened &&
+      target._dictionaryInitializer === initializer
     )
       return undefined;
     // A local constant can be typed only during initialization. Record its
@@ -2794,6 +2819,7 @@ export function initializeLocalContract(
   target._setType(() => ce.type(next));
   target._fixedInitializationType = true;
   target._widenedDictionaryContract = widened;
+  target._dictionaryInitializer = initializer;
   // A precise constant arrow records inferred parameter requirements, not
   // authored annotations; calls keep the existing inferred-call admission.
   target.inferredType = constant && ce.type(next).matches('function');
