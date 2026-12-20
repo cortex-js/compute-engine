@@ -554,7 +554,8 @@ marker `record` only from a tuple. A numeric point keeps a bit for each integer
 component before widening. Destructuring recovers a proved component with
 `tuple.int`, an identity operation. Dynamic indexing still reads the common
 lane. A completed nonrecursive helper can forward either proof from its result.
-A new value at a control flow join inherits neither.
+A conditional record result keeps the tuple marker when both arms have it.
+A control flow join drops the individual integer proofs.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.
@@ -2534,6 +2535,18 @@ entry and on the back edge. A change of width declines, including an unrelated
 growing vector of that width. For a callback field, `mappedLists` identifies the
 specific mapped result. A threading operation can also prove a list result. The
 shape alone cannot distinguish a range.
+
+`emptyListKind()` can take a candidate point width from a single
+numeric tuple appended to an untyped empty list. The empty build has
+that tuple axis and starts with integer coordinates. `fitWhole()` checks
+each assignment and can request the usual retry with real coordinates.
+
+For a conditional returning tuples, `tupleProofs` distinguishes positional
+records from heterogeneous lists. If both arms consist of numbers and
+points (`pointsOf()`), `branch()` can rebuild the record in each arm
+that needs an integer field widened to real. The join checks the field
+shapes and tuple marks. A joined tuple keeps the proof for enclosing
+cases and for destructuring.
 
 `emptyListKind()` can select a whole string list for an untyped `[]` when a
 counted loop appends a literal list of strings. This uses the same

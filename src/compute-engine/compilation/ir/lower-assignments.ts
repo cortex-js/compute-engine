@@ -45,6 +45,8 @@ import type { ColorLowering } from './lower-colors.js';
 import type { recordLowering } from './lower-records.js';
 import type { listLowering } from './lower-lists.js';
 
+type EmptyListKind = 'known' | 'strings' | { width: number };
+
 /** A use of a list local written in place that it cannot have
  *  (`inPlace()`). */
 type Misuse = 'write' | 'read' | undefined;
@@ -1032,7 +1034,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     scope: readonly Expression[],
     name: string,
     init: Expression
-  ): 'known' | 'strings' | undefined => {
+  ): EmptyListKind | undefined => {
     if (!options.javascript || bigint || !isEmptyList(init)) return;
     const unheld = (t: Type): boolean =>
       isSubtype(t, 'string') ||
@@ -1049,21 +1051,36 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     // A counted loop can carry strings and their list length. Keep
     // known elements for unrolled dictionary keys. assign() checks every
     // write, including writes outside the loop, for string-only joins.
-    let kind: 'known' | 'strings' | undefined;
+    let kind: EmptyListKind | undefined;
     const visit = (x: Expression, loop: boolean): boolean => {
       if (!isFunction(x)) return false;
       const [target, rhs] = x.ops;
-      if (x.operator === 'Assign' && isSymbol(target, name) && written(rhs)) {
-        kind =
-          loop &&
+      if (x.operator === 'Assign' && isSymbol(target, name)) {
+        const appended =
           isFunction(rhs, 'ListJoin') &&
-          isSymbol(rhs.op1, name) &&
           rhs.nops === 2 &&
-          isFunction(rhs.op2, 'List') &&
-          isSubtype(rhs.op2.type.type, 'list<string>')
-            ? 'strings'
-            : 'known';
-        return true;
+          isSymbol(rhs.op1, name) &&
+          isFunction(rhs.op2, 'List')
+            ? rhs.op2
+            : undefined;
+        // A literal point suggests its width. fitWhole checks the actual
+        // lowered tuples on every write and can widen integers to reals.
+        if (
+          appended?.nops === 1 &&
+          isFunction(appended.op1, 'Tuple') &&
+          appended.op1.nops > 0 &&
+          appended.op1.ops.every((a) => isSubtype(a.type.type, 'number'))
+        ) {
+          kind = { width: appended.op1.nops };
+          return true;
+        }
+        if (written(rhs)) {
+          kind =
+            loop && appended && isSubtype(appended.type.type, 'list<string>')
+              ? 'strings'
+              : 'known';
+          return true;
+        }
       }
       const counted =
         x.operator === 'Loop' &&

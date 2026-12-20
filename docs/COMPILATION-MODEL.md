@@ -6027,6 +6027,18 @@ of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
 
+On JavaScript outside bigint and interval modes, appending a numeric
+tuple literal to an untyped empty list can establish the width of its
+points. For example, `let ps = []` followed by `ps = [...ps, (k, k/2)]`
+in a loop produces pairs even when the loop runs only once. Every write
+must fit that width. A later triple or a flat list of numbers declines.
+
+In the same modes, an `If` or `Match` can return a tuple of numbers and
+points with integral fields in one arm and real fields in another.
+For example, `((1, 2), 0.5) if n == 1 else ((n/2, 3), 4)` has a point
+and a number in both arms. The positions of the points and their widths
+must agree.
+
 A counted loop that appends strings can instead give `let lines = []`
 its element type. In the text application, `lines = [...lines, current]`
 appends a string. The loop carries the list and its length. The final

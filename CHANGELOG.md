@@ -1,3 +1,12 @@
+## [Unreleased]
+
+### New Features
+
+- **JavaScript compiles more Epsil programs that use points.** A loop
+  can start with `let ps = []` and append `ps = [...ps, (k, k/2)]`.
+  A conditional can choose between `((1, 2), 0.5)` and `((n/2, 3), 4)`.
+  Both used to fall back to the interpreter.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features
