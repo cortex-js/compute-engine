@@ -207,6 +207,16 @@
 
 ### Performance
 
+- **A Document revision can reuse the rows of the revision that it replaces**
+  (CE-3592). `DocumentImports.prepare()` takes the option `previous`, an open
+  revision of the same imports. Every row is parsed again. A definition row
+  whose LaTeX, stated types and parse are unchanged, and whose reads have the
+  bindings they had in the previous revision, is not checked again: it keeps
+  its checked body and its contract, and shares its binding with the previous
+  revision. The new revision gives the same results as one prepared without
+  `previous`. In a 113-row document, a revision that states one more parameter
+  type took 38 ms in place of 254 ms.
+
 - **A loop that adds to a list stays fast past `ce.maxCollectionSize` elements**
   (CE-3633). A list literal with a spread, `join` and `append` count the
   elements that they add to their longest list, not the elements of that list,
