@@ -155,6 +155,13 @@
 
 ### Resolved Issues
 
+- **A sum of points whose coordinates have no known type is typed as a point**
+  (CE-3524, CE-2908). With `g(p, t) := (PointX(p), t)`, the function
+  `f(p, t, n) := ∑_{k=0}^{n-1} g(k p, t)` had the result type `number`,
+  although `f((1, 2), 0, 2)` is `(1, 0)`. Its result type is now
+  `integer | tuple<unknown, unknown>`. In the same way, `Sum([(1.5, x), (3, 4)])`
+  with `x` undeclared is typed `tuple<real, unknown>`, not `number`.
+
 - **The sum and the product of two lists of one rank have a list type again**
   (CE-3590). With `P: list<real>` and `F: list<infinity | integer | nan>`,
   `P + F` and `P · F` were typed `list<infinity | integer | nan> | list<real>`
