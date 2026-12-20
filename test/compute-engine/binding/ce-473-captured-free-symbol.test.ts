@@ -20,11 +20,11 @@
  * Each case checks that the value of the expression is of its static type,
  * or that the value is the error.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
-import type { Expression } from '../../../src/compute-engine/global-types';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
-import { checkEpsil } from '../../../src/epsil/check-epsil';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
+import { checkEpsil } from '../../../src/epsil/check-epsil.js';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression.js';
 
 const LITERAL = ['Function', ['List', ['Negate', 'x'], 'y'], 'x'] as const;
 
@@ -585,10 +585,48 @@ describe('CE-3449: A VARIABLE DECLARED AGAIN BY A LATER PROGRAM', () => {
 
 describe('CE-3549: A LOCAL THAT COPIES A VARIABLE DECLARED AGAIN', () => {
   // A local of a function body with no stated type (`let a = x`) has the type
-  // of its initializer. When a later program declares `x` again, the body is
-  // canonicalized again, so the local and the result of the function follow
-  // the new type of `x`.
+  // of its initializer. When a later program declares `x` again, the local
+  // and the result follow its new type within the original function body.
   const G = 'function g() { let a = x\n  a }';
+
+  test('CE-3595: a variable can become a constant and then a variable again', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const definition = ce.box('g').operatorDefinition;
+    const literal = definition?._lambdaLiteral;
+    expect(literal).toBeDefined();
+    const second = executeEpsil(ce, 'const x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    expect(executeEpsil(ce, 'let x = 5\ng()').value.json).toBe(5);
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+    expect(definition?._lambdaLiteral).toBe(literal);
+  });
+
+  test.each([
+    'let x = x + 1\n x',
+    'let a = x\n let b = a + 1\n b',
+    'const a = x\n a + 1',
+    'let (a, _) = (x, 0)\n a + 1',
+  ])('copies and computed initializers follow a new binding: %s', (body) => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(ce, `let x = 3\nfunction g() { ${body} }\ng()`);
+    expect(first.value.json).toBe(4);
+    const second = executeEpsil(ce, 'const x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 2, 3]);
+    expect(executeEpsil(ce, 'let x = 6\ng()').value.json).toBe(7);
+  });
+
+  test('a refused use restores the contracts of earlier locals', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = [1, 2]\nfunction g() { let a = x\n let b = a\n b[1] }');
+    executeEpsil(ce, 'let x = 7');
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+    expect(executeEpsil(ce, 'let x = ["s"]\ng()').value.json).toBe("'s'");
+    expect(ce.box('g').type.toString()).toBe('() -> string');
+  });
 
   test('the witness: the result of g follows the new type of x', () => {
     const ce = new ComputeEngine();

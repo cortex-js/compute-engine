@@ -1542,7 +1542,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   /**
    * Derive the result of the signature again from the function literal of
    * this definition, after a later program declared again a variable that
-   * the body reads (`rederiveReadersOfRedeclared()`, `function-utils.ts`).
+   * the body reads (`rederiveReadersOfRedeclared()`, `library/redeclaration.ts`).
    * A call of the function runs the body with the new variable, so the
    * result type that the earlier variable gave no longer describes the
    * call: with `let x = 3` and `function g(n: integer) { if n == 1 { x }
@@ -1560,22 +1560,18 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * literal that states only its effects (`function g() scope { x }`) has an
    * inferred result, and follows. A generic signature is not changed.
    *
-   * A local of the body with no stated type (`let a = x`) has the type that
-   * its initializer had when the body was canonicalized. Before the result
-   * is derived, `rebuild` installs the literal canonicalized again, so that
-   * such a local has the type of the new variable.
+   * Refresh inferred locals in declaration order before reading the result.
    *
    * Returns `true` when the signature changed. The caller reports the
    * state event.
    * @internal
    */
-  _rederiveLambdaResult(rebuild?: () => void): boolean {
+  _rederiveLambdaResult(refresh: (literal: Expression) => void): boolean {
     if (!this._resultFollowsLiteral()) return false;
     const before = this._signature;
-    rebuild?.();
     const literal = this._lambdaLiteral;
-    if (!isFunction(literal, 'Function') || !this._resultFollowsLiteral())
-      return typeToString(this._signature.type) !== typeToString(before.type);
+    if (!isFunction(literal, 'Function')) return false;
+    refresh(literal);
     if (this.inferredSignature) {
       this._setSignature(() => this._inferredLambdaSignature(literal));
       // The inferred arrow has no effects: the effects of the definition are
@@ -1589,7 +1585,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         typeof t !== 'object' ||
         t.kind !== 'signature'
       )
-        return typeToString(t) !== typeToString(before.type);
+        return false;
       this._setSignature(
         () =>
           new BoxedType(

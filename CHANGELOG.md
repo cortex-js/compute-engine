@@ -7,10 +7,14 @@
   directly to a compiled call. The machine-learning example now compiles both
   inference and training for its XOR network.
 
-- **JavaScript compiles more Epsil programs that use points.** A loop
-  can start with `let ps = []` and append `ps = [...ps, (k, k/2)]`.
-  A conditional can choose between `((1, 2), 0.5)` and `((n/2, 3), 4)`.
-  Both used to fall back to the interpreter.
+- **JavaScript compiles more Epsil programs that use points.** A loop can start
+  with `let ps = []` and append `ps = [...ps, (k, k/2)]`. A conditional can
+  choose between `((1, 2), 0.5)` and `((n/2, 3), 4)`. Both used to fall back to
+  the interpreter.
+- **A function that copies a variable into a local follows a replacement
+  constant** (CE-3595). After `let x = 3` and `function g() { let a = x; a }`, a
+  later `const x = [1, 2]` lets a list variable accept `g()`. With a subsequent
+  `let x = 5`, the same call returns `5`.
 
 ## 0.229.1 _2026-12-19_
 

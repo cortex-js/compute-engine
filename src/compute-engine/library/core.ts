@@ -1,3 +1,4 @@
+import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
   selectionWrite,
@@ -23,7 +24,11 @@ import {
   prepareQuotationAsync,
 } from '../boxed-expression/prepare-quotation.js';
 import { quotationOperator } from '../boxed-expression/operand-evaluation.js';
-import { initializationType } from '../boxed-expression/proved-absent-domain.js';
+import {
+  hasConstantAttribute,
+  recordInitializerContract,
+  tuplePatternLeafTypes,
+} from './local-contract.js';
 import { lookupRecord } from '../scoped-registry.js';
 import {
   qualifiedProtocolKey,
@@ -60,12 +65,10 @@ import {
   devolveValueElements,
   expectsCharacterNotString,
   inferNumericArgs,
-  isMappedNumberApplication,
 } from '../boxed-expression/validate.js';
 import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
-  isStoredPlace,
   tuplePatternCellRoots,
   tuplePatternNames,
   tuplePatternPlaces,
@@ -144,7 +147,6 @@ import {
   snapshotRunVariables,
   withWrittenScope,
   viewOverSavedValues,
-  rederiveReadersOfRedeclared,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -255,14 +257,9 @@ import {
   stripMissingFromType,
   stripNumericRanges,
   nestedBroadcastResultType,
-  descendIntoConstructor,
-  isBareCutOnDescent,
-  isCutOnDescent,
-  unfoldAliasOnDescent,
   unionMembers,
   DECLARED_MISSING_MESSAGE,
   declaredTypeNamesMissing,
-  type AliasDescent,
 } from '../../common/type/utils.js';
 import {
   COLLECTION_SHAPE_TYPE,
@@ -360,6 +357,7 @@ import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
   callableBindingInContext,
   evaluateInOwnBindings,
+  markBlockInitializerFrame,
   markRefusedDeclaration,
   withBorrowedBinding,
   withCallableBinding,
@@ -556,7 +554,6 @@ import { splitByPattern, replaceByPattern } from './regexp.js';
 import {
   _BoxedValueDefinition,
   inferTypeFromValue,
-  initializeLocalContract,
   widenLocalType,
 } from '../boxed-expression/boxed-value-definition.js';
 import { reduceType } from '../../common/type/reduce.js';
@@ -1096,6 +1093,7 @@ function withOuterNames<T>(
     ? tuplePatternNames(target)
     : [sym(target)];
   const outer = new Map<string, BoxedDefinition>();
+  let followsProgram = false;
   for (const name of names) {
     if (name === undefined) continue;
     const local = scope.bindings.get(name);
@@ -1124,7 +1122,15 @@ function withOuterNames<T>(
       if (s === parameter?.body) break;
     }
     const outerDef = found ?? parameter?.def;
-    if (outerDef !== undefined) outer.set(name, outerDef);
+    if (outerDef !== undefined) {
+      outer.set(name, outerDef);
+      if (
+        isValueDef(outerDef) &&
+        outerDef.value._programVariable &&
+        !local.value._programVariable
+      )
+        followsProgram = true;
+    }
     // With no binding of the name around the declaration, an initializer
     // that names it outside its function literals reads a new binding with
     // no value, not the local: the local has no value until the declaration
@@ -1150,6 +1156,7 @@ function withOuterNames<T>(
   // the block (`markValueFreeScope()`).
   const frame: Scope = { parent: scope, bindings: outer, noAutoDeclare: true };
   markValueFreeScope(frame);
+  if (followsProgram) markBlockInitializerFrame(frame);
   return ce._inScope(frame, () => {
     ce._pushShadowedParameters([...outer.keys()], undefined, undefined, scope);
     try {
@@ -6396,16 +6403,6 @@ function definedOnlyByEnclosingScope(ce: ComputeEngine, name: string): boolean {
   return ce.contextStack[0]?.lexicalScope.bindings.get(name) !== existing;
 }
 
-/** True when the attributes dictionary `attributes` of a `Declare` holds
- * `constant -> True`. */
-function hasConstantAttribute(attributes: Expression | undefined): boolean {
-  if (!isDictionary(attributes)) return false;
-  const flag = attributes.get('constant');
-  return (
-    flag !== undefined && (isString(flag) ? flag.string : sym(flag)) === 'True'
-  );
-}
-
 /**
  * At the boxing of a `Declare` statement of a block with the attribute
  * `constant` (`attributes`): the static definition of the local `target`,
@@ -6620,86 +6617,6 @@ function patternAssignmentMismatch(
     if (mismatch !== undefined) return mismatch;
   }
   return undefined;
-}
-
-/**
- * The static type of each leaf of the destructuring pattern `pattern` (a
- * `Tuple` of names, `_` and nested patterns), read from the matching
- * position of the tuple type `t`. A nested pattern descends into the nested
- * tuple type; `_` and `Nothing` bind nothing; a leaf whose component type is
- * `unknown` is left out. A union type is read arm by arm: the arms that are
- * tuples of the pattern's shape are read, the other arms are skipped (a value
- * of such an arm fails the destructuring at run time and writes no leaf), and
- * each leaf's types from the read arms are joined; a leaf left out by one
- * arm is left out of the join. The result is `undefined` when `t` (or, for a
- * union, every arm) is not a tuple of the pattern's shape at some level,
- * since the run-time destructuring is atomic: a shape mismatch anywhere in
- * the pattern writes no leaf at all (`bindTuplePattern`).
- */
-function tuplePatternLeafTypes(
-  pattern: Expression,
-  t: Type,
-  seen?: AliasDescent
-): Map<string, Type> | undefined {
-  if (!isFunction(pattern, 'Tuple')) return undefined;
-  // The alias unfolds under the descent guard (`unfoldAliasOnDescent`): a
-  // self-referential alias stops when it reaches itself again, and the
-  // occurrence gives `undefined`. Without the guard the walk overflows the
-  // stack. As an arm of a union, the occurrence is skipped, like an arm of
-  // another shape, when it reaches its alias as a bare union arm, with no
-  // constructor entered since the alias was last unfolded (`type alias cyc
-  // = cyc | tuple<number, number>`): its values are those of the other arms.
-  // Reached through a tuple component, it stands for deeper values whose
-  // leaves this walk has not read, so the whole union gives `undefined`: no
-  // leaf type is recorded, rather than one that leaves those values out.
-  const unfolded = unfoldAliasOnDescent(t, seen);
-  if (unfolded === undefined) return undefined;
-  const rt = unfolded.type;
-  if (typeof rt !== 'string' && rt.kind === 'union') {
-    const armLeaves: Map<string, Type>[] = [];
-    for (const arm of rt.types) {
-      if (
-        isCutOnDescent(arm, unfolded.seen) &&
-        !isBareCutOnDescent(arm, unfolded.seen)
-      )
-        return undefined;
-      const leaves = tuplePatternLeafTypes(pattern, arm, unfolded.seen);
-      if (leaves !== undefined) armLeaves.push(leaves);
-    }
-    if (armLeaves.length === 0) return undefined;
-    const joined = new Map<string, Type>();
-    for (const name of armLeaves[0].keys()) {
-      const types = armLeaves.map((leaves) => leaves.get(name));
-      if (types.some((x) => x === undefined)) continue;
-      const join = reduceType({ kind: 'union', types: types as Type[] });
-      if (join !== undefined) joined.set(name, join);
-    }
-    return joined;
-  }
-  if (typeof rt === 'string' || rt.kind !== 'tuple') return undefined;
-  if (rt.elements.length !== pattern.nops) return undefined;
-  const leaves = new Map<string, Type>();
-  for (let i = 0; i < pattern.nops; i++) {
-    const leaf = pattern.ops[i];
-    const leafType = rt.elements[i].type;
-    if (isFunction(leaf, 'Tuple')) {
-      const nested = tuplePatternLeafTypes(
-        leaf,
-        leafType,
-        descendIntoConstructor(unfolded.seen)
-      );
-      if (nested === undefined) return undefined;
-      for (const [name, type] of nested) leaves.set(name, type);
-      continue;
-    }
-    const name = sym(leaf);
-    // A cell or a field of a destructuring assignment writes no name.
-    if (isStoredPlace(leaf)) continue;
-    if (name === undefined) return undefined;
-    if (name === '_' || name === 'Nothing') continue;
-    if (leafType !== 'unknown') leaves.set(name, leafType);
-  }
-  return leaves;
 }
 
 /**
@@ -11508,44 +11425,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         )
           typeFunctionTarget(ce, symbolExpr.symbol);
 
-        const recordInitializerContract = (
-          typeOp: Expression | undefined,
-          value: Expression | undefined,
-          constant = false
-        ): void => {
-          const declaresType =
-            typeOp !== undefined &&
-            !(isString(typeOp) && typeOp.string === 'unknown') &&
-            !isSymbol(typeOp, 'unknown');
-          if (declaresType || value === undefined) return;
-          const type = value.isValid
-            ? (initializationType(value) ?? 'unknown')
-            : 'unknown';
-          if (isSymbol(symbolExpr)) {
-            initializeLocalContract(ce, symbolExpr.symbol, type, constant);
-            // `let s = u + v` with `u` and `v` parameters with no declared
-            // type: `s` is typed `number`, and its value can be a list
-            // (CE-2259, `isMappedNumberApplication()`).
-            const local = ce.context.lexicalScope.bindings.get(
-              symbolExpr.symbol
-            );
-            if (local && isValueDef(local) && local.value._blockLocal)
-              local.value._mappedNumberInitializer =
-                value.isValid && isMappedNumberApplication(value)
-                  ? value
-                  : undefined;
-          } else if (isFunction(symbolExpr, 'Tuple')) {
-            const leaves = tuplePatternLeafTypes(symbolExpr, type);
-            for (const name of tuplePatternNames(symbolExpr))
-              initializeLocalContract(
-                ce,
-                name,
-                leaves?.get(name) ?? 'unknown',
-                constant
-              );
-          }
-        };
-
         // A constant whose value is a constant default (an Epsil
         // `const W = 5`) is a constant default for a function or a lambda
         // of a later statement; any other declaration of the name makes it
@@ -11592,44 +11471,33 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // that its `.get(...)` accessor works during evaluation).
           const op =
             args[1].operator === 'Dictionary' ? initialValue(args[1]) : args[1];
-          if (isDictionary(op) && op.get('type') === undefined)
-            recordInitializerContract(
-              undefined,
-              op.get('value'),
-              hasConstantAttribute(op)
-            );
+          const parts = [symbolExpr, op];
+          recordInitializerContract(ce, parts);
           if (isDictionary(op)) markConstantLocal(ce, symbolExpr, op);
           noteDeclaration(isDictionary(op) ? op : undefined);
-          return ce._fn('Declare', [symbolExpr, op]);
+          return ce._fn('Declare', parts);
         }
 
         if (args.length === 3) {
           const value = initialValue(args[2]);
-          recordInitializerContract(args[1], value);
+          const parts = [symbolExpr, args[1], value];
+          recordInitializerContract(ce, parts);
           if (isDictionary(value)) markConstantLocal(ce, symbolExpr, value);
           noteDeclaration(isDictionary(value) ? value : undefined);
-          return ce._fn('Declare', [symbolExpr, args[1], value]);
+          return ce._fn('Declare', parts);
         }
 
         if (args.length === 4) {
           const attributes = initialValue(args[3]);
           const initializer = initialValue(args[2]);
-          recordInitializerContract(
-            args[1],
-            initializer,
-            hasConstantAttribute(attributes)
-          );
+          const parts = [symbolExpr, args[1], initializer, attributes];
+          recordInitializerContract(ce, parts);
           markConstantLocal(ce, symbolExpr, attributes);
           noteDeclaration(
             isDictionary(attributes) ? attributes : undefined,
             initializer
           );
-          return ce._fn('Declare', [
-            symbolExpr,
-            args[1],
-            initializer,
-            attributes,
-          ]);
+          return ce._fn('Declare', parts);
         }
 
         return null;
