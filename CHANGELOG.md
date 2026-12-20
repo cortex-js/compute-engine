@@ -8,7 +8,11 @@
   and a caller that evaluated to a fixed point got different forms. The first
   pass now gives `Root(10, 3)`, and `∛(1/2)·∛(5/3)` gives `∛(5/6)`. The same
   holds for other indices and for a product with a coefficient, and `Sqrt`
-  products were already stable (contributed by
+  products were already stable. A coefficient times `∛(1/2)` and
+  `∛(1 + (2/3)√15)`, such as `3·∛(1/2)·∛(1 + (2/3)√15)`, no longer alternates
+  between `3·∛((1 + (2/3)√15)/2)` and `3·∛(1/2)·∛(1 + (2/3)√15)` on every
+  pass: it stays `3·∛(1/2)·∛(1 + (2/3)√15)`, and the product without the
+  coefficient keeps that form too (contributed by
   [enumeratio](https://github.com/enumeratio)).
 
 ## 0.231.1 _2026-12-21_

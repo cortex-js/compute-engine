@@ -1316,7 +1316,12 @@ export class Product {
           if (
             !sealed.has(i) &&
             exponent[0] === x.exponent[0] &&
-            exponent[1] === x.exponent[1]
+            exponent[1] === x.exponent[1] &&
+            // A number under a fractional power stays apart from a
+            // non-number (`∛(1/2)·∛y`): `(y/2)^(1/3)` splits that way, so
+            // merging them would alternate between the two forms.
+            (isIntegerRational(exponent) ||
+              isNumber(t.term) === isNumber(x.terms[0]))
           ) {
             x.terms.push(t.term);
             found = true;

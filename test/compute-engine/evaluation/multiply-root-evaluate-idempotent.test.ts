@@ -45,6 +45,42 @@ describe('a product of roots has the same form after every evaluation pass', () 
     });
   }
 
+  // A radicand that is not a literal (`1 + (2/3)√15`) is not folded with the
+  // rational one, with or without a coefficient.
+  const radicand: MathJsonExpression = [
+    'Add',
+    1,
+    ['Multiply', ['Rational', 2, 3], ['Sqrt', 15]],
+  ];
+  const roots: MathJsonExpression[] = [
+    cube(['Rational', 1, 2]),
+    cube(radicand),
+  ];
+  const coefficients: [string, MathJsonExpression][] = [
+    ['3', 3],
+    ['√2', ['Sqrt', 2]],
+    ['√15/10', ['Divide', ['Sqrt', 15], 10]],
+  ];
+
+  for (const [name, coefficient] of coefficients) {
+    test(`${name}·∛(1/2)·∛(1+⅔√15) is the same after one pass and two`, () => {
+      const once = ce.box(['Multiply', coefficient, ...roots]).evaluate();
+      expect(once.evaluate().isSame(once)).toBe(true);
+    });
+
+    test(`${name}·∛(1/2)·∛(1+⅔√15) is ${name} times the product of the roots`, () => {
+      const bare = ce.box(['Multiply', ...roots]).evaluate();
+      const withCoefficient = ce
+        .box(['Multiply', coefficient, ...roots])
+        .evaluate();
+      expect(
+        withCoefficient.isSame(
+          ce.box(['Multiply', coefficient, bare]).evaluate()
+        )
+      ).toBe(true);
+    });
+  }
+
   test('the parse route gives the same form', () => {
     const once = ce.parse('\\sqrt[3]{2}\\cdot\\sqrt[3]{5}').evaluate();
     expect(JSON.stringify(once.json)).toBe('["Root",10,3]');
