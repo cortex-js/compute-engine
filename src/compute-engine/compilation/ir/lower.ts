@@ -7539,7 +7539,10 @@ function lowerOnce(
       return undefined;
     const items = e.ops.filter((x) => isCharacter(x) || isString(x));
     if (items.length !== e.nops) return undefined;
-    return list(e, items.map((x) => b.constant(x.string, 'string')));
+    return list(
+      e,
+      items.map((x) => b.constant(x.string, 'string'))
+    );
   };
 
   /** The value of the free name `e`, which holds `v` in the engine: a
@@ -7583,7 +7586,7 @@ function lowerOnce(
     // A decline in `expression()` leaves no capture behind.
     const x = literal
       ? undefined
-      : (search ? searchLiteral(v) : undefined) ?? expression(e, name, v);
+      : ((search ? searchLiteral(v) : undefined) ?? expression(e, name, v));
     if (!library && !local) b.captures.add(name);
     if (x !== undefined) return x;
     // The interval mode: a constant of the library whose value is not exact

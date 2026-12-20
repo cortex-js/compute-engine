@@ -2399,7 +2399,9 @@ function variantLists(
         if (layout.kind === 'tuple') return values;
         return {
           _tag: key,
-          ...Object.fromEntries(layout.keys.map((name, k) => [name, values[k]])),
+          ...Object.fromEntries(
+            layout.keys.map((name, k) => [name, values[k]])
+          ),
         };
       });
       cases.set(key, (x) => {

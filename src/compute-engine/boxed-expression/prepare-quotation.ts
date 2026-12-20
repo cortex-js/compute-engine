@@ -27,7 +27,11 @@ import {
   quotationRequests,
 } from './quotation.js';
 
-type Requests<T> = Generator<Expression | { formula: Expression }, T, Expression>;
+type Requests<T> = Generator<
+  Expression | { formula: Expression },
+  T,
+  Expression
+>;
 type Prepared<T = Expression> = { value: T } | { error: Expression };
 
 function prepare<T>(
@@ -37,9 +41,10 @@ function prepare<T>(
   let step = walk.next();
   while (!step.done) {
     const request = step.value;
-    const value = 'formula' in request
-      ? readingNames(options.engine, () => request.formula.evaluate(options))
-      : request.evaluate(options);
+    const value =
+      'formula' in request
+        ? readingNames(options.engine, () => request.formula.evaluate(options))
+        : request.evaluate(options);
     if (isFunction(value, 'Error')) return { error: value };
     step = walk.next(value);
   }
@@ -61,8 +66,9 @@ async function prepareAsync<T>(
       input._contextStack = nameReadingStack(
         options._contextStack ?? options.engine._evalContextStack
       );
-    const value = await ('formula' in request ? request.formula : request)
-      .evaluateAsync(input);
+    const value = await (
+      'formula' in request ? request.formula : request
+    ).evaluateAsync(input);
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
     if (options.signal?.aborted)

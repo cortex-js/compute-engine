@@ -194,7 +194,9 @@ export function compileTree(
           (site.role === 'write' || site.role === 'read-write') &&
           sites.bindings[site.binding].kind === 'program'
       );
-    const effects: EffectSummary[] | undefined = capturedWrites ? [] : undefined;
+    const effects: EffectSummary[] | undefined = capturedWrites
+      ? []
+      : undefined;
     if (!diagnostics.some((d) => d.severity === 'error'))
       staticDiagnostics(ce, ast, source, diagnostics, { effects });
     const error = diagnostics.find((d) => d.severity === 'error');
@@ -274,7 +276,8 @@ export function compileTree(
       if (def.kind === 'object') {
         if (
           !Object.values(def.elements).every(
-            (field) => field === 'integer' || field === 'real' || field === 'number'
+            (field) =>
+              field === 'integer' || field === 'real' || field === 'number'
           )
         )
           return decline('Expected an object with numeric fields.', t);

@@ -14323,7 +14323,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Its first read already has the result in that case. A second
         // read would repeat any effect in its definition.
         if (ops.length === 1 && isSymbol(ops[0])) {
-          const value = ce.symbol(ops[0].symbol).evaluate({ numericApproximation });
+          const value = ce
+            .symbol(ops[0].symbol)
+            .evaluate({ numericApproximation });
           if (!isString(value)) return value;
           return ce.symbol(value.string).evaluate({ numericApproximation });
         }
@@ -14346,9 +14348,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           );
         }
         const symbol = symbolOfNameCall(ops);
-        return isSymbol(symbol)
-          ? symbol.evaluateAsync(input)
-          : symbol;
+        return isSymbol(symbol) ? symbol.evaluateAsync(input) : symbol;
       },
     },
 
