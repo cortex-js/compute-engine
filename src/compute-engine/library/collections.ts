@@ -397,6 +397,7 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
+  collectionKindUnknown,
   hasConstantTimeCount,
   hasListingEffect,
   holdsAsyncOnlyOperator,
@@ -14911,9 +14912,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // compare.ts can evaluate both sides and re-consult. A lazy view over
       // a source declared `collection` (`Filter(d, p)`, typed
       // `collection<integer>`) is a set when the source holds a set
-      // (`producesSet()`). Another value is definitively unequal.
+      // (`producesSet()`), and it can become one when the source holds no
+      // value yet (`collectionKindUnknown()`). An invalid value (an `Error`,
+      // such as the read of an Epsil variable that has no value) declines, so
+      // that the comparison gives the error, as it does with a number or a
+      // list. A list that holds an error cell is not a set whatever the cell
+      // holds, so `Set(6) == [d]` stays `False` (`failedCellEquality()`,
+      // `relational-operator.ts`). Another value is definitively unequal.
       if (a.operator !== b.operator)
-        return b.type.matches('set<any>') || producesSet(b) ? undefined : false;
+        return !b.isValid ||
+          b.type.matches('set<any>') ||
+          producesSet(b) ||
+          collectionKindUnknown(b)
+          ? undefined
+          : false;
       if (!isFunction(a) || !isFunction(b)) return false;
       // Two sets with different trees are two values only when each element
       // is a number or a string literal. A progression with an ellipsis is

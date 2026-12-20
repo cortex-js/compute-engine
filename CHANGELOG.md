@@ -22,6 +22,17 @@
 
 ### Resolved Issues
 
+- **A filter of a variable declared `collection` that has no value yet,
+  compared with a set, stays unevaluated** (CE-3629). With `let d: collection`,
+  `filter(d, x => x > 3) == set(6)` gave `False`, although `d` can later hold
+  a set that makes the two equal. It now stays unevaluated, as the comparison
+  with `[6]` does. In Epsil, a read of such a variable compared with a set
+  (`d == set(6)`, `join(d, [1]) == set(6, 1)`) gives the
+  `read-before-initialization` error, as the comparison with a number or a
+  list does, where it gave `False`. In MathJSON, a symbol whose type does not
+  fix the kind of its value (`collection`, `any`, `unknown`) and that has no
+  value, compared with a set, stays unevaluated: `Equal(x, Set(6))` is no
+  longer `False`.
 - **Epsil: a derivative, an integral, a limit or a residue of a formula whose
   variable comes from a computed name stays unevaluated, not a wrong value**
   (CE-3671). With `v(k) = symbol("x{k}")`, `D(v(1)^2 + v(2), x1)` gave `0`,

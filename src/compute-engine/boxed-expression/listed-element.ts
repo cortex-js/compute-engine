@@ -1255,6 +1255,47 @@ export function producesSet(expr: Expression): boolean {
 
 setProducesSetHook(producesSet);
 
+/**
+ * Whether the kind of `expr` (a set, or a collection of another kind) is not
+ * known now, so that `producesSet(expr) === false` does not mean "not a set".
+ * An equality test then declines where the two kinds would decide it.
+ *
+ * The kind is not known for a symbol whose type leaves the kind open
+ * (`isKindOpenOperandType`: an abstract collection type, `any`, `unknown`,
+ * `value`) and that holds no value yet, or that holds a value whose kind is
+ * not known; for another expression of such a type whose kind does not
+ * follow its sources (an unresolved call `f(x)`); and for a node whose kind
+ * follows its held sources (`kindFollowsHeldSources`) when it is not a set,
+ * not keyed and not indexed now, and one of its sources has a kind that is
+ * not known, or none of its operands is a source that decides the kind (an
+ * unresolved call typed `collection`). With `d` declared `collection` and no
+ * value,
+ * `Filter(d, p)` is not a set now, but it is one when `d` is later assigned a
+ * set, so `Filter(d, p) == Set(6)` stays unevaluated.
+ */
+export function collectionKindUnknown(expr: Expression): boolean {
+  return collectionKindUnknownAt(expr, 0);
+}
+
+function collectionKindUnknownAt(x: Expression, depth: number): boolean {
+  // A chain this deep is not decided: declining is the sound answer.
+  if (depth > 16) return true;
+  if (producesSet(x) || producesKeyed(x)) return false;
+  if (isSymbol(x)) {
+    if (!isKindOpenOperandType(x.type.type)) return false;
+    const value = x.value;
+    return value === undefined || collectionKindUnknownAt(value, depth + 1);
+  }
+  if (!kindFollowsHeldSources(x)) return isKindOpenOperandType(x.type.type);
+  if (x.isIndexedCollection === true) return false;
+  const sources = collectionSourceOperands(x).filter(sourceValueDecidesKind);
+  // No source decides the kind: the node is an unresolved call typed with an
+  // abstract collection type (`f(1)` with `f: integer -> collection`), whose
+  // value can be a set.
+  if (sources.length === 0) return true;
+  return sources.some((op) => collectionKindUnknownAt(op, depth + 1));
+}
+
 /** Does this node promise a KEYED collection — a `record` or a `dictionary`?
  *
  * `Join` and `Append` adopt those kinds from an operand exactly as they adopt
