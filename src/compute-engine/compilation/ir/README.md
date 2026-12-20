@@ -581,6 +581,12 @@ They validate the new elements before the effectful `obj.store.boxedList`.
 A store requires matching element types and never replaces a list of
 object references.
 
+`integers.at` reads a one-based position on the boxed list and maps
+absence to `NaN`. `integerSource` captures the list before lowering the
+bounds. It supplies zero-based offsets to the usual slice operations
+and one-based reads to `spanWalk`. A direct `Sum` of such a span passes
+its source to `reduceItems` without building the intermediate array.
+
 For a list of declared sums, `variants.append` takes a boxed prefix, one
 sum value and the scoped owner key. In a program without entry parameters
 or host calls, `variantListPlans` collects the constructor layouts before

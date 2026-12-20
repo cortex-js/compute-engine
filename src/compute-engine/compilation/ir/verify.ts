@@ -298,6 +298,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'integers.at' && type(i.args[0]).proven !== 'integer')
+          fail('invalid integer list access');
         if (i.op === 'integers.box' || i.op === 'integers.append') {
           const values = type(i.args.at(-1)!);
           if (

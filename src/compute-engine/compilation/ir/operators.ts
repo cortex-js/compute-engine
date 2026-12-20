@@ -564,6 +564,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
   row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['object', S], 'stringList', 'obj.stringList']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['boxedList', I], I, 'integers.at']], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[['list'], 'boxedList', 'integers.box']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['boxedList', 'list'], 'boxedList', 'integers.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'boxedList'], 'boxedList', 'obj.store.boxedList']], { ...list, effect: 'effectful' }),

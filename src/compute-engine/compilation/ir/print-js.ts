@@ -443,6 +443,7 @@ export const JS: Syntax = deepFreeze({
     'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
     'chars.at': '_SYS.arrays.characterAt($0, $1)',
     'obj.stringList': '$0._field($1)',
+    'integers.at': '_SYS.arrays.integerAt($0, $1)',
     'integers.box': '_SYS.arrays.integerList($0)',
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
@@ -1366,6 +1367,12 @@ export function runtimeOf(
           if (x === undefined) return NaN;
           if (!isNumber(x) || !x.isInteger)
             throw new TypeError('Expected an integer.');
+          return x.re;
+        },
+        integerAt(xs: Expression, i: number) {
+          const x = xs.at(i);
+          if (x === undefined || isMissingValue(x)) return NaN;
+          if (!isNumber(x) || !x.isInteger) throw new TypeError('Expected an integer.');
           return x.re;
         },
         integerList(values: ArrayLike<number>, prefix?: Expression) {

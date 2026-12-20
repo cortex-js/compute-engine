@@ -17,6 +17,7 @@ import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, isSubLane, isSubType, regionsOf, scalarType } from './ir.js';
 import type { IRType, Program, Region, V } from './ir.js';
 import { decline, variantString, type Fn, type Lowering } from './lower-context.js';
+import type { listLowering } from './lower-lists.js';
 import { arrayType, type arrayLowering } from './lower-arrays.js';
 
 export function objectReference(
@@ -270,16 +271,44 @@ export function objectLowering(
     return [dict, key];
   };
 
+  const integerAt = (list: V, i: V) =>
+    b.op('integers.at', [list, i], scalarType('integer'));
+
+  // Capture the field before the bounds. A span supplies one-based
+  // positions, while list operations use zero-based Source offsets.
+  const integerSource = (e: Fn) => {
+    const xs = boxedList(e.op1);
+    if (xs === undefined) return undefined;
+    if (type(xs).proven !== 'integer')
+      decline(e, 'a slice without an integer list field');
+    return {
+      length: b.op('obj.length', [xs], scalarType('integer')),
+      read: (i: V) => integerAt(xs, i),
+      at: (k: V) =>
+        integerAt(xs, cx.apply(e, 'Add', [k, b.constant(1, 'integer')])),
+    };
+  };
+
   let readsCharacter = false;
-  const lookup = (e: Fn): V | undefined => {
+  const lookup = (
+    e: Fn,
+    lists: ReturnType<typeof listLowering>
+  ): V | undefined => {
     const list = boxedList(e.op1);
     if (list !== undefined) {
       const element = type(list).proven!;
+      const i = cx.value(e.op2)!;
+      const index = type(i);
+      if (element === 'integer' && index.lane === 'integer') {
+        const read = (k: V) => integerAt(list, k);
+        if (!index.shape.length) return read(i);
+        if (index.shape.length === 1 && !cx.tuples.has(i))
+          return lists.over(e, lists.listSource(i), '', read, false, e);
+      }
+      if (index.shape.length || index.lane !== 'integer')
+        decline(e, 'a list field index other than an integer');
       if (!objectReference(element))
         decline(e, 'an indexed field without an object element type');
-      const i = cx.value(e.op2)!;
-      if (type(i).shape.length || type(i).lane !== 'integer')
-        decline(e, 'an object list index other than an integer');
       const key = b.constant(recordKey(element), 'string');
       return b.op('obj.at', [list, i, key], {
         lane: 'object',
@@ -577,6 +606,6 @@ export function objectLowering(
     }
   };
   return {
-    construct, ref, read, characters, boxedList, lookup, join, store, check,
+    construct, ref, read, characters, boxedList, integerSource, lookup, join, store, check,
   };
 }

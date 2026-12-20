@@ -6580,9 +6580,17 @@ compiles to a flat integer list, including `[]`. In
 `s.ins = [...s.ins, ...make(op, operands)]` it captures the previous list
 before calling `make`. The two-part join keeps the existing elements boxed.
 A non-integer or non-finite machine value in the new elements throws
-before the store. Earlier snapshots keep their
-contents. General reads of the integer list for indexing or slicing
-still decline.
+before the store. Earlier snapshots keep their contents.
+
+An integer list field supports a scalar integer index, a flat list of
+integer positions, bracket spans, `Take`, `Drop`, `Rest`, `Most` and
+`Reverse`. The read captures the field before evaluating the index or
+bounds. Negative scalar indexes count from the end. Zero, out-of-range
+positions and absent cells give `NaN` for the missing-value operations.
+Slices read the selected cells through the engine list, including when
+a previous interpreter call left a view in the field. A bracket span
+consumed directly by `Sum` uses one loop. Returning the field itself to
+the host still declines.
 
 A direct object argument can also hold real vectors and matrices with
 fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.

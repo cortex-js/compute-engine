@@ -70,7 +70,7 @@ describe('IR slice: GLSL text', () => {
       'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int', 'tuple.int',
       'obj.new', 'obj.ref', 'obj.array', 'obj.integer', 'obj.real', 'obj.store', 'obj.store.real',
       'variants.append',
-      'integers.box', 'integers.append', 'obj.store.boxedList',
+      'integers.at', 'integers.box', 'integers.append', 'obj.store.boxedList',
       'obj.boxedList', 'obj.at', 'obj.length', 'obj.absent',
       'obj.store.array', 'obj.list', 'obj.store.list',
       'obj.stringList', 'strings.append', 'obj.store.stringList',

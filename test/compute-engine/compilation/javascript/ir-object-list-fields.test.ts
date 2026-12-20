@@ -305,3 +305,86 @@ test('a sum append reads the old list first and validates before storing', () =>
   expect(() => fail.run!({})).toThrow(/Expected an integer/);
   expect(entries().json).toEqual(saved.json);
 });
+
+test.each([false, true])('Monkey patches active instructions, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const read = (source: string) => executeEpsil(ce, source).value;
+  read(`
+    function trim(c: Compiler) { removeLastPop(c); length(c.scopes[-1].ins) }
+    function patch(c: Compiler) { changeOperand(c, 1, 513); length(c.scopes[-1].ins) }
+    let other = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+  `);
+  const options = { fallback: false, constantFold };
+  const trim = compile(ce.function('trim', [value]), options);
+  const patch = compile(ce.function('patch', [value]), options);
+  for (const c of ['c0', 'other'])
+    read(`emit(${c}, OpPop); emit(${c}, OpConstant, [1]); emit(${c}, OpPop); emit(${c}, OpPop)`);
+  const ins = (c: string) => read(`[${c}.scopes[-1].ins[..], ${c}.scopes[-1].lastOp]`).json;
+  const saved = read('c0.scopes[-1].ins');
+  expect(trim.run!({})).toBe(read('trim(other)').re);
+  expect(ins('c0')).toEqual(ins('other'));
+  expect(patch.run!({})).toBe(read('patch(other)').re);
+  expect(ins('c0')).toEqual(ins('other'));
+  expect(read('c0.scopes[-1].ins').toString()).toBe('[2,0,2,1,2]');
+  expect(saved.toString()).toBe('[2,0,0,1,2,2]');
+});
+
+function integerRead(expr: string) {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Box = object{xs: list<integer>}
+    function change(b: Box) { b.xs = [99]; 2 }
+    function selectBytes(b: Box) { ${expr} }
+    let buf = Box(xs: [2, 4, 6])
+    buf
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('selectBytes', [value]);
+  const code = compile(call, { fallback: false });
+  return { ce, run: () => code.run!({}), source: (code.preamble ?? '') + code.code };
+}
+
+test.each([
+  ['b.xs[-1]', 6],
+  ['b.xs[0] ?? 9', 9],
+  ['isMissing(b.xs[4])', true],
+  ['b.xs[[3, 0, -2, 4]]', [6, NaN, 4, NaN]],
+  ['b.xs[1..2]', [2, 4]],
+  ['b.xs[1..2 by 1]', [2, 4]],
+  ['b.xs[..1 by -1]', [6, 4, 2]],
+  ['b.xs[..5]', [2, 4, 6, NaN, NaN]],
+  ['b.xs[..1 by -1] |> sum', 12],
+  ['take(b.xs, -2)', [4, 6]],
+  ['drop(b.xs, -2)', [2]],
+  ['take(b.xs, 0)', []],
+  ['drop(b.xs, 9)', []],
+  ['b.xs[change(b)]', 4],
+  ['b.xs[..change(b)]', [2, 4]],
+  ['take(b.xs, change(b))', [2, 4]],
+] as const)('integer field read %s', (expr, expected) => {
+  const { ce, run } = integerRead(expr);
+  expect(run()).toEqual(expected);
+  if (expr.includes('change')) expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[99]');
+});
+
+test('the same integer field read sees a later view or empty list', () => {
+  const { ce, run } = integerRead('b.xs[-1] ?? 0');
+  expect(run()).toBe(6);
+  executeEpsil(ce, 'buf.xs = take([8, 7, 6], 2)');
+  expect(run()).toBe(7);
+  executeEpsil(ce, 'buf.xs = []');
+  expect(run()).toBe(0);
+});
+
+test('a span piped to sum only visits the requested integer positions', () => {
+  const { ce, run, source } = integerRead('b.xs[2..] |> sum');
+  expect(run()).toBe(10);
+  expect(source.match(/_SYS.tick/g)).toHaveLength(1);
+  expect(source).not.toContain('new Array');
+  executeEpsil(ce, 'buf.xs = []');
+  expect(run()).toBe(0);
+  const prefix = integerRead('b.xs[..2] |> sum');
+  executeEpsil(prefix.ce, 'buf.xs = 1..1000000');
+  expect(prefix.run()).toBe(3);
+});

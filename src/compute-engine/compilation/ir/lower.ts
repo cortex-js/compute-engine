@@ -4904,6 +4904,19 @@ function lowerOnce(
         .some((l) => isFunction(l, 'Limits') && facts(l).writes.size > 0)
     )
       decline(e, `a bound of \`${e.operator}\` that assigns a name outside it`);
+    if (
+      e.operator === 'Sum' &&
+      e.nops === 1 &&
+      isFunction(e.op1, 'At') &&
+      e.op1.nops === 2 &&
+      isLibrary(e.op1) &&
+      isFunction(e.op1.op2, '_IndexSpan') &&
+      e.op1.op2.nops === 3 &&
+      isLibrary(e.op1.op2)
+    ) {
+      const source = integerSpan(e.op1, e.op1.op2);
+      if (source) return lists.reduceItems(e, r, [source]);
+    }
     if (reduction !== undefined) return lists.reduction(e, r);
     // Of a list of booleans, every operand is lowered and the operation
     // threads (`apply()`), as the interpreter's; an effect declines.
@@ -5270,6 +5283,16 @@ function lowerOnce(
     };
   };
 
+  // Both a materialized span and an immediate reduction walk the
+  // captured field at the one-based positions supplied by spanWalk.
+  const integerSpan = (e: Fn, span: Fn): Source | undefined => {
+    if (e.nops !== 2) return undefined;
+    const field = objects.integerSource(e);
+    if (!field) return undefined;
+    const walk = spanWalk(e, span, field.length);
+    return { length: walk.length, at: (k) => field.read(walk.at(k)) };
+  };
+
   const spanRead = (e: Fn, span: Fn): V => {
     const before = b.changes();
     const base = e.ops[0];
@@ -5388,8 +5411,12 @@ function lowerOnce(
       isFunction(span, '_IndexSpan') &&
       span.nops === 3 &&
       isLibrary(span)
-    )
-      return spanRead(e, span);
+    ) {
+      const source = integerSpan(e, span);
+      return source
+        ? lists.over(e, source, '', (x) => x, false, e)
+        : spanRead(e, span);
+    }
     // Two scalar indices read a cell even when the rows differ in
     // length. A collection index selects several elements instead.
     if (javascript && e.nops === 3) {
@@ -5411,7 +5438,7 @@ function lowerOnce(
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
     if (javascript && membershipStage(e.op2))
       return lists.membership(e, e.op1, e.op2);
-    const lookupField = objects.lookup(e);
+    const lookupField = objects.lookup(e, lists);
     if (lookupField !== undefined) return lookupField;
     const cell = arrays.rowCell(e);
     if (cell !== undefined) return cell;
@@ -9414,10 +9441,14 @@ function lowerOnce(
         typeof ot === 'object' && ot.kind === 'tuple'
           ? ot.elements.map((x) => x.type)
           : [ot];
-      // A string key in a dictionary of integers returns an integer or
-      // the absence marker, even if At has the static type number.
+      // An integer lookup returns an integer or the absence marker,
+      // even if At has the static type number.
       const source = b.defs.get(v)?.op;
-      if (source === 'dict.integer' || source === 'lookup.integer')
+      if (
+        source === 'dict.integer' ||
+        source === 'lookup.integer' ||
+        source === 'integers.at'
+      )
         return nan(v);
       if (kinds.some((k) => typesOverlap(k, 'imaginary')))
         decline(
@@ -11736,6 +11767,7 @@ function lowerOnce(
     moved,
     initializer,
     listOperand,
+    integerSource: (e) => objects.integerSource(e),
     passed,
     scalar,
     wholeRows,
