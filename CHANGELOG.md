@@ -178,6 +178,15 @@
 
 ### Resolved Issues
 
+- **The membership in a set of lists or of mixed values is decided for
+  concrete values** (CE-3518). `[3,4] in set([1,2])` and `"b" in set("a",1)`
+  stayed unevaluated, so `["b","a"][set("a",1)]` failed with "Filter
+  predicate must return True or False". Both are now `false`, and the filter
+  gives `["a"]`. A number, a string, a boolean and a list are never equal to
+  a value of another of these kinds, and two lists are equal when their
+  elements are equal in order. A value with an unknown (`x in set(1, "a")`)
+  is still undecided.
+
 - **A function with an effect, mapped over a set and assigned, runs once for
   each element** (CE-3583). With `function keep(v) scope { c = c + 1; v > 3 }`
   and `let u = map(keep, set(1, 6))`, `c` was `4`: the count of a map over a
