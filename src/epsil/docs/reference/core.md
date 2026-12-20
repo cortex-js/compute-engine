@@ -1836,7 +1836,7 @@ Subtype("integer", "number")
 
 MathJSON `Symbol` · `(broadcastable<any>*) -> unknown`
 
-Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise
+Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise. The value is the value of the new symbol, as for the name written out: with `x = 5` and `nm = "x"`, `symbol(nm) + 1` is 6. In the formula of `D`, `integrate`, `limit`, `series`, `solve` or `jacobianMatrix`, the new symbol stays a symbol and its value does not apply, also as a coefficient and inside an `evaluate` of the formula
 
 ```epsil
 symbol("x", 2)

@@ -8,7 +8,13 @@ import { isFunction, isSymbol } from './type-guards.js';
 import { isVariableRequest, variableNames } from './operand-evaluation.js';
 import { awaitedOperandOptions, holdsComputedName } from './utils.js';
 import {
+  nameCallParts,
+  readingNames,
+  symbolOfNameCall,
+} from './computed-name.js';
+import {
   formulaBinder,
+  isComputedNameCall,
   formulaNameRequest,
   formulaOrder,
   formulaSpecs,
@@ -93,6 +99,15 @@ function requestOperand(call: Expression, raw: Expression): Expression {
   }
 }
 
+/**
+ * The requests of `body`. With the formula operator `call`, a request whose
+ * operand is a `Symbol` call that computes its name gives the symbol, not
+ * its value: with `x = 5` and `nm = "x"`, the formula of `D(Symbol(nm)^2, x)`
+ * is `x^2`, not 25. `requestComputedNames()` makes such a request for each
+ * call of a formula. The request is known by its form, which a copy of the
+ * formula keeps (`subs()`, its MathJSON), so an `Evaluate(Symbol(nm))` that
+ * the program writes in a formula gives the symbol too.
+ */
 function* syntaxRequests(
   body: Expression,
   mode: 'construct' | 'store',
@@ -102,7 +117,17 @@ function* syntaxRequests(
   let step = walk.next();
   while (!step.done) {
     const raw = quotationArgument(step.value);
-    step = walk.next(yield call ? requestOperand(call, raw) : raw.canonical);
+    const operand = call ? requestOperand(call, raw) : raw.canonical;
+    const parts =
+      call && isComputedNameCall(raw) ? nameCallParts(operand) : undefined;
+    if (!parts?.length) {
+      step = walk.next(yield operand);
+      continue;
+    }
+    // The name is read here, in the context where the request would be
+    // evaluated. An error is the result of the walk (`prepare()`).
+    const symbol = symbolOfNameCall(parts);
+    step = walk.next(isFunction(symbol, 'Error') ? yield symbol : symbol);
   }
   return step.value;
 }
@@ -233,9 +258,17 @@ function* formulaParts(
         }
         changed = true;
         const spread = isFunction(name, 'Spread');
-        const value = spread
-          ? yield requestOperand(call, name.op1)
-          : yield* syntaxRequests(name, 'construct', call);
+        let value: Expression;
+        if (spread) {
+          // A `Symbol` call of the list gives its symbol, not its value: the
+          // list holds variables. It is evaluated here, synchronously, as a
+          // name of the formula is (`syntaxRequests()`).
+          const operand = requestOperand(call, name.op1);
+          value = holdsComputedName(operand)
+            ? readingNames(() => operand.evaluate())
+            : yield operand;
+          if (isFunction(value, 'Error')) return value;
+        } else value = yield* syntaxRequests(name, 'construct', call);
         const resolved = variableNames(value, spread);
         if ('error' in resolved) return resolved.error;
         for (const variable of resolved.variables)

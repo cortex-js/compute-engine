@@ -1,4 +1,5 @@
-import { preserveConstruction } from './quotation.js';
+import { isSolverHead, preserveConstruction } from './quotation.js';
+import { readingNames } from './computed-name.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
@@ -349,7 +350,7 @@ import {
   selectsElementWise,
   TWO_VALUED_OPERATORS,
 } from './conditional-value.js';
-import { isTransitivelyPure } from './transitive-purity.js';
+import { isTransitivelyPure, readsComputedName } from './transitive-purity.js';
 import { realExponentValue } from './imaginary-part.js';
 import {
   scopeForRebuild,
@@ -544,6 +545,7 @@ import {
   digest128,
   hashCode,
   hasVolatileDigest,
+  holdsComputedName,
   markVolatileDigest,
   isOperatorDef,
   isValueDef,
@@ -7366,6 +7368,8 @@ export class BoxedFunction
         if (value !== undefined && !isTransitivelyPure(value, seen, knownPure))
           return false;
       } else if (isDictionary(e)) stack.push(...e.values);
+      // The value that a `Symbol` call reads is not known before its name.
+      else if (readsComputedName(e)) return false;
       else if (
         isFunction(e) &&
         e._numericStore === undefined &&
@@ -9938,7 +9942,19 @@ export class BoxedFunction
       }
       // Exact evaluation deliberately: only the tuple STRUCTURE is needed
       // here; a `numericApproximation` option applies to the rebuilt call.
-      const v = x.op1.canonical.evaluate();
+      // A spread of the variables of a solver or of `JacobianMatrix` holds
+      // names: its `Symbol` calls give their symbols, not their values
+      // (`readingNames()`), as the other variables of the formula do.
+      // The elements of a lazy list are computed when they are read, so they
+      // are read under `readingNames()` too.
+      const operand = x.op1.canonical;
+      const read: <T>(f: () => T) => T =
+        i > 0 &&
+        (isSolverHead(this._operator) || this._operator === 'JacobianMatrix') &&
+        holdsComputedName(operand)
+          ? readingNames
+          : (f) => f();
+      const v = read(() => operand.evaluate());
       if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
         spliced.push(...v.ops);
       else if (isWalkableFiniteCollection(v) && v.type.matches('list')) {
@@ -9947,7 +9963,9 @@ export class BoxedFunction
         // does. A collection that is infinite or unknown (a symbol with no
         // value), or whose elements cannot be read (`Linspace(a, 1, 3)`),
         // keeps the call symbolic below.
-        for (const el of v.each()) spliced.push(el);
+        read(() => {
+          for (const el of v.each()) spliced.push(el);
+        });
       } else if (isNumber(v) || isString(v))
         return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
       else if (!v.isValid && this._absorbsEvaluatedOperandError()) {

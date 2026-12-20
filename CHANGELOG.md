@@ -8,6 +8,17 @@
   whose bounds are not integer literals, a table, a block, a function that the
   formula calls, or an operator other than arithmetic, lists, comparisons and
   logic. Compute the formula first with `evaluate(…)`.
+- **Epsil: a symbol whose name the program computes gives its value**
+  (CE-3669), as the name written out does. After `let x = 5` and
+  `let nm = "x"`, `symbol(nm) + 1` is `6`, where it was `x + 1`, and after
+  `let x1 = 3`, `[symbol("x{k}") + 1 for k in 1..2]` is `[4, x2 + 1]`. The
+  MathJSON `["Symbol", "n"]` evaluates to the value of `n` when that value is
+  not a string, where it was `n`. In the formula of `D`, `integrate`, `limit`,
+  `solve`, `series` or `jacobianMatrix`, the symbol stays a symbol, also as a
+  coefficient and in an `evaluate(…)` of the formula: with `x = 5`,
+  `D(symbol(nm)^2, x)` is `2x`, and so is `D(evaluate(symbol(nm))^2, x)`. A
+  spread list of variables (`solve(eqs, ...[symbol("x{k}") for k in 1..2])`)
+  holds the symbols.
 
 ### Resolved Issues
 

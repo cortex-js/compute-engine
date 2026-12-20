@@ -750,7 +750,6 @@ describe('every lazy operator with a synchronous handler is accounted for', () =
     'Signature',
     'Spread',
     'Subscript',
-    'Symbol',
     'Tail',
     'Timing',
     'Together',

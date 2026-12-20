@@ -920,7 +920,8 @@ export function requestComputedNames(
   if (!formula) return ops;
   const ce = formula.engine;
 
-  // `x` as a request when it is a `Symbol` call that computes its name.
+  // `x` as a request when it is a `Symbol` call that computes its name. The
+  // request reads the name, not the value of the symbol (`syntaxRequests()`).
   const request = (x: Expression): Expression | undefined => {
     if (!isComputedNameCall(x)) return undefined;
     const wrapped = ce.function('Evaluate', [x], { form: 'raw' });
