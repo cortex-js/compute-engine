@@ -91,7 +91,13 @@ export function rederiveReadersOfRedeclared(
 type UserFunctionDefinition = BoxedOperatorDefinition & {
   name: string;
   _lambdaLiteral?: Expression;
-  _rederiveLambdaResult?: (refresh: (literal: Expression) => void) => boolean;
+  _rederiveLambdaResult?: (
+    refresh: (literal: Expression) => void,
+    recursive?: boolean
+  ) => boolean;
+  _clearRecursiveResult?: () => boolean;
+  _restoreClearedResult?: () => boolean;
+  _signatureSkeleton?: unknown;
 };
 
 /** The operator definitions of `scope` that hold a function literal. */
@@ -133,7 +139,8 @@ function indexReaders(
         // The occurrence keeps the constant it was boxed with. A local
         // constant of the same name does not mask a program variable.
         const value = e.valueDefinition;
-        if (value?.isConstant && value._programVariable) constants.add(e.symbol);
+        if (value?.isConstant && value._programVariable)
+          constants.add(e.symbol);
         else reads.add(e.symbol);
       } else if (isFunction(e)) {
         if (visited.has(e)) continue;
@@ -170,29 +177,143 @@ function indexReaders(
   };
 }
 
-/** A caller visited before its callee can run again on a later pass.
- * Bound the number of passes in case recursive signatures never settle. */
+/** Derive again the signatures of the functions that a wave from `initial`
+ * can reach, one strongly connected component of the graph of calls at a
+ * time, callees first, so that a function reads the new results of the
+ * functions it calls. A component is derived when it holds a function of
+ * `initial` or a caller of a function whose signature changed.
+ *
+ * The functions of a component that is a cycle of calls start from the
+ * result `unknown`, as a fresh definition does (`_clearRecursiveResult()`):
+ * their recursive calls do not read the result that the earlier binding
+ * gave, which the derivation would join into the new one. They are then
+ * derived again, without a new clear, until none changes, so that each
+ * reads the final results of the others. Bound the number of rounds in case
+ * recursive signatures never settle. */
 function rederiveWave(
   ce: ComputeEngine,
   all: readonly UserFunctionDefinition[],
   initial: readonly number[],
   readers: (changed: readonly string[]) => readonly number[]
 ): void {
-  let pending = initial;
-  for (let pass = 0; pass <= all.length && pending.length > 0; pass++) {
-    const changed: string[] = [];
-    for (const index of pending) {
-      const def = all[index];
-      if (def._rederiveLambdaResult?.(refreshInferredLocals))
-        changed.push(def.name);
-    }
-    if (changed.length === 0) break;
-    // Invalidate the cached types of calls in the next set of bodies.
+  const typeWrite = (): void =>
     ce._noteStateEvent({
       kind: 'type-write',
       callableBefore: true,
       callableAfter: true,
     });
-    pending = readers(changed);
+  const components = componentsCalleesFirst(
+    reachedFrom(all, initial, readers),
+    (index) => readers([all[index].name])
+  );
+  const dirty = new Set(initial);
+  const cleared: number[] = [];
+  try {
+    for (const { members, cyclic } of components) {
+      if (!members.some((index) => dirty.has(index))) continue;
+      if (cyclic) {
+        for (const index of members)
+          if (all[index]._clearRecursiveResult?.()) cleared.push(index);
+        typeWrite();
+      }
+      const changed = new Set<string>();
+      for (let round = 0; round <= (cyclic ? all.length : 0); round++) {
+        let changedInRound = false;
+        for (const index of members) {
+          const def = all[index];
+          if (def._rederiveLambdaResult?.(refreshInferredLocals, cyclic)) {
+            changed.add(def.name);
+            changedInRound = true;
+          }
+        }
+        // Invalidate the cached types of calls in the next bodies.
+        if (changedInRound) typeWrite();
+        if (round > 0 && !changedInRound) break;
+      }
+      // A member can put back its cleared result without reporting a
+      // change: no type of a call read while it was cleared is kept.
+      if (cyclic) typeWrite();
+      // A signature with placeholders derives its result when it is read,
+      // and its derivation above reports no change: its callers are derived
+      // again in any case.
+      for (const index of members)
+        if (all[index]._signatureSkeleton !== undefined)
+          changed.add(all[index].name);
+      for (const index of readers([...changed])) dirty.add(index);
+    }
+  } finally {
+    // A cleared result is put back when its derivation did not run, and no
+    // type of a call read while it was cleared is kept.
+    let restored = false;
+    for (const index of cleared)
+      if (all[index]._restoreClearedResult?.()) restored = true;
+    if (restored) typeWrite();
   }
+}
+
+/** The indexes of the functions that a wave from `initial` can derive
+ * again: `initial`, the functions that call them, and so on. */
+function reachedFrom(
+  all: readonly UserFunctionDefinition[],
+  initial: readonly number[],
+  readers: (changed: readonly string[]) => readonly number[]
+): Set<number> {
+  const reached = new Set(initial);
+  let frontier = initial;
+  while (frontier.length > 0) {
+    const next = readers(frontier.map((i) => all[i].name)).filter(
+      (i) => !reached.has(i)
+    );
+    for (const i of next) reached.add(i);
+    frontier = next;
+  }
+  return reached;
+}
+
+/** The strongly connected components of the graph of calls among `reached`
+ * (Tarjan), callees before their callers, each with its members in scope
+ * order. A component is `cyclic` when its functions call themselves,
+ * directly or through each other. `callers` gives the functions that call
+ * a function; they are all in `reached`. */
+function componentsCalleesFirst(
+  reached: ReadonlySet<number>,
+  callers: (index: number) => readonly number[]
+): { members: number[]; cyclic: boolean }[] {
+  const order = new Map<number, number>();
+  const low = new Map<number, number>();
+  const stack: number[] = [];
+  const onStack = new Set<number>();
+  const out: { members: number[]; cyclic: boolean }[] = [];
+  const visit = (v: number): void => {
+    order.set(v, order.size);
+    low.set(v, order.get(v)!);
+    stack.push(v);
+    onStack.add(v);
+    for (const w of callers(v)) {
+      if (!reached.has(w)) continue;
+      if (!order.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v)!, low.get(w)!));
+      } else if (onStack.has(w))
+        low.set(v, Math.min(low.get(v)!, order.get(w)!));
+    }
+    if (low.get(v) !== order.get(v)) return;
+    const members: number[] = [];
+    let w: number;
+    do {
+      w = stack.pop()!;
+      onStack.delete(w);
+      members.push(w);
+    } while (w !== v);
+    members.sort((a, b) => a - b);
+    out.push({
+      members,
+      cyclic: members.length > 1 || callers(v).includes(v),
+    });
+  };
+  for (const v of [...reached].sort((a, b) => a - b))
+    if (!order.has(v)) visit(v);
+  // Tarjan's algorithm closes a component after every component that its
+  // callers reach: the callers come first, so the list is reversed.
+  return out.reverse();
 }

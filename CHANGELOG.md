@@ -210,6 +210,16 @@
 
 ### Resolved Issues
 
+- **A recursive function that reads a variable declared again gets the type of
+  a fresh definition** (CE-3597). In a session, after `let x = 3` and
+  `function g(n: integer) { let a = x; if n == 0 { a } else { g(n - 1) } }`,
+  a later `let x = [1, 2]` gave `g` the type
+  `(n: integer) -> list<number> | number`: the recursive call read the earlier
+  result `number`. The type is now `(n: integer) -> list<number>`, as when `g`
+  is defined after the new `x`. A function of a cycle of calls (`g` calls `h`,
+  `h` calls `g`) follows too, and so does a recursive function defined before
+  a function that it calls.
+
 - **A multiple integral whose outer limit names no variable no longer reads
   the global value of that variable in an inner bound** (CE-3589). With
   `x := 5`, `Integrate(Function(1, x, y), Limits(Nothing, 0, [1, 2]),
