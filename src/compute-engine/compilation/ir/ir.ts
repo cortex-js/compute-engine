@@ -50,6 +50,7 @@ export type Lane =
   | 'object'
   // Boxed collections held only between a field read and its consumer.
   | 'stringList'
+  | 'boxedList'
   | 'characterList'
   | 'integerDictionary'
   // Immutable values that the program moves without inspecting their
@@ -221,6 +222,7 @@ export type IRType = {
    *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). Also of
    *  a point at such a parameter (`tuple<real, integer>` of `(t, 1)`;
    *  CE-1968). For a sum, the static type of its producer or argument.
+   *  For a boxed list it identifies the declared element type.
    *  For the held lane it is required, either the folded reference T
    *  or list<T>. The stack length lives only in shape.
    *  A test can use this evidence even when the type of a local holding

@@ -568,6 +568,13 @@ value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
 
+The private `boxedList` lane holds the engine list between `obj.boxedList`
+and `obj.length` or `obj.at`. The element type in `proven` determines the
+scoped key for `obj.at`. Build the element layout only at a read, so a
+recursive type needs no recursive layout. The returned object can be
+absent. `obj.absent` tests for `undefined` after the runtime translates
+a missing cell or a boxed absence marker. Object escape rules still apply.
+
 For a real vector or matrix of fixed dimensions on a direct operand, the
 layout carries the declared shape. Both `obj.list` and `obj.store.list` are
 effectful. The former snapshots the boxed list into a numeric list and the

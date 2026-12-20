@@ -41,16 +41,14 @@ function scalarField(t: Type): 'integer' | 'real' | undefined {
   return undefined;
 }
 
-function textList(
-  t: Type | undefined,
-  element: 'character' | 'string'
-): boolean {
-  return (
-    typeof t === 'object' &&
-    t.kind === 'list' &&
-    t.elements === element &&
-    !t.dimensions?.length
-  );
+function privateList(t: Type | undefined): IRType | undefined {
+  if (typeof t !== 'object' || t.kind !== 'list' || t.dimensions?.length)
+    return undefined;
+  if (t.elements === 'character') return scalarType('characterList');
+  if (t.elements === 'string') return scalarType('stringList');
+  if (t.elements === 'integer' || objectReference(t.elements))
+    return { lane: 'boxedList', shape: [], proven: t.elements };
+  return undefined;
 }
 
 function integerDictionary(t: Type | undefined): boolean {
@@ -124,28 +122,16 @@ export function objectLowering(
     });
   };
 
-  const ref = (e: Expression & ObjectInterface): V => {
-    const t = e.type.type;
-    // A name can be rebound. Only a literal operand of the entry call
-    // identifies the same object for the lifetime of this program.
-    if (
-      !javascript ||
-      e.engine !== cx.root.engine ||
-      !isFunction(cx.root) ||
-      !cx.root.ops.includes(e) ||
-      !objectReference(t) ||
-      t.name !== e.typeName
-    )
-      decline(e, 'an object outside a direct JavaScript call');
-    arrays.site(e);
-    // A direct argument already owns its storage. Keep only fields the
-    // program can access. An access to any other field still declines.
+  // A list can lead back to its owner's type. Keep the declared element
+  // type here and build its layout only when lowering an indexed read.
+  const liveLayout = (t: TypeReference & { def: ObjectType }) => {
     const names: string[] = [];
     const fields: IRType[] = [];
     for (const name of Object.keys(t.def.elements)) {
       const d = t.def.elements[name];
       const lane = scalarField(d);
       const cell = arrayCellType(d);
+      const list = privateList(d);
       if (lane) fields.push(scalarType(lane));
       else if (
         typeof d === 'object' &&
@@ -164,15 +150,30 @@ export function objectLowering(
             lane: cell === 'integer' ? 'integer' : 'real',
           })
         );
-      else if (textList(d, 'character'))
-        fields.push(scalarType('characterList'));
-      else if (textList(d, 'string')) fields.push(scalarType('stringList'));
+      else if (list) fields.push(list);
       else if (integerDictionary(d))
         fields.push(scalarType('integerDictionary'));
       else continue;
       names.push(name);
     }
-    const layout = { key: recordKey(t), names, fields };
+    return { key: recordKey(t), names, fields };
+  };
+
+  const ref = (e: Expression & ObjectInterface): V => {
+    const t = e.type.type;
+    // A name can be rebound. Only a literal operand of the entry call
+    // identifies the same object for the lifetime of this program.
+    if (
+      !javascript ||
+      e.engine !== cx.root.engine ||
+      !isFunction(cx.root) ||
+      !cx.root.ops.includes(e) ||
+      !objectReference(t) ||
+      t.name !== e.typeName
+    )
+      decline(e, 'an object outside a direct JavaScript call');
+    arrays.site(e);
+    const layout = liveLayout(t);
     const index = arrays.objectRefs.push({ value: e, layout }) - 1;
     return b.op('obj.ref', [b.constant(index, 'integer')], {
       lane: 'object',
@@ -191,6 +192,7 @@ export function objectLowering(
     if (
       !field ||
       name === undefined ||
+      field.lane === 'boxedList' ||
       field.lane === 'characterList' ||
       field.lane === 'stringList' ||
       field.lane === 'integerDictionary'
@@ -200,11 +202,11 @@ export function objectLowering(
     return b.op(op, [v, b.constant(name, 'string')], field);
   };
 
-  // Keep the boxed list private. Reading a cell must not copy the list or
-  // split the concatenated text into a different set of graphemes.
-  const textField = (
+  // Capture the list before computing an index that could replace it.
+  // Reading one cell must not copy objects or regroup graphemes.
+  const listField = (
     f: Expression,
-    element: 'character' | 'string'
+    lane: 'characterList' | 'stringList' | 'boxedList'
   ): V | undefined => {
     if (
       !javascript ||
@@ -213,7 +215,7 @@ export function objectLowering(
       f.nops !== 2 ||
       !isString(f.op2) ||
       !objectReference(f.op1.type.type) ||
-      !textList(f.op1.type.type.def.elements[f.op2.string], element)
+      privateList(f.op1.type.type.def.elements[f.op2.string])?.lane !== lane
     )
       return undefined;
     arrays.site(f);
@@ -221,12 +223,13 @@ export function objectLowering(
     const layout = type(v).object;
     const name = f.op2.string;
     const field = layout?.fields[layout.names.indexOf(name)];
-    if (field?.lane !== element + 'List')
-      decline(f, 'an unproven ' + element + ' list field');
-    return b.op('obj.' + field.lane, [v, b.constant(name, 'string')], field);
+    if (field?.lane !== lane)
+      decline(f, 'an unproven list field');
+    return b.op('obj.' + lane, [v, b.constant(name, 'string')], field);
   };
 
-  const characters = (f: Expression) => textField(f, 'character');
+  const characters = (f: Expression) => listField(f, 'characterList');
+  const boxedList = (f: Expression) => listField(f, 'boxedList');
 
   const dictionaryEntry = (
     f: Fn & { readonly op2: Expression & StringInterface },
@@ -253,6 +256,22 @@ export function objectLowering(
 
   let readsCharacter = false;
   const lookup = (e: Fn): V | undefined => {
+    const list = boxedList(e.op1);
+    if (list !== undefined) {
+      const element = type(list).proven!;
+      if (!objectReference(element))
+        decline(e, 'an indexed field without an object element type');
+      const i = cx.value(e.op2)!;
+      if (type(i).shape.length || type(i).lane !== 'integer')
+        decline(e, 'an object list index other than an integer');
+      const key = b.constant(recordKey(element), 'string');
+      return b.op('obj.at', [list, i, key], {
+        lane: 'object',
+        shape: [],
+        object: liveLayout(element),
+        mayMiss: true,
+      });
+    }
     const xs = characters(e.op1);
     if (xs !== undefined) {
       const i = cx.value(e.op2)!;
@@ -354,7 +373,7 @@ export function objectLowering(
       cx.isLibrary(rhs.op2) &&
       rhs.op2.nops === 1
     ) {
-      const old = textField(rhs.op1, 'string');
+      const old = listField(rhs.op1, 'stringList');
       if (old === undefined)
         decline(rhs, 'an append without a string list field');
       // The string lane also carries characters. Reboxing one as a
@@ -477,5 +496,7 @@ export function objectLowering(
       for (const out of links.get(v) ?? []) pending.add(out);
     }
   };
-  return { construct, ref, read, characters, lookup, join, store, check };
+  return {
+    construct, ref, read, characters, boxedList, lookup, join, store, check,
+  };
 }

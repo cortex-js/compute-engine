@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can index lists of objects stored in a field.** A helper
+  can use `c.scopes[-1]` to read the current scope. Updates through that
+  reference are visible to every alias of the same scope.
+
 - **JavaScript compiles more recursive Epsil visitors.** A helper called as
   a statement can end one `match` arm with a loop and another with a value.
   Calls that need the loop's value still fall back to the interpreter.

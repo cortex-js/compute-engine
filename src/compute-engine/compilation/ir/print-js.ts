@@ -35,7 +35,9 @@ import {
   isFunction,
   isCharacter,
   isDictionary,
+  isMissingValue,
   isMutableArray,
+  isObject,
   isNumber,
   isString,
   isSymbol,
@@ -81,6 +83,7 @@ import {
 import {
   keyName,
   liveRecordScope,
+  recordKey,
   recordOfKey,
   recordScope,
   type ScopedRecord,
@@ -403,6 +406,10 @@ export const JS: Syntax = deepFreeze({
     // round to an integer).
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
+    'obj.boxedList': '$0._field($1)',
+    'obj.at': '_SYS.arrays.objectAt($0, $1, $2)',
+    'obj.length': 'Number($0.count)',
+    'obj.absent': '($0 === undefined)',
     'obj.ref': '_SYS.arrays.objectRefs[$0]',
     'obj.new': '_SYS.arrays.objects[$1]($0)',
     'obj.characterList': '_SYS.arrays.characterList($0._field($1))',
@@ -1271,6 +1278,22 @@ export function runtimeOf(
               }
           ) ?? []
         ),
+        objectAt(xs: Expression, i: number, key: string) {
+          const x = xs.at(i);
+          // CE-3606: a constructor can admit a different object into this
+          // list. Its fields cannot be written under the declared layout.
+          if (isObject(x)) {
+            const t = x.type.type;
+            if (
+              typeof t === 'object' &&
+              t.kind === 'reference' &&
+              recordKey(t) === key
+            )
+              return x;
+          }
+          if (x === undefined || isMissingValue(x)) return undefined;
+          throw new TypeError('Expected an object of type ' + keyName(key) + '.');
+        },
         characterList(x: Expression) {
           if (!isFunction(x, 'List')) throw new TypeError('Expected a list.');
           return x.ops;

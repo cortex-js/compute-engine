@@ -6466,6 +6466,17 @@ requires a numeric literal with zero imaginary part and throws a
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
 
+On a live object, JavaScript can read the length of a `list<integer>` or
+a list of named, non-generic objects with no stated length. A scalar integer
+index into the latter returns the original object for field access and
+helper calls. The list is read before the index, once per access. Negative
+indexes count from the end. `IsMissing` recognizes an out-of-range index
+and a stored absence marker. Before exposing a mutable reference the runtime
+checks the selected object's scoped type because a constructor can admit
+an incompatible element (CE-3606). A mismatch throws a `TypeError` before
+a write can reach the wrong object. Returning the object or list from the
+entry, or replacing the whole list, still declines.
+
 A direct object argument can also hold real vectors and matrices with
 fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.
 Each read takes a numeric snapshot of the current list. Exact constants

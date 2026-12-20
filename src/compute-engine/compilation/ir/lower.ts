@@ -4982,6 +4982,9 @@ function lowerOnce(
   // level of a nested expression. So a case with many locals is a function of
   // its own (`compile-deep-nesting.test.ts`).
   const lengthCall = (e: Fn): V => {
+    const list = e.nops === 1 ? objects.boxedList(e.op1) : undefined;
+    if (list !== undefined)
+      return b.op('obj.length', [list], scalarType('integer'));
     const xs = e.nops === 1 ? objects.characters(e.op1) : undefined;
     if (xs !== undefined)
       return b.op('chars.length', [xs], scalarType('integer'));
@@ -9232,6 +9235,8 @@ function lowerOnce(
       };
       return check(0);
     }
+    if (t.object && t.mayMiss)
+      return b.op('obj.absent', [v], scalarType('boolean'));
     if (t.variant && !t.shape.length)
       return b.op('variant.absent', [v], scalarType('boolean'));
     if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
