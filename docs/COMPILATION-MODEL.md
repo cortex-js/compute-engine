@@ -5864,7 +5864,9 @@ over real residuals in `algebraicOrder` still declines (CE-3252).
 A `Match` can bind a number or unpack a tuple before testing a pure
 boolean guard (CE-3260). A failed guard continues to the next case.
 A later guard runs only if the earlier cases fail. A case that covers
-every remaining value is still required.
+every remaining value is still required. An unguarded name covers
+every remaining real scalar and binds the subject, including when the
+subject is a computation.
 
 JavaScript also compiles `xs |> map(x => x+1, _)` as the direct call
 with the topic in the second slot (CE-3256). The callback is a unary
@@ -6485,6 +6487,15 @@ the constructor tag do not give a value additional Epsil fields.
 Scalar integer and real fields can join as real. Flat lists must agree
 on the representation of their elements. The receiver must be present
 and is evaluated once. No run-time tag test is added.
+
+JavaScript can also match constructors inside a written tuple of
+present sum values or nominal tuples. For example, given
+`type slot = vacant | full(value: integer)`, the cases `(vacant(), _)`,
+`(_, vacant())` and `(full(u), full(v))` cover every pair. The first
+failure rules out `vacant` on the left and the second rules it out on
+the right. A guard or a second constructor test prevents that inference.
+A list with the same fields does not establish a tuple. A nominal tuple
+pattern binds names by field position and can ignore fields with `_`.
 
 A constructor pattern tests the tag or the erased representation. A nested
 pattern tests children only after matching their parent. A pure boolean

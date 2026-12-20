@@ -1733,3 +1733,78 @@ folding modes `simpleGraph` again matched the tagged interpreter result
 and all 78 karate and 15 Petersen unit edges in order. Its `pairs: list`
 input still lacks a declared element type. Unsupported match patterns
 span seven programs (eight calls, six leaves).
+
+## Constructor patterns in tuples and final names, December 19
+
+At `328c1c447` we repeated the [December 17 procedure](application-census-2026-12-17.md#reproduction-and-exceptions)
+with the preceding selection rules. The scratch command was
+`node --import tsx benchmarks/auditR.mts --child PROGRAM no-timing FILE.json`
+in two isolated checkouts under separate box locks (Node 26.13.0,
+default precision, three children, no warmup or timing loop). Starting
+loads were 31.8/25.0/17.2 and 10.1/18.8/15.8 on 18 cores. We compared
+results only. Both runs selected 789 calls including 56 check helpers.
+All ordinals, argument hashes, signatures and both sets of callees
+matched, with 680 historical pins. Only chemistry's `channel` changed
+call count (1,881 → 1,860).
+
+| Across 733 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 421 | 417 |
+| Ordinary matches | 250 | 253 |
+| Outside the comparator (39 live) | 55 | 56 |
+| Typed successes | 124 | 126 |
+| Selected edges / callers / callees / leaves | 204 / 147 / 125 / 274 | 200 / 144 / 122 / 273 |
+| All edges / callers / callees / leaves | 243 / 152 / 147 / 269 | 238 / 149 / 144 / 268 |
+| Diagnostic suffixes / shared | 206 / 39 | 207 / 39 |
+
+No successes were lost. The three differences and four throws listed
+above were unchanged. The interpreter and automatic execution each
+passed 1,595 checks on each side. All 26 whole sources still declined
+through the CLI. No application source changed in the comparison.
+
+### Four gains in four programs
+
+All additional checks used fallback off, no free symbols and folding
+both off and on. The two typed gains used the same typed function
+literals as the census, called with positional arguments.
+
+- Computational geometry's `qmul` (call 2) unpacks two nominal tuples.
+  The declaration fixes each field's position and gives the captured
+  coordinates type `real`. The ordinary comparator does not decode
+  `Quat`. We checked its constructor and all four fields separately.
+  Closed and typed results matched the interpreter and the scalar
+  and vector parts of the quaternion product on 49 ordered pairs,
+  including the selected pair, the unit basis and fractional inputs.
+- In hashes and ciphers, `sha1Round` (21) uses a final name to bind
+  the computed numeric subject after two literal cases. Closed and
+  typed results matched both interpreter tuple elements for all 80
+  positions using the selected call's other three arguments.
+- Number theory's `ecAdd` (6) handles the two zero cases first. Each
+  failure eliminates a constructor in just one position. Closed calls
+  agreed for all 16 ordered pairs of the identity and three points on
+  the application's small curve. The typed `curve` input still declines.
+- Monkey's `binaryOp` (356) matched both constructor and payload for
+  integer addition, string concatenation and both orders of mixed
+  integer and boolean operands. Its typed body still reaches equality
+  of two arbitrary `obj` values.
+
+### Joint opportunities
+
+Across all calls the declining graph lost the edges from `ecMul`
+and `pointOrder` to `ecAdd`, from `evalNode` and `step` to `binaryOp`,
+and from `sha1Block` to `sha1Round`. The eight unsupported patterns
+in seven programs (six leaves) fell to two in two (one leaf).
+`termsOf` and `inverseLaplace` split a symbolic sum with `u + ...w`.
+A numeric result alone cannot recover that expression's terms.
+
+Two other calls reached later declines. In `remove`, `minKey` covers
+only nodes and needs a proof that its argument cannot be a leaf.
+In `indexOp` the read of `xs[k + 1]` does not prove a present `obj`
+for the declared result. Neither counts as a gain.
+
+No first diagnostic names an unsupported boxed value or list of
+declared records. The same six function-value leaves span five
+programs. We checked `simpleGraph` against the tagged interpreter
+dictionary and all 78 karate and 15 Petersen unit edges in order.
+The typed `pairs: list` still lacks an element type. String conversion
+accounts for eight declines in five programs, six leaves.

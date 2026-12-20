@@ -10,6 +10,10 @@
   `c.scopes[-1]` to read the current scope. Updates through that reference are
   visible to every alias of the same scope.
 
+- **JavaScript compiles constructor patterns in Epsil tuples.** A function
+  can match two values together and use the fields of each constructor.
+  A final name can also bind the remaining cases of a numeric match.
+
 - **JavaScript compiles more recursive Epsil visitors.** A helper called as a
   statement can end one `match` arm with a loop and another with a value. Calls
   that need the loop's value still fall back to the interpreter.

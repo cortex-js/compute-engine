@@ -1189,6 +1189,14 @@ match p {
 }
 ```
 
+When compiling to JavaScript, you can match two constructors together.
+For example, with `type slot = vacant | full(value: integer)`, a match
+on `(a, b)` can handle `(vacant(), _)` and `(_, vacant())` first. The
+remaining case `(full(u), full(v))` binds both values. If the first case
+has a guard, it may fail even when `a` is vacant. Supply a fallback for
+that possibility. Named tuples can also be unpacked in pairs by writing
+their constructors in the pattern.
+
 `...rest` (or bare `...`) captures the remaining elements of a list pattern;
 at most one rest is allowed per pattern — a second one is a
 `match-multiple-rest` diagnostic.

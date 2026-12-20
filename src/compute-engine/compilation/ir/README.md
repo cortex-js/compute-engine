@@ -4969,8 +4969,14 @@ program whose last statement is a definition is `Nothing` and declines.
   that literal, as the interpreter runs it. JavaScript lowers a pure boolean
   guard on a numeric binding or tuple pattern in the preceding false branch with
   the same captures as the body (CE-3260). A literal tuple can supply positional
-  fields, including two points. Other guards, a pattern of another kind (a name,
-  `Pin`, a list, a range), a `Match` with no case that takes every value, and
+  fields, including two points. On JavaScript a numeric binding can also
+  end the match without a guard. For constructors in a literal tuple,
+  `constructorMatch()` tracks the remaining tags separately at each
+  position. Only an unguarded test of one constructor with no further
+  tests removes a tag on failure. A nominal tuple supplies its fields
+  in declaration order. Its declared real fields give the case closure
+  the types needed to construct another real tuple from their products
+  and sums. Other guards, a `Pin`, a list, a range, a `Match` with no case that takes every value, and
   cases whose results have two shapes (`arms of two types`) decline. A string
   compiles on JavaScript only.
 - The engine types a `Match` as the join of the types of its case bodies, which
@@ -5126,7 +5132,7 @@ scalar `list` instructions carrying the layout and operand types. A list of
 variants has a length of its own. The CSE key distinguishes constructors even
 for identical operands.
 
-`variantMatch()` builds an ordered chain of conditions. Each conjunction
+`constructorMatch()` builds an ordered chain of conditions. Each conjunction
 short-circuits and has one continuation on failure. The verifier follows
 successful constructor tests and exclusions through branches, identifying a
 nested field by its path from the subject. Projections stay in their branches. A
