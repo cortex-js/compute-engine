@@ -129,3 +129,83 @@ describe('CE-3501: Symbol with a name that the program computes', () => {
     expect(ce.expr(['Symbol', 'nm']).evaluate().json).toBe('x');
   });
 });
+
+describe('CE-3573: a symbol made from a computed name in a formula', () => {
+  test('the witnesses: the call is a number in arithmetic', () => {
+    expect(run('let nm = "x"\nsymbol(nm) + 1')).toBe('x + 1');
+    const { diagnostics, value } = executeEpsil(
+      new ComputeEngine(),
+      '[symbol("x{k}") + 1 for k in 1..2]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.json).toEqual(['List', ['Add', 'x1', 1], ['Add', 'x2', 1]]);
+  });
+
+  // The operators that look for a variable by its name read the computed
+  // name as that variable, as for the name written out.
+  test.each([
+    ['D(symbol(nm)^2, x)', '2x'],
+    ['D(symbol(nm)^2 + 3 * symbol(nm), x)', '2x + 3'],
+    ['jacobianMatrix([symbol(nm)^2, y], [x, y])', '[[2x,0],[0,1]]'],
+    ['integrate(symbol(nm)^2, (x, 0, 1))', '1/3'],
+    ['limit(symbol(nm) + 1, x, 2)', '3'],
+    ['solve(symbol(nm)^2 = 4, x)', '[2,-2]'],
+    ['series(exp(symbol(nm)), x, 0, 2)', '1 + x + 1/2 * x^2 + BigO(x^3)'],
+    ['D(sum(symbol(nm)^k, k in 1..2), x)', '2x + 1'],
+  ])('with `nm = "x"`, %s is %s', (source, expected) => {
+    expect(run(`let nm = "x"\n${source}`)).toBe(expected);
+  });
+
+  test('a name that reads the index of a qualified binder is not computed in the caller', () => {
+    // The terms are `x1` and `x2`: with `k` read in the caller, the sum
+    // would be `2xk`, and its derivative 2.
+    expect(run('D(std::sum(symbol("x{k}"), k in 1..2), xk)')).toBe('0');
+  });
+
+  test('a qualified call', () => {
+    expect(run('let nm = "x"\nD(std::symbol(nm)^2, x)')).toBe('2x');
+    expect(run('let nm = "x"\nD(std::symbol(nm)^2, std::symbol(nm))')).toBe(
+      '2x'
+    );
+  });
+
+  test('the name is read in the call of a function', () => {
+    expect(run('f(nm: string) = D(symbol(nm)^2, x)\nf("x")')).toBe('2x');
+    expect(run('f(nm: string) = D(symbol(nm)^2, x)\nf("y")')).toBe('0');
+  });
+
+  test('a name that reads a value of the caller', () => {
+    expect(run('let k = 7\nlimit(symbol("x{k}"), x7, 2)')).toBe('2');
+    // A bound, a point or an order reads the caller: it is not a variable.
+    expect(run('let n = 1\nintegrate(symbol("x{n}")^2, (x1, 0, n))')).toBe(
+      '1/3'
+    );
+    expect(run('let k = 2\nlimit(symbol("x{k}") + 1, x2, k)')).toBe('3');
+    expect(run('let n = 2\nD(symbol("x", n)^2, [x2, n])')).toBe('2');
+  });
+
+  test('a variable operand that is a computed name', () => {
+    expect(run('let nm = "x"\nD(symbol(nm)^2, symbol(nm))')).toBe('2x');
+    expect(
+      run('let nm = "x"\nintegrate(symbol(nm)^2, (symbol(nm), 0, 1))')
+    ).toBe('1/3');
+    expect(run('let nm = "x"\nsolve(symbol(nm)^2 = 4, [symbol(nm)])')).toBe(
+      '[2,-2]'
+    );
+    expect(run('let nm = "x"\nlimit(symbol(nm) + 1, symbol(nm), 2)')).toBe('3');
+    const ce = new ComputeEngine();
+    ce.assign('n', 1);
+    const name = ['Symbol', "'x'", 'n'];
+    expect(
+      ce.expr(['Integrate', ['Power', name, 2], name, 0, 'n']).evaluate().json
+    ).toEqual(['Rational', 1, 3]);
+  });
+
+  test('an operand that is not a part of a name is the error of the formula', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'D(symbol("x", 1.5)^2, x)'
+    );
+    expect(JSON.stringify(value.json)).toContain('incompatible-type');
+  });
+});

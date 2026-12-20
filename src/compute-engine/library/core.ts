@@ -14263,11 +14263,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
       // Arity is all the handler reads. The canonical form of a call with a
-      // written-out name is the symbol itself, so this types the other calls.
+      // written-out name is the symbol itself, so this types the other calls:
+      // a name that the program computes. The value of that symbol can be of
+      // any type, so `Symbol(nm) + 1` is valid, as `x + 1` is. In the formula
+      // of `D`, `Integrate` or `Solve`, such a call is a request that runs
+      // in the caller (`requestComputedNames()`), so the formula reads the
+      // symbol as its variable, not as a constant.
       type: (args, context) => {
         if (args.length === 0)
           return BoxedType.forResult('nothing', context.engine._typeResolver);
-        return BoxedType.forResult('symbol', context.engine._typeResolver);
+        return BoxedType.forResult('unknown', context.engine._typeResolver);
       },
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return ce.Nothing;

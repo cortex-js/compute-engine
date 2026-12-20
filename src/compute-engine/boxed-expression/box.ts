@@ -7,6 +7,7 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
+  requestComputedNames,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -5048,8 +5049,12 @@ function makeCanonicalFunctionCore(
   // An escape can disappear during canonicalization (0 * Evaluate(f()))
   // or read the very name the binder is about to shadow. Delay both
   // phases. Limit binds in its function literal and has no sites itself.
+  // A `Symbol` call that computes its name is such an escape
+  // (`requestComputedNames()`).
   const raw =
-    opDef.lazy && isFormulaHead(name) ? boxRawOperands(ce, ops) : undefined;
+    opDef.lazy && isFormulaHead(name)
+      ? requestComputedNames(name, boxRawOperands(ce, ops))
+      : undefined;
   if (raw && hasFormulaRequests(name, raw)) {
     const caller = scope?.parent ?? ce.context.lexicalScope;
     const call = ce._fn(name, raw, {

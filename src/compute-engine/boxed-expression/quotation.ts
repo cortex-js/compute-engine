@@ -1,7 +1,8 @@
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
-import { flatLimitsSpan } from './binding-sites.js';
-import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { declaredBinders, flatLimitsSpan } from './binding-sites.js';
+import { isOperatorDef } from './definition-guards.js';
+import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
   isForcedOperand,
   isVariableRequest,
@@ -639,4 +640,197 @@ export function hasFormulaRequests(
       return true;
   }
   return false;
+}
+
+/**
+ * The raw operands `ops` of the formula operator `head`, where each
+ * `Symbol` call of the formula (the first operand) that computes its name is
+ * the request `Evaluate(Symbol(…))`. The request runs in the caller, before the
+ * operator binds its variables, so the name is a variable of the formula:
+ * with `nm = "x"`, `D(Symbol(nm)^2, x)` is `2x`. Kept as a call, the name is
+ * in a string, and the derivative would read the call as a constant.
+ *
+ * A variable operand that is such a call is a request too:
+ * `D(Symbol(nm)^2, Symbol(nm))` is `2x`. A call of the formula is left as it
+ * is when it reads a name that the formula binds, or the name of a variable
+ * of the operator: in `Sum(Symbol(String("x", k)), …)`, the name reads the
+ * index `k` of each term, and the caller has no such value. A bound, a point
+ * or an order is a value of the caller, not a variable. A call in a scoped
+ * operator that declares no binding site (a `Block` with locals) stays too.
+ * A call whose name is written out with strings and integers is the symbol
+ * itself (the canonical form of `Symbol`), and needs no request.
+ */
+export function requestComputedNames(
+  head: FormulaHead,
+  ops: Expression[]
+): Expression[] {
+  const formula = ops[0];
+  if (!formula) return ops;
+  const ce = formula.engine;
+
+  // `x` as a request when it is a `Symbol` call that computes its name, also
+  // when it is qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`).
+  const request = (x: Expression): Expression | undefined => {
+    if (!isFunction(x)) return undefined;
+    const qualified =
+      x.operator === 'Apply' &&
+      isFunction(x.op1, 'Module') &&
+      x.op1.nops === 1 &&
+      isSymbol(x.op1.op1) &&
+      x.op1.op1.symbol === 'Symbol';
+    if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
+      return undefined;
+    const parts = qualified ? x.ops.slice(1) : x.ops;
+    if (
+      parts.length === 0 ||
+      parts.every(
+        (op) => isString(op) || (isNumber(op) && op.isInteger === true)
+      )
+    )
+      return undefined;
+    const wrapped = ce.function('Evaluate', [x], { form: 'raw' });
+    return quotationOperator(wrapped) === 'Evaluate' ? wrapped : x;
+  };
+
+  // The names of the variables, read from the positions of the variables
+  // only: a bound, a point or an order is a value of the caller. A variable
+  // that is a computed name is a request too (`formulaNameRequest()`,
+  // `isVariableRequest()`).
+  const args = [...ops];
+  const variables = new Set<string>();
+  const variable = (x: Expression): Expression => {
+    if (isSymbol(x)) variables.add(x.symbol);
+    return request(x) ?? x;
+  };
+  const rebuild = (x: Expression & FunctionInterface, items: Expression[]) =>
+    items.every((item, i) => item === x.ops[i])
+      ? x
+      : ce.function(x.operator, items, { form: 'raw' });
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (let i = 1; i < ops.length; i++) {
+      const spec = ops[i];
+      const item = (x: Expression): Expression => {
+        const domain = isSolverHead(head) ? solverDomain(x) : undefined;
+        if (!domain) return variable(x);
+        return rebuild(domain, [variable(domain.op1), ...domain.ops.slice(1)]);
+      };
+      const items = variableItems(head, spec);
+      args[i] =
+        items.length === 1 && items[0] === spec
+          ? item(spec)
+          : rebuild(spec as Expression & FunctionInterface, items.map(item));
+    }
+  } else {
+    // The positions of the variables depend on whether an operand is a
+    // request (the variable of a `Limit`, the bounds after a flat variable
+    // of an `Integrate`): read them with each computed name as a request.
+    // The operands at the other positions stay as written.
+    const requested = ops.map((op, i) => (i > 0 && request(op)) || op);
+    for (const i of formulaSpecs(head, requested)) {
+      const spec = requested[i];
+      args[i] = isFormulaClause(head, spec)
+        ? rebuild(spec, [variable(spec.op1), ...spec.ops.slice(1)])
+        : variable(spec);
+    }
+  }
+
+  // Whether a symbol of `x` is one of `names`. An explicit stack, as in the
+  // walk below, also handles a deep operand.
+  const reads = (x: Expression, names: ReadonlySet<string>): boolean => {
+    const pending = [x];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      if (isSymbol(node) && names.has(node.symbol)) return true;
+      if (isFunction(node)) pending.push(...node.ops);
+    }
+    return false;
+  };
+
+  // The replacement of `node` when it is a leaf of the walk: a request, or
+  // `node` itself when the walk does not go into it. When the walk visits
+  // its operands, the names bound in them.
+  const leaf = (
+    node: Expression,
+    bound: ReadonlySet<string>
+  ): Expression | { bound: ReadonlySet<string> } => {
+    if (!isFunction(node) || constructed.has(node)) return node;
+    const wrapped = request(node);
+    if (wrapped) return reads(node, bound) ? node : wrapped;
+    // A request already runs in the caller, and the operand of a quotation
+    // is not a formula of this operator.
+    if (quotationOperator(node) !== undefined) return node;
+    const binders = declaredBinders(node);
+    if (binders)
+      return { bound: new Set([...bound, ...binders.visibleFrom.keys()]) };
+    const def = ce.lookupDefinition(node.operator);
+    if (isOperatorDef(def) && def.operator.scoped) return node;
+    // A qualified call (`std::sum(…)` is `Apply(Module(Sum), …)`) has no
+    // binding site of its own: the walk does not go into a qualified binder
+    // or a qualified scoped operator, which can bind a name its operands
+    // read.
+    if (
+      node.operator === 'Apply' &&
+      isFunction(node.op1, 'Module') &&
+      node.op1.nops === 1 &&
+      isSymbol(node.op1.op1)
+    ) {
+      const library = ce.lookupDefinition(node.op1.op1.symbol);
+      if (
+        !isOperatorDef(library) ||
+        library.operator.scoped ||
+        library.operator.bindingSites !== undefined
+      )
+        return node;
+    }
+    return { bound };
+  };
+
+  type Frame = {
+    node: Expression & FunctionInterface;
+    bound: ReadonlySet<string>;
+    next: number;
+    changed?: Expression[];
+  };
+  const stack: Frame[] = [];
+  let result: Expression | undefined;
+  let start: { node: Expression; bound: ReadonlySet<string> } | undefined = {
+    node: formula,
+    bound: variables,
+  };
+  for (;;) {
+    if (start) {
+      const visit = leaf(start.node, start.bound);
+      if ('engine' in visit) result = visit;
+      else
+        stack.push({
+          node: start.node as Expression & FunctionInterface,
+          bound: visit.bound,
+          next: 0,
+        });
+      start = undefined;
+    }
+    const frame = stack.at(-1);
+    if (!frame) break;
+    // Record the operand that the last step rewrote.
+    if (result !== undefined) {
+      const i = frame.next - 1;
+      if (result !== frame.node.ops[i])
+        (frame.changed ??= [...frame.node.ops])[i] = result;
+      result = undefined;
+    }
+    while (
+      frame.next < frame.node.nops &&
+      isQuotedOperand(frame.node.operator, frame.next)
+    )
+      frame.next++;
+    if (frame.next < frame.node.nops) {
+      start = { node: frame.node.ops[frame.next++], bound: frame.bound };
+      continue;
+    }
+    stack.pop();
+    result = frame.changed
+      ? ce.function(frame.node.operator, frame.changed, { form: 'raw' })
+      : frame.node;
+  }
+  if (result !== undefined) args[0] = result;
+  return args.every((x, i) => x === ops[i]) ? ops : args;
 }

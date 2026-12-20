@@ -218,6 +218,21 @@
 
 ### Resolved Issues
 
+- **Epsil: a symbol made from a computed name can be used in a formula**
+  (CE-3573). After `let nm = "x"`, `symbol(nm) + 1` is `x + 1`, and
+  `[symbol("x{k}") + 1 for k in 1..2]` is `[x1 + 1, x2 + 1]`; both were the
+  error `incompatible-type`. The type of such a `Symbol` call is now
+  `unknown`, not `symbol`. In the formula of `D`, `Integrate`, `Limit`,
+  `Series`, `JacobianMatrix`, `Solve` and `NSolve`, the name is computed in
+  the caller first, so the formula reads the symbol as its variable:
+  `D(symbol(nm)^2, x)` is `2x` and `integrate(symbol(nm)^2, (x, 0, 1))` is
+  `1/3`. A variable can also be a computed name: `D(symbol(nm)^2,
+  symbol(nm))` is `2x`. Until the formula is evaluated, its form shows the
+  request: `D(Evaluate(Symbol(nm))^2, x)`. A name that reads a name that the
+  formula binds is not computed first: in
+  `D(sum(symbol("x{k}")^2, k in 1..2), x1)` the call is still a constant
+  (CE-3667).
+
 - **A deeply nested sum or product given as MathJSON can be boxed**
   (CE-3521). `ce.box()` of a polynomial of degree 145 in Horner form,
   `["Add", 1, ["Multiply", "x", ["Add", 2, …]]]`, threw
