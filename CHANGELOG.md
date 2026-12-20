@@ -210,6 +210,14 @@
 
 ### Resolved Issues
 
+- **A multiple integral whose outer limit names no variable no longer reads
+  the global value of that variable in an inner bound** (CE-3589). With
+  `x := 5`, `Integrate(Function(1, x, y), Limits(Nothing, 0, [1, 2]),
+  Limits(y, 0, x))` gave `[5, 10]` and is now `[1/2, 2]`, under `evaluate()`
+  and `N()` alike. With the bound `1` in place of `[1, 2]`, `evaluate()` gave
+  `5` and is now `1/2`. The bound `x` of the inner limit is the variable that
+  the outer limit binds, the parameter `x` of the integrand.
+
 - **A numeric limit at infinity no longer hides a small oscillation of
   `⌊x⌋`** (CE-3575). `\lim_{x\to\infty}(1+10^{-5}(-1)^{\lfloor x\rfloor}+x^{-1/4})`
   gave `1.00001` with `.N()`, but the function oscillates and has no limit.

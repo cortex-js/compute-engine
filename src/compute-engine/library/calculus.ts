@@ -4393,6 +4393,56 @@ function listIntegrandShape(
 }
 
 /**
+ * The variable that the limit at index `i` of `Integrate(integrand,
+ * ...limits)` binds: the name that the limit gives, or, for a limit that
+ * names no variable, the one that `implicitIntegrationVariable()` gives it.
+ * `undefined` when the limit binds no name.
+ */
+function limitVariable(
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  i: number
+): string | undefined {
+  const l = limits[i];
+  if (!isFunction(l)) return undefined;
+  const v = sym(l.op1);
+  if (v !== 'Nothing') return v;
+  return implicitIntegrationVariable(integrand, limits, i) ?? undefined;
+}
+
+/**
+ * The variables of the limits before the limit at index `k` that name no
+ * variable (`limitVariable()`), and that the bound `b` of limit `k` reads.
+ * The scope of `Integrate` does not bind them, so such a symbol of `b` has
+ * the binding of the enclosing scope: its value there must be hidden while
+ * `b` is evaluated. Only the free symbols of `b` itself count: a function
+ * that `b` calls, and a binder of `b` with the same name (`Function(…, x)`),
+ * read another variable.
+ */
+function implicitVariablesRead(
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  k: number,
+  b: Expression
+): string[] {
+  const candidates: string[] = [];
+  for (let j = 0; j < k; j++) {
+    const l = limits[j];
+    if (!isFunction(l) || sym(l.op1) !== 'Nothing') continue;
+    const v = limitVariable(integrand, limits, j);
+    if (v && !candidates.includes(v)) candidates.push(v);
+  }
+  if (!candidates.some((v) => b.symbols.includes(v))) return [];
+  const result = new Set<string>();
+  rewriteWithBinders(b, (s, shadowed) => {
+    if (candidates.includes(s.symbol) && !shadowed?.has(s.symbol))
+      result.add(s.symbol);
+    return s;
+  });
+  return [...result];
+}
+
+/**
  * An integral whose integrand is a LIST (`∫_0^1 [x, 2x] dx`, or the outer
  * integral of `∫_0^1 ∫_0^{G} x·y dx dy` with `G = [1, 2, 3]`, whose integrand
  * is an integral with a list bound) is one integral per element of the list:
@@ -4462,13 +4512,14 @@ function integrateListIntegrand(
 
   // The integration variables are bound by `Integrate`: a same-named global
   // assignment (`x := 5`) must not substitute into the integrand or into a
-  // bound that refers to an outer integration variable.
+  // bound that refers to an outer integration variable. A limit that names
+  // no variable binds the variable that `implicitIntegrationVariable()`
+  // gives it.
   const names: string[] = [];
-  for (const l of limits)
-    if (isFunction(l)) {
-      const v = sym(l.op1);
-      if (v && v !== 'Nothing') names.push(v);
-    }
+  for (const i of limits.keys()) {
+    const v = limitVariable(integrand, limits, i);
+    if (v) names.push(v);
+  }
   // Every name a parameter binds: an annotated parameter, a parameter with
   // a default value and a destructuring pattern are read through their
   // wrappers.
@@ -4629,14 +4680,8 @@ function integrateNestedListBound(
         )
       );
     }
-    if (isFunction(l)) {
-      const v = sym(l.op1);
-      if (v && v !== 'Nothing') outer.push(v);
-      if (v === 'Nothing') {
-        const implicit = implicitIntegrationVariable(integrand, limits, i);
-        if (implicit) outer.push(implicit);
-      }
-    }
+    const v = limitVariable(integrand, limits, i);
+    if (v) outer.push(v);
   }
 
   // The integrals below are evaluated with the values of every integration
@@ -10080,19 +10125,10 @@ volumes
               // `implicitIntegrationVariable` gives it, and a typed parameter
               // (`Typed(x, 'real')`) binds its name.
               const intVarNames: string[] = [];
-              for (const [i, l] of ops.slice(1).entries())
-                if (isFunction(l)) {
-                  const v = sym(l.op1);
-                  if (v && v !== 'Nothing') intVarNames.push(v);
-                  if (v === 'Nothing') {
-                    const implicit = implicitIntegrationVariable(
-                      ops[0],
-                      ops.slice(1),
-                      i
-                    );
-                    if (implicit) intVarNames.push(implicit);
-                  }
-                }
+              for (const i of ops.slice(1).keys()) {
+                const v = limitVariable(ops[0], ops.slice(1), i);
+                if (v) intVarNames.push(v);
+              }
               if (isFunction(ops[0]))
                 for (const p of ops[0].ops.slice(1)) {
                   const n = functionLiteralParameterName(p);
@@ -10370,15 +10406,28 @@ volumes
                 // read `NaN` and the integral stayed inert under `.N()`, while the
                 // symbolic path (through `EvaluateAt`) already answered a list. The
                 // `type` handler above reports `list<number>` for the same shapes.
+                // A bound can read the variable of a limit before it (the
+                // first limit is the outermost integral). The scope of
+                // `Integrate` binds a variable that a limit names, but not
+                // the one of a limit that names no variable: there, a global
+                // `x := 5` would replace the bound `x` of `Limits(y, 0, x)`.
+                // The value of such a variable is hidden while the bound is
+                // evaluated (`implicitVariablesRead()`).
                 const limitValues: Expression[][] = [];
                 let count: number | undefined;
-                for (const l of ops.slice(1)) {
+                for (const [k, l] of ops.slice(1).entries()) {
                   if (!isFunction(l, 'Limits')) {
                     limitValues.push([]);
                     continue;
                   }
                   limitValues.push(
-                    [l.op2, l.op3].map((b) => asWrittenList(ce, b.N()))
+                    [l.op2, l.op3].map((b) =>
+                      withValueShield(
+                        ce,
+                        implicitVariablesRead(ops[0], ops.slice(1), k, b),
+                        () => asWrittenList(ce, b.N())
+                      )
+                    )
                   );
                 }
                 // A bound that is not a real number (`Limits(t, i, 0)`): the
@@ -10744,16 +10793,27 @@ volumes
               // `k := 2` the bound read no value and the integral was `k²/2`
               // instead of `2`. Such a bound is evaluated here, before the shield.
               // A bound that reads a variable of this integral (the bound `x` of
-              // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not.
+              // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not. Nor
+              // is a bound that reads the variable of an outer limit that
+              // names no variable (the bound `x` of `Limits(y, 0, x)` after
+              // `Limits(Nothing, 0, 1)` with the integrand `(x, y) ↦ 1`): the
+              // scope of `Integrate` does not bind that variable, so the
+              // symbol has the binding of the enclosing scope, and its value
+              // stays hidden when another symbol of the bound makes it
+              // evaluated (`implicitVariablesRead()`).
               const ownBindings =
                 expression !== undefined
                   ? boundVariableBindings(expression)
                   : undefined;
-              const readsOuterNamesake = (b: Expression): boolean =>
+              const readsOuterNamesake = (
+                b: Expression,
+                implicitOuter: ReadonlyArray<string>
+              ): boolean =>
                 b.symbols.some((name) => intVarNames.includes(name)) &&
                 rewriteWithBinders(b, (s, shadowed) => {
                   if (
                     !intVarNames.includes(s.symbol) ||
+                    implicitOuter.includes(s.symbol) ||
                     shadowed?.has(s.symbol)
                   )
                     return s;
@@ -10765,12 +10825,20 @@ volumes
                     return s;
                   return ce.Nothing;
                 }) !== b;
-              const limitsSequence = ops.slice(1).map((l) => {
+              const limitsSequence = ops.slice(1).map((l, k) => {
                 if (!isFunction(l, 'Limits') || ownBindings === undefined)
                   return l;
-                const bounds = l.ops
-                  .slice(1)
-                  .map((b) => (readsOuterNamesake(b) ? b.evaluate() : b));
+                const bounds = l.ops.slice(1).map((b) => {
+                  const implicitOuter = implicitVariablesRead(
+                    ops[0],
+                    ops.slice(1),
+                    k,
+                    b
+                  );
+                  return readsOuterNamesake(b, implicitOuter)
+                    ? withValueShield(ce, implicitOuter, () => b.evaluate())
+                    : b;
+                });
                 return bounds.every((b, i) => b === l.ops[i + 1])
                   ? l
                   : ce.function('Limits', [l.op1, ...bounds]);
