@@ -174,3 +174,6 @@ The next application work should resolve the names introduced by type
 declarations before free-name rejection. Start with a sum constructor
 and its consumer in a match. Preserve the tag that selects the arm and
 erase the source type after checking the payload.
+
+[Phase C](whole-program-phase-c-2026-12-20.md) records the sum constructor
+and match tests and the next application census.
