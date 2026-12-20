@@ -62,6 +62,14 @@
 
 ### Resolved Issues
 
+- **A function that moves a list of points compiles with its inferred result
+  declared** (CE-3032). `m(P) = P + s(P)·(1, 0.3n)`, called at a list of
+  points, has the result type `list<any | list<any | list<any> | tuple> | tuple>`.
+  Declared with that type, it declined in `strict` JavaScript with "the result
+  of `m` is not a scalar". The `any` arm makes the result as open as
+  `list<any>`, so the body settles it: a list of points, equal to the
+  interpreter's value.
+
 - **The first elements of a filtered infinite collection have a count**
   (CE-3790). In Epsil, after
   `let t = take([p for p in 1..oo if isPrime(p)], 3)`, `t == [2, 3, 5]` is

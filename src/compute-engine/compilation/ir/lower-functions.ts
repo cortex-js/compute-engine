@@ -693,8 +693,15 @@ function openList(
   const point = pointLength(x);
   const d = t.dimensions ?? [-1];
   // A union (`number | list<number^2>`) declines: a declaration settles it.
-  if ((point === undefined && x !== 'any' && x !== 'unknown') || d.length !== 1)
-    return undefined;
+  // A union with an `any` arm states no more than `any`: the broadcast
+  // typing keeps the other arms beside it to record the structure of a
+  // ragged cell (`list<any | list<any> | tuple>`, the sum of a
+  // `collection<any>` and a list; CE-3032).
+  const open =
+    x === 'any' ||
+    x === 'unknown' ||
+    (typeof x === 'object' && x.kind === 'union' && x.types.includes('any'));
+  if ((point === undefined && !open) || d.length !== 1) return undefined;
   return { length: d[0] > 0 ? d[0] : undefined, point };
 }
 

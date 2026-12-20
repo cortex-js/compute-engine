@@ -4652,6 +4652,10 @@ of points, of the lengths that the type states (the engine types a call of it as
 its body, with the argument types). Elements of a union of a number and a list
 (`list<list<any> | number>`) decline (R3: a declaration settles them), as do a
 recursive call of such a function and a rank of 2 that is not a list of points.
+Elements of a union with an `any` arm (`list<any | list<any> | tuple>`, the
+type of the sum of a `collection<any>` and a list, whose other arms record the
+structure of a ragged cell) state no more than `list<any>`, and the body
+settles the list (CE-3032).
 A parameter of no declared type, or of a type that is not a scalar
 (`collection<any> | tuple`, inferred from `PointX(p)` in the body), takes the
 point of its argument at the function's first call: the arguments of that call
