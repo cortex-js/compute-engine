@@ -577,6 +577,32 @@ g()`
     expect(ce.box('g').type.toString()).toContain('random');
   });
 
+  test('a caller declared first follows both callees on each redeclaration', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(
+      ce,
+      `let x = 3
+function g() { (left(), right()) }
+function left() { let a = x
+  a }
+function right() { x + 1 }`
+    );
+    expect(first.diagnostics).toEqual([]);
+    const second = executeEpsil(
+      ce,
+      'let x = [1, 2]\nlet t = ([0], [0])\nt = g()\nt'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['Tuple', ['List', 1, 2], ['List', 2, 3]]);
+    expect(ce.box('g').type.toString()).toBe(
+      '() -> tuple<list<number>, list<number>>'
+    );
+    const third = executeEpsil(ce, 'let x = 7\ng()');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(['Tuple', 7, 8]);
+    expect(ce.box('g').type.toString()).toBe('() -> tuple<number, number>');
+  });
+
   test('a caller met before its callee follows the callee', () => {
     const ce = new ComputeEngine();
     executeEpsil(
