@@ -72,7 +72,8 @@ const TEXT_TYPE: Type = { kind: 'union', types: ['character', 'string'] };
 
 /** A static type of text: a string, a character, or either (a block local
  *  that first holds a character is typed `character | string`). */
-const isText = (x: Expression): boolean => isSubtype(x.type.type, TEXT_TYPE);
+export const isText = (x: Expression): boolean =>
+  isSubtype(x.type.type, TEXT_TYPE);
 
 /** A row of a string result, or of a string operand when an operand of
  *  `e` is text (`Equal` of two numbers is not text). A node of one is never
@@ -314,7 +315,12 @@ export function patternReplace(
 export function characters(e: Fn, cx: Lowering): V {
   if (e.operator !== 'At' && (e.nops !== 1 || !isText(e.ops[0])))
     decline(e, `\`${e.operator}\` of an operand that is not a string`);
-  const s = cx.scalar(e.ops[0]);
+  return textClusters(e, e.ops[0], cx);
+}
+
+/** Membership also reads a string as a collection of grapheme clusters. */
+export function textClusters(e: Fn, source: Expression, cx: Lowering): V {
+  const s = cx.scalar(source);
   if (cx.type(s).lane !== 'string')
     decline(e, `\`${e.operator}\` of an operand that is not a string`);
   return cx.region('text.chars', [s], [], () => [], e)[1];

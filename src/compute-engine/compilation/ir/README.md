@@ -1220,12 +1220,15 @@ elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
 `text.ordering.cp` (by `cmpc`); a list that holds both declines. `Unique(L)` is
 the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
 (CE-1574). The elements of a list result are JavaScript strings. `IndexOf(L, s)`
-lowers to `text.indexOf` for a flat list of strings and a string. `_SYS.tindex`
+lowers to `text.indexOf` for a flat list of text and a text needle. `_SYS.tindex`
 conditions each element as it reads it, stops at the first match and returns the
-one-based position or zero. Bigint mode converts that position to a bigint. An
-effect in the operands declines, as for numeric searches. Declined (the remedy
-is the interpreter): `Max`, `Contains`, `Find`, `Reduce` and `Fold` of a list of
-strings; an element-wise operation on one; a list of lists of strings; an input
+one-based position or zero. Bigint mode converts that position to a bigint.
+Default JavaScript uses a positive position for `Contains` and `Element`.
+A string collection supplies the list from `text.chars`. A literal list of
+strings keeps the disjunction of equalities so constant keys can fold.
+An effect in a scanned list declines, as for numeric searches. JavaScript
+still declines `Max`, `Find`, `Reduce` and `Fold` of a list of strings,
+an element-wise operation on one, a list of lists of strings and an input
 list returned as the result. A constructed list can be carried in a loop, joined
 in a branch or returned from a helper. Raw parameters and field reads must first
 pass through a conditioning read. A field of a record (a `list` instruction of

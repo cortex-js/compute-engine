@@ -10,13 +10,13 @@
  * on, with `passes: false` and with `constantFold: false`.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { parseEpsil } from '../../../../src/epsil/parse-epsil';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { parseEpsil } from '../../../../src/epsil/parse-epsil.js';
 import {
   isFunction,
   isString,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 type Vars = Record<string, unknown>;
@@ -892,10 +892,16 @@ describe('IndexOf of strings', () => {
   });
 });
 
+test('Contains finds a complete list element', () => {
+  const expr = ['Contains', 'L', str('x')];
+  agrees(expr, [{ L: [] }, { L: ['xy'] }, { L: ['a', 'x'] }]);
+  for (const to of ['glsl', 'interval-js'])
+    expect(declines(expr, { to })).toBe(true);
+});
+
 describe('the orders and the other operators stay declined', () => {
   test.each([
     ['Max(L)', ['Max', 'L']],
-    ['Contains(L, "x")', ['Contains', 'L', str('x')]],
     [
       'Reduce(Characters(s), (a, b) -> String(a, b))',
       ['Reduce', ['Characters', 's'], fn(['String', 'p', 'q'], 'p', 'q')],

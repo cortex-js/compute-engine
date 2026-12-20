@@ -76,7 +76,7 @@ import { shaderBounds } from './shader-bounds.js';
 import { emptyBigOpValue } from '../../symbolic/big-op-identity.js';
 import { MAX_CHUNK_COUNT } from '../../numerics/value-scaled-caps.js';
 import { brangeCount } from '../bigint-runtime.js';
-import { textOrder } from './lower-strings.js';
+import { isText, textClusters, textOrder } from './lower-strings.js';
 
 /** The rows of a list of lists whose rows can have different lengths
  *  (`chunks()`): `source()` reads them one by one, `rows()` makes the value
@@ -3479,8 +3479,8 @@ export function listLowering(
    *  index kept plus 1, or 0. A list with an effect declines (the
    *  interpreter stops at the first match). `Element` and `Contains` of a
    *  string in a `List` literal of strings: the `Or` of its
-   *  equality to each element (CE-1920). `IndexOf` scans a flat list of
-   *  strings up to the first match. A string of a known value in the
+   *  equality to each element (CE-1920). Other text searches scan the
+   *  collection up to the first match. A string of a known value in the
    *  `Keys` of a dictionary literal: a constant. */
   const search = (e: Fn): V => {
     // `Element(v, L)` is `Contains(L, v)`.
@@ -3512,19 +3512,44 @@ export function listLowering(
     // A list in a list of lists (CE-646).
     if (listOfLists(l) && needle.type.matches('list<number>'))
       return searchRows(e, l, needle);
-    // A flat string list and a string needle. An empty literal has no
-    // element lane of its own. Still lower both operands before folding.
+    // Text in a `List` literal of strings (`k in ["range", "smooth"]`
+    // of Tycho's `figureStyled`): the `Or` of its equality to each, which
+    // the passes fold for a key known when the code is emitted (CE-1920).
+    const membership = e.operator !== 'IndexOf';
+    const strings =
+      membership && literalList(cx, l) ? l.ops.filter(isString) : [];
     if (
-      agreements &&
-      e.operator === 'IndexOf' &&
-      isSubtype(l.type.type, 'list<string>') &&
-      isSubtype(needle.type.type, 'string')
+      membership &&
+      literalList(cx, l) &&
+      isText(needle) &&
+      strings.length === l.nops
+    ) {
+      const v = cx.scalar(needle);
+      if (type(v).lane !== 'string' || type(v).shape.length)
+        decline(e, 'a search without a scalar string');
+      return strings.reduce<V>(
+        (found, x) =>
+          cx.apply(e, 'Or', [
+            found,
+            cx.apply(e, 'Equal', [v, b.constant(x.string, 'string')]),
+          ]),
+        b.constant(false, 'boolean')
+      );
+    }
+    // Membership compares whole text elements. A string collection
+    // supplies grapheme clusters, not substrings.
+    const clusters = membership && isSubtype(l.type.type, 'string');
+    if (
+      (membership ? checks : agreements) &&
+      isText(needle) &&
+      (clusters || isSubtype(l.type.type, 'list<string | character>'))
     ) {
       const effects = b.changes();
-      const xs = cx.value(l)!;
+      const xs = clusters ? textClusters(e, l, cx) : cx.value(l)!;
       const v = cx.scalar(needle);
       if (b.changes() > effects) decline(e, 'a string search with an effect');
-      if (literalList(cx, l) && l.nops === 0) return integer(0);
+      if (literalList(cx, l) && l.nops === 0)
+        return membership ? b.constant(false, 'boolean') : integer(0);
       if (
         type(xs).lane !== 'string' ||
         type(xs).shape.length !== 1 ||
@@ -3533,28 +3558,8 @@ export function listLowering(
         type(v).shape.length
       )
         decline(e, 'a search without a flat string list and scalar string');
-      return b.op('text.indexOf', [xs, v], scalarType('integer'));
-    }
-    // A string in a `List` literal of strings (`k in ["range", "smooth"]`
-    // of Tycho's `figureStyled`): the `Or` of its equality to each, which
-    // the passes fold for a key known when the code is emitted (CE-1920).
-    const strings = literalList(cx, l) ? l.ops.filter(isString) : [];
-    if (
-      e.operator !== 'IndexOf' &&
-      needle.type.matches('string') &&
-      literalList(cx, l) &&
-      strings.length === l.nops
-    ) {
-      const v = cx.scalar(needle);
-      if (type(v).lane === 'string' && type(v).shape.length === 0)
-        return strings.reduce<V>(
-          (found, x) =>
-            cx.apply(e, 'Or', [
-              found,
-              cx.apply(e, 'Equal', [v, b.constant(x.string, 'string')]),
-            ]),
-          b.constant(false, 'boolean')
-        );
+      const index = b.op('text.indexOf', [xs, v], scalarType('integer'));
+      return membership ? cx.apply(e, 'Less', [integer(0), index]) : index;
     }
     checkSearchLiterals(e, [l, needle]);
     // A local list can be typed `list<number>` even when every element

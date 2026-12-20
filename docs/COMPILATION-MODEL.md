@@ -5942,9 +5942,17 @@ by the first coordinate and break ties with the second. A scalar
 `NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
 comparator.
 
+In default JavaScript, `Element(s, L)` and `Contains(L, s)` compare
+a character or string with whole elements of a flat list of characters
+or strings. A string used as the collection supplies grapheme clusters.
+For example, `"ab" in "ab"` is false and `"ab" in ["ab"]` is true.
+A character and a string with the same normalized text match, including
+when the needle has type `character | string`.
+
 In JavaScript, including bigint mode, `IndexOf(L, s)` accepts a flat
-`list<string>` and a string. It reads the list in order, normalizes
-each element as the interpreter does and stops at the first match.
+list of strings or characters and a text needle. It reads the list in
+order, normalizes each element as the interpreter does and stops at
+the first match.
 The result is its one-based position or zero. An empty list literal
 also gives zero. Effectful searches, nested string lists and a string
 needle from a possibly out-of-range read without a discharge decline.
