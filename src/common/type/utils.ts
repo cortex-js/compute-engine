@@ -20,6 +20,7 @@ import { typeToDedupKey, typeToString } from './serialize.js';
 import {
   broadcastCollectionArm,
   cannotHoldAList,
+  isRank1Tensor,
   isSubtype,
   joinUnresolvedArm,
   listElementType,
@@ -4069,16 +4070,20 @@ function overlapsDeferred(
           abstractCollectionDims(param) !== null)));
   if (!isCollectionLike) return false;
 
-  // Element refutation at an abstract collection parameter of rank 1
-  // (`collection<number>`, `abstractCollectionDims`). Its elements are
+  // Element refutation at a parameter of rank 1: an abstract collection
+  // (`collection<number>`, `abstractCollectionDims`) or a tensor of rank 1
+  // (`vector<unknown>`, whose cells are its elements). Its elements are
   // not lists, so an operand whose immediate elements must be lists
-  // (`list<list<number>>`, rows of unknown length) is refused, as is one
-  // whose elements cannot be of the element type (`set<boolean>` at
+  // (`list<list<number>>`, rows of unknown length, or
+  // `list<vector<integer^2>>`, a matrix) is refused, as is one whose
+  // elements cannot be of the element type (`set<boolean>` at
   // `collection<number>`). The leaf refutation below reads the innermost
-  // cells, so it compares `number` with `number` for nested rows. An
+  // cells, so it compares `number` with `number` for nested rows, and
+  // `integer` with `unknown` for a list of vectors at `vector<unknown>`. An
   // element type that is not known yet (`unknown`, `any`) is deferred.
-  if (abstractCollectionDims(param) !== null) {
-    const paramElement = immediateElementType(param);
+  const rank1Tensor = isRank1Tensor(param) ? param : undefined;
+  if (rank1Tensor !== undefined || abstractCollectionDims(param) !== null) {
+    const paramElement = rank1Tensor?.elements ?? immediateElementType(param);
     const opElement = immediateElementType(t);
     if (
       paramElement !== undefined &&

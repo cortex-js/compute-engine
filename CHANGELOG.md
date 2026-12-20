@@ -210,6 +210,15 @@
 
 ### Resolved Issues
 
+- **A function that takes a vector refuses a list of vectors** (CE-3561).
+  After `ce.declare('v', 'vector<integer^2>')`, a function declared
+  `(x: vector<unknown>) -> unknown` or `(x: list<T^N>) -> T where T, N`
+  accepted `[v, v]`, which is a matrix. The call is now an
+  `incompatible-type` error, as it is for `[[1, 2], [3, 4]]`. A parameter
+  such as `vector<unknown> | string` and a variable declared
+  `list<list<integer>>` behave the same way. A parameter declared
+  `matrix<unknown>` or `list<unknown>` still accepts `[v, v]`.
+
 - **An object cannot be built with a number in a field declared as a list**
   (CE-3525). After `type t = object{c: list<number>}` and
   `g(b) = t(c: b)`, `g(5).c` gave `5`. It now gives an `incompatible-type`

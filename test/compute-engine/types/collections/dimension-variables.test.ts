@@ -221,6 +221,44 @@ describe('DIMENSION VARIABLES — shapes and substitution into the result', () =
     );
     expect(ce.box(['gl', 'nl2']).type.toString()).toBe('vector<integer^2>');
   });
+
+  test('a list of vectors is a matrix, not a value of a rank-1 pattern (CE-3561)', () => {
+    // The witness of CE-3561, as written. The type of `[v, v]` is
+    // `list<vector<integer^2>>`: its elements are lists, and the cells of
+    // a rank-1 tensor are not.
+    const ce = fresh();
+    ce.declare('gu', {
+      signature: '(x: vector<unknown>) -> unknown',
+      evaluate: () => ce.number(1),
+    });
+    ce.declare('first', {
+      signature: '(x: list<T^N>) -> T where T, N',
+      evaluate: () => ce.number(1),
+    });
+    ce.declare('v', 'vector<integer^2>');
+    const gu = ce.box(['gu', ce.parse('[v, v]')]);
+    const first = ce.box(['first', ce.parse('[v, v]')]);
+    expect(gu.isValid).toBe(false);
+    expect(first.isValid).toBe(false);
+    expect(errorOf(gu)).toContain('incompatible-type');
+    expect(errorOf(first)).toContain('incompatible-type');
+    // A parameter with a rank-1 arm beside another type, a list of rows,
+    // and a list with one vector.
+    declare(ce, 'gs', '(x: vector<unknown> | string) -> unknown');
+    declare(ce, 'gi', '(x: vector<any> | integer) -> unknown');
+    ce.declare('rows', 'list<list<integer>>');
+    for (const f of ['gs', 'gi', 'gu', 'first']) {
+      expect(ce.box([f, ce.parse('[v, v]')]).isValid).toBe(false);
+      expect(ce.box([f, ce.parse('[v]')]).isValid).toBe(false);
+      expect(ce.box([f, 'rows']).isValid).toBe(false);
+      expect(ce.box([f, ce.parse('[1, 2]')]).isValid).toBe(true);
+    }
+    // A plain list and a matrix parameter read the list of vectors whole.
+    declare(ce, 'gm', '(x: matrix<unknown>) -> unknown');
+    declare(ce, 'gp', '(x: list<unknown>) -> unknown');
+    expect(ce.box(['gm', ce.parse('[v, v]')]).isValid).toBe(true);
+    expect(ce.box(['gp', ce.parse('[v, v]')]).isValid).toBe(true);
+  });
 });
 
 describe('DIMENSION VARIABLES — a value parameter (`n: N`)', () => {
