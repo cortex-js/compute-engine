@@ -178,6 +178,14 @@
 
 ### Resolved Issues
 
+- **`simplify()` cancels two calls of an odd or even function whose arguments
+  are opposite differences** (CE-3463). `erf(a - b) + erf(b - a)`,
+  `cos(a - b) - cos(b - a)`, `|a - b| - |b - a|` and
+  `sin(c(a - b)) + sin(c(b - a))` were unchanged and are now `0`, so the
+  put-call parity of the Black-Scholes model simplifies to `0`. The sign
+  moves out only when the two terms then combine: `sin(1 - x) + sin(x - 2)`
+  stays as written.
+
 - **An assumption of membership in a range that starts at a non-integer no
   longer makes the value an integer** (CE-3567). After
   `assume(Element(x, Range(0.5, 2.5)))`, `Element(x, Integers)` gave `True`,
