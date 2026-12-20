@@ -178,6 +178,15 @@
 
 ### Resolved Issues
 
+- **`Solve` solves an equation in several exponentials of one base for a
+  real unknown when the exponents are rational multiples of each other**
+  (CE-3547). With `t` declared `real`,
+  `Solve(1/2·e^(-t/2) = 1/5·e^(-t/5), t)` stayed unevaluated; it now gives
+  the root `10/3·ln(5/2)`, written `1/3·ln(9765625/1024)`. The same holds
+  for decimal coefficients, for exponents of opposite signs
+  (`e^t = 2e^(-t)` gives `ln(√2)`) and for another base
+  (`2^(t/2) = 3·2^(t/3)` gives `6·log₂(3)`).
+
 - **`simplify()` cancels two calls of an odd or even function whose arguments
   are opposite differences** (CE-3463). `erf(a - b) + erf(b - a)`,
   `cos(a - b) - cos(b - a)`, `|a - b| - |b - a|` and
