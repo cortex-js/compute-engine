@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil';
 import { BoxedFunction } from '../../src/compute-engine/boxed-expression/boxed-function';
+import { snapshotMemoDeps } from '../../src/compute-engine/boxed-expression/collection-element-memo';
 
 //
 // CE-3494: a loop that appends to a list with `out = [...out, v]` read every
@@ -96,6 +97,28 @@ const STRINGS = `function f(n: integer) {
   out[n]
 }`;
 
+// The witness of the issue: a list of tagged values. The dependency walk of
+// the memo of `count(out)` reads one element for each constructor, not each
+// element.
+const TAGGED = `type shape = disk(r: real) | square(s: real)
+function f(n: integer) {
+  let out: list<shape> = []
+  for k in 1..n { out = [...out, if k % 2 == 0 { disk(k) } else { square(k) }] }
+  count(out)
+}`;
+
+const BOOLEANS = `function f(n: integer) {
+  let out = []
+  for k in 1..n { out = [...out, k % 2 == 0] }
+  count(out)
+}`;
+
+const RECORDS = `function f(n: integer) {
+  let out = []
+  for k in 1..n { out = [...out, {x: k, y: k * k}] }
+  out[n].y
+}`;
+
 describe('CE-3494: A LOOP THAT APPENDS TO A LIST', () => {
   test.each([
     ['the witness', WITNESS, '40000', '160000'],
@@ -103,6 +126,9 @@ describe('CE-3494: A LOOP THAT APPENDS TO A LIST', () => {
     ['a list of pairs', PAIRS, '40000', '160000'],
     ['a list of rows', ROWS, '40000', '160000'],
     ['a list of strings', STRINGS, '"a200"', '"a400"'],
+    ['a list of tagged values', TAGGED, '200', '400'],
+    ['a list of booleans', BOOLEANS, '200', '400'],
+    ['a list of records', RECORDS, '40000', '160000'],
   ])('%s reads each element a fixed number of times', (_, program, a, b) => {
     const small = run(program, 200);
     const large = run(program, 400);
@@ -208,6 +234,88 @@ describe('CE-3494: THE LIST THAT THE LOOP BUILDS', () => {
     expect(r.json).toBe(json);
     expect(r.type).toBe(type);
     expect(r.fresh).toBe(type);
+  });
+});
+
+describe('CE-3494: THE ANSWERS OF THE LIST THAT THE LOOP BUILDS', () => {
+  // The join gives the new list the answers of the old list, and reads only
+  // the elements added. They must be the answers of the same list boxed
+  // again, which reads every element.
+  const SHAPES = 'type shape = disk(r: real) | square(s: real)\n';
+  test.each([
+    ['tagged values', SHAPES + loop('[]', '[...out, disk(k), square(k)]')],
+    [
+      'tagged values, then booleans',
+      SHAPES + loop('[disk(0)]', '[...out, k > 2]'),
+    ],
+    ['booleans, then a number', loop('[True]', '[...out, k]')],
+    ['records', loop('[]', '[...out, {x: k}]')],
+    [
+      'records, then tagged values',
+      SHAPES + loop('[{x: 0}]', '[...out, disk(k)]'),
+    ],
+    ['exact rationals', loop('[]', '[...out, k / 3]')],
+    ['rows of tagged values', SHAPES + loop('[]', '[...out, [disk(k)]]')],
+  ])('%s', (_, program) => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const r = executeEpsil(ce, program);
+    expect(r.diagnostics ?? []).toEqual([]);
+    const built = ce.function('f', [4]).evaluate();
+    const fresh = ce.box(built.json);
+    expect(fresh.json).toEqual(built.json);
+    const answers = (x: typeof built) => {
+      const reads = (x as BoxedFunction)._valueDataReads();
+      return {
+        isValid: x.isValid,
+        value: (x as BoxedFunction)._isValueData(),
+        valueN: (x as BoxedFunction)._isValueData({
+          numericApproximation: true,
+        }),
+        literal: (x as BoxedFunction)._isLiteralData(),
+        reads: reads?.map((e) => e.operator).sort(),
+      };
+    };
+    expect(answers(built)).toEqual(answers(fresh));
+  });
+});
+
+describe('CE-3494: THE DEPENDENCIES OF A LIST OF DATA', () => {
+  // The dependency walk of a memo reads one element for each constructor of
+  // a list of tagged values, and must record what the walk of every element
+  // records. A list that holds a record is walked element by element: its
+  // dictionaries make the instance ineligible, or are walked for their
+  // values.
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const r = executeEpsil(
+    ce,
+    `type shape = disk(r: real) | square(s: real)
+function tagged() { [disk(1), square(2), disk(3), True, square(4)] }
+function records() { [disk(0), {a: square(1)}, {b: True}] }`
+  );
+  const names = (deps: unknown) =>
+    deps === undefined
+      ? undefined
+      : [...new Set((deps as { name: string }[]).map((d) => d.name))].sort();
+
+  test('a list of tagged values', () => {
+    expect(r.diagnostics ?? []).toEqual([]);
+    const list = ce.function('tagged', []).evaluate() as BoxedFunction;
+    expect(list._valueDataReads()?.length).toBe(3);
+    expect(names(snapshotMemoDeps(list))).toEqual(['True', 'disk', 'square']);
+  });
+
+  test('a list that holds records', () => {
+    const list = ce.function('records', []).evaluate() as BoxedFunction;
+    expect(list._isValueData()).toBe(true);
+    expect(list._valueDataReads()).toBeUndefined();
+    expect(snapshotMemoDeps(list)).toBeUndefined();
+    expect(names(snapshotMemoDeps(list, { dictionaryValues: true }))).toEqual([
+      'True',
+      'disk',
+      'square',
+    ]);
   });
 });
 

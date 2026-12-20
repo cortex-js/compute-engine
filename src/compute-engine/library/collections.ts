@@ -30678,16 +30678,23 @@ export function snapshotListJoin(
   // (above), so the walk of the first operand is the walk of the first
   // elements of the result (`joinedListLiteralType()`).
   const first = ops[0];
-  noteJoinedList(
-    ce,
-    list,
+  const copiedFirst =
     !numericApproximation &&
-      first !== undefined &&
-      isFunction(first, 'List') &&
-      first.isCanonical
+    first !== undefined &&
+    isFunction(first, 'List') &&
+    first.isCanonical
       ? first
-      : undefined
-  );
+      : undefined;
+  noteJoinedList(ce, list, copiedFirst);
+  // The same holds for the answers of `isValid` and `_isValueData()`, when
+  // the operands of the first operand are the elements that were copied.
+  if (
+    copiedFirst !== undefined &&
+    copiedFirst._numericStore === undefined &&
+    hasLibraryListElements(copiedFirst) &&
+    isFunction(list)
+  )
+    list._continueAnswersOf(copiedFirst);
   return list;
 }
 

@@ -309,6 +309,19 @@
   length of one of the lists. A selection write whose replacement has a
   run-time length (`ys[ps] = rs`) now compiles, with the same check.
 
+### Performance
+
+- **Epsil: a loop that appends a tagged value to a list no longer takes a time
+  that grows with the square of the length** (CE-3494). In the interpreter,
+  with `type shape = disk(r: real) | square(s: real)`, the loop
+  `for k in 1..n { out = [...out, if k % 2 == 0 { disk(k) } else { square(k) }] }`
+  took 3.8 s for 4,000 turns and 15.0 s for 8,000, and now takes 1.0 s and
+  2.3 s. A list of booleans, records or pairs is also faster: 8,000 turns that
+  append a boolean took 2.8 s, and now take 1.3 s. Each turn still copies the
+  list, so the time of 8,000 turns that append a number or a pair is still
+  multiplied by about 2.5 when the number of turns doubles. Past
+  `maxCollectionSize` elements (10,000 by default), such a loop is much slower.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features

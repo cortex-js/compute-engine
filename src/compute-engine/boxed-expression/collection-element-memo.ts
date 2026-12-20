@@ -1351,6 +1351,16 @@ function snapshotDepsUnderChain(
       // written-out data (a list of numbers and failed cells,
       // `_isLiteralData()`) holds no symbol, so no dependency either.
       if (e._numericStore !== undefined || e._isLiteralData()) return;
+      // Other data that is its own value (a list of tagged values or of
+      // booleans) holds no symbol but `True` and `False`, and its tagged
+      // values add only their heads: one node for each distinct name
+      // (`_valueDataReads()`) records the same dependencies as every element,
+      // in a time that does not grow with the length of the list.
+      const reads = e._valueDataReads();
+      if (reads !== undefined) {
+        for (const read of reads) visit(read, skipNames);
+        return;
+      }
       const ops = e.ops;
       for (let i = 0; i < ops.length; i++)
         if (!isBlockLocalName(e, ops, i)) visit(ops[i], skipNames);
