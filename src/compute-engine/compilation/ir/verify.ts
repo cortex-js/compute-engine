@@ -478,6 +478,21 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid record list append');
           return;
         }
+        if (i.op === 'variants.element') {
+          const owner = strings.get(i.args[2]);
+          const item = type(i.out);
+          if (
+            !owner ||
+            sumListOwner(type(i.args[0])) !== owner ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            item.variant?.owner !== owner ||
+            item.variant.args.length ||
+            item.shape.length ||
+            item.mayMiss
+          )
+            fail('invalid sum list element');
+          return;
+        }
         if (i.op === 'variants.append') {
           const source = type(i.args[0]);
           const item = type(i.args[1]);

@@ -11,7 +11,7 @@ import type {
   ObjectInterface,
   StringInterface,
 } from '../../global-types.js';
-import { variantListPlans } from './lower-variants.js';
+import { variantListPlans, variantType } from './lower-variants.js';
 import { recordKey } from '../../scoped-registry.js';
 import {
   isDictionary,
@@ -387,6 +387,7 @@ export function objectLowering(
   };
 
   const characters = (f: Expression) => listField(f, 'characterList');
+  const stringList = (f: Expression) => listField(f, 'stringList');
   const boxedList = (f: Expression, recordsOnly = false) => {
     const v = javascript && isSymbol(f) ? cx.bound(f.symbol) : undefined;
     if (
@@ -412,6 +413,47 @@ export function objectLowering(
     const xs = listField(x, 'boxedList', 'snapshot');
     if (xs === undefined || type(xs).proven !== 'integer') return xs;
     return lists.over(x, integerItems(x, xs), '', (item) => item, false, x);
+  };
+  // Project a private list into an ordinary record field. Capture the
+  // reference once, before evaluating the next constructor argument.
+  let readsVariants = false;
+  const recordList = (
+    x: Expression,
+    d: Type,
+    lists: ReturnType<typeof listLowering>
+  ): V | undefined => {
+    if (!isFunction(x, 'Field')) return undefined;
+    const dest = privateList(d);
+    if (!dest) return undefined;
+    const strings = dest.lane === 'stringList';
+    const sum = dest.proven;
+    if (!strings && sum !== 'integer' && !sumReference(sum)) return undefined;
+    const xs = listField(x, strings ? 'stringList' : 'boxedList');
+    if (xs === undefined) return undefined;
+    const source = type(xs).proven;
+    if (sum === 'integer' && source === 'integer')
+      return lists.over(x, integerItems(x, xs), '', (item) => item, false, x);
+    let at: (k: V) => V;
+    if (strings) {
+      at = (k) => b.op('strings.element', [xs, k], scalarType('string'));
+    } else {
+      if (
+        !sumReference(sum) ||
+        !sumReference(source) ||
+        recordKey(source) !== recordKey(sum)
+      )
+        decline(x, 'a list outside the declared field type');
+      readsVariants = true;
+      const owner = b.constant(recordKey(sum), 'string');
+      const t = variantType(cx.root.engine, sum)!;
+      at = (k) => b.op('variants.element', [xs, k, owner], t);
+    }
+    const length = b.op(
+      strings ? 'strings.length' : 'obj.length',
+      [xs],
+      scalarType('integer')
+    );
+    return lists.over(x, { length, at }, '', (item) => item, false, x);
   };
   const recordSource = (x: Expression) => {
     const xs = boxedList(x, true);
@@ -832,6 +874,10 @@ export function objectLowering(
   ): void => {
     if (!usesObjectLists && !arrays.objects.length && !arrays.objectRefs.length)
       return;
+    // Only fresh objects start with empty sum lists. Every element then
+    // has a layout from one of this program's append sites.
+    if (readsVariants && (!closed || arrays.objectRefs.length))
+      decline(cx.root, 'a sum list projection with external inputs');
     arrays.variantLists.push(...variantListPlans(cx, sums, p.types, closed));
     const object = (v: V) =>
       type(v).lane === 'object' ||
@@ -913,9 +959,11 @@ export function objectLowering(
     ref,
     read,
     characters,
+    stringList,
     boxedList,
     integerSource,
     snapshot,
+    recordList,
     recordSource,
     lookup,
     join,

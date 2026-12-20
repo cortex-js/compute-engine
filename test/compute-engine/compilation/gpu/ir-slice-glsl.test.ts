@@ -72,7 +72,7 @@ describe('IR slice: GLSL text', () => {
       'obj.emptyList', 'obj.emptyStrings', 'obj.emptyDictionary', 'obj.singleton',
       'obj.present', 'obj.take',
       'obj.append', 'records.element', 'records.append',
-      'variants.append',
+      'strings.length', 'strings.element', 'variants.element', 'variants.append',
       'integers.at', 'integers.box', 'integers.append', 'obj.store.boxedList',
       'obj.child', 'obj.store.child',
       'obj.boxedList', 'obj.at', 'obj.length', 'obj.absent',

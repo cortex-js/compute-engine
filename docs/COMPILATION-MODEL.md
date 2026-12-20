@@ -6882,7 +6882,16 @@ constructor of that sum built in the program. Unused alternatives impose
 no payload requirements. A constructor can be fieldless or carry
 integers, reals, booleans, strings or flat integer lists. A nested sum
 payload such as `branch(leaf(1), leaf(2))` declines. Indexing the list
-of sums and returning it to the host still decline.
+of sums and returning it directly still decline.
+
+A named tuple constructor can copy a field of an object into an unsized
+list field of the same type for integers, strings and non-generic declared
+sums. Each argument captures its list before the next argument runs.
+For sums the program must also have no external object references, entry
+parameters or host calls. This makes every element traceable to an append
+with a known constructor layout. Monkey uses
+`bytecode(c.scopes[1].ins, c.consts, c.errors)` to return all three lists
+from a fresh compiler.
 
 For an unsized `list<integer>` field, JavaScript accepts a replacement in
 statement position from another such field or from an expression that
@@ -6951,7 +6960,9 @@ type. The compiler uses the declaration even for an empty table.
 A statement can append one string to a `list<string>` field of a direct
 argument with `t.errors = [...t.errors, msg]`. It reads the list before
 evaluating the message. The interpreter's snapshot budget applies to
-the join. Returning the list or using it as a general list still declines.
+the join. `Length` counts the strings in the current field. A named tuple
+can capture the field as described above. Returning the field directly
+still declines.
 
 Both a string append and a dictionary update accept a string field bound
 by a constructor pattern or a scalar interpolation such as

@@ -467,6 +467,9 @@ export const JS: Syntax = deepFreeze({
     'obj.append': '_SYS.arrays.appendObject($0, $1)',
     'records.element': '_SYS.arrays.recordElement($0, $1, $2)',
     'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
+    'strings.length': 'Number($0.count)',
+    'strings.element': '_SYS.arrays.stringElement($0, $1)',
+    'variants.element': '_SYS.arrays.variantElement($0, $1, $2)',
     'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
@@ -1685,7 +1688,13 @@ export function runtimeOf(
           const item = boxRecord(owner, value);
           return appendList(xs, ce.function('List', [item]));
         },
-        appendVariant: variantAppender(ce, arrays.variantLists, appendList),
+        ...variantLists(ce, arrays.variantLists, appendList),
+        stringElement(xs: Expression, k: number) {
+          const x = xs.at(k + 1);
+          if (!x || isMissingValue(x)) return undefined;
+          if (!isString(x)) throw new TypeError('Expected a string.');
+          return x.string;
+        },
         appendString(xs: Expression, item: string) {
           if (typeof item !== 'string')
             throw new TypeError('Expected a string.');
@@ -2357,18 +2366,42 @@ function applyConstructor(
 
 /** Restore the constructor in its declaring scope. Tagged and erased
  *  representations use the same layout as the JavaScript printer. */
-function variantAppender(
+function variantLists(
   ce: ComputeEngine,
   plans: ArrayUse['variantLists'],
   append: (xs: Expression, extra: Expression) => Expression
 ) {
   type Boxer = (item: unknown) => Expression;
+  const readers = new Map<string, (x: Expression) => unknown>();
   const families = new Map<string, Map<string, Boxer>>();
   for (const { owner, constructors } of plans ?? []) {
     const cases = new Map<string, Boxer>();
     families.set(owner, cases);
     for (const { record, layout, key } of constructors) {
       const pinned = { record, scope: liveRecordScope(record) };
+      readers.set(recordKey(record), (x) => {
+        if (!isFunction(x) || x.nops !== layout.operands.length)
+          throw new TypeError('Invalid variant payload');
+        if (layout.kind === 'nothing') return null;
+        const values = x.ops.map((v, k) => {
+          if (layout.operands[k].shape.length)
+            return Array.from(
+              { length: Number(v.count) },
+              (_, i) => v.at(i + 1)!.re
+            );
+          if (isNumber(v)) return v.re;
+          if (isString(v)) return v.string;
+          if (isSymbol(v, 'True')) return true;
+          if (isSymbol(v, 'False')) return false;
+          throw new TypeError('Invalid variant payload');
+        });
+        if (layout.kind === 'value') return values[0];
+        if (layout.kind === 'tuple') return values;
+        return {
+          _tag: key,
+          ...Object.fromEntries(layout.keys.map((name, k) => [name, values[k]])),
+        };
+      });
       cases.set(key, (x) => {
         const ops = layout.operands.map((t, k) => {
           const field = layout.kind === 'tagged' ? layout.keys[k] : k;
@@ -2386,7 +2419,7 @@ function variantAppender(
       });
     }
   }
-  return (xs: Expression, item: unknown, owner: string) => {
+  const appendVariant = (xs: Expression, item: unknown, owner: string) => {
     let key: string;
     if (item === null) key = 'null';
     else if (Array.isArray(item) || ArrayBuffer.isView(item)) key = 'array';
@@ -2398,6 +2431,23 @@ function variantAppender(
     const value = box(item);
     if (!value.isValid) throw new TypeError('Invalid variant payload');
     return append(xs, ce.function('List', [value]));
+  };
+  return {
+    appendVariant,
+    variantElement(xs: Expression, k: number, owner: string) {
+      const x = xs.at(k + 1);
+      const ref = x?.type.type;
+      if (
+        x &&
+        typeof ref === 'object' &&
+        ref.kind === 'reference' &&
+        ref._sumOf === owner
+      ) {
+        const read = readers.get(recordKey(ref));
+        if (read) return read(x);
+      }
+      throw new TypeError('Expected a constructor of ' + keyName(owner));
+    },
   };
 }
 

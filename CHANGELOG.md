@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can return Epsil object fields in a named tuple.**
+  Monkey can compile a parsed tree and return its instructions, constants
+  and errors together. Each list captures the contents at the field read.
+
 - **JavaScript can grow declared lists of Epsil sum values and named tuples.**
   An empty list can collect different constructors of one non-generic sum in a
   loop. Named tuples can have string and integer fields with at least one

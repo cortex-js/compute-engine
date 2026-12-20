@@ -5131,6 +5131,9 @@ function lowerOnce(
     const xs = e.nops === 1 ? objects.characters(e.op1) : undefined;
     if (xs !== undefined)
       return b.op('chars.length', [xs], scalarType('integer'));
+    const strings = e.nops === 1 ? objects.stringList(e.op1) : undefined;
+    if (strings !== undefined)
+      return b.op('strings.length', [strings], scalarType('integer'));
     // The count of the cells of an array.
     const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
     if (array !== undefined) return arrays.length(e, array);
@@ -12228,7 +12231,8 @@ function lowerOnce(
     cx,
     javascript,
     options.glsl === true && cx.wide !== 'complex',
-    recordsHeld
+    recordsHeld,
+    (op, d): V | undefined => objects.recordList(op, d, lists)
   );
   const { integral, numericDerivative, elementLeaves } = calculusLowering(
     cx,

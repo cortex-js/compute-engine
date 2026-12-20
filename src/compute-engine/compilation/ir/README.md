@@ -642,6 +642,14 @@ constructors. The JavaScript runtime selects a pinned constructor by tag or
 erased representation and boxes its fields before `obj.store.boxedList`.
 Existing list elements stay boxed.
 
+When a named tuple constructor takes a matching list field, lowering
+captures the private list once and builds an ordinary vector. It uses
+`integers.at` for integers and the zero-based `strings.element` and
+`variants.element` for strings and sums. The last operation requires a
+closed program without external object references. The reader uses the
+scoped constructor key and the same layout as the append to recover
+tagged values, erased scalars, nulls and tuples.
+
 For a real vector or matrix of fixed dimensions on a direct operand, the layout
 carries the declared shape. Both `obj.list` and `obj.store.list` are effectful.
 The former snapshots the boxed list into a numeric list and the latter boxes a
