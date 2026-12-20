@@ -5,6 +5,10 @@ type erasure, one executable and explicit runtime services. The API, linking
 rules and rollout below are proposals. Existing entry points keep their
 contracts while we test the design.
 
+The [Phase A review](2026-12-20-epsil-program-ir.md) compares the private
+adapter with direct block compilation and proposes the boundary between
+program state and optimized computation.
+
 ## What would justify this work?
 
 A host should be able to prepare a program once, inspect its dependencies
