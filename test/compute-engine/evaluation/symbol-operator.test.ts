@@ -105,7 +105,9 @@ describe('CE-3501: Symbol with a name that the program computes', () => {
   test('a symbol whose value is not a string gives its own name', () => {
     const ce = new ComputeEngine();
     ce.declare('n', { type: 'integer', value: 5 });
-    expect(ce.expr(['Symbol', 'n']).evaluate().json).toBe('n');
+    // The name is `n`, and the value of the call is the value of `n`
+    // (CE-3669).
+    expect(ce.expr(['Symbol', 'n']).evaluate().json).toBe(5);
     expect(ce.expr(['Symbol', 'u']).evaluate().json).toBe('u');
     // Reading the value of `u` does not declare it.
     expect(ce.lookupDefinition('u')).toBeUndefined();
@@ -158,7 +160,8 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
 
   test('a name that reads the index of a qualified binder is not computed in the caller', () => {
     // The terms are `x1` and `x2`: with `k` read in the caller, the sum
-    // would be `2xk`, and its derivative 2.
+    // would be `2xk`, and its derivative 2. The sum is written out
+    // (CE-3667): `x1 + x2` does not hold `xk`.
     expect(run('D(std::sum(symbol("x{k}"), k in 1..2), xk)')).toBe('0');
   });
 
@@ -207,5 +210,321 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
       'D(symbol("x", 1.5)^2, x)'
     );
     expect(JSON.stringify(value.json)).toContain('incompatible-type');
+  });
+});
+
+// The evaluation of a `Symbol` call that computes its name gives the value of
+// the symbol, as the name written out does. A formula operator reads the call
+// by its name: the value of the symbol does not apply in the formula.
+describe('CE-3669: the value of a symbol whose name the program computes', () => {
+  test('the witnesses', () => {
+    expect(run('let x = 5\nlet nm = "x"\nsymbol(nm) + 1')).toBe('6');
+    const { diagnostics, value } = executeEpsil(
+      new ComputeEngine(),
+      'let x1 = 3\n[symbol("x{k}") + 1 for k in 1..2]'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.json).toEqual(['List', 4, ['Add', 'x2', 1]]);
+  });
+
+  test.each([
+    ['symbol(nm)', '5'],
+    ['symbol(nm)^2', '25'],
+    ['std::symbol(nm) + 1', '6'],
+    ['f(nm: string) = symbol(nm) * 2\nf("x")', '10'],
+  ])('with `x = 5` and `nm = "x"`, %s is %s', (source, expected) => {
+    expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(expected);
+  });
+
+  test('a numeric approximation of the value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.declare('x', { type: 'real', value: ce.expr(['Rational', 1, 3]) });
+    expect(ce.expr(['Symbol', 'nm']).evaluate().json).toEqual([
+      'Rational',
+      1,
+      3,
+    ]);
+    expect(ce.expr(['Symbol', 'nm']).N().re).toBeCloseTo(1 / 3, 15);
+  });
+
+  test('the value of a symbol that is assigned later', () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    const sum = ce.expr(['Add', ['Symbol', 'nm'], 1]);
+    expect(sum.evaluate().json).toEqual(['Add', 'x', 1]);
+    ce.assign('x', 4);
+    expect(sum.evaluate().json).toBe(5);
+  });
+
+  // The value of `x` does not apply in the formula: the derivative would be
+  // 0 and the integral 25.
+  test.each([
+    ['D(symbol(nm)^2, x)', '2x'],
+    ['D(std::symbol(nm)^2, x)', '2x'],
+    ['D(symbol(nm)^2, symbol(nm))', '2x'],
+    ['D(symbol(nm)^2 + 3 * symbol(nm), x)', '2x + 3'],
+    ['jacobianMatrix([symbol(nm)^2, y], [x, y])', '[[2x,0],[0,1]]'],
+    ['integrate(symbol(nm)^2, (x, 0, 1))', '1/3'],
+    ['integrate(symbol(nm)^2, (symbol(nm), 0, 1))', '1/3'],
+    ['limit(symbol(nm) + 1, x, 2)', '3'],
+    ['limit(symbol(nm) + 1, symbol(nm), 2)', '3'],
+    ['solve(symbol(nm)^2 = 4, x)', '[2,-2]'],
+    ['solve(symbol(nm)^2 = 4, [symbol(nm)])', '[2,-2]'],
+    ['series(exp(symbol(nm)), x, 0, 2)', '1 + x + 1/2 * x^2 + BigO(x^3)'],
+    ['D(sum(symbol(nm)^k, k in 1..2), x)', '2x + 1'],
+    ['f(nm: string) = D(symbol(nm)^2, x)\nf("x")', '2x'],
+  ])('with `x = 5` and `nm = "x"`, %s is %s', (source, expected) => {
+    expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(expected);
+  });
+
+  test('the asynchronous evaluation of a formula reads the name', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', 5);
+    const derivative = ce.expr(['D', ['Power', ['Symbol', 'nm'], 2], 'x']);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'x']);
+    expect((await derivative.evaluateAsync()).json).toEqual([
+      'Multiply',
+      2,
+      'x',
+    ]);
+  });
+
+  // The request has the form `Evaluate(Symbol(nm))`, which a copy keeps: an
+  // escape that the program writes is the same request.
+  test('an `evaluate` written in the formula gives the name', () => {
+    expect(run('let x = 5\nlet nm = "x"\nD(evaluate(symbol(nm))^2, x)')).toBe(
+      '2x'
+    );
+    expect(
+      run('let x = 5\nlet nm = "x"\nD(symbol(nm)^2, evaluate(symbol(nm)))')
+    ).toBe('2x');
+  });
+
+  test('a copy of the formula reads the name', () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', 5);
+    const derivative = ce.expr([
+      'D',
+      ['Multiply', 'a', ['Power', ['Symbol', 'nm'], 2]],
+      'x',
+    ]);
+    const expected = ['Multiply', 2, 'a', 'x'];
+    expect(derivative.evaluate().json).toEqual(expected);
+    expect(derivative.structural.evaluate().json).toEqual(expected);
+    expect(ce.box(derivative.json).evaluate().json).toEqual(expected);
+    expect(derivative.subs({ a: 3 }).evaluate().json).toEqual([
+      'Multiply',
+      6,
+      'x',
+    ]);
+    const solve = ce.expr([
+      'Solve',
+      ['Equal', ['Multiply', 'a', ['Power', ['Symbol', 'nm'], 2]], 4],
+      'x',
+    ]);
+    expect(solve.subs({ a: 1 }).evaluate().json).toEqual(['List', 2, -2]);
+  });
+
+  test('a call that was the formula of a derivative gives its value in a quotation', () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', 5);
+    const call = ce.expr(['Symbol', 'nm']);
+    expect(ce.expr(['D', ['Power', call, 2], 'x']).evaluate().json).toEqual([
+      'Multiply',
+      2,
+      'x',
+    ]);
+    expect(ce.expr(['Hold', ['Evaluate', call]]).evaluate().json).toEqual([
+      'Hold',
+      5,
+    ]);
+  });
+
+  test('a coefficient of the formula stays a symbol', () => {
+    expect(
+      run('let a = 3\nlet nm = "a"\nD(evaluate(symbol(nm)) * x^2, x)')
+    ).toBe('2a * x');
+  });
+
+  test.each([
+    ['let x = 5\nlet nm = "x"\nsolve(x^2 = 4, ...[symbol(nm)])', '[2,-2]'],
+    ['let x = 5\nlet nm = "x"\nsolve(x^2 = 4, [...[symbol(nm)]])', '[2,-2]'],
+    [
+      'let x = 5\nlet nm = "x"\njacobianMatrix([x^2], ...[symbol(nm)])',
+      '[[2x]]',
+    ],
+  ])(
+    'a spread list of variables holds the symbols: %s is %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
+  test('a spread list of variables computed by a comprehension', () => {
+    // The value 3 of `x1` does not apply: `x1` is an unknown.
+    expect(
+      run(
+        'let x1 = 3\nsolve([x1 + x2 = 7, x1 - x2 = 1], ...[symbol("x{k}") for k in 1..2])'
+      )
+    ).toBe('[(4, 3)]');
+  });
+
+  test('the asynchronous evaluation of the call gives the value', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', 5);
+    const sum = ce.expr(['Add', ['Symbol', 'nm'], 1]);
+    expect((await sum.evaluateAsync()).json).toBe(6);
+  });
+
+  test('a list that holds the call reads the value at each evaluation', () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('r'));
+    ce.declare('r', {
+      type: 'real',
+      value: ce.expr(['Random'], { form: 'raw' }),
+    });
+    const list = ce.expr(['List', ['Symbol', 'nm']]);
+    const draws = new Set(
+      [1, 2, 3, 4].map((_) => JSON.stringify(list.evaluate().json))
+    );
+    expect(draws.size).toBeGreaterThan(1);
+  });
+
+  test('a name that reads an index of a sum that is written out', () => {
+    expect(run('let x1 = 5\nD(sum(symbol("x{k}")^2, k in 1..3), x1)')).toBe(
+      '2 * "x1"'
+    );
+  });
+});
+
+// A formula operator stays unevaluated while its formula holds a `Symbol`
+// call that computes its name: its rules would read the call as a constant.
+describe('CE-3671: a formula that gets a variable from a computed name', () => {
+  /** The operator of the value of `source`, which has no diagnostic. */
+  const operatorOf = (source: string): string => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value.operator;
+  };
+
+  test.each([
+    // The name comes through a function of the program.
+    ['v(k) = symbol("x{k}")\nD(v(1)^2 + v(2), x1)', 'D'],
+    ['v(k) = symbol("x{k}")\nintegrate(v(1)^2, (x1, 0, 1))', 'Integrate'],
+    ['v(k) = symbol("x{k}")\nlimit(v(1) + 1, x1, 2)', 'Limit'],
+    ['v(k) = symbol("x{k}")\nsolve(v(1)^2 = 4, x1)', 'Solve'],
+    // The call is in a block.
+    [
+      'let nm = "x"\nD(if a > 0 { symbol(nm)^2 } else { symbol(nm)^3 }, x)',
+      'D',
+    ],
+    ['let nm = "x"\nD(do { symbol(nm)^2 }, x)', 'D'],
+    ['let nm = "x"\nintegrate(do { symbol(nm)^2 }, (x, 0, 1))', 'Integrate'],
+    ['let nm = "x"\nseries(do { exp(symbol(nm)) }, x, 0, 2)', 'Series'],
+    [
+      'let nm = "x"\njacobianMatrix([do { symbol(nm)^2 }], [x])',
+      'JacobianMatrix',
+    ],
+    // An operator that binds an index by name, and `Residue`.
+    ['let k = 1\nlimit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)', 'Limit'],
+    ['let nm = "z"\nresidue(1 / symbol(nm), z, 0)', 'Residue'],
+    // A name that reads the index of a sum whose bounds are not integer
+    // literals, or that has more terms than are written out (CE-3667).
+    ['let n = 3\nD(sum(symbol("x{k}")^2, k in 1..n), x1)', 'D'],
+    ['D(sum(symbol("x{k}")^2, k in 1..1001), x1)', 'D'],
+    // Nested sums share the limit of 1000 terms.
+    ['D(sum(sum(symbol("x{k}{j}"), k in 1..200), j in 1..200), x11)', 'D'],
+    // The index is the first part of the name, which gives its own name.
+    ['D(sum(symbol(k, "x")^2, k in 1..2), kx)', 'D'],
+    // The operator form of the derivative, and the numeric operators.
+    ['v(k) = symbol("x{k}")\ng(x1) = v(1)^2\nDerivative(g)(3)', 'Apply'],
+    ['let nm = "x"\nDerivative((x) => symbol(nm)^2)(3)', 'Apply'],
+    ['v(k) = symbol("x{k}")\nNIntegrate((x1) => v(1)^2, 0, 1)', 'NIntegrate'],
+    ['v(k) = symbol("x{k}")\nNLimit((x1) => v(1) + 1, 2)', 'NLimit'],
+  ])('%s stays unevaluated', (source, operator) => {
+    expect(operatorOf(source)).toBe(operator);
+  });
+
+  test('the asynchronous evaluation stays unevaluated too', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    const derivative = ce.expr([
+      'D',
+      ['Block', ['Power', ['Symbol', 'nm'], 2]],
+      'x',
+    ]);
+    expect(derivative.evaluate().operator).toBe('D');
+    expect((await derivative.evaluateAsync()).operator).toBe('D');
+  });
+
+  test('a derivative of order 0 is the function', () => {
+    expect(run('v(k) = symbol("x{k}")\nDerivative(v, 0)(1)')).toBe('"x1"');
+  });
+
+  test('the value of an unknown is not read', () => {
+    // `x` holds a formula with a computed name, but the unknown `x` of the
+    // equation is not that value.
+    const ce = new ComputeEngine();
+    ce.assign('nm', ce.string('x'));
+    ce.assign('x', ce.expr(['Hold', ['Symbol', 'nm']]).op1);
+    expect(
+      ce.expr(['Solve', ['Equal', ['Subtract', 'x', 2], 0], 'x']).evaluate()
+        .json
+    ).toEqual(['List', 2]);
+  });
+
+  test('the workaround: compute the formula first', () => {
+    expect(run('v(k) = symbol("x{k}")\nD(evaluate(v(1)^2 + v(2)), x1)')).toBe(
+      '2 * "x1"'
+    );
+  });
+});
+
+// A sum or a product with integer literal bounds whose body computes a name
+// is written out before the formula operator binds its variable: each name
+// is then known, and the formula reads it as a variable.
+describe('CE-3667: a sum of variables whose names the program computes', () => {
+  test('the witnesses', () => {
+    expect(run('D(sum(symbol("x{k}")^2, k in 1..3), x1)')).toBe('2 * "x1"');
+    expect(run('let nm = "x"\nD(std::sum(symbol(nm)^k, k in 1..2), x)')).toBe(
+      '2x + 1'
+    );
+  });
+
+  test.each([
+    ['integrate(sum(symbol("x{k}"), k in 1..2), (x1, 0, 1))', '"x2" + 1/2'],
+    ['limit(sum(symbol("x{k}"), k in 1..2), x1, 3)', '"x2" + 3'],
+    ['solve(sum(symbol("x{k}"), k in 1..2) = 3, x1)', '[3 - "x2"]'],
+    ['D(product(symbol("x{k}"), k in 1..2), x1)', '"x2"'],
+    ['D(std::sum(symbol("x{k}")^2, k in 1..3), x2)', '2 * "x2"'],
+    ['D(sum(symbol("x{k}") * k, k in 1..3), x3)', '3'],
+    ['D(sum(std::symbol("x{k}")^2, k in 1..3), x1)', '2 * "x1"'],
+    ['D(sum(sum(symbol("x{k}{j}"), k in 1..2), j in 1..3), x11)', '1'],
+    // Two indices, and an inner sum that binds the index of the outer one.
+    ['D(sum(symbol("x{k}")^2, k in 1..2, j in 1..3), x1)', '6 * "x1"'],
+    ['D(sum(sum(symbol("x{k}"), k in 1..2), k in 1..2), x1)', '2'],
+    // The variable of the derivative is not the value of the caller.
+    ['let x1 = 5\nD(sum(symbol("x{k}")^2, k in 1..3), x1)', '2 * "x1"'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a sum written in MathJSON with `Limits`', () => {
+    const ce = new ComputeEngine();
+    const derivative = ce.expr([
+      'D',
+      [
+        'Sum',
+        ['Power', ['Symbol', ['String', "'x'", 'k']], 2],
+        ['Limits', 'k', 1, 3],
+      ],
+      'x1',
+    ]);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'x1']);
   });
 });

@@ -168,6 +168,7 @@ import {
   pushDistinct,
   nanPoint,
   pointArity,
+  hasNoPositionsByValue,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -397,6 +398,7 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
+  collectionKindUnknown,
   hasConstantTimeCount,
   hasListingEffect,
   holdsAsyncOnlyOperator,
@@ -1243,6 +1245,9 @@ function canEnumerateCollectionOperands(expr: Expression): boolean | undefined {
 const AT_SIGNATURE = parseType(
   '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown'
 );
+
+// The bases that `At` reads (the `value` parameter of `AT_SIGNATURE`).
+const AT_BASE_TYPE = parseType('dictionary | indexed_collection | tuple');
 
 // A selector at a later dimension cannot make a set indexable.
 const AT_SELECTION_SIGNATURE = parseType(
@@ -2167,26 +2172,11 @@ function unindexedCollectionOperandError(
 }
 
 /**
- * Whether the operand `x` of a call is a collection without positions: a set
- * or a dictionary, written or held by a symbol of a wider declared type
- * (`collection<integer>`, `unknown`).
- *
- * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
- * as the list `L` and an indexed collection) is not such an operand. Its
- * value is a list when it is present.
- */
-function isUnindexedCollectionValue(x: Expression): boolean {
-  if (!x.isCollection || x.isIndexedCollection) return false;
-  const value = isSymbol(x) ? (x.value ?? x) : x;
-  return provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE);
-}
-
-/**
  * Whether the source of the unevaluated call `expr` (its first operand) is a
- * collection without positions (`isUnindexedCollectionValue`).
+ * collection without positions (`hasNoPositionsByValue()`).
  */
 function hasUnindexedSource(expr: Expression): boolean {
-  return isFunction(expr) && isUnindexedCollectionValue(expr.op1);
+  return isFunction(expr) && hasNoPositionsByValue(expr.op1);
 }
 
 /**
@@ -2204,11 +2194,11 @@ function elementCountOfIndexedSource(expr: Expression): number | undefined {
 
 /**
  * Whether one of the operands of the unevaluated call `expr` is a collection
- * without positions (`isUnindexedCollectionValue`). For `Zip`, whose every
+ * without positions (`hasNoPositionsByValue()`). For `Zip`, whose every
  * operand is a source read by position.
  */
 function hasUnindexedOperand(expr: Expression): boolean {
-  return isFunction(expr) && expr.ops.some(isUnindexedCollectionValue);
+  return isFunction(expr) && expr.ops.some((x) => hasNoPositionsByValue(x));
 }
 
 /**
@@ -12624,7 +12614,7 @@ function componentAt(
     // would read as "that position is empty".
     if (!xs.isIndexedCollection) {
       // A view such as Map(f, x) has no positions yet when x is unresolved.
-      if (!isUnindexedCollectionValue(xs)) return undefined;
+      if (!hasNoPositionsByValue(xs)) return undefined;
       return refusedOperandError(
         ce,
         operator,
@@ -14911,9 +14901,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // compare.ts can evaluate both sides and re-consult. A lazy view over
       // a source declared `collection` (`Filter(d, p)`, typed
       // `collection<integer>`) is a set when the source holds a set
-      // (`producesSet()`). Another value is definitively unequal.
+      // (`producesSet()`), and it can become one when the source holds no
+      // value yet (`collectionKindUnknown()`). An invalid value (an `Error`,
+      // such as the read of an Epsil variable that has no value) declines, so
+      // that the comparison gives the error, as it does with a number or a
+      // list. A list that holds an error cell is not a set whatever the cell
+      // holds, so `Set(6) == [d]` stays `False` (`failedCellEquality()`,
+      // `relational-operator.ts`). Another value is definitively unequal.
       if (a.operator !== b.operator)
-        return b.type.matches('set<any>') || producesSet(b) ? undefined : false;
+        return !b.isValid ||
+          b.type.matches('set<any>') ||
+          producesSet(b) ||
+          collectionKindUnknown(b)
+          ? undefined
+          : false;
       if (!isFunction(a) || !isFunction(b)) return false;
       // Two sets with different trees are two values only when each element
       // is a number or a string literal. A progression with an ellipsis is
@@ -21245,6 +21246,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             index += 1;
             continue;
           }
+
+          // A `Map` or a `Filter` over a collection without positions has none
+          // either (`hasNoPositionsByValue()`), and its type (`collection<…>`)
+          // does not show it, so the boxing did not refuse it as it refuses a
+          // set. A read by position (an index, a gather, a mask, at any step
+          // of a chain) is the error that a set gives: with `c` holding
+          // `Set(3, 1, 5)`, `At(Map(x ↦ x, c), 1)` was `1`, an element of an
+          // order the user did not choose. An absent or infinite index and a
+          // filter selector were handled above: they read no position.
+          if (
+            key === undefined &&
+            isFunction(expr) &&
+            hasNoPositionsByValue(expr)
+          )
+            return ce.typeError(AT_BASE_TYPE, expr.type, expr);
 
           // A negative index, a boolean mask and a gather with a negative entry
           // need the count of the collection. A finite indexed collection with
@@ -30495,8 +30511,9 @@ function mergeAdjacentListLiterals(
  * The `List` literal a `Join` of `List` literals stands for, or `undefined`
  * when the fold does not apply: some operand is not a `List` literal (a
  * symbol, a lazy view, a tuple, a set, a string), or the folded list would
- * exceed the engine's collection size cap (`ce.maxCollectionSize`), in which
- * case the lazy `Join` view is kept — a view costs nothing per element.
+ * exceed the cap of `joinedListCap()` (the engine's collection size cap,
+ * `ce.maxCollectionSize`, plus the longest `List` operand), in which case
+ * the lazy `Join` view is kept — a view costs nothing per element.
  *
  * The elements are the operands' elements, shared, in order. Only the
  * `List` head is inspected: a `List` literal is list-kind whatever its
@@ -30536,16 +30553,67 @@ function foldLiteralListJoin(
   // One `List` operand: the join IS that list, and nothing is copied, so the
   // size cap (which bounds the COPY) does not apply.
   if (ops.length === 1 && isFunction(ops[0], 'List')) return ops[0];
-  if (total > ce.maxCollectionSize) return undefined;
+  if (total > joinedListCap(ce, ops)) return undefined;
   const elements: Expression[] = [];
-  for (const op of ops) if (isLiteral(op)) elements.push(...op.ops);
+  // One element at a time: the cap admits a long operand, and a spread into
+  // `push()` passes each element as an argument, past the limit of the host.
+  for (const op of ops)
+    if (isLiteral(op)) for (const x of op.ops) elements.push(x);
   return ce._fn('List', elements);
+}
+
+/**
+ * The most elements that a join of the operands `ops` makes into a list:
+ * `ce.maxCollectionSize`, plus the elements of the longest operand that is a
+ * canonical `List` of the library. The elements of that operand are already
+ * in memory, so the list costs one copy of them and at most
+ * `ce.maxCollectionSize` other elements.
+ *
+ * Thus a loop that adds to a list (`out = [...out, v]`, `append(out, v)`)
+ * makes a list at each turn, also past the cap. With a cap on all the
+ * elements, the value of a turn past the cap was a lazy view whose first
+ * operand was the view of the turn before, and each turn read the whole
+ * chain (CE-3633). Only one operand is exempt: `xs = [...xs, ...xs]`
+ * doubles the length at each turn, and stays a view past the cap.
+ */
+function joinedListCap(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): number {
+  return ce.maxCollectionSize + exemptListOperand(ops).length;
+}
+
+/**
+ * The operand that `joinedListCap()` does not count: its index in `ops` and
+ * its number of elements. It is the first of the longest canonical `List`
+ * operands of the library; with none, the index is -1 and the length 0. An
+ * index, not the operand: in `[...xs, ...xs]` the two operands are one
+ * expression, and only one of them is exempt.
+ */
+function exemptListOperand(ops: ReadonlyArray<Expression>): {
+  index: number;
+  length: number;
+} {
+  let index = -1;
+  let length = 0;
+  ops.forEach((op, i) => {
+    if (
+      isFunction(op, 'List') &&
+      op.isCanonical &&
+      hasLibraryListElements(op) &&
+      (index < 0 || op.nops > length)
+    ) {
+      index = i;
+      length = op.nops;
+    }
+  });
+  return { index, length };
 }
 
 /**
  * The `List` literal an `Append` to a `List` literal stands for, or
  * `undefined` when the source is not a `List` literal or the result would
- * exceed the engine's collection size cap. See `foldLiteralListJoin`.
+ * exceed the cap of `joinedListCap()`. See `foldLiteralListJoin`.
  * Every appended value is one element, so the values are placed after the
  * source's elements as they are.
  */
@@ -30556,7 +30624,9 @@ function foldLiteralListAppend(
   const source = ops[0];
   if (ops.length < 2 || !isFunction(source, 'List') || !source.isCanonical)
     return undefined;
-  if (source.nops + ops.length - 1 > ce.maxCollectionSize) return undefined;
+  // Only the source is exempt from the cap: an appended list is one element.
+  if (source.nops + ops.length - 1 > joinedListCap(ce, [source]))
+    return undefined;
   return ce._fn('List', [...source.ops, ...ops.slice(1)]);
 }
 
@@ -30599,11 +30669,15 @@ function foldLiteralListAppend(
  *   does not answer a boolean): the failure is reported when the view is
  *   read, as before;
  *
- * and when the list would hold more than `ce.maxCollectionSize` elements,
- * the same bound as the fold of literal operands in `canonicalJoin`. This
- * bound is one budget for the whole snapshot: it counts the elements of the
- * list and the elements of each listed lazy element, at every depth. A list
- * of 10,000 ranges of 10,000 elements would otherwise hold 10^8 elements.
+ * and when the list would hold more elements than `joinedListCap()` allows
+ * (`ce.maxCollectionSize`, plus the longest `List` operand), the same bound
+ * as the fold of literal operands in `canonicalJoin`. This bound is one
+ * budget for the whole snapshot: it counts the elements of the list and the
+ * elements of each listed lazy element, at every depth. A list of 10,000
+ * ranges of 10,000 elements would otherwise hold 10^8 elements. The
+ * operand that `joinedListCap()` does not count is not charged to the
+ * budget (`exemptListOperand()`), so the budget is `ce.maxCollectionSize`
+ * for the other elements, and a walk that fails also stops there.
  *
  * The count of an operand is read before the walk only when it is cheap
  * (`hasConstantTimeCount`). The sum of these counts (an atomic or a scalar
@@ -30637,6 +30711,10 @@ export function snapshotListJoin(
     const numbers = machineNumberJoin(ce, ops);
     if (numbers !== undefined) return numbers;
   }
+  // The operand that `joinedListCap()` does not count is not charged to the
+  // budget: its elements are copied, and the budget bounds the elements
+  // that the walk lists, also those of a walk that fails.
+  const exempt = exemptListOperand(ops).index;
   const budget: SnapshotBudget = { used: 0, max: ce.maxCollectionSize };
   const elements: Expression[] = [];
   let reserved: number | undefined;
@@ -30652,8 +30730,10 @@ export function snapshotListJoin(
     let upperCount: number | undefined = 0;
     let impure = false;
     const bounds = new Map<Expression, number | undefined>();
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
       if (!op.isValid || mayBeAbsentCollectionOperand(op)) return undefined;
+      // A canonical `List` passes the checks below and runs no callback.
+      if (i === exempt) continue;
       if (isAtomicJoinOperand(op) || isProvablyScalarJoinOperand(op)) {
         knownCount += 1;
         if (upperCount !== undefined) upperCount += 1;
@@ -30694,9 +30774,10 @@ export function snapshotListJoin(
       reserved = upperCount;
       budget.used += reserved;
     }
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
+      const charged = reserved === undefined && i !== exempt;
       if (isAtomicJoinOperand(op) || isProvablyScalarJoinOperand(op)) {
-        if (reserved === undefined) {
+        if (charged) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
         }
@@ -30721,7 +30802,7 @@ export function snapshotListJoin(
           ? op.ops
           : op.each();
       for (const x of source) {
-        if (reserved === undefined) {
+        if (charged) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
         }
@@ -30808,6 +30889,7 @@ function machineNumberJoin(
   let exactInteger = false;
   let floatInteger = false;
   let total = 0;
+  const cap = joinedListCap(ce, ops);
   for (const op of ops) {
     let values: readonly number[];
     let floats: boolean;
@@ -30835,7 +30917,7 @@ function machineNumberJoin(
       }
     if (exactInteger && floatInteger) return undefined;
     total += values.length;
-    if (total > ce.maxCollectionSize) return undefined;
+    if (total > cap) return undefined;
     parts.push(values);
   }
   if (total === 0) return undefined;

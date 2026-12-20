@@ -1194,7 +1194,8 @@ function settlesBelowIntegerHorizon(
 /**
  * True when the oscillation of `f` between neighboring arguments decreases
  * from about 2^18.5 or from about 2^32 to about 2^48 on the side `side` of a
- * limit at ∞, or is at the level of rounding near 2^48.
+ * limit at ∞, decreases steadily across the last three samples, or is at
+ * the level of rounding near 2^48.
  *
  * The oscillation at t is the second difference `f(t) − 2f(t + 1/2) +
  * f(t + 1)`. At each of three samples x, it is computed at t = x, x + 1/2,
@@ -1218,10 +1219,11 @@ function oscillationDecreases(
   deadline?: number | DeadlineFrame
 ): boolean {
   // 1.9^20 is about 2^18.5, 1.9^35 about 2^32.4 and 1.9^52 about 2^48.2.
-  const oscillation = (k: number): { size: number; noise: number } => {
-    let size = 0;
+  const oscillation = (k: number) => {
+    const sizes: number[] = [];
     let noise = Math.max(1e-12 * Math.abs(value), Number.MIN_VALUE);
     for (let j = k; j < k + 3; j++) {
+      let size = 0;
       const x = side * Math.pow(CONFIRMATION_FACTOR, j);
       const y: number[] = [];
       for (let m = 0; m <= 8; m++) {
@@ -1235,16 +1237,20 @@ function oscillationDecreases(
         // A sample with no value gives a NaN size, which fails the test.
         size = Math.max(size, Math.abs(d));
       }
+      sizes.push(size);
       if (Number.isNaN(size)) break;
     }
-    return { size, noise };
+    return { size: Math.max(...sizes), noise, sizes };
   };
   const high = oscillation(50);
   if (high.size <= high.noise) return true;
   if (high.size < 0.9 * oscillation(20).size) return true;
-  // A damped oscillation can grow at first, past the low samples:
-  // `(2 + (-1)^⌊x⌋)·x^0.9/(10⁹ + x)` grows up to about 10¹⁰.
-  return high.size < 0.9 * oscillation(35).size;
+  if (high.size < 0.9 * oscillation(35).size) return true;
+  // The amplitude x^0.9/(10¹¹ + x) peaks at 9·10¹¹, past both earlier
+  // groups. Require a drop at both steps of the last group and the same
+  // 10% drop overall. A missed jump or rounding noise is not evidence.
+  const [a, b, c] = high.sizes;
+  return c > high.noise && c < b && b < a && c < 0.9 * a;
 }
 
 /**

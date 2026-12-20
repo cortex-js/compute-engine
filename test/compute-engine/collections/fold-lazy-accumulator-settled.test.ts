@@ -214,19 +214,26 @@ describe('a fold whose step wraps the accumulator in a lazy view (issue #444)', 
 
   test('an accumulator past the collection size cap keeps its view', () => {
     const engine = new ComputeEngine();
-    engine.maxCollectionSize = 10;
+    engine.maxCollectionSize = 6;
     const r = engine
       .box([
         'Fold',
-        ['Function', ['Join', 'a', ['Range', 1, 6]], 'a', 'k'],
+        [
+          'Function',
+          ['Join', 'a', ['Range', 1, ['Multiply', 4, 'k']]],
+          'a',
+          'k',
+        ],
         ['List'],
         ['Range', 1, 2],
       ])
       .evaluate();
-    // The first step lists six elements; the second would list twelve.
+    // The first step lists four elements. The second would list eight more,
+    // past the cap of six: the cap does not count the elements of the
+    // accumulator, which are already a list (CE-3633).
     expect(r.operator).toBe('Join');
-    expect(r.ops![0].json).toEqual(['List', 1, 2, 3, 4, 5, 6]);
-    expect(engine.function('At', [r, 12]).evaluate().json).toBe(6);
+    expect(r.ops![0].json).toEqual(['List', 1, 2, 3, 4]);
+    expect(engine.function('At', [r, 12]).evaluate().json).toBe(8);
   });
 
   test('a `Range` step result is kept as the compact range', () => {
@@ -245,7 +252,7 @@ describe('a fold whose step wraps the accumulator in a lazy view (issue #444)', 
   test('a step past the cap runs no callback of the new row', () => {
     let ticks = 0;
     const engine = new ComputeEngine();
-    engine.maxCollectionSize = 10;
+    engine.maxCollectionSize = 6;
     engine.declare('Tick', {
       signature: '(number) -> number',
       evaluate: ([x]) => {
@@ -261,7 +268,11 @@ describe('a fold whose step wraps the accumulator in a lazy view (issue #444)', 
           [
             'Join',
             'a',
-            ['Map', ['Function', ['Tick', 'x'], 'x'], ['Range', 1, 6]],
+            [
+              'Map',
+              ['Function', ['Tick', 'x'], 'x'],
+              ['Range', 1, ['Multiply', 4, 'k']],
+            ],
           ],
           'a',
           'k',
@@ -270,19 +281,22 @@ describe('a fold whose step wraps the accumulator in a lazy view (issue #444)', 
         ['Range', 1, 3],
       ])
       .evaluate();
-    // The first step lists six cells. The second and the third would list
-    // twelve and eighteen, past the cap of ten: the cheap counts of the
+    // The first step lists four cells. The second and the third would list
+    // eight and twelve more, past the cap of six (which does not count the
+    // elements of a `List` accumulator, CE-3633): the cheap counts of the
     // operands decide before any walk, so their rows run no callback.
     expect(r.operator).toBe('Join');
-    expect(ticks).toBe(6);
+    expect(ticks).toBe(4);
   });
 
   test('an empty tuple operand counts as one element in the size bound', () => {
     const engine = new ComputeEngine();
     engine.maxCollectionSize = 2;
     // A tuple operand is one element of a join, whatever its own count:
-    // `Join([], (), Map(u ↦ Random(), 1..2))` would hold three elements,
-    // past a cap of two, so the view is kept and the random row never runs.
+    // `Join([5, 6], (), Map(u ↦ Random(), 1..2))` would hold five elements.
+    // The cap does not count the two elements of the longest `List` operand
+    // (CE-3633), so it is 2 + 2 here: the view is kept and the random row
+    // never runs.
     let draws = 0;
     engine.declare('Draw', {
       signature: '(number) -> number',
@@ -305,7 +319,7 @@ describe('a fold whose step wraps the accumulator in a lazy view (issue #444)', 
           'a',
           'k',
         ],
-        ['List'],
+        ['List', 5, 6],
         ['Range', 1, 1],
       ])
       .evaluate();

@@ -107,6 +107,10 @@ import {
   resolvesToSystemBinding,
 } from '../boxed-expression/operand-descriptor.js';
 import { canonicalForm } from '../boxed-expression/canonical.js';
+import {
+  readsNames,
+  symbolOfNameCall,
+} from '../boxed-expression/computed-name.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
@@ -8053,17 +8057,6 @@ function symbolNameOf(ops: ReadonlyArray<Expression>): string {
     .join('');
 }
 
-/**
- * The text that an evaluated operand of `Symbol` adds to the name: the text
- * of a string, the name of a symbol or the digits of an integer of any size.
- * `undefined` for any other value.
- */
-function namePartOf(x: Expression): string | undefined {
-  return (
-    sym(x) ?? (isString(x) ? x.string : undefined) ?? asBigint(x)?.toString()
-  );
-}
-
 export const CORE_LIBRARY: SymbolDefinitions[] = [
   {
     // `Block` is in `core` because a function literal (`Function`, below)
@@ -14261,7 +14254,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Symbol: {
       complexity: 500,
       description:
-        'Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise',
+        'Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise. The value is the value of the new symbol, as for the name written out: with `x = 5` and `nm = "x"`, `Symbol(nm) + 1` is 6. In the formula of `D`, `Integrate`, `Limit`, `Series`, `Solve` or `JacobianMatrix`, the new symbol stays a symbol and its value does not apply, also as a coefficient and inside an `Evaluate` of the formula',
       lazy: true,
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
@@ -14271,7 +14264,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // any type, so `Symbol(nm) + 1` is valid, as `x + 1` is. In the formula
       // of `D`, `Integrate` or `Solve`, such a call is a request that runs
       // in the caller (`requestComputedNames()`), so the formula reads the
-      // symbol as its variable, not as a constant.
+      // symbol as its variable, not as a constant or as its value.
       type: (args, context) => {
         if (args.length === 0)
           return BoxedType.forResult('nothing', context.engine._typeResolver);
@@ -14295,20 +14288,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ops.map((x) => (isSymbol(x) ? x : x.canonical))
         );
       },
-      evaluate: (ops, { engine: ce }) => {
+      evaluate: (ops, { numericApproximation }) => {
         console.assert(ops.length > 0);
         // This is the route of a name that the program computes: a
         // written-out name is resolved at canonicalization, in the scope
-        // where the call is written. Each operand that is not a symbol is
-        // evaluated (`"x{k}"`, `String(nm)`): its error is the result, and a
-        // value that is not a string, a symbol or an integer is a type error.
-        // A symbol operand gives its value when that value is a string
-        // (`symbol(nm)` with `nm = "x"` is `x`), or an integer after the
-        // first operand (`symbol("x", k)` with `k = 2` is `x2`: a name does
-        // not start with a digit), and its own name otherwise. The symbol
-        // operand is not canonicalized, so reading its value does not
-        // declare it. The result symbol is made in the current context, so
-        // the name is resolved as if dynamically scoped:
+        // where the call is written. The value is the value of the symbol
+        // that the name makes, as for the name written out: with `x = 5`
+        // and `nm = "x"`, `Symbol(nm) + 1` is 6. A formula operator reads
+        // the call by its name (`symbolOfNameCall()`, `formulaParts()`).
+        // The symbol is made in the current context, so the name is
+        // resolved as if dynamically scoped:
         // let x = 5;
         // f := () => x
         // {
@@ -14323,36 +14312,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
-        let result = '';
-        for (const [i, x] of ops.entries()) {
-          const name = sym(x);
-          if (name === undefined) {
-            const value = x.evaluate();
-            if (isFunction(value, 'Error')) return value;
-            const text = namePartOf(value);
-            // Dropping the operand would make another symbol.
-            if (text === undefined)
-              return ce.typeError(
-                { kind: 'union', types: ['string', 'integer'] },
-                value.type,
-                value
-              );
-            result += text;
-            continue;
-          }
-          // The stored value can be another symbol, whose value is the text.
-          const value = ce._getSymbolValue(name)?.evaluate();
-          const text =
-            value === undefined
-              ? undefined
-              : isString(value)
-                ? value.string
-                : i > 0
-                  ? asBigint(value)?.toString()
-                  : undefined;
-          result += text ?? name;
-        }
-        return ce.symbol(result);
+        const symbol = symbolOfNameCall(ops);
+        return isSymbol(symbol) && !readsNames()
+          ? symbol.evaluate({ numericApproximation })
+          : symbol;
+      },
+      // The value of the symbol is awaited, as for the name written out.
+      evaluateAsync: async (ops, options) => {
+        const symbol = symbolOfNameCall(ops);
+        return isSymbol(symbol) && !readsNames()
+          ? symbol.evaluateAsync(awaitedOperandOptions(options))
+          : symbol;
       },
     },
 

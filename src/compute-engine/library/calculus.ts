@@ -60,6 +60,7 @@ import {
   reduceParseHeads,
   reduceHostCalls,
   callsImpureHostOperator,
+  holdsComputedName,
   formulaSymbols,
 } from '../boxed-expression/utils.js';
 import {
@@ -8286,6 +8287,12 @@ volumes
         // `D(f, {x, n})` also uses, the node stays inert.
         if (orders.reduce((sum, n) => sum + n, 0) > MAX_DERIVATIVE_ORDER)
           return undefined;
+        // The rules would read a name that the function computes as a
+        // constant (`holdsComputedName()`). The node stays, on the values of
+        // its operands, so that no order is evaluated again. An order of 0
+        // differentiates nothing: the function is its own value.
+        if (orders.some((n) => n > 0) && holdsComputedName(op))
+          return ce._fn('Derivative', [op, ...orderValues]);
 
         // The number of orders must agree with the number of parameters of
         // the function: the parameters of the function literal that `op` is,
@@ -11814,6 +11821,9 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
+        // A name that the function computes is not known to be its variable
+        // (`holdsComputedName()`).
+        if (holdsComputedName(input)) return undefined;
         const f = numericalCallback(engine, input, 'NIntegrate');
         if (!f) return undefined;
 
@@ -12583,6 +12593,9 @@ volumes
       evaluate: ([f, x, a], { engine, numericApproximation }) => {
         const varName = sym(x);
         if (!varName) return undefined;
+        // A name that the formula computes is not known to be the variable
+        // (`holdsComputedName()`).
+        if (holdsComputedName(f, new Set([varName]))) return undefined;
         const r = residue(f, varName, a, engine);
         if (r === undefined) return undefined;
         return numericApproximation ? r.N() : r;
@@ -12639,6 +12652,9 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
+        // A name that the function computes is not known to be its variable
+        // (`holdsComputedName()`).
+        if (holdsComputedName(f)) return undefined;
         const callback = numericalCallback(engine, f, 'NLimit');
         if (!callback) return undefined;
         return numericLimitValue(engine, callback, x, dir);

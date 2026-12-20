@@ -114,9 +114,29 @@ describe('Solve of two exponentials of a real unknown (CE-3547)', () => {
   });
 
   test('a coefficient that can be 0 gives no answer', () => {
-    // At k = 0 each t is a root.
+    // At k = 0 the equation reduces to 1 = 3.
     expect(roots('e^{-kt/2} = 3e^{-kt/5}')).toBeNull();
   });
+
+  test('a generator in the equation can have zero rate (CE-3685)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('t', 'real');
+    engine.declare('k', 'real');
+    // At k = 0 both equations hold for every t.
+    expect(engine.parse('e^{kt}+e^{-kt}=2').solve('t')).toBeNull();
+    expect(engine.parse('e^{kt}+e^{2kt}=2').solve('t')).toBeNull();
+  });
+
+  test.each(['real<0<..>', 'real<..<0>'])(
+    'the generator has nonzero rate for k of type %s (CE-3685)',
+    (type) => {
+      const engine = new ComputeEngine();
+      engine.declare('t', 'real');
+      engine.declare('k', type);
+      const result = engine.parse('e^{kt}+e^{-kt}=2').solve('t');
+      expect(result?.map((r) => r.toString())).toEqual(['0']);
+    }
+  );
 
   test('an unknown with no type still gets the families of complex roots', () => {
     const ce2 = new ComputeEngine();

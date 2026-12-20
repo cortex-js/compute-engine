@@ -68,7 +68,7 @@ import { engineHasKindValues } from './value-kinds.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { isMergeable } from './effects-of.js';
 import { isSameValue, sameBoundTypeTexts } from './same-value.js';
-import { producesSet } from './listed-element.js';
+import { collectionKindUnknown, producesSet } from './listed-element.js';
 import {
   activationRecordOf,
   functionValueTemplateOf,
@@ -1359,8 +1359,13 @@ function eqImpl(
       // A set never equals a sequence, whatever the elements. The kind is
       // read with `producesSet()`: a lazy view over a source declared
       // `collection` (`Filter(d, p)`, typed `collection<integer>`) is a set
-      // when the source holds a set.
-      if (producesSet(a) !== producesSet(b)) return false;
+      // when the source holds a set. When the source holds no value yet, the
+      // kind is not known (`collectionKindUnknown()`): the source can later
+      // hold a set, so the comparison is undecided.
+      if (producesSet(a) !== producesSet(b))
+        return collectionKindUnknown(a) || collectionKindUnknown(b)
+          ? undefined
+          : false;
       // A STRING never equals a collection of another kind, whatever the
       // characters. A string is an indexed collection of its grapheme
       // clusters, so without this the element walk below compared `"ab"` with

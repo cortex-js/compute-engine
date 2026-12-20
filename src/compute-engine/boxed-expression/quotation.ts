@@ -1,5 +1,8 @@
 import type { Expression, FunctionInterface } from '../global-types.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  shadowsLibraryNameInOperand,
+} from '../library-shadowing.js';
 import { declaredBinders, flatLimitsSpan } from './binding-sites.js';
 import { isOperatorDef } from './definition-guards.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
@@ -642,6 +645,253 @@ export function hasFormulaRequests(
   return false;
 }
 
+/** The lazy library operators that bind no name: `requestComputedNames()`
+ * goes into their operands. */
+const BINDS_NO_NAME: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'List',
+  'Set',
+  'Matrix',
+  'Delimiter',
+  'InvisibleOperator',
+  'Sequence',
+  'If',
+  'Which',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'And',
+  'Or',
+  'Not',
+]);
+
+/**
+ * Whether `x` is a `Symbol` call that computes its name, also when it is
+ * qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`). A call whose
+ * name is written out with strings and integers is the symbol itself (the
+ * canonical form of `Symbol`), and is not one.
+ */
+export function isComputedNameCall(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  const qualified =
+    x.operator === 'Apply' &&
+    isFunction(x.op1, 'Module') &&
+    x.op1.nops === 1 &&
+    isSymbol(x.op1.op1) &&
+    x.op1.op1.symbol === 'Symbol';
+  if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
+    return false;
+  const parts = qualified ? x.ops.slice(1) : x.ops;
+  return (
+    parts.length > 0 &&
+    !parts.every(
+      (op) => isString(op) || (isNumber(op) && op.isInteger === true)
+    )
+  );
+}
+
+/** The most terms that `expandedFiniteSum()` writes out for the sums of one
+ * formula. */
+const MAX_EXPANDED_TERMS = 1000;
+
+/** The value of `x` when it is an integer literal, written as a number or as
+ * the negation of a number. */
+function integerLiteral(x: Expression): number | undefined {
+  if (isFunction(x, 'Negate') && x.nops === 1 && isLibraryOperator(x)) {
+    const value = integerLiteral(x.op1);
+    return value === undefined ? undefined : -value;
+  }
+  if (!isNumber(x) || x.isInteger !== true) return undefined;
+  const value = x.re;
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** The index and its values for the raw spec `spec` of a `Sum` or a
+ * `Product` with integer literal bounds, written `Element(k, Range(a, b))`
+ * (step 1), `Limits(k, a, b)`, `Tuple(k, a, b)` or `Triple(k, a, b)`.
+ * `undefined` for another spec, for a spec whose operators are not those of
+ * the library, and for an empty range. */
+function literalIndex(
+  spec: Expression
+): { name: string; from: number; to: number } | undefined {
+  if (!isFunction(spec) || !isLibraryOperator(spec)) return undefined;
+  let name: Expression | undefined;
+  let bounds: readonly Expression[] = [];
+  if (spec.operator === 'Element' && spec.nops === 2) {
+    const range = spec.op2;
+    if (
+      !isFunction(range, 'Range') ||
+      !isLibraryOperator(range) ||
+      range.nops < 2 ||
+      range.nops > 3
+    )
+      return undefined;
+    if (range.nops === 3 && integerLiteral(range.ops[2]) !== 1)
+      return undefined;
+    name = spec.op1;
+    bounds = range.ops.slice(0, 2);
+  } else if (
+    ['Limits', 'Tuple', 'Triple'].includes(spec.operator) &&
+    spec.nops === 3
+  ) {
+    name = spec.op1;
+    bounds = spec.ops.slice(1);
+  }
+  if (name === undefined || !isSymbol(name)) return undefined;
+  const from = integerLiteral(bounds[0]);
+  const to = integerLiteral(bounds[1]);
+  if (from === undefined || to === undefined || from > to) return undefined;
+  return { name: name.symbol, from, to };
+}
+
+/** Whether `x` holds a `Symbol` call that computes its name and reads one
+ * of `names`, or any such call when `names` is `undefined`. */
+function holdsNameCall(
+  x: Expression,
+  names: ReadonlySet<string> | undefined
+): boolean {
+  const pending = [x];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (isComputedNameCall(node)) {
+      if (names === undefined) return true;
+      const parts = [node];
+      for (let part = parts.pop(); part; part = parts.pop()) {
+        if (isSymbol(part) && names.has(part.symbol)) return true;
+        if (isFunction(part)) parts.push(...part.ops);
+      }
+    }
+    if (isFunction(node)) pending.push(...node.ops);
+  }
+  return false;
+}
+
+/** The raw expression `x` with each symbol of `values` replaced by its
+ * integer, or `undefined` when `x` holds a node that could bind one of
+ * these names or hold it as data: a binder of the name, a scoped or a lazy
+ * operator that is not known to bind no name, a qualified call other than a
+ * `Symbol` call, a quotation, a `Symbol` call whose name starts with one of
+ * these names. */
+function substituteIndices(
+  x: Expression,
+  values: ReadonlyMap<string, number>
+): Expression | undefined {
+  if (isSymbol(x)) {
+    const value = values.get(x.symbol);
+    return value === undefined ? x : x.engine.number(value);
+  }
+  if (!isFunction(x)) return x;
+  // The parts of the name of a qualified `Symbol` call follow its head
+  // `Module(Symbol)`, which holds no index.
+  let start = 0;
+  if (isComputedNameCall(x)) {
+    if (x.operator === 'Apply') start = 1;
+    // The first part of the name, written as a symbol whose value is an
+    // integer, gives its own name (`Symbol(k, "x")` is `kx`), not digits.
+    const first = x.ops[start];
+    if (isSymbol(first) && values.has(first.symbol)) return undefined;
+  } else {
+    if (quotationOperator(x) !== undefined || x.operator === 'Apply')
+      return undefined;
+    const binders = declaredBinders(x);
+    if (binders) {
+      for (const name of binders.visibleFrom.keys())
+        if (values.has(name)) return undefined;
+    } else {
+      const def = x.engine.lookupDefinition(x.operator);
+      if (
+        isOperatorDef(def) &&
+        (def.operator.scoped ||
+          (def.operator.lazy && !BINDS_NO_NAME.has(x.operator)))
+      )
+        return undefined;
+    }
+  }
+  const ops: Expression[] = x.ops.slice(0, start);
+  for (const op of x.ops.slice(start)) {
+    const value = substituteIndices(op, values);
+    if (value === undefined) return undefined;
+    ops.push(value);
+  }
+  return ops.every((op, i) => op === x.ops[i])
+    ? x
+    : x.engine.function(x.operator, ops, { form: 'raw' });
+}
+
+/**
+ * The raw `Sum` or `Product` `x` as the `Add` or the `Multiply` of its
+ * terms, when its bounds are integer literals and its body holds a `Symbol`
+ * call that computes its name and reads an index: `Sum(Symbol("x{k}")^2, k
+ * in 1..3)` is `x1^2 + x2^2 + x3^2`. Each call of a term reads no index, so
+ * it is a request of the caller (`requestComputedNames()`) and the formula
+ * reads its symbol as a variable. A qualified `std::sum`, which the walk of
+ * `requestComputedNames()` does not go into, is written out also for a call
+ * that reads no index. `undefined` for another expression, for more terms
+ * than are left in `budget`, and when a term cannot be written
+ * (`substituteIndices()`). The terms written are taken from `budget`, which
+ * is shared by the sums of one formula: an inner sum is written out once for
+ * each term of the outer one.
+ */
+function expandedFiniteSum(
+  x: Expression,
+  budget: { terms: number }
+): Expression | undefined {
+  if (!isFunction(x)) return undefined;
+  let head: string | undefined;
+  let parts: readonly Expression[] = x.ops;
+  if (
+    x.operator === 'Apply' &&
+    isFunction(x.op1, 'Module') &&
+    x.op1.nops === 1 &&
+    isSymbol(x.op1.op1)
+  ) {
+    head = x.op1.op1.symbol;
+    parts = x.ops.slice(1);
+  } else if (isLibraryOperator(x)) head = x.operator;
+  if ((head !== 'Sum' && head !== 'Product') || parts.length < 2)
+    return undefined;
+  // The terms are joined by the library `Add` or `Multiply`: a binding of
+  // the program with that name would read them as its own call.
+  const join = head === 'Sum' ? 'Add' : 'Multiply';
+  if (shadowsLibraryNameInOperand(x.engine, join)) return undefined;
+  const [body, ...specs] = parts;
+  const indices: { name: string; from: number; to: number }[] = [];
+  let count = 1;
+  for (const spec of specs) {
+    const index = literalIndex(spec);
+    if (!index) return undefined;
+    indices.push(index);
+    count *= index.to - index.from + 1;
+    if (count > budget.terms) return undefined;
+  }
+  const names = new Set(indices.map((index) => index.name));
+  if (names.size !== indices.length) return undefined;
+  if (!holdsNameCall(body, x.operator === 'Apply' ? undefined : names))
+    return undefined;
+  const terms: Expression[] = [];
+  const values = new Map<string, number>();
+  const write = (i: number): boolean => {
+    if (i === indices.length) {
+      const term = substituteIndices(body, values);
+      if (term === undefined) return false;
+      terms.push(term);
+      return true;
+    }
+    const { name, from, to } = indices[i];
+    for (let value = from; value <= to; value++) {
+      values.set(name, value);
+      if (!write(i + 1)) return false;
+    }
+    return true;
+  };
+  if (!write(0)) return undefined;
+  budget.terms -= count;
+  return x.engine.function(join, terms, { form: 'raw' });
+}
+
 /**
  * The raw operands `ops` of the formula operator `head`, where each
  * `Symbol` call of the formula (the first operand) that computes its name is
@@ -654,7 +904,9 @@ export function hasFormulaRequests(
  * `D(Symbol(nm)^2, Symbol(nm))` is `2x`. A call of the formula is left as it
  * is when it reads a name that the formula binds, or the name of a variable
  * of the operator: in `Sum(Symbol(String("x", k)), …)`, the name reads the
- * index `k` of each term, and the caller has no such value. A bound, a point
+ * index `k` of each term, and the caller has no such value. A sum or a
+ * product with integer literal bounds is written out first, so that each
+ * term has its name (`expandedFiniteSum()`). A bound, a point
  * or an order is a value of the caller, not a variable. A call in a scoped
  * operator that declares no binding site (a `Block` with locals) stays too.
  * A call whose name is written out with strings and integers is the symbol
@@ -668,26 +920,10 @@ export function requestComputedNames(
   if (!formula) return ops;
   const ce = formula.engine;
 
-  // `x` as a request when it is a `Symbol` call that computes its name, also
-  // when it is qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`).
+  // `x` as a request when it is a `Symbol` call that computes its name. The
+  // request reads the name, not the value of the symbol (`syntaxRequests()`).
   const request = (x: Expression): Expression | undefined => {
-    if (!isFunction(x)) return undefined;
-    const qualified =
-      x.operator === 'Apply' &&
-      isFunction(x.op1, 'Module') &&
-      x.op1.nops === 1 &&
-      isSymbol(x.op1.op1) &&
-      x.op1.op1.symbol === 'Symbol';
-    if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
-      return undefined;
-    const parts = qualified ? x.ops.slice(1) : x.ops;
-    if (
-      parts.length === 0 ||
-      parts.every(
-        (op) => isString(op) || (isNumber(op) && op.isInteger === true)
-      )
-    )
-      return undefined;
+    if (!isComputedNameCall(x)) return undefined;
     const wrapped = ce.function('Evaluate', [x], { form: 'raw' });
     return quotationOperator(wrapped) === 'Evaluate' ? wrapped : x;
   };
@@ -777,10 +1013,22 @@ export function requestComputedNames(
       if (
         !isOperatorDef(library) ||
         library.operator.scoped ||
-        library.operator.bindingSites !== undefined
+        library.operator.bindingSites !== undefined ||
+        (library.operator.lazy && !BINDS_NO_NAME.has(node.op1.op1.symbol))
       )
         return node;
+      return { bound };
     }
+    // A lazy operator holds its operands as written, and its canonical form
+    // can bind a name that they read: `Table(Symbol("x{k}"), (k, 1, 2))` is
+    // a comprehension over `k`. The walk goes only into the lazy operators
+    // known to bind no name.
+    if (
+      isOperatorDef(def) &&
+      def.operator.lazy &&
+      !BINDS_NO_NAME.has(node.operator)
+    )
+      return node;
     return { bound };
   };
 
@@ -791,6 +1039,8 @@ export function requestComputedNames(
     changed?: Expression[];
   };
   const stack: Frame[] = [];
+  // The terms that the sums of the formula may still write out.
+  const budget = { terms: MAX_EXPANDED_TERMS };
   let result: Expression | undefined;
   let start: { node: Expression; bound: ReadonlySet<string> } | undefined = {
     node: formula,
@@ -798,11 +1048,12 @@ export function requestComputedNames(
   };
   for (;;) {
     if (start) {
-      const visit = leaf(start.node, start.bound);
+      const node = expandedFiniteSum(start.node, budget) ?? start.node;
+      const visit = leaf(node, start.bound);
       if ('engine' in visit) result = visit;
       else
         stack.push({
-          node: start.node as Expression & FunctionInterface,
+          node: node as Expression & FunctionInterface,
           bound: visit.bound,
           next: 0,
         });

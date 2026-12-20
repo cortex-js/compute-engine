@@ -1151,6 +1151,10 @@ The rules of an object type:
 - An object type is nominal: two object types with the same fields are
   different types, and a record is not an object.
 - A field of an object cannot be optional.
+- A vector or matrix field checks the shape of a list even when it comes
+  through an untyped parameter. With `type t = object{c: vector<2>}` and
+  `g(b) = t(c: b)`, `g([[1,2],[3,4]]).c` gives `incompatible-type` because
+  the two entries are rows.
 - A field of a record type checks its value when the object is made: with
   `type t = object{c: record{x: number, r: number}}` and
   `let a = {x: 1, q: 3}`, `t(c: a)` is the error `incompatible-type`.

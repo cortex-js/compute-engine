@@ -1378,9 +1378,40 @@ export function prepareDocument(
           if (settles) walkingForms.delete(name);
         }
       }
+      /** The answers of `readsRow()`, by target and then by row. They hold
+       * while `readsStamp()` is unchanged: an answer that is not kept in
+       * `formReads` changes only when a row is walked or settled, and
+       * without this memo each `rowsReadByForm()` asks again for each of its
+       * callees, a number of walks exponential in the length of a cycle of
+       * rows with two calls each. */
+      const readsMemo = new Map<string, Map<string, boolean>>();
+      let readsMemoStamp = '';
+      // The number of row walks started: a walk records the references of
+      // its row, and a settle, which adds to `bodies`, comes only after it.
+      let rowWalks = 0;
+      const readsStamp = () => rowWalks + ':' + bodies.size;
       /** Can the row `from` read the row `target`, through rows that are not
        * settled? */
       function readsRow(from: string, target: string): boolean {
+        const stamp = readsStamp();
+        if (stamp !== readsMemoStamp) {
+          readsMemo.clear();
+          readsMemoStamp = stamp;
+        }
+        const known = readsMemo.get(target)?.get(from);
+        if (known !== undefined) return known;
+        const result = walkReads(from, target);
+        // An answer is kept only when no row was walked or settled during
+        // its computation.
+        if (readsStamp() === stamp) {
+          let answers = readsMemo.get(target);
+          if (answers === undefined)
+            readsMemo.set(target, (answers = new Map()));
+          answers.set(from, result);
+        }
+        return result;
+      }
+      function walkReads(from: string, target: string): boolean {
         const seen = new Set<string>();
         const pending = [from];
         while (pending.length > 0) {
@@ -1467,6 +1498,7 @@ export function prepareDocument(
       const undecidedCalls = new Map<string, readonly string[]>();
       const graph = demandComponents(
         (name) => {
+          rowWalks += 1;
           const { row, head } = declarations.get(name)!;
           const rhs = readRow(row, head.params);
           const expression: MathJsonExpression =

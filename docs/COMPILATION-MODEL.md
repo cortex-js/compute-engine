@@ -696,13 +696,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ce.maxCollectionSize` elements (10,000 by default), passes the record
   with the `List` of the kept elements; the interpreter keeps the `Filter`
   in the field `xs` ("Functions of the host").
-- `plausible?` — `javascript`, `t: real`, `show` a function of the host,
-  `function pts(points: list<tuple<real, real>>) { reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], []) }`:
-  `show(pts(P))`, where `P` has more than 5,000 points, so that the list has
-  more than `ce.maxCollectionSize` elements (10,000 by default), passes the
-  `List` of the elements; the interpreter passes the last join as a
-  `ListJoin`, a lazy collection of the same elements. In `pts` the length of
-  `points` is known at run time only (CE-2086, "Functions of the host").
 - `javascript` (crafted), `D: list<real>`: the root `Tuple` is
   recognised by node identity, so one node `t = Tuple(D, a)`, made with
   `ce.function()`, that is both the root result and an operand in the block
@@ -817,12 +810,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   are positive; otherwise it divides Γ values, which overflow single
   precision: `Beta(-0.5, 35.2)` is `-Infinity` and `Beta(-0.5, 40)` is
   `NaN`, where the interpreter gives `-20.8068` and `-22.2090`.
-- `javascript` (crafted: a predicate that fails after the element that
-  decides), `L`, `M: list<real>`: `Any`, `All`, `Contains` and `IndexOf`
-  test every element, where the interpreter stops at the first element that
-  decides: `Any(L, a ↦ AssertPresent(At(M, a)) > 0)` at `L = [1, 5]`,
-  `M = [1]` throws `expected-present`; the interpreter gives `True`. A
-  predicate or a list with an effect declines.
+- `javascript` (crafted: an element of the searched list that fails after
+  the element that decides), `L`, `M: list<real>`: `Any`, `All` and `Find`
+  stop at the element that decides, as the interpreter does, also where the
+  predicate can fail, but a `Map` that they search is made first where its
+  callback can fail: `Any(Map(a ↦ AssertPresent(At(M, a)), L), b ↦ b > 0)` at
+  `L = [1, 5]`, `M = [1]` throws `expected-present`; the interpreter gives
+  `True`. A predicate or a list with an effect declines.
 - `javascript` (crafted: compiled code run inside a random frame of the
   interpreter): a compiled `parallel for` (whose program has no draw)
   consumes no draw index of the frame, where the interpreted loop consumes
@@ -5423,10 +5417,10 @@ a step that joins the accumulator, at most once, with `List` literals
 (`reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], [])`), a step
 that is such a join of literals only, or a step whose value is a `List` or a
 `Tuple` literal of scalars. A named function as the reducer declines there. The interpreter lists the
-join when it has at most `ce.maxCollectionSize` elements: of a list and an
-initial value of lengths known when the code is compiled, a fold whose
-value can be longer declines; of a run-time length, the fold is taken ("Known
-limitations"). `draw(1..3)` declines: the interpreter passes
+join when it adds at most `ce.maxCollectionSize` elements to its longest
+`List` operand (CE-3633). The accumulator is a `List` at each step, so a
+fold whose step adds at most that many elements is taken, whatever the
+length of the list; a step that adds more declines. `draw(1..3)` declines: the interpreter passes
 `List(Range(1, 3, 1))` to `figureDraw`, a range in the list of the arguments
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
 decline, lists of a run-time length.
@@ -6192,14 +6186,21 @@ the filtered list still requires a run-time length and declines.
 
 Where one reader
 reads it, a view whose callback has no effect and cannot fail builds no array:
-`First`, `Last` and `At` of a `Map` of reals apply the callback to that element
-of the source, with the range check of `At` and NaN out of range
-(`first(map(x => x * 2, L))`); `Sum`, `Product`, `Min`, `Max`, `Mean`,
-`Reduce` and `All` of a `Map` apply it in their loop; `Length`, `Sum`,
-`Product`, `Mean`, `Max`, `Min`, `Reduce` and `All` of a `Filter` run one loop
-over the source; and `First` of a
-`Filter`, `Find` and `Any` stop at the first element kept. The values are the
-same. A view whose length is a count known only at run time
+`First`, `Last` and `At` of a `Range`, a `Map`, a `Drop` or a `Reverse` of
+numbers compute that one element, with the range check of `At` and NaN out of
+range (`first(map(x => x * 2, L))`, `(1..n)[k]`); `Sum`, `Product`, `Min`,
+`Max`, `Mean`, `Reduce` and `All` of a `Map` apply it in their loop; `Length`,
+`Sum`, `Product`, `Mean`, `Max`, `Min` and `Reduce` of a `Filter` run one loop
+over the source; `First` of a `Filter`, `Find` and `Any` stop at the first
+element kept, `Last` of a `Filter` at the last one, from the end, and `All` at
+the first element that fails. The values are the same. A predicate that can fail
+and has no effect (a call of a recursive function) is run the same way by the
+searches that stop, in the same order up to the element that decides:
+`find(1..100, n => fib(n) > 1000)` runs the predicate at 17 elements. A read of
+one element (`First`, `Last`, `At`) of a `Map` whose callback can fail runs the
+callback at that element: `map(fib, 1..n)[k]` calls `fib` once. A `Map` with
+such a callback that a search or a reducer reads is made first; in the `bigint`
+mode only where it is read twice, as `Find` reads it. A view whose length is a count known only at run time
 (`Map(f, Range(1, n))`, `Tabulate(f, n)`, `Repeat(x, n)`, a `Filter` of
 `Range(1, n)`) is read the same way, and where the code reads the count, it
 refuses a count of 2^32 or more where the list was, with the `RangeError` of

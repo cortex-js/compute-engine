@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
 describe('Named points', () => {
   /**
@@ -626,6 +626,24 @@ describe('A variable passed to a broadcastable parameter (CE-3526)', () => {
       'u_scalar',
     ]);
     expect(ce.box(['D', ['k', 'u'], 'u'] as never).evaluate().json).toEqual(1);
+  });
+
+  test('CE-3683: a free u in a called body is the variable of D', () => {
+    define('product', '(t: broadcastable<real>) -> real', [
+      'Multiply',
+      't',
+      'u',
+    ]);
+    expect(at(['D', ['product', 'u'], 'u'], 3)).toBe(6);
+  });
+
+  test('CE-3683: a parameter named u still allows a scalar argument', () => {
+    ce.declare('curve', '(u: broadcastable<real>) -> any');
+    ce.assign(
+      'curve',
+      ce.box(['Function', ['Tuple', 'u', ['Square', 'u']], 'u'])
+    );
+    expect(at(['D', ['PointY', ['curve', 'u']], 'u'], 3)).toBe(6);
   });
 
   test('a derivative left unevaluated keeps the variable', () => {

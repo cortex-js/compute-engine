@@ -1,6 +1,6 @@
-import { engine } from '../../../utils';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { limit } from '../../../../src/compute-engine/numerics/numeric';
+import { engine } from '../../../utils.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { limit } from '../../../../src/compute-engine/numerics/numeric.js';
 
 describe('LIMIT', () => {
   expect(
@@ -686,6 +686,17 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
     expect(
       limit((x) => 1 + ((2 + parity(x)) * x ** 0.9) / (1e9 + x), Infinity)
     ).toBeCloseTo(1, 6);
+  });
+
+  test('CE-3689 an oscillation can peak after both early sample groups', () => {
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    const f = (x: number) => 1 + ((2 + parity(x)) * x ** 0.9) / (1e11 + x);
+    expect(limit(f, Infinity)).toBeCloseTo(1, 6);
+    expect(limit((x) => f(-x), -Infinity, -1)).toBeCloseTo(1, 6);
+    // A late increase to a constant jump still has no limit.
+    expect(
+      limit((x) => 1 + 1e-5 * parity(x) * (x / (1e11 + x)) + x ** -0.25, Infinity)
+    ).toBeNaN();
   });
 
   test('a function with a large scale keeps its limit', () => {

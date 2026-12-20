@@ -6,12 +6,19 @@ import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isVariableRequest, variableNames } from './operand-evaluation.js';
-import { awaitedOperandOptions } from './utils.js';
+import { awaitedOperandOptions, holdsComputedName } from './utils.js';
+import {
+  nameCallParts,
+  readingNames,
+  symbolOfNameCall,
+} from './computed-name.js';
 import {
   formulaBinder,
+  isComputedNameCall,
   formulaNameRequest,
   formulaOrder,
   formulaSpecs,
+  isFormulaClause,
   isSolverHead,
   solverDomain,
   variableItems,
@@ -92,6 +99,15 @@ function requestOperand(call: Expression, raw: Expression): Expression {
   }
 }
 
+/**
+ * The requests of `body`. With the formula operator `call`, a request whose
+ * operand is a `Symbol` call that computes its name gives the symbol, not
+ * its value: with `x = 5` and `nm = "x"`, the formula of `D(Symbol(nm)^2, x)`
+ * is `x^2`, not 25. `requestComputedNames()` makes such a request for each
+ * call of a formula. The request is known by its form, which a copy of the
+ * formula keeps (`subs()`, its MathJSON), so an `Evaluate(Symbol(nm))` that
+ * the program writes in a formula gives the symbol too.
+ */
 function* syntaxRequests(
   body: Expression,
   mode: 'construct' | 'store',
@@ -101,7 +117,17 @@ function* syntaxRequests(
   let step = walk.next();
   while (!step.done) {
     const raw = quotationArgument(step.value);
-    step = walk.next(yield call ? requestOperand(call, raw) : raw.canonical);
+    const operand = call ? requestOperand(call, raw) : raw.canonical;
+    const parts =
+      call && isComputedNameCall(raw) ? nameCallParts(operand) : undefined;
+    if (!parts?.length) {
+      step = walk.next(yield operand);
+      continue;
+    }
+    // The name is read here, in the context where the request would be
+    // evaluated. An error is the result of the walk (`prepare()`).
+    const symbol = symbolOfNameCall(parts);
+    step = walk.next(isFunction(symbol, 'Error') ? yield symbol : symbol);
   }
   return step.value;
 }
@@ -232,9 +258,17 @@ function* formulaParts(
         }
         changed = true;
         const spread = isFunction(name, 'Spread');
-        const value = spread
-          ? yield requestOperand(call, name.op1)
-          : yield* syntaxRequests(name, 'construct', call);
+        let value: Expression;
+        if (spread) {
+          // A `Symbol` call of the list gives its symbol, not its value: the
+          // list holds variables. It is evaluated here, synchronously, as a
+          // name of the formula is (`syntaxRequests()`).
+          const operand = requestOperand(call, name.op1);
+          value = holdsComputedName(operand)
+            ? readingNames(() => operand.evaluate())
+            : yield operand;
+          if (isFunction(value, 'Error')) return value;
+        } else value = yield* syntaxRequests(name, 'construct', call);
         const resolved = variableNames(value, spread);
         if ('error' in resolved) return resolved.error;
         for (const variable of resolved.variables)
@@ -292,6 +326,58 @@ function* formulaParts(
   return bind(args);
 }
 
+/** The names of the variables in the prepared operands `args` of the formula
+ * operator `head`: the operator binds them, and their assigned values do not
+ * apply. */
+function formulaVariableNames(
+  head: string,
+  args: readonly Expression[]
+): Set<string> {
+  const names = new Set<string>();
+  const add = (x: Expression | undefined) => {
+    if (x !== undefined && isSymbol(x)) names.add(x.symbol);
+  };
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (const spec of args.slice(1))
+      for (const item of variableItems(head, spec))
+        add(isSolverHead(head) ? (solverDomain(item)?.op1 ?? item) : item);
+  } else {
+    for (const i of formulaSpecs(head, args)) {
+      const spec = args[i];
+      add(isFormulaClause(head, spec) ? spec.op1 : spec);
+    }
+  }
+  return names;
+}
+
+/**
+ * The value of the formula operator `expression` when the formula of its
+ * prepared operands `args` holds a `Symbol` call that computes its name
+ * (`holdsComputedName()`): the operator stays unevaluated, on the prepared
+ * operands when they differ from `ops`, so that a bound or a point is not
+ * evaluated again. `null` when the formula holds no such call.
+ */
+function opaqueFormula(
+  args: readonly Expression[],
+  ops: readonly Expression[],
+  expression: Expression | undefined
+): Expression | undefined | null {
+  const head = expression?.operator ?? '';
+  if (
+    args[0] === undefined ||
+    !holdsComputedName(args[0], formulaVariableNames(head, args))
+  )
+    return null;
+  if (
+    expression === undefined ||
+    (args.length === ops.length && args.every((arg, i) => arg === ops[i]))
+  )
+    return undefined;
+  return expression.engine._fn(head, [...args], {
+    scope: expression.localScope,
+  });
+}
+
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
@@ -309,9 +395,9 @@ export function formulaEvaluation(
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        return 'engine' in args
-          ? args.evaluate(options)
-          : evaluate(args, options);
+        if ('engine' in args) return args.evaluate(options);
+        const opaque = opaqueFormula(args, ops, options.expression);
+        return opaque !== null ? opaque : evaluate(args, options);
       }),
     evaluateAsync: (
       ops: readonly Expression[],
@@ -324,9 +410,12 @@ export function formulaEvaluation(
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        return 'engine' in args
-          ? args.evaluateAsync(awaitedOperandOptions(options))
-          : context(() => evaluate(args, options));
+        if ('engine' in args)
+          return args.evaluateAsync(awaitedOperandOptions(options));
+        return context(() => {
+          const opaque = opaqueFormula(args, ops, options.expression);
+          return opaque !== null ? opaque : evaluate(args, options);
+        });
       }),
   };
 }

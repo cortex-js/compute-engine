@@ -5790,6 +5790,28 @@ export function unknownAssumptions(
 }
 
 /**
+ * The assumptions in effect, with an operator of `FILTERABLE_ASSUMPTION_OPS`,
+ * whose free symbols are two or more of `unknowns` and no other symbol: the
+ * assumptions that relate the unknowns of a system (`x > y`), which
+ * `unknownAssumptions()` does not give.
+ */
+export function jointAssumptions(
+  ce: ComputeEngine,
+  unknowns: ReadonlyArray<string>
+): Expression[] {
+  const result: Expression[] = [];
+  for (const [a, records] of contextAssumptions(ce).entries()) {
+    if (!isFactTrue(records)) continue;
+    const op = a.operator;
+    if (!op || !FILTERABLE_ASSUMPTION_OPS.has(op)) continue;
+    const free = a.unknowns;
+    if (free.length < 2 || !free.every((s) => unknowns.includes(s))) continue;
+    result.push(a);
+  }
+  return result;
+}
+
+/**
  * The roots of `roots` that satisfy the assumptions in effect on `unknown`,
  * or `undefined` when this is not decided: there is then no answer.
  *

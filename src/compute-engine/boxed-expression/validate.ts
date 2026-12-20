@@ -4004,7 +4004,8 @@ function collectionShapeRefuted(
  * Whether `v` is a list that does not have the dimensions `dims`: its length
  * is not `dims[0]`, or a row that is a list does not have the dimensions
  * `dims.slice(1)`, or two such rows have different lengths, or a row is a
- * value that cannot be a list (`[1, 2]` at `matrix<2x2>`). A dimension that
+ * value that cannot be a list (`[1, 2]` at `matrix<2x2>`). A list at the
+ * last axis would give the value an extra dimension. A dimension that
  * is not stated accepts any length. A value that is not a list is not judged,
  * nor is a row with no value or a row that can be a list (a `Range`).
  */
@@ -4014,12 +4015,12 @@ function listDimensionsRefuted(
 ): boolean {
   if (!isFunction(v, 'List')) return false;
   if (otherLength(v.nops, dims[0])) return true;
-  if (dims.length < 2) return false;
+  if (dims.length === 1) return v.ops.some((x) => isFunction(x, 'List'));
   if (
     v.ops.some(
       (x) =>
         x.isValid &&
-        !isSymbol(x) &&
+        (!isSymbol(x) || concreteValueOf(x) !== undefined) &&
         !isFunction(x, 'List') &&
         provablyDisjoint(x.type.type, 'list')
     )

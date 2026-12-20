@@ -102,14 +102,21 @@ describe('Join over list literals folds into one list literal', () => {
   });
 
   test('past the collection size cap the lazy view is kept', () => {
+    // The cap does not count the elements of the longest `List` operand
+    // (CE-3633): the cap of 3 admits 3 + 2 elements here.
     const small = new ComputeEngine();
     small.maxCollectionSize = 3;
-    const e = small.box(['Join', ['List', 1, 2], ['List', 3, 4]]);
+    const e = small.box([
+      'Join',
+      ['List', 1, 2],
+      ['List', 3, 4],
+      ['List', 5, 6],
+    ]);
     expect(e.operator).toBe('Join');
-    expect(e.count).toBe(4);
-    expect(small.box(['Join', ['List', 1, 2], ['List', 3]]).operator).toBe(
-      'List'
-    );
+    expect(e.count).toBe(6);
+    expect(
+      small.box(['Join', ['List', 1, 2], ['List', 3, 4], ['List', 5]]).operator
+    ).toBe('List');
   });
 });
 
@@ -168,8 +175,14 @@ describe('Append to a list literal folds into one list literal', () => {
   test('past the collection size cap the lazy view is kept', () => {
     const small = new ComputeEngine();
     small.maxCollectionSize = 3;
-    expect(small.box(['Append', ['List', 1, 2], 3, 4]).operator).toBe('Append');
-    expect(small.box(['Append', ['List', 1, 2], 3]).operator).toBe('List');
+    // The cap counts the appended values, not the elements of the source
+    // (CE-3633).
+    expect(small.box(['Append', ['List', 1, 2], 3, 4, 5, 6]).operator).toBe(
+      'Append'
+    );
+    expect(small.box(['Append', ['List', 1, 2], 3, 4, 5]).operator).toBe(
+      'List'
+    );
   });
 });
 

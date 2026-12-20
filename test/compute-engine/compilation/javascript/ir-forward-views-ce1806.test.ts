@@ -123,7 +123,9 @@ describe('CE-1806.2: one position of a Map', () => {
     expect(arrays(agrees('first(map(x => x * 2, 1..30))'))).toBe(0);
     expect(arrays(agrees('map(x => x > 15, 1..30)[-1]'))).toBe(0);
     expect(arrays(agrees('last(map(x => x > 15, 1..30))'))).toBe(0);
-    expect(arrays(agrees('map(x => x * 2, 1..30)[31]'))).toBe(1);
+    // Out of range: NaN, with no list, of integers as of real numbers.
+    expect(arrays(agrees('map(x => x * 2, 1..30)[31]'))).toBe(0);
+    expect(arrays(agrees('map(x => x * 0.5, 1..30)[31]'))).toBe(0);
   });
 });
 
@@ -152,6 +154,8 @@ describe('CE-1806.1: a reducer over a Map or a Filter', () => {
     'min(filter(map(x => x - 1, L), c => c > 100))',
     'length(filter(L, c => c > 100))',
     'all(filter(L, c => c > 2), c => c > 4)',
+    'any(filter(L, c => c > 2), c => c > 4)',
+    'first(filter(filter(L, c => c > 2), c => c > 4))',
     'product(filter(L, c => c > 2))',
     'reduce(filter(L, c => c > 2), (a, b) => a + b, 0)',
   ])('%s: one loop over the source, no array', (src) => {
@@ -324,12 +328,16 @@ describe('CE-1806.4 and CE-1806.7: a view of a length known at run time', () => 
     }
   );
 
-  test('a read at a constant index reads no length', () => {
-    // The length of this integer Map is unknown at compile time,
-    // so it keeps the list. A `listlen` is put only where the
-    // code reads the length.
-    const { code } = compiled('first(map(x => x * 2, 1..k))');
-    expect(code).not.toContain('_listlen(');
+  test('a read at a constant index of a Map of integers reads the length', () => {
+    // `First` tests that the list has an element, so the code reads the
+    // length: no list, and a `listlen` that refuses a count of 2^32, as
+    // the list did.
+    const { code, run } = compiled('first(map(x => x * 2, 1..k))');
+    expect(arrays(code)).toBe(0);
+    expect(code).toContain('_listlen(');
+    expect(run({ k: 3 })).toBe(2);
+    expect(run({ k: 0 })).toBeNaN();
+    expect(() => run({ k: 2 ** 32 })).toThrow(refused);
   });
 });
 
@@ -389,8 +397,10 @@ describe('a view that stays a list', () => {
   });
 
   test('a callback that can fail', () => {
-    // `docs/COMPILATION-MODEL.md`, "Known limitations": the code tests every
-    // element, and fails where the interpreter stops before.
+    // A search runs its predicate up to the element that decides, where the
+    // interpreter stops, and a read of one element runs the callback at
+    // that element. A `Map` that a search reads is made first
+    // (`docs/COMPILATION-MODEL.md`, "Known limitations").
     const ce = new ComputeEngine();
     ce.declare('L', 'list<real>');
     ce.declare('M', 'list<real>');
@@ -399,13 +409,28 @@ describe('a view that stays a list', () => {
       ce.box(['Any', 'L', ['Function', ['Greater', present, 0], 'a']]),
       { to: 'javascript', fallback: false } as any
     );
-    expect(arrays(any.code)).toBe(1);
-    expect(() => any.run!({ L: [1, 5], M: [1] })).toThrow();
+    expect(arrays(any.code)).toBe(0);
+    expect(any.run!({ L: [1, 5], M: [1] })).toBe(true);
+    expect(() => any.run!({ L: [5, 1], M: [1] })).toThrow('expected-present');
     const first = compile(
       ce.box(['First', ['Map', ['Function', present, 'a'], 'L']]),
       { to: 'javascript', fallback: false } as any
     );
-    expect(arrays(first.code)).toBe(1);
+    expect(arrays(first.code)).toBe(0);
+    expect(first.run!({ L: [1, 5], M: [7] })).toBe(7);
+    expect(() => first.run!({ L: [5, 1], M: [7] })).toThrow('expected-present');
+    const searched = compile(
+      ce.box([
+        'Any',
+        ['Map', ['Function', present, 'a'], 'L'],
+        ['Function', ['Greater', 'b', 0], 'b'],
+      ]),
+      { to: 'javascript', fallback: false } as any
+    );
+    expect(arrays(searched.code)).toBe(1);
+    expect(() => searched.run!({ L: [1, 5], M: [1] })).toThrow(
+      'expected-present'
+    );
   });
 
   test('an argument of a function of the host', () => {
