@@ -990,15 +990,19 @@ export function recordLowering(
         if (javascript) {
           const result = lookupVariant(
             t,
-            t.fields?.length === 0 ? variantType(e.engine, e.type.type) : undefined
+            t.fields?.length === 0
+              ? variantType(e.engine, e.type.type)
+              : undefined
           );
           if (result) {
             const v = b.op('lookup.variant', [r, i], result);
             // Only a successful guard on these same two values discharges
             // the miss. A write to the dictionary gives it a new value.
-            if (!cx.frames.some(({ presentEntry: p }) =>
-              p?.dictionary === r && p.key === i
-            ))
+            if (
+              !cx.frames.some(
+                ({ presentEntry: p }) => p?.dictionary === r && p.key === i
+              )
+            )
               return v;
             const { mayMiss: _, ...present } = result;
             return b.op('sum.rest', [v], present);

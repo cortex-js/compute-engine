@@ -357,7 +357,10 @@ export function compileTree(
       return undefined;
     };
     const outside = (node: Node) =>
-      decline(`Unsupported operation \`${operator(node) || symbol(node)}\`.`, node);
+      decline(
+        `Unsupported operation \`${operator(node) || symbol(node)}\`.`,
+        node
+      );
 
     const helpers: Node[] = [];
     for (const d of defs) {
@@ -440,16 +443,32 @@ export function compileTree(
       const kernels = new Map<string, EntryPlan>();
       for (const helper of helpers) {
         const name = symbol(operand(helper, 1))!;
-        const args = operands(operand(helper, 2)).slice(1).map(() => {
-          const key = fresh('epsilArgument');
-          ce.declare(key, 'real');
-          return key;
-        });
-        const kernel = lowerProgram(ce, args, [helper], [[name, ...args]], source);
+        const args = operands(operand(helper, 2))
+          .slice(1)
+          .map(() => {
+            const key = fresh('epsilArgument');
+            ce.declare(key, 'real');
+            return key;
+          });
+        const kernel = lowerProgram(
+          ce,
+          args,
+          [helper],
+          [[name, ...args]],
+          source
+        );
         kernels.set(name, kernel);
       }
       return artifact({
-        ...lowerEffects(ce, procedures, body, names, free, checkpoints, kernels),
+        ...lowerEffects(
+          ce,
+          procedures,
+          body,
+          names,
+          free,
+          checkpoints,
+          kernels
+        ),
         names,
         ranges: checkpoints ? body.map((s) => rangeOf(s, source)) : undefined,
       });
@@ -557,7 +576,11 @@ function lowerProgram(
   helpers: Node[],
   body: Node[],
   source: string,
-  { tail, prints, marker }: {
+  {
+    tail,
+    prints,
+    marker,
+  }: {
     tail?: SymbolicTail;
     prints?: boolean;
     marker?: string;
@@ -708,7 +731,13 @@ function artifact({
             if (requireFree) symbols.forEach((name) => requireFree(name));
             const services = linked?.services;
             if (!ranges || !check)
-              return run(slots, print, undefined, services, log) as ProgramValue;
+              return run(
+                slots,
+                print,
+                undefined,
+                services,
+                log
+              ) as ProgramValue;
             // The IR already polls at loop chunk boundaries, including
             // in shared functions. The active statement owns those polls.
             // A synchronous host can re-enter through any linked instance.

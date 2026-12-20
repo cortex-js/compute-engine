@@ -294,7 +294,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       // A heterogeneous list can have the same positional record as a
       // tuple. Require a tuple literal at every append to this local.
       if (binding.whole.element && !binding.whole.element.names) {
-        const suffix = isSymbol(name) ? appendedList(r, name.symbol) : undefined;
+        const suffix = isSymbol(name)
+          ? appendedList(r, name.symbol)
+          : undefined;
         if (suffix?.nops !== 1 || !isFunction(suffix.op1, 'Tuple'))
           decline(e, 'a write other than a tuple append to a list of pairs');
       }

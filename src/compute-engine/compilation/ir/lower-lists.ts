@@ -3523,12 +3523,14 @@ export function listLowering(
       const effects = b.changes();
       const xs = cx.value(l)!;
       const v = cx.scalar(needle);
-      if (b.changes() > effects)
-        decline(e, 'a string search with an effect');
+      if (b.changes() > effects) decline(e, 'a string search with an effect');
       if (literalList(cx, l) && l.nops === 0) return integer(0);
       if (
-        type(xs).lane !== 'string' || type(xs).shape.length !== 1 ||
-        cx.tuples.has(xs) || type(v).lane !== 'string' || type(v).shape.length
+        type(xs).lane !== 'string' ||
+        type(xs).shape.length !== 1 ||
+        cx.tuples.has(xs) ||
+        type(v).lane !== 'string' ||
+        type(v).shape.length
       )
         decline(e, 'a search without a flat string list and scalar string');
       return b.op('text.indexOf', [xs, v], scalarType('integer'));

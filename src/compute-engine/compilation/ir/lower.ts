@@ -2625,9 +2625,10 @@ function lowerOnce(
     if (own.has(key)) return;
     own.set(key, e);
     const other = read ? recordTests : recordReads;
-    const conflict = key === undefined
-      ? other.values().next().value
-      : other.get(key) ?? other.get(undefined);
+    const conflict =
+      key === undefined
+        ? other.values().next().value
+        : (other.get(key) ?? other.get(undefined));
     if (!conflict) return;
     const at = read ? e : conflict;
     const test = read ? conflict : e;
@@ -10967,7 +10968,9 @@ function lowerOnce(
             if (typeof kind === 'object' && 'lanes' in kind) {
               const v = emptyList(value, 'integer', () => {
                 const fields = kind.lanes.map((lane) =>
-                  lane === 'list' ? emptyList(value, 'real') : b.constant(0, lane)
+                  lane === 'list'
+                    ? emptyList(value, 'real')
+                    : b.constant(0, lane)
                 );
                 return kind.names
                   ? records.dictionaryOf(s, kind.names, fields)

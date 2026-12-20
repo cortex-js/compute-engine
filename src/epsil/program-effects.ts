@@ -3,10 +3,21 @@
  * the code. Values crossing a call have a known representation. */
 import type { ComputeEngine } from '../compute-engine.js';
 import { entryOf } from '../compute-engine/compilation/ir/ir.js';
-import { sliceProgram, tables, type SliceOptions } from '../compute-engine/compilation/ir/index.js';
+import {
+  sliceProgram,
+  tables,
+  type SliceOptions,
+} from '../compute-engine/compilation/ir/index.js';
 import { printJavaScript } from '../compute-engine/compilation/ir/print-js.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { machineValue, operand, operands, operator, stringValue, symbol } from '../math-json/utils.js';
+import {
+  machineValue,
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
 import { canonicalLibraryName } from './library-names.js';
 
 type Kind = 'real' | 'string' | 'strings' | 'truth' | 'symbol';
@@ -20,7 +31,9 @@ type Procedure = {
 
 export class UnsupportedEffect extends Error {
   constructor(readonly node: Node) {
-    super(`Unsupported procedure operation \`${operator(node) || symbol(node)}\`.`);
+    super(
+      `Unsupported procedure operation \`${operator(node) || symbol(node)}\`.`
+    );
   }
 }
 
@@ -31,29 +44,49 @@ function requireForm(ok: unknown, node: Node): asserts ok {
 // Scalar expressions between effects use the same target and passes as a
 // numerical program. Inputs are lexical reads of compiler-owned locals.
 function scalar(ce: ComputeEngine, node: Node, values: Value[]): Value {
-  requireForm(values.length === 2 && values.every((v) => v.kind === 'real'), node);
+  requireForm(
+    values.length === 2 && values.every((v) => v.kind === 'real'),
+    node
+  );
   const head = operator(node);
   const args = values.map((_, i) => 'epsilOperand' + i);
   const options: SliceOptions = {
-    target: 'javascript', constantFold: false,
+    target: 'javascript',
+    constantFold: false,
     vars: Object.fromEntries(args.map((name, i) => [name, values[i].code])),
   };
   const ir = sliceProgram(ce.box([head, ...args]), options);
   const result = entryOf(ir).results[0];
-  requireForm(result.shape.length === 0 &&
-    (result.lane === 'real' || result.lane === 'boolean'), node);
+  requireForm(
+    result.shape.length === 0 &&
+      (result.lane === 'real' || result.lane === 'boolean'),
+    node
+  );
   const { rows, syntax } = tables(options, ir);
   const { code, preambleOnce } = printJavaScript(
-    ir, rows, undefined, syntax, undefined, undefined, true
+    ir,
+    rows,
+    undefined,
+    syntax,
+    undefined,
+    undefined,
+    true
   );
   requireForm(!preambleOnce, node);
   return { kind: result.lane === 'boolean' ? 'truth' : 'real', code };
 }
 
 export function lowerEffects(
-  ce: ComputeEngine, definitions: Node[], body: Node[], inputs: string[],
-  free: Map<number, string>, checkpoints: boolean,
-  kernels: ReadonlyMap<string, { code: string; preamble?: string; names: string[] }>
+  ce: ComputeEngine,
+  definitions: Node[],
+  body: Node[],
+  inputs: string[],
+  free: Map<number, string>,
+  checkpoints: boolean,
+  kernels: ReadonlyMap<
+    string,
+    { code: string; preamble?: string; names: string[] }
+  >
 ) {
   const globals: Scope = new Map();
   const procedures = new Map<string, Procedure>();
@@ -79,21 +112,30 @@ export function lowerEffects(
   }
   for (const def of definitions) {
     const name = symbol(operand(def, 1));
-    requireForm(name && !canonicalLibraryName(name) && !ce.lookupDefinition(name), def);
+    requireForm(
+      name && !canonicalLibraryName(name) && !ce.lookupDefinition(name),
+      def
+    );
     const literal = operands(def)[1];
     const [result, ...params] = operands(literal);
     requireForm(
-      operator(literal) === 'Function' && operands(def).length === 2 &&
-      operator(result) === 'Typed', def
+      operator(literal) === 'Function' &&
+        operands(def).length === 2 &&
+        operator(result) === 'Typed',
+      def
     );
     const annotation = stringValue(operand(result, 2));
     requireForm(annotation, result);
     const signature = ce.type(annotation).type;
     requireForm(
-      typeof signature === 'object' && signature.kind === 'signature' &&
-      signature.result === 'unknown' && signature.effects !== undefined &&
-      signature.effects !== 'any' && signature.effects.includes('scope') &&
-      signature.effects.every((e) => e === 'scope' || e === 'console'), result
+      typeof signature === 'object' &&
+        signature.kind === 'signature' &&
+        signature.result === 'unknown' &&
+        signature.effects !== undefined &&
+        signature.effects !== 'any' &&
+        signature.effects.includes('scope') &&
+        signature.effects.every((e) => e === 'scope' || e === 'console'),
+      result
     );
     procedures.set(name, {
       body: operands(result)[0],
@@ -124,8 +166,10 @@ return _ => ${kernel.code};
       if (local) return local;
       // Only a bare, validated free symbol crosses this boundary. Its
       // spelling suffices for printing and an undecided test against a real.
-      const start = typeof node === 'object' && 'sourceOffsets' in node
-        ? node.sourceOffsets?.[0] : undefined;
+      const start =
+        typeof node === 'object' && 'sourceOffsets' in node
+          ? node.sourceOffsets?.[0]
+          : undefined;
       requireForm(start !== undefined && free.get(start) === name, node);
       symbols.add(name);
       return { kind: 'symbol', code: JSON.stringify(name) };
@@ -134,7 +178,10 @@ return _ => ${kernel.code};
     if (text !== null) return { kind: 'string', code: JSON.stringify(text) };
     const number = machineValue(node);
     if (number !== null && Number.isFinite(number))
-      return { kind: 'real', code: Object.is(number, -0) ? '-0' : String(number) };
+      return {
+        kind: 'real',
+        code: Object.is(number, -0) ? '-0' : String(number),
+      };
 
     const head = operator(node);
     const args = operands(node);
@@ -150,22 +197,35 @@ return _ => ${kernel.code};
     const parts = args.map((a) => value(a, scope));
     const kernel = kernels.get(head);
     if (kernel) {
-      requireForm(!scope.has(head) && parts.length === kernel.names.length &&
-        parts.every((part) => part.kind === 'real'), node);
+      requireForm(
+        !scope.has(head) &&
+          parts.length === kernel.names.length &&
+          parts.every((part) => part.kind === 'real'),
+        node
+      );
       const fields = kernel.names.map((key, i) => key + ': ' + parts[i].code);
-      return { kind: 'real', code: `${targets.get(head)}({${fields.join(', ')}})` };
+      return {
+        kind: 'real',
+        code: `${targets.get(head)}({${fields.join(', ')}})`,
+      };
     }
     const [a, b] = parts;
     if (head === 'Length' && parts.length === 1 && a.kind === 'strings')
       return { kind: 'real', code: a.code + '.length' };
     if (head === 'String')
       return { kind: 'string', code: format(parts, '', node) };
-    if (head === 'Equal' && parts.length === 2 &&
+    if (
+      head === 'Equal' &&
+      parts.length === 2 &&
       ((a.kind === 'symbol' && b.kind === 'real') ||
-       (a.kind === 'real' && b.kind === 'symbol')))
+        (a.kind === 'real' && b.kind === 'symbol'))
+    )
       // A numerical call may poll the host even when the comparison is
       // undecided. Keep its evaluation at the original site.
-      return { kind: 'truth', code: `void (${a.kind === 'real' ? a.code : b.code})` };
+      return {
+        kind: 'truth',
+        code: `void (${a.kind === 'real' ? a.code : b.code})`,
+      };
     if (head === 'IsTrue' && parts.length === 1 && a.kind === 'truth')
       return { kind: 'truth', code: `(${a.code} === true)` };
     if (head === 'Add' || head === 'Equal') return scalar(ce, node, parts);
@@ -173,7 +233,10 @@ return _ => ${kernel.code};
   }
 
   function format(parts: Value[], separator: string, node: Node) {
-    requireForm(parts.every((v) => ['string', 'real', 'symbol'].includes(v.kind)), node);
+    requireForm(
+      parts.every((v) => ['string', 'real', 'symbol'].includes(v.kind)),
+      node
+    );
     // Format the actual machine result, including the target's spelling
     // of infinities. Recovering a rational here would change its value.
     const texts = parts.map((v) =>
@@ -187,7 +250,10 @@ return _ => ${kernel.code};
     const args = operands(node);
     if (head === 'Assign') {
       const name = symbol(args[0]);
-      requireForm(name && mutable.has(name) && scope.get(name) === globals.get(name), node);
+      requireForm(
+        name && mutable.has(name) && scope.get(name) === globals.get(name),
+        node
+      );
       const rhs = value(args[1], scope);
       const slot = globals.get(name)!;
       requireForm(slot.kind === rhs.kind && args.length === 2, node);
@@ -220,8 +286,13 @@ return _ => ${kernel.code};
         const typed = operator(param) === 'Typed';
         const name = symbol(typed ? operand(param, 1) : param);
         const kind = parts[index].kind;
-        requireForm(name && !locals.has(name) && !procedures.has(name) &&
-          (!typed || stringValue(operand(param, 2)) === kind), param);
+        requireForm(
+          name &&
+            !locals.has(name) &&
+            !procedures.has(name) &&
+            (!typed || stringValue(operand(param, 2)) === kind),
+          param
+        );
         const code = fresh();
         locals.set(name, { kind, code });
         return code;
@@ -236,7 +307,13 @@ return _ => ${kernel.code};
 
   function block(node: Node, scope: Scope, canLog: boolean) {
     requireForm(operator(node) === 'Block', node);
-    return '{\n' + operands(node).map((s) => statement(s, scope, canLog)).join('\n') + '\n}';
+    return (
+      '{\n' +
+      operands(node)
+        .map((s) => statement(s, scope, canLog))
+        .join('\n') +
+      '\n}'
+    );
   }
 
   // All state is initialized before a call can capture it. Reads inside
@@ -251,9 +328,16 @@ return _ => ${kernel.code};
       const [target, options] = operands(node);
       const name = symbol(target);
       const [pair] = operands(options);
-      requireForm(name && !globals.has(name) && !procedures.has(name) &&
-        operands(node).length === 2 && operator(options) === 'Dictionary' &&
-        operands(options).length === 1 && symbol(operand(pair, 1)) === 'value', node);
+      requireForm(
+        name &&
+          !globals.has(name) &&
+          !procedures.has(name) &&
+          operands(node).length === 2 &&
+          operator(options) === 'Dictionary' &&
+          operands(options).length === 1 &&
+          symbol(operand(pair, 1)) === 'value',
+        node
+      );
       const init = value(operands(pair)[1], globals);
       requireForm(['real', 'string', 'strings'].includes(init.kind), node);
       const code = fresh();
@@ -266,6 +350,7 @@ return _ => ${kernel.code};
   return {
     code: `(() => {\n${[...functions, ...lines].join('\n')}\n})()`,
     preamble: preamble.join('\n'),
-    logs, symbols: [...symbols],
+    logs,
+    symbols: [...symbols],
   };
 }

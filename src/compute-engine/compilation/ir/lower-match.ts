@@ -948,13 +948,21 @@ export function matchLowering(
       const evaluate = (body: Expression, needed: boolean) => {
         const values = [...bindings.values()].map((read) => read());
         const v = caseBody(
-          e, body, [...bindings.keys()], values, needed, inferred, present
+          e,
+          body,
+          [...bindings.keys()],
+          values,
+          needed,
+          inferred,
+          present
         );
         if (body === guard && v !== undefined) {
           const neg = b.defs.get(v);
           const absent = neg?.op === 'not' && b.defs.get(neg.args[0]);
           const get =
-            absent && absent.op === 'variant.absent' && b.defs.get(absent.args[0]);
+            absent &&
+            absent.op === 'variant.absent' &&
+            b.defs.get(absent.args[0]);
           if (get && get.op === 'lookup.variant') {
             const position = values.indexOf(get.args[1]);
             if (position >= 0) present = { dictionary: get.args[0], position };

@@ -1515,8 +1515,11 @@ export function resultType(
   // One cell of a row of integer pairs is a point of two coordinates.
   if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
   if (signature[2] === 'text.indexOf')
-    return types[0].lane === S && types[0].shape.length === 1 &&
-      types[1].shape.length === 0 ? { lane: I, shape: [] } : undefined;
+    return types[0].lane === S &&
+      types[0].shape.length === 1 &&
+      types[1].shape.length === 0
+      ? { lane: I, shape: [] }
+      : undefined;
   if (signature[2] === 'chars.join')
     return types[1].lane === I && types[1].shape.length === 1
       ? { lane: S, shape: [] }

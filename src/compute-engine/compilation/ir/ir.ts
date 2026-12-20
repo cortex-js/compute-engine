@@ -1047,7 +1047,10 @@ export function dictionaryLane(
 
 /** A dynamic key can select any constructor in the dictionary or miss.
  *  An empty dictionary has only the miss, with the expected sum type. */
-export function lookupVariant(t: FieldType, empty?: IRType): IRType | undefined {
+export function lookupVariant(
+  t: FieldType,
+  empty?: IRType
+): IRType | undefined {
   if (
     !isRecord(t) ||
     t.head !== 'Dictionary' ||

@@ -587,20 +587,20 @@ list and `integers.append` joins one to a captured boxed prefix. They validate
 the new elements before the effectful `obj.store.boxedList`. A store requires
 matching element types. A constructor uses its declared field types for
 `obj.emptyList` and `obj.emptyDictionary`. The runtime creates engine
-collections so later field replacements use the same operations as on a
-live argument.
+collections so later field replacements use the same operations as on a live
+argument.
 
-For a declared list of objects, a helper parameter holds a scalar
-`boxedList` with the scoped element type in `proven`. A call can supply a
-field, another parameter, `obj.emptyList` or `obj.singleton`. The singleton
-requires a present reference of the declared type. The list stays boxed
-through helper calls, `obj.length` and `obj.at`. Only the positional payload
-of `obj.new` may pack these lists in a record. The escape check runs even
-when the only list is an empty argument and the program builds no objects.
+For a declared list of objects, a helper parameter holds a scalar `boxedList`
+with the scoped element type in `proven`. A call can supply a field, another
+parameter, `obj.emptyList` or `obj.singleton`. The singleton requires a present
+reference of the declared type. The list stays boxed through helper calls,
+`obj.length` and `obj.at`. Only the positional payload of `obj.new` may pack
+these lists in a record. The escape check runs even when the only list is an
+empty argument and the program builds no objects.
 
 For a list of objects, `obj.append` joins the captured prefix with a singleton
-containing the original object reference. Lowering and verification require
-a present object with the scoped key of both list fields. The effectful
+containing the original object reference. Lowering and verification require a
+present object with the scoped key of both list fields. The effectful
 `obj.store.boxedList` replaces the field after the join.
 
 `integers.at` reads a one-based position on the boxed list and maps absence to
@@ -609,24 +609,24 @@ zero-based offsets to the usual slice operations and one-based reads to
 `spanWalk`. A direct `Sum` of such a span passes its source to `reduceItems`
 without building the intermediate array.
 
-For a list of named tuples, `records.append` takes a boxed prefix, a
-present record and its scoped key. The verifier checks the prefix and
-record against the same layout. Lists and dictionaries share
-`collectionRecords` so both box the value with the pinned constructor.
-The append uses the interpreter’s snapshot join before `obj.store.boxedList`.
+For a list of named tuples, `records.append` takes a boxed prefix, a present
+record and its scoped key. The verifier checks the prefix and record against the
+same layout. Lists and dictionaries share `collectionRecords` so both box the
+value with the pinned constructor. The append uses the interpreter’s snapshot
+join before `obj.store.boxedList`.
 
 A read-only local can keep the boxed list of named tuples across a field
-replacement. `recordSource` supplies a counted loop with the captured
-length and a zero-based `records.element` read. The runtime converts to
-one-based indexing and shares the dictionary reader’s scoped type and
-field checks. The list cannot escape through the result or a record.
-For an integer list local, the ordinary list builder reads `integers.at`
-so that a helper can return the numeric snapshot.
+replacement. `recordSource` supplies a counted loop with the captured length and
+a zero-based `records.element` read. The runtime converts to one-based indexing
+and shares the dictionary reader’s scoped type and field checks. The list cannot
+escape through the result or a record. For an integer list local, the ordinary
+list builder reads `integers.at` so that a helper can return the numeric
+snapshot.
 
-`obj.take` keeps the engine’s lazy view over the captured list when a
-statement replaces an object list with a prefix or suffix.
-`obj.present` checks the presence of an indexed object before a child
-store. Both the input and result must carry the same scoped object key.
+`obj.take` keeps the engine’s lazy view over the captured list when a statement
+replaces an object list with a prefix or suffix. `obj.present` checks the
+presence of an indexed object before a child store. Both the input and result
+must carry the same scoped object key.
 
 For a list of declared sums, `variants.append` takes a boxed prefix, one sum
 value and the scoped owner key. In a program without entry parameters or host
@@ -1205,20 +1205,19 @@ indices of `text.ordering` (`_SYS.tord`: the indices from 0 of the conditioned
 elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
 `text.ordering.cp` (by `cmpc`); a list that holds both declines. `Unique(L)` is
 the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
-(CE-1574). The elements of a list result are JavaScript strings.
-`IndexOf(L, s)` lowers to `text.indexOf` for a flat list of strings
-and a string. `_SYS.tindex` conditions each element as it reads it,
-stops at the first match and returns the one-based position or zero.
-Bigint mode converts that position to a bigint. An effect in the
-operands declines, as for numeric searches. Declined (the
-remedy is the interpreter): `Max`, `Contains`, `Find`, `Reduce` and
-`Fold` of a list of strings; an element-wise operation on one; a list of lists
-of strings; an input list returned as the result. A constructed list can be
-carried in a loop, joined in a branch or returned from a helper. Raw parameters
-and field reads must first pass through a conditioning read. A field of a record
-(a `list` instruction of the lane `record`) and an argument of a function of the
-host (`call.host<k>`) hold a list of strings as it is: the host receives its
-`List` (`boxValue()` of `print-js.ts`; CE-1906).
+(CE-1574). The elements of a list result are JavaScript strings. `IndexOf(L, s)`
+lowers to `text.indexOf` for a flat list of strings and a string. `_SYS.tindex`
+conditions each element as it reads it, stops at the first match and returns the
+one-based position or zero. Bigint mode converts that position to a bigint. An
+effect in the operands declines, as for numeric searches. Declined (the remedy
+is the interpreter): `Max`, `Contains`, `Find`, `Reduce` and `Fold` of a list of
+strings; an element-wise operation on one; a list of lists of strings; an input
+list returned as the result. A constructed list can be carried in a loop, joined
+in a branch or returned from a helper. Raw parameters and field reads must first
+pass through a conditioning read. A field of a record (a `list` instruction of
+the lane `record`) and an argument of a function of the host (`call.host<k>`)
+hold a list of strings as it is: the host receives its `List` (`boxValue()` of
+`print-js.ts`; CE-1906).
 
 Code that reads or gives a string, or a list of strings, has `strings: true` and
 `shippable: false`: `broadcast()`, `broadcastAsync()` and the batch loaders of
@@ -2854,15 +2853,14 @@ string ordering). The ordinary rules of `stringListRefusal()` still apply at
 branches and loop boundaries. A loop over dictionary keys can still use elements
 known at emission.
 
-For a counted loop that appends a numeric dictionary or a pair of
-an integer and a numeric list, `emptyListKind()` proposes field lanes
-from the literal. The empty build has a record for its element.
-`looseRecord()` makes the first length of a list field variable.
-`Binding.whole.element` keeps the layout at a loop parameter and
-when a branch joins two lengths. `fitWhole()` checks the actual
-lowered fields and marks on every write. A positional record can also
-represent a heterogeneous list, so `assign()` requires a literal tuple
-at each append to a list of pairs.
+For a counted loop that appends a numeric dictionary or a pair of an integer and
+a numeric list, `emptyListKind()` proposes field lanes from the literal. The
+empty build has a record for its element. `looseRecord()` makes the first length
+of a list field variable. `Binding.whole.element` keeps the layout at a loop
+parameter and when a branch joins two lengths. `fitWhole()` checks the actual
+lowered fields and marks on every write. A positional record can also represent
+a heterogeneous list, so `assign()` requires a literal tuple at each append to a
+list of pairs.
 
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
@@ -4563,8 +4561,7 @@ stays on the real lane, as it does in place, so `(F(t), t)` is a point on GLSL
 (CE-1588). So is the inferred complex result of a function that declares none:
 `f(u)` with `f(t: real) = sqrt(1 + t)` compiles on `interval-js`, which has no
 complex lane (CE-3760). A result declared `complex` is a complex. The result is
-a scalar, or
-a point (a tuple of real or integer numbers,
+a scalar, or a point (a tuple of real or integer numbers,
 `Function(Block(PointList(x, y)), x, y)`), and the result of a call is then a
 tuple; a result that is a tuple of such elements or of real or integer scalars
 (`tuple<unknown, unknown>`, `tuple<number, unknown>`, `tuple<any, any>`) takes a
@@ -5770,17 +5767,17 @@ a tuple, the discharges of `absent()`.
   list of records gives a value that no discharge reads as absent, so a lowering
   with an `At` of a list of records whose index is not proven in range (a
   constant in range of a constant length) and a discharge of another record
-  (`IsMissing`, `Coalesce`, `AssertPresent`) declines unless the discharge
-  tests an optional tuple with a different scoped key. `checkRecord()` in
-  `lower.ts` checks both lowering orders before a pass folds the read away.
-  The value of such an `At` that no discharge reads is unspecified, as an absent
-  operand is. The tagged results of CE-1904 (a dictionary whose `__tag` is a
-  string, often from the `compile` handler of a host) are ordinary dictionaries,
-  readable by the program: such a dictionary with the keys `re` and `im`
-  declines (the result convention would read it as a complex number), and its
-  empty `List()` is the empty list of reals (`dictionary()`). A field of rank 2
-  whose inner length is a run-time value declines there too, as in any record;
-  the return-only tagged result admitted one.
+  (`IsMissing`, `Coalesce`, `AssertPresent`) declines unless the discharge tests
+  an optional tuple with a different scoped key. `checkRecord()` in `lower.ts`
+  checks both lowering orders before a pass folds the read away. The value of
+  such an `At` that no discharge reads is unspecified, as an absent operand is.
+  The tagged results of CE-1904 (a dictionary whose `__tag` is a string, often
+  from the `compile` handler of a host) are ordinary dictionaries, readable by
+  the program: such a dictionary with the keys `re` and `im` declines (the
+  result convention would read it as a complex number), and its empty `List()`
+  is the empty list of reals (`dictionary()`). A field of rank 2 whose inner
+  length is a run-time value declines there too, as in any record; the
+  return-only tagged result admitted one.
 - **User functions.** A function whose result type is not a scalar (a named
   tuple type, `list<real | string>`) returns the record of its body; a body that
   is not a record declines as before ("the result of f is not a scalar"), and a
@@ -5873,17 +5870,17 @@ a tuple, the discharges of `absent()`.
   the function lowered for it, and a field of a list type by `listProves()`. A
   field of a record parameter is read as on a local record (the operation
   `field`), so `x is T` of a field is decided by its lane and a `match` on a
-  field compares at run time. `checkCycle()` declines a record parameter,
-  a record argument or a record result with no fixed layout. Otherwise a
-  growing record could create a new specialization at every call. In default
-  JavaScript, a direct self-call with only scalar parameters can pass the
-  same dictionary parameter at the same position. Both the initial call
-  check and the pending function check compare the IR value with the parameter.
-  For `Entry | missing`, `optionalRecord()` derives the same fixed layout
-  as for a dictionary of named tuples. A literal `Missing` beside a
-  matching record becomes `record.missing` (JavaScript `undefined`).
-  The result retains `mayMiss` across joins, calls and list elements.
-  The lowered body must satisfy the assumed layout and scoped identity.
+  field compares at run time. `checkCycle()` declines a record parameter, a
+  record argument or a record result with no fixed layout. Otherwise a growing
+  record could create a new specialization at every call. In default JavaScript,
+  a direct self-call with only scalar parameters can pass the same dictionary
+  parameter at the same position. Both the initial call check and the pending
+  function check compare the IR value with the parameter. For `Entry | missing`,
+  `optionalRecord()` derives the same fixed layout as for a dictionary of named
+  tuples. A literal `Missing` beside a matching record becomes `record.missing`
+  (JavaScript `undefined`). The result retains `mayMiss` across joins, calls and
+  list elements. The lowered body must satisfy the assumed layout and scoped
+  identity.
 
 - **Record locals** (CE-1919). A block local whose first value is a record, and
   which the later statements write with whole values only (`rebuiltOnly()`), is
@@ -5911,42 +5908,41 @@ a tuple, the discharges of `absent()`.
   of a run-time string uses `dictionaryLane` to prove that every field of a
   nonempty dictionary literal is a scalar with a common representation (strings,
   integers or reals). The verifier checks this proof again. `_lookup` reads an
-  own key and returns the lane's absence marker on a miss, including a
-  missing constant string key. In default JavaScript, `lookup.nested`
-  combines two reads of a numeric table so no missing row escapes.
-  `lookup.variant` returns the union of the possible tags with `mayMiss`.
-  A constructor guard testing the entry for presence records the dictionary
-  and the position of the key binding. Only the matching read in the case
-  body can drop `mayMiss` with `sum.rest`. A numeric index (`d[1]`), `First`
-  and `Last` of a dictionary decline, as does a dictionary with the key
-  `__proto__` (an object literal of
-  the result would set the prototype). `MatchesType` of a dictionary is not
-  decided by its IR type (`valueTypeOf()` gives `undefined`). A parameter of no
-  stated type or `any` holds a dictionary as it holds another record, and so
-  does a parameter of a `dictionary` type (CE-1911), which takes the record of a
-  dictionary literal only (`held()`): another record declines there. A
-  `for k in keys(d)` of such a record is unrolled, a pass per key with `k` the
-  string constant of the key (`loop()` of `lower.ts`; CE-1920), unless the body
-  has a `Break` or a `Continue` or the loop is parallel; `d[k]` then reads the
-  field by its constant key, and a number read so, given to a parameter of type
-  `any`, keeps its lane (`held()`), so a test of its type is decided by the lane
-  as for a field itself. `Element` of a string in a `List` literal of strings is
-  the `Or` of `Equal`s (`search()` of `lower-lists.ts`). A structural record
-  parameter, including a transparent alias, accepts a dictionary whose static
-  type proves the fields. The specialization keeps their order (CE-3232). As the
-  result of the code a dictionary is an object of its keys, and at a function of
-  the host it is the engine's dictionary of its keys (`boxValue()` of
-  `print-js.ts`). The values of a dictionary are nodes of the program (`readers`
-  of `lower.ts`, with the dictionary as their reader), so a `List` or a `Tuple`
-  literal that is a value of a dictionary is listed (`Listed`) and a function of
-  the host receives it (`figureDraw({p -> (t, 1)})`). A value of a dictionary is
-  not a place where a list of NaN stands for an absent list (`nanForAbsent()`).
-  A value `Nothing` is a field of the lane `nothing` (`null`), as in a named
-  tuple: the interpreter keeps the key (`{a -> 1, alpha -> Nothing}`).
-  `DictionaryFrom` of a list whose elements are known when the code is emitted
-  (`knownElements` of `lower.ts`: a `List` or a `Tuple` literal, and the
-  `ListJoin` of `knownJoin()`), each a pair whose key is a string known then, is
-  the dictionary record of these keys (`dictionaryFrom()` of `lower.ts`,
+  own key and returns the lane's absence marker on a miss, including a missing
+  constant string key. In default JavaScript, `lookup.nested` combines two reads
+  of a numeric table so no missing row escapes. `lookup.variant` returns the
+  union of the possible tags with `mayMiss`. A constructor guard testing the
+  entry for presence records the dictionary and the position of the key binding.
+  Only the matching read in the case body can drop `mayMiss` with `sum.rest`. A
+  numeric index (`d[1]`), `First` and `Last` of a dictionary decline, as does a
+  dictionary with the key `__proto__` (an object literal of the result would set
+  the prototype). `MatchesType` of a dictionary is not decided by its IR type
+  (`valueTypeOf()` gives `undefined`). A parameter of no stated type or `any`
+  holds a dictionary as it holds another record, and so does a parameter of a
+  `dictionary` type (CE-1911), which takes the record of a dictionary literal
+  only (`held()`): another record declines there. A `for k in keys(d)` of such a
+  record is unrolled, a pass per key with `k` the string constant of the key
+  (`loop()` of `lower.ts`; CE-1920), unless the body has a `Break` or a
+  `Continue` or the loop is parallel; `d[k]` then reads the field by its
+  constant key, and a number read so, given to a parameter of type `any`, keeps
+  its lane (`held()`), so a test of its type is decided by the lane as for a
+  field itself. `Element` of a string in a `List` literal of strings is the `Or`
+  of `Equal`s (`search()` of `lower-lists.ts`). A structural record parameter,
+  including a transparent alias, accepts a dictionary whose static type proves
+  the fields. The specialization keeps their order (CE-3232). As the result of
+  the code a dictionary is an object of its keys, and at a function of the host
+  it is the engine's dictionary of its keys (`boxValue()` of `print-js.ts`). The
+  values of a dictionary are nodes of the program (`readers` of `lower.ts`, with
+  the dictionary as their reader), so a `List` or a `Tuple` literal that is a
+  value of a dictionary is listed (`Listed`) and a function of the host receives
+  it (`figureDraw({p -> (t, 1)})`). A value of a dictionary is not a place where
+  a list of NaN stands for an absent list (`nanForAbsent()`). A value `Nothing`
+  is a field of the lane `nothing` (`null`), as in a named tuple: the
+  interpreter keeps the key (`{a -> 1, alpha -> Nothing}`). `DictionaryFrom` of
+  a list whose elements are known when the code is emitted (`knownElements` of
+  `lower.ts`: a `List` or a `Tuple` literal, and the `ListJoin` of
+  `knownJoin()`), each a pair whose key is a string known then, is the
+  dictionary record of these keys (`dictionaryFrom()` of `lower.ts`,
   `dictionaryOf()` of `lower-records.ts`; CE-1925). A local declared
   `let pairs = []` that a write gives a `List` literal with an element that a
   list local written whole cannot hold (a string, a record, a tuple with an

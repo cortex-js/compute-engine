@@ -354,8 +354,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             !t.mayMiss ||
             !t.names ||
             !t.fields?.some((f) => f.lane === 'string') ||
-            t.fields.some((f) =>
-              f.shape.length || (f.lane !== 'string' && f.lane !== 'integer')
+            t.fields.some(
+              (f) =>
+                f.shape.length || (f.lane !== 'string' && f.lane !== 'integer')
             )
           )
             fail('invalid missing record');

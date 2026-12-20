@@ -702,7 +702,10 @@ export function objectLowering(
           t.object?.key !== owner ||
           t.mayMiss
         )
-          decline(rhs, 'an append without a present object of the declared type');
+          decline(
+            rhs,
+            'an append without a present object of the declared type'
+          );
         return storeList(b.op('obj.append', [old, item], field), field);
       }
       if (record) {
@@ -824,7 +827,8 @@ export function objectLowering(
     const object = (v: V) =>
       type(v).lane === 'object' ||
       (type(v).lane === 'boxedList' &&
-        (objectReference(type(v).proven) || !!namedTupleLayout(type(v).proven)));
+        (objectReference(type(v).proven) ||
+          !!namedTupleLayout(type(v).proven)));
     // A character read gives text or undefined. Follow it through branch
     // and helper results, including recursion. A host argument, for example,
     // would rebox the text as a string and lose the character's identity.
@@ -842,10 +846,12 @@ export function objectLowering(
       for (const i of r.body) {
         if (
           i.k !== 'call' &&
-          !(i.k === 'op' &&
+          !(
+            i.k === 'op' &&
             (i.op.startsWith('obj.') ||
               i.op === 'records.element' ||
-              i.op === 'records.append')) &&
+              i.op === 'records.append')
+          ) &&
           !(i.k === 'list' && payloads.has(i.out)) &&
           argsOf(i).some(object)
         )

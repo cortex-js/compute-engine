@@ -578,7 +578,9 @@ function stringListRefusal(p: Program): Refusal | undefined {
       if (read && !listOf(i.args[0])) {
         const head = i.op.startsWith('text.joinl')
           ? 'StringJoin'
-          : i.op === 'text.indexOf' ? 'IndexOf' : 'At';
+          : i.op === 'text.indexOf'
+            ? 'IndexOf'
+            : 'At';
         return { head, cause: `\`${head}\` of a list that is not of strings` };
       }
       // A field of a record, and an argument of a function of the host,
