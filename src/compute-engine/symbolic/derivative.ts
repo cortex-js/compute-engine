@@ -17,6 +17,7 @@ import type {
   ExpressionInput,
   FunctionInterface,
   Scope,
+  SymbolInterface,
 } from '../global-types.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import {
@@ -6212,6 +6213,154 @@ function differentiateClosedForm(
 }
 
 /**
+ * A symbol of type `type` that can replace the differentiation variable `v`
+ * in `expr`, declared in a scope of its own. A rule compares a variable by
+ * its name, so the name is one that `expr` does not use, that is not in
+ * `reserved` (the other differentiation variables), and that no definition
+ * in scope has: the body of a function that `expr` calls can read a global
+ * that `expr` does not name (`t + u_1`). The name is `u_scalar`, or
+ * `u_scalar_1`, … for the variable `u`. A name that starts with `_` is a
+ * wildcard, so the hole `_` gives `x_scalar`.
+ */
+function scalarStandIn(
+  expr: Expression,
+  v: string,
+  type: Type = 'number',
+  reserved: Iterable<string> = []
+): (Expression & SymbolInterface) | undefined {
+  const ce = expr.engine;
+  const used = new Set<string>([
+    v,
+    ...reserved,
+    ...expr.symbols,
+    ...collectBinderNames(expr),
+  ]);
+  const base = `${v.startsWith('_') ? 'x' : v}_scalar`;
+  let name = base;
+  for (
+    let i = 1;
+    used.has(name) || ce.lookupDefinition(name) !== undefined;
+    i += 1
+  )
+    name = `${base}_${i}`;
+  const scope: Scope = { parent: ce.context.lexicalScope, bindings: new Map() };
+  ce._inScope(scope, () => ce.declare(name, type));
+  const scalar = ce._bindingSymbol(name, scope);
+  return scalar !== undefined && isSymbol(scalar) ? scalar : undefined;
+}
+
+/**
+ * Replace each occurrence of the symbol `scalar` (by its binding, not by
+ * its name) in `expr` with the variable `v`. `undefined` when a binder of
+ * `expr` is named `v`: it would capture the variable.
+ *
+ * The binding is compared, not the name: an evaluation can bring in another
+ * symbol with the same name (the value of a symbol, the body of a
+ * function), which keeps its own binding.
+ *
+ * With `strict`, `undefined` also when the name of `scalar` is left in the
+ * result, where the rewrite does not reach it: the variable of a `D` that a
+ * rule left unevaluated (`D(Mod(u, 2, 1), u_1)`), or the operand of a
+ * `Hold`. A `D` with respect to the stand-in would be the derivative with
+ * respect to another variable, `0`.
+ */
+function writeBackVariable(
+  expr: Expression,
+  scalar: Expression & SymbolInterface,
+  v: string,
+  strict = false
+): Expression | undefined {
+  if (collectBinderNames(expr).has(v)) return undefined;
+  const scalarDef = scalar.valueDefinition;
+  const variable = expr.engine.symbol(v);
+  const result = rewriteWithBinders(expr, (s) =>
+    s.symbol === scalar.symbol && sameBindingDef(s.valueDefinition, scalarDef)
+      ? variable
+      : s
+  );
+  if (strict && hasSymbolNamed(result, scalar.symbol)) return undefined;
+  return result;
+}
+
+/** Whether a symbol named `name` is in `expr`, in any operand position,
+ * also the variable of a `D`, the operand of a `Hold` and a value of a
+ * dictionary. A subtree that several operands share is visited once
+ * (`seen`), and written-out data holds no symbol. */
+function hasSymbolNamed(
+  expr: Expression,
+  name: string,
+  seen = new Set<Expression>()
+): boolean {
+  if (isSymbol(expr)) return expr.symbol === name;
+  if (seen.has(expr)) return false;
+  seen.add(expr);
+  if (isDictionary(expr))
+    return expr.keys.some((key) => hasSymbolNamed(expr.get(key)!, name, seen));
+  if (!isFunction(expr) || expr._isLiteralData()) return false;
+  return expr.ops.some((op) => hasSymbolNamed(op, name, seen));
+}
+
+/**
+ * The result of `derive(expr, vars)`, a derivative of `expr` with respect
+ * to the variables `vars`, where each variable is a number.
+ *
+ * The variable that `D` binds takes its type from its uses. Passed to a
+ * function with a `broadcastable<real>` parameter, it is
+ * `broadcastable<real>`, so it could be a list, and a call that reads it has
+ * the type of a call on a list: with `f(t: broadcastable<real>) := (t², 2t)`,
+ * `f(u)` has the type `any`. The rules that read the shape of a value then
+ * decline (`D(PointY(f(u)), u)`, a `ListJoin` of such calls), and so does
+ * the evaluation of an accessor of the result. A derivative is taken with
+ * respect to a number, so each variable whose type is `broadcastable<T>`,
+ * with `T` a number type, is replaced in `expr` by a symbol of type `T`,
+ * `derive` runs on the result with the names of these symbols, and the
+ * variables are written back in its value. `derive` runs on `expr` and
+ * `vars` as they are when no variable has such a type, when a binder of
+ * `expr` has the name of the variable, and when a variable cannot be
+ * written back (`writeBackVariable()`).
+ */
+export function withScalarVariables(
+  expr: Expression,
+  vars: readonly string[],
+  derive: (expr: Expression, vars: readonly string[]) => Expression | undefined
+): Expression | undefined {
+  const ce = expr.engine;
+  const scalars: [string, Expression & SymbolInterface][] = [];
+  const binders = collectBinderNames(expr);
+  let scalarExpr = expr;
+  for (const v of new Set(vars)) {
+    const t = ce.symbol(v).type.type;
+    if (
+      typeof t !== 'object' ||
+      t.kind !== 'broadcastable' ||
+      !isSubtype(t.elements, 'number') ||
+      binders.has(v) ||
+      !scalarExpr.has(v)
+    )
+      continue;
+    const scalar = scalarStandIn(scalarExpr, v, t.elements, [
+      ...vars,
+      ...scalars.map(([, s]) => s.symbol),
+    ]);
+    if (scalar === undefined) continue;
+    scalarExpr = scalarExpr.subs({ [v]: scalar });
+    scalars.push([v, scalar]);
+  }
+  if (scalars.length === 0) return derive(expr, vars);
+  const names = new Map(scalars.map(([v, s]) => [v, s.symbol]));
+  let result = derive(
+    scalarExpr,
+    vars.map((v) => names.get(v) ?? v)
+  );
+  for (const [v, scalar] of scalars) {
+    if (result === undefined) return undefined;
+    result = writeBackVariable(result, scalar, v, true);
+    if (result === undefined) return derive(expr, vars);
+  }
+  return result;
+}
+
+/**
  * The closed form of `expr` (`reduceClosedFormCall()`), where the
  * differentiation variable `v` is a scalar.
  *
@@ -6237,35 +6386,12 @@ function closedFormOverScalarVariable(
   const variableType = ce.symbol(v).type;
   if (!variableType.isUnknown && !variableType.matches('number'))
     return undefined;
-  // The name of the scalar symbol: a name that `expr` does not use. A name
-  // that starts with `_` is a wildcard, so the hole `_` is replaced by `x`,
-  // or `x_1`, ….
-  const used = new Set<string>([
-    v,
-    ...expr.symbols,
-    ...collectBinderNames(expr),
-  ]);
-  const base = v.startsWith('_') ? 'x' : v;
-  let name = base;
-  for (let i = 1; used.has(name); i += 1) name = `${base}_${i}`;
-  const scope: Scope = { parent: ce.context.lexicalScope, bindings: new Map() };
-  ce._inScope(scope, () => ce.declare(name, 'number'));
-  const scalar = ce._bindingSymbol(name, scope);
+  const scalar = scalarStandIn(expr, v);
   if (scalar === undefined) return undefined;
   const value = reduceClosedFormCall(expr.subs({ [v]: scalar }));
   // A binder named `v` in the value (the index of a sum in the body of a
   // called function) would capture `v` when it is written back.
-  if (value === undefined || collectBinderNames(value).has(v)) return undefined;
-  // The scalar symbol is written back by its binding, not by its name: the
-  // evaluation can bring in another symbol with the same name (the value of
-  // a symbol, the body of a function), which keeps its own binding.
-  const scalarDef = scalar.valueDefinition;
-  const variable = ce.symbol(v);
-  return rewriteWithBinders(value, (s) =>
-    s.symbol === name && sameBindingDef(s.valueDefinition, scalarDef)
-      ? variable
-      : s
-  );
+  return value === undefined ? undefined : writeBackVariable(value, scalar, v);
 }
 
 /**

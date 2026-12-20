@@ -171,6 +171,14 @@
 
 ### Resolved Issues
 
+- **A derivative with respect to a variable passed to a `broadcastable`
+  parameter has a value** (CE-3526). With `f` declared
+  `(t: broadcastable<real>) -> any` and `f(t) := (t^2, 2t)`,
+  `D(PointY(f(u)), u)` stayed unevaluated; it is now `2`. When `f` returns
+  a list of points, the derivative of a coordinate gave a point in place of
+  a list, or stayed unevaluated. The variable of a derivative is a number,
+  so the derivative is now the one of a function with a `real` parameter.
+
 - **A list of rows of points times a range has the type of its value**
   (CE-3533). In Epsil, `let z = Q * (1..2)` with `Q = [[(1, 2)], [(3, 4)]]`
   gave `z` the type `list<list<list<tuple<number, number>>>>`, with one list

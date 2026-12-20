@@ -188,6 +188,7 @@ import {
 import {
   derivative,
   differentiate,
+  withScalarVariables,
   derivativeKeyUseCount,
   isDifferentiating,
   isEngineAuthoredDefinition,
@@ -8957,16 +8958,18 @@ volumes
                   // `D(CDF(NormalDistribution(0, 1), x), x)` is the density.
                   f = continuousDistributionClosedForms(f, diffVars);
 
-                  return withOperandBindings(ce, f, replaced, () => {
-                    const params = ops.slice(1);
-                    if (params.length === 0) f = undefined;
-                    for (const param of params) {
-                      const paramSym = sym(param);
-                      if (!paramSym) {
-                        f = undefined;
-                        break;
-                      }
-                      f = differentiate(f!, paramSym, 0, undefined, true);
+                  const params = ops.slice(1).map((param) => sym(param));
+                  if (params.length === 0 || params.some((p) => !p))
+                    return undefined;
+                  // A variable is a number, also when its uses gave it a
+                  // `broadcastable<…>` type (`withScalarVariables()`).
+                  const differentiateOver = (
+                    body: Expression,
+                    variables: readonly string[]
+                  ): Expression | undefined => {
+                    let f: Expression | undefined = body;
+                    for (const variable of variables) {
+                      f = differentiate(f, variable, 0, undefined, true);
                       if (f === undefined) break;
                     }
                     f = f?.canonical;
@@ -8987,7 +8990,14 @@ volumes
                     return f === undefined
                       ? undefined
                       : foldDerivativeResult(f);
-                  });
+                  };
+                  return withOperandBindings(ce, f, replaced, () =>
+                    withScalarVariables(
+                      f,
+                      params as string[],
+                      differentiateOver
+                    )
+                  );
                 };
                 return derive(operand);
               }
