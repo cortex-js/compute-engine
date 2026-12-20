@@ -1,0 +1,204 @@
+import { readFileSync } from 'node:fs';
+import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+
+function setup() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Entry = object{pos: integer}
+    type Stack = object{items: list<Entry>, reads: integer}
+    function bump(s: Entry) { s.pos = s.pos + 1; s.pos }
+    function pick(s: Stack) { s.reads = s.reads + 1; -1 }
+    function visit(s: Stack) {
+      let e = s.items[pick(s)]
+      bump(e)
+      (s.items[1].pos, e.pos, s.reads, length(s.items))
+    }
+    function absent(s: Stack, i: integer) { isMissing(s.items[i]) }
+    function expose(s: Stack) { s.items[1] }
+    function copyAll(s: Stack) { s.items }
+    let a = Entry(pos: 3)
+    let b = Entry(pos: 10)
+    let stack = Stack(items: [a, a], reads: 0)
+    stack
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value };
+}
+
+test.each([false, true])('object aliases and live replacements, folding %s', (constantFold) => {
+  const { ce, value } = setup();
+  const call = ce.function('visit', [value]);
+  const code = compile(call, { fallback: false, constantFold });
+  expect(code.run!({})).toEqual([4, 4, 1, 2]);
+  expect(code.run!({})).toEqual([5, 5, 2, 2]);
+  executeEpsil(ce, 'stack.items = [a, a, b]');
+  expect(code.run!({})).toEqual([5, 11, 3, 3]);
+  expect(ce.expr('b').evaluate().toString()).toBe('Entry(pos: 11)');
+});
+
+test('missing object indexes, including an empty replacement', () => {
+  const { ce, value } = setup();
+  for (const i of [-3, -2, -1, 0, 1, 2, 3]) {
+    const call = ce.function('absent', [value, ce.number(i)]);
+    const code = compile(call, { fallback: false, constantFold: false });
+    expect(code.run!({})).toBe(call.evaluate().symbol === 'True');
+  }
+  const last = ce.function('absent', [value, ce.number(-1)]);
+  const code = compile(last, { fallback: false });
+  expect(code.run!({})).toBe(false);
+  executeEpsil(ce, 'stack.items = []');
+  expect(code.run!({})).toBe(true);
+});
+
+test('stored absence markers are missing even at valid indexes', () => {
+  const { ce } = setup();
+  for (const marker of ['missing', '0 / 0', '[a][2]']) {
+    const { value } = executeEpsil(ce, `Stack(items: [a, ${marker}], reads: 0)`);
+    const call = ce.function('absent', [value, ce.number(2)]);
+    const code = compile(call, { fallback: false });
+    expect(call.evaluate().symbol).toBe('True');
+    expect(code.run!({})).toBe(true);
+  }
+});
+
+test('an incompatible object cannot receive a store through a list', () => {
+  const { ce } = setup();
+  const { value } = executeEpsil(ce, `
+    type Other = object{pos: string}
+    let other = Other(pos: "ok")
+    function write(s: Stack) {
+      let x = s.items[2]
+      x.pos = 42
+      x.pos
+    }
+    Stack(items: [a, other], reads: 0)
+  `);
+  const call = ce.function('write', [value]);
+  expect(call.evaluate().operator).toBe('Error');
+  const code = compile(call, { fallback: false });
+  expect(() => code.run!({})).toThrow(/Expected an object of type Entry/);
+  expect(ce.expr('other').evaluate().toString()).toBe('Other(pos: "ok")');
+});
+
+test.each(['expose', 'copyAll'])('keep engine references private in %s', (name) => {
+  const { ce, value } = setup();
+  expect(() => compile(ce.function(name, [value]), { fallback: false }))
+    .toThrow(/Could not compile/);
+});
+
+function monkey() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
+  const { value, diagnostics } = executeEpsil(ce,
+    app.slice(0, app.indexOf('function compileSource')) + `
+      let c0 = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+      c0
+    `
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value };
+}
+
+test('Monkey lastIs follows the active compiler scope', () => {
+  const { ce, value } = monkey();
+  const call = ce.function('lastIs', [value, ce.expr('OpPop').evaluate()]);
+  const code = compile(call, { fallback: false });
+  expect(code.run!({})).toBe(false);
+  for (const [statement, expected] of [
+    ['emit(c0, OpPop)', true],
+    ['enterScope(c0)', false],
+    ['leaveScope(c0)', true],
+  ] as const) {
+    executeEpsil(ce, statement);
+    expect(call.evaluate().symbol === 'True').toBe(expected);
+    expect(code.run!({})).toBe(expected);
+  }
+});
+
+test.each([false, true])('Monkey emit appends instructions, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const call = ce.function('emit', [
+    value, ce.number(0), ce.function('List', [ce.number(513)]),
+  ]);
+  const code = compile(call, { fallback: false, constantFold });
+  const read = (s: string) => executeEpsil(ce, s).value.toString();
+  expect(code.run!({})).toBe(0);
+  read('let saved = c0.scopes[-1].ins');
+  expect(code.run!({})).toBe(3);
+  expect(read('saved')).toBe('[0,2,1]');
+  expect(read('c0.scopes[-1].ins')).toBe('[0,2,1,0,2,1]');
+  expect(read('c0.scopes[-1].lastPos')).toBe('3');
+  read('enterScope(c0)');
+  expect(code.run!({})).toBe(0);
+  read('leaveScope(c0)');
+  expect(code.run!({})).toBe(6);
+});
+
+function buffer() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Buffer = object{xs: list<integer>}
+    function save(b: Buffer, dest: Buffer) {
+      dest.xs = b.xs
+      b.xs = [...b.xs, 9]
+      length(dest.xs)
+    }
+    function reset(b: Buffer) { b.xs = []; length(b.xs) }
+    function suffix(b: Buffer) -> list<integer> {
+      b.xs = [99]
+      [length(b.xs), 4]
+    }
+    function extend(b: Buffer) {
+      b.xs = [...b.xs, ...suffix(b)]
+      length(b.xs)
+    }
+    function invalid(b: Buffer) { b.xs = [1.5]; length(b.xs) }
+    function nested(b: Buffer) { b.xs = [[2, 3]]; length(b.xs) }
+    function fail(b: Buffer, i: integer) {
+      b.xs = [...b.xs, ...[2, i ^ 400]]
+      length(b.xs)
+    }
+    let buf = Buffer(xs: [7, 8])
+    buf
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return { ce, value };
+}
+
+test('assigning another integer list field keeps its snapshot', () => {
+  const { ce, value } = buffer();
+  const dest = executeEpsil(ce, 'let dest = Buffer(xs: []); dest').value;
+  const call = ce.function('save', [value, dest]);
+  const code = compile(call, { fallback: false });
+  expect(code.run!({})).toBe(2);
+  expect(executeEpsil(ce, 'dest.xs').value.toString()).toBe('[7,8]');
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8,9]');
+});
+
+test('an append captures its prefix before the suffix replaces the field', () => {
+  const { ce, value } = buffer();
+  const run = (name: string) =>
+    compile(ce.function(name, [value]), { fallback: false }).run!({});
+  expect(run('extend')).toBe(4);
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8,1,4]');
+  expect(run('reset')).toBe(0);
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[]');
+});
+
+test.each(['invalid', 'nested'])('decline %s integer list replacements', (name) => {
+  const { ce, value } = buffer();
+  expect(() => compile(ce.function(name, [value]), { fallback: false }))
+    .toThrow(/Could not compile/);
+});
+
+test('a non-finite suffix cannot publish a partial list', () => {
+  const { ce, value } = buffer();
+  const call = ce.function('fail', [value, ce.number(10)]);
+  const code = compile(call, { fallback: false, constantFold: false });
+  expect(() => code.run!({})).toThrow(/Expected an integer/);
+  expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8]');
+});

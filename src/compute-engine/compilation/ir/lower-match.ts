@@ -169,7 +169,7 @@ type Arm =
       body: Expression;
     }
   | { kind: 'default'; body: Expression }
-  | { kind: 'binding'; name: string; guard: Expression; body: Expression }
+  | { kind: 'binding'; name: string; guard?: Expression; body: Expression }
   | {
       kind: 'tuple';
       guard?: Expression;
@@ -675,12 +675,10 @@ export function matchLowering(
     const p = c.ops[0];
     const body = c.ops[c.nops - 1];
     const guard = c.nops === 3 ? c.ops[1] : undefined;
-    if (guard) {
-      if (javascript && isSymbol(p) && /^_[^_]/.test(p.symbol))
-        return { kind: 'binding', name: p.symbol.slice(1), guard, body };
-      if (!javascript || !isFunction(p, 'Tuple'))
-        decline(c, 'a case of a `Match` with a guard');
-    }
+    if (javascript && isSymbol(p) && /^_[^_]/.test(p.symbol))
+      return { kind: 'binding', name: p.symbol.slice(1), guard, body };
+    if (guard && (!javascript || !isFunction(p, 'Tuple')))
+      decline(c, 'a case of a `Match` with a guard');
     if (isSymbol(p, '_')) return { kind: 'default', body };
     if (isString(p))
       return { kind: 'constant', value: p.string, literal: p, body };
@@ -718,10 +716,13 @@ export function matchLowering(
     body: Expression,
     names: (string | undefined)[],
     values: V[],
-    want: boolean
+    want: boolean,
+    inferred?: ReadonlyMap<string, Type>
   ): V | undefined => {
     const bound = names.filter((n): n is string => n !== undefined);
-    const closure = inScope(e, () => buildCaseClosure(e.engine, body, bound));
+    const closure = inScope(e, () =>
+      buildCaseClosure(e.engine, body, bound, inferred)
+    );
     if (!isFunction(closure, 'Function'))
       decline(e, 'a case of a `Match` whose body is not valid');
     return cx.withFrame(false, (frame) => {
@@ -745,11 +746,14 @@ export function matchLowering(
 
   // Each test runs inside the preceding success branch. A failed nested
   // pattern or guard has one continuation, the rest of the cases.
-  const variantMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
+  const constructorMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
     const t = cx.type(subject);
     if (t.shape.length || t.mayMiss)
       decline(e, 'a constructor pattern requires one present variant');
-    const left = new Set(t.variant!.tags);
+    const left = new Set(t.variant?.tags);
+    // Each position has its own possible constructors. Falling through
+    // (empty(), _) rules out empty only in the first position.
+    const remaining = t.fields?.map((f) => f.variant && new Set(f.variant.tags));
     const bool = scalarType('boolean');
     const chain = (index: number): V | undefined => {
       const c = e.ops[index];
@@ -757,9 +761,15 @@ export function matchLowering(
         decline(e, 'a match without an unconditional case for every variant');
       const pattern = c.ops[0];
       const guard = c.nops === 3 ? c.ops[1] : undefined;
+      let inferred: Map<string, Type> | undefined;
       const bindings = new Map<string, () => V>();
       const tests: (() => V)[] = [];
-      const visit = (p: Expression, type: FieldType, read: () => V) => {
+      const visit = (
+        p: Expression,
+        type: FieldType,
+        read: () => V,
+        possible?: ReadonlySet<string>
+      ) => {
         if (isSymbol(p, '_')) return;
         if (isSymbol(p) && /^_[^_]/.test(p.symbol)) {
           const name = p.symbol.slice(1);
@@ -778,7 +788,35 @@ export function matchLowering(
           tests.push(() => cx.apply(e, 'Equal', [read(), cx.value(p)!]));
           return;
         }
-        if (!isFunction(p) || !type.variant || type.shape.length)
+        // A nominal tuple has no run-time tag. Its declaration fixes
+        // both the constructor name and the order of its fields.
+        if (!t.variant && isFunction(p) && isRecord(type) && type.nominal && !type.mayMiss) {
+          const ce = e.engine as unknown as IComputeEngine;
+          const d = recordOfKey(ce._typeRegistry, type.nominal);
+          const def = d?.def;
+          if (
+            !d ||
+            typeof def !== 'object' ||
+            def.kind !== 'tuple' ||
+            d.name !== p.operator ||
+            p.nops !== type.fields!.length
+          )
+            decline(p, 'a pattern outside the declared tuple');
+          p.ops.forEach((q, k) => {
+            if (!isSymbol(q)) decline(q, 'a nested nominal tuple pattern');
+            // Arithmetic on untyped names can infer number, too wide
+            // to build a new tuple whose fields must be real.
+            if (def.elements[k]?.type === 'real' && q.symbol !== '_') {
+              inferred ??= new Map();
+              inferred.set(q.symbol.slice(1), 'real');
+            }
+            visit(q, type.fields![k], () =>
+              records.at(e, read(), b.constant(k + 1, 'integer'))
+            );
+          });
+          return;
+        }
+        if (!isFunction(p) || !type.variant || type.shape.length || type.mayMiss)
           decline(p, 'an unsupported variant pattern');
         const tag = p.operator;
         const layout = variantLayout(e.engine, type.variant, tag);
@@ -791,8 +829,8 @@ export function matchLowering(
             (layout.bucket === 'number' && !layout.operands[0]))
         )
           decline(p, 'a variant without a unique machine representation');
-        const choices = p === pattern ? left.size : type.variant.tags.length;
-        if (!type.variant.tags.includes(tag))
+        const choices = possible?.size ?? type.variant.tags.length;
+        if (!(possible?.has(tag) ?? type.variant.tags.includes(tag)))
           decline(p, 'a pattern outside the possible variants');
         if (choices > 1) {
           const test = layout.kind === 'tagged' ? 'tag' : layout.bucket;
@@ -832,19 +870,42 @@ export function matchLowering(
           });
         });
       };
-      if (isFunction(pattern) && !left.has(pattern.operator)) {
-        if (!variantLayout(e.engine, t.variant!, pattern.operator))
+      if (t.variant && isFunction(pattern) && !left.has(pattern.operator)) {
+        if (!variantLayout(e.engine, t.variant, pattern.operator))
           decline(pattern, 'an unsupported pattern on a declared sum');
         return chain(index + 1);
       }
-      visit(pattern, t, () => subject);
+      if (!t.variant && isFunction(pattern, 'Tuple')) {
+        if (pattern.nops !== t.fields!.length)
+          decline(pattern, 'a constructor tuple of another length');
+        pattern.ops.forEach((p, k) => {
+          const tags = remaining![k];
+          visit(
+            p,
+            t.fields![k],
+            () => records.at(e, subject, b.constant(k + 1, 'integer')),
+            tags
+          );
+          // A guard, a nested test or a second constructor can also
+          // cause failure. None of those cases rules out this tag.
+          if (
+            !guard &&
+            tags &&
+            isFunction(p) &&
+            p.ops.every((q) => isSymbol(q)) &&
+            pattern.ops.every((q, j) => j === k || isSymbol(q))
+          )
+            tags.delete(p.operator);
+        });
+      } else visit(pattern, t, () => subject, left);
       const evaluate = (body: Expression, needed: boolean) =>
         caseBody(
           e,
           body,
           [...bindings.keys()],
           [...bindings.values()].map((read) => read()),
-          needed
+          needed,
+          inferred
         );
       if (guard)
         tests.push(() => {
@@ -890,7 +951,22 @@ export function matchLowering(
   const match = (e: Fn, want: boolean): V | undefined => {
     const s = cx.value(e.ops[0])!;
     const t = cx.type(s);
-    if (t.variant) return variantMatch(e, s, want);
+    // A positional record alone could also be a heterogeneous List.
+    const constructors =
+      javascript &&
+      isFunction(e.ops[0], 'Tuple') &&
+      cx.isLibrary(e.ops[0]) &&
+      isRecord(t) &&
+      t.names === undefined &&
+      t.nominal === undefined &&
+      t.fields!.every((f) => !f.shape.length && !f.mayMiss && (f.variant || f.nominal)) &&
+      e.ops.slice(1).some(
+        (c) =>
+          isFunction(c, 'MatchCase') &&
+          isFunction(c.ops[0], 'Tuple') &&
+          c.ops[0].ops.some((p) => isFunction(p))
+      );
+    if (t.variant || constructors) return constructorMatch(e, s, want);
     const arms = e.ops.slice(1).map(arm);
     const point = cx.tuples.get(s) === 0 && t.shape.length === 1;
     // A string of a known value (`Lowering.known()`; CE-1652, step 4c) is
@@ -931,8 +1007,9 @@ export function matchLowering(
       let test: V | undefined;
       if (a.kind === 'binding') {
         if (t.shape.length || !isSubLane(t.lane, 'real'))
-          decline(e, 'a guarded name pattern requires a real number');
+          decline(e, 'a name pattern requires a real number');
         capture(a, [a.name], [s]);
+        if (!a.guard) break;
         continue;
       }
       if (a.kind === 'tuple') {

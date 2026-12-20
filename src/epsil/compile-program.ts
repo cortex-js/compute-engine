@@ -1,0 +1,483 @@
+/**
+ * Private standalone experiment (gates 1–3 of the Epsil program plan).
+ * Compile straight-line real computations with an optional symbolic result. The
+ * program owns its locals. The caller supplies real inputs and optional services.
+ */
+import { ComputeEngine } from '../compute-engine.js';
+import {
+  isFunction,
+  isSymbol,
+} from '../compute-engine/boxed-expression/type-guards.js';
+import { resolveTypeAlias } from '../common/type/utils.js';
+import type { MathJsonExpression as Node } from '../math-json/types.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
+import {
+  sliceProgram,
+  tables,
+  type SliceOptions,
+} from '../compute-engine/compilation/ir/index.js';
+import {
+  entryOf,
+  recursiveFunctions,
+} from '../compute-engine/compilation/ir/ir.js';
+import { Decline } from '../compute-engine/compilation/ir/lower-context.js';
+import { printJavaScript } from '../compute-engine/compilation/ir/print-js.js';
+import {
+  createSysRuntime,
+  twoStageRunner,
+} from '../compute-engine/compilation/javascript-runtime.js';
+import { parseEpsil } from './parse-epsil.js';
+import { resolveLibraryNames } from './resolve-library-names.js';
+import { staticDiagnostics } from './static-diagnostics.js';
+import { FatalParsingError } from './diagnostics.js';
+import { epsilDiagnosticMessage } from './diagnostic-message.js';
+import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
+import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import {
+  linkSymbolic,
+  symbolicTail,
+  UnsupportedSymbolic,
+  type SymbolicTail,
+} from './program-symbolic.js';
+
+type Values = Record<string, number>;
+type Runtime = {
+  symbolic?: Partial<SymbolicServices>;
+  print?: (value: number) => void;
+  /** Throw to cancel before the indicated statement, or at program exit. */
+  check?: (start: number, end: number) => void;
+};
+type Range = [number, number];
+
+type Compilation =
+  | {
+      kind: 'compiled';
+      program: {
+        code: string;
+        services: readonly string[];
+        link(runtime?: Runtime): { run(values?: Values): SymbolicValue };
+      };
+    }
+  | { kind: 'invalid' | 'declined'; message: string; range: Range };
+
+// The value of Print is never consumed. The private row is effectful even
+// when its argument is constant. Only the entry can call the service.
+const profile: SliceOptions = {
+  target: 'javascript',
+  constantFold: false,
+  extend: {
+    rows: [
+      {
+        head: 'Print',
+        arity: 1,
+        signatures: [[['real'], 'real', 'epsil.print']],
+        threads: false,
+        effect: 'effectful',
+      },
+    ],
+    spellings: { 'epsil.print': '_print($0)' },
+  },
+};
+
+function rangeOf(node: Node | undefined, source: string): Range {
+  return (typeof node === 'object' && 'sourceOffsets' in node
+    ? node.sourceOffsets
+    : undefined) ?? [0, source.length];
+}
+
+export function compileEpsil(
+  source: string,
+  { inputs = {}, checkpoints = false }: {
+    inputs?: Record<string, 'real'>;
+    checkpoints?: boolean;
+  } = {}
+): Compilation {
+  return compileTree(source, inputs, checkpoints);
+}
+
+/** The cell front end resolves surrounding bindings before static analysis. */
+export function compileTree(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: boolean,
+  cell?: {
+    types: string[];
+    prepare(ast: Node, sites: EpsilProgramSites, ce: ComputeEngine): {
+      tree: Node;
+      slots: string[];
+      reserved: Set<string>;
+    };
+  }
+): Compilation {
+  // Program canonicalization installs definitions even if lowering later
+  // declines. Never box in the host's engine.
+  const ce = new ComputeEngine({ precision: 'machine' });
+  const names = Object.keys(inputs);
+  for (const name of names) ce.declare(name, 'real');
+  let temporary: string | undefined;
+  try {
+    const [parsed, diagnostics] = parseEpsil(source, undefined, {
+      isLibraryFunction: (name) => ce._isLibraryFunction(name),
+      typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
+    });
+    const sites = programTreeSites(ce, parsed, source);
+    let ast = resolveLibraryNames(parsed, source, ce);
+    let reserved = new Set(sites.bindings.map((b) => b.name));
+    if (cell && !diagnostics.some((d) => d.severity === 'error')) {
+      const prepared = cell.prepare(ast, sites, ce);
+      ast = prepared.tree;
+      reserved = prepared.reserved;
+      for (const name of prepared.slots) {
+        reserved.add(name);
+        ce.declare(name, 'real');
+        names.push(name);
+      }
+    }
+    if (!diagnostics.some((d) => d.severity === 'error'))
+      staticDiagnostics(ce, ast, source, diagnostics);
+    const error = diagnostics.find((d) => d.severity === 'error');
+    if (error)
+      return {
+        kind: 'invalid',
+        message: epsilDiagnosticMessage(error),
+        range: [error.range[0], error.range[1]],
+      };
+
+    const decline = (message: string, node?: Node): Compilation => ({
+      kind: 'declined',
+      message,
+      range: rangeOf(node, source),
+    });
+    // Check the original reads too. Folding an unbound x - x must not
+    // silently turn a symbolic program into a closed numerical one.
+    const free = new Map<number, string>();
+    for (const site of cell ? [] : sites.sites) {
+      const binding = sites.bindings[site.binding];
+      if (binding.kind === 'unresolved' && site.role === 'read' && !site.deferred) {
+        free.set(site.start, binding.name);
+        continue;
+      }
+      if (
+        (binding.kind === 'unresolved' && site.role !== 'reference') ||
+        (binding.kind === 'external' && site.role !== 'read') ||
+        (binding.kind === 'program' && names.includes(binding.name))
+      )
+        return {
+          kind: 'declined',
+          message: `Cannot resolve \`${binding.name}\` as a local or a real input.`,
+          range: [site.start, site.end],
+        };
+    }
+
+    const statements = operands(ast);
+    const types = statements.filter((s) => operator(s) === 'DeclareType');
+    const defs = statements.filter((s) => operator(s) === 'DefineFunction');
+    const body = statements.filter(
+      (s) => operator(s) !== 'DeclareType' && operator(s) !== 'DefineFunction'
+    );
+    const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
+    if (functions.size !== defs.length)
+      return decline('Multiple clauses of a function are not supported.');
+    if (['Print', 'Simplify', 'Expand', 'Add', 'Multiply'].some((h) => functions.has(h)))
+      return decline('The program shadows a service.');
+    const last = body.at(-1);
+    if (last === undefined || ['Declare', 'Assign', 'Print'].includes(operator(last)))
+      return decline('A final expression is required.', last);
+
+    // Install aliases for the lexical block. A nominal type may introduce
+    // constructors or observable identity and cannot be dropped this way.
+    ce.box(['Program', ...types]);
+    for (const t of types) {
+      const name = symbol(operand(t, 1));
+      if (!name || !ce._typeResolver.resolve(name)?.alias)
+        return decline('Only type aliases can be erased.', t);
+    }
+
+    // The scalar IR checks a local annotation by lane. Resolve aliases only
+    // after static diagnostics and before handing that check to the IR.
+    for (const [index, step] of body.entries()) {
+      if (operator(step) !== 'Declare') continue;
+      const [name, annotation, ...rest] = operands(step);
+      const type = stringValue(annotation);
+      if (
+        type &&
+        types.some((t) => symbol(operand(t, 1)) === type) &&
+        resolveTypeAlias(ce.type(type).type) === 'real'
+      )
+        body[index] = {
+          fn: ['Declare', name, { str: 'real' }, ...rest],
+          sourceOffsets: rangeOf(step, source),
+        };
+    }
+
+    function fresh(base: string): string {
+      let name = base;
+      for (let k = 1; reserved.has(name) || ce.lookupDefinition(name); k++)
+        name = `${base}${k}`;
+      return name;
+    }
+    temporary = fresh('epsilResult');
+
+    const unsupported = (node: Node): Node | undefined => {
+      const head = operator(node);
+      if (!head) return undefined;
+      if (!functions.has(head) && !STRAIGHT_LINE.has(head)) return node;
+      for (const child of operands(node)) {
+        const problem = unsupported(child);
+        if (problem !== undefined) return problem;
+      }
+      return undefined;
+    };
+    const outside = (node: Node) =>
+      decline(`Unsupported operation \`${operator(node)}\`.`, node);
+
+    const helpers: Node[] = [];
+    for (const d of defs) {
+      const [name, literal] = operands(d);
+      if (operator(literal) !== 'Function' || operands(d).length !== 2)
+        return decline('Expected a simple function definition.', d);
+      for (const part of operands(literal)) {
+        const problem = unsupported(part);
+        if (problem !== undefined) return outside(problem);
+      }
+      const [result, ...parameters] = operands(literal);
+      let block = result;
+      if (operator(result) === 'Typed') {
+        const type = stringValue(operand(result, 2));
+        if (!type || resolveTypeAlias(ce.type(type).type) !== 'real')
+          return decline('Only a real result annotation can be erased.', result);
+        // A block-local function with a return marker cannot be lowered.
+        // Transfer its contract to the last local instead. The IR must
+        // prove the actual lane at every specialization, even for a call
+        // whose result is discarded (an untyped parameter can be a record).
+        const body = operands(result)[0];
+        const steps = operands(body);
+        if (operator(body) !== 'Block' || steps.length === 0)
+          return decline('Expected a nonempty function body.', d);
+        const value = steps[steps.length - 1];
+        if (['Declare', 'Assign'].includes(operator(value)))
+          return decline('A real function needs a final expression.', value);
+        block = [
+          'Block',
+          ...steps.slice(0, -1),
+          {
+            fn: ['Declare', temporary, { str: 'real' }, value],
+            sourceOffsets: rangeOf(value, source),
+          },
+          temporary,
+        ];
+      }
+      if (operator(block) !== 'Block')
+        return decline('Expected a function body.', d);
+      helpers.push(['DefineFunction', name, ['Function', block, ...parameters]]);
+    }
+
+    // Restrict the source before canonicalization can remove an unused
+    // operation. In particular there is no implicit interpreter fallback.
+    const scalars = new Set(names);
+    for (const binding of sites.bindings)
+      if (binding.kind === 'program' && binding.form === 'variable')
+        scalars.add(binding.name);
+    const tail = cell ? undefined : symbolicTail(body, free, scalars, checkpoints);
+    if (free.size) return decline('Cannot resolve a free symbol.');
+    const prefix = tail ? body.slice(0, tail.start) : body;
+    let prints = false;
+    for (const s of prefix) {
+      const print = operator(s) === 'Print';
+      if (print && operands(s).length !== 1)
+        return decline('Expected one real print argument.', s);
+      prints ||= print;
+      const problem = unsupported(print ? operands(s)[0] : s);
+      if (problem !== undefined) return outside(problem);
+    }
+
+    return lowerProgram(
+      ce,
+      names,
+      helpers,
+      body,
+      tail,
+      prints,
+      checkpoints ? fresh('epsilCheckpoint') : undefined,
+      source
+    );
+  } catch (e) {
+    if (e instanceof UnsupportedSymbolic)
+      return { kind: 'declined', message: e.message, range: rangeOf(e.node, source) };
+    if (e instanceof FatalParsingError)
+      return { kind: 'invalid', message: e.message, range: [0, source.length] };
+    if (e instanceof RangeError && /call stack/.test(e.message))
+      return {
+        kind: 'declined',
+        message: 'The program is too deeply nested to compile.',
+        range: [0, source.length],
+      };
+    if (e instanceof Decline) {
+      const result =
+        temporary !== undefined &&
+        isFunction(e.expr, 'Declare') &&
+        isSymbol(e.expr.op1, temporary);
+      return {
+        kind: 'declined',
+        message: result ? 'Cannot prove that this result is real.' : e.message,
+        range: e.expr?.sourceOffsets ?? [0, source.length],
+      };
+    }
+    throw e;
+  }
+}
+
+const STRAIGHT_LINE = new Set([
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Field',
+  'Dictionary',
+  'KeyValuePair',
+  'Declare',
+  'Assign',
+  'Block',
+  'Typed',
+]);
+
+function lowerProgram(
+  ce: ComputeEngine,
+  names: string[],
+  helpers: Node[],
+  body: Node[],
+  tail: SymbolicTail | undefined,
+  prints: boolean,
+  marker: string | undefined,
+  source: string
+): Compilation {
+  // Rebox as lexical locals. Reusing the boxed operands of Program
+  // would bind a read in a function to the engine's top-level variable,
+  // bypassing later assignments to the block local.
+  // Initializers read the enclosing bindings. The new locals make
+  // host inputs available to the same capture analysis.
+  const locals = names.map(
+    (n): Node => ['Declare', n, { str: 'real' }, n]
+  );
+  let options = profile;
+  let steps = body;
+  const count = tail?.numbers.length ?? 0;
+  if (tail) {
+    const output: Node = count > 1 ? ['List', ...tail.numbers] : tail.numbers[0] ?? 0;
+    steps = [...body.slice(0, tail.start), output];
+  }
+  if (marker) {
+    // A vars read is an effectful IR operation. It survives even when
+    // the statement itself folds away. Only compiler-owned identifiers
+    // enter generated source. The ranges stay in side data.
+    ce.declare(marker, 'real');
+    options = { ...profile, vars: { [marker]: '_check()' } };
+    steps = steps.flatMap((s) => [marker, s]);
+  }
+  const block = ce.box(['Block', ...locals, ...helpers, ...steps]);
+  if (!block.isValid || block.type.type === 'error')
+    throw new Decline('program', 'Cannot represent the program as a lexical block.');
+  const ir = sliceProgram(block, options);
+  const entry = entryOf(ir);
+  if (
+    entry.literal ||
+    entry.paramNames.some((n) => !names.includes(n)) ||
+    entry.results.length !== 1 ||
+    (count > 1
+      ? entry.results[0].shape.length !== 1 || entry.results[0].shape[0] !== count
+      : entry.results[0].shape.length !== 0) ||
+    !['real', 'integer'].includes(entry.results[0].lane) ||
+    ir.arrays ||
+    ir.record ||
+    ir.assigns?.length ||
+    ir.hosts?.length ||
+    recursiveFunctions(ir.functions).size
+  )
+    throw new Decline('program', 'Expected a closed computation of a real value.');
+  const { rows, syntax } = tables(options, ir);
+  // Ask the printer for source only. Construct the entry once with a
+  // per-call service argument so independent links can run reentrantly.
+  const { code, preambleOnce } = printJavaScript(
+    ir,
+    rows,
+    undefined,
+    syntax,
+    undefined,
+    undefined,
+    true
+  );
+  return artifact(
+    preambleOnce,
+    tail
+      ? `(() => { const _numbers = ${count > 1 ? code : `[${code}]`};\n${tail.code} })()`
+      : code,
+    tail?.calls,
+    names,
+    prints,
+    marker ? body.map((s) => rangeOf(s, source)) : undefined
+  );
+}
+
+function artifact(
+  preamble: string,
+  expression: string,
+  calls: SymbolicTail['calls'] | undefined,
+  names: string[],
+  prints: boolean,
+  ranges?: Range[]
+): Compilation {
+  const run = twoStageRunner(
+    createSysRuntime(),
+    preamble,
+    ['_', '_print', '_check', '_services'],
+    `return ${expression};`
+  );
+  return {
+    kind: 'compiled',
+    program: {
+      code: `${preamble}\n${expression}`,
+      services: [
+        ...(prints ? ['print'] : []),
+        ...(ranges ? ['check'] : []),
+        ...(calls?.some((c) => c.freeName) ? ['requireFree'] : []),
+        ...(calls ? ['owns', ...new Set(calls.map((c) => c.operation))] : []),
+      ],
+      link({ print, check, symbolic } = {}) {
+        const linked = calls ? linkSymbolic(calls, symbolic) : undefined;
+        if (ranges && typeof check !== 'function')
+          throw new TypeError('This program requires a checkpoint service.');
+        if (!ranges && check)
+          throw new TypeError('Compile with checkpoints to use this service.');
+        if (prints && typeof print !== 'function')
+          throw new TypeError('This program requires a print service.');
+        return {
+          run(values = {}) {
+            // A host callback may mutate the original object. Read its
+            // slots once, before the first effect of this invocation.
+            const slots: Values = Object.create(null);
+            for (const name of names) {
+              if (!Object.hasOwn(values, name))
+                throw new TypeError(`Missing program input \`${name}\`.`);
+              slots[name] = values[name];
+            }
+            linked?.validate();
+            const services = linked?.services;
+            if (!ranges || !check)
+              return run(slots, print, undefined, services) as SymbolicValue;
+            let index = 0;
+            const value = run(slots, print, () => check(...ranges[index++]), services);
+            const end = ranges[ranges.length - 1][1];
+            check(end, end);
+            return value as SymbolicValue;
+          },
+        };
+      },
+    },
+  };
+}

@@ -67,6 +67,8 @@ open-source comparators — against what a mature commercial CAS does.
 | **Type derivation / P1** | `type-derivation.mjs` | CE baseline · CE current | stdout |
 | **Scalar block accumulation** | `scalar-accumulator.ts [baseline-entry.ts]` | CE baseline · CE current | stdout |
 | **Compilation (legacy)** | `numeric-evaluation.ts` | CE interpreted · compiled-JS | stdout |
+| **Epsil whole programs** | `npx tsx benchmarks/epsil-programs.mts [<program>…]` | First JavaScript decline and UTF-16 source ranges per application. Compare the unmodified program with omission of alias statements and of all type statements after boxing. Take the box lock for the corpus. | stdout (JSON lines) |
+| **Epsil repeated runs** | `npx tsx benchmarks/epsil-program-runs.mts artifact`, then repeat with `statements` | Take the box lock. Measure fresh setup, first call and warmed calls with alternating inputs on the same fourfold scaling program. | stdout (JSON) |
 | **Epsil application functions** | `npx tsx benchmarks/epsil-applications.mts [--no-timing] [--json <file>] [<program>…]` | CE source: each function of `test/epsil/applications/`, interpreted vs compiled to JavaScript; the verdict of the compiler, the values (including declared sums) and the times. Functions known to draw random numbers start each comparison from seed 2024. Timing samples use live randomness. Calls with direct object operands get compilation verdicts only because the program may have changed the objects since the call. Only finite numbers use the relative tolerance. Infinities must agree in sign and NaN matches NaN. | stdout; [findings of 2026-12-15](../docs/epsil/compile-benchmark-2026-12-15.md) and [declared sums](../docs/epsil/declared-sums-2026-12-16.md) |
 | **Worker threads** | `workers/*.mts` | CE (self, serial vs worker threads) | stdout |
 | **Parallel loop scheduling** | `node --import tsx benchmarks/workers/parallel-for.mts` | CE source, serial vs fixed threshold vs first and steady automatic dispatch on eight prewarmed workers | stdout |
@@ -581,6 +583,11 @@ and experiments with summaries for large helpers. Under the box lock run
 [Surviving helper calls](licm/SITES.md) screens optimized Epsil application
 and Tycho Showcase programs for repeated math. Run the structural controls
 with `node --import tsx benchmarks/licm/sites-check.mjs`.
+
+[Tycho kernel lifetimes](licm/LIFETIME.md) counts compiled calls across
+3-D slider updates, playback, formula edits and document reopens. Under
+the shared lock run `node benchmarks/licm/lifetime.mjs --check` for the
+slider controls or omit `--check` for the full replay.
 
 ## Numeric selection fusion
 

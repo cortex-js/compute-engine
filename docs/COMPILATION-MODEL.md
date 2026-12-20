@@ -2275,6 +2275,16 @@ to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the bigint and
 interval modes, and the shaders.
 
+### Bounded row indices
+
+On default JavaScript, a numeric matrix with a known row count can
+supply a row inside a loop or comprehension over `1..n` when the
+positive integer end is known and fits the matrix. A forward scan
+starting at 1 can also prove its final index. With three rows, after
+`while k < 2 and k < n { k = k + 1 }` both `A[k]` and `A[k+1]` are
+in range if `k` started at 1. The test must bound every increment.
+Replacing `and` with `or` loses that proof.
+
 ### Distinct numbers and strings
 
 Default JavaScript can bind a local set once if every use lists its
@@ -2748,6 +2758,14 @@ the interpreter does for this block. No compiled form gives `Nothing` when
 no value is found: the initial value of the local (here `0`) takes its
 place, and `r ≔ Nothing` declines. A loop in a case of a `Match` whose value
 is used is checked in the same way.
+
+On JavaScript a call used as a statement can discard the inferred result of
+a user function, including a recursive one. For example, a tree visitor can
+end a `Match` case with a loop over children and another with a call that
+emits a leaf and returns its position. The caller can then read the object
+the visitor changed. A call that uses the visitor's result still needs a
+compiled value on every reachable path. The statement form does not relax
+declared result types, map a call over a list or change the iteration budget.
 
 **A possible `Nothing` element declines.** The interpreter keeps `Nothing`
 as an element where it appears (`[1, Block()]` is `[1, Nothing]`), and
@@ -5899,7 +5917,9 @@ where no operator can tell that list from an absent one: as the result of
 the program; as the list that `At`, `First` or `Last` reads
 (`At((x·L)\{x > 0\}, 1)` is `NaN`, the absent element; an `At` with a list
 or a `Range` as index gives a list of `NaN`, which must be read in one of
-these ways too); as an operand of
+these ways too); as the argument of `PointX`, `PointY` or `PointZ` when the
+coordinate result is read in one of these ways (a point gives `NaN`, a list
+of points gives a list of `NaN`); as an operand of
 `Max`, `Min`, or of a `Sum` or a `Product` with no index (`NaN` where the
 interpreter gives `Missing`); and as an operand of arithmetic whose own value
 is read in one of these ways (`2·(x·L)\{x > 0\}` as the result,
@@ -5966,7 +5986,9 @@ over real residuals in `algebraicOrder` still declines (CE-3252).
 A `Match` can bind a number or unpack a tuple before testing a pure
 boolean guard (CE-3260). A failed guard continues to the next case.
 A later guard runs only if the earlier cases fail. A case that covers
-every remaining value is still required.
+every remaining value is still required. An unguarded name covers
+every remaining real scalar and binds the subject, including when the
+subject is a computation.
 
 JavaScript also compiles `xs |> map(x => x+1, _)` as the direct call
 with the topic in the second slot (CE-3256). The callback is a unary
@@ -6592,6 +6614,15 @@ Scalar integer and real fields can join as real. Flat lists must agree
 on the representation of their elements. The receiver must be present
 and is evaluated once. No run-time tag test is added.
 
+JavaScript can also match constructors inside a written tuple of
+present sum values or nominal tuples. For example, given
+`type slot = vacant | full(value: integer)`, the cases `(vacant(), _)`,
+`(_, vacant())` and `(full(u), full(v))` cover every pair. The first
+failure rules out `vacant` on the left and the second rules it out on
+the right. A guard or a second constructor test prevents that inference.
+A list with the same fields does not establish a tuple. A nominal tuple
+pattern binds names by field position and can ignore fields with `_`.
+
 A constructor pattern tests the tag or the erased representation. A nested
 pattern tests children only after matching their parent. A pure boolean
 guard runs with the captured fields in scope. If any test fails, matching
@@ -6599,9 +6630,13 @@ continues at the next case. A wildcard, binding or exhaustive unconditional
 coverage must close the match. Repeated captures and unsupported tests
 decline. A field needs a settled type to be constructed or extracted.
 Supported fields include real, integer, boolean, string, declared sums and
-flat lists of these. For example, a real value can initialize a `number`
-field, but projecting an arbitrary `number` field as a real declines because
-the host could supply a complex number. A pattern in a program with
+flat lists of these. A scalar string captured by a constructor pattern
+supports `Length`, `At`, `StartsWith` and `EndsWith` even when the symbol's
+provisional type still allows a collection.
+
+A real value can initialize a `number` field, but projecting an arbitrary
+`number` field as a real declines because the host could supply a complex
+number. A pattern in a program with
 no entry parameters and no host calls can read a scalar `number` field
 as real. Each constructor in that program already checks that its
 operand fits the real lane. Generic applications require
@@ -6638,6 +6673,27 @@ requires a numeric literal with zero imaginary part and throws a
 `TypeError` for a symbolic or complex value. Initializing or updating
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
+
+On a live object, JavaScript can read the length of a `list<integer>` or
+a list of named, non-generic objects with no stated length. A scalar integer
+index into the latter returns the original object for field access and
+helper calls. The list is read before the index, once per access. Negative
+indexes count from the end. `IsMissing` recognizes an out-of-range index
+and a stored absence marker. Before exposing a mutable reference the runtime
+checks the selected object's scoped type because a constructor can admit
+an incompatible element (CE-3606). A mismatch throws a `TypeError` before
+a write can reach the wrong object. Returning the object or list from the
+entry, or replacing a list of objects, still declines.
+
+For an unsized `list<integer>` field, JavaScript accepts a replacement in
+statement position from another such field or from an expression that
+compiles to a flat integer list, including `[]`. In
+`s.ins = [...s.ins, ...make(op, operands)]` it captures the previous list
+before calling `make`. The two-part join keeps the existing elements boxed.
+A non-integer or non-finite machine value in the new elements throws
+before the store. Earlier snapshots keep their
+contents. General reads of the integer list for indexing or slicing
+still decline.
 
 A direct object argument can also hold real vectors and matrices with
 fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.
@@ -6678,6 +6734,11 @@ A statement can append one string to a `list<string>` field of a direct
 argument with `t.errors = [...t.errors, msg]`. It reads the list before
 evaluating the message. The interpreter's snapshot budget applies to
 the join. Returning the list or using it as a general list still declines.
+
+Both a string append and a dictionary update accept a string field bound
+by a constructor pattern or a scalar interpolation such as
+`"unknown operator {op}"`. A character alone cannot supply the string
+for either store.
 
 A direct argument's `list<character>` field supports `Length`, an integer
 index and `StringJoin` of a range of integer indexes. The field must hold

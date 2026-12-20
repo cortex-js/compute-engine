@@ -1,3 +1,4 @@
+import type { Type } from '../../common/type/types.js';
 import type {
   Expression,
   EvaluateOptions,
@@ -499,13 +500,15 @@ export function evaluateMatchReference(
 export function buildCaseClosure(
   ce: ComputeEngine,
   operand: Expression,
-  names: ReadonlyArray<string>
+  names: ReadonlyArray<string>,
+  inferredParamTypes?: ReadonlyMap<string, Type>
 ): Expression | undefined {
   return markCaseClosure(
-    canonicalFunctionLiteralArguments(ce, [
-      operand,
-      ...names.map((n) => ce.symbol(n, { canonical: false })),
-    ])
+    canonicalFunctionLiteralArguments(
+      ce,
+      [operand, ...names.map((n) => ce.symbol(n, { canonical: false }))],
+      { inferredParamTypes }
+    )
   );
 }
 

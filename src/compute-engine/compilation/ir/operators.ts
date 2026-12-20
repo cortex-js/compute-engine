@@ -564,11 +564,18 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
   // Object identity, reads and mutations are observable through aliases.
+  row(undefined,      2,          [[['object', S], 'boxedList', 'obj.boxedList']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['boxedList', I, S], 'object', 'obj.at']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['boxedList'], I, 'obj.length']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['object'], B, 'obj.absent']], list),
   row(undefined,      2,          [[['object', S], R, 'obj.list']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['object', S, 'list'], R, 'obj.store.list']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
   row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['object', S], 'stringList', 'obj.stringList']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['list'], 'boxedList', 'integers.box']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedList', 'list'], 'boxedList', 'integers.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['object', S, 'boxedList'], 'boxedList', 'obj.store.boxedList']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['stringList', S], 'stringList', 'strings.append']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'stringList'], 'stringList', 'obj.store.stringList']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['object', S], 'characterList', 'obj.characterList']], { ...list, effect: 'effectful' }),

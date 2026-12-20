@@ -19,13 +19,13 @@
  * is checked to compile or to decline as stated.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
 import {
   isString,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Target = 'javascript' | 'glsl' | 'interval-js';
 type Outcome =
@@ -420,12 +420,75 @@ describe('Match', () => {
     });
   });
 
-  test('a pattern of another kind declines', () =>
-    expectDeclines(
-      ce,
-      ['binding', 'x'],
-      /a pattern of a `Match` that is not a string, a real number, _ or a `Tuple` of distinct names/
-    ));
+  test('a final name takes the remaining numbers on JavaScript', () => {
+    const result = compileTo(ce, ['binding', 'x'], 'javascript');
+    if (!result.ok) throw new Error(result.message);
+    for (const x of [-2, 0, 1.5])
+      expect(result.run({ x })).toBe(interpreted(ce, ['binding', 'x'], { x }));
+    for (const target of ['interval-js', 'glsl'] as const)
+      expect(compileTo(ce, ['binding', 'x'], target).ok).toBe(false);
+  });
+
+  describe('constructors in a written tuple', () => {
+    const local = engine(`
+      type slot = vacant | full(value: integer)
+      function combine(a: slot, b: slot) {
+        match (a,b) {
+          (vacant(), _) => 1
+          (_, vacant()) => 2
+          (full(u), full(v)) => u - v
+        }
+      }
+      function guardedPair(a: slot, b: slot) {
+        match (a,b) {
+          (full(u), _) if u > 0 => 1
+          (full(_), full(_)) => 2
+          (vacant(), vacant()) => 3
+          _ => 4
+        }
+      }
+      function incomplete(a: slot, b: slot) {
+        match (a,b) {
+          (full(_), full(_)) => 1
+          (vacant(), _) => 2
+        }
+      }
+      type PairXY = tuple<x: real, y: real>
+      function product(a: PairXY, b: PairXY) {
+        match (a,b) {
+          (PairXY(u,v), PairXY(p,q)) => PairXY(u*p-v*q, u*q+v*p)
+        }
+      }
+    `);
+    local.jit = 'off';
+    const pair = (name: string, type: string, constantFold: boolean) =>
+      compile(local.box([
+        'Function', [name, 'a', 'b'],
+        ['Typed', 'a', `'${type}'`], ['Typed', 'b', `'${type}'`],
+      ]), { fallback: false, constantFold }).run!;
+
+    test.each([false, true])('positions and guards, folding %s', (fold) => {
+      for (const name of ['combine', 'guardedPair']) {
+        const run = pair(name, 'slot', fold);
+        const values = [null, [-3], [5]];
+        const box = (v: number[] | null) =>
+          v === null ? ['vacant'] : ['full', ...v];
+        for (const a of values)
+          for (const b of values) {
+            const ref = local.box([name, box(a), box(b)]).evaluate();
+            expect(run(a, b)).toBe(ref.re);
+          }
+      }
+      expect(() => pair('incomplete', 'slot', fold)).toThrow(/unconditional/);
+    });
+
+    test.each([false, true])('nominal real fields, folding %s', (fold) => {
+      const run = pair('product', 'PairXY', fold);
+      const ref = local.box(['product', ['PairXY', 1, 2], ['PairXY', 3, 4]]);
+      expect(ref.evaluate().json).toEqual(['PairXY', -5, 10]);
+      expect(run({ x: 1, y: 2 }, { x: 3, y: 4 })).toEqual({ x: -5, y: 10 });
+    });
+  });
 
   test('cases whose results differ in shape decline', () =>
     expectDeclines(ce, ['shapes', 'n'], /arms of two types/));

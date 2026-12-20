@@ -682,3 +682,56 @@ test.each([true, false])('append a message to a live string list with constantFo
   expect(ordered.run!({})).toBe(1);
   expect([...errors().each()].map((x) => x.string)).toEqual(['oops', 'oops', 'outer']);
 });
+
+test.each([false, true])('string fields bound by match, folding %s', (constantFold) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const setup = executeEpsil(ce, `
+    type Log = object{errors: list<string>, slots: dictionary<integer>}
+    type node = lit(v: integer) | infixExpr(op: string, left: node, right: node)
+    function report(t: Log, n: node) {
+      match n {
+        infixExpr(op, a, b) => {
+          t.errors = [...t.errors, "unknown operator {op}"]
+          t.errors = [...t.errors, op]
+          t.slots = replaceAt(t.slots, "key:{op}", length(op))
+          t.slots = replaceAt(t.slots, op, 42)
+          length(op)
+        }
+        _ => 0
+      }
+    }
+    let left = Log(errors: [], slots: {})
+    let right = Log(errors: [], slots: {})
+    infixExpr("👩‍🔬+", lit(1), lit(2))
+  `);
+  expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const left = ce.expr('left').evaluate();
+  const right = ce.expr('right').evaluate();
+  if (!isObject(left) || !isObject(right)) throw new Error('Expected objects');
+  const call = ce.function('report', [right, setup.value]);
+  const code = compile(call, { fallback: false, constantFold });
+  const expected = ce.function('report', [left, setup.value]).evaluate();
+  expect(expected.re).toBe(2);
+  expect(code.run!({})).toBe(expected.re);
+  for (const field of ['errors', 'slots'])
+    expect(right._field(field).json).toEqual(left._field(field).json);
+});
+
+test('a positional string payload supports length and indexing', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value } = executeEpsil(ce, `
+    type payload = count(integer) | label(string)
+    function sizeOf(p: payload) {
+      match p {
+        count(n) => n
+        label(s) => if s[1] == "a" { length(s) } else { 0 }
+      }
+    }
+    label("abc")
+  `);
+  const call = ce.function('sizeOf', [value]);
+  expect(call.evaluate().re).toBe(3);
+  expect(compile(call, { fallback: false }).run!({})).toBe(3);
+});

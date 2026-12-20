@@ -10,6 +10,7 @@
  * function it calls.
  */
 
+import { recordKey } from '../../scoped-registry.js';
 import {
   argsOf,
   heldCell,
@@ -144,6 +145,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'array',
           'object',
           'stringList',
+          'boxedList',
           'characterList',
           'integerDictionary',
           'held',
@@ -288,6 +290,36 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'integers.box' || i.op === 'integers.append') {
+          const values = type(i.args.at(-1)!);
+          if (
+            values.lane !== 'integer' || values.shape.length !== 1 ||
+            values.mayMiss || values.opaque ||
+            type(i.out).lane !== 'boxedList' || type(i.out).shape.length ||
+            type(i.out).proven !== 'integer' ||
+            (i.op === 'integers.append' &&
+              (type(i.args[0]).lane !== 'boxedList' ||
+                type(i.args[0]).proven !== 'integer'))
+          )
+            fail('invalid integer list replacement');
+          return;
+        }
+        if (i.op === 'obj.at') {
+          const list = type(i.args[0]);
+          const element = list.proven;
+          const out = type(i.out);
+          if (
+            list.lane !== 'boxedList' ||
+            typeof element !== 'object' ||
+            element.kind !== 'reference' ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            strings.get(i.args[2]) !== recordKey(element) ||
+            out.object?.key !== recordKey(element) ||
+            !out.mayMiss
+          )
+            fail('invalid object list access');
+          return;
+        }
         if (i.op === 'obj.ref') {
           const ref = p.arrays?.objectRefs?.[constant(i.args[0]) ?? -1];
           if (!ref || ref.layout !== type(i.out).object)
@@ -310,8 +342,10 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           return;
         }
         if (
+          i.op === 'obj.store.boxedList' ||
           i.op === 'obj.store.stringList' ||
           i.op === 'obj.stringList' ||
+          i.op === 'obj.boxedList' ||
           i.op === 'obj.characterList' ||
           i.op === 'obj.integerDictionary' ||
           i.op === 'obj.list' ||
@@ -338,6 +372,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             (lane === 'list'
               ? field.lane !== 'real' || !field.shape.length
               : field.lane !== lane || field.shape.length > 0) ||
+            (lane === 'boxedList' && field.proven !== type(i.out).proven) ||
+            (lane === 'boxedList' && store &&
+              (field.proven !== 'integer' || type(i.args[2]).proven !== 'integer')) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )

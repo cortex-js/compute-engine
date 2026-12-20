@@ -678,6 +678,8 @@ export type Binding = {
 };
 /** The names of one scope. A loop frame stops writes to outer locals. */
 export type Frame = {
+  /** A pass over 1..last with a fixed positive upper bound. */
+  range?: { index: V; offset: V; last: number };
   names: Map<string, Binding>;
   loop: boolean;
   /** A closed callback cannot read the caller's bindings. */
@@ -692,7 +694,7 @@ export type Source = {
   length: V;
   at: (k: V) => V;
   /** Range(1, n) or Range(1, n, 1). The former can also descend. */
-  unitFromOne?: boolean;
+  unitEnd?: V;
 };
 
 /** The heads that take a tuple (a point) as an operand, by how they read
@@ -743,6 +745,16 @@ export function coversListed(a: Listed, p: Listed): boolean {
   return Array.isArray(a)
     ? p.every((x, k) => coversListed(a[k] ?? false, x))
     : p.every((x) => coversListed(false, x));
+}
+
+/** A constructor pattern can leave a provisional type on the symbol.
+ *  A scalar string projection is unambiguous because variant layouts
+ *  admit string fields but not character fields. */
+export function variantString(cx: Lowering, v: V): boolean {
+  const t = cx.type(v);
+  if (t.lane !== 'string' || t.shape.length || t.mayMiss) return false;
+  const op = cx.b.defs.get(v)?.op;
+  return op === 'variant.field' || op === 'variant.value';
 }
 
 /** The integer-lane value `v` is an integer in the interpreter for every

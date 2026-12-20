@@ -2,10 +2,34 @@
 
 ### New Features
 
+- **JavaScript recognizes strings bound by Epsil constructor patterns.**
+  A `match` arm can append an interpolated error message to a string list
+  field or use the captured string as a dictionary key.
+
+- **Compiled JavaScript can append to and replace integer list fields.**
+  In the Monkey example, `emit` can add an instruction to the current
+  scope without changing a saved copy of the previous instructions.
+
+- **JavaScript can index lists of objects stored in a field.** A helper can use
+  `c.scopes[-1]` to read the current scope. Updates through that reference are
+  visible to every alias of the same scope.
+
+- **JavaScript compiles constructor patterns in Epsil tuples.** A function
+  can match two values together and use the fields of each constructor.
+  A final name can also bind the remaining cases of a numeric match.
+
+- **JavaScript compiles more recursive Epsil visitors.** A helper called as a
+  statement can end one `match` arm with a loop and another with a value. Calls
+  that need the loop's value still fall back to the interpreter.
+
 - **Compile updates to fixed-size vectors and matrices on Epsil objects.**
   JavaScript can read and replace real weights and biases on an object passed
   directly to a compiled call. The machine-learning example now compiles both
   inference and training for its XOR network.
+
+- **Compile coordinates of conditional points.** `PointX`, `PointY` and `PointZ`
+  can read a point from a single-clause `Which`. When the condition is false,
+  the compiled coordinate is `NaN`.
 
 - **JavaScript compiles more Epsil programs that use points.** A loop can start
   with `let ps = []` and append `ps = [...ps, (k, k/2)]`. A conditional can
@@ -16,6 +40,10 @@
   later `const x = [1, 2]` lets a list variable accept `g()`. With a subsequent
   `let x = 5`, the same call returns `5`.
 
+- **JavaScript can prove more matrix row reads are in range.** With
+  `A = [[1, 2], [4, 8], [16, 32]]`, `[sum(A[r]) for r in 1..3]` now compiles and
+  gives `[3, 12, 48]`. A loop that stops before the last row can also read the
+  next row.
 - **The `bigint` compile mode compiles the searches of a list of integers, and
   its helpers cost less.** `Unique`, `Contains`, `IndexOf`, `Element`,
   `StartsWith`, `EndsWith` and `ContainsSequence` declined in the mode and now

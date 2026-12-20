@@ -568,6 +568,19 @@ value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
 
+The private `boxedList` lane holds the engine list between `obj.boxedList`
+and `obj.length` or `obj.at`. The element type in `proven` determines the
+scoped key for `obj.at`. Build the element layout only at a read, so a
+recursive type needs no recursive layout. The returned object can be
+absent. `obj.absent` tests for `undefined` after the runtime translates
+a missing cell or a boxed absence marker. Object escape rules still apply.
+
+For a variable-length integer list field, `integers.box` boxes a flat
+integer list and `integers.append` joins one to a captured boxed prefix.
+They validate the new elements before the effectful `obj.store.boxedList`.
+The verifier requires the integer element type at the store, so the same
+lane cannot be used to replace a list of object references.
+
 For a real vector or matrix of fixed dimensions on a direct operand, the
 layout carries the declared shape. Both `obj.list` and `obj.store.list` are
 effectful. The former snapshots the boxed list into a numeric list and the
@@ -2256,10 +2269,24 @@ where the interpreter gives `Missing`, only where the `At` (or a `First`, a
 `Last`) is the whole program (the root, or the body of a root function literal,
 in a `Block` of one expression or not; CE-1540): no operation reads the row, so
 none folds it away (`Length` of the row is a constant, a discharge reads a list
-as present). Of a list of complex numbers or another read of a list of lists it
-declines: a read of an absent row must not fail, and no program of Tycho's
-corpus reads one. GLSL, the interval and the bigint modes decline every such
-index. `build` and `filter` are region rows. A `Length`, a reduction, a `Map` or
+as present). Other potentially absent rows and complex elements decline.
+GLSL, the interval and the bigint modes decline every such index.
+
+For a numeric matrix with a fixed row count, JavaScript can use `elem`
+when a loop proves the index. `bindIndex()` records a positive integral
+end of a unit range starting at 1, the index value and the zero-based
+offset in the active frame. A read of that value can reuse the offset
+when the end fits the matrix. A range ending at 0 can descend and gives
+no such proof.
+
+After a loop, `scanInRange()` checks a counter starting at 1. The back
+edge must keep the old counter on a skip and otherwise add one.
+`testOnPass()` recovers the test that must hold to take that step.
+A strict upper bound on the old value bounds the new value inclusively.
+A read of the successor needs room for one more row. Each matrix must
+have enough rows independently.
+
+`build` and `filter` are region rows. A `Length`, a reduction, a `Map` or
 a `Filter` of a `Range` reads its count and the arithmetic of its elements, so
 `Length(Range(1, n))` makes no list. On GLSL, which has no build, a `Map` (and a
 one-clause `Comprehension`) over a source of a constant length of 1 to 64
@@ -3048,8 +3075,9 @@ expression of such a `Block`); the list that `First`, `Last`, or `At` with
 indexes that are numbers reads (an element is NaN or a point of NaN, the absent
 element); an operand of `Max`, `Min`, or of a `Sum` or a `Product` with no index
 (the value is NaN); an operand of an operator row, the body of a `Sum` or a
-`Product` with an index, or the list that an `At` with a list or a `Range` as
-index reads, when the value of that call is in one of these places too
+`Product` with an index, the argument of `PointX`, `PointY` or `PointZ`, or the
+list that an `At` with a list or a `Range` as index reads, when the value of
+that call is in one of these places too
 (`At(2·If(0 < x, L), 1)`, not `Length(2·If(0 < x, L))`); and an arm of an `If`
 or a `Which`, or the last expression of a `Block`, whose value is in one of
 these places. In any other place (a discharge, `Length`, `Rest`, another list
@@ -4399,6 +4427,13 @@ interpreter binds the name of the `Limits`, the quadrature bound the parameter.
 
 ## User functions
 
+When a JavaScript statement call discards an inferred result that can come
+from a `Loop`, `lower-functions.ts` lowers the body in statement position.
+The `effectsOnly` specialization has a separate key and returns the internal
+procedure placeholder. A recursive call that resolves directly to a pending
+function bypasses the key, so it checks the same restriction on use. The
+placeholder never supplies a value to another expression.
+
 A user function is lowered once per compilation, keyed by its definition: the
 parameter types from the signature of its binding (`real` when unknown), the
 result from the signature or the body. A parameter with a default value
@@ -5100,8 +5135,14 @@ program whose last statement is a definition is `Nothing` and declines.
   that literal, as the interpreter runs it. JavaScript lowers a pure boolean
   guard on a numeric binding or tuple pattern in the preceding false branch with
   the same captures as the body (CE-3260). A literal tuple can supply positional
-  fields, including two points. Other guards, a pattern of another kind (a name,
-  `Pin`, a list, a range), a `Match` with no case that takes every value, and
+  fields, including two points. On JavaScript a numeric binding can also
+  end the match without a guard. For constructors in a literal tuple,
+  `constructorMatch()` tracks the remaining tags separately at each
+  position. Only an unguarded test of one constructor with no further
+  tests removes a tag on failure. A nominal tuple supplies its fields
+  in declaration order. Its declared real fields give the case closure
+  the types needed to construct another real tuple from their products
+  and sums. Other guards, a `Pin`, a list, a range, a `Match` with no case that takes every value, and
   cases whose results have two shapes (`arms of two types`) decline. A string
   compiles on JavaScript only.
 - The engine types a `Match` as the join of the types of its case bodies, which
@@ -5263,7 +5304,7 @@ scalar `list` instructions carrying the layout and operand types. A list of
 variants has a length of its own. The CSE key distinguishes constructors even
 for identical operands.
 
-`variantMatch()` builds an ordered chain of conditions. Each conjunction
+`constructorMatch()` builds an ordered chain of conditions. Each conjunction
 short-circuits and has one continuation on failure. The verifier follows
 successful constructor tests and exclusions through branches, identifying a
 nested field by its path from the subject. Projections stay in their branches. A
@@ -5367,9 +5408,13 @@ declared element type and any fixed width. A declared union that gives no sum (a
 list of numbers or lists) admits a body whose static type, or each of whose arms
 (`declaredHolds()`), is of the declared type.
 
-A callback parameter may retain a provisional type. For `Length`, `StartsWith`
-and `EndsWith`, `stringOperand()` also recognizes the `sum.take.string` binding
-in the branch selected by an explicit test.
+A callback parameter or pattern binding may retain a provisional type.
+For `Length`, `At`, `StartsWith` and `EndsWith`, `stringOperand()` recognizes
+the `sum.take.string` binding after an explicit test and scalar string
+fields extracted by `variant.field` or `variant.value`. The latter prove
+a string for a field update too. The shared string lane alone cannot
+exclude a character. A scalar library `String` call proves a string even
+when its expression type still allows broadcasting.
 
 **Sum fields.** A tuple or dictionary literal admits a present sum with
 `moved()`. A tuple with such an element always uses a record, even when every
