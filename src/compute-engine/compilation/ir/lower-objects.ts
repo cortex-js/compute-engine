@@ -35,7 +35,7 @@ import type { listLowering } from './lower-lists.js';
 import { arrayType, type arrayLowering } from './lower-arrays.js';
 
 export function objectReference(
-  t: Type
+  t: Type | undefined
 ): t is TypeReference & { def: ObjectType } {
   return (
     typeof t === 'object' &&
@@ -157,9 +157,19 @@ export function objectLowering(
       decline(e, 'an object without a value for each stored field');
     // Canonical arguments are already in declaration order. Keep the
     // positional payload separate from the mutable reference.
-    const values = e.ops.map((x) => cx.value(x)!);
-    const fields = values.map((v, k) => {
+    const values: V[] = [];
+    const fields = e.ops.map((x, k) => {
       const d = t.def.elements[names[k]];
+      if (isFunction(x, 'List') && !x.nops && cx.isLibrary(x)) {
+        const list = privateList(d);
+        if (list?.proven === 'integer') {
+          const empty = cx.emptyList(x, 'integer');
+          values.push(b.op('integers.box', [empty], list));
+          return list;
+        }
+      }
+      const v = cx.value(x)!;
+      values.push(v);
       const f = type(v);
       if (f.mayMiss || f.opaque || f.engine !== undefined)
         decline(e, 'an object field without a concrete value');
@@ -549,13 +559,17 @@ export function objectLowering(
       );
     const record =
       field?.lane === 'boxedList' ? namedTupleLayout(field.proven) : undefined;
+    const childType =
+      field?.lane === 'boxedList' && objectReference(field.proven)
+        ? field.proven
+        : undefined;
     // An append snapshots the source before evaluating the new element.
     // The list itself never crosses a call or becomes a JavaScript array.
     if (
       !want &&
       (field?.lane === 'stringList' ||
         (field?.lane === 'boxedList' &&
-          (record || sumReference(field.proven)))) &&
+          (childType || record || sumReference(field.proven)))) &&
       isFunction(rhs, 'ListJoin') &&
       cx.isLibrary(rhs) &&
       rhs.nops === 2 &&
@@ -567,6 +581,21 @@ export function objectLowering(
       if (old === undefined) decline(rhs, 'an append without a list field');
       const element = rhs.op2.op1;
       const item = cx.value(element)!;
+      if (childType) {
+        // As for obj.store.child, the object layout identifies a live
+        // engine reference from obj.ref, obj.new or a checked field read.
+        const source = type(old).proven;
+        const owner = recordKey(childType);
+        const t = type(item);
+        if (
+          !objectReference(source) ||
+          recordKey(source) !== owner ||
+          t.object?.key !== owner ||
+          t.mayMiss
+        )
+          decline(rhs, 'an append without a present object of the declared type');
+        return storeList(b.op('obj.append', [old, item], field), field);
+      }
       if (record) {
         if (
           namedTupleLayout(type(old).proven)?.nominal !== record.nominal ||

@@ -6790,7 +6790,15 @@ and a stored absence marker. Before exposing a mutable reference the runtime
 checks the selected object's scoped type because a constructor can admit
 an incompatible element (CE-3606). A mismatch throws a `TypeError` before
 a write can reach the wrong object. Returning the object or list from the
-entry, or replacing a list of objects, still declines.
+entry still declines.
+
+A statement can append one present object to a list field, as in
+`c.scopes = [...c.scopes, newScope()]`. Both lists and the object must
+have the same scoped element type. The append captures the source list
+before evaluating the element and stores a new list. The old list keeps
+its length and both lists share the original objects. Other replacements
+of object lists still decline. An object constructor can initialize an
+unsized `list<integer>` field with `[]`, as Monkey does for instructions.
 
 For an unsized list of named tuples, JavaScript accepts length and a
 single append in statement position, as in `t.free = [...t.free, original]`.

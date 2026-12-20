@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can append an object to a list field in Epsil.** For
+  example, `c.scopes = [...c.scopes, newScope()]` adds a fresh scope.
+  Appending an existing object preserves references to it.
+
 - **JavaScript can append a named tuple to an Epsil object’s list field.**
   Monkey’s symbol resolver uses this to record captured variables in order.
   The tuple can contain string and integer fields, with at least one string.

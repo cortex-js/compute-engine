@@ -80,6 +80,19 @@ export function passChecksOn(): boolean {
   return passChecks;
 }
 
+function objectListOwner(t: IRType): string | undefined {
+  const ref = t.proven;
+  if (
+    t.lane === 'boxedList' &&
+    typeof ref === 'object' &&
+    ref.kind === 'reference' &&
+    typeof ref.def === 'object' &&
+    ref.def.kind === 'object'
+  )
+    return recordKey(ref);
+  return undefined;
+}
+
 function sumListOwner(t: IRType): string | undefined {
   const sum = t.proven;
   return t.lane === 'boxedList' &&
@@ -382,6 +395,18 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           )
             fail('inconsistent dictionary value type');
         }
+        if (i.op === 'obj.append') {
+          const owner = objectListOwner(type(i.args[0]));
+          const item = type(i.args[1]);
+          if (
+            !owner ||
+            item.object?.key !== owner ||
+            item.mayMiss ||
+            objectListOwner(type(i.out)) !== owner
+          )
+            fail('invalid object list append');
+          return;
+        }
         if (i.op === 'records.append') {
           const source = type(i.args[0]);
           const layout = recordListLayout(source);
@@ -507,6 +532,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               store &&
               (type(i.args[2]).proven !== field.proven ||
                 (field.proven !== 'integer' &&
+                  objectListOwner(field) === undefined &&
                   sumListOwner(field) === undefined &&
                   !recordListLayout(field)))) ||
             !equal(field, type(i.out)) ||

@@ -103,6 +103,107 @@ function monkey() {
   return { ce, value };
 }
 
+test.each([false, true])('append fresh Monkey scopes, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const { diagnostics } = executeEpsil(ce, `
+    function pushScope(c: Compiler) {
+      c.scopes = [...c.scopes, newScope()]
+      emit(c, OpPop)
+      length(c.scopes)
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const run = compile(ce.function('pushScope', [value]), {
+    fallback: false,
+    constantFold,
+  }).run!;
+  const read = (expr: string) => executeEpsil(ce, expr).value;
+  const original = read('c0.scopes');
+  expect(run({})).toBe(2);
+  const first = read('c0.scopes[-1]');
+  expect(run({})).toBe(3);
+  expect(original.toString()).toBe(read('[c0.scopes[1]]').toString());
+  expect(read('c0.scopes[2]')).toBe(first);
+  expect(read('c0.scopes[3]')).not.toBe(first);
+  expect(read('c0.scopes[1].ins').toString()).toBe('[]');
+  for (const i of [2, 3])
+    expect(read(`c0.scopes[${i}].ins`).json).toEqual(read('[OpPop]').json);
+});
+
+test('appending an existing object preserves aliases across lists', () => {
+  const { ce, value } = setup();
+  const { value: entry } = executeEpsil(ce, `
+    function extend(s: Stack, x: Entry) {
+      s.items = [...s.items, x]
+      bump(s.items[-1])
+      x.pos
+    }
+    a
+  `);
+  const before = executeEpsil(ce, 'stack.items').value;
+  const code = compile(ce.function('extend', [value, entry]), { fallback: false });
+  expect(code.run!({})).toBe(4);
+  expect(before.at(1)).toBe(entry);
+  expect(before.at(3)).toBeUndefined();
+  expect(executeEpsil(ce, 'stack.items[-1]').value).toBe(entry);
+  expect(entry.toString()).toBe('Entry(pos: 4)');
+});
+
+test('snapshot the prefix before a nested append to the same object', () => {
+  const { ce, value } = setup();
+  const { diagnostics } = executeEpsil(ce, `
+    function makeEntry(s: Stack) -> Entry {
+      s.items = [...s.items, Entry(pos: 40)]
+      Entry(pos: 50)
+    }
+    function extend(s: Stack) {
+      s.items = [...s.items, makeEntry(s)]
+      bump(s.items[-1])
+      length(s.items)
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const code = compile(ce.function('extend', [value]), { fallback: false });
+  expect(code.run!({})).toBe(3);
+  expect(executeEpsil(ce, 'stack.items[3].pos').value.re).toBe(51);
+});
+
+test('decline an object of the same name from another scope', () => {
+  const { ce, value } = setup();
+  ce.pushScope();
+  try {
+    const { diagnostics } = executeEpsil(ce, `
+      type Entry = object{pos: integer}
+      function extend(s: Stack) {
+        s.items = [...s.items, Entry(pos: 9)]
+        length(s.items)
+      }
+    `);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = ce.function('extend', [value]);
+    expect(() => compile(call, { fallback: false })).toThrow(
+      /without a present object/
+    );
+  } finally {
+    ce.popScope();
+  }
+});
+
+test('decline an object append from an unchecked index', () => {
+  const { ce, value } = setup();
+  executeEpsil(ce, `
+    function duplicate(s: Stack, i: integer) {
+      s.items = [...s.items, s.items[i]]
+      length(s.items)
+    }
+  `);
+  ce.declare('index', 'integer');
+  const call = ce.function('duplicate', [value, ce.expr('index')]);
+  expect(() => compile(call, { fallback: false })).toThrow(
+    /without a present object/
+  );
+});
+
 test('Monkey lastIs follows the active compiler scope', () => {
   const { ce, value } = monkey();
   const call = ce.function('lastIs', [value, ce.expr('OpPop').evaluate()]);

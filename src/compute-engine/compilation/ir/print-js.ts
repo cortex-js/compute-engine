@@ -459,6 +459,7 @@ export const JS: Syntax = deepFreeze({
     'integers.box': '_SYS.arrays.integerList($0)',
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.append': '_SYS.arrays.appendObject($0, $1)',
     'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
     'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
@@ -1646,6 +1647,9 @@ export function runtimeOf(
           });
           const extra = ce.function('List', items);
           return prefix === undefined ? extra : appendList(prefix, extra);
+        },
+        appendObject(xs: Expression, item: Expression) {
+          return appendList(xs, ce.function('List', [item]));
         },
         appendRecord(xs: Expression, value: unknown, owner: string) {
           const item = boxRecord(owner, value);

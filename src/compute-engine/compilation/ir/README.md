@@ -585,7 +585,13 @@ marker. Object escape rules still apply.
 For a variable-length integer list field, `integers.box` boxes a flat integer
 list and `integers.append` joins one to a captured boxed prefix. They validate
 the new elements before the effectful `obj.store.boxedList`. A store requires
-matching element types and never replaces a list of object references.
+matching element types. A constructor can use `integers.box` to initialize
+an unsized integer list field from an empty list literal.
+
+For a list of objects, `obj.append` joins the captured prefix with a singleton
+containing the original object reference. Lowering and verification require
+a present object with the scoped key of both list fields. The effectful
+`obj.store.boxedList` replaces the field after the join.
 
 `integers.at` reads a one-based position on the boxed list and maps absence to
 `NaN`. `integerSource` captures the list before lowering the bounds. It supplies
