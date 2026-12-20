@@ -13,7 +13,17 @@ type Event =
   | { kind: 'write'; slot: Binding }
   | { kind: 'error'; diagnostic: Diagnostic };
 
-class UnsupportedCell extends Error {}
+class UnsupportedCell extends Error {
+  readonly range?: [number, number];
+
+  constructor(message: string, at?: Node | { start: number; end: number }) {
+    super(message);
+    if (typeof at === 'object') {
+      if ('start' in at && 'end' in at) this.range = [at.start, at.end];
+      else if ('sourceOffsets' in at) this.range = at.sourceOffsets;
+    }
+  }
+}
 
 type Options = {
   inputs?: Record<string, 'real'>;
@@ -46,12 +56,12 @@ export function compileCell(
       if (!['DeclareType', 'DefineFunction', 'Declare'].includes(head)) continue;
       const name = symbol(operand(statement, 1));
       if (!name || locals.has(name) || names.includes(name))
-        throw new UnsupportedCell('Expected distinct named declarations.');
+        throw new UnsupportedCell('Expected distinct named declarations.', statement);
       if (
         head !== 'DeclareType' &&
         (ce.lookupDefinition(name) || canonicalLibraryName(name))
       )
-        throw new UnsupportedCell('A cell cannot shadow a library name.');
+        throw new UnsupportedCell('A cell cannot shadow a library name.', statement);
       if (head === 'Declare') {
         const options = operands(statement).at(-1);
         const constant = operands(options).some(
@@ -63,7 +73,7 @@ export function compileCell(
         declarations.set(statement, dependencies);
         captures.set(statement, new Map());
         if (head === 'DeclareType' && stringValue(operand(statement, 2)) !== 'real')
-          throw new UnsupportedCell('Only direct real aliases are supported.');
+          throw new UnsupportedCell('Only direct real aliases are supported.', statement);
         locals.set(name, {
           name,
           node: statement,
@@ -85,22 +95,23 @@ export function compileCell(
         continue;
       if (kind === 'external') {
         if (site.role !== 'read' || site.deferred)
-          throw new UnsupportedCell('A function cannot capture a host input.');
+          throw new UnsupportedCell('A function cannot capture a host input.', site);
         continue;
       }
       const local = locals.get(name);
       const binding = local ?? frame.lookup(name);
       if (!binding) {
         if (site.role === 'reference') continue;
-        throw new UnsupportedCell(`Unresolved cell binding \`${name}\`.`);
+        throw new UnsupportedCell(`Unresolved cell binding \`${name}\`.`, site);
       }
       if (!local) required.add(binding);
       if (site.deferred) {
         const deps = declarations.get(statements[site.statement]);
-        if (!deps || binding.kind !== 'real' || site.role !== 'read')
-          throw new UnsupportedCell('Functions may capture only real slots.');
+        if (!deps || binding.kind === 'type' || site.role !== 'read')
+          throw new UnsupportedCell('Unsupported capture or nonlocal write.', site);
         if (!deps.includes(binding)) deps.push(binding);
-        captures.get(statements[site.statement])!.set(site.start, binding);
+        if (binding.kind === 'real')
+          captures.get(statements[site.statement])!.set(site.start, binding);
       }
     }
 
@@ -112,14 +123,14 @@ export function compileCell(
         if (name && name !== 'real') {
           const alias = locals.get(name) ?? frame.lookup(name);
           if (alias?.kind !== 'type')
-            throw new UnsupportedCell('Expected a real annotation.');
+            throw new UnsupportedCell('Expected a real annotation.', node);
           if (!locals.has(name)) required.add(alias);
           if (deps && !deps.includes(alias)) deps.push(alias);
         }
       }
       for (const child of operands(node)) {
         if (operator(child) === 'Assign')
-          throw new UnsupportedCell('Only top-level writes are supported.');
+          throw new UnsupportedCell('Only top-level writes are supported.', child);
         annotations(child, deps);
       }
     }
@@ -131,9 +142,22 @@ export function compileCell(
       if (name) reserved.add(name);
       for (const child of operands(node)) reserveNames(child);
     }
+    // A function can call a helper from its defining cell. Traverse those
+    // identities before allocating capture names. Set iteration visits new
+    // dependencies once, even when several functions share the same helper.
     for (const dep of required) {
-      if (dep.kind === 'real') slots.set(dep, dep.name);
-      else reserveNames(dep.node);
+      if (dep.kind === 'real') {
+        slots.set(dep, dep.name);
+        continue;
+      }
+      reserveNames(dep.node);
+      for (const capture of dep.dependencies) {
+        if (capture.kind === 'real') continue;
+        if (locals.has(capture.name) || names.includes(capture.name) ||
+            frame.lookup(capture.name) !== capture)
+          throw new UnsupportedCell('A captured definition is shadowed.');
+        required.add(capture);
+      }
     }
 
     // Bring in only the referenced definitions. A capture that is hidden
@@ -143,18 +167,11 @@ export function compileCell(
     for (const dep of required) {
       if (dep.kind === 'real') continue;
       for (const capture of dep.dependencies) {
-        if (capture.kind === 'type') {
-          if (locals.has(capture.name) || frame.lookup(capture.name) !== capture)
-            throw new UnsupportedCell('A captured type is shadowed.');
-          required.add(capture);
-        } else {
-          if (!slots.has(capture)) {
-            let key: string;
-            do key = `epsilCapture${next++}`;
-            while (reserved.has(key));
-            slots.set(capture, key);
-          }
-        }
+        if (capture.kind !== 'real' || slots.has(capture)) continue;
+        let key: string;
+        do key = `epsilCapture${next++}`;
+        while (reserved.has(key));
+        slots.set(capture, key);
       }
       definitions.push(importNode(dep.node, dep.captures, slots));
     }
@@ -170,7 +187,7 @@ export function compileCell(
       if (head === 'RuntimeError') {
         const error = stringValue(operand(statement, 1));
         if (!error || operands(statement).length !== 1)
-          throw new UnsupportedCell('Expected a literal error code.');
+          throw new UnsupportedCell('Expected a literal error code.', statement);
         if (last) finalError = error;
         else {
           const { start, end } = sites.statements[index];
@@ -185,9 +202,9 @@ export function compileCell(
         const name = symbol(operand(statement, 1));
         const slot = name && (locals.get(name) ?? frame.lookup(name));
         if (!slot || slot.kind !== 'real')
-          throw new UnsupportedCell('Expected a real variable.');
+          throw new UnsupportedCell('Expected a real variable.', statement);
         if (head === 'Assign' && slot.constant)
-          throw new UnsupportedCell('Cannot assign to a constant.');
+          throw new UnsupportedCell('Cannot assign to a constant.', statement);
         events.push({ kind: 'write', slot });
         body.push(['Print', name]);
       }
@@ -270,7 +287,7 @@ export function compileCell(
     };
   } catch (e) {
     if (!(e instanceof UnsupportedCell)) throw e;
-    return { kind: 'declined' as const, message: e.message, range: [0, source.length] };
+    return { kind: 'declined' as const, message: e.message, range: e.range ?? [0, source.length] };
   }
 }
 
