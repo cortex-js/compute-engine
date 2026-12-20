@@ -1,6 +1,6 @@
 # Compiling an Epsil program as one unit
 
-**Draft for review, 2026-12-19.** The agreed direction is machine arithmetic,
+**Gate 1 prototype, 2026-12-19.** The agreed direction is machine arithmetic,
 type erasure, one executable and explicit runtime services. The API, linking
 rules and rollout below are proposals. Existing entry points keep their
 contracts while we test the design.
@@ -75,6 +75,53 @@ Require all of the following before proceeding.
 - Compare cold preparation and repeated runs with the statement runner on
   the same inputs. Count conversions and generated bodies. Record the IR
   changes needed. A speedup on this small example is no release criterion.
+
+### Gate 1 result
+
+**Reuse the existing JavaScript IR.** The
+[private compiler](../../src/epsil/compile-program.ts) and
+[acceptance tests](../../test/epsil/compile-program.test.ts) exercise the
+boundary without changes to the shared IR, its passes or its printers.
+The prototype has no public export. The following is its entire invocation
+for the example above.
+
+```ts
+const result = compileEpsil(source, { inputs: { offset: 'real' } });
+if (result.kind !== 'compiled') throw new Error(result.message);
+const executable = result.program.link();
+executable.run({ offset: 3 }); // 12
+executable.run({ offset: 5 }); // 20
+```
+
+With checkpoints off the emitted expression is `(2 * (2 * _.offset))`.
+The test counts one parse, one lowering and one JavaScript construction
+across multiple links and calls. Inputs are copied once per invocation.
+There is no conversion to an engine expression on this path.
+
+- Prepare in a fresh machine-precision engine. Resolve aliases there.
+  Box a fresh lexical block from the resolved tree. Reusing the boxed
+  program statements can make the function read a host input in place
+  of a changing local. Bind host inputs as locals too, so a function
+  can capture one. The existing lowering passes current values at calls.
+- A local function carrying a result annotation would decline. Transfer
+  a real annotation to a fresh typed local at the return site. This
+  forces the lowering to check each specialization before erasure.
+  Simply dropping the annotation admitted a record where a real was
+  promised, even when the call's result was discarded.
+- A private effectful IR row emits a direct call of the supplied `print`
+  service. With `checkpoints: true` a compiler-owned effectful input read
+  calls `check(start, end)` before each value statement. The adapter also
+  checks at exit with a zero-width range. A host can throw to cancel.
+  Both hooks are synchronous. An exception propagates without replay.
+
+The prototype returns a machine number. It accepts a final scalar
+expression, arithmetic with addition, subtraction, negation and
+multiplication, fixed records, local bindings, simple functions and
+single-number print statements. It declines unsupported operations
+before execution. Tagged results, symbolic services, session publication,
+built-in resource budgets and statement reports remain later work.
+The [measurements](../epsil/program-census-2026-12-19.md) distinguish
+the compilation controls from this private entry point.
 
 ## Contract
 
