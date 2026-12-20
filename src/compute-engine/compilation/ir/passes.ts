@@ -150,7 +150,9 @@ export type PassOptions = {
    *  loop at its place, and fuses it with the loop that reduces its list
    *  where only pure instructions are between them and in that loop;
    *  `forward` reads a build whose body can fail at its place where the
-   *  read passes over its indices in order (`forward` below). */
+   *  read passes over its indices in order (`forward` below). An `At` out
+   *  of range of a list of integers that is not made is the pole of an
+   *  absent integer (`absent.int`), not a NaN. */
   bigint?: boolean;
   /** `loopReads`: an `at` at an index that the bounds of its loop prove in
    *  range is an `elem` (the bigint mode only: `sliceProgram()` turns it off
@@ -517,7 +519,8 @@ function element(p: Program, a: V, k: number, out: Instr[]): V {
 }
 
 /** `At(l, i)` of a constant index `i` in range of a static list `l` as an
- *  `elem`, or `undefined`. */
+ *  `elem`, or `undefined`. The length of a list of numbers is static too
+ *  where it is a value that is a constant (`First(Range(1, 1000))`). */
 function atToElem(
   p: Program,
   i: Instr,
@@ -525,7 +528,15 @@ function atToElem(
 ): Instr[] | undefined {
   if (i.k !== 'op' || !['at', 'atu', 'atp'].includes(i.op)) return undefined;
   const [l, index] = i.args;
-  const k = elementIndex(p.types[l].shape[0], constants.get(index));
+  const n = p.types[l].shape[0];
+  const length =
+    i.op === 'at' && n !== undefined && typeof n !== 'number'
+      ? constants.get(n.v)
+      : n;
+  const k = elementIndex(
+    typeof length === 'number' ? length : undefined,
+    constants.get(index)
+  );
   if (k === undefined) return undefined;
   const out: Instr[] = [];
   out.push({ k: 'op', out: i.out, op: 'elem', args: [l, integer(p, k, out)] });
@@ -2653,10 +2664,11 @@ const fuseLoops: Pass = (p, rows) => {
  *   for each run of the build (only conditionals between them), or in the
  *   one loop, build or filter between them whose index is `j` (a reduction
  *   of the list, a `Map` of it), which reads each element once;
- * - `at(b, k)` of real elements, where the read runs once for each run of
- *   the build, is the body at the index of `k` where `k` is in range, as
- *   `At` reads it (an integer, from 1, from the end when negative), and NaN
- *   elsewhere, the value of `at`.
+ * - `at(b, k)` of real or integer elements, where the read runs once for
+ *   each run of the build, is the body at the index of `k` where `k` is in
+ *   range, as `At` reads it (an integer, from 1, from the end when
+ *   negative), and elsewhere the value of `at`: NaN, in the bigint mode the
+ *   pole of an absent integer (`absentNumber()`).
  * The build, unread, is then removed by `dce`. A list read twice, or by
  * another instruction (a call, a list, a yield: the result, an argument of
  * a function of the host), stays, except that each `elem` of a view of
@@ -2673,22 +2685,25 @@ const fuseLoops: Pass = (p, rows) => {
  * refuses it itself. An `elem` outside a loop reads no length: no `listlen`
  * is put, as `dce` removes a build that no instruction reads.
  *
- * With `failing` (the bigint mode), a build whose body can fail but has no
- * effect is read at its place too, where the one read is an `elem` at the
- * index of the one loop, build or filter between them (conditionals
- * aside), which counts from 0 to at most the length of the build
- * (`reads()`), and no instruction from the build to that read has an
- * effect (`inStep()`). The body then runs at a subset of the indices of the
- * build, each at most once, in the same order, and after the instructions
- * of the reader before it: it can only drop a failure (an index the reader
- * does not reach: an exit, a shorter count, a false condition, where the
+ * A build whose body can fail but has no effect is read at its place too,
+ * where no instruction from the build to its one read has an effect
+ * (`inStep()`), and that read is:
+ * - an `elem` or an `at` that runs once for each run of the build (only
+ *   conditionals between them): the body runs at the one index read, and
+ *   at none where an `at` is out of range, as the interpreter, which reads
+ *   one element of a lazy list (`Map(f, L)[k]` of a recursive `f`);
+ * - with `failing` (the bigint mode), an `elem` at the index of the one
+ *   loop, build or filter between them (conditionals aside), which counts
+ *   from 0 to at most the length of the build (`reads()`).
+ * The body then runs at a subset of the indices of the build, each at most
+ * once, in the same order, and after the instructions of the reader before
+ * it: it can only drop a failure (an index the reader does not reach: an
+ * exit, a shorter count, a false condition, another index, where the
  * value read is the interpreter's, which reads no element there) or report
  * another one first (both give no value). Every other read keeps the
- * list: an `at` (its index can be out of range, where the build runs no
- * body), an `elem` at another index or with no loop between (the rule is
- * kept to the reads of a whole pass over the list), a view read
- * twice (the body would run more often), and a read after an effect (the
- * effect would run before the failure).
+ * list: an `elem` at another index of a loop, a view read twice (the body
+ * would run more often), and a read after an effect (the effect would run
+ * before the failure).
  */
 const forward = (
   p: Program,
@@ -2771,24 +2786,32 @@ const forward = (
         : atMost(i.args[0], m.v))
     );
   };
-  /** The read `read` of the build `i` at `site` is an `elem` at the index
-   *  of the one loop, build or filter between them (conditionals aside),
-   *  and no instruction from the build to the read has an effect: the read
-   *  of a build whose body can fail (`failing`, above). `reads()` checks
-   *  the count of that loop. */
+  /** The read `read` of the build `i` at `site` runs once for each run of
+   *  the build (an `elem` or an `at`, only conditionals between them), or,
+   *  with `failing`, is an `elem` at the index of the one loop, build or
+   *  filter between them (conditionals aside), and no instruction from the
+   *  build to the read has an effect: the read of a build whose body can
+   *  fail (above). `reads()` checks the count of that loop. */
   const inStep = (
     i: Instr,
     site: { region: Region; around: Instr[] },
     read: Site
   ): boolean => {
-    if (read.i.k !== 'op' || read.i.op !== 'elem') return false;
+    if (read.i.k !== 'op') return false;
     const path = between(read, site);
     const loops = path.filter((y) => y.k !== 'if');
-    if (loops.length !== 1 || repeated(loops[0])?.params[0] !== read.i.args[1])
+    if (loops.length === 0) {
+      if (read.i.op !== 'elem' && read.i.op !== 'at') return false;
+    } else if (
+      failing !== true ||
+      read.i.op !== 'elem' ||
+      loops.length !== 1 ||
+      repeated(loops[0])?.params[0] !== read.i.args[1]
+    )
       return false;
     const { body } = site.region;
     const from = body.indexOf(i);
-    const to = body.indexOf(path[0]);
+    const to = body.indexOf(path[0] ?? read.i);
     return (
       from >= 0 &&
       to > from &&
@@ -2804,7 +2827,11 @@ const forward = (
     const loops = between.filter((x) => x.k !== 'if');
     if (i.op === 'at') {
       const t = p.types[i.out];
-      return loops.length === 0 && t.lane === 'real' && t.shape.length === 0;
+      return (
+        loops.length === 0 &&
+        (t.lane === 'real' || t.lane === 'integer') &&
+        t.shape.length === 0
+      );
     }
     if (loops.length === 0) return true;
     const [x] = loops;
@@ -2974,7 +3001,7 @@ const forward = (
       if (p.types[read.i.out].lane !== p.types[i.out].lane) continue;
       const loops = between(read, site).filter((x) => x.k !== 'if');
       if (read.i.op === 'at') {
-        if (!loops.length && p.types[i.out].lane === 'real')
+        if (!loops.length && ['real', 'integer'].includes(p.types[i.out].lane))
           scalar.set(read.i, i);
         continue;
       }
@@ -2990,8 +3017,8 @@ const forward = (
         scalar.set(read.i, i);
     }
     const safe = (x: Instr) => total(x) || (i.k === 'region' && inRange(x, i));
-    // A body that can fail, with no effect (`failing`, above).
-    const failable = failing === true && !staticOnly;
+    // A body that can fail, with no effect (above).
+    const failable = !staticOnly;
     if (
       !forwardable((x) => safe(x) || (failable && fx.of(x) !== 'effectful'), i)
     )
@@ -3079,8 +3106,14 @@ const forward = (
       const n = p.types[op.out].shape[0];
       const k = i.args[1];
       if (i.op === 'at' && typeof n !== 'number')
-        return atElement(p, i.out, n.v, k, constants.get(k), (j) =>
-          element(j, fresh(p, p.types[i.out]))
+        return atElement(
+          p,
+          i.out,
+          n.v,
+          k,
+          constants.get(k),
+          (j) => element(j, fresh(p, p.types[i.out])),
+          failing
         );
       return element(k, i.out).body;
     }
@@ -3093,8 +3126,14 @@ const forward = (
       subst.set(i.out, y);
       return body;
     }
-    return atElement(p, i.out, planned.n, index, constants.get(index), (j) =>
-      copyBody(p, r, j)
+    return atElement(
+      p,
+      i.out,
+      planned.n,
+      index,
+      constants.get(index),
+      (j) => copyBody(p, r, j),
+      failing
     );
   });
 };
@@ -3175,28 +3214,28 @@ function indexIn(
   };
 }
 
-/** The instructions that give `out` the value of `At` of a list of reals of
- *  the length `n` at the index `k` (the constant `c`, when it is one):
- *  `element(j)` at its index from 0 `j` where it is in range, and NaN
- *  elsewhere, as `_at` of the runtime. */
+/** The instructions that give `out` the value of `At` of a list of real
+ *  numbers or of integers of the length `n` at the index `k` (the constant
+ *  `c`, when it is one): `element(j)` at its index from 0 `j` where it is
+ *  in range, and NaN elsewhere, as `_at` of the runtime; with `pole` (the
+ *  bigint mode), of integers, the pole of an absent integer
+ *  (`absentNumber()`), as `_SYS.bat`. */
 function atElement(
   p: Program,
   out: V,
   n: V,
   k: V,
   c: Constant | undefined,
-  element: (j: V) => { body: Instr[]; y: V }
+  element: (j: V) => { body: Instr[]; y: V },
+  pole = false
 ): Instr[] {
   const code: Instr[] = [];
-  const nan = (v: V): Instr => ({
-    k: 'const',
-    out: v,
-    value: { lane: 'real', value: NaN },
-  });
+  const lane = p.types[out].lane === 'integer' ? 'integer' : 'real';
+  const nan = (v: V): Instr => absentNumber(lane, v, pole);
   const read = indexIn(p, n, k, c, code);
   if (read === undefined) return [nan(out)];
   const { body, y } = element(read.j);
-  const none = fresh(p, scalarType('real'));
+  const none = fresh(p, scalarType(lane));
   code.push({
     k: 'if',
     outs: [out],
@@ -3205,6 +3244,15 @@ function atElement(
     else: { params: [], body: [nan(none)], yields: [none] },
   });
   return code;
+}
+
+/** The value `v` of `At` of a list of numbers of the lane `lane` at an index
+ *  out of range: NaN, and in the bigint mode (`pole`) the pole of an absent
+ *  integer (`absent.int`), which throws where it is evaluated. */
+function absentNumber(lane: 'integer' | 'real', v: V, pole: boolean): Instr {
+  return pole && lane === 'integer'
+    ? { k: 'op', out: v, op: 'absent.int', args: [] }
+    : { k: 'const', out: v, value: { lane, value: NaN } };
 }
 
 /** The operations that read a value of the lane `rows` by its number of
@@ -3359,24 +3407,39 @@ function absentConstant(t: IRType): Literal | undefined {
 /**
  * The second half of `forward`: a `filter` of a pure body whose list is
  * not needed is a loop over its source, with no list:
- * - a list that no instruction reads, and a count read otherwise than by
- *   `0 < count` (`Length`, `All`), is a loop that counts the elements kept;
- * - a list read once, by `at` of the index 1 of a real element or by the
- *   `elem` at 0 (`First`, `Find`), where the read runs once for each run of
- *   the filter (only conditionals between them), or not read (`Any`), and
- *   a count read only by `0 < count`, is a loop that stops at the first
- *   element kept: whether there is one, and its value (NaN, the value of
- *   `at`, where there is none);
+ * - a list that no instruction reads, and a count read only as equal to
+ *   the length of the source (`All`), is a loop that stops at the first
+ *   element that is not kept;
+ * - a list that no instruction reads, and a count read otherwise
+ *   (`Length`), is a loop that counts the elements kept;
+ * - a list read once, by `at` of the index 1 of a real or an integer
+ *   element or by the `elem` at 0 (`First`, `Find`), where the read runs
+ *   once for each run of the filter (only conditionals between them), or
+ *   not read (`Any`), and a count read only by `0 < count`, is a loop that
+ *   stops at the first element kept: whether there is one, and its value
+ *   (where there is none the value of `at`: NaN, in the bigint mode the
+ *   pole of an absent integer, where the read was);
+ * - a list read once by `at` of the index -1 (`Last`) is that loop from the
+ *   last index down, of a body that cannot fail apart from a read of an
+ *   element of a list of the length of the source at its index (`sure()`:
+ *   the body runs in another order);
  * - a list that one loop after it in its region reduces (from 0 to the
  *   count less 1, reading the element at its index and nothing else at
  *   that index, of a pure body that does not read the count: `Sum`, `Mean`,
  *   `Max`) is that loop over the source, whose body runs where an element
  *   is kept, and which counts them; nothing between the two reads the list
- *   or the count;
+ *   or the count. A loop that stops (a search in the list of the filter,
+ *   made by the rules above: `Any` of a `Filter`) is taken too, where the
+ *   count is read only as its last index: it does not count;
  * - a list that one build of the same count after it in its region reads,
  *   at its index and nothing else at that index (`Map` of a `Filter`), is
  *   the list of that build: the filter stores the element of the build
  *   where an element is kept (`imageFilter()`).
+ * A loop that stops runs a body that can fail, with no effect, too: in the
+ * same order up to the element that decides, where the interpreter stops,
+ * so it can only drop a failure after that element (`Find` by a recursive
+ * predicate). The other loops run such a body with `failing` only (the
+ * bigint mode).
  * A loop over the source has as many passes as the filter; one that stops
  * has the guard of a loop with an exit (`print-js.ts`). The length of the
  * source, where it is not known to be below 2^32, is a `listlen` where the
@@ -3520,15 +3583,17 @@ const filters = (
     const { region } = site;
     if (x.k !== 'region' || x.op !== 'filter' || x.outs.length !== 2) continue;
     const [body] = x.regions;
-    // With `failing` (the bigint mode), a body that can fail: the count of
-    // its elements runs it at its place, as many times and in the same
-    // order, and so does a reduction that only pure instructions follow.
+    // A body that can fail and has no effect: a search runs it at its
+    // place, in the same order, up to the element that decides, where the
+    // interpreter stops too. With `failing` (the bigint mode), the count
+    // of its elements runs it as many times and in the same order, and so
+    // does a reduction that only pure instructions follow.
     const whole = body.body.every(total);
     if (
       x.regions.length !== 1 ||
       body.params.length !== 1 ||
       body.yields.length !== 2 ||
-      (!whole && !(failing && body.body.every((y) => fx.of(y) !== 'effectful')))
+      (!whole && !body.body.every((y) => fx.of(y) !== 'effectful'))
     )
       continue;
     const [count, list] = x.outs;
@@ -3549,21 +3614,89 @@ const filters = (
       s.i.args[1] === count &&
       constants.get(s.i.args[0]) === 0;
     const [read] = lists;
+    const once =
+      lists.length === 1 &&
+      between(read, site).every((y) => y.k === 'if') &&
+      t.shape.length === 0;
+    const number = t.lane === 'real' || t.lane === 'integer';
     const first =
       lists.length === 0 ||
-      (lists.length === 1 &&
-        between(read, site).every((y) => y.k === 'if') &&
-        t.shape.length === 0 &&
-        ((op(read.i, 'at') &&
-          t.lane === 'real' &&
-          constants.get(read.i.args[1]) === 1) ||
+      (once &&
+        ((op(read.i, 'at') && number && constants.get(read.i.args[1]) === 1) ||
           (op(read.i, 'elem') &&
             ['real', 'integer', 'boolean'].includes(t.lane) &&
             constants.get(read.i.args[1]) === 0)));
+    // The last element kept (`Last` of a `Filter`): the first one from the
+    // end, of a body that cannot fail, which runs in another order.
+    const sure = (y: Instr): boolean => {
+      if (total(y)) return true;
+      // An element of a list of the length of the source at the index of
+      // the filter (in the bigint mode an `elem` can fail, `bigintRows()`).
+      if (!op(y, 'elem') || y.args[1] !== body.params[0]) return false;
+      const m = p.types[y.args[0]].shape[0];
+      return typeof m === 'number'
+        ? typeof length === 'number' && length <= m
+        : m !== undefined && m.v === n;
+    };
+    const back =
+      once &&
+      body.body.every(sure) &&
+      op(read.i, 'at') &&
+      number &&
+      constants.get(read.i.args[1]) === -1;
+    // `All`: the count is read only as equal to the length of the source,
+    // and the list is not read. The loop stops at the first element that
+    // is not kept, as the interpreter does.
+    const every = (s: Site) =>
+      op(s.i, 'eq') &&
+      s.i.args.includes(count) &&
+      s.i.args.some(
+        (v) =>
+          v !== count &&
+          (v === n || (typeof length === 'number' && constants.get(v) === length))
+      );
     if (
       !staticOnly &&
-      whole &&
-      first &&
+      lists.length === 0 &&
+      !yielded &&
+      counts.length > 0 &&
+      counts.every(every)
+    ) {
+      const { zero, hi } = bounds(n, out);
+      const no = fresh(p, scalarType('boolean'));
+      out.push({
+        k: 'const',
+        out: no,
+        value: { lane: 'boolean', value: false },
+      });
+      const [done, failed, stop] = [
+        fresh(p, scalarType('boolean')),
+        fresh(p, scalarType('boolean')),
+        fresh(p, scalarType('boolean')),
+      ];
+      out.push({
+        k: 'loop',
+        outs: [failed],
+        lo: zero,
+        hi,
+        init: [no],
+        exit: 0,
+        body: {
+          params: [body.params[0], done],
+          body: [...body.body, { k: 'op', out: stop, op: 'not', args: [keep] }],
+          yields: [stop],
+        },
+      });
+      replaced.set(x, out);
+      for (const s of counts)
+        replaced.set(s.i, [
+          { k: 'op', out: outsOf(s.i)[0], op: 'not', args: [failed] },
+        ]);
+      continue;
+    }
+    if (
+      !staticOnly &&
+      (first || back) &&
       !yielded &&
       counts.every(positive) &&
       counts.length + lists.length > 0
@@ -3592,9 +3725,12 @@ const filters = (
           yields: [keep],
         },
       };
-      // The element kept, carried from the pass that keeps it.
+      // The element kept, carried from the pass that keeps it. Where there
+      // is none, `at` gives NaN, which the loop carries from its start; in
+      // the bigint mode the pole of an absent integer, where the read was.
       if (read !== undefined) {
         const none = fresh(p, t);
+        const absent = op(read.i, 'at') && t.lane === 'integer';
         out.push({
           k: 'const',
           out: none,
@@ -3602,14 +3738,28 @@ const filters = (
             t.lane === 'boolean'
               ? { lane: 'boolean', value: false }
               : t.lane === 'integer'
-                ? { lane: 'integer', value: 0 }
+                ? { lane: 'integer', value: absent && !failing ? NaN : 0 }
                 : { lane: 'real', value: NaN },
         });
         const [held, element, next] = [fresh(p, t), fresh(p, t), fresh(p, t)];
         loop.outs.push(element);
         loop.init.push(none);
         loop.body.params.push(held);
+        // From the end: the index of the filter is the last index less
+        // the index of the loop.
+        const index = fresh(p, scalarType('integer'));
+        if (back) loop.body.params[0] = index;
         loop.body.body = [
+          ...(back
+            ? [
+                {
+                  k: 'op' as const,
+                  out: body.params[0],
+                  op: 'sub.int',
+                  args: [hi, index],
+                },
+              ]
+            : []),
           ...body.body,
           {
             k: 'if',
@@ -3620,13 +3770,29 @@ const filters = (
           },
         ];
         loop.body.yields.push(next);
-        renamed.set(read.i, element);
+        if (absent && failing) {
+          const pole = fresh(p, t);
+          replaced.set(read.i, [
+            {
+              k: 'if',
+              outs: outsOf(read.i),
+              cond: found,
+              then: { params: [], body: [], yields: [element] },
+              else: {
+                params: [],
+                body: [absentNumber('integer', pole, true)],
+                yields: [pole],
+              },
+            },
+          ]);
+        } else renamed.set(read.i, element);
       }
       out.push(loop);
       replaced.set(x, out);
       for (const s of counts) renamed.set(s.i, found);
       continue;
     }
+    if (!whole && !failing) continue;
     // A count needs only the source bounds, also on a shader. Unlike
     // the search above, its loop has no early exit.
     if (lists.length === 0 && (counts.length > 0 || yielded)) {
@@ -3688,7 +3854,6 @@ const filters = (
       !region.body.includes(l) ||
       !ifs.every((y) => y.k === 'if') ||
       l.passes === true ||
-      l.exit !== undefined ||
       l.parallel === true ||
       l.window !== undefined ||
       l.body.params[0] !== read.i.args[1] ||
@@ -3714,6 +3879,10 @@ const filters = (
       constants.get(last.args[1]) !== 1 ||
       !region.body.includes(last)
     )
+      continue;
+    // A loop that stops (a search in the list of the filter) does not
+    // count the elements kept: the count is read only as its last index.
+    if (l.exit !== undefined && (yielded || counts.some((s) => s.i !== last)))
       continue;
     const [from, to] = [region.body.indexOf(x), region.body.indexOf(l)];
     if (
@@ -3760,6 +3929,7 @@ const filters = (
       lo: zero,
       hi,
       init: [...l.init],
+      ...(l.exit !== undefined ? { exit: l.exit } : {}),
       body: {
         params: [body.params[0], ...carried],
         body: [

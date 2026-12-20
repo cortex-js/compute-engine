@@ -12,20 +12,20 @@
  *   with no pass gives the same value or the same kind of throw.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
-import type { CompilationResult } from '../../../../src/compute-engine/compilation/types';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
+import type { CompilationResult } from '../../../../src/compute-engine/compilation/types.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isNumber,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
-import { toBigint } from '../../../../src/compute-engine/boxed-expression/numerics';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import { toBigint } from '../../../../src/compute-engine/boxed-expression/numerics.js';
 import {
   compileSlice,
   Decline,
-} from '../../../../src/compute-engine/compilation/ir';
-import { BIGINT_HELPERS } from '../../../../src/compute-engine/compilation/bigint-runtime';
+} from '../../../../src/compute-engine/compilation/ir/index.js';
+import { BIGINT_HELPERS } from '../../../../src/compute-engine/compilation/bigint-runtime.js';
 
 type Json = unknown;
 type Input = bigint | (bigint | number)[];
@@ -222,10 +222,10 @@ describe('IR bigint passes: each pass', () => {
     expect(code).toMatch(/&& !v\d+/);
     expect(code).not.toMatch(/\.push/);
   });
-  test('filters: Any of a predicate that can fail runs to the end', () => {
+  test('filters: Any of a predicate that can fail stops at the first match', () => {
     // `Mod(12, 3 − d)` is a pole at d = 3, after the first match at d = 1:
-    // the code with no pass builds the whole filter and throws it, and so
-    // does the code with the passes, which has no early exit there.
+    // the interpreter stops at the match, and so does the code with the
+    // passes. The code with no pass builds the whole filter and fails.
     const json = [
       'Any',
       ['Range', 'm', 'n'],
@@ -237,10 +237,15 @@ describe('IR bigint passes: each pass', () => {
       mode: 'bigint',
       passes: false,
     });
-    expect(r.code).not.toMatch(/&& !v\d+/);
-    expect(r.run!({ m: 1n, n: 5n } as never)).toBeNaN();
+    expect(r.code).toMatch(/&& !v\d+/);
+    expect(r.code).not.toMatch(/\.push/);
+    expect(r.run!({ m: 1n, n: 5n } as never)).toBe(true);
     expect(plain.run({ m: 1n, n: 5n })).toBeNaN();
     expect(r.run!({ m: 1n, n: 2n } as never)).toBe(true);
+    // The pole before a match is reported: d = 3 comes first.
+    expect(r.run!({ m: 3n, n: 5n } as never)).toBeNaN();
+    expect(plain.run({ m: 3n, n: 5n })).toBeNaN();
+    expect(r.run!({ m: 10n, n: 11n } as never)).toBe(false);
   });
   test('fuseLoops: two sums over one range are one loop', () => {
     const code = agrees(
@@ -665,15 +670,24 @@ describe('IR bigint passes: forward reads a build that can fail at its place', (
     sameAsInterpreter(json, { n: 0n, m: 3n, j: -1n });
   });
 
-  test('a read by At at an index known at run time keeps the list', () => {
-    // `At(B, j)` can be out of range, where the build runs no body.
+  test('a read by At at an index known at run time computes one element', () => {
+    // `At(B, j)` runs the body at the index of `j`, and no body where `j`
+    // is out of range: the pole of an absent integer.
     const json = local(map(pole), ['At', 'B', 'j']);
     const r = compiled(json);
-    expect(lists(r.code)).toBe(1);
-    expect(r.code).toMatch(/_SYS\.bat/);
+    expect(lists(r.code)).toBe(0);
+    expect(r.code).not.toMatch(/_SYS\.bat/);
     sameAsInterpreter(json, { n: 5n, m: 9n, j: 2n });
-    sameAsInterpreter(json, { n: 5n, m: 9n, j: 7n });
-    expect(r.run!({ n: 5n, m: 3n, j: 1n } as never)).toBeNaN();
+    sameAsInterpreter(json, { n: 5n, m: 9n, j: -1n });
+    expect(r.run!({ n: 5n, m: 9n, j: 7n } as never)).toBeNaN();
+    expect(r.run!({ n: 5n, m: 9n, j: 0n } as never)).toBeNaN();
+    // The body fails at k = m: read at j = 3, the pole; not read at j = 1,
+    // the interpreter's value, where the code with no pass makes the list
+    // and fails.
+    expect(r.run!({ n: 5n, m: 3n, j: 3n } as never)).toBeNaN();
+    sameAsInterpreter(json, { n: 5n, m: 3n, j: 1n });
+    expect(typeof r.run!({ n: 5n, m: 3n, j: 1n } as never)).toBe('bigint');
+    expect(plainRun(json)({ n: 5n, m: 3n, j: 1n })).toBeNaN();
   });
 
   test('a write of a list local between the build and the read keeps the list', () => {

@@ -14,6 +14,26 @@
   that returns its first operand, `MatrixPower([[1.5, 0], [0, 2]], 2)` gave
   `[[1.5, 0], [0, 2]]`; it is now `[[2.25, 0], [0, 4]]`.
 
+### Performance
+
+- **Compiled JavaScript computes one element of a list without making the list,
+  and its searches stop at the element that decides.** `first`, `last` and an
+  index of a range, a `map`, a `drop`, a `reverse` or a `dropWhile` of integers
+  compute that one element, as they already did for real numbers:
+  `first(drop(1..1000000, 5))` took 1.6 ms and now takes under 0.001 ms.
+  `first` and `last` of a `filter` stop at the first element kept, from the
+  start or from the end, and `all` stops at the first element that fails:
+  `all(1..1000000, a => a != 4)` went from 0.84 ms to under 0.001 ms. A
+  predicate that calls a recursive function no longer runs on every element:
+  with a recursive `fib`, `find(1..27, n => fib(n) > 1000)` went from 2.9 ms to
+  0.03 ms, and `map(fib, 1..27)[k]` calls `fib` once. In the `bigint` compile
+  mode the same holds for a predicate with a remainder or a quotient that can
+  fail: `find(1..1000000, a => (a + 8) % (a - 1000001) == 0 or a == 4)` went
+  from 16.8 ms to 0.001 ms. Where such a predicate fails only after the element
+  that decides, the code now gives the interpreter's value:
+  `find(1..10, a => 10 % (5 - a) == 0)` is `3n` in the `bigint` mode, where it
+  was `NaN`.
+
 ## 0.230.0 _2026-12-20_
 
 ### New Features
