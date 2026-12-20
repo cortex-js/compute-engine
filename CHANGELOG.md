@@ -178,6 +178,14 @@
 
 ### Resolved Issues
 
+- **A function with an effect, mapped over a set and assigned, runs once for
+  each element** (CE-3583). With `function keep(v) scope { c = c + 1; v > 3 }`
+  and `let u = map(keep, set(1, 6))`, `c` was `4`: the count of a map over a
+  set is the number of its distinct results, and the assignment read that
+  count by a walk before the walk that lists the set. The assignment now
+  lists the set by one walk, and `c` is `2`. The same holds for `count`,
+  `listFrom` and `join` of such a map, and for a map over it.
+
 - **A filter of a set compares as a set when the set is in a variable
   declared `collection`** (CE-3581). With `let d: collection = set(1, 6)`,
   `filter(d, x => x > 3) == set(6)` gave `False`, and

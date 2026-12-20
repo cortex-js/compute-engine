@@ -752,7 +752,9 @@ export function walkedElements(
  * whose domain or guard is not pure evaluates its domains and its guards.
  * When a callback changes a variable, the element memo does not keep that
  * walk, and the walk that lists `xs` applies the callbacks a second time:
- * `[i for i in filter(1..3, keep)]` called `keep` six times. A `Map` reads
+ * `[i for i in filter(1..3, keep)]` called `keep` six times. The count of
+ * a `Map` whose value is a set (`producesSet()`) is read by a walk that
+ * applies its callback: it counts the distinct results. A `Map` also reads
  * the count of each of its sources, and its count is at most the count of
  * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view of
  * `VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE` (`take(filter(1..3, keep), 5)`),
@@ -785,7 +787,12 @@ function countIsReadByWalk(xs: Expression): boolean {
     case 'Comprehension':
       return comprehensionClausesAreImpure(xs.ops.slice(1));
     case 'Map':
-      return xs.ops.slice(1).some(countIsReadByWalk);
+      // A `Map` whose value is a set counts its distinct results by a walk
+      // that applies the callback (its `count` handler).
+      return (
+        producesSetHook?.(xs) === true ||
+        xs.ops.slice(1).some(countIsReadByWalk)
+      );
     case 'Join':
       return xs.ops.some(countIsReadByWalk);
   }
@@ -795,6 +802,15 @@ function countIsReadByWalk(xs: Expression): boolean {
   )
     return countIsReadByWalk(xs.op1);
   return false;
+}
+
+let producesSetHook: ((expr: Expression) => boolean) | undefined;
+
+/** Install `producesSet()` (`boxed-expression/listed-element.ts`), the test
+ * of the `count` handler of `Map` for a count read by a walk. That module
+ * imports this one, so an import of it here would make a cycle of imports. */
+export function setProducesSetHook(f: (expr: Expression) => boolean): void {
+  producesSetHook = f;
 }
 
 /**
