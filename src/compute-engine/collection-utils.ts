@@ -36,6 +36,7 @@ import {
   cannotHoldAList,
   couldMatch,
   isSubtype,
+  provablyDisjoint,
   resolveTypeReference,
 } from '../common/type/subtype.js';
 import { declarationOf } from '../common/type/reference.js';
@@ -6828,6 +6829,45 @@ export function zipParticipates(x: Expression): boolean {
  */
 export function isUnindexedCollectionOperand(x: Expression): boolean {
   return x.isCollection === true && x.isIndexedCollection === false;
+}
+
+/**
+ * Whether `x` is a collection without positions by its value: a set or a
+ * dictionary, written or held by a symbol of a wider declared type
+ * (`collection<integer>`, `unknown`), or a `Map` with one source or a
+ * `Filter` over such a collection.
+ *
+ * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
+ * as the list `L` and an indexed collection) is not such a collection. Its
+ * value is a list when it is present.
+ *
+ * A `Map` or a `Filter` keeps the positions of its source, so over a source
+ * without positions it has none. Its type does not show it: the `Map` of a
+ * dictionary is typed `collection<…>`, which an indexed collection also
+ * matches. A `Map` with several sources pairs their elements in the order of
+ * the walk, so it has no positions when one of its sources has none. A `Map`
+ * over a source that has no value yet (`Map(f, x)`) is not such a
+ * collection: its value can have positions.
+ *
+ * `seen` holds the views already read: two symbols can hold views of each
+ * other (`a := Filter(b, p)`, `b := Filter(a, p)`), and such a cycle has no
+ * value, so the answer for it is `false`.
+ */
+export function hasNoPositionsByValue(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (!x.isCollection || x.isIndexedCollection) return false;
+  const value = isSymbol(x) ? (x.value ?? x) : x;
+  if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
+    return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (isFunction(value, 'Map') && value.nops >= 2)
+    return value.ops.slice(1).some((s) => hasNoPositionsByValue(s, seen));
+  if (isFunction(value, 'Filter') && value.nops >= 1)
+    return hasNoPositionsByValue(value.op1, seen);
+  return false;
 }
 
 /**

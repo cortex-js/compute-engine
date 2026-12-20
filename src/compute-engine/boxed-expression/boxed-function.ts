@@ -252,6 +252,7 @@ import {
   zipBroadcast,
   zipParticipates,
   isUnindexedCollectionOperand,
+  hasNoPositionsByValue,
   isCardinalityOperand,
   appliesToListCoordinateTuple,
   addsPointToNumberCollection,
@@ -11245,6 +11246,12 @@ export class BoxedFunction
       // `evaluate` handler too (`Dedup`): the handler declines for the
       // preview, and the materialization of its result evaluated the operand.
       if (previewHoldsEagerOperand(this, options)) return this;
+      // A positional view (`Take`, `Reverse`, `Zip`) whose source has no
+      // positions by its value (`positionalViewSourceError()`) is an error.
+      const refused = this._mayRefuseUnindexedSource()
+        ? positionalViewSourceError(this, def)
+        : undefined;
+      if (refused !== undefined) return refused;
       // A view over a symbol of a type wider than `string` that holds a
       // string (`heldWiderStringSource()`) is not materialized here: the
       // walk of the view over the symbol gives the characters as a list.
@@ -12727,6 +12734,12 @@ export class BoxedFunction
       // `evaluate` handler too (`Dedup`): the handler declines for the
       // preview, and the materialization of its result evaluated the operand.
       if (previewHoldsEagerOperand(this, options)) return this;
+      // As on the sync route: a positional view refuses a source without
+      // positions (`positionalViewSourceError()`).
+      const refusedAsync = this._mayRefuseUnindexedSource()
+        ? positionalViewSourceError(this, def)
+        : undefined;
+      if (refusedAsync !== undefined) return refusedAsync;
       // A view over a symbol that holds a string is not materialized here,
       // as on the synchronous route (`readsWiderStringSource()`).
       if (
@@ -24865,6 +24878,75 @@ function zipRows(
  * `_refusedUnindexedSourceError()`).
  */
 const COLLECTION_LITERAL_HEADS = new Set(['List', 'Set', 'Tuple']);
+
+/**
+ * The `incompatible-type` error of a positional view with no `evaluate`
+ * handler (`Take`, `Drop`, `Rest`, `Most`, `Slice`, `Reverse`, the
+ * rotations, `Zip`) whose source has no positions by its value
+ * (`hasNoPositionsByValue()`), with the frame of the view, or `undefined`.
+ *
+ * The source is an operand at a slot that an arm of the signature declares
+ * `indexed_collection` (`collectionSourceSlot()`) and that no arm admits a
+ * set or a dictionary at (`Join` admits one). The boxing refuses a source
+ * whose type has no positions (`Take(d, 1)` with `d` a dictionary), and the
+ * boxing after the evaluation of the operands refuses a symbol whose value
+ * is a set. But a `Map` or a `Filter` over such a source stays a lazy view
+ * when it is evaluated as an operand, and its type (`collection<…>`) does
+ * not show that it has no positions. The view then read its elements by
+ * position, found none, and gave an empty list: `Take(Map(f, d), 1)` was
+ * `[]`.
+ */
+function positionalViewSourceError(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): Expression | undefined {
+  if (def.evaluate !== undefined || def.collection === undefined)
+    return undefined;
+  const signature = def.signature.type;
+  const arms =
+    typeof signature !== 'string' && signature.kind === 'intersection'
+      ? signature.types
+      : [signature];
+  // Whether no arm admits a set or a dictionary at position `i`: a string
+  // arm does not (`Take`), and neither does a list arm or the arm of an
+  // ordering `expression<By>` (`Reverse`), but the arm
+  // `(collection<any> | tuple)*` of `Join` does.
+  const refusesUnordered = (i: number) =>
+    arms.every((arm) => {
+      const grounded = readTypeVariablesAsBounds(arm);
+      if (typeof grounded === 'string' || grounded.kind !== 'signature')
+        return false;
+      const slot = signatureSlotType(grounded, i);
+      return (
+        slot === undefined ||
+        (typeof slot !== 'string' && slot.kind === 'expression') ||
+        (provablyDisjoint(slot, 'set') && provablyDisjoint(slot, 'dictionary'))
+      );
+    });
+  const ops = expr.ops;
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    if (!hasNoPositionsByValue(op)) continue;
+    // A source whose value has a type without positions (a set held by a
+    // symbol) is refused by the boxing after the evaluation of the
+    // operands, with the value as the operand of the error.
+    const value = isSymbol(op) ? (op.value ?? op) : op;
+    if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
+      continue;
+    if (
+      !arms.some(
+        (arm) => collectionSourceSlot(arm, i) === 'indexed_collection'
+      ) ||
+      !refusesUnordered(i)
+    )
+      continue;
+    const error = expr.engine.typeError('indexed_collection', op.type, op);
+    return (
+      errorValue(error, { operator: expr.operator, index: i + 1 }) ?? error
+    );
+  }
+  return undefined;
+}
 
 /**
  * The `incompatible-type` error for an operand that is a collection with no

@@ -168,6 +168,7 @@ import {
   pushDistinct,
   nanPoint,
   pointArity,
+  hasNoPositionsByValue,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -1245,6 +1246,9 @@ const AT_SIGNATURE = parseType(
   '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown'
 );
 
+// The bases that `At` reads (the `value` parameter of `AT_SIGNATURE`).
+const AT_BASE_TYPE = parseType('dictionary | indexed_collection | tuple');
+
 // A selector at a later dimension cannot make a set indexable.
 const AT_SELECTION_SIGNATURE = parseType(
   '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>|function|set|expression<By>)+) -> unknown'
@@ -2168,26 +2172,11 @@ function unindexedCollectionOperandError(
 }
 
 /**
- * Whether the operand `x` of a call is a collection without positions: a set
- * or a dictionary, written or held by a symbol of a wider declared type
- * (`collection<integer>`, `unknown`).
- *
- * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
- * as the list `L` and an indexed collection) is not such an operand. Its
- * value is a list when it is present.
- */
-function isUnindexedCollectionValue(x: Expression): boolean {
-  if (!x.isCollection || x.isIndexedCollection) return false;
-  const value = isSymbol(x) ? (x.value ?? x) : x;
-  return provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE);
-}
-
-/**
  * Whether the source of the unevaluated call `expr` (its first operand) is a
- * collection without positions (`isUnindexedCollectionValue`).
+ * collection without positions (`hasNoPositionsByValue()`).
  */
 function hasUnindexedSource(expr: Expression): boolean {
-  return isFunction(expr) && isUnindexedCollectionValue(expr.op1);
+  return isFunction(expr) && hasNoPositionsByValue(expr.op1);
 }
 
 /**
@@ -2205,11 +2194,11 @@ function elementCountOfIndexedSource(expr: Expression): number | undefined {
 
 /**
  * Whether one of the operands of the unevaluated call `expr` is a collection
- * without positions (`isUnindexedCollectionValue`). For `Zip`, whose every
+ * without positions (`hasNoPositionsByValue()`). For `Zip`, whose every
  * operand is a source read by position.
  */
 function hasUnindexedOperand(expr: Expression): boolean {
-  return isFunction(expr) && expr.ops.some(isUnindexedCollectionValue);
+  return isFunction(expr) && expr.ops.some((x) => hasNoPositionsByValue(x));
 }
 
 /**
@@ -12625,7 +12614,7 @@ function componentAt(
     // would read as "that position is empty".
     if (!xs.isIndexedCollection) {
       // A view such as Map(f, x) has no positions yet when x is unresolved.
-      if (!isUnindexedCollectionValue(xs)) return undefined;
+      if (!hasNoPositionsByValue(xs)) return undefined;
       return refusedOperandError(
         ce,
         operator,
@@ -21257,6 +21246,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             index += 1;
             continue;
           }
+
+          // A `Map` or a `Filter` over a collection without positions has none
+          // either (`hasNoPositionsByValue()`), and its type (`collection<…>`)
+          // does not show it, so the boxing did not refuse it as it refuses a
+          // set. A read by position (an index, a gather, a mask, at any step
+          // of a chain) is the error that a set gives: with `c` holding
+          // `Set(3, 1, 5)`, `At(Map(x ↦ x, c), 1)` was `1`, an element of an
+          // order the user did not choose. An absent or infinite index and a
+          // filter selector were handled above: they read no position.
+          if (
+            key === undefined &&
+            isFunction(expr) &&
+            hasNoPositionsByValue(expr)
+          )
+            return ce.typeError(AT_BASE_TYPE, expr.type, expr);
 
           // A negative index, a boolean mask and a gather with a negative entry
           // need the count of the collection. A finite indexed collection with

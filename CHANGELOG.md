@@ -22,6 +22,16 @@
 
 ### Resolved Issues
 
+- **Taking, dropping or reversing the elements of a function mapped over a
+  dictionary is an error, as it is for the dictionary** (CE-3631). With
+  `let d = {a: 1, b: 6, e: 8}`, `take(map((e) => e, d), 1)` gave `[]`. Now
+  `take`, `drop`, `rest`, `most`, `slice`, `reverse`, `rotateLeft`,
+  `rotateRight`, `zip` and a read by position (`m[1]`, `first(m)`) of a `map`
+  or a `filter` over a dictionary give the `incompatible-type` error that
+  `take(d, 1)` gives. Over a set held by a variable of type `collection`,
+  they gave elements in the order that the set stores them, and they give the
+  error now too. List the entries first with `listFrom(…)` to read them in
+  their order.
 - **A filter of a variable declared `collection` that has no value yet,
   compared with a set, stays unevaluated** (CE-3629). With `let d: collection`,
   `filter(d, x => x > 3) == set(6)` gave `False`, although `d` can later hold
