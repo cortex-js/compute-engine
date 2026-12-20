@@ -33,6 +33,15 @@
 
 ### Resolved Issues
 
+- **A call of a function whose body is a square root compiles for interval
+  plotting when the parameter is a real number** (CE-3760). With
+  `f(t: real) = sqrt(1 + t)`, `f(u)` declined on `interval-js`, returned a
+  `vec2` on GLSL, and was refused as the argument of a `real` parameter. In the
+  `strict` mode a result type that is inferred, not declared, now leaves a real
+  body real, with `NaN` outside the domain, as for the same expression written
+  in place. The same applies to `arcsin`. GLSL code that reads the result of
+  such a function now reads a `float`.
+
 - **The quotient of a list by a number that may be infinite compiles as an
   element read** (CE-3758). With `x` and `y` of type
   `real | signed_infinity | nan`, `[-y, x]/(xx + yy)` had the type

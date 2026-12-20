@@ -1263,15 +1263,17 @@ function signatureTypes(
   // of that many numbers (`points`). A `value` result (declared, or a
   // declared `unknown` that the engine narrowed to the type of a `Dot` of
   // open parameters) states no shape either: the body decides, as for `any`
-  // (CE-1497). In `strict`, a result written `unknown` that the engine
-  // refined to a complex scalar states no lane either: the body decides, so
-  // a real body stays real, as it is in place (CE-1588).
+  // (CE-1497). In `strict`, an inferred result, or one written `unknown`,
+  // that the engine refined to a complex scalar states no lane either: the
+  // body decides, so a real body stays real, as it is in place (CE-1588,
+  // CE-3760).
   const refined = r === undefined ? undefined : inputType(r);
   const refinedComplex =
     wide === 'real' &&
-    typeof written === 'object' &&
-    written.kind === 'signature' &&
-    loose(present(written.result)) &&
+    (inferredResult ||
+      (typeof written === 'object' &&
+        written.kind === 'signature' &&
+        loose(present(written.result)))) &&
     refined?.lane === 'complex' &&
     refined.shape.length === 0;
   // A declared result `nothing` (`draw(...args) -> nothing`): the value is

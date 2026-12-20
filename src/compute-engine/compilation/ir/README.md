@@ -4560,7 +4560,10 @@ body, `value` for `Dot(p(u, v), PointList(u, v))` with `u, v` of no stated type
 to a complex scalar (`(real) -> unknown` reports `(real) -> complex` for
 `w ↦ sin(w)·√(1 − e²)` with `e: real`) is the type of the body too: a real body
 stays on the real lane, as it does in place, so `(F(t), t)` is a point on GLSL
-(CE-1588). A result declared `complex` is a complex. The result is a scalar, or
+(CE-1588). So is the inferred complex result of a function that declares none:
+`f(u)` with `f(t: real) = sqrt(1 + t)` compiles on `interval-js`, which has no
+complex lane (CE-3760). A result declared `complex` is a complex. The result is
+a scalar, or
 a point (a tuple of real or integer numbers,
 `Function(Block(PointList(x, y)), x, y)`), and the result of a call is then a
 tuple; a result that is a tuple of such elements or of real or integer scalars
