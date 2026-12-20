@@ -22,6 +22,14 @@
 
 ### Resolved Issues
 
+- **The first elements of a filtered infinite collection have a count**
+  (CE-3790). In Epsil, after `let t = take([p for p in 1..oo if isPrime(p)],
+  3)`, `t == [2, 3, 5]` is `true`, where it stayed unevaluated (so
+  `isTrue(…)` was `false`). `Take(Filter(Range(1, ∞), IsPrime), 3)` has the
+  count 3, and `Count` and `Last` of it give `3` and `5`. The count is found
+  by a walk that stops at the `n`-th element. It stays unknown when the
+  source has an effect, when `n` is more than `maxCollectionSize`, and when
+  the walk stops at the iteration limit (a filter that keeps no element).
 - **A rule applied to a symbol or a number gives a canonical result**
   (CE-3627), as the same rule applied to a call does. After
   `ce.parse('x').replace({ match: 'x', replace: ['Pair', 1, ['Add', 1, 1]] })`

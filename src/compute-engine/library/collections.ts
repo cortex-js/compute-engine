@@ -21822,7 +21822,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // The count can be a `bigint` (a finite count that is not a safe
         // integer): it is only compared here, never used in arithmetic.
         const count = viewSourceCount(xs);
-        if (count === undefined) return undefined;
+        if (count === undefined) {
+          // A source with no count (`Filter(Range(1, ∞), IsPrime)`) is empty
+          // when a walk finds no first element (`walkedPrefixCount()`).
+          const first = walkedPrefixCount(xs, 1);
+          return first === undefined ? undefined : first === 0;
+        }
         if (!Number.isFinite(n)) return false;
         return count === 0;
       },
@@ -21843,13 +21848,15 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // the `Take` is finite whatever the source is — including a source
         // whose own length is unknown
         // (`Take(Filter(Range(1, ∞), IsPrime), 10)`). Finiteness and exact
-        // count are separate questions: `count` stays `undefined` there
-        // because the source may exhaust before `n` elements.
+        // count are separate questions: the source may exhaust before `n`
+        // elements, so the count is found by a walk (`walkedPrefixCount()`),
+        // and is not known when the source is not pure or the walk gives up.
         if (n !== undefined && Number.isFinite(n)) return true;
         // Otherwise (an infinite bound, or a missing one) the result is finite
         // when its own element count is known-finite. When the source's length
-        // is genuinely unknown, `takeCount` is `undefined` and the result's
-        // finiteness is unknown too: defer to the source.
+        // is unknown, `takeCount` is `undefined` (no walk finds the count of
+        // an infinite bound) and the result's finiteness is unknown too:
+        // defer to the source.
         const count = takeCount(expr);
         if (count !== undefined && Number.isFinite(count)) return true;
         return finitenessOfSource(expr.op1);
@@ -35958,12 +35965,53 @@ function takeCount(expr: Expression): number | undefined {
   // a source whose count a walk reads again.
   if (n < 0) return negativeCountWindow(xs, n, 'Take')?.length;
   const count = viewSourceCount(xs);
-  if (count === undefined) return undefined;
+  if (count === undefined) return walkedPrefixCount(xs, n);
   if (!Number.isFinite(n)) return Infinity;
   // A source count that is not a safe integer (a `bigint`) is larger than
   // every safe integer `n`, so the first `n` elements are all present.
   if (typeof count === 'bigint') return n;
   return Math.min(count, n);
+}
+
+/**
+ * The number of the first `n` elements of `xs` (at most `n`), found by a walk
+ * that stops at the `n`-th element, for a `Take` whose source has no count:
+ * a `Filter` or a comprehension with a guard over an infinite domain
+ * (`Take(Filter(Range(1, ∞), IsPrime), 3)` has the count 3). Without it, the
+ * count of such a `Take` is not known, and a comparison (`= [2, 3, 5]`),
+ * `Count`, `Last` and `Reverse` stay unevaluated.
+ *
+ * The answer is `undefined` when `n` is not a finite integer or is larger
+ * than `engine.maxCollectionSize`, when `xs` is not transitively pure (each
+ * read of the count would apply its callbacks again) or cannot be enumerated,
+ * when the walk gives up (`iteration-limit-exceeded`: a `Filter` that rejects
+ * a long run of elements), and when the walk misses elements
+ * (`incomplete-walks.ts`). A walk that ends before `n` elements gives the
+ * count of `xs`: the elements of `xs` can be enumerated, so the walk gave
+ * every one.
+ */
+function walkedPrefixCount(xs: Expression, n: number): number | undefined {
+  if (!Number.isInteger(n) || n > xs.engine.maxCollectionSize) return undefined;
+  if (n === 0) return 0;
+  if (xs.isEnumerableCollection !== true || !isTransitivelyPure(xs))
+    return undefined;
+  const before = incompleteWalkCount();
+  let found = 0;
+  try {
+    for (const _ of xs.each()) {
+      found += 1;
+      if (found >= n) break;
+    }
+  } catch (e) {
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return undefined;
+    throw e;
+  }
+  if (incompleteWalkCount() !== before) return undefined;
+  return found;
 }
 
 /**
