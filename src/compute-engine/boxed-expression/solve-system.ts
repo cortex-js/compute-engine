@@ -3,7 +3,7 @@ import type {
   IComputeEngine as ComputeEngine,
   RuleSteps,
 } from '../global-types.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isFunction, isSymbol, sym } from './type-guards.js';
 import {
   solveLinearSystem,
   solvePolynomialSystem,
@@ -17,9 +17,10 @@ import {
 } from './arbitrary-constants.js';
 import {
   filterRootsByAssumptions,
+  jointAssumptions,
   unknownAssumptions,
 } from './solve-domain.js';
-import { polynomialDegree } from './polynomials.js';
+import { getPolynomialCoefficients, polynomialDegree } from './polynomials.js';
 import { chineseRemainder, lcm } from '../numerics/numeric-bigint.js';
 
 /** The comparisons that can be a chain: `Less(a, b, c)` is `a < b < c`. */
@@ -469,7 +470,8 @@ export function filterSolutionByTypes(
 /**
  * Whether `solution` satisfies the assumptions in effect on each unknown
  * and the bounds of its declared range, as a root of an equation in one
- * unknown does (`filterRootsByAssumptions()`): `'drop'` when a test is
+ * unknown does (`filterRootsByAssumptions()`), and the assumptions that
+ * relate the unknowns (`jointAssumptions()`): `'drop'` when a test is
  * `False`, `'keep'` when each test is `True`, and `'undecided'` otherwise.
  * An undecided test gives no answer: the solution can be outside the
  * assumption, and it can be a solution.
@@ -493,6 +495,28 @@ function assumptionVerdict(
     else if (kept.length === 0) {
       if (!hasArbitraryConstant(value)) return 'drop';
       undecided = true;
+    }
+  }
+  // An assumption that relates unknowns (`x > y`) is tested with the values
+  // of each unknown of the solution at once. An unknown that has no value in
+  // a parametric solution stays a symbol, which ranges over the values that
+  // the assumptions in effect allow, as for the tests above: the test is
+  // decided when it holds, or fails, for each of those values. An assumption
+  // on the free unknowns only (`y > z` for the solution `{x: 1}`) is such a
+  // range, not a test.
+  const joint = jointAssumptions(ce, varNames);
+  if (joint.length > 0) {
+    const values: Record<string, Expression> = {};
+    for (const v of varNames)
+      if (solution[v] !== undefined) values[v] = solution[v].evaluate();
+    const family = Object.values(values).some((x) => hasArbitraryConstant(x));
+    for (const a of joint) {
+      if (a.unknowns.every((v) => values[v] === undefined)) continue;
+      const verdict = sym(a.subs(values).evaluate());
+      if (verdict === 'False') {
+        if (!family) return 'drop';
+        undecided = true;
+      } else if (verdict !== 'True') undecided = true;
     }
   }
   return undecided ? 'undecided' : 'keep';
@@ -598,6 +622,31 @@ function regionWithinAssumptions(
         if (!isSymbol(a.subs({ [v]: value.evaluate() }).evaluate(), 'True'))
           return false;
       }
+    }
+  }
+  // An assumption that relates unknowns (`x > y`) holds on a half-plane when
+  // it is a comparison of a polynomial of degree one in the unknowns taken
+  // together: the coefficient of each unknown holds no other unknown.
+  for (const a of jointAssumptions(ce, varNames)) {
+    if (!isFunction(a) || a.nops !== 2) return false;
+    if (!['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(a.operator))
+      return false;
+    const diff = a.op1.sub(a.op2);
+    for (const v of a.unknowns) {
+      const coefficients = getPolynomialCoefficients(diff, v);
+      if (coefficients === null || coefficients.length > 2) return false;
+      const slope = coefficients[1];
+      if (slope !== undefined && varNames.some((w) => slope.has(w)))
+        return false;
+    }
+    for (const vertex of vertices) {
+      const values: Record<string, Expression> = {};
+      for (const v of a.unknowns) {
+        const value = vertex[v];
+        if (value === undefined) return false;
+        values[v] = value.evaluate();
+      }
+      if (!isSymbol(a.subs(values).evaluate(), 'True')) return false;
     }
   }
   return true;

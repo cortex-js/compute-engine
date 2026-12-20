@@ -22,6 +22,13 @@
 
 ### Resolved Issues
 
+- **`solve` of a system removes a solution that an assumption on two of its
+  unknowns excludes** (CE-3623). After `ce.assume(ce.parse('x > y'))`, the
+  system `x + y = 1, x - y = -3` gave `{x: -1, y: 2}`; it gives `[]` now. A
+  solution that holds a free unknown (`x = 1 - y`) is kept only when the
+  assumption holds for each value of that unknown; otherwise `solve` gives no
+  answer. A system of linear inequalities gives no answer when its region is
+  not inside such an assumption.
 - **A document whose value rows call each other in a circle, two calls in
   each row, is prepared in milliseconds again** (CE-3679). With ten such
   rows, the preparation took about 10 seconds in 0.230.0, and with eleven
