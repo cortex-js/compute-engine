@@ -3668,7 +3668,7 @@ export function functionLowering(
           if (!alike())
             decline(
               c,
-              `a recursive call of \`${e.operator}\` whose value can be an absent list, read by other than \`At\`, \`First\`, \`Last\`, an arithmetic operator or a reduction`
+              `a recursive call of \`${e.operator}\` whose value can be an absent list, read by other than \`At\`, \`First\`, \`Last\`, a point coordinate, an arithmetic operator or a reduction`
             );
     } finally {
       if (scope !== undefined) cx.scopes.pop();

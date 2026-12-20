@@ -1222,7 +1222,7 @@ function lowerOnce(
         : 'an `If` with no else of a list arm';
     return decline(
       node,
-      `${what} whose value is read by other than \`At\`, \`First\`, \`Last\`, an arithmetic operator or a reduction`
+      `${what} whose value is read by other than \`At\`, \`First\`, \`Last\`, a point coordinate, an arithmetic operator or a reduction`
     );
   };
   const reached = new Set<Expression>();
@@ -1259,6 +1259,11 @@ function lowerOnce(
             return i % 2 === 1 && nanForAbsent(reader);
           case 'Block':
             return i === reader.nops - 1 && nanForAbsent(reader);
+          // A coordinate of a list of points is itself a list. Check
+          // its readers too, so Length cannot observe the absent list.
+          case 'PointX':
+          case 'PointY':
+          case 'PointZ':
           case 'Typed':
             return i === 0 && nanForAbsent(reader);
           case 'Function':

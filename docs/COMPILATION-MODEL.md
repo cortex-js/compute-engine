@@ -5710,7 +5710,9 @@ where no operator can tell that list from an absent one: as the result of
 the program; as the list that `At`, `First` or `Last` reads
 (`At((x·L)\{x > 0\}, 1)` is `NaN`, the absent element; an `At` with a list
 or a `Range` as index gives a list of `NaN`, which must be read in one of
-these ways too); as an operand of
+these ways too); as the argument of `PointX`, `PointY` or `PointZ` when the
+coordinate result is read in one of these ways (a point gives `NaN`, a list
+of points gives a list of `NaN`); as an operand of
 `Max`, `Min`, or of a `Sum` or a `Product` with no index (`NaN` where the
 interpreter gives `Missing`); and as an operand of arithmetic whose own value
 is read in one of these ways (`2·(x·L)\{x > 0\}` as the result,

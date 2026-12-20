@@ -2852,8 +2852,9 @@ expression of such a `Block`); the list that `First`, `Last`, or `At` with
 indexes that are numbers reads (an element is NaN or a point of NaN, the absent
 element); an operand of `Max`, `Min`, or of a `Sum` or a `Product` with no index
 (the value is NaN); an operand of an operator row, the body of a `Sum` or a
-`Product` with an index, or the list that an `At` with a list or a `Range` as
-index reads, when the value of that call is in one of these places too
+`Product` with an index, the argument of `PointX`, `PointY` or `PointZ`, or the
+list that an `At` with a list or a `Range` as index reads, when the value of
+that call is in one of these places too
 (`At(2·If(0 < x, L), 1)`, not `Length(2·If(0 < x, L))`); and an arm of an `If`
 or a `Which`, or the last expression of a `Block`, whose value is in one of
 these places. In any other place (a discharge, `Length`, `Rest`, another list

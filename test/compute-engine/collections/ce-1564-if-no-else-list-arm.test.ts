@@ -117,7 +117,7 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
     ['Rest', ['Rest', ['If', positive, 'L']]],
   ])('the value read by %s declines', (_, json) => {
     expect(failure(() => js(json))).toMatch(
-      /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/
+      /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, a point coordinate, an arithmetic operator or a reduction/
     );
   });
 
@@ -129,7 +129,7 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
       r,
     ]);
     expect(failure(() => compile(e, OPTIONS))).toMatch(
-      /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction/
+      /an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, a point coordinate, an arithmetic operator or a reduction/
     );
   });
 
@@ -160,6 +160,32 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
     expect(points.run!({ x: -1, P: [[1, 2]] } as never)).toEqual([[NaN, NaN]]);
     const sum = js(['Sum', ['Which', positive, 'L']]);
     expect(sum.run!({ x: 1, L: [1, 2] } as never)).toBe(3);
+  });
+
+  // Tycho Farm, cw86: each coordinate is compiled separately.
+  test.each([
+    ['PointX', [3, 4], 3],
+    ['PointY', [3, 4], 4],
+    ['PointZ', [3, 4, 5], 5],
+  ] as const)('%s of a restricted point', (op, coords, expected) => {
+    const point = ['Which', ['Less', 1.8, 'x', 3.4], ['PointList', ...coords]];
+    const r = js([op, point]);
+    expect(r.run!({ x: 2 } as never)).toBe(expected);
+    expect(r.run!({ x: 1.8 } as never)).toBeNaN();
+    expect(r.run!({ x: 3.4 } as never)).toBeNaN();
+  });
+
+  test.each(['If', 'Which'])('%s checks uses of the coordinate list', (op) => {
+    const xs = ['PointX', [op, positive, 'P']];
+    const r = js(xs);
+    const P = [
+      [1, 2],
+      [3, 4],
+    ];
+    expect(r.run!({ x: 1, P } as never)).toEqual([1, 3]);
+    expect(r.run!({ x: -1, P } as never)).toEqual([NaN, NaN]);
+    for (const reader of ['Length', 'IsMissing'])
+      expect(failure(() => js([reader, xs]))).toMatch(/whose value is read/);
   });
 
   test.each([

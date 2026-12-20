@@ -7,6 +7,10 @@
   directly to a compiled call. The machine-learning example now compiles both
   inference and training for its XOR network.
 
+- **Compile coordinates of conditional points.** `PointX`, `PointY` and
+  `PointZ` can read a point from a single-clause `Which`. When the condition
+  is false, the compiled coordinate is `NaN`.
+
 - **JavaScript compiles more Epsil programs that use points.** A loop can start
   with `let ps = []` and append `ps = [...ps, (k, k/2)]`. A conditional can
   choose between `((1, 2), 0.5)` and `((n/2, 3), 4)`. Both used to fall back to
