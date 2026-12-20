@@ -343,8 +343,8 @@ export function expandFunction(
  * Expand the expression if it is a power of a sum.
  * Expand the terms of the expression if it is a sum or negate.
  * If the expression is a fraction, expand the numerator.
- * If the exression is a relational operator, expand the operands.
- * Return null if the expression cannot be expanded.
+ * If the expression is a relational operator, expand the operands.
+ * Return the expression unchanged if it cannot be expanded.
  */
 export function expand(expr: Expression): Expression {
   // To expand an expression, we need to use its canonical form

@@ -1,6 +1,6 @@
 /**
- * Private standalone experiment (gate 1 of the Epsil program plan).
- * Compile only straight-line real computations with a scalar result. The
+ * Private standalone experiment (gates 1 and 2 of the Epsil program plan).
+ * Compile straight-line real computations with an optional symbolic result. The
  * program owns its locals. The caller supplies real inputs and optional services.
  */
 import { ComputeEngine } from '../compute-engine.js';
@@ -38,9 +38,17 @@ import { staticDiagnostics } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites } from './program-sites.js';
+import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import {
+  linkSymbolic,
+  symbolicTail,
+  UnsupportedSymbolic,
+  type SymbolicTail,
+} from './program-symbolic.js';
 
 type Values = Record<string, number>;
 type Runtime = {
+  symbolic?: Partial<SymbolicServices>;
   print?: (value: number) => void;
   /** Throw to cancel before the indicated statement, or at program exit. */
   check?: (start: number, end: number) => void;
@@ -52,7 +60,8 @@ type Compilation =
       kind: 'compiled';
       program: {
         code: string;
-        link(runtime?: Runtime): { run(values?: Values): number };
+        services: readonly string[];
+        link(runtime?: Runtime): { run(values?: Values): SymbolicValue };
       };
     }
   | { kind: 'invalid' | 'declined'; message: string; range: Range };
@@ -119,8 +128,13 @@ export function compileEpsil(
     });
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
+    const free = new Map<number, string>();
     for (const site of sites.sites) {
       const binding = sites.bindings[site.binding];
+      if (binding.kind === 'unresolved' && site.role === 'read' && !site.deferred) {
+        free.set(site.start, binding.name);
+        continue;
+      }
       if (
         (binding.kind === 'unresolved' && site.role !== 'reference') ||
         (binding.kind === 'external' && site.role !== 'read') ||
@@ -142,11 +156,11 @@ export function compileEpsil(
     const functions = new Set(defs.map((d) => symbol(operand(d, 1))));
     if (functions.size !== defs.length)
       return decline('Multiple clauses of a function are not supported.');
-    if (functions.has('Print'))
-      return decline('The program shadows the print service.');
+    if (['Print', 'Simplify', 'Expand', 'Add', 'Multiply'].some((h) => functions.has(h)))
+      return decline('The program shadows a service.');
     const last = body.at(-1);
     if (!last || ['Declare', 'Assign', 'Print'].includes(operator(last)))
-      return decline('A final real expression is required.', last);
+      return decline('A final expression is required.', last);
 
     // Install aliases for the lexical block. A nominal type may introduce
     // constructors or observable identity and cannot be dropped this way.
@@ -222,8 +236,15 @@ export function compileEpsil(
 
     // Restrict the source before canonicalization can remove an unused
     // operation. In particular there is no implicit interpreter fallback.
+    const scalars = new Set(names);
+    for (const binding of sites.bindings)
+      if (binding.kind === 'program' && binding.form === 'variable')
+        scalars.add(binding.name);
+    const tail = symbolicTail(body, free, scalars, checkpoints);
+    if (free.size) return decline('Cannot resolve a free symbol.');
+    const prefix = tail ? body.slice(0, tail.start) : body;
     let prints = false;
-    for (const s of body) {
+    for (const s of prefix) {
       const print = operator(s) === 'Print';
       if (print && operands(s).length !== 1)
         return decline('Expected one real print argument.', s);
@@ -237,11 +258,14 @@ export function compileEpsil(
       names,
       helpers,
       body,
+      tail,
       prints,
       checkpoints ? fresh('epsilCheckpoint') : undefined,
       source
     );
   } catch (e) {
+    if (e instanceof UnsupportedSymbolic)
+      return { kind: 'declined', message: e.message, range: rangeOf(e.node, source) };
     if (e instanceof FatalParsingError)
       return { kind: 'invalid', message: e.message, range: [0, source.length] };
     if (e instanceof RangeError && /call stack/.test(e.message))
@@ -284,6 +308,7 @@ function lowerProgram(
   names: string[],
   helpers: Node[],
   body: Node[],
+  tail: SymbolicTail | undefined,
   prints: boolean,
   marker: string | undefined,
   source: string
@@ -298,13 +323,18 @@ function lowerProgram(
   );
   let options = profile;
   let steps = body;
+  const count = tail?.numbers.length ?? 0;
+  if (tail) {
+    const output: Node = count > 1 ? ['List', ...tail.numbers] : tail.numbers[0] ?? 0;
+    steps = [...body.slice(0, tail.start), output];
+  }
   if (marker) {
     // A vars read is an effectful IR operation. It survives even when
     // the statement itself folds away. Only compiler-owned identifiers
     // enter generated source. The ranges stay in side data.
     ce.declare(marker, 'real');
     options = { ...profile, vars: { [marker]: '_check()' } };
-    steps = body.flatMap((s) => [marker, s]);
+    steps = steps.flatMap((s) => [marker, s]);
   }
   const block = ce.box(['Block', ...locals, ...helpers, ...steps]);
   if (!block.isValid || block.type.type === 'error')
@@ -315,7 +345,9 @@ function lowerProgram(
     entry.literal ||
     entry.paramNames.some((n) => !names.includes(n)) ||
     entry.results.length !== 1 ||
-    entry.results[0].shape.length ||
+    (count > 1
+      ? entry.results[0].shape.length !== 1 || entry.results[0].shape[0] !== count
+      : entry.results[0].shape.length !== 0) ||
     !['real', 'integer'].includes(entry.results[0].lane) ||
     ir.arrays ||
     ir.record ||
@@ -338,7 +370,10 @@ function lowerProgram(
   );
   return artifact(
     preambleOnce,
-    code,
+    tail
+      ? `(() => { const _numbers = ${count > 1 ? code : `[${code}]`};\n${tail.code} })()`
+      : code,
+    tail?.calls,
     names,
     prints,
     marker ? body.map((s) => rangeOf(s, source)) : undefined
@@ -348,6 +383,7 @@ function lowerProgram(
 function artifact(
   preamble: string,
   expression: string,
+  calls: SymbolicTail['calls'] | undefined,
   names: string[],
   prints: boolean,
   ranges?: Range[]
@@ -355,14 +391,21 @@ function artifact(
   const run = twoStageRunner(
     createSysRuntime(),
     preamble,
-    ['_', '_print', '_check'],
+    ['_', '_print', '_check', '_services'],
     `return ${expression};`
   );
   return {
     kind: 'compiled',
     program: {
       code: `${preamble}\n${expression}`,
-      link({ print, check } = {}) {
+      services: [
+        ...(prints ? ['print'] : []),
+        ...(ranges ? ['check'] : []),
+        ...(calls?.some((c) => c.freeName) ? ['requireFree'] : []),
+        ...(calls ? ['owns', ...new Set(calls.map((c) => c.operation))] : []),
+      ],
+      link({ print, check, symbolic } = {}) {
+        const linked = calls ? linkSymbolic(calls, symbolic) : undefined;
         if (ranges && typeof check !== 'function')
           throw new TypeError('This program requires a checkpoint service.');
         if (!ranges && check)
@@ -379,12 +422,15 @@ function artifact(
                 throw new TypeError(`Missing program input \`${name}\`.`);
               slots[name] = values[name];
             }
-            if (!ranges || !check) return run(slots, print) as number;
+            linked?.validate();
+            const services = linked?.services;
+            if (!ranges || !check)
+              return run(slots, print, undefined, services) as SymbolicValue;
             let index = 0;
-            const value = run(slots, print, () => check(...ranges[index++]));
+            const value = run(slots, print, () => check(...ranges[index++]), services);
             const end = ranges[ranges.length - 1][1];
             check(end, end);
-            return value as number;
+            return value as SymbolicValue;
           },
         };
       },

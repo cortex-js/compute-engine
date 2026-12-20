@@ -114,7 +114,7 @@ There is no conversion to an engine expression on this path.
   checks at exit with a zero-width range. A host can throw to cancel.
   Both hooks are synchronous. An exception propagates without replay.
 
-The prototype returns a machine number. It accepts a final scalar
+The Gate 1 prototype returns a machine number. It accepts a final scalar
 expression, arithmetic with addition, subtraction, negation and
 multiplication, fixed records, local bindings, simple functions and
 single-number print statements. It declines unsupported operations
@@ -122,6 +122,32 @@ before execution. Tagged results, symbolic services, session publication,
 built-in resource budgets and statement reports remain later work.
 The [measurements](../epsil/program-census-2026-12-19.md) distinguish
 the compilation controls from this private entry point.
+
+## Gate 2 result
+
+The private [compiler](../../src/epsil/compile-program.ts) accepts a symbolic
+result. For the program ending in `simplify(a*x + x)`, the same linked entry
+returns handles for `13*x` and `21*x` with inputs 3 and 5. A second service
+can consume a handle directly or through an unannotated local.
+
+- The numerical block returns the real operands together. Only scalar reads,
+  numeric literals and arithmetic may move to that boundary. Compute a
+  coefficient with a function in an earlier statement. A block or a call
+  inside `expand` can stay held, so the compiler declines those operands.
+- The [symbolic part](../../src/epsil/program-symbolic.ts) emits calls in
+  the same JavaScript entry. The artifact lists required services. Link
+  checks the functions and free names before entry. Each run rechecks
+  the names. Unexpected service exceptions stop execution with the
+  cause and source range. Earlier prints remain visible exactly once.
+- The injected [runtime](../../src/epsil/program-runtime.ts) provides
+  synchronous symbol construction, addition, factored multiplication,
+  simplification and expansion. Only the host unwraps its own handles.
+  Numerical operands arrive as machine numbers, including the binary64
+  sum of 0.1 and 0.2. The numerical IR has no handle representation.
+
+This experiment requires a straight-line symbolic suffix. Symbolic
+assignment, general held operands, handle-to-number conversion, Epsil
+error values and shared notebook bindings remain outside its scope.
 
 ## Contract
 
