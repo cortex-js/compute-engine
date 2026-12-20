@@ -7,6 +7,7 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
+  requestComputedNames,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -57,6 +58,7 @@ import {
   NUMERIC_CANONICAL_NAMES,
   canonicalNumericOperator,
   canonicalProductOperands,
+  hasNestedProductOperand,
 } from './canonical-numeric.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
@@ -234,6 +236,7 @@ import {
 import {
   isProvisionalCaptureOpen,
   noteProvisionalCall,
+  provisionalLiteral,
 } from './provisional-application.js';
 import { curriedSignature } from './call-result-type.js';
 import { isFunctionStatementLocal } from './declared-local.js';
@@ -1299,10 +1302,62 @@ function mayPreboxOperands(
   // A LAZY operator receives its operands raw and unbound and decides itself
   // what to canonicalize; a SCOPED one canonicalizes its operands in a scope
   // that does not exist yet when this runs. Boxing an operand up front would
-  // take that decision away from both.
-  if (def !== undefined && !isValueDef(def))
-    if (def.operator.lazy || def.operator.scoped) return false;
+  // take that decision away from both. One exception: a lazy arithmetic
+  // operator whose canonical form is computed by name makes each operand
+  // canonical on its own (`numericRouteBoxesOperands`).
+  if (def !== undefined && !isValueDef(def)) {
+    if (def.operator.scoped) return false;
+    if (def.operator.lazy && !numericRouteBoxesOperands(ce, name, ops))
+      return false;
+  }
 
+  return true;
+}
+
+/**
+ * The lazy arithmetic operators whose by-name canonical form
+ * (`makeNumericFunction`) makes each operand canonical on its own, with no
+ * options, before it reads the operand (`semiCanonical`). `Negate` and
+ * `Divide` are not in the list: `boxFunctionInternal()` reads their raw
+ * operands first.
+ */
+const PREBOX_NUMERIC_HEADS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'Square',
+  'Sqrt',
+  'Exp',
+  'Ln',
+  'Log',
+  'Power',
+  'Root',
+]);
+
+/**
+ * True when the construction of `name(…ops)` takes the by-name route of
+ * `makeNumericFunction()` and that route boxes each operand on its own, in
+ * order, as the work stack of `preboxDeepOperands()` does. Without this, a
+ * deep sum or product (a polynomial in Horner form) recursed at every level.
+ *
+ * The route is not taken when a definition of the program shadows the
+ * library operator (`shadowsLibraryName`). A product reads an operand that
+ * can be a nested product before it is canonical, to splice its factors
+ * (`canonicalProductOperands`), so such a product is left to the recursion.
+ * The test declines while `ce._qualifiedHead` is set: during the walk it holds
+ * the head of the construction that started the walk, and the boxing of an
+ * operand clears it, so a test of an operand here would read another value
+ * than the recursion reads.
+ */
+function numericRouteBoxesOperands(
+  ce: ComputeEngine,
+  name: string,
+  ops: ReadonlyArray<ExpressionInput>
+): boolean {
+  if (!PREBOX_NUMERIC_HEADS.has(name)) return false;
+  if (ce._qualifiedHead !== undefined) return false;
+  if (shadowsLibraryName(ce, name) && !keepsNumericCanonicalForm(ce, name))
+    return false;
+  if (name === 'Multiply' && hasNestedProductOperand(ops)) return false;
   return true;
 }
 
@@ -4713,18 +4768,18 @@ function makeCanonicalFunctionCore(
         assigned === undefined ? undefined : assigned.type.type;
       if (assignedType !== undefined)
         narrowArgsFromInferredSignature(assignedType, boxedOps);
-    }
 
-    // A sealed import whose value cannot change is not waited on: no
-    // definition can supersede its value, so the call is final. A Document
-    // row that applies such an import (declared `function`, with a
-    // `Function` literal value) was refused with `provisional heads`
-    // (CE-1705).
-    if (wildcardCallee || inferredFunctionValue) {
+      // The result and effects of a call without arguments depend on
+      // the assigned body, including the first assignment to a wildcard.
+      // A call with arguments can also be waiting for the body itself
+      // to resolve. A sealed import cannot change (CE-1705).
       if (
         isProvisionalCaptureOpen() &&
-        hasNarrowableArg(boxedOps) &&
-        !isSealedImportValue(def.value)
+        !isSealedImportValue(def.value) &&
+        (boxedOps.length === 0 ||
+          assigned === undefined ||
+          provisionalLiteral(assigned) !== undefined ||
+          hasNarrowableArg(boxedOps))
       )
         noteProvisionalCall(name);
     }
@@ -4994,8 +5049,12 @@ function makeCanonicalFunctionCore(
   // An escape can disappear during canonicalization (0 * Evaluate(f()))
   // or read the very name the binder is about to shadow. Delay both
   // phases. Limit binds in its function literal and has no sites itself.
+  // A `Symbol` call that computes its name is such an escape
+  // (`requestComputedNames()`).
   const raw =
-    opDef.lazy && isFormulaHead(name) ? boxRawOperands(ce, ops) : undefined;
+    opDef.lazy && isFormulaHead(name)
+      ? requestComputedNames(name, boxRawOperands(ce, ops))
+      : undefined;
   if (raw && hasFormulaRequests(name, raw)) {
     const caller = scope?.parent ?? ce.context.lexicalScope;
     const call = ce._fn(name, raw, {
@@ -5123,10 +5182,6 @@ function isCollectionOnlyType(t: Type): boolean {
 /**
  * True when at least one operand is a symbol `narrowArgsFromInferredSignature`
  * could still write evidence onto: its type is INFERRED and still `unknown`.
- * That is the only case a re-derivation of the enclosing `Function` literal
- * could learn something from, so it gates the noting of a call through a
- * variable that holds an inferred function (`noteProvisionalCall`): such a
- * call with closed or already-typed arguments waits on nothing.
  */
 function hasNarrowableArg(args: ReadonlyArray<Expression>): boolean {
   return args.some(
@@ -5974,9 +6029,13 @@ function applyOperatorDefinition(
   // the callee's parameters still narrows unknown symbol arguments (see
   // `narrowArgsFromInferredSignature`).
   if (opDef.inferredSignature) {
-    // As in the lazy path above: an inferred signature is a guess, so wait on
-    // a redefinition of `name` that could supersede it with real evidence.
-    if (isProvisionalCaptureOpen() && hasNarrowableArg(args))
+    // A stored function can change its result and effects even when
+    // there is no argument to narrow (CE-3607). A placeholder without
+    // a body still needs the parameter evidence from a later definition.
+    if (
+      isProvisionalCaptureOpen() &&
+      (opDef._lambdaLiteral !== undefined || hasNarrowableArg(args))
+    )
       noteProvisionalCall(name);
     narrowArgsFromInferredSignature(opDef.signature.type, args);
   }

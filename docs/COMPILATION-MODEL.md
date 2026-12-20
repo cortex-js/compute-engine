@@ -72,7 +72,8 @@ when it compiles. A difference that this list does not name is a defect.
   `False`), `Coalesce(1/x, 0)` there is `entire` (the interpreter gives
   `~oo`), `IsMissing(At(L, k) + 1)` out of range is `'true'`. An enclosure
   of NaN is absent (`IsMissing(∞ - ∞)` is `True`), and `entire` can be. In
-  `mode: 'bigint'` they decline. A discharge declines when
+  `mode: 'bigint'` they decline on a number, whose absent value is a pole
+  there, and compile on a string as on `javascript`. A discharge declines when
   its operand is computed on the real lane and its static type admits a
   complex value: `Coalesce(Sqrt(x), 0)` with `x: real` declines, because
   the `NaN` of `Sqrt(-4)` there (the caveat "`NaN` for a complex value on
@@ -211,6 +212,20 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
+  size limit (V8: about 2^30 bits). Every operation there throws a
+  `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to
+  throw: one that a pass computes before its guard, or out of a loop that
+  runs no pass, throws where the code with no pass gives a value. With
+  `If(m > 0, n * n, 0)` at `m = 0` and an `n` of more than 2^29 bits, the
+  product that `hoist` computes before the test throws; the interpreter
+  gives `0`. Not run: it follows from the size limit of the engine.
+- `javascript`, `bigint` mode (crafted): `MatrixPower(m, p)` by a negative
+  `p` known at run time throws a `RangeError`, also where the inverse is a
+  matrix of integers: at `m = [[1, 1], [1, 0]]` and `p = −1` the interpreter
+  gives `[[0, 1], [1, −1]]`. A power with an entry past 1,000,000 digits
+  throws too (`MatrixPower([[10^6]], p)` at `p = 200000`); the interpreter
+  computes it.
 - `javascript` (crafted): a float literal and an integer literal of the same
   value of 2^53 or more in one function are one constant, an integer. With
   `function f(n: integer) { let a = 1.0e17; let b = 100000000000000000; a = a * n; b = b + n; (a % 7, b) }`,
@@ -348,6 +363,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   of the length of `Sum(M + A)`, the list of the sums of the columns, which
   reads the row length only: `Length(Sum(M + A))` gives `2` at an `M` of
   three rows and an `A` of two, of two columns each.
+- `javascript` (crafted), `M: matrix<real>`: the inverse of a singular
+  matrix is a matrix of NaN of the order of `M`, so a reader of its lengths
+  only gets a finite value: `Length(Inverse(M))` gives `2`,
+  `Shape(Inverse(M))` gives `[2, 2]`, and `Length(LinearSolve(M, [1, 1]))`
+  gives `2` at `M = [[1, 2], [2, 4]]`, where the interpreter gives
+  `singular-matrix`.
 - `javascript` (crafted), `A, B: matrix<real>`, `x: real`: the comparison of
   the row lengths of two matrices under an operation on their elements
   reads the row lengths of the inputs, also where a `Filter` kept no row of
@@ -2263,8 +2284,11 @@ interpreter: a constant one declines, and one known at run time throws
 `RangeError: expected-positive-integer: a matrix of 0 rows or columns`. The
 ordinary list size limit applies. These decline: an extent that is known only
 to be real, three axes or more unless each extent is a constant, two axes of
-a run-time length whose elements are booleans, points or lists, the bigint and
-interval modes, and the shaders.
+a run-time length whose elements are booleans, points or lists, the interval
+mode, and the shaders. The `bigint` mode compiles them with `bigint`
+elements, except where the rows have a run-time length (`IdentityMatrix(n)`,
+`Zeros(2, n)`), a list of lists of run-time length, which the mode declines
+("The `bigint` mode", "Matrices").
 
 ### Bounded row indices
 
@@ -3183,7 +3207,7 @@ result is read (`Length(Inverse(M))`, `Shape(MatrixPower(M, 2))`). At `M = [[1, 
 `[1, 5]`, and `Determinant(M)` and `Length(Inverse(M))` throw
 `RangeError: expected-square-matrix: a matrix of 2 rows and 3 columns`.
 `Inverse` of a singular matrix is a matrix of NaN, as for a matrix of
-stated order. `Reshape` of such a list of
+stated order, where the interpreter gives the `singular-matrix` error. `Reshape` of such a list of
 rank 2 declines; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
 On JavaScript, these compile for a matrix of reals of a stated or of a run-time
@@ -3230,7 +3254,8 @@ with `g: list<list<integer>>`, `Transpose(g)` and
 `outside-profile`, so the interpreter evaluates them.
 Two flat lists that an operation reads at each index, whose lengths the
 compiler does not prove equal (one value, or equal constants), are compared
-the same way on `javascript` (not in the bigint and interval modes): an
+the same way on `javascript` (not in the interval mode; in the bigint mode
+the check is `_bagree`, with the same `RangeError`): an
 element-wise operation (`L + M`, `L < M`, `Arctan2(L, M)`, `L + [1, 2, 3]`),
 `Dot(L, M)`, and a user function mapped over two lists at its
 `broadcastable<real>` parameters (`h(L, M)`). The comparison runs once, before the loops of the operation,
@@ -3369,7 +3394,8 @@ interpreter keeps exact values. A float result where the interpreter answers
 an exact number is expected, and a sum that overflows the double range is
 `Infinity`. The text that `String` gives of an integer is the text of the
 double (CE-2080): `"\(n^5 + 1)"` at `n = 100000` is `"1e+25"`, where the
-interpreter writes every digit (`"10000000000000000000000001"`). `String` of a number that is not an
+interpreter writes every digit (`"10000000000000000000000001"`); the `bigint`
+mode writes the interpreter's text ("The `bigint` mode"). `String` of a number that is not an
 integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
@@ -4283,7 +4309,8 @@ boolean or an element, and a printer that spells each operation exactly on
 `bigint` values (`compilation/ir/README.md`, "The `bigint` mode", which
 lists the operations).
 
-**Which nodes compile.** Every value is an integer or a boolean. The
+**Which nodes compile.** Every value is an integer, a boolean or a text
+(below). The
 arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Divide`,
 `Abs`, `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` of any integer
 exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
@@ -4296,12 +4323,27 @@ exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`,
 `PowerMod`, `ModularInverse`, `DigitSum`, `IntegerDigits`, `FromDigits`,
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `Xor`,
-`Equivalent`, `Nand`, `Nor`, `Implies`, `If` with
-an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
-integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
+`Equivalent`, `Nand`, `Nor`, `Implies`, `If`, `Which`, `Block`, `Sum` and
+`Product`, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
 `Reduce`, `Differences`, `ReplaceAt`, `Unique`, `Contains`, `IndexOf`,
-`Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Loop` and user
-functions with integer parameters compile. A loop and a build count their
+`Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Max` and `Min` of
+a list, `Find`, `Loop` and user functions with integer parameters compile.
+A list local that its block writes compiles as in the default JavaScript
+mode ("List updates"): in place (`xs[i] = v`, `xs[i] += v`, a selection),
+where an index 0 or out of range throws `out-of-range`, and whole
+(`xs = [...xs, v]`), where an append in a loop adds to one array.
+Two lists of lengths known at run time only (`L + M`, `Dot(L, M)`) are
+compared once, before the loops, as in the default JavaScript mode: with
+`L, M: list<integer>`, `L + M` at `L = [1, 2]`, `M = [10, 20, 30]` throws
+`RangeError: incompatible-dimensions: lists of lengths 2 and 3`, where the
+interpreter gives `incompatible-dimensions`.
+The absent value of a number, where the interpreter gives `NaN` or
+`Missing` (an `If` with no else at a false condition, a `Which` with no
+`True` clause where no condition holds, `Max` and `Min` of an empty list, a
+`Find` with no match), is the pole `NaN` (`_SYS.babsent()`), and the result
+is that `number`; `IsMissing`, `Coalesce` and `AssertPresent` of a number,
+which read the absent value, decline. A root tuple of integers, booleans and
+texts is an array of them (`(a, a^2 == 9)`). A loop and a build count their
 passes with a JavaScript number (a loop has at most 2^32 passes, 2^53 with an
 exit), and the index is the `bigint` of the first index plus the count, so
 `Sum(Mod(k, 7), k = 1..n)` is exact at any `n`; a read of an element at a
@@ -4321,8 +4363,11 @@ check is on the whole value: `n(n + 1)/2`, whose canonical form is
 `n/m + k/j` is `bexactDiv(n·j + k·m, m·j)`, `1` at `n = k = 1`,
 `m = j = 2`. A divisor 0 is the pole of the division (`n/0` gives
 `Infinity`, `0/0` gives `NaN`). Another node between the quotients ends the
-common denominator: in `Max(n/2, m)` and `(n/2)^2`, `n/2` is checked
-alone, so `(n/2)^2` throws at `n = 5`, where the interpreter gives `25/4`.
+common denominator: in `Max(n/2, m)`, `n/2` is checked alone. A power by
+a literal exponent from 2 to 8 of a quotient is the quotient of the powers:
+`(n/2)^2 + n/4` is `bexactDiv(n * n + n, 4)`, `3n` at `n = 3`, and
+`(n/2)^2` throws there, where the interpreter gives `9/4`; `4(n/2)^2` is
+`n * n`, with no division.
 
 `Floor`, `Ceil`, `Round` and `Truncate` of such a quotient are the
 rounded division of integers, with no check: `Floor(n/2)`,
@@ -4338,13 +4383,114 @@ are `s`, `Ceil` adds 1 when `s² < t`, and `Round` when `s² + s < t`. At
 `t < 0` they give the pole `NaN`, where the interpreter leaves the
 expression unevaluated. A comparison with a quotient by a constant compares
 integers: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`, `false` at
-every `n`. A quotient by a value known at run time in a comparison is its
-checked exact division: `n/m < 3` throws at `n = 5`, `m = 2`. A bound
-of a `Sum` or a `Product` that is a quotient is its floor, as the
-interpreter reads it: `Sum(i, i = 1..n/2)` at `n = 5` gives 3 (the `bigint`
-`3n`).
+every `n`. A comparison of quotients by values known at run time divides
+nothing: `a/c < b/d` is `(a·d − b·c)·s < 0`, where `s` is the sign of the
+product of the divisors known at run time, computed as the floor division
+`⌊D/|D|⌋` of that product `D`, so that a divisor 0 is the pole of that
+division: `n/m < 3` at `m = 0` gives `NaN`, whatever `n`, where the
+interpreter gives `False`.
+`n/m < 3` is `false` at `n = 7`, `m = 2`, and the middle operand of a chain
+(`1 < n/m < 3`) is computed once. A bound of a `Sum` or a `Product` that is
+a quotient is its floor, as the interpreter reads it: `Sum(i, i = 1..n/2)`
+at `n = 5` gives 3 (the `bigint` `3n`). Of a `Range` of an integer start
+and an integer step (a literal, or none), an end that is not an integer is
+its floor for a positive step and its ceiling for a negative one; with no
+step, its floor where that is not below the start, else its ceiling:
+`Range(1, n/2)` at `n = 7` is `[1n, 2n, 3n]`, as the interpreter's.
 
-**What declines.** A node off the integer lane declines with the code
+**Text.** A text is a JavaScript string and a list of texts an array of
+strings, as on `javascript`, and each text operator that compiles there,
+except `ColorToString`, compiles in the mode: `Length`, `At` and the reads of a
+list of strings, `Characters`, `StringSplit`, `StringJoin`, `ToUpperCase`,
+`Trim`, `StringReplace`, `PadStart`, `StringRepeat`, `StartsWith`,
+`StringCompare`, the comparisons of texts, `Sort` and `Unique` of a list of
+strings, `String`, `IntegerString`, `NumberFrom` and `UnicodeScalars`. Where a
+text meets an integer, the integer is a `bigint`, with `s: string` and
+`n: integer`:
+
+- An integer that a text operator gives is a `bigint`: `Length(s)`,
+  `StringCompare(s, t)`, a code point of `UnicodeScalars(s)`, and
+  `NumberFrom(s)` of an integer numeral, exactly:
+  `NumberFrom("123456789012345678901234567890")` is
+  `123456789012345678901234567890n`, and `NumberFrom("12e3")` is `12000n`.
+  `NumberFrom` of a numeral with a decimal point or a negative exponent
+  (`"1.5"`, `"1e-2"`), which the interpreter reads as a decimal, throws a
+  `RangeError`; `"oo"` and `"NaN"` are the poles `Infinity` and `NaN`.
+- An integer that a text operator reads (an index of `At`, the count of
+  `StringRepeat`, the width of `PadStart`, a base) is read at any size:
+  `At(s, 10^20)` is `undefined`, the interpreter's `Missing`, and
+  `StringRepeat(s, 10^20)` throws a `RangeError` where the interpreter gives
+  an error.
+- `String` of an integer writes the interpreter's text, which writes an
+  integer beyond `2^53 − 1` with more than five trailing zeros with an
+  exponent: at `n = 10^15`, `String(n^2)` is `"1e+30"`,
+  `String(1000003 n)` is `"1000003e+15"`, and `String(n^2 + 1)` writes its
+  31 digits. `IntegerString(n, base)` writes every digit
+  (`IntegerString(n^2)` is a 1 and 30 zeros). `String(n/2)` is the text of
+  the integer, and throws the `RangeError` of the quotient at an odd `n`,
+  where the interpreter writes `"5/2"`.
+
+The text operators that decline on `javascript` decline in the mode, and so
+do a colour (`ColorToString`) and `String` of a `real` input.
+
+**Records and dictionaries.** A record and a dictionary are the object of
+their fields (an array for a record with no names), as on `javascript`
+("Records", "Dictionary literals"), and a field that holds an integer holds
+a `bigint`: `{a: 2^70, b: 3}` gives `{ a: 1180591620717411303424n, b: 3n }`.
+A field read, a value of a nominal tuple type of integers or of a declared
+record type, a record that a user function makes or reads, a list of records
+(a filter on a field, a sort by the keys of `By` or by a comparator, the
+projection `xs["v"]`, a reduction over a field), `Keys`, `DictionaryFrom`
+and a dictionary of pipe branches (`xs |> {count: length, total: sum}`)
+compile. A key known only at run time reads a dictionary of integers with
+`_SYS.blookup`: with `d = {a: 1, b: 2}`, `["a", "c"] |> d` gives the pole
+`NaN`, where the interpreter gives `[1, NaN]`. A dictionary of strings gives
+the absent string `undefined` for a key it does not hold, as on `javascript`.
+A field that holds a real
+(`{a: 1.5}`) declines, and so does a record of a type that declares a real
+field (`P(2, 3)` of `type P = tuple<x: real, y: real>`), as a real does.
+
+**Matrices.** A matrix of integers of a stated size (a literal, a
+constructor of constant extents, an operation on the elements of one, an
+input of a type of stated dimensions as `matrix<integer^(3x3)>`) is an array
+of arrays of `bigint`, and each matrix operation that the default JavaScript
+mode writes as builds and sums compiles: `MatrixMultiply`, `Transpose`,
+`Trace`, `Diagonal`, `Flatten`, `Reshape`, `Shape`, `Rank`, the operations
+on the elements (`a + b`, `3a`), `IdentityMatrix`, `ZeroMatrix`,
+`OnesMatrix`, `Zeros`, `Ones` and `Fill`. The element `a[i, j]` (and
+`a[i][j]`) is read at any integer index, also one known at run time, from the
+end when negative; an index out of range is the pole `NaN`, as the
+interpreter's `NaN`. The row `a[i]` at an index that can be out of range, for
+which the interpreter gives `Missing`, compiles only as the whole program, where
+it is the pole `NaN`; elsewhere (`IsMissing(a[i])`, `Length(a[i])`,
+`Coalesce(a[i], [0, 0])`) it declines, as in the default mode, and so does a
+part of such a row other than one element (`a[i][[1, 2]]`).
+`Determinant` is exact (the fraction-free
+elimination of Bareiss, `_SYS.bdet`), and so is `MatrixPower(m, p)` by an
+integer `p ≥ 0` (`_SYS.bmatrixPower`, by squaring; `p = 0` is the
+identity). With `q = [[1, 1], [1, 0]]`, `MatrixPower(q, 90)[1, 2]` gives
+`2880067194370816120n`, `F(90)`, where the default mode gives the double
+`2880067194370816000`, and `Determinant([[n, 1], [2, n]])` at `n = 2^70`
+gives `1393796574908163946345982392040522594123774n`.
+
+The interpreter's value of `MatrixPower` by a negative exponent is the
+inverse of a power, whose entries are rationals unless the determinant is
+`±1`, and the mode computes no inverse: a negative literal exponent
+declines, and one known at run time throws a `RangeError`, also where the
+interpreter's value is a matrix of integers (`MatrixPower(q, p)` at
+`p = −1` throws, and the interpreter gives `[[0, 1], [1, −1]]`). An
+exponent past 1,000,000, where the interpreter keeps the power, is the pole
+`NaN`, and an entry of more than 1,000,000 decimal digits in a product that
+the power computes throws a `RangeError` (the size limit, below). These
+decline: `Inverse` and `LinearSolve`, `Norm`, the numeric kernels
+(`RowReduce`, `MatrixRank`, `AdjugateMatrix`, the decompositions),
+`HadamardProduct` of two matrices, a matrix that is not square under
+`Determinant` and `MatrixPower`, a real entry, and a matrix whose rows have a
+length known at run time only (`IdentityMatrix(n)`, an input of type
+`matrix<integer>`), as every list of lists of run-time length does in the
+mode.
+
+**What declines.** A real or a complex node declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
 `'outside-profile'`. The expression then runs on the interpreter, as every
 decline does. Examples, with `n`, `m: integer` and `x: real`:
@@ -4356,12 +4502,38 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | `n + 1/3`                                     | a sum that is not an integer at any `n` (`(3n + 1)/3`)        |
 | `Sqrt(n)`                                     | a square root other than under a rounding                     |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
-| `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
-| `NthPrime(n)`, `String(n)`                    | an operator that the mode does not spell                      |
+| `h(x: real) = x + 1`, `h(x: number) = x + 1` | a declared real or number type keeps its lane                 |
+| `NthPrime(n)`                                 | an operator that the mode does not spell                      |
 
-`Floor`, `Ceil`, `Round` and `Truncate`, `Max` and `Min` of a list, a
-`Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
+A `Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
 the option `vars` decline too.
+
+**A value of no declared type is an integer.** A name, a parameter of a
+user function and the result of a user function whose type neither the
+program nor the host declares are integers in the mode, whatever reads them
+(`n > 5`, `Max(n, m)`, `GCD(n, m)`, a bound of a `Sum`, an arm of an `If`,
+an element of a `List`, `Abs(n)`, a bare `n`): the type that the engine
+infers (`unknown`, `real` for `n` of `n + 1`, `number` for `x` of
+`f(x) = x / 2`, `complex | infinity` for `n` of `Abs(n)`) is a number type
+or no type, and the default type of the mode is `integer`. A use that makes
+the name another kind keeps that kind: `p` and `q` of `And(p, q)` are
+booleans, and `L` of `Length(L)`, which has no settled shape, declines as in
+the other modes. A list of numbers of no declared type is a list of
+integers; a parameter of no
+declared type also takes the shape of its argument, as in the other modes
+(`h(x) = 2x` maps over `h([1, 2])`). So `isLeap(y) = y % 4 == 0 and (y % 100
+!= 0 or y % 400 == 0)`, `f(n) = n * (n + 1) / 2` and the recursive
+`fact(n) = 1 if n <= 1 else n * fact(n - 1)` compile, and the free name `n`
+of `n * (n + 1) / 2` is an integer input (`BigInt(_.n)`), which
+`freeSymbolTypes` reports as `integer`, `provenance: 'inferred'`. A use that
+is not an integer still declines (`h(x) = sqrt(x)`, `x + 1.5`), and a body
+of a recursive function that is not an integer declines (`half(n) = 0 if n
+== 0 else half(n - 1) + 1/2`). A parameter declared a list whose elements
+have no declared type (`bubbleSort(xs: list)`) is a list of integers. A type
+that the program declares keeps its lane (`xs: list<number>` declines):
+`real`, `number`, `rational` and `complex` decline, and a boolean is a
+boolean. The other modes do not change: there, a name of no type
+(`unknown`) is refused, and one whose uses make it a number is a real.
 
 **A value that is not an integer throws.** Where the code needs the value
 of a quotient or of a power as an integer, and that value is a number but not
@@ -4395,7 +4567,7 @@ input: `"n" was compiled in mode 'bigint' as an integer, and received the
 number 1.5. Pass a bigint, or a number that is a safe integer.` With the
 checks off, a `number` that is not an integer throws the `RangeError` of
 `BigInt()`, and another value outside the type gives an unspecified result.
-A `list<integer>` input is an array of `bigint`. With the entry checks on,
+An input of no declared type is an integer input (above). A `list<integer>` input is an array of `bigint`. With the entry checks on,
 its `number` cells are converted in a copy, and a cell that is not an
 integer throws a `TypeError` that names the cell; with the checks off, the
 host must give `bigint` cells.
@@ -4428,21 +4600,29 @@ the interpreter.
 
 **The size limit.** `Power`, `Factorial`, `Binomial` and `Fibonacci`
 estimate the number of decimal digits of their result before they compute
-it. Past 1,000,000 digits, the limit of the interpreter, they throw a
+it, and `MatrixPower` measures each product that it computes. Past
+1,000,000 digits, the limit of the interpreter, they throw a
 `RangeError` that names the operation: `Fibonacci(n)` at `n = 10^9` throws
 "Fibonacci(1000000000): the result has about 208987640 decimal digits, more
 than the limit of 1000000 of the bigint mode". The interpreter leaves such
 an expression unevaluated. Both mean "no value", but the host receives a
 `RangeError` from the compiled code and an unevaluated expression from the
-interpreter. The loops, the `*` operator and a power by a literal exponent
-from 2 to 8, which is a product, have no limit:
+interpreter. The interpreter's `MatrixPower` has no such limit (only its
+exponent cap of 1,000,000): there the code gives no value where the
+interpreter computes one, `MatrixPower([[10^6]], p)` at `p = 200000` (a
+"Known limitations" line). The loops, the `*` operator and a power by a
+literal exponent from 2 to 8, which is a product, have no limit:
 `Product(k, k = 1..n)` computes `n!` with no limit. A host that compiles
 expressions it does not trust limits its inputs.
 
 **Constant folding.** A closed node on the lane is the exact value of
 `evaluate()`: `Mod(2^60 + 1, 10)` compiles to `7n`, and no rounding occurs.
 A closed node whose value is not an integer (`(−1)!`, `Mod(5, 0)`) is
-lowered as written, so its helper throws the pole where it is evaluated.
+lowered as written, so its helper throws the pole where it is evaluated. The
+optimization passes fold exactly too, with the helpers of the mode, and leave
+an operation that would throw where the program evaluates it; no pass
+evaluates an operation that can throw before its guard, in a loop that runs no
+pass, or before another operation that can throw.
 
 **The batch runners refuse the mode.** `broadcast()` and `broadcastAsync()`
 call the code for each element and write `Float64Array` outputs, which
@@ -4451,7 +4631,7 @@ message starts `Code compiled in mode 'bigint' cannot be broadcast`. The
 code that `load()` rebuilds gives the same values as `run()`, because the
 conversion of the inputs and the catch are in the emitted code.
 
-Design and the deferred shapes (ROADMAP CE-715.2 to
+Design and the deferred shapes (ROADMAP CE-715.3 to
 CE-715.8): `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`.
 
 ## User functions and dispatch
@@ -5329,9 +5509,10 @@ any other read declines, also a return of the field or a call of the host
 with it ("a read of the field fillPaint of Figure, of a union type"). The
 record itself is returned and given to the host as any record. A colour
 that can be of several spaces, a list of colours, or a record at such a field
-keeps the shape of today. `interval-js` and the `bigint` mode
-decline a record (user decision), and so does GLSL, but for a vector ("On
-GLSL" below).
+keeps the shape of today. `interval-js` declines a record (user
+decision), and so does GLSL, but for a vector ("On GLSL" below). The
+`bigint` mode compiles records, whose integer fields are `bigint` values
+("The `bigint` mode").
 
 When the static type of a constructor argument leaves its shape open,
 lowering can prove the field declaration from the shape of the argument,
@@ -5893,16 +6074,18 @@ program writes `Filter(L, f)`.
 
 A literal tuple of branches such as `xs |> (sum, max)` can compile on
 all three targets where the corresponding tuple of calls compiles.
-JavaScript also accepts a literal dictionary such as
-`xs |> {count: length, total: sum}`. Each branch receives the same
+JavaScript, the `bigint` mode included, also accepts a literal dictionary
+such as `xs |> {count: length, total: sum}`. Each branch receives the same
 whole list. The compiler lowers the input once and preserves the order
 of the fields. This case requires a flat real or integer list with no
 observable effects and branches named by the library's `Sum`, `Min`,
 `Max`, `Mean`, `Length`, `First` or `Last`. A tuple with `First` or `Last`
 must also include `Length`. Otherwise the tuple of two `Missing` values
 from an empty list could appear to be an absent point. The usual target limits on
-shapes apply. Bigint mode, shadowed names, computed branches and stored
-branch containers decline.
+shapes apply. In the `bigint` mode `First` and `Last` of an empty list
+are the pole `NaN`, and a `Mean` that is not an integer throws a
+`RangeError`. Shadowed names, computed branches and stored branch
+containers decline.
 
 A symbol declared `any` or `value` can hold a number or a list, and compiled
 code does not test the shape of a value at run time. The JavaScript
@@ -6015,11 +6198,12 @@ A slice whose elements are read one by one is no copy:
 `drop(xs, 1) - take(xs, n - 1)` builds only its result.
 Two reductions of one list run one loop, `max(xs) - min(xs)` too.
 A comprehension of several generators can have a condition after the last
-one (`[i * j for i in 1..n, j in 1..n if i < j]`). In default JavaScript
-mode the final generator can instead use a range that reads earlier
-indices. For example, `[i*j for i in 1..3, j in i+1..3]` gives
-`[2, 3, 6]`. It can also read the corresponding row in
-`i in 1..length(A), (v, _) in A[i]`. The outer range proves the row
+one (`[i * j for i in 1..n, j in 1..n if i < j]`). On JavaScript outside
+the interval mode, the `bigint` mode included, the final generator can instead use a range that
+reads earlier indices. For example, `[i*j for i in 1..3, j in i+1..3]` gives
+`[2, 3, 6]` (`[2n, 3n, 6n]` in the `bigint` mode). It can also read the
+corresponding row in `i in 1..length(A), (v, _) in A[i]`. The outer range proves
+the row
 exists. A generator can bind a pair of integers to two distinct names.
 An unused second field in the last generator can be written `_`.
 A condition before the last generator, other dependent sources and
@@ -6081,7 +6265,7 @@ The code writes the element of the array in place, with these rules:
   declines.
 - `L[i] += e` evaluates `i` once, before `e`.
 
-On JavaScript outside bigint and interval modes, a materialized flat
+On JavaScript outside the interval mode, a materialized flat
 numeric list local also accepts a list of positions, a span, a boolean
 mask or a pure predicate as its selector. Use `listFrom` if the compiler
 cannot establish that the initializer is materialized. A scalar fills the
@@ -6091,7 +6275,8 @@ checks bounds and uniqueness after resolving negative positions, evaluates
 the replacement once and checks its length before the first store.
 Invalid constant positions in a fixed list can decline at compile time.
 A failed run-time check throws. A gather on the same local reads a snapshot,
-so `ys[[1,2]] = ys[[2,1]]` swaps the original values.
+so `ys[[1,2]] = ys[[2,1]]` swaps the original values. The `bigint` mode
+checks the lengths too.
 
 A parallel loop can add or subtract at positional selections of an outer
 numeric list. Positions must be distinct within an update. Across passes
@@ -6206,9 +6391,9 @@ as a lazy collection (`{p -> Range(1, 3)}`, `{p -> [t, 1] + 1}`) declines, as
 it does in a tuple given to a function of the host. A parameter of no stated
 type, of type `any` or of a `dictionary` type holds a dictionary literal, also
 the default of an optional parameter
-(`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL, the interval mode
-and the `bigint` mode decline a dictionary literal ("records compile on
-javascript only").
+(`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL and the
+interval mode decline a dictionary literal ("records compile on javascript
+only"); the `bigint` mode compiles it ("The `bigint` mode").
 
 `DictionaryFrom` of a list of pairs whose keys are strings known when the
 code is emitted is the dictionary of these keys (CE-1925): array index keys come
@@ -6876,9 +7061,13 @@ range, a list of indexes or a list of booleans (cells of one number), and an
 array, or a record or a list literal that holds one, as an argument of a
 function of the host, which receives the engine's value. A tuple cell is read
 as a record of its type (`px[i].g` is one read of a byte) and written from a
-tuple that the code builds, with no allocation. A destructuring assignment to
-a cell or a field, `(a[i], a[j]) := (a[j], a[i])`, declines on every target:
-write the exchange with a local, `let t = a[i]; a[i] = a[j]; a[j] = t`.
+tuple that the code builds, with no allocation. A destructuring assignment
+whose targets are cells or fields, `(a[i], a[j]) := (a[j], a[i])`, compiles
+on JavaScript as the interpreter runs it: the array (or the list, or the
+object) and the index of each target from left to right, then the values,
+then the stores from left to right. Each target is a local, an element of a
+list local written in place, a cell of an array or a numeric field of an
+object; another target, a selection or a nested pattern declines.
 
 **A `color` cell** (`array<color>`) is four bytes R, G, B, A of sRGB, the
 storage of a tuple cell of four bytes

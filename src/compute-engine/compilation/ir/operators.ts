@@ -96,6 +96,12 @@ export type OperatorRow = {
   readonly signatures: readonly Signature[];
   readonly threads: boolean;
   readonly effect: Effect;
+  /** The operations of the row, by name, that can fail only where one
+   *  operand is 0 (a divisor), with the index of that operand: such an
+   *  operation is `pure` where the operand is a constant other than 0
+   *  (`ownEffect()` of `effects.ts`). The rows of the `bigint` mode only
+   *  (`bigintRows()` of `print-js.ts`). */
+  readonly failsAtZero?: Readonly<Record<string, number>>;
   /** The value of the operation on numbers. */
   readonly fold?: (...args: any[]) => number | boolean;
   /** When the operand `index` is the constant `value`, the operation is
@@ -229,6 +235,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // The quotient of two integers where the code requires an integer, which
   // the lowering makes in the bigint mode only: a remainder throws.
   row(undefined,      2,          [[[I, I], I, 'exactdiv.int']], { effect: 'may-fail' }),
+  // The absent value of a number (`If(c, n)` at a false `c`), which the
+  // lowering makes in the bigint mode only: the pole NaN.
+  row(undefined,      0,          [[[], I, 'absent.int']],       { effect: 'may-fail' }),
   row('Power',        2,          [...rc('pow', 2), [[I, I], I, 'pow.int']], { fold: realPow, constantOperand: { index: 0, value: Math.E, head: 'Exp' }, leaves: { nonnegative: 0, integer: 1 } }),
   row('Sqrt',         1,          rc('sqrt', 1),                 { fold: Math.sqrt, ...cut }),
   row('Abs',          1,          [...arith('abs', 1), [[C], R, 'cabs']], { fold: Math.abs }),
@@ -869,6 +878,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['list', I], 'real-element', 'mdet']], list),
   row(undefined,      1,          [[['list'], R, 'minverse']],   list),
   row(undefined,      2,          [[['list', I], R, 'mpower']],  list),
+  // The same two of the bigint mode (README, "The `bigint` mode"), exact on
+  // a matrix of integers: the determinant of the entries row by row and the
+  // order, and the power by an integer, which fails at a negative exponent
+  // and past the size limit of the mode.
+  row(undefined,      2,          [[['list', I], 'element', 'matdet.int']], list),
+  row(undefined,      2,          [[['list', I], I, 'matpow.int']], list),
   row(undefined,      2,          [[['list', R], R, 'mrowreduce']], list),
   // A dimension error is observable even when only the result shape is used.
   row(undefined,      1,          [[[I], I, 'transform.nonempty']], { ...list, effect: 'effectful' }),
@@ -989,12 +1004,13 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // CE-3398): an operand for which the interpreter gives an error value or
   // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
   // gives a double, where the interpreter keeps an exact integer or decimal
-  // (the precision of the target).
+  // (the precision of the target); in the bigint mode, whose signatures give
+  // no real, the exact integer of an integer numeral (`bnumfrom`).
   row('IntegerString', 1,         [[[R], S, 'text.intstr10']],   { ...list, effect: 'may-fail' }),
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
   row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   1,          [[[S], R, 'text.numfrom']],    { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   1,          [[[S], R, 'text.numfrom'], [[S], I, 'text.numfrom.int']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb'], [[S, R], I, 'text.numfromb.int']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
   // The text of a number operand of `String` (CE-2080, `stringOf()` of

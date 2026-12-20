@@ -418,3 +418,79 @@ describe('DETERMINANT OF A MATRIX OF MANY RADICALS (CE-3557)', () => {
     ).toBe('1.2');
   });
 });
+
+// Under `N()`, the cells of a matrix of fractions were rounded before the
+// elimination: the determinant of a singular matrix was a small number, and
+// the last digits of an ill-conditioned one were wrong. The exact determinant
+// of the cells is rounded instead (CE-3565).
+describe('N() OF THE DETERMINANT OF A MATRIX OF FRACTIONS', () => {
+  const ce = new ComputeEngine();
+  const R = [
+    'List',
+    ['List', ['Rational', 1, 3], ['Rational', 2, 7]],
+    ['List', ['Rational', 2, 3], ['Rational', 4, 7]],
+  ];
+  const H = [
+    'List',
+    ...[0, 1, 2, 3].map((i) => [
+      'List',
+      ...[0, 1, 2, 3].map((j) => ['Rational', 1, i + j + 1]),
+    ]),
+  ];
+
+  test('the witness: a singular matrix and the 4×4 Hilbert matrix', () => {
+    expect(ce.box(['Determinant', R]).evaluate().toString()).toBe('0');
+    expect(ce.box(['Determinant', R]).N().toString()).toBe('0');
+    expect(ce.box(['Determinant', H]).N().toString()).toBe(
+      '1.65343915343915343915e-7'
+    );
+  });
+
+  test('the operand through Matrix and Transpose, and a precision', () => {
+    expect(
+      ce
+        .box(['Determinant', ['Matrix', R]])
+        .N()
+        .toString()
+    ).toBe('0');
+    expect(
+      ce
+        .box(['Determinant', ['Transpose', H]])
+        .N()
+        .toString()
+    ).toBe('1.65343915343915343915e-7');
+    expect(
+      ce
+        .box(['N', ['Determinant', H], 5])
+        .evaluate()
+        .toString()
+    ).toBe('1.6534e-7');
+  });
+
+  test('the last digit of a determinant with a row swap', () => {
+    const m = [
+      'List',
+      ['List', 0, ['Rational', 1, 3]],
+      ['List', ['Rational', 1, 2], 0],
+    ];
+    expect(ce.box(['Determinant', m]).N().toString()).toBe(
+      '-0.166666666666666666667'
+    );
+  });
+
+  test('the 12×12 Hilbert matrix', () => {
+    const n = 12;
+    const h = [
+      'List',
+      ...Array.from({ length: n }, (_, i) => [
+        'List',
+        ...Array.from({ length: n }, (_, j) => ['Rational', 1, i + j + 1]),
+      ]),
+    ];
+    const exact = ce.box(['Determinant', h]).evaluate();
+    expect(exact.isExact).toBe(true);
+    expect(ce.box(['Determinant', h]).N().toString()).toBe(
+      exact.N().toString()
+    );
+  });
+});

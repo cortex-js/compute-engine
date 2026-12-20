@@ -86,7 +86,7 @@ export function canonicalProductOperands(
   ops: ReadonlyArray<ExpressionInput | Expression>,
   scope: Scope | undefined
 ): ReadonlyArray<Expression> | undefined {
-  if (!ops.some(mayBeNestedProduct)) return undefined;
+  if (!hasNestedProductOperand(ops)) return undefined;
   // A product with an ellipsis (`2·4·…·2n`) is not changed: the operands on
   // each side of the ellipsis are read as the terms of a pattern, so a
   // nested product such as `2n` must stay one operand.
@@ -142,6 +142,18 @@ const NESTED_PRODUCT_OPERATORS = new Set([
 function mayBeNestedProduct(x: ExpressionInput | Expression): boolean {
   const parts = rawParts(x);
   return parts !== undefined && NESTED_PRODUCT_OPERATORS.has(parts.name);
+}
+
+/**
+ * True when an operand of a product can be a nested product, that is, when
+ * `canonicalProductOperands()` reads an operand before it is made canonical.
+ * When this is false, each operand of the product is made canonical on its
+ * own (`semiCanonical()` in `box.ts`).
+ */
+export function hasNestedProductOperand(
+  ops: ReadonlyArray<ExpressionInput | Expression>
+): boolean {
+  return ops.some(mayBeNestedProduct);
 }
 
 function factorNode(

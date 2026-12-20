@@ -47,14 +47,21 @@ export type InternalMatchOptions = PatternMatchOptions & {
  * Internal options extending the public PatternMatchOptions
  *
  * `signedTerm`: the pattern is a term of a difference (`matchSignedSum()`),
- * so a `Negate` pattern also matches a term with a negative coefficient
- * (`hasNegativeCoefficient()`). It applies to the term only, not to its
- * operands.
+ * so a `Negate` pattern also matches a quotient whose numerator is a sum with
+ * at least one negative term; outside a difference, every term of the
+ * numerator must be negative (`hasNegativeCoefficient()`). It applies to the
+ * term only, not to its operands.
  */
 type MatchOptions = InternalMatchOptions & {
   acceptVariants?: boolean;
   signedTerm?: boolean;
 };
+
+/** True when `expr` is a call of `Negate` or holds one at any depth. */
+function holdsNegate(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  return expr.operator === 'Negate' || expr.ops.some(holdsNegate);
+}
 
 function hasWildcards(expr: string | Expression): boolean {
   if (typeof expr === 'string') return expr.startsWith('_');
@@ -404,14 +411,20 @@ function matchOnce(
 
     const operator = pattern.operator;
 
-    // Special case: in a difference, match a term with a negative coefficient
-    // (`-3`, `-2y`) against a Negate pattern
+    // Special case: match a term with a negative coefficient (`-3`, `-2y`)
+    // against a Negate pattern. The canonical form of `-2y` is
+    // `Multiply(-2, y)`, with no `Negate`. The subject has another operator
+    // than the pattern, so none of the cases below replaces this result.
     if (
-      signedTerm &&
       operator === 'Negate' &&
-      hasNegativeCoefficient(expr, options)
+      hasNegativeCoefficient(expr, options, signedTerm)
     )
-      return matchOnce(oppositeTerm(expr), pattern.op1, substitution, options);
+      result = matchOnce(
+        oppositeTerm(expr),
+        pattern.op1,
+        substitution,
+        options
+      );
 
     // Special case: Match a BoxedNumber rational against a Divide pattern
     // This allows patterns like ['Divide', '_num', '_den'] to match rationals like 3/2
@@ -664,7 +677,8 @@ function signedTerms(
   if (!negative) return [pattern];
 
   // To subtract `-3` is to add `3`
-  if (hasNegativeCoefficient(pattern, options)) return [oppositeTerm(pattern)];
+  if (hasNegativeCoefficient(pattern, options, true))
+    return [oppositeTerm(pattern)];
   return [pattern.engine.function('Negate', [pattern], { form: 'raw' })];
 }
 
@@ -674,12 +688,17 @@ function signedTerms(
  * product or a quotient with a negative coefficient.
  *
  * The canonical form of `x - (y - 1) / z` and of `x + (1 - y) / z` is the
- * same, so a quotient whose numerator is a sum is a subtracted term when a
- * term of the numerator is negative.
+ * same, so in a difference (`signedTerm`), a quotient whose numerator is a
+ * sum is a subtracted term when a term of the numerator is negative. Outside
+ * a difference, it is an opposite only when every term of the numerator is
+ * negative: `(x - y) / z` and `(y - x) / z` would otherwise both be
+ * opposites, and a rule that moves the sign would rewrite each into the
+ * other.
  */
 function hasNegativeCoefficient(
   expr: Expression,
-  options: MatchOptions
+  options: MatchOptions,
+  signedTerm: boolean
 ): boolean {
   if (isNumber(expr)) return expr.re < 0 || (expr.re === 0 && expr.im < 0);
   if (!isFunction(expr) || !headAdmits('Negate', expr, options)) return false;
@@ -687,17 +706,24 @@ function hasNegativeCoefficient(
   if (expr.operator === 'Complex')
     return isNegativeTerm(expr.op1.isSame(0) ? expr.op2 : expr.op1, options);
   // The numerator of `-(y + 1) / z` is `-y - 1`
-  if (expr.operator === 'Divide' || expr.operator === 'Rational')
-    return isFunction(expr.op1, 'Add') && headAdmits('Add', expr.op1, options)
-      ? expr.op1.ops.some((op) => isNegativeTerm(op, options))
-      : isNegativeTerm(expr.op1, options);
-  if (expr.operator === 'Multiply') return isNegativeTerm(expr.op1, options);
+  if (expr.operator === 'Divide' || expr.operator === 'Rational') {
+    if (!isFunction(expr.op1, 'Add') || !headAdmits('Add', expr.op1, options))
+      return isNegativeTerm(expr.op1, options);
+    const negative = (op: Expression) => isNegativeTerm(op, options);
+    return signedTerm
+      ? expr.op1.ops.some(negative)
+      : expr.op1.ops.every(negative);
+  }
+  // The first factor carries the sign only when it is a coefficient
+  // (`oppositeTerm()`): the opposite of `(-2x)·y` has no simpler form
+  if (expr.operator === 'Multiply')
+    return isCoefficient(expr.op1) && isNegativeTerm(expr.op1, options);
   return false;
 }
 
 function isNegativeTerm(expr: Expression, options: MatchOptions): boolean {
   if (isFunction(expr, 'Negate')) return headAdmits('Negate', expr, options);
-  return hasNegativeCoefficient(expr, options);
+  return hasNegativeCoefficient(expr, options, false);
 }
 
 /**
@@ -969,11 +995,11 @@ function matchPermutation(
 
   // === Phase 1.2: Anchor Fingerprint ===
   // Verify all anchors exist in expression (handles multiplicity)
-  // A subtracted term of a difference is left out: the subject can write it
-  // in another syntax (`-3` for `Negate(3)`), which `matchOnce()` reads.
+  // An operand that holds a `Negate` is left out: the subject can write the
+  // opposite in another syntax (`-3` for `Negate(3)`, `-2y` for
+  // `Negate(2y)`), which `matchOnce()` reads.
   const isLiteralAnchor = (op: Expression) =>
-    !hasWildcards(op) &&
-    !(options.signedTerm === true && isFunction(op, 'Negate'));
+    !hasWildcards(op) && !holdsNegate(op);
   if (anchorCount > 0) {
     // Phase 3: Use hash bucketing for patterns with many anchors (4+)
     // against large expressions (6+) to reduce O(n*m) to O(n+m) average case
@@ -2046,6 +2072,11 @@ function combinations(n: number, k: number): number[][] {
  *   expression made with `form: 'raw'`), returning `{_a: x, _b: y}`. A term
  *   with a negative coefficient is a subtracted term: for `x - 2y`, `_b` is
  *   `2y`. A chain is one sum: `_a - _b` does not match `x + y - z`.
+ *
+ * - **Negate/negative coefficient**: The canonical form of `-2y` is
+ *   `['Multiply', -2, 'y']`, and `-3` is a number. Both match a
+ *   `['Negate', '_a']` pattern, at any position in the pattern, returning
+ *   `{_a: 2y}` and `{_a: 3}`.
  *
  * ## Library Names in a Pattern
  *

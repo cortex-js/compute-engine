@@ -14,6 +14,7 @@ import {
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
   isWalkableFiniteCollection,
+  setProducesSetHook,
 } from '../collection-utils.js';
 import {
   isAbstractCollectionTypeOf,
@@ -1251,6 +1252,8 @@ export function producesSet(expr: Expression): boolean {
       op.isIndexedCollection === false
   );
 }
+
+setProducesSetHook(producesSet);
 
 /** Does this node promise a KEYED collection — a `record` or a `dictionary`?
  *

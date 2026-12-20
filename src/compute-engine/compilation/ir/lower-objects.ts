@@ -409,8 +409,10 @@ export function objectLowering(
     (isFunction(e, 'String') && cx.isLibrary(e)) ||
     variantString(cx, v);
 
-  const store = (e: Fn, want: boolean): V => {
-    const target = e.ops[0];
+  /** The receiver of the field target `target` of the store `e`, evaluated
+   *  once, before the value; the name of the field and its type, or the
+   *  declared type of the child object that it holds (`child`). */
+  const receiverOf = (e: Fn, target: Expression) => {
     if (
       !javascript ||
       !isFunction(target, 'Field') ||
@@ -430,6 +432,47 @@ export function objectLowering(
     const name = target.ops[1].string;
     const layout = type(v).object;
     const child = layout?.children?.get(name);
+    const field = layout?.fields[layout.names.indexOf(name)];
+    return { v, name, field, child };
+  };
+
+  /** The store of the value `x` in the numeric field `name`, of the type
+   *  `field`, of the object `v`, for the store `e`. */
+  const numericStore = (
+    e: Fn,
+    v: V,
+    name: string,
+    field: IRType,
+    x: V
+  ): V => {
+    const t = type(x);
+    if (field.shape.length) {
+      if (!isSubType(t, field) || t.mayMiss || t.opaque || cx.tuples.has(x))
+        decline(e, 'a list field replacement without the declared shape');
+      return b.op('obj.store.list', [v, b.constant(name, 'string'), x], field);
+    }
+    if (!isSubLane(t.lane, field.lane) || t.shape.length || t.mayMiss)
+      decline(e, `a value incompatible with the ${field.lane} field`);
+    return b.op(
+      field.lane === 'integer' ? 'obj.store' : 'obj.store.real',
+      [v, b.constant(name, 'string'), x],
+      field
+    );
+  };
+
+  /** The numeric field of the target `Field(p, name)` of the store `e`:
+   *  `p` evaluated, as the interpreter evaluates it before the value, and
+   *  the store of a value in the field. A parallel assignment evaluates the
+   *  place of each target before any value. */
+  const place = (e: Fn, target: Expression): ((x: V) => V) => {
+    const { v, name, field } = receiverOf(e, target);
+    if (!field || (field.lane !== 'integer' && field.lane !== 'real'))
+      decline(e, 'a store outside a numeric field of an object');
+    return (x) => numericStore(e, v, name, field, x);
+  };
+
+  const store = (e: Fn, want: boolean): V => {
+    const { v, name, field, child } = receiverOf(e, e.ops[0]);
     if (child && !want) {
       const x = cx.value(e.op2)!;
       const t = type(x);
@@ -437,7 +480,6 @@ export function objectLowering(
         decline(e, 'a replacement without a present object of the declared type');
       return b.op('obj.store.child', [v, b.constant(name, 'string'), x], t);
     }
-    const field = layout?.fields[layout.names.indexOf(name)];
     // Keep the boxed dictionary private. Capture the source before
     // computing the key or value, which may replace the field again.
     const rhs = e.op2;
@@ -585,20 +627,7 @@ export function objectLowering(
     }
     if (!field || (field.lane !== 'integer' && field.lane !== 'real'))
       decline(e, 'a store outside a numeric field of an object');
-    const x = cx.value(e.ops[1])!;
-    const t = type(x);
-    if (field.shape.length) {
-      if (!isSubType(t, field) || t.mayMiss || t.opaque || cx.tuples.has(x))
-        decline(e, 'a list field replacement without the declared shape');
-      return b.op('obj.store.list', [v, b.constant(name, 'string'), x], field);
-    }
-    if (!isSubLane(t.lane, field.lane) || t.shape.length || t.mayMiss)
-      decline(e, `a value incompatible with the ${field.lane} field`);
-    return b.op(
-      field.lane === 'integer' ? 'obj.store' : 'obj.store.real',
-      [v, b.constant(name, 'string'), x],
-      field
-    );
+    return numericStore(e, v, name, field, cx.value(e.ops[1])!);
   };
 
   // An object may cross a call between compiled functions. It never
@@ -671,6 +700,7 @@ export function objectLowering(
     }
   };
   return {
-    construct, ref, read, characters, boxedList, integerSource, lookup, join, store, check,
+    construct, ref, read, characters, boxedList, integerSource, lookup, join,
+    store, place, check,
   };
 }

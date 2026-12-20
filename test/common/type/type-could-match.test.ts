@@ -222,6 +222,10 @@ describe('BoxedType.couldMatch with nonEmpty', () => {
     ['number | list<number>', 'list<string>'],
     // `list<never>` holds only the empty list.
     ['list<never>', POINT_LIST],
+    // The cells of a rank-1 tensor are not lists (CE-3561).
+    ['list<vector<integer^2>>', 'vector<unknown>'],
+    ['list<list<integer>>', 'vector<any>'],
+    ['list<vector<integer>>', 'list<unknown^3>'],
   ])('%s and %s: no non-empty value has both types', (a, b) => {
     expect(new BoxedType(a).couldMatch(b)).toBe(true);
     expect(new BoxedType(a).couldMatch(b, nonEmpty)).toBe(false);
@@ -233,6 +237,8 @@ describe('BoxedType.couldMatch with nonEmpty', () => {
     ['list<boolean>', 'indexed_collection<boolean>'],
     ['list<integer>', 'list<number>'],
     ['matrix<integer>', 'list<list<integer>>'],
+    ['list<unknown>', 'vector<unknown>'],
+    ['list<integer>', 'vector<any>'],
     // Only the outer list must be non-empty: `[[]]` has both types.
     ['list<list<number>>', 'list<list<string>>'],
     // A type that is not a collection: the option changes nothing.

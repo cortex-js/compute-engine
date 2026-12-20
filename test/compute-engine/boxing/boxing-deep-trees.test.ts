@@ -69,6 +69,64 @@ function subtractionChainJson(n: number): MathJsonExpression {
   return d;
 }
 
+/** A polynomial in Horner form, `1 + x·(2 + x·(…))`, as MathJSON: two levels
+ *  per degree, `Add` and `Multiply` in turn. Both operators are lazy. */
+function hornerJson(degree: number): MathJsonExpression {
+  let j: MathJsonExpression = 1;
+  for (let i = 0; i < degree; i++)
+    j = ['Add', (i % 7) + 1, ['Multiply', 'x', j]];
+  return j;
+}
+
+/** The value of `hornerJson(degree)` at `x`, computed in JavaScript. */
+function hornerValue(degree: number, x: number): number {
+  let v = 1;
+  for (let i = 0; i < degree; i++) v = (i % 7) + 1 + x * v;
+  return v;
+}
+
+describe('a polynomial in Horner form (CE-3521)', () => {
+  test('the witness: a degree of 145 boxes, with its value at 0.5', () => {
+    const ce = new ComputeEngine();
+    let j: any = 1;
+    for (let i = 0; i < 145; i++)
+      j = ['Add', (i % 7) + 1, ['Multiply', 'x', j]];
+    const e = ce.box(j);
+    expect(e.isCanonical).toBe(true);
+    expect(e.isValid).toBe(true);
+    expect(e.subs({ x: 0.5 }).N().re).toBe(8.440944881889763);
+    expect(hornerValue(145, 0.5)).toBe(8.440944881889763);
+  });
+
+  test('the witness gives the expression built from the inside out', () => {
+    const ce = new ComputeEngine();
+    let built = ce.One;
+    for (let i = 0; i < 145; i++)
+      built = ce.function('Add', [
+        ce.number((i % 7) + 1),
+        ce.function('Multiply', [ce.symbol('x'), built]),
+      ]);
+    expect(JSON.stringify(ce.box(hornerJson(145)).json)).toBe(
+      JSON.stringify(built.json)
+    );
+  });
+
+  test('a degree of 145 boxed raw canonicalizes', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(hornerJson(145), { form: 'raw' }).canonical;
+    expect(e.isCanonical).toBe(true);
+    expect(e.subs({ x: 0.5 }).N().re).toBe(hornerValue(145, 0.5));
+  });
+
+  test('a degree of 1 000 boxes', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(hornerJson(1000));
+    expect(e.isCanonical).toBe(true);
+    expect(e.isValid).toBe(true);
+    expect(e.operator).toBe('Add');
+  });
+});
+
 describe('boxing a deep tree', () => {
   test('a 5 000-term subtraction chain parses and evaluates', () => {
     const ce = new ComputeEngine();
@@ -282,6 +340,76 @@ describe('the devolved route gives the same expression as the recursive one', ()
     // `Delimiter` is lazy: its operands reach its canonical handler raw, so
     // the devolve declines it too.
     expectSameBothRoutes(nest('Delimiter', DEPTH));
+  });
+
+  test('a polynomial in Horner form', () => {
+    // `Add` and `Multiply` are lazy, but their canonical form is computed by
+    // name and makes each operand canonical on its own, so the devolve
+    // descends into them.
+    expectSameBothRoutes(hornerJson(DEPTH / 2));
+  });
+
+  test('a polynomial in Horner form, raw', () => {
+    expectSameBothRoutes(hornerJson(DEPTH / 2), { form: 'raw' });
+  });
+
+  test('a nest of products with a nested product at every level', () => {
+    // A product reads an operand that is a nested product before it is
+    // canonical, to splice its factors, so the devolve declines such a
+    // product. `A` is a matrix: the splice keeps the written order of the
+    // factors `g(…)·k(…)·g(…)`, which a nested product made canonical on its
+    // own sorts.
+    let d: MathJsonExpression = 'x';
+    for (let i = 0; i < DEPTH / 2; i++)
+      d = [
+        'Add',
+        1,
+        ['Multiply', 'A', ['Multiply', ['g', d], ['k', 'x'], ['g', 'x']]],
+      ];
+    const ce = new ComputeEngine();
+    ce.declare('A', 'matrix<2x2>');
+    const recursive = ce.box(d);
+    previousThreshold = _setBoxingDevolveThreshold(LOWERED);
+    const devolved = ce.box(d);
+    _setBoxingDevolveThreshold(previousThreshold);
+    previousThreshold = undefined;
+    expect(JSON.stringify(devolved.json)).toBe(JSON.stringify(recursive.json));
+  });
+
+  test('a nest of powers, roots and logarithms', () => {
+    let d: MathJsonExpression = 'x';
+    for (let i = 0; i < DEPTH / 3; i++) {
+      const head = ['Sqrt', 'Ln', 'Exp', 'Square'][i % 4];
+      d = ['Power', [head, ['Add', d, 1]], ['Root', 'y', 3]];
+    }
+    expectSameBothRoutes(d);
+  });
+
+  test('a nest of sums when a program function shadows Add', () => {
+    // The library route does not apply to a call of the program's `Add`, so
+    // the devolve declines it. This `Add` is lazy: its canonical handler
+    // receives its operands raw, and tells whether they are.
+    const ce = new ComputeEngine();
+    ce.declare('Add', {
+      signature: '(any, any) -> any',
+      lazy: true,
+      canonical: (ops, { engine }) =>
+        engine.function('Tuple', [
+          engine.symbol(ops[0].isCanonical ? 'True' : 'False'),
+          ops[0].canonical,
+        ]),
+    });
+    // The handler canonicalizes its operand itself, with more frames per
+    // level than boxing: 30 levels past the lowered threshold are enough.
+    let d: MathJsonExpression = 'x';
+    for (let i = 0; i < LOWERED + 30; i++) d = ['Add', ['Sin', d], 1];
+    const recursive = ce.box(d);
+    previousThreshold = _setBoxingDevolveThreshold(LOWERED);
+    const devolved = ce.box(d);
+    _setBoxingDevolveThreshold(previousThreshold);
+    previousThreshold = undefined;
+    expect(JSON.stringify(recursive.json)).toMatch(/^\["Tuple","False"/);
+    expect(JSON.stringify(devolved.json)).toBe(JSON.stringify(recursive.json));
   });
 
   test('a nest with an undeclared head', () => {

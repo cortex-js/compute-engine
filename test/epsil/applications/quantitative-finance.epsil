@@ -332,14 +332,11 @@ atMarket(e) = N(
 // scipy.stats.norm: call 5.5759766440702805, put 9.012730302391866
 checkNear("bs call", bsCall(...market), 5.5759766440702805, 1e-12)
 checkNear("bs put", bsPut(...market), 9.012730302391866, 1e-12)
-// Put-call parity: C - P = S - K e^(-rT).
-// workaround: simplify does not use erf(a - b) = -erf(b - a) (CE-3463), so the identity
-// is checked at the market values and at a second, exact point.
-checkNear(
+// Put-call parity: C - P = S - K e^(-rT), as an identity and at an exact point.
+check(
   "put-call parity",
-  atMarket(callExpr - bsPut(S, K, T, r, sigma) - (S - K * exp(-r * T))),
+  simplify(callExpr - bsPut(S, K, T, r, sigma) - (S - K * exp(-r * T))),
   0,
-  1e-15,
 )
 checkNear(
   "put-call parity 2",

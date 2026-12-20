@@ -39,8 +39,12 @@ import type { Expression } from '../types-expression.js';
  *   relation to the value of `evaluate()`. A quotient or a power whose
  *   value the code needs as an integer and that is not one (`n/2` at an odd
  *   `n`, `2^m` at `m < 0`) throws a `RangeError` at run time; a quotient
- *   under `Floor`, `Ceil`, `Round` or `Truncate`, or in a comparison with a
- *   constant, is computed exactly and does not throw. The rules are in
+ *   under `Floor`, `Ceil`, `Round` or `Truncate`, or in a comparison, is
+ *   computed exactly and does not throw. A name, a parameter or a result
+ *   of no declared type is an integer (an integer input, reported as
+ *   `integer` in `freeSymbolTypes`); a declared `real` or `number` declines.
+ *   The absent value of a number (`If` with no else at a false condition)
+ *   is the `number` `NaN`. The rules are in
  *   `docs/COMPILATION-MODEL.md`, "Compile modes", and in
  *   `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`.
  *
@@ -287,7 +291,9 @@ export interface CompilationOptions {
    * `number` (`NaN`, `Infinity`) that has no defined relation to the value
    * of `evaluate()`. A quotient or a power whose value the code needs as an
    * integer and that is not one (`n/2` at an odd `n`) throws a `RangeError`
-   * at run time; `Floor(n/2)` and `n < 7/2` do not throw.
+   * at run time; `Floor(n/2)`, `n < 7/2` and `n/m < 3` do not throw. A
+   * name, a parameter or a function result of no declared type is an
+   * integer.
    * `broadcast()` and `broadcastAsync()` refuse the mode.
    * See `docs/COMPILATION-MODEL.md`, "Compile modes".
    *

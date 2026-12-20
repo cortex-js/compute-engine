@@ -990,10 +990,12 @@ describe('OBJECT CONSTRUCTOR — a field of a record type checks its value', () 
     );
   });
 
-  test('a dictionary field refuses a value of a disjoint type only', () => {
+  test('a dictionary field refuses a value that is not of its value type', () => {
     const source = 'type t = object{c: dictionary<integer>}\ng(b) = t(c: b)\n';
     expect(run(source + 'g({k: "s"}).c')).toMatch(/incompatible-type/);
-    expect(run(source + 'g({k: 1.5}).c')).toBe('{"k" -> 1.5}');
+    // CE-3475: `1.5` is not an integer.
+    expect(run(source + 'g({k: 1.5}).c')).toMatch(/incompatible-type/);
+    expect(run(source + 'g({k: 2}).c')).toBe('{"k" -> 2}');
     expect(run(source + 'g({k: missing}).c')).not.toMatch(/Error/);
   });
 

@@ -301,6 +301,18 @@ describe('TYCHO ITEM 336: WRITES TO SCRATCH BINDINGS', () => {
     });
   });
 
+  test('CE-3607: extending an unresolved chain leaves earlier callers alone', () => {
+    const ce = new ComputeEngine();
+    ce.assign('topX', ce.box(['Function', ['middleX']]));
+    ce.assign('middleX', ce.box(['Function', ['baseX']]));
+    const top = storedLiteral(ce, 'topX');
+    expect(top).toBeDefined();
+    ce.assign('baseX', ce.box(['Function', ['lastX']]));
+    expect(storedLiteral(ce, 'topX')).toBe(top);
+    ce.assign('lastX', ce.box(['Function', ['Random']]));
+    expect(ce.box('topX').type.toString()).toBe('() random -> real');
+  });
+
   test('a declaration re-derives only the definitions that can see it', () => {
     // `fA` is defined in a nested scope, `fB` in the enclosing one. Both
     // apply the undeclared `g`. A declaration of `g` in the nested scope is

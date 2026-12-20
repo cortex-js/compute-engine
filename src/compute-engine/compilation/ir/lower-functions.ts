@@ -771,6 +771,20 @@ function settlesNoResultType(r: Type, wide: 'real' | 'complex'): boolean {
   );
 }
 
+/** `t` is a list whose elements have no stated type (`list`, `list<any>`):
+ *  the bigint mode reads its numbers as integers, as it reads an input of
+ *  no declared type (`integerRead()` of `lower.ts`). */
+function untypedElements(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  return (
+    r === 'list' ||
+    (typeof r === 'object' &&
+      r.kind === 'list' &&
+      r.dimensions === undefined &&
+      isUntyped(r.elements))
+  );
+}
+
 /** The signature that the binding of the call `e` declares: of the
  *  operator definition of a lambda, or of the value definition of its
  *  name. */
@@ -993,9 +1007,10 @@ function signatureTypes(
     // In a partially annotated lambda the signature is derived. A union
     // inferred for a bare parameter (poly | value in scale(p: poly, c))
     // types the body only. Use the ordinary specialization key and binding
-    // for an undeclared parameter, including whole lists (CE-3266).
+    // for an undeclared parameter, including whole lists (CE-3266). The
+    // bigint mode reads such a parameter as an integer (`params`).
     if (
-      javascript &&
+      (javascript || bigint) &&
       !implementation &&
       (inferredParams || od?._derivedSignature === true) &&
       annotated(i) === undefined &&
@@ -1125,7 +1140,17 @@ function signatureTypes(
           // (`held()`; CE-1952).
           color: present(t) === 'color',
         };
-  });
+  }).map((x, i) =>
+    // The bigint mode computes integers: a parameter of no stated type
+    // whose lane is a number (a real, or a complex in `mode: 'complex'`)
+    // is an integer, and a list of numbers a list of integers; so is a
+    // parameter declared a list of elements of no stated type (`list`).
+    bigint &&
+    (untypedAt[i] || untypedElements(declaredTypes[i])) &&
+    (x.lane === 'real' || x.lane === 'complex')
+      ? { ...x, lane: 'integer' as const }
+      : x
+  );
   // A user function declares its result as the type of its body
   // (`Typed(body, "boolean")`, also as the last statement of a `Block`).
   const typedBody =
@@ -1202,7 +1227,7 @@ function signatureTypes(
   const ir =
     r === undefined
       ? undefined
-      : javascript &&
+      : (javascript || bigint) &&
           typeof r === 'object' &&
           r.kind === 'list' &&
           r.elements === 'string'
@@ -1399,6 +1424,65 @@ function listPositions(
     else if (!cannotHoldAList(t)) return undefined;
   }
   return lists;
+}
+
+/** Whether a value of the static type `s` holds, at some position, a value of
+ *  a nominal type where the type `r` declares a type that is not nominal and
+ *  does not admit every value (`value`): the interpreter's check of a result
+ *  refuses such a value (`taggedValueConforms()`). With
+ *  `type XS = tuple<x: real, s: string>`: `XS` at `tuple<x: real, s: string>`
+ *  or at `tuple<x: real, s: string> | nothing`, and `tuple<XS, real>` at
+ *  `tuple<tuple<x: real, s: string>, real>`. A position whose two types are
+ *  not of one kind (a tuple and a list) is left to the other checks of the
+ *  result, and so is a nominal type at a nominal type. An alias is read
+ *  through its definition, to a fixed depth (an alias can name itself). */
+function nominalMisfit(s: Type, r: Type, depth = 0): boolean {
+  if (depth > 16) return false;
+  const next = (a: Type, b: Type) => nominalMisfit(a, b, depth + 1);
+  s = resolveTypeAlias(s);
+  r = resolveTypeAlias(r);
+  if (typeof s === 'object' && s.kind === 'union')
+    return s.types.some((m) => next(m, r));
+  if (
+    typeof s === 'object' &&
+    s.kind === 'reference' &&
+    !s.alias &&
+    s.def !== undefined
+  ) {
+    if (typeof r === 'object' && r.kind === 'union')
+      return r.types.every((m) => next(s, m));
+    return (
+      !(typeof r === 'object' && r.kind === 'reference') &&
+      !isSubtype(s, r) &&
+      !isSubtype('value', r)
+    );
+  }
+  if (typeof s !== 'object') return false;
+  // The members of `r` of the kind of `s`: a value that another member
+  // admits is not a misfit.
+  const members = typeof r === 'object' && r.kind === 'union' ? r.types : [r];
+  if (members.some((m) => isSubtype(s, m))) return false;
+  const sameKind = members.filter(
+    (m) =>
+      typeof m === 'object' &&
+      m.kind === s.kind &&
+      (s.kind !== 'tuple' ||
+        (m.kind === 'tuple' && m.elements.length === s.elements.length))
+  );
+  return (
+    sameKind.length > 0 &&
+    sameKind.every((m) => {
+      if (s.kind === 'tuple' && typeof m === 'object' && m.kind === 'tuple')
+        return s.elements.some((x, i) => next(x.type, m.elements[i].type));
+      if (
+        (s.kind === 'list' || s.kind === 'set') &&
+        typeof m === 'object' &&
+        (m.kind === 'list' || m.kind === 'set')
+      )
+        return next(s.elements, m.elements);
+      return false;
+    })
+  );
 }
 
 /** Whether a call of a user function of the signature `sig` over a list of
@@ -1631,6 +1715,8 @@ export function functionLowering(
   resultLengths: ResultLengths = new Map()
 ) {
   const { b, type } = cx;
+  /** The target holds text: JavaScript, the `bigint` mode included. */
+  const strings = javascript || cx.bigint;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
   const functions = new Map<object, Map<string, UserFunction>>();
   const signatures = new Map<object, ReturnType<typeof signatureTypes>>();
@@ -2092,7 +2178,7 @@ export function functionLowering(
         : undefined;
     }
     const text =
-      javascript &&
+      strings &&
       t.lane === 'string' &&
       t.shape.length === 0 &&
       !cx.tuples.has(v);
@@ -2183,7 +2269,7 @@ export function functionLowering(
       return proven === undefined ? undefined : { ...plain, proven };
     }
     if (
-      !javascript ||
+      (!javascript && !text) ||
       p.record !== true ||
       t.shape.length > 0 ||
       cx.tuples.has(v)
@@ -2866,11 +2952,11 @@ export function functionLowering(
         (typeof n === 'number' ||
           (n !== undefined &&
             cx.runtimeLengths &&
-            (t.lane !== 'string' || javascript))) &&
+            (t.lane !== 'string' || strings))) &&
         (t.lane === 'real' ||
           t.lane === 'integer' ||
           // A list of strings (JavaScript only; CE-1652, step 4b).
-          (javascript && t.lane === 'string'))
+          (strings && t.lane === 'string'))
       )
         return {
           lane: t.lane === 'string' ? t.lane : p.lane,
@@ -3122,7 +3208,18 @@ export function functionLowering(
       precision: own.map(([, binding]) => binding.precision),
       numericLiterals: own.map(([, binding]) => binding.numericLiteral),
       real,
-      result: sig.effectsOnly ? scalarType('real') : result,
+      // A discarded result is the real constant that stands for it
+      // (`define()`). The bigint mode computes integers: an inferred scalar
+      // result of a number lane is an integer, which a recursive call takes,
+      // and which the body must give (`define()`).
+      result: sig.effectsOnly
+        ? scalarType('real')
+        : cx.bigint &&
+            sig.inferredResult &&
+            result?.shape.length === 0 &&
+            (result.lane === 'real' || result.lane === 'complex')
+          ? scalarType('integer')
+          : result,
       record: record || params.some((p) => p.lane === 'record'),
       nothing: sig.nothing,
       effectsOnly: sig.effectsOnly,
@@ -3320,6 +3417,22 @@ export function functionLowering(
             : isFunction(x, 'Typed')
               ? unascribed(x.ops[0])
               : x;
+        // A value of a nominal type, at any depth of the body, is not a
+        // value of a structural type that does not admit every value: the
+        // interpreter gives an `incompatible-type` error for `XS(t, "a")`
+        // at `-> tuple<x: real, s: string>`, for `(P(t, t), t)` at
+        // `-> tuple<tuple<x: real, y: real>, real>` and for `XS(t, "a")` at
+        // `-> tuple<x: real, s: string> | nothing` (`taggedValueConforms()`).
+        // The static type of the body settles it (`nominalMisfit()`).
+        if (r !== undefined) {
+          const s = unascribed(literal.ops[0]).type.type;
+          if (!isUntyped(s) && nominalMisfit(s, r))
+            decline(
+              literal,
+              `a body of \`${e.operator}\` that is not \`${engineTypeToString(r)}\``,
+              typeMismatch(engineTypeToString(r), engineTypeToString(s))
+            );
+        }
         const union = r === undefined ? undefined : declaredSum(r, 'result');
         // A list arm must also have the declared width and element lane.
         // A declared union that gives no such proof cannot admit it.
@@ -3544,7 +3657,7 @@ export function functionLowering(
             ) &&
               !(unconstrained && t.lane === 'sum') &&
               !(
-                javascript &&
+                strings &&
                 unconstrained &&
                 axis === undefined &&
                 t.lane === 'string'
@@ -3649,7 +3762,7 @@ export function functionLowering(
           fn.result = scalarType('real');
         // A real body of a complex result is converted.
         const v = fn.guess
-          ? cx.widen(body, 'real')
+          ? cx.widen(body, cx.bigint ? 'integer' : 'real')
           : fn.result?.lane === 'complex' && type(body).lane !== 'boolean'
             ? cx.widen(body, 'complex')
             : body;
@@ -3901,7 +4014,7 @@ export function functionLowering(
       return undefined;
     const x = present(d.elements);
     const lane: Lane | undefined =
-      x === 'string' && javascript
+      x === 'string' && strings
         ? 'string'
         : x === 'boolean'
           ? 'boolean'
@@ -4249,7 +4362,7 @@ export function functionLowering(
         const lowerArgument = (op: Expression, i: number): V => {
           const p = sig.params[i];
           if (
-            javascript &&
+            strings &&
             isCharacter(op) &&
             sig.untypedAt[i] &&
             readsCharacterAsText(binding.literal.ops[0], sig.names[i])
@@ -4752,7 +4865,11 @@ export function functionLowering(
     }
     if (result === undefined) {
       fn.guess = e;
-      result = fn.result = { lane: 'real', shape: [] };
+      // The bigint mode has no real lane: the call assumes an integer.
+      result = fn.result = {
+        lane: cx.bigint ? 'integer' : 'real',
+        shape: [],
+      };
     }
     // A call of a function being lowered, in its own body, passes the
     // inputs when the body is lowered (`define()`); in another body (a

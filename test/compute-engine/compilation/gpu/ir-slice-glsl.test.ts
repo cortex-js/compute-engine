@@ -166,9 +166,18 @@ describe('IR slice: GLSL text', () => {
         'casin', 'cacos', 'catan', 'casinh', 'cacosh', 'catanh', 'cacsc', 'casec', 'casech', 'cacoth', 'clog10',
         'croot', 'csign', 'cgamma', 'czeta', 'churwitzzeta', 'cpolygamma', 'clerchphi', 'cpolylog', 'czetagen',
         'cdigamma', 'sphharmy'].includes(f))]);
-    // The floor division and the checked exact division of integers, which
-    // only the bigint mode makes.
-    const bigintOnly = new Set<string>(['floordiv.int', 'exactdiv.int']);
+    // The floor division, the checked exact division and the absent value
+    // of integers, and the exact integer of a numeral, which only the bigint
+    // mode makes.
+    const bigintOnly = new Set<string>([
+      'floordiv.int',
+      'exactdiv.int',
+      'absent.int',
+      'text.numfrom.int',
+      'text.numfromb.int',
+      'matdet.int',
+      'matpow.int',
+    ]);
     // The read of a tuple cell of an array as one texel of four channels,
     // and of a colour cell (CE-1952).
     const glslOnly = new Set<string>(['arr.get4', 'arr.getcolor']);

@@ -135,6 +135,7 @@ import {
   hasInexactRootProduct,
   hasZeroDeterminant,
   radicalDeterminant,
+  rationalDeterminant,
 } from '../numerics/radical-determinant.js';
 
 /**
@@ -3889,6 +3890,18 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           const radicals = radicalCells(ce, exactMatrix, n);
           const digits =
             (numericApproximation ? precision : undefined) ?? ce.precision;
+          // Under `N()`, the elimination of the rounded cells of a matrix of
+          // fractions gives a small number for a determinant of 0
+          // (`[[1/3, 2/7], [2/3, 4/7]]` gave −6.19·10⁻²²) and wrong last
+          // digits for an ill-conditioned matrix (the 4×4 Hilbert matrix).
+          // The exact determinant of the cells is rounded instead.
+          if (numericApproximation && radicals === undefined) {
+            const rationals = rationalCells(ce, exactMatrix, n);
+            if (rationals !== undefined) {
+              const [num, den] = rationalDeterminant(rationals, n);
+              return num === 0n ? ce.Zero : ce.number([num, den]).N();
+            }
+          }
           // A determinant of 0 by the structure of the matrix. The exact
           // elimination does not always collect its terms to 0: for an 8×8
           // matrix of roots with a row that is √2 times another one, it gave a
@@ -3984,7 +3997,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The square matrix; a matrix that is not square gives an error, and a singular matrix leaves the call unevaluated.',
+            'The square matrix; a matrix that is not square gives an error, and so does a singular matrix of real numbers. A singular matrix with a cell that is not a real number, or is an exact number that is not rational (a radical), leaves the call unevaluated.',
           sample: '[[1, 2], [3, 4]]',
         },
       ],
@@ -3999,7 +4012,10 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // this handler, `m^-1` (canonical form `Inverse(m)`) and `m^-2`
       // (canonical form `MatrixPower(m, -2)`) have the same element type.
       type: ([m], context) => squareMatrixPowerType(m, 'integer', context),
-      evaluate: ([matrix], { engine: ce, numericApproximation }) => {
+      evaluate: (
+        [matrix],
+        { engine: ce, numericApproximation, expression }
+      ) => {
         // An absent cell of a matrix of numbers is `NaN` (`absentCellsAsNaN`).
         const op1 = absentCellsAsNaN(ce, matrix);
 
@@ -4032,7 +4048,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             : tensorToRationalMatrix(op1, n, n);
           if (rationalMatrix) {
             const inverse = exactRationalInverse(rationalMatrix);
-            if (inverse === undefined) return undefined; // singular
+            if (inverse === undefined)
+              return ce.error('singular-matrix', op1.toString());
             // Build via `ce.expr(['List', …])` (not the raw tensor
             // `.expression`) so the result collapses to a `matrix<…>` type that
             // `Dot`/`MatrixMultiply` accept.
@@ -4052,7 +4069,13 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // `.expression` is typed `list<list<…>>`, which `Dot`/`MatrixMultiply`
           // reject).
           const inv = op1Tensor.inverse();
-          if (inv === undefined) return undefined;
+          if (inv === undefined)
+            return singularMatrixError(
+              ce,
+              op1,
+              expression,
+              numericApproximation
+            );
           const invExpr = inv.expression;
           return isFunction(invExpr)
             ? ce.function('List', invExpr.ops)
@@ -4164,7 +4187,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The square matrix A of the coefficients; a singular matrix leaves the call unevaluated.',
+            'The square matrix A of the coefficients; a singular matrix of real numbers gives an error. A singular matrix with a cell that is not a real number, or is an exact number that is not rational (a radical), leaves the call unevaluated.',
           sample: '[[2, 1], [1, 3]]',
         },
         {
@@ -4179,7 +4202,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // (`matrixResultCellType()`, `'field'`). The handler declines when `A`
       // is not square or the extents of `A` and `b` are known and not
       // equal: the evaluate handler answers an error for them. A singular
-      // `A` stays unevaluated.
+      // `A` gives the `singular-matrix` error, or stays unevaluated
+      // (`singularMatrixError()`); the type describes the successes.
       type: ([a, b], context) => {
         const A = matrixOperandShape(a);
         const B = matrixOperandShape(b);
@@ -4197,7 +4221,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: ([a, b], { engine: ce, numericApproximation }) => {
+      evaluate: ([a, b], { engine: ce, numericApproximation, expression }) => {
         const A = a;
         const B = b;
 
@@ -4209,12 +4233,15 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
 
         // x = A⁻¹·b. `Inverse` honors the exactness contract (exact rational
         // for an exact matrix, numeric otherwise) and returns a `matrix<…>`
-        // typed result that feeds straight into `MatrixMultiply`. A singular
-        // A leaves `Inverse` symbolic, so the product stays inert.
+        // typed result that feeds straight into `MatrixMultiply`. With no
+        // inverse, the `singular-matrix` error is decided here, from the
+        // operand of `LinearSolve`: under `N()` the operand of `Inverse` is
+        // already rounded (`singularMatrixError()`).
         const inv = ce
           .function('Inverse', [A])
           .evaluate({ numericApproximation });
-        if (!isTensorValue(inv)) return undefined;
+        if (!isTensorValue(inv))
+          return singularMatrixError(ce, A, expression, numericApproximation);
         return ce
           .function('MatrixMultiply', [inv, B])
           .evaluate({ numericApproximation });
@@ -5707,7 +5734,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         },
         {
           description:
-            'The exponent: 0 gives the identity matrix, and a negative integer a power of the inverse.',
+            'The exponent: 0 gives the identity matrix, and a negative integer a power of the inverse, with the error of `Inverse` for a singular matrix.',
           sample: '10',
         },
       ],
@@ -5830,9 +5857,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           if (root === undefined) return undefined;
           if (p === 1) return numericApproximation ? root.N() : root;
           // (√A)^p reuses the integer branch (including the negative case).
-          return ce
+          const power = ce
             .function('MatrixPower', [root, ce.number(p)])
             .evaluate({ numericApproximation });
+          // A negative power of a singular root: the error names the
+          // operand as written, not its root.
+          if (isFunction(power, 'Error'))
+            return (
+              singularMatrixError(ce, A, expression, numericApproximation) ??
+              power
+            );
+          return power;
         }
 
         if (n === 0)
@@ -5863,11 +5898,20 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // signature rejects the inverse's `list<list<…>>` type) keeps this
         // exact and well-typed. Under `.N()` the inverse is computed as a
         // numeric approximation too: the product of integer entries is still
-        // exact, and an exact inverse of it has rational entries.
-        if (n < 0)
-          return ce
+        // exact, and an exact inverse of it has rational entries. A^n is
+        // singular when A is, so with no inverse the `singular-matrix` error
+        // is decided from the operand of `MatrixPower`: under `N()` the
+        // operand of `Inverse` is already rounded (`singularMatrixError()`).
+        if (n < 0) {
+          const inverse = ce
             .function('Inverse', [result])
             .evaluate({ numericApproximation });
+          if (isTensorValue(inverse)) return inverse;
+          return (
+            singularMatrixError(ce, A, expression, numericApproximation) ??
+            (isFunction(inverse, 'Inverse') ? inverse : undefined)
+          );
+        }
         return result;
       },
     }),
@@ -10006,6 +10050,44 @@ function radicalCells(
   matrix: Expression | undefined,
   n: number
 ): { cells: RealRadical[]; many: boolean; radicands: number } | undefined {
+  const exact = exactRealCells(ce, matrix, n);
+  if (exact === undefined) return undefined;
+  const { cells, data } = exact;
+  if (cells.every((x) => x.radical === 1n || x.num === 0n)) return undefined;
+  const radicands = new Set(
+    cells.filter((x) => x.num !== 0n && x.radical !== 1n).map((x) => x.radical)
+  ).size;
+  return { cells, many: !holdsFewRadicals(data), radicands };
+}
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact rational number and
+ * one of them is not an integer (`rationalDeterminant()`). `undefined` for
+ * any other matrix: the determinant of a matrix of integers under `N()` is
+ * already exact.
+ */
+function rationalCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): RealRadical[] | undefined {
+  const cells = exactRealCells(ce, matrix, n)?.cells;
+  if (cells === undefined) return undefined;
+  if (cells.some((x) => x.radical !== 1n && x.num !== 0n)) return undefined;
+  if (cells.every((x) => x.den === 1n)) return undefined;
+  return cells;
+}
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact real number, a
+ * rational multiple of a square root, with the cells as expressions
+ * (`data`). `undefined` for any other matrix.
+ */
+function exactRealCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): { cells: RealRadical[]; data: Expression[] } | undefined {
   if (matrix === undefined || !isTensorValue(matrix)) return undefined;
   const shape = matrix.shape;
   if (shape.length !== 2 || shape[0] !== n || shape[1] !== n) return undefined;
@@ -10028,11 +10110,7 @@ function radicalCells(
       });
     } else return undefined;
   }
-  if (cells.every((x) => x.radical === 1n || x.num === 0n)) return undefined;
-  const radicands = new Set(
-    cells.filter((x) => x.num !== 0n && x.radical !== 1n).map((x) => x.radical)
-  ).size;
-  return { cells, many: !holdsFewRadicals(data), radicands };
+  return { cells, data };
 }
 
 /**
@@ -10410,6 +10488,50 @@ function exactRationalInverse(matrix: BigRat[][]): BigRat[][] | undefined {
 
   // The right half of the reduced augmented matrix is A⁻¹.
   return reduced.map((row) => row.slice(n).map((v) => [v[0], v[1]] as BigRat));
+}
+
+/**
+ * The `singular-matrix` error for `matrix`, the square operand of `Inverse`,
+ * `LinearSolve` or `MatrixPower` that has no inverse, or `undefined` when it
+ * is not known to be singular: the call then stays unevaluated.
+ *
+ * A matrix is singular here when the exact rationals of its cells (a float
+ * read by its decimal value, `decimalRationalMatrix()`) have no inverse. A
+ * cell that is not a real number, or is an exact number that is not
+ * rational (a radical), gives `undefined`: so does a matrix of floats that
+ * the numeric kernel finds singular, but that is regular as written.
+ *
+ * Under `N()` the operand has been rounded, and a regular matrix can round
+ * to a singular one (`[[1, 1], [1, 1 + 10^-30]]`): the test is then on the
+ * exact value of the first operand of `expression`, which is evaluated
+ * again only when that has no side effect, as in `PseudoInverse`.
+ */
+function singularMatrixError(
+  ce: ComputeEngine,
+  matrix: Expression,
+  expression: Expression | undefined,
+  numericApproximation: boolean | undefined
+): Expression | undefined {
+  let exact = matrix;
+  if (numericApproximation) {
+    if (
+      expression === undefined ||
+      !isFunction(expression) ||
+      expression.nops < 1 ||
+      !isTransitivelyPure(expression.op1)
+    )
+      return undefined;
+    exact = expression.op1.evaluate();
+  }
+  if (!isTensorValue(exact) || exact.shape.length !== 2) return undefined;
+  const [m, n] = exact.shape;
+  if (m !== n) return undefined;
+  const rational = decimalRationalMatrix(exact, n, n);
+  if (rational === undefined || exactRationalInverse(rational) !== undefined)
+    return undefined;
+  // The matrix that was tested: under `N()`, the rounded operand can be
+  // regular as written.
+  return ce.error('singular-matrix', exact.toString());
 }
 
 /** The product of two rational matrices whose inner extents are equal. */

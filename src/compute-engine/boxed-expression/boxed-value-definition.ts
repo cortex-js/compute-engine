@@ -36,7 +36,12 @@ import {
   type SignatureGroupMember,
 } from './signature-group.js';
 
-import type { EffectSet, Type, TypeString } from '../../common/type/types.js';
+import type {
+  EffectSet,
+  RecordType,
+  Type,
+  TypeString,
+} from '../../common/type/types.js';
 import { parseType } from '../../common/type/parse.js';
 import { typeToString } from '../../common/type/serialize.js';
 import {
@@ -357,9 +362,15 @@ export class _BoxedValueDefinition
 
   /** The contract of this local is a dictionary type that its initializer
    * gave, widened from a dictionary or a record (`widenLocalType()`), not a
-   * written annotation. Read by `widenedDictionaryLocalAdmission()`
+   * written annotation, or the type of a constant whose initializer is such
+   * a local or a merge that spreads one (`_dictionaryInitializer`,
+   * `initializeLocalContract()`).
+   * Read by `widenedDictionaryLocalAdmission()`
    * (`validate.ts`). */
   _widenedDictionaryContract = false;
+
+  /** See `types-definitions.ts`. */
+  _dictionaryInitializer: Expression | undefined = undefined;
 
   /** See `types-definitions.ts`. */
   _requiresInitialization = false;
@@ -1041,6 +1052,7 @@ export class _BoxedValueDefinition
       _fixedInitializationType: this._fixedInitializationType,
       _mappedNumberInitializer: this._mappedNumberInitializer,
       _widenedDictionaryContract: this._widenedDictionaryContract,
+      _dictionaryInitializer: this._dictionaryInitializer,
       _requiresInitialization: this._requiresInitialization,
       _initializedByDeclaration: this._initializedByDeclaration,
       // Effects annotation provenance rides in the tuple: the typed-`let`
@@ -1080,6 +1092,7 @@ export class _BoxedValueDefinition
       _fixedInitializationType: boolean;
       _mappedNumberInitializer: Expression | undefined;
       _widenedDictionaryContract: boolean;
+      _dictionaryInitializer: Expression | undefined;
       _requiresInitialization: boolean;
       _initializedByDeclaration: boolean;
       effectsDeclared: boolean;
@@ -1088,6 +1101,7 @@ export class _BoxedValueDefinition
     this._fixedInitializationType = s._fixedInitializationType;
     this._mappedNumberInitializer = s._mappedNumberInitializer;
     this._widenedDictionaryContract = s._widenedDictionaryContract;
+    this._dictionaryInitializer = s._dictionaryInitializer;
     this._requiresInitialization = s._requiresInitialization;
     this._initializedByDeclaration = s._initializedByDeclaration;
     this._placeholderSkeleton = s._placeholderSkeleton;
@@ -1152,6 +1166,7 @@ export class _BoxedValueDefinition
       _signatureSkeleton: this._signatureSkeleton,
       _fixedInitializationType: this._fixedInitializationType,
       _widenedDictionaryContract: this._widenedDictionaryContract,
+      _dictionaryInitializer: this._dictionaryInitializer,
       _requiresInitialization: this._requiresInitialization,
       _initializedByDeclaration: this._initializedByDeclaration,
       _mappedNumberInitializer: this._mappedNumberInitializer,
@@ -1204,6 +1219,8 @@ export class _BoxedValueDefinition
     this._signatureSkeleton = s._signatureSkeleton as Type | undefined;
     this._fixedInitializationType = s._fixedInitializationType as boolean;
     this._widenedDictionaryContract = s._widenedDictionaryContract as boolean;
+    this._dictionaryInitializer = s._dictionaryInitializer as
+      Expression | undefined;
     this._requiresInitialization = s._requiresInitialization as boolean;
     this._initializedByDeclaration = s._initializedByDeclaration as boolean;
     this._mappedNumberInitializer = s._mappedNumberInitializer as
@@ -2645,19 +2662,23 @@ function givesSignature(v: Expression): boolean {
  * (`record{a: integer, b: real}` gives `dictionary<number>`): its keys are
  * not kept, so a local can hold a dictionary with other keys later
  * (`d["c"] = 2`), as a list can hold a longer list. A record with fields of
- * several widened types (`record{ok: boolean, x: real}`, a result with
- * named parts) is kept: a read of each field keeps its own type. Only the
- * type of the local (`top`) becomes a dictionary: a record or a dictionary
- * inside a list, a set or a tuple is kept.
- * Any other type is kept.
+ * several widened types (`record{ok: boolean, x: integer}`, a result with
+ * named parts) keeps its keys, and each field type is widened
+ * (`record{ok: boolean, x: number}`): a read of each field keeps its own
+ * type, and a later value can hold a real or a longer list in a field. Only
+ * the type of the local (`top`) becomes a dictionary: a record or a
+ * dictionary inside a list, a set or a tuple keeps its keys, and its field
+ * or value types are widened (`list<record{x: integer}>` gives
+ * `list<record{x: number}>`). Any other type is kept.
  */
 export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
   if (t === 'never') return 'unknown';
   // The dictionary of a local is the target of `d["k"] = v`, so only the
   // type of the local itself, or of an arm of its union, becomes a
-  // dictionary. A dictionary or a record in a list, a set or a tuple is
-  // kept: an element read (`points[1]`) keeps the fields of its record. A
-  // transparent alias is read as its definition.
+  // dictionary. A dictionary or a record in a list, a set or a tuple keeps
+  // its keys, and its field or value types are widened: an element read
+  // (`points[1]`) keeps the fields of its record. A transparent alias is
+  // read as its definition.
   const own = top ? resolveTypeAlias(t) : t;
   if (top && typeof own === 'object') {
     if (own.kind === 'dictionary')
@@ -2671,11 +2692,18 @@ export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
       );
       if (fields.length === 0) return { kind: 'dictionary', values: 'unknown' };
       const key = typeToString(fields[0]);
-      if (fields.some((f) => typeToString(f) !== key)) return t;
+      if (fields.some((f) => typeToString(f) !== key))
+        return widenRecordFields(ce, own);
       return { kind: 'dictionary', values: fields[0] };
     }
   }
   if (typeof t === 'object') {
+    if (t.kind === 'record') return widenRecordFields(ce, t);
+    if (t.kind === 'dictionary')
+      return {
+        kind: 'dictionary',
+        values: widenLocalType(ce, t.values, false),
+      };
     if (t.kind === 'list') {
       // A list with n dimensions (a matrix `matrix<integer^(2x2)>` has two)
       // widens to n nested lists: `list<list<number>>`. The lengths are not
@@ -2736,6 +2764,16 @@ export function widenLocalType(ce: ComputeEngine, t: Type, top = true): Type {
   return t;
 }
 
+/** The record type `t` with the type of each field widened as the type of a
+ * local (`widenLocalType()`): the keys and the optional fields are kept. */
+function widenRecordFields(ce: ComputeEngine, t: RecordType): RecordType {
+  // No prototype: a field named `__proto__` is a key like any other.
+  const elements: Record<string, Type> = Object.create(null);
+  for (const [k, f] of Object.entries(t.elements))
+    elements[k] = widenLocalType(ce, f, false);
+  return { ...t, elements };
+}
+
 /** Whether `widened`, the contract that `widenLocalType()` gave for the
  * initializer type `type`, is a dictionary made from a dictionary or a
  * record. */
@@ -2756,13 +2794,22 @@ export function isWidenedDictionary(type: Type, widened: Type): boolean {
   });
 }
 
-/** Establish a sequence local's contract from its initializer, without evaluating it. */
+/** Establish a sequence local's contract from its initializer, without
+ * evaluating it.
+ *
+ * `dictionaryInitializer` is the initializer of a constant when it is a
+ * dictionary whose keys are known only when the program runs
+ * (`hasRunTimeDictionaryEntries()`, `validate.ts`). Such a constant keeps
+ * its dictionary type, is marked `_widenedDictionaryContract` as the local
+ * it reads, and keeps the initializer, whose written keys are known
+ * (`_dictionaryInitializer`). */
 export function initializeLocalContract(
   ce: ComputeEngine,
   name: string,
   type: Type,
   constant = false,
-  changed?: Set<BoxedValueDefinition>
+  changed?: Set<BoxedValueDefinition>,
+  dictionaryInitializer?: Expression
 ): BoxedValueDefinition | undefined {
   const binding = ce.context.lexicalScope.bindings.get(name);
   if (!binding || !('value' in binding) || binding.value._blockLocal !== true)
@@ -2771,13 +2818,17 @@ export function initializeLocalContract(
   if (target._fixedInitializationType && !changed) return undefined;
   if (changed && target._programVariable) return undefined;
   const next = constant ? type : widenLocalType(ce, type);
-  const widened = !constant && isWidenedDictionary(type, next);
+  const widened =
+    (!constant || dictionaryInitializer !== undefined) &&
+    isWidenedDictionary(type, next);
+  const initializer = constant && widened ? dictionaryInitializer : undefined;
   if (changed) {
     const old = target.type;
     if (
       (old.type === next ||
         (old.toString() === typeToString(next) && old.is(next))) &&
-      !!target._widenedDictionaryContract === widened
+      !!target._widenedDictionaryContract === widened &&
+      target._dictionaryInitializer === initializer
     )
       return undefined;
     // A local constant can be typed only during initialization. Record its
@@ -2794,6 +2845,7 @@ export function initializeLocalContract(
   target._setType(() => ce.type(next));
   target._fixedInitializationType = true;
   target._widenedDictionaryContract = widened;
+  target._dictionaryInitializer = initializer;
   // A precise constant arrow records inferred parameter requirements, not
   // authored annotations; calls keep the existing inferred-call admission.
   target.inferredType = constant && ce.type(next).matches('function');

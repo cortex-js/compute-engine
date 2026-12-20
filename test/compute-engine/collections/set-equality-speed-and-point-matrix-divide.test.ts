@@ -25,11 +25,43 @@ function ints(n: number, f: (i: number) => number): Expression[] {
   return Array.from({ length: n }, (_, i) => ce.number(f(i)));
 }
 
+/** The domain of a concrete value: a number with no unknowns, a string, a
+ * boolean constant or a literal list. `undefined` for any other
+ * expression. */
+function referenceDomain(x: Expression): string | undefined {
+  if (isString(x)) return 'string';
+  if (x.symbol === 'True' || x.symbol === 'False') return 'boolean';
+  if (isFunction(x, 'List')) return 'list';
+  if (isNumber(x) || (x.unknowns.length === 0 && x.type.matches('number')))
+    return 'number';
+  return undefined;
+}
+
+/** The equality of two values: `undefined` when it is not decided. */
+function referenceEqual(a: Expression, b: Expression): boolean | undefined {
+  if (a.isSame(b)) return true;
+  const da = referenceDomain(a);
+  const db = referenceDomain(b);
+  if (da === undefined || db === undefined) return undefined;
+  if (da !== db) return false;
+  if (da === 'number') return a.isEqual(b);
+  if (da !== 'list') return false;
+  if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return false;
+  let result: boolean | undefined = true;
+  for (let i = 0; i < a.nops; i++) {
+    const eq = referenceEqual(a.ops[i], b.ops[i]);
+    if (eq === false) return false;
+    if (eq === undefined) result = undefined;
+  }
+  return result;
+}
+
 /**
  * The membership test of a literal set before the hash index: each element
- * is compared with the target. `true` when an element is `isSame` the target
- * or is a number that `isEqual` says is equal to it; `undefined` when no
- * element matches and a comparison is undecided; `false` otherwise.
+ * is compared with the target. `true` when an element is equal to the
+ * target; `undefined` when no element is and a comparison is undecided;
+ * `false` otherwise. Two concrete values of two domains (a number and a
+ * string) differ.
  */
 function referenceSetContains(
   ops: ReadonlyArray<Expression>,
@@ -37,14 +69,9 @@ function referenceSetContains(
 ): boolean | undefined {
   let indeterminate = false;
   for (const op of ops) {
-    if (target.isSame(op)) return true;
-    if (isNumber(target) && isNumber(op)) {
-      const eq = target.isEqual(op);
-      if (eq === true) return true;
-      if (eq !== false) indeterminate = true;
-    } else if (isString(target) && isString(op)) {
-      // Two different strings
-    } else indeterminate = true;
+    const eq = referenceEqual(target, op);
+    if (eq === true) return true;
+    if (eq === undefined) indeterminate = true;
   }
   return indeterminate ? undefined : false;
 }
@@ -252,16 +279,45 @@ describe('the membership in a large literal set gives the same answers', () => {
     ce.box(['Add', 'x', 1]),
   ];
 
+  const lists: Expression[] = [
+    ce.box(['List', 3, 4]),
+    ce.box(['List', ['Rational', 1, 2], 1]),
+    ce.box(['List', 'x', 4]),
+    ce.box(['List', ['List', 1], "'a'"]),
+    ce.box(['List']),
+  ];
+  const booleans: Expression[] = [ce.True, ce.False];
+  const listTargets: Expression[] = [
+    ce.box(['List', 3, 4]),
+    ce.box(['List', 3, 5]),
+    ce.box(['List', 0.5, 1]),
+    ce.box(['List', 'y', 4]),
+    ce.box(['List', ['List', 1], "'a'"]),
+    ce.box(['List', ['List', 2], "'a'"]),
+    ce.box(['List', 3]),
+    ce.box(['List']),
+  ];
+
   for (const [name, xs] of [
-    ['mixed elements', elements],
+    ['mixed elements', [...elements, ...lists, ce.True]],
     ['numbers and strings', [...numbersAndStrings, ...ints(20, (i) => 50 + i)]],
+    [
+      'numbers, strings, lists and booleans',
+      [...numbersAndStrings, ...ints(10, (i) => 50 + i), ...lists, ...booleans],
+    ],
     ['strings', Array.from({ length: 40 }, (_, i) => ce.string(`s${i}`))],
   ] as const) {
     test(name, () => {
       const set = setOf(xs);
       expect(isFunction(set) && set.nops >= 32).toBe(true);
       if (!isFunction(set)) return;
-      for (const target of [...targets, ce.string('s3'), ce.string('t')])
+      for (const target of [
+        ...targets,
+        ...listTargets,
+        ce.True,
+        ce.string('s3'),
+        ce.string('t'),
+      ])
         expect([target.toString(), set.contains(target)]).toEqual([
           target.toString(),
           referenceSetContains(set.ops, target),

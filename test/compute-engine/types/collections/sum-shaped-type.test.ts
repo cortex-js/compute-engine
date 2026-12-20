@@ -107,3 +107,59 @@ describe('SUM OF TERMS TYPED ANY', () => {
     expect(ce.box(['Sum', 'P']).type.toString()).toBe('number');
   });
 });
+
+// A component of a point that the type does not state (`unknown`, `any`,
+// `value`) keeps that type, and the sum is still a point (CE-3524, CE-2908).
+describe('SUM OF POINTS WITH A COMPONENT OF NO STATED TYPE', () => {
+  // The witness of CE-3524: `g` gives a point whose components are typed
+  // `unknown`, and `f` adds up such points over `k`.
+  test.each([
+    ['n-1', ['Tuple', 1, 0]],
+    ['2', ['Tuple', 3, 0]],
+  ])(
+    'a function that adds up points with the upper bound %s',
+    (upper, value) => {
+      const ce = new ComputeEngine();
+      ce.parse('g(p, t) := (\\operatorname{PointX}(p), t)').evaluate();
+      ce.parse(`f(p, t, n) := \\sum_{k=0}^{${upper}} g(k p, t)`).evaluate();
+      expect(ce.box('g').type.toString()).toBe(
+        '(p: collection<any> | tuple, t: unknown) -> tuple<unknown, unknown>'
+      );
+      expect(ce.box('f').type.toString()).toBe(
+        '(p: unknown, t: unknown, n: unknown) -> integer | tuple<unknown, unknown>'
+      );
+      const result = ce.parse('f((1, 2), 0, 2)').evaluate();
+      expect(result.json).toEqual(value);
+      expect(result.type.matches('integer | tuple<unknown, unknown>')).toBe(
+        true
+      );
+    }
+  );
+
+  // The witness of CE-2908: `x` is undeclared.
+  test('a literal list of points with an undeclared coordinate', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Sum', ['List', ['Tuple', 1.5, 'x'], ['Tuple', 3, 4]]]);
+    expect(e.type.toString()).toBe('tuple<real, unknown>');
+    expect(e.evaluate().toString()).toBe('(4.5, x + 4)');
+  });
+
+  test.each([
+    ['list<tuple<unknown, integer>>', 'integer | tuple<unknown, integer>'],
+    ['list<tuple<any, real>>', 'integer | tuple<any, real>'],
+    [
+      'list<tuple<unknown | integer, integer>>',
+      'integer | tuple<unknown, integer>',
+    ],
+    [
+      'list<tuple<value | integer, integer>>',
+      'integer | tuple<value, integer>',
+    ],
+    ['list<tuple<integer, real>>', 'integer | tuple<integer, real>'],
+    ['list<tuple<string, real>>', 'number'],
+  ])('Sum of a %s is typed %s', (type, expected) => {
+    const ce = new ComputeEngine();
+    ce.declare('L', type);
+    expect(ce.box(['Sum', 'L']).type.toString()).toBe(expected);
+  });
+});

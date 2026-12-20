@@ -1,3 +1,4 @@
+import { typeToIdentityKey } from '../../common/type/serialize.js';
 import type {
   BoxedOperatorDefinition,
   Expression,
@@ -17,6 +18,7 @@ import {
   installRebuiltLiteral,
 } from './literal-installation.js';
 import {
+  hasProvisionalDependents,
   noteResolvedDependent,
   provisionalLiteral,
   registerProvisionalDependents,
@@ -239,8 +241,10 @@ export function rederiveResolvedDependents(
   const taken = takeResolvedDependents(ce, name, (home) =>
     withinScope(home, scope)
   );
-  if (taken === undefined) return;
-  for (const { def, ops, scope: home, installed } of taken) {
+  // Calls to inferred functions can still be waiting on the live
+  // definition when it is removed. Include them in the same repair.
+  if (taken === undefined && !hasProvisionalDependents(ce, name)) return;
+  for (const { def, ops, scope: home, installed } of taken ?? []) {
     // The literal installed on the definition now: mark it as waiting on
     // `name`, with the raw operands it was derived from, so that the repair
     // below takes it and derives it from them. A definition that holds
@@ -281,6 +285,34 @@ function seesBinding(home: Scope, name: string, boundIn: Scope): boolean {
   for (let s: Scope | null = boundIn; s; s = s.parent)
     if (sameLexicalLevel(s, home)) return true;
   return false;
+}
+
+/** A chain of forward calls can grow one definition at a time. While a
+ * link still has unknown effects, propagate only a change to its result.
+ * Limit this comparison to functions without parameters. With arguments
+ * the body can give a call a more specific result than the signature.
+ * A draw or frame read matters even when the effect set says "any". */
+function pendingResultKey(def: ProvisionalDependent): string | undefined {
+  if (
+    !('signature' in def) ||
+    !def.inferredSignature ||
+    def._deriveEffects !== undefined ||
+    def.effectsDeclared
+  )
+    return undefined;
+  const t = def.signature.type;
+  if (
+    typeof t !== 'object' ||
+    t.kind !== 'signature' ||
+    t.args !== undefined ||
+    t.optArgs !== undefined ||
+    t.variadicArg !== undefined ||
+    t.effects !== 'any' ||
+    def.drawsRandom ||
+    def.readsRandomFrame
+  )
+    return undefined;
+  return typeToIdentityKey(t.result);
 }
 
 /** One re-derivation wave. See `repairProvisionalDependents`, which wraps it
@@ -397,6 +429,7 @@ function repairWave(
         // `_update()` throws for an invalid body, and the `catch` below keeps
         // the previous definition, re-registers it and reports the error.
         if (rebuilt !== undefined && rebuilt !== literal) {
+          const before = pendingResultKey(def);
           const installed = installRebuiltLiteral(ce, def, rebuilt);
           // The rebuilt literal is installed in place, without `updateDef`,
           // so this is the repair event for it. It advances the definition
@@ -432,6 +465,10 @@ function repairWave(
               info.scope,
               installed
             );
+          // Keep the new body and its registrations even when the
+          // callers have nothing new to learn.
+          if (before !== undefined && pendingResultKey(def) === before)
+            continue;
           const installedName = dependentName(def);
           if (installedName !== undefined)
             cascade.push({ name: installedName, def, home: info.scope });

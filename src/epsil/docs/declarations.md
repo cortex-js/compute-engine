@@ -274,8 +274,10 @@ pass `map(c => String(c), kept)` there. Mutable lists lose fixed lengths;
 tuples keep their arity. A dictionary, and a record whose values widen to one type, give a
 dictionary of that type and lose their keys: `let d = {"a": 1}` declares `d`
 as `dictionary<number>`, so `d["b"] = 2` is valid. A record with values of
-several types (`{ok: true, x: 1}`) keeps its fields, and so does a record
-in a list (`let ps = [{w: 2, h: 3}]`). An empty list without an
+several types (`{ok: true, x: 1}`) keeps its keys, and so does a record
+in a list (`let ps = [{w: 2, h: 3}]`); the type of each field is widened
+(`ps` is a `list<record{w: number, h: number}>`, so `ps = [...ps, {w: 0.5,
+h: 1}]` is valid). An empty list without an
 annotation has no known element type, and later writes do not infer one. Annotate it, for example `let xs: list<real> = []`,
 when operations or compilation need that information. So `let s = 0` then
 `s = s + 0.5` is valid, while

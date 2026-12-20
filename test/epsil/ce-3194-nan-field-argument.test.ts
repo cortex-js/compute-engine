@@ -273,17 +273,29 @@ describe('A RECORD FIELD THAT THE CALL CHECKS WHEN IT RUNS', () => {
     ).toBe('h({"a" -> x})');
   });
 
-  test('a host operator does not check the fields, and refuses the record', () => {
+  // A host operator checks the fields before its handler runs (CE-3477), so
+  // the record is admitted as at a user function (CE-3523).
+  test('a host operator checks the fields when the call runs', () => {
     const ce = new ComputeEngine();
+    let calls = 0;
     ce.declare('L', 'list<number>');
     ce.declare('host', {
       signature: '(record{a: integer}) -> integer',
-      evaluate: (ops) => ops[0],
+      evaluate: (ops) => {
+        calls += 1;
+        return ops[0];
+      },
     });
     const call = ce.box([
       'host',
       ['Dictionary', ['Tuple', "'a'", ['At', 'L', 1]]],
     ]);
-    expect(call.isValid).toBe(false);
+    expect(call.isValid).toBe(true);
+    ce.assign('L', ce.box(['List', 1.5]));
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(calls).toBe(0);
+    ce.assign('L', ce.box(['List', 2]));
+    expect(call.evaluate().toString()).toBe('{"a" -> 2}');
+    expect(calls).toBe(1);
   });
 });

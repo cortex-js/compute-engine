@@ -275,10 +275,18 @@ L * U
 // ➔ [[4,3],[2,1]]
 ```
 
-An operation that has no result for its argument stays unevaluated. For
+An operation that has no result for its argument gives an error. For
 example, a singular matrix has no inverse:
 
 ```epsil
 inverse([[1, 2], [2, 4]])
-// ➔ Inverse([[1,2],[2,4]])
+// ➔ Error("singular-matrix", "[[1,2],[2,4]]")
+```
+
+An operation that cannot decide its result stays unevaluated. This matrix
+is singular too, but its radical cells keep the engine from telling:
+
+```epsil
+inverse([[1, sqrt(2)], [sqrt(2), 2]])
+// ➔ Inverse([[1,sqrt(2)],[sqrt(2),2]])
 ```

@@ -745,6 +745,19 @@ export function arrayLowering(
     return type(a).lane === 'array' ? a : undefined;
   };
 
+  /** The cell of the target `At(x, i)` of the store `e`, of an array `x`:
+   *  its base and its index evaluated, as the interpreter evaluates them
+   *  before the value, and the store of a value in it, whose value is the
+   *  value given; `undefined` when `x` is not an array. A parallel
+   *  assignment evaluates the place of each target before any value. */
+  const place = (e: Fn, target: Expression): ((v: V) => V) | undefined => {
+    const a = base(target);
+    if (a === undefined) return undefined;
+    readOnly(e, 'a store to a cell of an array');
+    const i = index(e, (target as Fn).ops.at(-1)!);
+    return (v) => put(e, a, i, v);
+  };
+
   /** On GLSL, the decline of the name `name`, whose value is an array. */
   const heldValue = (e: Expression, name: string): void =>
     readOnly(
@@ -960,14 +973,9 @@ export function arrayLowering(
     /** `Assign(At(x, i), v)` of an array `x`: the store, its operands
      *  evaluated in the order of the interpreter (the base, the index, the
      *  value); `undefined` when `x` is not an array. */
-    store: (e: Fn): V | undefined => {
-      const target = e.ops[0];
-      const a = base(target);
-      if (a === undefined) return undefined;
-      readOnly(e, 'a store to a cell of an array');
-      const i = index(e, (target as Fn).ops.at(-1)!);
-      return put(e, a, i, cx.value(e.ops[1])!);
-    },
+    store: (e: Fn): V | undefined => place(e, e.ops[0])?.(cx.value(e.ops[1])!),
+
+    place,
 
     /** `AddTo(At(x, i), d)` of an array `x`: the base and the index, then
      *  the cell read, `d`, and the store of the sum, as the interpreter;

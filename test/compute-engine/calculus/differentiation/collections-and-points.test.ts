@@ -1,6 +1,6 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 
-describe("Named points", () => {
+describe('Named points', () => {
   /**
    * The derivative of a symbol that holds a point is the zero point, not the
    * scalar `0`, because `Add` of a point and a number is a type error. With
@@ -21,7 +21,6 @@ describe("Named points", () => {
    * offsets a curve along its normal with `d/du S(u).y`, and pieces of the
    * curve add the named points `p_1` and `p_2`.
    */
-
 
   const ce = new ComputeEngine();
   ce.declare('p', {
@@ -118,7 +117,10 @@ describe("Named points", () => {
       expect(d(['D', 'V', 'u'])).toEqual(0);
       expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toBe('V');
       expect(d(['D', ['Multiply', 'u', ['Evaluate', 'V']], 'u'])).toEqual([
-        'List', 1, 2, 3,
+        'List',
+        1,
+        2,
+        3,
       ]);
       // A declared length over the size limit of a differentiation: no zero
       // list is built.
@@ -133,7 +135,9 @@ describe("Named points", () => {
       );
       // Every factor is constant: the result is the zero point.
       expect(d(['D', ['Multiply', 2, ['Evaluate', 'p']], 'u'])).toEqual([
-        'Tuple', 0, 0,
+        'Tuple',
+        0,
+        0,
       ]);
     });
 
@@ -179,7 +183,7 @@ describe("Named points", () => {
   });
 });
 
-describe("Joined lists", () => {
+describe('Joined lists', () => {
   /**
    * The derivative of a `ListJoin` (the canonical form of a list literal with
    * a spread, and the form of a Desmos `join`) is the `ListJoin` of the
@@ -197,7 +201,6 @@ describe("Joined lists", () => {
    * is `join(piece_1, …, piece_25)`, offset along its normal with
    * `d/du S(u).y`.
    */
-
 
   const ce = new ComputeEngine();
 
@@ -230,12 +233,7 @@ describe("Joined lists", () => {
 
     test('a coordinate of a join with a Block whose value is a list', () => {
       expect(d(['D', ['PointY', ['ListJoin', ['List', a], W]], 'u'])).toEqual(
-        d([
-          'List',
-          ['Multiply', 2, 'u'],
-          2,
-          ['Multiply', 3, ['Power', 'u', 2]],
-        ])
+        d(['List', ['Multiply', 2, 'u'], 2, ['Multiply', 3, ['Power', 'u', 2]]])
       );
     });
 
@@ -293,7 +291,7 @@ describe("Joined lists", () => {
   });
 });
 
-describe("Per-element differentiation budgets", () => {
+describe('Per-element differentiation budgets', () => {
   /**
    * The size limit of the differentiator (`MAX_DERIVATIVE_NODES`,
    * symbolic/derivative.ts) applies to each element of a list. The derivative
@@ -308,7 +306,6 @@ describe("Per-element differentiation budgets", () => {
    * Corpus: the "Sorry" text of the Desmos document `art/2ki2hjsouf` (Tycho)
    * is a list of 29 such pieces, offset along its normal.
    */
-
 
   /** A literal list of 31 points, different for each `seed`. */
   function points(seed: number): unknown {
@@ -429,7 +426,9 @@ describe("Per-element differentiation budgets", () => {
         [list, nestedQuotient(6)],
         [nestedQuotient(6), list],
       ]) {
-        const result = ce.box(['D', ['Tuple', ...ops], 'x'] as never).evaluate();
+        const result = ce
+          .box(['D', ['Tuple', ...ops], 'x'] as never)
+          .evaluate();
         expect(result.operator).toBe('D');
       }
     });
@@ -455,5 +454,188 @@ describe("Per-element differentiation budgets", () => {
         ['List', 1, ['Multiply', 3, ['Power', 'x', 2]]],
       ]);
     });
+  });
+});
+
+describe('A variable passed to a broadcastable parameter (CE-3526)', () => {
+  /**
+   * The variable that `D` binds takes its type from its uses: passed to a
+   * function with a `broadcastable<number>` parameter, it is
+   * `broadcastable<number>`, so a call that reads it could be a call on a
+   * list. A derivative is taken with respect to a number, so it has the
+   * value that it has when the parameter is `real`.
+   *
+   * Corpus: the "Sorry" text of the Desmos document `art/2ki2hjsouf`
+   * (Tycho). Its rows are `R_3((S(u).x + … d/du S(u).y, …)[r], …) + T`, a
+   * list of 29 points. When Tycho states `broadcastable<number>` for the
+   * parameter of `S`, each derivative stayed `D(…)`, the `R_3` call stayed a
+   * `PointList` and the row stayed a sum of two terms.
+   */
+
+  const ce = new ComputeEngine();
+  ce.declare('u', 'real');
+  ce.declare('v', 'real');
+  const define = (name: string, signature: string, body: unknown) => {
+    ce.declare(name, signature);
+    ce.assign(name, ce.box(['Function', body, 't'] as never));
+  };
+  ce.declare('P', {
+    type: 'list<tuple<real, real>>',
+    value: ce.box([
+      'List',
+      ['Tuple', 0, 1],
+      ['Tuple', 2, 3],
+      ['Tuple', 4, 1],
+      ['Tuple', 6, 0],
+    ]),
+  });
+  define('b', '(t: broadcastable<real>) -> tuple<real, real>', [
+    'Tuple',
+    't',
+    ['Square', 't'],
+  ]);
+  // A curve that joins pieces, as the "Sorry" text does: a piece reads the
+  // list `P` at an index that depends on `t`.
+  const curve = [
+    'ListJoin',
+    [
+      'Add',
+      [
+        'Multiply',
+        ['Subtract', 1, ['Mod', 't', 1]],
+        ['At', 'P', ['Ceil', 't']],
+      ],
+      ['Multiply', ['Mod', 't', 1], ['At', 'P', ['Add', ['Ceil', 't'], 1]]],
+    ],
+    ['List', ['Tuple', ['Multiply', 2, 't'], 1]],
+    ['b', 't'],
+  ];
+  define(
+    'S',
+    '(t: broadcastable<number>) -> list<tuple<number, number>>',
+    curve
+  );
+  define('S_r', '(t: real) -> list<tuple<number, number>>', curve);
+  ce.declare('R', {
+    type: '(p: broadcastable<tuple<real, real, real>>, a: broadcastable<number>) -> tuple<number, number, number>',
+  });
+  ce.assign(
+    'R',
+    ce.box([
+      'Function',
+      [
+        'PointList',
+        [
+          'Subtract',
+          ['Multiply', ['PointX', 'p'], ['Cos', 'a']],
+          ['Multiply', ['PointY', 'p'], ['Sin', 'a']],
+        ],
+        [
+          'Add',
+          ['Multiply', ['PointX', 'p'], ['Sin', 'a']],
+          ['Multiply', ['PointY', 'p'], ['Cos', 'a']],
+        ],
+        ['PointZ', 'p'],
+      ],
+      'p',
+      'a',
+    ] as never)
+  );
+  /** The row of the corpus, with the curve `s`. */
+  const row = (s: string) => [
+    'Add',
+    [
+      'R',
+      [
+        'At',
+        [
+          'PointList',
+          [
+            'Add',
+            ['PointX', [s, 'u']],
+            ['Multiply', 'v', ['D', ['PointY', [s, 'u']], 'u']],
+          ],
+          ['PointY', [s, 'u']],
+          0.4,
+        ],
+        ['Range', 1, 3],
+      ],
+      0.5,
+    ],
+    ['Tuple', 5, 6, 4],
+  ];
+  const at = (json: unknown, u: number, v = 0.5) =>
+    ce
+      .box(json as never)
+      .evaluate()
+      .subs({ u: ce.number(u), v: ce.number(v) })
+      .N().json;
+
+  test('the row of the corpus is a list of points', () => {
+    const value = ce.box(row('S') as never).evaluate();
+    expect(value.operator).toBe('List');
+    expect(value.nops).toBe(3);
+    expect(value.type.toString()).toBe('list<tuple<real, real, real>^3>');
+    // The same value as with a parameter of type `real`.
+    for (const u of [0.3, 2.7])
+      expect(at(row('S'), u)).toEqual(at(row('S_r'), u));
+  });
+
+  test('the derivative of a coordinate of the curve', () => {
+    const json = ['D', ['PointY', ['S', 'u']], 'u'];
+    expect(ce.box(json as never).evaluate().operator).toBe('List');
+    // At u = 0.3 the first piece goes from (0, 1) to (2, 3).
+    expect(at(json, 0.3)).toEqual(['List', 2, 0, 0.6]);
+  });
+
+  test('a function of a point', () => {
+    define('f', '(t: broadcastable<real>) -> any', [
+      'Tuple',
+      ['Square', 't'],
+      ['Multiply', 2, 't'],
+    ]);
+    define('g', '(t: broadcastable<real>) -> any', [
+      'List',
+      ['Tuple', ['Square', 't'], ['Multiply', 2, 't']],
+      ['Tuple', ['Multiply', 3, 't'], 1],
+    ]);
+    const d = (json: unknown) => ce.box(json as never).evaluate().json;
+    expect(d(['D', ['PointY', ['f', 'u']], 'u'])).toEqual(2);
+    expect(d(['D', ['PointY', ['g', 'u']], 'u'])).toEqual(['List', 2, 0]);
+  });
+
+  test('a variable declared broadcastable is written back', () => {
+    ce.declare('w', 'broadcastable<real>');
+    expect(
+      ce.box(['D', ['Power', 'w', 3], 'w'] as never).evaluate().json
+    ).toEqual(['Multiply', 3, ['Power', 'w', 2]]);
+    // The stand-in of `w` does not take the name of another variable.
+    ce.declare('w_1', 'real');
+    expect(
+      ce.box(['D', ['Power', 'w', 3], 'w', 'w_1'] as never).evaluate().json
+    ).toEqual(0);
+  });
+
+  test('the stand-in does not take the name of a global of a called body', () => {
+    ce.declare('u_1', 'real');
+    ce.declare('u_scalar', 'real');
+    define('k', '(t: broadcastable<real>) -> real', [
+      'Add',
+      't',
+      'u_1',
+      'u_scalar',
+    ]);
+    expect(ce.box(['D', ['k', 'u'], 'u'] as never).evaluate().json).toEqual(1);
+  });
+
+  test('a derivative left unevaluated keeps the variable', () => {
+    define('h', '(t: broadcastable<real>) -> real', ['Square', 't']);
+    // `D(Mod(u, 2, 1), u)` stays unevaluated, with respect to `u`: a
+    // derivative with respect to the stand-in of `u` would be `0`.
+    expect(
+      ce
+        .box(['D', ['Add', ['h', 'u'], ['Mod', 'u', 2, 1]], 'u'] as never)
+        .evaluate().json
+    ).toEqual(['Add', ['Multiply', 2, 'u'], ['D', ['Mod', 'u', 2, 1], 'u']]);
   });
 });

@@ -62,6 +62,9 @@ import { jacobiSymbol } from '../numerics/factoring-arithmetic.js';
 import { modularInverse } from '../numerics/numeric-bigint.js';
 import { bigPrimeFactors, isPrimeBigint } from '../numerics/primes.js';
 import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
+import { numberToString } from '../numerics/strings.js';
+import { MAX_MATRIX_POWER_EXPONENT } from '../numerics/value-scaled-caps.js';
+import { TEXT_HELPERS } from './text-runtime.js';
 
 /**
  * Thrown by a bigint helper at a pole. `value` is the `number` that the
@@ -122,6 +125,12 @@ export function bfloorDiv(a: bigint, b: bigint): bigint {
   if (b === 0n) divisionByZero(a);
   const q = a / b;
   return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
+}
+
+/** The absent value of a number (`If(c, n)` at a false `c`, `Max` of an
+ *  empty list, a `Find` with no match): the interpreter's `NaN`, a pole. */
+export function babsent(): never {
+  throw new NonFiniteValue(NaN);
 }
 
 /** `a / b` where the code requires an integer: a quotient that is not an
@@ -354,10 +363,20 @@ function product(lo: bigint, hi: bigint, step: bigint): bigint {
   return product(lo, mid - step, step) * product(mid, hi, step);
 }
 
+/** `0!` to `25!`, which `bfactorial` reads with no product (the factorial
+ * of a digit, `Sum(Map(Factorial, IntegerDigits(n)))`, is the common
+ * call). */
+const FACTORIALS: readonly bigint[] = (() => {
+  const table = [1n];
+  for (let k = 1n; k <= 25n; k++) table.push(table[table.length - 1] * k);
+  return table;
+})();
+
 /** `n!`. A negative `n` is a pole carrying `Infinity` (the interpreter
  * gives `~oo`). */
 export function bfactorial(n: bigint): bigint {
   if (n < 0n) throw new NonFiniteValue(Infinity);
+  if (n < 26n) return FACTORIALS[Number(n)];
   const digits = estimatedFactorialDigits(Number(n));
   if (!(digits <= MAX_EXACT_DIGITS))
     throw sizeLimitError(`Factorial(${String(n)})`, digits);
@@ -457,9 +476,29 @@ export function bwix(n: bigint, i: bigint): bigint {
   throw new Error(`out-of-range: the index ${i} of a list of ${n} elements`);
 }
 
+/** The value of the key `k` of the dictionary `d` (an object of its
+ *  keys), of integer values: a key that `d` does not own has no value, the
+ *  interpreter's `NaN`, a pole. `lookup.integer` of the double mode
+ *  (`_lookup` of `print-js.ts`) gives NaN there. */
+export function blookup(
+  d: Readonly<Record<string, bigint>>,
+  k: unknown
+): bigint {
+  if (typeof k === 'string' && Object.hasOwn(d, k)) return d[k];
+  throw new NonFiniteValue(NaN);
+}
+
 /** `Sort(list)` of integers: a sorted copy, ascending. */
 export function bsort(list: ReadonlyArray<bigint>): bigint[] {
   return [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** `Ordering(list)` of integers: the indices from 1 of the elements in
+ *  ascending order, stable (`_ordering` of `print-js.ts`). */
+export function bordering(list: ReadonlyArray<bigint>): bigint[] {
+  return Array.from(list, (_, i) => i)
+    .sort((i, j) => (list[i] < list[j] ? -1 : list[i] > list[j] ? 1 : 0))
+    .map((i) => BigInt(i + 1));
 }
 
 /** The element count of the range `lo..hi` by `step`: `0` for a zero step
@@ -470,6 +509,114 @@ export function brangeCount(lo: bigint, hi: bigint, step: bigint): bigint {
   if (step === 0n) return 0n;
   const q = bfloorDiv(hi - lo, step);
   return q < 0n ? 0n : q + 1n;
+}
+
+// ---------------------------------------------------------------------------
+// Matrices
+// ---------------------------------------------------------------------------
+
+/**
+ * `Determinant` of the square matrix of the order `order` whose entries,
+ * row by row, are `cells`: the fraction-free elimination of Bareiss, in
+ * which each division is exact, so that every intermediate value is an
+ * integer (a minor of the matrix). A zero pivot is exchanged with the first
+ * row below it whose entry in that column is not zero, which changes the
+ * sign; a column with no such entry makes the matrix singular, 0. The
+ * order 0 gives 1, the empty product.
+ */
+export function bdet(cells: ReadonlyArray<bigint>, order: bigint): bigint {
+  const n = Number(order);
+  const a = Array.from({ length: n }, (_, i) => cells.slice(i * n, i * n + n));
+  let sign = 1n;
+  let previous = 1n;
+  for (let k = 0; k < n - 1; k++) {
+    if (a[k][k] === 0n) {
+      let p = k + 1;
+      while (p < n && a[p][k] === 0n) p++;
+      if (p === n) return 0n;
+      [a[k], a[p]] = [a[p], a[k]];
+      sign = -sign;
+    }
+    const pivot = a[k][k];
+    for (let i = k + 1; i < n; i++) {
+      const row = a[i];
+      for (let j = k + 1; j < n; j++)
+        row[j] = (row[j] * pivot - row[k] * a[k][j]) / previous;
+    }
+    previous = pivot;
+  }
+  return n === 0 ? 1n : sign * a[n - 1][n - 1];
+}
+
+/** The product of the square matrices `a` and `b`, each entry the sum of
+ *  the products in the order of the inner index. */
+function squareProduct(
+  a: ReadonlyArray<ReadonlyArray<bigint>>,
+  b: ReadonlyArray<ReadonlyArray<bigint>>
+): bigint[][] {
+  const n = a.length;
+  return a.map((row) =>
+    Array.from({ length: n }, (_, j) => {
+      let s = 0n;
+      for (let k = 0; k < n; k++) s += row[k] * b[k][j];
+      return s;
+    })
+  );
+}
+
+/**
+ * `MatrixPower(m, p)` of the square matrix `m` by an integer `p ≥ 0`, as
+ * the interpreter computes it: the identity for 0, else the power by
+ * squaring, with exact products. A matrix that is not square throws a
+ * `RangeError`, the interpreter's `expected-square-matrix`. An exponent past
+ * `MAX_MATRIX_POWER_EXPONENT`, where the interpreter keeps the power
+ * unevaluated, is the pole `NaN`. A negative exponent throws a `RangeError`:
+ * the interpreter's value is the inverse of the power, whose entries are
+ * rationals unless the determinant is `±1`, and the mode computes no
+ * inverse. A power with an entry above `MAX_EXACT_DIGITS` decimal digits
+ * (also one of the squares that the computation makes) throws a
+ * `RangeError`.
+ */
+export function bmatrixPower(
+  m: ReadonlyArray<ReadonlyArray<bigint>>,
+  p: bigint
+): bigint[][] {
+  const n = m.length;
+  const name = `MatrixPower(m, ${String(p)}) of a matrix of order ${n}`;
+  if (m.some((row) => row.length !== n))
+    throw new RangeError(
+      `expected-square-matrix: a matrix of ${n} rows and ${m[0].length} columns`
+    );
+  const cap = BigInt(MAX_MATRIX_POWER_EXPONENT);
+  if (p > cap || p < -cap) throw new NonFiniteValue(NaN);
+  if (p < 0n)
+    throw new RangeError(
+      `${name}: a negative exponent gives the inverse of a power, which the bigint mode does not compute`
+    );
+  const checked = (x: bigint[][]): bigint[][] => {
+    let bits = 0;
+    for (const row of x)
+      for (const c of row) bits = Math.max(bits, bitLength(c));
+    const digits = bits * Math.LOG10E * Math.LN2;
+    if (!(digits <= MAX_EXACT_DIGITS)) throw sizeLimitError(name, digits);
+    return x;
+  };
+  let result: bigint[][] | undefined;
+  let base: ReadonlyArray<ReadonlyArray<bigint>> = m;
+  for (let e = p; e > 0n; e >>= 1n) {
+    if ((e & 1n) === 1n)
+      result =
+        result === undefined
+          ? base.map((row) => row.slice())
+          : checked(squareProduct(result, base));
+    if (e > 1n) base = checked(squareProduct(base, base));
+  }
+  return (
+    result ??
+    Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => (i === j ? 1n : 0n))
+    )
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -572,9 +719,99 @@ export function bfromDigits(digits: readonly bigint[], base: bigint): bigint {
   return digits.reduce((sum, d) => sum * base + d, 0n);
 }
 
+// ---------------------------------------------------------------------------
+// Text: the integers that a text operator prints or reads
+// ---------------------------------------------------------------------------
+
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** `String(n)` of an integer: the interpreter's text of it, which
+ *  `numberToString()` of `numerics/strings.ts` writes from the form in which
+ *  the engine holds the integer, a machine number in the safe range and a
+ *  `bigint` beyond it (`ExactNumericValue`). So an integer beyond the safe
+ *  range with more than five trailing zeros has an exponent: `10^30` is
+ *  `"1e+30"`, `1000003·10^15` is `"1000003e+15"`, and `10^15` is
+ *  `"1000000000000000"`. */
+export function bstr(n: bigint): string {
+  return numberToString(n >= -MAX_SAFE && n <= MAX_SAFE ? Number(n) : n);
+}
+
+/** The base of `IntegerString` and `NumberFrom`: an integer from 2 to 36,
+ *  else the error value of the interpreter (a throw). */
+function textBase(head: string, base: bigint): number {
+  if (base < 2n || base > 36n)
+    throw new RangeError(`\`${head}\`: a base from 2 to 36`);
+  return Number(base);
+}
+
+/** `IntegerString(n, base)`: the digits of `n` in `base`, with its sign,
+ *  every digit written (`toString()` of a `bigint`, as the interpreter). */
+export function bintstr(n: bigint, base: bigint): string {
+  return n.toString(textBase('IntegerString', base));
+}
+
+/** `IntegerString(n, base, length)`: the digits of `|n|`, padded on the left
+ *  with zeros or cut to the last `length`. A length that is not from 0 to
+ *  1,000,000, for which the interpreter leaves the call unevaluated,
+ *  throws. */
+export function bintstrw(n: bigint, base: bigint, length: bigint): string {
+  if (length < 0n || length > 1_000_000n)
+    throw new RangeError('`IntegerString`: a length from 0 to 1,000,000');
+  const digits = bintstr(abs(n), base);
+  const k = Number(length);
+  return digits.length >= k
+    ? digits.slice(digits.length - k)
+    : digits.padStart(k, '0');
+}
+
+/**
+ * `NumberFrom(s)` where the code needs an integer: the exact integer of an
+ * integer numeral, as the interpreter reads it (`bigint()` of
+ * `numerics/bigint.ts`): an optional sign and decimal digits, then an
+ * optional exponent from 0 to 1,000,000 (`"12e3"` is 12000), with Unicode
+ * White_Space around it. A numeral with a decimal point, a negative
+ * exponent or a larger one, which the interpreter reads as a decimal of its
+ * precision, throws a `RangeError` (no value, never another value); `oo`,
+ * `+oo`, `-oo` are the pole `±Infinity`, and `NaN`, `Indeterminate` the pole
+ * `NaN`. Other text, an error value of the interpreter, throws as
+ * `tnumfrom` does.
+ */
+export function bnumfrom(s: string): bigint {
+  const t = TEXT_HELPERS.trimText(s, undefined, true, true);
+  if (t === 'NaN' || t === 'Indeterminate') throw new NonFiniteValue(NaN);
+  if (t === 'oo' || t === '+oo') throw new NonFiniteValue(Infinity);
+  if (t === '-oo') throw new NonFiniteValue(-Infinity);
+  if (/^[+-]?[0-9]+$/.test(t)) return BigInt(t);
+  const m = /^([+-]?[0-9]+)[eE]([+-]?[0-9]+)$/.exec(t);
+  if (m) {
+    const exponent = Number.parseInt(m[2], 10);
+    if (exponent >= 0 && exponent <= 1_000_000)
+      return BigInt(m[1] + '0'.repeat(exponent));
+  }
+  TEXT_HELPERS.tnumfrom(s);
+  throw new RangeError(
+    `\`NumberFrom\`: "${s}" is not an integer numeral (the bigint mode)`
+  );
+}
+
+/** `NumberFrom(s, base)` of a base from 2 to 36: the exact integer of the
+ *  numeral `s` of that base, with an optional sign, as the interpreter
+ *  reads it. Other text and another base throw, as `tnumfromb` does. */
+export function bnumfromb(s: string, base: bigint): bigint {
+  const b = textBase('NumberFrom', base);
+  const t = TEXT_HELPERS.trimText(s, undefined, true, true);
+  TEXT_HELPERS.tnumfromb(s, b);
+  const digits = /^[+-]/.test(t) ? t.slice(1) : t;
+  let magnitude = 0n;
+  for (const c of digits)
+    magnitude = magnitude * base + BigInt(Number.parseInt(c, 36));
+  return t.startsWith('-') ? -magnitude : magnitude;
+}
+
 /** The helpers of the mode, as they are added to `_SYS`. */
 export const BIGINT_HELPERS = {
   NonFiniteValue,
+  babsent,
   bfloorDiv,
   bexactDiv,
   bfloorMod,
@@ -604,8 +841,77 @@ export const BIGINT_HELPERS = {
   bint: INTEGER_FUNCTIONS,
   blist: INTEGER_LISTS,
   bfromDigits,
+  bstr,
+  bintstr,
+  bintstrw,
+  bnumfrom,
+  bnumfromb,
   bat,
+  blookup,
   bsort,
+  bordering,
   bwix,
   brangeCount,
+  bdet,
+  bmatrixPower,
+};
+
+/**
+ * Where each helper of `BIGINT_HELPERS` can throw, which gives the effect of
+ * an operation of the mode that calls it (`bigintRows()` of `print-js.ts`):
+ * - `false`: never below the engine's BigInt size limit (V8: about 2^30
+ *   bits; past it every operation throws a `RangeError`), and it ends in a
+ *   time polynomial in the size of its operands;
+ * - a number `k`: only where its operand `k` (from 0) is `0n`, the pole of a
+ *   division by zero;
+ * - `true`: at a pole, past the size limit, for a value that is not an
+ *   integer, or for an index out of range; and the functions of `bint` and
+ *   `blist`, which can also run for a very long time (a factorization).
+ */
+export const HELPER_FAILURES: Readonly<
+  Record<Exclude<keyof typeof BIGINT_HELPERS, 'NonFiniteValue'>, boolean | number>
+> = {
+  bfloorDiv: 1,
+  bexactDiv: true,
+  babsent: true,
+  bfloorMod: 1,
+  bremainder: 1,
+  bpow: true,
+  bshiftLeft: true,
+  bshiftRight: true,
+  bbitGet: true,
+  bbitLength: false,
+  brotateLeft: true,
+  brotateRight: true,
+  babs: false,
+  bsign: false,
+  bmin: false,
+  bmax: false,
+  bgcd: false,
+  blcm: false,
+  bfactorial: true,
+  bbinomial: true,
+  bfibonacci: true,
+  bisPrime: false,
+  bisComposite: false,
+  bisSquare: false,
+  bisTriangular: false,
+  bdivides: false,
+  bcongruent: 2,
+  bint: true,
+  blist: true,
+  bfromDigits: false,
+  bstr: false,
+  bintstr: true,
+  bintstrw: true,
+  bnumfrom: true,
+  bnumfromb: true,
+  bat: true,
+  blookup: true,
+  bsort: false,
+  bordering: false,
+  bwix: true,
+  brangeCount: false,
+  bdet: false,
+  bmatrixPower: true,
 };

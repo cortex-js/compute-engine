@@ -74,7 +74,7 @@ import { nonNegativeSign } from '../boxed-expression/sgn.js';
 import { EXTENDED_REAL_TYPE } from '../../common/type/primitive.js';
 import { parseType } from '../../common/type/parse.js';
 import { isTuple, isTupleShapedType } from '../collection-utils.js';
-import { shadowsLibraryName } from '../library-shadowing.js';
+import { libraryFunction, shadowsLibraryName } from '../library-shadowing.js';
 // Every `type` handler in this file is on the `'types'` (operand-descriptor)
 // shape, so the helpers all come from the descriptor-shape module. The
 // `OnTypes` suffixes are kept while the expression-shape module still
@@ -997,16 +997,19 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       derivative: (ops, { engine: ce, argument }) => {
         if (ops.length !== 2) return undefined;
         const [y, x] = ops;
-        const r2 = ce.function('Add', [
-          ce.function('Power', [x, ce.number(2)]),
-          ce.function('Power', [y, ce.number(2)]),
+        // `libraryFunction()`: a call that the derivative builds is a call
+        // of the library operator, also after a program defines its own
+        // `Add` (CE-3599).
+        const r2 = libraryFunction(ce, 'Add', [
+          libraryFunction(ce, 'Power', [x, ce.number(2)]),
+          libraryFunction(ce, 'Power', [y, ce.number(2)]),
         ]);
-        const partial = ce.function('Divide', [
-          argument === 0 ? x : ce.function('Negate', [y]),
+        const partial = libraryFunction(ce, 'Divide', [
+          argument === 0 ? x : libraryFunction(ce, 'Negate', [y]),
           r2,
         ]);
         if (ce.angularUnit === 'rad') return partial;
-        return ce.function('Divide', [partial, angularChainFactor(ce)]);
+        return libraryFunction(ce, 'Divide', [partial, angularChainFactor(ce)]);
       },
       evaluate: guardDigitsN(([y, x], { engine: ce, numericApproximation }) => {
         // NaN in → NaN out, in BOTH the evaluate and the N() paths. A NaN

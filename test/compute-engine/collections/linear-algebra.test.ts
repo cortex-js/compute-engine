@@ -1610,12 +1610,90 @@ describe('LinearSolve', () => {
     expect(ce.expr(['LinearSolve', A, b]).N().toString()).toEqual('[0.4,0.2]');
   });
 
-  it('stays inert for a singular system', () => {
+  // CE-3553: a singular matrix of real numbers gives an error, with
+  // `evaluate()` and with `N()`, for a vector and for a matrix right side.
+  it('errors on a singular system', () => {
     const A: Expression = ['List', ['List', 1, 2], ['List', 2, 4]];
     const b: Expression = ['List', 1, 1];
+    const B: Expression = ['List', ['List', 1, 0], ['List', 0, 1]];
+    const error = 'Error("singular-matrix", "[[1,2],[2,4]]")';
     expect(ce.expr(['LinearSolve', A, b]).evaluate().toString()).toEqual(
-      'LinearSolve([[1,2],[2,4]], [1,1])'
+      error
     );
+    expect(ce.expr(['LinearSolve', A, b]).N().toString()).toEqual(error);
+    expect(ce.expr(['LinearSolve', A, B]).evaluate().toString()).toEqual(
+      error
+    );
+  });
+
+  it('Inverse and a negative power of a singular matrix are an error', () => {
+    const A: Expression = ['List', ['List', 1, 2], ['List', 2, 4]];
+    const error = 'Error("singular-matrix", "[[1,2],[2,4]]")';
+    for (const e of [
+      ['Inverse', A],
+      ['Power', A, -1],
+      ['MatrixPower', A, -2],
+    ] as Expression[]) {
+      expect(ce.expr(e).evaluate().toString()).toEqual(error);
+      expect(ce.expr(e).N().toString()).toEqual(error);
+    }
+    // A matrix of floats that is singular as written.
+    expect(
+      ce
+        .expr(['Inverse', ['List', ['List', 1.5, 3], ['List', 1, 2]]])
+        .evaluate()
+        .toString()
+    ).toEqual('Error("singular-matrix", "[[1.5,3],[1,2]]")');
+    // A negative half-integer power names the operand, not its square root.
+    const D: Expression = ['List', ['List', 4, 0], ['List', 0, 0]];
+    for (const e of [
+      ce.expr(['MatrixPower', D, ['Rational', -1, 2]]).evaluate(),
+      ce.expr(['MatrixPower', D, ['Rational', -1, 2]]).N(),
+    ])
+      expect(e.toString()).toEqual(
+        'Error("singular-matrix", "[[4,0],[0,0]]")'
+      );
+    // Under `N()` the error names the exact matrix that was tested, not the
+    // rounded operand, which is regular as written.
+    const T: Expression = [
+      'List',
+      ['List', ['Rational', 1, 3], ['Rational', 2, 3]],
+      ['List', 1, 2],
+    ];
+    expect(ce.expr(['Inverse', T]).N().toString()).toEqual(
+      'Error("singular-matrix", "[[1/3,2/3],[1,2]]")'
+    );
+  });
+
+  // A singular matrix with a radical cell is not decided: the call stays
+  // unevaluated.
+  it('stays inert for a singular system with a radical cell', () => {
+    const A: Expression = [
+      'List',
+      ['List', 1, ['Sqrt', 2]],
+      ['List', ['Sqrt', 2], 2],
+    ];
+    expect(
+      ce.expr(['LinearSolve', A, ['List', 1, 1]]).evaluate().operator
+    ).toEqual('LinearSolve');
+  });
+
+  // Under `N()` the operand is rounded before the handler sees it: a regular
+  // matrix that rounds to a singular one is not reported as singular.
+  it('a regular matrix that rounds to a singular one is not an error', () => {
+    const A: Expression = [
+      'List',
+      ['List', 1, 1],
+      ['List', 1, ['Add', 1, ['Power', 10, -30]]],
+    ];
+    const b: Expression = ['List', 1, 1];
+    for (const op of ['LinearSolve', 'Inverse'] as const) {
+      const e = ce.expr(op === 'Inverse' ? [op, A] : [op, A, b]).N();
+      expect(JSON.stringify(e.json)).not.toContain('singular-matrix');
+    }
+    expect(
+      JSON.stringify(ce.expr(['MatrixPower', A, -2]).N().json)
+    ).not.toContain('singular-matrix');
   });
 
   it('errors on a non-square coefficient matrix', () => {

@@ -226,18 +226,19 @@ describe('IR bigint: the code counts with numbers', () => {
     expect(code).toMatch(/const v\d+ = v\d+_lo \+ BigInt\(v\d+_i\);/);
   });
   test('constant bounds of at most 1024 passes are a short loop', () => {
-    // The count of a short loop is the index itself.
+    // The count of a short loop is the index itself. A sum of at most 100
+    // passes is written out, with no loop.
     const read = compiled([
       'Sum',
       ['Multiply', 'k', 'n'],
-      ['Limits', 'k', 1, 10],
+      ['Limits', 'k', 1, 200],
     ]).code;
-    expect(read).toMatch(/for \(let (v\d+_i) = 1; \1 < 11; \1\+\+\) \{/);
+    expect(read).toMatch(/for \(let (v\d+_i) = 1; \1 < 201; \1\+\+\) \{/);
     expect(read).toMatch(/const v\d+ = BigInt\(v\d+_i\);/);
     expect(read).not.toContain('_lo');
     // A body that does not read the index declares none.
-    const unread = compiled(['Sum', 'n', ['Limits', 'k', 1, 10]]).code;
-    expect(unread).toMatch(/for \(let (v\d+_i) = 1; \1 < 11; \1\+\+\) \{/);
+    const unread = compiled(['Sum', 'n', ['Limits', 'k', 1, 200]]).code;
+    expect(unread).toMatch(/for \(let (v\d+_i) = 1; \1 < 201; \1\+\+\) \{/);
     expect(unread).not.toMatch(/BigInt\(v\d+_i\)/);
   });
 });

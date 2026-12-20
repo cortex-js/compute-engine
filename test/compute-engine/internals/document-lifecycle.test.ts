@@ -2667,6 +2667,158 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
       ).toEqual([expected, expected]);
     });
 
+    test('a call of a row `Hold` that holds no function quotes the caller in every order (CE-3593)', () => {
+      // `Hold = 5` holds no function, so `Hold(V)` calls the library `Hold`,
+      // which quotes `V`: `D` does not read `V`, and its type decides.
+      const rows: Defs = {
+        V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+        D: [[], ['Block', ['Hold', 'V'], double]],
+        Hold: [[], 5],
+      };
+      const orders = [
+        ['V', 'D', 'Hold'],
+        ['V', 'Hold', 'D'],
+        ['D', 'V', 'Hold'],
+        ['D', 'Hold', 'V'],
+        ['Hold', 'V', 'D'],
+        ['Hold', 'D', 'V'],
+      ];
+      const expected = {
+        errors: '[]',
+        value:
+          '["Apply",["Block",["Hold","V"],["Function",["Block",["Multiply",2,"t"]],"t"]],9,3]',
+        references: '[["D",["Hold"]],["Hold",[]],["V",["D"]]]',
+      };
+      for (const order of orders) {
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, rows[name]]))
+        );
+        try {
+          expect({
+            errors: errors(revision),
+            value: value(revision, ['V', 3]),
+            references: JSON.stringify([...revision.rowReferences].sort()),
+          }).toEqual(expected);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a row `Apply` that holds no function is read as a call of the library operator', () => {
+      const expected = { errors: '[]', value: '6' };
+      expect(
+        inBothOrders(
+          {
+            // `Apply` and `Hold` are settled before the walk of `W`.
+            Apply: [[], 5],
+            Hold: [[], 5],
+            W: [[], ['Hold', 'V']],
+            V: [['i'], ['Multiply', 2, 'i']],
+          },
+          ['V', 3]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a qualified call of `Hold` quotes its operand with a row `Apply` that holds no function', () => {
+      // `W` quotes `V`, so `V` and `W` are not an initialization cycle.
+      const rows = (order: string[]) => {
+        const defs: Defs = {
+          Apply: [[], 5],
+          W: [[], ['Apply', ['Module', 'Hold'], 'V']],
+          V: [[], ['Add', ['Length', 'W'], 0]],
+        };
+        return Object.fromEntries(order.map((name) => [name, defs[name]]));
+      };
+      for (const order of [
+        ['Apply', 'W', 'V'],
+        ['Apply', 'V', 'W'],
+        ['V', 'W', 'Apply'],
+      ]) {
+        const revision = prepare(rows(order));
+        try {
+          expect(errors(revision)).toBe('[]');
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call of a parameter named like a row `Hold` that holds no function reads its operands', () => {
+      // In `F(Hold) = Hold(V)`, `Hold` is the parameter, not the library
+      // operator: the call reads `V` when the row `Hold` is settled first.
+      // When it is not, the walk of `F` reads the call as one of the library
+      // `Hold` (CE-3621).
+      for (const order of [
+        ['Hold', 'V', 'F'],
+        ['V', 'Hold', 'F'],
+      ]) {
+        const defs: Defs = {
+          Hold: [[], 5],
+          V: [[], 3],
+          F: [['Hold'], ['Hold', 'V']],
+        };
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, defs[name]]))
+        );
+        try {
+          // A call of a parameter is refused as such (`provisional heads`).
+          expect(revision.rowReferences.get('F')).toContain('V');
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call of a row `Sum` that holds no function binds its index in every order', () => {
+      // The index `k` is not the row `k`, which reads `V`.
+      const rows: Defs = {
+        Sum: [[], 5],
+        V: [[], ['Sum', 'k', ['Limits', 'k', 1, 3]]],
+        k: [[], ['Add', 'V', 0]],
+      };
+      const orders = [
+        ['Sum', 'V', 'k'],
+        ['Sum', 'k', 'V'],
+        ['V', 'Sum', 'k'],
+        ['V', 'k', 'Sum'],
+        ['k', 'Sum', 'V'],
+        ['k', 'V', 'Sum'],
+      ];
+      for (const order of orders) {
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, rows[name]]))
+        );
+        try {
+          expect([errors(revision), value(revision, 'V')]).toEqual(['[]', '6']);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call of a row `Block` that holds no function binds its locals', () => {
+      // The local `z` of the `Block` is not the row `z`, which has an error.
+      const expected = {
+        errors: '[["z",["Error","\'missing\'"]]]',
+        value: '2',
+      };
+      expect(
+        inBothOrders(
+          {
+            Block: [[], 5],
+            G: [
+              ['u'],
+              ['Block', ['Declare', 'z', "'integer'"], ['Assign', 'z', 2], 'z'],
+            ],
+            z: [[], ['Sqrt']],
+          },
+          ['G', 1]
+        )
+      ).toEqual([expected, expected]);
+    });
+
     test('a parameter that shadows a row `D` with an error is not a dependency', () => {
       // A call of a parameter is refused as such, not as a read of `D`.
       const error = `["Error","'V: provisional heads D'"]`;

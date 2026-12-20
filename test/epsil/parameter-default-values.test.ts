@@ -1,6 +1,7 @@
 import { operand, operator } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { checkEpsil } from '../../src/epsil/check-epsil.js';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { canonicalLibraryName } from '../../src/epsil/library-names';
@@ -426,6 +427,93 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
         )
       ).toBe(true);
     }
+  });
+
+  // CE-3511: the type of a `let` with a default that is not a constant. The
+  // program is checked and run, and the error is reported once, at the type.
+  test('a `let` whose function type has a default that is not a constant', () => {
+    for (const [source, display] of [
+      [
+        'let g: (x: number, k: number = zzz) -> number = (x, k) => x\ng(2)',
+        'zzz',
+      ],
+      [
+        'let g: (x: number, k: number = missing) -> number = (x, k) => x\ng(2)',
+        'missing',
+      ],
+      ['let g: (x: number, k: number = zzz) -> number', 'zzz'],
+    ]) {
+      // The range of the type: from `(` to the end of `-> number`.
+      const line = source.split('\n')[0];
+      const end = line.includes(' = (x') ? line.indexOf(' = (x') : line.length;
+      const expected = expect.objectContaining({
+        severity: 'error',
+        code: 'expected-a-literal-default',
+        range: [7, end, 7],
+        message: [
+          'static-type-error',
+          expect.stringContaining(
+            `Symbol \`g\`: the default value ${display} of the parameter \`k\`: ${SYMBOL}`
+          ),
+          expect.any(String),
+          'expected-a-literal-default',
+        ],
+      });
+      expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([
+        expected,
+      ]);
+      const r = executeEpsil(new ComputeEngine(), source);
+      expect(r.diagnostics).toEqual([expected]);
+    }
+  });
+
+  test('a refused `let` type keeps the binding of an earlier program', () => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, 'let g = 42').diagnostics).toEqual([]);
+    const r = executeEpsil(ce, 'let g: (k: number = zzz) -> number');
+    expect(r.diagnostics.map((d) => d.code)).toEqual([
+      'expected-a-literal-default',
+    ]);
+    expect(executeEpsil(ce, 'g').value?.json).toBe(42);
+  });
+
+  test('a refused `let` type in a function body is reported once', () => {
+    const r = run(
+      'function f() { let g: (x: number, k: number = zzz) -> number = (x, k) => x\ng(2) }\nf()'
+    );
+    expect(r.diagnostics.map((d) => d[d.length - 1])).toEqual([
+      'expected-a-literal-default',
+    ]);
+  });
+
+  test('a `let` whose function type has a default that does not fit', () => {
+    const r = run(
+      'let g: (x: number, k: number = "a") -> number = (x, k) => x\ng(2)'
+    );
+    expect(r.diagnostics).toEqual([
+      [
+        'static-type-error',
+        expect.stringContaining(
+          'Symbol `g`: the default value "a" of the parameter `k` does not match its type `number`'
+        ),
+        expect.any(String),
+        'expected-a-literal-default',
+      ],
+    ]);
+  });
+
+  // A default in a nested signature is refused at run time. The static check
+  // does not report it (CE-3647).
+  test('a `let` whose type has a default in a nested signature', () => {
+    const r = run('let g: list<(x: number, k: number = 2) -> number> = []\n1');
+    expect(r.diagnostics).toEqual([
+      [
+        'runtime-error',
+        'Symbol `g`: a default value is allowed only in a top-level function signature',
+        '',
+        expect.any(String),
+      ],
+    ]);
   });
 
   test('a default that does not fit the parameter type', () => {

@@ -183,9 +183,11 @@ describe('DictionaryFrom declines', () => {
     );
   });
 
-  test('in the bigint mode', () => {
+  // The mode compiles a dictionary of integers (`ir-bigint-records.test.ts`);
+  // a real value declines there, as a real does everywhere in the mode.
+  test('in the bigint mode, of a real value', () => {
     expect(() =>
       program('dictionaryFrom([("a", t)])', 'javascript', 'bigint').compiled()
-    ).toThrow(/DictionaryFrom|records compile on javascript only/);
+    ).toThrow(/a real value/);
   });
 });

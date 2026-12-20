@@ -14908,10 +14908,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     eq: (a: Expression, b: Expression) => {
       // `b` may be an unevaluated set-valued expression (`Intersection(…)`,
       // `Union(…)`, a symbol assigned a set…): decline so `eq()` in
-      // compare.ts can evaluate both sides and re-consult. A value whose
-      // type cannot be a set is definitively unequal.
+      // compare.ts can evaluate both sides and re-consult. A lazy view over
+      // a source declared `collection` (`Filter(d, p)`, typed
+      // `collection<integer>`) is a set when the source holds a set
+      // (`producesSet()`). Another value is definitively unequal.
       if (a.operator !== b.operator)
-        return b.type.matches('set<any>') ? undefined : false;
+        return b.type.matches('set<any>') || producesSet(b) ? undefined : false;
       if (!isFunction(a) || !isFunction(b)) return false;
       // Two sets with different trees are two values only when each element
       // is a number or a string literal. A progression with an ellipsis is
@@ -29013,10 +29015,13 @@ type LiteralSetIndex = {
   numbers: Expression[];
   /** The number literals that are not exact (floats, `NaN`). */
   inexactNumbers: Expression[];
-  /** The elements that are not number literals. Whether one is numeric
-   * with no unknowns (`isClosedNumeric`) depends on the values of its
-   * symbols, which can change after the index is built, so it is decided
-   * at each query. */
+  /** The literal lists (`isLiteralList`), grouped by their length. */
+  lists: Map<number, Expression[]>;
+  /** The elements that are not number literals, strings, characters,
+   * boolean constants or literal lists. Whether one is numeric with no
+   * unknowns (`isClosedNumeric`) depends on the values of its symbols,
+   * which can change after the index is built, so it is decided at each
+   * query. */
   others: Expression[];
   /** True when an element is not a string. */
   hasNonString: boolean;
@@ -29036,15 +29041,9 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * answers as `literalSetContains`, in a time that does not grow with the
  * size of the set for most targets.
  *
- * `literalSetContains` answers `true` when an element is the same value as
- * the target (`isSameValue()`), when it is `isSame` the target and `isEqual`
- * says they are equal (two type values of one text), or when the element
- * and the target are numeric with no unknowns (`isClosedNumeric`) and
- * `isEqual` says they are equal. It answers `undefined` when no element
- * matches and some element is undecided: a pair of numbers, or an `isSame`
- * pair that is not `isSameValue()`, for which `isEqual` is undecided, or a
- * pair outside numbers, text and booleans. It answers `false`
- * otherwise.
+ * `literalSetContains` answers `true` when `literalValuesEqual` says that an
+ * element is equal to the target, `undefined` when no element is and the
+ * answer is undecided for some element, and `false` otherwise.
  *
  * Here, the `isSame` test reads only the elements that have the hash of the
  * target: two `isSame` expressions always have the same hash. The `isEqual`
@@ -29052,7 +29051,11 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * one case: for an exact number literal target, it reads only the inexact
  * number literals and the elements that are not literals. Two exact number
  * literals are compared exactly, without a tolerance, so they are equal
- * only when they are `isSame`, which the hash lookup has already tested.
+ * only when they are `isSame`, which the hash lookup has already tested. A
+ * number target is not compared with a string, a boolean constant or a
+ * list, and a list target is compared only with the lists of its length
+ * and with the elements whose domain is not known (`concreteDomain`), so a
+ * set of `n` lists of one length is still read element by element.
  */
 function indexedLiteralSetContains(
   expr: Expression,
@@ -29067,6 +29070,7 @@ function indexedLiteralSetContains(
       byHash: new Map(),
       numbers: [],
       inexactNumbers: [],
+      lists: new Map(),
       others: [],
       hasNonString: false,
     };
@@ -29077,7 +29081,17 @@ function indexedLiteralSetContains(
       if (isNumber(op)) {
         index.numbers.push(op);
         if (!op.isExact) index.inexactNumbers.push(op);
-      } else index.others.push(op);
+      } else if (isLiteralList(op)) {
+        const lists = index.lists.get(op.nops);
+        if (lists === undefined) index.lists.set(op.nops, [op]);
+        else lists.push(op);
+      } else if (
+        !isString(op) &&
+        !isCharacter(op) &&
+        !isSymbol(op, 'True') &&
+        !isSymbol(op, 'False')
+      )
+        index.others.push(op);
       if (!isString(op)) index.hasNonString = true;
     }
     LITERAL_SET_INDEX.set(expr, index);
@@ -29095,6 +29109,8 @@ function indexedLiteralSetContains(
       if (eq === true) return true;
       if (eq !== false) indeterminate = true;
     }
+    // A string, a boolean constant or a list is not a number: only the
+    // `others` can be equal to the target.
     for (const op of index.others) {
       if (!isClosedNumeric(op)) {
         indeterminate = true;
@@ -29107,9 +29123,22 @@ function indexedLiteralSetContains(
     return indeterminate ? undefined : false;
   }
 
-  // A string target is refuted by a string element that is not `isSame`,
-  // and undecided against any other element. Any other target is undecided
-  // against every element that is not `isSame`.
+  if (isLiteralList(target)) {
+    // A number, a string or a boolean constant is not a list, and two lists
+    // of two lengths differ: only the lists of the length of the target and
+    // the `others` that are not closed numbers can be equal to the target.
+    let indeterminate = false;
+    for (const op of index.lists.get(target.nops) ?? []) {
+      const eq = literalValuesEqual(target, op);
+      if (eq === true) return true;
+      if (eq === undefined) indeterminate = true;
+    }
+    if (index.others.some((op) => !isClosedNumeric(op))) return undefined;
+    return indeterminate ? undefined : false;
+  }
+
+  // A string target is refuted by an element that is not `isSame`, when
+  // every element is a string.
   if (isString(target) && !index.hasNonString) return false;
   // Character/string equality can cross hash buckets.
   if (
@@ -29235,44 +29264,91 @@ async function enumerateSetComprehensionAsync(
 /**
  * Three-valued membership for a literal set: `true` when an element matches,
  * `false` only when every element is definitively different from `target`
- * (concrete values), `undefined` otherwise.
+ * (`literalValuesEqual`), `undefined` otherwise.
  */
 function literalSetContains(
   ops: ReadonlyArray<Expression>,
   target: Expression
 ): boolean | undefined {
   let indeterminate = false;
-  const targetClosed = isClosedNumeric(target);
   for (const op of ops) {
-    if (target.isSame(op)) {
-      if (isSameValue(target, op)) return true;
-      // Two trees of one text whose type values may name two types
-      // (`isSameValue()`): `==` decides them.
-      const eq = target.isEqual(op);
-      if (eq === true) return true;
-      if (eq !== false) indeterminate = true;
-      continue;
-    }
-    if (targetClosed && isClosedNumeric(op)) {
-      // Concrete numbers decide definitively: `ExponentialE` is not `3`
-      const eq = target.isEqual(op);
-      if (eq === true) return true;
-      if (eq !== false) indeterminate = true;
-    } else if (
-      (isString(target) || isCharacter(target)) &&
-      (isString(op) || isCharacter(op))
-    ) {
-      if (target.string === op.string) return true;
-    } else if (
-      (isSymbol(target, 'True') || isSymbol(target, 'False')) &&
-      (isSymbol(op, 'True') || isSymbol(op, 'False'))
-    ) {
-      // The two distinct boolean constants.
-    } else {
-      indeterminate = true;
-    }
+    const eq = literalValuesEqual(target, op);
+    if (eq === true) return true;
+    if (eq === undefined) indeterminate = true;
   }
   return indeterminate ? undefined : false;
+}
+
+/** True when `expr` is a call of the library `List` (`isLibraryOperator`),
+ * not of a user function named `List`. */
+function isLiteralList(
+  expr: Expression
+): expr is Expression & FunctionInterface {
+  return isFunction(expr, 'List') && isLibraryOperator(expr, 'List');
+}
+
+/**
+ * The domain of a concrete value, which `literalValuesEqual` decides by
+ * structure: a numeric expression with no unknowns (`isClosedNumeric`), a
+ * string or a character, one of the boolean constants, or a literal `List`.
+ * A `List` is a list whatever its elements are, so it is a concrete list
+ * even when an element has an unknown. `undefined` for any other expression
+ * (a symbol with no value, a tuple, a lazy list such as `Range`): its value
+ * is not read.
+ */
+function concreteDomain(
+  expr: Expression
+): 'number' | 'string' | 'boolean' | 'list' | undefined {
+  if (isString(expr) || isCharacter(expr)) return 'string';
+  if (isSymbol(expr, 'True') || isSymbol(expr, 'False')) return 'boolean';
+  if (isLiteralList(expr)) return 'list';
+  if (isClosedNumeric(expr)) return 'number';
+  return undefined;
+}
+
+/**
+ * The equality that a literal set uses for its membership: `true` when `a`
+ * and `b` are the same value (`isSameValue()`), or two concrete values that
+ * are equal (two numbers that `isEqual` says are equal, two strings of the
+ * same text, two lists of the same length whose elements are equal in
+ * order); `false` when they are concrete values of two domains
+ * (`concreteDomain`: `"b"` is not `1`, `[3, 4]` is not `3`) or two
+ * concrete values of one domain that differ (two lists of two lengths, or
+ * with a pair of elements that differ); `undefined` otherwise (`x` and `1`).
+ */
+function literalValuesEqual(a: Expression, b: Expression): boolean | undefined {
+  if (a.isSame(b)) {
+    if (isSameValue(a, b)) return true;
+    // Two trees of one text whose type values may name two types
+    // (`isSameValue()`): `==` decides them.
+    return a.isEqual(b);
+  }
+  const domain = concreteDomain(a);
+  if (domain === undefined) return undefined;
+  const other = concreteDomain(b);
+  if (other === undefined) return undefined;
+  if (domain !== other) return false;
+  if (domain === 'number') {
+    // Concrete numbers decide definitively: `ExponentialE` is not `3`
+    return a.isEqual(b);
+  }
+  if (domain === 'string')
+    return (
+      (isString(a) || isCharacter(a)) &&
+      (isString(b) || isCharacter(b)) &&
+      a.string === b.string
+    );
+  // The two distinct boolean constants: `isSame` has tested the same one.
+  if (domain === 'boolean') return false;
+  if (!isLiteralList(a) || !isLiteralList(b)) return undefined;
+  if (a.nops !== b.nops) return false;
+  let result: boolean | undefined = true;
+  for (let i = 0; i < a.nops; i++) {
+    const eq = literalValuesEqual(a.ops[i], b.ops[i]);
+    if (eq === false) return false;
+    if (eq === undefined) result = undefined;
+  }
+  return result;
 }
 
 /** The endpoints of an `Interval` expression as written, without their
@@ -30676,16 +30752,23 @@ export function snapshotListJoin(
   // (above), so the walk of the first operand is the walk of the first
   // elements of the result (`joinedListLiteralType()`).
   const first = ops[0];
-  noteJoinedList(
-    ce,
-    list,
+  const copiedFirst =
     !numericApproximation &&
-      first !== undefined &&
-      isFunction(first, 'List') &&
-      first.isCanonical
+    first !== undefined &&
+    isFunction(first, 'List') &&
+    first.isCanonical
       ? first
-      : undefined
-  );
+      : undefined;
+  noteJoinedList(ce, list, copiedFirst);
+  // The same holds for the answers of `isValid` and `_isValueData()`, when
+  // the operands of the first operand are the elements that were copied.
+  if (
+    copiedFirst !== undefined &&
+    copiedFirst._numericStore === undefined &&
+    hasLibraryListElements(copiedFirst) &&
+    isFunction(list)
+  )
+    list._continueAnswersOf(copiedFirst);
   return list;
 }
 

@@ -1020,7 +1020,8 @@ channels differ by at most 1e-6 as achromatic (the interpreter: 1e-9).
 
 ## The string lane
 
-The lane `string` holds a text, on JavaScript only (CE-1530, phase 1): a
+The lane `string` holds a text, on JavaScript only (CE-1530, phase 1; also in
+the bigint mode, "The `bigint` mode"): a
 JavaScript string, conditioned as the engine boxes a string (NFC, then a lone
 surrogate replaced with U+FFFD). It never widens: a value that is a string on
 one arm and a number on another declines. A string literal is a constant
@@ -1080,8 +1081,8 @@ helper, which throws a `RangeError` that names the operator (such rows are
 operand is text, is never evaluated at compile time (`isTextRow()` makes
 `facts().slice` false; `Equal` of numbers is evaluated): `N()` gives the decimal
 text of a number (`String(1/3)`), the interpreter its exact text. No pass has a
-case of its own for the lane. Declined: a string on GLSL, in the interval mode
-and in the bigint mode; a string of a `vars` name; `String` of another number
+case of its own for the lane. Declined: a string on GLSL and in the interval
+mode; a string of a `vars` name; `String` of another number
 (the interpreter keeps an exact value that is not an integer and writes it as a
 fraction or a radical: `String(t/1000)` is `2/125` at `t = 16`), of a boolean or
 of a list; a function as the replacement of `StringReplace`; a `RegExp` that is
@@ -1469,8 +1470,8 @@ empty build for a field of length zero.
 `mode: 'bigint'` (JavaScript only) computes every integer as a JavaScript
 `bigint`, so a program of integers is exact at any size: `Mod(n, 10)` at
 `n = 2^60 + 1` is `7n`. It is not a lane of the IR. The lowering takes, for each
-row, a signature whose result is an integer, a boolean or an element
-(`signatureOf()`), and the printer is a second `Syntax` (`JS_BIGINT` of
+row, a signature whose result is an integer, a boolean, a string or an
+element (`signatureOf()`), and the printer is a second `Syntax` (`JS_BIGINT` of
 `print-js.ts`) in which an integer literal is `5n` and each operation it spells
 is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `_SYS`): `Add`, `Subtract`, `Negate`, `Multiply`, `Abs` (`babs`), `Mod`
@@ -1491,13 +1492,18 @@ functions of integers (below), `FromDigits` (`bfromDigits`), the comparisons,
 `Unique`, `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith` and
 `ContainsSequence` (their equality has no test of a NaN element: no value of
 the mode is NaN, and `isnan` has no spelling there),
-`Loop`, user functions with integer parameters (declared, as
-`(integer) -> integer`), and a root function literal with integer parameters. A
+`Max`, `Min` and `Mean` of a list, `Find`, `Loop`, a list local that its block
+writes in place or whole ("Lists"), user functions with integer
+parameters (declared, as `(integer) -> integer`, or of no declared type), and a
+root function literal with integer parameters, the operators of the
+string lane (below), records and dictionaries (below), and the matrices of
+integers of a stated size ("Matrices": `matdet.int`, `_SYS.bdet`, and
+`matpow.int`, `_SYS.bmatrixPower`). A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
 a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as
 written, so its helper throws the pole where it is evaluated.
 
-Every value is an integer or a boolean, also a loop index, a list index and a
+Every number is an integer, also a loop index, a list index and a
 length, and the code converts with `Number()` where JavaScript reads a number
 (an element at an index, `$0[Number($1)]`, the length of a build) and with
 `BigInt()` where it gives one (the length of an array, `BigInt(L.length)`). A
@@ -1508,16 +1514,125 @@ the body reads it: the printer then declares it at the top of the body,
 `k_lo + BigInt(k_i)` (`BigInt(k_i)` from 0, and in a short loop of constant
 bounds, which counts from its first index), so it is exact at any size. An
 element read at an index that counts from 0 (`elem`, also in a `map`) reads
-the number, `L[k_i]`, and a loop whose index nothing reads, such as a `while`,
-declares none. The mode runs with the passes `fold`, `hoist`,
-`inline` and `invariants` off, also with `cse: false` or `constantFold: false`:
-a helper throws at a pole (`Mod`, `At`, `Factorial`, `Power`, `Binomial`, and so
-a call), so no operation is evaluated before it is written, `hoist` would move a
-guarded arm out of its guard (`m != 0 ∧ Mod(n, m) = 1` at `m = 0` is `False`),
-and `invariants` an operation out of a loop of no pass; the folds of the rows
-compute with doubles, and the lowering has folded the closed nodes exactly
-already. `cse` reads a value that dominates its use, and `strength` rewrites the
-real `pow` and the exact identities `x * 1` and `x / 1`.
+the number, `L[k_i]`, an `elem` at an integer constant reads that number,
+`L[3]` (`print.ts`), and a loop whose index nothing reads, such as a `while`,
+declares none.
+
+The mode writes out the sums of constant bounds and the short lists as
+JavaScript does ("Lists"; `map(steps, [1, 16, 12])` is three calls, with no
+array), and runs the passes of JavaScript, with the effects of its operations
+(`bigintRows()` of `print-js.ts`).
+An operation whose spelling can throw in the mode is `may-fail` there, where
+the other modes give NaN and the row says `pure`; so no pass evaluates it
+before its guard (`m != 0 ∧ Mod(n, m) = 1` at `m = 0` is `False`), in a loop of
+no pass, or where the program does not. The rule is `bigintFailure()`: a
+spelling can throw when it calls a helper that can throw (`HELPER_FAILURES` of
+`bigint-runtime.ts`), or holds `/`, `%`, `**` or an element read (`[`, which
+gives `undefined` out of range, on which the next operator throws); `+`, `-`,
+`*`, a comparison, a connective and a bit operator cannot throw below the
+engine's BigInt size limit (a known limitation of `COMPILATION-MODEL.md`). A
+helper that throws
+only at a zero divisor (`bfloorMod`, `bfloorDiv`, `bremainder`, `bcongruent`)
+is `pure` where the divisor is a constant other than 0 (`failsAtZero`): the
+body of `Filter(1..n, k → Mod(k, 3) = 0 ∨ Mod(k, 5) = 0)` cannot fail. A
+failure gives a value (a pole, or a `RangeError`), so two failures keep their
+order (the pass option `bigint`), except across a build that `forward` reads at
+its place (below): `invariants` moves an instruction that can
+fail only when no instruction that can fail stays before it in the body
+(`Sum(Mod(k, m) + n!, k = 1..j)` at `m = 0` and `n = −1` is the pole `NaN` of
+the first pass, not the `Infinity` of `n!`), and `cse` merges an operation that
+can fail with an equal visible one, which failed if it would. `filters` counts
+the elements of a filter whose body can fail in a loop at its place
+(`All(2..IntegerSqrt(n), d → Mod(n, d) ≠ 0)` builds no list), and fuses such a
+filter with the loop of a reduction where only pure instructions are between
+them and in that loop. `fold` computes exactly (`bigintFold()`: the spelling
+with the helpers of the mode, never a double), and does not fold an operation
+that would throw; it folds an operation that can fail where its value on the
+constants is one of at most 64 bits (`2^63` of `2^k` written out at `k = 63`,
+not `2^100`, which keeps its call, nor `Mod(7, 0)`, which keeps its pole), and
+computes it only where each operand is at most 256 in magnitude, or of 64 bits
+for a division or a remainder (`cheaply()`): `100000!` keeps its call without
+being computed. The pass `loopReads`, of the mode only, writes an `at` at an
+index that the bounds of its loop, build or filter prove in range as an `elem`:
+the first index is a constant, the last one a constant or a count less 1 (the
+count of `Range(a, b)` of a constant `a` too), and the read adds a constant,
+through a chain of `+` and `−` of constants (`J[k − 1]` of `k` in
+`Range(2, Length(J), 1)`). A range of no step proves nothing: `Range(1, 0)` is
+`[1, 0]`.
+`L[i]` of `for i in 1..length(L)` then reads `L[k_i]`, the number that counts
+the passes, with no `bigint` and no call of `bat`. Another read keeps `bat`: no
+check before the loop is written. `forward` reads a build at its place also
+where its body reads an element of a list at the index of the build, below a
+length at most that of the list (`inRange()`: `atMost()`, also through the
+check of two lengths), as an `elem` there cannot fail: `Sum(L·M)` of two lists
+of run-time lengths builds no list. `forward` also reads at its place a build
+whose body can fail but has no effect (`Sum(Map(k → k^k, 1..n))` builds no
+list: `bpow` is in the loop of the sum), where its one read is an `elem` at
+the index of the one loop, build or filter between them (conditionals aside)
+that counts from 0 to at most the length of the build (`reads()`), and no
+instruction from the build to the read has an effect (`inStep()`). The body
+then runs at a subset of the indices of the build, at each at most once and in
+order, after the instructions of the reader before it. So the code can only
+lose a failure, at an index that the reader does not reach (an exit, a shorter
+count, a condition that is false: the interpreter makes the list and does not
+read that element, and the value is its value), or report another failure
+first (the reader's: both give no value). Every other read keeps the list: an
+`at` (its index can be out of range, where the build runs no body), an `elem`
+at another index or with no loop between, a view read twice, and a read after
+an effect (a write of a list local, which would then run before the failure).
+A list local written in place is never read in the body of a build: its reads
+and writes are effects, and a function literal that reads it declines.
+
+The string lane is the one of JavaScript ("The string lane"), with the same
+rows, regions and helpers, and the lowering of a user function reads a text
+argument and a list of strings as there (`strings` of `functionLowering()`,
+where `javascript` stays false for the kinds that the mode declines). The
+spellings are `TEXT_BIGINT` and `TEXT_REGIONS_BIGINT` of
+`print-js-text.ts`, those of JavaScript except at a boundary with an integer:
+an integer that a helper gives (`text.length`, `text.compare`, `text.cmpu`,
+the indices of `text.ordering`, the code points of `text.scalars`, the count
+of a region) is converted with `BigInt()`, and one that a helper reads (a
+count, a width, an index of `text.elem` or `text.at`) with `Number()`, which
+is exact to 2^53 and beyond it a number out of every range that the helper
+reads, so the helper gives what it gives there (`undefined` for `text.at`, a
+`RangeError` for a count). `text.num` (`String` of an integer, `stringOf()`
+reads every value of the integer lane, which is exact) is `_SYS.bstr`, the
+text of `numberToString()` of `numerics/strings.ts` of the integer as the
+engine holds it (a machine number in the safe range, else a `bigint`, which
+it writes with an exponent past five trailing zeros: `1e+30`).
+`IntegerString` is `_SYS.bintstr` and `_SYS.bintstrw`, every digit of the
+`bigint`. `NumberFrom` has a second signature of an integer result
+(`text.numfrom.int`, `text.numfromb.int`), which only the mode takes
+(`signatureOf()` refuses a real result there): `_SYS.bnumfrom` reads an
+integer numeral exactly (also with an exponent from 0: `"12e3"`), throws a
+`RangeError` for a numeral with a decimal point or a negative exponent (the
+interpreter's decimal), and the pole for `oo` and `NaN`;
+`_SYS.bnumfromb` reads a numeral of a base exactly. A helper of
+`text-runtime.ts` throws in the mode where it throws in the other modes, which
+the effect of its row states: `bigintFailure()` classes it as one that cannot
+fail. A discharge of a string (`text.isundef`, `text.present`) compiles, as on
+JavaScript: the absent string is `undefined`, not a pole.
+
+Records and dictionaries are those of JavaScript ("Records"; `recordsHeld`
+of `lower.ts`, the `records` of `recordLowering()`, where `javascript`
+stays false for an opaque field and a table of rows): an object of the
+fields, a field that holds an integer a `bigint`. The spellings are those of
+JavaScript (`field`, `field.len`, `nothing`, `lookup.string`,
+`span.count`), except `lookup.integer`, `_SYS.blookup`, whose key that the
+dictionary does not own is the pole `NaN` (the double mode gives NaN), and
+`bigintRows()` classes `field` and `field.len` as reads that cannot fail:
+the printer spells them at a constant index of the record's type. `admits()`
+refuses a record whose field, at any depth, is of a lane that the mode does
+not hold (`refusedField()`), so a field declared `real` declines as a real
+does. A list of records sorts by the keys of `By` (`byKeys()` of
+`lower-lists.ts`; `precedes()` is `Less`, no value of the mode is NaN):
+of one key `ordering` (`_SYS.bordering`, the indices from 1 as `bigint`
+values), of several the region `sortby`, whose indices are `bigint` values
+and whose comparison `Array.prototype.sort` reads with `Number()`; a
+comparator of `Sort` is the same region, with no test of NaN. A
+membership stage and a dictionary stage of `Pipe`, a dictionary of pipe
+branches, `Keys`, `DictionaryFrom` and a loop over the keys of a dictionary
+compile as on JavaScript.
 
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
@@ -1533,18 +1648,50 @@ unevaluated, a result too large to compute included, the value is the pole
 range, and the result is the nearest double. `FactorInteger` is the region
 `int.factors`, a list of pairs.
 
+A value of no declared type is an integer. An input whose binding declares no
+type (`readAs()`, `integerRead()` of `lower.ts`, the one place where the type
+of an input, and so its lane, is derived for every reader) is read as
+`integer` when its inferred type is `unknown`, `any` or a number type, and as
+`list<integer>` when it is a list of numbers; the report (`Program.inputs`,
+`freeSymbolTypes`) gives that type. An inferred type of another kind (a
+boolean, a collection of no settled shape) is kept. A parameter of a user function of no stated type
+(`signatureTypes()` of `lower-functions.ts`, `untypedAt`) whose lane is real or
+complex is on the integer lane, and keeps the shape of its argument
+(`point`, `open`); so is a parameter declared a list whose elements have no
+stated type (`xs: list`, `untypedElements()`), whose list of numbers is a list
+of integers, while `list<number>` keeps its lane and declines; an inferred
+union of a parameter, as `collection<any> | value`, is a parameter of no
+stated type, as on JavaScript.
+An inferred scalar result of a real or complex lane is an integer, which a
+recursive call takes and which the body must give, and the first recursive
+call of a function of no result type assumes an integer (`fn.guess`). A
+declared `real`, `number`, `rational` or `complex` keeps its lane, and
+declines.
+
+The absent value of a number, where the interpreter gives `NaN` or `Missing`
+(an `If` with no else and a `Which` with no `True` clause of an integer arm,
+`conditional()`; `Max` and `Min` of an empty list, which fold from the first
+element or a scalar operand, `reduceItems()`; a `Find` with no match), is
+`absent.int` (`_SYS.babsent()`), which throws the pole `NaN`; its effect is
+`may-fail`, so no pass moves it out of its arm. A root tuple of scalars of two
+lanes (an integer and a boolean) is the array of its elements (`rootParts`).
+The index arithmetic of a build over a product of ranges, of a `Chunk`, a
+window and a `FlatMap`, and of a matrix read row by row, is `floordiv.int`
+where the other modes write `Floor(k/c)` (`floorDiv()` of `lower-lists.ts`).
+
 Declined, each with its cause: a real or complex value anywhere (an input that
-is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
+is declared other than a subtype of `integer`, a real literal, `Pi`, a row with no integer
 signature such as `Sqrt` or `Hypot`), so also a rational literal read as a
 value (`1/2`, `If(n > 0, 1/2, n)`), a sum of quotients by constants that is
 not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
-`Sqrt(n)` other than under a rounding;
-`If` with no else of a number and `Which` with no `True` clause (their value
-is `NaN`); `Max` and `Min` of a list (their identity is `±∞`); `Factorial2`
-(`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
+`Sqrt(n)` other than under a rounding; `IsMissing`, `Coalesce` and
+`AssertPresent` of a number, which read an absent value; `Factorial2`
+(`(−5)!!` is `1/3`); `Inverse` of a matrix and `MatrixPower` by a negative
+literal exponent (rational entries unless the determinant is `±1`); a `Sum`
+or a `Product` with an `iterationBudget` (its
 value over the budget is `NaN`); a random frame, a draw and an integral; and
-the option `vars`. A decline of a node off the integer lane has the code
-`'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
+the option `vars`. A decline of a real or a complex
+node has the code `'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
 `'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
 
 A value that might not be an integer compiles with a check at run time, which
@@ -1558,7 +1705,8 @@ value where the interpreter has a rational, never another value):
   `(-1)^j` of an integer `j` is `1 − 2·Mod(j, 2)`.
 - A node that holds a quotient (`hasQuotient()`: a rational literal that is
   not an integer, or a `Divide`, under `Add`, `Subtract`, `Negate`,
-  `Multiply` and `Divide`) is read whole as a numerator over one common
+  `Multiply`, `Divide` and a `Power` by a literal exponent from 2 to 8, the
+  quotient of the powers) is read whole as a numerator over one common
   denominator (`ratio()`), a positive constant or a value known at run time,
   and is one `exactdiv.int` (`bexactDiv`): `n(n + 1)/2`, the canonical
   `Multiply(1/2, n, n + 1)`, is `exactdiv.int(n·(n + 1), 2)`, and
@@ -1573,12 +1721,22 @@ value where the interpreter has a rational, never another value):
   ties of the default `roundingTies`, away from zero; another one declines
   `Round`); of an integer, the integer; of `Sqrt(t)` of an integer `t`, the
   integer square root `s` (`integersqrt`), plus `Boole(s² < t)` for `Ceil`
-  and `Boole(s² + s < t)` for `Round`.
+  and `Boole(s² + s < t)` for `Round`. A value on the integer lane whose
+  engine type is not `integer` (a name of no declared type) is its own
+  rounding.
 - A comparison with an operand that holds a quotient compares the numerators
-  over the denominators: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`. A
-  denominator known at run time is its `exactdiv.int` there.
+  over the denominators, with no division (`comparedRatios()`): `n < 7/2` is
+  `2n < 7`, and `n = 1/2` is `2n = 1`. With a denominator known at run time,
+  `a/c < b/d` is `(a·d − b·c)·s < 0`, where `s` is the sign of the product
+  `D` of the run-time denominators as `floordiv.int(D, Abs(D))`, so that a
+  denominator 0 is the pole of that division. Each operand of a chain is read
+  once.
 - A bound of a `Sum` or a `Product` that is not an integer is its `Floor`
-  (`lower-lists.ts`, `aggregate()`), as the interpreter counts.
+  (`lower-lists.ts`, `aggregate()`), as the interpreter counts. The end of a
+  `Range` of an integer start and of a literal step, or none, is its `Floor`
+  for a positive step and its `Ceil` for a negative one; with no step, the
+  floor where it is not below the start, else the ceiling.
+- `Mean` of integers is `exactdiv.int` of the sum by the count.
 
 The ABI is in `docs/COMPILATION-MODEL.md`, "The `bigint` mode". An integer input
 takes a `bigint` or a safe-integer `number`; the code converts it with
@@ -2185,8 +2343,8 @@ a constant length, its exact count
 with `constantFold: false`. The elements of such builds in one program are at
 most 4,096; past that, a `Filter`, a `Range` of a run-time length, of a real
 operand or of no element, and a list of a run-time length, the build declines on
-GLSL. The short lists: on JavaScript (the interval mode included; not in the
-bigint and complex modes), a list of a constant length of 1 to 16 elements
+GLSL. The short lists: on JavaScript (the interval and bigint modes included;
+not in the complex mode), a list of a constant length of 1 to 16 elements
 (`MAX_UNROLLED_LIST` of `index.ts`, the option `unrollBuilds` of the lowering
 and of the passes; GLSL keeps its 64 for builds) is written out. A build over a
 source of such a length, and a list that `built()` makes (a `Range`, a
@@ -2233,8 +2391,8 @@ least one element, each of a number type, is the reduction of its elements, with
 no array and no loop: `Max(List(x, y, x·y))` is `Max(x, y, x·y)`, and
 `Sum(List(a, b))` is `(0 + a) + b`, the fold of the loop, and `a + b` in the
 interval mode, where the `0 +` is an exact zero (`Product(List(…))` is `Reduce`
-in the canonical form and keeps the loop). On JavaScript (the interval mode
-included; not in the bigint and complex modes, and never on GLSL; the internal
+in the canonical form and keeps the loop). On JavaScript (the interval and
+bigint modes included; not in the complex mode, and never on GLSL; the internal
 switch `SliceOptions.unrollSums` turns it off for a test), a `Sum` or a
 `Product` with `Limits` of two integer constant bounds and 1 to 100 passes is
 written out: its body is lowered once per index, the index bound to the
@@ -2324,8 +2482,8 @@ Where a view is a list (CE-1806). A `Map` or a `Filter` is an array in the code
 only where the program needs the list: the result of the program, an argument of
 a function of the host (`hostCall()` of `lower.ts`), an element of a list or a
 tuple, a view read more than once (a local read twice), and a reader that the
-pass `forward` of `passes.ts` does not rewrite. On JavaScript outside bigint and
-interval modes it takes a build whose body has no effect and cannot fail
+pass `forward` of `passes.ts` does not rewrite. On JavaScript outside the
+interval mode it takes a build whose body has no effect and cannot fail
 (`totality()`: pure operations, conditionals and calls, and the loops, builds
 and filters of such a body whose count is known to be below 2^32, so that their
 guards accept it; not a `Loop`, whose passes are counted) and that one
@@ -2432,8 +2590,9 @@ elements they read. The checks of the dimensions stay. A full reverse traversal
 of a bounded build can forward its element computation while preserving the
 reduction's reverse order.
 
-On JavaScript outside bigint and interval modes, a pure element-wise operation
-can combine several gathers in one build. Each list must have one use, the same
+On JavaScript outside the interval mode, a pure element-wise operation can
+combine several gathers in one build (none in the bigint mode, where a read of
+an element can fail). Each list must have one use, the same
 length value and a pure body with a checked read or a reindexed element. For
 example, `RotateLeft(L, 1) + RotateRight(L, 1)` reads both elements at each
 position and allocates only the result. The combined build can feed another such
@@ -2565,7 +2724,9 @@ and check each position before the update. Masks and pure predicates filter
 zero-based positions. The replacement is evaluated once. A length agreement
 check precedes the store loop for a list replacement. The loop emits the usual
 `set` or `get`, add and `set` instructions, so the outliner can recognize the
-same accumulator and check for other reads of it.
+same accumulator and check for other reads of it. In the `bigint` mode `wixs`
+is `_bwixs`, of `_SYS.bwix`, and the check of the two lengths is `_bagree`
+(`lists.agreements`, "Matrices").
 
 The declaration copies the value (`copy`, `$0.slice()`), so the local owns its
 array, also when the value is an input (`let L = H`) or a list computed once.
@@ -2606,8 +2767,11 @@ gives an `incompatible-type` error), a complex and a boolean value still
 decline. The declaration also copies a constant (`let L = C` of a
 `const C = [1, 2, 3]`, shared through `preambleOnce`), which no write changes. A
 write in a `Sum`, a `Product`, a `Map` or a `Filter` body to a list local
-declared outside it declines, as for a scalar local. GLSL, the interval mode and
-the `bigint` mode decline such a local. In a random frame these operations are
+declared outside it declines, as for a scalar local. GLSL and the interval mode
+decline such a local. The `bigint` mode spells `copy` as JavaScript, `get` and
+`set` at the `Number()` of the position of `wix` (`_SYS.bwix`), and `getat`
+and `getatu` as `_SYS.bat`, whose pole out of range is the number `NaN` where
+the other modes give `NaN` or `undefined`. In a random frame these operations are
 no draw sites (`LIST_LOCAL_OPS`, `seededWarnings()`); a call of a function that
 writes a list local is `effectful` and counts as one (a warning
 `seeded-draw-order` that a frame around such a call can give where its draws are
@@ -2692,8 +2856,9 @@ above. For a numeric tuple local with no type annotation, `wholeLocal()` records
 the fixed `tupleLength`. A loop carries one value and preserves its tuple axis.
 Each assignment must replace the tuple with one of the same length. An empty
 list of no stated type takes the integer lane, which a write of reals widens
-(CE-1918). GLSL (no run-time length), the interval mode and the `bigint` mode
-decline such a local.
+(CE-1918). GLSL (no run-time length) and the interval mode decline such a
+local. The `bigint` mode compiles it; `emptyListKind()` gives no kind there, as
+the mode declines points, strings and records.
 
 A list operator that declines an effect in an element, in its function or in a
 list operand, because the interpreter evaluates fewer elements, in another order
@@ -2743,9 +2908,10 @@ product, the last index the fastest
 (`Comprehension(10k + j, Element(k, Range(1, 2)), Element(j, Range(1, 3)))` is
 `[11, 12, 13, 21, 22, 23]`): one build over the product of the lengths, whose
 index `k` gives the index of clause `j` as `Floor(k / s_j) mod n_j`, with `s_j`
-the product of the lengths after it. On JavaScript, outside the bigint and the
-interval modes, the last clause can have a condition (CE-3498): a `filter` of
-the index of the product, then the build over the indices kept, which the pass
+the product of the lengths after it. On JavaScript outside the interval mode,
+the `bigint` mode included, the last clause can have a condition (CE-3498): a
+`filter` of the index of the product, then the build over the indices kept,
+which the pass
 `filters` makes one loop. A condition of an earlier clause and an effect in a
 clause or in the body decline.
 
@@ -3591,8 +3757,9 @@ same matrices reads the same check; a reader of one length only
 (`Length(A + B)`) runs the comparison of that length only (a known limitation of
 `docs/COMPILATION-MODEL.md`). Two lengths that are two constants
 (`knownLength()`), a matrix with a list (`A + v`, whose value in the interpreter
-adds `v[i]` to the row `i`), a tuple operand, a target that compares no length
-(`checks`) and a row that does not thread decline as before ("lists of different
+adds `v[i]` to the row `i`), a tuple operand, a target where `lists.checks` is
+false (GLSL, the interval and the bigint modes) and a row that does not thread
+decline as before ("lists of different
 lengths or ranks"). The result is a list of rank 2 of run-time lengths, which
 the matrix operators read as any matrix; `Reshape` of it declines. Where a value
 of the lane `rows` is read whole (`wholeRows()`), it is its rows (`rows.of`): a
@@ -3631,8 +3798,10 @@ equal (one value, or equal constants) are compared once at run time on
 JavaScript, in one place, `agree()` of `lower-lists.ts` (user decision
 2026-11-25), which the element-wise operations of two lists, `Dot` and a user
 function mapped over lists read too ("Lists"): the operation `rows.agree` or
-`rows.square` (`may-fail`; `_agree`, `_square` of the JavaScript printer), made
-once before the builds, gives 0, the initial value of each sum of the operator,
+`rows.square` (`may-fail`; `_agree`, `_square` of the JavaScript printer, and
+`_bagree`, `_bsquare` of the bigint mode, whose 0 is `0n`; `lists.agreements`,
+also in that mode, where `lists.checks`, which gates the paths that read
+doubles, is false), made once before the builds, gives 0, the initial value of each sum of the operator,
 so `dce` keeps it and no count or length changes (a sum of a constant length
 stays written out), and it throws a `RangeError`
 (`incompatible-dimensions: lists of lengths …`, `expected-square-matrix: …`)
@@ -3656,8 +3825,37 @@ statement whose value is dropped do not (a known limitation). A matrix of which
 one length only is known at run time (a build of a constant row length,
 `P: list<list<real^2>>`) is read the same way, so its order is checked the same
 way (`kernel()`), and its transpose has rows of a run-time length. In the bigint
-mode, which compares no length and has no value of the lane `rows`, `Trace`, the
-transpose and the kernels of a matrix of a size known at run time decline. The
+mode, which has no value of the lane `rows`, `Trace`, the
+transpose and the kernels of a matrix of a size known at run time decline, and
+so does a list of lists of run-time length (`IdentityMatrix(n)`). A matrix of
+a stated size there is an array of arrays of `bigint`, and the lowering is the
+one above, with four differences. A length of a build that is a constant (the
+rows of `IdentityMatrix(4)` and of an operation on its elements) is read as
+that constant (`stated()` of `lower-matrices.ts`), so the matrix has a stated
+order. `Determinant` is `matdet.int` (`_SYS.bdet` of the elements row by row
+and the order: the elimination of Bareiss, exact, which cannot fail) and
+`MatrixPower` is `matpow.int` (`_SYS.bmatrixPower`, by squaring with exact
+products, `may-fail`: a negative exponent known at run time throws a
+`RangeError`, as the mode computes no inverse, an exponent past
+`MAX_MATRIX_POWER_EXPONENT` is the pole `NaN`, and an entry past the size limit
+of the mode throws); a negative literal exponent and `Inverse` decline. The
+constructors (`constantMatrix()`, under `constructors`) compile, and
+`rows.extent` is the helper `_extent` of JavaScript, whose comparison reads a
+`bigint`. The element `At(m, i, j)` or `At(At(m, i), j)` of a matrix of
+integers is the element of the row `At(m, i)`, read with `at` (`_SYS.bat`) at
+any integer index, whose index out of range is the pole `NaN`: the element read
+reads the row, so `dce` keeps the row read, and no operation reads an absent
+row. `matrixElement()` of `lower.ts` makes the two reads of `At(m, i, j)`. For
+`At(At(m, i), j)`, `atCall()` lowers the row as any other operand (its own
+compile handler, a proof that `i` is in range) under a mark (`elementRows`)
+that lets `at()` read it at an index not proved in range, and declines when the
+value is then not one element (`At(At(m, i), [1, 2])`, a part of a stated
+length whose `Length` reads no element). A row alone at an index that can be
+out of range is `at` only when it is the whole program, where the result reads
+it; elsewhere it declines, as in the default mode, because an operation that
+reads no element of the row (`Length`, the absence test of `IsMissing` and
+`Coalesce`) would let `dce` remove the read and give the value of a present
+row. The
 matrix operators (`lower-matrices.ts`) settle the shape of their value from the
 shapes of their operands; a tuple, a list of tuples, complex and boolean
 elements, a rank above 2 and another number of operands decline. On JavaScript:
@@ -3692,9 +3890,10 @@ elements, a rank above 2 and another number of operands decline. On JavaScript:
   with the other by `agree()` (above), a `RangeError` where they differ; a
   stated inner length beside a run-time one keeps its sum written out, from the
   0 of the check (`MatrixMultiply(K, v)` of `K: matrix<real^2x3>` and
-  `v: list<real>`). GLSL (which has no list of rank 2 and no list of a run-time
-  length) and the bigint mode compare no run-time length: such lengths that
-  differ give an unspecified value there. On JavaScript outside interval and
+  `v: list<real>`). GLSL has no list of rank 2 and no list of a run-time
+  length; the bigint mode declines a list of lists of run-time length, and
+  compares the lengths of the two lists of `Dot` and of `MatrixMultiply`
+  (`_bagree`). On JavaScript outside interval and
   bigint modes, a matrix product with all dimensions stated, inner length above
   16 and at least eight output columns uses `rows.product`. Its helper reads the
   original rows, updates eight sums together in inner-index order and finishes
@@ -3996,8 +4195,9 @@ call. In Tycho's `voronoi-diagram`, the loop of `B` (`Sum(…, k = 1..16)`) call
 call counts the passes of its `Loop`s once (`iterationBudget`):
 `Sum(f(x)·k, Limits(k, 1, 3))`, whose `f` runs a `Loop` of 100 passes, gives its
 value under a budget of 150, where it threw. Nothing effectful moves, so the
-draws of a seeded frame and its warnings do not change. The `bigint` mode does
-not run the pass.
+draws of a seeded frame and its warnings do not change. In the `bigint` mode, an
+instruction that can fail moves only when no instruction that can fail stays
+before it ("The `bigint` mode").
 
 `WithRandomSeed(537911, Random())`, the random constant of a host (a number as
 the seed, one `Random()` as the body), gives one value at every call: the
@@ -4879,8 +5079,8 @@ called it declines as above.
 The pass `inline` (`passes.ts`, before `cse` and `invariants`) replaces a call
 in the body of a `loop`, a `build` or a `filter` with a copy of the callee's
 lowered body, so that the passes see the calls it makes; where sums and short
-lists are written out (JavaScript, the interval mode included, not the bigint
-and complex modes) also a call of a function that its caller calls twice or more
+lists are written out (JavaScript, the interval and bigint modes included, not
+the complex mode) also a call of a function that its caller calls twice or more
 (the pass option `inline`, `'loop'` or `'repeated'`, set in `sliceProgram()`),
 and a call whose result is a list of a constant length of at most 16 elements
 (the pass option `unrollBuilds`; "Lists", the short lists), under the conditions
@@ -4940,8 +5140,7 @@ of 100 passes (`s := s + p·i`), gives 9090 for `Sum(hh(x, k), Limits(k, 1, 3))`
 at x = 0.3 under a budget of 150, where it threw. After the passes, a function
 that no call reaches from the entry (its calls were copied, or removed with a
 value that nothing reads) leaves the program and is not printed, also when the
-pass is off; `symbolDeps` still names it (`captures`). The `bigint` mode does
-not run the pass (it serves `invariants`, which is off there).
+pass is off; `symbolDeps` still names it (`captures`).
 
 A statement `DefineFunction(f, Function(…))` of the compiled program (Epsil's
 `f(x) = x^2 + 1` at the top level of a `Program`) writes nothing: its canonical
@@ -5138,6 +5337,12 @@ The loop does not own its first list unless it is an allocation of the same
 region that only the loop reads. Otherwise the first append copies it, at run
 time, so a loop that appends nothing copies nothing. An inner loop on the way
 shares the array of the outer one and makes no copy.
+
+In the `bigint` mode (`append` of `JS_BIGINT`) the lengths are `bigint` values.
+The loop of the elements added from a list of a run-time length counts with the
+number `k_i` from `Number(n)`, and the printer declares the index where the
+tail reads it (`count()`), as in a build. The mode spells no `prefix`
+("Fixed prefix updates"): such a loop copies the list at each pass.
 
 ## Grouping a variable number of children
 
@@ -5376,17 +5581,18 @@ its fields in the order of its names, a name that is not an identifier quoted
 record with no names the array of its fields; a `nothing` field is `null` (the
 operation `nothing`). A name `__proto__` declines, for every record: in an
 object literal it sets the prototype. Records compile on JavaScript only (user
-decision Q3 of the plan of CE-1652): in the interval mode and in the `bigint`
-mode a constructor declines ("records compile on javascript only"), also when a
-field read would fold the record away, and a `Tuple` or a `List` of several
-lanes is lowered as before ("elements of two types"); `admits()` refuses the
-lane there too. GLSL (CE-1870) holds a vector only: the record of a nominal
-tuple type of two to four fields, each declared a real or an integer
+decision Q3 of the plan of CE-1652), the `bigint` mode included: in the
+interval mode a constructor declines ("records compile on javascript only"),
+also when a field read would fold the record away, and a `Tuple` or a `List`
+of several lanes is lowered as before ("elements of two types"); `admits()`
+refuses the lane there too. GLSL (CE-1870) holds a vector only: the record of
+a nominal tuple type of two to four fields, each declared a real or an integer
 (`vectorRecord()` of `ir.ts`). The constructor of another nominal type declines
 with the cause (`notVector()` of `lower-records.ts`,
-`recordLowering(cx, javascript, vectors)`), `admits()` refuses every other
-record (`Profile.vectorRecords`), and the printer spells the record `vecN`, its
-`list` instruction `vecN(…)` and a `field` as an element. The rest is the
+`recordLowering(cx, javascript, vectors, records)`), `admits()` refuses every
+other record (`Profile.vectorRecords`), and the printer spells the record
+`vecN`, its `list` instruction `vecN(…)` and a `field` as an element. The rest
+is the
 lowering of records of JavaScript: the nominal name in `sameFields()`, the
 equality of the fields of one nominal type, the declines of a record against a
 tuple, the discharges of `absent()`.
@@ -6219,8 +6425,10 @@ the sampler or the count of an array, and a `vars` entry of an array.
 
 - An operator: one row in `OPERATORS`; a spelling in `JS.ops` and `GLSL.ops` for
   each new IR operation (`op.int` falls back to `op`), in `JS_BIGINT.ops` when
-  it is exact on `bigint` values, and in `JS_INTERVAL.ops` when a kernel of
-  `_IA` encloses it. A target with no spelling declines the operation.
+  it is exact on `bigint` values (a new helper of `bigint-runtime.ts` also has
+  its entry in `HELPER_FAILURES`, which gives the effect of the operation in
+  the mode), and in `JS_INTERVAL.ops` when a kernel of `_IA` encloses it. A
+  target with no spelling declines the operation.
 - A list-reading operator: a row with a `'list'` operand (as `At`), or a
   reduction in `REDUCTIONS` (it reads its list through a source).
 - A construct: one case in `lower.ts`. A construct with a body is a region row
@@ -6246,7 +6454,7 @@ the sampler or the count of an array, and a `vars` entry of an array.
 - The `fold` pass writes the element of an operation on lists (`elem` of an
   `add` of points) once per list and index in a region and the regions in it,
   not once per path of a shared graph.
-- On JavaScript (not in the bigint and complex modes) `scalarize` writes an
+- On JavaScript (not in the complex mode) `scalarize` writes an
   element-wise operation of at most 16 elements one element at a time (the short
   lists of "Lists"); a longer one stays element-wise.
 - On GLSL, addition, subtraction, negation and multiplication by a scalar can

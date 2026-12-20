@@ -247,6 +247,118 @@ describe('A COPY OF A VARIABLE WITH NO DECLARED TYPE', () => {
   });
 });
 
+// A constant whose initializer is such a variable, or a copy of one, is read
+// as its initializer (CE-3473).
+describe('A CONSTANT MADE FROM A VARIABLE WITH NO DECLARED TYPE', () => {
+  test('the witness: a constant copy of the variable', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      'type alias bond = record{face: number, coupon: number}\n' +
+        'price(b: bond) = b.face * b.coupon\n' +
+        'let b5 = {face: 100, coupon: 0.05}\n' +
+        'const c = {...b5, coupon: 2}\n' +
+        'price(c)'
+    );
+    expect(value.toString()).toBe('200');
+    expect(diagnostics ?? []).toEqual([]);
+  });
+
+  test.each([
+    ['the variable itself', 'const c = a\nprice(c)', '5'],
+    ['a constant of a constant', 'const c = a\nconst d = c\nprice(d)', '5'],
+    [
+      'a copy of a constant',
+      'const c = a\nconst d = {...c, coupon: 2}\n(price(d), price({...c, face: 1}))',
+      '(200, 0.05)',
+    ],
+    [
+      'a constant read after the variable is given a key',
+      'const c = a\na = {...a, z: 3}\nprice(c)',
+      '5',
+    ],
+    [
+      'a dictionary parameter',
+      'f(d: dictionary<number>) = d.face\nconst c = a\nf(c)',
+      '100',
+    ],
+  ])('%s', (_, source, expected) => {
+    expect(run(BOND + 'let a = {face: 100, coupon: 0.05}\n' + source)).toBe(
+      expected
+    );
+  });
+
+  test('a constant of a function', () => {
+    expect(
+      run(
+        BOND +
+          'function f(x: real) { let a = {face: x, coupon: 1}; const c = {...a, coupon: 2}; price(c) }\n' +
+          'f(3)'
+      )
+    ).toBe('6');
+  });
+
+  test('a destructured constant', () => {
+    expect(
+      run(
+        BOND +
+          'let a = {face: 100, coupon: 1}\n' +
+          'const (x, y) = (a, {...a, coupon: 2})\n(price(x), price(y))'
+      )
+    ).toBe('(100, 200)');
+    expect(
+      run(
+        BOND +
+          'let a = {face: 100, coupon: 1}\n' +
+          'const ((x, y), _) = ((a, {...a, coupon: 2}), 0)\n(price(x), price(y))'
+      )
+    ).toBe('(100, 200)');
+  });
+
+  // The written keys of the initializer are known: the static check refuses
+  // the constant, as it refuses the merge.
+  test.each([
+    [
+      'a written key that the record does not have',
+      'const c = {...a, z: 2}\nprice(c)',
+    ],
+    [
+      'a written value of another type',
+      'const c = {...a, coupon: "s"}\nprice(c)',
+    ],
+    [
+      'a constant of a constant with such a key',
+      'const c = {...a, z: 2}\nconst d = c\nprice(d)',
+    ],
+    [
+      'a destructured constant with such a key',
+      'const (x, y) = (a, {...a, z: 2})\nprice(y)',
+    ],
+    [
+      'a variable declared as a dictionary',
+      'let b: dictionary<number> = {face: 1, coupon: 1}\nconst c = b\nprice(c)',
+    ],
+  ])('%s is refused by the static check', (_, source) => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      BOND + 'let a = {face: 100, coupon: 1}\n' + source
+    );
+    expect(value.toString()).toMatch(/incompatible-type/);
+    expect((diagnostics ?? []).map((d) => d.code)).toContain(
+      'incompatible-type'
+    );
+  });
+
+  // Only the value tells: it is checked when the call runs.
+  test.each([
+    ['a missing field', 'let b = {face: 1}\nconst c = b'],
+    ['a key added before the copy', 'a = {...a, z: 3}\nconst c = a'],
+  ])('%s is refused when the call runs', (_, source) => {
+    expect(
+      run(BOND + 'let a = {face: 100, coupon: 1}\n' + source + '\nprice(c)')
+    ).toMatch(/incompatible-type/);
+  });
+});
+
 describe('THE TYPE OF A MERGE', () => {
   const ce = new ComputeEngine();
   ce.declare('r', 'record{x: real, y: real}');

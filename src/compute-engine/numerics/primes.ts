@@ -269,10 +269,12 @@ export function isPrimeBigint(n: bigint): boolean {
   if (n < 2n) return false;
   if (n <= LARGEST_SMALL_PRIME) return SMALL_PRIMES.has(Number(n));
   if (n < MILLER_RABIN_THRESHOLD) {
-    // Exact 6k±1 trial division.
-    if (n % 2n === 0n || n % 3n === 0n) return false;
-    for (let i = 5n; i * i <= n; i += 6n)
-      if (n % i === 0n || n % (i + 2n) === 0n) return false;
+    // Exact 6k±1 trial division, on numbers: below 2^32 every operand and
+    // product is a safe integer, and a `number` division is faster.
+    const x = Number(n);
+    if (x % 2 === 0 || x % 3 === 0) return false;
+    for (let i = 5; i * i <= x; i += 6)
+      if (x % i === 0 || x % (i + 2) === 0) return false;
     return true;
   }
   for (const p of MILLER_RABIN_BASES) if (n % p === 0n) return false;

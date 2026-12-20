@@ -1947,6 +1947,56 @@ describe('hot-head pre-screened dispatch', () => {
     expect(ce2.parse('\\sin(x)-2\\cos(y)').simplify().isSame(0)).toBe(false);
   });
 
+  it('a Negate pattern outside a sum matches a negative coefficient  [CE-3555]', () => {
+    // The canonical form of `-2ln(y)` is `Multiply(-2, Ln(y))` and of
+    // `ln(-2y)` is `Ln(Multiply(-2, y))`, with no `Negate`. The first rule
+    // has a `Negate` head and the second an `Ln` head, so both are
+    // pre-screened, and the first is found from a `Multiply` node.
+    const ce2 = new ComputeEngine();
+    const rule = (
+      id: string,
+      match: FungrimRuleData['rules'][number]['match']
+    ) => ({
+      id,
+      match,
+      replace: 0,
+      guards: [],
+      purpose: 'simplify' as const,
+      target: 'simplify' as const,
+      class: 'identity' as const,
+      heads: ['Ln'],
+      topics: ['test'],
+    });
+    const data: FungrimRuleData = {
+      manifest: {
+        schemaVersion: 1,
+        generator: 'test',
+        upstream: { name: 'test', snapshotSha256: null, translator: null },
+        slice: { classes: ['identity'], guardLevels: [], entries: 2 },
+        counts: {
+          rules: 2,
+          byPurpose: { simplify: 2 },
+          byClass: { identity: 2 },
+          byTarget: { simplify: 2 },
+        },
+        ledger: {},
+      },
+      declarations: {},
+      rules: [
+        rule('fungrim:test-negate-root', [
+          'Negate',
+          ['Multiply', '_k', ['Ln', '_x']],
+        ]),
+        rule('fungrim:test-negate-operand', ['Ln', ['Negate', '_x']]),
+      ],
+    };
+    loadIdentities(ce2, { data });
+    expect(ce2.parse('-2\\ln(y)').simplify().isSame(0)).toBe(true);
+    expect(ce2.parse('\\ln(-2y)').simplify().isSame(0)).toBe(true);
+    expect(ce2.parse('2\\ln(y)').simplify().isSame(0)).toBe(false);
+    expect(ce2.parse('\\ln(2y)').simplify().isSame(0)).toBe(false);
+  });
+
   it('plain arithmetic simplification is unchanged by the load', () => {
     // The M5 profiling exemplar: simplifying `2a < 4b` must produce the
     // same result with and without the artifact loaded.

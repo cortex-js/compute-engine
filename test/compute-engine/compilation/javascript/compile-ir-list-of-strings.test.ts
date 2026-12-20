@@ -118,12 +118,13 @@ describe('Characters and GraphemeClusters', () => {
     );
   });
 
-  test('declines on glsl and in the bigint mode', () => {
+  test('declines on glsl; compiles in the bigint mode', () => {
     expect(declines(['Length', ['Characters', 's']], { to: 'glsl' })).toBe(
       true
     );
+    // Its values: `ir-bigint-text.test.ts`.
     expect(declines(['Length', ['Characters', 's']], { mode: 'bigint' })).toBe(
-      true
+      false
     );
   });
 });
@@ -846,10 +847,11 @@ describe('the orders of strings and of characters (CE-1574)', () => {
     ['Sort(L)', ['Sort', 'L']],
     ['Unique(L)', ['Unique', 'L']],
     ['Less(s, t)', ['Less', 's', 't']],
-  ])('%s declines on glsl, interval-js and in the bigint mode', (_, json) => {
+  ])('%s declines on glsl and interval-js, compiles in the bigint mode', (_, json) => {
     expect(declines(json, { to: 'glsl' })).toBe(true);
     expect(declines(json, { to: 'interval-js' })).toBe(true);
-    expect(declines(json, { mode: 'bigint' })).toBe(true);
+    // Its values: `ir-bigint-text.test.ts`.
+    expect(declines(json, { mode: 'bigint' })).toBe(false);
   });
 });
 
@@ -889,9 +891,13 @@ describe('the orders and the other operators stay declined', () => {
     ['Coalesce(At(L, i), "z")', ['Coalesce', ['At', 'L', 'i'], str('z')]],
     ['s == "a"', ['Equal', 's', str('a')]],
     ['Reverse(Characters(s))', ['Reverse', ['Characters', 's']]],
-  ])('%s declines on glsl and in the bigint mode', (_, json) => {
+  ])('%s declines on glsl', (_, json) => {
     expect(declines(json, { to: 'glsl' })).toBe(true);
-    expect(declines(json, { mode: 'bigint' })).toBe(true);
+    // The bigint mode reads no input declared `real` (`i`), and compiles
+    // the others (their values: `ir-bigint-text.test.ts`).
+    expect(declines(json, { mode: 'bigint' })).toBe(
+      JSON.stringify(json).includes('"i"')
+    );
   });
 });
 

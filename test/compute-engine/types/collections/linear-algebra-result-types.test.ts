@@ -30,6 +30,8 @@ const L = (...xs: unknown[]): unknown[] => ['List', ...xs];
 const A = L(L(1, 2), L(3, 4));
 /** Integer 2×2, singular. */
 const S = L(L(1, 2), L(2, 4));
+/** Singular 2×2 with a radical cell: `Inverse` stays unevaluated. */
+const SRad = L(L(1, ['Sqrt', 2]), L(['Sqrt', 2], 2));
 /** Integer 2×3. */
 const R = L(L(1, 2, 3), L(4, 5, 6));
 /** Integer 3×2. */
@@ -119,7 +121,7 @@ describe('Shape', () => {
     sound(ce, ['Shape', 'm'], 'tuple<integer, integer>');
   });
   test('an unevaluated matrix-valued application', () => {
-    sound(ce, ['Shape', ['Inverse', S]], 'tuple<integer, integer>');
+    sound(ce, ['Shape', ['Inverse', SRad]], 'tuple<integer, integer>');
   });
   test('a scalar, a ragged list and a tensor of unknown rank decline', () => {
     expect(sound(ce, ['Shape', 5], 'tuple').toString()).toBe('()');
@@ -186,9 +188,16 @@ describe('LinearSolve', () => {
       'matrix<real^(2x1)>'
     );
   });
-  test('a singular matrix stays unevaluated', () => {
+  test('a singular matrix gives an error, and the type its successes', () => {
+    const e = ce.box(['LinearSolve', S, L(3, 5)] as any);
+    expect(e.type.toString()).toBe('vector<real^2>');
+    expect(e.evaluate().toString()).toBe(
+      'Error("singular-matrix", "[[1,2],[2,4]]")'
+    );
+  });
+  test('a singular matrix with a radical cell stays unevaluated', () => {
     expect(
-      sound(ce, ['LinearSolve', S, L(3, 5)], 'vector<real^2>').operator
+      sound(ce, ['LinearSolve', SRad, L(3, 5)], 'vector<2>').operator
     ).toBe('LinearSolve');
   });
   test('complex cells give number cells', () => {

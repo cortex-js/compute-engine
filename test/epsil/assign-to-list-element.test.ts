@@ -635,10 +635,11 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
     const typeOf = (init: string) => run(`let d = ${init}\ntype(d)`).value.json;
     expect(typeOf('{"a": 1, "b": 2.5}')).toEqual(['TypeFrom', "'dictionary<number>'"]);
     expect(typeOf('{}')).toEqual(['TypeFrom', "'dictionary<unknown>'"]);
-    // A record with values of several types keeps its fields.
+    // A record with values of several types keeps its keys, and widens the
+    // type of each field (CE-3528).
     expect(typeOf('{ok: true, x: 1}')).toEqual([
       'TypeFrom',
-      "'record{ok: boolean, x: integer}'",
+      "'record{ok: boolean, x: number}'",
     ]);
   });
 

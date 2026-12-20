@@ -463,7 +463,11 @@ declare types with the same name, the diagnostic names both modules.
 
 A declared result is checked in the same way. A function declared `-> celsius`
 returns a value that `celsius(…)` made: a plain number, or a `fahrenheit`, is an
-`incompatible-type` error at that function. With `type temps = list<celsius>`,
+`incompatible-type` error at that function. The reverse holds too: a
+`celsius` is not a `number`, so a function declared `-> number` that returns
+`celsius(v)` is an `incompatible-type` error, as a parameter typed `number`
+refuses `celsius(v)`. A result declared `value` or `any` takes a value of
+every type. With `type temps = list<celsius>`,
 the list `[celsius(1)]` is a plain list, so a function declared `-> temps`
 returns `temps([celsius(1)])`:
 
@@ -1074,7 +1078,11 @@ The type of a local whose first value is a record with values that widen to
 one type does not keep the keys: it is the dictionary of that type
 (`let p = {x: 1}` gives `p` the type `dictionary<number>`), so the local
 can hold a copy with other keys. A record with values of several types keeps
-its fields. The type of the copy of a record follows:
+its keys, and the type of each field is widened as the type of a local
+(`let p = {ok: true, x: 1}` gives `p` the type
+`record{ok: boolean, x: number}`), so `p` can later hold
+`{ok: false, x: 0.5}`. A record inside a list keeps its keys and widens its
+fields the same way. The type of the copy of a record follows:
 
 ```epsil-live
 const p = {x: 1, y: 2}

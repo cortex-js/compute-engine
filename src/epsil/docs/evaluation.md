@@ -115,8 +115,9 @@ later, with values of the widened type of its first values: after
 `let d = {"a": 1}`, `d["b"] = "x"` is an error, and `d` keeps its value.
 Declare the type (`let d: dictionary<number | string> = …`) to hold values of
 more types. A local whose first value is a record with values of several
-types (`{ok: true, x: 1}`) keeps its fields, and a write of another key
-is an error too. A key in a nested target (`d["a"][1] = 9`), and a key with
+types (`{ok: true, x: 1}`) keeps its keys, and a write of another key is an
+error too. The type of each of its fields is widened (`x` holds a
+`number`). A key in a nested target (`d["a"][1] = 9`), and a key with
 no value when the write runs, are the error `assignment-to-list-element`. Each write copies the dictionary, so a write
 costs time in proportion to the number of entries.
 

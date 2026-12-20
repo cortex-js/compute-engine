@@ -1209,10 +1209,16 @@ function assumeElementOfSet(
     }
   }
 
-  // 2. Range(lo, hi[, step]): integer-valued (`ZZGreaterEqual(1)`
-  //    translates to Range(1, +∞))
+  // 2. Range(lo, hi[, step]): integer-valued when its start and its step are
+  //    integers (`ZZGreaterEqual(1)` translates to Range(1, +∞)), real
+  //    otherwise (`Range(0.5, 2.5)` holds `0.5`, `1.5`, `2.5`)
   if (isFunction(setExpr, 'Range') && setExpr.ops.length >= 2) {
-    const result = recordMembership(ce, symbol, setExpr, 'integer');
+    const result = recordMembership(
+      ce,
+      symbol,
+      setExpr,
+      membershipType(setExpr) ?? 'real'
+    );
     if (result !== 'ok') return result;
 
     let [lo, hi] = setExpr.ops;

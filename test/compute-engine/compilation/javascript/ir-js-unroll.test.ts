@@ -5,8 +5,8 @@
  * passes is lowered once per index, a list of a constant length of at most
  * 16 elements is the list of its elements, and the pass `inline` also
  * copies a function that its caller calls twice (the rule `'repeated'`).
- * The interval mode did this already; GLSL, the bigint mode and the complex
- * mode do not.
+ * The interval mode did this already, and the bigint mode does it too;
+ * GLSL and the complex mode do not.
  *
  * A written-out sum computes the operations of its loop in the same order
  * (`compileSlice()` with `unrollSums: false` keeps the loop: the values are
@@ -250,7 +250,7 @@ describe('IR profile, batch G27: short lists written out on JavaScript', () => {
   });
 });
 
-describe('IR profile, batch G27: the targets and modes that do not write out', () => {
+describe('IR profile, batch G27: GLSL and the complex and bigint modes', () => {
   const sum = [
     'Sum',
     ['Divide', ['Sin', ['Multiply', 'k', 'x']], 'k'],
@@ -263,12 +263,14 @@ describe('IR profile, batch G27: the targets and modes that do not write out', (
     expect(js(['Multiply', 'x', 'L'], { to: 'glsl' }).code).toBe('(L * x)');
   });
 
-  test('the bigint mode keeps its loops', () => {
+  test('the bigint mode writes out a sum of constant bounds', () => {
     const r = js(['Sum', ['Multiply', 'k', 'm'], ['Limits', 'k', 1, 3]], {
       mode: 'bigint',
     });
-    expect(r.code).toMatch(/for \(/);
+    expect(r.code).not.toMatch(/for \(/);
+    expect(r.code).toContain('(3n * BigInt(_.m))');
     expect(r.run!({ m: 2n } as never)).toBe(12n);
+    expect(r.run!({ m: 2n ** 60n } as never)).toBe(6n * 2n ** 60n);
   });
 
   test('the complex mode keeps its loops and its builds', () => {

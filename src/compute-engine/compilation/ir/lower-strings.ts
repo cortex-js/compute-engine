@@ -228,6 +228,8 @@ export function stringOf(
     b: Lowering['b'];
     frames: Lowering['frames'];
     numbers: boolean;
+    /** The bigint mode: a value of the integer lane is an exact integer. */
+    bigint: boolean;
     value: (x: Expression) => V;
     /** The lane of `v`, `undefined` for a list. */
     lane: (v: V) => string | undefined;
@@ -256,6 +258,7 @@ export function stringOf(
       (lane === 'integer' || lane === 'real') &&
       (isSubtype(x.type.type, 'integer') ||
         cx.isInput(v) ||
+        cx.bigint ||
         cx.integerField(v))
     )
       return cx.apply('text.num', [v]);

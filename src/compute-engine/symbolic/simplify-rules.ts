@@ -49,6 +49,10 @@ import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyErfcSum } from './simplify-error-function.js';
+import {
+  ODD_SPECIAL_FUNCTIONS,
+  simplifyOddEvenSum,
+} from './simplify-odd-even-sum.js';
 import { simplifyHypergeometricSum } from './simplify-hypergeometric.js';
 import { simplifyDivide } from './simplify-divide.js';
 import {
@@ -140,16 +144,6 @@ function denominatorDegree(expr: Expression): number {
   if (isSymbol(d, 'Nothing')) return Infinity;
   return polynomialTotalDegree(d);
 }
-
-// Odd special functions of one argument: f(-x) = -f(x)
-const ODD_SPECIAL_FUNCTIONS = new Set([
-  'SinIntegral',
-  'SinhIntegral',
-  'Erf',
-  'Erfi',
-  'FresnelS',
-  'FresnelC',
-]);
 
 /**
  * # Performance Optimization Notes for Simplification Rules
@@ -1252,6 +1246,10 @@ export const SIMPLIFY_RULES: Rule[] = [
 
   // Erfc(u) + Erfc(-u) -> 2 and the like, between two terms of a sum
   simplifyErfcSum,
+
+  // f(u) and f(v) in two terms of a sum, for an odd or even f and an
+  // argument v that is the negation of u: erf(a − b) + erf(b − a) -> 0
+  simplifyOddEvenSum,
 
   // Odd special functions: f(-x) = -f(x), for `Negate(x)`, a finite negative
   // constant, or an argument written with a minus sign in front, such as

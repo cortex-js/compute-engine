@@ -1239,6 +1239,10 @@ const UNBOUNDED_ELEMENT_MEMO = new WeakMap<
   { generation: number; holds: boolean }
 >();
 
+/** The `_valueDataReads()` of a node of data with no name below it, such
+ * as a tagged value whose operands are numbers. */
+const NO_DATA_READS: ReadonlyArray<Expression> = Object.freeze([]);
+
 /** Whether a node of `expr`, at any depth, is a lazy view with an element
  * memo that is not a finite collection. A lazy view without an element memo
  * (`Rest`, `Drop`, `Zip`, `Take`, `Cycle`) reads the elements of its
@@ -1337,6 +1341,10 @@ export class BoxedFunction
 
   /** The same levels for `_isValueData()`, computed with `_literalData`. */
   private _valueData: 0 | 1 | 2 | undefined;
+
+  /** Computed with `_valueData`: see `_valueDataReads()`. `null` when the
+   * node holds a dictionary. */
+  private _dataReads: ReadonlyArray<Expression> | null | undefined;
 
   /** When the levels above read the definition of a tag constructor (this
    * node or an operand is a tagged value of a nominal type): the
@@ -3326,9 +3334,9 @@ export class BoxedFunction
         // as the library call: a rebuild by name would bind it to the user
         // definition. `ce._libraryCall()` canonicalizes the operands in the
         // current scope, so a call of the user function in an operand keeps
-        // its binding. Every other node is rebuilt by its name in the
-        // current scope, also when it is bound to the library definition
-        // (`docs/SCOPING-MODEL.md`).
+        // its binding. Every other structural node keeps its binding too (at
+        // the end of this function); a raw node is rebuilt by its name in
+        // the current scope (`docs/SCOPING-MODEL.md`).
         //
         // A raw call that the substitution at a point made from a bound call
         // (`keptBindingOf()`) is bound to the definition of that call when
@@ -3371,7 +3379,32 @@ export class BoxedFunction
           const call = this.engine._libraryCall(this._operator, ops, options);
           if (call !== undefined) return call;
         }
-        return this.engine.function(this._operator, ops, options);
+        // A structural call keeps the definition it is bound to, as its
+        // structural form does (`_withLibraryBinding()`): with a user
+        // `Multiply` declared after `2yz` is parsed, `s.structural.evaluate()`
+        // and `s.evaluate()` both read the library `Multiply`. The binding is
+        // tested before the build (`withCallableBinding()`), not after it as
+        // in `_withLibraryBinding()`: a canonical handler can return another
+        // node (`Sqrt(4)` is `2`). A raw call has no binding (`_def` is
+        // `null`) and is bound by its name: a raw operand call of the same
+        // name is made canonical before, in the current scope, which a
+        // borrowed binding would otherwise replace. The operands of a lazy or
+        // a scoped operator are left to its own canonical handler.
+        if (!def) return this.engine.function(this._operator, ops, options);
+        const opDef = this.operatorDefinition;
+        const callOps =
+          opDef?.lazy || opDef?.scoped
+            ? ops
+            : ops.map((x) =>
+                isFunction(x, this._operator) &&
+                !x.isCanonical &&
+                !x.isStructural
+                  ? x.canonical
+                  : x
+              );
+        return withCallableBinding(this, () =>
+          this.engine.function(this._operator, callOps, options)
+        );
       });
       preserveConstruction(this, result);
       memo.set(this, { scope, result });
@@ -6711,6 +6744,7 @@ export class BoxedFunction
         !this.isValid
       ) {
         this._literalData = this._valueData = 0;
+        this._dataReads = undefined;
         // The definition can become a tag constructor again (a constructor
         // that `loosenMintedConstructor()` loosened, then restored).
         this._dataEpoch =
@@ -6734,11 +6768,29 @@ export class BoxedFunction
     if (this._operator === 'Error') {
       if (level !== 0 && !holdsOnlyData(this)) level = 0;
       this._literalData = this._valueData = level;
+      this._dataReads = undefined;
       this._dataEpoch = undefined;
       return;
     }
+    this._foldDataLevels(0, level, value, tagged, undefined);
+  }
+
+  /** Set the data levels of this node (`_computeDataLevels()`) from the
+   * state of the walk of its operands before `start` and the walk of the
+   * other operands. `reads` are the nodes below that hold a name
+   * (`_valueDataReads()`), `null` after a dictionary, or `undefined` while
+   * there are none: the array is changed. */
+  private _foldDataLevels(
+    start: number,
+    level: 0 | 1 | 2,
+    value: 0 | 1 | 2,
+    tagged: boolean,
+    reads: Expression[] | null | undefined
+  ): void {
     const ce = this.engine;
-    for (const op of this._ops) {
+    const ops = this._ops;
+    for (let i = start; i < ops.length; i++) {
+      const op = ops[i];
       if (value === 0) break;
       if (isNumber(op)) {
         // `value` is never lower than `level`: when it is below 2, `N()`
@@ -6755,6 +6807,7 @@ export class BoxedFunction
         // declares a symbol of the same name: a symbol boxed in that scope
         // is another object. Each evaluates to itself under every option.
         level = 0;
+        if (reads !== null) reads = BoxedFunction._addDataRead(reads, op);
       } else if (op instanceof BoxedFunction) {
         // A list that holds its numbers unboxed is its own value under
         // every option, and asking it would box them.
@@ -6763,6 +6816,15 @@ export class BoxedFunction
         if (op._dataEpoch !== undefined) tagged = true;
         level = Math.min(level, op._literalData!) as 0 | 1 | 2;
         value = Math.min(value, op._valueData!) as 0 | 1 | 2;
+        if (reads !== null && op._literalData === 0 && op._valueData! > 0) {
+          if (op._operator !== 'List' && op._operator !== 'Tuple')
+            reads = BoxedFunction._addDataRead(reads, op);
+          const below = op._dataReads;
+          if (below === null) reads = null;
+          else if (below !== undefined)
+            for (const read of below)
+              reads = BoxedFunction._addDataRead(reads, read);
+        }
       } else if (isDictionary(op)) {
         // A dictionary of data is its own value, but not written-out data:
         // the walks that skip written-out data do not know a dictionary.
@@ -6770,11 +6832,109 @@ export class BoxedFunction
         level = 0;
         value = Math.min(value, op._valueDataLevel()) as 0 | 1 | 2;
         tagged = true;
+        reads = null;
       } else level = value = 0;
     }
     this._literalData = level;
     this._valueData = value;
+    // `null` (a dictionary) is kept: the walks must read the operands then.
+    this._dataReads =
+      value === 0 || level !== 0
+        ? undefined
+        : reads === undefined
+          ? NO_DATA_READS
+          : reads;
     this._dataEpoch = tagged ? tagConstructorEpoch() : undefined;
+  }
+
+  /**
+   * For a node that is its own value (`_isValueData()`) and not written-out
+   * data: the nodes below it that hold a name, one for each distinct name.
+   * These are the constants `True` and `False`, and one tagged value for
+   * each tag constructor (same head, same definition), at any depth: the
+   * operands of each tagged value are data too, so the head is the only
+   * name it adds. `undefined` when the node is not such data, or when it
+   * holds a dictionary, whose values the caller must read itself.
+   *
+   * A walk that collects the names an expression reads (the dependencies of
+   * a memo) visits these nodes in place of the operands, so its time does
+   * not grow with the length of a list of data. A loop that grows a list of
+   * tagged values by one element per turn (`out = [...out, v]` in Epsil)
+   * walks the list at each turn (CE-3494).
+   */
+  _valueDataReads(): ReadonlyArray<Expression> | undefined {
+    if (this._numericStore !== undefined) return undefined;
+    this._computeDataLevels();
+    return this._dataReads ?? undefined;
+  }
+
+  /** Add `read` to `reads` (a new array when `reads` is `undefined`) unless
+   * a node with the same name is already there: the same object, or a tagged
+   * value with the same head and the same definition. */
+  private static _addDataRead(
+    reads: Expression[] | undefined,
+    read: Expression
+  ): Expression[] {
+    if (reads === undefined) return [read];
+    for (const other of reads) {
+      if (other === read) return reads;
+      if (
+        other instanceof BoxedFunction &&
+        read instanceof BoxedFunction &&
+        other._operator === read._operator &&
+        other._def === read._def
+      )
+        return reads;
+    }
+    reads.push(read);
+    return reads;
+  }
+
+  /**
+   * Give this new `List`, whose first operands are the operands of the
+   * `List` `prefix` in the same order, the answers of `isValid` and of the
+   * data levels (`_isValueData()`) that `prefix` has already computed: each
+   * is read from the answer of `prefix` and from the other operands only. A
+   * loop that appends with `out = [...out, v]` makes such a list at each
+   * turn, and asks both of each one.
+   */
+  _continueAnswersOf(prefix: Expression): void {
+    if (
+      this._operator !== 'List' ||
+      !(prefix instanceof BoxedFunction) ||
+      prefix._operator !== 'List' ||
+      prefix._numericStore !== undefined ||
+      this._numericStore !== undefined
+    )
+      return;
+    const ops = this._ops;
+    const start = prefix._ops.length;
+    if (start > ops.length) return;
+    if (prefix._isValid === true && this._isValid === undefined) {
+      let valid = true;
+      for (let i = start; i < ops.length; i++)
+        if (!ops[i].isValid) {
+          valid = false;
+          break;
+        }
+      if (valid) this._isValid = true;
+    }
+    if (
+      this._literalData !== undefined ||
+      prefix._literalData === undefined ||
+      (prefix._dataEpoch !== undefined &&
+        prefix._dataEpoch !== tagConstructorEpoch())
+    )
+      return;
+    const own = this.isCanonical && this._isBoundToLibraryDefinition() ? 2 : 0;
+    const reads = prefix._dataReads;
+    this._foldDataLevels(
+      start,
+      Math.min(own, prefix._literalData) as 0 | 1 | 2,
+      Math.min(own, prefix._valueData!) as 0 | 1 | 2,
+      prefix._dataEpoch !== undefined,
+      reads === null ? null : reads?.slice()
+    );
   }
 
   /**
@@ -20022,9 +20182,11 @@ function declaredScalarConformance(
     // The point of `NaN` coordinates (the value of a false restriction of a
     // point, of a read past the end of a list of points) is accepted at a
     // point parameter, as the application of the literal accepts it at its
-    // annotation (`acceptsAbsentOrNaNValueAt`). A parameter declared
-    // `tuple<…>` is exempt from this check; one declared
-    // `broadcastable<tuple<…>>` is not, and refused that point.
+    // annotation (`acceptsAbsentOrNaNValueAt`), also at a parameter declared
+    // `broadcastable<tuple<…>>`. A parameter declared `tuple<…>` is exempt
+    // from this check, or, with `checksDictionaryEntries`, checked only by
+    // the kind and the shape of its value (`RuntimeCheckParam.shape`), where
+    // the point is accepted too.
     (op, i) => {
       const p = paramAt(i);
       return (
@@ -24626,10 +24788,11 @@ function zipLiftingUnindexed(
  *
  * An operator with no `elementCount` handler and with a result type that
  * names a length is read by the count of its static shape (`staticShape`).
- * `LinearSolve([[1, 2], [2, 4]], [1, 1])` has the type `vector<real^2>`,
- * but the matrix is singular, so the call stays unevaluated. Without this,
- * the list literal `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` was
- * listed as `[1]`.
+ * `LinearSolve([[1, √2], [√2, 2]], [1, 1])` has the type `vector<2>`, but
+ * the matrix is singular and has a radical cell, so the call stays
+ * unevaluated. Without this, the list literal
+ * `[1, ...linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1])]` was listed as
+ * `[1]`.
  *
  * The count of an arithmetic broadcast comes from its operands (`2P` for a
  * point `P` with no value has the count 2) and does not tell that elements

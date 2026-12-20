@@ -85,8 +85,9 @@ function matrixDeterminant(a: readonly number[], n: number): number {
   return sign === -1 ? -det : det;
 }
 
-/** The inverse of the square matrix `m`, or a matrix of `NaN` where the
- *  interpreter leaves `Inverse` unevaluated: a singular matrix. The kernel
+/** The inverse of the square matrix `m`, or a matrix of `NaN` for a
+ *  singular matrix, where the interpreter gives the `singular-matrix` error
+ *  or leaves `Inverse` unevaluated. The kernel
  *  is the interpreter's (`numberMatrixInverse()`), so the value is the
  *  value of `.N()`. `n` is the order: the code of a matrix of a run-time
  *  size passes the order that its check gives (`rows.order`). */

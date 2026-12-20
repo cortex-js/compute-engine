@@ -2795,6 +2795,12 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    * @internal */
   _widenedDictionaryContract?: boolean;
 
+  /** The initializer of a constant whose dictionary contract is read as the
+   * local or the merge it is made from (`_widenedDictionaryContract`): its
+   * written keys stay known (`dictionaryOperandEntries()`, `validate.ts`).
+   * @internal */
+  _dictionaryInitializer?: Expression;
+
   /** A `Declare` statement of a block or a program declares this local: a
    * read before a value is stored (before the `Declare` runs, or before
    * the first assignment when it has no value) is an error.

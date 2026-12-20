@@ -630,6 +630,45 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
     ).toBeNaN();
   });
 
+  // The oscillation is small next to the slow term near 2^53, so the errors
+  // there do not show it, but it does not decrease below 2^53.
+  test('CE-3575 a small oscillation next to a slow term gives NaN', () => {
+    expect(
+      ce
+        .parse(
+          '\\lim_{x\\to\\infty}(1+10^{-5}(-1)^{\\lfloor x\\rfloor}+x^{-1/4})'
+        )
+        .N().re
+    ).toBeNaN();
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    expect(limit((x) => 1 + 1e-5 * parity(x) + x ** -0.25, Infinity)).toBeNaN();
+    expect(
+      limit((x) => 1 + 1e-5 * parity(x) + (-x) ** -0.25, -Infinity, -1)
+    ).toBeNaN();
+    // The slow term changes more than the oscillation from x to x + 1.
+    expect(limit((x) => 1 + 1e-8 * parity(x) + x ** -0.2, Infinity)).toBeNaN();
+    expect(
+      limit((x) => 1 + 1e-5 * (x - Math.floor(x)) + x ** -0.25, Infinity)
+    ).toBeNaN();
+    // A jump of period 3 or 4 falls between x and x + 1 for some x only.
+    const jumps = (x: number, period: number, offset: number) =>
+      Math.floor(x / period + offset) % 2 === 0 ? 1 : -1;
+    for (const [period, offset] of [
+      [3, 0.625],
+      [4, 0.5],
+      [4, 0],
+    ])
+      expect(
+        limit((x) => 1 + 1e-5 * jumps(x, period, offset) + x ** -0.25, Infinity)
+      ).toBeNaN();
+  });
+
+  // Twice a sample near the largest double has no value.
+  test('CE-3575 a limit near the largest double keeps its value', () => {
+    const value = limit((x) => 1e308 + 1e306 * x ** -0.1, Infinity);
+    expect(value / 1e308).toBeCloseTo(1, 9);
+  });
+
   // The samples of `1 + x^(-1/5)` come within 1e-4 of 1 only above 2^53.
   test('CE-3515 a slow power keeps its limit at ∞', () => {
     expect(limit((x) => 1 + x ** -0.2, Infinity)).toBeCloseTo(1, 9);
@@ -643,6 +682,10 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
       9
     );
     expect(limit((x) => 3 - (-x) ** -0.2, -Infinity, -1)).toBeCloseTo(3, 9);
+    // CE-3575: the oscillation grows up to about 10¹⁰, then decreases.
+    expect(
+      limit((x) => 1 + ((2 + parity(x)) * x ** 0.9) / (1e9 + x), Infinity)
+    ).toBeCloseTo(1, 6);
   });
 
   test('a function with a large scale keeps its limit', () => {

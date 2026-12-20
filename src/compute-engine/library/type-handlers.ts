@@ -1943,25 +1943,6 @@ function bigOpOverDomainType(
   });
 }
 
-/**
- * The type of `Sum(xs)` when the elements of `xs` are points or rows of
- * numbers, not numbers.
- *
- * `Sum` adds the elements of its collection operand with `Add`, and `Add`
- * of two points (or two lists) of numbers is the point (or list) of the
- * sums of their components. So a list of points sums to a point, a list of
- * rows sums to a row, and a matrix sums to the row of its column sums:
- * `Sum([(1, 2), (3, 4)])` is `(4, 6)` and `Sum([[1, 2, 3], [4, 5, 6]])` is
- * `[5, 7, 9]`. Each component is typed by the rule of a scalar sum
- * (`extendedReductionType`): a sum of integers is an integer, a sum of
- * reals is a real.
- *
- * A list with no length may be empty, and the sum of an empty list is the
- * number `0`, so the type is then a union with `integer`.
- *
- * Returns `undefined` when the operand is not a list of such elements, or a
- * component is not a number: the caller then answers `number`, as before.
- */
 const NUMBER_OR_NAN_TYPE = parseType('number | nan');
 
 /** A number or a list of any depth: the sum or the product of elements
@@ -2001,6 +1982,29 @@ function shapedOperandType(d: OperandDescriptor): ShapedOperand | undefined {
   return t as ShapedOperand;
 }
 
+/**
+ * The type of `Sum(xs)` when the elements of `xs` are points or rows of
+ * numbers, not numbers.
+ *
+ * `Sum` adds the elements of its collection operand with `Add`, and `Add`
+ * of two points (or two lists) of numbers is the point (or list) of the
+ * sums of their components. So a list of points sums to a point, a list of
+ * rows sums to a row, and a matrix sums to the row of its column sums:
+ * `Sum([(1, 2), (3, 4)])` is `(4, 6)` and `Sum([[1, 2, 3], [4, 5, 6]])` is
+ * `[5, 7, 9]`. Each component is typed by the rule of a scalar sum
+ * (`extendedReductionType`): a sum of integers is an integer, a sum of
+ * reals is a real.
+ *
+ * A list with no length may be empty, and the sum of an empty list is the
+ * number `0`, so the type is then a union with `integer`.
+ *
+ * A component of a point whose type is, or has an arm that is, `unknown`,
+ * `any` or `value` keeps that top type: `Sum([(1.5, x), (3, 4)])` with `x`
+ * undeclared is `tuple<real, unknown>`, not `number`.
+ *
+ * Returns `undefined` when the operand is not a list of such elements, or a
+ * component is not a number: the caller then answers `number`.
+ */
 function shapedSumType(d: OperandDescriptor): Type | undefined {
   const t = shapedOperandType(d);
   if (t === undefined) return undefined;
@@ -2149,6 +2153,25 @@ function shapedSumType(d: OperandDescriptor): Type | undefined {
     if (el.elements.length === 0) return undefined;
     const components: Type[] = [];
     for (const c of el.elements) {
+      // A component that the type does not state (`unknown`, a top type, or
+      // a union with such an arm) keeps that type: the sum of the points is
+      // still a point, and its component may be a number, a list or another
+      // value (`Sum` of the points `(PointX(p), t)` over `k`). The type
+      // `number` does not hold the point, and a consumer would read the
+      // point as one number.
+      const r = resolveTypeAlias(c.type);
+      const arms = (
+        typeof r === 'object' && r.kind === 'union' ? r.types : [r]
+      ).map((m) => resolveTypeAlias(m));
+      const tops = arms.filter((m) => m === 'any' || m === 'value');
+      if (tops.length > 0) {
+        components.push(reduceType({ kind: 'union', types: tops }));
+        continue;
+      }
+      if (arms.includes('unknown')) {
+        components.push('unknown');
+        continue;
+      }
       const sum = componentSum(c.type);
       if (sum === undefined) return undefined;
       components.push(sum);

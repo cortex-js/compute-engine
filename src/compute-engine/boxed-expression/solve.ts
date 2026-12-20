@@ -31,7 +31,7 @@ import {
   getPolynomialCoefficients,
   fromCoefficients,
 } from './polynomials.js';
-import { asExactSmallInteger, asSmallInteger } from './numerics.js';
+import { asExactSmallInteger, asRational, asSmallInteger } from './numerics.js';
 import type { Complex } from 'complex.js';
 import {
   aberthRoots,
@@ -2836,8 +2836,9 @@ function reduceSameBasePower(
 /** Substitute the fresh symbol `u` for the generator `g` throughout `node`.
  *
  * Besides exact structural matches (`g → u`), an *exponential* generator
- * `g = bᵉ⁰` (constant base `b`) also absorbs every integer power sharing that
- * base: `bᵏ·ᵉ⁰ → uᵏ` (so `e^{2x}` becomes `u²` when `u = e^x`). This is done
+ * `g = bᵉ⁰` (constant base `b`) also absorbs every nonzero integer power
+ * sharing that base: `bᵏ·ᵉ⁰ → uᵏ` (so `e^{2x}` becomes `u²` and `e^{-x}`
+ * becomes `u⁻¹` when `u = e^x`). This is done
  * directly — materializing `(eˣ)²` would be canonicalized straight back to
  * `e^{2x}`, undoing the substitution. */
 function substituteGenerator(
@@ -2853,7 +2854,7 @@ function substituteGenerator(
     node.op1.isSame(g.op1)
   ) {
     const k = asExactSmallInteger(node.op2.div(g.op2).simplify());
-    if (k !== null && k >= 1) return ce.function('Power', [u, ce.number(k)]);
+    if (k !== null && k !== 0) return ce.function('Power', [u, ce.number(k)]);
   }
   if (isFunction(node))
     return ce.function(
@@ -2960,9 +2961,103 @@ function collectGenerators(expr: Expression, x: string): Expression[] {
     for (const o of node.ops!) walk(o);
   };
   walk(expr);
-  return [...found.values()].sort(
+  const sorted = [...found.values()].sort(
     (a, b) => a.toString().length - b.toString().length
   );
+  const common = commonExponentialGenerator(expr, x);
+  if (common !== undefined && !found.has(common.toString()))
+    sorted.push(common);
+  return sorted;
+}
+
+/** The largest common denominator of the ratios of the coefficients of the
+ * unknown in `commonExponentialGenerator()`. */
+const MAX_COMMON_EXPONENT_DENOMINATOR = 64;
+
+/**
+ * The generator `b^(s·x)` of which each power `b^(aᵢ·x)` of `expr` is an
+ * integer power, when the powers of `expr` whose exponent holds `x` all have
+ * the same constant base `b` and an exponent `aᵢ·x` with no constant term,
+ * and the ratios `aᵢ/a₀` are exact rational numbers. With `L` the least
+ * common denominator of the ratios, `nᵢ` the integers `L·aᵢ/a₀` and `G` the
+ * greatest common divisor of their magnitudes, `s = a₀·G/L`, and
+ * `b^(aᵢ·x) = (b^(s·x))^(nᵢ/G)` (`substituteGenerator()`). `e^(-t/2)` and
+ * `e^(-t/5)` give `e^(-t/10)`: they are its 5th and 2nd powers. `e^(2t)`
+ * and `e^(-3t)` give `e^t`.
+ *
+ * Returns `undefined` when `expr` has another form, when there is one such
+ * power only, or when `L` or a `|nᵢ|/G` is larger than
+ * `MAX_COMMON_EXPONENT_DENOMINATOR`: each power of `u` is then at most that
+ * bound in magnitude, and the equation in `u`, with its denominator cleared,
+ * is a polynomial of a degree of at most twice that bound. A ratio that is
+ * a float (`e^(-0.5t)` and `e^(-0.2t)`) gives `undefined`.
+ */
+function commonExponentialGenerator(
+  expr: Expression,
+  x: string
+): Expression | undefined {
+  const powers: { base: Expression; a: Expression }[] = [];
+  let valid = true;
+  const walk = (node: Expression): void => {
+    if (!valid || !isFunction(node) || !node.has(x)) return;
+    if (node.operator === 'Power' && node.op2.has(x)) {
+      if (node.op1.has(x)) {
+        valid = false;
+        return;
+      }
+      // The degree first: `getPolynomialCoefficients()` makes an array of
+      // the size of the degree (`(t^65536 + 1)^65536`).
+      const coeffs =
+        polynomialDegree(node.op2, x) === 1
+          ? getPolynomialCoefficients(node.op2, x)
+          : null;
+      if (coeffs === null || coeffs.length !== 2 || !coeffs[0].is(0)) {
+        valid = false;
+        return;
+      }
+      powers.push({ base: node.op1, a: coeffs[1] });
+      return;
+    }
+    for (const o of node.ops) walk(o);
+  };
+  walk(expr);
+  if (!valid || powers.length < 2) return undefined;
+  const ce = expr.engine;
+  const { base, a: a0 } = powers[0];
+  if (!powers.every((p) => p.base.isSame(base))) return undefined;
+  if (a0.isEqual(0) !== false) return undefined;
+  const ratios: [number, number][] = [];
+  for (const { a } of powers) {
+    const ratio = a.div(a0).evaluate();
+    if (!isNumber(ratio) || !ratio.isExact) return undefined;
+    const r = asRational(ratio);
+    if (r === undefined) return undefined;
+    const [num, den] = [Number(r[0]), Number(r[1])];
+    if (
+      !Number.isSafeInteger(num) ||
+      !Number.isSafeInteger(den) ||
+      den <= 0 ||
+      num === 0
+    )
+      return undefined;
+    ratios.push([Math.abs(num), den]);
+  }
+  const gcd = (p: number, q: number): number => (q === 0 ? p : gcd(q, p % q));
+  let lcd = 1;
+  // The bound is checked at each step: the product of many denominators
+  // would not be a safe integer, and `gcd()` would then not end.
+  for (const [, den] of ratios) {
+    if (den > MAX_COMMON_EXPONENT_DENOMINATOR) return undefined;
+    lcd = (lcd * den) / gcd(lcd, den);
+    if (lcd > MAX_COMMON_EXPONENT_DENOMINATOR) return undefined;
+  }
+  const ns = ratios.map(([num, den]) => (num * lcd) / den);
+  const g = ns.reduce((p, q) => gcd(p, q));
+  if (ns.some((n) => n / g > MAX_COMMON_EXPONENT_DENOMINATOR)) return undefined;
+  return ce.function('Power', [
+    base,
+    a0.mul(ce.number([g, lcd])).mul(ce.symbol(x)),
+  ]);
 }
 
 /**

@@ -132,7 +132,11 @@ function buffers(size: integer) {
     const reason = /compiles only on JavaScript/;
     expect(() => glsl(json)).toThrow(reason);
     expect(() => interval(json)).toThrow(reason);
-    expect(() => compile(box(json), { ...IR, mode: 'bigint' })).toThrow(reason);
+  });
+
+  test('the bigint mode builds a list of `bigint` cells', () => {
+    const r = compile(box([head, 'n']), { ...IR, mode: 'bigint' });
+    expect(r.run({ n: 3n })).toEqual(Array(3).fill(BigInt(cell)));
   });
 });
 

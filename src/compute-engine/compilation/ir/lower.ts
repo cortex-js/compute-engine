@@ -225,6 +225,7 @@ import {
   isValueDef,
 } from '../../boxed-expression/definition-guards.js';
 import { isTransitivelyPure } from '../../boxed-expression/transitive-purity.js';
+import { tuplePatternCellRoots } from '../../boxed-expression/tuple-pattern.js';
 import {
   listLowering,
   namedUser,
@@ -854,6 +855,9 @@ function lowerOnce(
   const bigint = options.mode === 'bigint';
   const interval = options.mode === 'interval';
   const javascript = options.javascript === true && !bigint && !interval;
+  /** The target holds records and dictionaries: JavaScript, the `bigint`
+   *  mode included (README, "Records"). */
+  const recordsHeld = javascript || bigint;
   const callee = (name: string) => fns.effect(name);
   const effect = (i: Instr) => ownEffect(rows, i, callee);
   const inputBounds = new Map<V, readonly [number, number]>();
@@ -1880,8 +1884,13 @@ function lowerOnce(
       answered: answer !== undefined,
       localCall: javascript && e.valueDefinition?._blockLocal === true,
     };
-    if (h === 'Assign' && isFunction(e.ops[0], 'Tuple'))
-      for (const x of e.ops[0].ops) if (isSymbol(x)) info.writes.add(x.symbol);
+    // A destructuring assignment writes each name of its pattern, and the
+    // list or array of each of its cells (CE-3602).
+    if (h === 'Assign' && isFunction(e.ops[0], 'Tuple')) {
+      for (const n of patternNames(e.ops[0])) info.writes.add(n);
+      const roots = tuplePatternCellRoots(e.ops[0]);
+      if (roots.length > 0) info.indexedWrites = new Set(roots);
+    }
     const lhs = h === 'AddTo' || h === 'Assign' ? e.ops[0] : undefined;
     const target = isFunction(lhs, 'At') ? lhs.ops[0] : lhs;
     // An indexed assignment can update a list local or store into an
@@ -2183,7 +2192,7 @@ function lowerOnce(
       // first list (`resultType()`).
       const flat = given.filter((v) => type(v).shape.length > 0);
       if (
-        lists.checks &&
+        lists.agreements &&
         r.threads &&
         !lanes.includes('list') &&
         tuple === undefined &&
@@ -2763,6 +2772,23 @@ function lowerOnce(
           return lists.listSource(l).at(offset);
         }
       }
+      // The bigint mode: a row of a list of lists of integers is `at`,
+      // whose index out of range is the pole `NaN` (README, "The `bigint`
+      // mode"), where the read is sure to run: the row is the whole
+      // program, so the result reads it, or `atCall()` lowers the read of
+      // one element of it (`elementRows`). Elsewhere a reader of the row
+      // that reads no element of it (`Length`, `IsMissing`) would let `dce`
+      // remove the read, and give the value of a present row: the row
+      // declines, as above.
+      if (
+        bigint &&
+        t.lane === 'integer' &&
+        !tuples.has(l) &&
+        (wholeProgram(e) || elementRows.has(e))
+      ) {
+        unprovedRows.add(e);
+        return apply(e, 'At', [l, i]);
+      }
       const reals = points && isSubLane(t.lane, 'real');
       const booleans = flat && t.lane === 'boolean';
       if (
@@ -2792,13 +2818,45 @@ function lowerOnce(
     // a constant length the element (`text.elem`), else `text.at`, whose
     // `undefined` out of range only a discharge or the result reads
     // (`stringListRefusal()` of `index.ts`).
-    if (flat && t.lane === 'string' && options.javascript && !bigint) {
+    if (flat && t.lane === 'string' && options.javascript) {
       const j = elementIndex(n, k);
       return j === undefined
         ? apply(e, ofOp('text.at'), [l, i])
         : apply(e, ofOp('text.elem'), [l, b.constant(j, 'integer')]);
     }
     return apply(e, 'At', [l, i]);
+  };
+
+  /** The bigint mode: the rows `At(m, i)` whose element `atCall()` is
+   *  lowering (`At(At(m, i), j)`), and the rows that `at()` read at an
+   *  index not proved in range, which `value()` does not keep for an equal
+   *  node. */
+  const elementRows = new Set<Expression>();
+  const unprovedRows = new Set<Expression>();
+
+  /** The bigint mode: the element `At(m, i, j)` at the row `ix` and the
+   *  column `jx` of the matrix of integers `mx`, as `At(At(m, i), j)` at
+   *  any two integer indices, of the interpreter's value, also where `i`
+   *  is not proved in range: the row read is `at` (`_SYS.bat`), whose
+   *  index out of range is the pole `NaN`, and the element read reads the
+   *  row, so `dce` keeps the row read (README, "Matrices"). `undefined`
+   *  for other operands, which the caller declines. */
+  const matrixElement = (
+    e: Fn,
+    mx: Expression,
+    ix: Expression,
+    jx: Expression
+  ): V | undefined => {
+    if ([ix, jx].some((x) => isFunction(x, '_IndexSpan'))) return undefined;
+    const m = value(mx)!;
+    const { shape, lane } = type(m);
+    if (shape.length !== 2 || lane !== 'integer' || tuples.has(m))
+      return undefined;
+    const [i, j] = [value(ix)!, value(jx)!];
+    const index = (v: V) =>
+      type(v).shape.length === 0 && type(v).lane === 'integer';
+    if (!index(i) || !index(j)) return undefined;
+    return at(e, apply(e, 'At', [m, i]), j);
   };
 
   /** The `List` and `Tuple` nodes of the value of a free name that the
@@ -3158,9 +3216,17 @@ function lowerOnce(
         `a ${lane} value: the bigint mode computes integers and booleans only`,
         BIGINT_LANE
       );
-    if (lane === 'string' && (!options.javascript || bigint))
+    if (lane === 'string' && !options.javascript)
       decline(e, 'a string: text compiles on javascript only');
-    if (shared && v !== undefined && b.effects === effects) {
+    // A row read at an index not proved in range (`unprovedRows`) is
+    // admitted for the reader that `at()` saw, and is not the value of an
+    // equal node under another reader.
+    if (
+      shared &&
+      v !== undefined &&
+      b.effects === effects &&
+      !unprovedRows.has(e)
+    ) {
       const nodes = testNodes(e);
       const tests = nodes.map((x) => typeTests.get(x));
       const sumsOf = nodes.map((x) => sumTests.get(x));
@@ -3934,13 +4000,15 @@ function lowerOnce(
         // A root `Tuple` (or the last operand of a root `Block`) of tuples
         // or of elements not of one shape (`Tuple(H)` of a list of run-time
         // length) is no value of the program: the entry returns the array
-        // of its elements.
+        // of its elements. So is one of scalars of two lanes in the bigint
+        // mode (`(a, a^2 == 9)`), the array that its record would be.
         if (
           e !== rootTuple ||
           (!parts.some((v) => tuples.has(v)) &&
             t.every(
               (x) => same(x.shape, t[0].shape) && !lengthValues(x).length
-            ))
+            ) &&
+            !(bigint && t.some((x) => x.lane !== t[0].lane)))
         ) {
           const v =
             records.literal(e, parts, true, readers.has(e)) ??
@@ -3972,7 +4040,7 @@ function lowerOnce(
       case 'DictionaryFrom':
         return dictionaryFrom(e);
       case 'Keys': {
-        if (!javascript || e.nops !== 1) decline(e, 'unsupported `Keys`');
+        if (!recordsHeld || e.nops !== 1) decline(e, 'unsupported `Keys`');
         const t = type(value(e.ops[0])!);
         if (!isRecord(t) || t.head !== 'Dictionary')
           decline(e, '`Keys` of a value other than a dictionary');
@@ -4114,6 +4182,9 @@ function lowerOnce(
         // only an exponent from 2 to 8: a larger one, or one known at run
         // time, is `pow.int`, whose helper estimates the size of the result
         // and reads a negative exponent (`_SYS.bpow`).
+        // The bigint mode: a power of a quotient, `(n/2)^2`, is the
+        // quotient of the powers (`quotient()`).
+        if (bigint && hasQuotient(e)) return quotient(e as Fn)!;
         const m = interval
           ? undefined
           : bigint
@@ -4235,7 +4306,8 @@ function lowerOnce(
         const texts = stringOf(e, {
           frames,
           b,
-          numbers: javascript && !bigint && !interval,
+          numbers: javascript || bigint,
+          bigint,
           integerField: (v) => matches.integerField(v, e),
           value: (x) => value(x)!,
           lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),
@@ -4781,7 +4853,9 @@ function lowerOnce(
         return apply(e, 'Boole', [same]);
       }
       case 'Pipe': {
-        if (javascript && e.nops === 2) {
+        // A membership stage and a dictionary stage: JavaScript, the
+        // `bigint` mode included.
+        if (recordsHeld && e.nops === 2) {
           const stage = e.op2;
           if (membershipStage(stage))
             return lists.membership(e, pipeOperand(e.op1), stage);
@@ -5350,7 +5424,7 @@ function lowerOnce(
         if (!rows && !grid)
           decline(e, 'a column requires numeric rows or points');
       } else if (
-        (!numeric && !(javascript && t.head === 'Dictionary')) ||
+        (!numeric && !(recordsHeld && t.head === 'Dictionary')) ||
         t.shape.length !== 1 ||
         tuples.has(l)
       )
@@ -5468,15 +5542,49 @@ function lowerOnce(
         if (index(i) && index(j)) return cellAt(g, lane, i, j);
       }
     }
+    // The bigint mode, which holds no value of the lane `rows`: the element
+    // `At(m, i, j)` of a matrix of integers.
+    if (bigint && e.nops === 3) {
+      const v = matrixElement(e, e.ops[0], e.ops[1], e.ops[2]);
+      if (v !== undefined) return v;
+    }
+    // The same mode, the element `At(At(m, i), j)`: the row `At(m, i)` is
+    // lowered as any other operand (its own compile handler, a proof that
+    // `i` is in range), and `at()` may read it at an index not proved in
+    // range. Where it did, the value must be one element of the row, which
+    // reads the row: a part of it of a stated length (`At(At(m, i),
+    // [1, 2])`) would leave the row read to `dce` under `Length`.
+    const row = e.ops[0];
+    if (
+      bigint &&
+      e.nops === 2 &&
+      isFunction(row, 'At') &&
+      row.nops === 2 &&
+      !elementRows.has(row)
+    ) {
+      elementRows.add(row);
+      unprovedRows.delete(row);
+      try {
+        const v = atCall(e);
+        if (unprovedRows.has(row) && type(v).shape.length !== 0)
+          decline(
+            e,
+            'a part, other than one element, of a row at an index that can be out of range'
+          );
+        return v;
+      } finally {
+        elementRows.delete(row);
+      }
+    }
     if (e.nops !== 2) decline(e, '`At` with an index for each level');
-    if (javascript && membershipStage(e.op2))
+    if (recordsHeld && membershipStage(e.op2))
       return lists.membership(e, e.op1, e.op2);
     const lookupField = objects.lookup(e, lists);
     if (lookupField !== undefined) return lookupField;
     const cell = arrays.rowCell(e);
     if (cell !== undefined) return cell;
     // A string is indexed by grapheme cluster, as in Characters(s).
-    if (options.javascript && !bigint && stringOperand(e.ops[0])) {
+    if (options.javascript && stringOperand(e.ops[0])) {
       return apply(e, ofOp('text.at'), [characters(e, cx), scalar(e.ops[1])]);
     }
     // A mutable array: a cell, or the cells at a range or a list of
@@ -5573,7 +5681,7 @@ function lowerOnce(
     const rows = lists.chunks(listOperand(e.ops[0]));
     if (rows !== undefined && typeof rows !== 'number') return readRow(e, rows);
     const l = rows ?? value(listOperand(e.ops[0]))!;
-    if (javascript && type(l).head === 'Dictionary') {
+    if (recordsHeld && type(l).head === 'Dictionary') {
       const index = e.op2;
       // A plain empty list is a gather of zero positions.
       const keys =
@@ -6321,8 +6429,9 @@ function lowerOnce(
   };
 
   /** The bigint mode: `x` holds a quotient, a rational literal that is not
-   *  an integer or a `Divide`, under `Add`, `Subtract`, `Negate` and
-   *  `Multiply` of the library: the nodes that `ratio()` reads. Each node
+   *  an integer or a `Divide`, under `Add`, `Subtract`, `Negate`,
+   *  `Multiply` and a `Power` from 2 to 8 of the library: the nodes that
+   *  `ratio()` reads. Each node
    *  is read once (`quotients`): each level of a nested sum asks again. */
   const quotients = new WeakMap<Expression, boolean>();
   const hasQuotient = (x: Expression): boolean => {
@@ -6332,6 +6441,9 @@ function lowerOnce(
     if (r !== undefined) q = r[1] !== 1n;
     else if (!isFunction(x) || !isLibrary(x)) q = false;
     else if (x.operator === 'Divide') q = x.nops === 2;
+    // A power from 2 to 8 of a quotient: the quotient of the powers.
+    else if (x.operator === 'Power')
+      q = smallExponent(x) !== undefined && hasQuotient(x.ops[0]);
     // Of the arity that `ratio()` reads: another one is lowered as written.
     else if (x.operator === 'Negate' && x.nops !== 1) q = false;
     else if (x.operator === 'Subtract' && x.nops !== 2) q = false;
@@ -6445,7 +6557,7 @@ function lowerOnce(
 
   /** The bigint mode: the value of `x` as a quotient of integers
    *  (`Ratio`). A rational literal is its numerator and its denominator;
-   *  `Add`, `Subtract`, `Negate`, `Multiply` and `Divide` combine the
+   *  `Add`, `Subtract`, `Negate`, `Multiply`, `Divide` and `Power` combine the
    *  quotients of their operands over a common denominator, a constant or
    *  a value known at run time; any other node is a value of the integer
    *  lane, with the denominator 1. The node that needs the value makes it
@@ -6468,6 +6580,13 @@ function lowerOnce(
           break;
         case 'Add':
           return ratioSum(x, x.ops.map(ratio));
+        case 'Power': {
+          const p = ratio(x.ops[0]);
+          return ratioProduct(
+            x,
+            Array.from({ length: smallExponent(x)! }, () => p)
+          );
+        }
         case 'Multiply': {
           const v = flooredQuotient(x);
           if (v !== undefined) return { num: v, den: 1n };
@@ -6560,7 +6679,14 @@ function lowerOnce(
     }
     if (isFunction(x, 'Sqrt') && isLibrary(x) && x.nops === 1)
       return roundedRoot(e, x.ops[0]);
-    if (!hasQuotient(x)) return undefined;
+    if (!hasQuotient(x)) {
+      // A value on the integer lane whose engine type is not `integer` (a
+      // name of no declared type, `n - 1`) is its own rounding too.
+      const v = value(x)!;
+      return type(v).lane === 'integer' && type(v).shape.length === 0
+        ? v
+        : undefined;
+    }
     if (e.operator === 'Round' && !SETTINGS.roundingTies(ce))
       decline(e, '`Round` with a roundingTies other than the default');
     const { num, den } = ratio(x);
@@ -6614,20 +6740,34 @@ function lowerOnce(
   };
 
   /** The bigint mode: a comparison with an operand that holds a quotient
-   *  (`n < 7/2`, `Equal(n, 1/2)`). Each operand is a quotient by a
-   *  positive constant (`settled()`), and `a/c < b/d` is `a·d < b·c`: the
-   *  comparison `2n < 7`, and `2n = 1`, which is `False` at every `n`. The
-   *  pairs of a chain are joined as `node()` joins them. */
+   *  (`n < 7/2`, `Equal(n, 1/2)`, `n/m < 3`), exact: no operand is divided.
+   *  `a/c < b/d` is `a·d < b·c` when `c` and `d` are constants (positive):
+   *  the comparison `2n < 7`, and `2n = 1`, which is `False` at every `n`.
+   *  With a denominator known at run time, the product `D` of those
+   *  denominators has either sign: the comparison is `(a·d − b·c)·s` with
+   *  0, where `s` is the sign of `D` as the floor division `⌊D/|D|⌋`, so
+   *  that a denominator 0 is the pole of that division (the interpreter's
+   *  `n/0` is not finite). Each operand of a chain is read once, and its
+   *  pairs are joined as `node()` joins them. */
   const comparedRatios = (e: Fn, r: OperatorRow): V => {
-    let prev = settled(e, ratio(e.ops[0]));
+    let prev = ratio(e.ops[0]);
     const pair = (i: number) => {
-      const q = settled(e, ratio(e.ops[i + 1]));
-      const p = apply(e, r, [
-        valueOf(times(e, [prev.num, q.den])),
-        valueOf(times(e, [q.num, prev.den])),
-      ]);
+      const q = ratio(e.ops[i + 1]);
+      const left = times(e, [prev.num, q.den]);
+      const right = times(e, [q.num, prev.den]);
+      const dens = [prev.den, q.den].filter(
+        (d): d is V => typeof d !== 'bigint'
+      );
       prev = q;
-      return p;
+      if (dens.length === 0)
+        return apply(e, r, [valueOf(left), valueOf(right)]);
+      const d = valueOf(times(e, dens));
+      const sign = apply(e, ofOp('floordiv.int'), [d, apply(e, 'Abs', [d])]);
+      const difference = apply(e, 'Subtract', [valueOf(left), valueOf(right)]);
+      return apply(e, r, [
+        apply(e, 'Multiply', [difference, sign]),
+        bigConstant(0n),
+      ]);
     };
     return lazily(e, false, pair(0), e.nops - 1, pair);
   };
@@ -7794,6 +7934,26 @@ function lowerOnce(
         );
   };
 
+  /** The bigint mode computes integers: the default type of an input of no
+   *  declared type (`untyped`: the program and the host declare none) is
+   *  `integer`. Its inferred type is `integer` when it is `unknown`, `any`
+   *  or a number type (`real`, `complex | infinity`), whatever reads it, and
+   *  `list<integer>` when it is a list of numbers of rank 1. A declared
+   *  type, and an inferred type that a use settles to another kind (a
+   *  boolean, a list of another shape), is `t`. */
+  const integerRead = (t: Type, untyped: boolean): Type => {
+    if (!untyped) return t;
+    if (isUntyped(t) || isSubtype(t, 'number')) return 'integer';
+    const r = resolveTypeAlias(t);
+    return typeof r === 'object' &&
+      r.kind === 'list' &&
+      !r.dimensions &&
+      !isUntyped(r.elements) &&
+      isSubtype(r.elements, 'number')
+      ? { ...r, elements: 'integer' }
+      : t;
+  };
+
   /** The IR type of an input of the engine type `t`; a tuple is the list of
    *  its elements, which `input()` marks a tuple. `any` is read as
    *  `unknown`: such an input is refused at the end (`program()`). */
@@ -7833,9 +7993,11 @@ function lowerOnce(
    *  `def` declares no type: `real` when the inferred type `t` is a number
    *  type that is not read as a real or an integer (`complex | infinity`,
    *  which the signature of `Gamma` gives `x`). Every value that a host
-   *  passes is a real interval, which is within `t`. A declared type, and
-   *  every type on another target, is `t`. */
+   *  passes is a real interval, which is within `t`. The bigint mode reads
+   *  it as `integerRead()` does. A declared type, and every type on another
+   *  target, is `t`. */
   const readAs = (t: Type, def: BoxedValueDefinition | undefined): Type => {
+    if (bigint) return integerRead(t, def?.inferredType !== false);
     if (!interval || def?.inferredType === false) return t;
     if (isUntyped(t) || !isSubtype(t, 'number')) return t;
     const lane = inputIR(t)?.lane;
@@ -7920,6 +8082,7 @@ function lowerOnce(
       )
         t = r.elements;
     }
+    if (bigint) t = integerRead(t, positional ? isUntyped(t) : def?.inferredType !== false);
     if (!positional) {
       note(name, t, def);
       given(name, t);
@@ -9044,7 +9207,7 @@ function lowerOnce(
     // it; the check throws also where none does (`docs/COMPILATION-MODEL.md`,
     // the known limitations). Not for a restriction, which zips them.
     let length = masks.length;
-    if (!restriction && lists.checks)
+    if (!restriction && lists.agreements)
       for (const v of [...conds.slice(1), ...values]) {
         const n = type(v).shape[0];
         if (!listed(v) || same([uncheckedLength(n)], [masked!])) continue;
@@ -9300,6 +9463,11 @@ function lowerOnce(
           node
         );
       }
+      // The bigint mode: the absent value of an integer is the pole NaN
+      // (`absent.int`), which the interpreter's NaN (`If`) or `Missing`
+      // (`Which`) is not a finite value of.
+      if (bigint && t?.lane === 'integer' && t.shape.length === 0)
+        return apply(node as Fn, ofOp('absent.int'), []);
       if (
         !restriction ||
         t?.shape.length !== 1 ||
@@ -9597,7 +9765,6 @@ function lowerOnce(
       : isFunction(stage, 'Tuple') && isLibrary(stage)
         ? stage.ops
         : [];
-    if (bigint) decline(e, 'Pipe branches cannot compile in `bigint` mode');
     if (!branches.length)
       decline(e, 'Expected a nonempty tuple or dictionary of pipe branches');
     const scope = scopes.at(-1);
@@ -10520,7 +10687,7 @@ function lowerOnce(
             .slice(i + 1)
             .some((x) => writesList(x, name.symbol));
           if (
-            javascript &&
+            (javascript || bigint) &&
             !declared &&
             !written &&
             i + 1 < e.nops &&
@@ -10564,13 +10731,28 @@ function lowerOnce(
           // no stated type can take (`widenLocalType()`, `number` for
           // `x + 1`): otherwise a write that the interpreter refuses
           // (`let u: integer<0..5> = 3`, then `u = u + 4`) would compile.
+          // A record whose widened type is a record is compared with its
+          // own field types: a write of a record whose static type has
+          // another field type is a static error (`{ok: false, x: r.x / 2}`
+          // for `record{ok: boolean, x: integer}`), so a stated record that
+          // holds the first value holds each write whose static type is
+          // valid.
           let tupleContext: Type | undefined;
           // Only recover a shape from the IR when the static type leaves
           // it open and does not already prove the declaration (CE-3348).
           // For example, `2a` in `let b: number = 2a` may be a list.
           const statedName = typeName;
           const widen = written
-            ? (t: Type) => widenLocalType(ce, t)
+            ? (t: Type) => {
+                const w = widenLocalType(ce, t);
+                const own = resolveTypeAlias(t);
+                return typeof w === 'object' &&
+                  w.kind === 'record' &&
+                  typeof own === 'object' &&
+                  own.kind === 'record'
+                  ? t
+                  : w;
+              }
             : undefined;
           let toProve: Type | undefined;
           const proveStated = (v: V): void => {
@@ -11296,7 +11478,7 @@ function lowerOnce(
       // in a `ParallelLoop`, the ordinary list loop reads the keys below.
       const keys = c.ops[1];
       if (
-        javascript &&
+        recordsHeld &&
         heads === 0 &&
         !parallel &&
         isSymbol(index) &&
@@ -11639,7 +11821,7 @@ function lowerOnce(
    *  the value of the last pair for each key. Otherwise, and on another
    *  target, it declines. */
   const dictionaryFrom = (e: Fn): V => {
-    if (!isLibrary(e) || e.nops !== 1 || !options.javascript || bigint)
+    if (!isLibrary(e) || e.nops !== 1 || !recordsHeld)
       decline(
         e,
         '`DictionaryFrom` other than of a list of pairs (JavaScript only)'
@@ -11930,7 +12112,8 @@ function lowerOnce(
   const records = recordLowering(
     cx,
     javascript,
-    options.glsl === true && cx.wide !== 'complex'
+    options.glsl === true && cx.wide !== 'complex',
+    recordsHeld
   );
   const fns = functionLowering(
     cx,
@@ -12028,6 +12211,7 @@ function lowerOnce(
     emptyKnown,
     emptyList,
     tuple,
+    fieldPlace: objects.place,
   });
 
   /** The result of the entry, `v` or its parts: a row at an index known at

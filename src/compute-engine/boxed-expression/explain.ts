@@ -158,7 +158,9 @@ function explainSolveWithIndexes(
 
   if (varNames.length !== 1)
     throw new Error(
-      'explain("solve") requires exactly one unknown: specify it with options.variable'
+      operator === 'List' || operator === 'And'
+        ? '`explain("solve")` could not solve this system of equations'
+        : 'explain("solve") requires exactly one unknown: specify it with options.variable'
     );
 
   return explainSolveUnivariate(ce, canonical, varNames[0], verbosity);

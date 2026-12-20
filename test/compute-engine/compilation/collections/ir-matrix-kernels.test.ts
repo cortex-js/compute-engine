@@ -155,9 +155,16 @@ describe('the constructors of a constant matrix', () => {
     ['a real extent', ['IdentityMatrix', 'x'], {}, /not an integer/],
     ['GLSL', ['IdentityMatrix', 3], { to: 'glsl' }, /only on JavaScript/],
     ['interval', ['IdentityMatrix', 3], { to: 'interval-js' }, /only on JavaScript/],
-    ['bigint', ['IdentityMatrix', 3], { mode: 'bigint' }, /only on JavaScript/],
   ] as [string, Json, object, RegExp][])('%s declines', (_, json, o, why) => {
     expect(() => js(json, o)).toThrow(why);
+  });
+
+  test('the bigint mode builds the matrix of `bigint` entries', () => {
+    expect(js(['IdentityMatrix', 3], { mode: 'bigint' }).run!({})).toEqual([
+      [1n, 0n, 0n],
+      [0n, 1n, 0n],
+      [0n, 0n, 1n],
+    ]);
   });
 });
 

@@ -1651,7 +1651,11 @@ export function couldMatch(a: Type, b: Type): boolean {
  * both element types, so for two collection types the answer is
  * `couldMatch(a, b)` and `couldMatch` of their element types. Only the
  * outer collection is required to be non-empty: `[[]]` is a value of both
- * `list<list<number>>` and `list<list<string>>`. A union, a
+ * `list<list<number>>` and `list<list<string>>`. The elements of a tensor
+ * of rank 1 (`vector<U>`, `list<U^3>`) are its cells, which are never
+ * lists, so such a tensor and a collection whose elements are lists share
+ * no non-empty value: a non-empty `list<vector<integer^2>>` is a matrix,
+ * not a value of `vector<unknown>`. A union, a
  * `broadcastable<T>` and a transparent alias are read arm by arm first; a
  * pair of arms that are not both collections is answered by `couldMatch`.
  */
@@ -1665,8 +1669,25 @@ export function couldMatchNonEmpty(a: Type, b: Type): boolean {
       const ex = collectionElementsForNonEmpty(x);
       const ey = collectionElementsForNonEmpty(y);
       if (ex === undefined || ey === undefined) return true;
+      // The elements of a tensor of rank 1 are its cells, which are not
+      // lists: a non-empty `list<vector<integer^2>>` is a matrix, not a
+      // value of `vector<unknown>`.
+      if (
+        (isRank1Tensor(x) || isRank1Tensor(y)) &&
+        (isSubtype(ex, LIST_OF_ANY_TYPE) || isSubtype(ey, LIST_OF_ANY_TYPE))
+      )
+        return false;
       return couldMatch(ex, ey);
     })
+  );
+}
+
+/** Whether `t` is a list type with a dimension list of length 1
+ * (`vector<U>`, `list<U^3>`): a tensor of rank 1, whose elements are its
+ * cells. */
+export function isRank1Tensor(t: Readonly<Type>): t is ListType {
+  return (
+    typeof t === 'object' && t.kind === 'list' && t.dimensions?.length === 1
   );
 }
 

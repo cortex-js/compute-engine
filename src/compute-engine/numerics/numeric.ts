@@ -1160,8 +1160,8 @@ const INTEGER_HORIZON = 2 ** 53;
  * that converges as `1/x` or slower, also with a damped oscillation
  * (`1 + (2 + (-1)^⌊x⌋)·x^(-1/10)`), keeps its value; a faster power
  * (`(2^60/x)^4`) decreases by the same factor at each sample. An oscillation
- * that is small next to the slow term (`1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)`) is not
- * seen.
+ * that is small next to the slow term (`1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)`) passes
+ * these tests, so `oscillationDecreases()` must also accept it.
  */
 function settlesBelowIntegerHorizon(
   f: (x: number) => number,
@@ -1179,6 +1179,7 @@ function settlesBelowIntegerHorizon(
   const first = Math.ceil(
     Math.log(INTEGER_HORIZON) / Math.log(CONFIRMATION_FACTOR)
   );
+  if (!oscillationDecreases(f, side, value, deadline)) return false;
   const errors: number[] = [];
   for (let k = first - WINDOW; k <= first; k++) errors.push(sampleError(k));
   // A NaN error, a sample with no value, fails each comparison.
@@ -1188,6 +1189,62 @@ function settlesBelowIntegerHorizon(
   const smallest = Math.min(...ratios);
   const largest = Math.max(...ratios);
   return largest < 1 && largest <= 2 * smallest;
+}
+
+/**
+ * True when the oscillation of `f` between neighboring arguments decreases
+ * from about 2^18.5 or from about 2^32 to about 2^48 on the side `side` of a
+ * limit at ∞, or is at the level of rounding near 2^48.
+ *
+ * The oscillation at t is the second difference `f(t) − 2f(t + 1/2) +
+ * f(t + 1)`. At each of three samples x, it is computed at t = x, x + 1/2,
+ * …, x + 3, and the largest size is kept. A jump of `f` between t and t + 1
+ * gives a second difference of the size of the jump, so a jump of ⌊x⌋, of
+ * ⌊x/4⌋ or of the fractional part of x is seen: the samples above 2^53 do
+ * not show them. A jump of period more than 4 (`(-1)^⌊x/16⌋`) can fall
+ * between these arguments. The second difference of a smooth function is
+ * about `f''(t)/4`, so the slow term of `1 + 10⁻⁸·(-1)^⌊x⌋ + x^(-1/5)` does
+ * not hide its jumps, as a first difference would. The oscillation of a
+ * function with a limit goes to 0. `1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)` has an
+ * oscillation of 2·10⁻⁵ at each x, and no limit. A damped oscillation
+ * (`1 + (2 + (-1)^⌊x⌋)·x^(-1/10)`) decreases by a factor of about 7 over
+ * this range, and `(-1)^⌊x⌋/ln(ln x)` to about 0.74 of its value. Near 2^48
+ * the doubles are 1/16 apart, so x + 1/2, …, x + 4 are exact.
+ */
+function oscillationDecreases(
+  f: (x: number) => number,
+  side: number,
+  value: number,
+  deadline?: number | DeadlineFrame
+): boolean {
+  // 1.9^20 is about 2^18.5, 1.9^35 about 2^32.4 and 1.9^52 about 2^48.2.
+  const oscillation = (k: number): { size: number; noise: number } => {
+    let size = 0;
+    let noise = Math.max(1e-12 * Math.abs(value), Number.MIN_VALUE);
+    for (let j = k; j < k + 3; j++) {
+      const x = side * Math.pow(CONFIRMATION_FACTOR, j);
+      const y: number[] = [];
+      for (let m = 0; m <= 8; m++) {
+        checkDeadline(deadline);
+        y.push(f(x + m / 2));
+        noise = Math.max(noise, 1e-12 * Math.abs(y[m]));
+      }
+      for (let m = 0; m + 2 <= 8; m++) {
+        // Two first differences, so that 2·f(t + 1/2) does not overflow.
+        const d = y[m] - y[m + 1] - (y[m + 1] - y[m + 2]);
+        // A sample with no value gives a NaN size, which fails the test.
+        size = Math.max(size, Math.abs(d));
+      }
+      if (Number.isNaN(size)) break;
+    }
+    return { size, noise };
+  };
+  const high = oscillation(50);
+  if (high.size <= high.noise) return true;
+  if (high.size < 0.9 * oscillation(20).size) return true;
+  // A damped oscillation can grow at first, past the low samples:
+  // `(2 + (-1)^⌊x⌋)·x^0.9/(10⁹ + x)` grows up to about 10¹⁰.
+  return high.size < 0.9 * oscillation(35).size;
 }
 
 /**

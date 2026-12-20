@@ -252,7 +252,9 @@ export function bigintDigitSum(
  * The sorted ascending list of positive divisors of `m ≥ 1`. Divisor pairs
  * `(i, m/i)` are collected by trial division up to √m: the small divisors come
  * out ascending and the large ones descending, so reversing the latter yields
- * a single ascending list.
+ * a single ascending list. An `m` in the safe-integer range is divided as a
+ * `number` (exact there, and about ten times faster than `bigint`
+ * operations); each divisor is converted once.
  */
 function divisorsAscending(
   m: bigint,
@@ -261,6 +263,19 @@ function divisorsAscending(
   const small: bigint[] = [];
   const large: bigint[] = [];
   let steps = 0;
+  if (m <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    const x = Number(m);
+    for (let i = 1; i * i <= x; i++) {
+      valueScaledStep('Divisors', ++steps, deadline);
+      if (x % i === 0) {
+        small.push(BigInt(i));
+        const j = x / i;
+        if (j !== i) large.push(BigInt(j));
+      }
+    }
+    large.reverse();
+    return [...small, ...large];
+  }
   // O(√m) in the operand VALUE: bounded by the step budget, not only by the
   // deadline, so a call with no deadline armed cannot run unbounded.
   for (let i = 1n; i * i <= m; i++) {

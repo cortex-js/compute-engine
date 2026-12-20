@@ -686,6 +686,32 @@ function mergeCallSiteEvidence(
 }
 
 /**
+ * The names that a parameter of a `Function` or the target of a `Declare` or
+ * an `Assign` binds anywhere in the MathJSON `expr`. A call of such a name
+ * can be a call of the local, so the walk of the references does not read it
+ * as a call of the library operator of that name.
+ */
+function localNames(expr: MathJsonExpression, names = new Set<string>()) {
+  const head = operator(expr);
+  if (head === '') return names;
+  const ops = operands(expr);
+  if (head === 'Function')
+    for (const param of ops.slice(1)) {
+      const name =
+        operator(param) === 'Typed'
+          ? symbol(operands(param)[0] ?? null)
+          : symbol(param);
+      if (name !== null) names.add(name);
+    }
+  if (head === 'Declare' || head === 'Assign') {
+    const name = symbol(ops[0] ?? null);
+    if (name !== null) names.add(name);
+  }
+  for (const op of ops) localNames(op, names);
+  return names;
+}
+
+/**
  * The names that `expr` binds in its operands: the variables of a binder
  * (`declaredBinderNamesOf`: the index of a `Sum`, the parameters of a
  * `Function`) and the locals that a library `Block` declares.
@@ -1198,6 +1224,21 @@ export function prepareDocument(
           binding.value.type.matches('function')
         );
       }
+      /** The settled rows that hold no function, and that no local of
+       * `expression` shadows (`localNames()`): a call of such a row calls
+       * the library operator of that name (`draftReferences()`). A row that
+       * is not settled has no binding yet, so a call of it already finds the
+       * library operator. */
+      function libraryCallsIn(expression: MathJsonExpression) {
+        let locals: Set<string> | undefined;
+        return {
+          has: (name: string) =>
+            declarations.has(name) &&
+            !holdsFunction(name) &&
+            settledCallable(name) === false &&
+            !(locals ??= localNames(expression)).has(name),
+        };
+      }
       /** The names that `expression` reads. `own` is the value row whose body
        * it is: the row has no value yet there, so a call of its name is a call
        * of the library operator (`D = D(x^2, x)`). A call of a value row that
@@ -1211,6 +1252,7 @@ export function prepareDocument(
         undecided?: Set<string>
       ) {
         const boxed = ce.box(expression, { form: 'raw' });
+        const library = libraryCallsIn(expression);
         const calls = new Set<string>();
         const refs = draftReferences(boxed, {
           values: names.values,
@@ -1224,6 +1266,7 @@ export function prepareDocument(
               return false;
             },
           },
+          library,
         });
         if (undecided === undefined || calls.size === 0) return refs;
         // The same walk with these calls read as calls of the rows lists only
@@ -1237,6 +1280,7 @@ export function prepareDocument(
                 declarations.has(name) &&
                 (holdsFunction(name) || settledCallable(name) === true)),
           },
+          library,
         });
         for (const name of calls) if (free.includes(name)) undecided.add(name);
         return refs;
@@ -1244,41 +1288,95 @@ export function prepareDocument(
       /** The names of rows that `name` can read, from the form of the rows
        * only: a call of any row counts, and a subscripted name `E_1` reads
        * the row `E`. A row already walked gives the references it recorded.
-       * A settled row reads no row that is not settled. */
+       * A settled row reads no row that is not settled.
+       *
+       * A call of a value row that is not settled and whose form holds no
+       * function (`Hold(V)` with `Hold = 5`) reads its operands only when the
+       * row holds a function. Such a row is settled first when it cannot read
+       * `target`, so that its value decides, as for a call in the walk of a
+       * row (`rawReferences()`); otherwise the call reads its operands. The
+       * answer is kept only when no such row is left unsettled: it then does
+       * not depend on `target`. */
       const formReads = new Map<string, readonly string[]>();
-      function rowsReadByForm(name: string): readonly string[] {
+      const walkingForms = new Set<string>();
+      // The raw form of a row whose answer is not kept, walked again later.
+      const formBodies = new Map<
+        string,
+        { boxed: Expression; library: ReturnType<typeof libraryCallsIn> }
+      >();
+      function rowsReadByForm(name: string, target: string): readonly string[] {
         const recorded = references.get(name);
         if (recorded !== undefined)
           return [...recorded, ...(undecidedCalls.get(name) ?? [])];
         const known = formReads.get(name);
         if (known !== undefined) return known;
         const { row, head } = declarations.get(name)!;
-        const body = bodyForm(row);
-        let result: string[] = [];
-        if (body !== null) {
+        let form = formBodies.get(name);
+        if (form === undefined) {
+          const body = bodyForm(row);
+          if (body === null) {
+            formReads.set(name, []);
+            return [];
+          }
           const expression: MathJsonExpression =
             row.role === 'function' ? ['Function', body, ...head.params] : body;
-          const refs = draftReferences(ce.box(expression, { form: 'raw' }), {
-            values: names.values,
-            // A call of a settled row that holds no function calls the
-            // library operator, which can quote its operands.
-            callables: {
-              has: (callee) =>
-                declarations.has(callee) &&
-                (row.role !== 'value' || callee !== name) &&
-                (holdsFunction(callee) || settledCallable(callee) !== false),
-            },
-          });
-          const read = new Set<string>();
-          for (const ref of refs) {
-            if (declarations.has(ref)) read.add(ref);
-            for (const other of declarations.keys())
-              if (ref.startsWith(other + '_')) read.add(other);
-          }
-          result = [...read];
+          form = {
+            boxed: ce.box(expression, { form: 'raw' }),
+            library: libraryCallsIn(expression),
+          };
+          formBodies.set(name, form);
         }
-        formReads.set(name, result);
-        return result;
+        const { boxed, library } = form;
+        // A row whose walk is in progress is walked again with no row
+        // settled, so that the recursion ends.
+        const settles = !walkingForms.has(name);
+        walkingForms.add(name);
+        const tried = new Set<string>();
+        try {
+          for (;;) {
+            const undecided = new Set<string>();
+            const refs = draftReferences(boxed, {
+              values: names.values,
+              callables: {
+                has: (callee) => {
+                  if (
+                    !declarations.has(callee) ||
+                    (row.role === 'value' && callee === name)
+                  )
+                    return false;
+                  if (holdsFunction(callee)) return true;
+                  const settled = settledCallable(callee);
+                  if (settled !== undefined) return settled;
+                  undecided.add(callee);
+                  return true;
+                },
+              },
+              library,
+            });
+            let settledFirst = false;
+            if (settles) {
+              for (const callee of undecided) {
+                if (tried.has(callee)) continue;
+                tried.add(callee);
+                if (readsRow(callee, target)) continue;
+                graph.prepare(callee);
+                settledFirst ||= bodies.has(callee);
+              }
+            }
+            if (settledFirst) continue;
+            const read = new Set<string>();
+            for (const ref of refs) {
+              if (declarations.has(ref)) read.add(ref);
+              for (const other of declarations.keys())
+                if (ref.startsWith(other + '_')) read.add(other);
+            }
+            const result = [...read];
+            if (undecided.size === 0) formReads.set(name, result);
+            return result;
+          }
+        } finally {
+          if (settles) walkingForms.delete(name);
+        }
       }
       /** Can the row `from` read the row `target`, through rows that are not
        * settled? */
@@ -1292,7 +1390,7 @@ export function prepareDocument(
           if (seen.has(name) || !declarations.has(name) || bodies.has(name))
             continue;
           seen.add(name);
-          pending.push(...rowsReadByForm(name));
+          pending.push(...rowsReadByForm(name, target));
         }
         return false;
       }
@@ -1376,10 +1474,12 @@ export function prepareDocument(
           const own = row.role === 'value' ? name : undefined;
           // A row whose form does not tell whether it holds a function is
           // settled first when it cannot read this row, so that its value
-          // decides in either order of the rows. When it holds a function or
-          // has an error, the walk is made again: the call reads the row, and
-          // its operands are read as those of a call of a function, not as
-          // those of the library operator. They can hold more such calls.
+          // decides in either order of the rows. The walk is then made again,
+          // so that it gives the references of a walk made after the row was
+          // settled. When the row holds a function or has an error, the call
+          // reads the row, and its operands are read as those of a call of a
+          // function, not as those of the library operator. They can hold
+          // more such calls.
           const calls = new Set<string>();
           const tried = new Set<string>();
           let refs: readonly string[];
@@ -1393,7 +1493,7 @@ export function prepareDocument(
               tried.add(call);
               if (readsRow(call, name)) continue;
               graph.prepare(call);
-              settledFirst ||= settledCallable(call) === true;
+              settledFirst ||= bodies.has(call);
             }
             if (!settledFirst) break;
           }

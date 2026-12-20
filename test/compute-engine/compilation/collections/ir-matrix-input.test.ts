@@ -1191,8 +1191,9 @@ describe('the kernels of a matrix of run-time size', () => {
 
   /** `json` of `X` (reals) or `Y` (integers) compiles, and at each grid
    *  gives the interpreter's value, a `RangeError` where the interpreter
-   *  gives an error, and a matrix of NaN where it leaves an `Inverse`
-   *  unevaluated (a singular matrix). The counts of each case. */
+   *  gives an error, and a matrix of NaN where it gives the
+   *  `singular-matrix` error or leaves an `Inverse` unevaluated (a singular
+   *  matrix). The counts of each case. */
   function kernel(json: Json, name: 'X' | 'Y') {
     const r = compile(box(json), { fallback: false });
     expect(r.success).toBe(true);
@@ -1202,16 +1203,20 @@ describe('the kernels of a matrix of run-time size', () => {
       const want = ce.withValues({ [name]: list(grid) } as never, () =>
         box(json).evaluate()
       );
-      if (want.operator === 'Error') {
-        expect(run).toThrow(RangeError);
-        counts.error += 1;
-      } else if (JSON.stringify(want.json).includes('"Inverse"')) {
+      const wantJson = JSON.stringify(want.json);
+      if (
+        wantJson.includes('singular-matrix') ||
+        (want.operator !== 'Error' && wantJson.includes('"Inverse"'))
+      ) {
         // A matrix of NaN, of the order of the matrix (its `Length`), as
         // for a matrix of stated order.
         const got = run();
         if (typeof got === 'number') expect(got).toBe(grid.length);
         else expect([got].flat(2).every((x) => Number.isNaN(x))).toBe(true);
         counts.singular += 1;
+      } else if (want.operator === 'Error') {
+        expect(run).toThrow(RangeError);
+        counts.error += 1;
       } else {
         const got = run();
         if (!agree(got, read(want)))

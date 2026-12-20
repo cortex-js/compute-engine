@@ -11,22 +11,33 @@
  *   `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith`,
  *   `ContainsSequence`): their equality has no test of a NaN element, since
  *   no value of the mode is NaN. The discharges still decline there.
+ * - `bfactorial` reads `0!` to `25!` from a table, and computes the others;
+ *   `Divisors` (`positiveDivisors`) and `IsPrime` (`isPrimeBigint`), which
+ *   the interpreter calls too, divide numbers in the safe-integer range: the
+ *   values are those of the `bigint` divisions.
+ * - `bdet` is the cofactor expansion of the matrix, and `bmatrixPower` the
+ *   repeated product, on random integer matrices.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
 import {
   bat,
+  bfactorial,
+  bdet,
   bgcd,
   bindex,
   blcm,
+  bmatrixPower,
   bmax,
   bmin,
   bpow,
   NonFiniteValue,
-} from '../../../../src/compute-engine/compilation/bigint-runtime';
-import { integerDigitCount } from '../../../../src/compute-engine/numerics/bigint';
-import { isSymbol } from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/compilation/bigint-runtime.js';
+import { positiveDivisors } from '../../../../src/compute-engine/numerics/integer-functions.js';
+import { isPrimeBigint } from '../../../../src/compute-engine/numerics/primes.js';
+import { integerDigitCount } from '../../../../src/compute-engine/numerics/bigint.js';
+import { isSymbol } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 const LIMIT = 1_000_000;
 
@@ -236,5 +247,251 @@ describe('the mode compiles the searches of a list of integers', () => {
     expect(() =>
       compile(ce.box(json as never), { mode: 'bigint', fallback: false })
     ).toThrow(/the operation `isnan`\) on javascript in the bigint mode/);
+  });
+});
+
+/** `n!` as a product from 1 to `n`. */
+function factorial(n: bigint): bigint {
+  let r = 1n;
+  for (let k = 2n; k <= n; k++) r *= k;
+  return r;
+}
+
+describe('bfactorial: the table of 0! to 25!', () => {
+  test.each([0n, 1n, 2n, 19n, 20n, 21n, 24n, 25n, 26n, 27n, 100n, 1000n])(
+    '%s!',
+    (n) => expect(bfactorial(n)).toBe(factorial(n))
+  );
+  test('a negative operand is the pole Infinity', () => {
+    for (const n of [-1n, -26n, -(2n ** 70n)]) {
+      let thrown: unknown;
+      try {
+        bfactorial(n);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(NonFiniteValue);
+      expect((thrown as NonFiniteValue).value).toBe(Infinity);
+    }
+  });
+  test('a result past the digit limit throws a RangeError', () => {
+    // 300000! has about 1.5 million digits.
+    expect(() => bfactorial(300000n)).toThrow(RangeError);
+    expect(() => bfactorial(2n ** 70n)).toThrow(RangeError);
+  });
+});
+
+/** The divisors of `m ≥ 1` by trial division on `bigint` values. */
+function divisors(m: bigint): bigint[] {
+  const small: bigint[] = [];
+  const large: bigint[] = [];
+  for (let i = 1n; i * i <= m; i++)
+    if (m % i === 0n) {
+      small.push(i);
+      if (m / i !== i) large.push(m / i);
+    }
+  return [...small, ...large.reverse()];
+}
+
+/** A random integer from 1 to `2^bits`, of a seeded generator. */
+function randoms(seed: number, bits: number, count: number): bigint[] {
+  let s = seed;
+  const next = () => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return BigInt(s);
+  };
+  const out: bigint[] = [];
+  for (let k = 0; k < count; k++) {
+    let x = 0n;
+    for (let b = 0; b < bits; b += 31) x = (x << 31n) | next();
+    out.push(BigInt.asUintN(bits, x) + 1n);
+  }
+  return out;
+}
+
+describe('positiveDivisors: numbers in the safe-integer range', () => {
+  test.each<[bigint, bigint[]]>([
+    [1n, [1n]],
+    [97n, [1n, 97n]],
+    [36n, [1n, 2n, 3n, 4n, 6n, 9n, 12n, 18n, 36n]],
+    [-12n, [1n, 2n, 3n, 4n, 6n, 12n]],
+    [
+      2n ** 53n - 1n,
+      [
+        1n,
+        6361n,
+        69431n,
+        20394401n,
+        441650591n,
+        129728784761n,
+        1416003655831n,
+        2n ** 53n - 1n,
+      ],
+    ],
+    [
+      2n ** 53n + 1n,
+      [
+        1n,
+        3n,
+        107n,
+        321n,
+        28059810762433n,
+        84179432287299n,
+        3002399751580331n,
+        2n ** 53n + 1n,
+      ],
+    ],
+  ])('%s', (n, want) => expect(positiveDivisors(n)).toEqual(want));
+  test('random values below 2^24 and below 2^40 are the bigint divisions', () => {
+    for (const m of [...randoms(7, 24, 200), ...randoms(11, 40, 20)])
+      expect([m, positiveDivisors(m)]).toEqual([m, divisors(m)]);
+    // A square of a prime, and the largest admitted by the scan.
+    expect(positiveDivisors(65521n * 65521n)).toEqual(divisors(65521n ** 2n));
+    expect(positiveDivisors(33550336n)).toEqual(divisors(33550336n));
+  });
+  test('0 has no list', () => expect(positiveDivisors(0n)).toBeUndefined());
+});
+
+describe('isPrimeBigint: numbers below 2^32', () => {
+  /** Whether `n` is prime, by trial division on `bigint` values. */
+  const prime = (n: bigint): boolean => {
+    if (n < 2n) return false;
+    for (let d = 2n; d * d <= n; d++) if (n % d === 0n) return false;
+    return true;
+  };
+  test('the values of the bigint trial division', () => {
+    for (let n = 7900n; n < 9000n; n++)
+      expect([n, isPrimeBigint(n)]).toEqual([n, prime(n)]);
+    for (const n of randoms(3, 31, 300))
+      expect([n, isPrimeBigint(n)]).toEqual([n, prime(n)]);
+  });
+  test('at the edge of 2^32', () => {
+    // 4294967291 is the largest prime below 2^32; 65521² and 65519·65521
+    // are composites whose least factor is near the square root.
+    expect(isPrimeBigint(4294967291n)).toBe(true);
+    expect(isPrimeBigint(4294967295n)).toBe(false);
+    expect(isPrimeBigint(65521n * 65521n)).toBe(false);
+    expect(isPrimeBigint(65519n * 65521n)).toBe(false);
+    expect(isPrimeBigint(2n ** 32n + 15n)).toBe(true);
+  });
+});
+
+describe('bdet, bmatrixPower: the exact kernels of a matrix', () => {
+  /** A generator of the same numbers at each run (mulberry32). */
+  function random(seed: number): () => number {
+    let a = seed;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** A matrix of `n` rows and `n` columns of integers: small ones, many
+   *  zeros (so that a pivot is 0), and some beyond 2^53. */
+  function matrix(next: () => number, n: number): bigint[][] {
+    return Array.from({ length: n }, () =>
+      Array.from({ length: n }, () => {
+        const r = next();
+        if (r < 0.3) return 0n;
+        if (r < 0.4) return BigInt(Math.floor(next() * 2 ** 30)) ** 3n;
+        return BigInt(Math.floor(next() * 21) - 10);
+      })
+    );
+  }
+
+  /** The determinant by the cofactor expansion along the first row. */
+  function cofactors(m: bigint[][]): bigint {
+    if (m.length === 0) return 1n;
+    let d = 0n;
+    m[0].forEach((x, j) => {
+      const minor = m.slice(1).map((row) => row.filter((_, k) => k !== j));
+      d += (j % 2 === 0 ? x : -x) * cofactors(minor);
+    });
+    return d;
+  }
+
+  function product(a: bigint[][], b: bigint[][]): bigint[][] {
+    return a.map((row) =>
+      b[0].map((_, j) => row.reduce((s, x, k) => s + x * b[k][j], 0n))
+    );
+  }
+
+  test('bdet is the cofactor expansion, of the orders 0 to 6', () => {
+    const next = random(715);
+    for (let n = 0; n <= 6; n++)
+      for (let k = 0; k < 40; k++) {
+        const m = matrix(next, n);
+        expect(bdet(m.flat(), BigInt(n))).toBe(cofactors(m));
+      }
+  });
+
+  test('bdet: a zero pivot, a singular matrix, and a row of zeros', () => {
+    // The pivot of the first column is 0: the rows are exchanged.
+    expect(bdet([0n, 1n, 1n, 0n], 2n)).toBe(-1n);
+    expect(bdet([0n, 0n, 1n, 0n, 2n, 0n, 3n, 0n, 0n], 3n)).toBe(-6n);
+    expect(bdet([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n], 3n)).toBe(0n);
+    expect(bdet([1n, 2n, 0n, 0n], 2n)).toBe(0n);
+    expect(bdet([2n ** 70n], 1n)).toBe(2n ** 70n);
+  });
+
+  test('bmatrixPower is the repeated product, of the orders 1 to 4', () => {
+    const next = random(90);
+    for (let n = 1; n <= 4; n++)
+      for (let k = 0; k < 10; k++) {
+        const m = matrix(next, n);
+        let want = m.map((_, i) => m.map((_, j) => (i === j ? 1n : 0n)));
+        for (let p = 0; p <= 9; p++) {
+          expect(bmatrixPower(m, BigInt(p))).toEqual(want);
+          want = product(want, m);
+        }
+      }
+  });
+
+  test('bmatrixPower gives a new matrix, and leaves its operand', () => {
+    const m = [
+      [1n, 1n],
+      [1n, 0n],
+    ];
+    const one = bmatrixPower(m, 1n);
+    expect(one).toEqual(m);
+    expect(one).not.toBe(m);
+    expect(one[0]).not.toBe(m[0]);
+    bmatrixPower(m, 5n);
+    expect(m).toEqual([
+      [1n, 1n],
+      [1n, 0n],
+    ]);
+  });
+
+  test('bmatrixPower: the errors and the limits', () => {
+    const q = [
+      [1n, 1n],
+      [1n, 0n],
+    ];
+    // The interpreter's `expected-square-matrix`.
+    expect(() => bmatrixPower([[1n, 2n, 3n]], 2n)).toThrow(
+      /expected-square-matrix/
+    );
+    // The inverse of the power, which the mode does not compute.
+    expect(() => bmatrixPower(q, -1n)).toThrow(RangeError);
+    // Past the cap of the interpreter, which keeps the power: the pole.
+    for (const p of [1000001n, -1000001n, 2n ** 70n]) {
+      let thrown: unknown;
+      try {
+        bmatrixPower(q, p);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(NonFiniteValue);
+      expect((thrown as NonFiniteValue).value).toBeNaN();
+    }
+    // A square past 1,000,000 decimal digits.
+    expect(() => bmatrixPower([[10n ** 600000n]], 2n)).toThrow(
+      /more than the limit of 1000000/
+    );
+    // At the cap: `F(1000000)`, of 208988 digits, is computed.
+    expect(bmatrixPower(q, 1000000n)[0][1].toString().length).toBe(208988);
   });
 });

@@ -150,13 +150,12 @@ describe('IR profile: an input with no type', () => {
       ).toMatchObject(refusal(json[1] as string));
   });
 
-  test('in the bigint mode, the decline of the mode, which reads the inputs as reals', () => {
+  test('in the bigint mode, an input of no type is an integer', () => {
     const ir = { profile: 'ir', fallback: false };
     const json = ['List', 'w', 'v'];
-    expect(compiled(json, { ...ir, mode: 'bigint' }).diagnostic).toMatchObject({
-      code: 'bigint-lane',
-      message: expect.stringContaining('the bigint mode'),
-    });
+    const r = compiled(json, { ...ir, mode: 'bigint' });
+    expect(r.success).not.toBe(false);
+    expect(r.run!({ w: 2n, v: -3n })).toEqual([2n, -3n]);
     expect(compiled(json, ir).diagnostic).toMatchObject(refusal('w,v'));
   });
 

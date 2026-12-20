@@ -1233,6 +1233,134 @@ describe('CANONICAL DIFFERENCE PATTERN MATCHING', () => {
   });
 });
 
+// CE-3555: the canonical form of `-2y` is `Multiply(-2, y)` and `-3` is a
+// number, with no `Negate`
+describe('NEGATE PATTERN MATCHING', () => {
+  const show = (result: Record<string, Expression> | null) =>
+    result === null
+      ? null
+      : Object.fromEntries(
+          Object.entries(result).map(([k, v]) => [k, v.canonical.toString()])
+        );
+
+  test('the witness of the issue', () => {
+    const ce = new ComputeEngine();
+    expect(show(ce.parse('-y').match(['Negate', '_a']))).toEqual({ _a: 'y' });
+    expect(show(ce.parse('-2y').match(['Negate', '_a']))).toEqual({
+      _a: '2y',
+    });
+    expect(show(ce.parse('-3').match(['Negate', '_a']))).toEqual({ _a: '3' });
+    expect(
+      ce
+        .parse('\\sin(-2y)')
+        .replace({
+          match: ['Sin', ['Negate', '_x']],
+          replace: ['Negate', ['Sin', '_x']],
+        })
+        ?.toString()
+    ).toBe('-sin(2y)');
+  });
+
+  test.each([
+    ['-\\frac{2}{3}', '2/3'],
+    ['-\\frac{y}{2}', '1/2 * y'],
+    ['-2.5', '2.5'],
+    ['-2-3i', '(2 + 3i)'],
+    ['-\\frac{2y}{z}', '(2y) / z'],
+  ])('%s', (latex, a) => {
+    const ce = new ComputeEngine();
+    expect(show(ce.parse(latex).match(['Negate', '_a']))).toEqual({ _a: a });
+    expect(
+      show(ce.parse(latex).match(['Negate', '_a'], { useVariations: true }))
+    ).toEqual({ _a: a });
+  });
+
+  test('a term with no negative coefficient', () => {
+    const ce = new ComputeEngine();
+    for (const latex of ['2y', '3', '0', 'y z', '-x-y'])
+      expect(ce.parse(latex).match(['Negate', '_a'])).toBeNull();
+  });
+
+  test('a quotient is an opposite when every term of its numerator is negative', () => {
+    const ce = new ComputeEngine();
+    expect(show(ce.parse('\\frac{-x-y}{z}').match(['Negate', '_a']))).toEqual({
+      _a: '(x + y) / z',
+    });
+    // A numerator with terms of both signs has no sign: otherwise both
+    // `(x - y) / z` and `(y - x) / z` are opposites, and a rule that moves
+    // the sign rewrites each into the other
+    expect(ce.parse('\\frac{x-y}{z}').match(['Negate', '_a'])).toBeNull();
+    expect(ce.parse('\\frac{y-x}{z}').match(['Negate', '_a'])).toBeNull();
+    expect(
+      ce
+        .parse('|\\frac{x-y}{z}|')
+        .replace({ match: ['Abs', ['Negate', '_x']], replace: ['Abs', '_x'] })
+    ).toBeNull();
+    // In a difference, such a quotient is still a subtracted term
+    expect(
+      show(ce.parse('x-\\frac{y-1}{z}').match(['Subtract', '_a', '_b']))
+    ).toEqual({ _a: 'x', _b: '(y - 1) / z' });
+    expect(
+      show(
+        ce.parse('x-\\frac{y-1}{z}').match(
+          ce.expr(['Subtract', '_a', ['Divide', ['Subtract', 'y', 1], 'z']], {
+            form: 'raw',
+          })
+        )
+      )
+    ).toEqual({ _a: 'x' });
+    const rational = (numerator: MathJsonExpression) =>
+      ce.expr(['Rational', numerator, 2], { form: 'structural' });
+    expect(
+      show(rational(['Add', -1, ['Negate', 'x']]).match(['Negate', '_a']))
+    ).toEqual({ _a: '1/2 * (x + 1)' });
+    expect(
+      rational(['Add', 1, ['Negate', 'x']]).match(['Negate', '_a'])
+    ).toBeNull();
+  });
+
+  test('a product whose first factor is negative but not a coefficient', () => {
+    // Its opposite has no simpler form: `_a` would be `-((-2x)·y)`
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .expr(['Multiply', ['Multiply', -2, 'x'], 'y'], { form: 'structural' })
+        .match(['Negate', '_a'])
+    ).toBeNull();
+  });
+
+  test('a literal operand that holds a Negate, in a commutative pattern', () => {
+    const ce = new ComputeEngine();
+    const subject = ce.expr(['Or', 'p', ['Less', -3, 'x']], {
+      form: 'structural',
+    });
+    const pattern = ce.expr(['Or', ['Less', ['Negate', 3], 'x'], '_p'], {
+      form: 'raw',
+    });
+    expect(show(subject.match(pattern))).toEqual({ _p: 'p' });
+  });
+
+  test('as an operand, and with a recursive match', () => {
+    const ce = new ComputeEngine();
+    expect(
+      show(ce.parse('\\cos(-2y)').match(['Cos', ['Negate', '_a']]))
+    ).toEqual({ _a: '2y' });
+    expect(
+      show(ce.parse('-2y').match(['Negate', ['Multiply', 2, '_a']]))
+    ).toEqual({ _a: 'y' });
+    expect(
+      show(ce.parse('-2y').match(['Negate', ['Multiply', 3, '_a']]))
+    ).toBeNull();
+    expect(
+      show(
+        ce
+          .parse('\\sin(-2y)+x')
+          .match(['Sin', ['Negate', '_a']], { recursive: true })
+      )
+    ).toEqual({ _a: '2y' });
+  });
+});
+
 // Power pattern matching with canonicalized forms
 describe('POWER PATTERN MATCHING', () => {
   it('should match Power(x, -1) which becomes Divide(1, x)', () => {
