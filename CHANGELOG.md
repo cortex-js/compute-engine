@@ -178,6 +178,18 @@
 
 ### Resolved Issues
 
+- **A document row named as a library operator that quotes its operands gives
+  the same result in every order of the rows** (CE-3593). With the rows
+  `V(i) = D(i^2, i)`, `D = Block(Hold(V), f)`, where `f` is a function
+  literal, and `Hold = 5`, `V(3)` gave a call of the function of `D` when `D`
+  was the first row, and `2i` in the other orders. A call of a value row that
+  holds no function, such as `Hold(V)` here, calls the library operator,
+  which quotes `V`, also when the row is settled before the walk that reads
+  the call. So `D` does not read `V`, the type of the value of `D` decides,
+  and `V(3)` is the call of the function of `D` in every order. A `Sum`, a
+  `Block` or another binder with the name of such a row still binds its
+  variables.
+
 - **A derivative with respect to a variable passed to a `broadcastable`
   parameter has a value** (CE-3526). With `f` declared
   `(t: broadcastable<real>) -> any` and `f(t) := (t^2, 2t)`,

@@ -1938,6 +1938,13 @@ type DocumentReferenceNames = {
    * test can read the body of the row, so it runs only for the heads of the
    * walk. */
   callables: Pick<ReadonlySet<string>, 'has'>;
+  /** The rows already declared in the scope of the walk that hold no
+   * function: a call of such a name calls the library operator of that name,
+   * which can quote its operands (`Hold(V)` with `Hold = 5`). The binding of
+   * the row shadows the library operator in a lookup, so the walk reads the
+   * call as the qualified call of the library operator. It runs only for
+   * the heads of the walk that are not callables. */
+  library?: Pick<ReadonlySet<string>, 'has'>;
 };
 
 /** A raw walk knows the draft's accepted head roles before CE owns slots. */
@@ -2262,12 +2269,34 @@ function collectReferences(
     for (const op of expr.ops) getReferences(op, freeVars, refFns, memo, mode);
     return;
   }
+  // A call of a row that holds no function calls the library operator of
+  // that name (`DocumentReferenceNames.library`): the operands that it quotes
+  // are read from its qualified form. The row is still a reference, as for
+  // any call of a user name. Any other operand is walked as the operands of
+  // `expr`, so that a binder of that name (`Block`) binds its locals. A call
+  // of `Apply` is already read as a qualified call when it is one
+  // (`Apply(Module("Hold"), V)`), whatever binding `Apply` has.
+  let quoted: Expression = expr;
+  if (
+    !qualifiedFormula &&
+    expr.baseDefinition === undefined &&
+    expr.operator !== 'Function' &&
+    expr.operator !== 'Apply' &&
+    memo.documentNames?.library?.has(expr.operator)
+  ) {
+    refFns.add(expr.operator);
+    const ce = expr.engine;
+    const module = ce.function('Module', [ce.symbol(expr.operator)], {
+      form: 'raw',
+    });
+    quoted = ce.function('Apply', [module, ...expr.ops], { form: 'raw' });
+  }
 
   // Quoted names are data. Only escape arguments read the enclosing
   // scope. An ordinary release also reads the code beneath an inline Hold.
   const reads = qualifiedFormula
     ? undefined
-    : activeQuotationOperands(expr, (pattern, rhs) => {
+    : activeQuotationOperands(quoted, (pattern, rhs) => {
         // Pattern captures bind only the replacement. Escapes in the pattern
         // and the predicate function are read in the enclosing scope.
         const inner = new Set<string>();
@@ -2289,8 +2318,8 @@ function collectReferences(
     // Before canonicalization, a qualified call is Apply(Module(name), ...).
     // Apply has no integration limits. Ask the library binder about the
     // original operands without canonicalizing the formula or its requests.
-    if (expr.operator === 'Apply') {
-      const call = expr.engine.function(reads.formula, expr.ops.slice(1), {
+    if (quoted.operator === 'Apply' && isFunction(quoted)) {
+      const call = expr.engine.function(reads.formula, quoted.ops.slice(1), {
         form: 'raw',
       });
       return collectReferences(
@@ -2425,12 +2454,19 @@ function collectReferences(
   // A selector looks up its head by name. Borrow the library definition
   // for the selector only. Unqualified calls inside the operands still
   // resolve in the caller's scope.
+  // A call of a row that holds no function borrows the library definition of
+  // its name in the same way (`quoted`, above): `Sum(k, Limits(k, 1, 3))`
+  // with a row `Sum = 5` binds `k`.
   const formula = qualifiedFormula ?? reads?.formula;
+  const libraryName: string | undefined =
+    formula ?? (quoted !== expr ? expr.operator : undefined);
   const library =
-    formula &&
-    expr.engine._evalContextStack[0].lexicalScope.bindings.get(formula);
+    libraryName &&
+    expr.engine._evalContextStack[0].lexicalScope.bindings.get(libraryName);
   const borrow =
-    formula && library && expr.engine.lookupDefinition(formula) !== library;
+    libraryName &&
+    library &&
+    expr.engine.lookupDefinition(libraryName) !== library;
   // The selector can also ask for the implicit variable of a raw formula.
   // Compute the candidates with the caller's definitions still in scope.
   const asWritten = formula === 'Integrate' || formula === 'Limit';
@@ -2448,7 +2484,7 @@ function collectReferences(
     ),
   });
   const { sites, indefinite, implicit } = borrow
-    ? withBorrowedBinding(expr.engine, formula, library, selector)
+    ? withBorrowedBinding(expr.engine, libraryName, library, selector)
     : selector();
   const siteVars = sites?.clauseLocal;
   const indexVars = new Set<string>(siteVars);
