@@ -60,13 +60,14 @@ function batch(n: number): number {
 const n = route === 'artifact' ? 10000 : 10;
 batch(n);
 const samples = Array.from({ length: 11 }, () => batch(n));
-console.log(JSON.stringify({
-  route,
-  node: process.version,
-  setupMs: prepared - start,
-  firstRunMs: end - prepared,
-  n,
-  microsecondsPerRun: samples,
-  medianUs: [...samples].sort((a, b) => a - b)[5],
-}));
-
+console.log(
+  JSON.stringify({
+    route,
+    node: process.version,
+    setupMs: prepared - start,
+    firstRunMs: end - prepared,
+    n,
+    microsecondsPerRun: samples,
+    medianUs: [...samples].sort((a, b) => a - b)[5],
+  })
+);

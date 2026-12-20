@@ -117,6 +117,7 @@ for (const file of files) {
   assert(names.includes(file), file);
   const source = readFileSync(resolve(dir, file), 'utf8');
   for (const mode of modes)
-    console.log(JSON.stringify({ revision, file, mode, ...probe(source, file, mode) }));
+    console.log(
+      JSON.stringify({ revision, file, mode, ...probe(source, file, mode) })
+    );
 }
-
