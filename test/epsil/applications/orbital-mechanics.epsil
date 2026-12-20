@@ -474,10 +474,8 @@ function stackDv(stages: list, payload: real) -> real {
   for st in stages {
     let m0 = above
     let mf = above - st.prop
-    total = total
-      + quantityMagnitude(
-        unitConvert(rocketDv(quantity(st.isp, s), m0, mf), "m/s")
-      )
+    total =
+      total + quantityMagnitude(rocketDv(quantity(st.isp, s), m0, mf) |> m/s)
     above = above - st.dry - st.prop
   }
   total

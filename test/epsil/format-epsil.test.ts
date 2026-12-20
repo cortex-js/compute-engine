@@ -39,6 +39,16 @@ describe('formatEpsil: the style', () => {
     expect(format('let y = x ^ 2 + 1 .. 3')).toBe('let y = x^2 + 1..3\n');
   });
 
+  test('a compound unit written tight after a pipe stays tight', () => {
+    expect(format('let v = 36 km/h|>m/s')).toBe('let v = 36 km/h |> m/s\n');
+    expect(format('h ~> W/(m^2*K) |> print')).toBe('h ~> W/(m^2*K) |> print\n');
+    expect(format('f |> kg*m/s^2 == 1 N')).toBe('f |> kg*m/s^2 == 1 N\n');
+    // Written with spaces, and names that are not units: the usual spacing.
+    expect(format('v |> m / s')).toBe('v |> m / s\n');
+    expect(format('xs |> a/b')).toBe('xs |> a / b\n');
+    expect(format('xs |> m/b')).toBe('xs |> m / b\n');
+  });
+
   test('the index of an assignment target is spaced as any expression', () => {
     expect(format('let L = [0, 0]\nL[2*1] = L[2*1] + 2*1')).toBe(
       'let L = [0, 0]\nL[2 * 1] = L[2 * 1] + 2 * 1\n'

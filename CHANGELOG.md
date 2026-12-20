@@ -2,6 +2,19 @@
 
 ### New Features
 
+- **`epsil fix` writes a unit conversion as a pipe.** `unitConvert(d, km)`
+  becomes `d |> km`, and `unitConvert(v, "m/s")` becomes `v |> m/s`. The call
+  stays where the pipe would not read the same unit: a unit with the name of a
+  library function (`min`, `N`) or of a name that the program defines around
+  the call, a computed unit, a string with a number in it (`"1/s"`), and a
+  program that imports every name of a module. It also stays where the pipe
+  would need parentheses, and where its operand is known to be a plain number,
+  for which the pipe is the error `unitless-pipe`. `epsilIdioms()` lists the
+  rewrite for the editor.
+
+- **`epsil format` keeps a compound unit written tight after a pipe**, as in
+  a quantity: `36 km/h |> m/s` stays, where it became `36 km/h |> m / s`.
+
 - **JavaScript can pass a character to a comparison helper.** An Epsil
   pattern matcher can pass an indexed character to a recursive helper
   that uses it only for text equality or inequality.
@@ -62,6 +75,12 @@
 
 ### Resolved Issues
 
+- **Epsil: a unit after a pipe is not checked as a function or a quotient.**
+  A program with `heat / capacity |> K` in a function and `total |> K/W` in
+  another statement gave the static error
+  ``expected `number`, got `function` at `K` ``, with both values right. The
+  static check read the first stage as the call `K(…)` and the second as the
+  quotient of two numbers.
 - **A function that moves a list of points compiles with its inferred result
   declared** (CE-3032). `m(P) = P + s(P)·(1, 0.3n)`, called at a list of
   points, has the result type `list<any | list<any | list<any> | tuple> | tuple>`.

@@ -29,6 +29,11 @@
 //
 
 import type { MathJsonExpression } from '../math-json/types.js';
+import { unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
+import {
+  getUnitDimension,
+  parseUnitDSL,
+} from '../compute-engine/numerics/unit-data.js';
 
 import type { ParsingDiagnostic } from './diagnostics.js';
 import { tokenize } from './lexer.js';
@@ -37,7 +42,7 @@ import {
   postfixOperatorForSymbol,
 } from './operators.js';
 import { parseEpsil } from './parse-epsil.js';
-import { unitEnd } from './unit-literal.js';
+import { unitEnd, unitFactorsEnd, unitName } from './unit-literal.js';
 import type { Token } from './tokens.js';
 
 /** Options of {@link formatEpsil}. */
@@ -1690,11 +1695,43 @@ class Formatter {
   }
 }
 
-/** Keep a quantity literal or a tight `!in` together when spacing operators. */
+/** `true` for the name of a unit, as a pipe reads its stage. */
+function namesUnit(name: string): boolean {
+  if (!unitName(name)) return false;
+  const unit = parseUnitDSL(unitSpelling(name, false));
+  return typeof unit === 'string'
+    ? getUnitDimension(unit) !== null
+    : unit !== null;
+}
+
+/** The last token of a compound unit written tight after the pipe
+ * `tokens[i]` (`v |> m/s`), or `i` when the stage is not one. */
+function pipedUnitEnd(tokens: Token[], i: number): number {
+  const first = tokens[i + 1];
+  if (first?.type !== 'SYMBOL' || !unitName(first.text)) return i;
+  const last = unitFactorsEnd(tokens, i + 1);
+  return last > i + 1 &&
+    tokens
+      .slice(i + 1, last + 1)
+      .every((t) => t.type !== 'SYMBOL' || namesUnit(t.text))
+    ? last
+    : i;
+}
+
+/** Keep a quantity literal, a compound unit after a pipe or a tight `!in`
+ * together when spacing operators. */
 function mergeTokens(source: string, tokens: Token[]): Token[] {
   const result: Token[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
+    if (t.type === 'OPERATOR' && (t.text === '|>' || t.text === '~>')) {
+      const last = pipedUnitEnd(tokens, i);
+      if (last > i) {
+        result.push(t, { ...tokens[i + 1], end: tokens[last].end });
+        i = last;
+        continue;
+      }
+    }
     // The lexer joins a colon and a following prefix, as in `{x:-1}`.
     if (t.type === 'OPERATOR' && /^:[^:=]/.test(t.text)) {
       result.push(

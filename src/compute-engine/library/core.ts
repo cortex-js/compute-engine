@@ -1757,6 +1757,7 @@ function groundTypeVariables(arm: FunctionSignature, type: Type): Type {
  * `topic` is the canonical piped value. Returns `undefined` when the stage is
  * already canonical: the canonical handler of `Pipe` canonicalizes a
  * function-literal stage itself, so its errors are already in the tree.
+ * Also `undefined` for a unit stage (`v |> m/s`), which is not a call.
  * `byValue` is passed to `pipeStageWithImplicitTopic` by the evaluate
  * handler only.
  */
@@ -1767,6 +1768,9 @@ export function pipeStageAsCall(
   byValue = false
 ): { call: Expression; topicAt?: number; written?: Expression } | undefined {
   if (stage.isCanonical) return undefined;
+  // A unit stage converts the piped value. It is not an expression to
+  // canonicalize: that would type the names of its units as numbers.
+  if (pipeUnit(ce, stage)) return undefined;
   const implicit = pipeStageWithImplicitTopic(ce, stage, topic, byValue);
   if (isFunction(implicit)) {
     // The stage has no placeholder of its own (a condition of the implicit
@@ -3718,6 +3722,9 @@ export function pipeFunctionStageAsCall(
 ):
   | { call: Expression; topicAt: number; stageAt: number | undefined }
   | undefined {
+  // A unit stage is not a function: the call `K(topic)` would type the
+  // name of the unit as one.
+  if (pipeUnit(ce, stage)) return undefined;
   const callee =
     pipeUnaryLiteral(ce, stage) ??
     (isSymbol(stage) ? canonicalWithFreshPlaceholders(stage) : undefined);
