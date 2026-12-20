@@ -1086,21 +1086,45 @@ function snapshotDepsUnderChain(
     }
     visitRawName(occurrence, name, skipNames);
   };
-  /** False when the head `name` of a raw application resolves, from the
-   * scope of the instance and from the scope of the definition when it is
-   * known, to the operator binding of the system scope (a library operator,
-   * `Power`): the world axis follows its redefinition, and a program cannot
-   * make it a value. Such a head is not recorded, as a canonical library
-   * head is not: a new binding of the name declared after the fill is not
-   * followed. Any other operator, a host operator that `ce.declare()` made
-   * included, can become a value with no move of the world axis, so its name
-   * is recorded (`visitRawName`). */
-  const rawHeadIsRead = (name: string): boolean => {
+  /** Record the head `name` of a raw application in an operand that an
+   * operator holds as written. The handler makes the tree canonical when it
+   * runs, so the head is the binding that the name resolves to then.
+   *
+   * A head that resolves, from the scope of the instance and from the scope
+   * of the definition when it is known, to the operator binding of the
+   * system scope (a library operator, `Power`) is recorded by its
+   * resolution only, with no walk and no purity test: the world axis follows
+   * a redefinition of that binding, and a program cannot make it a value,
+   * but a host can declare a new binding of the name after the fill
+   * (`ce.declare('Sin', …)`, which moves no world axis), and the next call
+   * reads that binding (CE-3563). A canonical library head is bound when it
+   * is boxed, and is not recorded. Any other head, a host operator that
+   * `ce.declare()` made included, can become a value with no move of the
+   * world axis, so it is recorded with its body (`visitRawTreeName`). */
+  const visitRawHead = (
+    occurrence: Expression,
+    name: string,
+    skipNames: ReadonlySet<string> | undefined
+  ): void => {
     const resolved = resolveDepBinding(ce, depScope, name);
-    if (!isOperatorDef(resolved) || !isSystemOperator(name, resolved.operator))
-      return true;
     const home = blockScopes.at(-1) ?? homeScope;
-    return home !== undefined && resolveDepBinding(ce, home, name) !== resolved;
+    if (
+      !isOperatorDef(resolved) ||
+      !isSystemOperator(name, resolved.operator) ||
+      (home !== undefined && resolveDepBinding(ce, home, name) !== resolved)
+    ) {
+      visitRawTreeName(occurrence, name, skipNames);
+      return;
+    }
+    if (!seenOperatorNames.has(name)) {
+      seenOperatorNames.add(name);
+      deps.push({
+        occurrence,
+        name,
+        resolved,
+        resolvedOperator: resolved.operator,
+      });
+    }
   };
   /** What the purity checks of the dictionary values have read
    * (`isTransitivelyPure()`): a value that several dictionaries hold is
@@ -1283,10 +1307,9 @@ function snapshotDepsUnderChain(
     }
     // A raw application in an operand that an operator holds as written:
     // its head is a name that the handler resolves when it makes the tree
-    // canonical (`visitRawTreeName`). A library operator is not recorded
-    // (`rawHeadIsRead`).
-    if (rawStatements && e.isCanonical === false && rawHeadIsRead(e.operator))
-      visitRawTreeName(e, e.operator, skipNames);
+    // canonical (`visitRawHead`).
+    if (rawStatements && e.isCanonical === false)
+      visitRawHead(e, e.operator, skipNames);
     if (!eligible) return;
     // The bindings this node declares — a literal's parameters, a binder's
     // indices — are excluded for the walk of ITS subtree only, and released

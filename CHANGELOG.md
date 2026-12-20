@@ -218,6 +218,16 @@
 
 ### Resolved Issues
 
+- **A lazy collection held in a variable follows a host operator declared
+  with the name of a library function** (CE-3563). After
+  `function f(n) { replaceAll(sin(x) + n, Rule(x, 0)) }` and
+  `let r = map(n => f(n), 1..3)`, a host `ce.declare('Sin', …)` changed the
+  value of `f(1)`, but `listFrom(r)` still gave the values of the library
+  `sin`. The elements of `r` are now computed again with the new operator, and
+  the count and the elements of a `filter` follow it too. A
+  `let` that stores the values of a listed map (because its effects are not
+  known) keeps the values computed when it ran, as `let v = f(1)` does.
+
 - **A function held in a variable reads a variable declared again in the same
   program** (CE-3541). In a session, after `let x = 3` and
   `let g = (n: integer) => if n == 1 { x } else { 0 }`, the program
