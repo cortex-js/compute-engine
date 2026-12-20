@@ -27,6 +27,15 @@
   stops at the first matching string and returns its one-based position,
   or zero when no string matches. This also works in bigint mode.
 
+### Resolved Issues
+
+- **The quotient of a list by a number that may be infinite compiles as an
+  element read** (CE-3758). With `x` and `y` of type
+  `real | signed_infinity | nan`, `[-y, x]/(xx + yy)` had the type
+  `list<number | number | number | number^2>`, and the compilation of one of its
+  elements declined when the quotient was the body of a function. The type is
+  now `vector<2>`.
+
 ## 0.230.0 _2026-12-20_
 
 ### New Features
