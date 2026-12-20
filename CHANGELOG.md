@@ -1,94 +1,4 @@
-## 0.230.1 _2026-12-20_
-
-### New Features
-
-- **JavaScript can look up numeric cells and tagged values by computed
-  string keys in Epsil.** Nested numeric dictionaries can have different
-  keys in each row. A constructor case can check a dictionary entry with
-  `not isMissing(s[n])` before passing it to a recursive helper.
-
-- **JavaScript can build two more kinds of lists in Epsil loops.**
-  An empty local list can grow by appending records with matching numeric
-  fields or pairs of an integer and a list of real numbers. The inner lists
-  can have different lengths.
-
-- **JavaScript can compile Monkey’s nested closures from a parsed tree.**
-  A loop over a saved list of named tuples keeps the original entries
-  when the program replaces the field or restores an enclosing scope.
-
-- **Compiled JavaScript helpers can take lists of Epsil objects.** Monkey
-  can now enter a scope with a fresh symbol table whose outer table stays
-  live. Helpers can read the length and access objects by index.
-
-- **JavaScript can append an object to a list field in Epsil.** For
-  example, `c.scopes = [...c.scopes, newScope()]` adds a fresh scope.
-  Appending an existing object preserves references to it.
-
-- **JavaScript can append a named tuple to an Epsil object’s list field.**
-  Monkey’s symbol resolver uses this to record captured variables in order.
-  The tuple can contain string and integer fields, with at least one string.
-
-- **Recursive JavaScript functions can return a named tuple or `missing`.**
-  For example, an Epsil symbol lookup can return a matching entry from
-  an outer scope and signal a miss when it reaches the end of the search.
-
-- **JavaScript can compile `indexOf` on a list of strings.** The search
-  stops at the first matching string and returns its one-based position,
-  or zero when no string matches. This also works in bigint mode.
-
-### Behavior Changes
-
-- **A temperature reading in `degC` or `degF` is read in kelvin when it is
-  multiplied or divided by another quantity, when it divides a number, and
-  when it is raised to a power** (CE-3700). A formula with an absolute
-  temperature now gives the same value for a reading on any scale:
-  `2 J/K * 100 degC` is `746.3 J` (was `200 J`), `(20 degC)/(300 degC)` is
-  `5863/11463` (was `1/15`), `1/(100 degC)` is `20/7463 K^-1` (was
-  `1/100 degC^-1`), and `(100 degC)^4` is the fourth power of 373.15 K (was
-  `100000000 degC^4`). A product or a quotient by a plain number still scales
-  the number of degrees: `2 * 100 degC` is `200 degC`. A degree that a product
-  of compound units leaves is a difference: `3 degC/m * 2 m` is `6 deltaK`
-  (was `6 degC`). A reading with a minus sign in front of it is the negated
-  temperature: with `t = 5 degC`, `-t * 2 J/K` is `-556.3 J` (was `-10 J`);
-  the literal `-5 degC` is the reading 268.15 K.
-
-### Resolved Issues
-
-- **A call of a function whose body is a square root compiles for interval
-  plotting when the parameter is a real number** (CE-3760). With
-  `f(t: real) = sqrt(1 + t)`, `f(u)` declined on `interval-js`, returned a
-  `vec2` on GLSL, and was refused as the argument of a `real` parameter. In the
-  `strict` mode a result type that is inferred, not declared, now leaves a real
-  body real, with `NaN` outside the domain, as for the same expression written
-  in place. The same applies to `arcsin`. GLSL code that reads the result of
-  such a function now reads a `float`.
-
-- **The quotient of a list by a number that may be infinite compiles as an
-  element read** (CE-3758). With `x` and `y` of type
-  `real | signed_infinity | nan`, `[-y, x]/(xx + yy)` had the type
-  `list<number | number | number | number^2>`, and the compilation of one of its
-  elements declined when the quotient was the body of a function. The type is
-  now `vector<2>`.
-
-- **An assignment in an inner scope no longer writes a function of an outer
-  scope** (CE-3694). When an inner scope declared `f` again and assigned it, an
-  outer function that calls its own `f` was derived again. When that function
-  was sealed by `createImports()`, the assignment threw
-  `ConstantAssignmentError: Cannot assign a value to the constant`. Since
-  0.230.0 this also occurred for functions with typed parameters.
-
-- **A function whose body is a call with a `compile` handler compiles again when
-  the result is a named type** (CE-3696). With `Poly: (any) -> Shape`, whose
-  handler gives a dictionary, and `H(d) := Poly([d, 2])`, `H(q)` declined on
-  JavaScript since 0.230.0. It now compiles as `Poly([q, 2])` does.
-
-- **A function accepts a record variable with no declared type again when
-  another parameter has no type** (CE-3756). With
-  `function use(f: P, c) { c[f.perm] }`, where `P` is
-  `record{perm: list<integer>, sign: integer}`, and `let f = fac(A)`, where `fac`
-  returns a `P`, the call `use(f, [1, 0])` was refused since 0.230.0 with
-  ``Expected `P`, got `record{perm: list<number>, sign: number}` ``. It now
-  gives `[0, 1]`. The fields are checked when the call runs, as before.
+## [Unreleased]
 
 ### Behavior Changes
 
@@ -240,6 +150,98 @@
   that decides, the code now gives the interpreter's value:
   `find(1..10, a => 10 % (5 - a) == 0)` is `3n` in the `bigint` mode, where it
   was `NaN`.
+
+## 0.230.1 _2026-12-20_
+
+### New Features
+
+- **JavaScript can look up numeric cells and tagged values by computed
+  string keys in Epsil.** Nested numeric dictionaries can have different
+  keys in each row. A constructor case can check a dictionary entry with
+  `not isMissing(s[n])` before passing it to a recursive helper.
+
+- **JavaScript can build two more kinds of lists in Epsil loops.**
+  An empty local list can grow by appending records with matching numeric
+  fields or pairs of an integer and a list of real numbers. The inner lists
+  can have different lengths.
+
+- **JavaScript can compile Monkey’s nested closures from a parsed tree.**
+  A loop over a saved list of named tuples keeps the original entries
+  when the program replaces the field or restores an enclosing scope.
+
+- **Compiled JavaScript helpers can take lists of Epsil objects.** Monkey
+  can now enter a scope with a fresh symbol table whose outer table stays
+  live. Helpers can read the length and access objects by index.
+
+- **JavaScript can append an object to a list field in Epsil.** For
+  example, `c.scopes = [...c.scopes, newScope()]` adds a fresh scope.
+  Appending an existing object preserves references to it.
+
+- **JavaScript can append a named tuple to an Epsil object’s list field.**
+  Monkey’s symbol resolver uses this to record captured variables in order.
+  The tuple can contain string and integer fields, with at least one string.
+
+- **Recursive JavaScript functions can return a named tuple or `missing`.**
+  For example, an Epsil symbol lookup can return a matching entry from
+  an outer scope and signal a miss when it reaches the end of the search.
+
+- **JavaScript can compile `indexOf` on a list of strings.** The search
+  stops at the first matching string and returns its one-based position,
+  or zero when no string matches. This also works in bigint mode.
+
+### Behavior Changes
+
+- **A temperature reading in `degC` or `degF` is read in kelvin when it is
+  multiplied or divided by another quantity, when it divides a number, and
+  when it is raised to a power** (CE-3700). A formula with an absolute
+  temperature now gives the same value for a reading on any scale:
+  `2 J/K * 100 degC` is `746.3 J` (was `200 J`), `(20 degC)/(300 degC)` is
+  `5863/11463` (was `1/15`), `1/(100 degC)` is `20/7463 K^-1` (was
+  `1/100 degC^-1`), and `(100 degC)^4` is the fourth power of 373.15 K (was
+  `100000000 degC^4`). A product or a quotient by a plain number still scales
+  the number of degrees: `2 * 100 degC` is `200 degC`. A degree that a product
+  of compound units leaves is a difference: `3 degC/m * 2 m` is `6 deltaK`
+  (was `6 degC`). A reading with a minus sign in front of it is the negated
+  temperature: with `t = 5 degC`, `-t * 2 J/K` is `-556.3 J` (was `-10 J`);
+  the literal `-5 degC` is the reading 268.15 K.
+
+### Resolved Issues
+
+- **A call of a function whose body is a square root compiles for interval
+  plotting when the parameter is a real number** (CE-3760). With
+  `f(t: real) = sqrt(1 + t)`, `f(u)` declined on `interval-js`, returned a
+  `vec2` on GLSL, and was refused as the argument of a `real` parameter. In the
+  `strict` mode a result type that is inferred, not declared, now leaves a real
+  body real, with `NaN` outside the domain, as for the same expression written
+  in place. The same applies to `arcsin`. GLSL code that reads the result of
+  such a function now reads a `float`.
+
+- **The quotient of a list by a number that may be infinite compiles as an
+  element read** (CE-3758). With `x` and `y` of type
+  `real | signed_infinity | nan`, `[-y, x]/(xx + yy)` had the type
+  `list<number | number | number | number^2>`, and the compilation of one of its
+  elements declined when the quotient was the body of a function. The type is
+  now `vector<2>`.
+
+- **An assignment in an inner scope no longer writes a function of an outer
+  scope** (CE-3694). When an inner scope declared `f` again and assigned it, an
+  outer function that calls its own `f` was derived again. When that function
+  was sealed by `createImports()`, the assignment threw
+  `ConstantAssignmentError: Cannot assign a value to the constant`. Since
+  0.230.0 this also occurred for functions with typed parameters.
+
+- **A function whose body is a call with a `compile` handler compiles again when
+  the result is a named type** (CE-3696). With `Poly: (any) -> Shape`, whose
+  handler gives a dictionary, and `H(d) := Poly([d, 2])`, `H(q)` declined on
+  JavaScript since 0.230.0. It now compiles as `Poly([q, 2])` does.
+
+- **A function accepts a record variable with no declared type again when
+  another parameter has no type** (CE-3756). With
+  `function use(f: P, c) { c[f.perm] }`, where `P` is
+  `record{perm: list<integer>, sign: integer}`, and `let f = fac(A)`, where `fac`
+  returns a `P`, the call `use(f, [1, 0])` was refused since 0.230.0 with
+  ``Expected `P`, got `record{perm: list<number>, sign: number}` ``. It now
+  gives `[0, 1]`. The fields are checked when the call runs, as before.
 
 ## 0.230.0 _2026-12-20_
 
