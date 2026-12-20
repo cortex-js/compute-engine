@@ -845,7 +845,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * `_effects` and the signature's arrow stay in lockstep. */
   _deriveEffects: (() => EffectSet | undefined) | undefined = undefined;
 
-  /** True while `installRebuiltLiteral()` (`function-utils.ts`) re-derives
+  /** True while `installRebuiltLiteral()` (`literal-installation.ts`) re-derives
    * this definition from its literal. @internal */
   _rederiving = false;
 
@@ -2325,7 +2325,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
   /** Snapshot every field that a provisional re-derivation —
    * `installRebuiltLiteral` calling `_update({ evaluate: rebuilt })` on a
-   * PRE-EXISTING definition (`function-utils.ts`) — can mutate, for an
+   * PRE-EXISTING definition (`literal-installation.ts`) — can mutate, for an
    * exact later restore (`DefinitionRestorePoint`). The result is
    * OPAQUE to callers (typed `unknown` on the public interface): it
    * captures private fields (`_effects`, `_inferredDraws`), so constructing

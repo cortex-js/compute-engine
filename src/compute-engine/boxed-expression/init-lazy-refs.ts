@@ -27,10 +27,10 @@ import { declaredArgumentUndecided } from './boxed-function.js';
 import {
   _setDeclaredArgumentUndecided,
   _setValidateArguments,
-  repairProvisionalDependents,
   freeNamesForSubs,
   renameCapturingBinder,
 } from '../function-utils.js';
+import { repairProvisionalDependents } from './provisional-repair.js';
 import {
   _setFreeNames,
   _setMemberLiterals,

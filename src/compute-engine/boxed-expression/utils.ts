@@ -3576,7 +3576,7 @@ export function updateDef(
     // and a declaration that shadows a callable binding advances the version
     // through its `declare` event (`shadowsCallable`). (2) It rebuilds a
     // stored literal that waited on `name`: `repairWave`
-    // (`function-utils.ts`) advances the version for each literal it
+    // (`provisional-repair.ts`) advances the version for each literal it
     // installs. Without this, every boxing of a function literal that applies
     // an undeclared name, which declares that name in the literal's own new
     // scope, advanced the version and invalidated every memoized signature:

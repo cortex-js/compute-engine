@@ -3,7 +3,7 @@ import type { Expression } from '../../../src/compute-engine/global-types';
 
 // CE-1102: when a name gains a definition, the engine re-derives the stored
 // function bodies that applied the name while it had no definition
-// (`repairProvisionalDependents()`, `function-utils.ts`). Only a body that
+// (`repairProvisionalDependents()`, `provisional-repair.ts`). Only a body that
 // can see the new binding needs this: one made in the scope that holds the
 // binding, or in a scope under it, or a function that assigns the name as a
 // local of its own body (`closure-reroot-frames.test.ts` has that case).

@@ -189,8 +189,8 @@ import {
   isApplicableDef,
   declarationTypedFunctionLiteral,
   lookup,
-  rederiveResolvedDependents,
 } from './function-utils.js';
+import { rederiveResolvedDependents } from './boxed-expression/provisional-repair.js';
 import {
   extendedLibraryOperator,
   hidesLibraryBinding,

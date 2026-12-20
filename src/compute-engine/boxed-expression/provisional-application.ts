@@ -709,7 +709,7 @@ export function repairProvisionalDependents(
   // scope that is neither above nor under `boundIn`: for them `name`
   // resolves as before. Two scope objects that stand for one lexical level
   // (a scope and the copy or the run of it that an evaluation makes) count
-  // as one scope in this test (`sameLexicalLevel()`, `function-utils.ts`),
+  // as one scope in this test (`sameLexicalLevel()`, `provisional-repair.ts`),
   // and a definition is re-derived too when a scope of its chain holds the
   // same binding as `boundIn` (`ce.createScope()` installs one definition in
   // two scopes).

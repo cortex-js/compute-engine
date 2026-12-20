@@ -1297,7 +1297,7 @@ function excludesEveryScalar(t: Type): boolean {
  *   declared `function` and assigned a literal or an operator, is read
  *   through its value definition ({@link calledValueSlotArm}). With `ce.assign()`, both definition orders
  *   give the same result: the definition of `h` derives the signature of
- *   `k` again (`repairProvisionalDependents()`, `function-utils.ts`). In a
+ *   `k` again (`repairProvisionalDependents()`, `provisional-repair.ts`). In a
  *   `Block`, `h` is read through the definition that the call dispatches to
  *   when the signature of `k` is derived ({@link calledOperatorDefinition}),
  *   and the `Assign` of `h` derives the signature of `k` again when an
