@@ -29,12 +29,14 @@ import type { OperatorRow } from './operators.js';
  *  the reads of `Map`, `Filter`, `Count`, …) and `At` (`text.at`, from 1,
  *  `undefined` out of range, read by a discharge or as the result, and
  *  also by equality or inequality for a character read from `text.chars`),
- *  and the order of `Sort` (`text.ordering`, CE-1574). */
+ *  the first match of `IndexOf`, and the order of `Sort`
+ *  (`text.ordering`, CE-1574). */
 export const TEXT_LIST_READS: readonly string[] = Object.freeze([
   'text.joinl',
   'text.joinl.sep',
   'text.elem',
   'text.at',
+  'text.indexOf',
   'text.ordering',
   'text.ordering.cp',
 ]);

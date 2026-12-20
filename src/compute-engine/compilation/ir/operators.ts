@@ -745,6 +745,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the indices from 0 that sort a list of strings, or of characters by
   // code points, each element conditioned, stable (`Sort`).
   row(undefined,      2,          [[[S, S], I, 'text.cmpu']],    list),
+  row(undefined,      2,          [[['list', S], I, 'text.indexOf']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering.cp']], list),
   row(undefined,      1,          [[['list'], 'real-element', 'median']], list),
@@ -1503,6 +1504,9 @@ export function resultType(
   if (result === 'rows') return { lane: result, shape: [] };
   // One cell of a row of integer pairs is a point of two coordinates.
   if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
+  if (signature[2] === 'text.indexOf')
+    return types[0].lane === S && types[0].shape.length === 1 &&
+      types[1].shape.length === 0 ? { lane: I, shape: [] } : undefined;
   if (signature[2] === 'chars.join')
     return types[1].lane === I && types[1].shape.length === 1
       ? { lane: S, shape: [] }

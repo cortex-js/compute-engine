@@ -875,7 +875,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ToUpperCase(Coalesce(At(L, i), ""))`, inside the function for a call.
   CE-1556.
 - `javascript` (plausible), `s: string`, `L: list<string>`: `Max(L)`
-  declines; so do `Contains(L, "x")`, `IndexOf(L, "x")` and `Find` of a
+  declines; so do `Contains(L, "x")` and `Find` of a
   list of strings, and `Reduce` or `Fold` of `String` over `Characters(s)`
   (the reductions read real numbers only). `Sort(L)`, `Unique(L)` and
   `Less(s, "b")` compile (CE-1574); an order of a character and a string
@@ -5935,6 +5935,13 @@ numeric tuples. It receives the two tuples, so it can order distances
 by the first coordinate and break ties with the second. A scalar
 `NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
 comparator.
+
+In JavaScript, including bigint mode, `IndexOf(L, s)` accepts a flat
+`list<string>` and a string. It reads the list in order, normalizes
+each element as the interpreter does and stops at the first match.
+The result is its one-based position or zero. An empty list literal
+also gives zero. Effectful searches, nested string lists and a string
+needle from a possibly out-of-range read without a discharge decline.
 
 For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
 a local numeric list has integer elements from the compiled list.

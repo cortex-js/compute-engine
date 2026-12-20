@@ -1116,7 +1116,7 @@ by a region of `TEXT_LIST_MAKERS` of `lower-strings.ts` (`text.chars`,
 `Map`, `Filter`, `Reverse`, `Take` and the other list operators that move
 elements), or it is a parameter of the entry; and it is read only as the list
 operand of `TEXT_LIST_READS` (`StringJoin`, `text.elem`, `text.at`,
-`text.ordering`), or, when it is not a parameter, it is a result of the entry. A
+`text.indexOf`, `text.ordering`), or it is a non-parameter entry result. A
 string list projected by `variant.field` counts as raw, just like a parameter.
 It can be read by a join but cannot be returned unconditioned. A tagged
 constructor can store an already conditioned list. When the static type of a
@@ -1170,8 +1170,13 @@ indices of `text.ordering` (`_SYS.tord`: the indices from 0 of the conditioned
 elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
 `text.ordering.cp` (by `cmpc`); a list that holds both declines. `Unique(L)` is
 the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
-(CE-1574). The elements of a list result are JavaScript strings. Declined (the
-remedy is the interpreter): `Max`, `Contains`, `IndexOf`, `Find`, `Reduce` and
+(CE-1574). The elements of a list result are JavaScript strings.
+`IndexOf(L, s)` lowers to `text.indexOf` for a flat list of strings
+and a string. `_SYS.tindex` conditions each element as it reads it,
+stops at the first match and returns the one-based position or zero.
+Bigint mode converts that position to a bigint. An effect in the
+operands declines, as for numeric searches. Declined (the
+remedy is the interpreter): `Max`, `Contains`, `Find`, `Reduce` and
 `Fold` of a list of strings; an element-wise operation on one; a list of lists
 of strings; an input list returned as the result. A constructed list can be
 carried in a loop, joined in a branch or returned from a helper. Raw parameters

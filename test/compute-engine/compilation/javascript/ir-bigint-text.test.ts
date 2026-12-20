@@ -403,11 +403,15 @@ describe('bigint mode: an integer read from text', () => {
   });
 });
 
+test('IndexOf of strings returns a bigint position, including zero', () => {
+  const code = compiled(['IndexOf', 'L', 's']);
+  expect(code.run!({ L: ['x', 'e\u0301', 'é'], s: 'é' })).toBe(2n);
+  expect(code.run!({ L: [], s: 'x' })).toBe(0n);
+});
+
 describe('bigint mode: the declines that remain', () => {
   test.each<[string, Json]>([
-    // A search of a list of strings declines in every mode.
     ['Contains(L, "x")', ['Contains', 'L', str('x')]],
-    ['IndexOf(L, "x")', ['IndexOf', 'L', str('x')]],
     ['Max(L)', ['Max', 'L']],
     // The mode reads no absent value of a number.
     ['Coalesce(At(J, i), 0)', ['Coalesce', ['At', 'J', 'i'], 0]],

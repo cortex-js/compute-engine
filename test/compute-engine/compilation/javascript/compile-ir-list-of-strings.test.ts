@@ -855,6 +855,43 @@ describe('the orders of strings and of characters (CE-1574)', () => {
   });
 });
 
+describe('IndexOf of strings', () => {
+  const search = ['IndexOf', 'L', 's'];
+
+  test.each([true, false])('first match or zero, folding %s', (constantFold) => {
+    const code = js(search, { constantFold });
+    for (const vars of [
+      { L: [], s: '' },
+      { L: ['a', 'b', 'b'], s: 'b' },
+      { L: ['a', 'b'], s: 'A' },
+      { L: ['a', ''], s: '' },
+      { L: ['e\u0301', 'é'], s: 'é' },
+      { L: ['🇫🇷', 'é'], s: 'e\u0301' },
+      { L: ['a', '\ud800'], s: '�' },
+    ]) expect(code.run!(vars)).toBe(interpreted(search, vars));
+  });
+
+  test('empty literal and computed list with folding disabled', () => {
+    const options = { constantFold: false };
+    expect(run(['IndexOf', ['List'], 's'], { s: 'x' }, options)).toBe(0);
+    const split = ['IndexOf', ['StringSplit', 's'], 't'];
+    expect(run(split, { s: 'a b b', t: 'b' }, options)).toBe(2);
+  });
+
+  test('only the prefix up to the first match is read', () => {
+    const L = ['hit', 'tail'];
+    Object.defineProperty(L, 1, { get() { throw new Error('read past hit'); } });
+    expect(run(search, { L, s: 'hit' })).toBe(1);
+  });
+
+  test('decline nested lists, a possibly absent needle and non-JS targets', () => {
+    expect(declines(['IndexOf', 'M', 'L'])).toBe(true);
+    expect(declines(['IndexOf', 'L', ['At', 'L', 'i']])).toBe(true);
+    for (const to of ['glsl', 'interval-js'])
+      expect(declines(search, { to })).toBe(true);
+  });
+});
+
 describe('the orders and the other operators stay declined', () => {
   test.each([
     ['Max(L)', ['Max', 'L']],

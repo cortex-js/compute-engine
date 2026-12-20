@@ -768,7 +768,7 @@ function resolve(t: SymTab, name: string) {
   if not isMissing(s) {
     s
   } else if length(t.outer) == 0 {
-    let k = indexOf(builtinNames, name)
+    let k: integer = indexOf(builtinNames, name)
     if k == 0 { missing } else { sym(name, "BUILTIN", k - 1) }
   } else {
     let o = resolve(t.outer[1], name)

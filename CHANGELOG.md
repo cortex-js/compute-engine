@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can compile `indexOf` on a list of strings.** The search
+  stops at the first matching string and returns its one-based position,
+  or zero when no string matches. This also works in bigint mode.
+
 ## 0.230.0 _2026-12-20_
 
 ### New Features

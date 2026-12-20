@@ -308,6 +308,46 @@ function positions(xs: list<integer>) -> list<integer> {
     expect(compile(call, IR).run!()).toEqual([3, 1, 3, 0]);
   });
 
+  test('Monkey resolves builtin names from the captured string list', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const source = readFileSync(
+      'test/epsil/applications/monkey-interpreter.epsil',
+      'utf8'
+    );
+    const { diagnostics } = executeEpsil(
+      engine,
+      source.slice(0, source.indexOf('function compileSource')) + `
+        function builtinPosition(name: string) {
+          let k: integer = indexOf(builtinNames, name)
+          if k == 0 { -1 } else { sym(name, "BUILTIN", k - 1).index }
+        }
+      `
+    );
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    for (const [key, index] of [['len', 0], ['push', 4], ['other', -1]] as const) {
+      const call = engine.function('builtinPosition', [engine.string(key)]);
+      expect(call.evaluate().re).toBe(index);
+      expect(compile(call, { ...IR, constantFold: false }).run!()).toBe(index);
+    }
+  });
+
+  test('a string search with an effect declines without executing it', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const { value, diagnostics } = executeEpsil(engine, `
+      type Counter = object{n: integer}
+      function pick(c: Counter) { c.n = c.n + 1; "x" }
+      function findName(c: Counter) { indexOf(["x", pick(c)], "x") }
+      Counter(n: 0)
+    `);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.function('findName', [value]);
+    expect(() => compile(call, { ...IR, constantFold: false }))
+      .toThrow(/string search with an effect/);
+    expect(value.toString()).toBe('Counter(n: 0)');
+  });
+
   test('knnPredict breaks distance ties by row and vote ties by class', () => {
     const engine = new ComputeEngine();
     engine.jit = 'off';

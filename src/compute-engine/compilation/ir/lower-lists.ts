@@ -3478,8 +3478,9 @@ export function listLowering(
    *  as `v` (`same()`); `Contains` is a count above 0, `IndexOf` the first
    *  index kept plus 1, or 0. A list with an effect declines (the
    *  interpreter stops at the first match). `Element` and `Contains` of a
-   *  string in a `List` literal of strings (not `IndexOf`): the `Or` of its
-   *  equality to each element (CE-1920). A string of a known value in the
+   *  string in a `List` literal of strings: the `Or` of its
+   *  equality to each element (CE-1920). `IndexOf` scans a flat list of
+   *  strings up to the first match. A string of a known value in the
    *  `Keys` of a dictionary literal: a constant. */
   const search = (e: Fn): V => {
     // `Element(v, L)` is `Contains(L, v)`.
@@ -3511,6 +3512,27 @@ export function listLowering(
     // A list in a list of lists (CE-646).
     if (listOfLists(l) && needle.type.matches('list<number>'))
       return searchRows(e, l, needle);
+    // A flat string list and a string needle. An empty literal has no
+    // element lane of its own. Still lower both operands before folding.
+    if (
+      agreements &&
+      e.operator === 'IndexOf' &&
+      isSubtype(l.type.type, 'list<string>') &&
+      isSubtype(needle.type.type, 'string')
+    ) {
+      const effects = b.changes();
+      const xs = cx.value(l)!;
+      const v = cx.scalar(needle);
+      if (b.changes() > effects)
+        decline(e, 'a string search with an effect');
+      if (literalList(cx, l) && l.nops === 0) return integer(0);
+      if (
+        type(xs).lane !== 'string' || type(xs).shape.length !== 1 ||
+        cx.tuples.has(xs) || type(v).lane !== 'string' || type(v).shape.length
+      )
+        decline(e, 'a search without a flat string list and scalar string');
+      return b.op('text.indexOf', [xs, v], scalarType('integer'));
+    }
     // A string in a `List` literal of strings (`k in ["range", "smooth"]`
     // of Tycho's `figureStyled`): the `Or` of its equality to each, which
     // the passes fold for a key known when the code is emitted (CE-1920).

@@ -55,6 +55,7 @@ export const TEXT = {
   'text.ne': '($0 !== $1)',
   // The orders of text (CE-1574): two strings, and the sort of a list.
   'text.cmpu': '_SYS.cmpu($0, $1)',
+  'text.indexOf': '_SYS.tindex($0, $1)',
   'text.ordering': '_SYS.tord($0, false)',
   'text.ordering.cp': '_SYS.tord($0, true)',
   // `ColorToString` of the channels of a constructor (`javascript-runtime.ts`).
@@ -103,6 +104,7 @@ export const TEXT_BIGINT = {
   'text.elem': '_SYS.tel($0, Number($1))',
   'text.at': '_SYS.tat($0, Number($1))',
   'text.cmpu': 'BigInt(_SYS.cmpu($0, $1))',
+  'text.indexOf': 'BigInt(_SYS.tindex($0, $1))',
   'text.ordering': '_SYS.tord($0, false).map(BigInt)',
   'text.ordering.cp': '_SYS.tord($0, true).map(BigInt)',
 };
