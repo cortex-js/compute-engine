@@ -40,9 +40,8 @@ import {
 import {
   EffectContractError,
   inferFunctionLiteralEffects,
-  inferredCollectionParameterType,
+  inferredParameterSlot,
   joinEarlyReturnTypes,
-  wholeCollectionParameterType,
   liftedSlotsResult,
   signatureEffects,
   stripArrowEffects,
@@ -106,8 +105,6 @@ import {
 import {
   functionLiteralBody,
   functionLiteralParameters,
-  inferredSignatureParameterName,
-  optionalParameterTarget,
   signatureArgumentsOfSlots,
   restParameterIndex,
   restParameterSignatureTail,
@@ -1486,34 +1483,13 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // not have.
     const restAt = restParameterIndex(params);
     const fixedParams = restAt < 0 ? params : params.slice(0, restAt);
-    const slots = fixedParams.map((p) => {
-      const name = inferredSignatureParameterName(p);
-      const target = optionalParameterTarget(p);
-      const evidence = inferredCollectionParameterType(target);
-      const lifted =
-        evidence === undefined
-          ? wholeCollectionParameterType(target, body)
-          : undefined;
-      const type: Type = evidence ?? lifted ?? 'unknown';
-      const slot = name !== undefined ? { name, type } : { type };
-      return lifted !== undefined ? { ...slot, lifted: true } : slot;
-    });
+    const slots = fixedParams.map((p) =>
+      inferredParameterSlot(p, body, 'definition')
+    );
     const signature: Type = {
       kind: 'signature',
-      // A parameter slot is `unknown` unless the body's uses inferred a
-      // COLLECTION type for it (`v[1]` narrows `v` through `At`'s
-      // signature). Same rule, same helper as the literal's own arrow
-      // (`functionLiteralSignatureType`). A parameter the body consumes
-      // WHOLE (`Mean(xs)`) is lifted the same way, although its type
-      // admits a scalar (`wholeCollectionParameterType`). These types
-      // type the body only: every parameter with no declaration binds
-      // its argument whole.
-      // Each slot keeps the name of its parameter, as in the
-      // literal's own arrow, so that a named call to the function can
-      // find the slot (`inferredSignatureParameterName`). A parameter
-      // with a default value (`["Optional", k, 2]`) is an optional slot
-      // that carries its default (`signatureArgumentsOfSlots`), so a
-      // call that leaves it out receives the default.
+      // The inferred slots type the body only. An unannotated parameter
+      // binds its argument whole, and an optional slot keeps its default.
       ...signatureArgumentsOfSlots(params, slots),
       ...restParameterSignatureTail(params),
       // A parameter of type `unknown` in a cell of a list literal is a
