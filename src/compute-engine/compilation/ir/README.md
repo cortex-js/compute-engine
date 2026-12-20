@@ -578,8 +578,16 @@ a missing cell or a boxed absence marker. Object escape rules still apply.
 For a variable-length integer list field, `integers.box` boxes a flat
 integer list and `integers.append` joins one to a captured boxed prefix.
 They validate the new elements before the effectful `obj.store.boxedList`.
-The verifier requires the integer element type at the store, so the same
-lane cannot be used to replace a list of object references.
+A store requires matching element types and never replaces a list of
+object references.
+
+For a list of declared sums, `variants.append` takes a boxed prefix, one
+sum value and the scoped owner key. In a program without entry parameters
+or host calls, `variantListPlans` collects the constructor layouts before
+optimization. A helper can take the entire sum even if the program only
+builds some of its constructors. The JavaScript runtime selects a pinned
+constructor by tag or erased representation and boxes its fields before
+`obj.store.boxedList`. Existing list elements stay boxed.
 
 For a real vector or matrix of fixed dimensions on a direct operand, the
 layout carries the declared shape. Both `obj.list` and `obj.store.list` are

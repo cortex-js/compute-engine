@@ -6559,6 +6559,21 @@ an incompatible element (CE-3606). A mismatch throws a `TypeError` before
 a write can reach the wrong object. Returning the object or list from the
 entry, or replacing a list of objects, still declines.
 
+For an unsized list of a named, non-generic declared sum, JavaScript
+can read the length and append one value in a statement such as
+`c.consts = [...c.consts, o]`. Both lists and the value must use the
+same scoped sum. The append captures the source list before evaluating
+the new element, restores its constructor in the declaring scope and
+uses the interpreter's snapshot budget for the join.
+
+An append requires a program without entry parameters or host calls.
+A helper parameter can name the whole sum, so the compiler checks every
+constructor of that sum built in the program. Unused alternatives impose
+no payload requirements. A constructor can be fieldless or carry
+integers, reals, booleans, strings or flat integer lists. A nested sum
+payload such as `branch(leaf(1), leaf(2))` declines. Indexing the list
+of sums and returning it to the host still decline.
+
 For an unsized `list<integer>` field, JavaScript accepts a replacement in
 statement position from another such field or from an expression that
 compiles to a flat integer list, including `[]`. In

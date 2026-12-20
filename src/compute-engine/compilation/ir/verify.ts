@@ -80,6 +80,14 @@ export function passChecksOn(): boolean {
   return passChecks;
 }
 
+function sumListOwner(t: IRType): string | undefined {
+  const sum = t.proven;
+  return t.lane === 'boxedList' &&
+    typeof sum === 'object' && sum.kind === 'reference' && sum._sumVariants
+    ? recordKey(sum)
+    : undefined;
+}
+
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const defined = new Set<V>();
   const constants = new Map<V, number>();
@@ -304,6 +312,22 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid integer list replacement');
           return;
         }
+        if (i.op === 'variants.append') {
+          const source = type(i.args[0]);
+          const item = type(i.args[1]);
+          const owner = strings.get(i.args[2]);
+          if (
+            owner === undefined ||
+            sumListOwner(source) !== owner ||
+            sumListOwner(type(i.out)) !== owner ||
+            item.variant?.owner !== owner ||
+            item.shape.length || item.mayMiss ||
+            !p.arrays?.variantLists?.some((s) => s.owner === owner) ||
+            !equal(source, type(i.out))
+          )
+            fail('invalid sum list append');
+          return;
+        }
         if (i.op === 'obj.at') {
           const list = type(i.args[0]);
           const element = list.proven;
@@ -374,7 +398,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               : field.lane !== lane || field.shape.length > 0) ||
             (lane === 'boxedList' && field.proven !== type(i.out).proven) ||
             (lane === 'boxedList' && store &&
-              (field.proven !== 'integer' || type(i.args[2]).proven !== 'integer')) ||
+              (type(i.args[2]).proven !== field.proven ||
+                (field.proven !== 'integer' && sumListOwner(field) === undefined))) ||
             !equal(field, type(i.out)) ||
             (store && !isSubType(type(i.args[2]), field))
           )

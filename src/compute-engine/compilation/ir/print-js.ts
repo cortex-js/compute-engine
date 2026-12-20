@@ -446,6 +446,7 @@ export const JS: Syntax = deepFreeze({
     'integers.box': '_SYS.arrays.integerList($0)',
     'integers.append': '_SYS.arrays.integerList($1, $0)',
     'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.integerDictionary': '$0._field($1)',
@@ -1375,6 +1376,7 @@ export function runtimeOf(
           const extra = ce.function('List', items);
           return prefix === undefined ? extra : appendList(prefix, extra);
         },
+        appendVariant: variantAppender(ce, arrays.variantLists, appendList),
         appendString(xs: Expression, item: string) {
           if (typeof item !== 'string')
             throw new TypeError('Expected a string.');
@@ -2027,6 +2029,52 @@ function applyConstructor(
   return ce._inScope(scope as typeof ce.context.lexicalScope, () =>
     ce.function(name, ops)
   );
+}
+
+/** Restore the constructor in its declaring scope. Tagged and erased
+ *  representations use the same layout as the JavaScript printer. */
+function variantAppender(
+  ce: ComputeEngine,
+  plans: ArrayUse['variantLists'],
+  append: (xs: Expression, extra: Expression) => Expression
+) {
+  type Boxer = (item: unknown) => Expression;
+  const families = new Map<string, Map<string, Boxer>>();
+  for (const { owner, constructors } of plans ?? []) {
+    const cases = new Map<string, Boxer>();
+    families.set(owner, cases);
+    for (const { record, layout, key } of constructors) {
+      const pinned = { record, scope: liveRecordScope(record) };
+      cases.set(key, (x) => {
+        const ops = layout.operands.map((t, k) => {
+          const field = layout.kind === 'tagged' ? layout.keys[k] : k;
+          const v = layout.kind === 'value'
+            ? x
+            : (x as Record<string, unknown>)[field];
+          if (t.lane === 'integer') {
+            const valid = t.shape.length
+              ? (v as number[]).every(Number.isInteger)
+              : Number.isInteger(v);
+            if (!valid) throw new TypeError('Expected an integer.');
+          }
+          return boxValue(ce, t, undefined, v);
+        });
+        return applyConstructor(ce, recordKey(record), ops, pinned);
+      });
+    }
+  }
+  return (xs: Expression, item: unknown, owner: string) => {
+    let key: string;
+    if (item === null) key = 'null';
+    else if (Array.isArray(item) || ArrayBuffer.isView(item)) key = 'array';
+    else if (typeof item === 'object') key = (item as { _tag: string })._tag;
+    else key = typeof item;
+    const box = families.get(owner)?.get(key);
+    if (!box) throw new TypeError('Expected a constructor of ' + keyName(owner));
+    const value = box(item);
+    if (!value.isValid) throw new TypeError('Invalid variant payload');
+    return append(xs, ce.function('List', [value]));
+  };
 }
 
 function boxValue(

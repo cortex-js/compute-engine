@@ -651,6 +651,8 @@ export type ArrayUse = {
   readonly makers: readonly ArrayMaker[];
   /** Local objects share the same engine and callback restrictions. */
   readonly objects?: readonly ObjectMaker[];
+  /** How to restore the declared constructors before a list field store. */
+  readonly variantLists?: readonly VariantListPlan[];
   /** Engine objects supplied directly as operands. Only the reference
    *  and its pinned layout are fixed across calls. */
   readonly objectRefs?: readonly {
@@ -659,6 +661,16 @@ export type ArrayUse = {
   }[];
   readonly stores: boolean;
   readonly cellAccess: boolean;
+};
+
+export type VariantListPlan = {
+  readonly owner: string;
+  readonly constructors: readonly {
+    readonly record: TypeReference;
+    readonly layout: NonNullable<Variant['layout']>;
+    /** Constructor name when tagged, JavaScript representation otherwise. */
+    readonly key: string;
+  }[];
 };
 
 export type ObjectMaker = {

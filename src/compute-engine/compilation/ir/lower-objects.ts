@@ -11,6 +11,7 @@ import type {
   ObjectInterface,
   StringInterface,
 } from '../../global-types.js';
+import { variantListPlans } from './lower-variants.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, isSubLane, isSubType, regionsOf, scalarType } from './ir.js';
@@ -41,12 +42,26 @@ function scalarField(t: Type): 'integer' | 'real' | undefined {
   return undefined;
 }
 
+function sumReference(t: Type | undefined): t is TypeReference {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'reference' &&
+    !!t._sumVariants &&
+    !t.args?.length &&
+    !t.typeParams?.length
+  );
+}
+
 function privateList(t: Type | undefined): IRType | undefined {
   if (typeof t !== 'object' || t.kind !== 'list' || t.dimensions?.length)
     return undefined;
   if (t.elements === 'character') return scalarType('characterList');
   if (t.elements === 'string') return scalarType('stringList');
-  if (t.elements === 'integer' || objectReference(t.elements))
+  if (
+    t.elements === 'integer' ||
+    objectReference(t.elements) ||
+    sumReference(t.elements)
+  )
     return { lane: 'boxedList', shape: [], proven: t.elements };
   return undefined;
 }
@@ -77,6 +92,7 @@ export function objectLowering(
   javascript: boolean
 ) {
   const { b, type } = cx;
+  const sums = new Map<string, TypeReference>();
   const construct = (e: Fn): V | undefined => {
     if (!javascript) return undefined;
     const od = e.operatorDefinition as
@@ -372,7 +388,8 @@ export function objectLowering(
     // The list itself never crosses a call or becomes a JavaScript array.
     if (
       !want &&
-      field?.lane === 'stringList' &&
+      (field?.lane === 'stringList' ||
+        (field?.lane === 'boxedList' && sumReference(field.proven))) &&
       isFunction(rhs, 'ListJoin') &&
       cx.isLibrary(rhs) &&
       rhs.nops === 2 &&
@@ -380,13 +397,34 @@ export function objectLowering(
       cx.isLibrary(rhs.op2) &&
       rhs.op2.nops === 1
     ) {
-      const old = listField(rhs.op1, 'stringList');
-      if (old === undefined)
-        decline(rhs, 'an append without a string list field');
-      const message = rhs.op2.op1;
-      const item = cx.value(message)!;
+      const old = listField(rhs.op1, field.lane);
+      if (old === undefined) decline(rhs, 'an append without a list field');
+      const element = rhs.op2.op1;
+      const item = cx.value(element)!;
+      if (sumReference(field.proven)) {
+        const owner = recordKey(field.proven);
+        const source = type(old).proven;
+        const t = type(item);
+        if (
+          !sumReference(source) || recordKey(source) !== owner ||
+          t.variant?.owner !== owner || t.variant.args.length ||
+          t.shape.length || t.mayMiss
+        )
+          decline(rhs, 'an append outside the declared sum');
+        sums.set(owner, field.proven);
+        const copy = b.op(
+          'variants.append',
+          [old, item, b.constant(owner, 'string')],
+          field
+        );
+        return b.op(
+          'obj.store.boxedList',
+          [v, b.constant(name, 'string'), copy],
+          field
+        );
+      }
       if (
-        !stringSource(message, item) ||
+        !stringSource(element, item) ||
         type(item).lane !== 'string' ||
         type(item).shape.length ||
         type(item).mayMiss
@@ -471,8 +509,9 @@ export function objectLowering(
 
   // An object may cross a call between compiled functions. It never
   // enters a container, a host call, a callback slot or the entry result.
-  const check = (p: Program, assignmentCount: number): void => {
+  const check = (p: Program, assignmentCount: number, closed: boolean): void => {
     if (!arrays.objects.length && !arrays.objectRefs.length) return;
+    arrays.variantLists.push(...variantListPlans(cx, sums, p.types, closed));
     const object = (v: V) => type(v).lane === 'object';
     // A character read gives text or undefined. Follow it through branch
     // and helper results, including recursion. A host argument, for example,

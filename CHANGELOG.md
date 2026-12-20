@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Compiled JavaScript can append a declared sum value to a list field.**
+  Monkey's `addConst` now stores integer, string and compiled function
+  constants with their original constructors.
+
 - **JavaScript recognizes strings bound by Epsil constructor patterns.**
   A `match` arm can append an interpolated error message to a string list
   field or use the captured string as a dictionary key.

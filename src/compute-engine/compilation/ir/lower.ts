@@ -11970,7 +11970,8 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
-    matches.checkFields(entryOf(p).body.params.length === 0 && !hosts.length);
+    const closed = entryOf(p).body.params.length === 0 && !hosts.length;
+    matches.checkFields(closed);
     checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);
@@ -12023,7 +12024,7 @@ function lowerOnce(
         parallel,
         `a ${parallelKind} in a program that gives the host a function literal that reads \`${recordSlots[0].name}\`, a local of the compiled code (the record of compiled code)`
       );
-    objects.check(p, assigns.length);
+    objects.check(p, assigns.length, closed);
     const used = arrays.use();
     if (used !== undefined) {
       // An array is a reference of the engine, which a pool loop and the

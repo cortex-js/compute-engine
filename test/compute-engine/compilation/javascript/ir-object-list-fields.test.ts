@@ -202,3 +202,106 @@ test('a non-finite suffix cannot publish a partial list', () => {
   expect(() => code.run!({})).toThrow(/Expected an integer/);
   expect(executeEpsil(ce, 'buf.xs').value.toString()).toBe('[7,8]');
 });
+
+test.each([false, true])('Monkey addConst restores the payload, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const read = (s: string) => executeEpsil(ce, s).value;
+  const other = read('Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])');
+  const actual = () => read('c0.consts');
+  const before = actual();
+  for (const text of ['intV(7)', 'strV("abc")', 'compiledV([0, 2], 1, 1)']) {
+    const arg = read(text);
+    const call = ce.function('addConst', [value, arg]);
+    const code = compile(call, { fallback: false, constantFold });
+    for (let i = 0; i < 2; i++) {
+      const expected = ce.function('addConst', [other, arg]).evaluate();
+      expect(code.run!({})).toBe(expected.re);
+      expect(actual().at(-1)?.json).toEqual(arg.json);
+      expect(actual().at(-1)?.type.toString()).toBe(arg.type.toString());
+    }
+  }
+  expect(before.count).toBe(0);
+  expect(actual().count).toBe(6);
+});
+
+test.each(['num(integer)', 'num(v: integer)'])('restore each representation with %s', (num) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type item = ${num} | word(string) | flag(boolean) | blank | pair(integer, integer)
+    type Bag = object{items: list<item>}
+    function add(b: Bag, x: item) { b.items = [...b.items, x]; length(b.items) }
+    function many(b: Bag) {
+      add(b, num(3))
+      add(b, word("red"))
+      add(b, flag(true))
+      add(b, blank())
+      add(b, pair(2, 3))
+    }
+    let b = Bag(items: [])
+    b
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('many', [value]);
+  const code = compile(call, { fallback: false });
+  const expected = executeEpsil(ce, 'let ref = Bag(items: []); many(ref); ref.items').value;
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type item = num(s: string) | word(integer)');
+    expect(code.run!({})).toBe(5);
+  } finally {
+    ce.popScope();
+  }
+  expect(executeEpsil(ce, 'b.items').value.json).toEqual(expected.json);
+});
+
+test('decline a sum append with a nested payload before changing the field', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value } = executeEpsil(ce, `
+    type tree = leaf(integer) | branch(tree, tree)
+    type Forest = object{trees: list<tree>}
+    function grow(f: Forest) {
+      f.trees = [...f.trees, branch(leaf(1), leaf(2))]
+      length(f.trees)
+    }
+    let forest = Forest(trees: [])
+    forest
+  `);
+  expect(() => compile(ce.function('grow', [value]), { fallback: false }))
+    .toThrow(/unsupported payload/);
+  expect(executeEpsil(ce, 'forest.trees').value.count).toBe(0);
+});
+
+test('a sum append reads the old list first and validates before storing', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type entry = line(integer) | note(string)
+    type Log = object{entries: list<entry>}
+    function during(t: Log) -> entry {
+      t.entries = [...t.entries, note("inner")]
+      line(2)
+    }
+    function ordered(t: Log) {
+      t.entries = [...t.entries, during(t)]
+      length(t.entries)
+    }
+    function overflow(t: Log, n: integer) {
+      t.entries = [...t.entries, line(n ^ 400)]
+      length(t.entries)
+    }
+    let logbook = Log(entries: [line(1)])
+    logbook
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const options = { fallback: false, constantFold: false };
+  const ordered = compile(ce.function('ordered', [value]), options);
+  expect(ordered.run!({})).toBe(2);
+  const entries = () => executeEpsil(ce, 'logbook.entries').value;
+  const saved = entries();
+  expect(saved.toString()).toBe('[line(1),line(2)]');
+  const fail = compile(ce.function('overflow', [value, ce.number(10)]), options);
+  expect(() => fail.run!({})).toThrow(/Expected an integer/);
+  expect(entries().json).toEqual(saved.json);
+});

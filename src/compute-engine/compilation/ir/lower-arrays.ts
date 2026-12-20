@@ -60,6 +60,7 @@ import {
   type ArrayCells,
   type ArrayMaker,
   type ObjectMaker,
+  type VariantListPlan,
   type ArrayUse,
   type FieldType,
   type IRType,
@@ -312,6 +313,7 @@ export function arrayLowering(
   const refs: Expression[] = [];
   const makers: ArrayMaker[] = [];
   const objects: ObjectMaker[] = [];
+  const variantLists: VariantListPlan[] = [];
   const objectRefs: NonNullable<ArrayUse['objectRefs']>[number][] = [];
   /** The bindings of the names whose value is an array (`named()`): a read
    *  of one is its input, not an input of the program. */
@@ -753,11 +755,15 @@ export function arrayLowering(
     /** The program's arrays, or `undefined` when it touches none. */
     use: (): ArrayUse | undefined =>
       used
-        ? { names, refs, makers, stores, cellAccess, objects, objectRefs }
+        ? {
+            names, refs, makers, stores, cellAccess,
+            objects, objectRefs, variantLists,
+          }
         : undefined,
 
     site,
     objects,
+    variantLists,
     objectRefs,
 
     /** The binding of a name whose value is an array (`named()`). */
