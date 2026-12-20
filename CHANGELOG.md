@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript compiles more recursive Epsil visitors.** A helper called as
+  a statement can end one `match` arm with a loop and another with a value.
+  Calls that need the loop's value still fall back to the interpreter.
+
 - **Compile updates to fixed-size vectors and matrices on Epsil objects.**
   JavaScript can read and replace real weights and biases on an object passed
   directly to a compiled call. The machine-learning example now compiles both

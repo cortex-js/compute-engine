@@ -600,6 +600,22 @@ function resultsOf(x: Expression): Expression[] {
   return [x];
 }
 
+// Only the case body contributes a result. Neither the subject nor a
+// pattern or guard can be discarded with the result of the match.
+function hasLoopResult(body: Expression): boolean {
+  return resultsOf(body).some(
+    (x) =>
+      isFunction(x, 'Loop') ||
+      (isFunction(x, 'Match') &&
+        x.ops.slice(1).some(
+          (c) =>
+            isFunction(c, 'MatchCase') &&
+            c.nops >= 2 &&
+            hasLoopResult(c.ops[c.nops - 1])
+        ))
+  );
+}
+
 /** The number of elements of the tuple type `t` when each is loose or a
  *  real or integer scalar (a point), or `undefined`. */
 function pointLength(t: Type): number | undefined {
@@ -1302,6 +1318,7 @@ function signatureTypes(
     names,
     rest: rest !== undefined,
     nothing,
+    effectsOnly: false,
     params,
     declaredTypes,
     result,
@@ -1526,6 +1543,8 @@ type UserFunction = {
   /** The declared result is `nothing` (CE-1652, step 5): a recursive call
    *  is read only where a call of such a function is (`nothingPlace()`). */
   nothing: boolean;
+  /** The caller discards a result that can be a loop or a value. */
+  effectsOnly: boolean;
   /** The number of parameters of `ir` for `params` (with the lengths). */
   own: number;
   result?: IRType;
@@ -1797,6 +1816,7 @@ export function functionLowering(
     listedAt: (v: V) => Listed,
     realCells = false
   ) =>
+    (sig.effectsOnly ? '!' : '') +
     sig.params
       .map((p, i) => {
         // A parameter that holds the type of its argument: one function
@@ -3102,9 +3122,10 @@ export function functionLowering(
       precision: own.map(([, binding]) => binding.precision),
       numericLiterals: own.map(([, binding]) => binding.numericLiteral),
       real,
-      result,
+      result: sig.effectsOnly ? scalarType('real') : result,
       record: record || params.some((p) => p.lane === 'record'),
       nothing: sig.nothing,
+      effectsOnly: sig.effectsOnly,
       list:
         list !== undefined ||
         points !== undefined ||
@@ -3226,7 +3247,11 @@ export function functionLowering(
               literal,
               `a body of \`${e.operator}\` whose value is not Nothing, its declared result`
             );
-          cx.value(x, false);
+        }
+        // A discarded result can also be a value in some arms. Lower the
+        // body as statements, keeping the usual single result for the IR.
+        if (sig.nothing || sig.effectsOnly) {
+          cx.value(literal.ops[0], false);
           return out(b.constant(NaN, 'real'));
         }
         // A list of lists of two lengths not stated is read whole: a body of
@@ -4105,7 +4130,8 @@ export function functionLowering(
       callback?: readonly (Type | undefined)[];
     },
     given?: V[],
-    nanForAbsent: () => boolean = () => false
+    nanForAbsent: () => boolean = () => false,
+    discard = false
   ): number => {
     // A call of a function literal bound to a name (`let k = (n, m = 2) =>
     // …`) that leaves out the arguments of its last parameters, each with
@@ -4139,6 +4165,17 @@ export function functionLowering(
     let operands: readonly Expression[] = e.ops;
     if (binding !== undefined) {
       let sig = signatureOf(e, binding);
+      // A statement call can run a mixed loop/value body without joining
+      // its results. Keep the cached signature for value readers intact.
+      if (
+        javascript &&
+        discard &&
+        sig.inferredResult &&
+        !sig.nothing &&
+        !sig.answered &&
+        hasLoopResult(binding.literal.ops[0])
+      )
+        sig = { ...sig, effectsOnly: true };
       // A rest parameter: the record of the arguments of this call, each
       // lowered in order, its length and the IR type of each element known
       // here; the function is lowered once per such record type
@@ -4461,6 +4498,10 @@ export function functionLowering(
             );
         }
     }
+    // A recursive call without a binding takes the pending function
+    // directly, bypassing the specialization key.
+    if (fn.effectsOnly && !discard)
+      decline(e, 'a recursive call that reads a discarded loop result');
     if (lowering.has(fn)) {
       checkCycle(e, [fn]);
       fn.recursive.push([e, nanForAbsent]);
@@ -4661,6 +4702,8 @@ export function functionLowering(
       return [...length, v];
     });
     if (mapped) {
+      if (fn.effectsOnly)
+        decline(e, 'a mapped call with a discarded loop result');
       checkMappedArguments(
         e,
         values,

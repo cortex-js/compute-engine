@@ -2734,6 +2734,14 @@ no value is found: the initial value of the local (here `0`) takes its
 place, and `r ≔ Nothing` declines. A loop in a case of a `Match` whose value
 is used is checked in the same way.
 
+On JavaScript a call used as a statement can discard the inferred result of
+a user function, including a recursive one. For example, a tree visitor can
+end a `Match` case with a loop over children and another with a call that
+emits a leaf and returns its position. The caller can then read the object
+the visitor changed. A call that uses the visitor's result still needs a
+compiled value on every reachable path. The statement form does not relax
+declared result types, map a call over a list or change the iteration budget.
+
 **A possible `Nothing` element declines.** The interpreter keeps `Nothing`
 as an element where it appears (`[1, Block()]` is `[1, Nothing]`), and
 compiled code has no representation of it. A compilation declines with the

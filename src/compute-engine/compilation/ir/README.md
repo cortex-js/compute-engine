@@ -4199,6 +4199,13 @@ interpreter binds the name of the `Limits`, the quadrature bound the parameter.
 
 ## User functions
 
+When a JavaScript statement call discards an inferred result that can come
+from a `Loop`, `lower-functions.ts` lowers the body in statement position.
+The `effectsOnly` specialization has a separate key and returns the internal
+procedure placeholder. A recursive call that resolves directly to a pending
+function bypasses the key, so it checks the same restriction on use. The
+placeholder never supplies a value to another expression.
+
 A user function is lowered once per compilation, keyed by its definition: the
 parameter types from the signature of its binding (`real` when unknown), the
 result from the signature or the body. A parameter with a default value
