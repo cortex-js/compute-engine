@@ -66,7 +66,7 @@ let distance = twice(offset)
 `;
     for (const [end, kind] of [
       ['distance', 'compiled'],
-      ['sin(distance)', 'declined'],
+      ['tan(distance)', 'declined'],
       ['let bad: real = "text"', 'invalid'],
     ]) {
       expect(compile(source + end).kind).toBe(kind);
@@ -130,12 +130,12 @@ adjust(1)`);
   });
 
   test('a decline identifies the unsupported operation within a binding', () => {
-    const source = 'let x = sin(offset)\nx';
+    const source = 'let x = tan(offset)\nx';
     const result = compile(source);
     expect(result.kind).toBe('declined');
     if (result.kind !== 'declined') throw new Error('Expected a decline');
-    expect(source.slice(...result.range)).toBe('sin(offset)');
-    expect(result.message).toContain('Sin');
+    expect(source.slice(...result.range)).toBe('tan(offset)');
+    expect(result.message).toContain('Tan');
   });
 
   test('a late decline or static error produces no output', () => {

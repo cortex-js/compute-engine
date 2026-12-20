@@ -206,3 +206,9 @@ machine answer.
   compilation time and replay cost. Re-run the unchanged application census
   and Tycho fixtures. Track fully compiled programs separately from the
   number of accepted controls. No adoption decision follows from this phase.
+
+## Phase B result
+
+The [implementation report](../epsil/whole-program-phase-b-2026-12-20.md)
+records the numerical and procedure cases, the remaining restrictions
+and the commands to reproduce them.
