@@ -210,6 +210,17 @@
 
 ### Resolved Issues
 
+- **An object cannot be built with a number in a field declared as a list**
+  (CE-3525). After `type t = object{c: list<number>}` and
+  `g(b) = t(c: b)`, `g(5).c` gave `5`. It now gives an `incompatible-type`
+  error, as `t(c: 5)` does. A tuple of another length (`(1, 2, 3)` at
+  `tuple<number, number>`) and a list of another shape than the type states
+  (`[1, 2]` at `list<number^3>`, `[[1, 2, 3]]` at `matrix<1x2>`) are refused
+  too. The elements of a list are not read: `[1.5]` is still accepted at
+  `list<integer>`. In a strict engine, a function declared with
+  `ce.declare()` that has such a parameter also refuses the value before its
+  `evaluate` or `evaluateAsync` handler runs.
+
 - **The constructor of an object type accepts a record with a field that is a
   `let` variable** (CE-3523). After
   `type alias box = record{p: record{x: number}}`, `type o = object{b: box}`

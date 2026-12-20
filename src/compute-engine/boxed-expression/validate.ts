@@ -3969,6 +3969,69 @@ function otherLength(
 }
 
 /**
+ * Whether the value `v` is certainly not of the type `t`, a type of
+ * collection kinds, judged by its kind and its shape only
+ * (`RuntimeCheckParam.shape`). Each arm of a union is judged on its own, and
+ * the value is refused when every arm refuses it. An arm refuses it when the
+ * types are disjoint (`5` at `list<number>`, `(1, 2, 3)` at
+ * `tuple<number, number>`), or when it is a list type with stated dimensions
+ * and the list `v` has another shape (`[1, 2]` at `list<number^3>`,
+ * `[[1, 2, 3]]` at `matrix<1x2>`). The elements are not read: `[1.5]` is
+ * accepted at `list<integer>`.
+ */
+function collectionShapeRefuted(
+  v: Expression,
+  t: Type,
+  seen: AliasDescent = undefined
+): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r === 'object' && r.kind === 'union')
+    return r.types.every((arm) =>
+      collectionShapeRefuted(v, arm, unfolded.seen)
+    );
+  if (provablyDisjoint(v.type.type, r)) return true;
+  return (
+    typeof r === 'object' &&
+    r.kind === 'list' &&
+    r.dimensions != null &&
+    listDimensionsRefuted(v, r.dimensions)
+  );
+}
+
+/**
+ * Whether `v` is a list that does not have the dimensions `dims`: its length
+ * is not `dims[0]`, or a row that is a list does not have the dimensions
+ * `dims.slice(1)`, or two such rows have different lengths, or a row is a
+ * value that cannot be a list (`[1, 2]` at `matrix<2x2>`). A dimension that
+ * is not stated accepts any length. A value that is not a list is not judged,
+ * nor is a row with no value or a row that can be a list (a `Range`).
+ */
+function listDimensionsRefuted(
+  v: Expression,
+  dims: ReadonlyArray<number>
+): boolean {
+  if (!isFunction(v, 'List')) return false;
+  if (otherLength(v.nops, dims[0])) return true;
+  if (dims.length < 2) return false;
+  if (
+    v.ops.some(
+      (x) =>
+        x.isValid &&
+        !isSymbol(x) &&
+        !isFunction(x, 'List') &&
+        provablyDisjoint(x.type.type, 'list')
+    )
+  )
+    return true;
+  const lengths = v.ops.flatMap((x) => (isFunction(x, 'List') ? [x.nops] : []));
+  if (lengths.some((n) => n !== lengths[0])) return true;
+  const inner = dims.slice(1);
+  return v.ops.some((x) => listDimensionsRefuted(x, inner));
+}
+
+/**
  * Whether the value `v` is certainly not of type `t`, reading the entries of
  * each dictionary in `v`.
  *
@@ -4107,8 +4170,19 @@ function dictionaryEntriesRefuted(
  * whether the type has a collection-kind arm — a collection-SHAPED value at
  * such a position belongs to the handler's own gate, not to this check —
  * and whether the entries of a dictionary are read there
- * (`dictionaryEntriesRefuted()`). */
-type RuntimeCheckParam = { t: Type; collectionArm: boolean; entries: boolean };
+ * (`dictionaryEntriesRefuted()`).
+ *
+ * `shape` marks a parameter of collection kinds only, which is exempt
+ * otherwise, at a callee whose dictionary entries are checked: a value is
+ * refused there by its kind and its shape (`collectionShapeRefuted()`), and
+ * `Nothing` is refused. The elements are not read: `[1.5]` is accepted at
+ * `list<integer>`, as it is when written in the call. */
+type RuntimeCheckParam = {
+  t: Type;
+  collectionArm: boolean;
+  entries: boolean;
+  shape: boolean;
+};
 
 /** One overload arm of a signature, with each exempt parameter position
  * blanked to `null` so the per-dispatch walk tests nothing there, and the
@@ -4160,11 +4234,14 @@ function runtimeConformanceArms(
 
   const blank = (t: Type): RuntimeCheckParam | null => {
     const entries = entriesChecked && describesDictionaryEntries(t);
-    return runtimeCheckExemptParam(t) && !entries
+    const exempt = runtimeCheckExemptParam(t) && !entries;
+    const shape = entriesChecked && exempt && !unwitnessedParam(t);
+    return exempt && !shape
       ? null
       : {
           t,
           entries,
+          shape,
           // A record arm holds no `List` or `Tuple` value: with `g` declared
           // `(integer | record{a: integer}) -> integer`, `g(z)` with
           // `z := [1, 2]` is refused here, as `g([1, 2])` is when boxed.
@@ -4300,8 +4377,10 @@ export function runtimeConformanceError(
    * callee that nothing else checks: the type of a variable does not always
    * state the keys of its value (`let a = {x: 1}` is a `dictionary<number>`),
    * so the call was admitted without them
-   * (`widenedDictionaryLocalAdmission()`). `'accept-nan'` also accepts a
-   * `NaN` at a numeric field. */
+   * (`widenedDictionaryLocalAdmission()`). A parameter of collection kinds,
+   * also exempt otherwise, is checked by the kind and the shape of its value
+   * (`RuntimeCheckParam.shape`). `'accept-nan'` also accepts a `NaN` at a
+   * numeric field. */
   dictionaryEntries?: 'check' | 'accept-nan'
 ): Expression | undefined {
   if (ops.length === 0) return undefined;
@@ -4330,7 +4409,7 @@ export function runtimeConformanceError(
     const readsEntries =
       dictionaryEntries !== undefined &&
       (isDictionary(op) ||
-        (param.entries &&
+        ((param.entries || param.shape) &&
           !isSymbol(op) &&
           (!isFunction(op) ||
             isFunction(op, 'List') ||
@@ -4358,11 +4437,21 @@ export function runtimeConformanceError(
     }
     if (admits?.(op, idx) === true) return false;
     if (readsEntries)
-      return dictionaryEntriesRefuted(
-        op,
-        param.t,
-        dictionaryEntries === 'accept-nan'
-      );
+      return param.shape
+        ? collectionShapeRefuted(op, param.t)
+        : dictionaryEntriesRefuted(
+            op,
+            param.t,
+            dictionaryEntries === 'accept-nan'
+          );
+    // Any other value at a parameter of collection kinds (a `Range`, a lazy
+    // collection) is the handler's to judge, except `Nothing`, `True` and
+    // `False`: a symbol that is a value of its own, not a collection.
+    if (
+      param.shape &&
+      !(isSymbol(op) && (v !== undefined || isSymbol(op, 'Nothing')))
+    )
+      return false;
     // A collection-shaped value at a parameter with a collection arm is the
     // handler's to judge (lenient spellings, element-wise gates).
     if (

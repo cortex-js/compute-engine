@@ -20157,9 +20157,11 @@ function declaredScalarConformance(
     // The point of `NaN` coordinates (the value of a false restriction of a
     // point, of a read past the end of a list of points) is accepted at a
     // point parameter, as the application of the literal accepts it at its
-    // annotation (`acceptsAbsentOrNaNValueAt`). A parameter declared
-    // `tuple<…>` is exempt from this check; one declared
-    // `broadcastable<tuple<…>>` is not, and refused that point.
+    // annotation (`acceptsAbsentOrNaNValueAt`), also at a parameter declared
+    // `broadcastable<tuple<…>>`. A parameter declared `tuple<…>` is exempt
+    // from this check, or, with `checksDictionaryEntries`, checked only by
+    // the kind and the shape of its value (`RuntimeCheckParam.shape`), where
+    // the point is accepted too.
     (op, i) => {
       const p = paramAt(i);
       return (
