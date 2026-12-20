@@ -6990,9 +6990,13 @@ range, a list of indexes or a list of booleans (cells of one number), and an
 array, or a record or a list literal that holds one, as an argument of a
 function of the host, which receives the engine's value. A tuple cell is read
 as a record of its type (`px[i].g` is one read of a byte) and written from a
-tuple that the code builds, with no allocation. A destructuring assignment to
-a cell or a field, `(a[i], a[j]) := (a[j], a[i])`, declines on every target:
-write the exchange with a local, `let t = a[i]; a[i] = a[j]; a[j] = t`.
+tuple that the code builds, with no allocation. A destructuring assignment
+whose targets are cells or fields, `(a[i], a[j]) := (a[j], a[i])`, compiles
+on JavaScript as the interpreter runs it: the array (or the list, or the
+object) and the index of each target from left to right, then the values,
+then the stores from left to right. Each target is a local, an element of a
+list local written in place, a cell of an array or a numeric field of an
+object; another target, a selection or a nested pattern declines.
 
 **A `color` cell** (`array<color>`) is four bytes R, G, B, A of sRGB, the
 storage of a tuple cell of four bytes

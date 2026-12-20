@@ -305,9 +305,9 @@ In the programs, four workarounds were looked at again after the run:
 - `luFactor` of `linear-algebra` swaps its rows with
   `(U[k], U[p]) := (U[p], U[k])` (CE-3140, fixed).
 - `optimization` writes `abs(newtonTrace - wallisRoot)` (CE-3348, fixed).
-- The heap of `data-structures` keeps a temporary for its swaps: the
-  destructuring form runs in the interpreter and does not compile (CE-3602),
-  and with it `siftUp`, `siftDown`, `heapPush` and `heapPop` decline.
+- The heap of `data-structures` kept a temporary for its swaps: the
+  destructuring form ran in the interpreter and did not compile, and with it
+  `siftUp`, `siftDown`, `heapPush` and `heapPop` declined (CE-3602, fixed).
 - `data-structures` keeps `type number is Ordered`. `type integer is Ordered`
   runs in the interpreter (CE-3142, fixed), and with it the eight functions
   that call `compare` on a key decline (`insert`, `contains`, `lowerBound`,

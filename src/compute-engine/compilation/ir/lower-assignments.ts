@@ -8,7 +8,10 @@ import {
   isFunction,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
-import { tuplePatternPlaces } from '../../boxed-expression/tuple-pattern.js';
+import {
+  isStoredPlace,
+  tuplePatternCellRoots,
+} from '../../boxed-expression/tuple-pattern.js';
 import {
   elementIndex,
   elementType,
@@ -72,6 +75,9 @@ type AssignmentContext = {
   emptyList(e: Expression, lane: Lane, element: (zero: V) => V): V;
   tuple(e: Fn, elements: V[]): V;
   records: ReturnType<typeof recordLowering>;
+  /** `place()` of `lower-objects.ts`: the numeric field of the target
+   *  `Field(p, name)` of the store `e`, `p` evaluated. */
+  fieldPlace(e: Fn, target: Expression): (x: V) => V;
 };
 
 export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
@@ -431,52 +437,111 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     return v;
   };
 
-  /** `Assign(Tuple(a_1, …, a_n), Tuple(e_1, …, e_n))` of locals: every
-   *  `e_i` is evaluated, then every `a_i` is written. */
-  const parallelAssign = (e: Fn, names: Fn, want: boolean): undefined => {
+  /** `Assign(Tuple(a_1, …, a_n), Tuple(e_1, …, e_n))`, run as the
+   *  interpreter runs it (CE-3140): the place of every `a_i` from left to
+   *  right (the list or the array and the index of a cell, the object of a
+   *  field), then every `e_i`, then the writes from left to right. */
+  const parallelAssign = (e: Fn, targets: Fn, want: boolean): undefined => {
     const values = e.ops[1];
-    if (!isFunction(values, 'Tuple') || values.nops !== names.nops)
+    if (!isFunction(values, 'Tuple') || values.nops !== targets.nops)
       decline(
         e,
         'a parallel assignment whose value is not a `Tuple` of the same length'
       );
-    if (tuplePatternPlaces(names).length > 0)
-      decline(e, 'a parallel assignment to a cell or a field');
-    const seen = names.ops.map((x) => (isSymbol(x) ? x.symbol : ''));
+    const seen = targets.ops.flatMap((x) => (isSymbol(x) ? [x.symbol] : []));
     if (new Set(seen).size !== seen.length)
       decline(e, 'a parallel assignment that writes a name twice');
-    const bindings = names.ops.map((x) => writable(e, x));
-    // A local that holds a list of lists of run-time length is written by
-    // `assign()` only, which checks the lane of its elements.
-    bindings.forEach((x, k) => {
-      if (x.record !== undefined)
-        decline(
-          e,
-          `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a record`
-        );
-      if (x.lane === 'rows')
-        decline(
-          e,
-          `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a list of lists of run-time length`
-        );
-    });
-    if (bindings.some((x) => x.sum !== undefined)) sumWrite(e);
-    const vs = values.ops.map((x, k) => {
-      const target = bindings[k];
-      if (target.whole && target.lane === 'string')
-        decline(e, 'a parallel write to a string list');
-      if (!target.whole) return writtenScalar(e, scalar(x), target);
-      // Snapshot a list name before any target changes. A computed
-      // replacement (notably a polynomial remainder) still declines.
-      if (!isSymbol(x)) decline(e, 'a computed list in a parallel assignment');
-      return fitWhole(e, value(x), target.whole, target.lane!);
-    });
-    bindings.forEach((x, k) => {
-      x.v = vs[k];
-      stageWrite(names.ops[k], x);
-    });
+    const places = targets.ops.map((x) =>
+      isStoredPlace(x) ? cellPlace(e, x, values) : namePlace(e, x)
+    );
+    const vs = values.ops.map((x, k) => places[k].read(x));
+    places.forEach((p, k) => p.write(vs[k]));
     if (want) decline(e, 'the value of a parallel assignment');
     return undefined;
+  };
+
+  /** A target of a parallel assignment, whose place is evaluated: the
+   *  lowering of the value written to it, and the write of that value. */
+  type Place = { read: (x: Expression) => V; write: (v: V) => void };
+
+  /** The target `x` of the parallel assignment `e`, a local. */
+  const namePlace = (e: Fn, x: Expression): Place => {
+    const binding = writable(e, x);
+    const name = isSymbol(x) ? `\`${x.symbol}\`` : 'a local';
+    // A local that holds a list of lists of run-time length is written by
+    // `assign()` only, which checks the lane of its elements.
+    if (binding.record !== undefined)
+      decline(e, `a parallel write of ${name}, a local that holds a record`);
+    if (binding.lane === 'rows')
+      decline(
+        e,
+        `a parallel write of ${name}, a local that holds a list of lists of run-time length`
+      );
+    if (binding.sum !== undefined) sumWrite(e);
+    return {
+      read: (r) => {
+        if (binding.whole && binding.lane === 'string')
+          decline(e, 'a parallel write to a string list');
+        if (!binding.whole) return writtenScalar(e, scalar(r), binding);
+        // Snapshot a list name before any target changes. A computed
+        // replacement (notably a polynomial remainder) still declines.
+        if (!isSymbol(r))
+          decline(e, 'a computed list in a parallel assignment');
+        return fitWhole(e, value(r), binding.whole, binding.lane!);
+      },
+      write: (v) => {
+        binding.v = v;
+        stageWrite(x, binding);
+      },
+    };
+  };
+
+  /** The target `x` of the parallel assignment `e` of the values `values`,
+   *  a cell or a field (`isStoredPlace()`): an element of a list local
+   *  written in place, a cell of an array or a numeric field of an object,
+   *  the targets that the single store `x = v` writes. Another one
+   *  declines. */
+  const cellPlace = (e: Fn, x: Expression, values: Fn): Place => {
+    if (isFunction(x, 'At') && x.nops === 2 && isSymbol(x.op1)) {
+      const owned = lookup(x.op1.symbol);
+      if (owned?.binding.role === 'list') {
+        const name = x.op1.symbol;
+        if (owned.outer)
+          decline(e, 'a write in a loop to a local declared outside it');
+        // As in `listWrite()`: a write of the list in a value would be lost.
+        if (values.ops.some((r) => writesList(r, name)))
+          decline(
+            e,
+            `a parallel assignment to an element of \`${name}\` whose value writes it`
+          );
+        const index = x.op2;
+        const i =
+          isFunction(index, '_IndexSpan') || isFunction(index, 'Function')
+            ? undefined
+            : value(index);
+        if (i === undefined || type(i).shape.length > 0)
+          decline(e, 'a parallel write to a selection of a list local');
+        const l = owned.binding.v;
+        const k = slot(e, l, index, i);
+        return {
+          read: (r) => scalar(r),
+          write: (v) => store(e, l, k, () => v, false),
+        };
+      }
+    }
+    if (isFunction(x, 'At')) {
+      const put = arrays.place(e, x);
+      if (put !== undefined)
+        return { read: (r) => value(r)!, write: (v) => void put(v) };
+    }
+    if (isFunction(x, 'Field')) {
+      const put = context.fieldPlace(e, x);
+      return { read: (r) => value(r)!, write: (v) => void put(v) };
+    }
+    return decline(
+      e,
+      'a parallel write to a place other than a local, an element of a list local written in place, a cell of an array or a numeric field of an object'
+    );
   };
 
   /** `AddTo(s, e)` of a local `s` is `Assign(s, Add(s, e))`; `AddTo(At(L,
@@ -845,10 +910,18 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       });
       return undefined;
     }
+    store(e, l, slot(e, l, index, i), () => scalar(rhs), add);
+    return undefined;
+  };
+
+  /** The position (from 0) in the list local `l` of the scalar index `i`,
+   *  the value of `index`, for the write `e`: a constant index of a list of
+   *  a stated length is checked when the code is emitted, another one when
+   *  it runs (`wix`). */
+  const slot = (e: Fn, l: V, index: Expression, i: V): V => {
     if (!isSubLane(type(i).lane, 'real'))
       decline(index, 'an index that is not a number');
-    const [n, c] = [t.shape[0], constant(i)];
-    let k: V;
+    const [n, c] = [type(l).shape[0], constant(i)];
     if (c !== undefined && typeof n === 'number') {
       const at = elementIndex(n, c);
       if (at === undefined)
@@ -856,15 +929,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           e,
           `the index ${c} of a write to a list of ${n} elements (the interpreter gives an error)`
         );
-      k = b.constant(at, 'integer');
-    } else
-      k = b.op(
-        'wix',
-        [typeof n === 'number' ? b.constant(n, 'integer') : n.v, i],
-        scalarType('integer')
-      );
-    store(e, l, k, () => scalar(rhs), add);
-    return undefined;
+      return b.constant(at, 'integer');
+    }
+    return b.op(
+      'wix',
+      [typeof n === 'number' ? b.constant(n, 'integer') : n.v, i],
+      scalarType('integer')
+    );
   };
 
   const store = (e: Fn, l: V, k: V, read: () => V, add: boolean) => {
@@ -1106,6 +1177,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       if (!isFunction(x) || !writesList(x, name)) return true;
       if (x.operator === 'Function') return false;
       const [t, r] = x.ops;
+      // An element written by a destructuring assignment (CE-3602).
+      if (
+        x.operator === 'Assign' &&
+        isFunction(t, 'Tuple') &&
+        tuplePatternCellRoots(t).includes(name)
+      )
+        return false;
       if (x.operator === 'Assign' && own(t))
         return (
           (points || !(isFunction(r, 'ReplaceAt') && own(r.ops[0]))) && ok(r)

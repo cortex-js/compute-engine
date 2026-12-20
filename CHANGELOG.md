@@ -2,6 +2,13 @@
 
 ### New Features
 
+- **JavaScript compiles a destructuring assignment to cells and fields**
+  (CE-3602). A function that swaps two elements of a list, two cells of an
+  array or two fields of an object with `(a[1], a[n]) := (a[n], a[1])` used
+  to fall back to the interpreter; it now compiles and gives the
+  interpreter's value. The indexes are evaluated first, then the values,
+  then the targets are written from left to right.
+
 - **JavaScript recognizes strings bound by Epsil constructor patterns.**
   A `match` arm can append an interpolated error message to a string list
   field or use the captured string as a dictionary key.

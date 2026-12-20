@@ -221,6 +221,7 @@ import {
   isValueDef,
 } from '../../boxed-expression/definition-guards.js';
 import { isTransitivelyPure } from '../../boxed-expression/transitive-purity.js';
+import { tuplePatternCellRoots } from '../../boxed-expression/tuple-pattern.js';
 import {
   listLowering,
   namedUser,
@@ -1879,8 +1880,13 @@ function lowerOnce(
       answered: answer !== undefined,
       localCall: javascript && e.valueDefinition?._blockLocal === true,
     };
-    if (h === 'Assign' && isFunction(e.ops[0], 'Tuple'))
-      for (const x of e.ops[0].ops) if (isSymbol(x)) info.writes.add(x.symbol);
+    // A destructuring assignment writes each name of its pattern, and the
+    // list or array of each of its cells (CE-3602).
+    if (h === 'Assign' && isFunction(e.ops[0], 'Tuple')) {
+      for (const n of patternNames(e.ops[0])) info.writes.add(n);
+      const roots = tuplePatternCellRoots(e.ops[0]);
+      if (roots.length > 0) info.indexedWrites = new Set(roots);
+    }
     const lhs = h === 'AddTo' || h === 'Assign' ? e.ops[0] : undefined;
     const target = isFunction(lhs, 'At') ? lhs.ops[0] : lhs;
     // An indexed assignment can update a list local or store into an
@@ -12115,6 +12121,7 @@ function lowerOnce(
     emptyKnown,
     emptyList,
     tuple,
+    fieldPlace: objects.place,
   });
 
   /** The result of the entry, `v` or its parts: a row at an index known at

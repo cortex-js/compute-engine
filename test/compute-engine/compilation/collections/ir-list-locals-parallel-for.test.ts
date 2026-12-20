@@ -361,14 +361,107 @@ describe('The parallel assignment (4.3)', () => {
     ).toMatch(/a value that is not integer/);
   });
 
-  test('a cell of a list or of an array declines (CE-3140)', () => {
+  test('a cell of a list or of an array (CE-3140, CE-3602)', () => {
     for (const source of [
       'function f(x: real) -> real { let a = [x, 2.5]; (a[1], a[2]) := (a[2], a[1]); a[1] }',
       'function f(x: real) -> real { let a = arrayFrom([x, 2.5], "real"); (a[1], a[2]) := (a[2], a[1]); a[1] }',
     ])
-      expect(declines(source, { x: 1.5 })).toMatch(
-        /a parallel assignment to a cell or a field/
-      );
+      agrees(source, [{ x: 1.5 }, { x: -4 }]);
+  });
+});
+
+describe('CE-3602: A DESTRUCTURING ASSIGNMENT TO CELLS AND FIELDS', () => {
+  test('the witness: the swap of two elements of a list local gives 7.5, not a decline', () => {
+    const witness = `function f(n: integer) -> real {
+  let a = [k * 1.5 for k in 1..n]
+  (a[1], a[n]) := (a[n], a[1])
+  a[1]
+}`;
+    const p = program(witness, { n: 5 });
+    expect(p.compiled().run({ n: 5 })).toBe(7.5);
+    expect(p.interpreted({ n: 5 })).toBe(7.5);
+    agrees(witness, [{ n: 5 }, { n: 1 }, { n: 2 }]);
+  });
+
+  test('a swap in a loop, and a value that reads both cells', () => {
+    agrees(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; for j in 1..n-1 { (a[j], a[j+1]) := (a[j+1], a[j]) }; a }',
+      [{ n: 4 }, { n: 1 }]
+    );
+    agrees(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; (a[1], a[n]) := (a[n], a[n] + a[1]); a }',
+      [{ n: 3 }, { n: 1 }]
+    );
+  });
+
+  test('the index of a cell is read before a name target is written', () => {
+    agrees(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; let i = 1; (i, a[i]) := (2, 9.5); [i, a[1], a[2]] }',
+      [{ n: 4 }]
+    );
+    agrees(
+      'function f(n: integer) -> list<real> { let a = arrayFrom([k * 1.5 for k in 1..n], "real"); let i = 1; (i, a[i]) := (n, 9.5); [i, a[1], a[n]] }',
+      [{ n: 4 }]
+    );
+  });
+
+  test('a list read whole in a value is the list before the write', () =>
+    agrees(
+      'function f(x: real) -> list<real> { let l = [x, 2, 3]; let y = [0.5, 0.5, 0.5]; (l[1], y) := (5, l); [l[1], y[1]] }',
+      [{ x: 1.5 }]
+    ));
+
+  test('an index out of range throws before any write', () =>
+    throwsAt(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..3]; (a[1], a[n]) := (a[2], a[1]); a }',
+      { n: 7 }
+    ));
+
+  test('two fields of an object, and a field with a cell of an array', () => {
+    agrees(
+      'type P = object{x: number, y: number}\nfunction f(x: real) -> list<real> { let p = P(x: x, y: 2); (p.x, p.y) := (p.y, p.x); [p.x, p.y] }',
+      [{ x: 1.5 }]
+    );
+    agrees(
+      'type Q = object{x: number, n: integer}\nfunction f(x: real) -> list<real> { let p = Q(x: x, n: 2); let b = arrayFrom([1.0, 2, 3], "number"); (p.x, b[p.n], p.n) := (b[p.n], p.x, 3); [p.x, p.n, b[1], b[2], b[3]] }',
+      [{ x: 1.5 }]
+    );
+  });
+
+  test('the swap of two cells of an array of an object (siftUp of data-structures.epsil)', () =>
+    agrees(
+      `type BinaryHeap = object{cells: array<number>, n: integer}
+function siftUp(h: BinaryHeap, i: integer) {
+  let j = i
+  while j > 1 and h.cells[j] < h.cells[floor(j / 2)] {
+    let p = floor(j / 2)
+    (h.cells[j], h.cells[p]) := (h.cells[p], h.cells[j])
+    j = p
+  }
+}
+function f(n: integer) -> list<real> {
+  let h = BinaryHeap(cells: arrayFrom(repeat(0, n), "number"), n: 0)
+  for k in 1..n { h.n = h.n + 1; h.cells[h.n] = (k * 37) % 11; siftUp(h, h.n) }
+  listFrom(h.cells)
+}`,
+      [{ n: 8 }, { n: 1 }]
+    ));
+
+  // A selection target (`a[1..2]`) is a static error of the interpreter.
+  test('a nested pattern and an array on GLSL decline', () => {
+    expect(
+      declines(
+        'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; let m = 0; ((a[1], m), a[2]) := ((5, 6), 7); a }',
+        { n: 4 }
+      )
+    ).toMatch(/a write that is not to a name/);
+    expect(
+      declines(
+        'function f(x: real) -> list<real> { let a = arrayFrom([x, 2.5], "real"); (a[1], a[2]) := (a[2], a[1]); listFrom(a) }',
+        { x: 1.5 },
+        'glsl'
+      )
+    ).toBeDefined();
   });
 });
 
