@@ -20,6 +20,14 @@
   of the helper: `k^3` 97 ms to 77 ms, `2^(k mod 60)` 62 ms to 36 ms, `LCM`
   63 ms to 42 ms, `Max` 21 ms to 17 ms, a list read 30 ms to 26 ms.
 
+- **Loops compiled in the `bigint` mode count with JavaScript numbers.** A loop
+  and a list build count their passes with a number, a list read at the loop
+  index uses that number, and the index becomes a `bigint` only where the code
+  reads its value, so it stays exact at any size. At 10^6 passes, `sum(L)` takes
+  about 4 ms instead of 35 ms, a `while` loop 5 ms instead of 25 ms, and a
+  filter followed by a sum 45 ms instead of 68 ms. A loop that reads its index
+  as a value, such as `Sum(Mod(k, 7), k = 1..n)`, is about as fast as before.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features

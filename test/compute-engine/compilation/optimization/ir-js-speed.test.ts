@@ -545,15 +545,16 @@ describe('IR profile, batch G15: loops end', () => {
     ).toBe(9007199254740991);
   });
 
-  test('the bigint mode counts with a bigint and gives exact values', () => {
+  test('the bigint mode counts with a number and gives exact values', () => {
     const json = [
       'Sum',
       ['Multiply', 'k', 'm'],
       ['Limits', 'k', 'n', ['Add', 'n', 2]],
     ];
     const r = js(json, { mode: 'bigint' });
+    // The index is the bigint of the first index plus the count.
     expect(textOf(r)).toMatch(
-      /for \(let (v\d+)_i_b = 0n, .* for \(let \1_i = \1_i_b; \1_i < \1_i_e; \1_i\+\+\)/
+      /for \(let (v\d+)_i_b = 0, .* for \(let \1_i = \1_i_b; \1_i < \1_i_e; \1_i\+\+\) \{\n\s*const \1 = \1_lo \+ BigInt\(\1_i\);/
     );
     const n = 2n ** 60n;
     expect(r.run!({ m: 3, n } as never)).toBe(3n * (3n * n + 3n));

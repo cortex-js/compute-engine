@@ -144,13 +144,6 @@ const NUMBERS: Ints = {
   min: (a, b) => `Math.min(${a}, ${b})`,
   floor: (x) => `Math.floor(${x})`,
 };
-const BIGINTS: Ints = {
-  zero: '0n',
-  c: (x) => `${x}n`,
-  toNumber: (n) => `Number(${n})`,
-  min: (a, b) => `(${a} < ${b} ? ${a} : ${b})`,
-  floor: (x) => x,
-};
 
 /** The head of a loop of `n` passes of the index `i` from 0, run in blocks
  *  `[i_b, i_e)` of at most 1024 passes: the inner `for` (whose brace the
@@ -202,23 +195,56 @@ const loopOpen =
           `  const ${k} = ${k}_lo + ${k}_i;`,
         ];
 
+/** The head of a counted loop of the bigint mode (`counters` of
+ *  `JS_BIGINT`): the count `${k}_c` of the passes is exact, and the guard
+ *  reads it; the passes are then counted with the number `${k}_i`, and the
+ *  printer declares the index `k`, `${k}_lo + BigInt(${k}_i)`, where the
+ *  body reads it. A loop bounded by a pass budget (`counted`) needs no
+ *  guard. */
+const bigintLoopOpen: Syntax['loopOpen'] = (
+  k,
+  lo,
+  hi,
+  _passes,
+  done,
+  window,
+  counted
+) =>
+  window === undefined
+    ? [
+        `const ${k}_lo = ${lo}, ${k}_c = ${hi} - ${k}_lo + 1n;`,
+        ...(counted
+          ? []
+          : [guard(`${k}_c - 1n`, 'a loop', done === undefined ? 32 : 53)]),
+        `const ${k}_n = Number(${k}_c);`,
+        blocks(NUMBERS, `${k}_i`, `${k}_n`, done),
+      ]
+    : [
+        `const ${k}_lo = ${lo}, ${k}_n = Number(${window[1]});`,
+        blocks(NUMBERS, `${k}_i`, `${k}_n`, undefined, `Number(${window[0]})`),
+      ];
+
 const number = (x: number) =>
   Object.is(x, -0) ? '(-0)' : x < 0 ? `(${x})` : String(x);
 
-/** The regions `build` and `filter` of the integers `z`, whose count of
- *  the list `out` is `count(out)`, and the row and record builds. A
- *  build fills an array of its length; a filter pushes. */
-const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
-  const toNumber = z.toNumber;
-  const open = (out: string, n: string, k: string, filter: boolean) => [
-    `const ${out}_n = ${n};`,
-    ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
-    `const ${out} = ${filter ? '[]' : `new Array(${toNumber(`${out}_n`)})`};`,
-    blocks(z, k, `${out}_n`),
-  ];
+/** The regions `build` and `filter`, whose count of the list `out` is
+ *  `count(out)`, and the row and record builds. A build fills an array of
+ *  its length; a filter pushes. The element index `k` is a number. With
+ *  `bigint`, the count of the elements is a `bigint`, which the guard
+ *  reads before it is converted, once. */
+const builds = (count: Wrap, bigint = false): Syntax['regions'] => {
+  const open = (out: string, n: string, k: string, filter: boolean) => {
+    const c = bigint ? `${out}_c` : `${out}_n`;
+    return [
+      `const ${out}_n = ${n};`,
+      ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
+      `const ${bigint ? `${c} = Number(${out}_n), ` : ''}${out} = ${filter ? '[]' : `new Array(${c})`};`,
+      blocks(NUMBERS, k, c),
+    ];
+  };
   const build: RegionSpelling = ({ outs: [out], args: [n], params: [k] }) => ({
     open: open(out, n, k, false),
-    close: ([y]) => [`  ${out}[${toNumber(k)}] = ${y};`, '}'],
+    close: ([y]) => [`  ${out}[${k}] = ${y};`, '}'],
   });
   return {
     build,
@@ -247,7 +273,7 @@ const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
     // element `k` is the array of the row `k`.
     'rows.build': ({ outs: [out], args: [n], params: [k] }) => ({
       open: open(out, n, k, false),
-      close: ([y]) => [`  ${out}[${toNumber(k)}] = ${y};`, '}'],
+      close: ([y]) => [`  ${out}[${k}] = ${y};`, '}'],
     }),
     'rows.filter': ({ outs: [out], args: [n], params: [k] }) => ({
       open: open(out, n, k, true),
@@ -672,7 +698,7 @@ export const JS: Syntax = deepFreeze({
     ...SUMS,
   },
   regions: {
-    ...builds(NUMBERS, (out) => `${out}.length`),
+    ...builds((out) => `${out}.length`),
     ...TEXT_REGIONS,
     // The integer lists of CE-233 (`javascript-runtime.ts`).
     'int.digits': helperList('idigits'),
@@ -1033,22 +1059,36 @@ export const JS: Syntax = deepFreeze({
 const bigint = (n: string): string => `BigInt(${n})`;
 
 /**
- * The syntax of `mode: 'bigint'`: every integer is a JavaScript `bigint`
- * (`5n`), also an index and a length, converted with `Number()` where
- * JavaScript reads a number (an element, the length of an array) and with
- * `BigInt()` where it gives one (an input, the length of a list). The
- * operations that it spells are exact on `bigint` values, with the helpers
- * of the mode (`bigint-runtime.ts`, members of `_SYS`); it spells no other,
- * so a program with another operation declines (`admits()`). A helper
- * throws a `NonFiniteValue` at a pole, and one catch around the entry
- * returns its number.
+ * The syntax of `mode: 'bigint'`: every integer value is a JavaScript
+ * `bigint` (`5n`), also an index and a length, converted with `Number()`
+ * where JavaScript reads a number (an element, the length of an array) and
+ * with `BigInt()` where it gives one (an input, the length of a list). A
+ * loop and a build count with a number (`counters`): a read of an element
+ * at a count reads it as a number, and the index is a `bigint` only where
+ * the body reads its value. The operations that it spells are exact on
+ * `bigint` values, with the helpers of the mode (`bigint-runtime.ts`,
+ * members of `_SYS`); it spells no other, so a program with another
+ * operation declines (`admits()`). A helper throws a `NonFiniteValue` at a
+ * pole, and one catch around the entry returns its number.
  */
 export const JS_BIGINT: Syntax = deepFreeze({
   ...JS,
   append: undefined,
   updateList: undefined,
   prefix: undefined,
-  shortLoop: undefined,
+  counters: {
+    regions: [
+      'build',
+      'parallel.build',
+      'build.flat',
+      'filter',
+      'rows.build',
+      'rows.filter',
+    ],
+    value: (i: string, lo?: string) =>
+      lo === undefined ? `BigInt(${i})` : `${lo} + BigInt(${i})`,
+    ops: { elem: '$0[$1]' },
+  },
   ops: {
     'add.int': '($0 + $1)',
     'sub.int': '($0 - $1)',
@@ -1124,14 +1164,14 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'rangestep': '($1 >= $0 ? 1n : -1n)',
   },
   regions: {
-    ...builds(BIGINTS, (out) => `BigInt(${out}.length)`),
+    ...builds((out) => `BigInt(${out}.length)`, true),
     'int.digits': helperList('blist.digits', bigint),
     'int.digits.width': helperList('blist.digits', bigint),
     'int.divisors': helperList('blist.divisors', bigint),
     'int.primefactors': helperList('blist.primefactors', bigint),
     'int.factors': helperList('blist.factors', bigint),
   },
-  loopOpen: loopOpen(BIGINTS),
+  loopOpen: bigintLoopOpen,
   constant: (l) =>
     l.lane !== 'integer'
       ? JS.constant(l)

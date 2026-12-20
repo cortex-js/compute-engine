@@ -1435,10 +1435,18 @@ a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered 
 written, so its helper throws the pole where it is evaluated.
 
 Every value is an integer or a boolean, also a loop index, a list index and a
-length: a loop counts with a `bigint` counter, and the code converts with
-`Number()` where JavaScript reads a number (an element, `$0[Number($1)]`, the
-length of a build) and with `BigInt()` where it gives one (the length of an
-array, `BigInt(L.length)`). The mode runs with the passes `fold`, `hoist`,
+length, and the code converts with `Number()` where JavaScript reads a number
+(an element at an index, `$0[Number($1)]`, the length of a build) and with
+`BigInt()` where it gives one (the length of an array, `BigInt(L.length)`). A
+loop and a build count with a number (`counters` of `Syntax`): the guard reads
+the exact `bigint` count (`k_c`), which is converted once (`k_n`), and the
+passes are counted with the number `k_i`. The index `k` is a value only where
+the body reads it: the printer then declares it at the top of the body,
+`k_lo + BigInt(k_i)` (`BigInt(k_i)` from 0, and in a short loop of constant
+bounds, which counts from its first index), so it is exact at any size. An
+element read at an index that counts from 0 (`elem`, also in a `map`) reads
+the number, `L[k_i]`, and a loop whose index nothing reads, such as a `while`,
+declares none. The mode runs with the passes `fold`, `hoist`,
 `inline` and `invariants` off, also with `cse: false` or `constantFold: false`:
 a helper throws at a pole (`Mod`, `At`, `Factorial`, `Power`, `Binomial`, and so
 a call), so no operation is evaluated before it is written, `hoist` would move a
@@ -3958,10 +3966,10 @@ dictionary. A loop or a build adds its passes to the deadline count of the
 runtime with `_SYS.tick(n)`: it runs its passes in blocks of at most 1024, an
 inner `for` in an outer one whose update adds the passes of the block, so no
 pass makes a call and a nest of short loops counts every pass. Ordinary
-JavaScript emits one counted loop when literal integer bounds fix the count at
-1024 passes or fewer. This spelling excludes explicit `Loop` passes, early
-exits, windows, and parallel execution. It charges the block after completing
-it.
+JavaScript, and the `bigint` mode, emit one counted loop when literal integer
+bounds fix the count at 1024 passes or fewer. This spelling excludes explicit
+`Loop` passes, early exits, windows, and parallel execution. It charges the
+block after completing it.
 
 The count is on the deadline frame (on the runtime when the deadline is a
 number), so it holds across calls and re-entrant calls, and the steps charged to
