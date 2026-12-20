@@ -499,3 +499,137 @@ test('reject a different scoped child before a write reaches its slots', () => {
     ce.popScope();
   }
 });
+
+test.each([false, true])('Monkey defines and looks up symbols, folding %s', (constantFold) => {
+  const { ce, value } = monkey();
+  const setup = executeEpsil(ce, `
+    function register(c: Compiler, key: string) {
+      define(c.syms, key)
+      c.syms.numDefs
+    }
+    function position(c: Compiler, key: string) {
+      let s = c.syms.store[key]
+      if isMissing(s) { -1 } else { s.index }
+    }
+  `);
+  expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const args = [value, ce.string('a')];
+  const options = { fallback: false, constantFold };
+  const read = ce.function('position', args);
+  const get = compile(read, options);
+  const put = compile(ce.function('register', args), options);
+  const check = (index: number) => {
+    expect(get.run!({})).toBe(index);
+    expect(read.evaluate().re).toBe(index);
+  };
+  check(-1);
+  expect(put.run!({})).toBe(1);
+  check(0);
+  expect(put.run!({})).toBe(2);
+  check(1);
+  executeEpsil(ce, 'enterScope(c0)');
+  check(-1);
+  expect(put.run!({})).toBe(1);
+  check(0);
+  expect(executeEpsil(ce, 'c0.syms.store["a"].scope').value.string).toBe('LOCAL');
+  executeEpsil(ce, 'leaveScope(c0)');
+  check(1);
+});
+
+function directory() {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Entry = tuple<label: string, pos: integer>
+    type Book = object{items: dictionary<Entry>}
+    function recordAt(b: Book, k: string) { b.items[k] }
+    function missingAt(b: Book, k: string) { isMissing(recordAt(b, k)) }
+    function lookup(b: Book, k: string) {
+      let e = b.items[k]
+      if isMissing(e) { -1 } else { e.pos }
+    }
+    function requireEntry(b: Book, k: string) {
+      let e = b.items[k]?!
+      e.pos
+    }
+    function fallback(b: Book, k: string) {
+      let e = b.items[k] ?? Entry("default", 12)
+      e.pos
+    }
+    function change(b: Book) {
+      b.items = replaceAt(b.items, "side", Entry("side", 2))
+      "a"
+    }
+    function save(b: Book, k: string) {
+      b.items = replaceAt(b.items, k, Entry(k, 7))
+      b.items[k].label
+    }
+    function capture(b: Book) {
+      b.items = replaceAt(b.items, change(b), Entry("outer", 4))
+      lookup(b, "side")
+    }
+    function remove(b: Book, k: string) {
+      b.items = deleteAt(b.items, k)
+      lookup(b, k)
+    }
+    let book = Book(items: {"a": missing})
+    book
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const build = (name: string, key?: string) =>
+    compile(ce.function(name, key === undefined ? [value] : [value, ce.string(key)]),
+      { fallback: false });
+  return { ce, build };
+}
+
+test('record dictionary reads, deletion and source capture before the key', () => {
+  const { build } = directory();
+  const missing = build('missingAt', 'a');
+  const required = build('requireEntry', 'a');
+  const fallback = build('fallback', 'a');
+  const lookup = build('lookup', 'a');
+  const save = build('save', 'a');
+  const remove = build('remove', 'a');
+  expect(missing.run!({})).toBe(true);
+  expect(() => required.run!({})).toThrow(/expected-present/);
+  expect(fallback.run!({})).toBe(12);
+  expect(save.run!({})).toBe('a');
+  expect(required.run!({})).toBe(7);
+  expect(fallback.run!({})).toBe(7);
+  expect(missing.run!({})).toBe(false);
+  expect(lookup.run!({})).toBe(7);
+  expect(build('capture').run!({})).toBe(-1);
+  expect(lookup.run!({})).toBe(4);
+  expect(remove.run!({})).toBe(-1);
+  expect(remove.run!({})).toBe(-1);
+  expect(missing.run!({})).toBe(true);
+});
+
+test('dictionary writes retain the original scoped constructor', () => {
+  const { ce, build } = directory();
+  const save = build('save', 'a');
+  const read = build('lookup', 'a');
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type Entry = tuple<label: integer, pos: string>');
+    expect(save.run!({})).toBe('a');
+    expect(read.run!({})).toBe(7);
+  } finally {
+    ce.popScope();
+  }
+});
+
+test.each(['any', 'Point'])('decline dictionary<%s> without a supported layout', (type) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { value, diagnostics } = executeEpsil(ce, `
+    type Point = tuple<x: integer, y: integer>
+    type Table = object{items: dictionary<${type}>}
+    function absent(t: Table) { isMissing(t.items["a"]) }
+    Table(items: {"a": Point(1, 2)})
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const call = ce.function('absent', [value]);
+  expect(call.evaluate().symbol).toBe('False');
+  expect(() => compile(call, { fallback: false })).toThrow(/Could not compile/);
+});

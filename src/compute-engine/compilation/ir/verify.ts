@@ -155,7 +155,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'stringList',
           'boxedList',
           'characterList',
-          'integerDictionary',
+          'boxedDictionary',
           'held',
           'variant',
           'sum',
@@ -314,6 +314,30 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid integer list replacement');
           return;
         }
+        if (i.op === 'dict.record' || i.op === 'dict.put') {
+          const [dict, key, tag, item] = i.args;
+          const source = type(dict);
+          const ref = source.proven;
+          const owner = strings.get(tag);
+          const layout = p.arrays?.dictionaryRecords?.find((r) => r.nominal === owner);
+          if (
+            source.lane !== 'boxedDictionary' || typeof ref !== 'object' ||
+            ref.kind !== 'reference' || recordKey(ref) !== owner ||
+            !equal(type(key), scalarType('string')) || !layout ||
+            (i.op === 'dict.record'
+              ? !equal(type(i.out), layout)
+              : !isSubType(type(item), layout) ||
+                !equal(source, type(i.out)) || ref !== type(i.out).proven)
+          )
+            fail('invalid dictionary record');
+          return;
+        }
+        if (i.op === 'dict.integer' || i.op === 'dict.replace' || i.op === 'dict.delete') {
+          const ref = type(i.args[0]).proven;
+          if ((i.op !== 'dict.delete' && ref !== 'integer') ||
+              (i.op !== 'dict.integer' && type(i.out).proven !== ref))
+            fail('inconsistent dictionary value type');
+        }
         if (i.op === 'variants.append') {
           const source = type(i.args[0]);
           const item = type(i.args[1]);
@@ -389,13 +413,13 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           i.op === 'obj.stringList' ||
           i.op === 'obj.boxedList' ||
           i.op === 'obj.characterList' ||
-          i.op === 'obj.integerDictionary' ||
+          i.op === 'obj.boxedDictionary' ||
           i.op === 'obj.list' ||
           i.op === 'obj.store.list' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
           i.op === 'obj.real' ||
-          i.op === 'obj.store.integerDictionary' ||
+          i.op === 'obj.store.boxedDictionary' ||
           i.op === 'obj.store.array' ||
           i.op === 'obj.store.real' ||
           i.op === 'obj.store'
@@ -414,6 +438,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             (lane === 'list'
               ? field.lane !== 'real' || !field.shape.length
               : field.lane !== lane || field.shape.length > 0) ||
+            (lane === 'boxedDictionary' &&
+              (field.proven !== type(i.out).proven ||
+                (store && field.proven !== type(i.args[2]).proven))) ||
             (lane === 'boxedList' && field.proven !== type(i.out).proven) ||
             (lane === 'boxedList' && store &&
               (type(i.args[2]).proven !== field.proven ||
@@ -646,13 +673,14 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const out = type(i.out);
           if (
             i.args.length !== 2 ||
-            (!out.variant && out.lane !== 'sum' && out.lane !== 'held') ||
+            (!out.variant && out.lane !== 'sum' && out.lane !== 'held' &&
+              !isRecord(out)) ||
             out.mayMiss ||
             out.shape.length !== 0 ||
             !equal(type(i.args[0]), scalarType('boolean')) ||
             !isSubType(type(i.args[1]), { ...out, mayMiss: true }, constant)
           )
-            fail('sum.present: expected a boolean and a scalar sum');
+            fail('sum.present: expected a boolean and a scalar value');
           return;
         }
         if (i.op.startsWith('sum.')) {

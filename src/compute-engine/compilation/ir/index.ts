@@ -153,7 +153,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'stringList',
       'boxedList',
       'characterList',
-      'integerDictionary',
+      'boxedDictionary',
       'sum',
       'held',
       'variant',
@@ -172,7 +172,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'stringList',
       'boxedList',
       'characterList',
-      'integerDictionary',
+      'boxedDictionary',
     ],
     resultOnly: Object.fromEntries(
       ['rows.chunk', 'rows.partition', 'rows.pair'].map((op) => [

@@ -611,14 +611,21 @@ the object contents at compile time.
 
 The direct argument layout lists just the supported fields of the pinned
 declaration. A field omitted here declines at a read or write. For a
-`dictionary<integer>`, the effectful `obj.integerDictionary` reads the boxed
+`dictionary<integer>`, the effectful `obj.boxedDictionary` reads the boxed
 dictionary before evaluating the key. A lookup (`dict.integer`) returns an
 integer or `NaN` for an absent key. This producer proves the absence
 representation even when the inferred type of the lookup is `number`.
 
-For a statement assigning a copy to an integer dictionary field, `dict.replace`
-and `dict.delete` use the same copy functions as the interpreter. The effectful
-`obj.store.integerDictionary` publishes the result only after the copy succeeds.
+For a named tuple with named string and integer fields and at least one
+string, `dict.record` checks the scoped key and unboxes the fields by
+name. A missing entry gives `undefined`, tested by `record.absent`.
+The field declaration supplies the layout, even for an empty dictionary.
+`dict.put` boxes the record with its pinned constructor. All-numeric
+tuples, which also have array cell absence rules, still decline.
+
+For a statement assigning a copy, `dict.replace` (integer), `dict.put`
+(record) and `dict.delete` use the interpreter's copy functions. The effectful
+`obj.store.boxedDictionary` publishes the result only after the copy succeeds.
 The boxed value stays private to these operations. A key expression can change
 the object without changing the dictionary that supplies the copy.
 
@@ -5521,10 +5528,10 @@ tuple, the discharges of `absent()`.
   operator whose row takes a number, and a list of lists of records (`verify()`
   refuses rank 2 or more, `region()` declines its build). The verifier checks
   each element of the `list` of a list of records against the record type. A
-  record is never absent in compiled code: out of range, `At` of a list of
+  direct dictionary lookup has its own absence test. Out of range, `At` of a list of
   records gives a value that no discharge reads as absent, so a lowering with an
   `At` of a list of records whose index is not proven in range (a constant in
-  range of a constant length) and a discharge of a record (`IsMissing`,
+  range of a constant length) and a discharge of another record (`IsMissing`,
   `Coalesce`, `AssertPresent`) declines (`absentRecord()` of `lower.ts`),
   checked as each is lowered, before a pass folds the read away. The value of
   such an `At` that no discharge reads is unspecified, as an absent operand is.

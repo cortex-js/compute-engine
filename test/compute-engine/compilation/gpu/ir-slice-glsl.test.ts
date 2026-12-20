@@ -76,8 +76,9 @@ describe('IR slice: GLSL text', () => {
       'obj.store.array', 'obj.list', 'obj.store.list',
       'obj.stringList', 'strings.append', 'obj.store.stringList',
       'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
-      'obj.integerDictionary', 'dict.integer',
-      'dict.replace', 'dict.delete', 'obj.store.integerDictionary',
+      'record.absent', 'dict.record', 'dict.put',
+      'obj.boxedDictionary', 'dict.integer',
+      'dict.replace', 'dict.delete', 'obj.store.boxedDictionary',
       'lookup.integer', 'lookup.real', 'lookup.string',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',

@@ -452,10 +452,13 @@ export const JS: Syntax = deepFreeze({
     'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
     'strings.append': '_SYS.arrays.appendString($0, $1)',
     'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
-    'obj.integerDictionary': '$0._field($1)',
+    'obj.boxedDictionary': '$0._field($1)',
     'dict.delete': '_SYS.arrays.editDictionary($0, $1, null)',
     'dict.replace': '_SYS.arrays.editDictionary($0, $1, $2)',
-    'obj.store.integerDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.store.boxedDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'record.absent': '($0 === undefined)',
+    'dict.record': '_SYS.arrays.lookupRecord($0, $1, $2)',
+    'dict.put': '_SYS.arrays.editDictionary($0, $1, $3, $2)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
     'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
@@ -1278,6 +1281,11 @@ export function runtimeOf(
     const parts = [prefix, extra];
     return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
   };
+  const dictionaryRecords = new Map<string, FieldType>();
+  for (const t of arrays?.dictionaryRecords ?? []) {
+    pinNominals(ce, t);
+    dictionaryRecords.set(t.nominal!, t);
+  }
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -1364,6 +1372,25 @@ export function runtimeOf(
           if (!isCharacter(x)) throw new TypeError('Expected a character.');
           return x.string;
         },
+        lookupRecord(d: Expression, key: string, owner: string) {
+          if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
+          const x = d.get(key);
+          if (x === undefined || isMissingValue(x)) return undefined;
+          const t = dictionaryRecords.get(owner)!;
+          const ref = x.type.type;
+          if (!isFunction(x) || typeof ref !== 'object' ||
+              ref.kind !== 'reference' || recordKey(ref) !== owner ||
+              x.operator !== keyName(owner) || x.nops !== t.fields!.length)
+            throw new TypeError('Expected a value of ' + keyName(owner));
+          return Object.fromEntries(x.ops.map((op, i) => {
+            const lane = t.fields![i].lane;
+            const name = t.names![i];
+            if (lane === 'string' && isString(op)) return [name, op.string];
+            if (lane === 'integer' && isNumber(op) && op.isInteger)
+              return [name, op.re];
+            throw new TypeError('Expected ' + lane + ' in ' + name);
+          }));
+        },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
           const x = d.get(key);
@@ -1393,16 +1420,23 @@ export function runtimeOf(
           const extra = ce.function('List', [ce.string(item)]);
           return appendList(xs, extra);
         },
-        editDictionary(d: Expression, key: string, value: number | null) {
+        editDictionary(d: Expression, key: string, value: unknown, owner?: string) {
           if (!isDictionary(d) || typeof key !== 'string')
             throw new TypeError('Expected a dictionary and string key.');
-          if (value !== null && !Number.isInteger(value))
-            throw new TypeError('Expected an integer.');
+          let item: Expression | undefined;
+          if (owner !== undefined) {
+            const t = dictionaryRecords.get(owner)!;
+            item = boxValue(ce, t, undefined, value);
+            if (!item.isValid) throw new TypeError('Invalid dictionary entry.');
+          } else if (value !== null) {
+            if (typeof value !== 'number' || !Number.isInteger(value))
+              throw new TypeError('Expected an integer.');
+            item = ce.number(value);
+          }
           const k = ce.string(key);
-          const result =
-            value === null
-              ? deleteDictionaryKey(ce, d, k)
-              : writeDictionaryKey(ce, d, k, ce.number(value));
+          const result = item === undefined
+            ? deleteDictionaryKey(ce, d, k)
+            : writeDictionaryKey(ce, d, k, item);
           // An invalid key must not replace the field with an error.
           if (!result || !isDictionary(result))
             throw new TypeError(result?.toString() ?? 'Expected a dictionary.');

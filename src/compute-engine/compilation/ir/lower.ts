@@ -2604,8 +2604,8 @@ function lowerOnce(
    *  a record, of this lowering (`absent()`). */
   let recordAt: Expression | undefined;
   let recordDischarge: Expression | undefined;
-  /** A record is not absent in compiled code: out of range, `At` of a list
-   *  of records gives a value that no discharge reads as absent. So a
+  /** Out of range, `At` of a list of records gives a value that no
+   *  discharge reads as absent. Except for a known dictionary lookup, a
    *  lowering with both an `At` of a list of records whose index is not
    *  proven in range and a discharge of a record declines (README,
    *  "Records"), checked as each is lowered, before the passes fold a read
@@ -9429,6 +9429,10 @@ function lowerOnce(
     const t = type(v);
     const scalarSum = t.lane === 'sum' && t.shape.length === 0;
     if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
+    // This producer always uses undefined for a miss, even in programs
+    // that also index an unrelated list of records.
+    if (b.defs.get(v)?.op === 'dict.record')
+      return b.op('record.absent', [v], scalarType('boolean'));
     if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
       recordDischarge ??= node;
       absentRecord();
@@ -9539,6 +9543,11 @@ function lowerOnce(
       };
       return check(0);
     }
+    // A lookup in a dictionary of named tuples returns undefined on a
+    // miss. Test the value even after passage through a local or a call.
+    if (options.javascript && isRecord(t) && t.nominal &&
+        t.fields?.some((f) => f.lane === 'string'))
+      return b.op('record.absent', [v], scalarType('boolean'));
     if (t.object && t.mayMiss)
       return b.op('obj.absent', [v], scalarType('boolean'));
     if (t.variant && !t.shape.length)
@@ -9734,7 +9743,8 @@ function lowerOnce(
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
     if (
-      (t.variant || t.lane === 'sum' || t.lane === 'held') &&
+      (t.variant || t.lane === 'sum' || t.lane === 'held' ||
+        b.defs.get(m)?.op === 'record.absent') &&
       t.shape.length === 0
     )
       return b.op('sum.present', [m, v], presentSum(t));

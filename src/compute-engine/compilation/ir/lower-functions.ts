@@ -21,7 +21,7 @@ import {
 import { declaredHolds, listProves } from './declared-type.js';
 import { exactScale } from './lower-strings.js';
 import { variantType } from './lower-variants.js';
-import { isIntegerDictionaryField, objectReference } from './lower-objects.js';
+import { isBoxedDictionaryField, objectReference } from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
   ListType,
@@ -3973,7 +3973,7 @@ export function functionLowering(
   };
 
   // A host call or a return can distinguish a character from a string.
-  // Only interpolation and keys of integer dictionaries use just its text.
+  // Only interpolation and keys of boxed dictionaries use just its text.
   const readsCharacterAsText = (body: Expression, name: string): boolean => {
     let read = false;
     const seen = new Set<Expression>();
@@ -3992,7 +3992,7 @@ export function functionLowering(
           x.operator === 'At' &&
           i === 1 &&
           x.nops === 2 &&
-          isIntegerDictionaryField(cx, x.op1)
+          isBoxedDictionaryField(cx, x.op1)
         );
       });
     };

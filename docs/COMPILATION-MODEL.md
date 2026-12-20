@@ -5445,7 +5445,9 @@ These decline:
 - `IsMissing`, `Coalesce` and `AssertPresent` of a record in a program that
   reads an element of a list of records at an index that can be out of
   range (`isMissing(figs(n)[i])`): out of range the interpreter's value is
-  `Missing`, and compiled code does not read a record as absent. The value
+  `Missing`, and compiled code does not recognize that list element as
+  absent. A direct dictionary lookup has its own absence marker and can
+  still be tested in such a program. The value
   of such an element that no discharge reads is unspecified;
 - a list of lists of records (`[figs(k) for k in 1..n]`), and a list of
   records given to a function of the host other than a literal list (the interpreter can hold
@@ -6636,7 +6638,7 @@ A direct object argument can have additional fields. The compiler
 declines if the call accesses an unsupported field. A constructor
 still needs proof for every field. A named function can receive a
 boxed character at an unannotated parameter used only in string
-interpolation or keys of integer dictionary fields. Passing the character
+interpolation or keys of supported dictionary fields. Passing the character
 on to a host function still declines to preserve its type.
 A string or character key can read a direct argument's
 `dictionary<integer>` field. The dictionary is read
@@ -6655,6 +6657,17 @@ the new field and aliases of the original dictionary keep its entries.
 Deleting an absent key leaves the dictionary unchanged. An invalid
 replacement such as an empty key throws before the store. Returning a
 dictionary or assigning a dictionary directly still declines.
+
+A dictionary field can also hold a named, non-generic tuple with
+named fields of type `string` or `integer` and at least one string.
+For Monkey's `store: dictionary<sym>`, a lookup such as `t.store[name]`
+returns the symbol or JavaScript `undefined` for a missing entry.
+`IsMissing`, `Coalesce` and `AssertPresent` recognize that marker.
+The read checks the constructor's scoped identity and each field.
+`ReplaceAt` and `DeleteAt` follow the same copy and evaluation order
+as integer dictionaries. Both dictionaries must have the same value
+type. The compiler uses the declaration even for an empty table.
+`dictionary<any>` and all-numeric tuple entries still decline.
 
 A statement can append one string to a `list<string>` field of a direct
 argument with `t.errors = [...t.errors, msg]`. It reads the list before
