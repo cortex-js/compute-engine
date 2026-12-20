@@ -6484,8 +6484,8 @@ describe('ITERATE APPLIES A UNARY FUNCTION TO THE ACCUMULATOR ALONE', () => {
 describe('TAKE IS FINITE WHEN ITS BOUND IS (regression)', () => {
   // `Take(xs, n)` yields at most `n` elements, so a finite literal bound makes
   // it a FINITE collection whatever the source is — including a source whose
-  // own length is unknown. Finiteness and exact count are separate questions:
-  // the count stays `undefined` because the source may exhaust early.
+  // own length is unknown. The count is found by a walk that stops at the
+  // `n`-th element, because the source may exhaust early (CE-3790).
   const primes: Expression = [
     'Take',
     ['Filter', ['Range', 1, 'Infinity'], ['IsPrime', '_']],
@@ -6497,8 +6497,8 @@ describe('TAKE IS FINITE WHEN ITS BOUND IS (regression)', () => {
     expect(e.op1.count).toBeUndefined(); // the Filter's length is unknown
     expect(e.op1.isFiniteCollection).toBeUndefined();
     expect(e.isFiniteCollection).toBe(true);
-    // Honest: finite, but the exact count is NOT claimed.
-    expect(e.count).toBeUndefined();
+    // The walk of the source finds the first 10 primes.
+    expect(e.count).toBe(10);
   });
 
   test('ListFrom materializes it (the finiteness gate is satisfied)', () => {

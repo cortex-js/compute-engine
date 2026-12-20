@@ -107,10 +107,8 @@ import {
   resolvesToSystemBinding,
 } from '../boxed-expression/operand-descriptor.js';
 import { canonicalForm } from '../boxed-expression/canonical.js';
-import {
-  readsNames,
-  symbolOfNameCall,
-} from '../boxed-expression/computed-name.js';
+import { symbolOfNameCall } from '../boxed-expression/computed-name.js';
+import { stackReadsNames } from '../boxed-expression/evaluation-epoch.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
@@ -14312,16 +14310,37 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
+        const ce = ops[0].engine;
+        if (stackReadsNames(ce._evalContextStack)) return symbolOfNameCall(ops);
+        // A single symbol supplies its own name unless it holds text.
+        // Its first read already has the result in that case. A second
+        // read would repeat any effect in its definition.
+        if (ops.length === 1 && isSymbol(ops[0])) {
+          const value = ce.symbol(ops[0].symbol).evaluate({ numericApproximation });
+          if (!isString(value)) return value;
+          return ce.symbol(value.string).evaluate({ numericApproximation });
+        }
         const symbol = symbolOfNameCall(ops);
-        return isSymbol(symbol) && !readsNames()
+        return isSymbol(symbol)
           ? symbol.evaluate({ numericApproximation })
           : symbol;
       },
       // The value of the symbol is awaited, as for the name written out.
       evaluateAsync: async (ops, options) => {
+        const ce = options.engine;
+        if (stackReadsNames(options._contextStack ?? ce._evalContextStack))
+          return symbolOfNameCall(ops);
+        const input = awaitedOperandOptions(options);
+        if (ops.length === 1 && isSymbol(ops[0])) {
+          const value = await ce.symbol(ops[0].symbol).evaluateAsync(input);
+          if (!isString(value)) return value;
+          return ce.withEvaluationContext(options, () =>
+            ce.symbol(value.string).evaluateAsync(input)
+          );
+        }
         const symbol = symbolOfNameCall(ops);
-        return isSymbol(symbol) && !readsNames()
-          ? symbol.evaluateAsync(awaitedOperandOptions(options))
+        return isSymbol(symbol)
+          ? symbol.evaluateAsync(input)
           : symbol;
       },
     },

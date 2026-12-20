@@ -1,5 +1,6 @@
 import type { Expression } from '../global-types.js';
 import { asBigint } from './numerics.js';
+import { nameReadingStack } from './evaluation-epoch.js';
 import { isFunction, isString, isSymbol, sym } from './type-guards.js';
 
 /**
@@ -22,27 +23,17 @@ export function nameCallParts(
   return undefined;
 }
 
-/** The depth of the calls of `readingNames()` that are running. */
-let namesRead = 0;
-
 /**
  * The value of `f()`, where the evaluation of a `Symbol` call gives the
  * symbol that it makes, not its value. A formula operator evaluates a list
  * of variables this way (`solve(eqs, ...[symbol("x{k}") for k in 1..2])`):
  * a variable is a name. `f` must be synchronous.
  */
-export function readingNames<T>(f: () => T): T {
-  namesRead += 1;
-  try {
-    return f();
-  } finally {
-    namesRead -= 1;
-  }
-}
-
-/** Whether a `Symbol` call evaluates to its symbol (`readingNames()`). */
-export function readsNames(): boolean {
-  return namesRead > 0;
+export function readingNames<T>(ce: Expression['engine'], f: () => T): T {
+  return ce.withEvaluationContext(
+    { _contextStack: nameReadingStack(ce._evalContextStack) },
+    f
+  );
 }
 
 /**

@@ -1,5 +1,6 @@
 import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller } from './hidden-values.js';
+import { nameReadingStack } from './evaluation-epoch.js';
 import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
@@ -26,7 +27,7 @@ import {
   quotationRequests,
 } from './quotation.js';
 
-type Requests<T> = Generator<Expression, T, Expression>;
+type Requests<T> = Generator<Expression | { formula: Expression }, T, Expression>;
 type Prepared<T = Expression> = { value: T } | { error: Expression };
 
 function prepare<T>(
@@ -35,7 +36,10 @@ function prepare<T>(
 ): Prepared<T> {
   let step = walk.next();
   while (!step.done) {
-    const value = step.value.evaluate(options);
+    const request = step.value;
+    const value = 'formula' in request
+      ? readingNames(options.engine, () => request.formula.evaluate(options))
+      : request.evaluate(options);
     if (isFunction(value, 'Error')) return { error: value };
     step = walk.next(value);
   }
@@ -51,9 +55,14 @@ async function prepareAsync<T>(
   let step = context(() => walk.next());
   const pacer = new EventLoopPacer();
   while (!step.done) {
-    const value = await step.value.evaluateAsync(
-      awaitedOperandOptions(options)
-    );
+    const request = step.value;
+    const input = awaitedOperandOptions(options);
+    if ('formula' in request)
+      input._contextStack = nameReadingStack(
+        options._contextStack ?? options.engine._evalContextStack
+      );
+    const value = await ('formula' in request ? request.formula : request)
+      .evaluateAsync(input);
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
     if (options.signal?.aborted)
@@ -121,7 +130,10 @@ function* syntaxRequests(
     const parts =
       call && isComputedNameCall(raw) ? nameCallParts(operand) : undefined;
     if (!parts?.length) {
-      step = walk.next(yield operand);
+      // A compound request can also compute names, including in a function
+      // that it calls. Keep those symbols throughout the request, while
+      // ordinary operands still supply their values.
+      step = walk.next(yield call ? { formula: operand } : operand);
       continue;
     }
     // The name is read here, in the context where the request would be
@@ -265,7 +277,7 @@ function* formulaParts(
           // name of the formula is (`syntaxRequests()`).
           const operand = requestOperand(call, name.op1);
           value = holdsComputedName(operand)
-            ? readingNames(() => operand.evaluate())
+            ? readingNames(call.engine, () => operand.evaluate())
             : yield operand;
           if (isFunction(value, 'Error')) return value;
         } else value = yield* syntaxRequests(name, 'construct', call);

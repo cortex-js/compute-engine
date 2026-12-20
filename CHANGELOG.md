@@ -21,6 +21,13 @@
 
 ### Behavior Changes
 
+- **Computed symbols read a numeric definition once** (CE-3837).
+  When `n` computes a number, `Symbol(n)` used to run its definition twice
+  and return the second result. It now gives the first result, as `n` does.
+- **A computed name stays symbolic throughout a formula's `evaluate` request**
+  (CE-3839). With `x = 5` and `nm = "x"`, `D(evaluate(symbol(nm)^2), x)`
+  now gives `2x` where it gave `0`. An ordinary `evaluate(x^2)` still gives 25.
+
 - **Epsil: a formula operator stays unevaluated while its formula keeps a
   `Symbol` call that computes its name** (CE-3671), also where the value was
   right. Such a call stays in the formula when it is in a sum or a product whose
@@ -41,6 +48,17 @@
 
 ### Resolved Issues
 
+- **The first elements of a filtered infinite collection have a count**
+  (CE-3790). In Epsil, after
+  `let t = take([p for p in 1..oo if isPrime(p)], 3)`, `t == [2, 3, 5]` is
+  `true`, where it stayed unevaluated (so `isTrue(…)` was `false`).
+  `Take(Filter(Range(1, ∞), IsPrime), 3)` has the count 3, and `Count` and
+  `Last` of it give `3` and `5`. The count is found by a walk that stops at the
+  `n`-th element. It stays unknown when the source has an effect, when `n` is
+  more than `maxCollectionSize`, and when the walk stops at the iteration limit
+  (a filter that keeps no element).
+- **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
+  as the same rule applied to a call does. After
 - **A rule applied to a symbol or a number gives a canonical result** (CE-3627),
   as the same rule applied to a call does. After
   `ce.parse('x').replace({ match: 'x', replace: ['Pair', 1, ['Add', 1, 1]] })`
