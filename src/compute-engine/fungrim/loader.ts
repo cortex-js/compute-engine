@@ -345,11 +345,13 @@ export function boxCompiledRule(
 // cross-head special cases in match.ts: a `Divide` pattern can match a
 // `Multiply` expression or a rational literal, a `Power` pattern can
 // match a `Divide` or `Root` expression (via synthetic nodes rebuilt from
-// the expression's own operands plus the literals 1/-1), and a `Subtract`
-// pattern can match an `Add` expression. `Divide`, `Power` and `Subtract`
-// are therefore never required, nor is a `Negate` that gives the sign of a
-// term of a sum pattern (`requiredFeatures()`); every other named head and every
-// named symbol of the pattern must literally occur in a matching expression.
+// the expression's own operands plus the literals 1/-1), a `Subtract`
+// pattern can match an `Add` expression, and a `Negate` pattern can match a
+// negative number or a term with a negative coefficient (`-2y`). `Divide`,
+// `Power`, `Subtract` and `Negate` are therefore never required, nor is an
+// `Add` or a `Subtract` that is a term of a sum pattern
+// (`requiredFeatures()`); every other named head and every named symbol of
+// the pattern must literally occur in a matching expression.
 // Number/string literals are never required (rational decomposition can
 // split them). Wildcards (`_…`) impose no requirement.
 //
@@ -399,6 +401,7 @@ const CROSS_HEAD_PATTERN_OPS: ReadonlySet<string> = new Set([
   'Divide',
   'Power',
   'Subtract',
+  'Negate',
 ]);
 
 const FEATURE_OP_PREFIX = 'f:';
@@ -435,11 +438,12 @@ function featuresOf(expr: Expression): ReadonlySet<string> {
 /** The features (named heads/symbols) that must appear somewhere in any
  *  expression the pattern can match with `useVariations: false`.
  *
- *  A sum or a difference pattern is matched as a sum of signed terms
- *  (`matchSignedSum()` in match.ts): a `Negate`, `Add` or `Subtract` that
- *  only gives the sign of a term (`_a - _b`, canonical `Add(_a, Negate(_b))`)
- *  matches a term with a negative coefficient (`-2y`), so it is not
- *  required. */
+ *  A `Negate` pattern matches a term with a negative coefficient (`-2y`),
+ *  so it is never required (`CROSS_HEAD_PATTERN_OPS`). A sum or a difference
+ *  pattern is matched as a sum of signed terms (`matchSignedSum()` in
+ *  match.ts): an `Add` or a `Subtract` that is a term of it
+ *  (`_a - (_b - _c)`) is read as more signed terms, so it is not required
+ *  either. */
 function requiredFeatures(pattern: Expression): ReadonlyArray<string> {
   const out = new Set<string>();
   const walk = (p: Expression, signedTerm: boolean): void => {

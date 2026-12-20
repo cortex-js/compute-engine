@@ -178,6 +178,14 @@
 
 ### Resolved Issues
 
+- **A pattern for the opposite of a value matches `-2y` and `-3`**
+  (CE-3555). The canonical form of `-2y` is `Multiply(-2, y)` and `-3` is a
+  number, with no `Negate`, so `ce.parse('-2y').match(['Negate', '_a'])`
+  returned `null`. It now returns `{_a: 2y}`, and `-3` gives `{_a: 3}`. This
+  applies at every position in the pattern: a rule whose `match` is
+  `['Sin', ['Negate', '_x']]` now applies to `\sin(-2y)`. Before, only a
+  term of a sum pattern such as `_a - _b` was read this way.
+
 - **`Solve` solves an equation in several exponentials of one base for a
   real unknown when the exponents are rational multiples of each other**
   (CE-3547). With `t` declared `real`,
