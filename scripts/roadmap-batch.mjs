@@ -29,6 +29,15 @@
  * read, because one batch session cannot conflict with another, and the runner
  * does not know the areas of the other sessions.
  *
+ * The nightly run. No session, of an item or of the full suite, starts while
+ * a run of `scripts/ci-nightly.sh` holds the box lock (an owner whose name
+ * ends with `nightly-<pid>`, as that script names it), also with
+ * `--one-at-a-time`, because its Jest workers and a new session together can
+ * exhaust the memory of the box, and Claude Code then stops the runner. The
+ * runner asks `box-lock.mjs status --snapshot` before each start, and again
+ * once a minute while it waits. A session that already runs goes on: the
+ * runner cannot pause it. A run that only waits for the lock holds nothing.
+ *
  * The areas of an item are the work areas of §9 (compilation, evaluation,
  * library, latex, epsil, types) of every source file that the issue body
  * names: a path such as `latex-syntax/dictionary/foo.ts`, or a bare file name
@@ -864,6 +873,53 @@ function launchSuite() {
 }
 
 let waitingNoted = '';
+
+const boxLock = join(homedir(), '.claude', 'scripts', 'box-lock.mjs');
+
+/**
+ * The owner name of the run of `scripts/ci-nightly.sh` that holds the box
+ * lock, or undefined when no such run holds it. That script takes the lock as
+ * `ce-nightly-<pid>`, or as `<session name>:nightly-<pid>` when a Claude
+ * session started it. `--snapshot` reads the lock and changes nothing. When
+ * the lock cannot be read, the answer is undefined: the batch goes on.
+ */
+function nightlyRun() {
+  let status;
+  try {
+    status = execFileSync(process.execPath, [boxLock, 'status', '--snapshot'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 30_000,
+    });
+  } catch {
+    return undefined;
+  }
+  return nightlyHolder(status);
+}
+
+/** The nightly owner in the output of `box-lock.mjs status`, or undefined. */
+function nightlyHolder(status) {
+  return /^box-lock: HELD by (.*?\bnightly-\d+)(?= \(| — |$)/m.exec(
+    status
+  )?.[1];
+}
+
+/**
+ * True while a nightly run holds the box lock (see the header). It writes the
+ * reason to the log and to the status file once.
+ */
+function heldForNightly() {
+  const owner = nightlyRun();
+  if (owner === undefined) return false;
+  const note = `waiting: the nightly run holds the box lock (${owner})`;
+  if (note !== waitingNoted) log((waitingNoted = note));
+  if (note !== waitingNote) {
+    waitingNote = note;
+    writeStatus();
+  }
+  return true;
+}
+
 function schedule() {
   if (!stopRequested && existsSync(stopFile)) {
     stopRequested = true;
@@ -911,6 +967,7 @@ function schedule() {
     (sinceSuite.length >= suiteEvery || pending.length === 0)
   ) {
     if (running.size === 0) {
+      if (heldForNightly()) return;
       waitingNote = '';
       launchSuite();
     } else {
@@ -926,11 +983,13 @@ function schedule() {
   if (oneAtATime) {
     // The queue order decides; areas and other sessions are not read.
     if (pending.length > 0 && running.size === 0) {
+      if (heldForNightly()) return;
       waitingNote = '';
       launchItem(pending.shift());
     }
   }
   while (!oneAtATime && pending.length > 0) {
+    if (heldForNightly()) return;
     const others = otherSessions();
     if (running.size + others.length >= concurrency) {
       const note = `waiting: ${running.size} batch sessions, other sessions in this repo: ${others.join(', ') || 'none'}`;
