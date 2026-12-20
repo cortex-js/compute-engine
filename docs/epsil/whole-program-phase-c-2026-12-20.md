@@ -337,3 +337,47 @@ number of calls that would compile.
 All 43 core and focused suites passed (6,260 tests passed, 12 skipped,
 1,357 unchanged snapshots). Both Tycho trials, the six numerical
 controls and the two Kepler cases passed.
+
+## Comprehensions and powers
+
+The standalone front end now accepts `Comprehension`, `Transpose`,
+`Power`, `Sqrt` and `Sign` for lowering. Five entries in the existing
+numerical operation list suffice. The IR decides how to represent the
+iteration and whether the shapes support the operation. In particular,
+raising a vector of centered samples to an integer power raises each
+sample individually. Squaring a square matrix computes a matrix product.
+
+[The numerical tests](../../test/epsil/program-numeric.test.ts) use the
+original definitions of `column`, `outer`, `norm1`, `frobenius` and
+`matmul` from linear algebra, `orient` and `cross2` from computational
+geometry, and `moment` and `avg` from statistics. They observe collections
+through scalar results. A list returned directly from a numerical entry
+still declines. Other cases exercise a filter, a later iterator bounded
+by an earlier one, shadowing, and a captured value reassigned after a
+comprehension. Notebook admission remains unchanged.
+
+### Paired census and validation
+
+I compared `a3a7fa63f` with the same checkout plus these changes, keeping
+concurrent IR work out of the comparison. Five files reached a later
+operation during standalone admission.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Compression codecs | `Comprehension` | `Count` |
+| Computational geometry | `Sign` | `Det` |
+| Linear algebra | `Comprehension` | `IdentityMatrix` |
+| Signal processing | `Comprehension` | `Exp` |
+| Statistics | `Power` | `Optional` |
+
+The other 30 standalone and all 35 notebook diagnostics retained their
+messages and ranges. Neither route compiled a complete application.
+The front end scans definitions before specialization, so reaching a
+later operation does not establish that every earlier call would lower.
+For example, probing the body of `frequencies` with `Count` enabled
+still produced an IR decline for `count(xs, s)` with a bound symbol.
+
+The 43 core and focused suites passed (6,280 tests passed, 12 skipped,
+1,357 snapshots unchanged). The numerical controls, Kepler checks and
+both Tycho trials passed. The focused numerical suite also passed in
+the shared checkout after the intervening IR changes.

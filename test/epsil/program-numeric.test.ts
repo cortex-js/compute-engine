@@ -13,6 +13,14 @@ describe('Standalone numerical Epsil programs', () => {
   test.each([
     ['offset * 2', 6, -12],
     ['offset / 3', 1, -2],
+    ['offset^(-2)', 1 / 9, 1 / 36],
+    ['2^offset', 8, 1 / 64],
+    ['(offset^2)^(1/2)', 3, 6],
+    ['sum([x^2 for x in [offset,1,2] if x > 0])', 14, 5],
+    ['sum([i*j for i in 1..3, j in 1..i]) + offset', 28, 19],
+    ['let i = offset\nsum([i for i in 1..3]) + i', 9, 0],
+    ['let a = offset\nlet xs = [i*a for i in 1..3]\na = 8\nsum(xs)', 18, -36],
+    ['sum(flatten([[offset,1],[1,1]]^2))', 20, 29],
     ['if offset < 0 or offset > 4 { 1 } else { 0 }', 0, 1],
     ['max(abs(N([offset,1]) - N([1,3])))', 2, 7],
     ['let syms = listFrom(setFrom(["b","a","b"]))\nlength(syms) + offset', 5, -4],
@@ -66,6 +74,9 @@ describe('Standalone numerical Epsil programs', () => {
   test.each([
     'if false { tan(offset) } else { 1 }',
     'f(x) = tan(x)\n1',
+    'sum([tan(i) for i in 1..3])',
+    'function Power(x,y) { x + y }\noffset^2',
+    '[i for i in 1..3]',
     'function Max(x) { x }\nMax(offset)',
     'let a = arrayFrom([1,2], "integer")\na[1]',
     'listFrom(setFrom([offset,1]))[1]',
@@ -91,6 +102,8 @@ describe('Standalone numerical Epsil programs', () => {
     'if true { 1 } else { 2 }',
     'max(1, 2)',
     'sum([1,2])',
+    '2^3',
+    'sum([i for i in 1..3])',
     'f(x) = x + 1\nf(2)',
   ])(
     'preserve the cell admission policy: %s',
@@ -145,6 +158,15 @@ describe('Expression definitions from the application corpus', () => {
 
   test.each([
     ['statistics', ['avg('], 'avg([offset,2])'],
+    ['linear-algebra', ['column('], 'sum(column([[offset,2],[3,4]],1))'],
+    ['linear-algebra', ['outer('], 'sum(flatten(outer([offset,1],[2,3])))'],
+    ['linear-algebra', ['frobenius('], 'frobenius([[offset,0],[0,0]])'],
+    [
+      'computational-geometry',
+      ['type alias P =', 'cross2(', 'orient('],
+      'orient((0,0),(1,0),(1,offset))',
+    ],
+    ['linear-algebra', ['norm1('], 'norm1([[offset,2],[3,4]])'],
     ['linear-algebra', ['maxDiff('], 'maxDiff([[offset,1]],[[1,3]])'],
     ['computational-geometry', ['type alias P =', 'dist2('], 'dist2((offset,1),(1,3))'],
   ] as const)('%s runs without a host', (file, starts, call) => {
@@ -162,6 +184,31 @@ describe('Expression definitions from the application corpus', () => {
       expect(reference.diagnostics).toEqual([]);
       expect(entry.run({ offset })).toBe(reference.value?.re);
     }
+  });
+
+  test('a central moment raises each centered sample to the given power', () => {
+    const source = lines('statistics', 'avg(', 'moment(') +
+      '\nmoment([1,offset,4],3)';
+    const result = compileEpsil(source, { inputs });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 2 })).toBeCloseTo(20 / 27, 13);
+    expect(entry.run({ offset: -5 })).toBe(-20);
+  });
+
+  test('nested comprehensions bind the rows of both matrix operands', () => {
+    const file = readFileSync(
+      join(__dirname, 'applications/linear-algebra.epsil'),
+      'utf8'
+    );
+    const definition = file.match(/^function matmul\([^]*?^}/m)?.[0];
+    if (!definition) throw Error('Expected the matmul definition');
+    const source = definition + '\nmatmul([[offset,2],[3,4]],[[1,2],[3,4]])[1][2]';
+    const result = compileEpsil(source, { inputs });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 2 })).toBe(12);
+    expect(entry.run({ offset: -5 })).toBe(-2);
   });
 
   test('a procedure calls a numerical wrapper over the sample mean', () => {

@@ -633,6 +633,9 @@ const NUMERICAL = new Set([
   'MatchCase',
   'Divide',
   'Mod',
+  'Power',
+  'Sqrt',
+  'Sign',
   'N',
   'Abs',
   'Sin',
@@ -646,6 +649,7 @@ const NUMERICAL = new Set([
   'Sum',
   'Max',
   'Dot',
+  'Transpose',
   'At',
   'Greater',
   'Less',
@@ -656,6 +660,7 @@ const NUMERICAL = new Set([
   'Loop',
   'Break',
   'Element',
+  'Comprehension',
   'Range',
 ]);
 
