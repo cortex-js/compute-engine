@@ -81,9 +81,9 @@ function privateList(t: Type | undefined): IRType | undefined {
   return undefined;
 }
 
-// A dictionary has no sample entry at compile time. Derive the layout
-// from the declaration, including the scoped identity of its constructor.
-function dictionaryRecord(t: Type | undefined): IRType | undefined {
+// Neither a dictionary nor a recursive call has a sample value at
+// compile time. Derive the layout from the scoped declaration.
+function namedTupleLayout(t: Type | undefined): IRType | undefined {
   if (
     typeof t !== 'object' ||
     t.kind !== 'reference' ||
@@ -104,9 +104,21 @@ function dictionaryRecord(t: Type | undefined): IRType | undefined {
   return { lane: 'record', shape: [], nominal: recordKey(t), names, fields };
 }
 
+export function optionalRecord(t: Type | undefined): IRType | undefined {
+  if (
+    typeof t !== 'object' ||
+    t.kind !== 'union' ||
+    t.types.length !== 2 ||
+    !t.types.includes('missing')
+  )
+    return undefined;
+  const layout = namedTupleLayout(t.types.find((x) => x !== 'missing'));
+  return layout && { ...layout, mayMiss: true };
+}
+
 function boxedDictionary(t: Type | undefined): IRType | undefined {
   if (typeof t !== 'object' || t.kind !== 'dictionary') return undefined;
-  if (t.values !== 'integer' && !dictionaryRecord(t.values)) return undefined;
+  if (t.values !== 'integer' && !namedTupleLayout(t.values)) return undefined;
   return { lane: 'boxedDictionary', shape: [], proven: t.values };
 }
 
@@ -386,7 +398,7 @@ export function objectLowering(
     const f = e.op1;
     if (!javascript || !isBoxedDictionaryField(cx, f)) return undefined;
     const [dict, key] = dictionaryEntry(f, e.op2);
-    const record = dictionaryRecord(type(dict).proven);
+    const record = namedTupleLayout(type(dict).proven);
     if (record)
       return b.op('dict.record', [dict, key, dictionaryKey(record)], record);
     return b.op('dict.integer', [dict, key], scalarType('integer'));
@@ -503,8 +515,8 @@ export function objectLowering(
       const [dict, key] = dictionaryEntry(rhs.op1, rhs.op2);
       if (!stringSource(rhs.op2, key))
         decline(rhs, 'a dictionary update without a proven string key');
-      const record = dictionaryRecord(field.proven);
-      if (dictionaryRecord(type(dict).proven)?.nominal !== record?.nominal)
+      const record = namedTupleLayout(field.proven);
+      if (namedTupleLayout(type(dict).proven)?.nominal !== record?.nominal)
         decline(rhs, 'a dictionary copy between different value types');
       const args = [dict, key];
       if (rhs.nops === 3) {

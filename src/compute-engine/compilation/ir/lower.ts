@@ -298,7 +298,7 @@ import {
   isEnclosureCollection,
   isEnclosureNode,
 } from './lower-enclosure.js';
-import { objectLowering } from './lower-objects.js';
+import { objectLowering, optionalRecord } from './lower-objects.js';
 import { assignmentLowering } from './lower-assignments.js';
 import { calculusLowering } from './lower-calculus.js';
 import {
@@ -2610,23 +2610,30 @@ function lowerOnce(
     return arrays.element(e, a, cell.ops[1], k);
   };
 
-  /** The first `At` of a list of records at an index not proven in range,
-   *  and the first discharge (`IsMissing`, `Coalesce`, `AssertPresent`) of
-   *  a record, of this lowering (`absent()`). */
-  let recordAt: Expression | undefined;
-  let recordDischarge: Expression | undefined;
-  /** Out of range, `At` of a list of records gives a value that no
-   *  discharge reads as absent. Except for a known dictionary lookup, a
-   *  lowering with both an `At` of a list of records whose index is not
-   *  proven in range and a discharge of a record declines (README,
-   *  "Records"), checked as each is lowered, before the passes fold a read
-   *  away. */
-  const absentRecord = (): void => {
-    if (recordAt !== undefined && recordDischarge !== undefined)
-      decline(
-        recordDischarge,
-        `\`${recordDischarge.operator}\` of a record, in a program with ${recordAt.toString()}, an element of a list of records at an index that can be out of range (compiled code does not read the absent record)`
-      );
+  // A possibly out-of-range record read cannot supply a discharge.
+  // Keep the first witness per scoped type, in either lowering order.
+  // Without a nominal key, retain the conservative program-wide check.
+  const recordReads = new Map<string | undefined, Expression>();
+  const recordTests = new Map<string | undefined, Expression>();
+  const checkRecord = (
+    e: Expression,
+    key: string | undefined,
+    read: boolean
+  ) => {
+    const own = read ? recordReads : recordTests;
+    if (own.has(key)) return;
+    own.set(key, e);
+    const other = read ? recordTests : recordReads;
+    const conflict = key === undefined
+      ? other.values().next().value
+      : other.get(key) ?? other.get(undefined);
+    if (!conflict) return;
+    const at = read ? e : conflict;
+    const test = read ? conflict : e;
+    decline(
+      test,
+      `\`${test.operator}\` of a record, in a program with ${at.toString()}, an element of a list of records at an index that can be out of range (compiled code does not read the absent record)`
+    );
   };
 
   /** A numeric cell of a list of rows. The read checks both indices,
@@ -2724,8 +2731,7 @@ function lowerOnce(
       const n = t.shape[0];
       const length = typeof n === 'number' ? n : constant(n.v);
       if (elementIndex(length, constant(i)) === undefined) {
-        recordAt ??= e;
-        absentRecord();
+        checkRecord(e, t.nominal, true);
       }
     }
     const [n, k] = [t.shape[0], constant(i)];
@@ -8657,25 +8663,31 @@ function lowerOnce(
     if (want) {
       if (a.result === undefined || c.result === undefined)
         decline(node, 'an arm with no value');
-      // A written Missing can stand for a point of NaNs only where no
-      // reader can observe its width (as for a partial Which). Lower both
-      // arms first so shadowed names and effects follow the usual rules.
-      const pointArm = (region: Region, v: V, other: V, i: number): V => {
+      // Lower both arms first to check the binding of Missing and keep
+      // effects. Only a literal Missing can adopt the other arm's layout.
+      const absentArm = (region: Region, v: V, other: V, i: number): V => {
         if (
           !javascript ||
-          makeSum ||
           !isFunction(node, 'If') ||
           node.nops !== 3 ||
-          !Number.isNaN(constant(v)) ||
-          tuples.get(other) !== 0
+          !Number.isNaN(constant(v))
         )
           return v;
         const x = node.ops[i];
         const field = isFunction(x, 'Block') && x.nops === 1 ? x.ops[0] : x;
+        if (!isSymbol(field, 'Missing')) return v;
         const t = type(other);
+        if (isRecord(t)) {
+          const layout = optionalRecord(node.type.type);
+          if (layout && isSubType(t, layout))
+            return b.reopen(region, () => b.op('record.missing', [], layout));
+          return v;
+        }
+        // A point of NaNs works only where no reader observes its width.
         const [width] = t.shape;
         if (
-          !isSymbol(field, 'Missing') ||
+          makeSum ||
+          tuples.get(other) !== 0 ||
           t.shape.length !== 1 ||
           typeof width !== 'number' ||
           !isSubLane(t.lane, 'real') ||
@@ -8691,8 +8703,8 @@ function lowerOnce(
         );
       };
       result = join(
-        pointArm(a.region, a.result, c.result, 1),
-        pointArm(c.region, c.result, a.result, 2),
+        absentArm(a.region, a.result, c.result, 1),
+        absentArm(c.region, c.result, a.result, 2),
         ARMS_OF_TWO_TYPES
       );
     }
@@ -9605,8 +9617,7 @@ function lowerOnce(
     if (b.defs.get(v)?.op === 'dict.record')
       return b.op('record.absent', [v], scalarType('boolean'));
     if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
-      recordDischarge ??= node;
-      absentRecord();
+      checkRecord(node, t.mayMiss ? t.nominal : undefined, false);
     }
     // Out of range, the read of a tuple cell of a nominal type is the
     // interpreter's tuple of four NaN, which is absent; the record of four
@@ -9714,8 +9725,8 @@ function lowerOnce(
       };
       return check(0);
     }
-    // A lookup in a dictionary of named tuples returns undefined on a
-    // miss. Test the value even after passage through a local or a call.
+    // Optional tuples and dictionary lookups use undefined for a miss.
+    // Test the value even after passage through a local or a call.
     if (
       options.javascript &&
       isRecord(t) &&

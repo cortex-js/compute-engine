@@ -21,7 +21,11 @@ import {
 import { declaredHolds, listProves } from './declared-type.js';
 import { exactScale } from './lower-strings.js';
 import { variantType } from './lower-variants.js';
-import { isBoxedDictionaryField, objectReference } from './lower-objects.js';
+import {
+  isBoxedDictionaryField,
+  objectReference,
+  optionalRecord,
+} from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
   ListType,
@@ -1161,11 +1165,14 @@ function signatureTypes(
     isFunction(literal.ops[0], 'Typed') ||
     (isFunction(literal.ops[0], 'Block') &&
       isFunction(literal.ops[0].ops.at(-1), 'Typed'));
-  const declaredResult = implementation
+  const rawResult = implementation
     ? typedBody && typeof own === 'object' && own.kind === 'signature'
-      ? present(own.result)
+      ? own.result
       : undefined
-    : signature?.result && present(signature.result);
+    : signature?.result;
+  const declaredResult = rawResult && present(rawResult);
+  const optional =
+    javascript && !bigint ? optionalRecord(rawResult) : undefined;
   // Keep the declared tree even when the body is a more specific list.
   // A recursive call must see the same alias as the outer call.
   const tree =
@@ -1350,7 +1357,7 @@ function signatureTypes(
     effectsOnly: false,
     params,
     declaredTypes,
-    result,
+    result: optional ?? result,
     record,
     list,
     tuple,
@@ -1625,8 +1632,8 @@ type UserFunction = {
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
-  /** A parameter or the declared result is a record: a recursive call
-   *  declines (`call()`). */
+  /** A record parameter or an unsettled record result prevents a
+   *  recursive call (`checkCycle()`). */
   record: boolean;
   /** The declared result is `nothing` (CE-1652, step 5): a recursive call
    *  is read only where a call of such a function is (`nothingPlace()`). */
@@ -2356,7 +2363,7 @@ export function functionLowering(
   /** A call `e` of a function of the binding `key` (or of the function
    *  `fn` when it has none) while a function of it is being lowered: a
    *  recursive call. It declines when a function on the cycle of calls
-   *  has a record parameter or result, or when the arguments `args` hold
+   *  has a record parameter or an unsettled record result, or `args` hold
    *  a record: the type of a record on a cycle is a fixed point that the
    *  lowering does not compute (and a record that grows at each call
    *  would lower a new function at each). */
@@ -3224,7 +3231,11 @@ export function functionLowering(
             (result.lane === 'real' || result.lane === 'complex')
           ? scalarType('integer')
           : result,
-      record: record || params.some((p) => p.lane === 'record'),
+      // A declared optional tuple has a fixed layout before the first
+      // recursive call. The body must still prove that layout below.
+      record:
+        (record && result?.lane !== 'record') ||
+        params.some((p) => p.lane === 'record'),
       nothing: sig.nothing,
       effectsOnly: sig.effectsOnly,
       list:

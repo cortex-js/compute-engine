@@ -590,6 +590,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['boxedDictionary', S], 'boxedDictionary', 'dict.delete']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['boxedDictionary', S, I], 'boxedDictionary', 'dict.replace']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['object', S, 'boxedDictionary'], 'boxedDictionary', 'obj.store.boxedDictionary']], { ...list, effect: 'effectful' }),
+  row(undefined,      0,          [[[], 'record', 'record.missing']], list),
   row(undefined,      1,          [[['record'], B, 'record.absent']], list),
   row(undefined,      3,          [[['boxedDictionary', S, S], 'record', 'dict.record']], { ...list, effect: 'may-fail' }),
   row(undefined,      4,          [[['boxedDictionary', S, S, 'record'], 'boxedDictionary', 'dict.put']], { ...list, effect: 'may-fail' }),

@@ -5722,8 +5722,9 @@ a tuple, the discharges of `absent()`.
   list of records gives a value that no discharge reads as absent, so a lowering
   with an `At` of a list of records whose index is not proven in range (a
   constant in range of a constant length) and a discharge of another record
-  (`IsMissing`, `Coalesce`, `AssertPresent`) declines (`absentRecord()` of
-  `lower.ts`), checked as each is lowered, before a pass folds the read away.
+  (`IsMissing`, `Coalesce`, `AssertPresent`) declines unless the discharge
+  tests an optional tuple with a different scoped key. `checkRecord()` in
+  `lower.ts` checks both lowering orders before a pass folds the read away.
   The value of such an `At` that no discharge reads is unspecified, as an absent
   operand is. The tagged results of CE-1904 (a dictionary whose `__tag` is a
   string, often from the `compile` handler of a host) are ordinary dictionaries,
@@ -5824,12 +5825,14 @@ a tuple, the discharges of `absent()`.
   the function lowered for it, and a field of a list type by `listProves()`. A
   field of a record parameter is read as on a local record (the operation
   `field`), so `x is T` of a field is decided by its lane and a `match` on a
-  field compares at run time. A recursive call on a cycle of calls through a
-  function whose parameter or declared result is a record, or whose arguments
-  hold a record, declines before a function is lowered for it (`recordCycle()`):
-  the type of a record on a cycle is a fixed point that the lowering does not
-  compute, and a record that grows at each call would lower a new function at
-  each.
+  field compares at run time. `checkCycle()` declines a record parameter,
+  a record argument or a record result with no fixed layout. Otherwise a
+  growing record could create a new specialization at every call.
+  For `Entry | missing`, `optionalRecord()` derives the same fixed layout
+  as for a dictionary of named tuples. A literal `Missing` beside a
+  matching record becomes `record.missing` (JavaScript `undefined`).
+  The result retains `mayMiss` across joins, calls and list elements.
+  The lowered body must satisfy the assumed layout and scoped identity.
 
 - **Record locals** (CE-1919). A block local whose first value is a record, and
   which the later statements write with whole values only (`rebuiltOnly()`), is

@@ -5578,7 +5578,16 @@ write copies (`out.kind` above) keeps its value at compile time, so a
   real at the parameter `n: integer`;
 - a held list that the declared list type does not admit, and a `Length`
   of a list of several lanes (`length(geom)` of `geom` given `[t, 2, "a"]`);
-- a recursive function whose parameter or result is a record.
+- a recursive function with a record parameter or a record result whose
+  layout is unknown at the recursive call.
+
+In default JavaScript, a function can declare a result such as
+`Entry | missing` and return a named tuple in one arm of an `if`
+and `missing` in the other. The compiler knows the layout before
+a recursive call. As for a dictionary entry, the tuple must be
+non-generic with named string or integer fields, including at least
+one string. A hit returns an object with the field names. A miss
+returns `undefined`. Use `isMissing`, `??` or `?!` before reading a field.
 
 A dictionary literal is a record of its keys, and a key of the value
 `Nothing` is a field that is `null`: `{a -> t, alpha -> nothing}` gives
@@ -5628,8 +5637,9 @@ These decline:
   range (`isMissing(figs(n)[i])`): out of range the interpreter's value is
   `Missing`, and compiled code does not recognize that list element as
   absent. A direct dictionary lookup has its own absence marker and can
-  still be tested in such a program. The value
-  of such an element that no discharge reads is unspecified;
+  still be tested in such a program. An optional tuple can also be
+  tested when every unchecked read is of a different named record type.
+  The value of an element that no discharge reads is unspecified;
 - a list of lists of records (`[figs(k) for k in 1..n]`), and a list of
   records given to a function of the host other than a literal list (the interpreter can hold
   a comprehension as a lazy collection; `draw([P(1, t), P(2, t)])` gives the

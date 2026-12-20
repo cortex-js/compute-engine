@@ -319,6 +319,22 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid integer list replacement');
           return;
         }
+        if (i.op === 'record.missing') {
+          const t = type(i.out);
+          if (
+            i.args.length ||
+            !isRecord(t) ||
+            !t.nominal ||
+            !t.mayMiss ||
+            !t.names ||
+            !t.fields?.some((f) => f.lane === 'string') ||
+            t.fields.some((f) =>
+              f.shape.length || (f.lane !== 'string' && f.lane !== 'integer')
+            )
+          )
+            fail('invalid missing record');
+          return;
+        }
         if (i.op === 'dict.record' || i.op === 'dict.put') {
           const [dict, key, tag, item] = i.args;
           const source = type(dict);

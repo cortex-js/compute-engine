@@ -763,7 +763,7 @@ function defineFree(t: SymTab, original: sym) -> sym {
   s
 }
 
-function resolve(t: SymTab, name: string) {
+function resolve(t: SymTab, name: string) -> sym | missing {
   let s = t.store[name]
   if not isMissing(s) {
     s

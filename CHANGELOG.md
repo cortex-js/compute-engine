@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Recursive JavaScript functions can return a named tuple or `missing`.**
+  For example, an Epsil symbol lookup can return a matching entry from
+  an outer scope and signal a miss when it reaches the end of the search.
+
 - **JavaScript can compile `indexOf` on a list of strings.** The search
   stops at the first matching string and returns its one-based position,
   or zero when no string matches. This also works in bigint mode.

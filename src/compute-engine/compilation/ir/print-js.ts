@@ -466,6 +466,7 @@ export const JS: Syntax = deepFreeze({
     'dict.delete': '_SYS.arrays.editDictionary($0, $1, null)',
     'dict.replace': '_SYS.arrays.editDictionary($0, $1, $2)',
     'obj.store.boxedDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'record.missing': 'undefined',
     'record.absent': '($0 === undefined)',
     'dict.record': '_SYS.arrays.lookupRecord($0, $1, $2)',
     'dict.put': '_SYS.arrays.editDictionary($0, $1, $3, $2)',
