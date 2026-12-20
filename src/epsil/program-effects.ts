@@ -44,11 +44,12 @@ function requireForm(ok: unknown, node: Node): asserts ok {
 // Scalar expressions between effects use the same target and passes as a
 // numerical program. Inputs are lexical reads of compiler-owned locals.
 function scalar(ce: ComputeEngine, node: Node, values: Value[]): Value {
+  const head = operator(node);
+  const arity = head === 'Abs' || head === 'N' ? 1 : 2;
   requireForm(
-    values.length === 2 && values.every((v) => v.kind === 'real'),
+    values.length === arity && values.every((v) => v.kind === 'real'),
     node
   );
-  const head = operator(node);
   const args = values.map((_, i) => 'epsilOperand' + i);
   const options: SliceOptions = {
     target: 'javascript',
@@ -85,7 +86,7 @@ export function lowerEffects(
   checkpoints: boolean,
   kernels: ReadonlyMap<
     string,
-    { code: string; preamble?: string; names: string[] }
+    (arity: number) => { code: string; preamble?: string; names: string[] }
   >
 ) {
   const globals: Scope = new Map();
@@ -149,17 +150,7 @@ export function lowerEffects(
   // Isolate the printer's temporary names. Each numerical body and its
   // constants are constructed once, outside the invocation's local state.
   const preamble: string[] = [];
-  const targets = new Map<string, string>();
-  for (const [name, kernel] of kernels) {
-    const target = fresh();
-    targets.set(name, target);
-    preamble.push(
-      `const ${target} = (() => {
-${kernel.preamble ?? ''}
-return _ => ${kernel.code};
-})();`
-    );
-  }
+  const targets = new Map<string, { target: string; names: string[] }>();
 
   function value(node: Node, scope: Scope): Value {
     const name = symbol(node);
@@ -197,18 +188,31 @@ return _ => ${kernel.code};
       return { kind: 'strings', code: '[' + parts.join(', ') + ']' };
     }
     const parts = args.map((a) => value(a, scope));
-    const kernel = kernels.get(head);
-    if (kernel) {
+    const prepare = kernels.get(head);
+    if (prepare) {
       requireForm(
-        !scope.has(head) &&
-          parts.length === kernel.names.length &&
-          parts.every((part) => part.kind === 'real'),
+        !scope.has(head) && parts.every((p) => p.kind === 'real'),
         node
       );
+      // Only supplied arguments cross the boundary. The engine fills
+      // omitted parameters inside the specialization for this arity.
+      const key = JSON.stringify([head, parts.length]);
+      let kernel = targets.get(key);
+      if (!kernel) {
+        const plan = prepare(parts.length);
+        kernel = { target: fresh(), names: plan.names };
+        targets.set(key, kernel);
+        preamble.push(
+          `const ${kernel.target} = (() => {
+${plan.preamble ?? ''}
+return _ => ${plan.code};
+})();`
+        );
+      }
       const fields = kernel.names.map((key, i) => key + ': ' + parts[i].code);
       return {
         kind: 'real',
-        code: `${targets.get(head)}({${fields.join(', ')}})`,
+        code: `${kernel.target}({${fields.join(', ')}})`,
       };
     }
     const [a, b] = parts;
@@ -230,7 +234,8 @@ return _ => ${kernel.code};
       };
     if (head === 'IsTrue' && parts.length === 1 && a.kind === 'truth')
       return { kind: 'truth', code: `(${a.code} === true)` };
-    if (head === 'Add' || head === 'Equal') return scalar(ce, node, parts);
+    if (['Add', 'Subtract', 'Equal', 'LessEqual', 'Abs', 'N'].includes(head))
+      return scalar(ce, node, parts);
     throw new UnsupportedEffect(node);
   }
 
@@ -275,6 +280,14 @@ return _ => ${kernel.code};
     const definition = procedures.get(head);
     requireForm(definition && !scope.has(head) && !active.has(head), node);
     requireForm(canLog || !definition.console, node);
+    // Procedure calls bypass boxing. Complete trailing literal defaults
+    // before choosing a specialization, never in the caller's scope.
+    for (const param of definition.params.slice(parts.length)) {
+      requireForm(operator(param) === 'Optional', node);
+      const fallback = operands(param)[1];
+      requireForm(!symbol(fallback), param);
+      parts.push(value(fallback, globals));
+    }
     const key = JSON.stringify([head, ...parts.map((p) => p.kind)]);
     let target = specializations.get(key);
     if (!target) {
@@ -285,6 +298,7 @@ return _ => ${kernel.code};
       requireForm(params.length === parts.length, node);
       const locals = new Map(globals);
       const formals = params.map((param, index) => {
+        if (operator(param) === 'Optional') param = operands(param)[0];
         const typed = operator(param) === 'Typed';
         const name = symbol(typed ? operand(param, 1) : param);
         const kind = parts[index].kind;
