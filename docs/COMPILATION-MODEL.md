@@ -6446,6 +6446,17 @@ requires a numeric literal with zero imaginary part and throws a
 a `real` field with a non-finite value throws before changing the object.
 A `number` field admits infinities and `NaN`.
 
+A direct object argument can also hold real vectors and matrices with
+fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.
+Each read takes a numeric snapshot of the current list. Exact constants
+are approximated and an element without a real numeric value throws a
+`TypeError`. A whole-field replacement needs a proven list of the declared
+shape with integer or real elements. The store boxes a new list and rejects
+non-finite elements before updating the object. Earlier snapshots keep
+their values. A field declared `list<real>` or `list<list<real>>` still
+declines on access because its initial contents cannot prove its future
+dimensions. These list fields still decline in a compiled constructor.
+
 A direct object argument can have additional fields. The compiler
 declines if the call accesses an unsupported field. A constructor
 still needs proof for every field. A named function can receive a

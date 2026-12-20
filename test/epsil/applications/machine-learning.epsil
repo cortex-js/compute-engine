@@ -586,9 +586,9 @@ checkNear(
 
 /// 2-2-1 sigmoid network, squared error, full-batch backpropagation
 type Net = object{
-  W1: list<list<real>>,
-  b1: list<real>,
-  W2: list<real>,
+  W1: matrix<real^(2x2)>,
+  b1: list<real^2>,
+  W2: list<real^2>,
   b2: real
 }
 
@@ -597,7 +597,8 @@ const xorT = [0, 1, 1, 0]
 
 /// The hidden activations (4 x 2) and the outputs (4) for the four inputs
 function forward(net: Net) {
-  let H = N(sigmoid(matrixMultiply(xorX, net.W1) + [net.b1 for i in 1..4]))
+  let Z = matrixMultiply(xorX, net.W1) + repeat(net.b1, 4)
+  let H = N(map(row => sigmoid(row), Z))
   (H, N(sigmoid(matrixMultiply(H, net.W2) + net.b2)))
 }
 
@@ -605,11 +606,12 @@ function forward(net: Net) {
 function train(net: Net, rate: real) {
   let (H, O) = forward(net)
   let dO = (O - xorT) * O * (1 - O)
-  let dH = [dO[i] * net.W2 * H[i] * (1 - H[i]) for i in 1..4]
+  let w = net.W2
+  let dH = map((d, h) => d * w * h * (1 - h), dO, H)
   net.W2 = net.W2 - rate * matrixMultiply(transpose(H), dO)
   net.b2 = net.b2 - rate * sum(dO)
   net.W1 = net.W1 - rate * matrixMultiply(transpose(xorX), dH)
-  net.b1 = net.b1 - rate * colMeans(dH) * 4
+  net.b1 = net.b1 - rate * map(row => sum(row), transpose(dH))
 }
 
 let net =

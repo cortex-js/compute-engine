@@ -13,8 +13,8 @@ import type {
 } from '../../global-types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
-import { argsOf, entryOf, isSubLane, regionsOf, scalarType } from './ir.js';
-import type { Program, Region, V } from './ir.js';
+import { argsOf, entryOf, isSubLane, isSubType, regionsOf, scalarType } from './ir.js';
+import type { IRType, Program, Region, V } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
 import { arrayType, type arrayLowering } from './lower-arrays.js';
 
@@ -141,12 +141,21 @@ export function objectLowering(
     // A direct argument already owns its storage. Keep only fields the
     // program can access. An access to any other field still declines.
     const names: string[] = [];
-    const fields = [];
+    const fields: IRType[] = [];
     for (const name of Object.keys(t.def.elements)) {
       const d = t.def.elements[name];
       const lane = scalarField(d);
       const cell = arrayCellType(d);
       if (lane) fields.push(scalarType(lane));
+      else if (
+        typeof d === 'object' &&
+        d.kind === 'list' &&
+        d.elements === 'real' &&
+        d.dimensions?.length &&
+        d.dimensions.length <= 2 &&
+        d.dimensions.every((n) => Number.isSafeInteger(n) && n > 0)
+      )
+        fields.push({ lane: 'real', shape: d.dimensions });
       else if (cell === 'integer' || cell === 'number')
         fields.push(
           arrayType({
@@ -187,7 +196,8 @@ export function objectLowering(
       field.lane === 'integerDictionary'
     )
       decline(e, `an unsupported object field \`${name}\``);
-    return b.op('obj.' + field.lane, [v, b.constant(name, 'string')], field);
+    const op = field.shape.length ? 'obj.list' : 'obj.' + field.lane;
+    return b.op(op, [v, b.constant(name, 'string')], field);
   };
 
   // Keep the boxed list private. Reading a cell must not copy the list or
@@ -385,6 +395,11 @@ export function objectLowering(
       decline(e, 'a store outside a numeric field of an object');
     const x = cx.value(e.ops[1])!;
     const t = type(x);
+    if (field.shape.length) {
+      if (!isSubType(t, field) || t.mayMiss || t.opaque || cx.tuples.has(x))
+        decline(e, 'a list field replacement without the declared shape');
+      return b.op('obj.store.list', [v, b.constant(name, 'string'), x], field);
+    }
     if (!isSubLane(t.lane, field.lane) || t.shape.length || t.mayMiss)
       decline(e, `a value incompatible with the ${field.lane} field`);
     return b.op(

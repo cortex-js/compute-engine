@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **Compile updates to fixed-size vectors and matrices on Epsil objects.**
+  JavaScript can read and replace real weights and biases on an object passed
+  directly to a compiled call. The machine-learning example now compiles both
+  inference and training for its XOR network.
+
 - **JavaScript compiles more Epsil programs that use points.** A loop
   can start with `let ps = []` and append `ps = [...ps, (k, k/2)]`.
   A conditional can choose between `((1, 2), 0.5)` and `((n/2, 3), 4)`.

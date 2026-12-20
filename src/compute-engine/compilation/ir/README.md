@@ -568,6 +568,13 @@ value has the integer lane. `obj.real` checks the current boxed value at each
 read. Both `obj.new` and `obj.store.real` consult the pinned declaration for a
 non-finite value. Only `number` accepts it.
 
+For a real vector or matrix of fixed dimensions on a direct operand, the
+layout carries the declared shape. Both `obj.list` and `obj.store.list` are
+effectful. The former snapshots the boxed list into a numeric list and the
+latter boxes a fresh list before replacing the field. The verifier checks
+the full shape against the layout on both operations. No length comes from
+the object contents at compile time.
+
 The direct argument layout lists just the supported fields of the pinned
 declaration. A field omitted here declines at a read or write. For a
 `dictionary<integer>`, the effectful `obj.integerDictionary` reads the boxed
