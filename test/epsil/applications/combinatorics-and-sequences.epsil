@@ -1032,9 +1032,6 @@ check(
 )
 // The positive integers as a set: membership tests, not an indexed source
 // (collections.intro.md: `take` and `first` reject a number set).
-// workaround (CE-3796): `filter(positiveIntegers, x => x < 5)`, documented to be
-// a set, hangs when its value is printed or is the value of the program;
-// only `in` is used on the number sets.
 check(
   "set membership",
   [

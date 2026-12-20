@@ -8092,6 +8092,14 @@ interface LoopState {
   stopped: boolean;
   value?: Expression;
   count: number;
+  /** The walk limit of a `Comprehension` in a bounded preview
+   * (`_walkIterationLimit()`, CE-3796): the number of elements in a row
+   * that its guards reject (`rejected`) before the walk stops. `count`
+   * stays bounded by `iterationLimit` (`countIteration()`). */
+  limit?: number;
+  /** The elements that the guards rejected since the last leaf, read
+   * against `limit`. */
+  rejected?: number;
   /** The error value of a clause domain that stopped the walk (`runNested`).
    * It is not an element: a `Loop` takes it as its value, and a
    * `Comprehension` records a failed walk with it (`noteFailedWalk()`), so
@@ -8756,6 +8764,9 @@ function* comprehensionStream(
   // scope that each advance pushes (see ComprehensionIndexFrame).
   const frame = new ComprehensionIndexFrame(ce, scope, indexNames);
   const state: LoopState = walkState ?? { stopped: false, count: 0 };
+  // Read when the walk is made: a guard or a body that the walk evaluates
+  // runs with no bound of a preview (`runNested`).
+  if (ce._boundsWalk) state.limit ??= ce._walkIterationLimit(expr);
   const inner = runNestedElements(body, elements, ce, state, () => {});
   // The walk is advanced by hand, so it is closed here when this stream
   // ends or is closed by its consumer (`return()`, or a throw in the
@@ -9729,6 +9740,27 @@ function clauseIndexNames(elem: Expression): string[] {
  * evaluated and handed to `onLeaf`, which may stop the walk by setting
  * `state.stopped`. `yield`s once per body evaluation for interruptibility.
  */
+/**
+ * Count one iteration of the walk `state`: a leaf (`leaf`: a body value, or
+ * an error in its place) or an element that a guard rejected. `count` is
+ * bounded by `iterationLimit`. In a bounded preview (`state.limit`), the
+ * rejections in a row are bounded by `limit`, as the rejections of a
+ * `Filter` are: a leaf starts the count again (CE-3796).
+ */
+function countIteration(
+  ce: ComputeEngine,
+  state: LoopState,
+  leaf: boolean
+): void {
+  state.count += 1;
+  if (state.count > ce.iterationLimit)
+    throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+  if (state.limit === undefined) return;
+  state.rejected = leaf ? 0 : (state.rejected ?? 0) + 1;
+  if (state.rejected > state.limit)
+    throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+}
+
 function* runNested(
   body: Expression,
   elements: ReadonlyArray<Expression>,
@@ -9742,11 +9774,9 @@ function* runNested(
   if (index === elements.length) {
     const result =
       state.awaitBody === undefined
-        ? body.evaluate()
+        ? ce._withoutWalkBound(() => body.evaluate())
         : yield* awaitedBodyValue(state.awaitBody, body);
-    state.count += 1;
-    if (state.count > ce.iterationLimit)
-      throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+    countIteration(ce, state, true);
     onLeaf(result);
     yield result;
     return;
@@ -9771,7 +9801,11 @@ function* runNested(
 
   // Re-evaluate the collection on each entry so that dependent bindings
   // (e.g. `Element(y, Range(1, x))`) see the current value of `x`.
-  const collection = evaluateClauseCollection(ce, collExpr, elements, index);
+  // The domain is evaluated with no bound of a preview, as a guard is; its
+  // walk below (`collection.each()`) keeps the bound.
+  const collection = ce._withoutWalkBound(() =>
+    evaluateClauseCollection(ce, collExpr, elements, index)
+  );
   if (index === 0 && state.parallel === true) state.firstDomain = collection;
   // The Epsil interpreter's hook (see `evaluateStatements`,
   // `function-utils.ts`) also receives the value of a loop or comprehension
@@ -9851,11 +9885,13 @@ function* runNested(
       // as `Map` does with a destructuring callback
       // (`[p + q for (p, q) in [(1, 2), 5, (3, 4)]]` is `[3, <error>, 7]`).
       const pairs: [name: string, value: Expression][] = [];
-      const err = collectTuplePattern(pattern, value.evaluate(), pairs);
+      const err = collectTuplePattern(
+        pattern,
+        ce._withoutWalkBound(() => value.evaluate()),
+        pairs
+      );
       if (err) {
-        state.count += 1;
-        if (state.count > ce.iterationLimit)
-          throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        countIteration(ce, state, true);
         onLeaf(err);
         yield err;
         if (state.stopped) return;
@@ -9880,7 +9916,7 @@ function* runNested(
     // the element out does not say why. The value does not change.
     const guard = elem.ops[2];
     if (guard !== undefined && sym(guard) !== 'Nothing') {
-      const verdict = guard.evaluate();
+      const verdict = ce._withoutWalkBound(() => guard.evaluate());
       // A guard that evaluates to an error (the index holds a failed cell of
       // the domain, `[x for x in [1, <error>] if x > 0]`) neither keeps nor
       // skips the element: the error takes the place of the body value, as a
@@ -9888,9 +9924,7 @@ function* runNested(
       // on it, as on an error of its body.
       const guardError = errorValue(verdict);
       if (guardError !== undefined) {
-        state.count += 1;
-        if (state.count > ce.iterationLimit)
-          throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        countIteration(ce, state, true);
         onLeaf(guardError);
         yield guardError;
         if (state.stopped) return;
@@ -9902,9 +9936,7 @@ function* runNested(
         // domain (`[x for x in 1..oo if x < 0]`) would never reach the body,
         // whose evaluation is where the limit is otherwise enforced, and the
         // walk would never end.
-        state.count += 1;
-        if (state.count > ce.iterationLimit)
-          throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        countIteration(ce, state, false);
         if (sym(verdict) !== 'False')
           ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
         continue;

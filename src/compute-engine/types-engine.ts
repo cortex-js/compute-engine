@@ -1128,6 +1128,42 @@ export interface IComputeEngine {
    * @internal */
   _liftDefaultIterationLimit(): void;
 
+  /** Run `fn` with the default iteration limit as the walk limit
+   * (`_walkIterationLimit()`) when this engine has no iteration limit
+   * (`_liftDefaultIterationLimit()`). With a limit, run `fn` as it is. A
+   * bounded materialization (the display preview) of a collection whose
+   * walk may not end runs in it: it asks for a few elements, and a walk
+   * that never finds them (`Filter(PositiveIntegers, x ↦ x < 5)` has 4)
+   * must stop.
+   * @internal */
+  _withBoundedWalk<T>(fn: () => T): T;
+
+  /** True while `_withBoundedWalk()` bounds the walk limit. A walk that
+   * stops at that bound is stopped by the read that bounds it, not by a
+   * limit of the engine.
+   * @internal */
+  readonly _boundsWalk: boolean;
+
+  /** Run `fn` with no bound of `_withBoundedWalk()`, and put the bound
+   * back after it. A callback that a bounded walk applies (`applicable()`)
+   * and the evaluation of an element of a preview run in it: a collection
+   * that they walk is not the walk that the preview bounds. A walk reads
+   * its limit when it is made, so the walk that applies the callback keeps
+   * its bound.
+   * @internal */
+  _withoutWalkBound<T>(fn: () => T): T;
+
+  /** The number of elements in a row that the walk of `view` may skip (the
+   * elements that a `Filter` rejects, the duplicates that a `Dedup` drops)
+   * before it stops with `iteration-limit-exceeded`: `iterationLimit`, or
+   * the default limit in `_withBoundedWalk()` when `view` is not provably
+   * finite. The walk of a finite view ends, and a walk of a finite
+   * collection inside an element of a preview
+   * (`Map(x ↦ Sum(Filter(Range(1, 3000), p)), Range(1, ∞))`) is not bounded.
+   * The evaluation of an element reads `iterationLimit`.
+   * @internal */
+  _walkIterationLimit(view: Expression): number;
+
   /** Assignment EVIDENCE the Epsil static pre-pass established, keyed by the
    * symbol's value-definition record. Set (and restored) only by
    * `staticDiagnostics`: when the pass applies the type effect of a

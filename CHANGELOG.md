@@ -44,6 +44,25 @@
 
 ### Resolved Issues
 
+- **Epsil: the value of a filter of an infinite collection prints**
+  (CE-3796). The value of `filter(positiveIntegers, x => x < 5)`,
+  `filter(1..oo, x => x < 5)` or `[p for p in 1..oo if p < 5]` now prints
+  as written (`Filter(positiveIntegers, (x) => x < 5)`); before, the
+  printing did not end. An Epsil program removes the iteration limit of its
+  engine, and the display preview looked for a fifth element that does not
+  exist. A preview (`toString()`, or `evaluate()` with a number or a
+  `[head, tail]` pair as `materialization`) of a collection that is not
+  known to be finite, or that reads one, now stops, when the engine has no
+  iteration limit, after 1024 elements in a row that a `Filter` or a
+  comprehension guard rejects, or that a walk that removes duplicates (a
+  `Dedup`, a set made with `Join`, `Append` or `Map`) drops, when that view
+  is not known to be finite. It then shows the collection as written. The
+  walk of a finite collection, a loop, and the default maximum of
+  `FixedPoint` keep the absence of a limit. A filter that keeps enough
+  elements shows its first elements, as before (`Set(1, 2, 3, 4, 5, ...)`).
+  A filter of an infinite collection whose first kept element comes after
+  more than 1024 rejected ones now shows as written too:
+  `filter(1..oo, x => x > 2000)` printed `[2001,2002,...]`.
 - **The first elements of a filtered infinite collection have a count**
   (CE-3790). In Epsil, after
   `let t = take([p for p in 1..oo if isPrime(p)], 3)`, `t == [2, 3, 5]` is
