@@ -1,0 +1,983 @@
+// Data wrangling: cleaning and summarizing two small tables
+//
+// The work of an analyst in a notebook, on data that came in by e-mail: a CSV
+// export of sales orders, partly typed in by hand (quoted fields with commas
+// and escaped quotes, missing cells, bad rows, four date formats, mixed case,
+// stray spaces, accented names, a duplicated row and a trailer line), and the
+// log of a temperature sensor in the warehouse, with a warm-up period and
+// gaps. The program parses the CSV, validates each row and keeps the reason
+// of each rejection, cleans the fields (dates to day numbers by calendar
+// arithmetic, case folding, "Last, First" names), fills the missing values,
+// removes the duplicates, then summarizes: totals by one and two keys, a pivot
+// table, top customers per region, a running total and moving averages, a
+// join of the two tables on the day, outliers by the interquartile range, a
+// correlation, the shape of the distribution, and a printed report compared
+// with its expected text.
+//
+// Inspiration: pandas' `read_csv`, `groupby`, `pivot_table`, `interpolate`,
+// `ffill`, `drop_duplicates`, `rolling` and `merge`, and Howard Hinnant's
+// `days_from_civil`. Expected values come from a Python script using the
+// `csv`, `re`, `statistics`, `datetime`, `fractions` and `decimal` modules on
+// the same data, as noted at each check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. The data
+// ---------------------------------------------------------------------------
+
+// The orders, as exported. Order 1016 was typed on a machine that writes `ë`
+// and `ü` as a letter and a combining diaeresis (Unicode NFD).
+const ordersCsv = """
+  order_id,date,customer,region,product,qty,unit_price,email
+  1001,2024-03-01,Alice Martin,North,Widget,3,19.99,alice@example.com
+  1002,03/01/2024,"Smith, John",south,Gadget,1,$149.50,john.smith@example.org
+  1003,2 Mar 2024,Zoë Müller,EAST,"12"" Monitor",2,229.00,zoe@beispiel.de
+  1004,2024-03-02,"  Bob Chen ",West,Cable,10,4.25,bob.chen@example.com
+  1005,2024/3/3,José Álvarez,north,Widget,5,19.99,jose@ejemplo.es
+  1006,2024-03-03,Alice Martin,North,Desk Lamp,,34.00,alice@example.com
+  1007,03/04/2024,Søren Kierkegaard,south,Gadget,2,,soren@example.dk
+  1008,2024-03-04,"O'Brien, Kate",East,Cable,25,4.25,kate.obrien@example.ie
+  1009,2024-03-05,bob  chen,west,"12"" Monitor",1,229.00,BOB.CHEN@EXAMPLE.COM
+  1010,5 Mar 2024,Alice Martin,North,Gadget,1,149.50,alice@example.com
+  1011,2024-03-05,Mallory,North,Widget,three,19.99,mallory@example.com
+  1012,2024-02-30,Trent,South,Widget,1,19.99,trent@example.com
+  1013,2024-03-06,Łukasz Nowak,East,Desk Lamp,4,34.00,lukasz@example.pl
+  1014,2024-03-06,"Smith, John",South,Widget,6,19.99,john.smith@example.org
+  1015,2024-03-06,Eve,West,Cable,2,-4.25,eve@example.com
+  1016,03/07/2024,Zoe\u0308 Mu\u0308ller,east,Gadget,1,149.50,zoe@beispiel.de
+  1017,2024-03-07,José Álvarez,North,"12"" Monitor",1,219.00,jose@ejemplo.es
+  1018,2024-03-07,Bob Chen,West,Widget,12,18.50,bob.chen@example.com
+  1004,2024-03-02,Bob Chen,West,Cable,10,4.25,bob.chen@example.com
+  1019,2024-03-08,Carol White,South,Desk Lamp,2,34.00,carol(at)example.com
+  1020,2024-03-08,Dave,North,Widget,2
+
+  # second batch, typed in by hand
+  1021,08-Mar-2024,Łukasz Nowak,east,Cable,40,3.95,lukasz@example.pl
+  1022,2024-03-09,Alice Martin,North,Widget,2,19.99,alice@example.com
+  1023,2024-03-09,"Smith, John",South,"12"" Monitor",1,229.00,john.smith@example.org
+  1024,03/11/2024,Zoë Müller,East,Widget,8,19.99,zoe@beispiel.de
+  1025,2024-03-11,Søren Kierkegaard,South,Cable,5,4.25,soren@example.dk
+  1026,2024-03-11,Bob Chen,West,Gadget,3,139.00,bob.chen@example.com
+  1027,2024-03-11,Grace Hopper,West,Desk Lamp,1,34.00,grace@example.com
+  1028,11 March 2024,José Álvarez,north,Cable,3,4.25,jose@ejemplo.es
+  1029,2024-03-12,Alice Martin,North,"12"" Monitor",2,229.00,alice@example.com
+  1030,2024-03-12,Heidi,Central,Widget,1,19.99,heidi@example.com
+  1031,2024-03-13,Grace Hopper,West,Widget,20,18.50,grace@example.com
+  1032,2024-03-13,"O'Brien, Kate",East,Gadget,1,149.50,kate.obrien@example.ie
+  1033,2024-03-14,Łukasz Nowak,East,"12"" Monitor",1,229.00,lukasz@example.pl
+  1034,2024-03-14,Zoë Müller,East,Cable,6,4.25,zoe@beispiel.de
+  1035,2024-03-14,Søren Kierkegaard,South,Widget,4,19.99,soren@example.dk
+  1036,2024-03-15,Grace Hopper,West,"Gadget, refurbished",1,99.00,grace@example.com
+  1037,2024-03-15,Acme Corp,North,"12"" Monitor",12,205.00,purchasing@acme.example
+  TOTAL,,,,,,,
+  1099,2024-03-16,Late Entry,North,Widget,1,19.99,late@example.com
+  """
+
+// The sensor log. Its first line names a Windows path, so the text is an
+// extended string: the backslashes stay as written.
+const sensorCsv = #"""
+  # exported from C:\loggers\wh-01\march.csv
+  date,temp_c,humidity,status
+  2024-02-28,-,-,0x04
+  2024-02-29,-,-,0x04
+  2024-03-01,12.5,40%,0x00
+  2024-03-02,13.0,42%,0x00
+  2024-03-03,,45%,0x04
+  2024-03-04,14.5,47%,0x00
+  2024-03-05,15.0,NA,0x00
+  2024-03-06,15.0,50%,0x00
+  2024-03-07,15.0,51%,0x00
+  2024-03-08,17.5,55%,0x00
+  2024-03-09,18.0,53%,0x00
+  2024-03-10,,52%,0x04
+  2024-03-11,19.5,50%,0x00
+  2024-03-12,21.0,48%,0x00
+  2024-03-13,22.5,46%,0x01
+  2024-03-14,20.0,49%,0x01
+  # 2024-03-14 battery replaced
+  2024-03-15,18.5,52%,0x00
+  """#
+
+// Raw strings keep the backslashes of the patterns.
+check(
+  "raw string first line",
+  stringSplit(sensorCsv, "\n")[1],
+  "# exported from C:\\loggers\\wh-01\\march.csv",
+)
+
+// ---------------------------------------------------------------------------
+// 2. A CSV reader
+// ---------------------------------------------------------------------------
+
+// The separator and the quote are single characters: `characterFrom` checks
+// that the text is one character and gives it the type `character`.
+const SEP = characterFrom(",")
+const QUOTE = characterFrom("\"")
+
+/// The fields of one CSV line (RFC 4180): a field in quotes can hold the
+/// separator, and a doubled quote inside it is one quote.
+function parseCsvLine(line: string, sep: character = SEP) -> list<string> {
+  let fields: list<string> = []
+  let cur: list<character> = []
+  let quoted = false
+  let cs = graphemeClusters(line)
+  let i = 1
+  while i <= length(cs) {
+    let c = cs[i]
+    if quoted {
+      if c == QUOTE {
+        if i < length(cs) and cs[i + 1] == QUOTE {
+          cur = append(cur, QUOTE)
+          i += 1
+        } else {
+          quoted = false
+        }
+      } else {
+        cur = append(cur, c)
+      }
+    } else if c == QUOTE {
+      quoted = true
+    } else if c == sep {
+      fields = append(fields, stringJoin(cur))
+      cur = []
+    } else {
+      cur = append(cur, c)
+    }
+    i += 1
+  }
+  append(fields, stringJoin(cur))
+}
+
+// Python: next(csv.reader([line]))
+check(
+  "csv quoted comma",
+  parseCsvLine(#"1002,03/01/2024,"Smith, John",south"#),
+  ["1002", "03/01/2024", "Smith, John", "south"],
+)
+check("csv escaped quote", parseCsvLine(#"a,"12"" Monitor",b"#), [
+  "a", "12\" Monitor", "b",
+])
+check("csv empty fields", parseCsvLine("TOTAL,,,"), ["TOTAL", "", "", ""])
+check("csv semicolon", parseCsvLine("a;b", characterFrom(";")), ["a", "b"])
+
+// Before writing the reader: how many quoted fields does the export have, and
+// which of them hold a comma? Python: re.findall(r'"(?:[^"]|"")*"', text)
+let quotedFields =
+  stringMatchAll(ordersCsv, regExp(#""([^"]|"")*""#)) |> _["match"]
+check("quoted fields", length(quotedFields), 14)
+check(
+  "quoted fields with a comma",
+  quotedFields |> filter(q => "," in graphemeClusters(q)) |> unique |> sort,
+  [#""Gadget, refurbished""#, #""O'Brien, Kate""#, #""Smith, John""#],
+)
+
+// ---------------------------------------------------------------------------
+// 3. Field parsers
+// ---------------------------------------------------------------------------
+
+// A parser returns the value, or an error value made with `RuntimeError` that
+// a caller tests with `isError` or takes apart with `if let v: !error`.
+
+function isLeapYear(y: integer) -> boolean {
+  y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+}
+
+function daysInMonth(y: integer, m: integer) -> integer {
+  match m {
+    4 | 6 | 9 | 11 => 30
+    2 => 29 if isLeapYear(y) else 28
+    _ => 31
+  }
+}
+
+/// Days since 1970-01-01 of a date of the proleptic Gregorian calendar
+/// (Hinnant's `days_from_civil`).
+function dayNumber(y: integer, m: integer, d: integer) -> integer {
+  let yy = y - 1 if m <= 2 else y
+  let era = floor(yy / 400)
+  let yoe = yy - era * 400
+  let doy = floor((153 * ((m + 9) % 12) + 2) / 5) + d - 1
+  let doe = yoe * 365 + floor(yoe / 4) - floor(yoe / 100) + doy
+  era * 146097 + doe - 719468
+}
+
+// Python: datetime.date(2024, 3, 1).toordinal() - date(1970, 1, 1).toordinal()
+check("day number 2024-03-01", dayNumber(2024, 3, 1), 19783)
+check("day number epoch", dayNumber(1970, 1, 1), 0)
+check("day number leap day", dayNumber(2024, 2, 29) + 1, dayNumber(2024, 3, 1))
+
+/// The number of a month written as a name or an abbreviation, any case.
+function monthNumber(name: string) {
+  match caseFold(name) {
+    "jan" | "january" => 1
+    "feb" | "february" => 2
+    "mar" | "march" => 3
+    "apr" | "april" => 4
+    "may" => 5
+    "jun" | "june" => 6
+    "jul" | "july" => 7
+    "aug" | "august" => 8
+    "sep" | "sept" | "september" => 9
+    "oct" | "october" => 10
+    "nov" | "november" => 11
+    "dec" | "december" => 12
+    _ => missing
+  }
+}
+
+const isoDate = regExp(#"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$"#)
+const usDate = regExp(#"^(\d{1,2})/(\d{1,2})/(\d{4})$"#)
+const namedDate =
+  regExp(#"^(?<d>\d{1,2})[ -](?<mon>[A-Za-z]+)[ -](?<y>\d{4})$"#)
+
+/// The year, month and day written in one of the four formats of the export,
+/// or `missing` when the text has none of them.
+function dateParts(s: string) {
+  if let m: record = stringMatch(s, isoDate) {
+    m.groups |> numberFrom
+  } else if let m: record = stringMatch(s, usDate) {
+    let g = m.groups |> numberFrom
+    [g[3], g[1], g[2]]
+  } else if let m: record = stringMatch(s, namedDate) {
+    [numberFrom(m.names.y), monthNumber(m.names.mon), numberFrom(m.names.d)]
+  } else {
+    missing
+  }
+}
+
+/// The day number of a date, or an error value for text that is not a date
+/// of the calendar.
+function parseDate(text: string) {
+  let parts = dateParts(trim(text))
+  if isMissing(parts) or any(parts, isMissing) {
+    RuntimeError("bad-date")
+  } else if parts[2] in 1..12
+      and parts[3] in 1..daysInMonth(parts[1], parts[2]) {
+    dayNumber(parts[1], parts[2], parts[3])
+  } else {
+    RuntimeError("bad-date")
+  }
+}
+
+let mar1 = dayNumber(2024, 3, 1)
+// The four formats of the export, all for 2024-03-05 or 2024-03-08
+check("date iso", parseDate("2024-03-05"), mar1 + 4)
+check("date slashes", parseDate("2024/3/5"), mar1 + 4)
+check("date us", parseDate("03/05/2024"), mar1 + 4)
+check("date named", parseDate("5 Mar 2024"), mar1 + 4)
+check("date named dashes", parseDate("08-Mar-2024"), mar1 + 7)
+check("date long month", parseDate(" 11 March 2024 "), mar1 + 10)
+check("date feb 30", isError(parseDate("2024-02-30")), true)
+check("date unknown month", isError(parseDate("5 Mrz 2024")), true)
+check("date not a date", isError(parseDate("soon")), true)
+// With no match, `stringMatch` gives `nothing`, the value of a statement with
+// no value. It is not an absent datum, so `??` keeps it and `isMissing` is
+// false: `dateParts` tests the type of the result with `if let m: record`.
+check("no match is nothing", stringMatch("soon", isoDate) == nothing, true)
+check("nothing is not missing", isMissing(stringMatch("soon", isoDate)), false)
+
+/// A count of units: digits only.
+function parseQty(text: string) {
+  let s = trim(text)
+  if isMatch(s, regExp(#"^\d+$"#)) {
+    numberFrom(s)
+  } else {
+    RuntimeError("bad-qty")
+  }
+}
+
+/// A price: an optional `$`, digits and at most two decimals. An empty cell is
+/// `missing`, to be filled later.
+function parsePrice(text: string) {
+  let s = trimStart(trim(text), "$")
+  if s == "" {
+    missing
+  } else if isMatch(s, regExp(#"^-?\d+(\.\d{1,2})?$"#)) {
+    numberFrom(s)
+  } else {
+    RuntimeError("bad-price")
+  }
+}
+
+check("qty", parseQty(" 12"), 12)
+check("qty word", isError(parseQty("three")), true)
+check("price dollar", parsePrice("$149.50"), 149.5)
+check("price empty", isMissing(parsePrice("")), true)
+check("price exact", parsePrice("19.99") * 3, 5997 / 100)
+
+/// `Last, First` becomes `First Last`; runs of spaces become one space.
+function cleanName(raw: string) -> string {
+  let s = stringReplace(trim(raw), regExp(#"\s+"#), " ")
+  if let m: record = stringMatch(s, regExp(#"^([^,]+),\s*(.+)$"#)) {
+    "{m.groups[2]} {m.groups[1]}"
+  } else {
+    s
+  }
+}
+
+check("name reorder", cleanName("O'Brien,  Kate"), "Kate O'Brien")
+check("name spaces", cleanName("  bob  chen "), "bob chen")
+// The NFD spelling reads as the NFC one: Python unicodedata.normalize("NFC")
+check("name nfd", cleanName("Zoe\u0308 Mu\u0308ller"), "Zoë Müller")
+check("name nfd length", length(graphemeClusters("Zoe\u0308")), 3)
+
+function normalizeRegion(raw: string) {
+  match caseFold(trim(raw)) {
+    "north" | "n" => "North"
+    "south" | "s" => "South"
+    "east" | "e" => "East"
+    "west" | "w" => "West"
+    _ => RuntimeError("unknown-region")
+  }
+}
+
+const emailPattern = regExp(#"^[^@\s]+@[^@\s]+\.[a-z]{2,}$"#, "i")
+
+// ---------------------------------------------------------------------------
+// 4. Validation
+// ---------------------------------------------------------------------------
+
+/// One clean order. The price is optional: an empty cell is filled in step 5.
+type alias Order = record{
+  id: integer,
+  day: integer,
+  customer: string,
+  region: string,
+  product: string,
+  qty: integer,
+  price: real?,
+  // workaround (CE-3716): a trailing comma after the last field is refused,
+  // with one "Unexpected symbol" error per field.
+  email: string
+}
+
+const catalog = set("Widget", "Gadget", "12\" Monitor", "Cable", "Desk Lamp")
+
+/// The order of a row of fields, or the reason the row is rejected. The first
+/// field that fails gives the reason.
+function validateRow(f: list<string>) {
+  if length(f) != 8 {
+    "expected 8 fields, got {length(f)}"
+  } else if let day: !error = parseDate(f[2]) {
+    if let region: !error = normalizeRegion(f[4]) {
+      match trim(f[5]) {
+        product in catalog => {
+          if trim(f[6]) == "" {
+            "missing qty"
+          } else if let qty: !error = parseQty(f[6]) {
+            let price = parsePrice(f[7])
+            let email = caseFold(trim(f[8]))
+            if isError(price) {
+              "bad price: {f[7]}"
+            } else if price < 0 {
+              "negative price: {f[7]}"
+            } else if not isMatch(email, emailPattern) {
+              "bad email: {f[8]}"
+            } else {
+              let order: Order = {
+                id: numberFrom(f[1]),
+                day,
+                customer: cleanName(f[3]),
+                region,
+                product,
+                qty,
+                email,
+              }
+              if isMissing(price) { order } else { {...order, price} }
+            }
+          } else {
+            "bad qty: {f[6]}"
+          }
+        }
+        other => "unknown product: {other}"
+      }
+    } else {
+      "unknown region: {f[4]}"
+    }
+  } else {
+    "bad date: {f[2]}"
+  }
+}
+
+// The row loop. A blank line and a comment are skipped; the trailer line
+// `TOTAL` ends the data, and what follows it is not read.
+let header: list<string> = []
+let orders = []
+let rejects = []
+let lineNo = 0
+for line in stringSplit(ordersCsv, "\n") {
+  lineNo += 1
+  if trimEnd(line) == "" or startsWith(line, "#") { continue }
+  let fields = parseCsvLine(line)
+  if header == [] {
+    header = fields
+    continue
+  }
+  if fields[1] == "TOTAL" { break }
+  match validateRow(fields) {
+    reason: string => {
+      rejects = append(rejects, {line: lineNo, id: fields[1], reason})
+    }
+    order => { orders = append(orders, order) }
+  }
+}
+
+// Python: csv.reader over the same lines, with the same rules
+check("header", header[[1, 6, 7]], ["order_id", "qty", "unit_price"])
+check("valid rows", length(orders), 30)
+check("rejected rows", length(rejects), 8)
+check("reject reasons", rejects["reason"], [
+  "missing qty", "bad qty: three", "bad date: 2024-02-30",
+  "negative price: -4.25", "bad email: carol(at)example.com",
+  "expected 8 fields, got 6", "unknown region: Central",
+  "unknown product: Gadget, refurbished",
+])
+check("reject lines", rejects["line"], [7, 12, 13, 16, 21, 22, 34, 40])
+check("the trailer ends the data", orders |> (o => o.id) |> max, 1037)
+
+// ---------------------------------------------------------------------------
+// 5. Cleaning: duplicates, missing prices, one spelling per customer
+// ---------------------------------------------------------------------------
+
+// Order 1004 was exported twice: keep the first row of each id.
+let seenIds = set()
+let deduped: list<Order> = []
+for o in orders {
+  if o.id in seenIds { continue }
+  seenIds = union(seenIds, set(o.id))
+  deduped = append(deduped, o)
+}
+check("duplicates removed", length(orders) - length(deduped), 1)
+
+// A missing price is the median of the known prices of the product (pandas:
+// `groupby("product").transform("median")`). A missing numeric field reads as
+// `NaN`, so `??` fills it.
+let priced = deduped |> o => not isMissing(o.price)
+function medianPrice(product: string) {
+  priced[_.product == product]["price"] |> median
+}
+let filled =
+  deduped |> map(o => ({...o, price: o.price ?? medianPrice(o.product)}))
+
+// Python: statistics.median of the Gadget prices
+check("filled price", filled[_.id == 1007][1].price, 299 / 2)
+check("no price missing", countIf(filled, o => isMissing(o.price)), 0)
+
+// "bob  chen", "  Bob Chen " and "Bob Chen" are one customer: the key is the
+// case-folded name, and the display name is the first spelling seen.
+let displayName: dictionary<string> = {}
+for o in filled {
+  let key = caseFold(o.customer)
+  if isMissing(displayName[key]) { displayName[key] = o.customer }
+}
+// Each key was stored by the loop above: `?!` states it.
+let rows: list<Order> =
+  filled |> map(o => ({...o, customer: displayName[caseFold(o.customer)]?!}))
+
+/// The revenue of an order line. Every price is present after the filling.
+function revenue(o: Order) { o.qty * o.price?! }
+
+let total = rows |> map(revenue) |> sum
+// Python: sum of qty * Fraction(price)
+check("clean rows", length(rows), 29)
+check("total revenue", total, 728397 / 100)
+check("total units", rows["qty"] |> sum, 183)
+
+// Customer names in case-insensitive order, by Unicode code points as Python's
+// `sorted(key=str.casefold)`: `Ł` (U+0141) sorts after `Z`.
+let customers =
+  values(displayName) |> by((a, b) => stringCompare(caseFold(a), caseFold(b)))
+check("customers", customers, [
+  "Acme Corp", "Alice Martin", "Bob Chen", "Grace Hopper", "John Smith",
+  "José Álvarez", "Kate O'Brien", "Søren Kierkegaard", "Zoë Müller",
+  "Łukasz Nowak",
+])
+
+// The domains of the e-mail addresses, with the number of orders of each.
+let domains =
+  rows["email"] |> map(e => stringMatch(e, regExp("@(.+)$")).groups[1])
+let (domainNames, domainCounts) = tally(domains)
+// Python: collections.Counter of the domains
+check("domain count", length(domainNames), 8)
+check(
+  "most common domain",
+  domainNames[ordering(domainCounts, reverse(by(_)))[1]],
+  "example.com",
+)
+check("orders from example.com", max(domainCounts), 10)
+
+// ---------------------------------------------------------------------------
+// 6. Group by one key and by two keys
+// ---------------------------------------------------------------------------
+
+let byRegion = groupBy(rows, _.region)
+let regions = keys(byRegion) |> sort
+check("regions", regions, ["East", "North", "South", "West"])
+
+// Several questions of one input: count, total, mean and median of the order
+// revenues of each region.
+let regionStats = regions
+  |> map(g => byRegion[g] |> map(revenue) |> (length, sum, mean, median))
+// Python: statistics.mean and statistics.median per region
+check("east stats", regionStats[1], (9, 157167 / 100, 17463 / 100, 299 / 2))
+check("north stats", regionStats[2], (8, 69983 / 20, 69983 / 160, 4989 / 40))
+check("south stats", regionStats[3], (6, 17973 / 20, 5991 / 40, 3368 / 25))
+check("west stats", regionStats[4], (6, 2629 / 2, 2629 / 12, 451 / 2))
+check("units by region", regions |> map(g => byRegion[g]["qty"] |> sum), [
+  88, 29, 19, 47,
+])
+
+// Two keys: the number of orders of each region and product.
+let byRegionProduct = groupBy(rows, o => "{o.region} / {o.product}")
+check("region-product groups", length(keys(byRegionProduct)), 18)
+let biggestGroups =
+  keys(byRegionProduct) |> filter(k => length(byRegionProduct[k]) == 3) |> sort
+check("groups of three orders", biggestGroups, [
+  "East / Cable", "North / 12\" Monitor", "North / Widget",
+])
+
+// A pivot table: one row per region, one column per product.
+let products = catalog |> listFrom |> sort
+check("products", products, [
+  "12\" Monitor", "Cable", "Desk Lamp", "Gadget", "Widget",
+])
+let pivot = tabulate(
+  (i, j) =>
+    byRegion[regions[i]][_.product == products[j]] |> map(revenue) |> sum,
+  length(regions),
+  length(products),
+)
+// Python: sum of the revenues of each (region, product) pair
+check("pivot east", pivot[1], [687, 1159 / 4, 136, 299, 3998 / 25])
+check("pivot north", pivot[2], [3137, 51 / 4, 0, 299 / 2, 1999 / 10])
+check("pivot column totals", transpose(pivot) |> map(sum), [
+  4282,
+  1465 / 4,
+  170,
+  1314,
+  28793 / 25,
+])
+check("pivot grand total", pivot |> flatMap(_, row => row) |> sum, total)
+
+// ---------------------------------------------------------------------------
+// 7. Customers: totals, ranking, top two per region
+// ---------------------------------------------------------------------------
+
+/// The revenue of each customer of a list of orders, largest first; ties keep
+/// the order of the first purchase.
+function customerTotals(os: list<Order>) {
+  let groups = groupBy(os, _.customer)
+  keys(groups)
+    |> map(c => ({name: c, revenue: groups[c] |> map(revenue) |> sum}))
+    |> reverse(by(_.revenue))
+}
+
+let ranking = customerTotals(rows)
+// Python: sorted(customer totals, key=-revenue)
+check("best customer", maxBy(ranking, _.revenue).name, "Acme Corp")
+check("runner-up", second(ranking).name, "Bob Chen")
+check("ranking", ranking |> _["name"] |> take(_, 4), [
+  "Acme Corp", "Bob Chen", "Zoë Müller", "Alice Martin",
+])
+check("ranked revenue", ranking[[1, 2, 3]]["revenue"], [
+  2460,
+  1821 / 2,
+  19823 / 25,
+])
+
+let top2 =
+  regions |> map(g => slice(customerTotals(byRegion[g]), 1, 2) |> _["name"])
+check("top two per region", top2, [
+  ["Zoë Müller", "Łukasz Nowak"], ["Acme Corp", "Alice Martin"],
+  ["John Smith", "Søren Kierkegaard"], ["Bob Chen", "Grace Hopper"],
+])
+
+// The products by number of orders, and the bulk orders.
+let (productNames, productCounts) = tally(rows["product"])
+check(
+  "orders per product",
+  productNames |> sort |> map(p => productCounts[indexOf(productNames, p)]),
+  [7, 6, 2, 6, 8],
+)
+check("orders of 10 units or more", countIf(rows, o => o.qty >= 10), 6)
+
+function sizeClass(qty: integer) -> string {
+  match qty {
+    1..9 => "single"
+    10..49 => "bulk"
+    50..Infinity => "pallet"
+    _ => "none"
+  }
+}
+let (classNames, classCounts) = tally(rows |> map(o => sizeClass(o.qty)))
+check("size classes", (classNames, classCounts), (["single", "bulk"], [23, 6]))
+
+// ---------------------------------------------------------------------------
+// 8. Day by day: running total, moving average, periods
+// ---------------------------------------------------------------------------
+
+// The revenue of each day that has orders. Dictionary keys are strings.
+let revenueByDay: dictionary<number> = {}
+for o in rows {
+  let key = "{o.day}"
+  revenueByDay[key] = (revenueByDay[key] ?? 0) + revenue(o)
+}
+// No order is dated March 10: the key is absent and reads as `NaN`.
+check("no orders on March 10", isMissing(revenueByDay["{mar1 + 9}"]), true)
+
+let days = listFrom(mar1..(mar1 + 14))
+let daily = days |> map(d => revenueByDay["{d}"] ?? 0)
+// Python: the revenue of each day from March 1 to March 15
+check("daily revenue", daily[1..5], [
+  20947 / 100,
+  1001 / 2,
+  1999 / 20,
+  1621 / 4,
+  757 / 2,
+])
+check("daily revenue gap", daily[10], 0)
+
+let running = scan(daily, (a, b) => a + b)
+check("running total", running[[4, 9, 15]], [121517 / 100, 286709 / 100, total])
+// Days before the running total reaches half of the revenue.
+check("days to half", running |> takeWhile(_, x => x < total / 2) |> length, 11)
+
+// The largest change from one day to the next, and its day.
+let changes = differences(daily)
+check("largest jump", max(changes), 106277 / 50)
+check("day of largest jump", indexOf(changes, max(changes)) + 1, 15)
+
+// A three-day moving average (pandas `rolling(3).mean()` without the first two
+// empty cells).
+let ma3 = slidingWindow(daily, 3) |> map(mean)
+check("moving average", length(ma3), 13)
+check("moving average values", ma3[[1, 7, 13]], [
+  20248 / 75,
+  8479 / 25,
+  82849 / 75,
+])
+
+// The fortnight in three periods of five days.
+check("periods", chunk(daily, 3) |> map(sum), [
+  159367 / 100,
+  63671 / 50,
+  110422 / 25,
+])
+
+// Weekday names for the days: March 1, 2024 was a Friday, so the names run
+// from Friday and repeat.
+let weekdayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+let labels =
+  cycle(weekdayNames) |> drop(_, 4) |> take(_, length(days)) |> listFrom
+// 1970-01-01 was a Thursday: the day number gives the weekday too.
+check(
+  "weekday by arithmetic",
+  days |> map(d => weekdayNames[(d + 3) % 7 + 1]),
+  labels,
+)
+let bestDay = maxBy(zip(days, daily, labels), _[2])
+// Python: datetime.date(2024, 3, 15).strftime("%a")
+check(
+  "best day",
+  (bestDay[1] - mar1 + 1, bestDay[2], bestDay[3]),
+  (15, 2460, "Fri"),
+)
+check(
+  "weekend revenue",
+  zip(daily, labels)[_[2] in set("Sat", "Sun")] |> map(p => p[1]) |> sum,
+  1001 / 2 + 1999 / 20 + 13449 / 50 + 0,
+)
+
+// ---------------------------------------------------------------------------
+// 9. The sensor log
+// ---------------------------------------------------------------------------
+
+const OK = "0x00"
+const LOW_BATTERY = "0x01"
+const FAULT = "0x04"
+
+/// A reading: an absent temperature or humidity is `NaN`.
+function readNumber(cell: string) {
+  match trim(cell) {
+    "" | "-" | "NA" => NaN
+    s if endsWith(s, "%") => numberFrom(trimEnd(s, "%"))
+    s => numberFrom(s)
+  }
+}
+
+let sensorLines =
+  stringSplit(sensorCsv, "\n") |> dropWhile(_, l => startsWith(l, "#"))
+let sensorHeader = parseCsvLine(first(sensorLines))
+check("sensor header", sensorHeader, ["date", "temp_c", "humidity", "status"])
+// A comment line inside the log gives no reading.
+let readings = rest(sensorLines)
+  |> flatMap(_, line => {
+    if startsWith(line, "#") {
+      []
+    } else {
+      let f = parseCsvLine(line)
+      [
+        {
+          day: parseDate(f[1]),
+          temp: readNumber(f[2]),
+          humidity: readNumber(f[3]),
+          status: f[4],
+        }
+      ]
+    }
+  })
+check("sensor readings", length(readings), 17)
+
+// The logger reports nothing while it warms up: drop the leading readings with
+// no temperature.
+let log = readings |> dropWhile(_, r => isMissing(r.temp)) |> listFrom
+check("warm-up dropped", length(readings) - length(log), 2)
+check("log starts", first(log).day, mar1)
+
+// Fill a gap in the temperature with the mean of its two neighbors (pandas
+// `interpolate()`), and a gap in the humidity with the last value (`ffill()`).
+let temps = log["temp"] |> listFrom
+for i in 1..length(temps) {
+  if isMissing(temps[i]) { temps[i] = (temps[i - 1] + temps[i + 1]) / 2 }
+}
+let humidity = scan(log["humidity"], (prev, h) => h ?? prev)
+// Python: the same fills on the same log
+check("interpolated", temps[[3, 10]], [55 / 4, 75 / 4])
+check("forward filled", humidity[5], 47)
+check(
+  "temperature summary",
+  temps |> {low: min, high: max, mean},
+  {low: 25 / 2, high: 45 / 2, mean: 509 / 30},
+)
+check("mean humidity", mean(humidity), 727 / 15)
+
+// The status column: its changes, and the days of each condition.
+function statusText(code: string) -> string {
+  match code {
+    = OK => "ok"
+    = LOW_BATTERY => "low battery"
+    = FAULT => "sensor fault"
+    _ => "unknown"
+  }
+}
+let statuses = log["status"]
+check("status changes", dedup(statuses) |> map(statusText), [
+  "ok", "sensor fault", "ok", "sensor fault", "ok", "low battery", "ok",
+])
+check("fault days", countIf(statuses, s => s == FAULT), 2)
+
+// The longest warm spell: consecutive days at 18 °C or more.
+let spells = chunkBy(temps, t => t >= 18)
+check("longest warm spell", spells[_[1] >= 18] |> map(length) |> max, 7)
+check(
+  "temperature moving average",
+  slidingWindow(temps, 3) |> map(mean) |> last,
+  61 / 3,
+)
+
+// ---------------------------------------------------------------------------
+// 10. Join the two tables on the day
+// ---------------------------------------------------------------------------
+
+// Each reading with the revenue of its day (a left join; a day with no order
+// has a revenue of 0).
+let joined =
+  zip(log["day"], temps) |> map(((d, t)) => (t, revenueByDay["{d}"] ?? 0))
+check("joined rows", length(joined), 15)
+// Python: statistics.correlation(temps, daily revenue)
+checkNear(
+  "temperature and revenue",
+  correlation(joined) ~> N,
+  0.1951742650180466,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 11. The distribution of the order revenues
+// ---------------------------------------------------------------------------
+
+let revenues = rows |> map(revenue)
+// `quartiles` takes the medians of the two halves of the sorted data (Moore and
+// McCabe). Python: statistics.median of each half, the median left out.
+let (q1, q2, q3) = quartiles(revenues)
+check("quartiles", (q1, q2, q3), (13993 / 200, 299 / 2, 229))
+let iqr = interquartileRange(revenues)
+check("interquartile range", iqr, q3 - q1)
+let fences = (q1 - 3 / 2 * iqr, q3 + 3 / 2 * iqr)
+check("fences", fences, (-13487 / 80, 187021 / 400))
+let outliers = rows[o => revenue(o) < fences[1] or revenue(o) > fences[2]]
+check("outliers", outliers["id"], [1037])
+check(
+  "revenue without outliers",
+  total - (outliers |> map(revenue) |> sum),
+  482397 / 100,
+)
+
+// Population moments: Python sum((x - mu)^3) / n / m2^1.5, and m4 / m2^2.
+checkNear("skewness", skewness(revenues), 4.462365757635339, 1e-12)
+checkNear("kurtosis", kurtosis(revenues), 22.790804575938125, 1e-11)
+
+// Orders by revenue band. A bin holds its lower edge.
+let edges = [0, 50, 100, 250, 500, 1000, 5000]
+check("bin counts", binCounts(revenues, edges), [6, 3, 14, 5, 0, 1])
+check(
+  "histogram",
+  histogram(revenues, edges) |> map(((lo, n)) => lo),
+  most(edges),
+)
+check("largest band", maxBy(histogram(revenues, edges), _[2]), (100, 14))
+
+// ---------------------------------------------------------------------------
+// 12. The report
+// ---------------------------------------------------------------------------
+
+/// An amount with two decimals and a comma every three digits, rounded half
+/// away from zero (Python `Decimal.quantize(ROUND_HALF_UP)`).
+function money(x) -> string {
+  let cents = round(x * 100)
+  let whole =
+    stringReplace("{floor(cents / 100)}", regExp(#"\B(?=(\d{3})+(?!\d))"#), ",")
+  "{whole}.{padStart("{cents % 100}", 2, "0")}"
+}
+
+/// A fraction as a percentage with one decimal.
+function percent(x) -> string {
+  let tenths = round(x * 1000)
+  "{floor(tenths / 10)}.{tenths % 10}%"
+}
+
+check(
+  "money",
+  [money(7283.97), money(4989 / 40), money(1234567.005), money(0.5)],
+  ["7,283.97", "124.73", "1,234,567.01", "0.50"],
+)
+check("percent", percent(157167 / 728397), "21.6%")
+
+/// A line of a table: the first cell on the left of its column, the others on
+/// the right.
+function tableLine(cells: list<string>, widths: list<integer>) -> string {
+  let others = map((c, w) => padStart(c, w), rest(cells), rest(widths))
+  stringJoin([padEnd(first(cells), first(widths)), ...others])
+}
+
+let widths = [8, 7, 6, 10, 7, 9, 9]
+let rule = stringRepeat("-", sum(widths))
+let regionLines = regions
+  |> map(g => {
+    let revs = byRegion[g] |> map(revenue)
+    tableLine(
+      [
+        g,
+        "{length(revs)}",
+        "{byRegion[g]["qty"] |> sum}",
+        money(sum(revs)),
+        percent(sum(revs) / total),
+        money(mean(revs)),
+        money(median(revs)),
+      ],
+      widths,
+    )
+  })
+let totalLine = tableLine(
+  [
+    "Total",
+    "{length(rows)}",
+    "{rows["qty"] |> sum}",
+    money(total),
+    percent(1),
+    money(total / length(rows)),
+    money(median(revenues)),
+  ],
+  widths,
+)
+let report = stringJoin(
+  [
+    tableLine(
+      ["Region", "Orders", "Units", "Revenue", "Share", "Mean", "Median"],
+      widths,
+    ),
+    rule,
+    ...regionLines,
+    rule,
+    totalLine,
+  ],
+  "\n",
+)
+
+// Python: the same table with str.ljust, str.rjust and format(",.2f")
+const expectedReport = """
+  Region   Orders Units   Revenue  Share     Mean   Median
+  --------------------------------------------------------
+  East          9    88  1,571.67  21.6%   174.63   149.50
+  North         8    29  3,499.15  48.0%   437.39   124.73
+  South         6    19    898.65  12.3%   149.78   134.72
+  West          6    47  1,314.50  18.0%   219.08   225.50
+  --------------------------------------------------------
+  Total        29   183  7,283.97 100.0%   251.17   149.50
+  """
+check("region report", report, expectedReport)
+
+// The customers, with a long name cut to the column and an ellipsis. The
+// width counts characters, so `ø` and `Ł` take one column each.
+function fit(name: string, width: integer) -> string {
+  let cs = graphemeClusters(name)
+  if length(cs) <= width {
+    padEnd(name, width)
+  } else {
+    "{stringJoin(take(cs, width - 1))}…"
+  }
+}
+let customerReport = ranking
+  |> map(c => "{fit(c.name, 14)}{padStart(money(c.revenue), 10)}")
+  |> stringJoin(_, "\n")
+const expectedCustomers = """
+  Acme Corp       2,460.00
+  Bob Chen          910.50
+  Zoë Müller        792.92
+  Alice Martin      707.45
+  Łukasz Nowak      523.00
+  John Smith        498.44
+  Grace Hopper      404.00
+  Søren Kierkeg…    400.21
+  José Álvarez      331.70
+  Kate O'Brien      255.75
+  """
+check("customer report", customerReport, expectedCustomers)
+
+// The rejected rows, for the person who sent the file.
+let rejectReport = rejects
+  |> map(r => "line {padStart("{r.line}", 2)}  {r.id}  {r.reason}")
+  |> stringJoin(_, "\n")
+check(
+  "reject report first line",
+  stringSplit(rejectReport, "\n")[1],
+  "line  7  1006  missing qty",
+)
+check(
+  "reject report last line",
+  stringSplit(rejectReport, "\n") |> last,
+  "line 40  1036  unknown product: Gadget, refurbished",
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "110 passed, 0 failed"

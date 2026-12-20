@@ -1,0 +1,123 @@
+// Vectors and rotations
+//
+// The helpers that a kinematics course needs and that the library does not
+// have: the 2D cross product and perpendicular, a safe normalization, the
+// angle between two vectors, angle wrapping, the elementary rotations, the
+// rotation about an axis (Rodrigues' formula), Euler angles (Z-Y-X, the
+// yaw-pitch-roll convention of aerospace and of ROS), and the axis and the
+// angle of a rotation matrix.
+//
+// Vectors are lists of reals; rotation matrices are lists of rows.
+
+// A norm under this tolerance is a zero vector. The main program has its own
+// `eps`, with another value: each file reads its own.
+const eps = 1e-12
+
+/// The z component of the cross product of two vectors of the plane.
+export function cross2(u: list<real>, v: list<real>) -> real {
+  u[1] * v[2] - u[2] * v[1]
+}
+
+/// The vector of the plane turned by +90 degrees.
+function perp(v: list<real>) -> list<real> { [-v[2], v[1]] }
+
+/// The unit vector of the direction of v, or v itself when it is a zero
+/// vector (its norm is under `eps`).
+export function normalize(v: list<real>) -> list<real> {
+  let n = norm(v)
+  if n < eps { v } else { v / n }
+}
+
+/// The angle between two vectors, in [0, pi]. `atan2(|u x v|, u . v)` is
+/// accurate also for nearly parallel vectors, where `arccos` loses digits.
+/// This `angle` hides the library's `angle` (an opaque angle mark) in the
+/// programs that import it.
+export function angle(u: list<real>, v: list<real>) -> real {
+  if length(u) == 2 {
+    arctan2(abs(cross2(u, v)), dot(u, v))
+  } else {
+    arctan2(norm(cross(u, v)), dot(u, v))
+  }
+}
+
+/// The angle t brought into (-pi, pi].
+export function wrapAngle(t: real) -> real {
+  let w = t - 2 * Pi * floor((t + Pi) / (2 * Pi))
+  if w <= -Pi { w + 2 * Pi } else { w }
+}
+
+/// The signed shortest turn from angle a to angle b.
+export function angleDiff(a: real, b: real) -> real { wrapAngle(b - a) }
+
+// ---------------------------------------------------------------------------
+// Rotation matrices
+// ---------------------------------------------------------------------------
+
+/// The rotation of the plane by t.
+function rot2(t: real) -> matrix<real^(2x2)> {
+  [[cos(t), -sin(t)], [sin(t), cos(t)]]
+}
+
+function rotX(t: real) -> matrix<real^(3x3)> {
+  [[1, 0, 0], [0, cos(t), -sin(t)], [0, sin(t), cos(t)]]
+}
+
+function rotY(t: real) -> matrix<real^(3x3)> {
+  [[cos(t), 0, sin(t)], [0, 1, 0], [-sin(t), 0, cos(t)]]
+}
+
+function rotZ(t: real) -> matrix<real^(3x3)> {
+  [[cos(t), -sin(t), 0], [sin(t), cos(t), 0], [0, 0, 1]]
+}
+
+/// The skew-symmetric matrix [v]x, such that [v]x w = v x w.
+function skew(v: list<real>) -> matrix<real^(3x3)> {
+  [[0, -v[3], v[2]], [v[3], 0, -v[1]], [-v[2], v[1], 0]]
+}
+
+/// The rotation by t about the axis k (Rodrigues' formula):
+/// R = I + sin(t) K + (1 - cos(t)) K^2, with K = [k]x and k a unit vector.
+export function rotAxis(axis: list<real>, t: real) -> matrix<real^(3x3)> {
+  let K = skew(normalize(axis))
+  identityMatrix(3) + sin(t) * K + (1 - cos(t)) * (K * K)
+}
+
+/// Yaw, pitch and roll (intrinsic Z-Y'-X''): R = Rz(yaw) Ry(pitch) Rx(roll).
+function eulerZYX(yaw: real, pitch: real, roll: real) -> matrix<real^(3x3)> {
+  rotZ(yaw) * rotY(pitch) * rotX(roll)
+}
+
+/// Yaw, pitch and roll of a rotation matrix, for a pitch in (-pi/2, pi/2).
+function eulerFromMatrix(R: matrix<real^(3x3)>) -> list<real> {
+  [
+    arctan2(R[2][1], R[1][1]),
+    -arcsin(clampUnit(R[3][1])),
+    arctan2(R[3][2], R[3][3]),
+  ]
+}
+
+// Rounding can put the cosine of an angle just outside [-1, 1].
+function clampUnit(x: real) -> real { max(-1, min(1, x)) }
+
+/// The angle of a rotation matrix, in [0, pi]: cos(t) = (trace R - 1) / 2.
+export function rotationAngle(R: matrix<real^(3x3)>) -> real {
+  arccos(clampUnit((trace(R) - 1) / 2))
+}
+
+/// The unit axis of a rotation matrix whose angle is not 0 or pi.
+function rotationAxis(R: matrix<real^(3x3)>) -> list<real> {
+  normalize([R[3][2] - R[2][3], R[1][3] - R[3][1], R[2][1] - R[1][2]])
+}
+
+/// Whether R is a rotation: R^T R = I and det R = 1, within tol.
+export function isRotation(R: matrix, tol: real = 1e-9) -> boolean {
+  let n = length(R)
+  norm(transpose(R) * R - identityMatrix(n)) < tol and abs(det(R) - 1) < tol
+}
+
+// workaround (CE-3742): these functions are exported here, in a list, and not
+// with `export function`: when such a definition does not fit on one line,
+// or its body is a list, `epsil fix` writes the body on the line of the
+// signature, with no space after the `{` and no indentation.
+export perp, rot2, rotX, rotY, rotZ, skew
+export eulerZYX, eulerFromMatrix, rotationAxis

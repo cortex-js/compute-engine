@@ -695,9 +695,11 @@ std::floor(2.5) + floor
 ```
 
 The `::` must follow the module name with no space, as the `.` of a field
-follows its base. `std` is the only module name; any other name before `::`
-is the error `unknown-module`. A qualified name does not nest (`std::a::b`
-is an error). See [Naming Conventions](/epsil/naming/) for the rules of
+follows its base. A module name is `std`, or a namespace that the program
+imports with `import "./file.epsil" as name` (see
+[Importing a file module as a namespace](/epsil/modules/#importing-a-file-module-as-a-namespace));
+any other name before `::` is the error `unknown-module`. A qualified name
+does not nest (`std::a::b` is an error). See [Naming Conventions](/epsil/naming/) for the rules of
 shadowing.
 
 ## Spread: `...` {#spread}

@@ -2012,9 +2012,9 @@ call form (`Break()`, `Continue()`), like the loop they belong to.
 
 ## `return`
 
-`return` is **not implemented**: Epsil's expression-oriented style (an `if` is
-a value, a block's value is its last expression) doesn't need an explicit
-`return` yet. It is listed among the words the language reserves the right to
-claim later, but nothing claims it today — so `return` is an ordinary
-identifier and carries no control-flow meaning at all, rather than producing a
-diagnostic. Prefer not to use it as a name.
+Epsil has no `return`: an `if` is a value, and a function gives the value of
+its last expression. `return x` is the diagnostic
+[`other-language-syntax`](/epsil/errors/#other-language-syntax). When the
+`return` ends the body of a function, the fixit removes it. An early `return`
+in a nested block has no local rewrite: restructure with `if … else`, whose
+branches are values.
