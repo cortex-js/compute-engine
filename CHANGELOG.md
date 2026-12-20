@@ -9,6 +9,17 @@
   later `const x = [1, 2]` lets a list variable accept `g()`. With a subsequent
   `let x = 5`, the same call returns `5`.
 
+- **The `bigint` compile mode compiles the searches of a list of integers,
+  and its helpers cost less.** `Unique`, `Contains`, `IndexOf`, `Element`,
+  `StartsWith`, `EndsWith` and `ContainsSequence` declined in the mode and now
+  give the values of `evaluate()`. `Power` no longer converts its base to
+  decimal text to test the size limit of 1,000,000 digits where a bound of the
+  digit count decides, and `2^k` is a shift; the limit and the powers it
+  refuses are unchanged. `Min`, `Max`, `GCD` and `LCM` make no array at each
+  call, and a list read makes no `bigint` of the length. For 1,000,000 calls
+  of the helper: `k^3` 97 ms to 77 ms, `2^(k mod 60)` 62 ms to 36 ms, `LCM`
+  63 ms to 42 ms, `Max` 21 ms to 17 ms, a list read 30 ms to 26 ms.
+
 ## 0.229.1 _2026-12-19_
 
 ### New Features

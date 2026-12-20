@@ -92,6 +92,10 @@ const MAX_EXACT_DIGITS = 1_000_000;
 /** log10 of the golden ratio: `F(n)` has about `n · log10(φ)` digits. */
 const LOG10_PHI = Math.log10((1 + Math.sqrt(5)) / 2);
 
+/** The largest exponent of `bpow` for which a base of at most 19 decimal
+ * digits (a 64-bit integer) is within `MAX_EXACT_DIGITS`. */
+const MAX_EXPONENT_OF_64_BITS = BigInt(Math.floor(MAX_EXACT_DIGITS / 19));
+
 function sizeLimitError(operation: string, digits: number): RangeError {
   return new RangeError(
     `${operation}: the result has about ${Number.isFinite(digits) ? Math.round(digits) : 'infinitely many'} decimal digits, more than the limit of ${MAX_EXACT_DIGITS} of the bigint mode`
@@ -169,10 +173,23 @@ export function bpow(a: bigint, e: bigint): bigint {
   // that the interpreter leaves unevaluated: `9^1000001` has 954,244
   // digits, but the estimate is 1,000,001. An estimate of `Infinity` or
   // `NaN` also throws.
-  const digits = integerDigitCount(a) * Number(e);
-  if (!(digits <= MAX_EXACT_DIGITS))
-    throw sizeLimitError(`Power(${String(a)}, ${String(e)})`, digits);
-  return a ** e;
+  //
+  // The count of digits converts `a` to decimal text, which costs more than
+  // the power of a small exponent. Two bounds of the count give the same
+  // decision without the text: a 64-bit `a` has at most 19 digits, and an
+  // `a` of `b` bits at most `⌊b · log10(2)⌋ + 1` (one more is added for the
+  // rounding of the product). The text is made only where a bound does not
+  // decide.
+  if (!(e <= MAX_EXPONENT_OF_64_BITS && BigInt.asIntN(64, a) === a)) {
+    const exponent = Number(e);
+    const bound = Math.floor(bitLength(a) * Math.LOG10E * Math.LN2) + 2;
+    if (!(bound * exponent <= MAX_EXACT_DIGITS)) {
+      const digits = integerDigitCount(a) * exponent;
+      if (!(digits <= MAX_EXACT_DIGITS))
+        throw sizeLimitError(`Power(${String(a)}, ${String(e)})`, digits);
+    }
+  }
+  return a === 2n ? 1n << e : a ** e;
 }
 
 // ---------------------------------------------------------------------------
@@ -273,43 +290,36 @@ export function bsign(a: bigint): bigint {
   return a > 0n ? 1n : a < 0n ? -1n : 0n;
 }
 
-export function bmin(...xs: bigint[]): bigint {
-  let m = xs[0];
-  for (const x of xs) if (x < m) m = x;
-  return m;
+// The code of the mode calls `bmin`, `bmax`, `bgcd` and `blcm` with two
+// operands (`Min(a, b, c)` is two calls), in the body of a loop: they take
+// no rest parameter, which would make an array at each call.
+
+export function bmin(a: bigint, b: bigint): bigint {
+  return b < a ? b : a;
 }
 
-export function bmax(...xs: bigint[]): bigint {
-  let m = xs[0];
-  for (const x of xs) if (x > m) m = x;
-  return m;
-}
-
-function gcd2(a: bigint, b: bigint): bigint {
-  a = abs(a);
-  b = abs(b);
-  while (b !== 0n) [a, b] = [b, a % b];
-  return a;
+export function bmax(a: bigint, b: bigint): bigint {
+  return b > a ? b : a;
 }
 
 /** The greatest common divisor of the operands, non-negative:
  * `GCD(0, 0) = 0`, `GCD(0, 5) = 5`, `GCD(−4, 6) = 2`. */
-export function bgcd(...xs: bigint[]): bigint {
-  let g = 0n;
-  for (const x of xs) g = gcd2(g, x);
-  return g;
+export function bgcd(a: bigint, b: bigint): bigint {
+  a = abs(a);
+  b = abs(b);
+  while (b !== 0n) {
+    const r = a % b;
+    a = b;
+    b = r;
+  }
+  return a;
 }
 
 /** The least common multiple of the operands, non-negative:
  * `LCM(0, 5) = 0`, `LCM(−4, 6) = 12`. */
-export function blcm(...xs: bigint[]): bigint {
-  if (xs.length === 0) return 1n;
-  let l = abs(xs[0]);
-  for (const x of xs.slice(1)) {
-    if (l === 0n || x === 0n) return 0n;
-    l = (l / gcd2(l, x)) * abs(x);
-  }
-  return l;
+export function blcm(a: bigint, b: bigint): bigint {
+  if (a === 0n || b === 0n) return 0n;
+  return (abs(a) / bgcd(a, b)) * abs(b);
 }
 
 // ---------------------------------------------------------------------------
@@ -410,9 +420,12 @@ export function bfibonacci(n: bigint): bigint {
  * mode gives for the absence marker of the interpreter.
  */
 export function bindex(i: bigint, length: number): number {
-  const len = BigInt(length);
-  if (i === 0n || i > len || i < -len) throw new NonFiniteValue(NaN);
-  return i > 0n ? Number(i) - 1 : length + Number(i);
+  // The nearest double of `i`: exact up to 2^53 in absolute value, and
+  // beyond that at least 2^53, which is more than any length. It is 0 for
+  // `0n` only. The length is not converted to a `bigint` at each read.
+  const k = Number(i);
+  if (k === 0 || k > length || k < -length) throw new NonFiniteValue(NaN);
+  return k > 0 ? k - 1 : length + k;
 }
 
 /** `At(list, i)`, `First(list)` (`i = 1`), `Last(list)` (`i = −1`). */

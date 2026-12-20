@@ -4268,8 +4268,10 @@ the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `Xor`,
 `Equivalent`, `Nand`, `Nor`, `Implies`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
-`Reduce`, `Differences`, `ReplaceAt`, `Loop` and user functions with integer parameters
-compile. A loop counts with a `bigint` index, so `Sum(Mod(k, 7), k = 1..n)`
+`Reduce`, `Differences`, `ReplaceAt`, `Unique`, `Contains`, `IndexOf`,
+`Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Loop` and user
+functions with integer parameters compile. A loop counts with a
+`bigint` index, so `Sum(Mod(k, 7), k = 1..n)`
 is exact at any `n`. `Floor`, `Ceil`, `Round` and `Truncate` of a product
 of integers and rational constants compile to an exact division of integers:
 `Floor(n/2)`, `Ceil((n + 1)/3)`, `Round(3n/4)` (with the default

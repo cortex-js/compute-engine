@@ -1425,6 +1425,9 @@ functions of integers (below), `FromDigits` (`bfromDigits`), the comparisons,
 `And`, `Or`, `Not` (and the connectives made of them), `If`, `Which`, `Block`,
 `Sum` and `Product` with integer bounds, `List`, `Range`, `Length`, `At`
 (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt` (`bwix`),
+`Unique`, `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith` and
+`ContainsSequence` (their equality has no test of a NaN element: no value of
+the mode is NaN, and `isnan` has no spelling there),
 `Loop`, user functions with integer parameters (declared, as
 `(integer) -> integer`), and a root function literal with integer parameters. A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);

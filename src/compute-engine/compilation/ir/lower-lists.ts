@@ -3019,15 +3019,20 @@ export function listLowering(
   };
 
   /** `x` and `y` are the same double: equal, or both NaN (`isSame()` of
-   *  the interpreter, for values that it holds as doubles). */
+   *  the interpreter, for values that it holds as doubles). No value of the
+   *  `bigint` mode is NaN (an absent value throws there), and the mode has
+   *  no spelling of `isnan`, so that the discharges decline: the test is
+   *  the equality alone. */
   const same = (e: Fn, x: V, y: V): V =>
-    cx.apply(e, 'Or', [
-      cx.apply(e, 'Equal', [x, y]),
-      cx.apply(e, 'And', [
-        cx.apply(e, op('isnan'), [x]),
-        cx.apply(e, op('isnan'), [y]),
-      ]),
-    ]);
+    cx.bigint
+      ? cx.apply(e, 'Equal', [x, y])
+      : cx.apply(e, 'Or', [
+          cx.apply(e, 'Equal', [x, y]),
+          cx.apply(e, 'And', [
+            cx.apply(e, op('isnan'), [x]),
+            cx.apply(e, op('isnan'), [y]),
+          ]),
+        ]);
 
   /** The binding of `name` in the frames, the innermost first. */
   const bindingOf = (name: string): Binding | undefined => {
@@ -5785,7 +5790,8 @@ export function listLowering(
             cx.apply(e, 'Subtract', [k, integer(1)]),
             (j) => {
               const y = s.at(j);
-              if (text) return cx.apply(e, 'Equal', [y, x]);
+              // As `same()`: no value of the `bigint` mode is NaN.
+              if (text || cx.bigint) return cx.apply(e, 'Equal', [y, x]);
               return cx.apply(e, or, [
                 cx.apply(e, 'Equal', [y, x]),
                 cx.apply(e, 'And', [
