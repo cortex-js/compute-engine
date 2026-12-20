@@ -2757,6 +2757,23 @@ function lowerOnce(
           return lists.listSource(l).at(offset);
         }
       }
+      // The bigint mode: a row of a list of lists of integers is `at`,
+      // whose index out of range is the pole `NaN` (README, "The `bigint`
+      // mode"), where the read is sure to run: the row is the whole
+      // program, so the result reads it, or `atCall()` lowers the read of
+      // one element of it (`elementRows`). Elsewhere a reader of the row
+      // that reads no element of it (`Length`, `IsMissing`) would let `dce`
+      // remove the read, and give the value of a present row: the row
+      // declines, as above.
+      if (
+        bigint &&
+        t.lane === 'integer' &&
+        !tuples.has(l) &&
+        (wholeProgram(e) || elementRows.has(e))
+      ) {
+        unprovedRows.add(e);
+        return apply(e, 'At', [l, i]);
+      }
       const reals = points && isSubLane(t.lane, 'real');
       const booleans = flat && t.lane === 'boolean';
       if (
@@ -2793,6 +2810,38 @@ function lowerOnce(
         : apply(e, ofOp('text.elem'), [l, b.constant(j, 'integer')]);
     }
     return apply(e, 'At', [l, i]);
+  };
+
+  /** The bigint mode: the rows `At(m, i)` whose element `atCall()` is
+   *  lowering (`At(At(m, i), j)`), and the rows that `at()` read at an
+   *  index not proved in range, which `value()` does not keep for an equal
+   *  node. */
+  const elementRows = new Set<Expression>();
+  const unprovedRows = new Set<Expression>();
+
+  /** The bigint mode: the element `At(m, i, j)` at the row `ix` and the
+   *  column `jx` of the matrix of integers `mx`, as `At(At(m, i), j)` at
+   *  any two integer indices, of the interpreter's value, also where `i`
+   *  is not proved in range: the row read is `at` (`_SYS.bat`), whose
+   *  index out of range is the pole `NaN`, and the element read reads the
+   *  row, so `dce` keeps the row read (README, "Matrices"). `undefined`
+   *  for other operands, which the caller declines. */
+  const matrixElement = (
+    e: Fn,
+    mx: Expression,
+    ix: Expression,
+    jx: Expression
+  ): V | undefined => {
+    if ([ix, jx].some((x) => isFunction(x, '_IndexSpan'))) return undefined;
+    const m = value(mx)!;
+    const { shape, lane } = type(m);
+    if (shape.length !== 2 || lane !== 'integer' || tuples.has(m))
+      return undefined;
+    const [i, j] = [value(ix)!, value(jx)!];
+    const index = (v: V) =>
+      type(v).shape.length === 0 && type(v).lane === 'integer';
+    if (!index(i) || !index(j)) return undefined;
+    return at(e, apply(e, 'At', [m, i]), j);
   };
 
   /** The `List` and `Tuple` nodes of the value of a free name that the
@@ -3154,7 +3203,15 @@ function lowerOnce(
       );
     if (lane === 'string' && !options.javascript)
       decline(e, 'a string: text compiles on javascript only');
-    if (shared && v !== undefined && b.effects === effects) {
+    // A row read at an index not proved in range (`unprovedRows`) is
+    // admitted for the reader that `at()` saw, and is not the value of an
+    // equal node under another reader.
+    if (
+      shared &&
+      v !== undefined &&
+      b.effects === effects &&
+      !unprovedRows.has(e)
+    ) {
       const nodes = testNodes(e);
       const tests = nodes.map((x) => typeTests.get(x));
       const sumsOf = nodes.map((x) => sumTests.get(x));
@@ -5417,6 +5474,40 @@ function lowerOnce(
         const index = (v: V) =>
           type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
         if (index(i) && index(j)) return cellAt(g, lane, i, j);
+      }
+    }
+    // The bigint mode, which holds no value of the lane `rows`: the element
+    // `At(m, i, j)` of a matrix of integers.
+    if (bigint && e.nops === 3) {
+      const v = matrixElement(e, e.ops[0], e.ops[1], e.ops[2]);
+      if (v !== undefined) return v;
+    }
+    // The same mode, the element `At(At(m, i), j)`: the row `At(m, i)` is
+    // lowered as any other operand (its own compile handler, a proof that
+    // `i` is in range), and `at()` may read it at an index not proved in
+    // range. Where it did, the value must be one element of the row, which
+    // reads the row: a part of it of a stated length (`At(At(m, i),
+    // [1, 2])`) would leave the row read to `dce` under `Length`.
+    const row = e.ops[0];
+    if (
+      bigint &&
+      e.nops === 2 &&
+      isFunction(row, 'At') &&
+      row.nops === 2 &&
+      !elementRows.has(row)
+    ) {
+      elementRows.add(row);
+      unprovedRows.delete(row);
+      try {
+        const v = atCall(e);
+        if (unprovedRows.has(row) && type(v).shape.length !== 0)
+          decline(
+            e,
+            'a part, other than one element, of a row at an index that can be out of range'
+          );
+        return v;
+      } finally {
+        elementRows.delete(row);
       }
     }
     if (e.nops !== 2) decline(e, '`At` with an index for each level');

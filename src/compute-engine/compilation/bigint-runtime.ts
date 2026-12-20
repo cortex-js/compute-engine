@@ -63,6 +63,7 @@ import { modularInverse } from '../numerics/numeric-bigint.js';
 import { bigPrimeFactors, isPrimeBigint } from '../numerics/primes.js';
 import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 import { numberToString } from '../numerics/strings.js';
+import { MAX_MATRIX_POWER_EXPONENT } from '../numerics/value-scaled-caps.js';
 import { TEXT_HELPERS } from './text-runtime.js';
 
 /**
@@ -511,6 +512,114 @@ export function brangeCount(lo: bigint, hi: bigint, step: bigint): bigint {
 }
 
 // ---------------------------------------------------------------------------
+// Matrices
+// ---------------------------------------------------------------------------
+
+/**
+ * `Determinant` of the square matrix of the order `order` whose entries,
+ * row by row, are `cells`: the fraction-free elimination of Bareiss, in
+ * which each division is exact, so that every intermediate value is an
+ * integer (a minor of the matrix). A zero pivot is exchanged with the first
+ * row below it whose entry in that column is not zero, which changes the
+ * sign; a column with no such entry makes the matrix singular, 0. The
+ * order 0 gives 1, the empty product.
+ */
+export function bdet(cells: ReadonlyArray<bigint>, order: bigint): bigint {
+  const n = Number(order);
+  const a = Array.from({ length: n }, (_, i) => cells.slice(i * n, i * n + n));
+  let sign = 1n;
+  let previous = 1n;
+  for (let k = 0; k < n - 1; k++) {
+    if (a[k][k] === 0n) {
+      let p = k + 1;
+      while (p < n && a[p][k] === 0n) p++;
+      if (p === n) return 0n;
+      [a[k], a[p]] = [a[p], a[k]];
+      sign = -sign;
+    }
+    const pivot = a[k][k];
+    for (let i = k + 1; i < n; i++) {
+      const row = a[i];
+      for (let j = k + 1; j < n; j++)
+        row[j] = (row[j] * pivot - row[k] * a[k][j]) / previous;
+    }
+    previous = pivot;
+  }
+  return n === 0 ? 1n : sign * a[n - 1][n - 1];
+}
+
+/** The product of the square matrices `a` and `b`, each entry the sum of
+ *  the products in the order of the inner index. */
+function squareProduct(
+  a: ReadonlyArray<ReadonlyArray<bigint>>,
+  b: ReadonlyArray<ReadonlyArray<bigint>>
+): bigint[][] {
+  const n = a.length;
+  return a.map((row) =>
+    Array.from({ length: n }, (_, j) => {
+      let s = 0n;
+      for (let k = 0; k < n; k++) s += row[k] * b[k][j];
+      return s;
+    })
+  );
+}
+
+/**
+ * `MatrixPower(m, p)` of the square matrix `m` by an integer `p ≥ 0`, as
+ * the interpreter computes it: the identity for 0, else the power by
+ * squaring, with exact products. A matrix that is not square throws a
+ * `RangeError`, the interpreter's `expected-square-matrix`. An exponent past
+ * `MAX_MATRIX_POWER_EXPONENT`, where the interpreter keeps the power
+ * unevaluated, is the pole `NaN`. A negative exponent throws a `RangeError`:
+ * the interpreter's value is the inverse of the power, whose entries are
+ * rationals unless the determinant is `±1`, and the mode computes no
+ * inverse. A power with an entry above `MAX_EXACT_DIGITS` decimal digits
+ * (also one of the squares that the computation makes) throws a
+ * `RangeError`.
+ */
+export function bmatrixPower(
+  m: ReadonlyArray<ReadonlyArray<bigint>>,
+  p: bigint
+): bigint[][] {
+  const n = m.length;
+  const name = `MatrixPower(m, ${String(p)}) of a matrix of order ${n}`;
+  if (m.some((row) => row.length !== n))
+    throw new RangeError(
+      `expected-square-matrix: a matrix of ${n} rows and ${m[0].length} columns`
+    );
+  const cap = BigInt(MAX_MATRIX_POWER_EXPONENT);
+  if (p > cap || p < -cap) throw new NonFiniteValue(NaN);
+  if (p < 0n)
+    throw new RangeError(
+      `${name}: a negative exponent gives the inverse of a power, which the bigint mode does not compute`
+    );
+  const checked = (x: bigint[][]): bigint[][] => {
+    let bits = 0;
+    for (const row of x)
+      for (const c of row) bits = Math.max(bits, bitLength(c));
+    const digits = bits * Math.LOG10E * Math.LN2;
+    if (!(digits <= MAX_EXACT_DIGITS)) throw sizeLimitError(name, digits);
+    return x;
+  };
+  let result: bigint[][] | undefined;
+  let base: ReadonlyArray<ReadonlyArray<bigint>> = m;
+  for (let e = p; e > 0n; e >>= 1n) {
+    if ((e & 1n) === 1n)
+      result =
+        result === undefined
+          ? base.map((row) => row.slice())
+          : checked(squareProduct(result, base));
+    if (e > 1n) base = checked(squareProduct(base, base));
+  }
+  return (
+    result ??
+    Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => (i === j ? 1n : 0n))
+    )
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Predicates
 // ---------------------------------------------------------------------------
 
@@ -743,6 +852,8 @@ export const BIGINT_HELPERS = {
   bordering,
   bwix,
   brangeCount,
+  bdet,
+  bmatrixPower,
 };
 
 /**
@@ -801,4 +912,6 @@ export const HELPER_FAILURES: Readonly<
   bordering: false,
   bwix: true,
   brangeCount: false,
+  bdet: false,
+  bmatrixPower: true,
 };

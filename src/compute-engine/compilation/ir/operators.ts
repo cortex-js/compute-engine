@@ -871,6 +871,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['list', I], 'real-element', 'mdet']], list),
   row(undefined,      1,          [[['list'], R, 'minverse']],   list),
   row(undefined,      2,          [[['list', I], R, 'mpower']],  list),
+  // The same two of the bigint mode (README, "The `bigint` mode"), exact on
+  // a matrix of integers: the determinant of the entries row by row and the
+  // order, and the power by an integer, which fails at a negative exponent
+  // and past the size limit of the mode.
+  row(undefined,      2,          [[['list', I], 'element', 'matdet.int']], list),
+  row(undefined,      2,          [[['list', I], I, 'matpow.int']], list),
   row(undefined,      2,          [[['list', R], R, 'mrowreduce']], list),
   // A dimension error is observable even when only the result shape is used.
   row(undefined,      1,          [[[I], I, 'transform.nonempty']], { ...list, effect: 'effectful' }),

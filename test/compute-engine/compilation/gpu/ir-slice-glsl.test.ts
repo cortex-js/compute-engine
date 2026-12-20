@@ -172,6 +172,8 @@ describe('IR slice: GLSL text', () => {
       'absent.int',
       'text.numfrom.int',
       'text.numfromb.int',
+      'matdet.int',
+      'matpow.int',
     ]);
     // The read of a tuple cell of an array as one texel of four channels,
     // and of a colour cell (CE-1952).

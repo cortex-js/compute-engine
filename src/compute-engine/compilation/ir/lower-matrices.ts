@@ -6,7 +6,9 @@
  * operators that read whole rows and columns in a data-dependent order
  * (`Determinant`, `Inverse`, `MatrixPower`, `RowReduce`, the
  * decompositions) are the kernels of the runtime (`matrix-runtime.ts`),
- * JavaScript only; the others are builds of reads of the elements. The
+ * JavaScript only (the bigint mode has exact kernels of its own for
+ * `Determinant` and `MatrixPower`, `bigint-runtime.ts`); the others are
+ * builds of reads of the elements. The
  * constructors of a constant list or matrix (`IdentityMatrix`, `Zeros`) are
  * builds of one value.
  */
@@ -134,6 +136,15 @@ export function matrixLowering(
     return v;
   };
 
+  /** The length `n`, in the bigint mode a number where it is a constant: a
+   *  build of a constant length (`IdentityMatrix(4)`, `Ones(4, 4)` and an
+   *  operation on their elements) has a value as its length. JavaScript
+   *  reads such a matrix as one of a size known at run time (`kernel()`);
+   *  the mode, which has no such reader, reads it as a matrix of a stated
+   *  size. */
+  const stated = (n: Length): Length =>
+    typeof n === 'number' || !cx.bigint ? n : (cx.constant(n.v) ?? n);
+
   /** The order of the square matrix `m`: both lengths stated and equal.
    *  The interpreter's value of a matrix that is not square is the error
    *  `expected-square-matrix`, and a number of rows known at run time only
@@ -142,7 +153,7 @@ export function matrixLowering(
     const shape = type(m).shape;
     if (shape.length !== 2)
       decline(e, `\`${e.operator}\` of a value that is not a matrix`);
-    const [r, c] = shape;
+    const [r, c] = shape.map(stated);
     if (typeof r !== 'number' || typeof c !== 'number')
       decline(
         e,
@@ -154,7 +165,7 @@ export function matrixLowering(
 
   /** The elements of the matrix `m`, row by row. */
   const flatten = (e: Fn, m: V): V => {
-    const [r, c] = type(m).shape;
+    const [r, c] = type(m).shape.map(stated);
     if (typeof c !== 'number') decline(e, 'a list of lists of run-time length');
     const n =
       typeof r === 'number'
@@ -191,6 +202,12 @@ export function matrixLowering(
    *  read doubles or that the bigint mode does not spell. `agree()` itself
    *  also compares two lengths in the bigint mode (`lists.agreements`). */
   const checks = cx.runtimeLengths && !cx.interval && !cx.bigint;
+
+  /** JavaScript, the bigint mode included: the builds of the constructors
+   *  of a constant matrix (`constantMatrix()`), whose elements are the
+   *  integers 0 and 1 or a value of the program, and whose extent the
+   *  mode compares as a `bigint` (`rows.extent`). */
+  const constructors = checks || cx.bigint;
 
   /** The initial value 0 of the sums of an operator that reads two
    *  lengths `x` and `y` that must be equal: the inner lengths of
@@ -364,7 +381,7 @@ export function matrixLowering(
    *  interpreter, so the code throws (`rows.extent`). */
   const constantMatrix = (e: Fn): V => {
     const h = e.operator;
-    if (!checks) decline(e, `\`${h}\` compiles only on JavaScript`);
+    if (!constructors) decline(e, `\`${h}\` compiles only on JavaScript`);
     const value =
       h === 'Fill'
         ? cx.value(e.ops[0])!
@@ -522,6 +539,13 @@ export function matrixLowering(
       decline(
         e,
         '`MatrixPower` by an exponent past the cap of the interpreter'
+      );
+    // The bigint mode computes no inverse (`bmatrixPower()`, which throws
+    // at a negative exponent known at run time only).
+    if (cx.bigint && isNumber(x) && x.re < 0)
+      decline(
+        e,
+        '`MatrixPower` by a negative exponent: the inverse of a power, whose entries are rationals unless the determinant is ±1'
       );
     const p = cx.scalar(e.ops[1]);
     if (type(p).lane !== 'integer')
@@ -940,12 +964,28 @@ export function matrixLowering(
     // at run time (`kernel()`), on JavaScript.
     if (sized && checks) return kernel(e, m);
     const n = order(e, m);
+    // The bigint mode: the exact kernels of a matrix of integers
+    // (`bigint-runtime.ts`). The inverse of such a matrix has rational
+    // entries unless its determinant is `±1`, so `Inverse` declines there.
     if (h === 'Determinant')
       return n === 1
         ? at(at(m, integer(0)), integer(0))
-        : cx.apply(e, op('mdet'), [flatten(e, m), integer(n)]);
-    if (h === 'Inverse') return cx.apply(e, op('minverse'), [m]);
-    return cx.apply(e, op('mpower'), [m, exponent(e)]);
+        : cx.apply(e, op(cx.bigint ? 'matdet.int' : 'mdet'), [
+            flatten(e, m),
+            integer(n),
+          ]);
+    if (h === 'Inverse') {
+      if (cx.bigint)
+        decline(
+          e,
+          '`Inverse` of a matrix, whose entries are rationals unless its determinant is ±1'
+        );
+      return cx.apply(e, op('minverse'), [m]);
+    }
+    return cx.apply(e, op(cx.bigint ? 'matpow.int' : 'mpower'), [
+      m,
+      exponent(e),
+    ]);
   };
 
   return { matrix, productOf, decomposition, elementwise, kernelMatrix };

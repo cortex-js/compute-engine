@@ -1455,7 +1455,9 @@ the mode is NaN, and `isnan` has no spelling there),
 writes in place or whole ("Lists"), user functions with integer
 parameters (declared, as `(integer) -> integer`, or of no declared type), and a
 root function literal with integer parameters, the operators of the
-string lane (below), and records and dictionaries (below). A
+string lane (below), records and dictionaries (below), and the matrices of
+integers of a stated size ("Matrices": `matdet.int`, `_SYS.bdet`, and
+`matpow.int`, `_SYS.bmatrixPower`). A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
 a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as
 written, so its helper throws the pole where it is evaluated.
@@ -1643,7 +1645,9 @@ value (`1/2`, `If(n > 0, 1/2, n)`), a sum of quotients by constants that is
 not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
 `Sqrt(n)` other than under a rounding; `IsMissing`, `Coalesce` and
 `AssertPresent` of a number, which read an absent value; `Factorial2`
-(`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
+(`(−5)!!` is `1/3`); `Inverse` of a matrix and `MatrixPower` by a negative
+literal exponent (rational entries unless the determinant is `±1`); a `Sum`
+or a `Product` with an `iterationBudget` (its
 value over the budget is `NaN`); a random frame, a draw and an integral; and
 the option `vars`. A decline of a real or a complex
 node has the code `'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
@@ -3781,7 +3785,36 @@ one length only is known at run time (a build of a constant row length,
 `P: list<list<real^2>>`) is read the same way, so its order is checked the same
 way (`kernel()`), and its transpose has rows of a run-time length. In the bigint
 mode, which has no value of the lane `rows`, `Trace`, the
-transpose and the kernels of a matrix of a size known at run time decline. The
+transpose and the kernels of a matrix of a size known at run time decline, and
+so does a list of lists of run-time length (`IdentityMatrix(n)`). A matrix of
+a stated size there is an array of arrays of `bigint`, and the lowering is the
+one above, with four differences. A length of a build that is a constant (the
+rows of `IdentityMatrix(4)` and of an operation on its elements) is read as
+that constant (`stated()` of `lower-matrices.ts`), so the matrix has a stated
+order. `Determinant` is `matdet.int` (`_SYS.bdet` of the elements row by row
+and the order: the elimination of Bareiss, exact, which cannot fail) and
+`MatrixPower` is `matpow.int` (`_SYS.bmatrixPower`, by squaring with exact
+products, `may-fail`: a negative exponent known at run time throws a
+`RangeError`, as the mode computes no inverse, an exponent past
+`MAX_MATRIX_POWER_EXPONENT` is the pole `NaN`, and an entry past the size limit
+of the mode throws); a negative literal exponent and `Inverse` decline. The
+constructors (`constantMatrix()`, under `constructors`) compile, and
+`rows.extent` is the helper `_extent` of JavaScript, whose comparison reads a
+`bigint`. The element `At(m, i, j)` or `At(At(m, i), j)` of a matrix of
+integers is the element of the row `At(m, i)`, read with `at` (`_SYS.bat`) at
+any integer index, whose index out of range is the pole `NaN`: the element read
+reads the row, so `dce` keeps the row read, and no operation reads an absent
+row. `matrixElement()` of `lower.ts` makes the two reads of `At(m, i, j)`. For
+`At(At(m, i), j)`, `atCall()` lowers the row as any other operand (its own
+compile handler, a proof that `i` is in range) under a mark (`elementRows`)
+that lets `at()` read it at an index not proved in range, and declines when the
+value is then not one element (`At(At(m, i), [1, 2])`, a part of a stated
+length whose `Length` reads no element). A row alone at an index that can be
+out of range is `at` only when it is the whole program, where the result reads
+it; elsewhere it declines, as in the default mode, because an operation that
+reads no element of the row (`Length`, the absence test of `IsMissing` and
+`Coalesce`) would let `dce` remove the read and give the value of a present
+row. The
 matrix operators (`lower-matrices.ts`) settle the shape of their value from the
 shapes of their operands; a tuple, a list of tuples, complex and boolean
 elements, a rank above 2 and another number of operands decline. On JavaScript:

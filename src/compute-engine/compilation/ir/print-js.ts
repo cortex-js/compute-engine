@@ -1202,6 +1202,12 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'wixs': { text: '_bwixs($0, $1)', helpers: ['_bwixs'] },
     'rows.agree': { text: '_bagree($0, $1)', helpers: ['_bagree'] },
     'rows.square': { text: '_bsquare($0, $1)', helpers: ['_bsquare'] },
+    // The matrices of integers (README, "Matrices"): the exact kernels of
+    // the mode, and the extent of `IdentityMatrix`, whose comparison reads
+    // a `bigint` as it is.
+    'matdet.int': '_SYS.bdet($0, $1)',
+    'matpow.int': '_SYS.bmatrixPower($0, $1)',
+    'rows.extent': JS.ops['rows.extent'],
     // A list local written in place: the index of `get` and `set` is the
     // position from 0 of `wix`, a `bigint`.
     'copy': JS.ops.copy,

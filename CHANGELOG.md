@@ -80,8 +80,8 @@
   `n > 5`, `Max(n, m)` or `n * (n + 1) / 2`, is an integer input, whatever
   operator reads it; `freeSymbolTypes` reports it as `integer`. A type that
   the program declares (`x: real`, `x: number`) still declines, as does a use
-  that is not an integer (`sqrt(x)`, `x + 1.5`). 42 of the 154 programs of
-  the Epsil corpus compile in the mode, up from 20, and each gives the value of
+  that is not an integer (`sqrt(x)`, `x + 1.5`). 42 of the 154 Epsil test
+  programs compile in the mode, up from 20, and each gives the value of
   `evaluate()`.
 
 - **The `bigint` compile mode compiles more forms.** A comparison of
@@ -97,7 +97,7 @@
   string operators that compile to JavaScript, except `ColorToString`, now
   compile in the mode too. `twoFer(name) = "One for {name}, one for me."` and
   `map(n => integerString(n, 2), [5, 50, 9000])` ran on the interpreter before;
-  64 of the 154 programs of the Epsil corpus compile in the mode, up from 52.
+  64 of the 154 Epsil test programs compile in the mode, up from 52.
   An integer that a
   string operator gives is a `bigint` (`length(s)`, `numberFrom(s)`), and
   `numberFrom("123456789012345678901234567890")` is that integer exactly.
@@ -114,8 +114,24 @@
   `["child", "adult"] |> {adult: 12, child: 6}` reads a dictionary. A key that
   a dictionary of integers does not hold gives `NaN`.
   `[a * b for a in 900..999, b in a..999]` ran on the interpreter before and
-  now compiles. 67 of the 154 programs of the Epsil corpus compile in the mode,
+  now compiles. 67 of the 154 Epsil test programs compile in the mode,
   up from 64. A field that holds a real still declines.
+
+- **The `bigint` compile mode compiles the determinant, the power and the
+  elements of a matrix of integers, exactly.** With
+  `q = [[1, 1], [1, 0]]`, `matrixPower(q, 90)[1, 2]` gives
+  `2880067194370816120n`, the Fibonacci number `F(90)`; the default
+  JavaScript mode gives the rounded `2880067194370816000`. `det(a)`,
+  `matrixPower(a, k)` for `k ≥ 0`, `a[i, j]` at indices known at run time,
+  and `identityMatrix(3)`, `onesMatrix`, `zeroMatrix`, `zeros`, `ones` and
+  `fill` declined in the mode and now compile, with `bigint` entries:
+  `det([[n, 1], [2, n]])` at `n = 2^70` gives
+  `1393796574908163946345982392040522594123774n`. An element at an index out
+  of range gives `NaN`, as `evaluate()` does. `inverse(a)` and a negative
+  exponent, whose entries are rationals in general, still decline, and a
+  negative exponent known only at run time throws a `RangeError`. A matrix
+  whose size is known only at run time (`identityMatrix(n)`) still declines.
+  68 of the 154 Epsil test programs compile in the mode, up from 67.
 
 - **The `bigint` compile mode runs the optimization passes.** The mode had
   turned off the passes that move or fold code, because an operation that
@@ -137,8 +153,8 @@
   the mode and now gives the value of `evaluate()`, with `bigint` elements. An
   append in a loop adds to one array, as in the default mode. A parameter
   declared `list` is a list of integers, so `bubbleSort(xs: list)` compiles;
-  `xs: list<number>` still declines. 52 of the 154 programs of the Epsil
-  corpus compile in the mode and give that value, up from 42.
+  `xs: list<number>` still declines. 52 of the 154 Epsil test
+  programs compile in the mode and give that value, up from 42.
 
 - **The `bigint` compile mode makes fewer lists and loops.** A sum of
   constant bounds of at most 100 passes and a list of at most 16 elements are

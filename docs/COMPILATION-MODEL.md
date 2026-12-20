@@ -220,6 +220,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `If(m > 0, n * n, 0)` at `m = 0` and an `n` of more than 2^29 bits, the
   product that `hoist` computes before the test throws; the interpreter
   gives `0`. Not run: it follows from the size limit of the engine.
+- `javascript`, `bigint` mode (crafted): `MatrixPower(m, p)` by a negative
+  `p` known at run time throws a `RangeError`, also where the inverse is a
+  matrix of integers: at `m = [[1, 1], [1, 0]]` and `p = −1` the interpreter
+  gives `[[0, 1], [1, −1]]`. A power with an entry past 1,000,000 digits
+  throws too (`MatrixPower([[10^6]], p)` at `p = 200000`); the interpreter
+  computes it.
 - `javascript` (crafted): a float literal and an integer literal of the same
   value of 2^53 or more in one function are one constant, an integer. With
   `function f(n: integer) { let a = 1.0e17; let b = 100000000000000000; a = a * n; b = b + n; (a % 7, b) }`,
@@ -2272,8 +2278,11 @@ interpreter: a constant one declines, and one known at run time throws
 `RangeError: expected-positive-integer: a matrix of 0 rows or columns`. The
 ordinary list size limit applies. These decline: an extent that is known only
 to be real, three axes or more unless each extent is a constant, two axes of
-a run-time length whose elements are booleans, points or lists, the bigint and
-interval modes, and the shaders.
+a run-time length whose elements are booleans, points or lists, the interval
+mode, and the shaders. The `bigint` mode compiles them with `bigint`
+elements, except where the rows have a run-time length (`IdentityMatrix(n)`,
+`Zeros(2, n)`), a list of lists of run-time length, which the mode declines
+("The `bigint` mode", "Matrices").
 
 ### Bounded row indices
 
@@ -4428,6 +4437,46 @@ A field that holds a real
 (`{a: 1.5}`) declines, and so does a record of a type that declares a real
 field (`P(2, 3)` of `type P = tuple<x: real, y: real>`), as a real does.
 
+**Matrices.** A matrix of integers of a stated size (a literal, a
+constructor of constant extents, an operation on the elements of one, an
+input of a type of stated dimensions as `matrix<integer^(3x3)>`) is an array
+of arrays of `bigint`, and each matrix operation that the default JavaScript
+mode writes as builds and sums compiles: `MatrixMultiply`, `Transpose`,
+`Trace`, `Diagonal`, `Flatten`, `Reshape`, `Shape`, `Rank`, the operations
+on the elements (`a + b`, `3a`), `IdentityMatrix`, `ZeroMatrix`,
+`OnesMatrix`, `Zeros`, `Ones` and `Fill`. The element `a[i, j]` (and
+`a[i][j]`) is read at any integer index, also one known at run time, from the
+end when negative; an index out of range is the pole `NaN`, as the
+interpreter's `NaN`. The row `a[i]` at an index that can be out of range, for
+which the interpreter gives `Missing`, compiles only as the whole program, where
+it is the pole `NaN`; elsewhere (`IsMissing(a[i])`, `Length(a[i])`,
+`Coalesce(a[i], [0, 0])`) it declines, as in the default mode, and so does a
+part of such a row other than one element (`a[i][[1, 2]]`).
+`Determinant` is exact (the fraction-free
+elimination of Bareiss, `_SYS.bdet`), and so is `MatrixPower(m, p)` by an
+integer `p ≥ 0` (`_SYS.bmatrixPower`, by squaring; `p = 0` is the
+identity). With `q = [[1, 1], [1, 0]]`, `MatrixPower(q, 90)[1, 2]` gives
+`2880067194370816120n`, `F(90)`, where the default mode gives the double
+`2880067194370816000`, and `Determinant([[n, 1], [2, n]])` at `n = 2^70`
+gives `1393796574908163946345982392040522594123774n`.
+
+The interpreter's value of `MatrixPower` by a negative exponent is the
+inverse of a power, whose entries are rationals unless the determinant is
+`±1`, and the mode computes no inverse: a negative literal exponent
+declines, and one known at run time throws a `RangeError`, also where the
+interpreter's value is a matrix of integers (`MatrixPower(q, p)` at
+`p = −1` throws, and the interpreter gives `[[0, 1], [1, −1]]`). An
+exponent past 1,000,000, where the interpreter keeps the power, is the pole
+`NaN`, and an entry of more than 1,000,000 decimal digits in a product that
+the power computes throws a `RangeError` (the size limit, below). These
+decline: `Inverse` and `LinearSolve`, `Norm`, the numeric kernels
+(`RowReduce`, `MatrixRank`, `AdjugateMatrix`, the decompositions),
+`HadamardProduct` of two matrices, a matrix that is not square under
+`Determinant` and `MatrixPower`, a real entry, and a matrix whose rows have a
+length known at run time only (`IdentityMatrix(n)`, an input of type
+`matrix<integer>`), as every list of lists of run-time length does in the
+mode.
+
 **What declines.** A real or a complex node declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
 `'outside-profile'`. The expression then runs on the interpreter, as every
@@ -4538,14 +4587,18 @@ the interpreter.
 
 **The size limit.** `Power`, `Factorial`, `Binomial` and `Fibonacci`
 estimate the number of decimal digits of their result before they compute
-it. Past 1,000,000 digits, the limit of the interpreter, they throw a
+it, and `MatrixPower` measures each product that it computes. Past
+1,000,000 digits, the limit of the interpreter, they throw a
 `RangeError` that names the operation: `Fibonacci(n)` at `n = 10^9` throws
 "Fibonacci(1000000000): the result has about 208987640 decimal digits, more
 than the limit of 1000000 of the bigint mode". The interpreter leaves such
 an expression unevaluated. Both mean "no value", but the host receives a
 `RangeError` from the compiled code and an unevaluated expression from the
-interpreter. The loops, the `*` operator and a power by a literal exponent
-from 2 to 8, which is a product, have no limit:
+interpreter. The interpreter's `MatrixPower` has no such limit (only its
+exponent cap of 1,000,000): there the code gives no value where the
+interpreter computes one, `MatrixPower([[10^6]], p)` at `p = 200000` (a
+"Known limitations" line). The loops, the `*` operator and a power by a
+literal exponent from 2 to 8, which is a product, have no limit:
 `Product(k, k = 1..n)` computes `n!` with no limit. A host that compiles
 expressions it does not trust limits its inputs.
 
