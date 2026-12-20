@@ -949,7 +949,11 @@ export function listLowering(
     // the other (`normalizeIndexingSet()`): `Sum(k, Limits(k, 0.5, 3.7))`
     // is 6.
     const [lo, hi] = [limits.ops[1], limits.ops[2]].map((x) => {
-      const v = cx.scalar(x);
+      // The bigint mode has no real lane: a bound that is not an integer is
+      // its `Floor` (`Floor(n/2)` is the floor division `⌊n/2⌋`).
+      const v = cx.scalar(
+        cx.bigint && x.isInteger !== true ? x.engine._fn('Floor', [x]) : x
+      );
       // The interpreter leaves a sum over an impure bound unevaluated.
       if (x.isPure === false) decline(x, 'a bound that is not pure');
       // The interpreter sums a window of an infinite range; NaN is 1.
@@ -3035,15 +3039,20 @@ export function listLowering(
   };
 
   /** `x` and `y` are the same double: equal, or both NaN (`isSame()` of
-   *  the interpreter, for values that it holds as doubles). */
+   *  the interpreter, for values that it holds as doubles). No value of the
+   *  `bigint` mode is NaN (an absent value throws there), and the mode has
+   *  no spelling of `isnan`, so that the discharges decline: the test is
+   *  the equality alone. */
   const same = (e: Fn, x: V, y: V): V =>
-    cx.apply(e, 'Or', [
-      cx.apply(e, 'Equal', [x, y]),
-      cx.apply(e, 'And', [
-        cx.apply(e, op('isnan'), [x]),
-        cx.apply(e, op('isnan'), [y]),
-      ]),
-    ]);
+    cx.bigint
+      ? cx.apply(e, 'Equal', [x, y])
+      : cx.apply(e, 'Or', [
+          cx.apply(e, 'Equal', [x, y]),
+          cx.apply(e, 'And', [
+            cx.apply(e, op('isnan'), [x]),
+            cx.apply(e, op('isnan'), [y]),
+          ]),
+        ]);
 
   /** The binding of `name` in the frames, the innermost first. */
   const bindingOf = (name: string): Binding | undefined => {
@@ -5801,7 +5810,8 @@ export function listLowering(
             cx.apply(e, 'Subtract', [k, integer(1)]),
             (j) => {
               const y = s.at(j);
-              if (text) return cx.apply(e, 'Equal', [y, x]);
+              // As `same()`: no value of the `bigint` mode is NaN.
+              if (text || cx.bigint) return cx.apply(e, 'Equal', [y, x]);
               return cx.apply(e, or, [
                 cx.apply(e, 'Equal', [y, x]),
                 cx.apply(e, 'And', [

@@ -1427,9 +1427,10 @@ row, a signature whose result is an integer, a boolean or an element
 `print-js.ts`) in which an integer literal is `5n` and each operation it spells
 is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `_SYS`): `Add`, `Subtract`, `Negate`, `Multiply`, `Abs` (`babs`), `Mod`
-(`bfloorMod`), `Max`, `Min` (`bmax`, `bmin`), `Sign` (`bsign`), `Power`
-(`bpow`), `Factorial` (`bfactorial`), `Binomial`, `Choose`, `GCD`, `LCM`
-(`bbinomial`, `bgcd`, `blcm`, rows of the integer lane only), `BitAnd`, `BitOr`,
+(`bfloorMod`), `Divide` (`bexactDiv`, below), `Max`, `Min` (`bmax`, `bmin`),
+`Sign` (`bsign`), `Power` (`bpow`), `Factorial` (`bfactorial`), `Binomial`,
+`Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane
+only), `BitAnd`, `BitOr`,
 `BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight` (`bshiftLeft`,
 `bshiftRight`, `bbitGet`, `bbitLength`, `brotateLeft`, `brotateRight`), the
@@ -1440,6 +1441,9 @@ functions of integers (below), `FromDigits` (`bfromDigits`), the comparisons,
 `And`, `Or`, `Not` (and the connectives made of them), `If`, `Which`, `Block`,
 `Sum` and `Product` with integer bounds, `List`, `Range`, `Length`, `At`
 (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt` (`bwix`),
+`Unique`, `Contains`, `IndexOf`, `Element`, `StartsWith`, `EndsWith` and
+`ContainsSequence` (their equality has no test of a NaN element: no value of
+the mode is NaN, and `isnan` has no spelling there),
 `Loop`, user functions with integer parameters (declared, as
 `(integer) -> integer`), and a root function literal with integer parameters. A
 closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
@@ -1447,10 +1451,18 @@ a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered 
 written, so its helper throws the pole where it is evaluated.
 
 Every value is an integer or a boolean, also a loop index, a list index and a
-length: a loop counts with a `bigint` counter, and the code converts with
-`Number()` where JavaScript reads a number (an element, `$0[Number($1)]`, the
-length of a build) and with `BigInt()` where it gives one (the length of an
-array, `BigInt(L.length)`). The mode runs with the passes `fold`, `hoist`,
+length, and the code converts with `Number()` where JavaScript reads a number
+(an element at an index, `$0[Number($1)]`, the length of a build) and with
+`BigInt()` where it gives one (the length of an array, `BigInt(L.length)`). A
+loop and a build count with a number (`counters` of `Syntax`): the guard reads
+the exact `bigint` count (`k_c`), which is converted once (`k_n`), and the
+passes are counted with the number `k_i`. The index `k` is a value only where
+the body reads it: the printer then declares it at the top of the body,
+`k_lo + BigInt(k_i)` (`BigInt(k_i)` from 0, and in a short loop of constant
+bounds, which counts from its first index), so it is exact at any size. An
+element read at an index that counts from 0 (`elem`, also in a `map`) reads
+the number, `L[k_i]`, and a loop whose index nothing reads, such as a `while`,
+declares none. The mode runs with the passes `fold`, `hoist`,
 `inline` and `invariants` off, also with `cse: false` or `constantFold: false`:
 a helper throws at a pole (`Mod`, `At`, `Factorial`, `Power`, `Binomial`, and so
 a call), so no operation is evaluated before it is written, `hoist` would move a
@@ -1476,29 +1488,50 @@ range, and the result is the nearest double. `FactorInteger` is the region
 
 Declined, each with its cause: a real or complex value anywhere (an input that
 is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
-signature such as `Divide`, `Sqrt` or `Hypot`), so also `Ceil(n/m)`,
-`Floor(Sqrt(n))`, a division under an integer promise
-(`Declare(t, integer, n/m)`) and a comparison with a rational constant
-(`n < 7/2`); a `Power` whose exponent is not proved nonnegative (a constant
-`>= 0`, an `Abs`, an even power, a sum or a product of such values: `n^m` is a
-rational at `m < 0`; the base `-1` is the exception, `(-1)^j` of an integer `j`
-is `1 − 2·Mod(j, 2)`); `Floor`, `Ceil`, `Round`, `Truncate` of an operand other
-than an integer (the value is the operand) or a product of rational constants
-and integers (the syntax does not spell them; `Floor(n/3)` is `Floor(1/3·n)`,
-the floor division `floordiv.int` of `n` by 3, and `Round(n/2)` with a
-`roundingTies` other than the default declines), except `Floor(a/b)` of two
-integers, which is `floordiv.int(a, b)` (`Ceil`, `Round` and `Truncate` of such
-a quotient decline); a quotient other than `(a − Mod(a, c))/c` of pure integers,
-which is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`,
-which is `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical
-form puts on both sides of the `Mod` term); `If` with no else of a number and
-`Which` with no `True` clause (their value is `NaN`); `Max` and `Min` of a list
-(their identity is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a
-`Product` with an `iterationBudget` (its value over the budget is `NaN`); a
-random frame, a draw and an integral; and the option `vars`. A decline of a node
-off the integer lane has the code `'bigint-lane'`; another decline (`vars`, an
-operator outside the slice) is `'outside-profile'`. GLSL has no such mode
-(`'unsupported-mode'`).
+signature such as `Sqrt` or `Hypot`), so also a rational literal read as a
+value (`1/2`, `If(n > 0, 1/2, n)`), a sum of quotients by constants that is
+not an integer at any value of its operands (`n + 1/3` is `(3n + 1)/3`), and
+`Sqrt(n)` other than under a rounding;
+`If` with no else of a number and `Which` with no `True` clause (their value
+is `NaN`); `Max` and `Min` of a list (their identity is `±∞`); `Factorial2`
+(`(−5)!!` is `1/3`); a `Sum` or a `Product` with an `iterationBudget` (its
+value over the budget is `NaN`); a random frame, a draw and an integral; and
+the option `vars`. A decline of a node off the integer lane has the code
+`'bigint-lane'`; another decline (`vars`, an operator outside the slice) is
+`'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
+
+A value that might not be an integer compiles with a check at run time, which
+throws a `RangeError` where the value is not an integer (the code gives no
+value where the interpreter has a rational, never another value):
+
+- `Power` of any integer exponent is `pow.int` (`bpow`, which reads a
+  negative exponent: `±1` for a base `±1`, the pole `Infinity` for `0`, a
+  `RangeError` for another base), except a literal exponent from 2 to 8,
+  the product by squaring on the integer lane (`mul.int`), and the base `-1`:
+  `(-1)^j` of an integer `j` is `1 − 2·Mod(j, 2)`.
+- A node that holds a quotient (`hasQuotient()`: a rational literal that is
+  not an integer, or a `Divide`, under `Add`, `Subtract`, `Negate`,
+  `Multiply` and `Divide`) is read whole as a numerator over one common
+  denominator (`ratio()`), a positive constant or a value known at run time,
+  and is one `exactdiv.int` (`bexactDiv`): `n(n + 1)/2`, the canonical
+  `Multiply(1/2, n, n + 1)`, is `exactdiv.int(n·(n + 1), 2)`, and
+  `n/m + k/j` is `exactdiv.int(n·j + k·m, m·j)`. Another operator ends the
+  quotient: `Max(n/2, m)` checks `n/2`. `(a − Mod(a, c))/c` of pure integers
+  is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c` is
+  `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical form
+  puts on both sides of the `Mod` term), which needs no check.
+- `Floor`, `Ceil`, `Round` and `Truncate` of a quotient `a/d` are
+  `floordiv.int` with no check: `⌊a/d⌋`, `−⌊−a/d⌋`,
+  `sign(a)·sign(d)·⌊|a|/|d|⌋` and `sign(a)·sign(d)·⌊(2|a| + |d|)/2|d|⌋` (the
+  ties of the default `roundingTies`, away from zero; another one declines
+  `Round`); of an integer, the integer; of `Sqrt(t)` of an integer `t`, the
+  integer square root `s` (`integersqrt`), plus `Boole(s² < t)` for `Ceil`
+  and `Boole(s² + s < t)` for `Round`.
+- A comparison with an operand that holds a quotient compares the numerators
+  over the denominators: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`. A
+  denominator known at run time is its `exactdiv.int` there.
+- A bound of a `Sum` or a `Product` that is not an integer is its `Floor`
+  (`lower-lists.ts`, `aggregate()`), as the interpreter counts.
 
 The ABI is in `docs/COMPILATION-MODEL.md`, "The `bigint` mode". An integer input
 takes a `bigint` or a safe-integer `number`; the code converts it with
@@ -1513,8 +1546,9 @@ result an array of `bigint`, a boolean a `boolean`. A helper at a pole throws a
 around the entry returns its number, `Infinity` or `NaN`: the throw ends the
 computation, so a pole under a comparison gives the number where the interpreter
 gives a boolean. The helpers' size limit (about 1,000,000 digits) throws a
-`RangeError`. The stored code holds no `bigint` (its literals are text), and
-`load()` gives the values of `run()`.
+`RangeError`, and so does a value that is not an integer (`bexactDiv` with a
+remainder, `bpow` of a negative exponent). The stored code holds no `bigint`
+(its literals are text), and `load()` gives the values of `run()`.
 
 ## The interval mode
 
@@ -3997,10 +4031,10 @@ dictionary. A loop or a build adds its passes to the deadline count of the
 runtime with `_SYS.tick(n)`: it runs its passes in blocks of at most 1024, an
 inner `for` in an outer one whose update adds the passes of the block, so no
 pass makes a call and a nest of short loops counts every pass. Ordinary
-JavaScript emits one counted loop when literal integer bounds fix the count at
-1024 passes or fewer. This spelling excludes explicit `Loop` passes, early
-exits, windows, and parallel execution. It charges the block after completing
-it.
+JavaScript, and the `bigint` mode, emit one counted loop when literal integer
+bounds fix the count at 1024 passes or fewer. This spelling excludes explicit
+`Loop` passes, early exits, windows, and parallel execution. It charges the
+block after completing it.
 
 The count is on the deadline frame (on the runtime when the deadline is a
 number), so it holds across calls and re-entrant calls, and the steps charged to

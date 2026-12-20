@@ -1297,7 +1297,7 @@ function excludesEveryScalar(t: Type): boolean {
  *   declared `function` and assigned a literal or an operator, is read
  *   through its value definition ({@link calledValueSlotArm}). With `ce.assign()`, both definition orders
  *   give the same result: the definition of `h` derives the signature of
- *   `k` again (`repairProvisionalDependents()`, `function-utils.ts`). In a
+ *   `k` again (`repairProvisionalDependents()`, `provisional-repair.ts`). In a
  *   `Block`, `h` is read through the definition that the call dispatches to
  *   when the signature of `k` is derived ({@link calledOperatorDefinition}),
  *   and the `Assign` of `h` derives the signature of `k` again when an
@@ -1888,6 +1888,32 @@ export function functionLiteralParameterSignature(
   );
 }
 
+/** A bare parameter keeps its name for named calls. Its default has no
+ * bearing on its type. Indexing (`v[1]`) can infer a collection directly.
+ * A whole-collection use (`Mean(v)`) can lift a slot beyond the type used
+ * to box the body, so `liftedSlotsResult` checks the result under it too.
+ * Only the literal's arrow follows a parameter forwarded to another literal.
+ */
+export function inferredParameterSlot(
+  param: Expression | undefined,
+  body: Expression,
+  source: 'literal' | 'definition'
+): { name?: string; type: Type; lifted?: boolean } {
+  if (param === undefined) return { type: 'unknown' };
+  const target = optionalParameterTarget(param);
+  const name = inferredSignatureParameterName(param);
+  const evidence = inferredCollectionParameterType(target);
+  let lifted: Type | undefined;
+  if (evidence === undefined) {
+    lifted = wholeCollectionParameterType(target, body);
+    if (lifted === undefined && source === 'literal')
+      lifted = forwardedCollectionParameterType(target, body);
+  }
+  const type: Type = evidence ?? lifted ?? 'unknown';
+  const slot = name !== undefined ? { name, type } : { type };
+  return lifted !== undefined ? { ...slot, lifted: true } : slot;
+}
+
 /**
  * The positional parameter slots of the `Function` literal `expr` with the
  * body `body`, or `undefined` when it has none. A rest parameter is not a
@@ -1923,32 +1949,7 @@ export function functionLiteralParameterSlots(
     // for why the slot must not read as a bare `unknown` scalar.
     if (paramOps[i] !== undefined && isDestructuringParameter(paramOps[i]))
       return { type: destructuringParameterType(paramOps[i]) };
-    // A parameter the body consumes whole is lifted too, even when its
-    // inferred type admits a scalar (`wholeCollectionParameterType`).
-    // A parameter that the body only passes to a slot of another literal
-    // takes the collection type of that slot
-    // (`forwardedCollectionParameterType`).
-    // A parameter with a default value is read through its `Optional`
-    // wrapper: the slot type does not depend on the default.
-    const target =
-      paramOps[i] === undefined
-        ? undefined
-        : optionalParameterTarget(paramOps[i]);
-    const selfEvidence = inferredCollectionParameterType(target);
-    const lifted =
-      selfEvidence === undefined
-        ? (wholeCollectionParameterType(target, body) ??
-          forwardedCollectionParameterType(target, body))
-        : undefined;
-    const name =
-      paramOps[i] !== undefined
-        ? inferredSignatureParameterName(paramOps[i])
-        : undefined;
-    const type = selfEvidence ?? lifted ?? ('unknown' as Type);
-    // `lifted`: the slot takes a collection the body was not typed with
-    // (`liftedSlotsResult` in `functionLiteralSignatureType`).
-    const slot = name !== undefined ? { name, type } : { type };
-    return lifted !== undefined ? { ...slot, lifted: true } : slot;
+    return inferredParameterSlot(paramOps[i], body, 'literal');
   });
 }
 

@@ -66,8 +66,9 @@ describe('halving a proved even integer', () => {
     expect(() => compile(call, { mode: 'complex', fallback: false })).toThrow(
       /a body of `f` that is not `integer`/
     );
-    expect(() => compile(call, { mode: 'bigint', fallback: false })).toThrow(
-      /a number that is not an integer/
+    // The bigint mode needs no proof: the division is checked at run time.
+    expect(compile(call, { mode: 'bigint', fallback: false }).run!({})).toBe(
+      3n
     );
   });
 

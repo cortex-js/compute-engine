@@ -2727,22 +2727,12 @@ export class BoxedFunction
       )
         return true;
       const nextSig: FunctionSignature = {
-        kind: 'signature',
-        args: oldSig.args,
-        optArgs: oldSig.optArgs,
-        variadicArg: oldSig.variadicArg,
-        variadicMin: oldSig.variadicMin,
+        ...oldSig,
         result:
           inferenceMode === 'narrow'
             ? narrow(oldSig.result, t)
             : widen(oldSig.result, t),
       };
-      // The effect specifier and the `where` clause are the arrow's two
-      // adjunct fields, neither re-derivable from the result-type inference:
-      // carry BOTH across the rebuild.
-      if (oldSig.effects !== undefined) nextSig.effects = oldSig.effects;
-      if (oldSig.typeParams !== undefined)
-        nextSig.typeParams = oldSig.typeParams;
       const next = new BoxedType(nextSig, this.engine._typeResolver);
       def._setSignature(() => next);
     }

@@ -23,7 +23,7 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { _setProvisionalRepair } from '../../../src/compute-engine/boxed-expression/provisional-application';
-import { repairProvisionalDependents } from '../../../src/compute-engine/function-utils';
+import { repairProvisionalDependents } from '../../../src/compute-engine/boxed-expression/provisional-repair.js';
 
 type Definitions = [name: string, value: unknown][];
 
@@ -519,7 +519,7 @@ describe('a closure of a recursive call inside a closure of a deeper call', () =
   });
 
   // The run-time assignment of the local `h`, which the body applies,
-  // re-derives the stored body of `f` (`repairWave()`, `function-utils.ts`),
+  // re-derives the stored body of `f` (`repairWave()`, `provisional-repair.ts`),
   // so each depth of the recursion ran a different body object, and the `n`
   // of each depth had its own binding. The closures must keep their own `n`
   // also when every depth runs the same body object: the substitution at the

@@ -7,7 +7,11 @@ import type {
 } from '../global-types.js';
 import { noteScopeDeclaration } from '../scope-declaration-count.js';
 import { isOperatorDef } from '../boxed-expression/definition-guards.js';
-import { isDictionary, isFunction, isSymbol } from '../boxed-expression/type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isSymbol,
+} from '../boxed-expression/type-guards.js';
 import { refreshInferredLocals } from './local-contract.js';
 
 /**
@@ -39,10 +43,11 @@ export function rederiveReadersOfRedeclared(
   scope: Scope,
   replacements?: ReadonlyMap<string, BoxedDefinition>
 ): void {
-  const readers = userFunctionsOf(scope).filter((def) =>
-    names.some((name) => readsNameOf(def._lambdaLiteral, name, scope))
-  );
-  if (readers.length === 0) return;
+  const all = userFunctionsOf(scope);
+  if (all.length === 0 || names.length === 0) return;
+  const readers = indexReaders(all, scope, names);
+  const initial = readers(names);
+  if (initial.length === 0) return;
   // A change of a binding of `scope` is reported as a declaration: the
   // reads of a symbol by name and the types cached on them are kept under
   // the version that a declaration moves (`homeChainBinding()`,
@@ -77,7 +82,7 @@ export function rederiveReadersOfRedeclared(
       previous.push([name, earlier]);
       install(name, binding);
     }
-    rederiveWave(ce, scope, readers);
+    rederiveWave(ce, all, initial, readers);
   } finally {
     for (const [name, binding] of previous) install(name, binding);
   }
@@ -100,95 +105,94 @@ function userFunctionsOf(scope: Scope): UserFunctionDefinition[] {
   return out;
 }
 
-/** The loop of `rederiveReadersOfRedeclared()`: each function of `readers`
- * is derived again, then each function of `scope` that names a function
- * whose signature changed in the pass before (`readsNameOf()`), until no
- * signature changes. A function is derived again each time a function it
- * calls changes, so a caller met before its callee follows the callee. The
- * number of passes is capped by the number of functions of `scope`, plus
- * one: a cycle of calls whose results do not settle stops there. */
+/** A wave can change many signatures at once. Index each literal once
+ * instead of searching every body for each changed name on every pass.
+ * Only the replaced variables and the names of functions in this scope
+ * can trigger a pass. The index dies with the wave, before a later program
+ * can replace a literal or change the scope chain. */
+function indexReaders(
+  all: readonly UserFunctionDefinition[],
+  scope: Scope,
+  names: readonly string[]
+): (changed: readonly string[]) => readonly number[] {
+  const byName = new Map<string, number[]>();
+  for (const name of names) byName.set(name, []);
+  for (const def of all) byName.set(def.name, []);
+
+  all.forEach((def, index) => {
+    const literal = def._lambdaLiteral;
+    if (!isFunction(literal, 'Function')) return;
+    const reads = new Set<string>();
+    const constants = new Set<string>();
+    const visited = new Set<Expression>();
+    const pending: Expression[] = [literal];
+    while (pending.length > 0) {
+      const e = pending.pop()!;
+      if (isSymbol(e)) {
+        if (!byName.has(e.symbol)) continue;
+        // The occurrence keeps the constant it was boxed with. A local
+        // constant of the same name does not mask a program variable.
+        const value = e.valueDefinition;
+        if (value?.isConstant && value._programVariable) constants.add(e.symbol);
+        else reads.add(e.symbol);
+      } else if (isFunction(e)) {
+        if (visited.has(e)) continue;
+        visited.add(e);
+        if (byName.has(e.operator)) reads.add(e.operator);
+        if (e._numericStore === undefined)
+          for (const op of e.ops) pending.push(op);
+      } else if (isDictionary(e)) {
+        if (visited.has(e)) continue;
+        visited.add(e);
+        for (const v of e.values) pending.push(v);
+      }
+    }
+    for (const name of reads) {
+      if (constants.has(name)) continue;
+      // A nearer binding outside the body hides the one in scope.
+      for (let s = literal.op1.localScope?.parent; s; s = s.parent) {
+        if (s === scope || s.bindings === scope.bindings) {
+          byName.get(name)!.push(index);
+          break;
+        }
+        if (s.bindings.has(name)) break;
+      }
+    }
+  });
+
+  // Keep scope order even when several changed callees share a caller.
+  return (changed) => {
+    if (changed.length === 1) return byName.get(changed[0]) ?? [];
+    const found = new Set<number>();
+    for (const name of changed)
+      for (const index of byName.get(name) ?? []) found.add(index);
+    return [...found].sort((a, b) => a - b);
+  };
+}
+
+/** A caller visited before its callee can run again on a later pass.
+ * Bound the number of passes in case recursive signatures never settle. */
 function rederiveWave(
   ce: ComputeEngine,
-  scope: Scope,
-  readers: ReadonlyArray<UserFunctionDefinition>
+  all: readonly UserFunctionDefinition[],
+  initial: readonly number[],
+  readers: (changed: readonly string[]) => readonly number[]
 ): void {
-  const all = userFunctionsOf(scope);
-  let pending: ReadonlyArray<UserFunctionDefinition> = readers;
+  let pending = initial;
   for (let pass = 0; pass <= all.length && pending.length > 0; pass++) {
     const changed: string[] = [];
-    for (const def of pending)
+    for (const index of pending) {
+      const def = all[index];
       if (def._rederiveLambdaResult?.(refreshInferredLocals))
         changed.push(def.name);
+    }
     if (changed.length === 0) break;
-    // The types cached with the earlier signatures (the type of a call in
-    // the body of a caller) are computed again in the next pass.
+    // Invalidate the cached types of calls in the next set of bodies.
     ce._noteStateEvent({
       kind: 'type-write',
       callableBefore: true,
       callableAfter: true,
     });
-    pending = all.filter((def) =>
-      changed.some((name) => readsNameOf(def._lambdaLiteral, name, scope))
-    );
+    pending = readers(changed);
   }
-}
-
-/** True when the function literal `literal` reads the binding of `name` in
- * `scope`: its body holds a symbol `name` or a call of `name`, `scope` is on
- * the chain of the scope the literal was made in, and no scope before it on
- * that chain declares `name`. A symbol of the body that a local of the body
- * binds counts too: the function is then derived again with no change. A
- * body that read `name` as a constant keeps the value of the constant
- * (`readsOf()`), and does not count. */
-function readsNameOf(
-  literal: Expression | undefined,
-  name: string,
-  scope: Scope
-): boolean {
-  if (!isFunction(literal, 'Function')) return false;
-  for (
-    let s: Scope | null | undefined = literal.ops[0].localScope?.parent;
-    s;
-    s = s.parent
-  ) {
-    if (s === scope || s.bindings === scope.bindings)
-      return readsOf(literal, name) === 'reads';
-    if (s.bindings.has(name)) return false;
-  }
-  return false;
-}
-
-/** How `expr` reads `name`: `'constant'` when a symbol `name` of `expr` is
- * bound to a constant (the definition it was boxed with), `'reads'` when
- * `expr` holds a symbol `name` or a call whose operator is `name`, else
- * `'none'`. The walk reads the operands of a function and the values of a
- * dictionary, each node once. */
-function readsOf(
-  expr: Expression,
-  name: string
-): 'none' | 'reads' | 'constant' {
-  let result: 'none' | 'reads' = 'none';
-  const visited = new Set<Expression>();
-  const pending: Expression[] = [expr];
-  while (pending.length > 0) {
-    const e = pending.pop()!;
-    if (isSymbol(e)) {
-      if (e.symbol !== name) continue;
-      // A constant of a program, not a local constant of the body.
-      const def = e.valueDefinition;
-      if (def?.isConstant === true && def._programVariable === true)
-        return 'constant';
-      result = 'reads';
-    } else if (isFunction(e)) {
-      if (visited.has(e)) continue;
-      visited.add(e);
-      if (e.operator === name) result = 'reads';
-      if (e._numericStore === undefined) for (const op of e.ops) pending.push(op);
-    } else if (isDictionary(e)) {
-      if (visited.has(e)) continue;
-      visited.add(e);
-      for (const v of e.values) pending.push(v);
-    }
-  }
-  return result;
 }

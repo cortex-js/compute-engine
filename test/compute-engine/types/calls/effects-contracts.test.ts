@@ -2719,7 +2719,7 @@ describe('A REBUILT VALUE-BOUND LITERAL IS CHECKED AGAINST ITS DECLARED EFFECTS'
   // `g` is declared with an effects contract and assigned a literal whose
   // body reads `2h(x)` as a product, because `h` is not a function yet. When
   // `h` becomes a function, the body is rebuilt as an application of `h`
-  // (`installRebuiltLiteral`, function-utils.ts), and the effects of the
+  // (`installRebuiltLiteral`, literal-installation.ts), and the effects of the
   // rebuilt body are checked against the contract, as for an operator
   // definition.
   function setup(contract: string): ComputeEngine {

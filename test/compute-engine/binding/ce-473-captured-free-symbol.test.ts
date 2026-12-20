@@ -497,6 +497,29 @@ describe('CE-3449: A VARIABLE DECLARED AGAIN BY A LATER PROGRAM', () => {
     expect(second.value.json).toEqual(['List', 1, 2]);
   });
 
+  test.each(['x', 'q'])(
+    'CE-3605: reading a nested local %s first still captures the outer x',
+    (local) => {
+      const ce = new ComputeEngine();
+      const first = executeEpsil(
+        ce,
+        `let x = 3
+function g() {
+  if true { let ${local} = 2
+    ${local} }
+  x
+}
+g()`
+      );
+      expect(first.diagnostics).toEqual([]);
+      expect(first.value.json).toBe(3);
+      const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+      expect(second.diagnostics).toEqual([]);
+      expect(second.value.json).toEqual(['List', 1, 2]);
+      expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    }
+  );
+
   test('a local constant of the same name does not stop the derivation', () => {
     const ce = new ComputeEngine();
     executeEpsil(
@@ -552,6 +575,32 @@ describe('CE-3449: A VARIABLE DECLARED AGAIN BY A LATER PROGRAM', () => {
     expect(before).toContain('random');
     executeEpsil(ce, 'let x = 4.5');
     expect(ce.box('g').type.toString()).toContain('random');
+  });
+
+  test('a caller declared first follows both callees on each redeclaration', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(
+      ce,
+      `let x = 3
+function g() { (left(), right()) }
+function left() { let a = x
+  a }
+function right() { x + 1 }`
+    );
+    expect(first.diagnostics).toEqual([]);
+    const second = executeEpsil(
+      ce,
+      'let x = [1, 2]\nlet t = ([0], [0])\nt = g()\nt'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['Tuple', ['List', 1, 2], ['List', 2, 3]]);
+    expect(ce.box('g').type.toString()).toBe(
+      '() -> tuple<list<number>, list<number>>'
+    );
+    const third = executeEpsil(ce, 'let x = 7\ng()');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(['Tuple', 7, 8]);
+    expect(ce.box('g').type.toString()).toBe('() -> tuple<number, number>');
   });
 
   test('a caller met before its callee follows the callee', () => {

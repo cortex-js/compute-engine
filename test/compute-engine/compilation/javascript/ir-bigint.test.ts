@@ -127,6 +127,20 @@ function agrees(json: Json, points: Record<string, Input>[]) {
   }
 }
 
+/** `json` compiles to a checked exact division: at each point (of no zero
+ *  divisor), the interpreter's integer, or a `RangeError` where its value
+ *  is not an integer. */
+function checked(json: Json, points: Record<string, Input>[]) {
+  const r = compiled(json);
+  expect(r.code).toContain('_SYS.bexactDiv');
+  for (const point of points) {
+    const want = interpret(json, point);
+    if (want === undefined)
+      expect(() => r.run!(point as never)).toThrow(RangeError);
+    else expect(r.run!(point as never)).toEqual(want);
+  }
+}
+
 const P53 = 2n ** 53n;
 const P60 = 2n ** 60n;
 
@@ -385,7 +399,7 @@ describe('IR bigint: the interpreter, exactly', () => {
       compiled(['Divide', ['Subtract', 'n', ['Mod', 'n', 'm']], 'm']).code
     ).toMatch(/bfloorDiv/);
   });
-  test('a quotient that is not (a - Mod(a, c)) / c declines (CE-1739)', () => {
+  test('a quotient that is not (a - Mod(a, c)) / c is a checked exact division', () => {
     for (const x of [
       // Another divisor, another dividend of Mod.
       ['Divide', ['Subtract', 'n', ['Mod', 'n', 'm']], 'k'],
@@ -409,7 +423,11 @@ describe('IR bigint: the interpreter, exactly', () => {
         ],
       ],
     ])
-      expect(() => compiled(x)).toThrow(/bigint mode/);
+      checked(x, [
+        { n: 10, m: 3, k: 3 },
+        { n: 12, m: 3, k: 4 },
+        { n: -7, m: 2, k: 2 },
+      ]);
   });
   test('Floor(a/b) of two integers is the floor division, also at negative values and b = ±1', () => {
     const grid = [-7, -6, -1, 0, 1, 5, 6, 7].flatMap((n) =>
@@ -491,7 +509,7 @@ describe('IR bigint: the interpreter, exactly', () => {
     );
     // Two terms `-Mod(…)`, neither the remainder of the sum of the others:
     // `n - 2·Mod(n, m)` and `n - Mod(n, m) - Mod(n + 1, m)` are not multiples
-    // of `m`.
+    // of `m`, so the division is checked.
     for (const x of [
       [
         'Divide',
@@ -513,15 +531,20 @@ describe('IR bigint: the interpreter, exactly', () => {
         'm',
       ],
     ])
-      expect(() => compiled(x)).toThrow(/bigint mode/);
+      checked(x, [
+        { n: 7, m: 3 },
+        { n: 6, m: 3 },
+        { n: -5, m: 2 },
+      ]);
     // The remainder of another dividend is not the floor division.
-    expect(() =>
-      compiled([
+    checked(
+      [
         'Divide',
         ['Subtract', ['Add', 'k', -1], ['Mod', ['Add', 'k', -2], 2]],
         2,
-      ])
-    ).toThrow(/bigint mode/);
+      ],
+      [{ k: 5 }, { k: 6 }, { k: -3 }]
+    );
   });
   test('Floor, Ceil, Round and Truncate of an integer is the integer', () => {
     const points = [-7, -1, 0, 1, 6].map((n) => ({ n }));
@@ -811,33 +834,11 @@ describe('IR bigint: declines', () => {
   // Each row has its options: a third parameter of the callback with no
   // column is read by Jest as `done`.
   const DECLINES: [string, Json, Record<string, unknown>][] = [
-    [
-      'a quotient of two integers under Ceil',
-      ['Ceil', ['Divide', 'n', 'm']],
-      {},
-    ],
     ['a rational times a real under Floor', ['Floor', ['Divide', 'x', 2]], {}],
-    ['a quotient outside of a rounding', ['Add', ['Divide', 'n', 2], 1], {}],
-    ['Floor of a square root', ['Floor', ['Sqrt', 'n']], {}],
-    [
-      'a checked division under an integer promise',
-      ['Block', ['Declare', 't', 'integer', ['Divide', 'n', 'm']], 't'],
-      {},
-    ],
-    [
-      'a comparison with a rational constant',
-      ['Less', 'n', ['Rational', 7, 2]],
-      {},
-    ],
+    ['a rational constant', ['Rational', 1, 2], {}],
+    ['a square root outside a rounding', ['Sqrt', 'n'], {}],
     ['a real input', ['Add', 'n', 'x'], {}],
     ['a real literal', ['Add', 'n', 1.5], {}],
-    ['a power of an exponent that can be negative', ['Power', 'n', 'm'], {}],
-    ['2^n of an integer n, a rational at n < 0', ['Power', 2, 'n'], {}],
-    [
-      '3^(n - m), a rational at n < m',
-      ['Power', 3, ['Subtract', 'n', 'm']],
-      {},
-    ],
     ['vars', ['Add', 'vq', 1], { vars: { vq: '_.q' } }],
   ];
   test.each(DECLINES)('%s', (name, json, options) => {

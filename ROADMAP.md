@@ -790,10 +790,11 @@ with a priority by how often each occurs. Example: with `n: integer`,
 **Witness:** corpus; Declines of the `bigint` mode, named for GitHub #503; check
 that #503 needs these shapes, else drop as declines.
 
-- **CE-715.2** (medium) A rational `Range`/`Sum`/`Product` bound
-  (`Sum(i, i = 1..n/2)` is `3` at `n = 5`).
+- **CE-715.2** (medium) A rational `Range` bound: `Range(1, n/2)` at `n = 7`
+  is `[1, 2, 3]`, where the code throws a `RangeError` (the bound is a checked
+  exact division; a `Sum` or a `Product` bound is its floor).
 - **CE-715.3** (high) Integer-typed heads that the mode does not spell
-  (`NthPrime`, `IndexOf`), and every string head, `String` included: the
+  (`NthPrime`), and every string head, `String` included: the
   interpreter prints `String(n^2)` at `n = 10^15` as `"1e+30"`, and the
   JavaScript `String` of a `bigint` prints all the digits, so `String` needs a
   helper that prints as the interpreter does.

@@ -213,6 +213,7 @@ import {
   type Source,
 } from './lower-context.js';
 import { toBigint } from '../../boxed-expression/numerics.js';
+import { gcd as bigGcd } from '../../numerics/numeric-bigint.js';
 import { widenLocalType } from '../../boxed-expression/boxed-value-definition.js';
 import {
   isHostFunctionDefinition,
@@ -2149,15 +2150,6 @@ function lowerOnce(
             ? BIGINT_LANE
             : undefined
         );
-      // An integer power is an integer for an exponent proved `>= 0`
-      // only (`n^m` is a rational at `m < 0`).
-      const j = r.leaves?.integer;
-      if (bigint && j !== undefined && !nonnegative(given[j]))
-        decline(
-          node,
-          `\`${r.head}\` of an exponent that is not proved nonnegative, whose value can be a rational (the bigint mode)`,
-          BIGINT_LANE
-        );
       const [lanes] = signature;
       const operands = given.map((v, i) => {
         const a = lanes.length === 1 ? lanes[0] : lanes[i];
@@ -4059,13 +4051,18 @@ function lowerOnce(
         if (v !== undefined) return v;
         break;
       }
-      case 'Divide': {
-        const v = bigint ? flooredQuotient(e) : undefined;
+      // The bigint mode: an arithmetic node that holds a quotient is one
+      // exact division (`quotient()`).
+      case 'Divide':
+      case 'Add':
+      case 'Subtract':
+      case 'Negate': {
+        const v = bigint ? quotient(e) : undefined;
         if (v !== undefined) return v;
         break;
       }
       case 'Multiply':
-        return (bigint ? flooredQuotient(e) : undefined) ?? product(e);
+        return (bigint ? quotient(e) : undefined) ?? product(e);
       case 'Power': {
         // The interval mode (`README.md`, "The interval mode"): `x^(p/q)` of
         // a literal rational is `Root(x, q)^p`, or `pow.principal` of the
@@ -4079,9 +4076,15 @@ function lowerOnce(
         // `>= 1` is the product by squaring on the integer lane, as
         // `Multiply` (exact below 2^53, 2^24 on GLSL): an integer to such a
         // power is an integer, whatever the engine's type of the base (a
-        // local `c` of `let c = n^2` is `number` there); the bigint mode
-        // has `pow.int`.
-        const m = interval || bigint ? undefined : literalExponent(e);
+        // local `c` of `let c = n^2` is `number` there). In the bigint mode
+        // only an exponent from 2 to 8: a larger one, or one known at run
+        // time, is `pow.int`, whose helper estimates the size of the result
+        // and reads a negative exponent (`_SYS.bpow`).
+        const m = interval
+          ? undefined
+          : bigint
+            ? smallExponent(e)
+            : literalExponent(e);
         const sign = bigint ? signPower(e) : undefined;
         if (sign !== undefined) return sign;
         if (m !== undefined) {
@@ -4920,6 +4923,13 @@ function lowerOnce(
       };
       return lazily(e, e.operator === 'Or', boolean(0), e.nops, boolean);
     }
+    if (
+      bigint &&
+      COMPARISON_HEADS.has(e.operator) &&
+      e.nops >= 2 &&
+      e.ops.some(hasQuotient)
+    )
+      return comparedRatios(e, r);
     // The pairs of a chain, joined by `And`.
     if (r.arity === 'chain') {
       if (e.nops < 2) decline(e, `\`${e.operator}\` with ${e.nops} operands`);
@@ -6248,15 +6258,233 @@ function lowerOnce(
     ]);
   };
 
-  /** The bigint mode: `Floor`, `Ceil`, `Round` or `Truncate` of a product
-   *  of exact rational literals and integers (the canonical form of `n/2`
-   *  is `Multiply(1/2, n)`) is the quotient of `a = p · integers` by `q`,
-   *  where `p/q` is the product of the literals and `q > 0`, rounded with
-   *  the floor division of integers: `Ceil` is `-⌊-a/q⌋`, `Truncate` is
-   *  `sign(a)·⌊|a|/q⌋`, and `Round` (ties away from zero, the default
-   *  `roundingTies`) is `sign(a)·⌊(2|a| + q)/2q⌋`. `undefined` when the
-   *  operand is not such a product, or has no literal that is not an
-   *  integer. */
+  /** The bigint mode: `x` holds a quotient, a rational literal that is not
+   *  an integer or a `Divide`, under `Add`, `Subtract`, `Negate` and
+   *  `Multiply` of the library: the nodes that `ratio()` reads. Each node
+   *  is read once (`quotients`): each level of a nested sum asks again. */
+  const quotients = new WeakMap<Expression, boolean>();
+  const hasQuotient = (x: Expression): boolean => {
+    let q = quotients.get(x);
+    if (q !== undefined) return q;
+    const r = rational(x);
+    if (r !== undefined) q = r[1] !== 1n;
+    else if (!isFunction(x) || !isLibrary(x)) q = false;
+    else if (x.operator === 'Divide') q = x.nops === 2;
+    // Of the arity that `ratio()` reads: another one is lowered as written.
+    else if (x.operator === 'Negate' && x.nops !== 1) q = false;
+    else if (x.operator === 'Subtract' && x.nops !== 2) q = false;
+    else q = QUOTIENT_HEADS.has(x.operator) && x.ops.some(hasQuotient);
+    quotients.set(x, q);
+    return q;
+  };
+
+  /** An integer constant of the bigint mode. */
+  const bigConstant = (k: bigint): V =>
+    b.constant(Number.isSafeInteger(Number(k)) ? Number(k) : k, 'integer');
+  const valueOf = (n: V | bigint): V =>
+    typeof n === 'bigint' ? bigConstant(n) : n;
+
+  /** The product of `factors`, its constants folded into one first factor
+   *  (none when it is 1, a `Negate` when it is −1). */
+  const times = (x: Fn, factors: (V | bigint)[]): V | bigint => {
+    let k = 1n;
+    const vs: V[] = [];
+    for (const f of factors)
+      if (typeof f === 'bigint') k *= f;
+      else vs.push(f);
+    if (vs.length === 0) return k;
+    const m = vs.length === 1 ? vs[0] : apply(x, 'Multiply', vs);
+    if (k === 1n) return m;
+    if (k === -1n) return apply(x, 'Negate', [m]);
+    return apply(x, 'Multiply', [bigConstant(k), ...vs]);
+  };
+
+  /** `r` with a constant denominator: a divisor known at run time is the
+   *  checked exact division of the numerator by it. */
+  const settled = (x: Fn, r: Ratio): { num: V | bigint; den: bigint } =>
+    typeof r.den === 'bigint'
+      ? { num: r.num, den: r.den }
+      : {
+          num: apply(x, ofOp('exactdiv.int'), [valueOf(r.num), r.den]),
+          den: 1n,
+        };
+
+  /** `num/den` with a constant denominator made positive and reduced with a
+   *  constant numerator; a constant denominator 0 is a value (`n/0` is the
+   *  pole of its exact division). */
+  const normalized = (x: Fn, num: V | bigint, den: V | bigint): Ratio => {
+    if (typeof den !== 'bigint') return { num, den };
+    if (den === 0n) return { num, den: bigConstant(0n) };
+    if (den < 0n) [num, den] = [times(x, [-1n, num]), -den];
+    if (typeof num !== 'bigint') return { num, den };
+    const g = bigGcd(num, den);
+    return { num: num / g, den: den / g };
+  };
+
+  /** The product of `rs`: the product of the numerators over the product
+   *  of the denominators, the common factor of their constants removed. */
+  const ratioProduct = (x: Fn, rs: Ratio[]): Ratio => {
+    let [k, c] = [1n, 1n];
+    const nums: V[] = [];
+    const dens: V[] = [];
+    for (const r of rs) {
+      if (typeof r.num === 'bigint') k *= r.num;
+      else nums.push(r.num);
+      if (typeof r.den === 'bigint') c *= r.den;
+      else dens.push(r.den);
+    }
+    // `0·x` is 0, and `x` is still evaluated: it can be a pole.
+    const g = k === 0n ? c : bigGcd(k, c);
+    [k, c] = [k / g, c / g];
+    return {
+      num: times(x, [k, ...nums]),
+      den: dens.length === 0 ? c : valueOf(times(x, [c, ...dens])),
+    };
+  };
+
+  /** The sum of `rs` over one common denominator, the least common
+   *  multiple of the constant denominators times each denominator known at
+   *  run time: one quotient, so that `(n^2 + n)/2` is an integer at an odd
+   *  `n`, and `n/m + k/j` is `(n·j + k·m)/(m·j)`. */
+  const ratioSum = (x: Fn, rs: Ratio[]): Ratio => {
+    const dens = [
+      ...new Set(rs.flatMap((r) => (typeof r.den === 'bigint' ? [] : [r.den]))),
+    ];
+    const lcm = rs.reduce(
+      (d, r) =>
+        typeof r.den === 'bigint' ? (d / bigGcd(d, r.den)) * r.den : d,
+      1n
+    );
+    let k = 0n;
+    // The greatest common divisor of the factors of the terms that are not
+    // constants: `num` is `k` modulo it.
+    let g = 0n;
+    const terms: V[] = [];
+    for (const r of rs) {
+      if (typeof r.num !== 'bigint' && typeof r.den === 'bigint')
+        g = bigGcd(g, lcm / r.den);
+      const scale =
+        typeof r.den === 'bigint'
+          ? [lcm / r.den, ...dens]
+          : [lcm, ...dens.filter((d) => d !== r.den)];
+      const t = times(x, [...scale, r.num]);
+      if (typeof t === 'bigint') k += t;
+      else terms.push(t);
+    }
+    const den = dens.length === 0 ? lcm : valueOf(times(x, [lcm, ...dens]));
+    if (terms.length === 0) return normalized(x, k, den);
+    if (k !== 0n) terms.push(bigConstant(k));
+    const num = terms.length === 1 ? terms[0] : apply(x, 'Add', terms);
+    // `n + 1/3` is `(3n + 1)/3`, and `3n + 1` is 1 modulo 3: never a
+    // multiple of 3. With constant denominators only.
+    const never = dens.length === 0 && k % bigGcd(g, lcm) !== 0n;
+    return never ? { num, den, never } : { num, den };
+  };
+
+  /** The bigint mode: the value of `x` as a quotient of integers
+   *  (`Ratio`). A rational literal is its numerator and its denominator;
+   *  `Add`, `Subtract`, `Negate`, `Multiply` and `Divide` combine the
+   *  quotients of their operands over a common denominator, a constant or
+   *  a value known at run time; any other node is a value of the integer
+   *  lane, with the denominator 1. The node that needs the value makes it
+   *  one checked exact division (`quotient()`). */
+  const ratio = (x: Expression): Ratio => {
+    const r = rational(x);
+    if (r !== undefined)
+      return r[1] < 0n ? { num: -r[0], den: -r[1] } : { num: r[0], den: r[1] };
+    if (isFunction(x) && hasQuotient(x)) {
+      const minus = (q: Ratio) => ratioProduct(x, [{ num: -1n, den: 1n }, q]);
+      switch (x.operator) {
+        case 'Negate':
+          if (x.nops === 1) return minus(ratio(x.ops[0]));
+          break;
+        case 'Subtract':
+          if (x.nops === 2) {
+            const p = ratio(x.ops[0]);
+            return ratioSum(x, [p, minus(ratio(x.ops[1]))]);
+          }
+          break;
+        case 'Add':
+          return ratioSum(x, x.ops.map(ratio));
+        case 'Multiply': {
+          const v = flooredQuotient(x);
+          if (v !== undefined) return { num: v, den: 1n };
+          return ratioProduct(x, x.ops.map(ratio));
+        }
+        case 'Divide': {
+          const v = flooredQuotient(x);
+          if (v !== undefined) return { num: v, den: 1n };
+          const p = ratio(x.ops[0]);
+          const q = ratio(x.ops[1]);
+          // `p/q` is `(p.num · q.den) / (p.den · q.num)`. A divisor that is
+          // a constant other than 0 is the product by its inverse.
+          if (
+            typeof q.num === 'bigint' &&
+            typeof q.den === 'bigint' &&
+            q.num !== 0n
+          ) {
+            const s = q.num < 0n ? -1n : 1n;
+            return ratioProduct(x, [p, { num: s * q.den, den: s * q.num }]);
+          }
+          return normalized(
+            x,
+            times(x, [p.num, q.den]),
+            times(x, [p.den, q.num])
+          );
+        }
+      }
+    }
+    const v = value(x)!;
+    if (type(v).lane !== 'integer' || type(v).shape.length > 0)
+      decline(
+        x,
+        'a quotient of a value that is not a scalar integer (the bigint mode)',
+        BIGINT_LANE
+      );
+    const c = b.constants.get(v);
+    return {
+      num: typeof c === 'bigint' ? c : typeof c === 'number' ? BigInt(c) : v,
+      den: 1n,
+    };
+  };
+
+  /** The bigint mode: the value of the node `e` that holds a quotient
+   *  (`hasQuotient()`), an integer, as one exact division: `(n^2 + n)/2` is
+   *  `bexactDiv(n^2 + n, 2)`, and a value that is not an integer throws a
+   *  `RangeError` at run time. A constant that is not an integer declines.
+   *  `undefined` when `e` holds no quotient. */
+  const quotient = (e: Fn): V | undefined => {
+    if (!hasQuotient(e)) return undefined;
+    const r = ratio(e);
+    if (r.never)
+      decline(
+        e,
+        'a sum that is not an integer at any value of its operands (the bigint mode)',
+        BIGINT_LANE
+      );
+    const { num, den } = settled(e, r);
+    if (den === 1n) return valueOf(num);
+    if (typeof num === 'bigint')
+      decline(
+        e,
+        'a number that is not an integer (the bigint mode)',
+        BIGINT_LANE
+      );
+    return apply(e, ofOp('exactdiv.int'), [num, bigConstant(den)]);
+  };
+
+  /** The bigint mode: `Floor`, `Ceil`, `Round` or `Truncate` of a quotient
+   *  `a/d` of integers (`ratio()`: the canonical form of `n/2` is
+   *  `Multiply(1/2, n)`), rounded with the floor division of integers:
+   *  `Floor` is `⌊a/d⌋`, `Ceil` is `-⌊-a/d⌋`, `Truncate` is
+   *  `sign(a)·sign(d)·⌊|a|/|d|⌋`, and `Round` (ties away from zero, the
+   *  default `roundingTies`) is `sign(a)·sign(d)·⌊(2|a| + |d|)/2|d|⌋`. A
+   *  divisor 0 is the pole of the floor division. Of the square root of an
+   *  integer `t`, the integer square root `s`: `Ceil` adds 1 when `s² < t`,
+   *  and `Round` when `s² + s < t` (no square root of an integer is a
+   *  tie); a negative `t` is the pole `NaN`, where the interpreter leaves
+   *  the rounding of the imaginary root unevaluated. `undefined` when the
+   *  operand is neither. */
   const roundedQuotient = (e: Fn): V | undefined => {
     const [x] = e.ops;
     if (e.nops !== 1) return undefined;
@@ -6268,68 +6496,78 @@ function lowerOnce(
         ? v
         : undefined;
     }
-    // `Floor(a/b)` of two integers, `b` not a literal (a literal `b` is
-    // the product by `1/b`): the floor division, `b = 0` a pole as in `Mod`.
-    if (
-      e.operator === 'Floor' &&
-      isFunction(x, 'Divide') &&
-      isLibrary(x) &&
-      x.nops === 2 &&
-      x.ops.every((op) => op.isInteger === true)
-    ) {
-      const [va, vb] = x.ops.map((op) => value(op)!);
-      return [va, vb].every(
-        (v) => type(v).lane === 'integer' && type(v).shape.length === 0
-      )
-        ? apply(e, ofOp('floordiv.int'), [va, vb])
-        : undefined;
-    }
-    if (!isFunction(x, 'Multiply') || !isLibrary(x)) return undefined;
-    let [p, q] = [1n, 1n];
-    const others: Expression[] = [];
-    for (const op of x.ops) {
-      const pq = rational(op);
-      if (pq === undefined) others.push(op);
-      else [p, q] = [p * pq[0], q * pq[1]];
-    }
-    if (q === 1n || others.length === 0) return undefined;
-    if (q < 0n) [p, q] = [-p, -q];
+    if (isFunction(x, 'Sqrt') && isLibrary(x) && x.nops === 1)
+      return roundedRoot(e, x.ops[0]);
+    if (!hasQuotient(x)) return undefined;
     if (e.operator === 'Round' && !SETTINGS.roundingTies(ce))
       decline(e, '`Round` with a roundingTies other than the default');
-    const values = others.map((op) => value(op)!);
-    if (values.some((v) => type(v).lane !== 'integer' || type(v).shape.length))
-      decline(
-        e,
-        `\`${e.operator}\` of a product of a rational and a value that is not an integer (the bigint mode)`,
-        BIGINT_LANE
-      );
-    const int = (k: bigint) =>
-      b.constant(Number.isSafeInteger(Number(k)) ? Number(k) : k, 'integer');
-    const mul = (xs: V[]) =>
-      xs.length === 1 ? xs[0] : apply(e, 'Multiply', xs);
-    const a =
-      p === 1n
-        ? mul(values)
-        : p === -1n
-          ? apply(e, 'Negate', [mul(values)])
-          : mul([int(p), ...values]);
-    const floorDiv = (n: V, d: bigint) =>
-      apply(e, ofOp('floordiv.int'), [n, int(d)]);
-    if (e.operator === 'Floor') return floorDiv(a, q);
+    const { num, den } = ratio(x);
+    const a = valueOf(num);
+    // A constant divisor is positive.
+    const positive = typeof den === 'bigint';
+    const d = valueOf(den);
+    const floorDiv = (n: V, q: V) => apply(e, ofOp('floordiv.int'), [n, q]);
+    if (e.operator === 'Floor') return floorDiv(a, d);
     if (e.operator === 'Ceil')
-      return apply(e, 'Negate', [floorDiv(apply(e, 'Negate', [a]), q)]);
+      return apply(e, 'Negate', [floorDiv(apply(e, 'Negate', [a]), d)]);
     const magnitude = apply(e, 'Abs', [a]);
+    const size = positive ? d : apply(e, 'Abs', [d]);
     const k =
       e.operator === 'Truncate'
-        ? floorDiv(magnitude, q)
+        ? floorDiv(magnitude, size)
         : floorDiv(
             apply(e, 'Add', [
-              apply(e, 'Multiply', [int(2n), magnitude]),
-              int(q),
+              apply(e, 'Multiply', [bigConstant(2n), magnitude]),
+              size,
             ]),
-            2n * q
+            positive
+              ? bigConstant(2n * (den as bigint))
+              : apply(e, 'Multiply', [bigConstant(2n), size])
           );
-    return apply(e, 'Multiply', [apply(e, 'Sign', [a]), k]);
+    const sign = apply(e, 'Sign', [a]);
+    return apply(e, 'Multiply', [
+      positive ? sign : apply(e, 'Multiply', [sign, apply(e, 'Sign', [d])]),
+      k,
+    ]);
+  };
+
+  /** `Floor`, `Ceil`, `Round` or `Truncate` of `Sqrt(t)` of an integer `t`
+   *  (`roundedQuotient()`). */
+  const roundedRoot = (e: Fn, t: Expression): V => {
+    const v = value(t)!;
+    if (type(v).lane !== 'integer' || type(v).shape.length > 0)
+      decline(
+        e,
+        `\`${e.operator}\` of the square root of a value that is not an integer (the bigint mode)`,
+        BIGINT_LANE
+      );
+    const s = apply(e, ofOp('integersqrt'), [v]);
+    if (e.operator === 'Floor' || e.operator === 'Truncate') return s;
+    const square = apply(e, 'Multiply', [s, s]);
+    const below = apply(e, 'Less', [
+      e.operator === 'Ceil' ? square : apply(e, 'Add', [square, s]),
+      v,
+    ]);
+    return apply(e, 'Add', [s, apply(e, 'Boole', [below])]);
+  };
+
+  /** The bigint mode: a comparison with an operand that holds a quotient
+   *  (`n < 7/2`, `Equal(n, 1/2)`). Each operand is a quotient by a
+   *  positive constant (`settled()`), and `a/c < b/d` is `a·d < b·c`: the
+   *  comparison `2n < 7`, and `2n = 1`, which is `False` at every `n`. The
+   *  pairs of a chain are joined as `node()` joins them. */
+  const comparedRatios = (e: Fn, r: OperatorRow): V => {
+    let prev = settled(e, ratio(e.ops[0]));
+    const pair = (i: number) => {
+      const q = settled(e, ratio(e.ops[i + 1]));
+      const p = apply(e, r, [
+        valueOf(times(e, [prev.num, q.den])),
+        valueOf(times(e, [q.num, prev.den])),
+      ]);
+      prev = q;
+      return p;
+    };
+    return lazily(e, false, pair(0), e.nops - 1, pair);
   };
 
   /** The booleans `first`, `next(1)`, … `next(n - 1)` joined by `And`
@@ -13758,6 +13996,33 @@ function literalExponent(x: Expression): number | undefined {
     ? k.re
     : undefined;
 }
+
+/** The literal exponent of the power `x` when it is from 2 to 8: the bigint
+ *  mode computes such a power by squaring. */
+function smallExponent(x: Expression): number | undefined {
+  const k = literalExponent(x);
+  return k !== undefined && k >= 2 && k <= 8 ? k : undefined;
+}
+
+/** The bigint mode: a value as the quotient `num/den` of integers, each a
+ *  constant (a `bigint`) or a value of the integer lane. A constant `den`
+ *  is positive; a `den` known at run time can be of either sign, or 0.
+ *  `never`: the value is not an integer at any value of the operands. */
+type Ratio = { num: V | bigint; den: V | bigint; never?: true };
+
+/** The operators whose operands `ratio()` of `lower.ts` reads as quotients. */
+const QUOTIENT_HEADS = new Set(['Add', 'Subtract', 'Negate', 'Multiply']);
+
+/** The comparisons that `comparedRatios()` of `lower.ts` reads with a
+ *  quotient operand. */
+const COMPARISON_HEADS = new Set([
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'Equal',
+  'NotEqual',
+]);
 
 /**
  * The interval mode: the count of ulps within which the double of the
