@@ -1,6 +1,12 @@
 /** Private machine-precision cell experiment. Only this adapter owns state. */
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operand, operands, operator, stringValue, symbol } from '../math-json/utils.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import { canonicalLibraryName } from './library-names.js';
 import { compileTree } from './compile-program.js';
@@ -53,15 +59,22 @@ export function compileCell(
     const reserved = new Set([...names, ...sites.bindings.map((b) => b.name)]);
     for (const statement of statements) {
       const head = operator(statement);
-      if (!['DeclareType', 'DefineFunction', 'Declare'].includes(head)) continue;
+      if (!['DeclareType', 'DefineFunction', 'Declare'].includes(head))
+        continue;
       const name = symbol(operand(statement, 1));
       if (!name || locals.has(name) || names.includes(name))
-        throw new UnsupportedCell('Expected distinct named declarations.', statement);
+        throw new UnsupportedCell(
+          'Expected distinct named declarations.',
+          statement
+        );
       if (
         head !== 'DeclareType' &&
         (ce.lookupDefinition(name) || canonicalLibraryName(name))
       )
-        throw new UnsupportedCell('A cell cannot shadow a library name.', statement);
+        throw new UnsupportedCell(
+          'A cell cannot shadow a library name.',
+          statement
+        );
       if (head === 'Declare') {
         const options = operands(statement).at(-1);
         const constant = operands(options).some(
@@ -72,8 +85,14 @@ export function compileCell(
         const dependencies: Binding[] = [];
         declarations.set(statement, dependencies);
         captures.set(statement, new Map());
-        if (head === 'DeclareType' && stringValue(operand(statement, 2)) !== 'real')
-          throw new UnsupportedCell('Only direct real aliases are supported.', statement);
+        if (
+          head === 'DeclareType' &&
+          stringValue(operand(statement, 2)) !== 'real'
+        )
+          throw new UnsupportedCell(
+            'Only direct real aliases are supported.',
+            statement
+          );
         locals.set(name, {
           name,
           node: statement,
@@ -95,7 +114,10 @@ export function compileCell(
         continue;
       if (kind === 'external') {
         if (site.role !== 'read' || site.deferred)
-          throw new UnsupportedCell('A function cannot capture a host input.', site);
+          throw new UnsupportedCell(
+            'A function cannot capture a host input.',
+            site
+          );
         continue;
       }
       const local = locals.get(name);
@@ -108,7 +130,10 @@ export function compileCell(
       if (site.deferred) {
         const deps = declarations.get(statements[site.statement]);
         if (!deps || binding.kind === 'type' || site.role !== 'read')
-          throw new UnsupportedCell('Unsupported capture or nonlocal write.', site);
+          throw new UnsupportedCell(
+            'Unsupported capture or nonlocal write.',
+            site
+          );
         if (!deps.includes(binding)) deps.push(binding);
         if (binding.kind === 'real')
           captures.get(statements[site.statement])!.set(site.start, binding);
@@ -130,7 +155,10 @@ export function compileCell(
       }
       for (const child of operands(node)) {
         if (operator(child) === 'Assign')
-          throw new UnsupportedCell('Only top-level writes are supported.', child);
+          throw new UnsupportedCell(
+            'Only top-level writes are supported.',
+            child
+          );
         annotations(child, deps);
       }
     }
@@ -153,8 +181,11 @@ export function compileCell(
       reserveNames(dep.node);
       for (const capture of dep.dependencies) {
         if (capture.kind === 'real') continue;
-        if (locals.has(capture.name) || names.includes(capture.name) ||
-            frame.lookup(capture.name) !== capture)
+        if (
+          locals.has(capture.name) ||
+          names.includes(capture.name) ||
+          frame.lookup(capture.name) !== capture
+        )
           throw new UnsupportedCell('A captured definition is shadowed.');
         required.add(capture);
       }
@@ -187,11 +218,17 @@ export function compileCell(
       if (head === 'RuntimeError') {
         const error = stringValue(operand(statement, 1));
         if (!error || operands(statement).length !== 1)
-          throw new UnsupportedCell('Expected a literal error code.', statement);
+          throw new UnsupportedCell(
+            'Expected a literal error code.',
+            statement
+          );
         if (last) finalError = error;
         else {
           const { start, end } = sites.statements[index];
-          events.push({ kind: 'error', diagnostic: { error, range: [start, end] } });
+          events.push({
+            kind: 'error',
+            diagnostic: { error, range: [start, end] },
+          });
           body.push(['Print', 0]);
         }
         continue;
@@ -208,8 +245,7 @@ export function compileCell(
         events.push({ kind: 'write', slot });
         body.push(['Print', name]);
       }
-      if (last && ['Declare', 'Assign', 'Print'].includes(head))
-        nothing = true;
+      if (last && ['Declare', 'Assign', 'Print'].includes(head)) nothing = true;
     }
     if (nothing || finalError) body.push(0);
     const tree: Node = ['Program', ...definitions, ...body];
@@ -221,16 +257,21 @@ export function compileCell(
     if (result.kind !== 'compiled') return result;
     const core = result.program;
     const dependencies = [...required];
-    const outputs = [...locals.values()].filter((b) => !expose || expose.includes(b.name));
-    const captures = new Set(outputs.flatMap((b) =>
-      b.kind === 'function' ? b.dependencies : []
-    ));
+    const outputs = [...locals.values()].filter(
+      (b) => !expose || expose.includes(b.name)
+    );
+    const captures = new Set(
+      outputs.flatMap((b) => (b.kind === 'function' ? b.dependencies : []))
+    );
     const prints = events.some((e) => e.kind === 'print');
     return {
       kind: 'compiled' as const,
       program: {
         code: core.code,
-        link(destination: ProgramFrame, { print }: { print?: (n: number) => void } = {}) {
+        link(
+          destination: ProgramFrame,
+          { print }: { print?: (n: number) => void } = {}
+        ) {
           destination.validate(dependencies);
           if (prints && typeof print !== 'function')
             throw new TypeError('Missing print service.');
@@ -243,7 +284,8 @@ export function compileCell(
                 args[name] = values[name];
               }
               destination.validate(dependencies);
-              for (const [slot, key] of slots) args[key] = destination.read(slot);
+              for (const [slot, key] of slots)
+                args[key] = destination.read(slot);
               const writes: { name: string; value: number }[] = [];
               const diagnostics: Diagnostic[] = [];
               let index = 0;
@@ -256,7 +298,9 @@ export function compileCell(
                     const version = destination.version;
                     print!(value);
                     if (destination.version !== version)
-                      throw new Error('A print callback changed the program frame.');
+                      throw new Error(
+                        'A print callback changed the program frame.'
+                      );
                   } else if (event.kind === 'error') {
                     const { error, range } = event.diagnostic;
                     diagnostics.push({ error, range: [...range] });
@@ -272,13 +316,16 @@ export function compileCell(
               });
               for (const slot of locals.values()) {
                 if (slot.kind === 'real') {
-                  if (captures.has(slot) || outputs.includes(slot)) destination.reset(slot);
+                  if (captures.has(slot) || outputs.includes(slot))
+                    destination.reset(slot);
                 } else if (outputs.includes(slot)) destination.publish(slot);
               }
               const number = runner.run(args);
               const value = finalError
                 ? { error: finalError }
-                : nothing ? undefined : number;
+                : nothing
+                  ? undefined
+                  : number;
               return { value, writes, diagnostics };
             },
           };
@@ -287,7 +334,11 @@ export function compileCell(
     };
   } catch (e) {
     if (!(e instanceof UnsupportedCell)) throw e;
-    return { kind: 'declined' as const, message: e.message, range: e.range ?? [0, source.length] };
+    return {
+      kind: 'declined' as const,
+      message: e.message,
+      range: e.range ?? [0, source.length],
+    };
   }
 }
 
@@ -299,7 +350,11 @@ function importNode(
   captures: ReadonlyMap<number, Binding> | undefined,
   slots: Map<Binding, string>
 ): Node {
-  if (typeof node === 'object' && 'sourceOffsets' in node && node.sourceOffsets) {
+  if (
+    typeof node === 'object' &&
+    'sourceOffsets' in node &&
+    node.sourceOffsets
+  ) {
     const binding = captures?.get(node.sourceOffsets[0]);
     if (binding && symbol(node) === binding.name) return slots.get(binding)!;
   }
@@ -309,6 +364,8 @@ function importNode(
     const { sourceOffsets: _offsets, ...leaf } = node;
     return leaf;
   }
-  const args = operands(node).map((child) => importNode(child, captures, slots));
+  const args = operands(node).map((child) =>
+    importNode(child, captures, slots)
+  );
   return [head, ...args];
 }

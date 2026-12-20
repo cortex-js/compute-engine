@@ -2520,10 +2520,7 @@ export function listLowering(
     const at = (k: V, f: () => V): V =>
       cx.withFrame(true, (frame) => {
         sources.forEach((s, j) => {
-          const q =
-            sources.length === 1
-              ? k
-              : floorDiv(e, k, strides[j]);
+          const q = sources.length === 1 ? k : floorDiv(e, k, strides[j]);
           const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
           column = s.at(i);
           const [first, second] = binders[j];
@@ -5941,9 +5938,9 @@ export function listLowering(
     // A slice moves whole elements. A count reads only the length.
     const lengthOnly = h === 'Count' || h === 'IsEmpty';
     const field = SLICES.has(h) ? cx.integerSource(e) : undefined;
-    const s = field ?? source(
-      lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]
-    );
+    const s =
+      field ??
+      source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
     const n = s.length;
     if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);

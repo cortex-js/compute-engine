@@ -14,7 +14,14 @@ import type {
 import { variantListPlans } from './lower-variants.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
-import { argsOf, entryOf, isSubLane, isSubType, regionsOf, scalarType } from './ir.js';
+import {
+  argsOf,
+  entryOf,
+  isSubLane,
+  isSubType,
+  regionsOf,
+  scalarType,
+} from './ir.js';
 import type { IRType, Program, Region, V } from './ir.js';
 import {
   decline,
@@ -77,7 +84,12 @@ function privateList(t: Type | undefined): IRType | undefined {
 // A dictionary has no sample entry at compile time. Derive the layout
 // from the declaration, including the scoped identity of its constructor.
 function dictionaryRecord(t: Type | undefined): IRType | undefined {
-  if (typeof t !== 'object' || t.kind !== 'reference' || t.typeParams || t._sumVariants)
+  if (
+    typeof t !== 'object' ||
+    t.kind !== 'reference' ||
+    t.typeParams ||
+    t._sumVariants
+  )
     return undefined;
   const names = recordNames(t);
   const body = tupleBody(t);
@@ -281,8 +293,7 @@ export function objectLowering(
     const layout = type(v).object;
     const name = f.op2.string;
     const field = layout?.fields[layout.names.indexOf(name)];
-    if (field?.lane !== lane)
-      decline(f, 'an unproven list field');
+    if (field?.lane !== lane) decline(f, 'an unproven list field');
     return b.op('obj.' + lane, [v, b.constant(name, 'string')], field);
   };
 
@@ -438,13 +449,7 @@ export function objectLowering(
 
   /** The store of the value `x` in the numeric field `name`, of the type
    *  `field`, of the object `v`, for the store `e`. */
-  const numericStore = (
-    e: Fn,
-    v: V,
-    name: string,
-    field: IRType,
-    x: V
-  ): V => {
+  const numericStore = (e: Fn, v: V, name: string, field: IRType, x: V): V => {
     const t = type(x);
     if (field.shape.length) {
       if (!isSubType(t, field) || t.mayMiss || t.opaque || cx.tuples.has(x))
@@ -477,7 +482,10 @@ export function objectLowering(
       const x = cx.value(e.op2)!;
       const t = type(x);
       if (t.object?.key !== recordKey(child) || t.mayMiss)
-        decline(e, 'a replacement without a present object of the declared type');
+        decline(
+          e,
+          'a replacement without a present object of the declared type'
+        );
       return b.op('obj.store.child', [v, b.constant(name, 'string'), x], t);
     }
     // Keep the boxed dictionary private. Capture the source before
@@ -542,9 +550,12 @@ export function objectLowering(
         const source = type(old).proven;
         const t = type(item);
         if (
-          !sumReference(source) || recordKey(source) !== owner ||
-          t.variant?.owner !== owner || t.variant.args.length ||
-          t.shape.length || t.mayMiss
+          !sumReference(source) ||
+          recordKey(source) !== owner ||
+          t.variant?.owner !== owner ||
+          t.variant.args.length ||
+          t.shape.length ||
+          t.mayMiss
         )
           decline(rhs, 'an append outside the declared sum');
         sums.set(owner, field.proven);
@@ -575,7 +586,11 @@ export function objectLowering(
     }
     if (!want && field?.lane === 'boxedList' && field.proven === 'integer') {
       const storeList = (list: V) =>
-        b.op('obj.store.boxedList', [v, b.constant(name, 'string'), list], field);
+        b.op(
+          'obj.store.boxedList',
+          [v, b.constant(name, 'string'), list],
+          field
+        );
       const replacement = boxedList(rhs);
       if (replacement !== undefined) {
         if (type(replacement).proven !== 'integer')
@@ -599,8 +614,11 @@ export function objectLowering(
           : cx.value(source)!;
       const t = type(x);
       if (
-        t.lane !== 'integer' || t.shape.length !== 1 ||
-        t.mayMiss || t.opaque || cx.tuples.has(x)
+        t.lane !== 'integer' ||
+        t.shape.length !== 1 ||
+        t.mayMiss ||
+        t.opaque ||
+        cx.tuples.has(x)
       )
         decline(source, 'a replacement without a flat list of integers');
       const copy =
@@ -632,7 +650,11 @@ export function objectLowering(
 
   // An object may cross a call between compiled functions. It never
   // enters a container, a host call, a callback slot or the entry result.
-  const check = (p: Program, assignmentCount: number, closed: boolean): void => {
+  const check = (
+    p: Program,
+    assignmentCount: number,
+    closed: boolean
+  ): void => {
     if (!arrays.objects.length && !arrays.objectRefs.length) return;
     arrays.variantLists.push(...variantListPlans(cx, sums, p.types, closed));
     const object = (v: V) => type(v).lane === 'object';
@@ -700,7 +722,16 @@ export function objectLowering(
     }
   };
   return {
-    construct, ref, read, characters, boxedList, integerSource, lookup, join,
-    store, place, check,
+    construct,
+    ref,
+    read,
+    characters,
+    boxedList,
+    integerSource,
+    lookup,
+    join,
+    store,
+    place,
+    check,
   };
 }

@@ -33,7 +33,10 @@ export function variantListPlans(
 ): VariantListPlan[] {
   if (!sums.size) return [];
   if (!closed) decline(cx.root, 'a sum list append with external inputs');
-  const layouts = new Map<string, Map<string, NonNullable<Variant['layout']>>>();
+  const layouts = new Map<
+    string,
+    Map<string, NonNullable<Variant['layout']>>
+  >();
   for (const { variant } of types) {
     if (!variant?.layout || !sums.has(variant.owner)) continue;
     if (!layouts.has(variant.owner)) layouts.set(variant.owner, new Map());

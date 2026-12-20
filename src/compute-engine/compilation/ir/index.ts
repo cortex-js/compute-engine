@@ -219,10 +219,7 @@ export type Refusal = {
 
 /** The lane of a field of the record type `t`, at any depth, that is not
  *  one of `lanes`, or `undefined`. */
-function refusedField(
-  t: FieldType,
-  lanes: readonly Lane[]
-): Lane | undefined {
+function refusedField(t: FieldType, lanes: readonly Lane[]): Lane | undefined {
   for (const f of t.fields ?? []) {
     if (!lanes.includes(f.lane)) return f.lane;
     const inner = refusedField(f, lanes);

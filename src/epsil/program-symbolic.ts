@@ -26,7 +26,9 @@ export type SymbolicTail = {
 
 export class UnsupportedSymbolic extends Error {
   constructor(readonly node: Node) {
-    super(`Unsupported symbolic operation \`${operator(node) || symbol(node)}\`.`);
+    super(
+      `Unsupported symbolic operation \`${operator(node) || symbol(node)}\`.`
+    );
   }
 }
 
@@ -43,7 +45,7 @@ export function symbolicTail(
 ): SymbolicTail | undefined {
   function position(node: Node): number {
     return typeof node === 'object' && 'sourceOffsets' in node
-      ? node.sourceOffsets?.[0] ?? -1
+      ? (node.sourceOffsets?.[0] ?? -1)
       : -1;
   }
 
@@ -88,10 +90,12 @@ export function symbolicTail(
     if (name && handles.has(name)) return handles.get(name)!;
     const args = operands(node);
     function call(operation: Operation, ...values: string[]): string {
-      const range = typeof node === 'object' && 'sourceOffsets' in node
-        ? node.sourceOffsets
-        : undefined;
-      const index = calls.push({ operation, range, freeName: name ?? undefined }) - 1;
+      const range =
+        typeof node === 'object' && 'sourceOffsets' in node
+          ? node.sourceOffsets
+          : undefined;
+      const index =
+        calls.push({ operation, range, freeName: name ?? undefined }) - 1;
       return `_services[${index}](${values.join(', ')})`;
     }
     if (name && free.get(position(node)) === name) {
@@ -102,7 +106,11 @@ export function symbolicTail(
     if ((head === 'Simplify' || head === 'Expand') && args.length === 1)
       return call(head === 'Simplify' ? 'simplify' : 'expand', emit(args[0]));
     if ((head === 'Add' || head === 'Multiply') && args.length === 2)
-      return call(head === 'Add' ? 'add' : 'multiply', emit(args[0]), emit(args[1]));
+      return call(
+        head === 'Add' ? 'add' : 'multiply',
+        emit(args[0]),
+        emit(args[1])
+      );
     throw new UnsupportedSymbolic(node);
   }
 
@@ -147,7 +155,7 @@ export function linkSymbolic(
 ) {
   const owns = runtime?.owns?.bind(runtime);
   if (!owns) throw new TypeError('Missing symbolic service owns.');
-  const names = new Set(calls.flatMap((c) => c.freeName ? [c.freeName] : []));
+  const names = new Set(calls.flatMap((c) => (c.freeName ? [c.freeName] : [])));
   const requireFree = runtime?.requireFree?.bind(runtime);
   if (names.size && !requireFree)
     throw new TypeError('Missing symbolic service requireFree.');

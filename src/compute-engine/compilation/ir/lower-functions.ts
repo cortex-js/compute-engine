@@ -607,12 +607,14 @@ function hasLoopResult(body: Expression): boolean {
     (x) =>
       isFunction(x, 'Loop') ||
       (isFunction(x, 'Match') &&
-        x.ops.slice(1).some(
-          (c) =>
-            isFunction(c, 'MatchCase') &&
-            c.nops >= 2 &&
-            hasLoopResult(c.ops[c.nops - 1])
-        ))
+        x.ops
+          .slice(1)
+          .some(
+            (c) =>
+              isFunction(c, 'MatchCase') &&
+              c.nops >= 2 &&
+              hasLoopResult(c.ops[c.nops - 1])
+          ))
   );
 }
 
@@ -1034,123 +1036,125 @@ function signatureTypes(
   // only (P1).
   const statedAt = names.map((_, i) => annotated(i) !== undefined);
   let recursiveRows: boolean | undefined;
-  const params = names.map((p, i) => {
-    const d = declaredTypes[i];
-    if (javascript && objectReference(d))
-      return { lane: 'object' as const, shape: [], objectKey: recordKey(d) };
-    if (
-      javascript &&
-      typeof d === 'object' &&
-      d.kind === 'list' &&
-      !d.dimensions
-    ) {
-      const item = variantType(e.engine, d.elements);
-      if (item)
-        return { lane: item.lane, shape: ['run-time' as const], type: item };
-    }
-    const tree =
-      (javascript ? variantType(e.engine, d) : undefined) ?? treeType(d);
-    if (tree) return { lane: tree.lane, shape: [], type: tree };
-    // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
-    // (`listMapsAt()`).
-    const t =
-      typeof d === 'object' && d.kind === 'broadcastable' ? d.elements : d;
-    // A union that the program states (CE-2544); `broadcastable<A | B>` has
-    // its own rule (`define()`; CE-2239).
-    const union = isUnionParam(t, statedAt[i] && t === d);
-    // Resolve tuple aliases for both their element lane and tuple mark.
-    // Vector aliases still specialize on the length of the argument.
-    const structural = layout(t);
-    const rows = rowsParameter(t, wide);
-    if (rows) {
-      const specializeRows =
+  const params = names
+    .map((p, i) => {
+      const d = declaredTypes[i];
+      if (javascript && objectReference(d))
+        return { lane: 'object' as const, shape: [], objectKey: recordKey(d) };
+      if (
         javascript &&
-        !rows.width &&
-        !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
-      return { ...rows, specializeRows };
-    }
-    // An array type: the parameter takes an array of those cells
-    // (`held()`; `lower-arrays.ts`).
-    if (arrayCells(t) !== undefined)
-      return { lane: 'real' as const, shape: [], array: t };
-    const shapeType = tupleAxis(structural) === 0 ? structural : t;
-    const axis = tupleAxis(shapeType);
-    const list = tupleOrInputType(shapeType);
-    const s = inputType(t, 'real', true);
-    const scalar = s?.shape.length === 0;
-    const callable = javascript && !isUntyped(t) && isSubtype(t, 'function');
-    return list !== undefined &&
-      (list.shape.length === 1 || axis === 1) &&
-      (list.lane === 'real' || list.lane === 'integer')
-      ? {
-          ...list,
-          tuple: axis,
-          // A list of integers (not of tuples): the lane of a list of
-          // reals that it binds whole (`laneKey()`, CE-1483).
-          whole: list.lane === 'integer' && axis === undefined,
-        }
-      : {
-          lane: scalar ? s!.lane : 'real',
-          shape: [],
-          point: t === 'unknown' || !scalar ? t : undefined,
-          // No stated type, or `number`: the lane of a scalar argument,
-          // a real or a complex (`laneKey()`).
-          open: present(t) === 'unknown' || present(t) === 'number',
-          // No stated type, `any`, a nominal tuple type or a declared record
-          // type: the type of a record argument (`held()`); `true` for any
-          // record, else the nominal type that the record must have. A
-          // dictionary type: the record of a dictionary literal only
-          // (`dictionary`).
-          record:
-            isUntyped(t) || isDictionaryParameter(t) || union || callable
-              ? (true as const)
-              : tupleBody(t) !== undefined || isDeclaredRecordType(t)
-                ? (t as TypeReference)
+        typeof d === 'object' &&
+        d.kind === 'list' &&
+        !d.dimensions
+      ) {
+        const item = variantType(e.engine, d.elements);
+        if (item)
+          return { lane: item.lane, shape: ['run-time' as const], type: item };
+      }
+      const tree =
+        (javascript ? variantType(e.engine, d) : undefined) ?? treeType(d);
+      if (tree) return { lane: tree.lane, shape: [], type: tree };
+      // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
+      // (`listMapsAt()`).
+      const t =
+        typeof d === 'object' && d.kind === 'broadcastable' ? d.elements : d;
+      // A union that the program states (CE-2544); `broadcastable<A | B>` has
+      // its own rule (`define()`; CE-2239).
+      const union = isUnionParam(t, statedAt[i] && t === d);
+      // Resolve tuple aliases for both their element lane and tuple mark.
+      // Vector aliases still specialize on the length of the argument.
+      const structural = layout(t);
+      const rows = rowsParameter(t, wide);
+      if (rows) {
+        const specializeRows =
+          javascript &&
+          !rows.width &&
+          !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
+        return { ...rows, specializeRows };
+      }
+      // An array type: the parameter takes an array of those cells
+      // (`held()`; `lower-arrays.ts`).
+      if (arrayCells(t) !== undefined)
+        return { lane: 'real' as const, shape: [], array: t };
+      const shapeType = tupleAxis(structural) === 0 ? structural : t;
+      const axis = tupleAxis(shapeType);
+      const list = tupleOrInputType(shapeType);
+      const s = inputType(t, 'real', true);
+      const scalar = s?.shape.length === 0;
+      const callable = javascript && !isUntyped(t) && isSubtype(t, 'function');
+      return list !== undefined &&
+        (list.shape.length === 1 || axis === 1) &&
+        (list.lane === 'real' || list.lane === 'integer')
+        ? {
+            ...list,
+            tuple: axis,
+            // A list of integers (not of tuples): the lane of a list of
+            // reals that it binds whole (`laneKey()`, CE-1483).
+            whole: list.lane === 'integer' && axis === undefined,
+          }
+        : {
+            lane: scalar ? s!.lane : 'real',
+            shape: [],
+            point: t === 'unknown' || !scalar ? t : undefined,
+            // No stated type, or `number`: the lane of a scalar argument,
+            // a real or a complex (`laneKey()`).
+            open: present(t) === 'unknown' || present(t) === 'number',
+            // No stated type, `any`, a nominal tuple type or a declared record
+            // type: the type of a record argument (`held()`); `true` for any
+            // record, else the nominal type that the record must have. A
+            // dictionary type: the record of a dictionary literal only
+            // (`dictionary`).
+            record:
+              isUntyped(t) || isDictionaryParameter(t) || union || callable
+                ? (true as const)
+                : tupleBody(t) !== undefined || isDeclaredRecordType(t)
+                  ? (t as TypeReference)
+                  : undefined,
+            // Of type `any`: also the lane of a number (`held()`).
+            any: (isUntyped(t) && present(t) !== 'unknown') || union,
+            // A union (`string | nothing`, CE-1949; `real | dictionary`,
+            // CE-2544): the type of an argument whose static type proves the
+            // union (`held()`).
+            union: union ? t : undefined,
+            // A union that only a stated type makes one (CE-2544): the body
+            // is lowered with the parameter declared `any` (`asAny()`). A
+            // union of scalar types (CE-1949) keeps its static type in the
+            // body, which proves the type of a field that the body copies it
+            // to (the payload of a declared record type).
+            asAny: union && !isUnionParam(t),
+            // A list type that settles no IR type (`list`,
+            // `list<real | string>`): a record of no names or a list of
+            // records whose lanes it admits (`held()`; CE-1921).
+            listType: isSubtype(t, 'list') && !isUntyped(t) ? t : undefined,
+            dictionary: isDictionaryParameter(t),
+            // A function type: the parameter holds a function value only.
+            callable,
+            // A stated structural parameter can keep the layout of a
+            // matching record argument. Broadcastable parameters have
+            // their own whole-value and mapping rules.
+            structural:
+              statedAt[i] &&
+              t === d &&
+              typeof structural === 'object' &&
+              (structural.kind === 'tuple' || structural.kind === 'record')
+                ? structural
                 : undefined,
-          // Of type `any`: also the lane of a number (`held()`).
-          any: (isUntyped(t) && present(t) !== 'unknown') || union,
-          // A union (`string | nothing`, CE-1949; `real | dictionary`,
-          // CE-2544): the type of an argument whose static type proves the
-          // union (`held()`).
-          union: union ? t : undefined,
-          // A union that only a stated type makes one (CE-2544): the body
-          // is lowered with the parameter declared `any` (`asAny()`). A
-          // union of scalar types (CE-1949) keeps its static type in the
-          // body, which proves the type of a field that the body copies it
-          // to (the payload of a declared record type).
-          asAny: union && !isUnionParam(t),
-          // A list type that settles no IR type (`list`,
-          // `list<real | string>`): a record of no names or a list of
-          // records whose lanes it admits (`held()`; CE-1921).
-          listType: isSubtype(t, 'list') && !isUntyped(t) ? t : undefined,
-          dictionary: isDictionaryParameter(t),
-          // A function type: the parameter holds a function value only.
-          callable,
-          // A stated structural parameter can keep the layout of a
-          // matching record argument. Broadcastable parameters have
-          // their own whole-value and mapping rules.
-          structural:
-            statedAt[i] &&
-            t === d &&
-            typeof structural === 'object' &&
-            (structural.kind === 'tuple' || structural.kind === 'record')
-              ? structural
-              : undefined,
-          // Declared `color`: the colour of its argument, of its space
-          // (`held()`; CE-1952).
-          color: present(t) === 'color',
-        };
-  }).map((x, i) =>
-    // The bigint mode computes integers: a parameter of no stated type
-    // whose lane is a number (a real, or a complex in `mode: 'complex'`)
-    // is an integer, and a list of numbers a list of integers; so is a
-    // parameter declared a list of elements of no stated type (`list`).
-    bigint &&
-    (untypedAt[i] || untypedElements(declaredTypes[i])) &&
-    (x.lane === 'real' || x.lane === 'complex')
-      ? { ...x, lane: 'integer' as const }
-      : x
-  );
+            // Declared `color`: the colour of its argument, of its space
+            // (`held()`; CE-1952).
+            color: present(t) === 'color',
+          };
+    })
+    .map((x, i) =>
+      // The bigint mode computes integers: a parameter of no stated type
+      // whose lane is a number (a real, or a complex in `mode: 'complex'`)
+      // is an integer, and a list of numbers a list of integers; so is a
+      // parameter declared a list of elements of no stated type (`list`).
+      bigint &&
+      (untypedAt[i] || untypedElements(declaredTypes[i])) &&
+      (x.lane === 'real' || x.lane === 'complex')
+        ? { ...x, lane: 'integer' as const }
+        : x
+    );
   // A user function declares its result as the type of its body
   // (`Typed(body, "boolean")`, also as the last statement of a `Block`).
   const typedBody =

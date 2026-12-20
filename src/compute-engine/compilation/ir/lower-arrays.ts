@@ -770,8 +770,15 @@ export function arrayLowering(
     use: (): ArrayUse | undefined =>
       used
         ? {
-            names, refs, makers, stores, cellAccess,
-            objects, objectRefs, variantLists, dictionaryRecords,
+            names,
+            refs,
+            makers,
+            stores,
+            cellAccess,
+            objects,
+            objectRefs,
+            variantLists,
+            dictionaryRecords,
           }
         : undefined,
 

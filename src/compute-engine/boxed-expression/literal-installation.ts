@@ -1,4 +1,7 @@
-import type { Expression, IComputeEngine as ComputeEngine } from '../global-types.js';
+import type {
+  Expression,
+  IComputeEngine as ComputeEngine,
+} from '../global-types.js';
 import { isEffectSubset } from '../../common/type/effects.js';
 import { signatureEffects } from '../../common/type/utils.js';
 import { markLocalBinding } from './declared-local.js';
@@ -7,7 +10,10 @@ import {
   latestDeclaredEffectsSite,
   recordEffectsTransition,
 } from './effects-provenance.js';
-import { EffectContractError, inferFunctionLiteralEffects } from './effects-inference.js';
+import {
+  EffectContractError,
+  inferFunctionLiteralEffects,
+} from './effects-inference.js';
 import {
   refreshResolvedSource,
   registerProvisionalDependents,
@@ -16,7 +22,9 @@ import {
 
 /** The `Function` literal a dependent currently holds: the operator
  * definition's lambda, or the value definition's value. */
-export function dependentLiteral(def: ProvisionalDependent): Expression | undefined {
+export function dependentLiteral(
+  def: ProvisionalDependent
+): Expression | undefined {
   return 'signature' in def ? def._lambdaLiteral : def.value;
 }
 

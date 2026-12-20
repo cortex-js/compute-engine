@@ -2,7 +2,11 @@ import type { MathJsonExpression } from '../math-json/types.js';
 
 /** The compiler creates one identity per declaration and reuses it on replay. */
 export type Binding =
-  | { readonly kind: 'real'; readonly name: string; readonly constant?: boolean }
+  | {
+      readonly kind: 'real';
+      readonly name: string;
+      readonly constant?: boolean;
+    }
   | {
       readonly kind: 'type' | 'function';
       readonly name: string;
@@ -81,7 +85,8 @@ export class ProgramFrame {
         const value = this.values.get(binding);
         if (value !== undefined) copy.values.set(binding, value);
       } else {
-        for (const dependency of binding.dependencies) reachable.add(dependency);
+        for (const dependency of binding.dependencies)
+          reachable.add(dependency);
       }
     }
     return copy;

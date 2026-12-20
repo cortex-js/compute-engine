@@ -765,14 +765,20 @@ export function matchLowering(
 
   // Each test runs inside the preceding success branch. A failed nested
   // pattern or guard has one continuation, the rest of the cases.
-  const constructorMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
+  const constructorMatch = (
+    e: Fn,
+    subject: V,
+    want: boolean
+  ): V | undefined => {
     const t = cx.type(subject);
     if (t.shape.length || t.mayMiss)
       decline(e, 'a constructor pattern requires one present variant');
     const left = new Set(t.variant?.tags);
     // Each position has its own possible constructors. Falling through
     // (empty(), _) rules out empty only in the first position.
-    const remaining = t.fields?.map((f) => f.variant && new Set(f.variant.tags));
+    const remaining = t.fields?.map(
+      (f) => f.variant && new Set(f.variant.tags)
+    );
     const bool = scalarType('boolean');
     const chain = (index: number): V | undefined => {
       const c = e.ops[index];
@@ -809,7 +815,13 @@ export function matchLowering(
         }
         // A nominal tuple has no run-time tag. Its declaration fixes
         // both the constructor name and the order of its fields.
-        if (!t.variant && isFunction(p) && isRecord(type) && type.nominal && !type.mayMiss) {
+        if (
+          !t.variant &&
+          isFunction(p) &&
+          isRecord(type) &&
+          type.nominal &&
+          !type.mayMiss
+        ) {
           const ce = e.engine as unknown as IComputeEngine;
           const d = recordOfKey(ce._typeRegistry, type.nominal);
           const def = d?.def;
@@ -835,7 +847,12 @@ export function matchLowering(
           });
           return;
         }
-        if (!isFunction(p) || !type.variant || type.shape.length || type.mayMiss)
+        if (
+          !isFunction(p) ||
+          !type.variant ||
+          type.shape.length ||
+          type.mayMiss
+        )
           decline(p, 'an unsupported variant pattern');
         const tag = p.operator;
         const layout = variantLayout(e.engine, type.variant, tag);
@@ -980,13 +997,17 @@ export function matchLowering(
       isRecord(t) &&
       t.names === undefined &&
       t.nominal === undefined &&
-      t.fields!.every((f) => !f.shape.length && !f.mayMiss && (f.variant || f.nominal)) &&
-      e.ops.slice(1).some(
-        (c) =>
-          isFunction(c, 'MatchCase') &&
-          isFunction(c.ops[0], 'Tuple') &&
-          c.ops[0].ops.some((p) => isFunction(p))
-      );
+      t.fields!.every(
+        (f) => !f.shape.length && !f.mayMiss && (f.variant || f.nominal)
+      ) &&
+      e.ops
+        .slice(1)
+        .some(
+          (c) =>
+            isFunction(c, 'MatchCase') &&
+            isFunction(c.ops[0], 'Tuple') &&
+            c.ops[0].ops.some((p) => isFunction(p))
+        );
     if (t.variant || constructors) return constructorMatch(e, s, want);
     const arms = e.ops.slice(1).map(arm);
     const point = cx.tuples.get(s) === 0 && t.shape.length === 1;

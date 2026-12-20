@@ -1640,8 +1640,10 @@ function lowerOnce(
       return true;
     if (!isSymbol(x)) return false;
     const v = bound(x.symbol);
-    return v !== undefined &&
-      (b.defs.get(v)?.op === 'sum.take.string' || variantString(cx, v));
+    return (
+      v !== undefined &&
+      (b.defs.get(v)?.op === 'sum.take.string' || variantString(cx, v))
+    );
   };
 
   const savedReads = (e: Expression): SavedValue['reads'] =>
@@ -2657,10 +2659,7 @@ function lowerOnce(
     const update = b.producers.get(next);
     if (update?.k !== 'if') return false;
     const k = update.outs.indexOf(next);
-    if (
-      update.then.yields[k] !== x ||
-      incremented(update.else.yields[k]) !== x
-    )
+    if (update.then.yields[k] !== x || incremented(update.else.yields[k]) !== x)
       return false;
     const test = testOnPass(update.cond);
     if (test === undefined) return false;
@@ -8082,7 +8081,11 @@ function lowerOnce(
       )
         t = r.elements;
     }
-    if (bigint) t = integerRead(t, positional ? isUntyped(t) : def?.inferredType !== false);
+    if (bigint)
+      t = integerRead(
+        t,
+        positional ? isUntyped(t) : def?.inferredType !== false
+      );
     if (!positional) {
       note(name, t, def);
       given(name, t);
@@ -9713,8 +9716,12 @@ function lowerOnce(
     }
     // A lookup in a dictionary of named tuples returns undefined on a
     // miss. Test the value even after passage through a local or a call.
-    if (options.javascript && isRecord(t) && t.nominal &&
-        t.fields?.some((f) => f.lane === 'string'))
+    if (
+      options.javascript &&
+      isRecord(t) &&
+      t.nominal &&
+      t.fields?.some((f) => f.lane === 'string')
+    )
       return b.op('record.absent', [v], scalarType('boolean'));
     if (t.object && t.mayMiss)
       return b.op('obj.absent', [v], scalarType('boolean'));
@@ -9910,7 +9917,9 @@ function lowerOnce(
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
     if (
-      (t.variant || t.lane === 'sum' || t.lane === 'held' ||
+      (t.variant ||
+        t.lane === 'sum' ||
+        t.lane === 'held' ||
         b.defs.get(m)?.op === 'record.absent') &&
       t.shape.length === 0
     )

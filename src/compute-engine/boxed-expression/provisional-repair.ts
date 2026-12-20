@@ -449,7 +449,9 @@ function repairWave(
           // (`rederiveResolvedDependents()`). The literal is read back from
           // the definition: the install can box it again.
           const waits =
-            installed === undefined ? undefined : installedProvisional(installed);
+            installed === undefined
+              ? undefined
+              : installedProvisional(installed);
           // A record of `def` under another name already follows the new
           // literal (`installRebuiltLiteral()`).
           if (

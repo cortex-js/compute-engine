@@ -1375,7 +1375,10 @@ export function bigintRows(
 
 /** The function of the spelling of each operation that `bigintFold()`
  *  computes, by its name. */
-const BIGINT_FOLDS = new Map<string, ((...args: unknown[]) => unknown) | null>();
+const BIGINT_FOLDS = new Map<
+  string,
+  ((...args: unknown[]) => unknown) | null
+>();
 
 /**
  * The value of the operation `op` of the bigint mode on the constants
@@ -1483,7 +1486,11 @@ export function runtimeOf(
   const checkedObject = (x: Expression | undefined, key: string) => {
     if (isObject(x)) {
       const t = x.type.type;
-      if (typeof t === 'object' && t.kind === 'reference' && recordKey(t) === key)
+      if (
+        typeof t === 'object' &&
+        t.kind === 'reference' &&
+        recordKey(t) === key
+      )
         return x;
     }
     throw new TypeError('Expected an object of type ' + keyName(key) + '.');
@@ -1589,18 +1596,25 @@ export function runtimeOf(
           if (x === undefined || isMissingValue(x)) return undefined;
           const t = dictionaryRecords.get(owner)!;
           const ref = x.type.type;
-          if (!isFunction(x) || typeof ref !== 'object' ||
-              ref.kind !== 'reference' || recordKey(ref) !== owner ||
-              x.operator !== keyName(owner) || x.nops !== t.fields!.length)
+          if (
+            !isFunction(x) ||
+            typeof ref !== 'object' ||
+            ref.kind !== 'reference' ||
+            recordKey(ref) !== owner ||
+            x.operator !== keyName(owner) ||
+            x.nops !== t.fields!.length
+          )
             throw new TypeError('Expected a value of ' + keyName(owner));
-          return Object.fromEntries(x.ops.map((op, i) => {
-            const lane = t.fields![i].lane;
-            const name = t.names![i];
-            if (lane === 'string' && isString(op)) return [name, op.string];
-            if (lane === 'integer' && isNumber(op) && op.isInteger)
-              return [name, op.re];
-            throw new TypeError('Expected ' + lane + ' in ' + name);
-          }));
+          return Object.fromEntries(
+            x.ops.map((op, i) => {
+              const lane = t.fields![i].lane;
+              const name = t.names![i];
+              if (lane === 'string' && isString(op)) return [name, op.string];
+              if (lane === 'integer' && isNumber(op) && op.isInteger)
+                return [name, op.re];
+              throw new TypeError('Expected ' + lane + ' in ' + name);
+            })
+          );
         },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
@@ -1613,12 +1627,14 @@ export function runtimeOf(
         integerAt(xs: Expression, i: number) {
           const x = xs.at(i);
           if (x === undefined || isMissingValue(x)) return NaN;
-          if (!isNumber(x) || !x.isInteger) throw new TypeError('Expected an integer.');
+          if (!isNumber(x) || !x.isInteger)
+            throw new TypeError('Expected an integer.');
           return x.re;
         },
         integerList(values: ArrayLike<number>, prefix?: Expression) {
           const items = Array.from(values, (n) => {
-            if (!Number.isInteger(n)) throw new TypeError('Expected an integer.');
+            if (!Number.isInteger(n))
+              throw new TypeError('Expected an integer.');
             return ce.number(n);
           });
           const extra = ce.function('List', items);
@@ -1631,7 +1647,12 @@ export function runtimeOf(
           const extra = ce.function('List', [ce.string(item)]);
           return appendList(xs, extra);
         },
-        editDictionary(d: Expression, key: string, value: unknown, owner?: string) {
+        editDictionary(
+          d: Expression,
+          key: string,
+          value: unknown,
+          owner?: string
+        ) {
           if (!isDictionary(d) || typeof key !== 'string')
             throw new TypeError('Expected a dictionary and string key.');
           let item: Expression | undefined;
@@ -1645,9 +1666,10 @@ export function runtimeOf(
             item = ce.number(value);
           }
           const k = ce.string(key);
-          const result = item === undefined
-            ? deleteDictionaryKey(ce, d, k)
-            : writeDictionaryKey(ce, d, k, item);
+          const result =
+            item === undefined
+              ? deleteDictionaryKey(ce, d, k)
+              : writeDictionaryKey(ce, d, k, item);
           // An invalid key must not replace the field with an error.
           if (!result || !isDictionary(result))
             throw new TypeError(result?.toString() ?? 'Expected a dictionary.');
@@ -1668,9 +1690,13 @@ export function runtimeOf(
         },
         storeListField(o: ObjectInterface, name: string, x: unknown) {
           const box = (v: unknown): Expression => {
-            if (typeof v === 'number' && Number.isFinite(v)) return ce.number(v);
+            if (typeof v === 'number' && Number.isFinite(v))
+              return ce.number(v);
             if (Array.isArray(v) || ArrayBuffer.isView(v))
-              return ce.function('List', Array.from(v as ArrayLike<unknown>, box));
+              return ce.function(
+                'List',
+                Array.from(v as ArrayLike<unknown>, box)
+              );
             throw new TypeError('Expected a finite real.');
           };
           // Finish boxing every row before publishing the new field.
@@ -2303,9 +2329,8 @@ function variantAppender(
       cases.set(key, (x) => {
         const ops = layout.operands.map((t, k) => {
           const field = layout.kind === 'tagged' ? layout.keys[k] : k;
-          const v = layout.kind === 'value'
-            ? x
-            : (x as Record<string, unknown>)[field];
+          const v =
+            layout.kind === 'value' ? x : (x as Record<string, unknown>)[field];
           if (t.lane === 'integer') {
             const valid = t.shape.length
               ? (v as number[]).every(Number.isInteger)
@@ -2325,7 +2350,8 @@ function variantAppender(
     else if (typeof item === 'object') key = (item as { _tag: string })._tag;
     else key = typeof item;
     const box = families.get(owner)?.get(key);
-    if (!box) throw new TypeError('Expected a constructor of ' + keyName(owner));
+    if (!box)
+      throw new TypeError('Expected a constructor of ' + keyName(owner));
     const value = box(item);
     if (!value.isValid) throw new TypeError('Invalid variant payload');
     return append(xs, ce.function('List', [value]));
