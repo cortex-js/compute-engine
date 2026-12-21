@@ -151,7 +151,7 @@ No application reached execution. The helper tests are separate.
   [Gate 4 run](whole-program-gate-4-2026-12-19.md) had stopped at an
   earlier conditional. Linear algebra was invalid at [14198,14199)
   because of the pre-existing LU diagnostic, tracked as
-  [CE-3692](../../issues/CE-3692.md).
+  CE-3692 (it no longer reproduces at 12efb96bf).
 - Cell compilation declined 22 type declarations, three library name
   collisions and one destructuring declaration.
 - The application sources for data structures, the Monkey interpreter
