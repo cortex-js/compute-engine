@@ -2,6 +2,18 @@
 
 ### New Features
 
+- **`epsil fix` writes a `quantity` call with a number as a quantity
+  literal.** `quantity(0.25, "L/(mol*s)")` becomes `0.25 L/(mol*s)`, and
+  `quantity(12e-6, "1/K")` becomes `12e-6 K^-1`. The literal is in
+  parentheses where it would take what follows into its unit:
+  `quantity(2, m)^2` becomes `(2 m)^2`. The call stays when its magnitude or
+  its unit is computed (`quantity(k, min)`). `epsilIdioms()` lists the rewrite
+  for the editor.
+
+- **`epsil fix` keeps a `unitConvert` call that is the operand of `head` or
+  `tail`.** `head(unitConvert(3 m, cm))` stays, where it became
+  `head(3 m |> cm)`, which is `Pipe` and no longer `UnitConvert`.
+
 - **JavaScript can search for an indexed text element.** `IndexOf` can
   look up a value read by `At`, `First` or `Last`, directly or in a helper.
   A function taking a list of characters can also search for its elements

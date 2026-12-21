@@ -464,6 +464,13 @@ that error (`unitConvert(2, cm)`, a variable declared `real`). A value whose
 type the program does not declare, such as an untyped parameter, is taken to
 be a quantity.
 
+A `quantity` call with a number becomes a quantity literal:
+`quantity(0.25, "L/(mol*s)")` becomes `0.25 L/(mol*s)`, and
+`quantity(12e-6, "1/K")` becomes `12e-6 K^-1`. The number keeps its spelling.
+The literal is in parentheses where it would take what follows into its
+unit: `quantity(2, m)^2` becomes `(2 m)^2`. The call stays when its magnitude
+or its unit is computed (`quantity(k, min)`, `quantity(205 / 9, degC)`).
+
 The MathJSON spelling is valid Epsil: `epsil fix` changes the style of a
 program, and `epsil check` does not report it. In VS Code, the light bulb on
 such a call offers its rewrite.
