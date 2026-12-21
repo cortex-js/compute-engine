@@ -1,7 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
-import type { ComputeEngine } from '../compute-engine.js';
+import { ComputeEngine } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -11,6 +11,8 @@ import {
   symbol,
   stringValue,
 } from '../math-json/utils.js';
+import { machineMath, mathHeads } from './machine-math.js';
+import { numericalSlice } from './machine-slices.js';
 import { machineRandom } from './machine-random.js';
 import { machineRuntime } from './machine-runtime.js';
 
@@ -44,13 +46,17 @@ export function lowerMachineProgram(
     ['DeclareType', 'DeclareSumType'].includes(operator(s))
   );
 
-  const runtime = machineRuntime();
+  let scratch: ComputeEngine | undefined;
+  const engine = () => scratch ??= new ComputeEngine({ precision: 'machine' });
+  const required = new Set<string>();
+  const math: ReturnType<typeof machineMath> = Object.create(null);
+  const runtime = machineRuntime(math);
   const random = machineRandom();
   const globals: Scope = new Map();
   const layouts = new Map<string, { fields: string[]; kind: string }>();
   let next = 0;
   const sequences = new Set<string>();
-  const fresh = () => 'v' + next++;
+  const fresh = () => 's' + next++;
   const fail = (node: Node, reason?: string): never => {
     throw new UnsupportedProgram(node, reason);
   };
@@ -59,6 +65,9 @@ export function lowerMachineProgram(
   for (const name of names) {
     const local = fresh();
     globals.set(name, local);
+    for (const binding of plan.bindings)
+      if (binding.kind === 'external' && binding.name === name)
+        globals.set(binding.index, local);
     prelude.push('const ' + local + ' = _[' + quote(name) + '];');
   }
   for (const t of types) {
@@ -107,13 +116,17 @@ export function lowerMachineProgram(
   }
 
   function resolve(node: Node, name: string, env: Scope): string {
-    const local = env.get(key(node, name)) ?? constants.get(name);
+    const binding = key(node, name);
+    if (typeof binding === 'number') return env.get(binding) ?? fail(node);
+    const local = env.get(binding) ?? constants.get(name);
     if (local) return local;
     if (
       /^[A-Z_]/.test(name) &&
-      (Object.hasOwn(random, name) || Object.hasOwn(runtime, name))
-    )
-      return 'R[' + quote(name) + ']';
+      (mathHeads.has(name) || Object.hasOwn(random, name) || Object.hasOwn(runtime, name))
+    ) {
+      // Draws close over the invocation's seed stack.
+      return Object.hasOwn(random, name) ? 'R.' + name : plan.service(node, name);
+    }
     return fail(node, 'Unresolved machine binding `' + name + '`.');
   }
 
@@ -164,7 +177,7 @@ export function lowerMachineProgram(
     const [body, ...params] = operands(node);
     for (const index of plan.captures.get(node) ?? []) {
       const binding = plan.bindings[index];
-      if (!env.has(index) && !env.has(binding.name))
+      if (!env.has(index) && !(binding.form === 'type' && env.has(binding.name)))
         fail(node, 'Missing capture of `' + binding.name + '`.');
     }
     const local = new Map(env);
@@ -175,7 +188,8 @@ export function lowerMachineProgram(
       args.push(implicit);
     }
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
-    const code =
+    const slice = operator(value) === 'Block' && numericalSlice(engine, plan, value, local);
+    const code = slice ? 'return ' + slice + ';' :
       operator(value) === 'Block'
         ? block(operands(value), local, true)
         : 'return ' + expr(value, local) + ';';
@@ -267,6 +281,8 @@ export function lowerMachineProgram(
       if (n !== null) return String(n);
       return resolve(node, id(node), env);
     }
+    const slice = numericalSlice(engine, plan, node, env);
+    if (slice) return slice;
     const args = operands(node);
     const [a, b, c] = args;
     const read = (n: Node) => expr(n, env);
@@ -340,12 +356,14 @@ export function lowerMachineProgram(
           operands(a).length === 2 &&
           operator(product) === 'Multiply' &&
           operands(product).length === 2
-        )
+        ) {
+          required.add('Multiply').add('Add').add('Mod');
           return (
             'R.residue(' +
             [...operands(product), offset, b].map(read).join(',') +
             ')'
           );
+        }
         break;
       }
       case 'Coalesce': {
@@ -440,14 +458,14 @@ export function lowerMachineProgram(
       if (args.length !== 2 || args.some((x) => operator(x) === 'Spread'))
         return fail(node, 'Cannot lower a comparison chain.');
     }
+    if (relation && sites.scalar.has(node) && !sites.reversed.has(node))
+      return '(' + read(a) + relation + read(b) + ')';
     const callee = resolve(node, head, env);
     if (sites.reversed.has(node)) {
       // Evaluate right first but preserve argument positions for subtraction
       // and ordered comparisons. Each operand is evaluated exactly once.
       return '((r,l)=>' + callee + '(l,r))(' + read(b) + ',' + read(a) + ')';
     }
-    if (relation && sites.scalar.has(node))
-      return '(' + read(a) + relation + read(b) + ')';
     if (args.some((x) => operator(x) === 'NamedArgument')) {
       const layout = layouts.get(head);
       if (!layout) return fail(node);
@@ -563,6 +581,7 @@ export function lowerMachineProgram(
         return '(' + pattern(a, env, false) + '=' + rhs + ');' + done;
       }
       case 'AddTo': {
+        required.add('Add');
         if (operator(a) === 'At') {
           const [root, ...indices] = operands(a);
           return (
@@ -623,5 +642,14 @@ export function lowerMachineProgram(
   }
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);
-  return { code, logs: plan.logs, runtime: () => ({ ...runtime, ...machineRandom() }) };
+  for (const { name, arity } of plan.calls.values()) {
+    // A first-class Log or a spread needs both numerical signatures.
+    if (mathHeads.has(name))
+      required.add(name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name);
+    if (name === 'Sum') required.add('Add');
+    if (name === 'Product') required.add('Multiply');
+  }
+  if (required.size) Object.assign(math, machineMath(engine(), undefined, required));
+  const ops = plan.link({ ...math, ...runtime });
+  return { code, logs: plan.logs, runtime: () => ({ ...runtime, ops, ...machineRandom() }) };
 }

@@ -195,8 +195,9 @@ function groupBy(xs: unknown[], key: (x: unknown) => string) {
   return groups;
 }
 
-export function machineRuntime() {
-  const math = machineMath(new ComputeEngine({ precision: 'machine' }));
+export function machineRuntime(
+  math = machineMath(new ComputeEngine({ precision: 'machine' }))
+) {
   const add = (x: unknown, y: unknown) =>
     x instanceof Quantity && y instanceof Quantity
       ? new Quantity(x.value + y.as(x.unit).value, x.unit)

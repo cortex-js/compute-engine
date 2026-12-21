@@ -4,7 +4,7 @@ import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-pow
 import { isCollectionShaped } from '../compute-engine/collection-utils.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operands, operator, symbol } from '../math-json/utils.js';
+import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
 import type { EpsilProgramSites } from './program-sites.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
@@ -14,6 +14,7 @@ export const relations = new Map([
 ]);
 
 type Sites = {
+  checked: Map<Node, Expression>;
   scalar: Set<Node>;
   reversed: Set<Node>;
   origins: Map<readonly number[], Node>;
@@ -28,12 +29,13 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
   }
   if (!isFunction(node)) return;
   if (node.isCanonical) {
+    const raw = node.sourceOffsets && sites.origins.get(node.sourceOffsets);
+    if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
     const relation = relations.has(node.operator);
     if ((relation || node.operator === 'Add' || node.operator === 'Multiply') &&
         isLibraryOperator(node)) {
       // Boxing forwards the metadata object of a surviving occurrence.
       // Equal coordinates on two synthetic nodes do not imply identity.
-      const raw = node.sourceOffsets && sites.origins.get(node.sourceOffsets);
       if (raw && relation && node.nops === 2 &&
           node.ops.every((x) => x.type.matches('real')))
         sites.scalar.add(raw);
@@ -95,7 +97,7 @@ export function verifyMachinePlan(
       order.some((i) => !Number.isInteger(i) || i < 0 || i >= raw.length))
     throw new UnsupportedProgram(tree, 'Invalid statement order.');
   const statements = order.map((i) => raw[i]);
-  const sites: Sites = { scalar: new Set(), reversed: new Set(), origins: new Map() };
+  const sites: Sites = { checked: new Map(), scalar: new Set(), reversed: new Set(), origins: new Map() };
   const occurrences = new Map(resolution.sites.map((s) => [s.start, s]));
   const bindings = resolution.bindings.map((binding, index) => ({
     ...binding, index, owner: tree, mutable: false,
@@ -104,6 +106,13 @@ export function verifyMachinePlan(
   }));
   const references = new Map<Node, number>();
   const captures = new Map<Node, Set<number>>();
+  const services = new Map<string, { index: number; first: Node }>();
+  const calls = new Map<Node, {
+    name: string;
+    signature: NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
+    arity: number | 'dynamic';
+    failure: 'value-or-throw' | 'throw';
+  }>();
   const logs: [number, number][] = [];
   const logSites = new Map<Node, number>();
   const uses: [Node, number][] = [];
@@ -139,6 +148,17 @@ export function verifyMachinePlan(
     for (const child of operands(n)) visit(child, owner);
   }
   visit(tree, tree);
+  for (const fn of captures.keys()) {
+    for (const param of operands(fn).slice(1)) {
+      if (operator(param) !== 'Typed') continue;
+      const [target, type] = operands(param);
+      const annotation = stringValue(type);
+      const index = references.get(target);
+      if (index !== undefined && bindings[index].form === 'parameter' &&
+          (annotation === 'real' || annotation === 'integer'))
+        bindings[index].storage = 'real';
+    }
+  }
   for (const [owner, index] of uses) {
     const b = bindings[index];
     if (owner !== b.owner && b.kind !== 'library' && b.kind !== 'unresolved')
@@ -162,9 +182,39 @@ export function verifyMachinePlan(
     const index = references.get(n);
     if (index === undefined) return name;
     const b = bindings[index];
-    return b.name === name && (b.kind === 'program' || b.kind === 'local') &&
+    return b.name === name && (b.kind === 'program' || b.kind === 'local' || b.kind === 'external') &&
       b.form !== 'type' ? index : name;
   }
+  // Static services take machine values and return a machine value
+  // (including an Error for RuntimeError or NumberFrom). The checker
+  // has validated source calls. First-class references retain their
+  // callable signature. A throw propagates out of the invocation.
+  function service(node: Node, name: string) {
+    let slot = services.get(name);
+    if (!slot) {
+      slot = { index: services.size, first: node };
+      services.set(name, slot);
+    }
+    const args = operands(node);
+    const dynamic = !operator(node) || args.some((a) => operator(a) === 'Spread');
+    calls.set(node, {
+      name,
+      signature: sites.checked.get(node)?.operatorDefinition?.signature,
+      arity: dynamic ? 'dynamic' : args.length,
+      failure: name === 'RuntimeError' || name === 'NumberFrom' ? 'value-or-throw' : 'throw',
+    });
+    return 'R.ops[' + slot.index + ']';
+  }
+
+  function link(implementations: object) {
+    return Array.from(services, ([name, { first }]) => {
+      const operation: unknown = Reflect.get(implementations, name);
+      if (!Object.hasOwn(implementations, name) || typeof operation !== 'function')
+        throw new UnsupportedProgram(first, 'Missing machine service `' + name + '`.');
+      return operation;
+    });
+  }
+
   function registerLog(n: Node) {
     let id = logSites.get(n);
     if (id === undefined) {
@@ -175,7 +225,7 @@ export function verifyMachinePlan(
     }
     return id;
   }
-  return { statements, sites, key, references, bindings, captures, logs, registerLog };
+  return { statements, sites, key, references, bindings, captures, logs, registerLog, calls, service, link };
 }
 
 /** The only host service of a structured entry. Formatting runs before
@@ -191,7 +241,7 @@ export function linkMachineLog(
       log(line);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Log service failed.';
-      throw Object.assign(new Error(message, { cause }), { range: sites[site] });
+      throw Object.assign(new Error(message, { cause }), { range: [...sites[site]] });
     }
   };
 }

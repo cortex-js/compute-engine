@@ -1,5 +1,5 @@
 import { list, thread, tuple } from './machine-lists.js';
-import type { ComputeEngine } from '../compute-engine.js';
+import type { ComputeEngine, Expression } from '../compute-engine.js';
 import {
   sliceProgram,
   tables,
@@ -109,11 +109,28 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
   return apply;
 }
 
+export const mathHeads = new Set([...UNARY, ...BINARY]);
+
+/** Both structured slices and broadcast kernels must be closed over
+ * their scalar inputs. No callbacks or hidden host dependencies. */
+export function scalarCode(expr: Expression, vars: Record<string, string>) {
+  const options: SliceOptions = { target: 'javascript', constantFold: false, vars };
+  const ir = sliceProgram(expr, options);
+  const entry = entryOf(ir);
+  const [output] = entry.results;
+  if (entry.results.length !== 1 || output.shape.length ||
+      !['real', 'integer'].includes(output.lane) || ir.hosts?.length)
+    return undefined;
+  const { rows, syntax } = tables(options, ir);
+  return printJavaScript(ir, rows, undefined, syntax, undefined, undefined, true);
+}
+
 /** Prepare scalar kernels on a fresh machine engine before user declarations.
  * Only the generated functions and numerical runtime survive preparation. */
 export function machineMath(
   ce: ComputeEngine,
-  matrixProduct?: MatrixProduct
+  matrixProduct?: MatrixProduct,
+  required?: ReadonlySet<string>
 ): Record<string, Operation> {
   const sys = createSysRuntime();
   const result: Record<string, Operation> = Object.create(null);
@@ -126,32 +143,12 @@ export function machineMath(
       [2, BINARY],
     ] as const) {
       const params = names.slice(0, arity);
-      const options: SliceOptions = {
-        target: 'javascript',
-        constantFold: false,
-        vars: Object.fromEntries(params.map((name) => [name, name])),
-      };
+      const vars = Object.fromEntries(params.map((name) => [name, name]));
       for (const head of heads) {
-        const ir = sliceProgram(ce.box([head, ...params]), options);
-        const entry = entryOf(ir);
-        const [output] = entry.results;
-        if (
-          entry.results.length !== 1 ||
-          output.shape.length ||
-          !['real', 'integer'].includes(output.lane) ||
-          ir.hosts?.length
-        )
-          throw new TypeError(`Expected a scalar kernel for ${head}.`);
-        const { rows, syntax } = tables(options, ir);
-        const { code, preambleOnce } = printJavaScript(
-          ir,
-          rows,
-          undefined,
-          syntax,
-          undefined,
-          undefined,
-          true
-        );
+        if (required && !required.has(head) && !required.has(head + '/' + arity)) continue;
+        const printed = scalarCode(ce.box([head, ...params]), vars);
+        if (!printed) throw new TypeError(`Expected a scalar kernel for ${head}.`);
+        const { code, preambleOnce } = printed;
         const scalar = twoStageRunner(
           sys,
           preambleOnce,
