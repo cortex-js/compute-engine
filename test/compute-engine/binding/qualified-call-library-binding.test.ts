@@ -159,9 +159,10 @@ describe('a shadowed qualified call is the library call', () => {
       [],
     ]);
     // The user `Sum` in the body gives 10 for each of the three terms.
-    expect(run('function Sum(x) { 10 }\nstd::sum(Sum(k), k in 1..3)')).toEqual(
-      [30, []]
-    );
+    expect(run('function Sum(x) { 10 }\nstd::sum(Sum(k), k in 1..3)')).toEqual([
+      30,
+      [],
+    ]);
     check(
       ['Apply', ['Module', 'Sum'], 'k', ['Limits', 'k', 1, 3]],
       (ce) => ce.assign('Sum', ce.box(['Function', 0, 'x'])),
@@ -265,16 +266,17 @@ describe('a shadowed qualified call is the library call', () => {
 
 describe('a user function that calls the library function of its own name', () => {
   test('the qualified call in the body is not a recursive call', () => {
-    expect(run('function Floor(x) { std::floor(x) + 1 }\nFloor(2.5)')).toEqual(
-      [3, []]
-    );
+    expect(run('function Floor(x) { std::floor(x) + 1 }\nFloor(2.5)')).toEqual([
+      3,
+      [],
+    ]);
     expect(run('function Abs(x) { 2 * std::abs(x) }\nAbs(-3)')).toEqual([
       6,
       [],
     ]);
-    expect(
-      run('function Max(a, b) { std::max(a, b) + 1 }\nMax(2, 5)')
-    ).toEqual([6, []]);
+    expect(run('function Max(a, b) { std::max(a, b) + 1 }\nMax(2, 5)')).toEqual(
+      [6, []]
+    );
   });
 
   test('the same function made with ce.declare() and ce.assign()', () => {
@@ -401,9 +403,10 @@ describe('a fold by name does not read a user call in an argument as a library c
       0,
       [],
     ]);
-    expect(
-      run('function Negate(x) { 100 }\nstd::Negate(Negate(3))')
-    ).toEqual([-100, []]);
+    expect(run('function Negate(x) { 100 }\nstd::Negate(Negate(3))')).toEqual([
+      -100,
+      [],
+    ]);
   });
 
   test('a nested power', () => {
@@ -624,4 +627,65 @@ describe('a boxed library callee of a binding operator', () => {
       ce.popScope();
     }
   });
+});
+
+describe('a qualified call of a calculus binder in a scope that shadows its name (CE-3617)', () => {
+  // The handler of the library call runs in a scope that lends the library
+  // definition, on top of the frame of the binder. The variable of the
+  // result is bound by the frame, not by that scope, and is re-bound to the
+  // parameter of the function that calls the binder.
+  test('the witness: a derivative in a function takes the argument', () => {
+    const ce = new ComputeEngine();
+    const q: any = ['Apply', ['Module', 'D'], ['Power', 'i', 2], 'i'];
+    expect(ce.box(['Apply', ['Function', q, 'i'], 3]).evaluate().json).toEqual(
+      6
+    );
+    ce.pushScope();
+    try {
+      ce.declare('D', {
+        type: '(unknown) -> number',
+        value: ce.box(['Function', ['Multiply', 2, 't'], 't']),
+      });
+      expect(
+        ce.box(['Apply', ['Function', q, 'i'], 3]).evaluate().json
+      ).toEqual(6);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test.each([
+    [
+      'D',
+      ['Multiply', 'i', ['Apply', ['Module', 'D'], ['Power', 'i', 2], 'i']],
+      18,
+    ],
+    [
+      'Series',
+      ['Apply', ['Module', 'Series'], ['Exp', 'i'], 'i', 0, 2],
+      ['Add', ['Rational', 17, 2], ['BigO', 27]],
+    ],
+    [
+      'Integrate',
+      ['Apply', ['Module', 'Integrate'], ['Power', 'i', 2], 'i'],
+      9,
+    ],
+  ] as [string, any, unknown][])(
+    'a qualified `%s` in a function takes the argument',
+    (name, body, expected) => {
+      const ce = new ComputeEngine();
+      ce.pushScope();
+      try {
+        ce.declare(name, {
+          type: '(unknown) -> number',
+          value: ce.box(['Function', ['Multiply', 2, 't'], 't']),
+        });
+        expect(
+          ce.box(['Apply', ['Function', body, 'i'], 3]).evaluate().json
+        ).toEqual(expected);
+      } finally {
+        ce.popScope();
+      }
+    }
+  );
 });

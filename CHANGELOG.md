@@ -39,6 +39,14 @@
 
 ### Resolved Issues
 
+- **A call of the library `D`, `Series` or `Integrate` with respect to the
+  parameter of a function gives its value at the argument when a user
+  definition shadows the name of the operator.** With a variable `D` that holds the function `t ↦ 2t`,
+  `["Apply", ["Function", ["Apply", ["Module", "D"], ["Power", "i", 2], "i"],
+  "i"], 3]` gives `6`; it gave `["Multiply", 2, "i"]`. The same holds for a
+  qualified `Series` or `Integrate` under a user `Series` or `Integrate`, and
+  for a document row `D` that holds a function.
+
 - **A type variable that appears only as the argument of a declared generic
   type is a use of the variable.** With `type box<T> = tuple<items: list<T>>`,
   `function first(b: box<T>) -> T where T { b.items[1] }` is accepted, and

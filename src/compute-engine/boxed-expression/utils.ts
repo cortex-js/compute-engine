@@ -78,6 +78,7 @@ import {
   boundVariableNamesInOperand,
   binderBindingOf,
   callableBindingInContext,
+  isBorrowedBindingScope,
   rewriteWithBinders,
   withCallableBinding,
 } from './binders.js';
@@ -3329,12 +3330,17 @@ export function rebindEscaping(expr: Expression, scope: Scope): Expression {
  * Call from inside the frame: the enclosing scope is pushed for the rewrite so
  * `ce.symbol()` resolves outward, exactly as `withValueShield` does after its
  * own pop.
+ *
+ * A scope that lends a definition (`isBorrowedBindingScope()`) is not the
+ * frame: the handler of a library call whose name a user definition shadows
+ * runs in such a scope, on top of the frame (`BoxedFunction._inOwnBinding()`).
  */
 export function rebindEscapingCurrentScope(
   ce: ComputeEngine,
   expr: Expression
 ): Expression {
-  const scope = ce.context.lexicalScope;
+  let scope = ce.context.lexicalScope;
+  while (isBorrowedBindingScope(scope) && scope.parent) scope = scope.parent;
   if (scope.bindings.size === 0) return expr;
   return ce._inScope(scope.parent ?? undefined, () =>
     rebindEscaping(expr, scope)

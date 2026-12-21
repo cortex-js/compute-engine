@@ -2705,6 +2705,37 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
       }
     });
 
+    test('a call of the library `D` in a row reads the argument when a row `D` holds a function, in every order (CE-3617)', () => {
+      // The row `D` reads `V`, so the call in `V` is the qualified call of
+      // the library `D`.
+      const rows: Defs = {
+        V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+        D: [[], ['W', 'V']],
+        W: [['u'], double],
+      };
+      const orders = [
+        ['V', 'D', 'W'],
+        ['V', 'W', 'D'],
+        ['D', 'V', 'W'],
+        ['D', 'W', 'V'],
+        ['W', 'V', 'D'],
+        ['W', 'D', 'V'],
+      ];
+      for (const order of orders) {
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, rows[name]]))
+        );
+        try {
+          expect({ order, value: value(revision, ['V', 3]) }).toEqual({
+            order,
+            value: '6',
+          });
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
     test('a cycle of value rows with two calls in each row is prepared in milliseconds (CE-3679)', () => {
       // `T(i) = R1(i)` and `Rk = [R(k+1)(T), R(k+2)(T), T]`: while no row is
       // walked or settled, whether a row reads another is computed once, not

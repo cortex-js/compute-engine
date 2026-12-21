@@ -228,6 +228,21 @@ function scopeStandsFor(scope: Scope, home: Scope): boolean {
 const BORROWED_OPERATOR_SCOPES = new WeakMap<Scope, Set<string>>();
 
 /**
+ * The temporary scopes that lend definitions (`withBorrowedBinding()`,
+ * `withLibraryBindings()`). Such a scope can be on top of the evaluation
+ * frame of a binder while its handler runs (`BoxedFunction._inOwnBinding()`).
+ */
+const BORROWED_BINDING_SCOPES = new WeakSet<Scope>();
+
+/**
+ * True when `scope` is a temporary scope that lends definitions
+ * (`BORROWED_BINDING_SCOPES`).
+ */
+export function isBorrowedBindingScope(scope: Scope): boolean {
+  return BORROWED_BINDING_SCOPES.has(scope);
+}
+
+/**
  * Record that `scope`, a temporary scope, lends an operator definition under
  * `name` to the head of a call (`BORROWED_OPERATOR_SCOPES`).
  */
@@ -300,6 +315,7 @@ export function withBorrowedBinding<T>(
     noAutoDeclare: true,
   };
   markValueFreeScope(borrowed);
+  BORROWED_BINDING_SCOPES.add(borrowed);
   ce.pushScope(borrowed);
   if (borrowsOperator) markBorrowedOperator(ce.context.lexicalScope, name);
   try {
@@ -363,6 +379,7 @@ export function withLibraryBindings<T>(
     noAutoDeclare: true,
   };
   markValueFreeScope(borrowed);
+  BORROWED_BINDING_SCOPES.add(borrowed);
   ce.pushScope(borrowed);
   for (const [name, library] of bindings)
     if ('operator' in library)
