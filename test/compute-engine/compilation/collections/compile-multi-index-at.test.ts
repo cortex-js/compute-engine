@@ -598,6 +598,32 @@ function spans(A, B) { [length(A[i]) for i in 1..count(B)] }`;
     expect(compile(matrix.box(['Diagonal', 'R']), options).code).not.toContain('_agree');
   });
 
+  test('Householder selects a reflector or an identity of run-time size', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^reflector\([^]*?^\]|^function householder\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('list<real>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const expr = ce.box(['householder', 'R', 2, 'n']);
+    for (const constantFold of [false, true]) {
+      const run = compile<'javascript', number[][]>(expr, { ...options, constantFold }).run!;
+      const R = [3, 4];
+      const H = run({ R, n: 3 });
+      expect(run({ R: [0], n: 2 })).toEqual([[1, 0], [0, 1]]);
+      expect(R).toEqual([3, 4]);
+      expect(H[0]).toEqual([1, 0, 0]);
+      expect(H).toHaveLength(3);
+      for (const [i, expected] of [[1, -5], [2, 0]]) {
+        expect(H[i]).toHaveLength(3);
+        expect(H[i][0]).toBe(0);
+        expect(3 * H[i][1] + 4 * H[i][2]).toBeCloseTo(expected, 12);
+      }
+      expect(run({ R: [0, 0], n: 3 })).toEqual([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    }
+  });
+
   test('computed matrices in the Jacobi singular value and condition number examples', () => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
     const code = app.match(

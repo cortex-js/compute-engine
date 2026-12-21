@@ -3501,14 +3501,19 @@ export function functionLowering(
           r.dimensions === undefined &&
           isFunction(last, 'ListJoin') &&
           last.ops.some(localCallSource);
-        // With no result constraint the body may itself supply rows
-        // (a local matrix or a comprehension). Keep sum admission too.
+        // With no result constraint the body may itself supply rows.
+        // A complete conditional can select matrices whose dimensions
+        // are computed separately in each arm. Keep sum admission too.
         const inferred =
           javascript &&
           sig.inferredResult &&
           r === undefined &&
           last !== undefined &&
-          (isSymbol(last) || isFunction(last, 'Comprehension'));
+          (isSymbol(last) ||
+            isFunction(last, 'Comprehension') ||
+            (isFunction(last, 'If') &&
+              last.nops === 3 &&
+              last.ops.slice(1).some((arm) => isFreeMatrix(arm.type.type))));
         const made =
           grid !== undefined || possibleRows || inferred
             ? cx.wholeRows(inferred ? cx.moved(literal.ops[0]) : literal.ops[0])
