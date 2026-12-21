@@ -14,6 +14,10 @@
   `(M[i], M[j]) := (M[j], M[i])` reads both rows before writing either.
   The linear algebra application's Bareiss determinant now compiles.
 
+- **JavaScript compiles the full LU factorization example.** Cell writes and
+  row swaps preserve a matrix's common width through loops. A result record
+  can hold numeric rows alongside a permutation and a sign.
+
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
 

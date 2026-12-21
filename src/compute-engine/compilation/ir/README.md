@@ -2971,8 +2971,12 @@ different element representation.
 `parallelAssign()` evaluates the targets and then the values. For two
 adjacent row writes to the same local, `withRows()` builds a single copy.
 It tests the last position first to preserve write order, and copies the
-old row only when neither position matches. The ordinary branch and list
-build determine whether a common row width survives.
+old row only when neither position matches. For a swap at simple indices,
+both reads use the slots already checked for the writes. `preserveRows()`
+tracks the origin of the row widths across swaps and cell writes. A branch
+keeps a shared origin. A loop recovers the initial width if the yielded
+value has the loop parameter as its origin. Other replacements rely on
+the ordinary branch and list build for a common width.
 
 A numeric tuple list on JavaScript outside bigint and interval modes uses the
 same copying build for `ReplaceAt`. The source has tuple axis 1 and the
@@ -5908,8 +5912,11 @@ a tuple, the discharges of `absent()`.
   `typeToString()` spells a carried length `^*`; two calls of a user function
   with records whose field lengths are 2 and 3 lower two functions (the lane key
   holds the type). An inner length that is not a constant declines (a matrix of
-  run-time size in a field declared `list`), and so does a field of the lane
-  `rows`. A record made in a random frame declines, and so does a record in a
+  run-time size in a field declared `list`). Default JavaScript can hold a
+  numeric table in a dictionary literal on the `rows` lane instead. The field
+  carries no lengths. Across a call, `field()` registers the rows as real
+  without assuming a common width. Tagged host dictionaries still require
+  static inner lengths. A record made in a random frame declines, and so does a record in a
   local that a statement writes.
 - **Reading a record.** `Field(r, name)` of a record of a named tuple type and
   `At(r, k)` (`First`, `Last`) of a constant `k` in range give the field (the

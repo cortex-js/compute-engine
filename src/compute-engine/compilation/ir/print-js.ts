@@ -2532,6 +2532,13 @@ function boxValue(
   if (t.opaque) return boxOpaque(ce, x);
   // An array of the engine: the same reference.
   if (t.lane === 'array') return x as Expression;
+  if (t.lane === 'rows')
+    return ce.function(
+      'List',
+      Array.from(x as ArrayLike<unknown>, (row) =>
+        boxValue(ce, { lane: 'real', shape: ['carried'] }, undefined, row)
+      )
+    );
   if (isRecord(t)) {
     const fields = (t.fields ?? []).map((f, k) =>
       boxValue(ce, f, t.marks?.[k], recordField(t, x, k))

@@ -1030,6 +1030,8 @@ export type Lowering = {
    *  call whose body has this proof reads the width of its returned
    *  rows in the caller (#638). */
   readonly rowWidths: Map<V, V>;
+  /** The value whose row widths a cell write or row exchange preserves. */
+  preserveRows(from: V, to: V): void;
   /** The number of rows of a value of the lane `rows` that a `rows.build`
    *  made: the count of its region. */
   readonly rowCounts: Map<V, V>;

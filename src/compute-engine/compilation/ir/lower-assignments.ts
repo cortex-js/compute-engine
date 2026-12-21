@@ -6,6 +6,7 @@ import type { Expression } from '../../global-types.js';
 import {
   isDictionary,
   isFunction,
+  isNumber,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
 import {
@@ -531,7 +532,31 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const places = targets.ops.map((x) =>
       isStoredPlace(x) ? cellPlace(e, x, values) : namePlace(e, x)
     );
-    const vs = values.ops.map((x, k) => places[k].read(x));
+    // In a swap both indices have already passed the write bounds
+    // check. Read each row at its checked slot, before either write.
+    const swap =
+      places.length === 2 &&
+      places.every((p, k) => {
+        const q = places[1 - k];
+        const lhs = targets.ops[1 - k];
+        const rhs = values.ops[k];
+        return (
+          'binding' in p &&
+          'binding' in q &&
+          p.binding === q.binding &&
+          isFunction(lhs, 'At') &&
+          (isSymbol(lhs.op2) || isNumber(lhs.op2)) &&
+          isFunction(rhs, 'At') &&
+          cx.isLibrary(rhs) &&
+          rhs.isSame(lhs)
+        );
+      });
+    const vs = values.ops.map((x, k) => {
+      const q = places[1 - k];
+      return swap && 'binding' in q
+        ? lists.listSource(q.binding.v).at(q.index)
+        : places[k].read(x);
+    });
     for (let k = 0; k < places.length; k++) {
       const place = places[k];
       if ('write' in place) {
@@ -547,7 +572,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         k++;
         updates.push({ index: next.index, row: vs[k] });
       }
-      writeRows(e, binding, withRows(e, binding.v, updates));
+      writeRows(e, binding, withRows(e, binding.v, updates, swap));
     }
     if (want) decline(e, 'the value of a parallel assignment');
     return undefined;
@@ -770,7 +795,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
             decline(rhs, 'a nonnumeric replacement for a matrix cell');
           return x;
         });
-    return withRows(e, l, [{ index: i, row: updated }]);
+    return withRows(e, l, [{ index: i, row: updated }], column !== undefined);
   };
 
   // Copy an input row too. It can be the caller's array or a view.
@@ -797,7 +822,12 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     return slot(e, n, row, index);
   };
 
-  const withRows = (e: Fn, l: V, updates: { index: V; row: V }[]): V => {
+  const withRows = (
+    e: Fn,
+    l: V,
+    updates: { index: V; row: V }[],
+    preserves: boolean
+  ): V => {
     const t = type(l);
     const source = lists.listSource(l);
     // The last write to a repeated position wins. Read the old row
@@ -826,9 +856,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       e
     );
     // Unrolling can turn a rows build into a fixed-size matrix.
-    return t.lane === 'rows' && type(result).shape.length === 2
+    const out = t.lane === 'rows' && type(result).shape.length === 2
       ? cx.rowsOfMatrix(result)
       : result;
+    if (preserves && t.lane === 'rows') cx.preserveRows(l, out);
+    return out;
   };
 
   /** Whether `x` is a list of no element, whatever builds it: the array

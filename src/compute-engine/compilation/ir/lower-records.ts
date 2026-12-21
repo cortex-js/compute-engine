@@ -276,7 +276,8 @@ export function recordLowering(
    *  length is a value of the function that makes the record, which a
    *  reader in another function cannot name, so the reader reads it from
    *  the array (`field()`). An inner length that is not a constant declines
-   *  (D3), and so does a field of the lane `rows`. */
+   *  (D3). A numeric table in a dictionary uses the rows lane instead,
+   *  with no length in the field type. */
   const make = (
     e: Expression,
     values: V[],
@@ -296,7 +297,10 @@ export function recordLowering(
     const types = values.map((v, k): FieldType => {
       const place = `${nominal?.nominal === undefined ? 'record' : keyName(nominal.nominal)}.${k}`;
       const t = fields[k] ?? type(v);
-      if (t.lane === 'rows')
+      if (
+        t.lane === 'rows' &&
+        !(javascript && head === 'Dictionary' && cx.rowsElements.has(v))
+      )
         decline(e, 'a record with a field of lists of rows of two lengths');
       const shape: FieldLength[] = t.shape.map((n) =>
         typeof n === 'number' ? n : (cx.constant(n.v) ?? n)
@@ -649,7 +653,9 @@ export function recordLowering(
         return cx.emptyList(x, 'real');
       return copies?.(e.keys[k])
         ? copying(x, () => cx.value(cx.initializer(x))!)
-        : cx.value(cx.initializer(x))!;
+        : javascript && !tagged
+          ? cx.wholeRows(cx.initializer(x))
+          : cx.value(cx.initializer(x))!;
     });
     // The static type of a number or a flat list of numbers, which its
     // lane does not prove (`IRType.proven`; CE-1923, CE-1924).
@@ -760,7 +766,7 @@ export function recordLowering(
       )
         return false;
       if (listProves(field, false, want)) return true;
-      const lane = tableLane(field);
+      const lane = field.lane === 'rows' ? 'real' : tableLane(field);
       return (
         lane !== undefined &&
         typeof want === 'object' &&
@@ -966,6 +972,12 @@ export function recordLowering(
         : // A tree needs the alias in proven even after extraction.
           fieldValueType(g.lane === 'held' ? field : g);
     const v = b.op('field', [r, index], f);
+    // Across a call the field guarantees numeric rows only. Neither
+    // integer elements nor a common width follows from the rows lane.
+    if (f.lane === 'rows') {
+      cx.rowsParams.add(v);
+      cx.rowsElements.set(v, 'real');
+    }
     const listed = listedOf(cx, r);
     if (Array.isArray(listed)) cx.listed.set(v, listed[k] ?? false);
     if (constant !== undefined)

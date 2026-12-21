@@ -5617,9 +5617,17 @@ loop that writes `out = R(out.geom, "blue")` through a parameter
 `geom: list` compiles; the local then holds every integer field as a
 real). A string field that every
 write copies (`out.kind` above) keeps its value at compile time, so a
-`match` or an `if` on it compiles only the arm it selects. These decline:
+`match` or an `if` on it compiles only the arm it selects.
 
-- a field whose inner length is not a constant (a matrix of run-time
+In default JavaScript a dictionary literal can hold numeric lists of
+lists of run-time size, including in a declared record result. The
+linear algebra application returns `{L: L + identityMatrix(n), U, perm, sign}`
+from `luFactor`. A reader across a function boundary can read a row or
+a cell. The field alone proves neither a common width nor integer cells.
+
+These decline:
+
+- outside this case, a field whose inner length is not a constant (a matrix of run-time
   size `M: matrix<real>` in a field declared `list`), and a field of the
   lane `rows` (`(chunk(L, 2), t)`, whose rows can have two lengths);
 - a record in a local that a statement writes other than with a whole
@@ -6467,7 +6475,10 @@ in a temporary variable. The Bareiss determinant uses this form to
 exchange rows at a zero pivot. The simultaneous exchange
 `(M[i], M[j]) := (M[j], M[i])` reads both positions and both values
 before writing. It copies the matrix once, and the second write wins
-if both positions select the same row.
+if both positions select the same row. For a swap with names or literal
+indices, each source is a checked target. Through branches and loops
+that only exchange such rows or write cells, the result retains the
+original matrix width. A general row replacement can lose that proof.
 
 On `javascript` a block local whose value is a list can also be written
 whole, `L = value`, when every write of it in its scope is of that form

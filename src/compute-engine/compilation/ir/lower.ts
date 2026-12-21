@@ -1443,6 +1443,12 @@ function lowerOnce(
   };
   const rowsElements = new Map<V, 'integer' | 'real'>();
   const rowWidths = new Map<V, V>();
+  const rowOrigins = new Map<V, V>();
+  const preserveRows = (from: V, to: V) => {
+    rowOrigins.set(to, rowOrigins.get(from) ?? from);
+    const width = rowWidths.get(from);
+    if (width !== undefined) rowWidths.set(to, width);
+  };
   const rowCounts = new Map<V, V>();
   /** The list of rank 2 that a value of the lane `rows` reads (`rows.of`):
    *  an input of the entry of a matrix type (`input()`). */
@@ -8753,6 +8759,8 @@ function lowerOnce(
             ? b.constant(cp, 'integer')
             : undefined;
         };
+        const source = rowOrigins.get(x) ?? x;
+        if (source === (rowOrigins.get(y) ?? y)) preserveRows(source, out);
         const [count, width] = [one(rowCounts), one(rowWidths)];
         if (count !== undefined) rowCounts.set(out, count);
         if (width !== undefined) rowWidths.set(out, width);
@@ -11652,6 +11660,11 @@ function lowerOnce(
         if (rowsParams.has(v)) {
           rowsParams.add(outs[i]);
           rowsElements.set(outs[i], rowsElements.get(v)!);
+          // The body can permute rows and write cells. Recover the input
+          // width only when every path preserves it, including zero trips.
+          const end = body.yields[i];
+          if ((rowOrigins.get(end) ?? end) === v)
+            preserveRows(init[i], outs[i]);
         }
       b.emit({
         k: 'loop',
@@ -12336,6 +12349,7 @@ function lowerOnce(
     },
     rowsElements,
     rowWidths,
+    preserveRows,
     rowCounts,
     rowsLaneOf,
     at,

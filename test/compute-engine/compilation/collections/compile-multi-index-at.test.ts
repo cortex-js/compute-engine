@@ -424,17 +424,45 @@ function clearRow(A: list, k: integer) {
     expect(compile(ce.box(['clearRow', 'R', 2]), options).run!({ R })).toBe(0);
   });
 
-  test('Bareiss and the elimination steps of LU in the linear algebra application', () => {
+  test('only width-preserving paths keep the matrix proof through a loop', () => {
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    const code = `
+function flip(A: matrix<real>, n: integer) {
+  let M = A
+  for i in 1..n { (M[1], M[-1]) := (M[-1], M[1]) }
+  transpose(M)
+}
+function adjust(A: matrix<real>, n: integer) {
+  let M = A
+  if n > 0 { M[1, 1] = n } else { (M[1], M[-1]) := (M[-1], M[1]) }
+  transpose(M)
+}
+function resize(A: matrix<real>, n: integer) {
+  let M = A
+  for i in 1..n { if i == 1 { M[1] = [0] } }
+  {data: M}
+}`;
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const R = [[1, 2], [3, 4], [5, 6]];
+    const flip = compile(ce.box(['flip', 'R', 'n']), options).run!;
+    expect(flip({ R, n: 0 })).toEqual([[1, 3, 5], [2, 4, 6]]);
+    expect(flip({ R, n: 1 })).toEqual([[5, 3, 1], [6, 4, 2]]);
+    const adjust = compile(ce.box(['adjust', 'R', 'n']), options).run!;
+    expect(adjust({ R, n: 0 })).toEqual([[5, 3, 1], [6, 4, 2]]);
+    expect(adjust({ R, n: 8 })).toEqual([[8, 3, 5], [2, 4, 6]]);
+    const data = ['Field', ['resize', 'R', 'n'], "'data'"];
+    expect(compile(ce.box(data), options).run!({ R, n: 1 })).toEqual([
+      [0], [3, 4], [5, 6],
+    ]);
+    expect(() => compile(ce.box(['Transpose', data]), options)).toThrow();
+  });
+
+  test('Bareiss and complete LU factorization in the linear algebra application', () => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
-    const definitions = app.match(
-      /^rows\(A\) = .*|^function (?:bareiss|luFactor)\([^]*?^}/gm
+    const code = app.match(
+      /^rows\(A\) = .*|^type alias LU = record\{[^}]*\}|^function (?:bareiss|luFactor)\([^]*?^}/gm
     )!.join('\n');
-    // The LU result record requires matrix fields. Exercise its pivoting
-    // and row operations with a scalar result computed from the diagonal.
-    const code = definitions
-      .replace('luFactor(A) -> LU', 'luDet(A)')
-      .replace('{L: L + identityMatrix(n), U, perm, sign}',
-        'sign * product([U[i,i] for i in 1..n])');
     const ce = engine('matrix<real>');
     ce.jit = 'off';
     expect(executeEpsil(ce, code).diagnostics).toEqual([]);
@@ -447,9 +475,29 @@ function clearRow(A: list, k: integer) {
       expect(bareiss({ R: matrix('D4') })).toBe(1361);
       expect(bareiss({ R: matrix('Q44') })).toBe(0);
       expect(bareiss({ R: [[0, 1], [1, 0]] })).toBe(-1);
-      const lu = run('luDet');
-      expect(lu({ R: matrix('B') })).toBeCloseTo(8, 12);
-      expect(lu({ R: [[0, 1], [1, 0]] })).toBe(-1);
+      type LU = { L: number[][]; U: number[][]; perm: number[]; sign: number };
+      const expr = ce.box(['luFactor', 'R']);
+      const lu = compile<'javascript', LU>(expr, { ...options, constantFold }).run!;
+      const R: number[][] = matrix('B');
+      const { L, U, perm, sign } = lu({ R });
+      expect(perm).toEqual([3, 4, 2, 1]);
+      expect(sign).toBe(-1);
+      expect(U.reduce((d, row, i) => d * row[i], sign)).toBeCloseTo(8, 12);
+      for (let i = 0; i < R.length; i++) {
+        expect(L[i][i]).toBe(1);
+        for (let j = 0; j < R.length; j++) {
+          if (j > i) expect(L[i][j]).toBe(0);
+          if (j < i) expect(U[i][j]).toBeCloseTo(0, 12);
+          const cell = L[i].reduce((sum, l, k) => sum + l * U[k][j], 0);
+          expect(cell).toBeCloseTo(R[perm[i] - 1][j], 12);
+        }
+      }
+      expect(R).toEqual(matrix('B'));
+      expect(lu({ R: [[0, 1], [1, 0]] })).toEqual({
+        L: [[1, 0], [0, 1]], U: [[1, 0], [0, 1]], perm: [2, 1], sign: -1,
+      });
+      const cell = ce.box(['At', ['Field', ['luFactor', 'R'], "'U'"], 2, 2]);
+      expect(compile(cell, { ...options, constantFold }).run!({ R })).toBe(1.75);
     }
   });
 });
