@@ -54,6 +54,17 @@
 
 ### Resolved Issues
 
+- **`x is P` and `conforms(x, "P")` answer when `x` holds the value of `map`,
+  of `filter` or of a comprehension.** With `type list<T> is Plus where T is
+  Plus` and `type integer is Plus`, `let a = map(x => x + 1, [1, 2])` gave
+  `a is Plus` as `Conforms(a, "Plus")`. A finite lazy collection is now
+  listed for the test, so that the type of its elements is exact:
+  `a is Plus` is `true`, and `map(x => x / 2, [1, 2]) is Plus` is `false`.
+  A range conforms when its type `range` or its list conforms. A collection
+  that is infinite, longer than `ce.maxCollectionSize` or of a length with no
+  known bound (a `zip`) is not listed, and the test stays unevaluated unless
+  the type `range` of a range conforms.
+
 - **A `Map` over a dictionary no longer prints with fewer elements than it
   has.** With `d = {a: 1, b: 6, e: 8}`, `map((e) => 1, d)` printed as
   `Set(1)`, although its length is 3 and its list is `[1,1,1]`. A collection

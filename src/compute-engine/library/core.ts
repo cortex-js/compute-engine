@@ -5598,6 +5598,61 @@ function collectionConforms(
   return members.some(admitsByType);
 }
 
+/**
+ * `value` with each finite lazy collection, at any depth of a list or a set,
+ * replaced with the `List` (for an indexed collection) or the `Set` (for a
+ * set) of its elements, so that its type is exact: `map(x => x + 1, [1, 2])`
+ * has the type `list<number>`, and its list `[2, 3]` has the type
+ * `list<integer>`. A collection that is infinite, longer than
+ * `ce.maxCollectionSize`, or of another kind is left as it is, and so is a
+ * range that is an element (`nested`): its type `range` is exact, and a
+ * protocol can name it (`type range is P`), which the type of its list does
+ * not show. The caller tests a range at the top by both types.
+ */
+function listedForTypeTest(
+  ce: ComputeEngine,
+  value: Expression,
+  nested = false
+): Expression {
+  if (!isFunction(value) || !value.isValid) return value;
+  if (
+    !value.isLazyCollection &&
+    (isFunction(value, 'List') || isFunction(value, 'Set')) &&
+    isLibraryOperator(value)
+  ) {
+    const ops = value.ops;
+    const next = ops.map((op) => listedForTypeTest(ce, op, true));
+    if (next.every((op, i) => op === ops[i])) return value;
+    return libraryFunction<Expression>(ce, value.operator, next);
+  }
+  if (
+    !value.isLazyCollection ||
+    (nested && value.type.type === 'range') ||
+    !isWalkableFiniteCollection(value)
+  )
+    return value;
+  const isSet = !value.isIndexedCollection && producesSet(value);
+  if (!isSet && !value.isIndexedCollection) return value;
+  // A collection whose length has no known bound (a `Zip`) is not listed: it
+  // can be long.
+  const bound = listingCountUpperBound(value);
+  if (bound === undefined || bound > ce.maxCollectionSize) return value;
+  const head = isSet ? 'Set' : 'List';
+  let elements: Expression;
+  try {
+    elements = libraryFunction<Expression>(ce, isSet ? 'SetFrom' : 'ListFrom', [
+      value,
+    ]).evaluate();
+  } catch (e) {
+    // A cancellation propagates; an enumeration failure leaves the test
+    // undecided.
+    throwIfCallerCancellation(e, ce._deadlineFrame);
+    return value;
+  }
+  if (!isFunction(elements, head) || !isLibraryOperator(elements)) return value;
+  return listedForTypeTest(ce, elements, nested);
+}
+
 /** The unrestricted dictionary family, matching the shape gate used by
  * `isDictionary` (`boxed-expression/utils.ts`). Absence-bearing entry values
  * still belong to the dictionary family. */
@@ -12334,8 +12389,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         const conformsTo = ce._typeResolver.conformsTo;
         if (conformsTo === undefined) return undefined;
-        // The single evaluation of the held subject.
-        const v = subject.canonical.evaluate();
+        // The single evaluation of the held subject. A finite lazy collection
+        // (the value of `map` or of a comprehension) is listed: the type of
+        // its elements is then exact.
+        const value = subject.canonical.evaluate();
+        const v = listedForTypeTest(ce, value);
+        // A range conforms by its own type `range`, which a protocol can name
+        // (`type range is P`), or by the type of its list.
+        const isRange =
+          value.isValid &&
+          value.isLazyCollection &&
+          value.type.type === 'range';
         // A type-value subject asks about the HELD type; anything else asks
         // about the subject's own precise type — but only when that type is
         // EXACT (a value form). A valueless symbol's declared type cannot
@@ -12346,7 +12410,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // (`docs/TYPE-SYSTEM.md`, outcome
         // matrix).
         const settled = settleTypeValue(ce, v);
-        let asked: Type;
+        let asked: Type | undefined;
         if (settled !== undefined) {
           if ('error' in settled)
             return ce.error(['invalid-value', settled.error], v.toString());
@@ -12365,14 +12429,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             );
         } else if (isValueForm(ce, v)) {
           asked = v.type.type;
-        } else {
-          return undefined;
+        } else if (!isRange) {
+          // An undecided test keeps the list it made (`[x, 1]` from
+          // `map(f, [a, 1])`), so that a later evaluation does not list the
+          // collection again and run its functions again.
+          return v === value
+            ? undefined
+            : ce._fn('Conforms', [v, ...protocols]);
         }
         // The oracle takes the identity key of the protocol that the name
         // names here (`P#2` in a scope that shadows `P`).
-        for (const name of names)
-          if (!conformsTo(asked, ce._typeResolver.protocolKey?.(name) ?? name))
-            return ce.False;
+        for (const name of names) {
+          const key = ce._typeResolver.protocolKey?.(name) ?? name;
+          if (isRange && conformsTo('range', key)) continue;
+          // A range that is too long to list is undecided. (An infinite range
+          // has the type `list<integer>`, not `range`.)
+          if (asked === undefined) return undefined;
+          if (!conformsTo(asked, key)) return ce.False;
+        }
         return ce.True;
       },
     },

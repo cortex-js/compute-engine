@@ -940,14 +940,7 @@ check(
   [[11, 22], [33, 44]],
 )
 check("the zero of a list", zero([[1, 2], [3]]), [[0, 0], [0]])
-// workaround (CE-3730): `wg is AddMonoid` stays `Conforms(wg, "AddMonoid")`
-// when `wg` holds the result of `map` or of a comprehension; the spread makes
-// a list.
-check(
-  "lists of tropical values are additive monoids",
-  [...wg] is AddMonoid,
-  true,
-)
+check("lists of tropical values are additive monoids", wg is AddMonoid, true)
 check("lists of strings are not", ["a"] is AddMonoid, false)
 
 // The determinant of a 3x3 matrix in three rings: sympy M.det() == -90,
