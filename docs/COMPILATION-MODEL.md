@@ -103,7 +103,10 @@ when it compiles. A difference that this list does not name is a defect.
   of range refuses after the passes, so `IsMissing` of a colour declines,
   while `Coalesce` and `AssertPresent` keep the colour as their value. A
   string read out of range is `undefined` on `javascript`. A discharge
-  or the result can read it. Equality and inequality can also use a
+  or the result can read it. A text search can use it as the needle,
+  directly or through a helper that only searches for it. As with other
+  absent operands, the search result in that case is unspecified.
+  Equality and inequality can also use a
   character read from a string or its grapheme clusters. A compiled
   helper can take that read when it uses the parameter only for direct
   text equality or inequality, including inside a loop. The result of
@@ -863,8 +866,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (plausible), `L: list<string>`, `i: integer`, `n: integer`:
   a read of a list of strings that can be out of range (`At`, `First`,
   `Last` of an index that is not a constant in range of a constant length)
-  declines everywhere except as the result and in `IsMissing`, `Coalesce`
-  and `AssertPresent`: `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
+  can supply the result, a discharge or a text search needle. Other
+  uses still decline, including `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
   `Length(First(L))`, `StringJoin([At(L, 1), "x"])`, `[First(L), Last(L)]`,
   `Map(k -> At(L, k), Range(1, n))`, and a user function that is not
   inlined whose value is such a read. The remedy is the discharge:
@@ -5971,9 +5974,19 @@ list of strings or characters and a text needle. It reads the list in
 order, normalizes each element as the interpreter does and stops at
 the first match.
 The result is its one-based position or zero. An empty list literal
-also gives zero. Effectful searches, nested string lists and a string
-needle from a possibly out-of-range read of a general string list without
-a discharge decline.
+also gives zero. Effectful searches and nested string lists decline.
+The needle can be an indexed text element, including one passed to a
+helper whose only use of the parameter is as a search needle. Check
+the index first if absence matters.
+
+In default JavaScript, a literal list of boxed characters can supply a
+`list<character>` parameter when the function reads the length or
+indexes the list and uses the elements only as search needles. Chemistry's
+`readCount` checks a digit through `isDigit` and finds its position
+with `indexOf`. Each character keeps its position, even when joining
+two adjacent characters would form a single grapheme cluster. The
+compiler declines a return of the list or its elements and a call that
+would expose them to a host function.
 
 In default JavaScript, `Count(xs, v)` of a numeric list and a numeric
 value counts every structural match, including matches of NaN. It uses the

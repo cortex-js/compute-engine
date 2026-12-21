@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can search for an indexed text element.** `IndexOf` can
+  look up a value read by `At`, `First` or `Last`, directly or in a helper.
+  A function taking a list of characters can also search for its elements
+  in an alphabet without joining the list.
+
 - **JavaScript can initialize and index Epsil object fields containing
   lists of named tuples.** Monkey's parser can now start with the tokens
   returned by its lexer and read the current and next token.

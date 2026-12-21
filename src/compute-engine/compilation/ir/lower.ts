@@ -12396,6 +12396,7 @@ function lowerOnce(
     matches.checkFields(closed);
     checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
+    fns.checkCharacterLists(root, p.functions);
     lists.checkSets(p);
     lists.checkGuards(p, (i) => effect(i) === 'effectful');
     const parallelKind =

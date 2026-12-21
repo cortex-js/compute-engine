@@ -1207,15 +1207,17 @@ an index that is not a constant in range of a constant length: from 1, from the
 end when negative, `undefined` when the index is 0, not an integer or out of
 range. So an input list is passed as the host gave it, with no walk and no copy
 at the entry; a string for it throws (`plan.lists`). A value of `text.at` is
-used only by `text.isundef`, as the operand 1 of `text.present`, as the yield of
+used as the needle of `text.indexOf`, by `text.isundef`, as the operand 1 of
+`text.present`, as the yield of
 the `else` arm of an `if` whose condition is `text.isundef` of it (`Coalesce`),
 or as a result of the entry. For `At(s, i)` on a string, the source of `text.at`
 is the list from `text.chars`, as for `At(Characters(s), i)`. These character
-reads can also feed `text.eq`, `text.ne`, the needle of `text.indexOf` and
-`text.render` directly. The latter renders an absent character as `"missing"`
-before the rest of a `String` call. A compiled helper can also receive a
-character read when each use of the corresponding parameter is a `text.eq` or
-`text.ne`. The check includes nested regions and rejects any yield of that
+reads can also feed `text.eq`, `text.ne` and `text.render` directly. The latter
+renders an absent character as `"missing"` before the rest of a `String` call.
+A compiled helper can also receive a
+read when each use of the corresponding parameter is a search needle
+or, for a character, a `text.eq` or `text.ne`.
+The check includes nested regions and rejects any yield of that
 parameter, even from a single branch. It does not follow forwarded arguments.
 Any other use refuses ("a string read of a list that can be out of range"; the
 remedy is `Coalesce(At(L, i), "")`). This is a check of the program after the
@@ -1232,6 +1234,12 @@ elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
 the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
 (CE-1574). The elements of a list result are JavaScript strings. `IndexOf(L, s)`
 lowers to `text.indexOf` for a flat list of text and a text needle.
+Before the passes, `checkCharacterLists` checks each call that lowered
+a boxed character list to a list of strings. A permitted parameter is
+indexed with `text.at` or `text.elem` and its elements serve only as
+search needles, directly or through one helper. This keeps the list
+and its elements away from host calls and results. The length already
+has its own value.
 `_SYS.tindex` conditions each element as it reads it, stops at the first match
 and returns the one-based position or zero. Bigint mode converts that position
 to a bigint. A search can lower literal characters to their text, also in a

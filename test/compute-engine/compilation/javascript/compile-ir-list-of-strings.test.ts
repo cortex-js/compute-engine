@@ -5,7 +5,7 @@
  * `Characters(s)`, a list operation or an input; it is read by `StringJoin`,
  * by an element read, or as the result. A read that can be out of range
  * (`At`, `First`, `Last`) is used only by a discharge (`IsMissing`,
- * `Coalesce`, `AssertPresent`) or as the result; elsewhere it declines.
+ * `Coalesce`, `AssertPresent`), as a search needle or as the result.
  * Each program is compiled and compared with `evaluate()`, with the passes
  * on, with `passes: false` and with `constantFold: false`.
  */
@@ -884,9 +884,20 @@ describe('IndexOf of strings', () => {
     expect(run(search, { L, s: 'hit' })).toBe(1);
   });
 
-  test('decline nested lists, a possibly absent needle and non-JS targets', () => {
+  test('an indexed needle finds the first matching position', () => {
+    const expr = ['IndexOf', 'L', ['At', 'L', 'i']];
+    agrees(expr, [
+      { L: ['a', 'b', 'a'], i: 3 },
+      { L: ['é', 'e\u0301'], i: -1 },
+    ]);
+    for (const options of PASSES) {
+      expect(run(expr, { L: ['a'], i: 2 }, options)).toBe(0);
+      expect(run(expr, { L: [], i: 1 }, options)).toBe(0);
+    }
+  });
+
+  test('decline nested lists and non-JS targets', () => {
     expect(declines(['IndexOf', 'M', 'L'])).toBe(true);
-    expect(declines(['IndexOf', 'L', ['At', 'L', 'i']])).toBe(true);
     for (const to of ['glsl', 'interval-js'])
       expect(declines(search, { to })).toBe(true);
   });

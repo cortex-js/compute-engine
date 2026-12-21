@@ -25,7 +25,12 @@ import {
   lower,
 } from './lower.js';
 import { UNSUPPORTED_MODE } from './lower-context.js';
-import { TEXT_LIST_MAKERS, TEXT_LIST_READS } from './lower-strings.js';
+import {
+  readsOnly,
+  searchNeedle,
+  TEXT_LIST_MAKERS,
+  TEXT_LIST_READS,
+} from './lower-strings.js';
 import { readsVarsObject } from '../vars-inputs.js';
 import { passChecksOn, SliceInternalError, verify } from './verify.js';
 import {
@@ -473,12 +478,13 @@ function functionFieldRefusal(p: Program): Refusal | undefined {
  * passes run before, so a list of constant length whose reads they fold is
  * a `list` of its elements.
  *
- * A value of `text.at` is `undefined` out of range, which no other
- * operation on a string takes: it is used only by `text.isundef`, as the
- * operand 1 of `text.present`, as the yield of the `else` arm of an `if`
+ * A value of `text.at` is `undefined` out of range. It can be used by
+ * `text.isundef`, as operand 1 of `text.present`, as the yield of the
+ * `else` arm of an `if`
  * whose condition is `text.isundef` of it (`Coalesce`), or as a result of
- * the entry. Character reads can also be compared, searched for or
- * rendered. Rendering handles an absent character before concatenation.
+ * the entry. A search can take it as the needle, also in a helper.
+ * Character reads can also be compared or rendered. Rendering handles
+ * an absent character before concatenation.
  */
 function stringListRefusal(p: Program): Refusal | undefined {
   const entry = entryOf(p);
@@ -556,24 +562,26 @@ function stringListRefusal(p: Program): Refusal | undefined {
   // strings of its argument, read under the same rules (CE-1949).
   const byName = new Map(p.functions.map((f) => [f.name, f.body]));
   const bodies = new Set(byName.values());
-  // A helper can take an absent character if every use compares it
-  // directly. Include nested regions and reject returns and forwarding.
+  // A helper can search for a possibly absent text element. For a
+  // character, direct equality and inequality are also safe.
   const compared = new Map<V, boolean>();
-  const comparesOnly = (fn: string, k: number): boolean => {
+  const searched = new Map<V, boolean>();
+  const comparesOnly = (fn: string, k: number, character: boolean): boolean => {
     const body = byName.get(fn)!;
     const v = body.params[k];
-    const known = compared.get(v);
+    const cache = character ? compared : searched;
+    const known = cache.get(v);
     if (known !== undefined) return known;
-    const safe = (r: Region): boolean =>
-      !r.yields.includes(v) &&
-      r.body.every(
-        (i) =>
-          (!argsOf(i).includes(v) ||
-            (i.k === 'op' && (i.op === 'text.eq' || i.op === 'text.ne'))) &&
-          regionsOf(i).every(safe)
-      );
-    const result = safe(body);
-    compared.set(v, result);
+    const result = readsOnly(
+      body,
+      new Set([v]),
+      (i, n) =>
+        searchNeedle(i, n) ||
+        (character &&
+          i.k === 'op' &&
+          (i.op === 'text.eq' || i.op === 'text.ne'))
+    );
+    cache.set(v, result);
     return result;
   };
   const walk = (
@@ -627,10 +635,10 @@ function stringListRefusal(p: Program): Refusal | undefined {
               i.k === 'op' &&
               (i.op === 'text.eq' ||
                 i.op === 'text.ne' ||
-                i.op === 'text.render' ||
-                (i.op === 'text.indexOf' && k === 1))
+                i.op === 'text.render')
             ) &&
-            !(characters.has(v) && i.k === 'call' && comparesOnly(i.fn, k)) &&
+            !searchNeedle(i, k) &&
+            !(i.k === 'call' && comparesOnly(i.fn, k, characters.has(v))) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
             !(i.k === 'op' && i.op === 'lookup.nested' && k > 0) &&

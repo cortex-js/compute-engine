@@ -19,15 +19,43 @@ import type { Type } from '../../../common/type/types.js';
 import { isLibraryLowering } from '../../library-shadowing.js';
 import { COLOR_STRING_FORMATS } from '../../numerics/color-conversion.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
-import { SEVERAL_SPACES, type V } from './ir.js';
+import {
+  argsOf,
+  regionsOf,
+  SEVERAL_SPACES,
+  type Instr,
+  type Region,
+  type V,
+} from './ir.js';
 import type { OperatorRow } from './operators.js';
+
+/** Every read of a parameter or a value derived from it, including
+ *  captures in nested regions. A yield can forward the value unchecked. */
+export function readsOnly(
+  body: Region,
+  values: ReadonlySet<V>,
+  accepts: (i: Instr, k: number) => boolean
+): boolean {
+  const safe = (r: Region): boolean =>
+    !r.yields.some((v) => values.has(v)) &&
+    r.body.every(
+      (i) =>
+        argsOf(i).every((v, k) => !values.has(v) || accepts(i, k)) &&
+        regionsOf(i).every(safe)
+    );
+  return safe(body);
+}
+
+/** A search compares its needle as text without dereferencing it. */
+export const searchNeedle = (i: Instr, k: number): boolean =>
+  i.k === 'op' && i.op === 'text.indexOf' && k === 1;
 
 /** The operations that read a list of strings: its uses that compiled
  *  code admits besides the result (`stringListRefusal()` of `index.ts`).
  *  Each reads the list as its first operand and conditions each element
  *  that it reads: `StringJoin`, an element from 0 in range (`text.elem`,
  *  the reads of `Map`, `Filter`, `Count`, …) and `At` (`text.at`, from 1,
- *  `undefined` out of range, read by a discharge or as the result, and
+ *  `undefined` out of range, read by a discharge, search or result, and
  *  also by equality or inequality for a character read from `text.chars`),
  *  the first match of `IndexOf`, and the order of `Sort`
  *  (`text.ordering`, CE-1574). */
