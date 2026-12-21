@@ -39,6 +39,15 @@
 
 ### Resolved Issues
 
+- **The integral of a function that calls a user function named like a
+  library operator is correct.** With
+  `ce.assign("Add", ce.parse("(a, b) \\mapsto a b"))` and
+  `g := t ↦ Add(t^2, t)`, the integral of `g(x)` was
+  `-x^3/6 + x·x^Add(2, 1)/Add(2, 1)`, and its integral from 0 to 1 was
+  `0.3333`. They are now `x^4/4` and `0.25`: the integral is the integral of
+  the body of `g`, as for a direct call of the user `Add`. The series of
+  `g(x)` is still a call of the user `Add` (CE-3889) (CE-3879).
+
 - **A recursive `hold` function with the `scope` effect is accepted.** In
   Epsil, `hold function noted(u, v) scope { count = count + 1; if count < 3 {
   noted(u, v) } else { u } }` was refused with "incompatible clause effects":

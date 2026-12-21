@@ -6734,6 +6734,12 @@ function blockIntegrandValue(
  * The body of the user function cannot replace the call either: the call is
  * not a call of it.
  *
+ * A call of a user function literal with another name whose body reaches
+ * such a call, also through the bodies that it calls in turn
+ * (`callsShadowingBody()`), counts as a call of a user function: the
+ * integrator expands the body and reads its calls by name. With
+ * `Add := (a, b) ↦ a·b` and `g := t ↦ Add(t², t)`, `g(x)` is such a call.
+ *
  * Return `'local'` when a call is of a local name, `'call'` when the calls
  * are all of user functions of the scope chain, and `'none'` when there is
  * no such call. For `'local'`, a contour integral stays unevaluated, and an
@@ -6741,7 +6747,8 @@ function blockIntegrandValue(
  */
 function shadowedCallsIn(
   ce: ComputeEngine,
-  expr: Expression
+  expr: Expression,
+  visited: Set<object> = new Set()
 ): 'none' | 'call' | 'local' {
   const system = ce.contextStack[0]?.lexicalScope;
   let result: 'none' | 'call' | 'local' = 'none';
@@ -6752,7 +6759,8 @@ function shadowedCallsIn(
       else if (shadowsLibraryOperator(x, { calculus: true })) result = 'call';
       else if (libraryRuleBlocked(x, isApplicableDef, { calculus: true }))
         result = 'local';
-    }
+    } else if (result === 'none' && callsShadowingBody(ce, x, visited))
+      result = 'call';
     let inner = local;
     const add = (name: string) => {
       if (inner.has(name) || system?.bindings.get(name) === undefined) return;
@@ -6772,9 +6780,55 @@ function shadowedCallsIn(
 }
 
 /**
+ * True when `call` is a call of a user function literal whose name is not a
+ * library name, and whose body reaches a call that `shadowedCallsIn()`
+ * finds (a call of a user function with a library name, or of a local
+ * name), also through the bodies of the function literals that it calls.
+ * The function is read from the definition that the call is bound to, as
+ * an operator definition made from a function literal, or as a value that
+ * is a function literal that no host value provider computes. `visited` holds the definitions already read, so
+ * that a recursive function is read once. It holds the definition, not the
+ * literal: the literal of a function declared with a MathJSON `evaluate`
+ * handler is stored raw, and each read of its canonical form is a new
+ * expression.
+ */
+function callsShadowingBody(
+  ce: ComputeEngine,
+  call: Expression,
+  visited: Set<object>
+): boolean {
+  if (!isFunction(call)) return false;
+  const def = call.operatorDefinition as
+    { _isLambda?: boolean; _lambdaLiteral?: Expression } | undefined;
+  // A value that a host value provider computes is not read: the read would
+  // run the provider (as in `dropRebindingNames()`, `library-shadowing.ts`)
+  const valueDef = call.valueDefinition as
+    | { readonly value?: Expression; readonly _hasValueProvider?: boolean }
+    | undefined;
+  const key =
+    def?._isLambda === true
+      ? def
+      : def === undefined &&
+          valueDef !== undefined &&
+          valueDef._hasValueProvider !== true &&
+          isFunction(valueDef.value, 'Function')
+        ? valueDef
+        : undefined;
+  if (key === undefined || visited.has(key)) return false;
+  visited.add(key);
+  const literal = key === def ? def._lambdaLiteral?.canonical : valueDef?.value;
+  return (
+    literal !== undefined && shadowedCallsIn(ce, literal, visited) !== 'none'
+  );
+}
+
+/**
  * The integrand `integrand` of an `Integrate` (a lifted integrand, see
  * `liftIntegrand()`), with each call of a user function that has the name
- * of a library function replaced by the body of the user function.
+ * of a library function replaced by the body of the user function. A call of
+ * a user function literal whose body reaches such a call
+ * (`callsShadowingBody()`) is replaced by its body too: the integrator would
+ * expand that body, and read the calls in it by name.
  *
  * The antiderivative, the integration rules and the residue method select
  * a function by its NAME. With a user definition `Sin := t ↦ t + 1`, the
@@ -6831,12 +6885,24 @@ function inlineShadowedCalls(
     return body.subs(substitution);
   };
 
+  // The answer of `callsShadowingBody()` for each definition, so that a
+  // function called several times is read once
+  const reaches = new Map<unknown, boolean>();
+  const callsShadowing = (x: Expression): boolean => {
+    const key = x.operatorDefinition ?? x.valueDefinition;
+    let answer = reaches.get(key);
+    if (answer === undefined) {
+      answer = callsShadowingBody(ce, x, new Set());
+      reaches.set(key, answer);
+    }
+    return answer;
+  };
   let failed = false;
   const result = integrand.map((x) => {
     if (
       failed ||
       !isFunction(x) ||
-      !shadowsLibraryOperator(x, { calculus: true })
+      !(shadowsLibraryOperator(x, { calculus: true }) || callsShadowing(x))
     )
       return x;
     // The body is that of the function the call was made with, not of a

@@ -240,3 +240,101 @@ describe('CE-3663: the symbolic calculus code reads the library operators', () =
     expect(b.evaluate().N().re).toBeCloseTo(1, 8);
   });
 });
+
+//
+// The integrand calls a user function whose body calls a user function with
+// the name of a library operator. The integral is the integral of the body
+// (CE-3879, `callsShadowingBody()` in `library/calculus.ts`).
+//
+
+describe('CE-3879: an integrand that reaches a user Add through a user function', () => {
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign('g', ce.box(['Function', ['Add', ['Power', 't', 2], 't'], 't']));
+    // g(t) = t² · t = t³. Before the fix: 0.1143 and 0.3333
+    expect(
+      ce
+        .box(['Integrate', ['Function', ['g', 'x'], 'x'], 'x'])
+        .evaluate()
+        .subs({ x: 0.7 })
+        .N().re
+    ).toBeCloseTo(0.7 ** 4 / 4, 10);
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Function', ['g', 'x'], 'x'],
+          ['Limits', 'x', 0, 1],
+        ])
+        .evaluate()
+        .N().re
+    ).toBeCloseTo(0.25, 10);
+  });
+
+  test('the user function is reached through another user function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign('g', ce.box(['Function', ['Add', ['Power', 't', 2], 't'], 't']));
+    ce.assign('h', ce.box(['Function', ['Multiply', 2, ['g', 't']], 't']));
+    // h(x) = 2x³: the antiderivative is x⁴/2
+    expect(
+      ce
+        .box(['Integrate', ['Function', ['h', 'x'], 'x'], 'x'])
+        .evaluate()
+        .subs({ x: 0.7 })
+        .N().re
+    ).toBeCloseTo(0.7 ** 4 / 2, 10);
+  });
+
+  test('a user function with no shadowed call is integrated as before', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.box(['Function', ['Add', ['Power', 't', 2], 't'], 't']));
+    // x³/3 + x²/2
+    expect(
+      ce
+        .box(['Integrate', ['Function', ['g', 'x'], 'x'], 'x'])
+        .evaluate()
+        .subs({ x: 0.7 })
+        .N().re
+    ).toBeCloseTo(0.7 ** 3 / 3 + 0.7 ** 2 / 2, 10);
+  });
+
+  test('a recursive user function stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign(
+      'r',
+      ce.parse('n \\mapsto \\mathrm{If}(n < 1, 1, \\mathrm{Add}(n, r(n-1)))')
+    );
+    const f = ce
+      .box(['Integrate', ['Function', ['r', 'x'], 'x'], 'x'])
+      .evaluate();
+    expect(f.operator).toBe('Integrate');
+  });
+
+  test('a recursive function declared with an evaluate handler stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    ce.declare('r', {
+      signature: '(number) -> number',
+      evaluate: [
+        'Function',
+        [
+          'If',
+          ['Less', 'n', 1],
+          1,
+          ['Multiply', 2, ['r', ['Subtract', 'n', 1]]],
+        ],
+        'n',
+      ],
+    });
+    // The stored literal is raw: the walk of its body must stop at the
+    // recursive call (before the fix of the review, a stack overflow)
+    for (const bounds of ['x', ['Limits', 'x', 0, 1]] as const) {
+      const f = ce
+        .box(['Integrate', ['Function', ['r', 'x'], 'x'], bounds])
+        .evaluate();
+      expect(f.operator).toBe('Integrate');
+    }
+  });
+});
