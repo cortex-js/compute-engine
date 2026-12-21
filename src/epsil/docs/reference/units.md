@@ -132,12 +132,15 @@ N(1 - (20 degC) / (300 degC))
 ```
 
 The literal `-5 degC` is a reading below zero. A reading with a minus sign
-in front of it is the negated temperature.
+in front of it is the negated temperature. Its value is the negation,
+`Negate(5 degC)`, so a variable that holds it is the negated temperature
+too.
 
 ```epsil
 let t = 5 degC
-[(-5 degC) * 2 J/K, -t * 2 J/K]
-// ➔ [5363/10 J, -5563/10 J]
+let u = -t
+[(-5 degC) * 2 J/K, -t * 2 J/K, u * 2 J/K]
+// ➔ [5363/10 J, -5563/10 J, -5563/10 J]
 ```
 
 A reading multiplied or divided by a plain number keeps its scale: the

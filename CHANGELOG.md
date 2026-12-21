@@ -25,6 +25,19 @@
 
 ### Behavior Changes
 
+- **A negated temperature reading keeps its meaning in a variable**
+  (CE-3834). With `t = 5 degC`, the value of `-t` is now `Negate(5 degC)`,
+  the negated temperature, and not the reading `-5 degC`. So `let u = -t`
+  gives the same results as `-t`: `20 degC + u` is `15 deltaK` (it was
+  `561.3 K`), and `u * 2 J/K` is `-556.3 J` (it was `536.3 J`). A number
+  still scales the number of degrees: `-2 * t` is the reading `-10 degC`, as
+  `x * 1 degC` is `x degC`. The literal `-5 degC` is still a reading below
+  zero; the
+  negation is written `-(5 degC)` in text, Epsil and LaTeX, so that it
+  parses back to the negation. `convert(u, K)` is `-278.15 K`. A reading in
+  `K` is not changed. As with `-t + 3 deltaK`, `u + 3 deltaK` is now an
+  `incompatible-type` error.
+
 - **Taking characters from a reversed string keeps combining marks.**
   `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
   characters before the accent joined the `a` gave `"ba"` after CE-3790.

@@ -19874,7 +19874,15 @@ function evaluateAbs(
     return ce.function('Norm', [arg]).evaluate({ numericApproximation });
   // A quantity: the absolute value of its magnitude, with its unit
   // (`Abs(-2 m)` is `2 m`). A magnitude whose absolute value is not known
-  // (a symbol) leaves the call unevaluated.
+  // (a symbol) leaves the call unevaluated. The negation of a temperature
+  // reading stays `Negate(5 degC)` (the `negate` hook of `Quantity`): its
+  // absolute value is the one of the reading.
+  if (
+    isFunction(arg, 'Negate') &&
+    isLibraryOperator(arg) &&
+    isQuantity(arg.op1)
+  )
+    return ce.function('Abs', [arg.op1]).evaluate({ numericApproximation });
   if (isQuantity(arg)) {
     const magnitude = ce
       .function('Abs', [arg.op1])

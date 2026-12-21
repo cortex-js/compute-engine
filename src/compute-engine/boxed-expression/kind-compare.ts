@@ -35,6 +35,7 @@ import {
   kindTypesOfHead,
 } from './value-kinds.js';
 import { isTransitivelyPure } from './transitive-purity.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 
 /** A kind among the operands: its arithmetic, and the name of the head of
@@ -59,14 +60,49 @@ export function kindOfValue(
   return def === undefined ? undefined : arithmeticOf(expr.engine, def);
 }
 
-/** The kinds of the values among `values`, in order of first occurrence. */
+/**
+ * The kind of the operand `x` of a hook: the kind of `x` when it is a value of
+ * a kind (`kindOfValue()`), or of `v` when `x` is `Negate(v)`. A `negate` hook
+ * can keep the negation of a value as its result: the negation of a
+ * temperature reading stays `Negate(5 degC)`, which is not the reading
+ * `-5 degC` (`QUANTITY_ARITHMETIC`). Its kind still answers for it, in a
+ * variable too: with `u = -(5 degC)`, `-2 · u` and `u^2` reach the hooks of
+ * `Quantity`.
+ */
+export function kindOfOperand(x: Expression): ArithmeticDefinition | undefined {
+  const value = kindValueOf(x);
+  return value === undefined ? undefined : kindOfValue(value);
+}
+
+/** `x` when it is a value of a kind, `v` when `x` is `Negate(v)` with `v` a
+ * value of a kind (`kindOfOperand()`), else `undefined`. */
+function kindValueOf(x: Expression): Expression | undefined {
+  if (kindOfValue(x) !== undefined) return x;
+  if (
+    isFunction(x, 'Negate') &&
+    isLibraryOperator(x) &&
+    kindOfValue(x.op1) !== undefined
+  )
+    return x.op1;
+  return undefined;
+}
+
+/** True when `x`, or the kind value `v` of `x = Negate(v)`
+ * (`kindOfOperand()`), stands for no value (`ArithmeticDefinition.isNaN`). */
+function isNaNKindOperand(x: Expression): boolean {
+  return kindValueIsNaN(kindValueOf(x) ?? x);
+}
+
+/** The kinds of the values among `values` (`kindOfOperand()`), in order of
+ * first occurrence. */
 export function kindsAmong(values: ReadonlyArray<Expression>): KindEntry[] {
   const result: KindEntry[] = [];
   for (const x of values) {
-    const arithmetic = kindOfValue(x);
-    if (arithmetic === undefined) continue;
+    const value = kindValueOf(x);
+    if (value === undefined) continue;
+    const arithmetic = kindOfValue(value)!;
     if (result.some((k) => k.arithmetic === arithmetic)) continue;
-    result.push({ arithmetic, name: x.operator });
+    result.push({ arithmetic, name: value.operator });
   }
   return result;
 }
@@ -160,10 +196,13 @@ export function isKindValue(expr: Expression): boolean {
 
 /** True when `expr` is a value of a kind whose kind TYPE has `compare`: a
  * registered head of the type declares the hook (the reading per type,
- * `docs/plans/2026-10-26-value-kinds.md`, section 4.5). */
+ * `docs/plans/2026-10-26-value-kinds.md`, section 4.5). The negation of such
+ * a value that a `negate` hook kept (`kindOfOperand()`) is one too. */
 export function isComparableKindValue(expr: Expression): boolean {
   if (!isFunction(expr) || !engineHasKindValues(expr.engine)) return false;
-  const def = expr.operatorDefinition;
+  const value = kindValueOf(expr);
+  if (value === undefined || !isFunction(value)) return false;
+  const def = value.operatorDefinition;
   if (def === undefined) return false;
   const ce = expr.engine;
   const types = kindTypesOfHead(ce, def);
@@ -213,7 +252,7 @@ export function kindCompare(
   // A value that stands for no value (`ArithmeticDefinition.isNaN`: a
   // measurement with a `NaN` nominal, a quantity with a `NaN` magnitude) has
   // no order, as the number `NaN` has none, also with itself.
-  if (kindValueIsNaN(a) || kindValueIsNaN(b)) return 'unordered';
+  if (isNaNKindOperand(a) || isNaNKindOperand(b)) return 'unordered';
   const numericApproximation = options?.numericApproximation ?? false;
   const x = kindOperand(a, options?.written?.[0], numericApproximation);
   const y = kindOperand(b, options?.written?.[1], numericApproximation);
@@ -421,10 +460,11 @@ export function kindEqual(
     tolerance?: number;
   }
 ): boolean | undefined | 'not-applicable' {
-  if (!isKindValue(a) && !isKindValue(b)) return 'not-applicable';
+  if (kindValueOf(a) === undefined && kindValueOf(b) === undefined)
+    return 'not-applicable';
   // A value that stands for no value (`ArithmeticDefinition.isNaN`) is
   // equal to nothing, itself included, as the number `NaN` is.
-  if (kindValueIsNaN(a) || kindValueIsNaN(b)) return false;
+  if (isNaNKindOperand(a) || isNaNKindOperand(b)) return false;
   if (a.isSame(b)) {
     // Two identical approximate values are equal only when their exact
     // values are identical too: see the tie in `kindCompare()`. Else the
@@ -445,7 +485,10 @@ export function kindEqual(
     [a, b],
     [b, a],
   ] as const) {
-    const eq = isFunction(x) ? x.operatorDefinition?.eq : undefined;
+    // The `eq` handler of the head of a kind value, also for its negation
+    // that a `negate` hook kept (`kindValueOf()`)
+    const value = kindValueOf(x) ?? x;
+    const eq = isFunction(value) ? value.operatorDefinition?.eq : undefined;
     if (eq === undefined) continue;
     return eq(x, y, options?.prover ?? false);
   }
