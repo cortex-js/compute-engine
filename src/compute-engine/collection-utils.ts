@@ -6840,8 +6840,8 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
 /**
  * Whether `x` is a collection without positions by its value: a set or a
  * dictionary, written or held by a symbol of a wider declared type
- * (`collection<integer>`, `unknown`), or a `Map` with one source or a
- * `Filter` over such a collection.
+ * (`collection<integer>`, `unknown`), or a view over such a collection: a
+ * `Map`, a `Filter`, a `Dedup` or a `Join`.
  *
  * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
  * as the list `L` and an indexed collection) is not such a collection. Its
@@ -6855,25 +6855,37 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
  * over a source that has no value yet (`Map(f, x)`) is not such a
  * collection: its value can have positions.
  *
+ * A `Dedup` keeps the elements of its source in the order of its walk, as a
+ * `Filter` does (`Take(Dedup(Map(f, d)), 1)` was `[1]`). A `Join` with one
+ * operand without positions is a set (`Join(Map(f, d), [1])` evaluates to a
+ * `Set`), so it has no positions either:
+ * `Take(Join(Map(f, d), Map(f, d)), 2)` was `[1, 6]`.
+ *
  * `seen` holds the views already read: two symbols can hold views of each
  * other (`a := Filter(b, p)`, `b := Filter(a, p)`), and such a cycle has no
  * value, so the answer for it is `false`.
  */
 export function hasNoPositionsByValue(
   x: Expression,
-  seen: Set<Expression> = new Set()
+  seen?: Set<Expression>
 ): boolean {
   if (!x.isCollection || x.isIndexedCollection) return false;
   const value = isSymbol(x) ? (x.value ?? x) : x;
   if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
     return true;
+  if (!isFunction(value)) return false;
+  seen ??= new Set();
   if (seen.has(value)) return false;
   seen.add(value);
-  if (isFunction(value, 'Map') && value.nops >= 2)
-    return value.ops.slice(1).some((s) => hasNoPositionsByValue(s, seen));
-  if (isFunction(value, 'Filter') && value.nops >= 1)
-    return hasNoPositionsByValue(value.op1, seen);
-  return false;
+  const sources =
+    value.operator === 'Map'
+      ? value.ops.slice(1)
+      : value.operator === 'Join'
+        ? value.ops
+        : value.operator === 'Filter' || value.operator === 'Dedup'
+          ? value.ops.slice(0, 1)
+          : [];
+  return sources.some((s) => hasNoPositionsByValue(s, seen));
 }
 
 /**

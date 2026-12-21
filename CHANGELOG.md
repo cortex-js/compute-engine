@@ -51,6 +51,22 @@
   of the set in the order that it stores them. List such a collection first
   with `listFrom(…)`. A `map` over one dictionary or one set is not changed.
   A set held by a variable of type `collection` is not refused yet (CE-3895).
+- **More reads by position of a function mapped over a dictionary or a set are
+  an error** (CE-3843). With `let d = {a: 1, b: 6, e: 8}`,
+  `startsWith(map((e) => e[2], d), [1])` was `True`,
+  `rangeOf(map((e) => e[2], d), [6])` was `[2]`, and
+  `take(join(map((e) => e[2], d), map((e) => e[2], d)), 2)` was `[1, 6]`. Now
+  `startsWith`, `endsWith`, `containsSequence`, `rangeOf`, `indexOf`,
+  `indexWhere` and `randomSample` of such a `map`, and a read by position of a
+  `join` or a `dedup` of it, give the `incompatible-type` error that
+  `take(map((e) => e[2], d), 1)` gives. So does a set held by a variable of
+  type `collection<integer>`: `startsWith(c, [3])` with
+  `let c: collection<integer> = set(3, 1, 5)` was `False`, from the order in
+  which the set stores its elements. A view over the call
+  of a function that returns such a `map` gives the error also inside another
+  call: with `function g(x) { map((e) => e[2], x) }`, `length(rest(g(d)))` is
+  the error, where it was `length(rest(g(d)))`, unevaluated. List the
+  collection first with `listFrom(…)`.
 
 ### Resolved Issues
 

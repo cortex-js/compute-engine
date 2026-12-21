@@ -11408,6 +11408,15 @@ export class BoxedFunction
         }
       }
 
+      //
+      // 4-pos/ An operand at a source slot declared `indexed_collection`
+      // that has no positions by its value (`positionalOperandError()`):
+      // the error is the value of the node, before the handler reads the
+      // operand in the order of its walk.
+      //
+      const unindexed = positionalOperandError(this, def, tail);
+      if (unindexed !== undefined) return unindexed;
+
       // The resolved overload arm for the Contract B gates below, computed
       // at most once per evaluation: both the NaN-policy gate and the
       // partiality gate consult it, and re-deriving a cold-path overload
@@ -12888,6 +12897,12 @@ export class BoxedFunction
           if (err !== undefined) return err;
         }
       }
+
+      // Parity with the sync path's step 4-pos (`positionalOperandError()`).
+      const unindexed = this.engine.withEvaluationContext(options, () =>
+        positionalOperandError(this, def, tail)
+      );
+      if (unindexed !== undefined) return unindexed;
 
       // The resolved overload arm for the Contract B gates below, computed
       // at most once per evaluation — see the sync path's twin.
@@ -24900,6 +24915,11 @@ const COLLECTION_LITERAL_HEADS = new Set(['List', 'Set', 'Tuple']);
  * not show that it has no positions. The view then read its elements by
  * position, found none, and gave an empty list: `Take(Map(f, d), 1)` was
  * `[]`.
+ *
+ * The test runs before the evaluation of the operands, because the
+ * materialization of the view (step 3 of the evaluation) reads its source
+ * before them. The evaluation of the operands checks them again
+ * (`positionalOperandError()`).
  */
 function positionalViewSourceError(
   expr: BoxedFunction,
@@ -24907,42 +24927,143 @@ function positionalViewSourceError(
 ): Expression | undefined {
   if (def.evaluate !== undefined || def.collection === undefined)
     return undefined;
-  const signature = def.signature.type;
-  const arms =
-    typeof signature !== 'string' && signature.kind === 'intersection'
-      ? signature.types
-      : [signature];
-  // Whether no arm admits a set or a dictionary at position `i`: a string
-  // arm does not (`Take`), and neither does a list arm or the arm of an
-  // ordering `expression<By>` (`Reverse`), but the arm
-  // `(collection<any> | tuple)*` of `Join` does.
-  const refusesUnordered = (i: number) =>
-    arms.every((arm) => {
-      const grounded = readTypeVariablesAsBounds(arm);
-      if (typeof grounded === 'string' || grounded.kind !== 'signature')
-        return false;
-      const slot = signatureSlotType(grounded, i);
-      return (
-        slot === undefined ||
-        (typeof slot !== 'string' && slot.kind === 'expression') ||
-        (provablyDisjoint(slot, 'set') && provablyDisjoint(slot, 'dictionary'))
-      );
-    });
-  const ops = expr.ops;
+  return unindexedSourceError(expr, def, expr.ops, false);
+}
+
+/**
+ * The `incompatible-type` error of an operator with a source slot declared
+ * `indexed_collection` whose evaluated operand `ops[i]` at that slot has no
+ * positions by its value (`hasNoPositionsByValue()`), with the frame of the
+ * operator, or `undefined`.
+ *
+ * `ops` are the operands after their evaluation (step 4). The test before
+ * the evaluation (`positionalViewSourceError()`) does not see a source that
+ * becomes a `Map` only when it is evaluated: with
+ * `g := x ↦ Map(e ↦ e, x)`, `Length(Rest(g(d)))` was the view
+ * `Length(Rest(Map(…)))`, unevaluated. It does not apply to an operator with
+ * an `evaluate` handler either: the handler read the view in the order of
+ * its walk, and `StartsWith(Map(f, d), [1])` was `True`.
+ *
+ * For an operator with an `evaluate` handler, an operand whose value has a
+ * type without positions (a set held by a symbol declared
+ * `collection<integer>`) is refused too: the handler receives it as it is,
+ * not boxed again. For a view, the boxing of the view over its evaluated
+ * operands refuses such an operand (`_refusedUnindexedSourceError()`).
+ *
+ * A user function is not tested here: its parameters are checked when it is
+ * applied, and a function of several clauses chooses its clause by the
+ * operands, so a refusal before the application could hide a clause that
+ * accepts the operand.
+ */
+function positionalOperandError(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  // Explicitly `boolean`: the type predicate would narrow `def` to `never`.
+  const userFunction: boolean = isUserFunctionDef(def);
+  if (
+    userFunction ||
+    def.inspectsErrors ||
+    def.associative ||
+    COLLECTION_LITERAL_HEADS.has(expr.operator) ||
+    ops.length !== expr.nops ||
+    !refusingSourceSlots(def, ops.length).includes(true)
+  )
+    return undefined;
+  if (!ops.some((x) => hasNoPositionsByValue(x))) return undefined;
+  return unindexedSourceError(expr, def, ops, def.evaluate !== undefined);
+}
+
+/**
+ * For each operator signature, by the number of operands, the slots that
+ * refuse a source without positions (`refusesSourceWithoutPositions()`).
+ * Most operators have none, and the evaluation of their calls then reads no
+ * operand for `positionalOperandError()`. The key is the signature object,
+ * not the definition: a write of the signature of a definition installs
+ * another object.
+ */
+const REFUSING_SOURCE_SLOTS = new WeakMap<
+  object,
+  Map<number, ReadonlyArray<boolean>>
+>();
+
+function refusingSourceSlots(
+  def: BoxedOperatorDefinition,
+  nops: number
+): ReadonlyArray<boolean> {
+  const boxed = def.signature;
+  let byCount = REFUSING_SOURCE_SLOTS.get(boxed);
+  if (byCount === undefined) {
+    byCount = new Map();
+    REFUSING_SOURCE_SLOTS.set(boxed, byCount);
+  }
+  let slots = byCount.get(nops);
+  if (slots === undefined) {
+    const signature = boxed.type;
+    const arms =
+      typeof signature !== 'string' && signature.kind === 'intersection'
+        ? signature.types
+        : [signature];
+    slots = Array.from({ length: nops }, (_, i) =>
+      refusesSourceWithoutPositions(arms, i)
+    );
+    byCount.set(nops, slots);
+  }
+  return slots;
+}
+
+/**
+ * Whether slot `i` of the signature arms `arms` is a source that requires
+ * positions: an arm declares it `indexed_collection`
+ * (`collectionSourceSlot()`), and no arm admits a set or a dictionary there.
+ * A string arm does not admit one (`Take`), and neither does a list arm or
+ * the arm of an ordering `expression<By>` (`Reverse`), but the arm
+ * `(collection<any> | tuple)*` of `Join` does.
+ */
+function refusesSourceWithoutPositions(
+  arms: ReadonlyArray<Type>,
+  i: number
+): boolean {
+  if (
+    !arms.some((arm) => collectionSourceSlot(arm, i) === 'indexed_collection')
+  )
+    return false;
+  return arms.every((arm) => {
+    const grounded = readTypeVariablesAsBounds(arm);
+    if (typeof grounded === 'string' || grounded.kind !== 'signature')
+      return false;
+    const slot = signatureSlotType(grounded, i);
+    return (
+      slot === undefined ||
+      (typeof slot !== 'string' && slot.kind === 'expression') ||
+      (provablyDisjoint(slot, 'set') && provablyDisjoint(slot, 'dictionary'))
+    );
+  });
+}
+
+/**
+ * The error of `positionalViewSourceError()` and `positionalOperandError()`
+ * for the operands `ops` of `expr`. With `refuseUnindexedValue`, an operand
+ * whose value has a type without positions is refused too.
+ */
+function unindexedSourceError(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition,
+  ops: ReadonlyArray<Expression>,
+  refuseUnindexedValue: boolean
+): Expression | undefined {
+  const slots = refusingSourceSlots(def, ops.length);
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
-    if (!hasNoPositionsByValue(op)) continue;
+    if (!slots[i] || !hasNoPositionsByValue(op)) continue;
     // A source whose value has a type without positions (a set held by a
     // symbol) is refused by the boxing after the evaluation of the
     // operands, with the value as the operand of the error.
     const value = isSymbol(op) ? (op.value ?? op) : op;
-    if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
-      continue;
     if (
-      !arms.some(
-        (arm) => collectionSourceSlot(arm, i) === 'indexed_collection'
-      ) ||
-      !refusesUnordered(i)
+      !refuseUnindexedValue &&
+      provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE)
     )
       continue;
     const error = expr.engine.typeError('indexed_collection', op.type, op);
