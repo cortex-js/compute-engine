@@ -33,8 +33,10 @@
 #      (scripts/release-checks.sh). These checks run first so that a refusal
 #      leaves nothing to undo.
 #   2. `npm version <bump> --no-git-tag-version`. Its `version` hook
-#      (scripts/version.sh) writes the version and date in CHANGELOG.md and
-#      the version of the VS Code extension.
+#      (scripts/version.sh) gives the "## [Unreleased]" section of
+#      CHANGELOG.md the heading of the version and date, leaves an empty
+#      "## [Unreleased]" heading above it, and writes the version of the VS
+#      Code extension.
 #   3. `npm run doc`, after the version change, so that the generated
 #      references show the release version.
 #   4. Shows the changed files and asks for confirmation (`--yes` skips the
@@ -293,16 +295,17 @@ warn_unchecked() {
     printf '%s\n' "$unchecked"
   fi
 }
-# scripts/version.sh replaces the "[Unreleased]" heading with the version
-# and date. Without that heading the release has no changelog entry.
-# A resumed release has its heading already; an "[Unreleased]" heading then
-# holds entries that were added after the release commit.
+# scripts/version.sh gives the entries under the "## [Unreleased]" heading
+# the heading of the version and date, and leaves an empty "## [Unreleased]"
+# heading above it. With no entry there the release has no changelog entry.
+# A resumed release has its heading already; the entries under
+# "## [Unreleased]" were then added after the release commit.
 if [ "$RESUME" -eq 1 ]; then
-  if grep -q '\[Unreleased\]' CHANGELOG.md; then
-    echo "⚠ CHANGELOG.md has an '## [Unreleased]' heading: its entries stay there, not under $OLD_VERSION."
+  if node scripts/changelog-release.mjs has-entries; then
+    echo "⚠ CHANGELOG.md has entries under '## [Unreleased]': they stay there, not under $OLD_VERSION."
   fi
-elif ! grep -q '\[Unreleased\]' CHANGELOG.md; then
-  echo "⚠ CHANGELOG.md has no '## [Unreleased]' heading: this release gets no changelog entry."
+elif ! node scripts/changelog-release.mjs has-entries; then
+  echo "⚠ CHANGELOG.md has no entry under '## [Unreleased]': this release gets no changelog entry."
 fi
 
 # Step 2: the version. A resumed release keeps its version.

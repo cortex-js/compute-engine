@@ -348,15 +348,16 @@ commit afterwards. It combines with a version: `npm run release -- patch force`.
    (`docs/ISSUE_TRACKING.md`, "Releases"), when the publish check would refuse
    the tree (an uncommitted change or an untracked file that a test can see;
    markdown outside `src/` and `test/` is allowed), or when npm does not accept
-   the login. It warns when `CHANGELOG.md` has no `## [Unreleased]` heading, and
-   when the latest full test run failed. Then it runs
+   the login. It warns when `CHANGELOG.md` has no entry under
+   `## [Unreleased]`, and when the latest full test run failed. Then it runs
    `scripts/release-checks.sh`: it formats the source with Prettier and commits
    the files that changed, then runs lint, `check:docs`, `check:deps`,
    `test:tools` and the corpus pipeline, the checks of `npm run ci` that the
    full test suite does not run.
 2. `npm version <bump> --no-git-tag-version`. The version hook
-   (`scripts/version.sh`) writes the version and date in the changelog and the
-   version of the VS Code extension.
+   (`scripts/version.sh`) gives the `## [Unreleased]` section of the changelog
+   the heading of the version and date, leaves an empty `## [Unreleased]`
+   heading above it, and writes the version of the VS Code extension.
 3. `npm run doc`. It runs after the version change, so that the generated
    references show the release version.
 4. It shows the changed files, asks for confirmation, and commits only those
