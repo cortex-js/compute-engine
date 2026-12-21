@@ -2790,8 +2790,10 @@ answer and the fix landed. An entry with no FIXED date is still open.
   answers `Error("neg")`
   for a non-positive argument. Only the code is taken — the `where` operand
   of `Error` names the offending sub-expression of a static diagnostic,
-  which a runtime failure does not have (user ruling). The `javascript`
-  target has no lowering and fails closed, naming the operator. Pinned by
+  which a runtime failure does not have (user ruling). Default JavaScript
+  can throw for a literal code in a final `If` arm when the host receives
+  the result directly. A standalone `RuntimeError` still declines, as
+  does a caller that could inspect the error. Pinned by
   `test/compute-engine/evaluation/runtime-error.test.ts` and
   `test/epsil/runtime-error.test.ts`.
 - **FIXED 2026-09-03: a user function answers with the error value its
