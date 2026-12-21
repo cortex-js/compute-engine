@@ -19358,9 +19358,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // type that the `type:` handler reads too:
       // - a result provably disjoint from `collection` is a SCALAR — the
       //   iterator emits it as a single element, so it cannot diverge;
-      // - a collection result must pin a fixed extent statically
-      //   (`staticCollectionDims`, the only type-level finiteness evidence
-      //   this system has: `vector<2>` → `[2]`; `list<number>` → `[-1]`,
+      // - a collection result must be a `range`, which is finite, or pin a
+      //   fixed extent statically (`staticCollectionDims`:
+      //   `vector<2>` → `[2]`; `list<number>` → `[-1]`,
       //   i.e. open, and `list` is NOT a finiteness claim here — `Cycle` is
       //   `list`-typed and infinite).
       // Anything else — an `unknown` result, an open-length list, a bare
@@ -19384,6 +19384,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // of a tuple type is finite: `FlatMap([1, 2], x ↦ (x, x))` is
         // `[1, 1, 2, 2]`. `staticCollectionDims` reads only list types.
         if (isTupleOrTupleUnionShapedType(inner)) return true;
+        // A `range` has finite bounds (`docs/STRING_ROADMAP.md`, "The
+        // `range` type"): `FlatMap([1, 2, 3], x ↦ 1..2000)` is finite.
+        if (isSubtype(inner, 'range')) return true;
         const dims = staticCollectionDims(inner);
         if (dims !== null && dims.every((d) => d >= 0)) return true;
         return emptySource(expr.op1);

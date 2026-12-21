@@ -1099,10 +1099,15 @@ The printed value of a lazy collection shows only its first elements, and that
 reading keeps a bound: it stops after 1024 elements in a row that a `filter`
 of an infinite collection rejects or that a set made from one drops as
 duplicates. A collection whose first elements it does not find prints as
-written. The walk of a finite collection and a loop have no limit. The value of `filter(1..oo, x => x < 5)` has 4 elements,
-and the reading looks for a fifth one, so it prints as
-`Filter(1..oo, (x) => x < 5)`; `filter(1..oo, x => x < 7)` prints as
-`[1,2,3,4,5,...]`.
+written. The value of `filter(1..oo, x => x < 5)` has 4 elements, and the
+reading looks for a fifth one, so it prints as `Filter(1..oo, (x) => x < 5)`;
+`filter(1..oo, x => x < 7)` prints as `[1,2,3,4,5,...]`.
+
+The reading of a collection that is known to be finite, such as a
+`take(…, n)`, has no bound, and neither has a loop:
+`print(take(filter(1..oo, x => x > 2000), 3))` prints
+`[2001,2002,2003]`. A request for more elements than exist does not end:
+`print(take(filter(1..oo, x => x < 5), 6))` looks for a fifth element forever.
 
 ```epsil
 let total = 0

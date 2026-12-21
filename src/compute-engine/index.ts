@@ -29,6 +29,11 @@ import {
   type DeadlineFrame,
   type PauseClock,
 } from '../common/interruptible.js';
+import {
+  failedWalkErrorSince,
+  incompleteWalkCount,
+  takeBackIncompleteWalks,
+} from './boxed-expression/incomplete-walks.js';
 import type { EpsilDebugHooks, EpsilDebugRun } from './types-debug.js';
 import type { StatementSources } from '../common/debug-hook.js';
 import { hidePrivateProperties } from '../common/utils.js';
@@ -2771,6 +2776,7 @@ export class ComputeEngine implements IComputeEngine {
     // (`_walkIterationLimit()`) is bounded.
     this._boundsWalk = true;
     const cancellations = iterationLimitCancellationCount();
+    const walks = incompleteWalkCount();
     try {
       return fn();
     } finally {
@@ -2779,8 +2785,23 @@ export class ComputeEngine implements IComputeEngine {
       // a memo of that answer must not answer a read that has no bound.
       // A walk that stops there raises a cancellation; with none, every
       // answer is the one with no bound.
-      if (iterationLimitCancellationCount() !== cancellations)
+      if (iterationLimitCancellationCount() !== cancellations) {
         this._noteStateEvent({ kind: 'config' });
+        // The walk that the bound stopped noted an incomplete walk, which
+        // its reader in `fn` read: the preview is the view as written, the
+        // count or the finiteness is not known. The engine itself would
+        // walk on, so the note is taken back: a handler that read the
+        // preview (`Print`) keeps its result (`walksMeasuredBy()`,
+        // `boxed-function.ts`). A failed walk keeps its note, because its
+        // error is the value of its collection (`noteFailedWalk()`). A
+        // measured read that encloses the span read its mark before it, so
+        // a note made before the span still shows; a read that starts in one
+        // asynchronous step and ends in a later one does not hold this, but
+        // a count read across an `await` is not reliable anyway
+        // (`incomplete-walks.ts`).
+        if (failedWalkErrorSince(walks) === undefined)
+          takeBackIncompleteWalks(walks);
+      }
     }
   }
 

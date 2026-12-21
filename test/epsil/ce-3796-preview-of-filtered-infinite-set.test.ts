@@ -82,13 +82,20 @@ print(filter(1..oo, x => x < 0))`
     const ce = new ComputeEngine();
     executeEpsil(ce, '1');
     expect(ce.iterationLimit).toBe(Number.POSITIVE_INFINITY);
-    const below5 = ['Function', ['Less', 'x', 5], 'x'];
-    // At most 6 elements, but the walk looks for a fifth one of the filter.
+    // A view that is known to be finite is not bounded (CE-3853): its walk
+    // rejects 2000 elements before the first one it keeps. A finite view that
+    // asks for more elements than exist (`Take(Filter(…, x ↦ x < 5), 6)`)
+    // does not end, as its full read does not.
+    const above2000 = ['Function', ['Greater', 'x', 2000], 'x'];
     expect(
       ce
-        .box(['Take', ['Filter', ['Range', 1, 'PositiveInfinity'], below5], 6])
+        .box([
+          'Take',
+          ['Filter', ['Range', 1, 'PositiveInfinity'], above2000],
+          3,
+        ])
         .toString()
-    ).toBe('Take(Filter(Range(1, +oo), (x) => x < 5), 6)');
+    ).toBe('[2001,2002,2003]');
     // The walk of a filter of a finite source ends, and is not bounded: it
     // rejects 4000 elements before the first one it keeps.
     expect(

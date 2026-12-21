@@ -67,9 +67,33 @@
   call: with `function g(x) { map((e) => e[2], x) }`, `length(rest(g(d)))` is
   the error, where it was `length(rest(g(d)))`, unevaluated. List the
   collection first with `listFrom(…)`.
+- **Epsil: the printing of a finite view that asks for more elements than
+  exist does not end again** (CE-3853). In 0.230.3 and 0.230.4,
+  `print(take(filter(1..oo, x => x < 5), 6))` printed
+  `Take(Filter(1..oo, (x) => x < 5), 6)`; now, as before 0.230.3, it looks
+  for a fifth element and does not end. A collection that is known to be
+  finite is read with no bound, so that
+  `print(take(filter(1..oo, x => x > 2000), 3))` prints its elements. Use a
+  time budget to stop such a program.
 
 ### Resolved Issues
 
+- **Epsil: `print` of the first elements of a filtered infinite range prints
+  the elements again** (CE-3853). In 0.230.3,
+  `print(take(filter(1..oo, x => x > 2000), 3))` printed
+  `Take(Filter(1..oo, (x) => 2000 < x), 3)` and its value was the `Print`
+  call, unevaluated; it now prints `[2001,2002,2003]` and its value is
+  `nothing`, as before 0.230.3. The bound of a preview on an engine with no
+  iteration limit (1024 rejected elements in a row) no longer applies to a
+  collection that is known to be finite, such as a `take(…, n)`, and
+  `evaluate({ materialization: true })` of such a collection gives its
+  elements also with `ce.iterationLimit = 0`. A `print` whose preview stops
+  at the bound now gives `nothing`:
+  `print(join(take(filter(1..oo, x => x > 2000), 3), 1..oo))` prints the
+  `Join` as written. A `flatMap` of a finite collection whose function gives
+  a range of positive integers is now known to be finite:
+  `print(filter(flatMap([1, 2, 3], x => 1..2000), k => k > 1999))` prints
+  `[2000,2000,2000]`, where it printed the `filter` as written.
 - **Epsil: the value of a comprehension whose clause reads an earlier index,
   over an infinite collection, prints** (CE-3847). The value of
   `[p + q for p in 1..oo, q in 1..p]` or

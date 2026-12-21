@@ -27527,10 +27527,18 @@ function materialize(
  * engine, so its preview of that `Filter` did not end (CE-3796). The bound
  * applies only to the walks of views that are not provably finite
  * (`_walkIterationLimit()`): the walk of `Filter(Range(1, 5000), x ↦ x >
- * 4000)` ends, and its preview shows `4001` and the next elements. No
- * facet of `expr` is read before the bound applies, since a facet can walk
- * too (the emptiness of the domain of `[p for p in Filter(1..oo, x ↦ x <
- * 0)]`). With an iteration limit, `_withBoundedWalk()` changes nothing.
+ * 4000)` ends, and its preview shows `4001` and the next elements.
+ *
+ * A provably finite `expr` has no bound: its walk can need more than the
+ * bound to find an element of an infinite source, and a request for its
+ * first elements asks for no more than it holds. `Take(Filter(1..∞, x ↦ x >
+ * 2000), 3)` is `[2001, 2002, 2003]` (CE-3853), also inside the preview of
+ * a view that is not finite (`_withoutWalkBound()`). The finiteness of
+ * `expr` is read with the bound, because a facet can walk too (the emptiness
+ * of the domain of `[p for p in Filter(1..oo, x ↦ x < 0)]`): a walk that the
+ * bound stops leaves the finiteness not known, and `expr` keeps the bound.
+ *
+ * With an iteration limit, `_withBoundedWalk()` changes nothing.
  */
 function boundedWhenPreview(
   expr: Expression,
@@ -27538,7 +27546,10 @@ function boundedWhenPreview(
   fn: () => Expression
 ): Expression {
   if (!previewNeedsBound(expr, options)) return fn();
-  return expr.engine._withBoundedWalk(fn);
+  const ce = expr.engine;
+  return ce._withBoundedWalk(() =>
+    expr.isFiniteCollection === true ? ce._withoutWalkBound(fn) : fn()
+  );
 }
 
 /** Whether `options` ask for a materialization of `expr`, a lazy
@@ -27567,17 +27578,25 @@ function boundedStepsWhenPreview<R>(
 ): MaterializationSteps<R> {
   if (!previewNeedsBound(expr, options)) return steps;
   const ce = expr.engine;
+  // The finiteness of `expr` is read in the span of the first step, as the
+  // synchronous route reads it.
+  let finite: boolean | undefined;
+  const bounded = <T>(f: () => T): T =>
+    ce._withBoundedWalk(() => {
+      finite ??= expr.isFiniteCollection === true;
+      return finite ? ce._withoutWalkBound(f) : f();
+    });
   return (function* () {
-    let step = ce._withBoundedWalk(() => steps.next());
+    let step = bounded(() => steps.next());
     while (!step.done) {
       let received: Expression;
       try {
         received = (yield step.value) as Expression;
       } catch (e) {
-        step = ce._withBoundedWalk(() => steps.throw(e));
+        step = bounded(() => steps.throw(e));
         continue;
       }
-      step = ce._withBoundedWalk(() => steps.next(received));
+      step = bounded(() => steps.next(received));
     }
     return step.value;
   })();
