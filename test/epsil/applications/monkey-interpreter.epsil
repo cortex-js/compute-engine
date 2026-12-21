@@ -228,7 +228,7 @@ function parseLet(p: Parser) -> node {
 /// The heart of the Pratt parser: a prefix parse, then infix parses while the
 /// next operator binds tighter than `precedence`.
 function parseExpression(p: Parser, precedence: integer) -> node {
-  let left = parsePrefix(p)
+  let left: node = parsePrefix(p)
   while peekKind(p) != ";" and precedence < precOf(peekKind(p)) {
     advance(p)
     left = parseInfix(p, left)
@@ -318,7 +318,7 @@ function parseIf(p: Parser) -> node {
       badNode("if")
     } else {
       let cons = parseBlock(p)
-      let alt = block([])
+      let alt: node = block([])
       if peekKind(p) == "ELSE" {
         advance(p)
         if expectPeek(p, "\{") { alt = parseBlock(p) }

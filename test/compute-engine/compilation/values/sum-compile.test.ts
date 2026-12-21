@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createJavaScriptRuntime } from '../../../../src/runtime.js';
 import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
@@ -561,4 +562,115 @@ describe('optional numeric points in JavaScript', () => {
       })
     ).toThrow();
   });
+});
+
+test.each([false, true])('whole variant assignments, folding %s', (constantFold) => {
+  const ce = engine(`
+    type node = block(stmts: list<node>) | intLit(v: integer)
+    function walk(k: integer) {
+      let left: node = intLit(0)
+      let i = 0
+      while i < k {
+        i = i + 1
+        left = match left {
+          intLit(v) => block([left])
+          block(xs) => intLit(i)
+        }
+      }
+      match left { intLit(v) => v; block(xs) => -1 }
+    }
+    function branch(k: integer) {
+      let x: node = intLit(0)
+      if k > 0 { x = block([x]) }
+      match x { intLit(v) => v; block(xs) => length(xs) }
+    }
+    function repeatTag(k: integer) {
+      let x = intLit(0)
+      for i in 1..k { x = intLit(x.v + i) }
+      x.v
+    }
+    function swapNodes(k: integer) {
+      let x: node = intLit(0)
+      let y: node = intLit(k)
+      (x, y) := (y, x)
+      (x, y)
+    }
+    function readPosition(k: integer) {
+      let x: node = intLit(0)
+      x = [x][k]
+      x
+    }
+    function sameTag(k: integer) {
+      let x = intLit(0)
+      if k > 0 { x = intLit(k) }
+      x.v
+    }
+    function narrow(k: integer) {
+      let x = intLit(0)
+      x = match k { 0 => x; _ => block([]) }
+      x
+    }
+  `);
+  ce.jit = 'off';
+  ce.declare('n', 'integer');
+  const build = (name: string) =>
+    compile(ce.box([name, 'n']), { fallback: false, constantFold });
+  for (const name of ['walk', 'branch', 'sameTag', 'repeatTag']) {
+    const fn = build(name);
+    for (const n of [0, 1, 2, 3, 8])
+      expect(fn.run({ n })).toBe(ce.box([name, n]).evaluate().re);
+  }
+  expect(() => build('swapNodes')).toThrow(/one name to a local/);
+  expect(() => build('readPosition')).toThrow(/possibly missing/);
+  expect(() => build('narrow')).toThrow(/local of type `intLit`/);
+});
+
+test.each([false, true])('Monkey parseIf, folding %s', (constantFold) => {
+  const src = readFileSync(
+    'test/epsil/applications/monkey-interpreter.epsil',
+    'utf8'
+  );
+  const section = (start: string, end: string) => {
+    const first = src.indexOf(start);
+    const last = src.indexOf(end);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(last).toBeGreaterThan(first);
+    return src.slice(first, last);
+  };
+  // Keep the actual lexer, parser state and parseIf. Stand in for the
+  // recursive calls with one condition token and a block marked by position.
+  const ce = engine(
+    section('type token', 'function parseProgram') +
+    `
+      function parseExpression(p: Parser, prec: integer) -> node { intLit(1) }
+      function parseBlock(p: Parser) -> node {
+        advance(p)
+        block([intLit(p.pos)])
+      }
+    ` +
+    section('function parseIf(', 'function parseFn(') +
+    `
+      function probe(src: string) -> node {
+        let p = Parser(toks: tokenize(src), pos: 1, errors: [])
+        parseIf(p)
+      }
+    `
+  );
+  ce.jit = 'off';
+  ce.declare('s', 'string');
+  const fn = compile(ce.box(['probe', 's']), { fallback: false, constantFold });
+  expect(fn.run({ s: 'if 1 {}' })).toEqual({ _tag: 'badNode', msg: 'if' });
+  for (const s of ['if (1) {}', 'if (1) {} else {}']) {
+    const alt = s.includes('else') ? [9] : [];
+    expect(ce.box(['probe', ce.string(s)]).evaluate().json).toEqual([
+      'ifExpr', ['intLit', 1], ['block', ['List', ['intLit', 6]]],
+      ['block', ['List', ...alt.map((v) => ['intLit', v])]],
+    ]);
+    const lit = (v: number) => ({ _tag: 'intLit', v });
+    expect(fn.run({ s })).toEqual({
+      _tag: 'ifExpr', cond: lit(1),
+      cons: { _tag: 'block', stmts: [lit(6)] },
+      alt: { _tag: 'block', stmts: alt.map(lit) },
+    });
+  }
 });

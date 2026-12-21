@@ -6,6 +6,10 @@
   application's Mann-Whitney test can count tied ranks and gives U = 6.5
   for its two samples.
 
+- **JavaScript compiles assignments to Epsil locals that hold a declared
+  sum.** A branch or loop can replace one syntax tree with another. Declare
+  the local with the sum type when the constructor can change.
+
 - **JavaScript compiles literal alternatives in Epsil `match` cases.**
   A case such as `"!" | "-"` shares one body. An explicit base in
   `numberFrom(text, 10)` also lets the compiler prove that a parsed

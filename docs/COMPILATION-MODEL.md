@@ -6883,6 +6883,16 @@ can hold a list of strings built by the program. A list of strings
 projected from a tagged value follows the input rules. A join conditions
 each element, while returning the raw list directly declines.
 
+A JavaScript local can hold successive values of a declared sum. For
+example, with `type node = block(stmts: list<node>) | intLit(v: integer)`,
+`let left: node = intLit(0)` permits `left = block([left])` in a loop.
+Each assignment replaces the whole value. The loop can see any constructor
+of the declared type, including the initial one if the loop runs zero times.
+With `let left = intLit(0)`, the compiler only accepts replacements that
+keep the initial constructor. If it cannot prove a single initial tag for
+an inferred mutable local, declare the sum explicitly. Parallel assignments
+and a possibly missing replacement decline.
+
 JavaScript can compare a value of a non-generic tagged sum with a
 constructor whose only argument is an empty list, as in `e == block([])`.
 It checks the tag before reading the length. A different constructor

@@ -5598,6 +5598,13 @@ scalar `list` instructions carrying the layout and operand types. A list of
 variants has a length of its own. The CSE key distinguishes constructors even
 for identical operands.
 
+For a mutable scalar variant, `Binding.sum` holds the declared family or
+the single inferred tag without the constructor layout. `assign()` checks
+each whole replacement against that type. An `if` joins the tags that
+reach it. A loop parameter uses the binding type from the first pass, so
+a match in the body cannot specialize to the initial constructor. Ordinary
+scalar unions still decline as loop variables.
+
 `equalsEmptyVariant()` uses a tag test followed by a length read for a tagged
 constructor with one empty list field. The verifier checks that the tag test
 dominates the read, just as for a pattern.

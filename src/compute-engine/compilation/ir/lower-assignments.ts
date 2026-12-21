@@ -201,12 +201,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     return out;
   };
 
-  /** A write other than an assignment of one name to a local declared
-   *  with a union of scalar types (`Binding.sum`) declines. */
+  /** Both variants and scalar unions require a whole assignment. */
   const sumWrite = (e: Fn): never =>
     decline(
       e,
-      'a write other than `=` of one name to a local declared with a union type (`real | string`)'
+      'a write other than `=` of one name to a local declared with a union type or holding a variant'
     );
 
   // Check every scalar write before updating the binding, including
@@ -438,12 +437,17 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       stageWrite(name, binding);
       return binding.v;
     }
-    // A local declared with a union of scalar types (`Binding.sum`): a
-    // value of an arm, or of a sum of some of them.
+    // Each replacement must fit the binding, even when the current value
+    // is a narrower set of constructors or scalar alternatives.
     if (binding.sum !== undefined) {
       const x = value(moved(e.ops[1]));
       if (x === undefined || !isSubType(type(x), binding.sum)) {
-        const expected = typeToString(binding.sum, -1);
+        if (binding.sum.variant && x !== undefined && type(x).mayMiss)
+          decline(e, 'a possibly missing value written to a variant local');
+        const expected =
+          binding.sum.variant?.tags.length === 1
+            ? binding.sum.variant.tags[0]
+            : typeToString(binding.sum, -1);
         const actual =
           x === undefined
             ? 'nothing'

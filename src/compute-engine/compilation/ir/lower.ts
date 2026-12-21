@@ -10643,8 +10643,23 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
-        // A sum or a folded tree is a local that holds the value, which no
-        // statement writes.
+        // An inferred local can be narrower than its sum. Drop the
+        // constructor layout (it describes just this value), keeping the
+        // initial tags as the bound on whole replacements.
+        const initial = type(v);
+        if (
+          javascript &&
+          initial.variant?.tags.length === 1 &&
+          !initial.mayMiss &&
+          !isSymbol(constant, 'True') &&
+          scope.some((y) => facts(y).writes.has(n)) &&
+          rebuiltOnly(scope, n)
+        ) {
+          const sum = withShape(initial, []);
+          frame.names.set(n, { v, lane: 'variant', role: 'local', sum });
+          return void (result = v);
+        }
+        // Other sums and folded trees must be read-only.
         if (
           type(v).variant ||
           type(v).lane === 'sum' ||
@@ -10937,7 +10952,8 @@ function lowerOnce(
           const list = stated !== undefined && isSubtype(stated, 'list');
           const sum =
             sums && stated !== undefined && !record && !list
-              ? declaredSum(stated, 'scalar')
+              ? (written ? variantType(ce, stated) : undefined) ??
+                declaredSum(stated, 'scalar')
               : undefined;
           if (
             stated !== undefined &&
@@ -11022,7 +11038,14 @@ function lowerOnce(
               return;
             }
             if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
-            frame.names.set(name.symbol, { v, role: 'local', sum });
+            if (sum.variant && !rebuilt)
+              decline(s, 'a write other than a whole replacement of a variant');
+            frame.names.set(name.symbol, {
+              v,
+              role: 'local',
+              sum,
+              lane: sum.variant ? 'variant' : undefined,
+            });
             return void (result = undefined);
           }
           // An untyped [] may need a loop-carried element type or a
@@ -11436,7 +11459,7 @@ function lowerOnce(
         assigns.some((s) => s.name === n);
       return x.binding.role === 'local' || state ? [x.binding] : [];
     });
-    if (carried.some((x) => x.sum !== undefined))
+    if (carried.some((x) => x.sum !== undefined && !x.sum.variant))
       decline(
         e,
         'a loop that writes a local declared with a union type (`real | string`)'
@@ -11511,13 +11534,14 @@ function lowerOnce(
       const k = b.newValue(scalarType('integer'));
       const params = carried.flatMap((x) => {
         if (x.whole === undefined) {
-          // A record local (CE-1919): of the type it carries.
+          // Records and variants carry their binding type. Even if the
+          // first tag is known, the next pass can see any permitted tag.
           const p = b.newValue(
             x.record !== undefined
               ? (x.record as IRType)
               : x.lane === 'array' || x.lane === 'color'
                 ? type(x.v)
-                : scalarType(x.lane!)
+                : (x.sum ?? scalarType(x.lane!))
           );
           // A list of lists of run-time length (CE-1736): the lane of its
           // elements is that of the local.

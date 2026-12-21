@@ -665,11 +665,9 @@ export type Binding = {
    *  and `marked` when it holds them in their space, marked `mixed` (a
    *  loop writes it with a `mixed` colour of the same space, CE-2292). */
   color?: { declaration: Expression; wide: boolean; marked: boolean };
-  /** A local declared with a union of scalar types that a statement
-   *  writes (`let v: real | string = 0`; CE-2563): the sum of its type
-   *  (`declaredSum()`). Its value is a value of an arm, or of the sum after
-   *  a conditional that writes it in an arm. A loop that carries it
-   *  declines. */
+  /** The allowed variants or scalar union of a writable local. Each
+   *  assignment can narrow its current value. A loop can carry a nominal
+   *  variant using all its allowed tags, but cannot carry a scalar union. */
   sum?: IRType;
   /** A list local whose elements are known when the code is emitted
    *  (CE-1925): each write rebinds it to such a list, of any length and
