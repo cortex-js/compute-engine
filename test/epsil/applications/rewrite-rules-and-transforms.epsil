@@ -171,10 +171,10 @@ function step(d, name: string, ...inner) {
   (d, [name, ...flatten(map(st => st[2], inner))])
 }
 // The function is a binder, as `D` is: the variable is a `bind` parameter.
-// workaround (CE-3810): the natural code keeps the trace in a global list
+// workaround (CE-3871): the natural code keeps the trace in a global list
 // (`applied = [...applied, "sum"]` in each case, with the `scope` effect);
-// a `hold` function with a `bind` parameter and the `scope` effect gives the
-// error "Incompatible clause effects", so each step returns the trace.
+// a recursive `hold` function with the `scope` effect gives the error
+// "Incompatible clause effects", so each step returns the trace.
 // workaround (CE-3798): the natural cases bind the parts, as in
 // `w^n if freeOf(n, v) => n * w^(n - 1) * deriv(w, v)`; a case entered again
 // inside itself (the power case for (x^2 + 1)^5) then stays an unevaluated

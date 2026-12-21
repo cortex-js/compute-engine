@@ -26,6 +26,15 @@
 
 ### Resolved Issues
 
+- **A `hold` function with a `bind` parameter and the `scope` effect, and the
+  partial application of a function with an effect, give their value.** With
+  `let count = 0` and
+  `hold function noted(u, bind v) scope { count = count + 1; D(u, v) }`,
+  `print(noted(x^2, x), count)` prints `2x 1`; it gave the error "A
+  function-literal signature marker must be a plain signature …". With
+  `function f(a, b) scope { c = c + 1; a + b }`, `f(1)(2)` gives `3`, where it
+  gave the same error.
+
 - **`epsil check` reports a `function` whose body has an effect that the
   function does not allow.** With `function uniform(g: Stream) state -> real`,
   `function bad(g: Stream) pure -> real { uniform(g) }` passed the check, and

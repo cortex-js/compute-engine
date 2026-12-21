@@ -2435,6 +2435,88 @@ function bodySlotSignature(
 }
 
 /**
+ * The return ascription of a literal that is rebuilt from the body of
+ * another one with only the parameters at the positions `kept`: the residual
+ * of a partial application, or the literal that is left when the arguments
+ * of the `bind` parameters are put in the body. `statement` is the last
+ * statement of the body of the original literal, and `restIndex` is the
+ * position of its rest parameter, or `-1`.
+ *
+ * A whole-signature marker states one argument per fixed parameter and a
+ * variadic argument for the rest parameter (§2.3), so the marker of the new
+ * literal keeps the arguments at the positions `kept` only, with the effects
+ * and the result of the original marker. Another ascription (`-> real`) is
+ * kept as it is. `undefined` when the statement has no ascription.
+ */
+function ascriptionForParameters(
+  ce: ComputeEngine,
+  statement: Expression,
+  kept: ReadonlyArray<number>,
+  restIndex: number
+): Expression | undefined {
+  if (!isFunction(statement, 'Typed')) return undefined;
+  const marker = bodySlotSignature(ce, statement);
+  if (marker?.sig === undefined) return statement.op2;
+  const sig = marker.sig;
+  const args = sig.args ?? [];
+  const optArgs = sig.optArgs ?? [];
+  const keptArgs = kept.filter((i) => i < args.length).map((i) => args[i]);
+  const keptOptArgs = kept
+    .filter((i) => i >= args.length && i < args.length + optArgs.length)
+    .map((i) => optArgs[i - args.length]);
+  const keepsRest = restIndex >= 0 && kept.includes(restIndex);
+  const { args: _a, optArgs: _o, variadicArg, variadicMin, ...rest } = sig;
+  const newSig: FunctionSignature = {
+    ...rest,
+    ...(keptArgs.length > 0 ? { args: keptArgs } : {}),
+    ...(keptOptArgs.length > 0 ? { optArgs: keptOptArgs } : {}),
+    ...(keepsRest && variadicArg !== undefined ? { variadicArg } : {}),
+    ...(keepsRest && variadicMin !== undefined ? { variadicMin } : {}),
+  };
+  return resolvedTypeOperand(ce, typeToString(newSig), newSig);
+}
+
+/**
+ * The body `block` of a literal with `ascription` as the type operand of its
+ * last statement, when that statement is a `Typed` with another operand
+ * (`ascriptionForParameters()`). The new block keeps the scope of `block`.
+ */
+function withAscription(
+  block: Expression,
+  ascription: Expression | undefined
+): Expression {
+  if (ascription === undefined || !isFunction(block, 'Block')) return block;
+  const last = block.ops[block.nops - 1];
+  if (!isFunction(last, 'Typed') || last.op2.isSame(ascription)) return block;
+  const ce = block.engine;
+  // Each new node keeps the form of the node it replaces: a body that holds
+  // an error is structural, not canonical (`rewriteWithBinders()`).
+  const rebuild = (
+    node: Expression,
+    ops: ReadonlyArray<Expression>,
+    scope?: Scope
+  ): Expression => {
+    const metadata =
+      node.sourceOffsets === undefined
+        ? undefined
+        : { sourceOffsets: node.sourceOffsets };
+    return node.isCanonical
+      ? ce._fn(node.operator, ops, { scope, metadata })
+      : ce.function(node.operator, ops, {
+          form: 'structural',
+          scope,
+          metadata,
+        });
+  };
+  const statement = rebuild(last, [last.op1, ascription]);
+  return rebuild(
+    block,
+    [...block.ops.slice(0, -1), statement],
+    block.localScope
+  );
+}
+
+/**
  * The error expression for a signature-string annotation — the E1 sugar's
  * parameter-slot string or the E2 body-slot marker — that is signature-shaped
  * but does not parse as a type. A Document row also uses it for a stated
@@ -11939,14 +12021,13 @@ function makeLambda(
       : t;
   };
 
-  // The return-type ascription operand (§4.2 marker: the last Block statement
-  // wrapped in `["Typed", stmt, type]`), reused verbatim when re-attaching the
-  // return type onto a curried literal (§6.5 point 3). `undefined` when the
-  // literal has no return ascription.
+  // The last statement of the body. When the literal has a return-type
+  // ascription (§4.2 marker: the last Block statement wrapped in
+  // `["Typed", stmt, type]`), a literal rebuilt with fewer parameters (a
+  // curried literal, §6.5 point 3, or the literal left by the `bind`
+  // parameters) takes it, with the arguments of a whole-signature marker
+  // at its own parameters only (`ascriptionForParameters()`).
   const lastStatement = bodyFn.ops[bodyFn.ops.length - 1];
-  const returnTypeOp = isFunction(lastStatement, 'Typed')
-    ? lastStatement.op2
-    : undefined;
 
   const invokeWithBoundVariables = (
     args: ReadonlyArray<Expression>,
@@ -11955,6 +12036,8 @@ function makeLambda(
     const bound = new Set(options.bindParameters);
     const substitutions: Record<string, Expression> = {};
     const keptParams: Expression[] = [];
+    // The position in the literal of each kept parameter.
+    const keptPositions: number[] = [];
     const keptArgs: Expression[] = [];
     // Whether each kept parameter is held, for an application that holds
     // only some arguments: the positions of the kept parameters are not
@@ -11972,6 +12055,7 @@ function makeLambda(
         // parameter in place — nothing to substitute yet.
         if (arg === undefined) {
           keptParams.push(params[i]);
+          keptPositions.push(i);
           keptHeld.push(held);
           continue;
         }
@@ -11999,6 +12083,7 @@ function makeLambda(
         continue;
       }
       keptParams.push(params[i]);
+      keptPositions.push(i);
       keptHeld.push(held);
       if (arg !== undefined) {
         keptArgs.push(arg);
@@ -12123,7 +12208,15 @@ function makeLambda(
         return copy;
       }
     );
-    const reduced = ce.function('Function', [newBody, ...keptParams]);
+    // A whole-signature marker on the body states an argument for each
+    // parameter of this literal: the reduced literal takes one with the
+    // arguments of the kept parameters only (`ascriptionForParameters()`).
+    // Otherwise its canonical form refuses the marker as ill-formed.
+    const reducedBody = withAscription(
+      newBody,
+      ascriptionForParameters(ce, lastStatement, keptPositions, restIndex)
+    );
+    const reduced = ce.function('Function', [reducedBody, ...keptParams]);
     const result = apply(reduced, keptArgs, {
       ...options,
       bindParameters: undefined,
@@ -12856,8 +12949,16 @@ function makeLambda(
       // The return ascription is not copied when the literal has a
       // parameter declared `broadcastable<T>`: a call can map there, and the
       // original literal checks the ascription in each cell.
+      const returnTypeOp = params.some(isBroadcastable)
+        ? undefined
+        : ascriptionForParameters(
+            ce,
+            lastStatement,
+            unappliedParams.map((_, i) => args.length + i),
+            restIndex
+          );
       return ce.function('Function', [
-        returnTypeOp !== undefined && !params.some(isBroadcastable)
+        returnTypeOp !== undefined
           ? ce._fn('Typed', [deferred, returnTypeOp], { canonical: false })
           : deferred,
         ...extras,
