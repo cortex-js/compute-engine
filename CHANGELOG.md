@@ -86,6 +86,14 @@
 
 ### Resolved Issues
 
+- **A multiple integral of a list of constants whose outer limit names no
+  variable gives numbers** (CE-3653).
+  `Integrate(Function([1, 2], x, y), Limits(Nothing, 0, 1), Limits(y, 0, x))`
+  gave `[x, 2x]` with `evaluate()` and two unevaluated integrals with `N()`. It
+  now gives `[1/2, 1]` and `[0.5, 1]`. Each element of the list is integrated
+  over the variable `x` that the outer limit binds. The same integral of the
+  tuple `(1, 2)` gave `(x, 2x)` and now gives `(1/2, 1)`.
+
 - **A numeric limit at infinity no longer hides a small oscillation of a
   longer period** (CE-3649). With `j = (x) => (Math.floor(x / 16) % 2 === 0
   ? 1 : -1)`, `limit((x) => 1 + 1e-5 * j(x) + x ** -0.25, Infinity)` from

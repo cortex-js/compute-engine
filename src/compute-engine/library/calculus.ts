@@ -88,6 +88,7 @@ import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
+  optionalParameterTarget,
 } from '../boxed-expression/function-literal.js';
 import {
   broadcastableParamSlots,
@@ -4460,6 +4461,35 @@ function limitVariable(
 }
 
 /**
+ * The limits of `Integrate(integrand, ...limits)` where each limit that names
+ * no variable names the parameter of the function literal `integrand` that
+ * `limitVariable()` gives it. An element of a list integrand, or a coordinate
+ * of a tuple integrand, is not that literal (`1` for `(x, y) ↦ [1, 2]`): with
+ * `Limits(Nothing, 0, 1)`, it would be a constant over that limit, and a
+ * bound of an inner limit that reads the variable (`Limits(y, 0, x)`) would
+ * keep it free. The variable is the parameter symbol of the literal, which
+ * the body reads, and not `ce.symbol()` of its name, which can be a library
+ * constant (`i`). A limit stays as written when the integrand is not a
+ * function literal or the parameter is not a plain or annotated name.
+ */
+function limitsWithImplicitVariables(
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (!isFunction(integrand, 'Function')) return limits;
+  const params = integrand.ops.slice(1).map((p) => {
+    const target = optionalParameterTarget(p);
+    return isFunction(target, 'Typed') ? target.op1 : target;
+  });
+  return limits.map((l, k) => {
+    if (!isFunction(l, 'Limits') || sym(l.op1) !== 'Nothing') return l;
+    const v = limitVariable(integrand, limits, k);
+    const param = params.find((p) => isSymbol(p) && p.symbol === v);
+    return param ? l.engine.function('Limits', [param, l.op2, l.op3]) : l;
+  });
+}
+
+/**
  * The variables of the limits before the limit at index `k` that name no
  * variable (`limitVariable()`), and that the bound `b` of limit `k` reads.
  * The scope of `Integrate` does not bind them, so such a symbol of `b` has
@@ -4576,6 +4606,10 @@ function integrateListIntegrand(
     for (const p of integrand.ops.slice(1))
       names.push(...functionLiteralParameterNames(p));
 
+  // The elements are integrated over limits that name their variables
+  // (`limitsWithImplicitVariables()`).
+  const named = limitsWithImplicitVariables(integrand, limits);
+
   return withValueShield(ce, names, () => {
     // A function literal whose body is a list because a call in it maps over
     // a list argument (`y ↦ y·c(y, L, E)` with `E` a list) is split into one
@@ -4613,7 +4647,7 @@ function integrateListIntegrand(
       }
       value = distributeRestriction(ce, value);
       if (isFunction(value, 'Tuple'))
-        return integrateTupleIntegrand(ce, value, limits, numericApproximation);
+        return integrateTupleIntegrand(ce, value, named, numericApproximation);
       if (!isFunction(value, 'List')) return undefined;
       elements = value.ops;
     }
@@ -4621,7 +4655,7 @@ function integrateListIntegrand(
 
     // Evaluate each bound once, and pair a list bound with the integrand.
     const bounds: (Expression[] | undefined)[] = [];
-    for (const l of limits) {
+    for (const l of named) {
       if (!isFunction(l, 'Limits')) {
         bounds.push(undefined);
         continue;
@@ -4639,7 +4673,7 @@ function integrateListIntegrand(
     }
 
     const results = elements.map((element, i) => {
-      const elementLimits = limits.map((l, k) => {
+      const elementLimits = named.map((l, k) => {
         const b = bounds[k];
         if (!isFunction(l, 'Limits') || b === undefined) return l;
         const [lo, hi] = b.map((x) => (isFunction(x, 'List') ? x.ops[i] : x));

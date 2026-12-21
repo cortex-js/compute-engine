@@ -89,6 +89,72 @@ describe('Integral whose outer limit names no variable', () => {
     expect(numeric(e)).toBe('["List",5,10]');
   });
 
+  // CE-3653. Each element of a list integrand is integrated over a limit
+  // that names the variable of the function literal.
+  test('the witness of CE-3653, as written', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['List', 1, 2], 'x', 'y'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'y', 0, 'x'],
+    ]);
+    expect(e.evaluate().toString()).toBe('[1/2,1]');
+    expect(numeric(e)).toBe('["List",0.5,1]');
+  });
+
+  test('a list integrand, a global value and a list bound', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['List', 1, 2], 'x', 'y'],
+      ['Limits', 'Nothing', 0, ['List', 1, 2]],
+      ['Limits', 'y', 0, 'x'],
+    ]);
+    expect(e.evaluate().toString()).toBe('[1/2,4]');
+    expect(numeric(e)).toBe('["List",0.5,4]');
+  });
+
+  test('a list integrand where no limit names its variable', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['List', 'x', ['Multiply', 2, 'y']], 'x', 'y'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'Nothing', 0, 'x'],
+    ]);
+    expect(e.evaluate().toString()).toBe('[1/3,1/3]');
+    const [a, b] = JSON.parse(numeric(e)).slice(1);
+    expect(a).toBeCloseTo(1 / 3, 12);
+    expect(b).toBeCloseTo(1 / 3, 12);
+  });
+
+  test('a tuple integrand', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['Tuple', 1, 2], 'x', 'y'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'y', 0, 'x'],
+    ]);
+    expect(e.evaluate().toString()).toBe('(1/2, 1)');
+    expect(numeric(e)).toBe('["Tuple",0.5,1]');
+  });
+
+  // The variable of the limit is the parameter of the literal, not the
+  // imaginary unit, which is not a valid integration variable.
+  test('a parameter with the name of a library constant', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['List', 1, 2], 'i'],
+      ['Limits', 'Nothing', 0, 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('[2,4]');
+    expect(numeric(e)).toBe('["List",2,4]');
+  });
+
   // `N()` of this integral stays unevaluated (CE-3655).
   test('a bound of the first limit reads the global value of its name', () => {
     const ce = new ComputeEngine();
