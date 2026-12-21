@@ -2,6 +2,10 @@
 
 ### Bug Fixes
 
+- The opt-in standalone Epsil compiler distinguishes characters from
+  strings in type tests and protocol dispatch, honors defaults for empty
+  collections in `first` and `last`, and declines unsupported call
+  signatures and uncertain operand order before execution (CE-4012).
 - The opt-in standalone Epsil compiler preserves tuple and list output,
   broadcasts string interpolation over lists, and declines discarded
   calls that can return an unreported error through a direct call chain

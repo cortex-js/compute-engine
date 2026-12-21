@@ -1,3 +1,4 @@
+import { plain, list } from './machine-lists.js';
 import { TEXT_HELPERS as text } from '../compute-engine/compilation/text-runtime.js';
 import { digitsOf } from '../compute-engine/numerics/integer-functions.js';
 import { SMALL_INTEGER } from '../compute-engine/numerics/numeric.js';
@@ -23,7 +24,7 @@ class Pattern {
 }
 
 function capture(value: string | undefined) {
-  return value === undefined ? undefined : text.ct(value);
+  return value === undefined ? undefined : conditionText(value);
 }
 
 function records(subject: string) {
@@ -42,7 +43,7 @@ function records(subject: string) {
         ? { range: Array.from({ length: end - start }, (_, i) => start + i) }
         : {};
     return {
-      match: text.ct(m[0]),
+      match: conditionText(m[0]),
       ...span,
       groups: m.slice(1).map(capture),
       names: Object.fromEntries(
@@ -54,50 +55,58 @@ function records(subject: string) {
 
 type Match = ReturnType<ReturnType<typeof records>>;
 
-// The structured target stores a character as its single grapheme string.
+function conditionText(x: unknown) {
+  return text.ct(plain(x));
+}
+
 // Condition inputs at this boundary just as the JavaScript string lane does.
 export const machineText = {
-  Utf8: (s: string) => Array.from(new TextEncoder().encode(text.ct(s))),
+  Utf8: (s: string) => Array.from(new TextEncoder().encode(conditionText(s))),
   UnicodeScalars: (s: string) =>
-    Array.from(text.ct(s), (c) => c.codePointAt(0)),
-  DigitsFrom: (s: string, base = 10) => text.tnumfromb(text.ct(s), base),
-  Characters: (s: string) => text.tchars(text.ct(s)),
-  ToUpperCase: (s: string) => text.tupper(text.ct(s)),
+    Array.from(conditionText(s), (c) => c.codePointAt(0)),
+  DigitsFrom: (s: string, base = 10) => text.tnumfromb(conditionText(s), base),
+  Characters: (s: string) => text.tchars(conditionText(s)),
+  ToUpperCase: (s: string) => text.tupper(conditionText(s)),
   StartsWith: (s: string, prefix: string) =>
-    text.seqat(text.ct(s), text.ct(prefix), false),
-  StringCompare: (a: string, b: string) => text.cmpc(text.ct(a), text.ct(b)),
+    text.seqat(conditionText(s), conditionText(prefix), false),
+  StringCompare: (a: string, b: string) =>
+    text.cmpc(conditionText(a), conditionText(b)),
   StringSplit(s: string, separator?: string | Pattern) {
-    s = text.ct(s);
+    s = conditionText(s);
     if (separator === undefined) return text.tsplit(s);
     if (!(separator instanceof Pattern))
-      return text.tsplitsep(s, text.ct(separator));
+      return text.tsplitsep(s, conditionText(separator));
     const parts: string[] = [];
     let from = 0;
     for (const m of separator.matches(s)) {
       if (!s.length) return [];
       if (m.index === s.length || m.index + m[0].length === from) continue;
-      parts.push(text.ct(s.slice(from, m.index)));
+      parts.push(conditionText(s.slice(from, m.index)));
       from = m.index + m[0].length;
     }
-    return [...parts, text.ct(s.slice(from))];
+    return [...parts, conditionText(s.slice(from))];
   },
   StringJoin(items: string[], separator = '') {
-    if (!Array.isArray(items) || '_tuple' in items)
+    if (!list(items))
       throw new TypeError(
         'StringJoin expects a list of strings or characters.'
       );
-    return text.tjoinl(items, text.ct(separator));
+    return text.tjoinl(
+      items.map((x) => plain(x) as string),
+      conditionText(separator)
+    );
   },
-  RegExp: (s: string, flags = '') => new Pattern(text.ct(s), text.ct(flags)),
+  RegExp: (s: string, flags = '') =>
+    new Pattern(conditionText(s), conditionText(flags)),
   IsMatch: (s: string, pattern: Pattern) =>
-    !pattern.matches(text.ct(s)).next().done,
+    !pattern.matches(conditionText(s)).next().done,
   StringMatch(s: string, pattern: Pattern) {
-    s = text.ct(s);
+    s = conditionText(s);
     const first = pattern.matches(s).next();
     return first.done ? undefined : records(s)(first.value);
   },
   StringMatchAll(s: string, pattern: Pattern) {
-    s = text.ct(s);
+    s = conditionText(s);
     return Array.from(pattern.matches(s), records(s));
   },
   StringReplace(
@@ -106,9 +115,9 @@ export const machineText = {
     by: string | ((m: Match) => string),
     count?: number
   ) {
-    s = text.ct(s);
+    s = conditionText(s);
     if (!(target instanceof Pattern))
-      return text.srep(s, text.ct(target), text.ct(by), count);
+      return text.srep(s, conditionText(target), conditionText(by), count);
     if (
       count !== undefined &&
       (!Number.isInteger(count) || count < 1 || count > SMALL_INTEGER)
@@ -121,12 +130,12 @@ export const machineText = {
     for (const m of target.matches(s)) {
       out.push(
         s.slice(from, m.index),
-        text.ct(typeof by === 'string' ? by : by(record(m)))
+        conditionText(typeof by === 'string' ? by : by(record(m)))
       );
       from = m.index + m[0].length;
       if (++done === count) break;
     }
-    return text.ct(out.join('') + s.slice(from));
+    return conditionText(out.join('') + s.slice(from));
   },
   Slice(value: string | unknown[], start: number | number[], end?: number) {
     if (Array.isArray(start)) {
@@ -142,20 +151,21 @@ export const machineText = {
       !Number.isSafeInteger(end)
     )
       throw new RangeError('Expected integer indices.');
-    const xs = typeof value === 'string' ? text.tchars(text.ct(value)) : value;
+    const xs =
+      typeof value === 'string' ? text.tchars(conditionText(value)) : value;
     const items = xs.slice(
       start < 0 ? start : Math.max(0, start - 1),
       end < 0 ? Math.max(0, xs.length + end + 1) : end
     );
-    return typeof value === 'string' ? text.ct(items.join('')) : items;
+    return typeof value === 'string' ? conditionText(items.join('')) : items;
   },
   StringFrom(value: number | number[], format = 'unicode-scalars') {
     if (format === 'utf-8' && Array.isArray(value))
-      return text.ct(new TextDecoder().decode(new Uint8Array(value)));
+      return conditionText(new TextDecoder().decode(new Uint8Array(value)));
     if (format !== 'unicode-scalars')
       throw new TypeError('Expected Unicode scalar values.');
     const codes = Array.isArray(value) ? value : [value];
-    return text.ct(
+    return conditionText(
       codes
         .map((n) => {
           if (!Number.isFinite(n))
@@ -165,12 +175,12 @@ export const machineText = {
         .join('')
     );
   },
-  StringRepeat: (s: string, n: number) => text.trepeat(text.ct(s), n),
-  ToLowerCase: (s: string) => text.tlower(text.ct(s)),
+  StringRepeat: (s: string, n: number) => text.trepeat(conditionText(s), n),
+  ToLowerCase: (s: string) => text.tlower(conditionText(s)),
   PadStart: (s: string, n: number, pad = ' ') =>
-    text.padText(text.ct(s), n, text.ct(pad), true, 'PadStart'),
+    text.padText(conditionText(s), n, conditionText(pad), true, 'PadStart'),
   PadEnd: (s: string, n: number, pad = ' ') =>
-    text.padText(text.ct(s), n, text.ct(pad), false, 'PadEnd'),
+    text.padText(conditionText(s), n, conditionText(pad), false, 'PadEnd'),
   // Intl rounds the decimal spelling of a double, with ties away from
   // zero. Omit a negative sign when the displayed magnitude is zero.
   DecimalString(value: number | number[], digits: number) {
@@ -203,13 +213,13 @@ export const machineText = {
   },
   Trim: (s: string, chars?: string) =>
     text.trimText(
-      text.ct(s),
-      chars === undefined ? undefined : text.ct(chars),
+      conditionText(s),
+      chars === undefined ? undefined : conditionText(chars),
       true,
       true
     ),
   NumberFrom(s: string, base?: string | number) {
-    const value = text.ct(s);
+    const value = conditionText(s);
     if (base === undefined) return text.tnumfrom(value);
     if (typeof base === 'string') {
       if (!/^[0-9]+$/.test(base.trim())) throw new RangeError('Invalid base.');

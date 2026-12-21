@@ -24,11 +24,17 @@ import {
 import { machineMath } from './machine-math.js';
 import {
   assignAt,
-  elements,
+  isMutableArray,
+  isTuple,
+  isSet,
+  elements as ordinaryElements,
+  characterElements,
+  MachineCharacter,
+  plain,
   list,
   thread,
-  machineGrouping,
-  machineLists,
+  ordinaryCollections,
+  characterCollections,
   tuple,
 } from './machine-lists.js';
 
@@ -39,6 +45,12 @@ function kind(x: unknown) {
 }
 function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
+  // Unequal primitive values cannot alias. The only mixed representation
+  // with value equality is a character and its grapheme string.
+  if (typeof a !== 'object' || typeof b !== 'object')
+    return typeof a !== typeof b && plain(a) === plain(b);
+  if (a instanceof MachineCharacter || b instanceof MachineCharacter)
+    return plain(a) === plain(b);
   if (a instanceof Complex || b instanceof Complex)
     return (
       a instanceof Complex &&
@@ -47,15 +59,13 @@ function equal(a: unknown, b: unknown): boolean {
       a.im === b.im
     );
   if (
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
     !a ||
     !b ||
     Array.isArray(a) !== Array.isArray(b) ||
     mutable in a ||
     mutable in b ||
-    (Array.isArray(a) && '_array' in a) ||
-    (Array.isArray(b) && '_array' in b) ||
+    isMutableArray(a) ||
+    isMutableArray(b) ||
     kind(a) !== kind(b)
   )
     return false;
@@ -65,12 +75,11 @@ function equal(a: unknown, b: unknown): boolean {
       b instanceof Quantity &&
       a.value === b.as(a.unit).value
     );
-  if (Array.isArray(a) && Array.isArray(b) && '_tuple' in a !== '_tuple' in b)
-    return false;
-  if (Array.isArray(a) && Array.isArray(b) && ('_set' in a || '_set' in b))
+  if (isTuple(a) !== isTuple(b)) return false;
+  if (isSet(a) || isSet(b))
     return (
-      '_set' in a &&
-      '_set' in b &&
+      isSet(a) &&
+      isSet(b) &&
       a.length === b.length &&
       a.every((x) => b.some((y) => equal(x, y)))
     );
@@ -90,6 +99,7 @@ function comparison(
   equality = false
 ) {
   function apply(a: unknown, b: unknown): unknown {
+    if (!list(a) && !list(b)) return test(a, b);
     const whole =
       equality &&
       typeof a === 'object' &&
@@ -97,18 +107,20 @@ function comparison(
       typeof b === 'object' &&
       b !== null &&
       !(
+        a instanceof MachineCharacter ||
+        b instanceof MachineCharacter ||
         a instanceof Quantity ||
         b instanceof Quantity ||
         a instanceof Complex ||
         b instanceof Complex
       );
-    if (!whole && (list(a) || list(b))) return thread(apply, a, b);
-    return test(a, b);
+    return whole ? test(a, b) : thread(apply, a, b);
   }
   return apply;
 }
 
 function ordered(value: unknown) {
+  value = plain(value);
   if (typeof value === 'number' || typeof value === 'string') return value;
   if (value instanceof Quantity) return value.valueOf();
   if (value === undefined) return NaN;
@@ -174,6 +186,7 @@ function project(x: unknown, conjugate: boolean): unknown {
 }
 
 function text(x: unknown): string {
+  if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
     const magnitude = Math.abs(x.im);
@@ -186,8 +199,8 @@ function text(x: unknown): string {
     return String(kind(x)) + '(' + x.map(text).join(', ') + ')';
   if (Array.isArray(x)) {
     const values = x.map(nestedText);
-    if ('_set' in x) return 'Set(' + values.join(', ') + ')';
-    return '_tuple' in x
+    if (isSet(x)) return 'Set(' + values.join(', ') + ')';
+    return isTuple(x)
       ? '(' + values.join(', ') + ')'
       : '[' + values.join(',') + ']';
   }
@@ -206,6 +219,7 @@ function text(x: unknown): string {
 }
 
 function nestedText(x: unknown) {
+  x = plain(x);
   return typeof x === 'string' ? JSON.stringify(x) : text(x);
 }
 
@@ -218,7 +232,7 @@ function missing(x: unknown): boolean {
   return (
     x === undefined ||
     Number.isNaN(x) ||
-    (Array.isArray(x) && '_tuple' in x && x.length > 0 && x.every(Number.isNaN))
+    (isTuple(x) && x.length > 0 && x.every(Number.isNaN))
   );
 }
 
@@ -326,8 +340,17 @@ function bitFold(fn: (x: number, y: number) => number) {
 }
 
 export function machineRuntime(
-  math = machineMath(new ComputeEngine({ precision: 'machine' }))
+  math = machineMath(new ComputeEngine({ precision: 'machine' })),
+  distinguishCharacters = false
 ) {
+  const { machineLists, machineGrouping } = distinguishCharacters
+    ? characterCollections
+    : ordinaryCollections;
+  const elements = distinguishCharacters ? characterElements : ordinaryElements;
+  const characters = distinguishCharacters
+    ? (s: string) =>
+        machineText.Characters(s).map((c) => new MachineCharacter(c))
+    : machineText.Characters;
   const add = (x: unknown, y: unknown) =>
     x instanceof Quantity && y instanceof Quantity
       ? new Quantity(x.value + y.as(x.unit).value, x.unit)
@@ -358,7 +381,8 @@ export function machineRuntime(
     },
     ZeroMatrix: (m: number, n = m) =>
       Array.from({ length: m }, () => Array(n).fill(0)),
-    GraphemeClusters: machineText.Characters,
+    Characters: characters,
+    GraphemeClusters: characters,
     Partition(xs: string | unknown[], size: number, step?: number) {
       const items = elements(xs);
       if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
@@ -487,7 +511,7 @@ export function machineRuntime(
       Array.isArray(x)
         ? x
         : typeof x === 'string'
-          ? machineText.Characters(x)
+          ? characters(x)
           : Object.entries(x).map(([k, v]) => tuple(k, v)),
     ReplaceAt: (xs: unknown[], ...args: unknown[]) =>
       Array.isArray(xs)
@@ -498,7 +522,7 @@ export function machineRuntime(
         ? machineLists.Length(x)
         : Object.keys(x).length,
     At(root: unknown[], ...ix: number[]) {
-      const key: unknown = ix[0];
+      const key = plain(ix[0]);
       if (typeof key === 'function' && 'descending' in key) return key(root);
       if (Array.isArray(root) && typeof key === 'string')
         return root.map((x) =>
@@ -625,8 +649,18 @@ export function machineRuntime(
     },
 
     N: (x: unknown) => x,
+    isList: list,
+    isTuple: (x: unknown) => isTuple(x) && kind(x) === undefined,
+    isInteger: Number.isInteger,
+    isCharacter: (x: unknown) => x instanceof MachineCharacter,
+    isString: (x: unknown) => typeof x === 'string',
+    isNumber: (x: unknown) => typeof x === 'number' || x instanceof Complex,
     isRecord: (x: unknown) =>
-      typeof x === 'object' && x !== null && !Array.isArray(x),
+      typeof x === 'object' &&
+      x !== null &&
+      !(mutable in x) &&
+      (Object.getPrototypeOf(x) === null ||
+        Object.getPrototypeOf(x) === Object.prototype),
     IsTrue: (x: unknown) => x === true,
     IsMissing: missing,
     condition,
@@ -650,7 +684,7 @@ export function machineRuntime(
       return counts;
     },
     Count(xs: unknown[] | string, ...test: unknown[]) {
-      const items = typeof xs === 'string' ? machineText.Characters(xs) : xs;
+      const items = typeof xs === 'string' ? characters(xs) : xs;
       return test.length ? items.filter(matches(test[0])).length : items.length;
     },
     IndexOf: (xs: unknown[], x: unknown) => xs.findIndex(matches(x)) + 1,

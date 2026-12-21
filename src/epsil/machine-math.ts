@@ -1,5 +1,5 @@
 import { Complex } from 'complex.js';
-import { list, thread, tuple } from './machine-lists.js';
+import { isTuple, list, thread, tuple } from './machine-lists.js';
 import type { ComputeEngine, Expression } from '../compute-engine.js';
 import {
   sliceProgram,
@@ -16,7 +16,6 @@ import {
 type Operation = (...args: unknown[]) => unknown;
 type VectorOrMatrix = number[] | number[][];
 type MatrixProduct = (a: VectorOrMatrix, b: VectorOrMatrix) => unknown;
-type Point = number[] & { _tuple: true };
 
 const UNARY = [
   'Negate',
@@ -58,10 +57,6 @@ const BINARY = [
   'Binomial',
   'Arctan2',
 ];
-
-function point(x: unknown): x is Point {
-  return Array.isArray(x) && '_tuple' in x && x._tuple === true;
-}
 
 function number(x: unknown): x is number {
   return typeof x === 'number';
@@ -123,7 +118,7 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
       }
       return value.im === 0 ? value.re : value;
     }
-    if (point(a) && a.every(number)) {
+    if (isTuple(a) && a.every(number)) {
       if (head === 'Abs') return Math.hypot(...a);
       if (
         head === 'Negate' ||
@@ -132,16 +127,21 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
         return tuple(...a.map((x) => scalar(x, b)));
       if (
         (head === 'Add' || head === 'Subtract') &&
-        point(b) &&
+        isTuple(b) &&
         b.every(number) &&
         a.length === b.length
       )
         return tuple(...a.map((x, i) => scalar(x, b[i])));
     }
-    if (head === 'Multiply' && number(a) && point(b)) return apply(b, a);
+    if (head === 'Multiply' && number(a) && isTuple(b)) return apply(b, a);
     throw new TypeError(`Unsupported operands for ${head}.`);
   }
   return apply;
+}
+
+export function scalarArities(head: string): readonly number[] {
+  if (head === 'Log') return [1, 2];
+  return UNARY.includes(head) ? [1] : [2];
 }
 
 export const mathHeads = new Set([...UNARY, ...BINARY]);

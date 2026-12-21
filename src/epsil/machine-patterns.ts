@@ -61,10 +61,7 @@ export function lowerPattern(
       );
     } else if (head === 'Tuple' || head === 'List') {
       conditions.push(
-        'Array.isArray(' + value + ')',
-        head === 'Tuple'
-          ? value + '._tuple===true&&R.tag(' + value + ')===undefined'
-          : '!' + value + '._tuple&&!' + value + '._array&&!' + value + '._set'
+        (head === 'Tuple' ? 'R.isTuple(' : 'R.isList(') + value + ')'
       );
       const rest = items.findIndex((x) => symbol(x)?.startsWith('___'));
       const fixed = items.length - (rest < 0 ? 0 : 1);

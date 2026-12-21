@@ -47,6 +47,23 @@ describe('Structured execution against the interpreter', () => {
   // Compare only final quotients with exact intermediates. Rounding before
   // a branch is observable and has separate binary64 expectations.
   test.each([
+    'function classify(x){if x is string {1} else {2}}\n[classify("a"),classify("ab"[1])]',
+    'function classify(x){if x is string {print("string")} else {print("character")}}\nclassify("a")\nclassify("ab"[1])\n42',
+    'let c="👩‍🔬x"[1]\n[c is character,c is string,c=="👩‍🔬", "x" is character]',
+    'let cs=characters("aβ")\nprint(cs)\n[cs[1] is string,cs[2] is character,stringJoin(cs)]',
+    '[first("abc") is string,last("abc") is character, listFrom("abc")[1] is character,graphemeClusters("abc")[2] is character]',
+    '[x is string for x in "abc"]',
+    '[{x:1} is record,numberFrom("bad") is record,1 m is record,i is number]',
+    'type Box=object{n:integer}\nlet a=Box(n:1)\n[a is record,a is Box,a==a,a==Box(n:1)]',
+    'let a=arrayFrom([1,2],"integer")\nlet b=arrayFrom([1,2],"integer")\n[a==b,[a]==[b],a==a,length(unique([a,b,a]))]',
+    'print((1,2))\n42',
+    '[first([],7),last([],9),first([2],7),last([1,3],9)]',
+    'let n=0\nfunction tick() scope {n+=1\nn}\nlet a=first([2],tick())\n[n,a]',
+    'map(floor,[1.5,2.5])',
+    'protocol Code {function code(self: Self) -> integer}\ntype string is Code {function code(self) -> integer {1}}\ntype character is Code {function code(self) -> integer {2}}\n[code("a"),code("ab"[1])]',
+    'let xs=["a","a"[1]]\n[xs[1] is string,xs[2] is character,length(unique(xs))]',
+    'let a=arrayFrom([1,2],"integer")\nmatch a { [x,y]=>1\n_=>0 }',
+    'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet z=(tick(2)+tick(1))*tick(3)\n[n,z]',
     'print([true,nothing],(1,false),["a","b"],{a:1},missing)\n42',
     'let xs=[1,2]\nprint("xs = {xs}")\n"x{xs}y"',
     'print(1.5,[2.5,3])\nlet t=(1,2)\nprint(t)\nt',
@@ -182,6 +199,28 @@ describe('Structured execution against the interpreter', () => {
 });
 
 describe('Unsupported semantics decline before entry', () => {
+  // Verify the interpreter's observable behavior independently, even when
+  // the compiler must refuse to produce a callable artifact.
+  test.each([
+    ['print("before")\nround(17,5)', 15, ['before'], false],
+    ['let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+tick(2)\n[n,v]', ['List', 123, 4], [], false],
+    ['function parse(s){numberFrom(s)}\nprint("before")\nparse("bad")\nprint("after")\n42', 42, ['before','after'], true],
+  ] as const)('observable reference for %s', (source, value, logs, error) => {
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    const lines: string[] = [];
+    ce.effects = {
+      console: { log: (line) => void lines.push(line), readLine: () => undefined },
+    };
+    const result = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(reference(result.value!)).toStrictEqual(value);
+    expect(lines).toEqual(logs);
+    const errors = result.diagnostics.filter(d => d.severity === 'error');
+    expect(errors).toHaveLength(error ? 1 : 0);
+    if (error) expect(errors[0].message).toContain('invalid-number');
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  });
+
   test.each([
     'function f(x: integer) {1}\nfunction f(x: string) {2}\nf(1)',
     'function f(x) {x}\nfunction f(x,y) {x+y}\nf(1)',
@@ -191,6 +230,13 @@ describe('Unsupported semantics decline before entry', () => {
     'function f(x){numberFrom(x)}\nfunction g(x){f(x)}\ng("bad")\n1',
     'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+tick(2)\n[n,v]',
     'round(17,5)',
+    'floor(17,5)',
+    'function run(f){f(17,5)}\nrun(floor)',
+    'function classify(x){if x is rational {1} else {0}}\nclassify(1/2)',
+    'ceil(17,5)',
+    'let f=round\nf(17,5)',
+    'let xs=[17,5]\nround(...xs)',
+    'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+1\n[n,v]',
     'function f(x: broadcastable<real>){1}\nf([0,1])',
     'argMax([1,2],x=>-x)',
     'let y=RuntimeError("bad")\nprint("after")',

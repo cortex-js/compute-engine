@@ -257,7 +257,6 @@ function compileUnit(
           structured && !cell && !checkpoints
             ? (program, order) => {
                 machine = lowerMachineProgram(
-                  ce,
                   names,
                   verifyMachinePlan(sites, ast, program, order)
                 );

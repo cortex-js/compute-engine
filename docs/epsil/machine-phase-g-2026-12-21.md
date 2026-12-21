@@ -244,8 +244,8 @@ diagnostic propagation through assignments or indirect calls. Rejecting
 every potentially failing initializer also rejected the calendar program's
 valid date parser. Mutable instances compare by identity. A set no longer
 matches a list pattern. List interpolation and tuple output have differential
-tests. Character versus string type tests still need representation work
-([CE-4012](../../issues/CE-4012.md)). None of these changes enables
+tests. Character versus string type tests were still open at this point
+(CE-4012, addressed below). None of these changes enables
 automatic selection, notebook execution or a new public API.
 
 ### Toward twenty
@@ -292,3 +292,116 @@ The clean core run at 19ae84604 passed 5,782 tests with 12 skipped and
 1,357 snapshots unchanged. The two edited test files add 26 differential
 and decline cases plus five full-program cases. The complete nightly
 suite was green at the baseline and was not rerun for this private target.
+
+## Semantic integrity after the independent review
+
+Baseline de3ccb1f0 already declined the reported mixed subtraction and
+two-argument Round. It also fixed mutable identity, set patterns, the
+reported tuple formatting and discarded error cases. The character
+classifier still returned [1,1] where the interpreter returned [1,2].
+Floor and Ceil with a step could still throw after a print. The issue
+was broader than a missing operator. The emitter was choosing predicates
+after erasure, accepting services by name and using a partial ordering of
+the surviving source occurrences.
+
+### What the plan now establishes
+
+- The checked program supplies constructor layouts. The plan resolves
+  predicates for protocol dispatch and type tests before erasure. It
+  checks the pointwise argument restriction on broadcastable real
+  functions against binding identities. JavaScript still owns lexical
+  scopes and calls. Scalar slices and tensor kernels still use the shared
+  optimizing IR.
+- For potentially effectful additions, products and comparisons, match
+  operand identities in checked order. A reversed binary pair can be
+  evaluated once in reverse order. Flattened computations require a
+  complete ordered correspondence after removing literals. A synthesized
+  operation without a parent origin may have at most one evaluation
+  beyond constants and immutable scalar reads. This admits the product
+  of a transformed signal and an immutable length inside a quotient.
+  Simply ignoring unknown positions accepted reordered effects. Rejecting
+  every synthesized product also lost that safe signal computation.
+- Print sites receive stable indices during the plan walk, including
+  untaken branches. A local binding named Print has no host effect.
+  The plan selects service slots and checks supported arities as lowering
+  requests them, before constructing the entry. Variadic calls with
+  unknown counts require an unrestricted target. A fixed-arity callback
+  needs a known consumer, such as a map, pipe or direct parameter whose
+  uses agree. Unknown alias flows decline. Numerical kernels are still
+  requested only when used.
+- A character and a single-grapheme string compare by text. Only plans
+  with a text type test or corresponding protocol receiver retain the
+  character distinction internally. The collection services share the
+  same algorithms with a selected element reader. Classifying by string
+  length would misclassify the literal "a". Rejecting every string test
+  would lose the table sorter in text-and-data. The tagged representation
+  fixes CE-4012 through indexing, iteration, callbacks and collections.
+- Matching, arithmetic and equality share collection predicates. Mutable
+  objects and arrays compare by identity, including when nested. A list
+  pattern excludes sets, tuples and mutable arrays. Records exclude
+  mutable objects, quantities, errors and complex numbers. First and Last
+  use the supplied default only for an empty collection and still evaluate
+  the arguments in order.
+
+### Validation and remaining boundaries
+
+The review witnesses are covered by value, shape, output, identity and
+pre-entry decline tests. For the mixed subtraction, unsupported rounding
+and dropped diagnostic, separate JIT-off tests pin the reference result,
+output and diagnostic count even though no artifact is admitted.
+
+A fresh ten-program reference and the 44-entry survey preserved 15
+compilations, 15 machine-correct results on the assessed inputs and 10
+unchanged passes (627 checks). The five programs with numerical differences
+still report the same 31 failures. No comparison tolerance, precision
+change, fallback or application edit was used.
+
+The plan does not prove arbitrary canonical rewrites or model all error
+flows through stored values. The target signature check establishes call
+arity. It does not prove every runtime operand rank, unit or domain.
+Exact rational provenance through mutable storage remains unsupported.
+Character tags are private machine values, with no change to the public
+API. Keep structured compilation opt-in and recheck those boundaries
+before widening the default or enabling notebook execution.
+
+### Review comparison
+
+Use the reproduction commands above, selecting the ten table entries for
+the fresh interpreter reference. Run the structured benchmark on both
+checkouts with that reference. Node 26.13.0 on the same host, under the
+box lock. Two pairs of processes ran in opposite order. Each process
+uses the warm-up, five preparations and ten replays described above.
+
+The first implementation raised total replay from 177.14 to 187.40 ms
+and from 175.26 to 181.69 ms in the reversed pair. Monkey Interpreter
+rose from 10.62 to 13.69 ms and from 10.43 to 13.40 ms. The final version
+compares unequal primitives without walking object representations, keeps
+a single array guard in list classification and avoids the whole-collection
+branch for scalar comparisons. Monkey Interpreter then took 11.05 ms.
+The table compares the first baseline and the final rerun. Arrows give
+before and after. Single values refer to the final compiler or the common
+interpreter sample. Every application still broke even on the first run.
+
+| Program | I ms | Compile ms | Link µs | First ms | Replay ms | I/R | Bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| graph-algorithms | 3896.15 | 251.90 → 255.60 | 2.79 | 26.76 | 23.33 → 23.89 | 163.1× | 32964 |
+| bioinformatics | 1776.28 | 166.08 → 157.82 | 1.54 | 33.74 | 33.33 → 33.51 | 53.0× | 23151 |
+| calendar-and-scheduling | 4452.73 | 204.25 → 207.64 | 1.62 | 5.70 | 5.38 → 5.46 | 815.7× | 28590 |
+| monkey-interpreter | 19844.48 | 327.25 → 329.81 | 1.54 | 12.62 | 10.62 → 11.05 | 1795.7× | 44328 |
+| text-and-data | 1833.78 | 215.09 → 221.17 | 1.50 | 4.86 | 4.76 → 4.98 | 367.9× | 32759 |
+| orbital-mechanics | 1835.74 | 202.71 → 208.68 | 1.83 | 7.54 | 5.66 → 6.56 | 279.9× | 29573 |
+| error-correcting-codes | 7207.90 | 237.70 → 243.17 | 1.75 | 30.66 | 28.51 → 28.79 | 250.4× | 36704 |
+| hashes-and-ciphers | 2001.46 | 142.76 → 151.87 | 1.50 | 7.50 | 6.88 → 6.79 | 294.7× | 19333 |
+| data-structures | 9006.62 | 290.31 → 269.79 | 1.67 | 7.13 | 6.67 → 6.36 | 1417.2× | 33647 |
+| logic-and-sets | 13545.98 | 207.92 → 210.98 | 1.79 | 55.06 | 52.00 → 53.89 | 251.4× | 38913 |
+
+The sum of medians changed from 2245.97 to 2256.52 ms for compilation,
+186.78 to 191.56 ms for first execution and 177.14 to 181.29 ms for
+replay (+2.3%). The same 119 bodies occupy 319962 bytes, down 711.
+Orbital mechanics remains slower in these samples. The final run alone
+cannot establish the size of a sustained regression. The full survey
+was byte-identical before and after the comparison fast paths.
+
+The focused run passed 1,016 tests in 21 suites and all 155 snapshots.
+The differential file gained 27 cases. Type checks, dependency checks,
+issue lint, code lint and structural scans passed.

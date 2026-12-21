@@ -1,3 +1,5 @@
+import { mathHeads, scalarArities } from './machine-math.js';
+import { tensors } from './machine-tensors.js';
 import type { Expression } from '../compute-engine.js';
 import {
   isDictionary,
@@ -9,9 +11,109 @@ import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-pow
 import { isCollectionShaped } from '../compute-engine/collection-utils.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
 import type { EpsilProgramSites } from './program-sites.js';
 import { UnsupportedProgram } from './machine-patterns.js';
+
+// Type tests and protocol dispatch share a closed set of machine predicates.
+const tests = new Map(
+  Object.entries({
+    'integer': 'isInteger',
+    'number': 'isNumber',
+    'record': 'isRecord',
+    'string': 'isString',
+    'character': 'isCharacter',
+    'error': 'IsError',
+    '!error': 'IsError',
+    '!missing': 'IsMissing',
+  })
+);
+function predicate(type: string, site: Node) {
+  const name = tests.get(type);
+  if (!name)
+    throw new UnsupportedProgram(
+      site,
+      'Cannot distinguish this type at machine precision.'
+    );
+  return { name, negate: type.startsWith('!') };
+}
+
+// Epsil accepts overloads that the standalone runtime cannot implement.
+// Describe the target here, including defaults and variadic families.
+const signatures = new Map<string, readonly [number, number]>();
+function accepts(min: number, max: number, names: string) {
+  for (const name of names.trim().split(/\s+/))
+    signatures.set(name, [min, max]);
+}
+accepts(
+  1,
+  1,
+  `ListFrom Length Rest Most Reverse Utf8 UnicodeScalars Characters
+  ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
+  BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
+  Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
+  Simplify Conjugate Real Sinc Zeros N IsTrue IsMissing Not Counts SetFrom
+  PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
+  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
+  Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
+);
+accepts(
+  2,
+  2,
+  `Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy Filter
+  DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
+  StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
+  BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
+  ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
+  LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
+  SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
+  Equivalent MatrixMultiply Dot Cross LinearSolve RandomChoice`
+);
+accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
+accepts(0, 1, 'Random');
+accepts(
+  1,
+  2,
+  `ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
+  StringSplit Trim NumberFrom Unique MatrixRank Permutations Flatten DigitsFrom
+  StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
+);
+accepts(1, 3, 'IntegerString IntegerDigits Range');
+accepts(2, 3, 'Slice Partition PadStart PadEnd Reduce Scan');
+accepts(3, 4, 'StringReplace');
+accepts(0, Infinity, 'Tuple Join String Set Union Xor Nand Nor Max Min');
+accepts(
+  1,
+  Infinity,
+  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
+);
+accepts(2, Infinity, 'At');
+accepts(3, Infinity, 'ReplaceAt');
+
+function verifySignature(node: Node, name: string, arity: number | 'dynamic') {
+  if (mathHeads.has(name)) {
+    if (arity !== 'dynamic' && scalarArities(name).includes(arity)) return;
+  } else {
+    const bounds = signatures.get(name);
+    if (
+      bounds &&
+      (arity === 'dynamic'
+        ? bounds[0] === 0 && bounds[1] === Infinity
+        : arity >= bounds[0] && arity <= bounds[1])
+    )
+      return;
+  }
+  throw new UnsupportedProgram(
+    node,
+    'Unsupported machine signature for ' + name + '.'
+  );
+}
 
 export const relations = new Map([
   ['Less', '<'],
@@ -23,9 +125,10 @@ export const relations = new Map([
 ]);
 
 type Sites = {
+  stableReads: Set<Node>;
   checked: Map<Node, Expression>;
   scalar: Set<Node>;
-  reversed: Set<Node>;
+  evaluation: Map<Node, 'forward' | 'reverse'>;
   products: Set<Node>;
   origins: Map<readonly number[], Node>;
 };
@@ -55,6 +158,18 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
         node.ops.every((x) => x.type.matches('real'))
       )
         sites.scalar.add(raw);
+      if (!node.isPure && !raw) {
+        // Canonicalization can synthesize a product inside a quotient.
+        // Its order is immaterial only when at most one operand remains
+        // after excluding constants and immutable scalar reads.
+        const evaluations = node.ops.filter((x) => {
+          if (isNumber(x)) return false;
+          const source = x.sourceOffsets && sites.origins.get(x.sourceOffsets);
+          return !source || !isSymbol(x) || !sites.stableReads.has(source);
+        });
+        if (evaluations.length > 1)
+          throw new UnsupportedProgram(statement, 'Missing operand origins.');
+      }
       if (!node.isPure && raw) {
         const args = operands(raw);
         const ordered = node.ops.map(
@@ -65,9 +180,9 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
           ordered.length === 2 &&
           ordered[0] === args[1] &&
           ordered[1] === args[0]
-        )
-          sites.reversed.add(raw);
-        else if (ordered.length >= 2) {
+        ) {
+          sites.evaluation.set(raw, 'reverse');
+        } else {
           const leaves: Node[] = [];
           function flatten(n: Node) {
             if (
@@ -78,15 +193,23 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
             else leaves.push(n);
           }
           args.forEach(flatten);
-          const positions = ordered.map((n) =>
-            n === undefined ? -1 : leaves.indexOf(n)
+          // A literal may lose its origin during boxing. Never drop an
+          // unknown computation from either side of the correspondence.
+          const original = leaves.filter((n) => operator(n) || symbol(n));
+          const checked = ordered.filter(
+            (n, i) =>
+              !isNumber(node.ops[i]) &&
+              (n === undefined || operator(n) || symbol(n))
           );
-          const known = positions.filter((i) => i >= 0);
-          if (known.some((i, j) => j && i < known[j - 1]))
+          if (
+            original.length !== checked.length ||
+            original.some((n, i) => checked[i] !== n)
+          )
             throw new UnsupportedProgram(
               raw,
-              'Cannot reorder effectful operands.'
+              'Cannot prove operand evaluation order.'
             );
+          sites.evaluation.set(raw, 'forward');
         }
       }
     }
@@ -157,6 +280,46 @@ export function verifyMachinePlan(
   )
     throw new UnsupportedProgram(tree, 'Invalid statement order.');
   const statements = order.map((i) => raw[i]);
+  const fail = (node: Node, reason?: string): never => {
+    throw new UnsupportedProgram(node, reason);
+  };
+  const types = statements.filter((s) =>
+    ['DeclareType', 'DeclareSumType'].includes(operator(s))
+  );
+
+  const layouts = new Map<string, { fields: string[]; kind: string }>();
+  for (const t of types) {
+    const [name, ...metadata] = operands(t);
+    const cases = metadata.filter((c) => operator(c) !== 'Dictionary');
+    const variant = operator(t) === 'DeclareSumType';
+    const tags = variant
+      ? cases.map((c) => stringValue(operands(c)[0]) || fail(c))
+      : [symbol(name) || fail(name)];
+    for (const tag of tags) {
+      const type = program.engine._typeResolver.resolve(tag);
+      if (type?.alias && !variant) continue;
+      const def = type?.def;
+      let fields: string[] = [];
+      if (typeof def === 'object' && def.kind === 'tuple')
+        fields = def.elements.map((e) => e.name || fail(t));
+      else if (
+        typeof def === 'object' &&
+        (def.kind === 'record' || def.kind === 'object')
+      )
+        fields = Object.keys(def.elements);
+      else if (
+        !variant ||
+        stringValue(operands(cases[tags.indexOf(tag)])[1]) !== 'nothing'
+      )
+        fail(t, 'Cannot resolve layout of ' + tag);
+      const kind = variant
+        ? 'variant'
+        : typeof def === 'object'
+          ? def.kind
+          : fail(t);
+      layouts.set(tag, { fields, kind });
+    }
+  }
   // Each method keeps the original function node. Its captures and
   // argument identities are checked by the same walk as named functions.
   const methods = new Map<string, Map<string, Node>>();
@@ -178,9 +341,10 @@ export function verifyMachinePlan(
     }
   }
   const sites: Sites = {
+    stableReads: new Set(),
     checked: new Map(),
     scalar: new Set(),
-    reversed: new Set(),
+    evaluation: new Map(),
     products: new Set(),
     origins: new Map(),
   };
@@ -197,8 +361,11 @@ export function verifyMachinePlan(
           ? 'procedure'
           : 'value',
   }));
+  const parents = new Map<Node, Node>();
   const references = new Map<Node, number>();
   const captures = new Map<Node, Set<number>>();
+  const required = new Set<string>();
+  const tensorOps = new Set<string>();
   const services = new Map<string, { index: number; first: Node }>();
   const calls = new Map<
     Node,
@@ -237,6 +404,28 @@ export function verifyMachinePlan(
     ...analyzers,
   ]);
   let symbolic = false;
+  const predicates = new Map<
+    Node,
+    { name: string; negate: boolean; tag?: string }
+  >();
+  function selectPredicate(site: Node, type: string) {
+    predicates.set(
+      site,
+      layouts.has(type)
+        ? { name: 'tag', tag: type, negate: false }
+        : predicate(type, site)
+    );
+  }
+  for (const cases of methods.values()) {
+    if (cases.has('number') && cases.has('integer'))
+      fail(tree, 'Ambiguous numeric receivers.');
+    for (const [type, body] of cases) selectPredicate(body, type);
+  }
+  let distinguishCharacters =
+    methods.size > 0 &&
+    [...methods.values()].some(
+      (cases) => cases.has('string') || cases.has('character')
+    );
   function visit(n: Node, owner: Node) {
     const range =
       typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
@@ -271,11 +460,24 @@ export function verifyMachinePlan(
         }
       }
     }
+    if (head === 'MatchesType') {
+      const type = operands(n)[1];
+      const name =
+        operator(type) === 'TypeFrom' && stringValue(operands(type)[0]);
+      if (!name) throw new UnsupportedProgram(n);
+      if (name === 'string' || name === 'character')
+        distinguishCharacters = true;
+      selectPredicate(n, name);
+    }
+    if (head === 'Print' && key(n, head) === head) registerLog(n);
     if (head === 'Function') {
       owner = n;
       captures.set(owner, new Set());
     }
-    for (const child of operands(n)) visit(child, owner);
+    for (const child of operands(n)) {
+      parents.set(child, n);
+      visit(child, owner);
+    }
     if (connectives.has(head)) {
       for (const child of operands(n)) {
         const index = references.get(child);
@@ -304,11 +506,49 @@ export function verifyMachinePlan(
     }
   }
   visit(tree, tree);
+  const erased = new Map<Node, Node>();
   for (const fn of captures.keys()) {
-    for (const param of operands(fn).slice(1)) {
+    // A composition of unary/scalar pointwise operations already
+    // threads through lists. Exclude effects, reductions and products
+    // where two list operands might select matrix multiplication.
+    let usesArgument = false;
+    function pointwise(x: Node, param: Node): boolean {
+      if (!operator(x)) {
+        if (machineValue(x) !== null) return true;
+        if (
+          !references.has(param) ||
+          references.get(param) !== references.get(x)
+        )
+          return false;
+        usesArgument = true;
+        return true;
+      }
+      const op = operator(x);
+      if (op === 'Block' && operands(x).length === 1)
+        return pointwise(operands(x)[0], param);
+      return (
+        mathHeads.has(op) &&
+        key(x, op) === op &&
+        op !== 'Multiply' &&
+        op !== 'Power' &&
+        operands(x).every((child) => pointwise(child, param))
+      );
+    }
+    const [body, ...parameters] = operands(fn);
+    for (const param of parameters) {
       if (operator(param) !== 'Typed') continue;
       const [target, type] = operands(param);
       const annotation = stringValue(type);
+      if (annotation?.includes('broadcastable')) {
+        if (
+          parameters.length !== 1 ||
+          annotation !== 'broadcastable<real>' ||
+          !pointwise(body, target) ||
+          !usesArgument
+        )
+          fail(param, 'Cannot erase this broadcast annotation.');
+        erased.set(param, target);
+      }
       const index = references.get(target);
       if (
         index !== undefined &&
@@ -323,14 +563,23 @@ export function verifyMachinePlan(
     if (owner !== b.owner && b.kind !== 'library' && b.kind !== 'unresolved')
       captures.get(owner)?.add(index);
   }
+  for (const [read, index] of references) {
+    const b = bindings[index];
+    if (symbol(read) && b.storage === 'real' && !b.mutable)
+      sites.stableReads.add(read);
+  }
   // Follow result positions through direct calls before erasure. A
   // handled error (for example under IsError) is an ordinary operand.
   const bodies = new Map<number, Node>();
+  const parameters = new Map<number, Node[]>();
   for (const statement of statements) {
     if (operator(statement) !== 'DefineFunction') continue;
     const [name, fn] = operands(statement);
     const index = references.get(name);
-    if (index !== undefined) bodies.set(index, operands(fn)[0]);
+    if (index !== undefined) {
+      bodies.set(index, operands(fn)[0]);
+      parameters.set(index, operands(fn).slice(1));
+    }
   }
   function mayReturnError(n: Node, seen = new Set<number>()): boolean {
     const head = operator(n);
@@ -407,6 +656,51 @@ export function verifyMachinePlan(
       ? index
       : name;
   }
+  // A service passed as a value needs a known invocation shape. Follow
+  // a direct parameter only when every use is a call of the same arity.
+  function callbackArity(node: Node): number | 'dynamic' {
+    const parent = parents.get(node);
+    if (!parent) return 'dynamic';
+    const args = operands(parent);
+    const position = args.indexOf(node);
+    const op = operator(parent);
+    if (op === 'Pipe' && position === 1) return 1;
+    if (op === 'Tuple') {
+      const pipe = parents.get(parent);
+      if (pipe && operator(pipe) === 'Pipe' && operands(pipe)[1] === parent)
+        return 1;
+    }
+    if (typeof key(parent, op) === 'string') {
+      if (op === 'By') return 1;
+      if (
+        op === 'Map' &&
+        position === 0 &&
+        !args.some((x) => operator(x) === 'Spread')
+      )
+        return Math.max(1, args.length - 1);
+      return 'dynamic';
+    }
+    if (args.some((x) => operator(x) === 'Spread')) return 'dynamic';
+    const param = parameters.get(references.get(parent)!)?.[position];
+    if (!param || !symbol(param)) return 'dynamic';
+    const index = references.get(param);
+    if (index === undefined || bindings[index].mutable) return 'dynamic';
+    const counts = new Set<number>();
+    for (const [use, i] of references) {
+      if (i !== index || use === param) continue;
+      if (!operator(use) || operands(use).some((x) => operator(x) === 'Spread'))
+        return 'dynamic';
+      counts.add(operands(use).length);
+    }
+    return counts.size === 1 ? [...counts][0] : 'dynamic';
+  }
+
+  function callArity(node: Node): number | 'dynamic' {
+    if (!operator(node)) return callbackArity(node);
+    const args = operands(node);
+    return args.some((x) => operator(x) === 'Spread') ? 'dynamic' : args.length;
+  }
+
   // Static services take machine values and return a machine value
   // (including an Error for RuntimeError or NumberFrom). The checker
   // has validated source calls. First-class references retain their
@@ -417,19 +711,25 @@ export function verifyMachinePlan(
       slot = { index: services.size, first: node };
       services.set(name, slot);
     }
-    const args = operands(node);
-    const dynamic =
-      !operator(node) || args.some((a) => operator(a) === 'Spread');
+    const arity = callArity(node);
+    verifySignature(node, name, arity);
+    if (mathHeads.has(name))
+      required.add(
+        name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name
+      );
+    if (tensors.has(name)) tensorOps.add(name);
+    if (name === 'Sum') required.add('Add');
+    if (name === 'Product') required.add('Multiply');
     calls.set(node, {
       name,
       signature: sites.checked.get(node)?.operatorDefinition?.signature,
-      arity: dynamic ? 'dynamic' : args.length,
+      arity,
       failure:
         name === 'RuntimeError' || name === 'NumberFrom'
           ? 'value-or-throw'
           : 'throw',
     });
-    return 'R.ops[' + slot.index + ']';
+    return slot.index;
   }
 
   function link(implementations: object) {
@@ -458,7 +758,17 @@ export function verifyMachinePlan(
     }
     return id;
   }
+  if (sites.products.size) tensorOps.add('MatrixMultiply');
   return {
+    required,
+    tensorOps,
+    layouts,
+    erased,
+    verifyRandom: (node: Node, name: string) =>
+      verifySignature(node, name, callArity(node)),
+    predicates,
+    distinguishCharacters,
+    logSites,
     propositions,
     symbolic,
     rationals,
@@ -470,7 +780,6 @@ export function verifyMachinePlan(
     bindings,
     captures,
     logs,
-    registerLog,
     calls,
     service,
     link,
