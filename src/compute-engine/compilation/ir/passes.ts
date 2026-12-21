@@ -3505,7 +3505,11 @@ const matrixRows = (p: Program, pole: boolean): ReturnType<Pass> => {
           const absent: Instr =
             other === undefined
               ? absentNumber('integer', no, pole)
-              : { k: 'const', out: no, value: { lane: 'integer', value: other } };
+              : {
+                  k: 'const',
+                  out: no,
+                  value: { lane: 'integer', value: other },
+                };
           code.push({
             k: 'if',
             outs: [i.out],
@@ -3518,8 +3522,7 @@ const matrixRows = (p: Program, pole: boolean): ReturnType<Pass> => {
         // The index of the row from 0, and -1 out of range.
         if (i.op === 'rows.row') {
           const read = indexIn(p, n, i.args[1], constants.get(i.args[1]), code);
-          if (read !== undefined)
-            return choose(read.ok, read.j, -1);
+          if (read !== undefined) return choose(read.ok, read.j, -1);
           alias.set(i.out, integer(p, -1, code));
           return code;
         }

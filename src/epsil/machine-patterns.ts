@@ -2,8 +2,16 @@ import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operator, operands, symbol } from '../math-json/utils.js';
 
 export class UnsupportedProgram extends Error {
-  constructor(readonly node: Node, reason?: string) {
-    super(reason ?? 'Unsupported program operation `' + (operator(node) || symbol(node)) + '`.');
+  constructor(
+    readonly node: Node,
+    reason?: string
+  ) {
+    super(
+      reason ??
+        'Unsupported program operation `' +
+          (operator(node) || symbol(node)) +
+          '`.'
+    );
   }
 }
 
@@ -26,7 +34,8 @@ export function lowerPattern(
   function bind(name: string, value: string) {
     if (!name) return;
     const prior = captures.get(name);
-    if (prior !== undefined) conditions.push('R.Equal(' + prior + ',' + value + ')');
+    if (prior !== undefined)
+      conditions.push('R.Equal(' + prior + ',' + value + ')');
     else {
       captures.set(name, value);
       local.set(name, value);
@@ -61,7 +70,8 @@ export function lowerPattern(
       items.forEach((part, i) => {
         if (i === rest) {
           const suffix = items.length - i - 1;
-          const slice = value + '.slice(' + i + (suffix ? ',-' + suffix : '') + ')';
+          const slice =
+            value + '.slice(' + i + (suffix ? ',-' + suffix : '') + ')';
           bind(symbol(part)!.slice(3), slice);
           sequences.add(slice);
         } else if (rest >= 0 && i > rest) {
@@ -70,8 +80,13 @@ export function lowerPattern(
       });
     } else if (layouts.has(head)) {
       const layout = layouts.get(head);
-      if (!layout || typeof layout !== 'object' || !('fields' in layout) ||
-          !Array.isArray(layout.fields) || layout.fields.length !== items.length)
+      if (
+        !layout ||
+        typeof layout !== 'object' ||
+        !('fields' in layout) ||
+        !Array.isArray(layout.fields) ||
+        layout.fields.length !== items.length
+      )
         throw new UnsupportedProgram(node);
       const fields = layout.fields;
       conditions.push('R.tag(' + value + ')===' + JSON.stringify(head));
@@ -79,9 +94,11 @@ export function lowerPattern(
         test(part, value + '[' + JSON.stringify(fields[i]) + ']')
       );
     } else if (!head) {
-      conditions.push(name === 'NaN'
-        ? 'Number.isNaN(' + value + ')'
-        : 'R.Equal(' + value + ',' + read(node) + ')');
+      conditions.push(
+        name === 'NaN'
+          ? 'Number.isNaN(' + value + ')'
+          : 'R.Equal(' + value + ',' + read(node) + ')'
+      );
     } else throw new UnsupportedProgram(node);
   }
 

@@ -2819,12 +2819,15 @@ export function listLowering(
     const bound = (v: V): number => {
       if (positions.has(v)) return 2 ** 32 - 1;
       const n = cx.constant(v);
-      if (n !== undefined && Number.isSafeInteger(n) && !roundedConstants.has(v))
+      if (
+        n !== undefined &&
+        Number.isSafeInteger(n) &&
+        !roundedConstants.has(v)
+      )
         return Math.abs(n);
       const d = b.defs.get(v);
       if (d?.op !== 'add.int') return Infinity;
-      if (!bounds.has(v))
-        bounds.set(v, bound(d.args[0]) + bound(d.args[1]));
+      if (!bounds.has(v)) bounds.set(v, bound(d.args[0]) + bound(d.args[1]));
       return bounds.get(v)!;
     };
     return Number.isSafeInteger(bound(sum));
@@ -4280,7 +4283,10 @@ export function listLowering(
     for (const { filter, names, body } of s.stages)
       if (!filter) x = applied(names, [x], body);
     if (!real(x))
-      decline(e, `\`${e.operator}\` of an endless list of other than real numbers`);
+      decline(
+        e,
+        `\`${e.operator}\` of an endless list of other than real numbers`
+      );
     return x;
   };
 
@@ -4385,9 +4391,7 @@ export function listLowering(
       cx.apply(e, 'Less', [integer(0), i]),
       element,
       () =>
-        cx.bigint
-          ? cx.apply(e, op('absent.int'), [])
-          : b.constant(NaN, 'real'),
+        cx.bigint ? cx.apply(e, op('absent.int'), []) : b.constant(NaN, 'real'),
       true
     )!;
   };
@@ -4418,9 +4422,7 @@ export function listLowering(
       !nothing(span.ops[1]) &&
       nothing(span.ops[2]);
     const position =
-      e.nops === 1
-        ? { First: 1, Second: 2, Third: 3 }[h]
-        : undefined;
+      e.nops === 1 ? { First: 1, Second: 2, Third: 3 }[h] : undefined;
     // An index that is a collection (a span, a list of indices) selects
     // several elements.
     const element =
@@ -6379,8 +6381,10 @@ export function listLowering(
     const field = !text && SLICES.has(h) ? cx.integerSource(e) : undefined;
     const s = text
       ? listSource(textClusters(e, e.op1, cx))
-      : field ??
-        source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
+      : (field ??
+        source(
+          lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]
+        ));
     const n = s.length;
     if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);

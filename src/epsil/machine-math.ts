@@ -17,12 +17,41 @@ type MatrixProduct = (a: VectorOrMatrix, b: VectorOrMatrix) => unknown;
 type Point = number[] & { _tuple: true };
 
 const UNARY = [
-  'Negate', 'Sqrt', 'Abs', 'Sign', 'Floor', 'Ceil', 'Round', 'Truncate',
-  'Sin', 'Cos', 'Tan', 'Arccos', 'Arcsin', 'Arctan', 'Sinh', 'Cosh', 'Tanh',
-  'Exp', 'Ln', 'Log', 'GammaLn', 'Erfc', 'Factorial', 'Erf', 'Gamma',
+  'Negate',
+  'Sqrt',
+  'Abs',
+  'Sign',
+  'Floor',
+  'Ceil',
+  'Round',
+  'Truncate',
+  'Sin',
+  'Cos',
+  'Tan',
+  'Arccos',
+  'Arcsin',
+  'Arctan',
+  'Sinh',
+  'Cosh',
+  'Tanh',
+  'Exp',
+  'Ln',
+  'Log',
+  'GammaLn',
+  'Erfc',
+  'Factorial',
+  'Erf',
+  'Gamma',
 ];
 const BINARY = [
-  'Add', 'Multiply', 'Subtract', 'Divide', 'Power', 'Log', 'Mod', 'Binomial',
+  'Add',
+  'Multiply',
+  'Subtract',
+  'Divide',
+  'Power',
+  'Log',
+  'Mod',
+  'Binomial',
   'Arctan2',
 ];
 
@@ -60,7 +89,8 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
           throw new TypeError('Expected a matrix product.');
         return product(a, b);
       }
-      if (a.length !== b.length) throw new RangeError('Incompatible dimensions.');
+      if (a.length !== b.length)
+        throw new RangeError('Incompatible dimensions.');
       return a.map((x, i) => apply(x, b[i]));
     }
     if (list(a)) return a.map((x) => apply(x, b));
@@ -74,7 +104,9 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
         return tuple(a.map((x) => scalar(x, b)));
       if (
         (head === 'Add' || head === 'Subtract') &&
-        point(b) && b.every(number) && a.length === b.length
+        point(b) &&
+        b.every(number) &&
+        a.length === b.length
       )
         return tuple(a.map((x, i) => scalar(x, b[i])));
     }
@@ -100,7 +132,10 @@ export function machineMath(
   ce.pushScope();
   try {
     for (const name of names) ce.declare(name, 'real');
-    for (const [arity, heads] of [[1, UNARY], [2, BINARY]] as const) {
+    for (const [arity, heads] of [
+      [1, UNARY],
+      [2, BINARY],
+    ] as const) {
       const params = names.slice(0, arity);
       const options: SliceOptions = {
         target: 'javascript',
@@ -120,9 +155,20 @@ export function machineMath(
           throw new TypeError(`Expected a scalar kernel for ${head}.`);
         const { rows, syntax } = tables(options, ir);
         const { code, preambleOnce } = printJavaScript(
-          ir, rows, undefined, syntax, undefined, undefined, true
+          ir,
+          rows,
+          undefined,
+          syntax,
+          undefined,
+          undefined,
+          true
         );
-        const scalar = twoStageRunner(sys, preambleOnce, params, `return ${code};`);
+        const scalar = twoStageRunner(
+          sys,
+          preambleOnce,
+          params,
+          `return ${code};`
+        );
         const apply = broadcast(head, scalar, matrixProduct);
         const unary = result[head];
         result[head] = (...args) => {

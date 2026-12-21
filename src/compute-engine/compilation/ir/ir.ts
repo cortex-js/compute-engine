@@ -1971,7 +1971,10 @@ export class Builder {
   }
 
   emptyListOf(element: IRType): V {
-    return this.list([], withShape(element, [{ v: this.constant(0, 'integer') }]));
+    return this.list(
+      [],
+      withShape(element, [{ v: this.constant(0, 'integer') }])
+    );
   }
 
   list(args: V[], type: IRType): V {

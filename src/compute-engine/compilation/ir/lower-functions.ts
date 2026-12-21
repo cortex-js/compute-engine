@@ -1205,17 +1205,20 @@ function signatureTypes(
   // the body can prove a narrower set of tags or a constant length.
   const outer = javascript && rawResult ? layout(rawResult) : undefined;
   const variantItem =
-    typeof outer === 'object' && outer.kind === 'list' && outer.dimensions === undefined
+    typeof outer === 'object' &&
+    outer.kind === 'list' &&
+    outer.dimensions === undefined
       ? variantType(e.engine, outer.elements)
       : undefined;
-  const typed = tree || variantItem
-    ? declaredResult
-    : bodyResult(
-        literal,
-        declaredResult === undefined ? undefined : layout(declaredResult),
-        wide,
-        bigint
-      );
+  const typed =
+    tree || variantItem
+      ? declaredResult
+      : bodyResult(
+          literal,
+          declaredResult === undefined ? undefined : layout(declaredResult),
+          wide,
+          bigint
+        );
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
   // written `unknown`. The engine types the body with each parameter of no
