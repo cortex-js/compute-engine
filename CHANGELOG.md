@@ -100,6 +100,11 @@
 
 ### Resolved Issues
 
+- **The Epsil pragmas `#date` and `#time` give a string** (CE-3830).
+  `print(#time)` now prints the time, for example `11:53:04`; it gave the
+  error "Invalid symbol `invalid-first-char`". `#url` and `#filename` also
+  give a string; they gave a symbol.
+
 - **`epsil fix` writes a power with a negative exponent tight** (CE-3778).
   `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
   `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`.

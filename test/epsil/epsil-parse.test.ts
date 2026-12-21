@@ -105,7 +105,10 @@ describe('EPSIL PARSING DIRECTIVES', () => {
   });
   test('Date directive', () => {
     // Assert the format shape (`YYYY-MM-DD`), never the actual date value.
-    expect(validEpsil('#date')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // The value is a string (`{ str }`), not a symbol.
+    expect(validEpsil('#date')).toMatchObject({
+      str: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
   });
 });
 

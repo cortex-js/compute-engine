@@ -12194,29 +12194,33 @@ export class Parser {
     name: string,
     offset: number
   ): MathJsonExpression | number | string {
+    // A text value is a `{ str }` object: a bare JavaScript string in
+    // MathJSON is a symbol name.
     const now = new Date();
     if (name === '#date') {
-      return (
-        now.getFullYear() +
-        '-' +
-        ('00' + (1 + now.getMonth())).slice(-2) +
-        '-' +
-        ('00' + now.getDate()).slice(-2)
-      );
+      return {
+        str:
+          now.getFullYear() +
+          '-' +
+          ('00' + (1 + now.getMonth())).slice(-2) +
+          '-' +
+          ('00' + now.getDate()).slice(-2),
+      };
     }
     if (name === '#time') {
-      return (
-        ('00' + now.getHours().toString()).slice(-2) +
-        ':' +
-        ('00' + now.getMinutes().toString()).slice(-2) +
-        ':' +
-        ('00' + now.getSeconds().toString()).slice(-2)
-      );
+      return {
+        str:
+          ('00' + now.getHours().toString()).slice(-2) +
+          ':' +
+          ('00' + now.getMinutes().toString()).slice(-2) +
+          ':' +
+          ('00' + now.getSeconds().toString()).slice(-2),
+      };
     }
-    if (name === '#url') return this.url ?? 'Nothing';
+    if (name === '#url') return this.url ? { str: this.url } : 'Nothing';
     if (name === '#filename') {
       if (!this.url) return 'Nothing';
-      return this.url.substring(this.url.lastIndexOf('/') + 1);
+      return { str: this.url.substring(this.url.lastIndexOf('/') + 1) };
     }
     if (name === '#line') {
       const origin = new Origin(this.source, this.url);
