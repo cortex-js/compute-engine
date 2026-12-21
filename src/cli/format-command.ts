@@ -1,12 +1,13 @@
 import { writeFile } from 'node:fs/promises';
 
-import { ComputeEngine } from '../epsil.js';
+import { ComputeEngine, createEpsilModuleChecker } from '../epsil.js';
 import { fixEpsil } from '../epsil/fix-epsil.js';
 import { formatEpsil } from '../epsil/format-epsil.js';
 
 import { CliUsageError, parseFormatArguments } from './arguments.js';
 import { formatDiagnostics } from './format.js';
 import { readSource, type CliIo } from './io.js';
+import { nodeModuleHost } from './module-host.js';
 
 /**
  * `epsil format [--check | --write] [files]`: write each program in the
@@ -23,6 +24,10 @@ import { readSource, type CliIo } from './io.js';
  *
  * `epsil fix` takes the same options: it rewrites each call written in its
  * MathJSON spelling to its Epsil spelling ({@link fixEpsil}), then formats.
+ * It reads the modules that a file imports, relative to the file, with no
+ * module run: the names that they export, their `hold function`s and the
+ * types of the imported names; a program read from the standard input has
+ * no location, and its modules are not read.
  */
 export async function runFormat(
   args: readonly string[],
@@ -63,6 +68,12 @@ export async function runFormat(
       continue;
     }
 
+    const modules =
+      command === 'fix' && url !== undefined
+        ? createEpsilModuleChecker(engine, nodeModuleHost(process.cwd()), {
+            parseLatex,
+          })
+        : undefined;
     const result =
       command === 'fix'
         ? fixEpsil(source, {
@@ -70,6 +81,13 @@ export async function runFormat(
             ce: engine,
             pipes: options.pipes,
             loops: options.loops,
+            ...(modules === undefined
+              ? {}
+              : {
+                  moduleExports: (specifier: string) =>
+                    modules.exportsOf(specifier, { url }),
+                  resolveImport: modules.check(source, { url }).resolveImport,
+                }),
           })
         : formatEpsil(source, { parseLatex });
     if (!result.ok) {

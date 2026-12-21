@@ -1443,6 +1443,12 @@ function lowerOnce(
   };
   const rowsElements = new Map<V, 'integer' | 'real'>();
   const rowWidths = new Map<V, V>();
+  const rowOrigins = new Map<V, V>();
+  const preserveRows = (from: V, to: V) => {
+    rowOrigins.set(to, rowOrigins.get(from) ?? from);
+    const width = rowWidths.get(from);
+    if (width !== undefined) rowWidths.set(to, width);
+  };
   const rowCounts = new Map<V, V>();
   /** The list of rank 2 that a value of the lane `rows` reads (`rows.of`):
    *  an input of the entry of a matrix type (`input()`). */
@@ -2084,6 +2090,17 @@ function lowerOnce(
           return b.constant(verdict, 'boolean');
         }
       }
+      // A decimal key can supply an integer in the inverse dictionary.
+      // NumberFrom also accepts fractions, so require an exact numeral.
+      if (javascript && r.head === 'NumberFrom' && given.length === 1) {
+        const s = b.constants.get(given[0]);
+        if (
+          typeof s === 'string' &&
+          /^[0-9]+$/.test(s) &&
+          Number.isSafeInteger(Number(s))
+        )
+          return b.constant(Number(s), 'integer');
+      }
       // Two booleans, two lists or two tuples of real numbers, and two
       // colours, have one equality (`equality()`); `NotEqual` is its
       // negation.
@@ -2228,7 +2245,24 @@ function lowerOnce(
         elementsOf.set(out, at);
         return out;
       }
-      const out = b.op(signature[2], operands, t);
+      // A possibly absent read can make comparison or joining throw.
+      // Only the guarded rows admit these reads after the passes.
+      let op = signature[2];
+      if (op === 'text.compare') {
+        if (operands.some((v) => b.defs.get(v)?.op === 'text.at'))
+          op = 'text.compare.read';
+      } else if (op === 'text.joinl' || op === 'text.joinl.sep') {
+        const source = b.producers.get(operands[0]);
+        if (source?.k === 'region' && source.op === 'build') {
+          const element = source.regions[0].yields[0];
+          if (
+            b.defs.get(element)?.op === 'text.at' ||
+            b.producers.get(element)?.k === 'if'
+          )
+            op += '.read';
+        }
+      }
+      const out = b.op(op, operands, t);
       if (
         javascript &&
         (r.head === 'Mod' || r.head === 'Remainder') &&
@@ -3782,7 +3816,14 @@ function lowerOnce(
           `a call of \`${e.operator}\`, whose value Nothing is read`,
           POSSIBLE_NOTHING
         );
-      const v = fns.call(e, user, undefined, () => nanForAbsent(e), !want);
+      const v = fns.call(
+        e,
+        user,
+        undefined,
+        () => nanForAbsent(e),
+        !want,
+        entryResult
+      );
       return nothing && !want ? undefined : v;
     }
     // A host's handler (of a library head, or of a host operator): its
@@ -5795,8 +5836,8 @@ function lowerOnce(
       (flat(l) || points) &&
       isSubLane(t.lane, 'real') &&
       isSubLane(type(i).lane, 'real')
-    )
-      return lists.over(
+    ) {
+      const gathered = lists.over(
         e,
         lists.listSource(i),
         '',
@@ -5804,6 +5845,11 @@ function lowerOnce(
         false,
         e
       );
+      // A collection index always constructs a List, even when the
+      // element type is open or a position can be missing.
+      if (javascript && !points) cx.listValues.add(gathered);
+      return gathered;
+    }
     if (type(i).shape.length > 0)
       decline(e.ops[1], 'a list where a scalar is required');
     if (constant(i) === undefined && isSubLane(type(i).lane, 'real')) {
@@ -7239,8 +7285,17 @@ function lowerOnce(
         ? exactDoubleValue(nv)
         : undefined) ?? e.re;
     if (e.im === 0) {
-      if (Number.isSafeInteger(re)) return b.constant(re, 'integer');
-      const v = b.constant(re, 'real');
+      const integer = Number.isSafeInteger(re);
+      const v = b.constant(re, integer ? 'integer' : 'real');
+      // Equal IR constants can stand for different engine literals.
+      if (
+        javascript &&
+        (integer || re === 0.5) &&
+        (!isNumber(e) || typeof e.numericValue !== 'number') &&
+        !e.isSame(re)
+      )
+        lists.roundedConstants.add(v);
+      if (integer) return v;
       if (isExactInteger(e)) realLane.exactIntegers.add(v);
       return v;
     }
@@ -8493,6 +8548,14 @@ function lowerOnce(
         x = b.reopen(a.region, () => colors.oklch(node, x));
         y = b.reopen(c.region, () => colors.oklch(node, y));
       }
+      // In a recursive list builder, [] has no element to establish
+      // its constructor family. The nonempty arm supplies that type.
+      if (javascript && cause === ARMS_OF_TWO_TYPES) {
+        if (ty.variant && ty.shape.length === 1 && emptyLists.has(x))
+          x = b.reopen(a.region, () => b.emptyListOf(elementType(ty)));
+        else if (tx.variant && tx.shape.length === 1 && emptyLists.has(y))
+          y = b.reopen(c.region, () => b.emptyListOf(elementType(tx)));
+      }
       // An empty literal defaults to integers, including one returned by
       // an Epsil block. The other arm supplies the boolean element type.
       if (
@@ -8614,8 +8677,9 @@ function lowerOnce(
       const [n, m] = [type(x).shape, type(y).shape];
       const lane =
         whole?.element ??
-        (tx.lane === 'held' && ty.lane === 'held'
-          ? joinType(elementType(tx), elementType(ty))
+        ((tx.lane === 'held' && ty.lane === 'held') ||
+          (type(x).variant && type(y).variant)
+          ? joinType(elementType(type(x)), elementType(type(y)))
           : joinType(scalarType(type(x).lane), scalarType(type(y).lane)));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
       const inner = n.slice(1);
@@ -8635,7 +8699,9 @@ function lowerOnce(
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
-            (lane?.lane === 'boolean' || lane?.lane === 'string')))
+            (lane?.lane === 'boolean' ||
+              lane?.lane === 'string' ||
+              lane?.variant !== undefined)))
       ) {
         const k = stated(n[0]);
         const [p, q] = [rowLength(x), rowLength(y)];
@@ -8731,6 +8797,8 @@ function lowerOnce(
             ? b.constant(cp, 'integer')
             : undefined;
         };
+        const source = rowOrigins.get(x) ?? x;
+        if (source === (rowOrigins.get(y) ?? y)) preserveRows(source, out);
         const [count, width] = [one(rowCounts), one(rowWidths)];
         if (count !== undefined) rowCounts.set(out, count);
         if (width !== undefined) rowWidths.set(out, width);
@@ -9972,6 +10040,26 @@ function lowerOnce(
         );
       return call;
     }
+    // A text transformation with a leading slot and literal options
+    // consumes the topic once, before any other operand. No option can
+    // introduce another slot or capture a binding from the topic.
+    if (
+      javascript &&
+      !bigint &&
+      isFunction(stage) &&
+      !stage.isCanonical &&
+      stage.nops > 1 &&
+      isSymbol(stage.op1, '_') &&
+      stage.ops.slice(1).every((x) => isString(x) || isNumber(x)) &&
+      rowOfHead(rows, stage.operator, stage.nops)?.signatures.some(
+        ([args, result]) => args[0] === 'string' && result === 'string'
+      )
+    ) {
+      const call = inScope(() =>
+        ce.function(stage.operator, [topic, ...stage.ops.slice(1)])
+      );
+      if (isFunction(call, stage.operator) && cx.isLibrary(call)) return call;
+    }
     // An explicit Map topic follows a function literal, so completing
     // the call neither moves an evaluation nor duplicates the topic.
     if (
@@ -10643,8 +10731,23 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
-        // A sum or a folded tree is a local that holds the value, which no
-        // statement writes.
+        // An inferred local can be narrower than its sum. Drop the
+        // constructor layout (it describes just this value), keeping the
+        // initial tags as the bound on whole replacements.
+        const initial = type(v);
+        if (
+          javascript &&
+          initial.variant?.tags.length === 1 &&
+          !initial.mayMiss &&
+          !isSymbol(constant, 'True') &&
+          scope.some((y) => facts(y).writes.has(n)) &&
+          rebuiltOnly(scope, n)
+        ) {
+          const sum = withShape(initial, []);
+          frame.names.set(n, { v, lane: 'variant', role: 'local', sum });
+          return void (result = v);
+        }
+        // Other sums and folded trees must be read-only.
         if (
           type(v).variant ||
           type(v).lane === 'sum' ||
@@ -10937,7 +11040,8 @@ function lowerOnce(
           const list = stated !== undefined && isSubtype(stated, 'list');
           const sum =
             sums && stated !== undefined && !record && !list
-              ? declaredSum(stated, 'scalar')
+              ? (written ? variantType(ce, stated) : undefined) ??
+                declaredSum(stated, 'scalar')
               : undefined;
           if (
             stated !== undefined &&
@@ -10973,9 +11077,22 @@ function lowerOnce(
             written && stated !== undefined && !rebuilt
               ? inputType(stated)
               : undefined;
+          // A declared string accumulator starts empty. Every subsequent
+          // write must join string lists, just as for an inferred one.
+          // Characters share its lane but have a different sort order.
+          const stringList =
+            javascript &&
+            rebuilt &&
+            typeof layout === 'object' &&
+            layout.kind === 'list' &&
+            layout.elements === 'string' &&
+            layout.dimensions === undefined &&
+            isEmptyList(value);
           const wholeType =
             rebuilt && layout !== undefined
-              ? tupleOrInputType(layout)
+              ? stringList
+                ? inputType(layout, cx.wide, true)
+                : tupleOrInputType(layout)
               : undefined;
           const assignedList = () =>
             javascript && !written
@@ -11022,7 +11139,14 @@ function lowerOnce(
               return;
             }
             if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
-            frame.names.set(name.symbol, { v, role: 'local', sum });
+            if (sum.variant && !rebuilt)
+              decline(s, 'a write other than a whole replacement of a variant');
+            frame.names.set(name.symbol, {
+              v,
+              role: 'local',
+              sum,
+              lane: sum.variant ? 'variant' : undefined,
+            });
             return void (result = undefined);
           }
           // An untyped [] may need a loop-carried element type or a
@@ -11104,8 +11228,7 @@ function lowerOnce(
             if (element && !element.variant?.args.length) {
               if (isSymbol(constant, 'True'))
                 decline(s, 'a write to a constant list local');
-              const length = b.constant(0, 'integer');
-              const v = b.list([], withShape(element, [{ v: length }]));
+              const v = b.emptyListOf(element);
               frame.names.set(name.symbol, {
                 v,
                 role: 'local',
@@ -11144,7 +11267,14 @@ function lowerOnce(
             decline(s, 'a write to a constant list local');
           // An empty list of a stated type has the type of the local.
           if (rebuilt && wholeType !== undefined && isEmptyList(value)) {
-            const owned = wholeLocal(s, undefined, wholeType, typeName, points);
+            const owned = wholeLocal(
+              s,
+              undefined,
+              wholeType,
+              typeName,
+              points,
+              stringList
+            );
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }
@@ -11182,8 +11312,26 @@ function lowerOnce(
               return;
             }
           }
+          // A row or cell write replaces the rows as one value. The
+          // rows binding already carries the element lane through loops.
+          if (
+            javascript &&
+            written &&
+            !rebuilt &&
+            typeName === 'unknown' &&
+            type(v).shape.length === 2 &&
+            isSubLane(type(v).lane, 'real') &&
+            !tuples.has(v) &&
+            rebuiltOnly(e.ops.slice(i + 1), name.symbol, 'rows')
+          ) {
+            if (isSymbol(constant, 'True'))
+              decline(s, 'a write to a constant list local');
+            const rows = rowsOfMatrix(v);
+            bindLocal(s, i, name.symbol, rows, value, 'unknown', constant);
+            return;
+          }
           // For an inferred local, the initializer now proves the tuple
-          // axis. Only a list of tuples can use copying indexed writes.
+          // axis for a list of tuples with copying indexed writes.
           const rebuildPoints =
             !rebuilt &&
             javascript &&
@@ -11257,6 +11405,7 @@ function lowerOnce(
               typeName,
               listType,
             ]);
+            if (javascript) cx.listValues.add(owned.v);
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }
@@ -11426,7 +11575,14 @@ function lowerOnce(
     const done = heads & 1 || bare ? flag() : undefined;
     // A local, and in the body of a user function a variable of the engine
     // that the function captured (`stateWrite()`, CE-1776).
-    const carried = [...facts(e).writes].flatMap((n) => {
+    // A cell store into an array updates it in place. A cell write
+    // into a rows local replaces the value, even when the open type
+    // left the target as At instead of rewriting it to ReplaceAt.
+    const { writes, indexedWrites } = facts(e);
+    const names = [...writes];
+    for (const n of indexedWrites ?? [])
+      if (!writes.has(n) && lookup(n)?.binding.rows) names.push(n);
+    const carried = names.flatMap((n) => {
       const x = lookup(n);
       if (x === undefined || x.outer) return [];
       const state =
@@ -11436,7 +11592,7 @@ function lowerOnce(
         assigns.some((s) => s.name === n);
       return x.binding.role === 'local' || state ? [x.binding] : [];
     });
-    if (carried.some((x) => x.sum !== undefined))
+    if (carried.some((x) => x.sum !== undefined && !x.sum.variant))
       decline(
         e,
         'a loop that writes a local declared with a union type (`real | string`)'
@@ -11511,13 +11667,14 @@ function lowerOnce(
       const k = b.newValue(scalarType('integer'));
       const params = carried.flatMap((x) => {
         if (x.whole === undefined) {
-          // A record local (CE-1919): of the type it carries.
+          // Records and variants carry their binding type. Even if the
+          // first tag is known, the next pass can see any permitted tag.
           const p = b.newValue(
             x.record !== undefined
               ? (x.record as IRType)
               : x.lane === 'array' || x.lane === 'color'
                 ? type(x.v)
-                : scalarType(x.lane!)
+                : (x.sum ?? scalarType(x.lane!))
           );
           // A list of lists of run-time length (CE-1736): the lane of its
           // elements is that of the local.
@@ -11582,6 +11739,11 @@ function lowerOnce(
         if (rowsParams.has(v)) {
           rowsParams.add(outs[i]);
           rowsElements.set(outs[i], rowsElements.get(v)!);
+          // The body can permute rows and write cells. Recover the input
+          // width only when every path preserves it, including zero trips.
+          const end = body.yields[i];
+          if ((rowOrigins.get(end) ?? end) === v)
+            preserveRows(init[i], outs[i]);
         }
       b.emit({
         k: 'loop',
@@ -11663,7 +11825,7 @@ function lowerOnce(
         isLibrary(keys)
       ) {
         const t = type(value(keys.ops[0])!);
-        if (t.lane === 'record' && t.head === 'Dictionary') {
+        if (isRecord(t) && t.head === 'Dictionary') {
           const names = t.names ?? [];
           // A carried local that holds a list whose elements are known when
           // the code is emitted (`Binding.known`, CE-1925): a loop cannot
@@ -11990,6 +12152,50 @@ function lowerOnce(
     return v;
   };
 
+  /** The pairs of an unfiltered dictionary comprehension over known
+   *  keys. Bind each key as a constant, as for a loop over Keys(d).
+   *  The source and body must be safe to evaluate eagerly. */
+  const dictionaryPairs = (l: Expression): V[] | undefined => {
+    if (
+      !javascript ||
+      !isFunction(l, 'Comprehension') ||
+      l.nops !== 2 ||
+      !isLibrary(l)
+    )
+      return undefined;
+    const [pair, clause] = l.ops;
+    if (
+      !isFunction(pair, 'Tuple') ||
+      pair.nops !== 2 ||
+      !isFunction(clause, 'Element') ||
+      clause.nops !== 2 ||
+      !isSymbol(clause.op1)
+    )
+      return undefined;
+    const keys = clause.op2;
+    if (
+      !isFunction(keys, 'Keys') ||
+      keys.nops !== 1 ||
+      !isLibrary(keys) ||
+      !cx.canReuseValue(keys) ||
+      !cx.canReuseValue(pair)
+    )
+      return undefined;
+    const index = clause.op1.symbol;
+    const t = type(value(keys.op1)!);
+    if (!isRecord(t) || t.head !== 'Dictionary') return undefined;
+    const before = b.changes();
+    const pairs = (t.names ?? []).map((key) =>
+      withFrame(true, (frame) => {
+        frame.names.set(index, { v: b.constant(key, 'string'), role: 'index' });
+        return value(pair)!;
+      })
+    );
+    if (b.changes() !== before)
+      decline(l, 'a `Comprehension` with an effect');
+    return pairs;
+  };
+
   /** `DictionaryFrom(L)` of a list whose elements are known when the code
    *  is emitted (`knownElements`, CE-1925), each a pair `(k, v)` whose key
    *  is a string known then: the dictionary record of these keys
@@ -12003,13 +12209,13 @@ function lowerOnce(
         '`DictionaryFrom` other than of a list of pairs (JavaScript only)'
       );
     const l = e.ops[0];
-    // A `List` literal, or a local that holds such a list: another operand
-    // (the `Join` of a spread `{...f, k -> v}`) is not lowered.
+    // A literal list, a local holding one, or a comprehension over keys.
+    // A spread such as `{...f, k -> v}` still gives an unsupported `Join`.
     const listed =
       isFunction(l, 'List') ||
       (isSymbol(l) && lookup(l.symbol)?.binding.known === true);
     const pairs = !listed
-      ? undefined
+      ? dictionaryPairs(l)
       : isEmptyList(l)
         ? []
         : knownElements.get(value(l)!);
@@ -12174,11 +12380,13 @@ function lowerOnce(
     searchText,
     wholeRows,
     asMatrix,
+    freeMatrix,
     rowsOfMatrix,
     withMaterializedMatrices,
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    listValues: new Set<V>(),
     realLane,
     leastValues: new Map<V, number>(),
     pointResults: new WeakSet(),
@@ -12222,6 +12430,7 @@ function lowerOnce(
     },
     rowsElements,
     rowWidths,
+    preserveRows,
     rowCounts,
     rowsLaneOf,
     at,
@@ -12396,6 +12605,8 @@ function lowerOnce(
     emptyKnown,
     emptyList,
     tuple,
+    tupleValues: (e, targets, v) =>
+      destructure(e, targets, v).map(([, part]) => part),
     fieldPlace: objects.place,
   });
 

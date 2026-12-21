@@ -411,7 +411,7 @@ function solveTruss(
 }
 
 // Three bars, spans in m; E = 200 GPa and A = 10 cm^2 give EA in N
-let EAtruss = quantityMagnitude(unitConvert(200 GPa * 10 cm^2, "N"))
+let EAtruss = quantityMagnitude(200 GPa * 10 cm^2 |> "N")
 check("truss: EA from units", EAtruss, 2 * 10^8)
 let trussNodes = [node(0, 0), node(4, 0), node(2, 3)]
 let trussBars = [bar(1, 2), bar(1, 3), bar(2, 3)]

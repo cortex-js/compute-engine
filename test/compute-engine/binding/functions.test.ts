@@ -783,12 +783,17 @@ describe('Pipe', () => {
       ]
     `));
 
-  test('a string literal rhs is rejected without crashing', () =>
+  // A string literal stage is a unit (`q |> "min"`): a plain number has
+  // none to convert.
+  test('a string literal rhs is a unit stage', () =>
     expect(evaluate(['Pipe', 5, { str: 'abc' }])).toMatchInlineSnapshot(`
       [
         "Error",
-        ["ErrorCode", "incompatible-type", "'function'", "'string'"],
-        ""abc""
+        [
+          "ErrorCode",
+          "unitless-pipe",
+          "Conversion requires a quantity. To attach a unit, write \`quantity(5, "abc")\`."
+        ]
       ]
     `));
 

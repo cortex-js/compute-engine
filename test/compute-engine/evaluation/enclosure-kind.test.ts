@@ -757,3 +757,352 @@ describe('A SETTING OF THE ENGINE CHANGES THE VALUE OF AN ENDPOINT', () => {
     }
   });
 });
+
+// The accessors, the hull, the intersection and the containment
+// (`EnclosureLower`, …, `enclosure.ts`; `enclosureContains()`,
+// `enclosure-arithmetic.ts`). The rounded values were checked against exact
+// fractions and `mpmath` (`N(Enclosure(1/10))` has a width of exactly
+// 2^-56; the double above π is 3.1415926535897936).
+describe('THE ACCESSORS, THE HULL AND THE INTERSECTION', () => {
+  const ev = (x: Json): string => ce.box(x).evaluate().toString();
+  const N = (x: Json): string => ce.box(x).N().toString();
+
+  test('an endpoint is returned as it is stored', () => {
+    expect(ev(['EnclosureLower', E(2, 1)])).toBe('1');
+    expect(ev(['EnclosureUpper', E(['Rational', 1, 3], 2)])).toBe('2');
+    expect(ev(['EnclosureUpper', E(0, 'Pi')])).toBe('pi');
+    expect(ev(['EnclosureLower', E('NegativeInfinity', 3)])).toBe('-oo');
+  });
+
+  test('the width and the midpoint are exact for exact endpoints', () => {
+    expect(ev(['EnclosureWidth', E(['Rational', 1, 3], 2)])).toBe('5/3');
+    expect(ev(['EnclosureMidpoint', E(1, 2)])).toBe('3/2');
+    expect(ev(['EnclosureWidth', E(0, 'Pi')])).toBe('pi');
+    expect(ev(['EnclosureMidpoint', E(0, 'Pi')])).toBe('1/2 * pi');
+  });
+
+  test('a real number is the point enclosure', () => {
+    expect(ev(['EnclosureLower', 3])).toBe('3');
+    expect(ev(['EnclosureWidth', 3])).toBe('0');
+    expect(ev(['EnclosureMidpoint', 3])).toBe('3');
+    expect(ev(['EnclosureHull', 1, 3])).toBe('Enclosure(1, 3)');
+  });
+
+  test('an unbounded enclosure', () => {
+    expect(ev(['EnclosureWidth', E(1, 'PositiveInfinity')])).toBe('+oo');
+    // A point inside, as IEEE 1788 and Julia's `mid` give it.
+    expect(
+      ev(['EnclosureMidpoint', E('NegativeInfinity', 'PositiveInfinity')])
+    ).toBe('0');
+    expect(ev(['EnclosureMidpoint', E(1, 'PositiveInfinity')])).toBe(
+      '1.7976931348623157e+308'
+    );
+    expect(ev(['EnclosureMidpoint', E('NegativeInfinity', 1)])).toBe(
+      '-1.7976931348623157e+308'
+    );
+    // A finite endpoint beyond the largest double is the point inside.
+    expect(
+      ev([
+        'EnclosureMidpoint',
+        E('NegativeInfinity', ['Negate', ['Power', 10, 400]]),
+      ])
+    ).toBe('-1e+400');
+  });
+
+  test('machine endpoints: the width is rounded upward', () => {
+    const tenth = ce.box(['EnclosureWidth', ['N', E(['Rational', 1, 10])]]);
+    expect(tenth.evaluate().re).toBe(2 ** -56);
+    expect(N(['EnclosureLower', E(0, 'Pi')])).toBe('0');
+    expect(N(['EnclosureUpper', E(0, 'Pi')])).toBe('3.1415926535897936');
+    expect(N(['EnclosureWidth', E(0, 'Pi')])).toBe('3.1415926535897936');
+    expect(N(['EnclosureMidpoint', E(0, 'Pi')])).toBe('1.5707963267948968');
+    const s = ['Sin', E(0, 1)] as Json;
+    expect(N(['EnclosureUpper', s])).toBe('0.8414709848078966');
+    expect(N(['EnclosureMidpoint', s])).toBe('0.4207354924039483');
+    // Decimal endpoints are read as written: 1.4 - 1.2 is 1/5, rounded up.
+    const w = ce.box(['EnclosureWidth', E(1.2, 1.4)]).evaluate();
+    expect(w.re).toBe(0.2);
+    expect(ev(['EnclosureMidpoint', E(1.2, 1.4)])).toBe('1.3');
+  });
+
+  test('the hull and the intersection', () => {
+    expect(ev(['EnclosureHull', E(0, 1), E(3, 4)])).toBe('Enclosure(0, 4)');
+    expect(ev(['EnclosureHull', E(0, 1), E(-1, ['Rational', 1, 2]), 5])).toBe(
+      'Enclosure(-1, 5)'
+    );
+    expect(ev(['EnclosureIntersection', E(0, 2), E(1, 3)])).toBe(
+      'Enclosure(1, 2)'
+    );
+    expect(ev(['EnclosureIntersection', E(0, 'Pi'), E(3, 4)])).toBe(
+      'Enclosure(3, pi)'
+    );
+    // Two enclosures that touch give the point; disjoint ones, `NaN`.
+    expect(ev(['EnclosureIntersection', E(0, 1), E(1, 2)])).toBe(
+      'Enclosure(1, 1)'
+    );
+    expect(ev(['EnclosureIntersection', E(0, 1), E(2, 3)])).toBe('NaN');
+    // Under `N`, the result is rounded outward as `N(Enclosure(…))` is.
+    expect(N(['EnclosureHull', E(0, 'Pi'), 1])).toBe(
+      'Enclosure(0, 3.1415926535897936)'
+    );
+  });
+
+  test('an operand that is not known yet, or not an enclosure', () => {
+    expect(ev(['EnclosureLower', 'x'])).toBe('EnclosureLower(x)');
+    expect(ev(['EnclosureHull', 'x', E(0, 1)])).toBe(
+      'EnclosureHull(x, Enclosure(0, 1))'
+    );
+    expect(ev(['EnclosureLower', 'PositiveInfinity'])).toBe('NaN');
+    expect(errorCode(ce.box(['EnclosureLower', ['Quantity', 3, 'm']]))).toBe(
+      'incompatible-type'
+    );
+    expect(errorCode(ce.box(['EnclosureLower', "'a'"]))).toBe(
+      'incompatible-type'
+    );
+  });
+
+  test('the result types', () => {
+    const t = (x: Json): string => ce.box(x).type.toString();
+    expect(t(['EnclosureLower', E(0, 1)])).toBe('real | signed_infinity');
+    expect(t(['EnclosureWidth', E(0, 1)])).toBe('real<0..> | signed_infinity');
+    expect(t(['EnclosureMidpoint', E(0, 1)])).toBe('real');
+    expect(t(['EnclosureHull', E(0, 1), 2])).toBe('enclosure');
+    expect(t(['EnclosureIntersection', E(0, 1), 2])).toBe('enclosure | nan');
+    expect(t(['EnclosureLower', 'x'])).toBe('nan | real | signed_infinity');
+  });
+});
+
+describe('`Element` WITH AN ENCLOSURE', () => {
+  const ev = (x: Json): string => ce.box(x).evaluate().toString();
+
+  test('a real is in the enclosure when it is between the endpoints', () => {
+    expect(ev(['Element', 1.5, E(1, 2)])).toBe('"True"');
+    expect(ev(['Element', 3, E(1, 2)])).toBe('"False"');
+    expect(ev(['Element', 2, E(1, 2)])).toBe('"True"');
+    expect(ev(['Element', 'Pi', E(3, 4)])).toBe('"True"');
+    expect(ev(['Element', 'Pi', E(0, 3)])).toBe('"False"');
+    expect(ev(['NotElement', 3, E(1, 2)])).toBe('"True"');
+    expect(ev(['Element', 'PositiveInfinity', E(1, 'PositiveInfinity')])).toBe(
+      '"False"'
+    );
+  });
+
+  test('an enclosure is in an enclosure when it is a part of it', () => {
+    expect(ev(['Element', E(1.2, 1.4), E(1, 2)])).toBe('"True"');
+    expect(ev(['Element', E(0, 1), E(0, 1)])).toBe('"True"');
+    expect(ev(['Element', E(0, 3), E(1, 2)])).toBe('"False"');
+  });
+
+  test('a machine endpoint is compared by its exact value (CE-3904)', () => {
+    // The upper endpoint of `N(Enclosure(14/15))` is the double above 14/15,
+    // whose shortest decimal 0.9333333333333333 is below it.
+    const x = ce.box(['N', E(['Rational', 14, 15])]).evaluate();
+    expect(
+      ce
+        .function('Element', [ce.number([14, 15]), x])
+        .evaluate()
+        .toString()
+    ).toBe('"True"');
+  });
+
+  test('a symbol stays unevaluated', () => {
+    expect(ev(['Element', 'x', E(0, 1)])).toBe('Element(x, Enclosure(0, 1))');
+  });
+});
+
+describe('THE ACCESSORS: EXACT OPERANDS AND THE LIMITS OF THE DOUBLES', () => {
+  const ev = (x: Json): Expression => ce.box(x).evaluate();
+  const N = (x: Json): string => ce.box(x).N().toString();
+
+  test('under `N`, a scalar operand is the point enclosure of its exact value', () => {
+    // The operand is evaluated exactly before the outward conversion: the
+    // upper endpoint of `Pi` is the double above π, not `Math.PI`.
+    for (const v of ['Pi', ['Rational', 1, 3], ['Sqrt', 2]] as Json[]) {
+      for (const op of [
+        'EnclosureLower',
+        'EnclosureUpper',
+        'EnclosureWidth',
+        'EnclosureMidpoint',
+      ])
+        expect(N([op, v])).toBe(N([op, E(v)]));
+      for (const op of ['EnclosureHull', 'EnclosureIntersection'])
+        expect(N([op, v, E(0, 4)])).toBe(N([op, E(v), E(0, 4)]));
+    }
+    expect(N(['EnclosureUpper', 'Pi'])).toBe('3.1415926535897936');
+  });
+
+  test('`N(EnclosureHull(Pi, 4))` contains π', () => {
+    const h = ce.box(['EnclosureHull', 'Pi', 4]).N();
+    expect(ce.box(['Element', 'Pi', h]).evaluate().json).toBe('True');
+    expect(h.op1.re).toBe(3.141592653589793);
+  });
+
+  test('the width is an upper bound past the largest double', () => {
+    // The true width is about 3.1e400; the outward double of the upper
+    // endpoint is `Infinity`, which has no rational value.
+    const pi400 = ['Multiply', 'Pi', ['Power', 10, 400]] as Json;
+    expect(ev(['EnclosureWidth', E(0.5, pi400)]).toString()).toBe('+oo');
+  });
+
+  test('a midpoint past the largest double is a finite point inside', () => {
+    const m = ev([
+      'EnclosureMidpoint',
+      E({ num: '1.7976931348623157e308' }, { num: '1.8e308' }),
+    ]);
+    expect(m.isFinite).toBe(true);
+    expect(m.re).toBe(Number.MAX_VALUE);
+  });
+
+  test('a midpoint that is not known to be inside is an endpoint', () => {
+    // 3.141592653589793 is the double nearest the midpoint, and it is below
+    // π: the lower endpoint is returned.
+    expect(ev(['EnclosureMidpoint', E('Pi', 3.1415926535897936)]).json).toBe(
+      'Pi'
+    );
+  });
+
+  test('the midpoint of a half-line whose order with the largest double is not decided', () => {
+    // π·10^400 is beyond the largest double, so the largest double is not
+    // inside `[π·10^400, +oo]`: the finite endpoint is.
+    const pi400 = ['Multiply', 'Pi', ['Power', 10, 400]] as Json;
+    expect(
+      ev(['EnclosureMidpoint', E(pi400, 'PositiveInfinity')]).toString()
+    ).toBe('1e+400 * pi');
+  });
+
+  test('a value of another kind or type is not in an enclosure', () => {
+    for (const v of [
+      "'abc'",
+      ['Quantity', 3, 'm'],
+      ['List', 1, 2],
+      ['Measurement', 1.5, 0.1],
+    ] as Json[]) {
+      expect(ev(['Element', v, E(1, 2)]).json).toBe('False');
+      expect(ev(['NotElement', v, E(1, 2)]).json).toBe('True');
+    }
+    expect(ev(['Element', 'x', E(1, 2)]).operator).toBe('Element');
+  });
+});
+
+describe('THE ACCESSORS: THE OPERANDS ARE EVALUATED ONCE', () => {
+  test('an undecided call keeps its evaluated operands', () => {
+    const ce2 = new ComputeEngine();
+    const h = ce2.box(['EnclosureHull', 'a', ['Sin', E(0, 'Pi')]]).evaluate();
+    expect(h.json).toEqual(['EnclosureHull', 'a', ['Enclosure', 0, 1]]);
+  });
+
+  test('an operand with an effect runs once over two evaluations', () => {
+    const ce2 = new ComputeEngine();
+    let calls = 0;
+    ce2.declare('Tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => ce2.number(++calls),
+    });
+    for (const op of ['EnclosureLower', 'EnclosureHull']) {
+      calls = 0;
+      const json = (
+        op === 'EnclosureHull'
+          ? [op, 'a', ['Tick']]
+          : [op, ['Add', 'a', ['Tick']]]
+      ) as Json;
+      const r = ce2.box(json).evaluate();
+      r.evaluate();
+      expect(calls).toBe(1);
+    }
+  });
+
+  test('the asynchronous route awaits an operand', async () => {
+    // `Fetch` has only an asynchronous handler: the synchronous route cannot
+    // evaluate it.
+    const ce2 = new ComputeEngine();
+    ce2.declare('Fetch', {
+      signature: '() -> enclosure',
+      evaluateAsync: async () => ce2.box(E(['Rational', 1, 3], 2)),
+    });
+    expect(
+      (await ce2.box(['EnclosureLower', ['Fetch']]).evaluateAsync()).json
+    ).toEqual(['Rational', 1, 3]);
+    expect(
+      (await ce2.box(['EnclosureHull', ['Fetch'], 5]).evaluateAsync()).json
+    ).toEqual(['Enclosure', ['Rational', 1, 3], 5]);
+  });
+});
+
+describe('THE HULL AND THE INTERSECTION SEPARATE A FLOAT FROM A CONSTANT', () => {
+  const ev = (x: Json): string => ce.box(x).evaluate().toString();
+  // `3.141592653589793` (`Math.PI`) is below π, and `3.1415926535897936`
+  // is above it: their outward doubles overlap π's, so only the exact order
+  // separates them.
+  test('the intersection of two different points is empty', () => {
+    expect(ev(['EnclosureIntersection', 'Pi', 3.141592653589793])).toBe('NaN');
+    expect(ev(['EnclosureIntersection', 'Pi', 3.1415926535897936])).toBe('NaN');
+  });
+
+  test('the intersection of two enclosures with a float and a constant', () => {
+    // The double above π is beyond the upper endpoint π: empty.
+    expect(
+      ev(['EnclosureIntersection', E(3, 'Pi'), E(3.1415926535897936, 4)])
+    ).toBe('NaN');
+    // `Math.PI` is below π: the common part is `[Math.PI, π]`.
+    expect(
+      ev(['EnclosureIntersection', E(3, 'Pi'), E(3.141592653589793, 4)])
+    ).toBe('Enclosure(3.141592653589793, pi)');
+    expect(ev(['EnclosureIntersection', E(3, 'Pi'), E(3.14159, 4)])).toBe(
+      'Enclosure(3.14159, pi)'
+    );
+  });
+
+  test('the hull orders a float and a constant', () => {
+    expect(ev(['EnclosureHull', 'Pi', 3.141592653589793])).toBe(
+      'Enclosure(3.141592653589793, pi)'
+    );
+    expect(ev(['EnclosureHull', 'Pi', 3.1415926535897936])).toBe(
+      'Enclosure(pi, 3.1415926535897936)'
+    );
+  });
+});
+
+describe('`Element` WITH AN ENCLOSURE UNDER `N` READS THE EXACT OPERANDS', () => {
+  const w = E(0, 3.141592653589793);
+  const N = (x: Json) => ce.box(x).N().json;
+
+  test('π is not in `[0, Math.PI]`, also under `N`', () => {
+    expect(ce.box(['Element', 'Pi', w]).evaluate().json).toBe('False');
+    expect(N(['Element', 'Pi', w])).toBe('False');
+    expect(N(['NotElement', 'Pi', w])).toBe('True');
+  });
+
+  test('the asynchronous route reads the exact operands too', async () => {
+    const r = await ce
+      .box(['Element', 'Pi', w])
+      .evaluateAsync({ numericApproximation: true });
+    expect(r.json).toBe('False');
+    const s = await ce
+      .box(['NotElement', 'Pi', w])
+      .evaluateAsync({ numericApproximation: true });
+    expect(s.json).toBe('True');
+  });
+
+  test('an `N` written in an operand keeps its meaning', () => {
+    // The outward upper endpoint of `N(Enclosure(0, Pi))` is above π.
+    expect(N(['Element', 'Pi', ['N', E(0, 'Pi')]])).toBe('True');
+  });
+
+  test('a member well inside stays a member', () => {
+    expect(N(['Element', 1.5, E(1, 2)])).toBe('True');
+    expect(N(['Element', ['Rational', 1, 3], E(0, 1)])).toBe('True');
+  });
+
+  test('an operand with an effect runs once', () => {
+    const ce2 = new ComputeEngine();
+    let calls = 0;
+    ce2.declare('Tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => ce2.number(++calls),
+    });
+    expect(ce2.box(['Element', ['Tick'], E(0, 2)]).N().json).toBe('True');
+    expect(calls).toBe(1);
+  });
+});

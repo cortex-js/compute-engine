@@ -1207,7 +1207,9 @@ their constructors in the pattern.
 
 `...rest` (or bare `...`) captures the remaining elements of a list pattern;
 at most one rest is allowed per pattern — a second one is a
-`match-multiple-rest` diagnostic.
+`match-multiple-rest` diagnostic. The name is bound to the elements
+themselves, not to a list of them: write `[rest]` for the list, which is `[]`
+when no element remains.
 
 Dictionary pattern keys are literal (not patternized); the values are full
 patterns — bindings, literals, pins, or nested shapes. Dictionary matching is

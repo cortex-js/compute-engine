@@ -62,6 +62,8 @@ export const searchNeedle = (i: Instr, k: number): boolean =>
 export const TEXT_LIST_READS: readonly string[] = Object.freeze([
   'text.joinl',
   'text.joinl.sep',
+  'text.joinl.read',
+  'text.joinl.sep.read',
   'text.joinl.at',
   'text.elem',
   'text.at',
@@ -301,12 +303,44 @@ export function stringOf(
     )
       return cx.apply('text.num', [v]);
     if (lane === 'integer') {
-      // Map reads one element at a time from a declared integer list.
+      // An offset computed by integer addition keeps the integer lane
+      // even when the boxed expression has type number.
       const op = cx.b.defs.get(v);
+      if (op?.op === 'add.int') {
+        const base = op.args.find((a) => !cx.b.constants.has(a));
+        if (base !== undefined && op.args.some((a) => cx.b.constants.has(a))) {
+          for (const frame of cx.frames)
+            for (const binding of frame.names.values())
+              if (
+                binding.v === base &&
+                binding.role === 'local' &&
+                binding.lane === 'integer'
+              )
+                return cx.apply('text.num', [v]);
+        }
+      }
+      // Map reads an element in range. A list carried by a loop has
+      // checked the element lane at initialization and on every write.
       if (op?.op === 'elem') {
         const source = cx.b.defs.get(op.args[0]);
         if (source?.op === 'variant.field' || source?.op === 'variant.value')
           return cx.apply('text.num', [v]);
+        if (
+          cx.frames.some((frame) =>
+            [...frame.names.values()].some(
+              (binding) =>
+                binding.v === op.args[0] &&
+                binding.lane === 'integer' &&
+                binding.whole !== undefined &&
+                !binding.whole.widen
+            )
+          )
+        ) {
+          // A missing operand can arrive as NaN from an indexed read.
+          // The interpreter rejects it in a list of integers.
+          const absent = cx.apply('isnan', [v]);
+          return cx.apply('text.num', [cx.apply('present', [absent, v])]);
+        }
       }
       if (scaledPart(v, cx.b, cx.frames)) return cx.apply('text.num', [v]);
       const bit = binaryDigit(x, v, cx);

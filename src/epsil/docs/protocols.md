@@ -21,6 +21,12 @@ multi-clause function with one clause per type — requires editing the
 function each time a type is added. With a protocol, adding a type means
 declaring its conformance, and every existing call site picks it up.
 
+An operator such as `+` is not a protocol function: it calls the function
+`Add`, and a type gets `+` from clauses of `Add`, as
+[Defining an operator for your own types](/epsil/operators/#overloading)
+describes. A generic function written for a protocol can use the operator on
+its values.
+
 ## Declaring a protocol
 
 A `protocol` declaration lists function and property requirements —

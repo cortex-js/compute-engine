@@ -1,0 +1,1440 @@
+// Tensor calculus and differential geometry
+//
+// A student's notebook for a course in general relativity and continuum
+// mechanics: a small tensor library on nested lists (the Kronecker delta, the
+// Levi-Civita symbol in any dimension, contraction, outer products, raising
+// and lowering indices, symmetrization), the geometry of a metric given as a
+// symbolic matrix (Christoffel symbols of both kinds, the Riemann, Ricci and
+// Einstein tensors, the scalar and Gaussian curvature), vector calculus in
+// curvilinear coordinates from the metric alone, covariant derivatives,
+// geodesics and Killing vectors, coordinate changes by the Jacobian, and the
+// geodesics of the sphere integrated with RK4.
+//
+// The same functions serve the plane in polar coordinates, space in
+// cylindrical and spherical coordinates, the sphere, the Poincare half-plane,
+// the torus, and the Schwarzschild and FLRW spacetimes.
+//
+// Inspiration: Carroll, "Spacetime and Geometry", chapter 3 and appendix;
+// Schutz, "A First Course in General Relativity"; do Carmo, "Differential
+// Geometry of Curves and Surfaces"; Arfken, Weber and Harris, chapter 3.
+// Expected values come from a separate sympy script, named `ref.py` in the
+// comments (it computes the Christoffel symbols and the curvature with the
+// textbook formulas), from the textbook values named next to each check, or
+// from an exact identity.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// A symbolic identity: the simplified difference of the two sides is 0.
+function checkZero(name: string, difference) scope console {
+  let s = simplify(difference)
+  if isTrue(s == 0) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}: the difference simplifies to", s)
+  }
+}
+// Every component of a tensor (a nested list) simplifies to 0.
+function nonzeroComponents(t) {
+  [comp for comp in flatten(t) if not isTrue(simplify(comp) == 0)]
+}
+// workaround (CE-3816): `simplify` leaves some trigonometric expressions that
+// are 0 (`sin(2theta) / (2sin(theta)^2) - cot(theta)`). These checks
+// evaluate the difference at sample points, each a list of rules.
+// workaround: the contract is `any`, not `scope console` as on the other
+// helpers: the rules come from a parameter, so the effect checker assumes
+// that `replaceAll` may have any effect.
+function checkVanishes(
+  name: string,
+  difference,
+  samples: list,
+  tol = 1e-12,
+) any {
+  // `evaluate`: a bare parameter in `replaceAll` is the name itself.
+  let worst =
+    max([abs(N(replaceAll(evaluate(difference), rules))) for rules in samples])
+  if isTrue(worst <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}: the difference is", difference)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 0. The coordinates
+// ---------------------------------------------------------------------------
+
+// The coordinates are free symbols, and what is known about them is stated
+// once: a radius is positive, a polar angle is in (0, pi). With `r > 0`,
+// `simplify(sqrt(r^2))` is `r`.
+// workaround (CE-3924): every coordinate has an assumption at the top level,
+// also those that need none (`z`, `x`). Without it, a derivative computed in
+// a comprehension inside a function holds a symbol that does not cancel with
+// the same symbol of the body: `-cos(q) + cos(q)` does not simplify to 0.
+assume(r > 0)
+assume(0 < theta < pi)
+assume(0 <= phi < 2pi)
+assume(z in RealNumbers)
+assume(t > 0)
+assume(x in RealNumbers)
+assume(y > 0)
+assume(-pi < u <= pi)
+assume(0 <= v < 2pi)
+assume(R > 0)
+assume(m > 0)
+assume(rho > 0)
+assume(c > rho)
+
+// ---------------------------------------------------------------------------
+// 1. Index machinery
+// ---------------------------------------------------------------------------
+
+/// The Kronecker delta.
+delta(i: integer, j: integer) -> integer = 1 if i == j else 0
+
+/// The Levi-Civita symbol of a list of indices: the sign of the
+/// permutation, 0 when an index repeats. The product of the signs of all
+/// the pairs is the sign of the permutation, in any dimension.
+function leviCivita(idx: list<integer>) -> integer {
+  let n = length(idx)
+  product(product(sign(idx[q] - idx[p]), (q, p + 1, n)), (p, 1, n - 1))
+}
+
+let eps2 = [[leviCivita([i, j]) for j in 1..2] for i in 1..2]
+let eps3 = [[[leviCivita([i, j, k]) for k in 1..3] for j in 1..3] for i in 1..3]
+let eps4 = [
+  [[[leviCivita([i, j, k, l]) for l in 1..4] for k in 1..4] for j in 1..4]
+  for i in 1..4
+]
+
+check("eps in 2 dimensions", eps2, [[0, 1], [-1, 0]])
+check("eps_123", eps3[1][2][3], 1)
+check("eps_321", eps3[3][2][1], -1)
+check("eps_231 (cyclic)", eps3[2][3][1], 1)
+check("eps_112", eps3[1][1][2], 0)
+check("eps_2143 in 4 dimensions", eps4[2][1][4][3], 1)  // two transpositions
+check("eps_4123 in 4 dimensions", eps4[4][1][2][3], -1) // a 4-cycle is odd
+// The nonzero components of eps in n dimensions are the n! permutations.
+check("nonzero components of eps4", length(flatten(eps4)[_ != 0]), 24)
+check(
+  "sum of the squares of eps3",
+  sum(eps3[i][j][k]^2, (i, 1, 3), (j, 1, 3), (k, 1, 3)),
+  6,
+)
+
+// The epsilon-delta identity, for all 81 values of the free indices:
+// eps_ijk eps_imn = delta_jm delta_kn - delta_jn delta_km.
+let epsDeltaViolations = [
+  (j, k, l, n)
+  for j in 1..3, k in 1..3, l in 1..3, n in 1..3
+  if sum(eps3[i][j][k] * eps3[i][l][n], (i, 1, 3))
+    != delta(j, l) * delta(k, n) - delta(j, n) * delta(k, l)
+]
+check("epsilon-delta identity", epsDeltaViolations, [])
+// eps_ijk eps_ijl = 2 delta_kl, as a matrix
+check(
+  "double contraction of eps3",
+  [
+    [sum(eps3[i][j][k] * eps3[i][j][l], (i, 1, 3), (j, 1, 3)) for l in 1..3]
+    for k in 1..3
+  ],
+  2 * identityMatrix(3),
+)
+
+/// The determinant by the Leibniz formula: a sum over the permutations of
+/// the columns, signed by the Levi-Civita symbol. Valid in any dimension.
+function leibnizDeterminant(A: matrix) {
+  let n = length(A)
+  sum([
+    leviCivita(s) * product(A[i][s[i]], (i, 1, n))
+    for s in permutations(1..n)
+  ])
+}
+
+// A symbolic 3x3 and 4x4 matrix: the formula and the library agree.
+let A3 = [[a1, a2, a3], [b1, b2, b3], [c1, c2, c3]]
+checkZero(
+  "Leibniz determinant, 3x3",
+  expand(leibnizDeterminant(A3) - determinant(A3)),
+)
+let A4 =
+  [[a1, a2, a3, a4], [b1, b2, b3, b4], [c1, c2, c3, c4], [d1, d2, d3, d4]]
+checkZero(
+  "Leibniz determinant, 4x4",
+  expand(leibnizDeterminant(A4) - determinant(A4)),
+)
+// det A = eps_ijk A_1i A_2j A_3k, the same sum written with indices
+checkZero(
+  "determinant by eps3",
+  expand(
+    sum(
+      eps3[i][j][k] * A3[1][i] * A3[2][j] * A3[3][k],
+      (i, 1, 3),
+      (j, 1, 3),
+      (k, 1, 3),
+    )
+      - determinant(A3)
+  ),
+)
+
+// The cross product (u x w)_i = eps_ijk u_j w_k.
+let uu = [u1, u2, u3]
+let ww = [w1, w2, w3]
+let crossByEps =
+  [sum(eps3[i][j][k] * uu[j] * ww[k], (j, 1, 3), (k, 1, 3)) for i in 1..3]
+check("cross product by eps3", crossByEps, cross(uu, ww))
+
+/// The outer product of two tensors: every product of a component of the
+/// first by a component of the second, the indices of `s` first.
+outer(s: list, w: list) =
+  [[s[i] * w[j] for j in 1..length(w)] for i in 1..length(s)]
+
+/// Contraction of the first two indices of a rank-3 tensor: T^i_ik.
+function contract12(T: list) {
+  let n = length(T)
+  [sum(T[i][i][k], (i, 1, n)) for k in 1..n]
+}
+
+check(
+  "trace of an outer product is the dot product",
+  trace(outer(uu, ww)),
+  dot(uu, ww),
+)
+// workaround (CE-3930): `matrixRank(outer(…))` stays unevaluated on the
+// comprehension that `outer` returns; `determinant`, `trace` and `transpose`
+// read it. `listFrom` makes it a list literal.
+check(
+  "an outer product of vectors has rank 1",
+  matrixRank(listFrom(outer([1, 2, 3], [4, 5, 6]))),
+  1,
+)
+let T3 = [[[i + 2j + 3k for k in 1..3] for j in 1..3] for i in 1..3]
+// T_iik = 3i + 3k summed over i: 18 + 9k
+check("contraction of a rank-3 tensor", contract12(T3), [27, 36, 45])
+
+/// The symmetric and the antisymmetric part of a rank-2 tensor.
+symmetricPart(T: matrix) = (T + transpose(T)) / 2
+antisymmetricPart(T: matrix) = (T - transpose(T)) / 2
+
+/// The symmetric part of a rank-3 tensor: the mean over the 6 orders of
+/// its indices.
+function symmetrize3(T: list) {
+  let n = length(T)
+  [
+    [
+      [
+        sum([T[s[1]][s[2]][s[3]] for s in permutations([i, j, k])]) / 6
+        for k in 1..n
+      ]
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+let M = [[1, x, 3], [y, 5, 6], [7, 8, z]]
+check(
+  "symmetric plus antisymmetric part",
+  symmetricPart(M) + antisymmetricPart(M),
+  M,
+)
+check("the symmetric part is symmetric", isSymmetric(symmetricPart(M)), true)
+check("the trace of the antisymmetric part", trace(antisymmetricPart(M)), 0)
+// S_ij A^ij = 0 for S symmetric and A antisymmetric
+checkZero(
+  "symmetric contracted with antisymmetric",
+  sum(
+    symmetricPart(M)[i][j] * antisymmetricPart(M)[i][j],
+    (i, 1, 3),
+    (j, 1, 3),
+  ),
+)
+// The totally symmetric part of any tensor contracts to 0 with eps.
+let sym3 = symmetrize3(T3)
+check("symmetrized tensor is symmetric", sym3[1][2][3] == sym3[3][1][2], true)
+check(
+  "eps contracted with a symmetric tensor",
+  sum(eps3[i][j][k] * sym3[i][j][k], (i, 1, 3), (j, 1, 3), (k, 1, 3)),
+  0,
+)
+
+// Raising and lowering with the Minkowski metric, signature (-+++).
+let eta = [[-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+let momentum = [E, px, py, 0]
+let momentumLower = eta * momentum
+check("lowering an index", momentumLower, [-E, px, py, 0])
+check("raising it again", inverse(eta) * momentumLower, momentum)
+check("the invariant p.p", dot(momentum, momentumLower), -E^2 + px^2 + py^2)
+// Raising both indices of a rank-2 tensor is a chain of matrix products,
+// T^ij = g^ia T_ab g^bj. Raising both indices of the metric gives g^ij.
+let planePolar = [[1, 0], [0, r^2]]
+let raisedMetric = reduce(
+  [inverse(planePolar), planePolar, inverse(planePolar)],
+  (A, B) => A * B,
+)
+check("raising both indices of g", raisedMetric, [[1, 0], [0, r^-2]])
+// eps^abcd eps_abcd = -4! with a Lorentzian metric. The metric is diagonal,
+// so raising the four indices multiplies by eta^aa eta^bb eta^cc eta^dd.
+let etaInv = inverse(eta)
+let epsSquared = sum(
+  etaInv[i][i]
+    * etaInv[j][j]
+    * etaInv[k][k]
+    * etaInv[l][l]
+    * eps4[i][j][k][l]^2,
+  (i, 1, 4),
+  (j, 1, 4),
+  (k, 1, 4),
+  (l, 1, 4),
+)
+check("eps^abcd eps_abcd in Minkowski space", epsSquared, -24)
+
+// ---------------------------------------------------------------------------
+// 2. Metrics
+// ---------------------------------------------------------------------------
+
+// A metric is the matrix g_ij of the line element ds^2 = g_ij dx^i dx^j, with
+// the list of its coordinates. Some are pasted from the textbook as LaTeX.
+let polar = $\begin{pmatrix}1 & 0\\ 0 & r^2\end{pmatrix}$
+let polarCoords = [r, theta]
+let cylindrical = [[1, 0, 0], [0, r^2, 0], [0, 0, 1]]
+let cylindricalCoords = [r, phi, z]
+let spherical = [[1, 0, 0], [0, r^2, 0], [0, 0, r^2 * sin(theta)^2]]
+let sphericalCoords = [r, theta, phi]
+// The sphere of radius R, the Poincare half-plane, and the torus whose tube
+// of radius rho turns around a circle of radius c (u around the tube, v
+// around the axis). The scale factor of FLRW below is the textbook a(t), so
+// `a` is a function in the whole program, and the radius of the sphere is R.
+let sphere = [[R^2, 0], [0, R^2 * sin(theta)^2]]
+let sphereCoords = [theta, phi]
+let halfPlane = [[1 / y^2, 0], [0, 1 / y^2]]
+let halfPlaneCoords = [x, y]
+let torus = $\begin{pmatrix}\rho^2 & 0\\ 0 & (c+\rho\cos u)^2\end{pmatrix}$
+let torusCoords = [u, v]
+// Schwarzschild, in units G = c = 1, and the FLRW universe with the scale
+// factor a(t).
+let schwarzschildF = $1-\frac{2m}{r}$
+let schwarzschild = [
+  [-schwarzschildF, 0, 0, 0],
+  [0, 1 / schwarzschildF, 0, 0],
+  [0, 0, r^2, 0],
+  [0, 0, 0, r^2 * sin(theta)^2],
+]
+let spacetimeCoords = [t, r, theta, phi]
+// The flat FLRW universe (k = 0) in comoving Cartesian coordinates.
+// workaround (CE-3942): with the curvature index k, in spherical coordinates,
+// `simplify` does not cancel the factor 1 - k r^2 of
+// `(a adot - k a adot r^2) / (1 - k r^2)^2`, as it does when the other
+// factors have names that sort after k; the connection alone then takes
+// 6 seconds.
+let flrw =
+  [[-1, 0, 0, 0], [0, a(t)^2, 0, 0], [0, 0, a(t)^2, 0], [0, 0, 0, a(t)^2]]
+let comovingCoords = [t, x, y, z]
+
+/// The inverse metric g^ij.
+// workaround (CE-3934): `inverse`, `determinant` and `trace` stay unevaluated
+// on a matrix that holds the undeclared function a(t) (the type of
+// `a(t)^2` is `list<list<any> | number> | number`). Every metric of this
+// notebook is diagonal, and a diagonal metric is inverted entry by entry.
+function inverseMetric(g: matrix) -> matrix {
+  let n = length(g)
+  if isDiagonal(g) {
+    [[1 / g[i][i] if i == j else 0 for j in 1..n] for i in 1..n]
+  } else {
+    inverse(g)
+  }
+}
+
+check("the polar metric island", polar, [[1, 0], [0, r^2]])
+check("the torus metric island", torus, [[rho^2, 0], [0, (c + rho * cos(u))^2]])
+check("Schwarzschild factor island", schwarzschildF, 1 - 2m / r)
+check(
+  "determinant of the spherical metric",
+  determinant(spherical),
+  r^4 * sin(theta)^2,
+)
+check("inverse of the spherical metric", inverse(spherical), [
+  [1, 0, 0],
+  [0, 1 / r^2, 0],
+  [0, 0, 1 / (r^2 * sin(theta)^2)],
+])
+check(
+  "inverseMetric agrees with inverse",
+  inverseMetric(spherical),
+  inverse(spherical),
+)
+// workaround (CE-3820): `simplify` leaves `((2m) / r - 1) / ((-2m) / r + 1) + 1`;
+// `together` reduces it to 0.
+check(
+  "Schwarzschild g_tt g_rr = -1",
+  together(schwarzschild[1][1] * schwarzschild[2][2] + 1),
+  0,
+)
+// g^ik g_kj = delta^i_j
+check(
+  "g^-1 g for FLRW",
+  map(simplify, inverseMetric(flrw) * flrw),
+  identityMatrix(4),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Connection and curvature
+// ---------------------------------------------------------------------------
+
+/// The partial derivatives of the metric: dg[i][j][k] = d_k g_ij.
+// workaround (CE-3926): the natural type of the coordinates is `list<symbol>`,
+// but a list of free symbols such as `[r, theta]` is refused at that type
+// ("Expected `list<symbol>`, got `vector<2>`"); the functions take `list`.
+function metricDerivatives(g: matrix, xs: list) -> list {
+  let n = length(xs)
+  // `evaluate(xs[k])`: the variable of `D` is a name, and `xs[k]` is not one.
+  // workaround (CE-3922): `D(g[i][j], …)` stays unevaluated for some entries
+  // (`D(At(At(g, 1), 2), y)`); `evaluate` gives `D` the entry itself.
+  [
+    [[D(evaluate(g[i][j]), evaluate(xs[k])) for k in 1..n] for j in 1..n]
+    for i in 1..n
+  ]
+}
+
+/// The Christoffel symbols of the first kind:
+/// Gamma_ijk = (d_k g_ij + d_j g_ik - d_i g_jk) / 2.
+function christoffel1(g: matrix, xs: list) -> list {
+  let n = length(xs)
+  let dg = metricDerivatives(g, xs)
+  [
+    [
+      [simplify((dg[i][j][k] + dg[i][k][j] - dg[j][k][i]) / 2) for k in 1..n]
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+/// The Christoffel symbols of the second kind, Gamma^i_jk = g^il Gamma_ljk:
+/// the first index is the upper one.
+function christoffel2(g: matrix, xs: list) -> list {
+  let n = length(xs)
+  let gInv = inverseMetric(g)
+  let low = christoffel1(g, xs)
+  [
+    [
+      [simplify(sum(gInv[i][l] * low[l][j][k], (l, 1, n))) for k in 1..n]
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+/// The Riemann tensor R^i_jkl = d_k Gamma^i_jl - d_l Gamma^i_jk
+///   + Gamma^i_kh Gamma^h_jl - Gamma^i_lh Gamma^h_jk.
+function riemann(G: list, xs: list) -> list {
+  let n = length(xs)
+  [
+    [
+      [
+        [
+          simplify(
+            D(evaluate(G[i][j][l]), evaluate(xs[k]))
+              - D(evaluate(G[i][j][k]), evaluate(xs[l]))
+              + sum(
+                G[i][k][h] * G[h][j][l] - G[i][l][h] * G[h][j][k],
+                (h, 1, n),
+              ),
+          )
+          for l in 1..n
+        ]
+        for k in 1..n
+      ]
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+/// The Ricci tensor R_jl = R^i_jil, from the Riemann tensor.
+function ricciFromRiemann(Rm: list) -> list {
+  let n = length(Rm)
+  [[simplify(sum(Rm[i][j][i][l], (i, 1, n))) for l in 1..n] for j in 1..n]
+}
+
+/// One component R_jl of the Ricci tensor, straight from the connection,
+/// without the n^4 components of the Riemann tensor (for a spacetime).
+function ricciComponent(G: list, xs: list, j: integer, l: integer) {
+  let n = length(xs)
+  simplify(
+    sum(
+      D(evaluate(G[i][j][l]), evaluate(xs[i]))
+        - D(evaluate(G[i][j][i]), evaluate(xs[l])),
+      (i, 1, n),
+    )
+      + sum(
+        G[i][i][h] * G[h][j][l] - G[i][l][h] * G[h][j][i],
+        (i, 1, n),
+        (h, 1, n),
+      ),
+  )
+}
+
+/// The Ricci tensor from the connection.
+ricci(G: list, xs: list) =
+  [[ricciComponent(G, xs, j, l) for l in 1..length(xs)] for j in 1..length(xs)]
+
+/// The scalar curvature R = g^ij R_ij.
+function scalarCurvature(g: matrix, Ric: list) {
+  let n = length(g)
+  let gInv = inverseMetric(g)
+  simplify(sum(gInv[i][j] * Ric[i][j], (i, 1, n), (j, 1, n)))
+}
+
+/// The Einstein tensor G_ij = R_ij - R g_ij / 2.
+function einstein(g: matrix, Ric: list) -> list {
+  let n = length(g)
+  let S = scalarCurvature(g, Ric)
+  [[simplify(Ric[i][j] - S * g[i][j] / 2) for j in 1..n] for i in 1..n]
+}
+
+/// The Gaussian curvature of a surface: R_1212 / det g.
+function gaussianCurvature(g: matrix, Rm: list) {
+  simplify(sum(g[1][h] * Rm[h][2][1][2], (h, 1, 2)) / determinant(g))
+}
+
+// Sample angles for the checks that `simplify` does not settle.
+// workaround: `[theta -> 0.4]` outside a pipe stage is a dictionary entry,
+// not a rule, so the rules are written with `Rule`.
+let thetaSamples = [[Rule(theta, 0.4)], [Rule(theta, 1.3)], [Rule(theta, 2.6)]]
+let sphereSamples = [
+  [Rule(theta, 0.4), Rule(R, 0.7)],
+  [Rule(theta, 1.3), Rule(R, 2)],
+  [Rule(theta, 2.6), Rule(R, 5)],
+]
+
+// The plane in polar coordinates. ref.py: Gamma^r_thth = -r,
+// Gamma^th_rth = Gamma^th_thr = 1/r.
+let polarGamma = christoffel2(polar, polarCoords)
+check("polar Christoffel symbols", polarGamma, [
+  [[0, 0], [0, -r]],
+  [[0, 1 / r], [1 / r, 0]],
+])
+// Gamma_r,thth = -r and Gamma_th,rth = r: the first kind is the lowered one.
+check(
+  "polar Christoffel symbols of the first kind",
+  christoffel1(polar, polarCoords),
+  [[[0, 0], [0, -r]], [[0, r], [r, 0]]],
+)
+check(
+  "flat plane, polar Riemann",
+  nonzeroComponents(riemann(polarGamma, polarCoords)),
+  [],
+)
+
+// Space in spherical coordinates (ref.py).
+let sphericalGamma = christoffel2(spherical, sphericalCoords)
+check("spherical Gamma^r_thth", sphericalGamma[1][2][2], -r)
+checkZero("spherical Gamma^r_phph", sphericalGamma[1][3][3] + r * sin(theta)^2)
+checkZero(
+  "spherical Gamma^th_phph",
+  sphericalGamma[2][3][3] + sin(theta) * cos(theta),
+)
+checkVanishes(
+  "spherical Gamma^ph_thph",
+  sphericalGamma[3][2][3] - cot(theta),
+  thetaSamples,
+)
+check("spherical Gamma^ph_rph", sphericalGamma[3][1][3], 1 / r)
+// The connection of a metric is symmetric: Gamma^i_jk = Gamma^i_kj.
+check(
+  "spherical Gamma is symmetric",
+  [
+    (i, j, k)
+    for i in 1..3, j in 1..3, k in 1..3
+    if not isTrue(sphericalGamma[i][j][k] == sphericalGamma[i][k][j])
+  ],
+  [],
+)
+// Flat space has a zero Riemann tensor in any coordinates: 81 components.
+// `simplify` settles 77 of them; the other 4 are differences such as
+// `-cos(2theta) - sin(theta)^2 + sin(2theta)^2 / (4sin(theta)^2)` (CE-3816).
+let sphericalRiemann = riemann(sphericalGamma, sphericalCoords)
+let leftover = nonzeroComponents(sphericalRiemann)
+check(
+  "spherical Riemann components left by simplify",
+  length(leftover) <= 4,
+  true,
+)
+checkVanishes("flat space, spherical Riemann", sum(leftover^2), thetaSamples)
+
+// The sphere of radius R. ref.py: Gamma^th_phph = -sin(2theta)/2,
+// Gamma^ph_thph = cot(theta); R^th_phthph = sin^2(theta), scalar 2/R^2.
+let sphereGamma = christoffel2(sphere, sphereCoords)
+checkZero(
+  "sphere Gamma^th_phph",
+  sphereGamma[1][2][2] + sin(theta) * cos(theta),
+)
+checkVanishes(
+  "sphere Gamma^ph_thph",
+  sphereGamma[2][1][2] - cot(theta),
+  thetaSamples,
+)
+let sphereRiemann = riemann(sphereGamma, sphereCoords)
+checkVanishes(
+  "sphere R^th_phthph = sin^2",
+  sphereRiemann[1][2][1][2] - sin(theta)^2,
+  thetaSamples,
+)
+// The symmetries of the Riemann tensor: antisymmetric in its last pair,
+// and the first Bianchi identity R^i_[jkl] = 0.
+check(
+  "Riemann antisymmetric in the last pair",
+  nonzeroComponents([
+    sphereRiemann[i][j][k][l] + sphereRiemann[i][j][l][k]
+    for i in 1..2, j in 1..2, k in 1..2, l in 1..2
+  ]),
+  [],
+)
+check(
+  "first Bianchi identity on the sphere",
+  nonzeroComponents([
+    sphereRiemann[i][j][k][l]
+      + sphereRiemann[i][k][l][j]
+      + sphereRiemann[i][l][j][k]
+    for i in 1..2, j in 1..2, k in 1..2, l in 1..2
+  ]),
+  [],
+)
+let sphereRicci = ricciFromRiemann(sphereRiemann)
+// In two dimensions R_ij = K g_ij: the Ricci tensor of the sphere is g / R^2.
+checkVanishes(
+  "sphere Ricci = g / R^2",
+  sum(flatten(sphereRicci - sphere / R^2)^2),
+  sphereSamples,
+)
+let sphereScalar = scalarCurvature(sphere, sphereRicci)
+checkVanishes(
+  "scalar curvature of the sphere",
+  sphereScalar - 2 / R^2,
+  sphereSamples,
+)
+checkVanishes(
+  "Gaussian curvature of the sphere",
+  gaussianCurvature(sphere, sphereRiemann) - 1 / R^2,
+  sphereSamples,
+)
+
+// The Poincare half-plane: K = -1 everywhere (ref.py).
+let halfPlaneGamma = christoffel2(halfPlane, halfPlaneCoords)
+check("half-plane Christoffel symbols", halfPlaneGamma, [
+  [[0, -1 / y], [-1 / y, 0]],
+  [[1 / y, 0], [0, -1 / y]],
+])
+let halfPlaneRiemann = riemann(halfPlaneGamma, halfPlaneCoords)
+let halfPlaneRicci = ricciFromRiemann(halfPlaneRiemann)
+// workaround (CE-3940): `-(y^(-2)) == -1 / y^2` stays undecided, so the
+// Ricci tensor is compared component by component through `simplify`.
+check(
+  "half-plane Ricci tensor",
+  nonzeroComponents(halfPlaneRicci - halfPlane * (-1)),
+  [],
+)
+check(
+  "half-plane scalar curvature",
+  scalarCurvature(halfPlane, halfPlaneRicci),
+  -2,
+)
+check(
+  "half-plane Gaussian curvature",
+  gaussianCurvature(halfPlane, halfPlaneRiemann),
+  -1,
+)
+
+/// The area element sqrt(det g).
+areaElement(g: matrix) = simplify(sqrt(determinant(g)))
+
+/// The Gaussian curvature of an orthogonal metric E du^2 + G dv^2, without
+/// the Riemann tensor (do Carmo, section 4-3, exercise 1):
+/// K = -(d_u(G_u / w) + d_v(E_v / w)) / (2w), with w = sqrt(EG).
+// workaround (CE-3938): the natural form is a hold function of E and G with
+// `bind` parameters for u and v; called with `torus[1][1]`, it prints
+// "Assertion failed" and its value is the error "Function body must be a
+// scoped Block expression".
+function orthogonalCurvature(g: matrix, xs: list, w) {
+  let (p, q) = (xs[1], xs[2])
+  let Gu = D(evaluate(g[2][2]), evaluate(p))
+  let Ev = D(evaluate(g[1][1]), evaluate(q))
+  let K = -(D(evaluate(Gu / w), evaluate(p)) + D(evaluate(Ev / w), evaluate(q)))
+    / (2w)
+  // workaround (CE-3816, CE-3820): `simplify` alone leaves the torus value
+  // as a quotient with sin(2u) and (c + rho cos(u))^3; `trigExpand` and
+  // `together` before it reduce it.
+  simplify(together(trigExpand(K)))
+}
+
+// The torus: K = cos(u) / (rho (c + rho cos(u))), positive outside, negative
+// inside (do Carmo, section 4-3; ref.py).
+// workaround (CE-3936): `simplify` runs for more than a minute on the
+// component R^v_uuv of the torus, so its curvature comes from the formula
+// for an orthogonal metric.
+// workaround (CE-3928): with c > rho > 0, `sqrt(det g)` simplifies to
+// `rho * |c + rho * cos(u)|`; the absolute value is removed by a rule.
+// workaround: the rule stage applies to a name, not to the call: a stage
+// matches a call as written, before the call runs.
+let torusArea = areaElement(torus)
+torusArea = torusArea |> abs(c + rho * cos(u)) -> c + rho * cos(u)
+check("area element of the torus", torusArea, rho * (c + rho * cos(u)))
+let torusK = orthogonalCurvature(torus, torusCoords, torusArea)
+// workaround (CE-3820): the value is `cos(u) rho^2 / (cos(u) rho^4 + c rho^3)`,
+// and `simplify` does not cancel its difference with the textbook form;
+// `together` does.
+check(
+  "Gaussian curvature of the torus",
+  together(torusK - cos(u) / (rho * (c + rho * cos(u)))),
+  0,
+)
+checkZero(
+  "the outer equator is curved like a sphere",
+  (torusK |> u -> 0) - 1 / (rho * (c + rho)),
+)
+checkZero(
+  "the inner equator is a saddle",
+  (torusK |> u -> pi) + 1 / (rho * (c - rho)),
+)
+// The same formula on the sphere and the half-plane.
+checkVanishes(
+  "orthogonal formula on the sphere",
+  orthogonalCurvature(sphere, sphereCoords, R^2 * sin(theta)) - 1 / R^2,
+  sphereSamples,
+)
+check(
+  "orthogonal formula on the half-plane",
+  orthogonalCurvature(halfPlane, halfPlaneCoords, 1 / y^2),
+  -1,
+)
+// Gauss-Bonnet: the total curvature is 2 pi chi, with the Euler
+// characteristic chi = 0 for the torus and 2 for the sphere.
+// `simplify` cancels the area element: K dA = cos(u) du dv.
+let curvatureDensity = simplify(torusK * torusArea)
+let gaussBonnetTorus = integrate(curvatureDensity, (u, -pi, pi), (v, 0, 2pi))
+check("Gauss-Bonnet for the torus", gaussBonnetTorus, 0)
+// `evaluate`: in the integrand of `integrate`, the names of stored values
+// stay symbols.
+let gaussBonnetSphere =
+  integrate(evaluate(R^-2 * areaElement(sphere)), (theta, 0, pi), (phi, 0, 2pi))
+check("Gauss-Bonnet for the sphere", gaussBonnetSphere, 4pi)
+
+// ---------------------------------------------------------------------------
+// 4. Spacetimes
+// ---------------------------------------------------------------------------
+
+// Schwarzschild (ref.py; Carroll, eq. 5.53).
+let schwarzschildGamma = christoffel2(schwarzschild, spacetimeCoords)
+checkZero(
+  "Schwarzschild Gamma^t_tr",
+  schwarzschildGamma[1][1][2] - m / (r * (r - 2m)),
+)
+checkZero(
+  "Schwarzschild Gamma^r_tt",
+  schwarzschildGamma[2][1][1] - m * (r - 2m) / r^3,
+)
+checkZero(
+  "Schwarzschild Gamma^r_rr",
+  schwarzschildGamma[2][2][2] + m / (r * (r - 2m)),
+)
+check("Schwarzschild Gamma^r_thth", schwarzschildGamma[2][3][3], 2m - r)
+checkZero(
+  "Schwarzschild Gamma^r_phph",
+  schwarzschildGamma[2][4][4] - (2m - r) * sin(theta)^2,
+)
+// Of the 64 symbols, 13 are not zero (9 independent, by the symmetry).
+check(
+  "nonzero Schwarzschild symbols",
+  length(nonzeroComponents(schwarzschildGamma)),
+  13,
+)
+// The vacuum: the Ricci tensor vanishes, all 16 components.
+let schwarzschildRicci = ricci(schwarzschildGamma, spacetimeCoords)
+// workaround (CE-3820): `simplify` leaves sums of fractions such as
+// `(2m^2) / r^4 - (m^2) / (((-2m) / r + 1) * r^4) + …` that are 0;
+// `together` reduces them.
+// One component is then left as a trigonometric expression (CE-3816).
+let schwarzschildLeft =
+  nonzeroComponents(map(together, flatten(schwarzschildRicci)))
+checkVanishes(
+  "Schwarzschild is Ricci-flat",
+  sum(schwarzschildLeft^2),
+  thetaSamples,
+)
+// Far from the mass the connection vanishes: the spacetime is flat there.
+// workaround (CE-3946): a limit at infinity in r stays unevaluated while the
+// formula holds the parameter m, also `limit(m - 2m^2 / r, r, oo)`. The
+// mass is the unit of length here, m = 1.
+let radialPull = evaluate(schwarzschildGamma[2][1][1]) |> m -> 1
+check("Gamma^r_tt far away", limit(radialPull, r, oo), 0)
+// r^2 Gamma^r_tt tends to m: the Newtonian acceleration m / r^2.
+let newtonian = together(r^2 * radialPull)
+check("Newtonian limit", limit(newtonian, r, oo), 1)
+
+// FLRW: the Einstein tensor gives the Friedmann equations (ref.py with
+// k = 0; Carroll, eq. 8.44 and 8.45). adot and addot are the derivatives
+// of a(t).
+// The off-diagonal components of the Ricci tensor vanish by isotropy; only
+// the diagonal is computed, to keep the run short.
+let adot = D(a(t), t)
+let addot = D(a(t), t, t)
+// workaround (CE-3944): with the undeclared function a(t), `simplify` does
+// not cancel `adot * a(t)^(-1) - adot / a(t)`. The checks of this part put
+// symbols in place of a(t) and its derivatives before `simplify`.
+let scaleSymbols =
+  [Rule(evaluate(addot), aDDot), Rule(evaluate(adot), aDot), Rule(a(t), aa)]
+function checkFlrw(name: string, difference) any {
+  checkZero(name, replaceAll(evaluate(difference), scaleSymbols))
+}
+/// An expression of a(t) for a given scale factor s(t).
+function withScaleFactor(e, s) any {
+  let rules = [
+    Rule(evaluate(addot), D(s, t, t)),
+    Rule(evaluate(adot), D(s, t)),
+    Rule(a(t), s),
+  ]
+  simplify(replaceAll(evaluate(e), rules))
+}
+let flrwGamma = christoffel2(flrw, comovingCoords)
+checkFlrw("FLRW Gamma^t_xx", flrwGamma[1][2][2] - a(t) * adot)
+checkFlrw("FLRW Gamma^x_tx = adot/a", flrwGamma[2][1][2] - adot / a(t))
+let flrwRicci = [
+  [
+    ricciComponent(flrwGamma, comovingCoords, i, i) if i == j else 0
+    for j in 1..4
+  ]
+  for i in 1..4
+]
+checkFlrw("FLRW R_tt", flrwRicci[1][1] + 3addot / a(t))
+checkFlrw("FLRW R_xx", flrwRicci[2][2] - (a(t) * addot + 2adot^2))
+let flrwScalar = scalarCurvature(flrw, flrwRicci)
+checkFlrw(
+  "FLRW scalar curvature",
+  flrwScalar - 6(a(t) * addot + adot^2) / a(t)^2,
+)
+let flrwEinstein = einstein(flrw, flrwRicci)
+// G_tt = 8 pi rho: the first Friedmann equation, (adot/a)^2 = 8 pi rho / 3.
+checkFlrw("Friedmann equation G_tt", flrwEinstein[1][1] - 3adot^2 / a(t)^2)
+// G^x_x = 8 pi p: the second, 2 addot/a + (adot/a)^2 = -8 pi p.
+let mixedEinstein = inverseMetric(flrw) * flrwEinstein
+checkFlrw(
+  "Friedmann equation G^x_x",
+  mixedEinstein[2][2] + (2a(t) * addot + adot^2) / a(t)^2,
+)
+checkFlrw("isotropy, G^x_x = G^z_z", mixedEinstein[2][2] - mixedEinstein[4][4])
+// The de Sitter universe a = e^(Ht) has G_tt = 3H^2: a cosmological
+// constant 3H^2.
+checkZero(
+  "de Sitter G_tt",
+  withScaleFactor(flrwEinstein[1][1], exp(H * t)) - 3H^2,
+)
+// The matter-dominated universe a = t^(2/3): the density 3H^2 / (8 pi) with
+// H = 2 / (3t), so G_tt = 4 / (3t^2).
+checkZero(
+  "Einstein-de Sitter G_tt",
+  withScaleFactor(flrwEinstein[1][1], t^(2 / 3)) - 4 / (3t^2),
+)
+
+// ---------------------------------------------------------------------------
+// 5. Vector calculus in curvilinear coordinates
+// ---------------------------------------------------------------------------
+
+// In orthogonal coordinates the metric is diagonal, h_i = sqrt(g_ii) are the
+// scale factors, and the physical components of a vector are its components
+// on the unit vectors (Arfken, section 3.10).
+
+/// The scale factors of an orthogonal metric.
+scaleFactors(g: matrix) = [simplify(sqrt(g[i][i])) for i in 1..length(g)]
+
+/// The gradient of a scalar field: d_i f / h_i.
+gradient(f, xs: list, h: list) =
+  [simplify(D(f, evaluate(xs[i])) / h[i]) for i in 1..length(xs)]
+
+/// The divergence of a field F of physical components:
+/// (1 / J) sum_i d_i (J F_i / h_i), with J = h_1 h_2 h_3.
+function divergence(F: list, xs: list, h: list) {
+  let J = product(h)
+  simplify(
+    sum([D(evaluate(J * F[i] / h[i]), evaluate(xs[i])) for i in 1..length(xs)])
+      / J
+  )
+}
+
+/// The curl in three dimensions: (curl F)_i = h_i / J eps_ijk d_j (h_k F_k).
+function curl(F: list, xs: list, h: list) {
+  let J = product(h)
+  [
+    simplify(
+      h[i]
+        / J
+        * sum(
+          eps3[i][j][k] * D(evaluate(h[k] * F[k]), evaluate(xs[j])),
+          (j, 1, 3),
+          (k, 1, 3),
+        )
+    )
+    for i in 1..3
+  ]
+}
+
+/// The Laplacian for any metric: (1 / sqrt g) d_i (sqrt g g^ij d_j f).
+/// `volume` is sqrt(det g).
+function laplacian(f, g: matrix, xs: list, volume) {
+  let n = length(xs)
+  let gInv = inverseMetric(g)
+  let flux =
+    [sum(volume * gInv[i][j] * D(f, evaluate(xs[j])), (j, 1, n)) for i in 1..n]
+  simplify(sum([D(evaluate(flux[i]), evaluate(xs[i])) for i in 1..n]) / volume)
+}
+
+let hCyl = scaleFactors(cylindrical)
+check("cylindrical scale factors", hCyl, [1, r, 1])
+// workaround (CE-3928): with 0 < theta < pi, `sqrt(r^2 sin(theta)^2)` is
+// `r * |sin(theta)|`; the absolute value is removed by a rule.
+let hSph = scaleFactors(spherical)
+hSph = hSph |> abs(sin(theta)) -> sin(theta)
+check("spherical scale factors", hSph, [1, r, r * sin(theta)])
+
+// Cylindrical coordinates: x x^ + y y^ has divergence 2, the rigid rotation
+// r phi^ has curl 2 z^, and x^2 - y^2 = r^2 cos(2phi) is harmonic.
+check(
+  "cylindrical gradient of r^2 z",
+  gradient(r^2 * z, cylindricalCoords, hCyl),
+  [2r * z, 0, r^2],
+)
+check(
+  "cylindrical divergence of r r^",
+  divergence([r, 0, 0], cylindricalCoords, hCyl),
+  2,
+)
+check(
+  "cylindrical curl of a rotation",
+  curl([0, r, 0], cylindricalCoords, hCyl),
+  [0, 0, 2],
+)
+let volCyl = product(hCyl)
+check(
+  "Laplacian of r^2 cos(2phi)",
+  laplacian(r^2 * cos(2phi), cylindrical, cylindricalCoords, volCyl),
+  0,
+)
+check(
+  "Laplacian of ln(r)",
+  laplacian(ln(r), cylindrical, cylindricalCoords, volCyl),
+  0,
+)
+// The divergence in the textbook form, held until the components of a
+// field take the place of Fr, Fphi and Fz.
+let cylindricalDivergence = Hold(D(r * Fr, r) / r + D(Fphi, phi) / r + D(Fz, z))
+function textbookDivergence(F: list) {
+  let rules = [Rule(Fr, F[1]), Rule(Fphi, F[2]), Rule(Fz, F[3])]
+  simplify(ReleaseHold(replaceAll(evaluate(cylindricalDivergence), rules)))
+}
+let swirl = [r * z, r^2 * sin(phi), z^2 * cos(phi)]
+checkZero(
+  "cylindrical divergence against the textbook form",
+  divergence(swirl, cylindricalCoords, hCyl) - textbookDivergence(swirl),
+)
+
+// Spherical coordinates. The Laplacian of r^n is n (n + 1) r^(n - 2), 1/r
+// and z = r cos(theta) are harmonic (Arfken, eq. 3.158; ref.py).
+let volSph = product(hSph)
+// workaround (CE-3948): `simplify` does not combine `r^n / r^2` with
+// `r^(n - 2)`, so the identity is checked at sample values of n and r.
+checkVanishes(
+  "Laplacian of r^n",
+  laplacian(r^n, spherical, sphericalCoords, volSph) - n * (n + 1) * r^(n - 2),
+  [
+    [Rule(n, 3), Rule(r, 0.7)],
+    [Rule(n, -1.5), Rule(r, 2.3)],
+    [Rule(n, 1 / 3), Rule(r, 5)],
+  ],
+)
+check(
+  "Laplacian of 1/r",
+  laplacian(1 / r, spherical, sphericalCoords, volSph),
+  0,
+)
+check(
+  "Laplacian of z",
+  laplacian(r * cos(theta), spherical, sphericalCoords, volSph),
+  0,
+)
+// The textbook formula, pasted as LaTeX.
+// workaround: the argument of `\sin` takes in the factors that follow it,
+// so the textbook `\sin\theta\frac{\partial f}{\partial\theta}` is
+// `sin(theta df/dtheta)`; the formula writes `\sin(\theta)`.
+function textbookLaplacian(f) {
+  $\frac{1}{r^2}\frac{\partial}{\partial r}\left(r^2\frac{\partial f}{\partial r}\right)+\frac{1}{r^2\sin\theta}\frac{\partial}{\partial\theta}\left(\sin(\theta)\frac{\partial f}{\partial\theta}\right)+\frac{1}{r^2\sin^2\theta}\frac{\partial^2 f}{\partial\phi^2}$
+}
+let testField = r^3 * sin(theta) * cos(phi) + r * cos(theta)^2
+let laplacianOfTest = laplacian(testField, spherical, sphericalCoords, volSph)
+checkVanishes(
+  "general Laplacian against the textbook formula",
+  laplacianOfTest - textbookLaplacian(testField),
+  [
+    [Rule(r, 0.7), Rule(theta, 0.4), Rule(phi, 2)],
+    [Rule(r, 1.9), Rule(theta, 2.5), Rule(phi, -1)],
+  ],
+)
+// ref.py: 2 (5 r^2 sin(theta) cos(phi) + 2 sin^2(theta) - 1) / r
+checkVanishes(
+  "Laplacian of the test field (ref.py)",
+  laplacianOfTest - 2(5r^2 * sin(theta) * cos(phi) + 2sin(theta)^2 - 1) / r,
+  [
+    [Rule(r, 0.7), Rule(theta, 0.4), Rule(phi, 2)],
+    [Rule(r, 1.9), Rule(theta, 2.5), Rule(phi, -1)],
+  ],
+)
+// The Laplacian is the divergence of the gradient in orthogonal coordinates.
+checkZero(
+  "div grad = Laplacian",
+  divergence(
+    gradient(r^2 * cos(theta), sphericalCoords, hSph),
+    sphericalCoords,
+    hSph,
+  )
+    - laplacian(r^2 * cos(theta), spherical, sphericalCoords, volSph),
+)
+check(
+  "divergence of r^/r^2",
+  divergence([1 / r^2, 0, 0], sphericalCoords, hSph),
+  0,
+)
+check("divergence of r r^", divergence([r, 0, 0], sphericalCoords, hSph), 3)
+// The rotation about the z axis, r sin(theta) phi^, has curl 2 z^ =
+// (2 cos(theta), -2 sin(theta), 0).
+checkVanishes(
+  "spherical curl of a rotation",
+  sum(
+    (
+      curl([0, 0, r * sin(theta)], sphericalCoords, hSph)
+        - [2cos(theta), -2sin(theta), 0]
+    )^2
+  ),
+  thetaSamples,
+)
+check(
+  "curl of a gradient",
+  nonzeroComponents(
+    curl(
+      gradient(r^2 * sin(theta) * cos(phi), sphericalCoords, hSph),
+      sphericalCoords,
+      hSph,
+    )
+  ),
+  [],
+)
+
+// ---------------------------------------------------------------------------
+// 6. Covariant derivatives, geodesics and Killing vectors
+// ---------------------------------------------------------------------------
+
+/// The covariant derivative of a vector field: T[i][j] = nabla_j V^i
+/// = d_j V^i + Gamma^i_jk V^k.
+function covariantVector(G: list, xs: list, V: list) -> list {
+  let n = length(xs)
+  [
+    [
+      simplify(
+        D(evaluate(V[i]), evaluate(xs[j])) + sum(G[i][j][k] * V[k], (k, 1, n))
+      )
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+/// The covariant derivative of a covector field: T[i][j] = nabla_j w_i
+/// = d_j w_i - Gamma^k_ji w_k.
+function covariantCovector(G: list, xs: list, w: list) -> list {
+  let n = length(xs)
+  [
+    [
+      simplify(
+        D(evaluate(w[i]), evaluate(xs[j])) - sum(G[k][j][i] * w[k], (k, 1, n))
+      )
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+// The constant Cartesian unit vector e_x, written in polar coordinates, is
+// (cos(theta), -sin(theta) / r): its covariant derivative vanishes, though
+// its components change. The same for the covector dx = cos(theta) dr -
+// r sin(theta) dtheta.
+let ex = [cos(theta), -sin(theta) / r]
+check(
+  "e_x is parallel",
+  nonzeroComponents(covariantVector(polarGamma, polarCoords, ex)),
+  [],
+)
+check(
+  "dx is parallel",
+  nonzeroComponents(
+    covariantCovector(polarGamma, polarCoords, [cos(theta), -r * sin(theta)])
+  ),
+  [],
+)
+check(
+  "the components of e_x are not constant",
+  D(evaluate(ex[1]), theta),
+  -sin(theta),
+)
+// The divergence is the trace of the covariant derivative: r r^ = (r, 0, 0)
+// in spherical coordinates has divergence 3, as in section 5.
+check(
+  "divergence as a trace",
+  sum(
+    covariantVector(sphericalGamma, sphericalCoords, [r, 0, 0])[i][i],
+    (i, 1, 3),
+  ),
+  3,
+)
+// The metric is covariantly constant: nabla_k g_ij = 0, 27 components.
+let metricGradient = [
+  simplify(
+    D(evaluate(spherical[i][j]), evaluate(sphericalCoords[k]))
+      - sum(
+        sphericalGamma[l][k][i] * spherical[l][j]
+          + sphericalGamma[l][k][j] * spherical[i][l],
+        (l, 1, 3),
+      ),
+  )
+  for i in 1..3, j in 1..3, k in 1..3
+]
+check("metric compatibility", nonzeroComponents(metricGradient), [])
+
+/// The Killing operator nabla_i xi_j + nabla_j xi_i of a vector field: it
+/// vanishes when the flow of xi is an isometry.
+function killingResidual(g: matrix, G: list, xs: list, xi: list) -> list {
+  let n = length(xs)
+  let xiLow = [sum(g[i][j] * xi[j], (j, 1, n)) for i in 1..n]
+  let T = covariantCovector(G, xs, xiLow)
+  [[simplify(T[j][i] + T[i][j]) for j in 1..n] for i in 1..n]
+}
+
+check(
+  "d/dphi is a Killing vector of the sphere",
+  nonzeroComponents(killingResidual(sphere, sphereGamma, sphereCoords, [0, 1])),
+  [],
+)
+// The rotation about the x axis: (-sin(phi), -cot(theta) cos(phi)).
+let rotationX = killingResidual(sphere, sphereGamma, sphereCoords, [
+  -sin(phi),
+  -cot(theta) * cos(phi),
+])
+checkVanishes("the x rotation is a Killing vector", sum(flatten(rotationX)^2), [
+  [Rule(theta, 0.4), Rule(phi, 1), Rule(R, 2)],
+  [Rule(theta, 2.1), Rule(phi, -2), Rule(R, 0.5)],
+])
+// d/dtheta moves the points of the sphere apart: residual 2R^2 sin(2theta)/2.
+checkVanishes(
+  "d/dtheta is not a Killing vector",
+  killingResidual(sphere, sphereGamma, sphereCoords, [1, 0])[2][2]
+    - R^2 * sin(2theta),
+  sphereSamples,
+)
+// The half-plane: translations in x and the dilation (x, y) are isometries.
+check(
+  "translation of the half-plane",
+  nonzeroComponents(
+    killingResidual(halfPlane, halfPlaneGamma, halfPlaneCoords, [1, 0])
+  ),
+  [],
+)
+check(
+  "dilation of the half-plane",
+  nonzeroComponents(
+    killingResidual(halfPlane, halfPlaneGamma, halfPlaneCoords, [x, y])
+  ),
+  [],
+)
+// Schwarzschild is static: d/dt is a Killing vector. FLRW expands: the
+// residual of d/dt is 2 a adot in the space directions.
+check(
+  "d/dt is a Killing vector of Schwarzschild",
+  nonzeroComponents(
+    killingResidual(schwarzschild, schwarzschildGamma, spacetimeCoords, [
+      1, 0, 0, 0,
+    ])
+  ),
+  [],
+)
+checkFlrw(
+  "d/dt is not a Killing vector of FLRW",
+  killingResidual(flrw, flrwGamma, comovingCoords, [1, 0, 0, 0])[2][2]
+    - 2a(t) * adot,
+)
+
+/// The geodesic equations as accelerations: x''^i = -Gamma^i_jk v^j v^k,
+/// with the velocities vs.
+function geodesicAcceleration(G: list, vs: list) -> list {
+  let n = length(vs)
+  [
+    simplify(-sum(G[i][j][k] * vs[j] * vs[k], (j, 1, n), (k, 1, n)))
+    for i in 1..n
+  ]
+}
+
+/// The residual of the geodesic equations along a curve given by the
+/// expressions of the coordinates in the parameter s.
+function geodesicResidual(G: list, xs: list, curve: list, s) -> list {
+  let n = length(xs)
+  let onCurve = [Rule(evaluate(xs[i]), curve[i]) for i in 1..n]
+  let velocity = [D(evaluate(curve[i]), evaluate(s)) for i in 1..n]
+  let acceleration = geodesicAcceleration(G, velocity)
+  // workaround (CE-3952): a comprehension returned from the function, whose
+  // body calls `replaceAll` with the local `onCurve`, can stay unevaluated;
+  // `listFrom` makes the list here.
+  listFrom([
+    simplify(
+      D(evaluate(curve[i]), evaluate(s), evaluate(s))
+        - replaceAll(evaluate(acceleration[i]), onCurve)
+    )
+    for i in 1..n
+  ])
+}
+
+// The sphere: theta'' = sin(theta) cos(theta) phi'^2 and
+// phi'' = -2 cot(theta) theta' phi' (Carroll, eq. 3.53 on the 2-sphere).
+let sphereAcceleration = geodesicAcceleration(sphereGamma, [thetaDot, phiDot])
+checkZero(
+  "sphere geodesic equation for theta",
+  sphereAcceleration[1] - sin(theta) * cos(theta) * phiDot^2,
+)
+checkVanishes(
+  "sphere geodesic equation for phi",
+  sphereAcceleration[2] + 2cot(theta) * thetaDot * phiDot,
+  [
+    [Rule(theta, 0.4), Rule(thetaDot, 2), Rule(phiDot, -1)],
+    [Rule(theta, 2), Rule(thetaDot, 0.3), Rule(phiDot, 5)],
+  ],
+)
+// The equator and a meridian are great circles.
+check(
+  "the equator is a geodesic",
+  geodesicResidual(sphereGamma, sphereCoords, [pi / 2, s], s),
+  [0, 0],
+)
+check(
+  "a meridian is a geodesic",
+  geodesicResidual(sphereGamma, sphereCoords, [s, 1], s),
+  [0, 0],
+)
+// A circle of latitude is not one.
+check(
+  "a circle of latitude is not a geodesic",
+  geodesicResidual(sphereGamma, sphereCoords, [pi / 3, s], s)[1] == 0,
+  false,
+)
+// The plane in polar coordinates: the line x = 1 is r = sqrt(1 + s^2),
+// theta = arctan(s).
+// workaround (CE-3820): `simplify` leaves the residual
+// `-(s^2) / (s^2 + 1)^(3/2) + 1 / sqrt(s^2 + 1) - sqrt(s^2 + 1) / (s^4 + 2s^2 + 1)`,
+// which is 0; the check evaluates it at sample points.
+let lineResidual =
+  geodesicResidual(polarGamma, polarCoords, [sqrt(1 + s^2), arctan(s)], s)
+checkVanishes("a straight line in polar coordinates", sum(lineResidual^2), [
+  [Rule(s, -2)],
+  [Rule(s, 0.5)],
+  [Rule(s, 3)],
+])
+// A tilted great circle through (pi/2, 0), at the angle alpha = pi/6 to the
+// equator: cos(theta) = sin(alpha) sin(s), tan(phi) = cos(alpha) tan(s).
+let tilted = [arccos(sin(pi / 6) * sin(s)), arctan(cos(pi / 6) * tan(s))]
+checkVanishes(
+  "a tilted great circle is a geodesic",
+  sum(geodesicResidual(sphereGamma, sphereCoords, tilted, s)^2),
+  [[Rule(s, 0.3)], [Rule(s, 1.2)]],
+)
+
+// ---------------------------------------------------------------------------
+// 7. Coordinate changes
+// ---------------------------------------------------------------------------
+
+/// The metric that the Euclidean metric induces through the map X(xs):
+/// g' = J^T J, the transformation law of a (0, 2) tensor.
+function inducedMetric(X: list, xs: list) -> matrix {
+  let J = jacobianMatrix(X, evaluate(xs))
+  map(simplify, transpose(J) * J)
+}
+
+let polarMap = [r * cos(theta), r * sin(theta)]
+let polarJacobian = jacobianMatrix(polarMap, [r, theta])
+check("the Jacobian of polar coordinates", polarJacobian, [
+  [cos(theta), -r * sin(theta)],
+  [sin(theta), r * cos(theta)],
+])
+check("its determinant", simplify(determinant(polarJacobian)), r)
+check(
+  "Cartesian to polar gives diag(1, r^2)",
+  inducedMetric(polarMap, polarCoords),
+  polar,
+)
+let sphericalMap =
+  [r * sin(theta) * cos(phi), r * sin(theta) * sin(phi), r * cos(theta)]
+check(
+  "Cartesian to spherical",
+  inducedMetric(sphericalMap, sphericalCoords),
+  spherical,
+)
+check(
+  "the embedded sphere",
+  inducedMetric(
+    R * [sin(theta) * cos(phi), sin(theta) * sin(phi), cos(theta)],
+    sphereCoords,
+  ),
+  sphere,
+)
+let torusMap =
+  [(c + rho * cos(u)) * cos(v), (c + rho * cos(u)) * sin(v), rho * sin(u)]
+// `simplify` expands (c + rho cos(u))^2, so the check compares components.
+check(
+  "the embedded torus",
+  nonzeroComponents(inducedMetric(torusMap, torusCoords) - torus),
+  [],
+)
+// The Christoffel symbols from the map: Gamma^i_jk = (J^-1)^i_a d_j d_k X^a.
+// workaround (CE-3816): `simplify` does not reduce `r sin(theta)^2 +
+// r cos(theta)^2`, the determinant in the inverse Jacobian, to r, so the
+// symbols are compared at sample points.
+let polarInverseJacobian = inverse(polarJacobian)
+let gammaFromMap = [
+  [
+    [
+      simplify(
+        sum(
+          polarInverseJacobian[i][l]
+            * D(
+              evaluate(polarMap[l]),
+              evaluate(polarCoords[j]),
+              evaluate(polarCoords[k]),
+            ),
+          (l, 1, 2),
+        )
+      )
+      for k in 1..2
+    ]
+    for j in 1..2
+  ]
+  for i in 1..2
+]
+checkVanishes(
+  "Christoffel symbols from the map",
+  sum(flatten(gammaFromMap - polarGamma)^2),
+  [[Rule(r, 0.5), Rule(theta, 1)], [Rule(r, 3), Rule(theta, -2)]],
+)
+// Rindler coordinates: t = X sinh(w), x = X cosh(w) turn the Minkowski
+// metric diag(-1, 1) into diag(-X^2, 1).
+let rindlerJacobian = jacobianMatrix([X * sinh(w), X * cosh(w)], [w, X])
+// workaround (CE-3816): `simplify(X^2 sinh(w)^2 - X^2 cosh(w)^2)` stays,
+// so the metric is compared at sample points.
+let rindler = map(
+  simplify,
+  transpose(rindlerJacobian) * [[-1, 0], [0, 1]] * rindlerJacobian,
+)
+checkVanishes("Rindler metric", sum(flatten(rindler - [[-X^2, 0], [0, 1]])^2), [
+  [Rule(X, 0.5), Rule(w, 1)],
+  [Rule(X, 3), Rule(w, -2)],
+])
+
+// ---------------------------------------------------------------------------
+// 8. Geodesics of the sphere, numerically
+// ---------------------------------------------------------------------------
+
+/// One step of the classical Runge-Kutta method for y' = f(y).
+function rk4Step(f, y: list, h) -> list {
+  let k1 = f(y)
+  let k2 = f(y + h / 2 * k1)
+  let k3 = f(y + h / 2 * k2)
+  let k4 = f(y + h * k3)
+  y + h / 6 * (k1 + 2k2 + 2k3 + k4)
+}
+
+// The state is (theta, phi, theta', phi'); the accelerations come from the
+// symbolic geodesic equations of the sphere.
+function sphereFlow(y: list) -> list {
+  let at = [Rule(theta, y[1]), Rule(thetaDot, y[3]), Rule(phiDot, y[4])]
+  [
+    y[3],
+    y[4],
+    N(replaceAll(evaluate(sphereAcceleration[1]), at)),
+    N(replaceAll(evaluate(sphereAcceleration[2]), at)),
+  ]
+}
+
+let alpha = pi / 6
+let state = N([pi / 2, 0, -sin(alpha), cos(alpha)])
+for step in 1..10 { state = rk4Step(sphereFlow, state, 0.1) }
+// ref.py: the same RK4 in numpy, and the closed form of the great circle.
+checkNear("RK4 theta at s = 1", state[1], 1.1365407109145815, 1e-12)
+checkNear("RK4 phi at s = 1", state[2], 0.9328064299040362, 1e-12)
+checkNear(
+  "RK4 against the closed form, theta",
+  state[1],
+  arccos(sin(alpha) * sin(1)),
+  1e-6,
+)
+checkNear(
+  "RK4 against the closed form, phi",
+  state[2],
+  arctan(cos(alpha) * tan(1)),
+  1e-6,
+)
+// The conserved quantities: the angular momentum sin^2(theta) phi' and the
+// speed g(v, v) = 1.
+checkNear("angular momentum", sin(state[1])^2 * state[4], cos(alpha), 1e-6)
+checkNear("unit speed", state[3]^2 + sin(state[1])^2 * state[4]^2, 1, 1e-6)
+
+// ---------------------------------------------------------------------------
+// 9. LaTeX of the results
+// ---------------------------------------------------------------------------
+
+// The notebook prints its results as LaTeX. The expected strings are the
+// standard LaTeX of the textbook values, in raw strings: a brace in a plain
+// string starts an interpolation.
+check("LaTeX of Gamma^th_rth", Latex(polarGamma[2][1][2]), #"\frac{1}{r}"#)
+check("LaTeX of the curvature of the sphere", Latex(2 / R^2), #"\frac{2}{R^2}"#)
+// The LaTeX of a result reads back as the same expression. The torus
+// curvature prints as `\frac{\cos(u)}{\rho\times(c+\rho\cos(u))}`: a name
+// before a parenthesis would read back as a call (CE-3704).
+// workaround (CE-3950): `parse(LatexString(Latex(e)))` in one expression is
+// `nothing`; the LaTeX text goes in a variable first.
+for e in [
+  sphericalGamma[2][3][3],
+  torusK,
+  cos(u) / (rho * (c + rho * cos(u))),
+] {
+  let text = Latex(e)
+  check("LaTeX round trip of {text}", parse(LatexString(text)), e)
+}
+let flrwText = Latex(flrwScalar)
+checkFlrw(
+  "LaTeX round trip of the FLRW scalar curvature",
+  parse(LatexString(flrwText)) - flrwScalar,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "144 passed, 0 failed"

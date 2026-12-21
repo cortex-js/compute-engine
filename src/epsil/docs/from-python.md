@@ -88,7 +88,7 @@ let double = x => 2x
 | `d["k"] = 9` | `d["k"] = 9` — a rebinding, `d = replaceAt(d, "k", 9)`: another name that holds the old dictionary keeps it |
 | `d.keys()`, `d.values()` | `keys(d)`, `values(d)` |
 | `dict(zip(ks, vs))` | `dictionaryFrom(zip(ks, vs))` |
-| `collections.Counter(xs)` | `tally(xs)` → a `(values, counts)` pair |
+| `collections.Counter(xs)` | `counts(xs)` → a dictionary from each element to its count; `tally(xs)` → a `(values, counts)` pair |
 
 Collections are **immutable values**. There is no in-place mutation: build a
 new collection and rebind the name. The one exception is an
@@ -313,6 +313,7 @@ Arithmetic broadcasts over a list elementwise, without anything like NumPy:
 | `s.split()` / `s.split(",")` | `stringSplit(s)` / `stringSplit(s, ",")` |
 | `"".join(parts)` / `sep.join(parts)` | `stringJoin(parts)` / `stringJoin(parts, sep)` |
 | `str(x)` | `String(x)` |
+| `f"{x:.3f}"` | `decimalString(x, 3)` — a tie rounds away from zero, from the decimal digits of `x` (`decimalString(2.5, 0)` is `"3"`), and a value that rounds to zero has no sign (`"0.000"`, not `"-0.000"`) |
 | `"""…"""` | `"""…"""` — multi-line strings, same delimiter |
 | `r"raw\string"` | `#"raw\string"#` — extended string literal |
 

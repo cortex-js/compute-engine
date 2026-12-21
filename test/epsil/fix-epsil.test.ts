@@ -3,9 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { main, type CliIo } from '../../src/cli/main';
+import { nodeModuleHost } from '../../src/cli/module-host';
 import {
   ComputeEngine,
+  createEpsilModuleChecker,
   epsilIdioms,
+  epsilModuleExports,
   executeEpsil,
   fixEpsil,
 } from '../../src/epsil';
@@ -91,6 +94,13 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
     ['unitConvert(h, "W/(m^2*K)")', 'h |> W/(m^2*K)'],
     // In a string, everything after `/` is the denominator.
     ['unitConvert(c, "J/mol*K")', 'c |> J/(mol*K)'],
+    // `t |> min` is the minimum of `t` and `f |> N` the numeric value of
+    // `f`: a unit that is also a name of the library is a string.
+    ['unitConvert(t, min)', 't |> "min"'],
+    ['unitConvert(t, "min")', 't |> "min"'],
+    ['unitConvert(f, N)', 'f |> "N"'],
+    ['unitConvert(q, "gal/min")', 'q |> "gal/min"'],
+    ['let min = 3\nunitConvert(t, min)', 'let min = 3\nt |> "min"'],
   ])('%s', (source, expected) => {
     expect(fix(source)).toBe(`${expected}\n`);
   });
@@ -98,11 +108,10 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
   test.each([
     // The preferred unit: there is no unit to pipe to.
     ['unitConvert(5 mi)'],
-    // `f |> N` is the numeric value of `f` and `t |> min` its minimum.
-    ['unitConvert(f, N)'],
-    ['unitConvert(t, min)'],
-    ['unitConvert(t, "min")'],
-    ['unitConvert(q, "gal/min")'],
+    // A library name with operators: the string would need the unit DSL.
+    ['unitConvert(f, N*m)'],
+    // A unit that is also a name of the library, of a known number.
+    ['unitConvert(2, min)'],
     // A computed unit.
     ['unitConvert(q, u)'],
     ['unitConvert(q, evaluate(name))'],
@@ -182,6 +191,8 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
     ['unitConvert(2 J/(mol*K), "J/mol*K")'],
     ['unitConvert(100 degC, degF)'],
     ['unitConvert(60 mph, "km/h")'],
+    ['unitConvert(90 s, min)'],
+    ['unitConvert(2 kg*m/s^2, "N")'],
     ['function f(q) { unitConvert(q, cm) }\nf(2 inches)'],
     // A unit of another dimension is the same error.
     ['unitConvert(3 km, kg)'],
@@ -193,6 +204,15 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
     const fixed = fix(source);
     expect(fixed).not.toBe(`${source}\n`);
     expect(value(fixed)).toBe(value(source));
+  });
+
+  test.each([
+    ['q |> "min"'],
+    ['q |> "km/h" |> quantityMagnitude'],
+    ['[30 s, 60 s] |> sum |> "min"'],
+  ])('a string stage %s needs no fix', (source) => {
+    const result = fixEpsil(source, { ce });
+    expect(result.ok && result.fixes).toBe(0);
   });
 
   test('the editor offers the rewrite', () => {
@@ -791,5 +811,388 @@ describe('fixEpsil: the type names of the host', () => {
       loops: true,
     });
     expect(result.ok && result.text).toBe(`${declaration}${loop}`);
+  });
+});
+
+describe('fixEpsil: a program that imports all the names of a module', () => {
+  const header = 'from "./m.epsil" import all\n';
+  const program =
+    `${header}print(unitConvert(d, km))\nprint(unitConvert(d, cm))\n` +
+    'print(quantity(2, m))\nprint(Range(1, 5))\n';
+  /** The fixed program, with a module that exports `names`. */
+  const fixWith = (names: readonly string[] | undefined, source = program) => {
+    const result = fixEpsil(source, {
+      ce,
+      moduleExports: () =>
+        names === undefined ? undefined : { names, hasHoldFunction: false },
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    return result.text;
+  };
+
+  test('names that collide with nothing: every call is rewritten', () => {
+    expect(fixWith(['area', 'Point'])).toBe(
+      `${header}print(d |> km)\nprint(d |> cm)\nprint(2 m)\nprint(1..5)\n`
+    );
+  });
+
+  test('a unit name: only the conversions to that unit stay', () => {
+    expect(fixWith(['km'])).toBe(
+      `${header}print(unitConvert(d, km))\nprint(d |> cm)\nprint(2 m)\nprint(1..5)\n`
+    );
+  });
+
+  test.each([['unitConvert'], ['UnitConvert']])(
+    'a module that exports %s keeps every conversion',
+    (name) => {
+      expect(fixWith([name])).toBe(
+        `${header}print(unitConvert(d, km))\nprint(unitConvert(d, cm))\n` +
+          'print(2 m)\nprint(1..5)\n'
+      );
+    }
+  );
+
+  test.each([['quantity'], ['Quantity']])(
+    'a module that exports %s keeps every quantity call',
+    (name) => {
+      expect(fixWith([name])).toBe(
+        `${header}print(d |> km)\nprint(d |> cm)\nprint(quantity(2, m))\n` +
+          'print(1..5)\n'
+      );
+    }
+  );
+
+  test('a module that exports Range keeps the Range calls', () => {
+    expect(fixWith(['Range'])).toContain('print(Range(1, 5))');
+  });
+
+  test('a module that exports a library spelling keeps its calls', () => {
+    expect(fixWith(['length'], `${header}Length(xs)`)).toBe(
+      `${header}Length(xs)\n`
+    );
+  });
+
+  test('a module that cannot be read, or no moduleExports: the calls stay', () => {
+    const kept =
+      `${header}print(unitConvert(d, km))\nprint(unitConvert(d, cm))\n` +
+      'print(quantity(2, m))\nprint(Range(1, 5))\n';
+    expect(fixWith(undefined)).toBe(kept);
+    const result = fixEpsil(program, { ce });
+    expect(result.ok && result.text).toBe(kept);
+  });
+
+  test('a module that cannot be read keeps the loops', () => {
+    const loop = 'let out = []\nfor x in xs { out = append(out, x) }\nout\n';
+    const result = fixEpsil(`${header}${loop}`, { ce, loops: true });
+    expect(result.ok && result.text).toBe(`${header}${loop}`);
+    expect(fixWith([], `${header}${loop}`)).toBe(`${header}${loop}`);
+    const fixed = fixEpsil(`${header}${loop}`, {
+      ce,
+      loops: true,
+      moduleExports: () => ({ names: ['area'], hasHoldFunction: false }),
+    });
+    expect(fixed.ok && fixed.text).toBe(
+      `${header}let out = [x for x in xs]\nout\n`
+    );
+  });
+
+  test('fixing declares no name in the engine', () => {
+    const host = new ComputeEngine();
+    fixEpsil(program, {
+      ce: host,
+      moduleExports: () => ({ names: ['km', 'area'], hasHoldFunction: false }),
+    });
+    expect(host.lookupDefinition('km')).toBeUndefined();
+    expect(host.lookupDefinition('area')).toBeUndefined();
+  });
+
+  describe('epsilModuleExports', () => {
+    const files = (entries: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), 'epsil-fix-import-all-'));
+      for (const [name, text] of Object.entries(entries))
+        writeFileSync(join(dir, name), text);
+      return epsilModuleExports(new ComputeEngine(), nodeModuleHost(dir), {
+        url: join(dir, 'main.epsil'),
+      });
+    };
+
+    test('the names of the export list and of the exported declarations', () => {
+      const exportsOf = files({
+        'm.epsil':
+          'export const k = 2\nexport function area(r) { r^2 }\n' +
+          'export type Point = tuple<x: real, y: real>\n' +
+          'type shape = circle(r: real) | square(s: real)\n' +
+          'export shape, circle\n' +
+          'const tau = 6.28\nexport tau as fullTurn\n',
+      });
+      // A variant of a sum type is exported when the list names it.
+      expect(exportsOf('./m.epsil')).toEqual({
+        names: ['k', 'area', 'Point', 'shape', 'circle', 'fullTurn'],
+        hasHoldFunction: false,
+      });
+    });
+
+    test('a chain: a module exports again a name that it imports', () => {
+      const exportsOf = files({
+        'a.epsil': 'from "./b.epsil" import all\nexport km\n',
+        'b.epsil': 'export const km = 3\nexport const mi = 5\n',
+      });
+      expect(exportsOf('./a.epsil')).toEqual({
+        names: ['km'],
+        hasHoldFunction: false,
+      });
+    });
+
+    test('a module that cannot be read, also at the end of a chain', () => {
+      const exportsOf = files({
+        'a.epsil': 'from "./missing.epsil" import all\nexport const k = 1\n',
+        'c.epsil': 'export const k = (\n',
+      });
+      expect(exportsOf('./missing.epsil')).toBeUndefined();
+      expect(exportsOf('./a.epsil')).toBeUndefined();
+      expect(exportsOf('./c.epsil')).toBeUndefined();
+    });
+
+    test('a cycle cannot be read', () => {
+      const exportsOf = files({
+        'a.epsil': 'from "./b.epsil" import all\nexport const k = 1\n',
+        'b.epsil': 'from "./a.epsil" import all\nexport const j = 1\n',
+      });
+      expect(exportsOf('./a.epsil')).toBeUndefined();
+    });
+
+    test('fixEpsil with the names of a chain', () => {
+      const exportsOf = files({
+        'a.epsil': 'from "./b.epsil" import all\nexport km\n',
+        'b.epsil': 'export const km = 3\n',
+      });
+      const result = fixEpsil(
+        'from "./a.epsil" import all\nunitConvert(d, km)\nunitConvert(d, cm)',
+        { ce, moduleExports: exportsOf }
+      );
+      expect(result.ok && result.text).toBe(
+        'from "./a.epsil" import all\nunitConvert(d, km)\nd |> cm\n'
+      );
+    });
+  });
+
+  describe('a hold function of a module', () => {
+    // `head(e)` gives the operator as written: `UnitConvert`, where the
+    // pipe gives `Pipe`.
+    const files = (
+      entries: Record<string, string>,
+      reads?: { count: number }
+    ) => {
+      const dir = mkdtempSync(join(tmpdir(), 'epsil-fix-hold-'));
+      for (const [name, text] of Object.entries(entries))
+        writeFileSync(join(dir, name), text);
+      const host = nodeModuleHost(dir);
+      return epsilModuleExports(
+        new ComputeEngine(),
+        {
+          resolve: host.resolve,
+          read: (id) => {
+            if (reads) reads.count += 1;
+            return host.read!(id);
+          },
+        },
+        { url: join(dir, 'main.epsil') }
+      );
+    };
+    const holdModule = {
+      'm.epsil':
+        'export hold function inspect(e) { head(e) }\n' +
+        'export function twice(x) { 2 * x }\n',
+    };
+    const calls = 'print(unitConvert(d, km))\nprint(quantity(2, m))\n';
+    const fixed = (source: string, exportsOf = files(holdModule)) => {
+      const result = fixEpsil(source, { ce, moduleExports: exportsOf });
+      return result.ok && result.text;
+    };
+
+    test('the reader tells that a module has a hold function', () => {
+      expect(files(holdModule)('./m.epsil')).toEqual({
+        names: ['inspect', 'twice'],
+        hasHoldFunction: true,
+      });
+    });
+
+    test.each([
+      ['from "./m.epsil" import all'],
+      ['from "./m.epsil" import inspect'],
+      ['from "./m.epsil" import inspect as look'],
+      ['import "./m.epsil" as m'],
+      // The module has a hold function: any of its names may be one.
+      ['from "./m.epsil" import twice'],
+    ])('%s keeps the calls as written', (header) => {
+      const source = `${header}\n${calls}`;
+      expect(fixed(source)).toBe(source);
+    });
+
+    test.each([
+      ['from "./a.epsil" import look'],
+      ['from "./a.epsil" import all'],
+    ])('an alias through a constant: %s keeps the calls', (header) => {
+      const exportsOf = files({
+        ...holdModule,
+        'a.epsil':
+          'from "./m.epsil" import inspect\nexport const look = inspect\n',
+      });
+      const source = `${header}\n${calls}`;
+      expect(fixed(source, exportsOf)).toBe(source);
+    });
+
+    test('a hold function three modules away', () => {
+      const exportsOf = files({
+        ...holdModule,
+        'a.epsil': 'from "./b.epsil" import all\nexport const k = 1\n',
+        'b.epsil': 'from "./c.epsil" import all\nexport const j = 1\n',
+        'c.epsil': 'import "./m.epsil" as m\nexport const i = 1\n',
+      });
+      expect(exportsOf('./a.epsil')?.hasHoldFunction).toBe(true);
+      const source = `from "./a.epsil" import k\n${calls}`;
+      expect(fixed(source, exportsOf)).toBe(source);
+    });
+
+    test('a family of modules with no hold function: the calls are rewritten', () => {
+      const exportsOf = files({
+        'a.epsil': 'from "./b.epsil" import all\nexport const k = 1\n',
+        'b.epsil': 'export function twice(x) { 2 * x }\n',
+      });
+      expect(fixed(`from "./a.epsil" import k\n${calls}`, exportsOf)).toBe(
+        'from "./a.epsil" import k\nprint(d |> km)\nprint(2 m)\n'
+      );
+    });
+
+    test('each module of a deep graph is read once', () => {
+      // Module i imports the two modules before it.
+      const entries: Record<string, string> = {};
+      for (let i = 0; i < 30; i++) {
+        const imports = [i - 1, i - 2]
+          .filter((j) => j >= 0)
+          .map((j) => `from "./m${j}.epsil" import all\n`)
+          .join('');
+        entries[`m${i}.epsil`] = `${imports}export const k${i} = ${i}\n`;
+      }
+      const reads = { count: 0 };
+      const exportsOf = files(entries, reads);
+      expect(exportsOf('./m29.epsil')).toEqual({
+        names: ['k29'],
+        hasHoldFunction: false,
+      });
+      expect(reads.count).toBe(30);
+    });
+  });
+
+  describe('the types of the imported names', () => {
+    /** The second line of the fixed program `header` /
+     * `print(unitConvert(d, cm))`, with the module `m.epsil` holding
+     * `module`, read as `epsil fix <file>` reads it. */
+    const fixedCall = (module: string, header: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'epsil-fix-types-'));
+      writeFileSync(join(dir, 'm.epsil'), `${module}\n`);
+      const url = join(dir, 'main.epsil');
+      const source = `${header}\nprint(unitConvert(d, cm))\n`;
+      const host = new ComputeEngine();
+      const modules = createEpsilModuleChecker(host, nodeModuleHost(dir));
+      const result = fixEpsil(source, {
+        ce: host,
+        moduleExports: (specifier) => modules.exportsOf(specifier, { url }),
+        resolveImport: modules.check(source, { url }).resolveImport,
+      });
+      return result.ok && result.text.split('\n')[1];
+    };
+    const headers = [
+      ['from "./m.epsil" import all'],
+      ['from "./m.epsil" import d'],
+    ];
+
+    // The pipe of a number is the error `unitless-pipe`, where the call
+    // stays unevaluated.
+    test.each(headers)('an imported real stays a call: %s', (header) => {
+      expect(fixedCall('export const d: real = 2', header)).toBe(
+        'print(unitConvert(d, cm))'
+      );
+    });
+
+    // The static check gives the constant the type of its value.
+    test.each(headers)(
+      'an imported number with no declared type stays a call: %s',
+      (header) => {
+        expect(fixedCall('export const d = 2', header)).toBe(
+          'print(unitConvert(d, cm))'
+        );
+      }
+    );
+
+    test.each(headers)('an imported quantity becomes a pipe: %s', (header) => {
+      expect(fixedCall('export const d = 2 km', header)).toBe('print(d |> cm)');
+    });
+  });
+
+  test('epsil fix reads the modules of a file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'epsil-fix-import-all-'));
+    const main_ = join(dir, 'main.epsil');
+    writeFileSync(join(dir, 'm.epsil'), 'export const km = 3\n');
+    writeFileSync(
+      main_,
+      'from "./m.epsil" import all\nlet d = 5 m\n' +
+        'print(unitConvert(d, km))\nprint(unitConvert(d, cm))\n'
+    );
+    const { io, stdout } = makeIo();
+    expect(await main(['fix', main_], io)).toBe(0);
+    expect(stdout()).toBe(
+      'from "./m.epsil" import all\nlet d = 5 m\n' +
+        'print(unitConvert(d, km))\nprint(d |> cm)\n'
+    );
+    // The standard input has no location: its modules are not read.
+    const stdin = makeIo(readFileSync(main_, 'utf8'));
+    expect(await main(['fix'], stdin.io)).toBe(0);
+    expect(stdin.stdout()).toBe(readFileSync(main_, 'utf8'));
+  });
+});
+
+describe('fixEpsil: the position and clock pragmas', () => {
+  test('a program with #time is fixed when the clock advances', () => {
+    const RealDate = Date;
+    let now = RealDate.now();
+    // Each construction of a date is one second later.
+    class TickingDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          now += 1000;
+          super(now);
+        } else super(...(args as [number]));
+      }
+      static now() {
+        now += 1000;
+        return now;
+      }
+    }
+    globalThis.Date = TickingDate as DateConstructor;
+    try {
+      const result = fixEpsil(
+        'print("at {#time}", #time)\nunitConvert(d, km)',
+        {
+          ce,
+        }
+      );
+      expect(result.ok && result.text).toBe(
+        'print("at {#time}", #time)\nd |> km\n'
+      );
+    } finally {
+      globalThis.Date = RealDate;
+    }
+  });
+
+  test('a rewrite that removes lines keeps a later #line', () => {
+    expect(fix('let n = Length(\n  xs\n)\nprint(#line)')).toBe(
+      'let n = length(xs)\nprint(#line)\n'
+    );
+  });
+
+  test('quantity(#line, "m") stays', () => {
+    const result = fixEpsil('quantity(#line, "m")', { ce });
+    expect(result.ok && result.fixes).toBe(0);
   });
 });

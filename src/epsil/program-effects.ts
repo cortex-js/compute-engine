@@ -18,6 +18,7 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
+import { numericConstant } from './program-constants.js';
 import { canonicalLibraryName } from './library-names.js';
 
 type Kind = 'real' | 'string' | 'strings' | 'truth' | 'symbol';
@@ -234,7 +235,20 @@ return _ => ${plan.code};
       };
     if (head === 'IsTrue' && parts.length === 1 && a.kind === 'truth')
       return { kind: 'truth', code: `(${a.code} === true)` };
-    if (['Add', 'Subtract', 'Equal', 'LessEqual', 'Abs', 'N'].includes(head))
+    if (
+      [
+        'Add',
+        'Subtract',
+        'Equal',
+        'NotEqual',
+        'Less',
+        'LessEqual',
+        'Greater',
+        'GreaterEqual',
+        'Abs',
+        'N',
+      ].includes(head)
+    )
       return scalar(ce, node, parts);
     throw new UnsupportedEffect(node);
   }
@@ -343,12 +357,15 @@ return _ => ${plan.code};
     } else if (operator(node) === 'Declare') {
       const [target, options] = operands(node);
       const name = symbol(target);
+      requireForm(name && !globals.has(name) && !procedures.has(name), node);
+      const literal = numericConstant(node);
+      if (literal !== undefined) {
+        globals.set(name, value(literal, globals));
+        continue;
+      }
       const [pair] = operands(options);
       requireForm(
-        name &&
-          !globals.has(name) &&
-          !procedures.has(name) &&
-          operands(node).length === 2 &&
+        operands(node).length === 2 &&
           operator(options) === 'Dictionary' &&
           operands(options).length === 1 &&
           symbol(operand(pair, 1)) === 'value',

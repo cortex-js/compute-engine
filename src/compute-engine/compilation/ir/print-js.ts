@@ -331,6 +331,7 @@ const OTHER_LANES = {
   'rbitshiftright': '_SYS.ir.bitshiftright($0, $1)',
   'rbitget': '_SYS.ir.bitget($0, $1)',
   'rbitlength': '_SYS.ir.bitlength($0)',
+  'rbitcount': '_SYS.ir.bitcount($0)',
   'rbitrotateleft': '_SYS.ir.bitrotateleft($0, $1, $2)',
   'rbitrotateright': '_SYS.ir.bitrotateright($0, $1, $2)',
 };
@@ -1247,6 +1248,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'bitshiftright': '_SYS.bshiftRight($0, $1)',
     'bitget': '_SYS.bbitGet($0, $1)',
     'bitlength': '_SYS.bbitLength($0)',
+    'bitcount': '_SYS.bbitCount($0)',
     'bitrotateleft': '_SYS.brotateLeft($0, $1, $2)',
     'bitrotateright': '_SYS.brotateRight($0, $1, $2)',
     ...COMPARISONS,
@@ -2546,6 +2548,13 @@ function boxValue(
   if (t.opaque) return boxOpaque(ce, x);
   // An array of the engine: the same reference.
   if (t.lane === 'array') return x as Expression;
+  if (t.lane === 'rows')
+    return ce.function(
+      'List',
+      Array.from(x as ArrayLike<unknown>, (row) =>
+        boxValue(ce, { lane: 'real', shape: ['carried'] }, undefined, row)
+      )
+    );
   if (isRecord(t)) {
     const fields = (t.fields ?? []).map((f, k) =>
       boxValue(ce, f, t.marks?.[k], recordField(t, x, k))

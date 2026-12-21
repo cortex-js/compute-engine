@@ -1,0 +1,510 @@
+// Map projections
+//
+// Each projection is a value of its own type, which conforms to the protocol
+// `Projection`: `forward` maps a point to the plane, `inverse` maps it back,
+// and `scaleFactor` is the point scale, the ratio of a short length on the
+// map to the same length on the ellipsoid.
+//
+// - `Mercator`: the normal Mercator projection, on the ellipsoid or on a
+//   sphere; Web Mercator (EPSG:3857) is the spherical one with the radius
+//   of the WGS84 equator, and `tileOf` gives the tile of a slippy map;
+// - `TransverseMercator`: the Krüger series to n⁴ (Karney, 2011), and UTM;
+// - `LambertConic`: the Lambert conformal conic with two standard parallels
+//   (Snyder, "Map Projections: A Working Manual", 1987, chapter 15);
+// - `PolarStereographic`: the polar aspect, as UPS uses it (Snyder,
+//   chapter 21).
+//
+// Coordinates on the map are in meters; points are in degrees.
+
+from "./angles.epsil" import GeoPoint,
+  toRadians,
+  toDegrees,
+  wrapLongitude,
+  fixed
+from "./ellipsoid.epsil" import (
+  Ellipsoid, wgs84, earthRadius, eccentricity2, thirdFlattening,
+)
+
+/// Easting x and northing y on a map, in meters.
+export type Projected = tuple<x: real, y: real>
+
+export protocol Projection {
+  function forward(proj: Self, p: GeoPoint) -> Projected
+  function inverse(proj: Self, xy: Projected) -> GeoPoint
+  function scaleFactor(proj: Self, p: GeoPoint) -> real
+}
+
+// The members of a protocol are exported one by one.
+export forward, inverse, scaleFactor
+
+/// A sphere of radius r, as an ellipsoid with no flattening. The record is
+/// given to the constructor of `Ellipsoid` whole: its own constructor
+/// function takes an inverse flattening, which a sphere does not have.
+export function sphere(r: real) -> Ellipsoid {
+  Ellipsoid({name: "sphere", a: r, f: 0})
+}
+
+// The latitude iteration stops at 1e-14 rad (60 nm on the ground).
+const tolerance = 1e-14
+const maxIterations = 30
+
+function sq(x: real) -> real { x * x }
+
+/// cos(phi) / sqrt(1 - e² sin²(phi)): the radius of a parallel, in units of
+/// the semi-major axis.
+function parallelRadius(e2: real, phi: real) -> real {
+  cos(phi) / sqrt(1 - e2 * sq(sin(phi)))
+}
+
+/// Snyder's t(phi) = tan(pi/4 - phi/2) / ((1 - e sin phi) / (1 + e sin phi))^(e/2),
+/// the exponential of minus the isometric latitude.
+function isometricT(e: real, phi: real) -> real {
+  tan(Pi / 4 - phi / 2) / ((1 - e * sin(phi)) / (1 + e * sin(phi)))^(e / 2)
+}
+
+/// The latitude, in radians, whose `isometricT` is t: the fixed-point
+/// iteration of Snyder's equation 7-9. Each step gains about three digits
+/// for the Earth; a value that does not settle in `maxIterations` steps is
+/// an error.
+function latitudeFromT(e: real, t: real) {
+  let phi = Pi / 2 - 2 * arctan(t)
+  let steps = 0
+  // workaround: the error value is made after the loop, not kept in a
+  // variable until a step converges: a statement whose value is an error
+  // ends the body of a function, so `let result = RuntimeError(…)` would
+  // return at once.
+  let converged = false
+  while steps < maxIterations {
+    steps = steps + 1
+    let next =
+      Pi / 2 - 2 * arctan(t * ((1 - e * sin(phi)) / (1 + e * sin(phi)))^(e / 2))
+    converged = abs(next - phi) < tolerance
+    phi = next
+    if converged { break }
+  }
+  if converged { phi } else { RuntimeError("latitude-no-convergence") }
+}
+
+// ---------------------------------------------------------------------------
+// Mercator
+// ---------------------------------------------------------------------------
+
+export type Mercator = record{el: Ellipsoid, lon0: real}
+
+function Mercator(el: Ellipsoid, lon0: real) { {el, lon0} }
+
+type Mercator is Projection {
+  function forward(proj: Mercator, p: GeoPoint) -> Projected {
+    let e = sqrt(eccentricity2(proj.el))
+    Projected(
+      proj.el.a * toRadians(wrapLongitude(p.lon - proj.lon0)),
+      -proj.el.a * ln(isometricT(e, toRadians(p.lat))),
+    )
+  }
+  function inverse(proj: Mercator, xy: Projected) -> GeoPoint {
+    let e = sqrt(eccentricity2(proj.el))
+    let phi = latitudeFromT(e, exp(-xy.y / proj.el.a))
+    GeoPoint(
+      toDegrees(phi),
+      wrapLongitude(proj.lon0 + toDegrees(xy.x / proj.el.a)),
+    )
+  }
+  function scaleFactor(proj: Mercator, p: GeoPoint) -> real {
+    1 / parallelRadius(eccentricity2(proj.el), toRadians(p.lat))
+  }
+}
+
+/// Web Mercator (EPSG:3857): the spherical formulas with the semi-major
+/// axis of WGS84, applied to WGS84 latitudes and longitudes.
+export const webMercator = Mercator(sphere(wgs84.a), 0)
+
+/// The column and the row of the tile of a slippy map (OpenStreetMap,
+/// XYZ tiles) that holds a point of Web Mercator, at a zoom level.
+export function tileOf(
+  xy: Projected,
+  zoom: integer,
+) -> tuple<integer, integer> {
+  // workaround (CE-3916): N(Pi), not Pi: `floor` of a decimal number divided
+  // by an exact multiple of Pi stays unevaluated (`floor(1629.5 / Pi)`).
+  let half = N(Pi) * wgs84.a
+  let tiles = 2^zoom
+  (
+    floor((xy.x + half) / (2 * half) * tiles),
+    floor((half - xy.y) / (2 * half) * tiles),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Transverse Mercator and UTM
+// ---------------------------------------------------------------------------
+
+// workaround (CE-3716): no trailing comma after the last field of a record
+// type written on several lines; the parser refuses it.
+export type TransverseMercator = record{
+  el: Ellipsoid,
+  lon0: real,
+  k0: real,
+  falseEasting: real,
+  falseNorthing: real
+}
+
+function TransverseMercator(
+  el: Ellipsoid,
+  lon0: real,
+  k0: real,
+  falseEasting: real,
+  falseNorthing: real,
+) {
+  {el, lon0, k0, falseEasting, falseNorthing}
+}
+
+/// The rectifying radius A and the coefficients alpha (forward) and beta
+/// (inverse) of the Krüger series, to n⁴ (Karney 2011, equations 14, 35
+/// and 36).
+function krueger(el: Ellipsoid) {
+  let n = thirdFlattening(el)
+  {
+    A: el.a / (1 + n) * (1 + n^2 / 4 + n^4 / 64),
+    alpha: [
+      n / 2 - 2 / 3 * n^2 + 5 / 16 * n^3 + 41 / 180 * n^4,
+      13 / 48 * n^2 - 3 / 5 * n^3 + 557 / 1440 * n^4,
+      61 / 240 * n^3 - 103 / 140 * n^4,
+      49561 / 161280 * n^4,
+    ],
+    beta: [
+      n / 2 - 2 / 3 * n^2 + 37 / 96 * n^3 - 1 / 360 * n^4,
+      1 / 48 * n^2 + 1 / 15 * n^3 - 437 / 1440 * n^4,
+      17 / 480 * n^3 - 37 / 840 * n^4,
+      4397 / 161280 * n^4,
+    ],
+  }
+}
+
+/// The tangent of the conformal latitude, for tau = tan(phi).
+function conformalTau(e: real, tau: real) -> real {
+  let sigma = sinh(e * artanh(e * tau / sqrt(1 + sq(tau))))
+  tau * sqrt(1 + sq(sigma)) - sigma * sqrt(1 + sq(tau))
+}
+
+/// The tangent of the geodetic latitude whose conformal latitude has the
+/// tangent tauPrime, by Newton's method (Karney 2011, equations 19 to 21).
+function geodeticTau(e2: real, tauPrime: real) {
+  let e = sqrt(e2)
+  let tau = tauPrime
+  let steps = 0
+  let converged = false
+  while steps < maxIterations {
+    steps = steps + 1
+    let tp = conformalTau(e, tau)
+    let slope =
+      (1 - e2) * sqrt(1 + sq(tp)) * sqrt(1 + sq(tau)) / (1 + (1 - e2) * sq(tau))
+    let step = (tauPrime - tp) / slope
+    tau = tau + step
+    converged = abs(step) < tolerance * max(1, abs(tau))
+    if converged { break }
+  }
+  if converged { tau } else { RuntimeError("tau-no-convergence") }
+}
+
+type TransverseMercator is Projection {
+  function forward(proj: TransverseMercator, p: GeoPoint) -> Projected {
+    let k = krueger(proj.el)
+    let e = sqrt(eccentricity2(proj.el))
+    let phi = toRadians(p.lat)
+    let lambda = toRadians(wrapLongitude(p.lon - proj.lon0))
+    let t = sinh(artanh(sin(phi)) - e * artanh(e * sin(phi)))
+    let xiP = arctan2(t, cos(lambda))
+    let etaP = arsinh(sin(lambda) / sqrt(sq(t) + sq(cos(lambda))))
+    let xi = xiP
+      + sum([k.alpha[j] * sin(2 * j * xiP) * cosh(2 * j * etaP) for j in 1..4])
+    let eta = etaP
+      + sum([k.alpha[j] * cos(2 * j * xiP) * sinh(2 * j * etaP) for j in 1..4])
+    Projected(
+      proj.falseEasting + proj.k0 * k.A * eta,
+      proj.falseNorthing + proj.k0 * k.A * xi,
+    )
+  }
+  function inverse(proj: TransverseMercator, xy: Projected) -> GeoPoint {
+    let k = krueger(proj.el)
+    let xi = (xy.y - proj.falseNorthing) / (proj.k0 * k.A)
+    let eta = (xy.x - proj.falseEasting) / (proj.k0 * k.A)
+    let xiP =
+      xi - sum([k.beta[j] * sin(2 * j * xi) * cosh(2 * j * eta) for j in 1..4])
+    let etaP =
+      eta - sum([k.beta[j] * cos(2 * j * xi) * sinh(2 * j * eta) for j in 1..4])
+    let tauP = sin(xiP) / sqrt(sq(sinh(etaP)) + sq(cos(xiP)))
+    let tau = geodeticTau(eccentricity2(proj.el), tauP)
+    GeoPoint(
+      toDegrees(arctan(tau)),
+      wrapLongitude(proj.lon0 + toDegrees(arctan2(sinh(etaP), cos(xiP)))),
+    )
+  }
+  function scaleFactor(proj: TransverseMercator, p: GeoPoint) -> real {
+    let k = krueger(proj.el)
+    let e2 = eccentricity2(proj.el)
+    let e = sqrt(e2)
+    let phi = toRadians(p.lat)
+    let lambda = toRadians(wrapLongitude(p.lon - proj.lon0))
+    let t = sinh(artanh(sin(phi)) - e * artanh(e * sin(phi)))
+    let xiP = arctan2(t, cos(lambda))
+    let etaP = arsinh(sin(lambda) / sqrt(sq(t) + sq(cos(lambda))))
+    let pp = 1
+      + sum([
+        2 * j * k.alpha[j] * cos(2 * j * xiP) * cosh(2 * j * etaP)
+        for j in 1..4
+      ])
+    let qq = sum([
+      2 * j * k.alpha[j] * sin(2 * j * xiP) * sinh(2 * j * etaP)
+      for j in 1..4
+    ])
+    proj.k0
+      * k.A
+      / proj.el.a
+      * sqrt(1 + (1 - e2) * sq(tan(phi)))
+      * sqrt((sq(pp) + sq(qq)) / (sq(t) + sq(cos(lambda))))
+  }
+}
+
+/// A UTM coordinate: the zone, the latitude band, and the easting and the
+/// northing in meters. The band letter tells the hemisphere.
+export type Utm = record{
+  zone: integer,
+  band: string,
+  easting: real,
+  northing: real
+}
+
+function Utm(zone: integer, band: string, easting: real, northing: real) {
+  {zone, band, easting, northing}
+}
+
+const bands = "CDEFGHJKLMNPQRSTUVWX"
+
+/// The latitude band of a latitude from 80°S to 84°N: 8 degrees each from
+/// C, without I and O; X is 12 degrees.
+function bandOf(lat: real) -> string {
+  // workaround: an element of a string is a `character`, which is not a
+  // `string`; `String` makes it one.
+  String(bands[min(20, floor((lat + 80) / 8) + 1)])
+}
+
+/// The UTM zone of a point, with the exceptions of southwestern Norway
+/// (zone 32V is widened to the west) and of Svalbard (zones 31X to 37X).
+export function utmZone(p: GeoPoint) -> integer {
+  let zone = floor((wrapLongitude(p.lon) + 180) / 6) + 1
+  if 56 <= p.lat < 64 and 3 <= p.lon < 12 {
+    32
+  } else if 72 <= p.lat < 84 and 0 <= p.lon < 42 {
+    match zone {
+      32 => if p.lon < 9 { 31 } else { 33 }
+      34 => if p.lon < 21 { 33 } else { 35 }
+      36 => if p.lon < 33 { 35 } else { 37 }
+      _ => zone
+    }
+  } else {
+    zone
+  }
+}
+
+/// The transverse Mercator projection of a UTM zone.
+export function utmProjection(
+  zone: integer,
+  north: boolean,
+) -> TransverseMercator {
+  TransverseMercator(
+    wgs84,
+    6 * zone - 183,
+    0.9996,
+    500000,
+    if north { 0 } else { 10000000 },
+  )
+}
+
+export function toUtm(p: GeoPoint) -> Utm {
+  let zone = utmZone(p)
+  let xy = forward(utmProjection(zone, p.lat >= 0), p)
+  Utm(zone, bandOf(p.lat), xy.x, xy.y)
+}
+
+export function fromUtm(u: Utm) -> GeoPoint {
+  inverse(
+    utmProjection(u.zone, u.band >= "N"),
+    Projected(u.easting, u.northing),
+  )
+}
+
+/// A UTM coordinate as a surveyor writes it, to the meter:
+/// `31U 452464 5411725`.
+export function formatUtm(u: Utm) -> string {
+  "{u.zone}{u.band} {padStart(fixed(u.easting, 0), 6, "0")} {padStart(fixed(u.northing, 0), 7, "0")}"
+}
+
+const utmPattern = regExp(
+  #"^\s*(\d{1,2})\s*([C-HJ-NP-X])\s+(\d+(?:\.\d+)?)\s*m?E?\s+(\d+(?:\.\d+)?)\s*m?N?\s*$"#
+)
+
+/// A UTM coordinate read from its text, or an error value.
+export function parseUtm(text: string) {
+  let m = stringMatch(text, utmPattern)
+  // workaround (CE-3918): `is nothing`, as in `parseDms` of `angles.epsil`.
+  if m is nothing {
+    RuntimeError("not-a-utm-coordinate")
+  } else {
+    let g = m.groups
+    let zone = numberFrom(g[1])
+    if zone < 1 or zone > 60 {
+      RuntimeError("utm-zone-out-of-range")
+    } else {
+      Utm(zone, g[2], numberFrom(g[3]), numberFrom(g[4]))
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lambert conformal conic
+// ---------------------------------------------------------------------------
+
+/// The Lambert conformal conic with the standard parallels lat1 and lat2,
+/// the origin of latitude lat0 and the central meridian lon0.
+export type LambertConic = record{
+  el: Ellipsoid,
+  lat0: real,
+  lon0: real,
+  lat1: real,
+  lat2: real
+}
+
+function LambertConic(
+  el: Ellipsoid,
+  lat0: real,
+  lon0: real,
+  lat1: real,
+  lat2: real,
+) {
+  {el, lat0, lon0, lat1, lat2}
+}
+
+/// The cone constant n, the factor F and the radius rho0 of the parallel of
+/// origin (Snyder, equations 15-8 to 15-10).
+function coneOf(proj: LambertConic) {
+  let e2 = eccentricity2(proj.el)
+  let e = sqrt(e2)
+  let (phi1, phi2) = (toRadians(proj.lat1), toRadians(proj.lat2))
+  let (m1, m2) = (parallelRadius(e2, phi1), parallelRadius(e2, phi2))
+  let (t1, t2) = (isometricT(e, phi1), isometricT(e, phi2))
+  let n = (ln(m1) - ln(m2)) / (ln(t1) - ln(t2))
+  let F = m1 / (n * t1^n)
+  {n, F, rho0: proj.el.a * F * isometricT(e, toRadians(proj.lat0))^n, e}
+}
+
+type LambertConic is Projection {
+  function forward(proj: LambertConic, p: GeoPoint) -> Projected {
+    let c = coneOf(proj)
+    let rho = proj.el.a * c.F * isometricT(c.e, toRadians(p.lat))^c.n
+    let theta = c.n * toRadians(wrapLongitude(p.lon - proj.lon0))
+    Projected(rho * sin(theta), c.rho0 - rho * cos(theta))
+  }
+  function inverse(proj: LambertConic, xy: Projected) -> GeoPoint {
+    let c = coneOf(proj)
+    let rho = sign(c.n) * sqrt(sq(xy.x) + sq(c.rho0 - xy.y))
+    let t = (rho / (proj.el.a * c.F))^(1 / c.n)
+    let theta = arctan2(xy.x, c.rho0 - xy.y)
+    GeoPoint(
+      toDegrees(latitudeFromT(c.e, t)),
+      wrapLongitude(proj.lon0 + toDegrees(theta / c.n)),
+    )
+  }
+  function scaleFactor(proj: LambertConic, p: GeoPoint) -> real {
+    let c = coneOf(proj)
+    let phi = toRadians(p.lat)
+    let rho = proj.el.a * c.F * isometricT(c.e, phi)^c.n
+    rho * c.n / (proj.el.a * parallelRadius(eccentricity2(proj.el), phi))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Polar stereographic
+// ---------------------------------------------------------------------------
+
+/// The polar stereographic projection of the north or the south pole, with
+/// the scale factor k0 at the pole.
+export type PolarStereographic = record{
+  el: Ellipsoid,
+  north: boolean,
+  k0: real,
+  falseEasting: real,
+  falseNorthing: real
+}
+
+function PolarStereographic(
+  el: Ellipsoid,
+  north: boolean,
+  k0: real,
+  falseEasting: real,
+  falseNorthing: real,
+) {
+  {el, north, k0, falseEasting, falseNorthing}
+}
+
+/// The Universal Polar Stereographic projection of a pole (UPS).
+export function ups(north: boolean) -> PolarStereographic {
+  PolarStereographic(wgs84, north, 0.994, 2000000, 2000000)
+}
+
+/// 2 a k0 / sqrt((1 + e)^(1 + e) (1 - e)^(1 - e)): rho = scale * t.
+function polarScale(proj: PolarStereographic) -> real {
+  let e = sqrt(eccentricity2(proj.el))
+  2 * proj.el.a * proj.k0 / sqrt((1 + e)^(1 + e) * (1 - e)^(1 - e))
+}
+
+type PolarStereographic is Projection {
+  function forward(proj: PolarStereographic, p: GeoPoint) -> Projected {
+    let e = sqrt(eccentricity2(proj.el))
+    // The south aspect is the north one for the latitude -phi.
+    let phi = toRadians(if proj.north { p.lat } else { -p.lat })
+    let lambda = toRadians(p.lon)
+    let rho = polarScale(proj) * isometricT(e, phi)
+    if proj.north {
+      Projected(
+        proj.falseEasting + rho * sin(lambda),
+        proj.falseNorthing - rho * cos(lambda),
+      )
+    } else {
+      Projected(
+        proj.falseEasting + rho * sin(lambda),
+        proj.falseNorthing + rho * cos(lambda),
+      )
+    }
+  }
+  function inverse(proj: PolarStereographic, xy: Projected) -> GeoPoint {
+    let e = sqrt(eccentricity2(proj.el))
+    let (dx, dy) = (xy.x - proj.falseEasting, xy.y - proj.falseNorthing)
+    let phi = latitudeFromT(e, sqrt(sq(dx) + sq(dy)) / polarScale(proj))
+    if proj.north {
+      GeoPoint(toDegrees(phi), toDegrees(arctan2(dx, -dy)))
+    } else {
+      GeoPoint(-toDegrees(phi), toDegrees(arctan2(dx, dy)))
+    }
+  }
+  function scaleFactor(proj: PolarStereographic, p: GeoPoint) -> real {
+    let e2 = eccentricity2(proj.el)
+    let phi = toRadians(abs(p.lat))
+    // At the pole the formula is 0/0; the scale there is k0.
+    if abs(p.lat) == 90 {
+      proj.k0
+    } else {
+      polarScale(proj)
+        * isometricT(sqrt(e2), phi)
+        / (proj.el.a * parallelRadius(e2, phi))
+    }
+  }
+}
+
+/// The point after a trip through the plane and back: the same point, up to
+/// the rounding and the tolerance of the iterations.
+export function roundTrip(
+  proj: P,
+  p: GeoPoint,
+) -> GeoPoint where P is Projection {
+  inverse(proj, forward(proj, p))
+}

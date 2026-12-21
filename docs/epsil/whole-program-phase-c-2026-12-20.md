@@ -481,3 +481,134 @@ skipped, 1,357 snapshots unchanged). The numerical controls and both
 Tycho trials passed with Tycho using engine 0.230.3. All 78 focused
 numerical tests also passed on the shared tree at `d90a8d34c` with the
 standalone changes.
+
+## Immutable captures and comparisons
+
+At `7e37777fa` a separately installed numerical helper can read a
+top-level `const` initialized by a finite numeric literal. The compiler
+registers the literal in its private engine. A procedure can also read
+the literal once the entry reaches its declaration. A checkpoint still
+observes the declaration in source order.
+
+[The analysis](../../src/epsil/program-constants.ts) uses program binding
+identities. It scans executable statements in order, following each
+function's reads at the earliest statement that might invoke it. It
+visits each binding once. A definition above a constant can use it when
+the first possible call follows the declaration. Calling the function
+before the declaration, even through another function, prevents the
+compiler from installing the constant. This check is conservative for
+unreachable calls and defaults that the engine could supply earlier.
+
+For example, `const gain = 3` can supply the default in
+`f(x,k=gain) = x*k`. The same analysis leaves `const gain = offset+1`,
+a collection, or a mutable binding out of the scratch engine. A
+block-local helper can still use its own lexical captures.
+
+The numerical path and procedure conditions now support all six
+comparisons of real operands. The numerical path also passes `Exp`,
+`Ln` and `GammaLn` to the shared IR.
+[The tests](../../test/epsil/program-constants.test.ts) run the
+statistics application's original `gammaP`, `gammaQcf` and `checkNear`
+with `eps` and `tiny`. The series and continued fraction both agree
+with the reference values within the application's tolerance.
+
+### Paired census and validation
+
+Comparing `a49f3db8e` and `7e37777fa`, four applications reached a
+later standalone diagnostic.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Statistics | Enclosing constant in `gammaP` | `Erfc` |
+| Computational geometry | `LessEqual` | `Function` in a sort comparator |
+| Linear algebra | `NotEqual` | `ReplaceAt` in `L[i, k] = m` |
+| Signal processing | `Exp` | `Round` in `round(log(n, 2))` |
+
+The other 31 standalone diagnostics and all 35 notebook diagnostics
+kept their messages and ranges. Neither route compiled a complete file.
+Each declined 33 files and reported missing LaTeX support for two.
+Reaching `Round` does not establish that the complex exponential in the
+Fourier transform can run.
+
+The core and focused run passed 48 suites (6,541 tests passed, 12
+skipped, 1,357 snapshots unchanged). The numerical controls and both
+Tycho trials passed with Tycho using engine 0.230.3.
+
+## Indexed writes and literal callbacks
+
+Standalone programs can now use the shared JavaScript lowering for
+`ReplaceAt` and `AddTo`. The original `forwardSub` and `backSub` functions
+from linear algebra run together with no host services. The caller declares
+the intermediate result as `list<number>`. Without that annotation the
+second function sees an indexed collection and cannot prove it can write
+a local copy. The regression reads both inputs after the calls.
+
+A literal function is admitted as the second argument of `Sort` or `Count`.
+Its body still goes through the operation checks. The geometry test uses
+the hull's original comparison of two coordinate pairs. Standalone programs
+can also use `Round`, `Log`, `Log2` and `Erfc`. Cell admission is unchanged.
+
+### Paired census against fc6bb8e43
+
+Five of the 35 standalone programs reached a later diagnostic.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Compression codecs | `Log2` | `Spread` of runs |
+| Computational geometry | `Function` | Nested definition of `chain` |
+| Linear algebra | `ReplaceAt` | `Filter` in `luSolve` |
+| Signal processing | `Round` | `Spread` of the transform halves |
+| Statistics | `Erfc` | `Binomial` |
+
+The front end checks the entire program before lowering. Reaching
+`Filter` leaves the matrix cell writes and row exchanges in `luFactor`
+unproven. A standalone probe of `L[2,1] = offset` on a zero matrix
+still declines in the shared IR.
+
+Neither route compiled a complete file. Each declined 33 files and
+reported missing LaTeX support for two. All cell diagnostics and the
+other 30 standalone diagnostics kept their messages and ranges.
+The core and focused run passed 50 suites with 6,604 tests passed,
+12 skipped and 1,357 snapshots unchanged. The numerical controls and
+both Tycho trials passed with Tycho using engine 0.230.4.
+
+## List spreads and filtering
+
+Standalone programs now admit a spread in a list literal and a function
+literal as the predicate of `Filter`. The front end checks the spread
+operand and the predicate body before canonicalization. The engine
+turns list spreads into `ListJoin`. Call arguments and rest parameters
+retain their existing restrictions. `First` and `Last` can consume the
+filtered result.
+
+The LU test extracts the original zero-pivot filter and checks both
+branches before reading the first index. With the row updates from
+`2f28d989a`, the original `rows` and `bareiss` definitions run together
+without host services. The same linked entry computes the determinant
+of `[[offset,1],[1,3]]` both with and without a pivot swap.
+
+The FFT test uses the application's concatenation on real vectors.
+The run-length test appends integer pairs in a loop. Neither test
+establishes that the complex transform or the named `list<run>` local
+in the original encoder can compile.
+
+### Paired census against ec494a0bc
+
+The two isolated runs used the same 40 applications and shared IR.
+Only the standalone admission changes differed. Three standalone
+diagnostics moved.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Compression codecs | `Spread` | `Repeat` in the decoder |
+| Linear algebra | `Filter` | `Product` of the diagonal |
+| Signal processing | `Spread` | Cannot verify the effects of `bluestein` |
+
+All 40 cell diagnostics and the other 37 standalone diagnostics kept
+their messages and ranges. Neither route compiled a complete file.
+Each declined 37 and reported unavailable LaTeX support for three.
+
+The numerical controls and both Tycho trials passed with Tycho using
+engine 0.230.4. The combined checkout including the matrix row changes
+passed 51 suites with 6,660 tests passed, 12 skipped and 1,357 snapshots
+unchanged.

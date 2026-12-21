@@ -200,6 +200,52 @@ evaluation as well as for `N`.
 // ➔ [NaN, NaN, NaN]
 ```
 
+## Enclosures
+
+An **enclosure** `enclosure(lo, hi)` is a closed interval that holds one real
+number: the number is somewhere between `lo` and `hi`. It is a value, not a
+set (the set is `interval`). Arithmetic and the numeric functions accept an
+enclosure where they accept a real, and give an enclosure of every value
+they can take on it (interval arithmetic). With exact endpoints the result is
+exact; under `N` the endpoints are rounded outward, so the result still holds
+the true value.
+
+```epsil
+let X = enclosure(1, 2)
+[X + enclosure(0, 1/3), X * X, sin(enclosure(0, pi))]
+// ➔ [Enclosure(1, 7/3),Enclosure(1, 4),Enclosure(0, 1)]
+```
+
+`enclosureLower`, `enclosureUpper`, `enclosureWidth` and `enclosureMidpoint`
+read an enclosure; `enclosureHull` and `enclosureIntersection` combine
+several. A real number is read as the point enclosure `[x, x]`. Two
+enclosures with no common point have no intersection, and give `NaN`: there
+is no empty enclosure.
+
+```epsil
+let X = enclosure(1/3, 2)
+[enclosureLower(X), enclosureUpper(X), enclosureWidth(X), enclosureMidpoint(X)]
+// ➔ [1/3,2,5/3,7/6]
+[enclosureHull(enclosure(0, 1), enclosure(3, 4)), enclosureIntersection(enclosure(0, 2), enclosure(1, 3)), enclosureIntersection(enclosure(0, 1), enclosure(2, 3))]
+// ➔ [Enclosure(0, 4),Enclosure(1, 2),NaN]
+```
+
+`x in X` is `true` when the real `x` is between the endpoints of `X`, and
+`A in B` when the enclosure `A` is a part of `B`. The endpoints are compared
+by their exact values, also when an endpoint is a machine number: the upper
+endpoint of `N(enclosure(14/15))` is the double above `14/15`.
+
+```epsil
+[1.5 in enclosure(1, 2), 3 in enclosure(1, 2), pi in enclosure(3, 4), enclosure(1.2, 1.4) in enclosure(1, 2)]
+// ➔ [true,false,true,true]
+14/15 in N(enclosure(14/15))
+// ➔ true
+```
+
+`infimum` and `supremum` of an enclosure return the enclosure itself: an
+enclosure stands for one number, whose infimum is that number. Use
+`enclosureLower` and `enclosureUpper` to read the endpoints.
+
 ## Rounding and remainders
 
 `floor` rounds down, `ceil` rounds up, `truncate` rounds toward zero, and
@@ -775,6 +821,141 @@ sin(enclosure(0, pi))
 ```epsil
 N(enclosure(0, pi))
 // ➔ Enclosure(0, 3.1415926535897936)
+```
+
+### enclosureHull
+
+MathJSON `EnclosureHull` · `(enclosure | nan | real | signed_infinity, (enclosure | nan | real | signed_infinity)*) -> enclosure | nan`
+
+- argument 1 — An enclosure; a real number is the point enclosure `[x, x]`. Sample: `enclosure(0, 1)`.
+- arguments 2, … — More enclosures or real numbers. Sample: `enclosure(3, 4)`.
+
+The smallest enclosure that contains every operand. The endpoints are taken from the operands, so the result is exact when they are. Under `N`, the result is rounded outward, as `N(enclosure(...))` is.
+
+```epsil
+enclosureHull(enclosure(0, 1), enclosure(3, 4))
+// ➔ Enclosure(0, 4)
+```
+
+```epsil
+enclosureHull(1, 3)
+// ➔ Enclosure(1, 3)
+```
+
+### enclosureIntersection
+
+MathJSON `EnclosureIntersection` · `(enclosure | nan | real | signed_infinity, (enclosure | nan | real | signed_infinity)*) -> enclosure | nan`
+
+- argument 1 — An enclosure; a real number is the point enclosure `[x, x]`. Sample: `enclosure(0, 2)`.
+- arguments 2, … — More enclosures or real numbers. Sample: `enclosure(1, 3)`.
+
+The enclosure of the points common to every operand. Two operands that touch at one point give the point enclosure; operands with no common point give the indeterminate value `NaN`, since there is no empty enclosure.
+
+```epsil
+enclosureIntersection(enclosure(0, 2), enclosure(1, 3))
+// ➔ Enclosure(1, 2)
+```
+
+```epsil
+enclosureIntersection(enclosure(0, 1), enclosure(1, 2))
+// ➔ Enclosure(1, 1)
+```
+
+```epsil
+enclosureIntersection(enclosure(0, 1), enclosure(2, 3))
+// ➔ NaN
+```
+
+### enclosureLower
+
+MathJSON `EnclosureLower` · `(enclosure | nan | real | signed_infinity) -> nan | real | signed_infinity`
+
+- argument 1 — The enclosure; a real number is the point enclosure `[x, x]`. A symbol with no value leaves the call unevaluated. Sample: `enclosure(1/3, 2)`.
+
+The lower endpoint of an enclosure, as it is stored: exact when the endpoint is exact. Under `N`, the endpoint of the enclosure rounded outward, as `N(enclosure(...))` gives it.
+
+```epsil
+enclosureLower(enclosure(2, 1))
+// ➔ 1
+```
+
+```epsil
+enclosureLower(enclosure(-oo, 3))
+// ➔ -oo
+```
+
+```epsil
+enclosureLower(N(enclosure(0, pi)))
+// ➔ 0
+```
+
+### enclosureMidpoint
+
+MathJSON `EnclosureMidpoint` · `(enclosure | nan | real | signed_infinity) -> nan | real`
+
+- argument 1 — The enclosure; a real number is the point enclosure `[x, x]`. A symbol with no value leaves the call unevaluated. Sample: `enclosure(1/3, 2)`.
+
+The midpoint `(lo + hi) / 2` of an enclosure: exact when the endpoints are exact. When an endpoint is a float, the double nearest to the midpoint, or the lower endpoint when that double is not known to be inside the enclosure. The midpoint of an unbounded enclosure is a point inside it, as in IEEE 1788: `0` for `enclosure(-oo, +oo)`, the largest double for `enclosure(a, +oo)`, and its negative for `enclosure(-oo, b)`.
+
+```epsil
+enclosureMidpoint(enclosure(1, 2))
+// ➔ 3/2
+```
+
+```epsil
+enclosureMidpoint(enclosure(0, pi))
+// ➔ 1/2 * pi
+```
+
+```epsil
+enclosureMidpoint(enclosure(-oo, +oo))
+// ➔ 0
+```
+
+### enclosureUpper
+
+MathJSON `EnclosureUpper` · `(enclosure | nan | real | signed_infinity) -> nan | real | signed_infinity`
+
+- argument 1 — The enclosure; a real number is the point enclosure `[x, x]`. A symbol with no value leaves the call unevaluated. Sample: `enclosure(1/3, 2)`.
+
+The upper endpoint of an enclosure, as it is stored: exact when the endpoint is exact. Under `N`, the endpoint of the enclosure rounded outward, as `N(enclosure(...))` gives it.
+
+```epsil
+enclosureUpper(enclosure(1/3, 2))
+// ➔ 2
+```
+
+```epsil
+enclosureUpper(pi)
+// ➔ pi
+```
+
+```epsil
+enclosureUpper(N(enclosure(0, pi)))
+// ➔ 3.1415926535897936
+```
+
+### enclosureWidth
+
+MathJSON `EnclosureWidth` · `(enclosure | nan | real | signed_infinity) -> +oo | nan | real<0..>`
+
+- argument 1 — The enclosure; a real number is the point enclosure `[x, x]`. A symbol with no value leaves the call unevaluated. Sample: `enclosure(1/3, 2)`.
+
+The width `hi - lo` of an enclosure: exact when the endpoints are exact. When an endpoint is a float, the width is rounded upward, so that it is an upper bound of the width. The width of an unbounded enclosure, or of one whose width exceeds the largest double, is `+oo`.
+
+```epsil
+enclosureWidth(enclosure(1/3, 2))
+// ➔ 5/3
+```
+
+```epsil
+enclosureWidth(3)
+// ➔ 0
+```
+
+```epsil
+enclosureWidth(N(enclosure(1/10)))
+// ➔ 1.3877787807814457e-17
 ```
 
 ### eulerGamma

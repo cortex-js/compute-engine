@@ -1,0 +1,687 @@
+// Analysis Notebook
+//
+// The calculations of a notebook for a course in real analysis and series,
+// written the way a mathematician writes them: the formulas in LaTeX
+// islands, the bookkeeping in Epsil. Six chapters: finite sums and products
+// in closed form, infinite series and the acceleration of their partial
+// sums (Aitken, Richardson, the Euler transform), convergence tests done by
+// computation (ratio, root, integral), limits and asymptotics (Stirling's
+// formula, the Euler-Mascheroni constant), Taylor and Laurent series
+// (products, composition, reversion, radius of convergence, the error of a
+// Taylor polynomial), and generating functions (Fibonacci, Catalan through
+// its equation, partitions through a product) compared with recurrences.
+//
+// Inspiration: Knopp, "Theory and Application of Infinite Series"; Graham,
+// Knuth and Patashnik, "Concrete Mathematics" (chapters 2, 7 and 9); Bender
+// and Orszag, chapter 8 (summation of series). Expected values come from a
+// reference script with sympy (`summation`, `product`, `limit`, `series`)
+// and mpmath at 30 digits, or from the exact identity named next to the
+// check.
+
+let passed = 0
+let failures = []
+
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// A sample point for symbolic identities, away from every pole used below.
+function at(expr) {
+  N(replaceAll(evaluate(expr), [Rule(x, 0.37), Rule(n, 7.3), Rule(r, 0.61)]))
+}
+
+// A symbolic identity: the difference simplifies to 0, or it vanishes at the
+// sample point.
+function checkSym(name: string, actual, expected) scope console {
+  let structural = isTrue(simplify(actual - expected) == 0)
+  let numeric = isTrue(abs(at(actual) - at(expected)) <= 1e-9)
+  if structural or numeric {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The notebook's own tools
+// ---------------------------------------------------------------------------
+
+// A formula in the bound `n`, written as a sum or a product, is tabulated at
+// the given bounds. `hold` gives the function the formula as written, so it
+// can see that it is a `Sum` or a `Product` before any value is computed;
+// `evaluate(formula)` then reads the formula and the rule puts each bound in.
+function tabulate(hold formula, bounds: list) {
+  let kind = head(formula)
+  if kind == Sum or kind == Product {
+    map(b => replaceAll(evaluate(formula), Rule(n, b)), bounds)
+  } else {
+    []
+  }
+}
+
+// The values of a closed form at the same bounds. `replaceAll` matches a bare
+// parameter as a name; `evaluate` gives it the formula that the parameter holds.
+function closedAt(closed, bounds: list) {
+  map(b => replaceAll(evaluate(closed), Rule(n, b)), bounds)
+}
+
+// A line of the notebook: the kind of the formula, as written, and its value.
+// workaround (CE-3872): the natural line is `"{Latex(formula)} = {formula}"`,
+// the formula as written next to its value, but `Latex(formula)` serializes
+// the value (`\frac{256}{175}`), not the held formula. Only `head` sees it.
+hold function entry(formula) { "{head(formula)}: {formula}" }
+
+// ---------------------------------------------------------------------------
+// 1. Finite sums in closed form
+// ---------------------------------------------------------------------------
+
+let small = [1, 2, 3, 4, 5, 10]
+
+// Gauss: the arithmetic sum, closed by `simplify` and tabulated.
+// sympy: summation(k, (k, 1, n)) = n(n + 1)/2
+checkSym("gauss closed form", simplify($\sum_{k=1}^{n} k$), $\frac{n(n+1)}{2}$)
+check(
+  "gauss table",
+  tabulate($\sum_{k=1}^{n} k$, small),
+  closedAt(n * (n + 1) / 2, small),
+)
+// The odd numbers add up to a square. sympy: n^2
+checkSym("odd numbers", simplify(sum(2k - 1, (k, 1, n))), n^2)
+
+// Sums of powers. sympy: n(n+1)(2n+1)/6, n^2(n+1)^2/4 (Nicomachus)
+checkSym("squares", simplify($\sum_{k=1}^{n} k^2$), $\frac{n(n+1)(2n+1)}{6}$)
+checkSym(
+  "cubes are a square",
+  simplify($\sum_{k=1}^{n} k^3$),
+  $\left(\frac{n(n+1)}{2}\right)^2$,
+)
+checkSym(
+  "k(k+1)",
+  simplify(sum(k * (k + 1), (k, 1, n))),
+  n * (n + 1) * (n + 2) / 3,
+)
+
+// Fourth powers: `simplify` keeps the sum, so the table checks Faulhaber's
+// formula. sympy: n(n+1)(2n+1)(3n^2+3n-1)/30 = 1, 17, 98, 354, 979, 25333
+let faulhaber4 = $\frac{n(n+1)(2n+1)(3n^2+3n-1)}{30}$
+check(
+  "fourth powers table",
+  tabulate(sum(k^4, (k, 1, n)), small),
+  closedAt(faulhaber4, small),
+)
+check("fourth powers values", closedAt(faulhaber4, small), [
+  1, 17, 98, 354, 979, 25333,
+])
+
+// An arithmetico-geometric sum. sympy: 2(2^n n - 2^n + 1) = 2, 10, 34, 98, 258
+check(
+  "k 2^k",
+  tabulate($\sum_{k=1}^{n} k\,2^k$, [1, 2, 3, 4, 5]),
+  closedAt((n - 1) * 2^(n + 1) + 2, [1, 2, 3, 4, 5]),
+)
+
+// The geometric sum with a symbolic ratio. sympy: (r^n - 1)/(r - 1)
+checkSym("geometric", simplify($\sum_{k=0}^{n-1} r^k$), $\frac{1-r^n}{1-r}$)
+
+// Telescoping sums: 1/(k(k+1)) = 1/k - 1/(k+1). sympy: n/(n+1), n/(2n+1)
+checkSym(
+  "telescoping",
+  simplify($\sum_{k=1}^{n} \frac{1}{k(k+1)}$),
+  $\frac{n}{n+1}$,
+)
+check(
+  "telescoping odd",
+  tabulate($\sum_{k=1}^{n} \frac{1}{(2k-1)(2k+1)}$, small),
+  closedAt(n / (2n + 1), small),
+)
+
+// The binomial theorem at x = 1: the row sums of Pascal's triangle.
+check(
+  "binomial row sums",
+  tabulate(sum(choose(n, k), (k, 0, n)), small),
+  closedAt(2^n, small),
+)
+
+// An island reads the variables of the program: a bound named `m` and one
+// with a long name, written `\mathrm{...}` so that it stays one symbol.
+let m = 20
+let bound = 12
+// Nicomachus at 20: (20 * 21 / 2)^2
+check("island with bound m", $\sum_{k=1}^{m} k^3$, (m * (m + 1) / 2)^2)
+check("island with a long name", $\sum_{k=1}^{\mathrm{bound}} (2k-1)$, bound^2)
+
+// Products. sympy: prod(1 - 1/k^2, k=2..n) = (n+1)/(2n), prod(1 + 1/k) = n + 1
+checkSym(
+  "telescoping product",
+  $\prod_{k=2}^{n} \left(1-\frac{1}{k^2}\right)$,
+  $\frac{n+1}{2n}$,
+)
+checkSym("product 1 + 1/k", product(1 + 1 / k, (k, 1, n)), n + 1)
+check("factorial as a product", simplify($\prod_{k=1}^{n} k$), n!)
+
+// Wallis' partial products have a closed form with factorials.
+// sympy: 4/3, 64/45, 256/175, 16384/11025, 65536/43659,
+// and 68719476736/44801898141 at n = 10.
+let wallisClosed = $\frac{2^{4n}(n!)^4}{((2n)!)^2(2n+1)}$
+check(
+  "wallis partial products",
+  tabulate($\prod_{k=1}^{n} \frac{4k^2}{4k^2-1}$, small),
+  closedAt(wallisClosed, small),
+)
+check(
+  "wallis at 10",
+  replaceAll(evaluate(wallisClosed), Rule(n, 10)),
+  68719476736 / 44801898141,
+)
+// The notebook line of a product: its kind and its value.
+check(
+  "entry of a product",
+  entry($\prod_{k=1}^{3} \frac{4k^2}{4k^2-1}$),
+  "Product: 256/175",
+)
+
+// ---------------------------------------------------------------------------
+// 2. Infinite series
+// ---------------------------------------------------------------------------
+
+// Known values. sympy: pi^2/6, log(2), pi/4, e, 2, log(2)
+check("basel", $\sum_{k=1}^{\infty} \frac{1}{k^2}$, π^2 / 6)
+check("alternating harmonic", $\sum_{k=1}^{\infty} \frac{(-1)^{k+1}}{k}$, ln(2))
+check("leibniz", $\sum_{k=0}^{\infty} \frac{(-1)^k}{2k+1}$, π / 4)
+check("e as a series", $\sum_{k=0}^{\infty} \frac{1}{k!}$, e)
+check("k / 2^k", sum(k / 2^k, (k, 0, oo)), 2)
+check("ln 2 by halves", $\sum_{k=1}^{\infty} \frac{1}{k\,2^k}$, ln(2))
+check("exponential series", $\sum_{k=0}^{\infty} \frac{x^k}{k!}$, exp(x))
+// The harmonic series diverges.
+check("harmonic diverges", sum(1 / k, (k, 1, oo)), oo)
+
+// The geometric series needs |y| < 1. Without the assumption the value is
+// a conditional; with it the condition is settled.
+// workaround (CE-3824): `head(evaluate(sum(...)))` is `Evaluate`; `head` holds
+// its argument and `evaluate` is no escape there. The value goes in a `let`.
+let geometricInX = sum(x^k, (k, 0, oo))
+check("geometric, no assumption", head(geometricInX), If)
+assume(abs(y) < 1)
+check("geometric with |y| < 1", $\sum_{k=0}^{\infty} y^k$, $\frac{1}{1-y}$)
+
+// Partial sums of the Basel series and their error. The integral test gives
+// 1/(n+1) < zeta(2) - S_n < 1/n. mpmath: S_10 = 1.54976773116654069035,
+// S_100 = 1.63498390018489286508.
+function baselPartial(t: integer) { N(sum(1 / j^2, (j, 1, t))) }
+let s10 = baselPartial(10)
+let s100 = baselPartial(100)
+checkNear("basel S_10", s10, 1.54976773116654069035, 1e-15)
+checkNear("basel S_100", s100, 1.63498390018489286508, 1e-15)
+let tail10 = N(π^2 / 6) - s10
+check("integral bounds on the tail", 1 / 11 < tail10 and tail10 < 1 / 10, true)
+
+// Richardson extrapolation: the tail is 1/n - 1/(2n^2) + ..., so 2 S_2n - S_n
+// removes the 1/n term and (8 S_4n - 6 S_2n + S_n)/3 removes the next one.
+// mpmath: 1.64255875665950594293 and 1.64491332391462801901.
+let s20 = baselPartial(20)
+let s40 = baselPartial(40)
+let rich1 = 2 * s20 - s10
+let rich2 = (8 * s40 - 6 * s20 + s10) / 3
+checkNear("richardson, one step", rich1, 1.64255875665950594293, 1e-14)
+checkNear("richardson, two steps", rich2, 1.64491332391462801901, 1e-14)
+check(
+  "richardson gains",
+  abs(rich2 - π^2 / 6) < abs(rich1 - π^2 / 6) / 100,
+  true,
+)
+
+// Aitken's delta-squared process, applied to the partial sums of Leibniz's
+// series. The first accelerated value is exact: 19/24 (from 1, 2/3, 13/15).
+function aitken(s: list<number>) -> list<number> {
+  map(
+    i => s[i + 2] - (s[i + 2] - s[i + 1])^2 / (s[i + 2] - 2 * s[i + 1] + s[i]),
+    1..length(s) - 2,
+  )
+}
+let leibnizPartial = map(t => sum((-1)^j / (2j + 1), (j, 0, t)), 0..11)
+check("leibniz partial sums", leibnizPartial[1..4], [
+  1,
+  2 / 3,
+  13 / 15,
+  76 / 105,
+])
+let a1 = aitken(leibnizPartial)
+let a2 = aitken(a1)
+let a3 = aitken(a2)
+check("aitken first value", a1[1], 19 / 24)
+// mpmath: the last value of each pass, 0.78535167962412544456,
+// 0.78539771567762418462 and 0.78539815310872731698.
+checkNear("aitken once", last(a1), 0.78535167962412544456, 1e-15)
+checkNear("aitken twice", last(a2), 0.78539771567762418462, 1e-15)
+checkNear("aitken three times", last(a3), 0.78539815310872731698, 1e-15)
+check("aitken error", abs(N(last(a3)) - N(π / 4)) < 2e-8, true)
+
+// The Euler transform of 1 - 1/2 + 1/3 - ...: with a_j = 1/(j + 1), the
+// forward differences are (-1)^k/(k + 1), so the transformed series is the sum
+// of 1/((k + 1) 2^(k + 1)), which converges like a geometric series.
+function forwardDifferences(a: list<number>) -> list<number> {
+  let rows = [a]
+  for d in 1..length(a) - 1 {
+    let prev = last(rows)
+    rows = [...rows, map(i => prev[i + 1] - prev[i], 1..length(prev) - 1)]
+  }
+  map(row => first(row), rows)
+}
+let harmonicTerms = map(j => 1 / (j + 1), 0..9)
+let deltas = forwardDifferences(harmonicTerms)
+check("differences of 1/(j+1)", deltas, map(t => (-1)^t / (t + 1), 0..9))
+let eulerTerms = map(t => (-1)^t * deltas[t + 1] / 2^(t + 1), 0..9)
+// sympy: the sum of the ten terms is 44711/64512, ln 2 minus it is 8.23e-5.
+check("euler transform, ten terms", sum(eulerTerms), 44711 / 64512)
+checkNear(
+  "euler transform error",
+  ln(2) - sum(eulerTerms),
+  0.0000823244091516586236,
+  1e-15,
+)
+
+// The Wallis product, pi/2 = prod 4k^2/(4k^2 - 1). mpmath nprod: 0.63661977236758134308
+check(
+  "wallis product",
+  $\prod_{k=1}^{\infty} \left(1-\frac{1}{4k^2}\right)$,
+  2 / π,
+)
+
+// ---------------------------------------------------------------------------
+// 3. Convergence tests by computation
+// ---------------------------------------------------------------------------
+
+// Ratio test on a(n) = n^2/3^n: the ratio tends to 1/3, so the series
+// converges. sympy: 1/3
+a(t) = $\frac{t^2}{3^t}$
+check("ratio test n^2/3^n", limit(a(n + 1) / a(n), n, oo), 1 / 3)
+// Ratio test on n!/n^n: the ratio simplifies to (n/(n+1))^n. sympy: exp(-1)
+// workaround (CE-3878): `limit((n+1)! n^n / (n! (n+1)^(n+1)), n, oo)` stays
+// unevaluated; the ratio is simplified by hand first.
+check(
+  "ratio test n!/n^n",
+  $\lim_{n\to\infty} \left(\frac{n}{n+1}\right)^n$,
+  1 / e,
+)
+// Root test on (n/(2n+1))^n: the n-th root is n/(2n+1). sympy: 1/2
+check("root test", limit(n / (2n + 1), n, oo), 1 / 2)
+// The root test of 2^n/n^3: n^(3/n) tends to 1, so the root tends to 2.
+// workaround (CE-3878, CE-3880): `limit((2^n/n^3)^(1/n), n, oo)` stays
+// unevaluated and its N is NaN; the root is split as 2 / n^(3/n).
+check("root test 2^n/n^3", 2 / limit(n^(3 / n), n, oo), 2)
+
+// The integral test. sympy: integrate(1/x^2, (x, 1, oo)) = 1,
+// integrate(1/(x ln^2 x), (x, 2, oo)) = 1/ln 2
+check("integral of 1/x^2", $\int_1^{\infty} \frac{dx}{x^2}$, 1)
+check(
+  "integral of 1/(x ln^2 x)",
+  $\int_2^{\infty} \frac{dx}{x\,(\ln x)^2}$,
+  1 / ln(2),
+)
+// The harmonic series against the integral of 1/t: the integral from 1 to m
+// is ln m once m > 1 is assumed; without it the integral stays unevaluated.
+let logIntegral = integrate(1 / t, (t, 1, u))
+check("integral of 1/t, no assumption", head(logIntegral), Integrate)
+assume(u > 1)
+check("integral of 1/t with u > 1", $\int_1^{u} \frac{dt}{t}$, ln(u))
+// So ln(n + 1) < H_n < 1 + ln n. mpmath at 10, 100, 1000.
+let harmonicBoundsHold = map(
+  t => isTrue(ln(t + 1) < harmonicNumber(t) and harmonicNumber(t) < 1 + ln(t)),
+  [10, 100, 1000],
+)
+check("harmonic between two logarithms", harmonicBoundsHold, [true, true, true])
+check("H_10", harmonicNumber(10), 7381 / 2520)
+
+// The p-series test: the integral of x^(-p) from 1 is 1/(p - 1) for p > 1.
+assume(p > 1)
+// workaround (CE-3882): with `p > 1` assumed, the integral is still the
+// conditional `If(1 - p < 0, -1/(1 - p))`: `isTrue(1 - p < 0)` is false
+// while `isTrue(p > 1)` is true. The test puts values of p in.
+let pIntegral = $\int_1^{\infty} x^{-p}\,dx$
+check("p-series integral is a conditional", head(pIntegral), If)
+check(
+  "p-series integral at p = 3",
+  replaceAll(evaluate(pIntegral), Rule(p, 3)),
+  1 / 2,
+)
+check(
+  "p-series integral at p = 5/2",
+  replaceAll(evaluate(pIntegral), Rule(p, 5 / 2)),
+  2 / 3,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Limits and asymptotics
+// ---------------------------------------------------------------------------
+
+// Standard limits. sympy: 1, 1/2, e, 1, 1/2, 0, 1, 0, 3/5, 1/2, 1/2
+check("sin x / x", $\lim_{x\to 0} \frac{\sin x}{x}$, 1)
+check("1 - cos x", $\lim_{x\to 0} \frac{1-\cos x}{x^2}$, 1 / 2)
+check("compound interest", $\lim_{n\to\infty} \left(1+\frac{1}{n}\right)^n$, e)
+check("n sin(1/n)", limit(n * sin(1 / n), n, oo), 1)
+check(
+  "sqrt(n^2 + n) - n",
+  $\lim_{n\to\infty} \left(\sqrt{n^2+n}-n\right)$,
+  1 / 2,
+)
+check("log against root", limit(ln(n)^2 / sqrt(n), n, oo), 0)
+check("n-th root of n", $\lim_{n\to\infty} \sqrt[n]{n}$, 1)
+check("x ln x from above", $\lim_{x\to 0^+} x\ln x$, 0)
+check("sin 3x / sin 5x", limit(sin(3x) / sin(5x), x, 0), 3 / 5)
+check("tan - sin", limit((tan(x) - sin(x)) / x^3, x, 0), 1 / 2)
+check("exp second order", $\lim_{x\to 0} \frac{e^x-1-x}{x^2}$, 1 / 2)
+// x^x from above. calculus.md: "The limit of x^x as x approaches 0 from above
+// is 1". sympy: 1
+// workaround (CE-3876): `limit(x^x, x, 0, 1)` stays unevaluated; the limit of
+// its logarithm x ln x is taken instead.
+check("x^x from above", exp(limit(x * ln(x), x, 0, 1)), 1)
+
+// Stirling's formula and its first corrections. mpmath: the ratio
+// n!/(sqrt(2 pi n)(n/e)^n) is 1.0083653591324002459 at 10 and
+// 1.0016680340707353659 at 50; with the factor 1 + 1/(12n) + 1/(288n^2) it
+// is 0.99999732595341507118 and 0.99999997855095800398.
+function stirling(t) { $\sqrt{2\pi t}\left(\frac{t}{e}\right)^t$ }
+function stirlingCorrected(t) {
+  stirling(t) * $\left(1+\frac{1}{12t}+\frac{1}{288t^2}\right)$
+}
+checkNear("stirling at 10", N(10! / stirling(10)), 1.0083653591324002459, 1e-15)
+checkNear("stirling at 50", N(50! / stirling(50)), 1.0016680340707353659, 1e-15)
+checkNear(
+  "corrected at 10",
+  N(10! / stirlingCorrected(10)),
+  0.99999732595341507118,
+  1e-15,
+)
+checkNear(
+  "corrected at 50",
+  N(50! / stirlingCorrected(50)),
+  0.99999997855095800398,
+  1e-15,
+)
+// The relative error of the plain formula is about 1/(12n).
+check(
+  "stirling error is about 1/(12n)",
+  map(t => abs(N(t! / stirling(t)) - 1 - 1 / (12t)) < 1 / (100 * t^2), [
+    10, 20, 50,
+  ]),
+  [true, true, true],
+)
+// The same corrections from the asymptotic series of ln Gamma.
+// sympy: x ln x - x - (1/2) ln x + (1/2) ln(2 pi) + 1/(12x) - 1/(360x^3) + ...
+let lnGammaSeries = normal(series(ln(gamma(x)), x, oo, 2))
+checkSym(
+  "ln gamma at infinity",
+  lnGammaSeries,
+  $\left(x-\frac{1}{2}\right)\ln x - x + \frac{1}{2}\ln(2\pi) + \frac{1}{12x}$,
+)
+// workaround (CE-3878, CE-3880): `limit(n!/(sqrt(2 pi n)(n/e)^n), n, oo)` stays
+// unevaluated and its N is NaN; the ratio is checked at finite n above.
+
+// The Euler-Mascheroni constant from the harmonic numbers. mpmath:
+// H_n - ln n = 0.62638316097420828424 at 10, and with the correction
+// -1/(2n) + 1/(12n^2) it is 0.57721649430754161757 at 10 and
+// 0.57721566498486222610 at 100.
+let gammaRaw = N(harmonicNumber(10) - ln(10))
+checkNear("H_10 - ln 10", gammaRaw, 0.62638316097420828424, 1e-15)
+let gammaCorrected = map(
+  t => N(harmonicNumber(t) - ln(t) - $\frac{1}{2t}$ + $\frac{1}{12t^2}$),
+  [10, 100],
+)
+checkNear("corrected at 10", gammaCorrected[1], 0.57721649430754161757, 1e-15)
+checkNear("corrected at 100", gammaCorrected[2], 0.57721566498486222610, 1e-15)
+checkNear("the constant", gammaCorrected[2], $\gamma$, 1e-10)
+// workaround (CE-3878): `limit(harmonicNumber(n) - ln(n), n, oo)` stays
+// unevaluated where sympy gives EulerGamma; its numeric value is right.
+checkNear(
+  "gamma as a limit",
+  N(limit(harmonicNumber(n) - ln(n), n, oo)),
+  EulerGamma,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Taylor and Laurent series
+// ---------------------------------------------------------------------------
+
+// The series of sine against its sum formula, an island whose body is a
+// formula in `x`. sympy: x - x^3/6 + x^5/120 - x^7/5040
+checkSym(
+  "sine series",
+  normal(series(sin(x), x, 0, 7)),
+  $\sum_{k=0}^{3} \frac{(-1)^k x^{2k+1}}{(2k+1)!}$,
+)
+checkSym(
+  "cosine series",
+  normal(series(cos(x), x, 0, 6)),
+  $\sum_{k=0}^{3} \frac{(-1)^k x^{2k}}{(2k)!}$,
+)
+// The partial sum of the exponential, a function whose body is an island.
+// sympy: T_6(1) = 1957/720, T_6(1/2) = 75973/46080
+expPartial(t) = $\sum_{k=0}^{6} \frac{t^k}{k!}$
+check("exp partial sum at 1", expPartial(1), 1957 / 720)
+check("exp partial sum at 1/2", expPartial(1 / 2), 75973 / 46080)
+// The Lagrange bound of the error: |e - T_6(1)| <= e/7!. mpmath: the error
+// is 0.00022627290348967980, the bound 0.00053934163263076294.
+let expError = N(e - expPartial(1))
+checkNear("error of T_6 at 1", expError, 0.00022627290348967980, 1e-15)
+check("lagrange bound", expError <= N($\frac{e}{7!}$), true)
+// An alternating series: the error of T_5 for sin(1/2) is below the next
+// term, (1/2)^7/7!. mpmath: -1.5447291303330600454e-6
+let sinError = N(sin(1 / 2)) - N(normal(series(sin(x), x, 0, 5)) |> x -> 1 / 2)
+checkNear(
+  "error of T_5 for sin(1/2)", sinError, -0.0000015447291303330600454, 1e-15,
+)
+check("below the next term", abs(sinError) < N($\frac{(1/2)^7}{7!}$), true)
+
+// Operations on series. Product: the Cauchy product of the coefficients of
+// e^x and sin x is the series of their product.
+// sympy: x + x^2 + x^3/3 - x^5/30 - x^6/90
+let expCoeffs = map(j => 1 / j!, 0..6)
+let sinCoeffs = [0, 1, 0, -1 / 6, 0, 1 / 120, 0]
+let cauchy =
+  map(t => sum(map(j => expCoeffs[j + 1] * sinCoeffs[t - j + 1], 0..t)), 0..6)
+check("cauchy product", cauchy, [0, 1, 1, 1 / 3, 0, -1 / 30, -1 / 90])
+checkSym(
+  "series of e^x sin x",
+  normal(series(exp(x) * sin(x), x, 0, 6)),
+  sum(cauchy[j + 1] * x^j, (j, 0, 6)),
+)
+// Composition. sympy: exp(sin x) = 1 + x + x^2/2 - x^4/8 - x^5/15
+checkSym(
+  "composition",
+  normal(series(exp(sin(x)), x, 0, 5)),
+  1 + x + x^2 / 2 - x^4 / 8 - x^5 / 15,
+)
+// The double-angle identity sin x cos x = sin(2x)/2, on the series.
+// sympy: x - 2x^3/3 + 2x^5/15
+checkSym(
+  "sin x cos x",
+  normal(series(sin(x) * cos(x), x, 0, 5)),
+  normal(series(sin(2x) / 2, x, 0, 5)),
+)
+
+// Reversion: the inverse of sine by Newton's iteration on truncated series,
+// g <- g - (sin g - x)/cos g, which doubles the number of correct terms.
+// sympy: asin x = x + x^3/6 + 3x^5/40 + 5x^7/112
+function invertSine(order: integer) {
+  let g = x
+  for step in 1..3 {
+    g = normal(series(evaluate(g - (sin(g) - x) / cos(g)), x, 0, order))
+  }
+  g
+}
+let arcsinByReversion = invertSine(7)
+let arcsinSeries = $x+\frac{x^3}{6}+\frac{3x^5}{40}+\frac{5x^7}{112}$
+checkSym("reversion of sine", arcsinByReversion, arcsinSeries)
+checkSym("arcsin series", normal(series(arcsin(x), x, 0, 7)), arcsinSeries)
+// workaround (CE-3874): `atan` and `asin` are not library names (the library
+// writes `arctan` and `arcsin`), but they get no unknown-function warning, and
+// `series(atan(x), x)` gives derivatives of an unknown function.
+// sympy: atan x = x - x^3/3 + x^5/5 - x^7/7
+checkSym(
+  "arctan series",
+  normal(series(arctan(x), x, 0, 7)),
+  x - x^3 / 3 + x^5 / 5 - x^7 / 7,
+)
+
+// Laurent series. sympy: 1/sin x = 1/x + x/6 + 7x^3/360,
+// cot x = 1/x - x/3 - x^3/45; the residue of cot at 0 is 1.
+checkSym(
+  "laurent of csc",
+  normal(series(1 / sin(x), x, 0, 3)),
+  $\frac{1}{x}+\frac{x}{6}+\frac{7x^3}{360}$,
+)
+checkSym(
+  "laurent of cot",
+  normal(series(cot(x), x, 0, 3)),
+  $\frac{1}{x}-\frac{x}{3}-\frac{x^3}{45}$,
+)
+check("residue of cot", residue(cot(z), z, 0), 1)
+
+// The radius of convergence by the ratio of coefficients.
+// The series of n^2/3^n x^n has radius 3 (sympy: limit of a(n)/a(n+1)).
+check("radius of sum n^2 x^n / 3^n", limit(a(n) / a(n + 1), n, oo), 3)
+// x/(e^x - 1) = sum B_k x^k / k!, whose nearest poles are at 2 pi i: the
+// ratio of the coefficients of x^(2j) and x^(2j+2) tends to 4 pi^2.
+// sympy: 39.507959479015918958 at j = 5 and 39.478445851613726181 at j = 10.
+let bern =
+  reverse(coefficientList(normal(series(x / (exp(x) - 1), x, 0, 22)), x))
+let bernRatio = j => abs(bern[2j + 1] / bern[2j + 3])
+checkNear("bernoulli ratio at 5", bernRatio(5), 39.507959479015918958, 1e-12)
+checkNear("bernoulli ratio at 10", bernRatio(10), 39.478445851613726181, 1e-12)
+check("radius 2 pi", abs(N(bernRatio(10)) - N(4π^2)) < 1e-4, true)
+// The atanh series: ln((1+x)/(1-x)) = 2(x + x^3/3 + x^5/5 + ...), radius 1.
+checkSym(
+  "log ratio series",
+  normal(series(ln((1 + x) / (1 - x)), x, 0, 7)),
+  $2\sum_{k=0}^{3} \frac{x^{2k+1}}{2k+1}$,
+)
+
+// The binomial series. sympy: 1 + x/2 - x^2/8 + x^3/16 - 5x^4/128
+checkSym(
+  "binomial series",
+  normal(series(sqrt(1 + x), x, 0, 4)),
+  $\sum_{k=0}^{4} \binom{1/2}{k} x^k$,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Generating functions
+// ---------------------------------------------------------------------------
+
+// The coefficients of a rational generating function, lowest first.
+function coefficients(gf, count: integer) {
+  reverse(coefficientList(normal(series(gf, x, 0, count - 1)), x))
+}
+
+// Fibonacci: 1/(1 - x - x^2), compared with the recurrence. sympy: F_1..F_15
+let fibGF = coefficients($\frac{1}{1-x-x^2}$, 15)
+function fibByRecurrence(count: integer) -> list<integer> {
+  let f = [1, 1]
+  while length(f) < count { f = [...f, f[-1] + f[-2]] }
+  f
+}
+check("fibonacci by gf", fibGF, fibByRecurrence(15))
+check("fibonacci values", fibGF, [
+  1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610,
+])
+// The ratio of consecutive coefficients tends to the radius 1/phi.
+// sympy: F_20/F_21 = 0.61803398501735793897
+let fib21 = fibByRecurrence(21)
+checkNear(
+  "fibonacci ratio",
+  fib21[20] / fib21[21],
+  0.61803398501735793897,
+  1e-15,
+)
+check(
+  "radius 1/phi",
+  abs(N(fib21[20] / fib21[21]) - N($\frac{\sqrt{5}-1}{2}$)) < 1e-8,
+  true,
+)
+
+// Catalan: C = 1 + x C^2. Of the two roots, the one regular at 0 is the
+// generating function. sympy: catalan(0..11)
+let roots = solve(c == 1 + x * c^2, c)
+check("two roots", length(roots), 2)
+let catalanGF =
+  first(filter(roots, root => isTrue(limit(evaluate(root), x, 0) == 1)))
+checkSym("the regular root", catalanGF, $\frac{1-\sqrt{1-4x}}{2x}$)
+let catalanCoeffs = coefficients(catalanGF, 12)
+function catalanByRecurrence(count: integer) -> list<integer> {
+  let cs = [1]
+  while length(cs) < count {
+    let t = length(cs)
+    cs = [...cs, sum(map(i => cs[i + 1] * cs[t - i], 0..t - 1))]
+  }
+  cs
+}
+let catalanExpected = [1, 1, 2, 5, 14, 42, 132, 429, 1430, 4862, 16796, 58786]
+check("catalan by gf", catalanCoeffs, catalanExpected)
+check("catalan by recurrence", catalanByRecurrence(12), catalanExpected)
+check(
+  "catalan closed form",
+  map(t => $\frac{1}{t+1}\binom{2t}{t}$, 0..11),
+  catalanExpected,
+)
+
+// Partitions: the product of 1/(1 - x^k), against Euler's pentagonal-number
+// recurrence. sympy: partition(0..15)
+let partitionGF = coefficients($\prod_{k=1}^{15} \frac{1}{1-x^k}$, 16)
+function partitionsByPentagons(count: integer) -> list<integer> {
+  let ps = [1]
+  while length(ps) < count {
+    let t = length(ps)
+    let total = 0
+    let j = 1
+    while j * (3j - 1) / 2 <= t {
+      let sign = if j % 2 == 1 { 1 } else { -1 }
+      let g1 = j * (3j - 1) / 2
+      let g2 = j * (3j + 1) / 2
+      total = total + sign * ps[t - g1 + 1]
+      if g2 <= t { total = total + sign * ps[t - g2 + 1] }
+      j = j + 1
+    }
+    ps = [...ps, total]
+  }
+  ps
+}
+let partitionExpected =
+  [1, 1, 2, 3, 5, 7, 11, 15, 22, 30, 42, 56, 77, 101, 135, 176]
+check("partitions by gf", partitionGF, partitionExpected)
+check("partitions by pentagons", partitionsByPentagons(16), partitionExpected)
+check("partitionsP", map(t => partitionsP(t), 0..15), partitionExpected)
+
+// A linear recurrence a(n+1) = 2 a(n) + 1, a(0) = 0, has the generating
+// function x/((1 - x)(1 - 2x)): its coefficients are 2^n - 1.
+// sympy: 0, 1, 3, 7, 15, 31, 63, 127
+check(
+  "mersenne by gf",
+  coefficients($\frac{x}{(1-x)(1-2x)}$, 8),
+  map(t => 2^t - 1, 0..7),
+)
+// The derivative of a generating function: x d/dx 1/(1-2x) = sum n 2^n x^n.
+// sympy: 1/(1-2x)^2 = 1 + 4x + 12x^2 + 32x^3 + 80x^4 + ...
+check(
+  "derivative of a gf",
+  coefficients(D($\frac{1}{1-2x}$, x), 6),
+  map(t => (t + 1) * 2^(t + 1), 0..5),
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "121 passed, 0 failed"

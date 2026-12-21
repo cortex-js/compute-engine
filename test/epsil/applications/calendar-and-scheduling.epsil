@@ -1,0 +1,1121 @@
+// Calendar calculations and scheduling
+//
+// A small calendar library and its self-test: Gregorian dates and their fixed
+// day numbers (Rata Die, day 1 is Monday, January 1 of year 1), the Julian day
+// number, the day of the week and of the year, date arithmetic with days and
+// months, the Gregorian Easter and the movable feasts, ISO 8601 week dates,
+// formatting and parsing of dates as text, business days with a dictionary of
+// holidays, recurring events ("the 3rd Thursday of each month"), conflicts
+// between two schedules, and a meeting planner that finds free slots in a
+// working day with durations as quantities. The last section reads today's
+// date and time from the `#date` and `#time` pragmas and checks the
+// invariants that hold on every day.
+//
+// Inspiration: Reingold and Dershowitz, "Calendrical Calculations" (the fixed
+// day number, `kday-on-or-before`, `nth-kday`, the Gregorian Easter and the
+// ISO calendar are their algorithms, chapters 2, 5 and 8). Expected values
+// come from a separate Python script: `datetime.date.toordinal`,
+// `isocalendar`, `isoweekday`, `fromisocalendar`, `calendar.monthrange`,
+// `calendar.isleap` and `dateutil.easter.easter`. Dates before year 1, which
+// Python cannot represent, come from the same functions shifted by 400 years
+// (146097 days, an exact period of the Gregorian calendar).
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Gregorian dates and fixed day numbers
+// ---------------------------------------------------------------------------
+
+type alias Date = record{y: integer, m: integer, d: integer}
+
+function date(y: integer, m: integer, d: integer) -> Date { {y, m, d} }
+
+isLeap(y: integer) = y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+
+function daysInMonth(y: integer, m: integer) -> integer {
+  if m == 2 {
+    if isLeap(y) { 29 } else { 28 }
+  } else if m in [4, 6, 9, 11] {
+    30
+  } else {
+    31
+  }
+}
+
+// R&D (2.17): the number of days from the fixed epoch, R.D. 1 = 0001-01-01.
+// Every division is a floor division, so the formula holds for years before
+// year 1 too.
+function fixedFromGregorian(dt: Date) -> integer {
+  let y = dt.y - 1
+  let correction = if dt.m <= 2 { 0 } else if isLeap(dt.y) { -1 } else { -2 }
+  365 * y
+    + floor(y / 4)
+    - floor(y / 100)
+    + floor(y / 400)
+    + floor((367 * dt.m - 362) / 12)
+    + correction
+    + dt.d
+}
+
+// R&D (2.21): count the 400-, 100-, 4- and 1-year cycles before the day.
+function gregorianYearFromFixed(rd: integer) -> integer {
+  let d0 = rd - 1
+  let n400 = floor(d0 / 146097)
+  let d1 = d0 % 146097
+  let n100 = floor(d1 / 36524)
+  let d2 = d1 % 36524
+  let n4 = floor(d2 / 1461)
+  let d3 = d2 % 1461
+  let n1 = floor(d3 / 365)
+  let year = 400 * n400 + 100 * n100 + 4 * n4 + n1
+  if n100 == 4 or n1 == 4 { year } else { year + 1 }
+}
+
+// R&D (2.23)
+function gregorianFromFixed(rd: integer) -> Date {
+  let y = gregorianYearFromFixed(rd)
+  let priorDays = rd - fixedFromGregorian(date(y, 1, 1))
+  let correction = if rd < fixedFromGregorian(date(y, 3, 1)) {
+    0
+  } else if isLeap(y) {
+    1
+  } else {
+    2
+  }
+  let m = floor((12 * (priorDays + correction) + 373) / 367)
+  date(y, m, rd - fixedFromGregorian(date(y, m, 1)) + 1)
+}
+
+// The Julian day number of the day that starts at the noon of `rd`, and the
+// days since the Unix epoch, 1970-01-01.
+julianDayNumber(rd: integer) = rd + 1721425
+fixedFromJulianDayNumber(jdn: integer) = jdn - 1721425
+unixDay(rd: integer) = rd - 719163
+
+// ISO day of the week: 1 is Monday, 7 is Sunday. R.D. 1 is a Monday.
+isoWeekday(rd: integer) = (rd - 1) % 7 + 1
+
+dayOfYear(dt: Date) =
+  fixedFromGregorian(dt) - fixedFromGregorian(date(dt.y, 1, 1)) + 1
+
+daysBetween(a: Date, b: Date) = fixedFromGregorian(b) - fixedFromGregorian(a)
+
+addDays(dt: Date, n: integer) = gregorianFromFixed(fixedFromGregorian(dt) + n)
+
+// Adding months keeps the day of the month, cut to the length of the target
+// month: 2024-01-31 plus one month is 2024-02-29.
+function addMonths(dt: Date, n: integer) -> Date {
+  let k = dt.y * 12 + (dt.m - 1) + n
+  let y = floor(k / 12)
+  let m = k % 12 + 1
+  date(y, m, min(dt.d, daysInMonth(y, m)))
+}
+
+// Python `calendar.isleap`
+check(
+  "leap years",
+  [y for y in [1900, 2000, 2024, 2025, 2100, 2400, 0, -4, -100] if isLeap(y)],
+  [2000, 2024, 2400, 0, -4],
+)
+// `calendar.monthrange(y, m)[1]`
+check(
+  "days in Feb",
+  [
+    daysInMonth(2026, 2),
+    daysInMonth(2024, 2),
+    daysInMonth(1900, 2),
+    daysInMonth(2026, 12),
+  ],
+  [28, 29, 28, 31],
+)
+check("days in a year", sum([daysInMonth(2026, m) for m in 1..12]), 365)
+
+// `date(y, m, d).toordinal()`; before year 1, `toordinal` of the date 400k
+// years later minus 146097k.
+const fixedTable = [
+  (date(2026, 12, 20), 739970),
+  (date(1, 1, 1), 1),
+  (date(2000, 2, 29), 730179),
+  (date(1970, 1, 1), 719163),
+  (date(1582, 10, 15), 577736),
+  (date(0, 1, 1), -365),
+  (date(-1, 12, 31), -366),
+  (date(-44, 3, 15), -16362),
+  (date(-4713, 11, 24), -1721425),
+  (date(2100, 3, 1), 766704),
+]
+check(
+  "fixed day numbers",
+  [fixedFromGregorian(dt) for (dt, _) in fixedTable],
+  [n for (_, n) in fixedTable],
+)
+check(
+  "back to the dates",
+  [gregorianFromFixed(n) for (_, n) in fixedTable],
+  [dt for (dt, _) in fixedTable],
+)
+// `date.fromordinal`, shifted by 400-year cycles for day numbers below 1
+check(
+  "from fixed, negative days",
+  [
+    gregorianFromFixed(0),
+    gregorianFromFixed(-1),
+    gregorianFromFixed(-16101),
+    gregorianFromFixed(-1721424),
+  ],
+  [date(0, 12, 31), date(0, 12, 30), date(-44, 12, 1), date(-4713, 11, 25)],
+)
+// A round trip over a whole 400-year cycle, sampled every 1009 days, across
+// the epoch: an identity.
+let roundTripBad = [
+  n
+  for n in Range(-73000, 73000, 1009)
+  if not isTrue(fixedFromGregorian(gregorianFromFixed(n)) == n)
+]
+check("round trip over a cycle", roundTripBad, [])
+// The Julian day number of 2000-01-01 is 2451545 (the J2000 epoch at noon),
+// and JDN 0 is -4713-11-24 in the proleptic Gregorian calendar.
+check(
+  "JDN of J2000",
+  julianDayNumber(fixedFromGregorian(date(2000, 1, 1))),
+  2451545,
+)
+check(
+  "JDN 0",
+  gregorianFromFixed(fixedFromJulianDayNumber(0)),
+  date(-4713, 11, 24),
+)
+check("JDN of today's reference", julianDayNumber(739970), 2461395)
+check("Unix epoch", unixDay(fixedFromGregorian(date(1970, 1, 1))), 0)
+check("Unix day of 2026-12-20", unixDay(739970), 20807)
+
+// `date.isoweekday()` and `timetuple().tm_yday`
+check(
+  "weekdays",
+  [
+    isoWeekday(fixedFromGregorian(dt))
+    for dt in [
+      date(2026, 12, 20),
+      date(2024, 2, 29),
+      date(2000, 1, 1),
+      date(1969, 7, 20),
+      date(2026, 1, 1),
+    ]
+  ],
+  [7, 4, 6, 7, 4],
+)
+check(
+  "weekday before the epoch",
+  isoWeekday(fixedFromGregorian(date(-44, 3, 15))),
+  (-16362 - 1) % 7 + 1,
+)
+check(
+  "days of the year",
+  [
+    dayOfYear(date(2026, 12, 20)),
+    dayOfYear(date(2024, 2, 29)),
+    dayOfYear(date(2024, 12, 31)),
+  ],
+  [354, 60, 366],
+)
+// `(date(2026, 12, 20) - date(1969, 7, 20)).days` and `date + timedelta`
+check(
+  "days since Apollo 11",
+  daysBetween(date(1969, 7, 20), date(2026, 12, 20)),
+  20972,
+)
+check("1000 days later", addDays(date(2026, 12, 20), 1000), date(2029, 9, 15))
+check(
+  "10000 days earlier",
+  addDays(date(2026, 12, 20), -10000),
+  date(1999, 8, 4),
+)
+check(
+  "add months",
+  [
+    addMonths(date(2024, 1, 31), 1),
+    addMonths(date(2026, 12, 20), 2),
+    addMonths(date(2026, 3, 31), -13),
+    addMonths(date(1, 1, 15), -1),
+  ],
+  [date(2024, 2, 29), date(2027, 2, 20), date(2025, 2, 28), date(0, 12, 15)],
+)
+
+// ---------------------------------------------------------------------------
+// 2. Days of the week in a month: R&D kday-on-or-before and nth-kday
+// ---------------------------------------------------------------------------
+
+// The fixed day of the weekday `k` (ISO, 1..7) on or before `rd`.
+kdayOnOrBefore(k: integer, rd: integer) = rd - (rd - k) % 7
+
+// The `n`-th weekday `k` of month `m`, counted from the end when `n < 0`.
+function nthKday(n: integer, k: integer, y: integer, m: integer) -> integer {
+  if n > 0 {
+    7 * n + kdayOnOrBefore(k, fixedFromGregorian(date(y, m, 1)) - 1)
+  } else {
+    let last = fixedFromGregorian(date(y, m, daysInMonth(y, m)))
+    7 * (n + 1) + kdayOnOrBefore(k, last)
+  }
+}
+
+const Monday = 1
+const Thursday = 4
+const Friday = 5
+const Saturday = 6
+const Sunday = 7
+
+check(
+  "Thursdays of December 2026",
+  [
+    d
+    for d in 1..31
+    if isoWeekday(fixedFromGregorian(date(2026, 12, d))) == Thursday
+  ],
+  [3, 10, 17, 24, 31],
+)
+// The third Thursday of each month of 2026 (Python, by stepping days)
+check(
+  "3rd Thursdays",
+  [gregorianFromFixed(nthKday(3, Thursday, 2026, m)).d for m in 1..12],
+  [15, 19, 19, 16, 21, 18, 16, 20, 17, 15, 19, 17],
+)
+check(
+  "last Monday of May",
+  gregorianFromFixed(nthKday(-1, Monday, 2026, 5)),
+  date(2026, 5, 25),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Easter and the movable feasts
+// ---------------------------------------------------------------------------
+
+// R&D (8.3): the Gregorian Easter, the first Sunday after the paschal moon.
+function easter(y: integer) -> integer {
+  let century = floor(y / 100) + 1
+  let shiftedEpact = (
+    14 + 11 * (y % 19) - floor(3 * century / 4) + floor((5 + 8 * century) / 25)
+  )
+    % 30
+  let adjustedEpact = if shiftedEpact == 0
+      or (shiftedEpact == 1 and 10 < y % 19) {
+    shiftedEpact + 1
+  } else {
+    shiftedEpact
+  }
+  let paschalMoon = fixedFromGregorian(date(y, 4, 19)) - adjustedEpact
+  kdayOnOrBefore(Sunday, paschalMoon + 7)
+}
+
+// The "anonymous Gregorian algorithm" (Meeus, "Astronomical Algorithms",
+// ch. 8), an independent computation with integer quotients.
+function easterMeeus(y: integer) -> Date {
+  let a = y % 19
+  let b = floor(y / 100)
+  let c = y % 100
+  let d = floor(b / 4)
+  let e = b % 4
+  let f = floor((b + 8) / 25)
+  let g = floor((b - f + 1) / 3)
+  let h = (19 * a + b - d - g + 15) % 30
+  let i = floor(c / 4)
+  let k = c % 4
+  let l = (32 + 2 * e + 2 * i - h - k) % 7
+  let m = floor((a + 11 * h + 22 * l) / 451)
+  let month = floor((h + l - 7 * m + 114) / 31)
+  let day = (h + l - 7 * m + 114) % 31 + 1
+  date(y, month, day)
+}
+
+// Days after Easter of the feasts that depend on it
+const movableFeasts: dictionary<integer> = {
+  "Ash Wednesday": -46,
+  "Good Friday": -2,
+  "Easter Sunday": 0,
+  "Ascension": 39,
+  "Pentecost": 49,
+  "Corpus Christi": 60,
+}
+
+function feastsOf(y: integer) {
+  let e = easter(y)
+  {name: gregorianFromFixed(e + offset) for (name, offset) in movableFeasts}
+}
+
+// `dateutil.easter.easter(y)`; 1818 and 2285 are the earliest possible Easter
+// (March 22), 2038 the latest (April 25) in the published tables.
+const easterTable: dictionary<string> = {
+  "1600": "1600-04-02",
+  "1700": "1700-04-11",
+  "1818": "1818-03-22",
+  "1961": "1961-04-02",
+  "2000": "2000-04-23",
+  "2024": "2024-03-31",
+  "2025": "2025-04-20",
+  "2026": "2026-04-05",
+  "2027": "2027-03-28",
+  "2038": "2038-04-25",
+  "2285": "2285-03-22",
+}
+
+// ---------------------------------------------------------------------------
+// 4. Dates as text
+// ---------------------------------------------------------------------------
+
+const monthNames = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+  "Dec",
+]
+const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+pad2(n: integer) = padStart("{n}", 2, "0")
+
+// ISO 8601 with a 4-digit year; a year before 1 has a sign (ISO 8601
+// expanded representation, as `-0044-03-15`).
+// workaround (CE-3864): the natural code is `integerString(y, 10, 4)`, but with
+// a length it drops the sign: `integerString(-44, 10, 4)` is `"0044"`.
+function formatYear(y: integer) -> string {
+  if y < 0 { "-{integerString(-y, 10, 4)}" } else { integerString(y, 10, 4) }
+}
+
+formatIso(dt: Date) = "{formatYear(dt.y)}-{pad2(dt.m)}-{pad2(dt.d)}"
+
+function formatLong(dt: Date) -> string {
+  let wd = dayNames[isoWeekday(fixedFromGregorian(dt))]
+  "{wd} {dt.d} {monthNames[dt.m]} {dt.y}"
+}
+
+// Parse `YYYY-MM-DD` (with an optional leading minus on the year). The
+// result is an error value when the text is not a valid date.
+function parseIso(text: string) {
+  let negative = startsWith(text, "-")
+  let body = if negative { slice(text, 2, length(text)) } else { text }
+  let parts = stringSplit(body, "-")
+  if length(parts) != 3 {
+    RuntimeError("not-a-date")
+  } else {
+    let y = numberFrom(parts[1])
+    let m = numberFrom(parts[2])
+    let d = numberFrom(parts[3])
+    if isError(y) or isError(m) or isError(d) {
+      RuntimeError("not-a-date")
+    } else {
+      let year = if negative { -y } else { y }
+      if m < 1 or m > 12 or d < 1 or d > daysInMonth(year, m) {
+        RuntimeError("not-a-date")
+      } else {
+        date(year, m, d)
+      }
+    }
+  }
+}
+
+// Parse `Sun 20 Dec 2026`; the day name must agree with the date.
+function parseLong(text: string) {
+  let parts = stringSplit(text)
+  let m = indexOf(monthNames, parts[3])
+  let d = numberFrom(parts[2])
+  let y = numberFrom(parts[4])
+  if length(parts) != 4 or isMissing(m) or isError(d) or isError(y) {
+    RuntimeError("not-a-date")
+  } else {
+    let dt = date(y, m, d)
+    if dayNames[isoWeekday(fixedFromGregorian(dt))] != parts[1] {
+      RuntimeError("wrong-weekday")
+    } else {
+      dt
+    }
+  }
+}
+
+check(
+  "format ISO",
+  [
+    formatIso(date(2026, 12, 20)),
+    formatIso(date(987, 6, 5)),
+    formatIso(date(-44, 3, 15)),
+  ],
+  ["2026-12-20", "0987-06-05", "-0044-03-15"],
+)
+// `date(2026, 12, 20).strftime("%a %-d %b %Y")`
+check("format long", formatLong(date(2026, 12, 20)), "Sun 20 Dec 2026")
+check("format long, leap day", formatLong(date(2024, 2, 29)), "Thu 29 Feb 2024")
+check(
+  "parse ISO",
+  [parseIso("2026-12-20"), parseIso("0987-06-05"), parseIso("-0044-03-15")],
+  [date(2026, 12, 20), date(987, 6, 5), date(-44, 3, 15)],
+)
+check(
+  "parse ISO, invalid",
+  [
+    isError(parseIso("2026-02-29")),
+    isError(parseIso("2026-13-01")),
+    isError(parseIso("2026/12/20")),
+    isError(parseIso("20xx-01-01")),
+  ],
+  [true, true, true, true],
+)
+check("parse long", parseLong("Sun 20 Dec 2026"), date(2026, 12, 20))
+check("parse long, wrong weekday", isError(parseLong("Mon 20 Dec 2026")), true)
+// Round trip of the text of every fifth day of a year: an identity.
+let textBad = [
+  n
+  for n in Range(739617, 739982, 5)
+  if not isTrue(
+    fixedFromGregorian(parseIso(formatIso(gregorianFromFixed(n)))) == n
+  )
+]
+check("text round trip over 2026", textBad, [])
+
+if let e: !error = parseIso(easterTable["2026"]) {
+  check("parse a table entry", e, date(2026, 4, 5))
+}
+
+let easterBad = []
+for (year, text) in easterTable {
+  let y = numberFrom(year)
+  let expected = parseIso(text)
+  if not isTrue(gregorianFromFixed(easter(y)) == expected)
+      or not isTrue(easterMeeus(y) == expected) {
+    easterBad = [...easterBad, year]
+  }
+}
+check("Easter table", easterBad, [])
+check(
+  "Easter range 1900..2100",
+  all([
+    fixedFromGregorian(date(y, 3, 22)) <= easter(y)
+      and easter(y) <= fixedFromGregorian(date(y, 4, 25))
+    for y in 1900..2100
+  ]),
+  true,
+)
+check(
+  "both Easter algorithms agree",
+  [
+    y
+    for y in Range(1583, 2582, 37)
+    if not isTrue(gregorianFromFixed(easter(y)) == easterMeeus(y))
+  ],
+  [],
+)
+check(
+  "Easter is a Sunday",
+  all([isoWeekday(easter(y)) == Sunday for y in 2000..2050]),
+  true,
+)
+
+// `easter(y) + timedelta(offset)` in Python
+let feasts2026 = feastsOf(2026)
+check(
+  "feasts 2026",
+  [formatIso(dt) for dt in values(feasts2026)],
+  [
+    "2026-02-18", "2026-04-03", "2026-04-05", "2026-05-14", "2026-05-24",
+    "2026-06-04",
+  ],
+)
+check("feast names", keys(feasts2026), keys(movableFeasts))
+check("Pentecost 2038", formatIso(feastsOf(2038)["Pentecost"]), "2038-06-13")
+check(
+  "Ash Wednesday 1818",
+  formatIso(feastsOf(1818)["Ash Wednesday"]),
+  "1818-02-04",
+)
+
+// ---------------------------------------------------------------------------
+// 5. ISO 8601 week dates
+// ---------------------------------------------------------------------------
+
+type alias IsoDate = record{y: integer, w: integer, d: integer}
+
+// R&D (5.1): week 1 is the week with the year's first Thursday, the week
+// that holds January 4; the Sunday before December 28 of the previous year
+// ends week 0.
+fixedFromIso(y: integer, w: integer, d: integer) = 7 * w
+  + kdayOnOrBefore(Sunday, fixedFromGregorian(date(y - 1, 12, 28)) - 1)
+  + d
+
+// R&D (5.2)
+function isoFromFixed(rd: integer) -> IsoDate {
+  let approx = gregorianYearFromFixed(rd - 3)
+  let y = if rd >= fixedFromIso(approx + 1, 1, 1) { approx + 1 } else { approx }
+  {y, w: floor((rd - fixedFromIso(y, 1, 1)) / 7) + 1, d: isoWeekday(rd)}
+}
+
+formatIsoWeek(i: IsoDate) = "{i.y}-W{pad2(i.w)}-{i.d}"
+
+weeksInYear(y: integer) = isoFromFixed(fixedFromGregorian(date(y, 12, 28))).w
+
+// `date(y, m, d).isocalendar()`
+const isoTable = [
+  (date(2026, 12, 20), "2026-W51-7"),
+  (date(2027, 1, 1), "2026-W53-5"),
+  (date(2026, 12, 31), "2026-W53-4"),
+  (date(2021, 1, 3), "2020-W53-7"),
+  (date(2008, 12, 29), "2009-W01-1"),
+  (date(2010, 1, 3), "2009-W53-7"),
+  (date(2000, 1, 1), "1999-W52-6"),
+]
+check(
+  "ISO week dates",
+  [formatIsoWeek(isoFromFixed(fixedFromGregorian(dt))) for (dt, _) in isoTable],
+  [s for (_, s) in isoTable],
+)
+// `date.fromisocalendar`
+check(
+  "from ISO week dates",
+  [
+    formatIso(gregorianFromFixed(fixedFromIso(2026, 53, 7))),
+    formatIso(gregorianFromFixed(fixedFromIso(2020, 53, 5))),
+    formatIso(gregorianFromFixed(fixedFromIso(2009, 1, 1))),
+    formatIso(gregorianFromFixed(fixedFromIso(2026, 1, 1))),
+  ],
+  ["2027-01-03", "2021-01-01", "2008-12-29", "2025-12-29"],
+)
+// `date(y, 12, 28).isocalendar()[1]` for 2015..2029
+check(
+  "long ISO years",
+  [y for y in 2015..2029 if weeksInYear(y) == 53],
+  [2015, 2020, 2026],
+)
+function isoRoundTrip(rd: integer) -> integer {
+  let i = isoFromFixed(rd)
+  fixedFromIso(i.y, i.w, i.d)
+}
+let isoBad =
+  [n for n in Range(-3000, 3000, 101) if not isTrue(isoRoundTrip(n) == n)]
+check("ISO round trip across the epoch", isoBad, [])
+
+// ---------------------------------------------------------------------------
+// 6. Business days and holidays
+// ---------------------------------------------------------------------------
+
+// The US federal holidays of 2026 as a company calendar would list them:
+// the name of the holiday to the observed date. A holiday that falls on a
+// Saturday is observed on the Friday before, on a Sunday the Monday after.
+const holidays: dictionary<string> = {
+  "New Year's Day": "2026-01-01",
+  "Martin Luther King Jr. Day": "2026-01-19",
+  "Presidents' Day": "2026-02-16",
+  "Memorial Day": "2026-05-25",
+  "Juneteenth": "2026-06-19",
+  "Independence Day": "2026-07-03",
+  "Labor Day": "2026-09-07",
+  "Columbus Day": "2026-10-12",
+  "Veterans Day": "2026-11-11",
+  "Thanksgiving": "2026-11-26",
+  "Christmas Day": "2026-12-25",
+  "New Year's Day 2027": "2027-01-01",
+}
+
+// The other direction: the date text to the name of the holiday.
+const holidayOn = {text: name for (name, text) in holidays}
+
+function observed(dt: Date) -> Date {
+  let wd = isoWeekday(fixedFromGregorian(dt))
+  if wd == Saturday {
+    addDays(dt, -1)
+  } else if wd == Sunday {
+    addDays(dt, 1)
+  } else {
+    dt
+  }
+}
+
+// The rules of 5 U.S.C. 6103, for a year: fixed dates are observed, the
+// others are the n-th Monday or Thursday of their month.
+function federalHolidays(y: integer) {
+  function nth(n, k, m) { gregorianFromFixed(nthKday(n, k, y, m)) }
+  {
+    "New Year's Day": observed(date(y, 1, 1)),
+    "Martin Luther King Jr. Day": nth(3, Monday, 1),
+    "Presidents' Day": nth(3, Monday, 2),
+    "Memorial Day": nth(-1, Monday, 5),
+    "Juneteenth": observed(date(y, 6, 19)),
+    "Independence Day": observed(date(y, 7, 4)),
+    "Labor Day": nth(1, Monday, 9),
+    "Columbus Day": nth(2, Monday, 10),
+    "Veterans Day": observed(date(y, 11, 11)),
+    "Thanksgiving": nth(4, Thursday, 11),
+    "Christmas Day": observed(date(y, 12, 25)),
+  }
+}
+
+function isBusinessDay(rd: integer) -> boolean {
+  isoWeekday(rd) <= Friday
+    and not contains(keys(holidayOn), formatIso(gregorianFromFixed(rd)))
+}
+
+function nextBusinessDay(dt: Date) -> Date {
+  let rd = fixedFromGregorian(dt) + 1
+  while not isBusinessDay(rd) { rd += 1 }
+  gregorianFromFixed(rd)
+}
+
+function previousBusinessDay(dt: Date) -> Date {
+  let rd = fixedFromGregorian(dt) - 1
+  while not isBusinessDay(rd) { rd -= 1 }
+  gregorianFromFixed(rd)
+}
+
+// The business days in [a, b): `b` is not counted.
+businessDaysBetween(a: Date, b: Date) =
+  countIf(fixedFromGregorian(a)..(fixedFromGregorian(b) - 1), isBusinessDay)
+
+function addBusinessDays(dt: Date, n: integer) -> Date {
+  let result = dt
+  for _ in 1..n { result = nextBusinessDay(result) }
+  result
+}
+
+// The computed calendar is the listed one (Python, the same rules).
+let computed2026 = federalHolidays(2026)
+let ruleBad = []
+for (name, dt) in computed2026 {
+  if let text: !missing = holidays[name] {
+    if formatIso(dt) != text { ruleBad = [...ruleBad, name] }
+  } else {
+    ruleBad = [...ruleBad, "{name} is not listed"]
+  }
+}
+check("holiday rules", ruleBad, [])
+check(
+  "holiday count",
+  [length(keys(holidays)), length(keys(holidayOn))],
+  [12, 12],
+)
+check("holidays by date", holidayOn["2026-11-26"], "Thanksgiving")
+check(
+  "observed Independence Day",
+  formatLong(computed2026["Independence Day"]),
+  "Fri 3 Jul 2026",
+)
+
+function holidayName(dt: Date) -> string {
+  if let name: !missing = holidayOn[formatIso(dt)] { name } else { "none" }
+}
+check(
+  "holiday lookups",
+  [
+    holidayName(date(2026, 12, 25)),
+    holidayName(date(2026, 12, 24)),
+    holidayName(date(2026, 7, 4)),
+  ],
+  ["Christmas Day", "none", "none"],
+)
+
+// Python: step one day at a time over the same holiday set
+check(
+  "next business day",
+  [
+    formatIso(nextBusinessDay(date(2026, 7, 2))),
+    formatIso(nextBusinessDay(date(2026, 12, 24))),
+    formatIso(nextBusinessDay(date(2026, 12, 31))),
+    formatIso(nextBusinessDay(date(2026, 11, 25))),
+    formatIso(nextBusinessDay(date(2026, 1, 16))),
+  ],
+  ["2026-07-06", "2026-12-28", "2027-01-04", "2026-11-27", "2026-01-20"],
+)
+check(
+  "previous business day",
+  [
+    formatIso(previousBusinessDay(date(2026, 7, 6))),
+    formatIso(previousBusinessDay(date(2026, 1, 1))),
+  ],
+  ["2026-07-02", "2025-12-31"],
+)
+check(
+  "business days in 2026",
+  businessDaysBetween(date(2026, 1, 1), date(2027, 1, 1)),
+  250,
+)
+check(
+  "business days, first quarter",
+  businessDaysBetween(date(2026, 1, 1), date(2026, 4, 1)),
+  61,
+)
+check(
+  "business days over the holidays",
+  businessDaysBetween(date(2026, 12, 21), date(2027, 1, 8)),
+  12,
+)
+check(
+  "ten business days later",
+  formatIso(addBusinessDays(date(2026, 12, 18), 10)),
+  "2027-01-05",
+)
+check(
+  "five business days later",
+  formatIso(addBusinessDays(date(2026, 6, 30), 5)),
+  "2026-07-08",
+)
+
+// An agenda written as text, one event per line. An event that falls on a
+// holiday moves to the next business day.
+const agenda = """
+  2026-12-23 Board meeting
+  2026-12-25 Release 4.2
+  2027-01-01 Inventory count
+  2027-01-04 Kickoff
+  """
+let lines = stringSplit(agenda, "\n")
+let moved: dictionary<string> = {}
+let seen = 0
+while let [line, ...rest] = lines {
+  let words = stringSplit(line, " ")
+  let title = stringJoin(drop(words, 1), " ")
+  if let holiday: !missing = holidayOn[words[1]] {
+    moved[title] =
+      "{formatIso(nextBusinessDay(parseIso(words[1])))} ({holiday})"
+  }
+  seen += 1
+  lines = [rest]
+}
+check("agenda lines", seen, 4)
+check(
+  "moved events",
+  moved,
+  {
+    "Release 4.2": "2026-12-28 (Christmas Day)",
+    "Inventory count": "2027-01-04 (New Year's Day 2027)",
+  },
+)
+
+// The holidays met from a day on, until the first day that is not one
+function holidaysFrom(dt: Date) {
+  let names = []
+  let rd = fixedFromGregorian(dt)
+  while let name: !missing = holidayOn[formatIso(gregorianFromFixed(rd))] {
+    names = [...names, name]
+    rd += 1
+  }
+  names
+}
+check(
+  "holiday runs",
+  [holidaysFrom(date(2026, 12, 25)), holidaysFrom(date(2026, 12, 24))],
+  [["Christmas Day"], []],
+)
+
+// Payroll on the last business day of each month
+function lastBusinessDay(y: integer, m: integer) -> Date {
+  previousBusinessDay(date(y, m, daysInMonth(y, m)) |> addDays(_, 1))
+}
+check(
+  "payroll days",
+  [lastBusinessDay(2026, m).d for m in 1..12],
+  [30, 27, 31, 30, 29, 30, 31, 31, 30, 30, 30, 31],
+)
+
+// ---------------------------------------------------------------------------
+// 7. Recurring events
+// ---------------------------------------------------------------------------
+
+// A rule gives the fixed days of its occurrences in [from, to].
+function monthlyNth(n: integer, k: integer) {
+  (from: integer, to: integer) => [
+    rd
+    for y in gregorianYearFromFixed(from)..gregorianYearFromFixed(
+      to
+    ), m in 1..12, rd in [nthKday(n, k, y, m)]
+    if from <= rd and rd <= to
+  ]
+}
+
+// "The last weekday of the month": the last day, moved back over a weekend.
+function lastWeekdayIn(y: integer, m: integer) -> integer {
+  let last = fixedFromGregorian(date(y, m, daysInMonth(y, m)))
+  last - max(0, isoWeekday(last) - Friday)
+}
+function lastWeekdayOfMonth() {
+  (from: integer, to: integer) => [
+    rd
+    for y in gregorianYearFromFixed(from)..gregorianYearFromFixed(
+      to
+    ), m in 1..12, rd in [lastWeekdayIn(y, m)]
+    if from <= rd and rd <= to
+  ]
+}
+
+// "Every `n` weeks from `start`": the first occurrence on or after `from` is
+// found with a ceiling division, which also works for a `from` before `start`.
+function everyWeeks(n: integer, start: Date) {
+  let s = fixedFromGregorian(start)
+  (from: integer, to: integer) => [
+    s + 7 * n * j
+    for j in max(0, ceil((from - s) / (7 * n)))..floor((to - s) / (7 * n))
+  ]
+}
+
+const jan1 = fixedFromGregorian(date(2026, 1, 1))
+const dec31 = fixedFromGregorian(date(2026, 12, 31))
+
+let thirdThursday = monthlyNth(3, Thursday)
+check(
+  "3rd Thursdays from the rule",
+  [gregorianFromFixed(rd).d for rd in thirdThursday(jan1, dec31)],
+  [15, 19, 19, 16, 21, 18, 16, 20, 17, 15, 19, 17],
+)
+// Python: the last day of the month, stepped back over Saturday and Sunday
+check(
+  "last weekdays",
+  [gregorianFromFixed(rd).d for rd in lastWeekdayOfMonth()(jan1, dec31)],
+  [30, 27, 31, 30, 29, 30, 31, 31, 30, 30, 30, 31],
+)
+let biweekly = everyWeeks(2, date(2026, 1, 5))
+check(
+  "every 2 weeks, first quarter",
+  [
+    formatIso(gregorianFromFixed(rd))
+    for rd in biweekly(jan1, fixedFromGregorian(date(2026, 3, 31)))
+  ],
+  [
+    "2026-01-05", "2026-01-19", "2026-02-02", "2026-02-16", "2026-03-02",
+    "2026-03-16", "2026-03-30",
+  ],
+)
+check(
+  "every 2 weeks, a range before the start",
+  biweekly(
+    fixedFromGregorian(date(2025, 12, 1)),
+    fixedFromGregorian(date(2026, 1, 18)),
+  ),
+  [fixedFromGregorian(date(2026, 1, 5))],
+)
+
+// Conflicts: a team meeting on the 2nd and 4th Tuesday, and a review every
+// two weeks on Tuesday from January 6. Python: the intersection of the two
+// sets of dates.
+const Tuesday = 2
+let teamMeeting = [
+  ...monthlyNth(2, Tuesday)(jan1, dec31),
+  ...monthlyNth(4, Tuesday)(jan1, dec31),
+]
+let review = everyWeeks(2, date(2026, 1, 6))(jan1, dec31)
+let conflicts = sort([rd for rd in teamMeeting if contains(review, rd)])
+check(
+  "conflicts",
+  [formatIso(gregorianFromFixed(rd)) for rd in conflicts],
+  [
+    "2026-04-14", "2026-04-28", "2026-05-12", "2026-05-26", "2026-06-09",
+    "2026-06-23", "2026-10-13", "2026-10-27", "2026-11-10", "2026-11-24",
+    "2026-12-08", "2026-12-22",
+  ],
+)
+// The conflicts by month, a dictionary from the month name to the count
+check(
+  "conflicts by month",
+  counts([monthNames[gregorianFromFixed(rd).m] for rd in conflicts]),
+  {Apr: 2, May: 2, Jun: 2, Oct: 2, Nov: 2, Dec: 2},
+)
+// Friday the 13th, 2026 and 2027 (Python)
+check(
+  "Friday the 13th",
+  [
+    formatIso(date(y, m, 13))
+    for y in 2026..2027, m in 1..12
+    if isoWeekday(fixedFromGregorian(date(y, m, 13))) == Friday
+  ],
+  ["2026-02-13", "2026-03-13", "2026-11-13", "2027-08-13"],
+)
+
+// ---------------------------------------------------------------------------
+// 8. Times of day and a meeting planner
+// ---------------------------------------------------------------------------
+
+// A time of day is a duration since midnight, a quantity in minutes.
+function parseTime(text: string) {
+  let parts = stringSplit(text, ":")
+  quantity(numberFrom(parts[1]) * 60 + numberFrom(parts[2]), min)
+}
+
+function formatTime(t) -> string {
+  // workaround (CE-3866): `unitConvert(2 h + 5 min, min)` is
+  // `124.9999999999999998 min`, not `125 min`, so the magnitude is rounded.
+  let total = round(quantityMagnitude(t |> "min"))
+  "{pad2(floor(total / 60))}:{pad2(total % 60)}"
+}
+
+// "09:30-11:00" to a pair of times
+function parseSlot(text: string) {
+  let parts = stringSplit(text, "-")
+  (parseTime(parts[1]), parseTime(parts[2]))
+}
+
+// Merge overlapping or touching intervals, sorted by their start.
+function mergeSlots(slots) {
+  let merged = []
+  for (a, b) in sort(slots, by(_[1])) {
+    if let [...before, (p, q)] = merged {
+      if a <= q {
+        merged = [...before, (p, max(q, b))]
+      } else {
+        merged = [...merged, (a, b)]
+      }
+    } else {
+      merged = [(a, b)]
+    }
+  }
+  merged
+}
+
+// The free slots of a working day between the busy ones
+function freeSlots(busy, dayStart, dayEnd) {
+  let free = []
+  let t = dayStart
+  for (a, b) in mergeSlots(busy) {
+    if a > t { free = [...free, (t, a)] }
+    t = max(t, b)
+  }
+  if t < dayEnd { free = [...free, (t, dayEnd)] }
+  free
+}
+
+const calendars: dictionary<list<string>> = {
+  alice: ["09:00-10:30", "12:00-13:00", "16:00-17:00"],
+  bob: ["09:30-11:00", "11:15-11:45", "13:30-14:15", "15:50-16:20"],
+}
+let busy = [parseSlot(s) for person in keys(calendars), s in calendars[person]]
+let free = freeSlots(busy, parseTime("09:00"), parseTime("17:30"))
+formatSlot(slot) = "{formatTime(slot[1])}-{formatTime(slot[2])}"
+
+// Python: the same merge on minutes since midnight
+check(
+  "merged busy slots",
+  [formatSlot(s) for s in mergeSlots(busy)],
+  ["09:00-11:00", "11:15-11:45", "12:00-13:00", "13:30-14:15", "15:50-17:00"],
+)
+check(
+  "free slots",
+  [formatSlot(s) for s in free],
+  ["11:00-11:15", "11:45-12:00", "13:00-13:30", "14:15-15:50", "17:00-17:30"],
+)
+check(
+  "slots of 30 minutes or more",
+  [formatSlot((a, b)) for (a, b) in free if b - a >= 30 min],
+  ["13:00-13:30", "14:15-15:50", "17:00-17:30"],
+)
+let freeTotal = sum([b - a for (a, b) in free])
+check("free time", freeTotal |> "min", 185 min)
+// workaround (CE-3866): `unitConvert(185 min, h)` is the float
+// `3.0833333333333335 h`, not `37/12 h`; the natural check is
+// `check("free time in hours", unitConvert(freeTotal, h), quantity(37/12, h))`.
+checkNear("free time in hours", quantityMagnitude(freeTotal |> h), 37 / 12)
+// An identity: busy and free time fill the working day.
+let busyTotal = sum([b - a for (a, b) in mergeSlots(busy)])
+check("busy + free = day", busyTotal + freeTotal, 8.5 h)
+check("format a duration", formatTime(2 h + 5 min), "02:05")
+
+// ---------------------------------------------------------------------------
+// 9. Today: the `#date` and `#time` pragmas
+// ---------------------------------------------------------------------------
+
+// `#date` and `#time` are replaced by the date and the time at which the
+// program is read. Their values change from run to run, so each check below
+// is an invariant that holds on every day.
+const todayText = #date
+const nowText = #time
+
+let today = parseIso(todayText)
+check("#date is an ISO date", isError(today), false)
+let todayRd = fixedFromGregorian(today)
+check("today, round trip", formatIso(gregorianFromFixed(todayRd)), todayText)
+check("today, long text round trip", parseLong(formatLong(today)), today)
+check(
+  "the weekday of today",
+  1 <= isoWeekday(todayRd) and isoWeekday(todayRd) <= 7,
+  true,
+)
+// This program was written on 2026-12-20 (R.D. 739970), and the clock does
+// not go back.
+check("today is not before the program", todayRd >= 739970, true)
+let todayIso = isoFromFixed(todayRd)
+check(
+  "the ISO week of today",
+  [
+    1 <= todayIso.w and todayIso.w <= weeksInYear(todayIso.y),
+    fixedFromIso(todayIso.y, todayIso.w, todayIso.d) == todayRd,
+    todayIso.d == isoWeekday(todayRd),
+  ],
+  [true, true, true],
+)
+check(
+  "days left in the year",
+  daysBetween(today, date(today.y + 1, 1, 1)),
+  dayOfYear(date(today.y, 12, 31)) - dayOfYear(today) + 1,
+)
+check(
+  "JDN of today",
+  julianDayNumber(todayRd) - 2451545,
+  daysBetween(date(2000, 1, 1), today),
+)
+let easterThisYear = easter(today.y)
+check(
+  "Easter this year",
+  [
+    isoWeekday(easterThisYear),
+    fixedFromGregorian(date(today.y, 3, 22)) <= easterThisYear
+      and easterThisYear <= fixedFromGregorian(date(today.y, 4, 25)),
+    gregorianFromFixed(easterThisYear) == easterMeeus(today.y),
+  ],
+  [Sunday, true, true],
+)
+let nextOpen = fixedFromGregorian(nextBusinessDay(today))
+check(
+  "the next business day",
+  [nextOpen > todayRd, isoWeekday(nextOpen) <= Friday, nextOpen - todayRd <= 5],
+  [true, true, true],
+)
+
+// `#time` is `HH:MM:SS`
+let clock = [numberFrom(part) for part in stringSplit(nowText, ":")]
+check("#time has three fields", length(clock), 3)
+check(
+  "the time of day",
+  [
+    0 <= clock[1] and clock[1] <= 23,
+    0 <= clock[2] and clock[2] <= 59,
+    0 <= clock[3] and clock[3] <= 59,
+  ],
+  [true, true, true],
+)
+let sinceMidnight = quantity(clock[1] * 3600 + clock[2] * 60 + clock[3], s)
+check("since midnight, less than a day", sinceMidnight < 1 d, true)
+let minutesNow = quantity(clock[1] * 60 + clock[2], min)
+check(
+  "time text round trip", "{formatTime(minutesNow)}:{pad2(clock[3])}", nowText,
+)
+
+// `#line` is the line of the source where it is written.
+let line1 = #line
+let line2 = #line
+check("#line counts lines", line2 - line1, 1)
+// `#filename` is `nothing` when the host does not give the source URL.
+let file = #filename
+check(
+  "#filename",
+  file == nothing or file == "calendar-and-scheduling.epsil",
+  true,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "89 passed, 0 failed"

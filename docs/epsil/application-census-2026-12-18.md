@@ -2314,3 +2314,388 @@ a scalar input. None of these probes compiles the factory call.
 of arguments. `orthogonal` takes a record whose `step` field holds the
 recurrence function. Its result is a polynomial. Treating every one
 of these declines as a returned closure would miss that case.
+
+## Assigning a computed numeric tuple, December 20
+
+Chemistry uses `(n, j) := readCount(cs, j + 1, 1)` to read a multiplier
+and advance the cursor. Default JavaScript now evaluates the right side
+once, checks the length and each component, then writes the distinct
+numeric locals. The position keeps its integer proof when a different
+component is real. This does not admit computed list replacements
+(CE-3254), record targets or a read of the assignment's value.
+
+We replayed the 196 `readCount` inputs in separate wrappers assigning
+the pair to two locals. The typed wrapper took a character list and the
+closed wrapper split a string with `characters`. Both components matched
+the interpreter exactly on every call with folding off and on, without
+fallback. The closed wrapper taking boxed characters directly still
+declined on `H2O` with folding off. The wrappers are outside the census.
+
+### Paired census
+
+We took the 26 program paths from `2f2c40193` and used their contents at
+`a49f3db8e` for both runs. Node 26.13.0 ran three children under the box
+lock at default precision without timing or warmup. Starting loads on
+18 cores were 39.36/26.06/18.45 and 9.71/14.56/15.38. The selections
+matched on ordinal, argument hash, signature and both sets of direct
+callees for all 791 rows. Only the call count of chemistry's `channel`
+varied (1,856 to 1,861). Excluding 56 check helpers left 735 calls,
+680 matching historical pins. Logs matched. Interpreted and automatic
+execution each passed all 1,595 checks on both sides. The CLI still
+declined all 26 whole sources.
+
+| Measure | Both runs |
+| --- | ---: |
+| Closed declines | 388 |
+| Ordinary matches | 271 |
+| Uncompared by harness (live) | 69 (51) |
+| Known differences / throws | 3 / 4 |
+| Typed compilations before replay | 138 |
+| Selected edges / callers / callees / leaves | 176 / 133 / 111 / 255 |
+| All edges / callers / callees / leaves | 201 / 136 / 123 / 252 |
+| Diagnostic suffixes / shared | 203 / 36 |
+
+Only three calls changed their first refusal, each in both forms.
+`readItems` reaches the dictionary `{[sym]: 1}`. In `parseFormula`
+and its caller `parseReaction`, the next pair `(part, j)` includes a
+composition record. There is no closed or typed gain.
+
+### Shared opportunities
+
+Six calls in five programs now stop at `DictionaryFrom` with unknown
+elements. Four are leaves across three programs. The uses differ.
+`dominoRows` spreads two dictionaries of lists, `huffmanDecode` looks
+up a code that may be absent and `lzwEncode` adds keys in a loop.
+A fixed set of fields cannot represent a growing dictionary.
+Chemistry also needs `addInto` to update a key in a local copy.
+
+The six function values in five programs and three boxed characters
+in three programs remain leaves as in the preceding census. Four list
+locals remain across three programs. No call stops directly at a list
+of declared records. Both closed `simpleGraph` examples agreed on the
+vertex count, direction and all 78 and 15 ordered unit edges with
+folding off and on and no fallback. The typed input `pairs: list`
+still lacks an element type.
+
+## Inverting a fixed codebook, December 20
+
+Of the six calls stopped at `DictionaryFrom` with unknown elements,
+`huffmanDecode` has both sets of keys at compile time. The input maps
+decimal byte labels to bit strings. Default JavaScript now lowers
+`{codes[s]: numberFrom(s) for s in keys(codes)}` once per known key.
+The labels are exact safe integers, so the lookup of a partial code
+can distinguish a missing entry from a decoded byte. The compiler
+declines an unknown output key, a filter or an effectful comprehension.
+A list of dictionaries has no keys of its own. Both the comprehension
+and the existing loop over keys now require a scalar dictionary.
+
+The selected closed call decoded 149 bits to the 43 UTF-8 bytes of
+“the rain in spain stays mainly in the plain”. For each of the five
+original samples, including one and ten copies of “a”, we passed the
+interpreter's encoded pair to the original decoder. The interpreter
+and compiled code matched the input bytes exactly at defaults, with
+constant folding off and with passes off, without fallback or free
+symbols. Only the selected call counts. The typed codebook parameter
+`dictionary<string>` does not settle the keys. No typed gain.
+
+### Paired census
+
+Both runs used the 26 paths from `2f2c40193` at `ec494a0bc`, Node
+26.13.0 and default precision. Three children ran under the box lock
+without timing or warmup. Starting loads on 18 cores were
+7.90/11.26/12.58 and 5.91/9.27/11.54. All 791 selections matched on
+ordinal, argument hash, signature and both sets of direct callees.
+Only chemistry's `channel` varied in call count (1,901 to 1,897).
+Excluding 56 check helpers left 735 calls, 680 matching historical
+pins. Logs matched and both execution modes passed all 1,595 checks
+on both sides. The same three differences and four throws remained.
+All 26 whole sources declined at the CLI.
+
+| 735 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 385 | 384 |
+| Ordinary matches | 274 | 275 |
+| Uncompared by harness (live) | 69 (51) | 69 (51) |
+| Typed compilations before replay | 140 | 140 |
+| Selected edges / callers / callees / leaves | 176 / 133 / 111 / 252 | 176 / 133 / 111 / 251 |
+| All edges / callers / callees / leaves | 201 / 136 / 123 / 249 | 201 / 136 / 123 / 248 |
+| Diagnostic suffixes / shared | 205 / 35 | 205 / 35 |
+
+Five calls in five programs still reach the same dictionary refusal,
+three of them leaves. The two callers with declining dependencies
+are `readItems` and `parseArgs`. The latter spreads a map of slots
+with unlike values, including a list for repeated positional arguments.
+A fixed inverse table does not settle these layouts. Four leaves in
+three programs now share the restriction on a possibly absent string
+read (`mazeMoves`, `winner`, `bwt` and `literal`).
+
+The three boxed character and six function-value leaves are unchanged.
+There are four list locals across three programs and no first refusal
+for a list of declared records. Both closed `simpleGraph` examples
+again matched all 78 and 15 ordered unit edges with folding off and on
+and no fallback. The typed `pairs: list` still lacks an element type.
+
+## Indexed text in comparisons, joins and grids, December 20
+
+Four calls in three programs shared the string-read refusal. All four
+now match closed. All three with declared string inputs also match
+typed. We replayed every recorded invocation against the interpreter
+with fallback disabled, constant folding off and on and no free symbols.
+
+| Original function | Invocations | Distinct arguments | Typed replay |
+| --- | ---: | ---: | --- |
+| Search and puzzles `mazeMoves` | 63 | 32 | Parameter `p` has no point type |
+| Search and puzzles `winner` | 140 | 82 | 140 |
+| Compression codecs `bwt` | 15 | 6 | 15 |
+| Circuits and control `literal` | 6 | 6 | 6 |
+
+The maze checks both bounds of the same row index before reading
+a grid of constant strings. The board selects the first element of a
+filtered list. A second indexed read must preserve an absent element.
+The compression transform compares indexed rotations and joins the last
+column. The circuit expression joins the two arms of a conditional.
+The separate bioinformatics `bwt` needs a string operation in its suffix
+array and still declines.
+
+Comparing or joining absent text can throw. Making every comparison and
+join potentially throwing kept three independent operations inside a
+loop in an emission probe. After restricting that treatment to indexed
+comparisons and joins of builds yielding reads or conditionals, the
+generated code for ordinary `StringCompare` and both arities of
+`StringJoin` in those loops matched the baseline byte for byte.
+
+### Paired census
+
+We used the original 26 paths from `2f2c40193` at `abac42536` on both
+sides, Node 26.13.0 at default precision, three children under the box
+lock and no timing or warmup. Starting loads on 18 cores were
+11.81/11.13/14.97 and 43.19/36.81/25.53. All 791 selections agreed
+on ordinals, argument hashes, signatures and both sets of direct callees.
+Only the count for chemistry's `channel` varied (1,927 to 1,807).
+Excluding 56 check helpers left 735 calls, 680 matching historical pins.
+Logs matched. Interpreted and automatic execution both passed all
+1,595 checks on each side. The CLI still declined all 26 whole programs.
+The same three differences and four throws remained.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 380 | 376 |
+| Ordinary matches | 279 | 283 |
+| Uncompared by harness (live) | 69 (51) | 69 (51) |
+| Typed compilations before replay | 140 | 143 |
+| Selected edges / callers / callees / leaves | 175 / 132 / 110 / 248 | 173 / 131 / 108 / 245 |
+| All edges / callers / callees / leaves | 200 / 135 / 122 / 245 | 198 / 135 / 120 / 241 |
+| Diagnostic suffixes / shared | 200 / 36 | 199 / 35 |
+
+The starting point `fc425286f` had 384 closed declines. Four of the
+eight fewer declines preceded this patch. The typed `minimalCover`
+still declines on a possibly absent string. Both closed `simpleGraph`
+examples matched 78 and 15 ordered unit edges in both folding modes.
+The typed list still lacks a pair type. The three boxed character and
+six function-value leaves, four list locals and five dictionary refusals
+remain. No first refusal names a list of declared records.
+
+## Declared string accumulators, December 20
+
+Monkey's original `disassemble` now compiles. The local `lines` starts
+at an empty `list<string>` and grows only by string joins. An integer
+counter with a constant offset can supply the address. A mapped integer
+from an accumulator of fixed element type is checked for absence before
+formatting. A prototype printed NaN for a truncated operand. For
+`[20]`, `[0]` and `[26, 0, 1]` the interpreter reports an incompatible
+element and compiled execution now throws. A list of exact fractions
+still declines. Both closed and typed calls matched all eight distinct
+observations with folding off and on, no fallback and no free symbols.
+
+The baseline at `4905e2460` includes two more closed matches from
+concurrent matrix work (`luSolve` and `jacobiRotation`). Against that
+revision, the paired run of the original 26 programs under the box
+lock changed one of 735 application calls. Closed declines went from
+374 to 373, matches from 285 to 286 and typed compilations from 143 to
+144. Of the 11 fewer declines since `fc425286f`, five come from the
+indexed reads and string accumulator changes here.
+
+Selected edges, callers and callees stayed at 170, 131 and 106 with
+242 leaves. All references gave 195, 135 and 118 with 238 leaves.
+Of 196 diagnostic suffixes, 34 span programs. Three list declarations,
+three boxed characters and six function values still stop compilation.
+The selected signatures, body hashes, call ordinals and edges matched.
+Chemistry's `channel` invocation count varied, with the same selected
+call. Each side passed 1,595 checks in each interpreter mode. No default
+whole program compiled. The three differences, four throws and 69
+uncompared calls were unchanged. Both `simpleGraph` probes still gave
+78 and 15 ordered unit edges.
+
+## Optional results of direct calls, December 20
+
+Two programs ended a function with a string or list on one branch
+and `missing` on the other. The entry can keep the two alternatives
+separate and return `undefined` for absence. The initial experiment
+returned NaN, allowed by the compiled-code caveats but different from
+the harness representation. Only the entry gets this conversion.
+A nested length, a nested list result and a scoped helper that writes a
+counter still decline.
+
+All 204 circuit `combine` invocations (194 distinct argument pairs)
+matched closed and typed with fallback disabled, no free symbols and
+folding both off and on. All three graph `twoColouring` invocations
+matched closed. A bare `list` gives no adjacency element layout for a
+typed invocation. Both `simpleGraph` cases kept the same 78 and 15
+ordered unit edges.
+
+The locked comparison added this change alone to the previous
+candidate on `4905e2460`. Across the original 26 programs and 735
+application calls, declines fell from 373 to 371, matches rose from
+286 to 288 and typed compilations rose from 144 to 145. The selected
+edges, callers, callees and leaves now number 169, 130, 105 and 241.
+All references give 194, 134, 117 and 237. Of 196 suffixes, 34 span
+programs. The same invocations were selected even as the chemistry
+`channel` count varied. The 1,595 checks passed in both modes on
+both sides. No default whole program compiled. The same three
+differences, four throws and 69 uncompared calls remain. Seven of
+the 13 fewer declines since `fc425286f` come from these changes.
+
+## Grapheme slices, December 20
+
+The bioinformatics suffix comparison drops a different prefix at
+each index. Slicing the grapheme clusters and rejoining the result
+lets the original `bwt` compile. All seven calls (two distinct strings)
+matched closed and typed, folding off and on, with no fallback or free
+symbols. The transform of `banana$` is `annb$aa`. The next blocker in
+`fmCount` is `Join(text, "$")`.
+
+`Take`, `Drop`, `Rest` and `Most` preserve a string's shape. An experiment
+that also reversed clusters changed a double reversal of `🇺🇸🇬` into
+`🇸🇬🇺`. Rejoining between reversals can regroup regional indicators.
+String reversal stays outside this rule.
+
+The box-locked candidate on top of the optional outputs changed
+one of 735 application calls across the original 26 programs. Closed
+declines went from 371 to 370, matches from 288 to 289 and typed
+compilations from 145 to 146. Eight of the 14 fewer declines since
+`fc425286f` came from this series. Selected edges, callers, callees
+and leaves are 168, 129, 104 and 241. All references give 193, 133,
+116 and 237. Of 196 suffixes, 35 span programs. The chemistry
+`channel` invocation count varied again without changing the selected
+call. The three differences, four throws and 69 uncompared calls were
+unchanged. No default whole program compiled. Both modes passed 1,595
+checks on each side. Both `simpleGraph` edge lists matched again.
+
+## Leading text slots in pipes, December 20
+
+The text application's `escapeHtml` runs three replacements in order.
+A JavaScript text transformation with a single leading `_` and literal
+options can lower as one direct library call. The same rule works for
+padding. A second placeholder, a callback or an arbitrary expression as
+an option does not qualify. A broader trial reached the result of
+`kneighbors` but could not prove integer indices after sorting pairs
+of distances and indices. That trial is excluded.
+
+All four distinct `escapeHtml` calls matched closed and typed without
+fallback or free symbols, with folding off and on. Against the preceding
+grapheme slice candidate, the locked run of the original 26 programs
+moved one of 735 application calls. Closed declines fell from 370 to
+369, matches rose from 289 to 290 and typed compilations from 146 to
+147. Selected edges, callers, callees and leaves now number 167, 128,
+103 and 241. All references give 192, 132, 115 and 237. Of 196 suffixes,
+35 span programs. Nine of the 15 fewer declines since `fc425286f` are
+from this series.
+
+Both sides passed 1,595 checks in each mode. All default whole programs
+still declined. The three differences, four throws and 69 uncompared
+calls were unchanged. The `channel` count varied without changing the
+selected invocation. Both ordered `simpleGraph` results matched.
+
+## Pair comprehensions, December 20
+
+The compression application's `entropy` and `makeModel` both discard
+the first component of a numeric pair. The model then binds a whole
+pair from `[freqs[i]]` for each index in `1..length(freqs)`. An unrelated
+upper bound still declines. Closed execution matched five entropy calls
+(four distinct lists) and both model calls with folding off and on and
+no fallback or free symbols. Both model inputs matched typed execution
+as well, including the order and endpoints of all intervals. Entropy's
+bare `list` gives no typed input layout.
+
+The new baseline used `1669a7db7` plus the pipe change in `f2abdb2b6`.
+Relative to the preceding candidate six more closed calls matched from
+concurrent matrix work. They were `luFactor`, `cholesky`, `householder`,
+`powerIteration`, `rref` and `gaussJordanInverse`. None supplied a new
+typed gain. Across the 26 original programs under the lock, this pair
+change took the 735 calls from 363 declines to 361, from 296 matches
+to 298 and from 147 typed compilations to 148. Eleven of the 23 fewer
+declines since `fc425286f` came from this series.
+
+Selected edges, callers, callees and leaves now number 162, 124, 100
+and 237. All references give 187, 128, 112 and 233. Of 191 suffixes,
+35 span programs. Chemistry's `channel` count varied without changing
+the selected invocation. All 1,595 checks passed twice on each side.
+The same three differences, four throws and 69 uncompared calls
+remain. Both `simpleGraph` cases matched. No default whole program
+compiled.
+
+## Numeric approximation of a flat list, December 20
+
+The finite-difference grid gives `sin(pi * x)` the type `list<number>`.
+When lowering proves a flat, present list of real or integer elements,
+JavaScript can use that value for `N`. A complex broadcast still declines.
+The original five `ftcsError` calls (four distinct inputs) and both
+`observedOrder` calls in the PDE program matched closed and typed, with
+no free symbols, fallback disabled and folding off and on. The unrelated
+ODE solver function of the same name still differs. The quantum sampler
+now reaches an unresolved list argument in a mapped call.
+
+The box-locked comparison added only this proof to the pair comprehension
+candidate at `e61804932`. The original 26 programs gave 791 selections,
+735 application calls and 680 historical pins. Ordinals, hashes,
+signatures, both sets of edges and application logs matched. Only the
+chemistry `channel` count varied. Each side passed 1,595 automatic and
+1,595 interpreted checks. All 26 default whole programs still declined.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 361 | 359 |
+| Ordinary matches | 298 | 300 |
+| Typed compilations | 148 | 150 |
+| Selected edges / callers / callees / leaves | 162 / 124 / 100 / 237 | 161 / 123 / 99 / 236 |
+| All edges / callers / callees / leaves | 187 / 128 / 112 / 233 | 186 / 127 / 111 / 232 |
+| Diagnostic suffixes / shared | 191 / 35 | 191 / 34 |
+
+Since `fc425286f` closed declines fell by 25 from 384. The seven
+comparisons here account for 13 of those calls and all ten additional
+typed compilations. Concurrent changes account for twelve. The evidence
+covers 464 closed and 393 typed invocations per folding setting across
+the new cases. Both `simpleGraph` calls still match all 78 and 15 ordered
+unit edges. Its bare list parameter does not prove a pair layout.
+
+Unchanged are 69 uncompared calls (51 live), four throws and the three
+differences in `floorKey`, `subPoint` and ODE `observedOrder`. These
+totals measure calls. They do not include opt-in whole-program results.
+
+### Remaining joint opportunities
+
+- Six function-value leaves in five programs still lead by program count.
+  Compiling a scaler after the interpreter creates it does not compile
+  its factory. Returning it would require a host calling convention for
+  the captured values. Other examples include a mutable counter, a
+  callback in a record and a captured rule.
+- Five effectful comprehensions in four programs depend on when the
+  interpreter enumerates each element. For example `lcs` builds mutable
+  rows. Eagerly evaluating all such sources would change allocation or
+  store order. Symbolic construction and `ReplaceAll` each span four
+  programs and require expression semantics.
+- Three boxed character leaves remain in `eliminate`, `rleEncode` and
+  `argMaxBy`. Erasing a character to text would lose its identity in a
+  returned field. No first refusal names a list of declared records.
+  The three local list declarations include the cluster list in
+  `upgma`, whose height widens and whose rows are rebuilt after merges.
+  Five dictionary constructions still need unknown keys, including
+  three leaves. A fixed inverse table cannot represent a growing table.
+- A compile-only probe past regex splitting reached unproved text reads
+  in the circuit parser and `StringMatch` in the block parser. Formatting
+  the count in Monkey's `callBuiltin` still left a constructor match on
+  a possibly absent value.
+- An isolated trial accepting a scalar for a tagged `any` field matched
+  `secant`. For `golden`, the interpreter gave 2.249999999976744 and the
+  trial gave 2.250000020007639. That exceeds the census tolerance.
+  The trial was discarded and neither result is counted.

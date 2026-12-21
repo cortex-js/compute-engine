@@ -1,0 +1,311 @@
+/** Finite collections in the private machine target. Lists are persistent.
+ * Tuple and mutable array tags survive a read but not a conversion to List. */
+import { splitGraphemeClusters } from '../common/grapheme-splitter.js';
+import { rangeCount } from '../compute-engine/numerics/range-count.js';
+
+type Sequence = unknown[] | string;
+type Callback = (...args: unknown[]) => unknown;
+type Span = { start?: number; end?: number; step?: number };
+type Selector = number | unknown[] | Span | Callback;
+
+export function tuple(...values: unknown[]) {
+  return Object.defineProperty(values, '_tuple', { value: true });
+}
+
+function elements(value: Sequence): unknown[] {
+  if (typeof value === 'string') return splitGraphemeClusters(value);
+  if (!Array.isArray(value)) throw new TypeError('Expected a collection.');
+  return value;
+}
+
+function rebuild(value: Sequence, items: unknown[]) {
+  return typeof value === 'string' ? items.join('') : items;
+}
+
+function range(start: number, end?: number, step?: number) {
+  if (end === undefined) [start, end] = [1, start];
+  const stride = step ?? (start > end ? -1 : 1);
+  const size = rangeCount(start, end, stride);
+  if (!Number.isSafeInteger(size)) throw new RangeError('Expected a finite range.');
+  return Array.from({ length: size }, (_, i) => start + i * stride);
+}
+
+function position(i: number, length: number) {
+  return i < 0 ? length + i : i - 1;
+}
+
+// A Range is already a list of one-based indices. An open span first
+// resolves each endpoint against the length of the selected axis.
+function indexes(items: unknown[], selector: Exclude<Selector, number>) {
+  if (Array.isArray(selector)) {
+    if (selector.every((x) => typeof x === 'boolean'))
+      return items.flatMap((_, i) => selector[i] ? [i] : []);
+    return selector.map((i) => {
+      if (typeof i !== 'number') throw new TypeError('Expected an index.');
+      return position(i, items.length);
+    });
+  }
+  if (typeof selector === 'function')
+    return items.flatMap((v, i) => selector(v) === true ? [i] : []);
+  const step = selector.step ?? 1;
+  const start = selector.start ?? (step > 0 ? 1 : items.length);
+  const end = selector.end ?? (step > 0 ? items.length : 1);
+  return range(position(start, items.length), position(end, items.length), step);
+}
+
+function at(value: Sequence, ...selectors: Selector[]): unknown {
+  function read(current: unknown, axis: number): unknown {
+    if (axis === selectors.length) return current;
+    const items = elements(current as Sequence);
+    const selector = selectors[axis];
+    const get = (index: number) =>
+      Number.isInteger(index) && index >= 0 && index < items.length
+        ? read(items[index], axis + 1)
+        : NaN;
+    if (typeof selector === 'number') return get(position(selector, items.length));
+    return indexes(items, selector).map(get);
+  }
+  return read(value, 0);
+}
+
+function replace(root: unknown[], args: unknown[], assignment: boolean) {
+  const replacement = args.pop();
+  if (!args.length) throw new TypeError('Expected a position.');
+  // Validate the entire selection before changing any aliased array cells.
+  const pending: [unknown[], number, unknown][] | undefined =
+    assignment && args.some((x) => typeof x !== 'number') ? [] : undefined;
+  function write(current: unknown, axis: number, value: unknown): unknown {
+    if (axis === args.length) return value;
+    if (!Array.isArray(current)) throw new TypeError('Expected a list or array.');
+    const mutable = '_array' in current;
+    if (mutable && !assignment) throw new TypeError('ReplaceAt requires a list.');
+    const selector = args[axis] as Selector;
+    const many = typeof selector !== 'number';
+    const selected = many
+      ? indexes(current, selector)
+      : [position(selector, current.length)];
+    const values = many && Array.isArray(value) ? value : undefined;
+    if (values && values.length !== selected.length)
+      throw new RangeError('Incompatible replacement shape.');
+    if (many && new Set(selected).size !== selected.length)
+      throw new RangeError('Repeated destination.');
+    const result = mutable ? current : current.slice();
+    for (const [k, index] of selected.entries()) {
+      if (!Number.isInteger(index) || index < 0 || index >= current.length)
+        throw new RangeError('out-of-range');
+      const next = write(current[index], axis + 1, values ? values[k] : value);
+      if (mutable && pending) pending.push([current, index, next]);
+      else result[index] = next;
+    }
+    return result;
+  }
+  const result = write(root, 0, replacement);
+  if (pending)
+    for (const [array, index, value] of pending) array[index] = value;
+  return result;
+}
+
+/** An indexed assignment can encounter an array inside a persistent list. */
+export function assignAt(root: unknown[], ...args: unknown[]) {
+  return replace(root, args, true);
+}
+
+function portion(xs: Sequence, count: number, take: boolean) {
+  const items = elements(xs);
+  const before = take === (count >= 0);
+  return rebuild(xs, before ? items.slice(0, count) : items.slice(count));
+}
+
+function combine(fn: Callback, ...sources: Sequence[]) {
+  if (!sources.length) throw new TypeError('Expected at least one collection.');
+  const lists = sources.map(elements);
+  const length = Math.min(...lists.map((xs) => xs.length));
+  return Array.from({ length }, (_, i) => fn(...lists.map((xs) => xs[i])));
+}
+
+function reduce(xs: Sequence, fn: Callback, ...seed: unknown[]) {
+  const items = elements(xs);
+  let result = seed.length ? seed[0] : items[0];
+  for (let i = seed.length ? 0 : 1; i < items.length; i++)
+    result = fn(result, items[i]);
+  return result;
+}
+
+function compare(a: unknown, b: unknown): number {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      const order = compare(a[i], b[i]);
+      if (order !== 0) return order;
+    }
+    return a.length - b.length;
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    if (Number.isNaN(a) || Number.isNaN(b))
+      return Number(Number.isNaN(a)) - Number(Number.isNaN(b));
+    return a === b ? 0 : a - b;
+  }
+  if (typeof a === 'string' && typeof b === 'string')
+    return a === b ? 0 : a < b ? -1 : 1;
+  throw new TypeError('Expected comparable keys.');
+}
+
+// A By ordering is itself a pipe stage. Reverse changes the comparison
+// direction, preserving the original order of records with equal keys.
+function by(key: Callback, descending = false) {
+  return Object.assign(
+    (xs: unknown): Sequence => {
+      if (!Array.isArray(xs) && typeof xs !== 'string')
+        throw new TypeError('Expected a collection.');
+      return sortBy(xs, key, descending);
+    },
+    { key, descending }
+  );
+}
+
+type Ordering = ReturnType<typeof by>;
+
+function reverse(xs: Ordering): Ordering;
+function reverse(xs: Sequence): Sequence;
+function reverse(xs: Sequence | Ordering) {
+  if (typeof xs === 'function') return by(xs.key, !xs.descending);
+  return rebuild(xs, elements(xs).slice().reverse());
+}
+
+function sortBy(xs: Sequence, key: Callback, descending: boolean) {
+  const keyed = elements(xs).map((value) => ({ value, key: key(value) }));
+  keyed.sort((a, b) =>
+    descending ? compare(b.key, a.key) : compare(a.key, b.key)
+  );
+  return rebuild(xs, keyed.map((pair) => pair.value));
+}
+
+function isOrdering(fn: Callback): fn is Ordering {
+  return 'key' in fn && 'descending' in fn;
+}
+
+function sort(xs: Sequence, order?: Callback): Sequence {
+  if (order && isOrdering(order)) return order(xs);
+  if (order?.length === 1) return sortBy(xs, order, false);
+  const items = elements(xs);
+  return rebuild(xs, items.slice().sort((a, b) => {
+    if (!order) return compare(a, b);
+    const result = order(a, b);
+    if (typeof result === 'number') return result;
+    return result === true ? -1 : order(b, a) === true ? 1 : 0;
+  }));
+}
+
+function list(value: unknown): value is unknown[] {
+  return Array.isArray(value) && !('_tuple' in value) && !('_array' in value);
+}
+
+function flatten(xs: unknown[], depth = Infinity): unknown[] {
+  return depth <= 0 ? xs : xs.flatMap((x) => list(x) ? flatten(x, depth - 1) : [x]);
+}
+
+function identity(x: unknown) {
+  return x;
+}
+
+function minimum(xs: Sequence, key: Callback, index: boolean) {
+  const items = elements(xs);
+  if (!items.length) throw new RangeError('Expected a nonempty collection.');
+  let best = 0;
+  let lowest = key(items[0]);
+  for (let i = 1; i < items.length; i++) {
+    const next = key(items[i]);
+    if (compare(next, lowest) < 0) {
+      best = i;
+      lowest = next;
+    }
+  }
+  return index ? best + 1 : items[best];
+}
+
+function deleteAt(xs: Sequence, i: number) {
+  const items = elements(xs).slice();
+  const index = position(i, items.length);
+  if (!Number.isInteger(index) || index < 0 || index >= items.length)
+    throw new RangeError('out-of-range');
+  items.splice(index, 1);
+  return rebuild(xs, items);
+}
+
+/** Share the runtime's structural equality for compound keys. Primitive
+ * keys, such as the strings in a k-mer histogram, use a single pass. */
+export function machineGrouping(equal: (a: unknown, b: unknown) => boolean) {
+  function tally(xs: Sequence, test?: Callback) {
+    const values: unknown[] = [];
+    const counts: number[] = [];
+    const seen = new Map<unknown, number>();
+    for (const item of elements(xs)) {
+      const index = test || typeof item === 'object'
+        ? values.findIndex((x) => (test ?? equal)(x, item) === true)
+        : seen.get(item) ?? -1;
+      if (index >= 0) counts[index]++;
+      else {
+        seen.set(item, values.length);
+        values.push(item);
+        counts.push(1);
+      }
+    }
+    return { values, counts };
+  }
+  return {
+    Unique: (xs: Sequence, test?: Callback) => rebuild(xs, tally(xs, test).values),
+    Tally: (xs: Sequence) => {
+      const { values, counts } = tally(xs);
+      return tuple(values, counts);
+    },
+  };
+}
+
+export const machineLists = {
+  Tuple: tuple,
+  Range: range,
+  _IndexSpan: (start?: number, end?: number, step?: number) => ({ start, end, step }),
+  At: at,
+  ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args, false),
+  ArrayFrom: (xs: Sequence, type?: string) =>
+    Object.defineProperties(elements(xs).slice(), {
+      _array: { value: true },
+      _cellType: { value: type },
+    }),
+  ListFrom: (xs: Sequence) => elements(xs).slice(),
+  Length: (xs: Sequence) => elements(xs).length,
+  First: (xs: Sequence) => elements(xs)[0],
+  Last: (xs: Sequence) => elements(xs).at(-1),
+  Rest: (xs: Sequence) => portion(xs, 1, false),
+  Take: (xs: Sequence, n: number) => portion(xs, n, true),
+  Drop: (xs: Sequence, n: number) => portion(xs, n, false),
+  Most: (xs: Sequence) => portion(xs, -1, false),
+  DeleteAt: deleteAt,
+  Reverse: reverse,
+  By: by,
+  Join: (...xs: unknown[]) => xs.every((x) => typeof x === 'string')
+    ? xs.join('')
+    : xs.flatMap((x) => list(x) ? x : [x]),
+  Flatten: flatten,
+  Repeat: (value: unknown, count: number) => Array<unknown>(count).fill(value),
+  Sort: sort,
+  Map: (fn: Callback, ...xs: Sequence[]) =>
+    xs.length ? combine(fn, ...xs) : (source: Sequence) => combine(fn, source),
+  All: (xs: Sequence, fn: Callback = identity) =>
+    elements(xs).every((x) => fn(x) === true),
+  Any: (xs: Sequence, fn: Callback = identity) =>
+    elements(xs).some((x) => fn(x) === true),
+  IndexWhere: (xs: Sequence, fn: Callback) =>
+    elements(xs).findIndex((x) => fn(x) === true) + 1,
+  Find: (xs: Sequence, fn: Callback) => {
+    const items = elements(xs);
+    const i = items.findIndex((x) => fn(x) === true);
+    return i === -1 ? NaN : items[i];
+  },
+  MinBy: (xs: Sequence, key: Callback) => minimum(xs, key, false),
+  ArgMin: (xs: Sequence, key: Callback = identity) => minimum(xs, key, true),
+  Filter: (xs: Sequence, fn: Callback) =>
+    rebuild(xs, elements(xs).filter((x) => fn(x) === true)),
+  Reduce: reduce,
+  Fold: (fn: Callback, seed: unknown, xs: Sequence) => reduce(xs, fn, seed),
+  Zip: (...xs: Sequence[]) => combine(tuple, ...xs),
+};

@@ -43,6 +43,8 @@ import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
+import { installConstants } from './program-constants.js';
 import { lowerEffects, UnsupportedEffect } from './program-effects.js';
 import {
   linkSymbolic,
@@ -64,13 +66,13 @@ type Runtime = {
 };
 type Range = [number, number];
 
-type Compilation =
+type Compilation<T = ProgramValue> =
   | {
       kind: 'compiled';
       program: {
         code: string;
         services: readonly string[];
-        link(runtime?: Runtime): { run(values?: Values): ProgramValue };
+        link(runtime?: Runtime): { run(values?: Values): T };
       };
     }
   | { kind: 'invalid' | 'declined'; message: string; range: Range };
@@ -132,25 +134,25 @@ function eraseFunctionDoc(node: Node, source: string): Node {
   };
 }
 
+type ProgramOptions = {
+  inputs?: Record<string, 'real'>;
+  checkpoints?: boolean;
+};
+
 export function compileEpsil(
   source: string,
-  {
-    inputs = {},
-    checkpoints = false,
-  }: {
-    inputs?: Record<string, 'real'>;
-    checkpoints?: boolean;
-  } = {}
-): Compilation {
-  return compileTree(source, inputs, checkpoints);
+  options: ProgramOptions & { structured: true }
+): Compilation<unknown>;
+export function compileEpsil(source: string, options?: ProgramOptions): Compilation;
+export function compileEpsil(
+  source: string,
+  { inputs = {}, checkpoints = false, structured = false }:
+    ProgramOptions & { structured?: boolean } = {}
+): Compilation<unknown> {
+  return compileUnit(source, inputs, checkpoints, undefined, structured);
 }
 
-/** The cell front end resolves surrounding bindings before static analysis. */
-export function compileTree(
-  source: string,
-  inputs: Record<string, 'real'>,
-  checkpoints: boolean,
-  cell?: {
+type Cell = {
     types: string[];
     prepare(
       ast: Node,
@@ -161,8 +163,39 @@ export function compileTree(
       slots: string[];
       reserved: Set<string>;
     };
-  }
+  };
+
+/** The cell front end resolves surrounding bindings before static analysis. */
+export function compileTree(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: boolean,
+  cell?: Cell
 ): Compilation {
+  return compileUnit(source, inputs, checkpoints, cell, false);
+}
+
+function compileUnit(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: boolean,
+  cell: Cell | undefined,
+  structured: false
+): Compilation;
+function compileUnit(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: boolean,
+  cell: Cell | undefined,
+  structured: boolean
+): Compilation<unknown>;
+function compileUnit(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: boolean,
+  cell: Cell | undefined,
+  structured: boolean
+): Compilation<unknown> {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
   const ce = new ComputeEngine({ precision: 'machine' });
@@ -224,6 +257,31 @@ export function compileTree(
       message,
       range: rangeOf(node, source),
     });
+    if (structured && !cell) {
+      if (checkpoints) return decline('Structured programs do not support checkpoints.');
+      const { code, logs, runtime } = lowerMachineProgram(ce, ast, names);
+      const run = twoStageRunner(
+        createSysRuntime(), '', ['_', '_log', 'R'], '"use strict";\n' + code
+      );
+      return {
+        kind: 'compiled',
+        program: {
+          code,
+          services: logs ? ['log'] : [],
+          link({ log, check } = {}) {
+            if (check)
+              throw new TypeError('Compile with checkpoints to use this service.');
+            if (logs && typeof log !== 'function')
+              throw new TypeError('Expected a log service.');
+            return {
+              run(values = {}) {
+                return run(inputSlots(names, values), log, runtime());
+              },
+            };
+          },
+        },
+      };
+    }
     const statements = cell
       ? operands(ast)
       : operands(ast).map((s) => eraseFunctionDoc(s, source));
@@ -308,6 +366,10 @@ export function compileTree(
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
     const free = new Map<number, string>();
+    const constants =
+      !cell && (installGroup || nominals.size > 0)
+        ? installConstants(ce, statements, sites)
+        : undefined;
     const usesNominal = new Set<Node>();
     const captures = new Set<Node>();
     for (const site of cell ? [] : sites.sites) {
@@ -330,6 +392,7 @@ export function compileTree(
         site.deferred &&
         site.role !== 'reference' &&
         (binding.kind === 'program' || binding.kind === 'external') &&
+        !(site.role === 'read' && constants?.has(site.binding)) &&
         !(installGroup && binding.form === 'function' && site.role === 'read')
       )
         captures.add(statements[site.statement]);
@@ -402,7 +465,10 @@ export function compileTree(
     }
     temporary = fresh('epsilResult');
 
-    const unsupported = (node: Node): Node | undefined => {
+    const unsupported = (
+      node: Node,
+      allowed?: 'Function' | 'Spread'
+    ): Node | undefined => {
       const head = operator(node);
       if (!head) return nominals.has(symbol(node) ?? '') ? node : undefined;
       if (
@@ -410,15 +476,24 @@ export function compileTree(
         !functions.has(head) &&
         !STRAIGHT_LINE.has(head)
       ) {
-        if (cell || !NUMERICAL.has(head)) return node;
+        if (cell || (head !== allowed && !NUMERICAL.has(head))) return node;
         if (head === 'N' && operands(node).length !== 1) return node;
       }
-      for (const child of operands(node)) {
+      // Only list literals splice into ListJoin. Call arguments and rest
+      // parameters use the same Spread node but have different semantics.
+      // Check the contents of spreads and callback bodies normally.
+      const callback = head === 'Sort' || head === 'Count' || head === 'Filter';
+      for (const [index, child] of operands(node).entries()) {
         // The engine puts named object arguments in declaration order.
         const problem = unsupported(
           objects.has(head) && operator(child) === 'NamedArgument'
             ? operands(child)[1]
-            : child
+            : child,
+          head === 'List'
+            ? 'Spread'
+            : callback && index === 1
+              ? 'Function'
+              : undefined
         );
         if (problem !== undefined) return problem;
       }
@@ -631,7 +706,7 @@ export function compileTree(
       })
     );
   } catch (e) {
-    if (e instanceof UnsupportedSymbolic || e instanceof UnsupportedEffect)
+    if (e instanceof UnsupportedProgram || e instanceof UnsupportedSymbolic || e instanceof UnsupportedEffect)
       return {
         kind: 'declined',
         message: e.message,
@@ -679,10 +754,17 @@ const NUMERICAL = new Set([
   'Sqrt',
   'Sign',
   'Floor',
+  'Round',
+  'Log2',
+  'Log',
+  'Erfc',
   'N',
   'Abs',
   'Sin',
   'Cos',
+  'Exp',
+  'Ln',
+  'GammaLn',
   'List',
   'Tuple',
   'ListFrom',
@@ -698,8 +780,15 @@ const NUMERICAL = new Set([
   'IdentityMatrix',
   'Sort',
   'Count',
+  'Filter',
+  'First',
+  'Last',
   'At',
+  'ReplaceAt',
+  'AddTo',
   'Equal',
+  'NotEqual',
+  'LessEqual',
   'Greater',
   'GreaterEqual',
   'Less',
@@ -908,14 +997,7 @@ function artifact({
           throw new TypeError('This program requires a print service.');
         return {
           run(values = {}) {
-            // A host callback may mutate the original object. Read its
-            // slots once, before the first effect of this invocation.
-            const slots: Values = Object.create(null);
-            for (const name of names) {
-              if (!Object.hasOwn(values, name))
-                throw new TypeError(`Missing program input \`${name}\`.`);
-              slots[name] = values[name];
-            }
+            const slots = inputSlots(names, values);
             linked?.validate();
             if (requireFree) symbols.forEach((name) => requireFree(name));
             const services = linked?.services;
@@ -958,4 +1040,16 @@ function artifact({
       },
     },
   };
+}
+
+function inputSlots(names: string[], values: Values): Values {
+  // A host callback may mutate the original object. Read its
+  // slots once, before the first effect of this invocation.
+  const slots: Values = Object.create(null);
+  for (const name of names) {
+    if (!Object.hasOwn(values, name))
+      throw new TypeError(`Missing program input \`${name}\`.`);
+    slots[name] = values[name];
+  }
+  return slots;
 }

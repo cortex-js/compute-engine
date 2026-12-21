@@ -362,6 +362,14 @@ unitConvert(quantity(2, h), min)
 // ➔ 120 min
 ```
 
+After a pipe, a name of a function is the function: `2 h |> min` gives
+`2 h`. Write the unit as a string there.
+
+```epsil
+2 h |> "min"
+// ➔ 120 min
+```
+
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
 [Standard Library](/epsil/library/) page is the one-page index of every

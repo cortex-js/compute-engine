@@ -142,9 +142,40 @@ function pooled(xs: list<real>, ys: list<real>) { ranks([...xs, ...ys]) }
     expect(spearman.run!(args)).toBeCloseTo(Math.sqrt(3) / 2, 14);
     const pooled = compile(engine.box(['pooled', 'data', 'other']), opts);
     expect(pooled.run!(args)).toEqual([4, 1.5, 4, 4, 1.5, 6]);
-    // The tie correction also needs the canonical order of a real set.
-    expect(() => compile(engine.box(['mannWhitney', 'data', 'other']), opts))
-      .toThrow(/real set without a numeric Sort/);
+  });
+
+  test('sets of average ranks keep whole ranks before fractional ranks', () => {
+    const set = engine.box(['ListFrom', ['SetFrom', ['ranks', 'data']]]);
+    const run = compile(set, opts).run!;
+    const data = [2, 1, 1, 3, 3, 4, 6, 6];
+    expect(run({ data })).toEqual([3, 6, 1.5, 4.5, 7.5]);
+    const sorted = compile(engine.function('Sort', [set]), opts);
+    expect(sorted.run!({ data })).toEqual([1.5, 3, 4.5, 6, 7.5]);
+    expect(run({ data: [] })).toEqual([]);
+  });
+
+  test('Mann-Whitney uses the counts of distinct ranks for the tie correction', () => {
+    const data = JSON.parse(stats.match(/^const a = (.*)$/m)![1]);
+    const other = JSON.parse(stats.match(/^const b = (.*)$/m)![1]);
+    const call = engine.box(['mannWhitney', 'data', 'other']);
+    for (const constantFold of [false, true]) {
+      const run = compile(call, { ...opts, constantFold }).run!;
+      // Reference results from the statistics application.
+      expect(run({ data, other })).toEqual({
+        statistic: 6.5, p: expect.closeTo(0.0004693234877364551, 13), df: NaN,
+      });
+    }
+  });
+
+  test('halving search positions needs exact literals and a safe sum', () => {
+    const distinct = (factor: number | { num: string }, offset: number | { num: string }) =>
+      compile(engine.box(['SetFrom', ['Map', ['Function',
+        ['Multiply', factor, ['Add', ['IndexOf', 'data', 'k'], offset]], 'k'],
+        'data']]), opts);
+    expect(distinct(0.5, -1).run!({ data: [4, 2, 3] })).toEqual([0, 1, 0.5]);
+    expect(() => distinct(0.5, Number.MAX_SAFE_INTEGER)).toThrow(/real set/);
+    expect(() => distinct(0.5, { num: '-1.0000000000000000001' })).toThrow(/real set/);
+    expect(() => distinct({ num: '0.50000000000000000001' }, -1)).toThrow(/real set/);
   });
 
   test.each(['IndexOf', 'Count', 'Contains', 'Element'])('%s follows Sort', (op) => {

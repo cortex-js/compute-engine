@@ -344,13 +344,22 @@ export function listLowering(
   // The bodies written out in the program: the elements of the builds on
   // GLSL (`over()`) and the terms of the sums (`writtenOut()`).
   let unrolled = 0;
+  /** Look through one completed single-result call for a fact about
+   *  its result. The call stays in place, including all its effects. */
+  const returned = (v: V): V => {
+    const call = b.producers.get(v);
+    if (call?.k !== 'call' || call.outs.at(-1) !== v) return v;
+    const f = b.functions.find((f) => f.name === call.fn);
+    return f?.results.length === 1 ? f.body.yields[0] : v;
+  };
+
   /** Bind the actual range value alongside the zero-based offset of
    *  this pass. A range ending at zero can descend, so its first value
    *  alone does not establish a positive index. */
   const bindIndex = (frame: Frame, name: string, s: Source, k: V, x: V) => {
     frame.names.set(name, { v: x, role: 'index' });
     if (s.unitEnd === undefined) return;
-    const last = cx.constant(s.unitEnd);
+    const last = cx.constant(returned(s.unitEnd));
     if (last !== undefined && Number.isSafeInteger(last) && last > 0)
       frame.range = { index: x, offset: k, last };
   };
@@ -2252,8 +2261,8 @@ export function listLowering(
         binder.nops !== 2 ||
         !isSymbol(a) ||
         !isSymbol(b) ||
-        a.symbol === '_' ||
-        (b.symbol === '_' && (!eager || e.op1.has('_') || c.nops !== 2)) ||
+        ((a.symbol === '_' || b.symbol === '_') &&
+          (e.op1.has('_') || c.nops !== 2)) ||
         a.symbol === b.symbol
       )
         decline(e, 'a comprehension pair requires two distinct names');
@@ -2280,6 +2289,8 @@ export function listLowering(
               decline(e, 'a guarded comprehension over pairs of reals');
             const cell = (i: number) =>
               b.op('elem', [x, integer(i)], scalarType(t.lane));
+            if (name === '_')
+              return indexed(second!, cell(1), () => cx.value(body)!);
             return indexed(name, cell(0), () =>
               second === '_'
                 ? cx.value(body)!
@@ -2477,8 +2488,15 @@ export function listLowering(
           cx.isLibrary(list) &&
           (list.operator === 'Range' ||
             (clauses.length === 2 &&
-              list.operator === 'At' &&
-              indexedRow(clauses[0], list)))
+              ((list.operator === 'At' && indexedRow(clauses[0], list)) ||
+                // [xs[i]] binds one whole item, such as a pair, for
+                // each index in 1..Length(xs). The inner build checks
+                // the pair layout and keeps the singleton dimension.
+                (list.operator === 'List' &&
+                  list.nops === 1 &&
+                  isFunction(list.op1, 'At') &&
+                  cx.isLibrary(list.op1) &&
+                  indexedRow(clauses[0], list.op1)))))
         ) {
           dependent = true;
           break;
@@ -2775,6 +2793,42 @@ export function listLowering(
   // Check after lowering so that every call of a helper is accounted for.
   const sets = new Map<V, Fn>();
   const searches = new Map<V, Fn>();
+  const roundedConstants = new Set<V>();
+  const positions = new Set<V>();
+  const searchPosition = (v: V): V => {
+    positions.add(v);
+    return v;
+  };
+  // A position or count fits the length of a JavaScript array. Bound
+  // integer sums before halving them so that even a half step survives.
+  const halves = new Set<V>();
+  const halfList = (l: V): boolean => {
+    const build = b.producers.get(returned(l));
+    if (build?.k !== 'region' || build.op !== 'build') return false;
+    const x = build.regions[0].yields[0];
+    const product = b.defs.get(x);
+    if (product?.op !== 'mul') return false;
+    const [factor, sum] = product.args;
+    if (
+      cx.constant(factor) !== 0.5 ||
+      roundedConstants.has(factor) ||
+      cx.constant(sum) !== undefined
+    )
+      return false;
+    const bounds = new Map<V, number>();
+    const bound = (v: V): number => {
+      if (positions.has(v)) return 2 ** 32 - 1;
+      const n = cx.constant(v);
+      if (n !== undefined && Number.isSafeInteger(n) && !roundedConstants.has(v))
+        return Math.abs(n);
+      const d = b.defs.get(v);
+      if (d?.op !== 'add.int') return Infinity;
+      if (!bounds.has(v))
+        bounds.set(v, bound(d.args[0]) + bound(d.args[1]));
+      return bounds.get(v)!;
+    };
+    return Number.isSafeInteger(bound(sum));
+  };
   function declineSearch(e: Fn): never {
     return decline(
       e,
@@ -2809,6 +2863,7 @@ export function listLowering(
       return result;
     };
     const proven = (v: V): boolean => {
+      if (halves.has(v)) return true;
       if (functions.get(p.entry)!.body.params.includes(v))
         return !exactSources.has(v);
       const args = inputs.get(v);
@@ -2874,8 +2929,8 @@ export function listLowering(
     };
   };
 
-  /** One collection. Only Sort can discard the engine's order
-   * (integers before fractions before machine reals). */
+  /** A set groups integers before fractions before machine reals.
+   *  An enclosing numeric Sort makes that grouping unnecessary. */
   const setFrom = (e: Fn, sorted = false): V => {
     if (e.nops !== 1 || !e.isValid || e.type.type === 'error')
       decline(e, 'SetFrom needs one valid collection');
@@ -2932,8 +2987,9 @@ export function listLowering(
       decline(xs, 'a set source other than a list of strings');
     const l = strings ? source : reals(e, source);
     const integers = type(l).lane === 'integer';
-    if (!strings && !integers && !sorted)
-      decline(e, 'a real set without a numeric Sort');
+    const group = !strings && !integers && !sorted;
+    if (!strings && !integers && checks && halfList(l)) halves.add(l);
+    else if (group) decline(e, 'a real set without a numeric Sort');
     if (!strings) sets.set(l, e);
     // Sort a copy once. Keep the first element in each equal run, including
     // the run of NaNs at the end, as Unique does.
@@ -2965,6 +3021,19 @@ export function listLowering(
       true,
       e
     );
+    if (group) {
+      // Stable ordering by fractional part keeps numeric order within
+      // each group of the already sorted, distinct values.
+      const values = listSource(result);
+      const keys = built(e, values.length, (k) => {
+        const x = values.at(k);
+        return cx.apply(e, 'Subtract', [x, cx.apply(e, 'Floor', [x])]);
+      });
+      const ordered = keyOrder(e, values, keys);
+      halves.add(ordered);
+      distinct.add(ordered);
+      return ordered;
+    }
     if (!sorted) distinct.add(result);
     return result;
   };
@@ -3576,7 +3645,8 @@ export function listLowering(
       const index = b.op('text.indexOf', [xs, v], scalarType('integer'));
       return membership ? cx.apply(e, 'Less', [integer(0), index]) : index;
     }
-    return found(e, matchingIndices(e, l, needle));
+    const result = found(e, matchingIndices(e, l, needle));
+    return e.operator === 'IndexOf' ? searchPosition(result) : result;
   };
 
   // Count reads the length of this filter. Lower the searched value once,
@@ -6289,7 +6359,7 @@ export function listLowering(
     if (h === 'Count' && e.nops === 2) {
       const [xs, what] = e.ops;
       if (checks && what.isFunction !== true && !isFunction(what, 'Function'))
-        return listSource(matchingIndices(e, xs, what)).length;
+        return searchPosition(listSource(matchingIndices(e, xs, what)).length);
       return listSource(build(e, xs, what, true)).length;
     }
     if (h === 'Take' && isIterate(e.ops[0])) return iterateTake(e);
@@ -6298,10 +6368,19 @@ export function listLowering(
     const effects = b.changes();
     // A slice moves whole elements. A count reads only the length.
     const lengthOnly = h === 'Count' || h === 'IsEmpty';
-    const field = SLICES.has(h) ? cx.integerSource(e) : undefined;
-    const s =
-      field ??
-      source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
+    // Slice grapheme clusters and rejoin before a reader observes the
+    // result. A list of text elements remains a list.
+    const text =
+      checks &&
+      (h === 'Take' || h === 'Drop' || h === 'Rest' || h === 'Most') &&
+      isSubtype(e.op1.type.type, 'string');
+    const sliced = (v: V) =>
+      text ? cx.apply(e, rowOfHead(cx.rows, 'StringJoin', 1)!, [v]) : v;
+    const field = !text && SLICES.has(h) ? cx.integerSource(e) : undefined;
+    const s = text
+      ? listSource(textClusters(e, e.op1, cx))
+      : field ??
+        source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
     const n = s.length;
     if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);
@@ -6324,7 +6403,7 @@ export function listLowering(
           m.v,
           cx.apply(e, 'Add', [length, cx.apply(e, 'Subtract', [absent, n])])
         );
-      return r;
+      return sliced(r);
     }
     if (h === 'Reverse')
       return reindexed(e, s, n, (k) =>
@@ -6358,9 +6437,10 @@ export function listLowering(
             ? tail
             : zero;
       // Keep a prefix's index so forward can read a mapped element at k.
-      return reindexed(e, s, length, (k) =>
+      const slice = reindexed(e, s, length, (k) =>
         start === zero ? k : int(e, 'Add', start, k)
       );
+      return sliced(slice);
     }
     if (h === 'RotateLeft' || h === 'RotateRight') {
       // The element at `k` is the element at `k + m`, modulo the length
@@ -6392,6 +6472,7 @@ export function listLowering(
     endlessRead,
     setFrom,
     stringSet,
+    roundedConstants,
     checkMachineValues,
     checkGuards,
     assignedComprehension,

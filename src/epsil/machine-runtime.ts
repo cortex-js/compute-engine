@@ -1,0 +1,232 @@
+import { ComputeEngine } from '../compute-engine.js';
+import { chiSquareCumulative } from '../compute-engine/numerics/densities.js';
+import { machineText } from './machine-text.js';
+import { convertCompoundUnit, getExpressionScale, parseUnitDSL } from '../compute-engine/numerics/unit-data.js';
+import { machineMath } from './machine-math.js';
+import { assignAt, machineGrouping, machineLists, tuple } from './machine-lists.js';
+
+const tag = Symbol('constructor');
+function kind(x: unknown) {
+  return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
+}
+function equal(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b ||
+      Array.isArray(a) !== Array.isArray(b) || kind(a) !== kind(b)) return false;
+  if (a instanceof Quantity || b instanceof Quantity)
+    return a instanceof Quantity && b instanceof Quantity && a.value === b.as(a.unit).value;
+  if (Array.isArray(a) && Array.isArray(b) &&
+    (('_tuple' in a) !== ('_tuple' in b) || ('_array' in a) !== ('_array' in b))) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) =>
+    Object.hasOwn(b, k) && equal(Reflect.get(a,k),Reflect.get(b,k)));
+}
+
+function construct(shape: string, name: string, fields: string[]) {
+  return (...args: unknown[]) => {
+    if (args.length !== fields.length) throw new TypeError('Wrong constructor arity for ' + name);
+    const value = shape === 'tuple' || shape === 'variant' ? tuple(...args) : Object.create(null);
+    Object.defineProperty(value,tag,{value:name});
+    for (const [i,key] of fields.entries())
+      Object.defineProperty(value,key,{value:args[i],enumerable:!Array.isArray(value),writable:shape==='object'});
+    return value;
+  };
+}
+
+function named(fn: (...args: unknown[])=>unknown, indices: number[], values: unknown[]) {
+  const args: unknown[] = [];
+  indices.forEach((index,i) => { args[index] = values[i]; });
+  return fn(...args);
+}
+
+function text(x: unknown): string {
+  if (Array.isArray(x) && kind(x)) return String(kind(x)) + '(' + x.map(text).join(', ') + ')';
+  if (Array.isArray(x)) return '[' + x.map(text).join(', ') + ']';
+  if (typeof x === 'object' && x) return JSON.stringify(x);
+  return String(x);
+}
+
+function missing(x: unknown): boolean {
+  return x === undefined || Number.isNaN(x) ||
+    (Array.isArray(x) && '_tuple' in x && x.length > 0 && x.every(Number.isNaN));
+}
+
+function matches(predicate: unknown) {
+  return (value: unknown) => typeof predicate === 'function' ? predicate(value) === true :
+    equal(predicate, value) || (Number.isNaN(predicate) && Number.isNaN(value));
+}
+
+class Quantity {
+  constructor(readonly value:number, readonly unit:string) {}
+  valueOf() {
+    const unit = parseUnitDSL(this.unit);
+    const scale = unit && getExpressionScale(unit);
+    if (!scale) throw new TypeError('Unknown unit.');
+    return this.value * scale;
+  }
+  as(unit:string) {
+    if (unit === this.unit) return this;
+    const from = parseUnitDSL(this.unit);
+    const to = parseUnitDSL(unit);
+    const converted = from && to ? convertCompoundUnit(this.value,from,to) : null;
+    if (converted == null) throw new TypeError('Incompatible units.');
+    return new Quantity(converted,unit);
+  }
+}
+
+function store(root:unknown[],...args:unknown[]) {
+  if (Array.isArray(root)) return assignAt(root,...args);
+  if (args.length !== 2) throw new TypeError('Expected a single dictionary key.');
+  return Object.assign(Object.create(null),root,{[String(args[0])]:args[1]});
+}
+
+// Compensate additions in a long scalar reduction. Inputs, accumulator,
+// correction and result are all doubles. Comparisons remain exact.
+function sum(xs: number[]) {
+  let total = 0;
+  let correction = 0;
+  for (const x of xs) {
+    const next = total + x;
+    correction += Math.abs(total) >= Math.abs(x)
+      ? (total - next) + x
+      : (x - next) + total;
+    total = next;
+  }
+  return Number.isFinite(total) ? total + correction : total;
+}
+
+function extremum(largest: boolean, xs: (number | Quantity | number[])[]) {
+  const values = xs.flat();
+  if (!values.every((x) => typeof x === "number"))
+    return values.reduce((x,y) => (largest ? x >= y : x <= y) ? x : y);
+  return largest ? Math.max(...values) : Math.min(...values);
+}
+
+function groupBy(xs: unknown[], key: (x: unknown) => string) {
+  const groups: Record<string, unknown[]> = Object.create(null);
+  for (const x of xs) (groups[key(x)] ??= []).push(x);
+  return groups;
+}
+
+export function machineRuntime() {
+  const math = machineMath(new ComputeEngine({precision:'machine'}));
+  const add = (x: unknown,y: unknown) => x instanceof Quantity && y instanceof Quantity
+    ? new Quantity(x.value + y.as(x.unit).value, x.unit) : math.Add(x,y);
+  // Balanced reduction bounds the depth of multiplication for long lists.
+  function product(xs: unknown[], start: number, end: number): unknown {
+    if (start === end) return 1;
+    if (end-start === 1) return xs[start];
+    const middle = Math.floor((start+end)/2);
+    return math.Multiply(product(xs,start,middle),product(xs,middle,end));
+  }
+  return {
+    ...math, ...machineLists, ...machineText, ...machineGrouping(equal),
+    ChiSquareDistribution: (df: number) => (x: number) => chiSquareCumulative(x, df),
+    CDF: (distribution: (x: number) => number, x: number) => distribution(x),
+    _ScalarIndex:(x:number)=>x,
+    StringMatch: (...args: Parameters<typeof machineText.StringMatch>) =>
+      machineText.StringMatch(...args) ?? null,
+    DictionaryFrom: (entries:[string,unknown][])=>Object.assign(Object.create(null),Object.fromEntries(entries)),
+    Keys: Object.keys,
+    Values: Object.values,
+    GroupBy: groupBy,
+    CountIf: (xs:unknown[], f:(x:unknown)=>boolean) => xs.filter(matches(f)).length,
+    Contains: (xs:unknown[], x:unknown)=>xs.some(matches(x)),
+    ContainsSequence(xs: string | unknown[], part: string | unknown[]) {
+      if (typeof xs === 'string' && typeof part === 'string') return xs.includes(part);
+      if (!Array.isArray(xs) || !Array.isArray(part)) throw new TypeError();
+      return !part.length || xs.some((_, i) => i + part.length <= xs.length &&
+        part.every((x, j) => equal(x, xs[i + j])));
+    },
+    AssertPresent: (x:unknown)=>{
+      if (missing(x)) throw new TypeError('Expected a present value.');
+      return x;
+    },
+    RuntimeError:(message:string)=>new Error(message),
+    NumberFrom(s:string,base?:string | number) {
+      try {
+        return machineText.NumberFrom(s,base);
+      } catch (e) {
+        if (e instanceof RangeError) return e;
+        throw e;
+      }
+    },
+    By: (...keys:((x:unknown)=>unknown)[])=>machineLists.By((x)=>keys.map(key=>{
+      const value = key(x);
+      return value instanceof Quantity ? value.valueOf() : value;
+    })),
+    IsError:(x:unknown)=>x instanceof Error || Number.isNaN(x),
+    residue:(x:number,y:number,z:number,m:number)=> [x,y,z].every(Number.isSafeInteger)
+      ? ((Math.imul(x,y) + (z | 0)) >>> 0) % m : math.Mod(math.Add(math.Multiply(x,y),z),m),
+    items: (x: unknown[]) => Array.isArray(x) ? x : typeof x==='string'
+      ? machineText.Characters(x) : Object.entries(x).map(([k,v])=>tuple(k,v)),
+    ReplaceAt: (xs:unknown[],...args:unknown[]) => Array.isArray(xs)
+      ? machineLists.ReplaceAt(xs,...args) : store(xs,...args),
+    Length: (x:unknown[]) => Array.isArray(x) || typeof x==='string'
+      ? machineLists.Length(x) : Object.keys(x).length,
+    At(root: unknown[], ...ix:number[]) {
+      const key:unknown = ix[0];
+      if (typeof key === 'function' && 'descending' in key) return key(root);
+      if (Array.isArray(root) && typeof key === 'string')
+        return root.map(x=>Object.hasOwn(x as object,key) ? Reflect.get(x as object,key) : undefined);
+      if (Array.isArray(root) && Array.isArray(key) && key.length && key.every(k=>typeof k==='string'))
+        return root.map(x=>Object.fromEntries(key.map(k=>[k,Object.hasOwn(x as object,k) ? Reflect.get(x as object,k) : undefined])));
+      if (Array.isArray(root) || typeof root==='string') return machineLists.At(root,...ix);
+      return Object.hasOwn(root,ix[0]) ? root[ix[0]] : undefined;
+    },
+    Timing: (thunk:()=>unknown)=>{
+      const start=globalThis.performance.now();
+      const result=thunk();
+      return tuple(1000*(globalThis.performance.now()-start),result);
+    },
+    quantity:(x:number,u:string)=>new Quantity(x,u),
+    QuantityMagnitude: (x:Quantity)=>x.value,
+    Add:add,
+    Subtract:(x:unknown,y:unknown)=>x instanceof Quantity && y instanceof Quantity
+      ? new Quantity(x.value - y.as(x.unit).value, x.unit) : math.Subtract(x,y),
+    UnitConvert:(x:Quantity,u:string)=>x.as(u),
+    Divide:(x:unknown,y:unknown)=>x instanceof Quantity && y instanceof Quantity
+      ? x.as(y.unit).value/y.value : math.Divide(x,y),
+    Element: (x:unknown,xs:unknown[]|string)=>typeof xs==='string' ? machineText.Characters(xs).includes(String(x)) : xs.some(matches(x)),
+    construct, named, tag:kind, store,
+    increment(xs:unknown[], indices: number[], rhs:()=>unknown) {
+      const old = machineLists.At(xs,...indices);
+      return assignAt(xs,...indices,math.Add(old,rhs()));
+    },
+    line: (...args:unknown[])=>args.map(text).join(' '),
+    String: (...args:unknown[])=>args.map(text).join(''),
+    N: (x:unknown)=>x,
+    isRecord: (x:unknown)=>typeof x === 'object' && x!==null && !Array.isArray(x),
+    IsTrue: (x:unknown)=>x===true,
+    IsMissing: missing,
+    Equal: equal,
+    NotEqual: (x:unknown,y:unknown)=>!equal(x,y),
+    Less: (x:number,y:number)=>x<y,
+    Greater: (x:number,y:number)=>x>y,
+    LessEqual: (x:number,y:number)=>x<=y,
+    GreaterEqual: (x:number,y:number)=>x>=y,
+
+    Counts(xs: unknown[] | string) {
+      const counts: Record<string, number> = Object.create(null);
+      for (const item of typeof xs === 'string' ? machineText.Characters(xs) : xs) {
+        const key = text(item);
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+      return counts;
+    },
+    Count(xs: unknown[] | string, ...test: unknown[]) {
+      const items = typeof xs === 'string' ? machineText.Characters(xs) : xs;
+      return test.length ? items.filter(matches(test[0])).length : items.length;
+    },
+    IndexOf: (xs:unknown[],x:unknown)=>xs.findIndex(matches(x))+1,
+    SetFrom: (xs:unknown[])=>{
+      const values = xs.filter((x,i)=>xs.findIndex(matches(x))===i);
+      if (values.every((v)=>typeof v==='number')) values.sort((a,b)=>a-b);
+      return values;
+    },
+    Sum: (xs:unknown[])=>xs.every(x=>typeof x==="number") ? sum(xs) : xs.reduce(add),
+    Product: (xs:unknown[])=>product(xs,0,xs.length),
+    Max: (...xs:(number|number[])[])=>extremum(true,xs),
+    Min: (...xs:(number|number[])[])=>extremum(false,xs),
+  };
+}

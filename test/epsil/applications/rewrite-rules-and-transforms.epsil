@@ -141,9 +141,7 @@ check("=== after evaluation", x + 1 === 1 + x, true)
 
 // Map a function over the operands and rebuild the expression with the same
 // operator.
-function mapOperands(f, e) {
-  apply(head(e), ...map(f, [tail(e)]))
-}
+function mapOperands(f, e) { apply(head(e), ...map(f, [tail(e)])) }
 check(
   "map over a sum",
   mapOperands(w => 2 * w, x^2 + sin(y) + 3),

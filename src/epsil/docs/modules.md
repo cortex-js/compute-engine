@@ -133,6 +133,11 @@ imports it, so it keeps no state that can change:
 - the first statement whose value is an error fails the module
   (`module-failed`), and the program does not run.
 
+An operator that a module defines and does not export, such as a
+`function Add` for a type of the module, applies to the code of the module
+only: the `+` of the program that imports it stays the library's. See
+[Keeping an overload in a module](/epsil/operators/#overloading-in-a-module).
+
 A module can declare types, protocols and conformances. They belong to the
 module: two modules that both declare `Point` declare two types, and a
 program that imports a function of the module can use the values that it

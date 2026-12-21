@@ -12,10 +12,12 @@
 //
 
 import type { ComputeEngine } from '../compute-engine.js';
+import type { ImportResolver } from '../compute-engine/global-types.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { isQuotedOperand } from '../compute-engine/boxed-expression/quotation.js';
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
+import { isLibraryDefinition } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
 import { parseUnitDSL } from '../compute-engine/numerics/unit-data.js';
 
 import type { ParsingDiagnostic } from './diagnostics.js';
@@ -24,6 +26,8 @@ import { tokenize } from './lexer.js';
 import { checkEpsil } from './check-epsil.js';
 import { parseEpsil } from './parse-epsil.js';
 import { canonicalLibraryName } from './library-names.js';
+import type { EpsilModuleExports } from './modules.js';
+import { programInterfaceOf } from './program-interface.js';
 import {
   documentBindings,
   protocolFunctionMembers,
@@ -68,6 +72,24 @@ export type FixEpsilOptions = {
    * `for x in xs { out = append(out, e) }` becomes
    * `let out = [e for x in xs]`. Default: `false`. */
   loops?: boolean;
+  /** The names that a module exports, and whether it declares or imports a
+   * `hold function`, by the specifier that the program writes
+   * (`epsilModuleExports()`), or `undefined` when the module cannot be
+   * read. A program with `from "m" import all` binds these names: with
+   * them, the rules treat them as names of the program. Without them, or
+   * when a module cannot be read, the rules whose rewrite an imported name
+   * could change (a unit conversion, a quantity call, `Range`, the loops
+   * and the pipes) leave such a program as written. A program that imports
+   * a module (by name, with `import all` or as a namespace) that declares
+   * or imports a `hold function` is left so too, as a program that
+   * declares one. */
+  moduleExports?: (specifier: string) => EpsilModuleExports | undefined;
+  /** The resolver of the imports of the program, as `checkEpsil()` takes it
+   * (`EpsilModuleChecker.check()`): the static check of a rewrite then
+   * reads the types of the imported names. Without it, an imported name
+   * has no type there: a conversion of an imported number (`d: real`)
+   * becomes a pipe, which is the error `unitless-pipe`. Needs `ce`. */
+  resolveImport?: ImportResolver;
 };
 
 /** The result of {@link fixEpsil}. */
@@ -124,7 +146,27 @@ export function fixEpsil(
   const parse = parser(options);
   const first = parse(source);
   if (!first.ok) return { ok: false, diagnostics: first.diagnostics };
+  const imported = importedNames(first.ast, options);
+  return withImportedNames(options, imported, (declared) =>
+    fixParsed(
+      source,
+      declared ? parse(source) : first,
+      parse,
+      imported,
+      options
+    )
+  );
+}
 
+/** {@link fixEpsil} for the source `source`, whose parse is `first`. */
+function fixParsed(
+  source: string,
+  first: ReturnType<Parser>,
+  parse: Parser,
+  imported: ImportedNames,
+  options: FixEpsilOptions | undefined
+): FixEpsilResult {
+  if (!first.ok) return { ok: false, diagnostics: first.diagnostics };
   let text = source;
   let ast = first.ast;
   let fixes = 0;
@@ -137,20 +179,20 @@ export function fixEpsil(
   for (let pass = 0; pass < 10_000; pass++) {
     const tokens = tokenize(text);
     const candidates = [
-      ...findCandidates(text, ast, tokens),
-      ...(options?.ce
+      ...findCandidates(text, ast, tokens, imported.keepRange),
+      ...(options?.ce && !imported.unread
         ? [
             ...findUnitConversions(text, ast, tokens, options.ce),
             ...findQuantityLiterals(text, ast, tokens, options.ce),
           ]
         : []),
-      ...(options?.pipes && options.ce
+      ...(options?.pipes && options.ce && !imported.library
         ? [
             ...findSelections(text, ast, tokens, options.ce),
             ...findChains(text, ast, tokens, options.ce),
           ]
         : []),
-      ...(options?.loops && options.ce
+      ...(options?.loops && options.ce && !imported.library
         ? findLoops(text, ast, tokens, options.ce)
         : []),
     ]
@@ -250,30 +292,42 @@ export function epsilIdioms(
   const parse = parser(options);
   const parsed = parse(source);
   if (!parsed.ok) return [];
+  const imported = importedNames(parsed.ast, options);
+  return withImportedNames(options, imported, (declared) => {
+    const again = declared ? parse(source) : parsed;
+    return again.ok
+      ? idiomsOf(source, again.ast, parse, imported, options)
+      : [];
+  });
+}
+
+/** {@link epsilIdioms} for the source `source`, whose parse is `ast`. */
+function idiomsOf(
+  source: string,
+  ast: MathJsonExpression,
+  parse: Parser,
+  imported: ImportedNames,
+  options: EpsilIdiomsOptions | undefined
+): EpsilIdiom[] {
   const tokens = tokenize(source);
   const result: EpsilIdiom[] = [];
   const range = options?.range;
   const ce = options?.ce;
+  const units = ce !== undefined && !imported.unread;
+  const restructures = ce !== undefined && !imported.library;
   for (const candidate of [
-    ...findCandidates(source, parsed.ast, tokens),
-    ...(ce ? findUnitConversions(source, parsed.ast, tokens, ce) : []),
-    ...(ce ? findQuantityLiterals(source, parsed.ast, tokens, ce) : []),
-    ...(ce ? findSelections(source, parsed.ast, tokens, ce) : []),
-    ...(ce ? findLoops(source, parsed.ast, tokens, ce) : []),
+    ...findCandidates(source, ast, tokens, imported.keepRange),
+    ...(units ? findUnitConversions(source, ast, tokens, ce) : []),
+    ...(units ? findQuantityLiterals(source, ast, tokens, ce) : []),
+    ...(restructures ? findSelections(source, ast, tokens, ce) : []),
+    ...(restructures ? findLoops(source, ast, tokens, ce) : []),
   ]) {
     if (
       range !== undefined &&
       (candidate.end < range[0] || candidate.start > range[1])
     )
       continue;
-    const rewrite = tryRewrite(
-      source,
-      parsed.ast,
-      tokens,
-      candidate,
-      parse,
-      ce
-    );
+    const rewrite = tryRewrite(source, ast, tokens, candidate, parse, ce);
     if (rewrite !== undefined)
       result.push({
         start: candidate.start,
@@ -283,6 +337,110 @@ export function epsilIdioms(
       });
   }
   return result.sort((a, b) => a.start - b.start);
+}
+
+//
+// ─── Imported names ──────────────────────────────────────────────────────────
+//
+
+/**
+ * What the `import all` statements of a program (`from "m" import all`)
+ * bind, for the rules whose rewrite an imported name could change.
+ */
+type ImportedNames = {
+  /** The names that they import, when every module can be read
+   * (`moduleExports`). Empty for a program with no `import all`. */
+  names: readonly string[];
+  /** A module of `import all` cannot be read: the names are not known. A
+   * name could be a unit, which a pipe would apply, or `quantity`. Also
+   * when a module that the program imports declares or imports a `hold
+   * function`, which receives a pipe or a literal as written, not the call
+   * that it replaces. */
+  unread: boolean;
+  /** An imported name may be a name of the library (or the names are not
+   * known), which a loop or a pipe rewrite reads as the library one
+   * (`append`, `Comprehension`, `At`). */
+  library: boolean;
+  /** An imported name may be `Range`, whose call takes two operands where
+   * `a..b` gives three. */
+  keepRange: boolean;
+};
+
+/** The names that the `import all` statements of the program `ast` bind,
+ * read with `options.moduleExports`, and whether a module that the program
+ * imports (by name, with `import all` or as a namespace) declares or
+ * imports a `hold function`. A named import from a module that cannot be
+ * read is taken to bring no `hold function`. */
+function importedNames(
+  ast: MathJsonExpression,
+  options: FixEpsilOptions | undefined
+): ImportedNames {
+  const names: string[] = [];
+  let unread = false;
+  let holds = false;
+  for (const item of programInterfaceOf(ast, []).imports) {
+    if (item.specifier === undefined) continue;
+    const all = item.name === '*';
+    const exported = options?.moduleExports?.(item.specifier);
+    if (exported === undefined) {
+      if (all) unread = true;
+      continue;
+    }
+    if (all) names.push(...exported.names);
+    holds ||= exported.hasHoldFunction;
+  }
+  if (unread || holds)
+    return {
+      names: unread ? [] : names,
+      unread: true,
+      library: true,
+      keepRange: true,
+    };
+  const ce = options?.ce;
+  return {
+    names,
+    unread: false,
+    library: names.some(
+      (name) =>
+        canonicalLibraryName(name) !== undefined ||
+        ce?.lookupDefinition(name) !== undefined
+    ),
+    keepRange: names.includes('Range'),
+  };
+}
+
+/**
+ * Call `f` with each name of `imported` declared in a scope of `ce` of its
+ * own, as a name of the host is: a parse then keeps the name as written
+ * (`length` is not the library `Length`), and the rules that read the
+ * engine see it bound (a unit `km` after a pipe, a `UnitConvert` or a
+ * `Quantity` that the program defines). `declared` is `true` when a name
+ * was declared: a parse made before `f` must be made again.
+ */
+function withImportedNames<T>(
+  options: FixEpsilOptions | undefined,
+  imported: ImportedNames,
+  f: (declared: boolean) => T
+): T {
+  const ce = options?.ce;
+  if (ce === undefined) return f(false);
+  // The static check of a rewrite (`checkEpsil()`) reads the types of the
+  // imported names with the resolver of the engine.
+  const enclosingResolver = ce.importResolver;
+  if (options?.resolveImport !== undefined)
+    ce.importResolver = options.resolveImport;
+  try {
+    if (imported.names.length === 0) return f(false);
+    ce.pushScope();
+    try {
+      for (const name of new Set(imported.names)) ce.declare(name, 'any');
+      return f(true);
+    } finally {
+      ce.popScope();
+    }
+  } finally {
+    ce.importResolver = enclosingResolver;
+  }
 }
 
 //
@@ -340,16 +498,20 @@ const LOGICAL_WORDS = new Map([
 function findCandidates(
   text: string,
   ast: MathJsonExpression,
-  tokens: Token[]
+  tokens: Token[],
+  keepRange: boolean
 ): Candidate[] {
   const closing = matchingBrackets(tokens);
   const tokenAt = new Map(tokens.map((t) => [t.start, t] as const));
   const off = offRegions(text);
   // A definition of `Range` names it as a symbol; a call names it as a head.
   // A `hold function` receives its arguments as written, like `Hold`; a
-  // program that declares one keeps its `Range` calls.
+  // program that declares one keeps its `Range` calls, and so does a
+  // program that may import a `Range` with `import all`.
   const definesRange =
-    JSON.stringify(ast).includes('"sym":"Range"') || declaresHold(ast);
+    keepRange ||
+    JSON.stringify(ast).includes('"sym":"Range"') ||
+    declaresHold(ast);
   const result: Candidate[] = [];
 
   // A token edit goes through the same whole-program reparse as a call.
@@ -561,11 +723,18 @@ type UnitRewrite = {
  *
  * Not in an operand that its call reads as written (`Hold(e)`,
  * `isSame(a, b)`, the formula of `D`), nor in a program that declares a
- * `hold function`: there the pipe is not the call. Not in a program that imports every name
- * of a module (`from "m" import all`): such a name could be the name of a
- * unit, and the pipe would apply it. The call with one operand, a unit that
- * is computed and a unit whose name is also a name of the library
- * (`unitConvert(t, min)`, `unitConvert(f, N)`) stay as written.
+ * `hold function`: there the pipe is not the call. A program that imports
+ * every name of a module (`from "m" import all`) binds the names that the
+ * module exports (`moduleExports`), as its own: a call whose unit has such
+ * a name stays, since the pipe would apply it, and every call stays when
+ * the module exports `unitConvert` or `UnitConvert`. When a module cannot
+ * be read, the names are not known, and the calls of the program stay
+ * ({@link fixEpsil} does not call this rule). A unit whose name is also a name of
+ * the library is written as a string, which the pipe always reads as a
+ * unit: `unitConvert(t, min)` is `t |> "min"`, as `t |> min` is the minimum
+ * of `t`. The call with one operand, a unit that is computed and a unit
+ * written with a library name and operators (`unitConvert(f, N*m)`) stay as
+ * written.
  */
 function findUnitConversions(
   text: string,
@@ -575,7 +744,6 @@ function findUnitConversions(
 ): Candidate[] {
   if (!text.includes('nitConvert')) return [];
   if (declaresHold(ast) || shadowsLibraryName(ce, 'UnitConvert')) return [];
-  if (JSON.stringify(withoutOffsets(ast)).includes(IMPORT_ALL)) return [];
   const closing = matchingBrackets(tokens);
   const tokenAt = new Map(tokens.map((t) => [t.start, t] as const));
   const off = offRegions(text);
@@ -605,11 +773,23 @@ function findUnitConversions(
     )
       return;
     const [q, u] = shape.operands.map(([s, e]) => text.slice(s, e));
-    const stage =
-      unit !== null && typeof unit === 'object' && 'str' in unit
-        ? unitStringAsExpression(u)
-        : u;
+    const isString = unit !== null && typeof unit === 'object' && 'str' in unit;
+    let stage = isString ? unitStringAsExpression(u) : u;
     if (stage === undefined) return;
+    // A unit whose name is also a name of the library (`min`, `N`) is a
+    // string after the pipe: `t |> min` calls the function, `t |> "min"`
+    // converts.
+    if (
+      unitNamesOfText(stage)?.some(
+        (n) =>
+          canonicalLibraryName(n) !== undefined ||
+          isLibraryDefinition(ce, n, ce.lookupDefinition(n))
+      )
+    ) {
+      if (isString) stage = u;
+      else if (/^\p{L}[\p{L}\p{N}_]*$/u.test(u)) stage = `"${u}"`;
+      else return;
+    }
     bindings ??= programBindings(text, ast, ce);
     if (bindings.some((g) => g.name === 'UnitConvert')) return;
     // The span of a scope tells where its names are visible. It names more
@@ -689,9 +869,6 @@ function quotedOperands(node: Node): (i: number) => boolean {
     i >= first &&
     (head === 'Head' || head === 'Tail' || isQuotedOperand(head, i - first));
 }
-
-/** `from "m" import all`, in the MathJSON of a program without offsets. */
-const IMPORT_ALL = '{"sym":"All"}]}';
 
 /** The bindings of the program: its statements, parameters, patterns, types
  * and imports. */
@@ -773,6 +950,18 @@ function unitNames(x: unknown): string[] | undefined {
     : undefined;
 }
 
+/** The names in the unit expression `text` (`gal/min`), or `undefined`
+ * when it is not written with names, products, quotients and powers. */
+function unitNamesOfText(text: string): string[] | undefined {
+  const names = text.match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? [];
+  return /^[\p{L}\p{N}_ */^()+-]+$/u.test(text) ? names : undefined;
+}
+
+/** `true` for a string literal node (`{str: "min"}`). */
+function isStringNode(x: unknown): boolean {
+  return x !== null && typeof x === 'object' && 'str' in x;
+}
+
 /** The value at `path` in `x`. */
 function valueAt(x: unknown, path: (string | number)[]): unknown {
   for (const key of path) {
@@ -851,7 +1040,8 @@ function sameConversion(
   { unit, bound }: UnitRewrite,
   stage: unknown
 ): boolean {
-  const names = unitNames(stage);
+  // A string stage is a unit whatever the program binds (`pipeUnit`).
+  const names = isStringNode(stage) ? [] : unitNames(stage);
   if (
     names === undefined ||
     names.some(
@@ -910,9 +1100,12 @@ type QuantityRewrite = {
  * `quantity(12e-6, "1/K")` is `12e-6 K^-1`. The number keeps its spelling.
  *
  * Not in an operand that its call reads as written, nor in a program that
- * declares a `hold function`: there the literal is not the call. Not in a
- * program that imports every name of a module (`from "m" import all`): such
- * a name could be `quantity`, and the literal would not call it. The call
+ * declares a `hold function`: there the literal is not the call. A program
+ * that imports every name of a module (`from "m" import all`) binds the
+ * names that the module exports (`moduleExports`), as its own: when one is
+ * `quantity` or `Quantity`, every call stays, since the literal would not
+ * call it. When a module cannot be read, the names are not known, and the
+ * calls of the program stay ({@link fixEpsil} does not call this rule). The call
  * with a computed magnitude (`quantity(k, min)`, `quantity(205 / 9, degC)`)
  * or a computed unit stays as written, and so does a unit written as an
  * expression with a comment in it, which the literal would lose.
@@ -925,7 +1118,6 @@ function findQuantityLiterals(
 ): Candidate[] {
   if (!/[Qq]uantity/.test(text)) return [];
   if (declaresHold(ast) || shadowsLibraryName(ce, 'Quantity')) return [];
-  if (JSON.stringify(withoutOffsets(ast)).includes(IMPORT_ALL)) return [];
   const closing = matchingBrackets(tokens);
   const tokenAt = new Map(tokens.map((t) => [t.start, t] as const));
   const off = offRegions(text);
@@ -938,7 +1130,8 @@ function findQuantityLiterals(
     const { start, end } = shape;
     if (off.some(([s, e]) => start < e && end > s)) return;
     const [magnitude, unit] = (node.fn as Node[]).slice(1);
-    if (typeof magnitude?.num !== 'string') return;
+    // The value of `#line` is not a number that a literal can hold.
+    if (typeof magnitude?.num !== 'string' || 'pragma' in magnitude) return;
     const [number, written] = shape.operands.map(([s, e]) => text.slice(s, e));
     const units = unitLiterals(unit, written);
     if (units.length === 0) return;
@@ -2333,6 +2526,10 @@ function parser(options?: FixEpsilOptions): Parser {
       [ast, diagnostics] = parseEpsil(text, undefined, {
         parseLatex,
         typeNames: options?.typeNames,
+        // A position or clock pragma is compared as written: its value
+        // depends on the line and on the time of the parse
+        // (`withoutOffsets()`).
+        pragmasAsWritten: true,
       });
     } catch (error) {
       // A `#error` directive throws.
@@ -2358,8 +2555,14 @@ function parser(options?: FixEpsilOptions): Parser {
   };
 }
 
+/** `x` without its source offsets, for a comparison of two parses. The
+ * value of `#line`, `#column`, `#date` and `#time` (and of a string that
+ * holds one) is its key `pragma` alone, as `formatEpsil()` compares it: two
+ * parses at another line or in another second give the same pragma. */
 function withoutOffsets(x: unknown): unknown {
   if (Array.isArray(x)) return x.map(withoutOffsets);
+  if (x !== null && typeof x === 'object' && 'pragma' in x)
+    return { pragma: (x as { pragma: unknown }).pragma };
   if (x !== null && typeof x === 'object') {
     const result: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(x)) {

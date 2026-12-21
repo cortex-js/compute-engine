@@ -7,7 +7,7 @@ import type {
   OperatorDefinition,
   SymbolDefinitions,
 } from '../global-types.js';
-import { rotateBits, shiftBits } from '../numerics/bigint.js';
+import { popCount, rotateBits, shiftBits } from '../numerics/bigint.js';
 import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
@@ -1694,6 +1694,39 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (values === undefined) return undefined;
         const n = values[0];
         return ce.number(bitLength(n < 0n ? ~n : n));
+      }),
+    },
+
+    BitCount: {
+      description:
+        'Return the number of 1 bits of the integer `n` (its population count, or Hamming weight): `BitCount(13)` is 3, since 13 is 1101 in binary. A negative `n` gives `BitCount(BitNot(n))`, the number of bits of its two’s complement that differ from the sign bit: `BitCount(-8)` is 3.',
+      keywords: [
+        'bitwise',
+        'binary',
+        'bit',
+        'count',
+        'popcount',
+        'population count',
+        'Hamming weight',
+      ],
+      signature: '(broadcastable<integer>) -> integer<0..>',
+      parameters: [
+        {
+          description:
+            'The integer whose 1 bits are counted; a negative one is read in two’s complement.',
+          sample: '13',
+        },
+      ],
+      examples: [
+        'BitCount(13)  // 3',
+        'BitCount(255)  // 8',
+        'BitCount(0)  // 0',
+        'BitCount(-8)  // 3',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        return ce.number(popCount(values[0]));
       }),
     },
 

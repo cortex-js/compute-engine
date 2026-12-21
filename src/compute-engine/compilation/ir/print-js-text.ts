@@ -35,6 +35,7 @@ export const TEXT = {
   'text.startswith': '_SYS.seqat($0, $1, false)',
   'text.endswith': '_SYS.seqat($0, $1, true)',
   'text.compare': '_SYS.cmpc($0, $1)',
+  'text.compare.read': '_SYS.cmpc($0, $1)',
   'text.num': '_SYS.tnum($0)',
   // `IntegerString` and `NumberFrom` (CE-233).
   'text.intstr10': '_SYS.tintstr($0, 10)',
@@ -48,8 +49,10 @@ export const TEXT = {
   'text.render': "($0 ?? 'missing')",
   // A list of strings (CE-1548): its elements, each conditioned, joined.
   'text.joinl': "_SYS.tjoinl($0, '')",
+  'text.joinl.read': "_SYS.tjoinl($0, '')",
   'text.joinl.at': '_SYS.tjoinAt($0, $1)',
   'text.joinl.sep': '_SYS.tjoinl($0, $1)',
+  'text.joinl.sep.read': '_SYS.tjoinl($0, $1)',
   // An element (CE-1556): from 0 in range, or `At`'s index; conditioned.
   'text.elem': '_SYS.tel($0, $1)',
   'text.at': '_SYS.tat($0, $1)',
@@ -97,12 +100,13 @@ export const TEXT_BIGINT = {
   'text.replace.count': '_SYS.srep($0, $1, $2, Number($3))',
   'text.rerep.count': '_SYS.rerep($0, $1, $2, Number($3))',
   'text.compare': 'BigInt(_SYS.cmpc($0, $1))',
+  'text.compare.read': 'BigInt(_SYS.cmpc($0, $1))',
   'text.num': '_SYS.bstr($0)',
   'text.intstr10': '_SYS.bintstr($0, 10n)',
   'text.intstr': '_SYS.bintstr($0, $1)',
   'text.intstr.width': '_SYS.bintstrw($0, $1, $2)',
   'text.numfrom.int': '_SYS.bnumfrom($0)',
-  'text.numfromb.int': '_SYS.bnumfromb($0, $1)',
+  'text.numfromb': '_SYS.bnumfromb($0, $1)',
   'text.elem': '_SYS.tel($0, Number($1))',
   'text.at': '_SYS.tat($0, Number($1))',
   'text.cmpu': 'BigInt(_SYS.cmpu($0, $1))',
@@ -161,6 +165,7 @@ export const SUMS = {
   'sum.take.boolean': '$0',
   'sum.take.string': '$0',
   'sum.rest': '$0',
+  'sum.output': '((x) => Number.isNaN(x) ? undefined : x)($0)',
 };
 
 /** A region of an empty body whose list is the array that the runtime

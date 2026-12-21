@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 777 functions and constants of the standard library, by category.
+The 786 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -22,20 +22,20 @@ To search the library by concept rather than by name, use
 `epsil doc <keywords>` (see the [CLI](/epsil/cli/)); the
 [guide for agents](/epsil/for-agents/) lists the names most often needed.
 
-- [Core](#core) — 121 definitions · [full reference](/epsil/reference/core/)
+- [Core](#core) — 122 definitions · [full reference](/epsil/reference/core/)
 - [Control structures](#control-structures) — 16 definitions · [full reference](/epsil/reference/control-structures/)
 - [Logic](#logic) — 28 definitions · [full reference](/epsil/reference/logic/)
-- [Collections](#collections) — 130 definitions · [full reference](/epsil/reference/collections/)
+- [Collections](#collections) — 131 definitions · [full reference](/epsil/reference/collections/)
 - [Colors](#colors) — 23 definitions · [full reference](/epsil/reference/colors/)
 - [Regular expressions](#regular-expressions) — 4 definitions · [full reference](/epsil/reference/regexp/)
 - [Relations](#relations) — 30 definitions · [full reference](/epsil/reference/relop/)
-- [Arithmetic](#arithmetic) — 104 definitions · [full reference](/epsil/reference/arithmetic/)
+- [Arithmetic](#arithmetic) — 110 definitions · [full reference](/epsil/reference/arithmetic/)
 - [Fractals](#fractals) — 2 definitions · [full reference](/epsil/reference/fractals/)
 - [Trigonometry](#trigonometry) — 42 definitions · [full reference](/epsil/reference/trigonometry/)
 - [Calculus](#calculus) — 24 definitions · [full reference](/epsil/reference/calculus/)
 - [Polynomials](#polynomials) — 24 definitions · [full reference](/epsil/reference/polynomials/)
 - [Combinatorics](#combinatorics) — 12 definitions · [full reference](/epsil/reference/combinatorics/)
-- [Number theory](#number-theory) — 80 definitions · [full reference](/epsil/reference/number-theory/)
+- [Number theory](#number-theory) — 81 definitions · [full reference](/epsil/reference/number-theory/)
 - [Special functions](#special-functions) — 27 definitions · [full reference](/epsil/reference/special-functions/)
 - [Linear algebra](#linear-algebra) — 49 definitions · [full reference](/epsil/reference/linear-algebra/)
 - [Statistics](#statistics) — 43 definitions · [full reference](/epsil/reference/statistics/)
@@ -70,6 +70,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | — | `Colon` | `(any, any) -> expression` | Type annotation (`a : b`) — opaque typed head. |
 | `composition` | `Composition` | `(function*) -> function` | The composition of functions, applied right to left: `composition(f, g, h)(x)` is `f(g(h(x)))` |
 | `conforms` | `Conforms` | `(subject: any, protocols: string+) -> boolean` | True iff the subject conforms to EVERY named protocol. |
+| `decimalString` | `DecimalString` | `(x: broadcastable<real>, digits: integer) -> string` | `decimalString(x, digits)` return the decimal text of the real number `x` with exactly `digits` digits after the decimal point, as `%.3f` in C or Python, and no decimal point when `digits` is 0. |
 | — | `Declare` | `(symbol, type: (string \| symbol)?, value: any?, attributes: dictionary<any>?) scope -> any` | Declare a symbol in the current scope, optionally assigning a type and an initial value. |
 | — | `DeclareConformance` | `(target: string \| symbol, protocols: any, whereClauseOrImplementation: any?, implementation: dictionary<any>?) scope -> nothing` | Declare that a type CONFORMS to one or more protocols — the lowering of the Epsil `type string is Hashable & Comparable` statement. |
 | — | `DeclareProtocol` | `(string \| symbol, members: dictionary<any>?, parents: any?, attributes: dictionary<any>?) scope -> nothing` | Declare a PROTOCOL: a set of function and property requirements a type may declare itself to satisfy. |
@@ -252,6 +253,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `containsSequence` | `ContainsSequence` | `(xs: indexed_collection<T>, needle: indexed_collection<T>) -> boolean where T` | Return `True` when `needle` occurs as a contiguous subsequence of the indexed collection. |
 | `count` | `Count` | `(xs: collection<any>, element: any?, levels: (+oo \| integer<1..> \| list<+oo \| integer<0..>^1> \| list<+oo \| integer<0..>^2>)?) -> infinity \| integer` | `count(xs)`: the number of elements in the collection. |
 | `countIf` | `CountIf` | `(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T` | Return the number of elements in the collection satisfying the predicate. |
+| `counts` | `Counts` | `(xs: collection) -> dictionary<integer>` | Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). |
 | `cycle` | `Cycle` | `(list<any>) -> list` | Produce an infinite sequence by cycling through the elements of a finite collection. |
 | `dedup` | `Dedup` | `(collection<any>) -> collection` | Return the collection with consecutive duplicate elements collapsed to a single element. |
 | `deleteAt` | `DeleteAt` | `((xs: T, index: integer) -> T where T: string) & ((xs: indexed_collection<T>, index: integer) -> list<T> where T: any) & ((xs: dictionary<V>, key: string) -> dictionary<V> where V: any)` | Return a copy of the indexed collection with the element at the 1-based `index` removed. |
@@ -481,6 +483,12 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `elementMax` | `ElementMax` | `(broadcastable<real \| signed_infinity>, broadcastable<real \| signed_infinity>+) -> real \| signed_infinity` | Element-wise maximum: broadcasts scalars over collections (and zips collections), returning a collection; all-scalar arguments give a scalar. |
 | `elementMin` | `ElementMin` | `(broadcastable<real \| signed_infinity>, broadcastable<real \| signed_infinity>+) -> real \| signed_infinity` | Element-wise minimum: broadcasts scalars over collections (and zips collections), returning a collection; all-scalar arguments give a scalar. |
 | `enclosure` | `Enclosure` | `(nan \| real \| set<real> \| signed_infinity, (nan \| real \| signed_infinity)?) -> enclosure \| nan` | A closed interval [lo, hi] that encloses one real number, with interval arithmetic. |
+| `enclosureHull` | `EnclosureHull` | `(enclosure \| nan \| real \| signed_infinity, (enclosure \| nan \| real \| signed_infinity)*) -> enclosure \| nan` | The smallest enclosure that contains every operand. |
+| `enclosureIntersection` | `EnclosureIntersection` | `(enclosure \| nan \| real \| signed_infinity, (enclosure \| nan \| real \| signed_infinity)*) -> enclosure \| nan` | The enclosure of the points common to every operand. |
+| `enclosureLower` | `EnclosureLower` | `(enclosure \| nan \| real \| signed_infinity) -> nan \| real \| signed_infinity` | The lower endpoint of an enclosure, as it is stored: exact when the endpoint is exact. |
+| `enclosureMidpoint` | `EnclosureMidpoint` | `(enclosure \| nan \| real \| signed_infinity) -> nan \| real` | The midpoint `(lo + hi) / 2` of an enclosure: exact when the endpoints are exact. |
+| `enclosureUpper` | `EnclosureUpper` | `(enclosure \| nan \| real \| signed_infinity) -> nan \| real \| signed_infinity` | The upper endpoint of an enclosure, as it is stored: exact when the endpoint is exact. |
+| `enclosureWidth` | `EnclosureWidth` | `(enclosure \| nan \| real \| signed_infinity) -> +oo \| nan \| real<0..>` | The width `hi - lo` of an enclosure: exact when the endpoints are exact. |
 | `eulerGamma` | `EulerGamma` | constant `real<0.5772156649015328..0.5772156649015329>` = `0.577215664901532860607` | The Euler–Mascheroni constant γ ≈ 0.5772. |
 | `exp` | `Exp` | `(broadcastable<number>) -> number` | Natural exponential function: e^x. |
 | `exp2` | `Exp2` | `(broadcastable<number>) -> number` | Base-2 exponential: 2^x |
@@ -703,6 +711,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `algebraicNumberTrace` | `AlgebraicNumberTrace` | `(broadcastable<number>) -> number` | The trace of a over ℚ in the field ℚ(a): minus its minimal polynomial’s second coefficient over its leading one. |
 | `bernoulliB` | `BernoulliB` | `(broadcastable<integer>) -> rational` | Return the nth Bernoulli number Bₙ as an exact rational, using the convention B₁ = -1/2. |
 | `bitAnd` | `BitAnd` | `(broadcastable<integer>, broadcastable<integer>+) -> integer` | Return the bitwise AND of two or more integers: a bit of the result is 1 when that bit is 1 in every integer. |
+| `bitCount` | `BitCount` | `(broadcastable<integer>) -> integer<0..>` | Return the number of 1 bits of the integer `n` (its population count, or Hamming weight): `bitCount(13)` is 3, since 13 is 1101 in binary. |
 | `bitGet` | `BitGet` | `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer<0..1>` | Return the bit `k` of the integer `n`, 0 or 1: the coefficient of `2^k` in the binary form of `n`. |
 | `bitLength` | `BitLength` | `(broadcastable<integer>) -> integer<0..>` | Return the number of bits of the integer `n`: the smallest `b ≥ 0` with `n < 2^b`, so 0 for 0. |
 | `bitNot` | `BitNot` | `(broadcastable<integer>) -> integer` | Return the bitwise NOT of an integer `n`: each bit of its two’s complement is inverted, which gives `-n - 1`. |
@@ -845,14 +854,14 @@ The [Linear algebra reference](/epsil/reference/linear-algebra/) has the full de
 | `isDiagonal` | `IsDiagonal` | `(value) -> boolean` | Whether the matrix is diagonal (all off-diagonal entries are zero). |
 | `isSquareMatrix` | `IsSquareMatrix` | `(value) -> boolean` | Whether the value is a square matrix. |
 | `isSymmetric` | `IsSymmetric` | `(value) -> boolean` | Whether the matrix is symmetric (A equals its transpose). |
-| `kernel` | `Kernel` | `(value) -> list` | Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent. |
+| `kernel` | `Kernel` | `(value, options: dictionary?) -> list` | Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent. |
 | `luDecomposition` | `LUDecomposition` | `(matrix) -> tuple` | Return the LU decomposition of a square matrix A: the tuple (P, L, U) with P·A = L·U, where P is a permutation matrix, L is lower triangular with ones on its diagonal and U is upper triangular. |
 | `linearSolve` | `LinearSolve` | `(matrix, matrix \| vector) -> matrix \| vector` | Return the solution x of the linear system A·x = b, of the shape of b. |
 | `matrix` | `Matrix` | `(matrix, delimiters: string?, format: string?) -> matrix` | Return the matrix whose rows are the elements of a list of lists. |
 | `matrixExp` | `MatrixExp` | `(matrix) -> matrix` | Matrix exponential e^A of a square matrix: the sum of the series Σ A^k/k!. |
 | `matrixMultiply` | `MatrixMultiply` | `(matrix \| vector, matrix \| vector) -> matrix \| number \| vector` | Return the matrix product of two matrices, of a matrix and a vector, or of two vectors (their inner product). |
 | `matrixPower` | `MatrixPower` | `(matrix, real) -> matrix` | Square matrix raised to a power. |
-| `matrixRank` | `MatrixRank` | `(value) -> integer` | Rank of a matrix (number of linearly independent rows/columns). |
+| `matrixRank` | `MatrixRank` | `(value, options: dictionary?) -> integer` | Rank of a matrix (number of linearly independent rows/columns). |
 | `norm` | `Norm` | `(list<tuple> \| number \| tensor \| tuple, (+oo \| real \| string)?) -> +oo \| nan \| real` | Return the norm of a vector, a matrix or a point, or the absolute value of a number. |
 | `ones` | `Ones` | `(integer+) -> list` | Return a list, or a tensor of any rank, whose every element is 1. |
 | `onesMatrix` | `OnesMatrix` | `(rows: integer, columns: integer?) -> matrix` | Return a matrix of the given size whose every element is 1. |
@@ -860,7 +869,7 @@ The [Linear algebra reference](/epsil/reference/linear-algebra/) has the full de
 | `qrDecomposition` | `QRDecomposition` | `(matrix) -> tuple` | Return the QR decomposition of an m×n matrix A: the tuple (Q, R) with A = Q·R, where Q is an m×m orthogonal matrix and R is an m×n upper triangular matrix. |
 | `rank` | `Rank` | `(value) -> integer` | The length of the shape of the expression. |
 | `reshape` | `Reshape` | `(value, tuple) -> value` | Return the elements of a tensor or collection, in row-major order, arranged in a target shape. |
-| `rowReduce` | `RowReduce` | `(matrix) -> matrix` | Return the reduced row echelon form (RREF) of a matrix. |
+| `rowReduce` | `RowReduce` | `(matrix, options: dictionary?) -> matrix` | Return the reduced row echelon form (RREF) of a matrix. |
 | `svd` | `SVD` | `(matrix) -> tuple` | Return the singular value decomposition of an m×n matrix A, computed in machine precision: the tuple (U, S, V) with A = U·S·Vᵀ, where U and V are orthogonal and S is diagonal. |
 | `shape` | `Shape` | `(value) -> tuple` | Return the shape tuple of an expression. |
 | `singularValues` | `SingularValues` | `(matrix) -> list` | The singular values of a matrix, sorted in descending order (including any zero values). |

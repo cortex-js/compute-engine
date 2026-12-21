@@ -478,13 +478,16 @@ function functionFieldRefusal(p: Program): Refusal | undefined {
  * passes run before, so a list of constant length whose reads they fold is
  * a `list` of its elements.
  *
- * A value of `text.at` is `undefined` out of range. It can be used by
+ * A value of `text.at` is `undefined` out of range. A build used only by
+ * another such read or a guarded join preserves the positions of its
+ * possibly absent elements. A read can also be used by
  * `text.isundef`, as operand 1 of `text.present`, as the yield of the
  * `else` arm of an `if`
  * whose condition is `text.isundef` of it (`Coalesce`), or as a result of
  * the entry. A search can take it as the needle, also in a helper.
- * Character reads can also be compared or rendered. Rendering handles
- * an absent character before concatenation.
+ * Character reads can also be compared for equality. Rendering handles
+ * absence before concatenation. StringCompare and StringJoin can throw
+ * on absent operands, so these uses require the non-speculative rows.
  */
 function stringListRefusal(p: Program): Refusal | undefined {
   const entry = entryOf(p);
@@ -497,7 +500,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
   const absent: Refusal = {
     head: 'At',
     cause:
-      'a string read of a list that can be out of range, other than as the result or in `IsMissing`, `Coalesce` or `AssertPresent`',
+      'a string read of a list that can be out of range in a use that requires a present string',
   };
   // The values of `text.at`, and the operand of each `text.isundef`.
   const reads = new Set<V>();
@@ -584,6 +587,62 @@ function stringListRefusal(p: Program): Refusal | undefined {
     cache.set(v, result);
     return result;
   };
+  // Follow only scalar branches feeding a build whose sole consumer
+  // either joins the list or reads it with another absence-aware At.
+  const collected = new Set<Region>();
+  const { uses, def } = reads.size
+    ? useIndex(p)
+    : { uses: new Map<V, number>(), def: new Map<V, Instr>() };
+  const collect = (r: Region): void => {
+    if (r.yields.length !== 1) return;
+    collected.add(r);
+    const v = r.yields[0];
+    const i = def.get(v);
+    if (uses.get(v) === 1 && i?.k === 'if' && i.outs.length === 1) {
+      collect(i.then);
+      collect(i.else);
+    }
+  };
+  for (const i of def.values()) {
+    if (
+      i.k !== 'op' ||
+      (i.op !== 'text.joinl.read' &&
+        i.op !== 'text.joinl.sep.read' &&
+        i.op !== 'text.at')
+    )
+      continue;
+    const v = i.args[0];
+    const build = def.get(v);
+    if (uses.get(v) === 1 && build?.k === 'region' && build.op === 'build')
+      collect(build.regions[0]);
+  }
+  // A one-based integer index checked against a fixed list length
+  // before entering the true arm of a short-circuit test.
+  const bounds: [V, number][] = [];
+  const bound = (condition: V): [V, number] | undefined => {
+    const both = def.get(condition);
+    if (both?.k !== 'op' || both.op !== 'and') return undefined;
+    const [lo, hi] = both.args.map((v) => def.get(v));
+    if (
+      lo?.k !== 'op' ||
+      lo.op !== 'le' ||
+      hi?.k !== 'op' ||
+      hi.op !== 'le' ||
+      lo.args[1] !== hi.args[0] ||
+      p.types[lo.args[1]].lane !== 'integer'
+    )
+      return undefined;
+    const a = def.get(lo.args[0]);
+    const b = def.get(hi.args[1]);
+    if (
+      a?.k !== 'const' ||
+      a.value.value !== 1 ||
+      b?.k !== 'const' ||
+      typeof b.value.value !== 'number'
+    )
+      return undefined;
+    return [lo.args[1], b.value.value];
+  };
   const walk = (
     r: Region,
     guard?: V,
@@ -591,6 +650,20 @@ function stringListRefusal(p: Program): Refusal | undefined {
   ): Refusal | undefined => {
     if (!bodies.has(r) && !outputs && r.params.some(listOf)) return refusal;
     for (const i of r.body) {
+      if (i.k === 'op' && i.op === 'text.at') {
+        // In range alone is insufficient. An element from a dictionary
+        // lookup, for instance, might itself be absent.
+        const list = def.get(i.args[0]);
+        if (
+          list?.k === 'list' &&
+          bounds.some(([v, n]) => v === i.args[1] && n <= list.args.length) &&
+          list.args.every((v) => {
+            const item = def.get(v);
+            return item?.k === 'const' && item.value.lane === 'string';
+          })
+        )
+          reads.delete(i.out);
+      }
       const made = outsOf(i).filter(listOf);
       if (
         made.some((v) => p.types[v].shape.length !== 1) ||
@@ -631,11 +704,11 @@ function stringListRefusal(p: Program): Refusal | undefined {
           (v, k) =>
             reads.has(v) &&
             !(
-              characters.has(v) &&
               i.k === 'op' &&
-              (i.op === 'text.eq' ||
-                i.op === 'text.ne' ||
-                i.op === 'text.render')
+              (i.op === 'text.render' ||
+                i.op === 'text.compare.read' ||
+                (characters.has(v) &&
+                  (i.op === 'text.eq' || i.op === 'text.ne')))
             ) &&
             !searchNeedle(i, k) &&
             !(i.k === 'call' && comparesOnly(i.fn, k, characters.has(v))) &&
@@ -648,11 +721,14 @@ function stringListRefusal(p: Program): Refusal | undefined {
         return absent;
       const regions = regionsOf(i);
       for (const x of regions) {
+        const check = i.k === 'if' && x === i.then ? bound(i.cond) : undefined;
+        if (check) bounds.push(check);
         const m = walk(
           x,
           i.k === 'if' && x === i.else ? tested.get(i.cond) : undefined,
           i.k === 'if' || i.k === 'loop' ? i.outs : undefined
         );
+        if (check) bounds.pop();
         if (m !== undefined) return m;
       }
     }
@@ -665,7 +741,10 @@ function stringListRefusal(p: Program): Refusal | undefined {
       )
     )
       return refusal;
-    if (r.yields.some((v) => reads.has(v) && r !== entry.body && v !== guard))
+    if (
+      !collected.has(r) &&
+      r.yields.some((v) => reads.has(v) && r !== entry.body && v !== guard)
+    )
       return absent;
     return undefined;
   };

@@ -110,8 +110,16 @@ when it compiles. A difference that this list does not name is a defect.
   character read from a string or its grapheme clusters. A compiled
   helper can take that read when it uses the parameter only for direct
   text equality or inequality, including inside a loop. The result of
-  a comparison involving an absent character is unspecified. Other
-  uses of a possibly absent string decline after the passes (CE-1556). A point (a
+  a comparison involving an absent character is unspecified.
+  An indexed string can also reach interpolation or `StringCompare`.
+  A comprehension or map can collect indexed text, including through
+  conditional arms, if the only use of its list is `StringJoin` or
+  another indexed read. The latter preserves absence. Comparing or
+  joining an absent string can throw, so guard the operation. In the
+  true arm of `1 <= i <= n`, an integer index into a literal list of
+  constant strings is in range if the constant upper bound fits the
+  list. Other uses of a possibly absent string decline after the passes
+  (CE-1556). A point (a
   tuple of numbers, `tuple<real,
   real>` included) is tested at a discharge with the point
   test, which also reads the point of `NaN` coordinates as absent: no point
@@ -868,8 +876,9 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (plausible), `L: list<string>`, `i: integer`, `n: integer`:
   a read of a list of strings that can be out of range (`At`, `First`,
   `Last` of an index that is not a constant in range of a constant length)
-  can supply the result, a discharge or a text search needle. Other
-  uses still decline, including `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
+  can supply the result, a discharge, a text search needle, interpolation,
+  `StringCompare` or a map consumed as described above. Other uses
+  still decline, including `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
   `Length(First(L))`, `StringJoin([At(L, 1), "x"])`, `[First(L), Last(L)]`,
   `Map(k -> At(L, k), Range(1, n))`, and a user function that is not
   inlined whose value is such a read. The remedy is the discharge:
@@ -2310,6 +2319,12 @@ array cells collected by a comprehension. `SetFrom` enumerates the cells
 before a later store. A lazy comprehension on its own has no such
 guarantee.
 
+In default JavaScript mode an unfiltered comprehension over numeric
+pairs can ignore either coordinate with `_` when the body does not
+read it. The last clause of a two-clause comprehension can bind one
+integer pair from `[xs[i]]` after `i in 1..length(xs)`. The same list
+must supply the length and the item.
+
 The interpreter can evaluate the bounds of a range repeatedly when
 enumerating a comprehension. A clause source with writes or without a
 purity proof declines, including a call to a helper that builds a local
@@ -2332,7 +2347,13 @@ same number, both positions survive if the engine considers them distinct.
 A pure real `Repeat(v, n)`, `Zeros(n)` or `Ones(n)` with an integer count
 builds zero or one element. A repeated draw still runs once per copy.
 
-An integer list input compiles in canonical order. For a real list input
+An integer list input compiles in canonical order. Default JavaScript also
+handles the average ranks used by the statistics application's Mann-Whitney
+test. A rank is half a sum of positions, counts and integer offsets. When
+the sum fits a safe integer and the literals survive conversion, the set
+lists whole ranks first and half ranks second, each in ascending order.
+
+For a real list input
 use `Sort(ListFrom(SetFrom(xs)))`. A numeric sort puts the values in a
 single order, whereas a set groups them by kind. A column read from a
 list of real lists also works. The compiler follows reads through function
@@ -3059,6 +3080,23 @@ or a numeric cell type from a list of pairs. A flat numeric list passed
 whole to an untyped parameter can also initialize a local that is
 reassigned as a list, as in the state vector of an ODE step.
 
+An untyped parameter can bind a matrix of run-time size whole, even
+when the same parameter can accept a record. For nonrecursive calls
+the proof of a nonempty rectangular layout selects a separate version
+from a general list of rows. This lets the Cholesky example use
+`N(A)` as a numeric matrix. A fixed numeric matrix also keeps
+both dimensions at a bare `collection` parameter. For a loop over
+`1..rows(A)`, the compiler can prove the bound from the constant
+returned by the helper when the number of rows is fixed. An inferred result with no type constraint
+can return a local table or a comprehension of numeric rows, including
+rows of unequal lengths.
+
+An index list selects a list, even when the element type is open.
+A function that returns a list local updated in place also returns a
+list. Either can supply a list for a local update in a nonrecursive
+helper, as in `backSub(f.U, forwardSub(f.L, c[f.perm]))`. This proof
+does not establish a numeric type for a missing element.
+
 In default JavaScript mode, a `List` literal supplied to a parameter
 declared `list` can also provide rows of integer pairs. At least one
 row must establish the pair layout. Other rows can be empty. The
@@ -3251,9 +3289,16 @@ The real vector or matrix on the right determines the rank of the result.
 The inverse checks squareness and the product checks the inner lengths
 when the dimensions are unknown. A singular pivot gives NaN entries.
 
-A `list<list<…>>` input, a value after
-an `If` or a `Coalesce`, a value that a loop carries, a call with no proof of uniform width, a
-join and a literal decline, since their rows can have different lengths:
+Default JavaScript can extract `Diagonal` from numeric rows without
+a static proof of equal lengths. It checks each row length against
+the first, throwing `RangeError` for unequal lengths. For a matrix
+whose width is proved it skips that pass. This lets the LU determinant
+read the diagonal of a field returned by the factorization.
+
+Other operators requiring a common width can decline a
+`list<list<…>>` input, a value after an `If` or a `Coalesce`, a value
+that a loop carries, a call with no proof of uniform width, a join
+or a literal, since their rows can have different lengths:
 with `g: list<list<integer>>`, `Transpose(g)` and
 `Transpose(Map(i ↦ Range(1, i), Range(1, n)))` decline with
 `outside-profile`, so the interpreter evaluates them.
@@ -3477,7 +3522,7 @@ calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet`, `BitLength`, `BitRotateLeft` and `BitRotateRight` on the
+`BitGet`, `BitLength`, `BitCount`, `BitRotateLeft` and `BitRotateRight` on the
 JavaScript target compute on the integer that
 the double holds, in two's complement, with no guard either: an operand of 32
 bits takes the native operator, a larger one the `bigint` operator, so
@@ -3488,7 +3533,8 @@ integer gives `NaN`. `BitGet(n, k)` is the parity of `⌊n / 2^k⌋`, which is
 exact for every integer that a double holds; a negative index, an error of
 the interpreter, gives `NaN`, and throws a `RangeError` in the `bigint` mode.
 `BitLength` is exact for every integer that a double holds: it counts the
-bits of the double's integer, not of a logarithm. `BitRotateLeft` and
+bits of the double's integer, not of a logarithm; `BitCount` counts its
+1 bits by the `bigint` operator, also exact. `BitRotateLeft` and
 `BitRotateRight` read the low `width` bits of the double's integer, with the
 native operators for a `width` of 32 or less and the `bigint` operators
 above it; a `width` that is not positive, an error of the interpreter, gives
@@ -3663,6 +3709,11 @@ ledger row 371, filed 2026-10-12); the typed-array copy and the result copy
 were as long as the data. The engine-initiated compilations already ran with
 `entryChecks: false`.
 
+In JavaScript machine mode, `Take`, `Drop`, `Rest` and `Most` on a
+statically known string slice its grapheme clusters and return a string.
+A list of strings keeps its list shape. String reversal can change
+cluster boundaries and still declines on a variable input.
+
 A string is the one value the entry refuses for a binding whose declared type
 is a list, an indexed collection or a `collection`, bare (`indexed_collection`)
 or with an element type (`list<number>`, `list<string>`). The engine reads a
@@ -3712,6 +3763,12 @@ rewrites the arm `-1` to `[-1, -1]`, `C(u, 4)` and `C(u, 4)[1]` of
 `C := (a: real, b: real) ↦ Which(b < a, [a, b], True, -1)` compile; a
 result type stated with the body (`integer | list<real>`) is checked as it is
 written, and the call declines.
+
+In JavaScript a direct call at the program result can have an inferred
+result of a string or a flat list with a literal `Missing` alternative.
+When the lowered body proves both alternatives, the host receives the
+string or array on the present branch and `undefined` on the other.
+This rule gives no nested reader permission to assume a present value.
 
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in
@@ -4320,7 +4377,7 @@ arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Divide`,
 `Abs`, `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` of any integer
 exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight`),
+`BitGet`, `BitLength`, `BitCount`, `BitRotateLeft`, `BitRotateRight`),
 `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
 `Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
 `PrimeOmega`, `Sigma0`, `Sigma1`, `NextPrime`, `FactorInteger`,
@@ -4689,6 +4746,13 @@ the JavaScript target, with no depth guard: a runaway recursion throws a
 without a guard. The shader targets cannot recurse, so a recursive function
 declines there ("a recursive function (…) on glsl").
 
+In ordinary JavaScript mode, a recursive function can return an unsized
+list of a declared sum such as `list<node>`. This also works across
+mutually recursive calls. The declaration supplies the constructor family
+before the compiler visits the body. Every returned element must belong
+to that family. An empty branch can take its element type from the other
+branch, and `items = []` can clear a local declared as `list<node>`.
+
 A recursive function whose signature gives a list of no stated length
 (`(number) -> list<tuple<number, number>>`) takes the constant length of its
 body, when all its arms have that length: with
@@ -4741,7 +4805,11 @@ of strings. A declared `list<string>` still requires string elements.
 A destructuring declaration such as `let (u,v) = (x,y)` can bind
 lists that the block replaces whole (CE-3242). A simultaneous write
 such as `(u,v) := (v,u)` reads all the sources before it changes either
-binding. Computed list replacements in simultaneous assignments still
+binding. In the default JavaScript mode the right side may also
+compute a tuple of the same length, as in `(n, j) := readCount(cs, j, 1)`.
+The compiler evaluates the call once and checks each component against
+its destination. This form requires distinct local names holding integers
+or reals. Computed list replacements in simultaneous assignments still
 decline, including the polynomial remainder in `pgcd` (CE-3254).
 
 For a JavaScript local without a type annotation the compiler tries the
@@ -5600,9 +5668,17 @@ loop that writes `out = R(out.geom, "blue")` through a parameter
 `geom: list` compiles; the local then holds every integer field as a
 real). A string field that every
 write copies (`out.kind` above) keeps its value at compile time, so a
-`match` or an `if` on it compiles only the arm it selects. These decline:
+`match` or an `if` on it compiles only the arm it selects.
 
-- a field whose inner length is not a constant (a matrix of run-time
+In default JavaScript a dictionary literal can hold numeric lists of
+lists of run-time size, including in a declared record result. The
+linear algebra application returns `{L: L + identityMatrix(n), U, perm, sign}`
+from `luFactor`. A reader across a function boundary can read a row or
+a cell. The field alone proves neither a common width nor integer cells.
+
+These decline:
+
+- outside this case, a field whose inner length is not a constant (a matrix of run-time
   size `M: matrix<real>` in a field declared `list`), and a field of the
   lane `rows` (`(chunk(L, 2), t)`, whose rows can have two lengths);
 - a record in a local that a statement writes other than with a whole
@@ -5738,6 +5814,11 @@ one of each compile. These rules make that work:
   the interpreter refuses it there. A test of the type of such a parameter
   (`if c is string`) is decided in each function by the type that the
   parameter holds there, where its static type does not decide it (CE-2544).
+- In JavaScript a local declared `list<string>` can start at `[]` and
+  accumulate strings with list joins. A replacement by a different
+  operation still declines. `String` can format an integer local plus a
+  constant integer and elements mapped from a declared integer list
+  built in a loop. An absent numeric element throws during formatting.
 - `[]` given to a parameter of a flat list type (`list<string>`,
   `list<real>`) is the empty list of that lane, and a list of strings can be
   an argument of a user function.
@@ -5922,6 +6003,12 @@ numbers, lists and tuples. For `N(h * f(h), d)`, JavaScript can use the
 argument and callback at the call site to prove a real scalar or a list
 or tuple of reals. The proof uses the same value the code returns, so
 the product runs once. A union that still has an unknown layout declines.
+
+A broadcast such as `sin(pi * x)` over a grid can have type
+`list<number>`. In JavaScript machine mode `N` accepts it when the
+lowered value proves one list dimension and real or integer elements.
+Tuples, opaque elements and potentially absent values cannot supply
+that proof.
 
 For a matrix of type `matrix<number>`, JavaScript accepts `N` when
 the lowered operand proves a rank-two list of real or integer cells.
@@ -6181,6 +6268,19 @@ On JavaScript a comprehension can bind the two coordinates of a
 numeric point of known length two (CE-3250). With a filter the compiler
 requires integer coordinates. In particular the guarded comprehension
 over real residuals in `algebraicOrder` still declines (CE-3252).
+In ordinary JavaScript mode, an unguarded `Match` case can join string
+literals or exact safe integers with `|`. The subject is evaluated once
+and the first matching case wins. Fractional alternatives decline because
+the interpreter can use a tolerance when comparing numbers. Patterns
+that bind names inside alternatives also decline.
+
+With an explicit base, `numberFrom(text, 10)` accepts only integer
+numerals. This lets JavaScript pass the result to an integer field.
+The usual target precision applies even to an integer result. For example,
+`"9007199254740993"` gives `9007199254740992` as a double and
+`9007199254740993n` in `bigint` mode. The one-argument form can also
+parse fractions and exponents.
+
 A `Match` can bind a number or unpack a tuple before testing a pure
 boolean guard (CE-3260). A failed guard continues to the next case.
 A later guard runs only if the earlier cases fail. A case that covers
@@ -6191,6 +6291,11 @@ subject is a computation.
 JavaScript also compiles `xs |> map(x => x+1, _)` as the direct call
 with the topic in the second slot (CE-3256). The callback is a unary
 literal without another placeholder.
+
+In JavaScript machine mode a text transformation with a leading
+placeholder can take literal string or number options. For instance,
+`s |> padEnd(_, 4, "0")` lowers as the direct call. An additional
+placeholder or a callback is outside this rule.
 
 A `Pipe` compiles as the call that the interpreter evaluates. With a stage
 that is a function, the static types select that call: the call of the
@@ -6439,6 +6544,29 @@ throws `out-of-range` there, on JavaScript only. GLSL and the interval mode
 compile a constant index (GLSL: of a list of a constant length), and decline
 an index known at run time.
 
+Default JavaScript also compiles `ReplaceAt(A, i, j, x)` on numeric
+matrices and numeric lists of rows. Each scalar index follows the same
+rules as for a flat list. The column counts from the selected row's end
+when negative. A cell write to a matrix local such as `G[i, j] = x`
+replaces the local with a copy and can widen inferred integers to reals.
+Each write copies the matrix, including inside a loop. A helper that
+takes a matrix can need an explicit parameter type. For example, the
+linear algebra application's Cholesky and Jacobi rotation bodies compile
+with `A: matrix<real>` where the inferred collection type is too general.
+
+`ReplaceAt(A, i, row)` replaces one row with a flat numeric list. Its
+length can differ from the old row's length. When the result has no
+proven common width, it can still be read as a list of rows. A local
+update `M[i] = M[j]` preserves earlier copies, including a row saved
+in a temporary variable. The Bareiss determinant uses this form to
+exchange rows at a zero pivot. The simultaneous exchange
+`(M[i], M[j]) := (M[j], M[i])` reads both positions and both values
+before writing. It copies the matrix once, and the second write wins
+if both positions select the same row. For a swap with names or literal
+indices, each source is a checked target. Through branches and loops
+that only exchange such rows or write cells, the result retains the
+original matrix width. A general row replacement can lose that proof.
+
 On `javascript` a block local whose value is a list can also be written
 whole, `L = value`, when every write of it in its scope is of that form
 (CE-1481): a list of reals, integers or booleans of rank 1, or a list of
@@ -6583,6 +6711,17 @@ lengths; otherwise the list is no longer known when the code is emitted, and
 a later `DictionaryFrom` or `[...pairs, x]` of it declines. A key that is not
 a string known then, an element that is not a pair, and every other target
 decline.
+
+Default JavaScript also accepts an unfiltered comprehension of pairs
+over the keys of one dictionary, as in
+`{codes[s]: numberFrom(s) for s in keys(codes)}`. The compiler must
+know the source keys and each resulting string key. It binds each
+source key in dictionary order and checks that evaluating the source
+and body eagerly is safe. The same last-pair rule applies. For
+`NumberFrom` without a base, a constant string of ASCII decimal digits
+whose value is a safe integer gives an integer. A run-time string
+can still denote a fraction. The comprehension does not permit
+arbitrary dictionary inputs, filters or adding keys in a loop.
 
 ### GPU `At`
 
@@ -6879,6 +7018,16 @@ lowering the map proves a flat list of strings. A tagged constructor
 can hold a list of strings built by the program. A list of strings
 projected from a tagged value follows the input rules. A join conditions
 each element, while returning the raw list directly declines.
+
+A JavaScript local can hold successive values of a declared sum. For
+example, with `type node = block(stmts: list<node>) | intLit(v: integer)`,
+`let left: node = intLit(0)` permits `left = block([left])` in a loop.
+Each assignment replaces the whole value. The loop can see any constructor
+of the declared type, including the initial one if the loop runs zero times.
+With `let left = intLit(0)`, the compiler only accepts replacements that
+keep the initial constructor. If it cannot prove a single initial tag for
+an inferred mutable local, declare the sum explicitly. Parallel assignments
+and a possibly missing replacement decline.
 
 JavaScript can compare a value of a non-generic tagged sum with a
 constructor whose only argument is an empty list, as in `e == block([])`.

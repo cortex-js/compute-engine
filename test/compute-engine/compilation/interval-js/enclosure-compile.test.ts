@@ -730,3 +730,25 @@ describe('ENCLOSURE COMPILE: the same doubles as .N()', () => {
     );
   });
 });
+
+describe('ENCLOSURE COMPILE: the accessors, the hull and the intersection decline', () => {
+  test('on every target', () => {
+    const ce = engine();
+    for (const op of [
+      'EnclosureLower',
+      'EnclosureUpper',
+      'EnclosureWidth',
+      'EnclosureMidpoint',
+      'EnclosureHull',
+      'EnclosureIntersection',
+    ]) {
+      for (const json of [
+        [op, 'x'],
+        [op, ['Enclosure', 0, 1]],
+      ] as Json[]) {
+        expectDecline(ce.box(json), KIND);
+        expect(compile(ce.box(json)).success).toBe(false);
+      }
+    }
+  });
+});

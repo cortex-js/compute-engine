@@ -275,7 +275,7 @@ let orifice = orificeFlow(0.61, pipeArea(50 mm), 25 kPa, water.rho)
 checkRel("orifice flow L/s", orifice |> L/s, 8.47687822749812 L/s, 1e-9) // ref.py
 checkRel(
   "orifice flow gpm",
-  unitConvert(orifice, "gal/min"),
+  orifice |> "gal/min",
   134.3612591368969 gal/min,
   1e-9,
 ) // ref.py
@@ -473,7 +473,7 @@ checkTemp("the same in Fahrenheit", after5 |> degF, 269.5839358080201 degF) // r
 let timeTo100 = tau * ln((400 degC - 25 degC) / (100 degC - 25 degC))
 checkRel(
   "time to reach 100 °C",
-  unitConvert(timeTo100, min),
+  timeTo100 |> "min",
   6.416292477570613 min,
   1e-12,
 ) // ref.py
@@ -720,7 +720,7 @@ let orbitSpeed = √(gravitationalConstant * earthMass / orbitRadius) |> km/s
 checkRel("orbital speed at 400 km", orbitSpeed, 7.6724904132836045 km/s, 1e-12) // ref.py
 checkRel(
   "orbital period",
-  unitConvert(2 * π * orbitRadius / orbitSpeed, min),
+  2 * π * orbitRadius / orbitSpeed |> "min",
   92.41555527884461 min,
   1e-12,
 ) // ref.py
@@ -741,7 +741,7 @@ checkNear(
 // capacitor of 100 cm² with a 1 mm air gap.
 let coulomb =
   unitSimplify(1 µC * 2 µC / (4 * π * vacuumPermittivity * (10 cm)²))
-checkRel("Coulomb force", unitConvert(coulomb, N), 1.7975103584522336 N, 1e-12) // ref.py
+checkRel("Coulomb force", coulomb |> "N", 1.7975103584522336 N, 1e-12) // ref.py
 checkRel(
   "plate capacitance",
   vacuumPermittivity * 100 cm^2 / 1 mm |> pF,

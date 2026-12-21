@@ -201,6 +201,7 @@ import { CapabilityDeniedError } from '../effects-registry.js';
 import {
   BIGINT_HELPERS,
   bbitLength,
+  bbitCount,
   INTEGER_FUNCTIONS,
   INTEGER_LISTS,
   NonFiniteValue,
@@ -1837,6 +1838,14 @@ function exactly(
   }
 }
 
+/** The number of 1 bits of the low 32 bits of `w`, by the parallel (SWAR)
+ * count. */
+function popCount32(w: number): number {
+  w -= (w >>> 1) & 0x55555555;
+  w = (w & 0x33333333) + ((w >>> 2) & 0x33333333);
+  return Math.imul((w + (w >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+}
+
 /**
  * The real functions of the profile `ir`, by the name of their IR
  * operation (`_SYS.ir.<name>`); the fold of their row computes them. Each
@@ -1932,6 +1941,21 @@ export const REAL_FUNCTIONS = Object.freeze({
     if ((a | 0) === a) return 32 - Math.clz32(a < 0 ? ~a : a);
     if (!Number.isInteger(a)) return NaN;
     return Number(bbitLength(BigInt(a)));
+  },
+  // `BitCount(a)`: the number of 1 bits of `a`, or of `~a` when `a` is
+  // negative; exact for every integer that a double holds. A 32-bit operand
+  // is counted with the native operators, a safe integer by its two 32-bit
+  // halves, and a larger one by the `bigint` helper.
+  bitcount: (a: number): number => {
+    if ((a | 0) === a) return popCount32(a < 0 ? ~a : a);
+    if (!Number.isSafeInteger(a)) {
+      if (!Number.isInteger(a)) return NaN;
+      return Number(bbitCount(BigInt(a)));
+    }
+    // `|~a| = |a| - 1` for a negative `a`; below 2^53, `x / 2^32` is exact.
+    const x = a < 0 ? -a - 1 : a;
+    const high = Math.floor(x / 0x100000000);
+    return popCount32(high) + popCount32(x - high * 0x100000000);
   },
   bitrotateleft: (a: number, k: number, width: number): number =>
     bitRotate(a, k, width),

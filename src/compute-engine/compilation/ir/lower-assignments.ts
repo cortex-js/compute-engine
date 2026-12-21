@@ -6,6 +6,7 @@ import type { Expression } from '../../global-types.js';
 import {
   isDictionary,
   isFunction,
+  isNumber,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
 import {
@@ -27,6 +28,7 @@ import {
   type FieldType,
   type IRType,
   type Lane,
+  type Length,
   type V,
 } from './ir.js';
 import {
@@ -88,6 +90,7 @@ type AssignmentContext = {
   emptyKnown(x: Expression): V;
   emptyList(e: Expression, lane: Lane, element: (zero: V) => V): V;
   tuple(e: Fn, elements: V[]): V;
+  tupleValues(e: Fn, targets: Fn, v: V): V[];
   records: ReturnType<typeof recordLowering>;
   /** `place()` of `lower-objects.ts`: the numeric field of the target
    *  `Field(p, name)` of the store `e`, `p` evaluated. */
@@ -200,12 +203,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     return out;
   };
 
-  /** A write other than an assignment of one name to a local declared
-   *  with a union of scalar types (`Binding.sum`) declines. */
+  /** Both variants and scalar unions require a whole assignment. */
   const sumWrite = (e: Fn): never =>
     decline(
       e,
-      'a write other than `=` of one name to a local declared with a union type (`real | string`)'
+      'a write other than `=` of one name to a local declared with a union type or holding a variant'
     );
 
   // Check every scalar write before updating the binding, including
@@ -227,16 +229,49 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     }
   };
 
+  /** Whole, cell and parallel row writes share the integer widening trial. */
+  const writeRows = (e: Fn, binding: Binding, x: V) => {
+    const rows = binding.rows!;
+    const elements = rowsElements.get(x);
+    if (type(x).lane !== 'rows' || elements === undefined)
+      decline(
+        e,
+        `a value of type \`${typeToString(type(x), tuples.get(x) ?? -1)}\` written to a local that holds a list of lists of run-time length`
+      );
+    if (rows.lane === 'integer' && elements === 'real') {
+      if (rows.declared)
+        decline(e, 'a real row written to a declared table of integers');
+      try {
+        decline(
+          e,
+          'a list of lists of reals written to a local that holds one of integers'
+        );
+      } catch (d) {
+        throw new WidenList(d as Decline, rows.declaration);
+      }
+    }
+    binding.v = x;
+  };
+
   const assign = (e: Fn, want: boolean): V | undefined => {
     const name = e.ops[0];
     if (isFunction(name, 'Tuple')) return parallelAssign(e, name, want);
     // An open type at boxing time leaves the cell target intact. A
     // list local owns a copy, while an array store updates the array.
     if (isFunction(name, 'At')) {
-      if (name.nops === 2 && isSymbol(name.op1)) {
+      if (isSymbol(name.op1)) {
         const list = lookup(name.op1.symbol);
-        if (list?.binding.role === 'list')
+        if (name.nops === 2 && list?.binding.role === 'list')
           return listWrite(e, list, name.op2, e.op2, false, want);
+        // A rows binding can have unequal widths. Handle it before
+        // arrays.store() tries to read its base as a rectangular matrix.
+        if (sums && list?.binding.rows && (name.nops === 2 || name.nops === 3)) {
+          if (want) decline(e, 'the value of a matrix write');
+          const binding = writable(e, name.op1);
+          const x = replaceRow(e, binding.v, name.op2, name.ops[2], e.op2);
+          writeRows(e, binding, x);
+          return undefined;
+        }
       }
       const stored = arrays.store(e);
       if (stored !== undefined) return stored;
@@ -329,25 +364,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       // integers widens it, as the interpreter does: the lowering again
       // puts the local on the real lane from its declaration (`WidenList`).
       const x = wholeRows(e.ops[1]);
-      const elements = rowsElements.get(x);
-      if (type(x).lane !== 'rows' || elements === undefined)
-        decline(
-          e,
-          `a value of type \`${typeToString(type(x), tuples.get(x) ?? -1)}\` written to a local that holds a list of lists of run-time length`
-        );
-      if (binding.rows.lane === 'integer' && elements === 'real') {
-        if (binding.rows.declared)
-          decline(e, 'a real row written to a declared table of integers');
-        try {
-          decline(
-            e,
-            'a list of lists of reals written to a local that holds one of integers'
-          );
-        } catch (d) {
-          throw new WidenList(d as Decline, binding.rows.declaration);
-        }
-      }
-      binding.v = x;
+      writeRows(e, binding, x);
       // The value of the write is read whole only where it is admitted
       // (`wholeOnly()`): a statement gives none.
       return want ? x : undefined;
@@ -437,12 +454,17 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       stageWrite(name, binding);
       return binding.v;
     }
-    // A local declared with a union of scalar types (`Binding.sum`): a
-    // value of an arm, or of a sum of some of them.
+    // Each replacement must fit the binding, even when the current value
+    // is a narrower set of constructors or scalar alternatives.
     if (binding.sum !== undefined) {
       const x = value(moved(e.ops[1]));
       if (x === undefined || !isSubType(type(x), binding.sum)) {
-        const expected = typeToString(binding.sum, -1);
+        if (binding.sum.variant && x !== undefined && type(x).mayMiss)
+          decline(e, 'a possibly missing value written to a variant local');
+        const expected =
+          binding.sum.variant?.tags.length === 1
+            ? binding.sum.variant.tags[0]
+            : typeToString(binding.sum, -1);
         const actual =
           x === undefined
             ? 'nothing'
@@ -469,33 +491,106 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  field), then every `e_i`, then the writes from left to right. */
   const parallelAssign = (e: Fn, targets: Fn, want: boolean): undefined => {
     const values = e.ops[1];
-    if (!isFunction(values, 'Tuple') || values.nops !== targets.nops)
+    const seen = targets.ops.flatMap((x) => (isSymbol(x) ? [x.symbol] : []));
+    if (new Set(seen).size !== seen.length)
+      decline(e, 'a parallel assignment that writes a name twice');
+    if (!isFunction(values, 'Tuple')) {
+      if (!options.javascript || bigint || cx.interval || want)
+        decline(e, 'a computed tuple in a parallel assignment');
+      // Evaluate the right side once. Keep the old bindings until every
+      // component has been checked, as for the literal tuple below.
+      const bindings = targets.ops.map((x) => {
+        if (!isSymbol(x) || x.symbol === '_')
+          decline(e, 'a computed tuple assigned outside scalar locals');
+        const binding = writable(e, x);
+        if (
+          binding.role !== 'local' ||
+          type(binding.v).shape.length ||
+          (binding.lane !== 'integer' && binding.lane !== 'real')
+        )
+          decline(e, 'a computed tuple assigned outside numeric locals');
+        return binding;
+      });
+      const v = value(values);
+      if (v === undefined) decline(e, 'a parallel assignment without a value');
+      const parts = context.tupleValues(e, targets, v).map((x, k) => {
+        if (type(x).shape.length)
+          decline(e, 'a list component in a parallel assignment');
+        return writtenScalar(e, x, bindings[k]);
+      });
+      bindings.forEach((binding, k) => {
+        binding.v = parts[k];
+        stageWrite(targets.ops[k], binding);
+      });
+      return undefined;
+    }
+    if (values.nops !== targets.nops)
       decline(
         e,
         'a parallel assignment whose value is not a `Tuple` of the same length'
       );
-    const seen = targets.ops.flatMap((x) => (isSymbol(x) ? [x.symbol] : []));
-    if (new Set(seen).size !== seen.length)
-      decline(e, 'a parallel assignment that writes a name twice');
     const places = targets.ops.map((x) =>
       isStoredPlace(x) ? cellPlace(e, x, values) : namePlace(e, x)
     );
-    const vs = values.ops.map((x, k) => places[k].read(x));
-    places.forEach((p, k) => p.write(vs[k]));
+    // In a swap both indices have already passed the write bounds
+    // check. Read each row at its checked slot, before either write.
+    const swap =
+      places.length === 2 &&
+      places.every((p, k) => {
+        const q = places[1 - k];
+        const lhs = targets.ops[1 - k];
+        const rhs = values.ops[k];
+        return (
+          'binding' in p &&
+          'binding' in q &&
+          p.binding === q.binding &&
+          isFunction(lhs, 'At') &&
+          (isSymbol(lhs.op2) || isNumber(lhs.op2)) &&
+          isFunction(rhs, 'At') &&
+          cx.isLibrary(rhs) &&
+          rhs.isSame(lhs)
+        );
+      });
+    const vs = values.ops.map((x, k) => {
+      const q = places[1 - k];
+      return swap && 'binding' in q
+        ? lists.listSource(q.binding.v).at(q.index)
+        : places[k].read(x);
+    });
+    for (let k = 0; k < places.length; k++) {
+      const place = places[k];
+      if ('write' in place) {
+        place.write(vs[k]);
+        continue;
+      }
+      // A row exchange copies the matrix once. Gather adjacent writes
+      // to this binding only after every right-hand side has been read.
+      const { binding, index } = place;
+      const updates = [{ index, row: vs[k] }];
+      const next = places[k + 1];
+      if (next && 'binding' in next && next.binding === binding) {
+        k++;
+        updates.push({ index: next.index, row: vs[k] });
+      }
+      writeRows(e, binding, withRows(e, binding.v, updates, swap));
+    }
     if (want) decline(e, 'the value of a parallel assignment');
     return undefined;
   };
 
   /** A target of a parallel assignment, whose place is evaluated: the
    *  lowering of the value written to it, and the write of that value. */
-  type Place = { read: (x: Expression) => V; write: (v: V) => void };
+  type Place = { read: (x: Expression) => V } & (
+    | { write: (v: V) => void }
+    | { binding: Binding; index: V }
+  );
 
   /** The target `x` of the parallel assignment `e`, a local. */
   const namePlace = (e: Fn, x: Expression): Place => {
     const binding = writable(e, x);
     const name = isSymbol(x) ? `\`${x.symbol}\`` : 'a local';
-    // Only assign() checks the literal appended to a list of pairs and
-    // the lane of a list of lists of run-time length.
+    // Only assign() checks the literal appended to a list of pairs.
+    // writeRows() checks the lane of a list of lists of run-time length.
     if (binding.whole?.element)
       decline(
         e,
@@ -531,12 +626,19 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
 
   /** The target `x` of the parallel assignment `e` of the values `values`,
    *  a cell or a field (`isStoredPlace()`): an element of a list local
-   *  written in place, a cell of an array or a numeric field of an object,
+   *  written in place, a matrix row, an array cell or a numeric field,
    *  the targets that the single store `x = v` writes. Another one
    *  declines. */
   const cellPlace = (e: Fn, x: Expression, values: Fn): Place => {
     if (isFunction(x, 'At') && x.nops === 2 && isSymbol(x.op1)) {
       const owned = lookup(x.op1.symbol);
+      if (sums && owned?.binding.rows) {
+        const binding = writable(e, x.op1);
+        const name = x.op1.symbol;
+        if (writesList(values, name) || writesList(e.op1, name))
+          decline(e, 'a parallel row replacement whose operands write its target');
+        return { binding, index: rowIndex(e, binding.v, x.op2), read: numericRow };
+      }
       if (owned?.binding.role === 'list') {
         const name = x.op1.symbol;
         if (owned.outer)
@@ -555,7 +657,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         if (i === undefined || type(i).shape.length > 0)
           decline(e, 'a parallel write to a selection of a list local');
         const l = owned.binding.v;
-        const k = slot(e, l, index, i);
+        const k = slot(e, type(l).shape[0], index, i);
         return {
           read: (r) => scalar(r),
           write: (v) => store(e, l, k, () => v, false),
@@ -650,13 +752,115 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  integer: a constant index declines, one known at run time throws
    *  (`wix`, JavaScript only). */
   const replaceAt = (e: Fn): V => {
+    if (sums && e.nops === 4)
+      return replaceRow(e, wholeRows(e.op1), e.ops[1], e.ops[2], e.ops[3]);
     if (e.nops !== 3) decline(e, '`ReplaceAt` with an index for each level');
+    const l = sums ? wholeRows(moved(e.op1)) : value(e.op1)!;
+    if (
+      sums &&
+      (type(l).lane === 'rows' ||
+        (type(l).shape.length === 2 && !tuples.has(l)))
+    )
+      return replaceRow(e, l, e.op2, undefined, e.ops[2]);
     return replaced(
       e,
-      value(sums ? moved(e.ops[0]) : e.ops[0])!,
+      l,
       e.ops[1],
       () => (sums ? value(moved(e.ops[2]))! : scalar(e.ops[2]))
     );
+  };
+
+  /** Check each index against the length it selects. Build the replacement
+   *  row once, whether supplied whole or computed by a cell update. */
+  const replaceRow = (
+    e: Fn,
+    l: V,
+    row: Expression,
+    column: Expression | undefined,
+    rhs: Expression
+  ): V => {
+    const t = type(l);
+    if (
+      t.lane === 'rows'
+        ? !rowsElements.has(l)
+        : t.shape.length !== 2 || tuples.has(l) || !isSubLane(t.lane, 'real')
+    )
+      decline(e, 'a cell write outside a numeric matrix');
+    const i = rowIndex(e, l, row);
+    const updated = column === undefined
+      ? numericRow(rhs)
+      : replaced(e, lists.listSource(l).at(i), column, () => {
+          const x = scalar(rhs);
+          if (!isSubLane(type(x).lane, 'real'))
+            decline(rhs, 'a nonnumeric replacement for a matrix cell');
+          return x;
+        });
+    return withRows(e, l, [{ index: i, row: updated }], column !== undefined);
+  };
+
+  // Copy an input row too. It can be the caller's array or a view.
+  const numericRow = (x: Expression): V => {
+    const v = value(x);
+    if (
+      v === undefined ||
+      type(v).shape.length !== 1 ||
+      tuples.has(v) ||
+      !isSubLane(type(v).lane, 'real')
+    )
+      decline(x, 'a replacement row that is not a flat numeric list');
+    const cells = lists.listSource(v);
+    return lists.built(x, cells.length, cells.at);
+  };
+
+  const rowIndex = (e: Fn, l: V, row: Expression): V => {
+    const t = type(l);
+    const index = scalar(row);
+    const c = constant(index);
+    if (c !== undefined && (c === 0 || !Number.isInteger(c)))
+      decline(e, `the index ${c} of a matrix row (the interpreter gives no list)`);
+    const n = t.shape[0] ?? { v: lists.listSource(l).length };
+    return slot(e, n, row, index);
+  };
+
+  const withRows = (
+    e: Fn,
+    l: V,
+    updates: { index: V; row: V }[],
+    preserves: boolean
+  ): V => {
+    const t = type(l);
+    const source = lists.listSource(l);
+    // The last write to a repeated position wins. Read the old row
+    // only when no target selects it.
+    const select = (k: V, j: number): V => {
+      if (j < 0) {
+        const x = source.at(k);
+        if (t.lane === 'rows') return x;
+        const cells = lists.listSource(x);
+        return lists.built(e, cells.length, cells.at);
+      }
+      return branch(
+        e,
+        apply(e, 'Equal', [k, updates[j].index]),
+        () => updates[j].row,
+        () => select(k, j - 1),
+        true
+      )!;
+    };
+    const result = lists.over(
+      e,
+      { length: source.length, at: (k) => k },
+      '',
+      (k) => select(k, updates.length - 1),
+      false,
+      e
+    );
+    // Unrolling can turn a rows build into a fixed-size matrix.
+    const out = t.lane === 'rows' && type(result).shape.length === 2
+      ? cx.rowsOfMatrix(result)
+      : result;
+    if (preserves && t.lane === 'rows') cx.preserveRows(l, out);
+    return out;
   };
 
   /** Whether `x` is a list of no element, whatever builds it: the array
@@ -943,18 +1147,18 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       });
       return undefined;
     }
-    store(e, l, slot(e, l, index, i), () => scalar(rhs), add);
+    store(e, l, slot(e, type(l).shape[0], index, i), () => scalar(rhs), add);
     return undefined;
   };
 
-  /** The position (from 0) in the list local `l` of the scalar index `i`,
+  /** The position (from 0) in a list of length `n` of the scalar index `i`,
    *  the value of `index`, for the write `e`: a constant index of a list of
    *  a stated length is checked when the code is emitted, another one when
    *  it runs (`wix`). */
-  const slot = (e: Fn, l: V, index: Expression, i: V): V => {
+  const slot = (e: Fn, n: Length, index: Expression, i: V): V => {
     if (!isSubLane(type(i).lane, 'real'))
       decline(index, 'an index that is not a number');
-    const [n, c] = [type(l).shape[0], constant(i)];
+    const c = constant(i);
     if (c !== undefined && typeof n === 'number') {
       const at = elementIndex(n, c);
       if (at === undefined)
@@ -1217,13 +1421,12 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     return kind;
   };
 
-  /** Every write of `name` after its declaration replaces the whole value.
-   *  A list of points uses the copying `ReplaceAt` even for an
-   *  indexed write. Flat lists reserve that form for `listLocal()`. */
+  /** Lists of points and numeric rows use copying indexed writes.
+   *  Flat lists reserve that form for `listLocal()`. */
   const rebuiltOnly = (
     scope: readonly Expression[],
     name: string,
-    points = false
+    copying: boolean | 'rows' = false
   ): boolean => {
     const own = (y: Expression) => isSymbol(y, name);
     const ok = (x: Expression): boolean => {
@@ -1236,10 +1439,17 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         isFunction(t, 'Tuple') &&
         tuplePatternCellRoots(t).includes(name)
       )
-        return false;
+        return copying === 'rows' && ok(t) && ok(r);
+      if (
+        copying === 'rows' &&
+        x.operator === 'Assign' &&
+        isFunction(t, 'At') &&
+        own(t.op1)
+      )
+        return ok(t) && ok(r);
       if (x.operator === 'Assign' && own(t))
         return (
-          (points || !(isFunction(r, 'ReplaceAt') && own(r.ops[0]))) && ok(r)
+          (copying || !(isFunction(r, 'ReplaceAt') && own(r.ops[0]))) && ok(r)
         );
       if (x.operator === 'Assign' && isFunction(t, 'Tuple') && t.ops.some(own))
         return isFunction(r, 'Tuple') && ok(r);
@@ -1324,6 +1534,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   ): V => {
     const t = x === undefined ? { lane, shape: [0] } : type(x);
     if (whole.element) {
+      // As at declaration, [] takes the element type of the local.
+      if (x === undefined && whole.element.variant)
+        return b.emptyListOf(whole.element);
       if (
         x === undefined ||
         t.shape.length !== 1 ||

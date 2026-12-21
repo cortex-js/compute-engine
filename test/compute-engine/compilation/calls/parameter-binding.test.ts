@@ -13,8 +13,8 @@
  * time. A literal argument is a compile-time value. On the `bigint` mode a
  * `real` input is declared `integer`.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
 import { toBigint } from '../../../../src/compute-engine/boxed-expression/numerics.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1445,7 +1445,7 @@ const EXPECTED: Record<string, Record<TargetId, Expected>> = {
   "X f(t)=(t,t^2): Length(f(L))": { "js": "equal", "js-complex": "equal", "js-bigint": "equal", "interval": "equal", "glsl": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "X f(t)=(t,1) list": { "js": "equal", "js-complex": "equal", "js-bigint": "equal", "interval": "equal", "glsl": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "X f(t)=(t,t^2) list<integer>": { "js": "equal", "js-complex": "equal", "js-bigint": "equal", "interval": "equal", "glsl": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
-  "X f(t)=(t,t^2) matrix": { "js": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"], "js-complex": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"], "js-bigint": ["outside-profile", "`t` of type `number` other than in an element read `t`[i][j] or as an argument of a parameter of that type"], "interval": ["outside-profile", "the input `Mx` of type `matrix<real>`"], "glsl": ["outside-profile", "the input `Mx` of type `matrix<real>`"] },
+  "X f(t)=(t,t^2) matrix": { "js": ["outside-profile", "`Power` of a matrix (a list of rank 2 or more) with a list or as a base"], "js-complex": ["outside-profile", "`Power` of a matrix (a list of rank 2 or more) with a list or as a base"], "js-bigint": ["outside-profile", "`t` of type `number` other than in an element read `t`[i][j] or as an argument of a parameter of that type"], "interval": ["outside-profile", "the input `Mx` of type `matrix<real>`"], "glsl": ["outside-profile", "the input `Mx` of type `matrix<real>`"] },
   "X f(t)=(t,t^2): f(a) and f(L) in one program": { "js": "equal", "js-complex": "equal", "js-bigint": "equal", "interval": "equal", "glsl": ["outside-profile", "a list argument of `f` that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "X PointList(t, Sum(t)) mathjson list": { "js": "equal", "js-complex": "equal", "js-bigint": "equal", "interval": "equal", "glsl": ["unsettled-shape", "the parameter `t` of `f` is not a scalar (`collection`)"] },
   "X t->If(t>0,t,[t]) list": { "js": ["outside-profile", "a list where a scalar is required"], "js-complex": ["outside-profile", "a list where a scalar is required"], "js-bigint": ["outside-profile", "a list where a scalar is required"], "interval": ["outside-profile", "a list where a scalar is required"], "glsl": ["unsettled-shape", "arms of two types"] },

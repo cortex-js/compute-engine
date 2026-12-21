@@ -14212,8 +14212,9 @@ function evaluatedTupleRefusal(
  * cell by cell with the handler of a scalar operand: `Floor`, `Ceil`,
  * `Truncate` and `Fract` jump at an integer (the step forms
  * `Floor(x, step)`, … where `x/|step|` is an integer), `Round` at a half-integer,
- * `Sign` and `Heaviside` at 0, and `Mod(a, m)` where `a/m` is an integer
- * (either operand can be the collection). Under `.N()`, the handler of such an operator uses the exact
+ * `Sign` and `Heaviside` at 0, `Mod(a, m)` where `a/m` is an integer
+ * (either operand can be the collection), and `DecimalString(x, digits)`
+ * where `x · 10^digits` is a half-integer. Under `.N()`, the handler of such an operator uses the exact
  * value of an exact operand when the float of the operand is near the jump
  * (`exactRoundingOperand()` in `library/arithmetic.ts`). The comparisons
  * (`Less`, `Equal`, ...) are not in this set: they are lazy, their handler
@@ -14222,7 +14223,7 @@ function evaluatedTupleRefusal(
  */
 const JUMP_BROADCAST_OPERATORS: ReadonlyMap<
   string,
-  'integer' | 'half' | 'zero' | 'quotient'
+  'integer' | 'half' | 'zero' | 'quotient' | 'decimal'
 > = new Map([
   ['Floor', 'integer'],
   ['Ceil', 'integer'],
@@ -14232,6 +14233,7 @@ const JUMP_BROADCAST_OPERATORS: ReadonlyMap<
   ['Sign', 'zero'],
   ['Heaviside', 'zero'],
   ['Mod', 'quotient'],
+  ['DecimalString', 'decimal'],
 ]);
 
 /**
@@ -14284,6 +14286,20 @@ function exactJumpBroadcastOperands(
       scale = NaN;
     else scale = 1 / Math.abs(step.re);
   }
+  // `DecimalString(x, digits)` jumps where `x · 10^digits` is a
+  // half-integer. When `digits` is not an integer literal of a double's
+  // range, every element is taken as near a jump.
+  if (jump === 'decimal') {
+    const digits = tail[1];
+    scale =
+      digits !== undefined &&
+      isNumber(digits) &&
+      Number.isInteger(digits.re) &&
+      digits.re >= 0 &&
+      digits.re <= 300
+        ? 10 ** digits.re
+        : NaN;
+  }
   // `Mod(a, m)` jumps where `a/m` is an integer. When one operand is a real
   // number literal and the other a collection, an element is near a jump
   // when its quotient with that literal is near an integer. In all other
@@ -14315,7 +14331,14 @@ function exactJumpBroadcastOperands(
       const q = divisor !== undefined ? x.re / divisor : dividend! / x.re;
       return !Number.isFinite(q) || isNearRoundingJumpValue(ce, q, false);
     }
-    return isNearRoundingJumpValue(ce, x.re * scale, jump === 'half');
+    const scaled = x.re * scale;
+    // `DecimalString(1e300, 300)`: the scaled float overflows.
+    if (!Number.isFinite(scaled)) return true;
+    return isNearRoundingJumpValue(
+      ce,
+      scaled,
+      jump === 'half' || jump === 'decimal'
+    );
   };
   const isCellCollection = (x: Expression): boolean =>
     isFunction(x, 'List') || isFunction(x, 'Tuple');

@@ -175,7 +175,10 @@ that is a function literal names the variable itself, so
 
 Shadowing a name that an operator builds changes the operator too: `+` is
 `Add`, so a user `Add` is what `+` calls in its scope, and a definition such
-as `function Add(x, y) { x + y }` calls itself without end. Compiled code
+as `function Add(x, y) { x + y }` calls itself without end. How to define an
+operator for a type of your own, and keep it from the rest of the program, is
+in [Defining an operator for your own types](/epsil/operators/#overloading).
+Compiled code
 does not use a shadowed library operator. A call of a user function that
 shadows a library function, such as `function Gamma(x) { x + 100 }`, compiles
 as a call of the user function. These are interpreted instead: a user

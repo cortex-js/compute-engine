@@ -962,6 +962,16 @@ const modulesRead = new Map<string, Set<string>>();
  * engine that checked it. */
 const moduleCheckers = new WeakMap<ComputeEngine, EpsilModuleChecker>();
 
+/** The module checker of the engine `engine`. */
+function moduleCheckerOf(engine: ComputeEngine): EpsilModuleChecker {
+  let checker = moduleCheckers.get(engine);
+  if (checker === undefined) {
+    checker = createEpsilModuleChecker(engine, editorModuleHost);
+    moduleCheckers.set(engine, checker);
+  }
+  return checker;
+}
+
 /** The resolver of the imports of `text`, the document `uri`, on the engine
  * `engine`: each imported name of a file module that passes its checks
  * has the type that the static check gives it. `undefined` when the text
@@ -972,13 +982,8 @@ function importResolverOf(
   uri: string
 ): ImportResolver | undefined {
   if (!/\bimport\b/.test(text)) return undefined;
-  let checker = moduleCheckers.get(engine);
-  if (checker === undefined) {
-    checker = createEpsilModuleChecker(engine, editorModuleHost);
-    moduleCheckers.set(engine, checker);
-  }
   try {
-    return checker.check(text, { url: uri }).resolveImport;
+    return moduleCheckerOf(engine).check(text, { url: uri }).resolveImport;
   } catch (error) {
     connection.console.error(
       `Epsil module check failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`
@@ -2031,7 +2036,19 @@ function idiomActions(
     range.start.line === range.end.line ? document.offsetAt(range.end) : start;
   let idioms: EpsilIdiom[];
   try {
-    idioms = epsilIdioms(text, { ce: hoverEngine, range: [start, end] });
+    idioms = epsilIdioms(text, {
+      ce: hoverEngine,
+      range: [start, end],
+      // The names that the modules export and the types of the imported
+      // names, for a document with a file, read by the module checker.
+      ...(uri.startsWith('file:')
+        ? {
+            moduleExports: (specifier: string) =>
+              moduleCheckerOf(hoverEngine!).exportsOf(specifier, { url: uri }),
+            resolveImport: importResolverOf(hoverEngine, text, uri),
+          }
+        : {}),
+    });
   } catch {
     return [];
   }

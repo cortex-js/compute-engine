@@ -1,0 +1,165 @@
+// Reference ellipsoids
+//
+// An ellipsoid of revolution given by its semi-major axis a and its
+// flattening f, the quantities derived from them (the semi-minor axis, the
+// eccentricities, the third flattening n), the radii of curvature, the
+// length of a meridian arc, the authalic and rectifying radii, and the
+// conversion between geodetic coordinates and Earth-centered, Earth-fixed
+// (ECEF) Cartesian coordinates.
+//
+// Lengths are in meters, as plain numbers: the formulas mix them with
+// angles in radians. Latitudes and longitudes are in degrees.
+
+from "./angles.epsil" import GeoPoint, toRadians, toDegrees
+
+/// A reference ellipsoid: its semi-major axis a, in meters, and its
+/// flattening f = (a - b) / a.
+export type Ellipsoid = record{name: string, a: real, f: real}
+
+/// An ellipsoid from its semi-major axis and its inverse flattening, the two
+/// numbers that the definition of a datum publishes.
+function Ellipsoid(name: string, a: real, inverseFlattening: real) {
+  {name, a, f: 1 / inverseFlattening}
+}
+
+/// An ellipsoid from its two semi-axes, as the older datums define it.
+export function fromAxes(name: string, a: real, b: real) -> Ellipsoid {
+  Ellipsoid(name, a, a / (a - b))
+}
+
+export const wgs84 = Ellipsoid("WGS84", 6378137, 298.257223563)
+export const grs80 = Ellipsoid("GRS80", 6378137, 298.257222101)
+export const clarke1866 = fromAxes("Clarke 1866", 6378206.4, 6356583.8)
+
+/// The mean radius R1 = (2a + b) / 3 of WGS84, rounded as the IUGG gives
+/// it: the radius of the spherical Earth of the other modules.
+export const earthRadius = 6371.0088 km
+
+/// A point in Earth-centered, Earth-fixed coordinates, in meters.
+export type Ecef = tuple<x: real, y: real, z: real>
+
+// The tolerance on the latitude, in radians, of the iteration of
+// `fromEcef`: 1e-15 rad is 6 nm on the ground.
+const latitudeTolerance = 1e-15
+const maxIterations = 20
+
+function sq(x: real) -> real { x * x }
+
+export function semiMinorAxis(el: Ellipsoid) -> real { el.a * (1 - el.f) }
+
+/// The square of the first eccentricity, e² = f (2 - f).
+export function eccentricity2(el: Ellipsoid) -> real { el.f * (2 - el.f) }
+
+/// The square of the second eccentricity, e'² = e² / (1 - e²).
+export function secondEccentricity2(el: Ellipsoid) -> real {
+  eccentricity2(el) / (1 - eccentricity2(el))
+}
+
+/// The third flattening n = (a - b) / (a + b), the small parameter of the
+/// series of the meridian arc and of the transverse Mercator projection.
+export function thirdFlattening(el: Ellipsoid) -> real { el.f / (2 - el.f) }
+
+/// The radius of curvature of the meridian at a latitude.
+export function meridianRadius(el: Ellipsoid, lat: real) -> real {
+  let e2 = eccentricity2(el)
+  el.a * (1 - e2) / (1 - e2 * sq(sin(toRadians(lat))))^(3 / 2)
+}
+
+/// The radius of curvature in the prime vertical at a latitude.
+export function primeVerticalRadius(el: Ellipsoid, lat: real) -> real {
+  el.a / sqrt(1 - eccentricity2(el) * sq(sin(toRadians(lat))))
+}
+
+/// The radius of the sphere whose great circles have the length of a
+/// meridian: A = a / (1 + n) (1 + n²/4 + n⁴/64).
+export function rectifyingRadius(el: Ellipsoid) -> real {
+  let n = thirdFlattening(el)
+  el.a / (1 + n) * (1 + n^2 / 4 + n^4 / 64)
+}
+
+/// The length of the meridian from the equator to a latitude (Helmert's
+/// series in n, to n⁴: its error is under a micrometer).
+export function meridianArc(el: Ellipsoid, lat: real) -> real {
+  let n = thirdFlattening(el)
+  let phi = toRadians(lat)
+  rectifyingRadius(el)
+    * (
+      phi
+        - (3 / 2 * n - 9 / 16 * n^3) * sin(2 * phi)
+        + (15 / 16 * n^2 - 15 / 32 * n^4) * sin(4 * phi)
+        - 35 / 48 * n^3 * sin(6 * phi)
+        + 315 / 512 * n^4 * sin(8 * phi)
+    )
+}
+
+/// The radius of the sphere with the area of the ellipsoid.
+export function authalicRadius(el: Ellipsoid) -> real {
+  let e2 = eccentricity2(el)
+  let e = sqrt(e2)
+  sqrt(sq(el.a) / 2 * (1 + (1 - e2) / e * artanh(e)))
+}
+
+// ---------------------------------------------------------------------------
+// Geodetic and geocentric coordinates
+// ---------------------------------------------------------------------------
+
+/// The ECEF coordinates of a point at a height h above the ellipsoid.
+export function toEcef(el: Ellipsoid, p: GeoPoint, h: real = 0) -> Ecef {
+  let (phi, lambda) = (toRadians(p.lat), toRadians(p.lon))
+  let nu = primeVerticalRadius(el, p.lat)
+  let e2 = eccentricity2(el)
+  Ecef(
+    (nu + h) * cos(phi) * cos(lambda),
+    (nu + h) * cos(phi) * sin(lambda),
+    (nu * (1 - e2) + h) * sin(phi),
+  )
+}
+
+/// The geodetic latitude, longitude and height of an ECEF point, by the
+/// fixed-point iteration phi = atan2(z + e² N sin(phi), p). It converges in
+/// a few steps for every point outside the center of the Earth; one that
+/// does not converge in `maxIterations` steps is an error value.
+export function fromEcef(el: Ellipsoid, c: Ecef) {
+  let e2 = eccentricity2(el)
+  let p = sqrt(sq(c.x) + sq(c.y))
+  let phi = arctan2(c.z, p * (1 - e2))
+  let steps = 0
+  let converged = false
+  while steps < maxIterations {
+    steps = steps + 1
+    let nu = el.a / sqrt(1 - e2 * sq(sin(phi)))
+    let next = arctan2(c.z + e2 * nu * sin(phi), p)
+    let change = abs(next - phi)
+    phi = next
+    if change < latitudeTolerance {
+      converged = true
+      break
+    }
+  }
+  if not converged {
+    RuntimeError("ecef-no-convergence")
+  } else {
+    // This form of the height holds at the poles too, where p = 0.
+    let h = p * cos(phi) + c.z * sin(phi) - el.a * sqrt(1 - e2 * sq(sin(phi)))
+    {
+      point: GeoPoint(toDegrees(phi), toDegrees(arctan2(c.y, c.x))),
+      height: h,
+      steps,
+    }
+  }
+}
+
+/// Bowring's closed form (1976) for the latitude of an ECEF point: one step
+/// from the parametric latitude, accurate to a few micrometers on the
+/// surface of the Earth.
+export function bowringLatitude(el: Ellipsoid, c: Ecef) -> real {
+  let b = semiMinorAxis(el)
+  let p = sqrt(sq(c.x) + sq(c.y))
+  let theta = arctan2(c.z * el.a, p * b)
+  toDegrees(
+    arctan2(
+      c.z + secondEccentricity2(el) * b * sin(theta)^3,
+      p - eccentricity2(el) * el.a * cos(theta)^3,
+    ),
+  )
+}

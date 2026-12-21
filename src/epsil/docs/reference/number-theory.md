@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Number theory
 
-The 80 definitions of the number theory library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 81 definitions of the number theory library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -82,6 +82,34 @@ Return the bitwise AND of two or more integers: a bit of the result is 1 when th
 ```epsil
 bitAnd(12, 10)
 // ➔ 8
+```
+
+### bitCount
+
+MathJSON `BitCount` · `(broadcastable<integer>) -> integer<0..>`
+
+- argument 1 — The integer whose 1 bits are counted; a negative one is read in two’s complement. Sample: `13`.
+
+Return the number of 1 bits of the integer `n` (its population count, or Hamming weight): `bitCount(13)` is 3, since 13 is 1101 in binary. A negative `n` gives `bitCount(bitNot(n))`, the number of bits of its two’s complement that differ from the sign bit: `bitCount(-8)` is 3.
+
+```epsil
+bitCount(13)
+// ➔ 3
+```
+
+```epsil
+bitCount(255)
+// ➔ 8
+```
+
+```epsil
+bitCount(0)
+// ➔ 0
+```
+
+```epsil
+bitCount(-8)
+// ➔ 3
 ```
 
 ### bitGet

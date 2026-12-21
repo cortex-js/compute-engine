@@ -871,6 +871,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('wrong type after discharging an absent variant');
           return;
         }
+        if (i.op === 'sum.output') {
+          if (
+            i.args.length !== 1 ||
+            type(i.out).lane !== 'sum' ||
+            !equal(type(i.out), type(i.args[0]))
+          )
+            fail('sum.output: expected a sum');
+          return;
+        }
         if (i.op === 'sum.present') {
           const out = type(i.out);
           if (

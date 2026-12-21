@@ -176,6 +176,22 @@ unit, write the unit directly after the number.
 // ➔ 24 in
 ```
 
+A name after the pipe is a function when the program or the library
+defines it, and a unit otherwise. A few units have the name of a library
+function: `90 s |> min` calls the function `min` and gives `90 s`. Write
+the unit as a string to convert. A string also writes a compound unit, as
+the unit operand of `unitConvert` does.
+
+```epsil-live
+90 s |> "min"
+// ➔ 1.5 min
+```
+
+```epsil-live
+1 gal/s |> "gal/min"
+// ➔ 60 gal/min
+```
+
 ## Ask several questions of one input
 
 What are the lowest, highest and average readings? A tuple of functions

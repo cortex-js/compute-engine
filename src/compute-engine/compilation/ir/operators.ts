@@ -326,6 +326,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('BitShiftRight', 2,         [[[I, I], I, 'bitshiftright'], [[R, R], R, 'rbitshiftright']], { fold: F.bitshiftright }),
   row('BitGet',       2,          [[[I, I], I, 'bitget'], [[R, R], R, 'rbitget']], { fold: F.bitget }),
   row('BitLength',    1,          [[[I], I, 'bitlength'], [[R], R, 'rbitlength']], { fold: F.bitlength }),
+  row('BitCount',     1,          [[[I], I, 'bitcount'], [[R], R, 'rbitcount']], { fold: F.bitcount }),
   row('BitRotateLeft', 3,         [[[I, I, I], I, 'bitrotateleft'], [[R, R, R], R, 'rbitrotateleft']], { fold: F.bitrotateleft }),
   row('BitRotateRight', 3,        [[[I, I, I], I, 'bitrotateright'], [[R, R, R], R, 'rbitrotateright']], { fold: F.bitrotateright }),
   row('Factorial2',   1,          [[[R], R, 'factorial2']],      { fold: F.factorial2 }),
@@ -724,6 +725,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], SUM, 'sum.take.list']], list),
   row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
+  row(undefined,      1,          [[[SUM], SUM, 'sum.output']], list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),
   // The integer component widened to the real lane of a JavaScript
   // point. A constant position in a pattern reads it without conversion.
@@ -1017,6 +1019,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StartsWith',   2,          [[[S, S], B, 'text.startswith']], list),
   row('EndsWith',     2,          [[[S, S], B, 'text.endswith']], list),
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
+  // Indexed operands can be absent. Keep the operation inside its guard.
+  row(undefined,      2,          [[[S, S], I, 'text.compare.read']], { ...list, effect: 'may-fail' }),
   // `IntegerString(n, base, length)` and `NumberFrom(s, base)` (CE-233,
   // CE-3398): an operand for which the interpreter gives an error value or
   // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
@@ -1027,7 +1031,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
   row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
   row('NumberFrom',   1,          [[[S], R, 'text.numfrom'], [[S], I, 'text.numfrom.int']], { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb'], [[S, R], I, 'text.numfromb.int']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   2,          [[[S, R], I, 'text.numfromb']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
   // The text of a number operand of `String` (CE-2080, `stringOf()` of
@@ -1041,7 +1045,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // conditioned, joined. The element of a list of strings is a string.
   row(undefined,      2,          [[['list', 'list'], S, 'text.joinl.at']], { ...list, effect: 'may-fail' }),
   row('StringJoin',   1,          [[['list'], 'element', 'text.joinl']], list),
+  // Indexed operands can be absent. Keep the operation inside its guard.
+  row(undefined,      1,          [[['list'], 'element', 'text.joinl.read']], { ...list, effect: 'may-fail' }),
   row('StringJoin',   2,          [[['list', S], 'element', 'text.joinl.sep']], list),
+  row(undefined,      2,          [[['list', S], 'element', 'text.joinl.sep.read']], { ...list, effect: 'may-fail' }),
   // `ColorToString(c, f)` of the three channels and the alpha of a colour
   // of `space`, read from the operation that makes it (`lower.ts`), for
   // each format: the interpreter's string, which throws where its value is

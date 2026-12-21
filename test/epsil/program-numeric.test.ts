@@ -13,6 +13,18 @@ describe('Standalone numerical Epsil programs', () => {
   test.each([
     ['offset * 2', 6, -12],
     ['offset / 3', 1, -2],
+    ['sort([offset,2], (a,b) => a > b)[1]', 3, 2],
+    ['sort([offset,4], x => abs(x))[1]', 3, 4],
+    ['count([1,2,3], x => x < offset)', 2, 0],
+    ['sum([1,...filter([offset,1], x => x > 1),2])', 6, 3],
+    ['let xs = [offset,2]\nlet ys = [...xs,7]\nxs[1] = 10\nys[1]', 3, -6],
+    ['let xs = filter([offset,1,2], x => x > 0)\nfirst(xs) + 10*last(xs)', 23, 21],
+    ['round(offset / 2)', 2, -3],
+    ['log2(abs(offset))', Math.log2(3), Math.log2(6)],
+    ['log(abs(offset), 2)', Math.log2(3), Math.log2(6)],
+    ['let xs = [offset,3]\nlet old = xs\nxs[1] += xs[2]\nxs[-1] = xs[1]\nsum(old) + sum(xs)', 18, -9],
+    ['let xs = [offset,3]\nxs[[2,1]] = [xs[1],xs[2]]\nxs[2]', 3, -6],
+    ['let xs = [offset,3]\n(xs[1],xs[2]) := (xs[2],xs[1])\nxs[2]', 3, -6],
     ['det([[offset,2],[1,4]])', 10, -26],
     ['count(sort([3,2,3,floor(offset)]),3)', 3, 2],
     ['determinant([[offset,2],[offset,2]])', 0, 0],
@@ -39,6 +51,74 @@ describe('Standalone numerical Epsil programs', () => {
     const entry = result.program.link();
     expect(entry.run({ offset: 3 })).toBe(pos);
     expect(entry.run({ offset: -6 })).toBe(neg);
+  });
+
+  test('the hull comparator orders by both coordinates', () => {
+    const file = readFileSync(
+      join(__dirname, 'applications/computational-geometry.epsil'),
+      'utf8'
+    );
+    const order = file.match(/^  let ps = sort\(points, .*$/m)?.[0];
+    if (!order) throw Error('Expected the hull sort');
+    const result = compileEpsil(
+      `let points = [(2,3),(1,offset),(1,0)]
+${order}
+ps[1][2] + 10 * ps[3][1]`,
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 2 })).toBe(20);
+    expect(entry.run({ offset: -5 })).toBe(15);
+  });
+
+  test('forward and back substitution preserve their inputs', () => {
+    const file = readFileSync(
+      join(__dirname, 'applications/linear-algebra.epsil'),
+      'utf8'
+    );
+    const definitions = file.match(/^function forwardSub\([^]*?^function backSub\([^]*?^}/m)?.[0];
+    if (!definitions) throw Error('Expected both substitution functions');
+    const result = compileEpsil(
+      `${definitions}
+let c = [offset,7]
+let y: list<number> = forwardSub([[1,0],[2,1]],c)
+let x = backSub([[1,2],[0,1]],y)
+x[1] + y[1] + c[2]`,
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.services).toEqual([]);
+    const entry = result.program.link();
+    // y = [a, 7 - 2a], x = [5a - 14, 7 - 2a].
+    expect(entry.run({ offset: 2 })).toBe(5);
+    expect(entry.run({ offset: -5 })).toBe(-37);
+  });
+
+  test('dynamic writes check the index on each run', () => {
+    const result = compileEpsil('let xs = [1,2]\nxs[offset] = 7\nxs[2]', { inputs });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    for (const offset of [0, 1.5, 3, -3])
+      expect(() => entry.run({ offset })).toThrow(/out-of-range/);
+    expect(entry.run({ offset: -1 })).toBe(7);
+    expect(entry.run({ offset: 1 })).toBe(2);
+  });
+
+  test.each([
+    'let xs = [1,2]\nxs[3] = offset\nsum(xs)',
+    'let xs = [1,2]\nxs[1] = [offset,2]\nsum(xs)',
+    'let xs: list<integer> = [1,2]\nxs[1] = offset\nsum(xs)',
+  ])('declines an invalid list update: %s', (source) => {
+    expect(compileEpsil(source, { inputs }).kind).toBe('declined');
+  });
+
+  test('complementary error function for normal tails', () => {
+    const result = compileEpsil('N(erfc(offset / sqrt(2)) / 2)', { inputs });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 1 })).toBeCloseTo(0.158655253931457, 12);
+    expect(entry.run({ offset: -1 })).toBeCloseTo(0.841344746068543, 12);
   });
 
   test('Newton iteration and call compile together without host services', () => {
@@ -81,7 +161,12 @@ describe('Standalone numerical Epsil programs', () => {
     'identityMatrix(3)',
     'sort([offset,2])',
     'count([offset,2],2)',
-    'sort([offset,2], (a,b) => a > b)[1]',
+    'sum([1,...tan(offset)])',
+    'sum(filter([offset,1], x => tan(x) > 0))',
+    'let xs = [offset,1]\nmax(...xs)',
+    'sort([offset,2], x => print(x))[1]',
+    'sort([offset,2], x => y => y)[1]',
+    'let f = x => x + 1\n1',
     'function Det(x) { 42 }\nDet([[offset,1],[1,1]])',
     'f(x) = tan(x)\n1',
     'sum([tan(i) for i in 1..3])',
@@ -99,7 +184,11 @@ describe('Standalone numerical Epsil programs', () => {
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');
   });
 
-  test.each(['sin("a")\n1', 'if false { sin("a") } else { 1 }'])(
+  test.each([
+    'sin("a")\n1',
+    'if false { sin("a") } else { 1 }',
+    'length(filter([1,2], x => x + 1))\n1',
+  ])(
     'detect a static error even when its value is unused: %s',
     (source) => {
       expect(compileEpsil(source).kind).toBe('invalid');
@@ -115,7 +204,11 @@ describe('Standalone numerical Epsil programs', () => {
     '2^3',
     'det([[1,2],[3,4]])',
     'identityMatrix(2)[1][1]',
+    'sum([1,...[2,3]])',
+    'length(filter([1,2], x => x > 1))',
     'sort([2,1])[1]',
+    'sort([2,1], (a,b) => a < b)[1]',
+    'let xs = [1,2]\nxs[1] = 2\nxs[1]',
     'function one(x) -> integer { 1 }\none(2)',
     'sum([i for i in 1..3])',
     'f(x) = x + 1\nf(2)',
@@ -210,6 +303,64 @@ describe('Expression definitions from the application corpus', () => {
       expect(reference.diagnostics).toEqual([]);
       expect(entry.run({ offset })).toBe(reference.value?.re);
     }
+  });
+
+  test('spread concatenates the two FFT halves in order on real inputs', () => {
+    const halves = definitions('signal-processing', '    [...(evens +');
+    const result = compileEpsil(
+      `let evens = [offset,4]
+let twiddled = [1,2]
+let z = ${halves}
+z[1] + 10*z[2] + 100*z[3] + 1000*z[4]`,
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 2 })).toBe(2163);
+    expect(entry.run({ offset: -5 })).toBe(1456);
+  });
+
+  test('the LU singularity filter captures the current matrix', () => {
+    const result = compileEpsil(
+      `let f = {U: [[1,2],[3,offset]]}
+let n = 2
+${definitions('linear-algebra', '  let zero = filter(')}
+if length(zero) > 0 { first(zero) } else { 0 }`,
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 0 })).toBe(2);
+    expect(entry.run({ offset: 2 })).toBe(0);
+  });
+
+  test('Bareiss selects a pivot and exchanges rows only when needed', () => {
+    const source = definitions('linear-algebra', 'rows(', 'function bareiss(');
+    const result = compileEpsil(source + '\nbareiss([[offset,1],[1,3]])', {
+      inputs,
+    });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.services).toEqual([]);
+    const entry = result.program.link();
+    for (const offset of [0, 3, -6, 0])
+      expect(entry.run({ offset })).toBe(3 * offset - 1);
+  });
+
+  test('run-length encoding appends numeric pairs inside a loop', () => {
+    // Use plain integer pairs for the application's named tuple with an
+    // arbitrary symbol payload.
+    const result = compileEpsil(`let xs = [1,2,2,3]
+let runs: list<tuple<integer,integer>> = []
+let i = 1
+while i <= length(xs) {
+  let j = i
+  while j < length(xs) and xs[j+1] == xs[i] { j += 1 }
+  runs = [...runs, (j-i+1,xs[i])]
+  i = j+1
+}
+100*length(runs) + 10*runs[2][1] + runs[3][2]`);
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.link().run()).toBe(323);
   });
 
   test('a procedure consumes a scalar reduction of the frequency table', () => {

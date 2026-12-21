@@ -15,6 +15,62 @@
   compile too: `take(iterate(x => 2 * x, 1), 70)` gives the 70 powers of 2,
   exactly.
 
+- **JavaScript compiles recursive functions that return lists of a
+  declared sum type.** A parser returning `list<node>` can build nested
+  syntax trees, return an empty list or clear a partial list on an error.
+
+- **JavaScript can replace a numeric matrix cell.** Both `ReplaceAt(A, i, j, x)`
+  and a local update such as `G[i, j] = x` keep the other cells intact. Negative
+  indices count from the end of each axis.
+
+- **JavaScript can compile numeric approximation of more vectors.**
+  The heat equation example can use `N(sin(pi * x))` when the compiler
+  proves the grid produces a flat list of real numbers.
+
+- **JavaScript can replace and swap numeric matrix rows.** A swap such as
+  `(M[i], M[j]) := (M[j], M[i])` reads both rows before writing either.
+  The linear algebra application's Bareiss determinant now compiles.
+
+- **JavaScript can discard either member of a numeric pair in a comprehension.**
+  An indexed clause can bind a pair from `[xs[i]]` when the preceding
+  clause visits `1..length(xs)`. The compression example uses both forms
+  to build symbol intervals.
+
+- **JavaScript compiles the full LU factorization example.** Cell writes and
+  row swaps preserve a matrix's common width through loops. A result record
+  can hold numeric rows alongside a permutation and a sign.
+
+- **JavaScript keeps numeric rows together at untyped parameters.**
+  The linear algebra examples for triangular substitution, Cholesky,
+  row reduction and Gauss-Jordan inversion compile as written with
+  a matrix input.
+  The LU solver also compiles with a permuted right-hand side and
+  returns either the solution vector or the singular column.
+  `Diagonal` can read numeric table fields, so the determinant helper
+  can use the upper triangular factor.
+  The same helpers can take fixed-size matrices. For a fixed row
+  count, a loop can read rows up to a helper’s constant result.
+
+- **JavaScript can compile sets of average ranks.** The statistics application's
+  Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
+
+- **JavaScript compiles text transformations in Epsil pipes.** A stage
+  such as `s |> stringReplace(_, "&", "&amp;")` takes the piped text
+  in its first slot and literal options after it.
+
+- **JavaScript compiles assignments to Epsil locals that hold a declared sum.**
+  A branch or loop can replace one syntax tree with another. Declare the local
+  with the sum type when the constructor can change.
+
+- **JavaScript can slice strings by grapheme cluster.** `Take`, `Drop`,
+  `Rest` and `Most` return text when given a string. Negative counts
+  select or remove characters from the end.
+
+- **JavaScript compiles literal alternatives in Epsil `match` cases.** A case
+  such as `"!" | "-"` shares one body. An explicit base in
+  `numberFrom(text, 10)` also lets the compiler prove that a parsed numeral fits
+  an integer field, as in Monkey's syntax tree.
+
 - **The `bigint` compile mode compiles lists of lists of integers whose rows
   have a length known at run time.** A comprehension or a `Map` whose element is
   a list of a run-time length, an input of type `list<list<integer>>` or
@@ -28,6 +84,94 @@
   operations on the elements compile; two lengths that must agree are compared
   at run time and throw a `RangeError`. A row of reals, `Inverse`,
   `LinearSolve`, `Norm` and the numeric kernels still decline.
+
+- **A JavaScript result can be a string or flat list that may be missing.**
+  When a direct call returns a value on one branch and `missing` on the
+  other, JavaScript can return `undefined` for the missing branch.
+
+- **JavaScript can assign a helper’s numeric tuple to several Epsil locals at
+  once.** In the default mode, `(n, j) := readCount(cs, j, 1)` calls the helper
+  once with the old position and assigns both results.
+
+- **JavaScript can invert a fixed Huffman codebook.** A dictionary
+  comprehension over `keys(codes)` compiles in the default mode when
+  the source and output keys are known at compile time. Decimal digit
+  strings in the safe integer range can supply integer symbols through
+  `numberFrom`.
+
+- **JavaScript can build a declared list of strings in a loop.** Start
+  with `let lines: list<string> = []` and append strings with a spread.
+  The Monkey disassembler can format integer offsets and operands this way.
+
+- **JavaScript compiles more indexed string reads.** A maze can read
+  a row of a literal grid after checking both bounds. A comprehension
+  can collect indexed text for a single join or a second indexed read.
+  Compiled code keeps `StringCompare` and `StringJoin` inside the branch
+  guarding their inputs.
+
+- **`MatrixRank`, `Kernel` and `RowReduce` compute over the integers modulo a
+  prime.** With the option `{modulus: p}`, the rank, the reduced row echelon
+  form and a basis of the null space are computed over GF(p), with entries from
+  0 to `p - 1`: `matrixRank([[1, 2], [3, 4]], {modulus: 2})` is `1`, where the
+  rank over the rationals is `2`. Over GF(2), the kernel of the parity-check
+  matrix of the Hamming(7,4) code is a basis of its 4-dimensional code. A
+  modulus that is not a prime, or an unknown option, is an `unexpected-argument`
+  error. A float or symbolic entry, or a rational whose denominator is a
+  multiple of `p`, leaves the call unevaluated.
+
+- **`BitCount(n)` (Epsil `bitCount`) gives the number of 1 bits of an integer**,
+  its population count, exact at any size: `bitCount(13)` is `3`. A negative
+  integer gives the count of `bitNot(n)`, as `bitLength` does, so `bitCount(-8)`
+  is `3`. It compiles to JavaScript in the default and the `bigint` modes.
+
+- **`Counts(xs)` (Epsil `counts`) gives a dictionary from each distinct element
+  of a finite collection to the number of times it occurs**:
+  `counts(["a", "b", "a", "c", "a"])` is `{"a": 3, "b": 1, "c": 1}`. The keys
+  are those of `groupBy`: an element that is not a string is keyed by its text.
+  `tally` still gives the pair of lists.
+
+- **`DecimalString(x, digits)` (Epsil `decimalString`) writes a real number with
+  exactly `digits` digits after the decimal point**, as `%.3f` does:
+  `decimalString(3.14159, 3)` is `"3.142"`. A tie rounds as `round` does, from
+  the decimal digits of a float (`decimalString(1.005, 2)` is `"1.01"`), and an
+  exact rational is rounded from its exact value. A value that rounds to zero
+  has no sign: `decimalString(-0.0004, 3)` is `"0.000"`.
+
+- **Epsil: a unit written as a string after a pipe converts a quantity.**
+  `q |> "min"` is `unitConvert(q, "min")`, with the same value, errors and type,
+  unit aliases included (`1 h |> "second"` is `3600 s`). It is the way to write
+  a unit whose name is also a library function: with `let q = 90 s`,
+  `q |> "min"` gives `1.5 min`, while `q |> min` calls the function `min` and
+  gives `90 s`. The new warning `function-named-unit` reports such a call and
+  suggests the string, `epsil fix` writes `unitConvert(t, min)` and
+  `unitConvert(t, "min")` as `t |> "min"`, and an interpolated string as a stage
+  (`q |> "{u}"`) is the error `invalid-pipe-unit`.
+
+- **Six functions read and combine enclosures.** `EnclosureLower(X)` and
+  `EnclosureUpper(X)` give the endpoints of an enclosure, `EnclosureWidth(X)` an
+  upper bound of its width, `EnclosureMidpoint(X)` a point inside it, and
+  `EnclosureHull(X, Y)` and `EnclosureIntersection(X, Y)` the smallest enclosure
+  that holds both and their common part (Epsil `enclosureLower`,
+  `enclosureUpper`, `enclosureWidth`, `enclosureMidpoint`, `enclosureHull`,
+  `enclosureIntersection`). With `X = enclosure(1, 2)`, `enclosureWidth(X)` is
+  `1`, `enclosureMidpoint(X)` is `3/2`, and `enclosureHull(X, enclosure(3, 4))`
+  is `Enclosure(1, 4)`. Two enclosures with no common point intersect to `NaN`.
+  A real number is read as a point enclosure, and under `N` an exact operand is
+  rounded outward from its exact value: `N(enclosureUpper(pi))` is
+  `3.1415926535897936`, the double above π. `x in X` and `x not in X` test a
+  real number against an enclosure: `1.5 in X` is `true`. The functions are not
+  compiled.
+
+- **`epsil fix` reads the modules that a program imports.** It reads them
+  without running them, for the names they export, the types of those names and
+  their `hold function`s. A program with `from "./m.epsil" import all` now gets
+  the unit and `quantity` rewrites, which were skipped for such a program:
+  `unitConvert(d, cm)` becomes `d |> cm` unless a module exports the name `cm`,
+  `unitConvert` or `quantity`. The command and the code actions of the VS Code
+  extension do this for a file; from standard input no module is read and such a
+  program is left as before. For a host, `fixEpsil()` takes the new options
+  `moduleExports` and `resolveImport`, and the new function
+  `epsilModuleExports(ce, host, { url })` gives the exported names of a module.
 
 ### Performance
 
@@ -338,23 +482,35 @@
   definition that states no effects is not checked, so that a local function
   can still change a variable of its block.
 
-- **An Epsil function literal that calls a generic function is accepted where
-  a function type is expected.** With `function sq(x: T) -> T where T is Ring`,
-  `apply(d => sq(d), 3)` against `apply(f: (d2) -> d2, …)` gave the error
-  "expected `(d2) -> d2`, got `(d: d2) any -> unknown`" before the program
-  ran, although the program computed the value. The check now reads the
-  effects of the call from the body of `sq`, as it does for a function that is
-  not generic. A literal that calls a generic function with an effect is still
-  refused where a pure function is expected, and the error now names that
-  effect (CE-3728).
+- **JavaScript declines `for k in keys(xs)` when `xs` holds a list of
+  dictionaries.** The loop used to visit the fields of the element type.
 
-- **Epsil warns when the guard of a `match` case, or the predicate of a
-  `Rule`, calls a function that does not exist.** In
-  `a^q if isInteger(q) => …` and in `Rule(_x^_n, _x, (x, n) => isInteger(n))`
-  the library has no `isInteger`, so the test is never `true`: the case is
-  never selected and the rule never replaces anything. `epsil check` and the
-  run now give the warning `undecided-condition` there, as for the condition
-  of an `if`, with the close library name when there is one.
+- **`epsil format` and `epsil fix` accept a program that reads `#line`,
+  `#column`, `#date` or `#time`.** A program with `#line` below lines that the
+  formatting joins, such as a list written on two lines, was refused with "the
+  formatted text does not parse to the same program". A program with `#time` was
+  refused when a second passed while it was formatted, so `epsil fix --check`
+  failed from time to time on a file that was already formatted. The formatter
+  compares these pragmas as written, also inside a string (`"at {#time}"`).
+  After formatting, `#line` and `#column` give the position in the formatted
+  text. `parseEpsil` has the option `pragmasAsWritten` for this comparison
+  (CE-3868).
+- **An Epsil function literal that calls a generic function is accepted where a
+  function type is expected.** With `function sq(x: T) -> T where T is Ring`,
+  `apply(d => sq(d), 3)` against `apply(f: (d2) -> d2, …)` gave the error
+  "expected `(d2) -> d2`, got `(d: d2) any -> unknown`" before the program ran,
+  although the program computed the value. The check now reads the effects of
+  the call from the body of `sq`, as it does for a function that is not generic.
+  A literal that calls a generic function with an effect is still refused where
+  a pure function is expected, and the error now names that effect (CE-3728).
+
+- **Epsil warns when the guard of a `match` case, or the predicate of a `Rule`,
+  calls a function that does not exist.** In `a^q if isInteger(q) => …` and in
+  `Rule(_x^_n, _x, (x, n) => isInteger(n))` the library has no `isInteger`, so
+  the test is never `true`: the case is never selected and the rule never
+  replaces anything. `epsil check` and the run now give the warning
+  `undecided-condition` there, as for the condition of an `if`, with the close
+  library name when there is one.
 
 - **A parameter or a variable declared `value` accepts a value of a nominal
   type.** After `type meters = real`, `function g(x: value) { x }` gives
@@ -388,6 +544,26 @@
   `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
   `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`. `^`
   keeps its spaces after a postfix operator (`n! ^ 2`).
+
+- **Epsil no longer warns about a numeric comment after a `print` statement.**
+  `print(f(3)) // 9` gave the warning `floor-division-comment`, which is for a
+  `//` that looks like a floor division (`let q = 7 // 2`). A comment after a
+  statement that is one whole call of `print` gives the expected output, so it
+  is not reported. A program that defines its own `print` keeps the warning.
+
+- **`epsil fix` gives the same result from run to run on a program with `#time`,
+  `#date` or `#line`.** It compared two readings of the program made at
+  different times, so a rewrite such as `unitConvert(t, min)` to `t |> "min"`
+  was made in some runs only, and a rewrite that changed the number of lines
+  before a `#line` was never made.
+
+- **`epsil fix` keeps a call that an imported module gives another meaning.**
+  For a file whose modules it can read: `unitConvert(d, cm)` stays when the
+  module exports `const d: real = 2`, where the pipe is the error
+  `unitless-pipe`; a program that imports a module with a `hold function` is
+  left as written by the unit, `quantity`, loop and pipe rules, because such a
+  function receives its arguments as written; and `Range(1, 5)` stays when a
+  module of an `import all` exports a function `Range`, or cannot be read.
 
 ## 0.230.4 _2026-12-20_
 

@@ -665,11 +665,9 @@ export type Binding = {
    *  and `marked` when it holds them in their space, marked `mixed` (a
    *  loop writes it with a `mixed` colour of the same space, CE-2292). */
   color?: { declaration: Expression; wide: boolean; marked: boolean };
-  /** A local declared with a union of scalar types that a statement
-   *  writes (`let v: real | string = 0`; CE-2563): the sum of its type
-   *  (`declaredSum()`). Its value is a value of an arm, or of the sum after
-   *  a conditional that writes it in an arm. A loop that carries it
-   *  declines. */
+  /** The allowed variants or scalar union of a writable local. Each
+   *  assignment can narrow its current value. A loop can carry a nominal
+   *  variant using all its allowed tags, but cannot carry a scalar union. */
   sum?: IRType;
   /** A list local whose elements are known when the code is emitted
    *  (CE-1925): each write rebinds it to such a list, of any length and
@@ -875,6 +873,9 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** A list in the interpreter, even where its static type is open.
+   *  A rank-one value alone could instead be a range. */
+  readonly listValues: Set<V>;
   /** What tells an integer on the lane `real` from a real (`dividends.ts`). */
   readonly realLane: RealLaneFacts;
   /** The lower bound that the declared type of an integer parameter states
@@ -1032,6 +1033,8 @@ export type Lowering = {
    *  call whose body has this proof reads the width of its returned
    *  rows in the caller (#638). */
   readonly rowWidths: Map<V, V>;
+  /** The value whose row widths a cell write or row exchange preserves. */
+  preserveRows(from: V, to: V): void;
   /** The number of rows of a value of the lane `rows` that a `rows.build`
    *  made: the count of its region. */
   readonly rowCounts: Map<V, V>;
@@ -1045,6 +1048,8 @@ export type Lowering = {
    *  (`rowWidths`) and its elements are reals or integers; `undefined` for
    *  another value. `site` is the node of the region that it makes. */
   asMatrix(site: Expression, v: V): V | undefined;
+  /** A numeric matrix whose inner dimension is known only at run time. */
+  freeMatrix(v: V): boolean;
   /** The list of rank 2 `v` of reals or integers as a value of the lane
    *  `rows` whose count and row length are its two lengths (`rows.of`, the
    *  same array of arrays). */

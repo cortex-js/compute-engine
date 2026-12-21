@@ -1970,6 +1970,10 @@ export class Builder {
     return this.pure(op) ? this.once(`o ${op} ${args}${engine}`, make) : make();
   }
 
+  emptyListOf(element: IRType): V {
+    return this.list([], withShape(element, [{ v: this.constant(0, 'integer') }]));
+  }
+
   list(args: V[], type: IRType): V {
     const out = this.newValue(type);
     this.emit({ k: 'list', out, args });

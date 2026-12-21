@@ -1164,6 +1164,11 @@ the input once, as a list (`plan.lists`), and its `lowered` is `point`. GLSL,
 the interval and the bigint modes, a positional parameter and a parameter of a
 user function of that type decline.
 
+On a string, `Take`, `Drop`, `Rest` and `Most` use `textClusters` and the
+ordinary list index calculations. `StringJoin` gives the slice back its
+string type before any other operation reads it. Reordering can change
+grapheme boundaries, so this path excludes rotations and reversal.
+
 A list of strings (CE-1548, CE-1556) is checked by `stringListRefusal()` of
 `index.ts` after the passes: it has rank 1; it is made by a `list` instruction,
 by a region of `TEXT_LIST_MAKERS` of `lower-strings.ts` (`text.chars`,
@@ -1217,10 +1222,26 @@ and `text.render` directly. The latter renders an absent character as
 receive a read when each use of the corresponding parameter is a search needle
 or, for a character, a `text.eq` or `text.ne`. The check includes nested regions
 and rejects any yield of that parameter, even from a single branch. It does not
-follow forwarded arguments. Any other use refuses ("a string read of a list that
-can be out of range"; the remedy is `Coalesce(At(L, i), "")`). This is a check
-of the program after the passes, not of the passes: no pass makes `text.elem` or
-`text.at`, and a pass that speculates an operation computes on a present string.
+follow forwarded arguments. A string read can also feed `text.render`
+or `text.compare.read`. A `build` used once by `text.at`, `text.joinl.read`
+or `text.joinl.sep.read` can yield such a read. The check walks back through
+single-use scalar branches to their arms. It checks all other uses
+independently. The second `text.at` preserves absence. Comparison by
+`StringCompare` and joining can throw on absent text. Lowering chooses
+a `may-fail` row for a comparison with a direct `text.at` operand or a
+join of a build yielding a direct read or a conditional. A pass must
+leave these inside a guarding branch. The conditional case is conservative:
+even when both arms return present strings, the join can lose loop
+hoisting. The ordinary pure rows do not
+accept possibly absent reads after the passes.
+
+After the passes, `stringListRefusal()` also recognizes the true arm of
+`1 <= i <= n` for a fixed upper bound and the same integer value `i`.
+A read there of a literal list of at least `n` constant strings can
+feed any consumer, including `text.chars` for a second index. The
+length alone cannot prove that an element such as a dictionary lookup
+is present. Other uses of a possibly absent read refuse. Supply a
+fallback with `Coalesce(At(L, i), "")` when appropriate.
 `scalarize` writes an element-wise operation of a short static list
 (`Equal(["a", s], "a")`) with `elem` reads, which `fold` replaces with the
 elements; with `constantFold: false` they remain and refuse. `ListJoin` of a
@@ -1317,7 +1338,17 @@ is of the lane when the argument of its first call is (`rowsAt()` of
 `lower-functions.ts`, where the interpreter binds the argument whole), with the
 lane of the elements of that argument; such a name has no type of rows, so the
 readers below take the lane of its elements from the parameter it binds
-(`rowsLaneOf()`, `rowsElements`), and a result of type `list<list<any>>` that
+(`rowsLaneOf()`, `rowsElements`), including a parameter that can hold a
+record. Open row bindings specialize by proven matrix width as well as
+element lane outside recursive cycles. The body can return a local table
+or a comprehension as rows when it has no result constraint. In that
+case the lowered rows establish the element lane.
+For flat lists, `listValues` tracks the container made by a numeric
+gather or held by a list local written in place. A completed call
+forwards that fact. At a nonrecursive untyped parameter it supplies
+`list<unknown>` to `heldArgument()` when the argument type is open.
+A rank-one value alone can be a range. With a declared type
+the existing result checks apply, and a result of type `list<list<any>>` that
 such a body gives is a list of rank 2 of reals or integers (`grid` of
 `signatureTypes()`) (CE-1721). A variable of the engine of that type that a root
 function literal assigns is a positional parameter of the lane
@@ -1555,8 +1586,9 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `Sign` (`bsign`), `Power` (`bpow`), `Factorial` (`bfactorial`), `Binomial`,
 `Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane
 only), `BitAnd`, `BitOr`, `BitXor`, `BitNot` (the `bigint` operators),
-`BitShiftLeft`, `BitShiftRight`, `BitGet`, `BitLength`, `BitRotateLeft`,
-`BitRotateRight` (`bshiftLeft`, `bshiftRight`, `bbitGet`, `bbitLength`,
+`BitShiftLeft`, `BitShiftRight`, `BitGet`, `BitLength`, `BitCount`,
+`BitRotateLeft`, `BitRotateRight` (`bshiftLeft`, `bshiftRight`, `bbitGet`,
+`bbitLength`, `bbitCount`,
 `brotateLeft`, `brotateRight`), the tests of integers `IsPrime`, `IsComposite`,
 `IsSquare`, `IsTriangular`, `Divides`, `Congruent` (`bisPrime`, `bisComposite`,
 `bisSquare`, `bisTriangular`, `bdivides`, `bcongruent`), `IsOdd` and `IsEven`,
@@ -1679,8 +1711,10 @@ integer lane, which is exact) is `_SYS.bstr`, the text of `numberToString()` of
 `numerics/strings.ts` of the integer as the engine holds it (a machine number in
 the safe range, else a `bigint`, which it writes with an exponent past five
 trailing zeros: `1e+30`). `IntegerString` is `_SYS.bintstr` and `_SYS.bintstrw`,
-every digit of the `bigint`. `NumberFrom` has a second signature of an integer
-result (`text.numfrom.int`, `text.numfromb.int`), which only the mode takes
+every digit of the `bigint`. With a base, `NumberFrom` always returns an
+integer (`text.numfromb`). Only the JavaScript representation changes.
+Without a base, it has a second signature for an integer result
+(`text.numfrom.int`), which only the mode takes
 (`signatureOf()` refuses a real result there): `_SYS.bnumfrom` reads an integer
 numeral exactly (also with an exponent from 0: `"12e3"`), throws a `RangeError`
 for a numeral with a decimal point or a negative exponent (the interpreter's
@@ -2425,7 +2459,10 @@ For a numeric matrix with a fixed row count, JavaScript can use `elem` when a
 loop proves the index. `bindIndex()` records a positive integral end of a unit
 range starting at 1, the index value and the zero-based offset in the active
 frame. A read of that value can reuse the offset when the end fits the matrix. A
-range ending at 0 can descend and gives no such proof.
+range ending at 0 can descend and gives no such proof. For a bound
+such as `rows(A)`, `returned()` looks through one completed call with a
+single result. The proof uses a literal result of the specialized helper
+and leaves the call in place.
 
 After a loop, `scanInRange()` checks a counter starting at 1. The back edge must
 keep the old counter on a skip and otherwise add one. `testOnPass()` recovers
@@ -2956,8 +2993,25 @@ not an integer, where the interpreter gives an unevaluated form or an error), on
 JavaScript only (`bwix` in the `bigint` mode): GLSL and the interval mode
 decline it. On GLSL, which builds no list, a constant index of a list of a
 constant length is the list of its elements. A boolean value in a list of
-numbers, or the reverse, and a complex value decline; so do several indexes
-(`ReplaceAt(M, i, j, v)`).
+numbers, or the reverse, and a complex value decline.
+
+In default JavaScript, `replaceRow()` lowers both `ReplaceAt(M, i, row)`
+and `ReplaceAt(M, i, j, v)` on numeric matrices or lists of numeric rows.
+It checks the row with `slot()`, then copies a numeric row or builds it
+with `replaced()` for a cell write. The indices and replacement are
+evaluated before the copy loop. A local write uses the rows binding,
+including its integer widening and loop state. A list of tuples has a
+different element representation.
+
+`parallelAssign()` evaluates the targets and then the values. For two
+adjacent row writes to the same local, `withRows()` builds a single copy.
+It tests the last position first to preserve write order, and copies the
+old row only when neither position matches. For a swap at simple indices,
+both reads use the slots already checked for the writes. `preserveRows()`
+tracks the origin of the row widths across swaps and cell writes. A branch
+keeps a shared origin. A loop recovers the initial width if the yielded
+value has the loop parameter as its origin. Other replacements rely on
+the ordinary branch and list build for a common width.
 
 A numeric tuple list on JavaScript outside bigint and interval modes uses the
 same copying build for `ReplaceAt`. The source has tuple axis 1 and the
@@ -2994,6 +3048,13 @@ zero. Each write must join strings (`assign()` checks the operands to preserve
 string ordering). The ordinary rules of `stringListRefusal()` still apply at
 branches and loop boundaries. A loop over dictionary keys can still use elements
 known at emission.
+
+An explicit `list<string>` on an empty JavaScript local selects the same
+whole list without inspecting the loop. It excludes fixed dimensions
+and character lists. For `String`, an integer local plus a constant
+can supply an offset even when the expression has type `number`. A mapped
+integer element of a whole list with a fixed lane uses `present` before
+formatting because an indexed read can have stored an absent operand.
 
 For a counted loop that appends a numeric dictionary or a pair of an integer and
 a numeric list, `emptyListKind()` proposes field lanes from the literal. The
@@ -3104,8 +3165,11 @@ depends on an earlier index, only the independent prefix uses fixed strides. The
 `build.flat` region evaluates the final clause inside each outer binding and
 appends the elements of its result in order. It yields the total length and the
 concatenated list. The tuple axis and record layout of the inner list stay
-unchanged. This covers a dependent `Range` and the row `A[i]` after
-`i in 1..length(A)`. Other dependent sources decline. A rectangular product
+unchanged. This covers a dependent `Range` and either the row `A[i]` or
+the singleton `[A[i]]` after `i in 1..length(A)`. The singleton preserves
+a pair as one item for destructuring. A single unguarded clause over
+numeric pairs can discard either coordinate when its body does not
+read `_`. Other dependent sources decline. A rectangular product
 could visit indices outside the range or skip elements of a longer row.
 
 On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
@@ -3503,6 +3567,11 @@ interpreter's value for every length, also 0:
   draws or literals that survive conversion. An entry parameter read from an
   assigned variable or a reference can hold an exact value. A computed value can
   round into or out of an equal run and change the length, so it declines.
+  For a list built by halving a sum of numeric search results and integer
+  offsets, `halfList()` bounds the absolute sum using the maximum JavaScript
+  array length. A safe sum gives an exact integer or half-integer. After
+  removing duplicates, `keyOrder()` groups the sorted values stably by
+  fractional part unless an outer numeric sort consumes the set.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the
@@ -3939,6 +4008,12 @@ entry) and the value of the lane `rows` (`rows.of`), which `rowsOfMatrix()` of
 `lower.ts` gives where a value of the lane is read whole (`wholeRows()`: a
 reader of the rows, a local, an arm, the result, a parameter of that lane, the
 kernels below).
+
+Default JavaScript can also read `Diagonal` of numeric rows without
+a width proof. A reduction starts with the first row length and adds
+the zero from each successful `rows.agree`. Only the local `rows.matrix`
+view uses the checked length. Recording it on the source could let a
+check in one arm supply the width in another.
 
 An input of the entry of a matrix type of no stated dimensions (a name read at
 the entry, a positional parameter of a root function literal: `input()` of
@@ -4622,8 +4697,12 @@ that is not such a statement (`If(c, Break(), 1)` read as a value, one outside a
 `(a, b) := (u, v)`) lowers every `e_i`, then writes every `a_i`, on every
 target; a name written twice, a target that is not a local, a value that is not
 a `Tuple` of the same length, a lane change (a real value for an integer local)
-and a read of its value decline. `facts()` counts the targets of both as writes,
-so a `Loop` carries them.
+and a read of its value decline. In the default JavaScript mode,
+`parallelAssign()` also accepts a computed tuple for distinct integer
+or real locals. It lowers the source once, uses `destructure()` to check
+the arity and recover component types, and checks every `writtenScalar()`
+before changing any binding. `facts()` counts the targets as writes, so
+a `Loop` carries them.
 
 `ParallelLoop(body, Element(x, coll), …)` (the Epsil `parallel for`) is the
 `Loop` of the same operands on all targets (`parallelLoop()`): the passes run in
@@ -5139,6 +5218,11 @@ reductions. For example, in `xs[_ > 0] |> (min, mean, max)`, the extrema share a
 test for an empty list. When only the results need that test, `filters` moves it
 after the loop that counts the elements kept. The loop needs no filtered list.
 
+For an explicit first slot in a text transformation, `pipeCall()` checks
+the row for a string input and output, requires literal trailing operands
+and verifies the completed library call in the current scope. The topic
+occurs once, in its original position.
+
 For a single function, `Pipe(x, f)` is the call that the interpreter evaluates
 (`pipeStep()` of `library/core.ts`), lowered in its place: of a canonical
 function literal of one parameter (also Epsil's shorthand `x |> _ + 1`) or of a
@@ -5403,7 +5487,9 @@ program whose last statement is a definition is `Nothing` and declines.
   non-opaque integer or real scalar or array. For example, `h * f(h)` can
   broadcast, but a known callback and scalar argument can settle the product to
   one number (CE-3375). The same value passes through the usual shape check and
-  becomes the result of `N`. A matrix with a generic numeric element type can
+  becomes the result of `N`. For `list<number>` the IR must prove a
+  single list dimension, no tuple mark and present, non-opaque real
+  or integer elements. A matrix with a generic numeric element type can
   likewise prove a rank-two list of real or integer cells in the IR
   (`N(IdentityMatrix(n))`). On JavaScript, `N` of a list or a tuple of real
   numbers, or of lists and tuples of them (a list of points, a pair of points,
@@ -5435,7 +5521,10 @@ program whose last statement is a definition is `Nothing` and declines.
   is not an integer with a tolerance, a known limitation of
   `docs/COMPILATION-MODEL.md`); it is decided at compile time when the subject
   is a constant (a `bigint` constant is compared by `Equal`), and not taken when
-  the subject has another kind (a number against a string). `_` takes every
+  the subject has another kind (a number against a string). Ordinary JavaScript
+  combines the comparisons of an unguarded `Alternatives` of strings or exact
+  safe integers with `Or`. All alternatives share the same case body.
+  `_` takes every
   value. A `Tuple` pattern of distinct names is taken when the subject is a
   tuple of its length, and binds each name to the element at its position; it is
   not taken by a scalar or a tuple of another length, and declines on a list.
@@ -5616,6 +5705,20 @@ scalar `list` instructions carrying the layout and operand types. A list of
 variants has a length of its own. The CSE key distinguishes constructors even
 for identical operands.
 
+For an unsized `list<node>` result, `signatureTypes()` retains the scoped
+element type in `UserFunction.declared`. A recursive call can then use
+the existing length and list results. The body still checks the element
+type against the declaration. A conditional joins the possible tags
+independently of the two lengths. `Builder.emptyListOf()` supplies a
+typed empty list from the other branch or the local's element type.
+
+For a mutable scalar variant, `Binding.sum` holds the declared family or
+the single inferred tag without the constructor layout. `assign()` checks
+each whole replacement against that type. An `if` joins the tags that
+reach it. A loop parameter uses the binding type from the first pass, so
+a match in the body cannot specialize to the initial constructor. Ordinary
+scalar unions still decline as loop variables.
+
 `equalsEmptyVariant()` uses a tag test followed by a length read for a tagged
 constructor with one empty list field. The verifier checks that the tag test
 dominates the read, just as for a pattern.
@@ -5795,6 +5898,13 @@ the arm declines. The static types in the arm still hold the union: a handler
 that selects its code from the static type of the name can decline there
 (`length(v)` of a string arm).
 
+**Optional outputs.** A direct call at the JavaScript entry can have
+an inferred string or list result with a literal `Missing` branch.
+`optionalOutput` gives that specialization its own key and lets the body
+prove the arms. In a sum of a string or flat list and a number, the
+entry uses `sum.output` to convert any NaN on the number arm
+to `undefined`. Nested calls retain the usual signature checks.
+
 **The passes and the adapter.** `hoist` rewrites an `if` to `and` or `or` only
 for a boolean result (an arm `false` of a sum is not a boolean operation). A sum
 result is not batched nor shipped to a worker (`strings` of `adapter.ts`).
@@ -5899,8 +6009,11 @@ a tuple, the discharges of `absent()`.
   `typeToString()` spells a carried length `^*`; two calls of a user function
   with records whose field lengths are 2 and 3 lower two functions (the lane key
   holds the type). An inner length that is not a constant declines (a matrix of
-  run-time size in a field declared `list`), and so does a field of the lane
-  `rows`. A record made in a random frame declines, and so does a record in a
+  run-time size in a field declared `list`). Default JavaScript can hold a
+  numeric table in a dictionary literal on the `rows` lane instead. The field
+  carries no lengths. Across a call, `field()` registers the rows as real
+  without assuming a common width. Tagged host dictionaries still require
+  static inner lengths. A record made in a random frame declines, and so does a record in a
   local that a statement writes.
 - **Reading a record.** `Field(r, name)` of a record of a named tuple type and
   `At(r, k)` (`First`, `Last`) of a constant `k` in range give the field (the
@@ -6161,6 +6274,16 @@ a tuple, the discharges of `absent()`.
   at run time joins the arms as `branch()` joins any value: arms of two lengths
   decline, and the joined value is not known when the code is emitted, so a
   later `DictionaryFrom` or `[...pairs, x]` of it declines.
+  In default JavaScript, `dictionaryPairs()` also lowers a single
+  unfiltered comprehension of pairs over `Keys(d)` for a dictionary
+  record. Both this path and a loop over keys require a scalar dictionary.
+  Each key becomes a string constant in its own frame. The
+  source and pair must pass `canReuseValue()` and lowering the pairs
+  must add no effects. The existing pair checks then require known
+  string keys. In `apply()`, one-argument `NumberFrom` of constant ASCII
+  digits in the safe integer range gives an integer constant. This
+  keeps a reverse codebook on the integer lane for `IsMissing` and
+  for appending decoded symbols to a list of integers.
 - **Declared record types** (CE-1914). A record type that `type Fig = record{…}`
   declares, with its constructor function `function Fig(…) { {…} }`
   (`declaredRecord()` of `lower-context.ts`; the literal is on the definition,
