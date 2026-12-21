@@ -86,6 +86,16 @@
 
 ### Resolved Issues
 
+- **A function that a bound of an integral calls reads a global variable with
+  the name of an integration variable** (CE-3657). With `x := 5` and
+  `g := t ↦ x`,
+  `Integrate(Function(1, x, y), Limits(x, 0, [1, 2]), Limits(y, 0, g(0)))`
+  gave `[1/2, 2]`; it now gives `[5, 10]`. With the bound `x + g(0)`, it
+  gave `[1, 4]` and now gives `[11/2, 12]`, under `evaluate()` and `N()`.
+  A call in the integrand still reads `x` as the variable. A call whose
+  argument holds the integration variable, such as the bound `h(x)` with
+  `h := t ↦ x + t`, is not fixed (CE-3917).
+
 - **A temperature reading in `degC` or `degF` multiplied or divided by a
   quantity with a dimensionless unit stays a reading** (CE-3836). The
   dimensionless quantity is a plain number: `100 degC * 50 percent` is

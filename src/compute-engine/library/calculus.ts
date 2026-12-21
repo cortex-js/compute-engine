@@ -584,18 +584,111 @@ function* prepareIntegralInputs(
   }
   // Give the reductions each effectful bound once in source order.
   // An unresolved mathematical function can remain part of the bound.
+  const variables = integrationVariableNames(ops);
   for (let i = 1; i < ops.length; i++) {
     const limit = ops[i];
     if (!isFunction(limit, 'Limits')) continue;
     let parts: Expression[] | undefined;
     for (let j = 1; j < limit.nops; j++) {
       const bound = limit.ops[j];
-      if (!hasDefinedEffect(bound)) continue;
-      (parts ??= [...limit.ops])[j] = yield bound.canonical;
+      if (hasDefinedEffect(bound)) {
+        (parts ??= [...limit.ops])[j] = yield bound.canonical;
+        continue;
+      }
+      const value = yield* callsReadingVariables(bound.canonical, variables);
+      if (value !== bound.canonical) (parts ??= [...limit.ops])[j] = value;
     }
     if (parts) (prepared ??= [...ops])[i] = limit.engine._fn('Limits', parts);
   }
   return prepared ?? ops;
+}
+
+/** The names of the integration variables of `Integrate(...ops)`: the
+ * variable of each limit (`limitVariable()`) and the names that the
+ * parameters of a function-literal integrand bind. */
+function integrationVariableNames(ops: readonly Expression[]): string[] {
+  const [integrand, ...limits] = ops;
+  if (integrand === undefined) return [];
+  const names: string[] = [];
+  for (const i of limits.keys()) {
+    const v = limitVariable(integrand, limits, i);
+    if (v && v !== 'Nothing') names.push(v);
+  }
+  if (isFunction(integrand, 'Function'))
+    for (const p of integrand.ops.slice(1))
+      names.push(...functionLiteralParameterNames(p));
+  return names;
+}
+
+/** The lazy operators that evaluate each of their operands
+ * (`callsReadingVariables()`). */
+const EAGER_LAZY_OPERATORS: ReadonlySet<string> = new Set(['Add', 'Multiply']);
+
+/**
+ * The bound `bound` of an integral with the integration variables
+ * `variables`, where each subexpression that calls a user function whose body
+ * reads the name of a variable is replaced by its value in the caller. A
+ * bound is a value computation (`docs/SCOPING-MODEL.md`): with `x := 5` and
+ * `g := t ↦ x`, the bound `g(0)` of `Limits(y, 0, g(0))` after
+ * `Limits(x, 0, 1)` is `5`. The integral hides the values of its variables
+ * by name while it integrates (`withValueShield()`), and the shield also hid
+ * the global `x` that the body of `g` reads, so the bound was `0`. The
+ * subexpression is evaluated here, before the shield.
+ *
+ * The outermost subexpression that holds no symbol with the name of a
+ * variable is replaced: in `x + g(0)` the `x` stays the variable, and `g(0)`
+ * becomes `5`. The walk does not enter a node that binds a name or the
+ * operands of a lazy operator that it evaluates only when it needs them. A
+ * call such as `g(x)` stays as written. `bound` itself is returned
+ * when nothing is replaced.
+ */
+function* callsReadingVariables(
+  bound: Expression,
+  variables: ReadonlyArray<string>
+): Generator<Expression, Expression, Expression> {
+  if (variables.length === 0 || !isFunction(bound)) return bound;
+  const read = namesReadByCalledFunctions(bound);
+  if (!variables.some((v) => read.has(v))) return bound;
+  // The subexpressions to replace, outermost first.
+  const parts: Expression[] = [];
+  // A subtree reached through several operands (a shared node) is walked
+  // once, and its value is computed once.
+  const visited = new Set<Expression>();
+  const collect = (node: Expression): void => {
+    if (!isFunction(node) || visited.has(node)) return;
+    visited.add(node);
+    if (
+      !node.symbols.some((s) => variables.includes(s)) &&
+      [...namesReadByCalledFunctions(node)].some((n) => variables.includes(n))
+    ) {
+      parts.push(node);
+      return;
+    }
+    if (boundVariableNames(node).length > 0) return;
+    // A lazy operator always evaluates at most its first operand, when its
+    // role is `value`: the condition of an `If` or the first condition of a
+    // `Which`. A branch, a later condition of a `Which`, and an operand of
+    // `And` or `Or` after the first are evaluated only when needed. `Add` and
+    // `Multiply` are lazy and evaluate every operand.
+    const def = node.operatorDefinition;
+    if (def?.lazy === true && !EAGER_LAZY_OPERATORS.has(node.operator)) {
+      if (def.operandRoles(node.ops)?.[0] === 'value') collect(node.ops[0]);
+      return;
+    }
+    for (const op of node.ops) collect(op);
+  };
+  collect(bound);
+  if (parts.length === 0) return bound;
+  const values = new Map<Expression, Expression>();
+  for (const part of parts) values.set(part, yield part);
+  return rewriteWithBinders(
+    bound,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app) => values.get(app)
+  );
 }
 
 /** A coefficient in the formula is syntax even if it has a value. A bound
