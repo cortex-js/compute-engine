@@ -7491,7 +7491,8 @@ function captureAvoidingBinderVisitor(
           !isIdentity(sub, name)
       );
       return (
-        capturing.length > 0 && substitutesIn(node, capturing, shadowed, binds, name)
+        capturing.length > 0 &&
+        substitutesIn(node, capturing, shadowed, binds, name)
       );
     };
     for (const name of maybeBound ?? [])
@@ -7557,8 +7558,11 @@ function substitutesIn(
         if (!capture || inner === node || !parameterFormula(inner))
           return undefined;
         const result = closeFormula(
-          inner, sh, (sym) => symbolValue(sym, sh),
-          (app) => applicationValue(app, sh), new Set()
+          inner,
+          sh,
+          (sym) => symbolValue(sym, sh),
+          (app) => applicationValue(app, sh),
+          new Set()
         );
         return result === 'captured' ? undefined : result;
       },

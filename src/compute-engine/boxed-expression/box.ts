@@ -5064,11 +5064,16 @@ function makeCanonicalFunctionCore(
           // boxed after the parameter declaration frame has gone away.
           const binding = ce.lookupDefinition(op.symbol);
           const local = isValueDef(binding) ? binding.value : undefined;
-          if (isScalarBinderDefinition(op.valueDefinition) ||
-              isScalarBinderDefinition(local)) return false;
+          if (
+            isScalarBinderDefinition(op.valueDefinition) ||
+            isScalarBinderDefinition(local)
+          )
+            return false;
           if (ce._isShadowedParameter(op.symbol))
-            return ce._isFunctionLiteralParameter(op.symbol) &&
-              !ce._isLiftedBodyParameter(op.symbol);
+            return (
+              ce._isFunctionLiteralParameter(op.symbol) &&
+              !ce._isLiftedBodyParameter(op.symbol)
+            );
           return isFunctionLiteralParameter(op.valueDefinition ?? local);
         })
       : undefined;
@@ -5076,8 +5081,12 @@ function makeCanonicalFunctionCore(
     const caller = scope?.parent ?? ce.context.lexicalScope;
     // Bind a held name in its lexical scope for the result type, without
     // reading the value that the caller will supply at evaluation.
-    if (isSymbol(raw[0]) && readsFormulaName(name, raw) &&
-        (ce._isShadowedParameter(raw[0].symbol) || ce.lookupDefinition(raw[0].symbol)))
+    if (
+      isSymbol(raw[0]) &&
+      readsFormulaName(name, raw) &&
+      (ce._isShadowedParameter(raw[0].symbol) ||
+        ce.lookupDefinition(raw[0].symbol))
+    )
       raw[0] = raw[0].canonical;
     // Keep the canonical spelling of a positive literal order even when
     // the formula itself has to wait for evaluation. A computed order or
@@ -5087,9 +5096,13 @@ function makeCanonicalFunctionCore(
         const spec = raw[i];
         const order = formulaOrder(spec);
         if (
-          order && isNumber(order) && order.isInteger && order.isPositive &&
+          order &&
+          isNumber(order) &&
+          order.isInteger &&
+          order.isPositive &&
           order.re <= MAX_DERIVATIVE_ORDER &&
-          isFunction(spec) && isSymbol(spec.op1)
+          isFunction(spec) &&
+          isSymbol(spec.op1)
         )
           raw.splice(i, 1, ...Array(order.re).fill(spec.op1));
       }
@@ -5115,9 +5128,11 @@ function makeCanonicalFunctionCore(
           sites
         );
       };
-      return canonicalParameterFormula(name, raw, bind, () =>
-        bind(boxRawOperands(ce, ops))
-      ) ?? deferFormula(call, bind);
+      return (
+        canonicalParameterFormula(name, raw, bind, () =>
+          bind(boxRawOperands(ce, ops))
+        ) ?? deferFormula(call, bind)
+      );
     }
   }
   if (sites !== undefined && scope !== undefined)

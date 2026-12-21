@@ -3,7 +3,11 @@ import {
   isLibraryOperator,
   shadowsLibraryNameInOperand,
 } from '../library-shadowing.js';
-import { declaredBinders, flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
+import {
+  declaredBinders,
+  flatLimitsSpan,
+  parenthesizedTupleOperands,
+} from './binding-sites.js';
 import { isOperatorDef } from './definition-guards.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
@@ -258,7 +262,7 @@ export function* quotationRequests(
       } else if (node.nops > 0) {
         const visit =
           active && op !== 'Hold'
-            ? childPositions(node) ?? parameterPositions(node)
+            ? (childPositions(node) ?? parameterPositions(node))
             : undefined;
         if (visit || (storing && !node.isCanonical))
           stack.push({ call: node, visit, active, next: 0, requests });
@@ -677,14 +681,22 @@ export function formulaVariableNames(
 
 /** A named formula reads its value in the caller. A written variable
  * belongs to the operator, and a named function uses its own call path. */
-export function readsFormulaName(head: string, ops: readonly Expression[]): boolean {
+export function readsFormulaName(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
   const body = ops[0];
   if (!isSymbol(body)) return false;
   const name = body.symbol;
   if (formulaVariableNames(head, ops).has(name)) return false;
   // Leave an invalid variable to the canonical handler's diagnostics.
-  if (head === 'Series' && ops[1] && !isSymbol(ops[1]) &&
-      !isForcedOperand(ops[1])) return false;
+  if (
+    head === 'Series' &&
+    ops[1] &&
+    !isSymbol(ops[1]) &&
+    !isForcedOperand(ops[1])
+  )
+    return false;
   const ce = body.engine;
   if (ce._isShadowedParameter(name)) return !ce._isLiftedBodyParameter(name);
   const def = ce.lookupDefinition(name);
@@ -695,11 +707,14 @@ export function readsFormulaName(head: string, ops: readonly Expression[]): bool
 // formula. This keeps numeric lowering and paired list evaluation on the
 // same path as a written scalar. Keep the original operands alongside it
 // for an argument that contributes syntax or changes the result shape.
-const parameterFormulas = new WeakMap<Expression, {
-  raw: readonly Expression[];
-  bind: (args: readonly Expression[]) => Expression;
-  symbols: readonly Expression[];
-}>();
+const parameterFormulas = new WeakMap<
+  Expression,
+  {
+    raw: readonly Expression[];
+    bind: (args: readonly Expression[]) => Expression;
+    symbols: readonly Expression[];
+  }
+>();
 
 export function parameterFormula(call: Expression) {
   return parameterFormulas.get(call);
@@ -713,10 +728,12 @@ export function canonicalParameterFormula(
 ): Expression | undefined {
   if (
     !parameterPaths.has(raw[0]) ||
-    isSolverHead(head) || head === 'JacobianMatrix' ||
+    isSolverHead(head) ||
+    head === 'JacobianMatrix' ||
     hasVariableRequests(head, raw) ||
     ![...formulaVariableNames(head, raw)].some((v) => raw[0].has(v))
-  ) return undefined;
+  )
+    return undefined;
   const symbols: Expression[] = [];
   for (const request of quotationRequests(raw[0], 'scan')) {
     if (!isParameterRequest(request)) return undefined;
@@ -739,7 +756,10 @@ export function hasFormulaRequests(
   return hasVariableRequests(head, ops);
 }
 
-function hasVariableRequests(head: string, ops: readonly Expression[]): boolean {
+function hasVariableRequests(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
   if (head === 'JacobianMatrix' || isSolverHead(head))
     return ops
       .slice(1)
@@ -1123,9 +1143,11 @@ export function requestComputedNames(
       isParameter(node)
     ) {
       // Interned symbols can occur in unrelated formulas.
-      const symbol = ((head === 'D' ? node.canonical : node) as unknown as {
-        _unshared(): Expression;
-      })._unshared();
+      const symbol = (
+        (head === 'D' ? node.canonical : node) as unknown as {
+          _unshared(): Expression;
+        }
+      )._unshared();
       const read = ce.function('Evaluate', [symbol], { form: 'raw' });
       parameterReads.set(symbol, read as Call);
       parameterPaths.add(symbol);
@@ -1218,7 +1240,8 @@ export function requestComputedNames(
     while (
       frame.next < frame.node.nops &&
       (isQuotedOperand(frame.node.operator, frame.next) ||
-        (frame.node.operator === 'Apply' && frame.next === 0 &&
+        (frame.node.operator === 'Apply' &&
+          frame.next === 0 &&
           isSymbol(frame.node.op1)))
     )
       frame.next++;

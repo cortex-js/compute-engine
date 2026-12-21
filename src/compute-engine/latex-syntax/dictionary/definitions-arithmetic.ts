@@ -4407,7 +4407,10 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // Function would turn it into a literal coefficient (CE-3850).
       const name = symbol(expr);
       if (
-        point !== null && name && limitVar && name !== limitVar &&
+        point !== null &&
+        name &&
+        limitVar &&
+        name !== limitVar &&
         !parser.isLibraryFunction(name) &&
         !parser.resolveSymbol(name)?.type.matches('function')
       )
@@ -4440,8 +4443,9 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // The literal has its own binding. A bare name in limit notation
       // would read its assignment on the next parse.
       const body = operand(fn, 1);
-      const name = symbol(operator(body) === 'Block' && nops(body) === 1
-        ? operand(body, 1) : body);
+      const name = symbol(
+        operator(body) === 'Block' && nops(body) === 1 ? operand(body, 1) : body
+      );
       if (name && name !== symbol(fnVar))
         return serializer.serializeFunction(expr);
       const to = operand(expr, 2);

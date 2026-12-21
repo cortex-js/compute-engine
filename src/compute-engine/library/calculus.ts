@@ -12,7 +12,11 @@ import {
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
-import { bindHeldNames, heldDenotedType, heldOperandType } from './held-operand-type.js';
+import {
+  bindHeldNames,
+  heldDenotedType,
+  heldOperandType,
+} from './held-operand-type.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type {
   BoxedDefinition,
@@ -430,9 +434,10 @@ function rebindEscapingBinderResult(
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
     if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
       return s;
-    const value = coordinate && variables.includes(s.symbol)
-      ? coordinate
-      : parameterActivationValue(ce, s);
+    const value =
+      coordinate && variables.includes(s.symbol)
+        ? coordinate
+        : parameterActivationValue(ce, s);
     if (value === undefined) return s;
     if (
       value.freeVariables.some(
@@ -627,7 +632,9 @@ function withSymbolicIntegrand(
           'formula'
         )
       : integrate(prepared);
-    return value && rebindIntegralResult(ce, value, expression, numeric, coordinate);
+    return (
+      value && rebindIntegralResult(ce, value, expression, numeric, coordinate)
+    );
   };
   if (
     numeric &&
@@ -684,7 +691,9 @@ function withSymbolicIntegrand(
         scope: expression.localScope,
         compute: (element) => {
           const args = [element, ...limits];
-          return run(args, names, points[index++]) ?? ce.function('Integrate', args);
+          return (
+            run(args, names, points[index++]) ?? ce.function('Integrate', args)
+          );
         },
       });
       if (paired && (isFunction(paired, 'Error') || index === points.length))
@@ -5388,9 +5397,13 @@ function componentIntegral(
   body: Expression,
   limits: readonly Expression[]
 ): Expression {
-  if (isSymbol(body) && limits.every((l) =>
-    isFunction(l, 'Limits') && isSymbol(l.op1) && l.op1.symbol !== 'Nothing'
-  )) {
+  if (
+    isSymbol(body) &&
+    limits.every(
+      (l) =>
+        isFunction(l, 'Limits') && isSymbol(l.op1) && l.op1.symbol !== 'Nothing'
+    )
+  ) {
     const vars = limits.map((l) => (l as Expression & { op1: Expression }).op1);
     body = canonicalFunctionLiteralArguments(ce, [body, ...vars]) ?? body;
   }
@@ -8860,13 +8873,18 @@ volumes
         let bodyType = body.type;
         // A value-less symbol has a symbolic zero. A stored list or a
         // list argument is differentiated component by component.
-        if (literal?.kind === 'symbol' && !literal.parameter && !literal.local &&
-            !literal.settledLocal) {
+        if (
+          literal?.kind === 'symbol' &&
+          !literal.parameter &&
+          !literal.local &&
+          !literal.settledLocal
+        ) {
           // The type walk shields assignments. Inspect only the presence
           // of a stored value, without invoking a lazy value provider.
-          const def = literal.lookupByName === false
-            ? undefined
-            : engine.lookupDefinition(literal.name)?.value;
+          const def =
+            literal.lookupByName === false
+              ? undefined
+              : engine.lookupDefinition(literal.name)?.value;
           if (!hasStoredFormula(def) || literal.scalarBinder)
             bodyType = constantSymbolDerivativeType(bodyType);
         }
@@ -9429,19 +9447,36 @@ volumes
           );
         if (structure?.kind === 'symbol') {
           const spec = vars?.structureOf?.();
-          const names = spec?.kind === 'list-literal'
-            ? spec.elements.map((e) => e.structureOf?.())
-            : [spec];
-          if (names.some((n) => n?.kind === 'symbol' && n.name === structure.name))
+          const names =
+            spec?.kind === 'list-literal'
+              ? spec.elements.map((e) => e.structureOf?.())
+              : [spec];
+          if (
+            names.some((n) => n?.kind === 'symbol' && n.name === structure.name)
+          )
             return BoxedType.forResult('vector', context.engine._typeResolver);
           if (names.some((n) => n?.kind === 'application'))
-            return BoxedType.forResult('matrix | vector', context.engine._typeResolver);
-          if (!structure.parameter && !structure.local && !structure.settledLocal &&
-              structure.lookupByName !== false) {
+            return BoxedType.forResult(
+              'matrix | vector',
+              context.engine._typeResolver
+            );
+          if (
+            !structure.parameter &&
+            !structure.local &&
+            !structure.settledLocal &&
+            structure.lookupByName !== false
+          ) {
             const def = context.engine.lookupDefinition(structure.name);
-            if (def?.value && !def.operator && !hasStoredFormula(def.value) &&
-                isSubtype(fs.type, JACOBIAN_LIST_SHAPE_TYPE))
-              return BoxedType.forResult('vector', context.engine._typeResolver);
+            if (
+              def?.value &&
+              !def.operator &&
+              !hasStoredFormula(def.value) &&
+              isSubtype(fs.type, JACOBIAN_LIST_SHAPE_TYPE)
+            )
+              return BoxedType.forResult(
+                'vector',
+                context.engine._typeResolver
+              );
           }
         }
         const denoted = heldDenotedType(context, fs);
@@ -9575,7 +9610,7 @@ volumes
             // A component of a system is already a formula, even if it
             // simplified to a single name. Do not read that name again.
             const body = isSymbol(f)
-              ? canonicalFunctionLiteralArguments(ce, [f, v]) ?? f
+              ? (canonicalFunctionLiteralArguments(ce, [f, v]) ?? f)
               : f;
             return ce.function('D', [body, v]).evaluate();
           });
@@ -13292,7 +13327,10 @@ function readsNamesOfTwoBindings(
 // The type walk shields assignments. Never invoke a lazy value provider.
 function hasStoredFormula(def: object | undefined): boolean {
   if (def && isActivatedDefinition(def)) return true;
-  return (def as { _presentValue?: unknown } | undefined)?._presentValue !== undefined;
+  return (
+    (def as { _presentValue?: unknown } | undefined)?._presentValue !==
+    undefined
+  );
 }
 
 function hasUnresolvedParameter(body: OperandDescriptor): boolean {
@@ -13307,7 +13345,8 @@ function hasUnresolvedParameter(body: OperandDescriptor): boolean {
       s?.kind === 'symbol' &&
       s.parameter &&
       !s.scalarBinder &&
-      (op.type === 'unknown' || op.type === 'any' ||
+      (op.type === 'unknown' ||
+        op.type === 'any' ||
         (s.inferred && op.type === 'number'))
     )
       return true;
@@ -13315,7 +13354,8 @@ function hasUnresolvedParameter(body: OperandDescriptor): boolean {
     if (
       s?.kind === 'application' &&
       (op.type === 'unknown' ||
-        (op.type === 'number' && (s.head === 'Multiply' || s.head === 'Negate')))
+        (op.type === 'number' &&
+          (s.head === 'Multiply' || s.head === 'Negate')))
     )
       stack.push(...s.children);
   }

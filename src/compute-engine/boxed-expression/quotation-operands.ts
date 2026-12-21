@@ -150,7 +150,11 @@ export function* formulaReads(
 ): Iterable<Expression> {
   const body = ops[start];
   if (pending && body) yield* activeReads([body], 0);
-  if (pending && isSymbol(body) && readsFormulaName(head, start ? ops.slice(start) : ops))
+  if (
+    pending &&
+    isSymbol(body) &&
+    readsFormulaName(head, start ? ops.slice(start) : ops)
+  )
     yield body;
   if (head === 'JacobianMatrix' || isSolverHead(head)) {
     for (let i = start + 1; i < ops.length; i++) {

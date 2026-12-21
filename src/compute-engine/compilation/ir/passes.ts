@@ -3706,7 +3706,8 @@ const filters = (
         at !== undefined &&
         at.around.length <= site.around.length &&
         at.around.every((y, k) => y === site.around[k]) &&
-        (at.region !== region || region.body.indexOf(d) < region.body.indexOf(x))
+        (at.region !== region ||
+          region.body.indexOf(d) < region.body.indexOf(x))
       );
     };
     // An index computed after the filter: the loop is put where the read
@@ -3767,7 +3768,11 @@ const filters = (
       const elements = new Map<Instr, V>();
       for (const s of users) {
         const r = s.i;
-        if (!op(r, 'elem') || r.args[1] !== read.i.out || r.args[0] === r.args[1])
+        if (
+          !op(r, 'elem') ||
+          r.args[1] !== read.i.out ||
+          r.args[0] === r.args[1]
+        )
           return undefined;
         const e = body.body.find(
           (y) =>

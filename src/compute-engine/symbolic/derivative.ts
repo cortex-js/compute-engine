@@ -4037,12 +4037,18 @@ function differentiateNode(
     if (integral !== expr) noteStateReads(symbolDependencies(expr, integral));
     // A prepared scalar name can remain a symbol. In that case use
     // the integral's closed form, as for a literal body below.
-    if (integral !== expr && isFunction(integral, 'Integrate') &&
-        isSymbol(integral.op1)) {
+    if (
+      integral !== expr &&
+      isFunction(integral, 'Integrate') &&
+      isSymbol(integral.op1)
+    ) {
       const closed = integral.evaluate();
       noteStateReads(symbolDependencies(expr, closed));
-      if (closed.isValid && !containsOperator(closed, 'Integrate') &&
-          !hasNonFiniteNumber(closed))
+      if (
+        closed.isValid &&
+        !containsOperator(closed, 'Integrate') &&
+        !hasNonFiniteNumber(closed)
+      )
         return differentiate(closed, v, depth + 1, trace);
     }
     return isFunction(integral, 'Integrate')

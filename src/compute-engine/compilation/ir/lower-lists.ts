@@ -2786,7 +2786,10 @@ export function listLowering(
   const distinct = new Set<V>();
   const stringSet = (v: V) => distinct.has(v) && type(v).lane === 'string';
   const literals = new Map<V, Fn>();
-  const checkMachineValues = (p: Program, exactSources: ReadonlySet<V>): void => {
+  const checkMachineValues = (
+    p: Program,
+    exactSources: ReadonlySet<V>
+  ): void => {
     if (sets.size === 0 && searches.size === 0) return;
     const inputs = new Map<V, V[]>();
     const functions = new Map(p.functions.map((f) => [f.name, f]));
@@ -2843,8 +2846,7 @@ export function listLowering(
       }
       return false;
     };
-    for (const [v, e] of searches)
-      if (!machine(v)) declineSearch(e);
+    for (const [v, e] of searches) if (!machine(v)) declineSearch(e);
     for (const [v, e] of sets)
       if (!machine(v)) decline(e, 'rounding could change the size of the set');
   };
@@ -3400,8 +3402,7 @@ export function listLowering(
     const integers =
       l.type.matches('list<list<integer>>') &&
       (needle === undefined || needle.type.matches('list<integer>'));
-    if (!integers && !xs.every(exactDoubles))
-      declineSearch(e);
+    if (!integers && !xs.every(exactDoubles)) declineSearch(e);
   };
 
   /** `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of
@@ -5333,8 +5334,7 @@ export function listLowering(
     checkSearchLiterals(e, [l, p]);
     const integers =
       l.type.matches('list<integer>') && p.type.matches('list<integer>');
-    if (!integers && !(doubles(l) && doubles(p)))
-      declineSearch(e);
+    if (!integers && !(doubles(l) && doubles(p))) declineSearch(e);
     const effects = b.changes();
     const [s, t] = [numbers(e, l), numbers(e, p)];
     if (b.changes() > effects)
