@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.231.1 _2026-12-21_
+
 ### New Features
 
 - **Compiled JavaScript reads more of a range with no end.** `drop` and
