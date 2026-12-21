@@ -905,6 +905,149 @@ describe('`Element` WITH AN ENCLOSURE', () => {
     ).toBe('"True"');
   });
 
+  test('an endpoint taken out of an enclosure is compared by its binary value (CE-3904)', () => {
+    // The operands are boxed expressions: the MathJSON of a machine double is
+    // a number, which `box()` reads as the decimal it spells.
+    const cmp = (op: string, a: Expression, b: Expression): string =>
+      ce.function(op, [a, b]).evaluate().toString();
+    const x = ce.box(['N', E(['Rational', 14, 15])]).evaluate();
+    const q = ce.number([14, 15]);
+    // The upper endpoint is the double above 14/15, the lower one the double
+    // below it, as an operand and through the accessors.
+    const his = [x.ops![1], ce.box(['EnclosureUpper', x]).evaluate()];
+    for (const hi of his) {
+      expect(cmp('GreaterEqual', hi, q)).toBe('"True"');
+      expect(cmp('Greater', hi, q)).toBe('"True"');
+      expect(cmp('Less', hi, q)).toBe('"False"');
+    }
+    const los = [x.ops![0], ce.box(['EnclosureLower', x]).evaluate()];
+    for (const lo of los) {
+      expect(cmp('LessEqual', lo, q)).toBe('"True"');
+      expect(cmp('Less', lo, q)).toBe('"True"');
+    }
+    // The endpoints of `N(Enclosure(1/10))` are one unit in the last place
+    // apart: their difference and the width are 2^-56 exactly.
+    const y = ce.box(['N', E(['Rational', 1, 10])]).evaluate();
+    const ulp = ce.box(['Power', 2, -56]);
+    expect(cmp('Equal', y.ops![1].sub(y.ops![0]).evaluate(), ulp)).toBe(
+      '"True"'
+    );
+    expect(cmp('Equal', ce.box(['EnclosureWidth', y]).evaluate(), ulp)).toBe(
+      '"True"'
+    );
+    // An exact operand that is not a rational: the endpoints of
+    // `N(Enclosure(Pi))` are the doubles around π
+    const pi = ce.box(['N', E('Pi')]).evaluate();
+    expect(cmp('Less', pi.ops![0], ce.box('Pi'))).toBe('"True"');
+    expect(cmp('Greater', pi.ops![1], ce.box('Pi'))).toBe('"True"');
+    // A float literal is still the decimal it spells
+    expect(cmp('Equal', ce.box(0.1), ce.number([1, 10]))).toBe('"True"');
+  });
+
+  test('every route orders a machine double and an exact value the same way (CE-3904)', () => {
+    // For each pair `[x, y, order]`, the order of `x` and `y`: the operators,
+    // the methods, `Max`, `Min` and `Sort` agree
+    const endpoints = (x: Json) => ce.box(['N', E(x)]).evaluate().ops!;
+    const [, h] = endpoints(['Rational', 14, 15]);
+    // The double below 3π prints as `9.42477796076938`, which is above 3π
+    const [lo3pi] = endpoints(['Multiply', 3, 'Pi']);
+    // The double 0.2 is exactly 3602879701896397/2^54
+    const [, fifth] = endpoints(['Rational', 1, 5]);
+    // The upper endpoint of `N(Enclosure(1/10))` is above 1/10, which is
+    // `2w` with `w := 1/20`
+    const tenth = ce.box(['N', E(['Rational', 1, 10])]).evaluate();
+    const [, hi10] = tenth.ops!;
+    ce.assign('ce3904Endpoint', h);
+    ce.declare('ce3904Constant', { isConstant: true, value: h });
+    ce.declare('ce3904W', 'real');
+    ce.assign('ce3904W', ce.number([1, 20]));
+    const x1415 = ce.box(['N', E(['Rational', 14, 15])]).evaluate();
+    const pairs: [Expression, Expression, -1 | 0 | 1][] = [
+      [h, ce.number([14, 15]), 1],
+      [lo3pi, ce.box(['Multiply', 3, 'Pi']), -1],
+      [ce.symbol('ce3904Endpoint'), ce.number([14, 15]), 1],
+      [ce.symbol('ce3904Constant'), ce.number([14, 15]), 1],
+      [fifth, ce.number([3602879701896397n, 2n ** 54n]), 0],
+      [hi10, ce.box(['Multiply', 2, 'ce3904W']), 1],
+      // Operands that are a machine double only once evaluated
+      [ce.box(['EnclosureUpper', x1415]), ce.number([14, 15]), 1],
+      [ce.box(['EnclosureWidth', tenth]), ce.box(['Power', 2, -56]), 0],
+    ];
+    const run = (op: string, ...xs: Expression[]): string =>
+      ce.function(op, xs).evaluate().toString();
+    for (const [x, y, order] of pairs) {
+      const [u, v] = [x.evaluate(), y.evaluate()];
+      const [small, large] = order < 0 ? [u, v] : [v, u];
+      expect([
+        run('Less', x, y),
+        run('Equal', x, y),
+        run('Greater', x, y),
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ]).toEqual([
+        order < 0 ? '"True"' : '"False"',
+        order === 0 ? '"True"' : '"False"',
+        order > 0 ? '"True"' : '"False"',
+        order < 0,
+        order === 0,
+        order > 0,
+      ]);
+      if (order === 0) continue;
+      expect(run('Max', x, y)).toBe(large.toString());
+      expect(run('Min', x, y)).toBe(small.toString());
+      expect(run('Sort', ce.function('List', [x, y]))).toBe(
+        ce.function('List', [small, large]).toString()
+      );
+    }
+  });
+
+  test('a machine double equals the literal of its printed digits (CE-3904)', () => {
+    // Against an inexact operand, the double keeps its shortest decimal, so
+    // that it round-trips through its MathJSON and its LaTeX.
+    const h = ce.box(['N', E(['Rational', 14, 15])]).evaluate().ops![1];
+    expect(h.json).toBe(0.9333333333333333);
+    for (const literal of [ce.box(h.json), ce.parse('0.9333333333333333')])
+      expect(ce.function('Equal', [h, literal]).evaluate().toString()).toBe(
+        '"True"'
+      );
+  });
+
+  test('a machine double and a rational are compared exactly at any precision above machine (CE-3904)', () => {
+    const precision = ce.precision;
+    try {
+      ce.precision = 16;
+      // The upper endpoint of `N(Enclosure(1/5))` is the double 0.2, which
+      // is exactly 3602879701896397/2^54
+      const hi = ce.box(['N', E(['Rational', 1, 5])]).evaluate().ops![1];
+      const q = ce.number([3602879701896397n, 2n ** 54n]);
+      const cmp = (op: string): string =>
+        ce.function(op, [hi, q]).evaluate().toString();
+      expect(cmp('Equal')).toBe('"True"');
+      expect(cmp('Less')).toBe('"False"');
+      expect(cmp('Greater')).toBe('"False"');
+    } finally {
+      ce.precision = precision;
+    }
+  });
+
+  test('at machine precision, a float literal is the decimal it spells', () => {
+    // A float literal is a machine double at this precision: the reading of
+    // CE-3904 does not apply (the endpoints at machine precision: CE-3968)
+    const precision = ce.precision;
+    try {
+      ce.precision = 'machine';
+      const cmp = (op: string, a: Json, b: Json): string =>
+        ce.box([op, a, b]).evaluate().toString();
+      expect(cmp('Equal', 0.1, ['Rational', 1, 10])).toBe('"True"');
+      expect(cmp('Equal', ['Add', 0.1, 0.2], ['Rational', 3, 10])).toBe(
+        '"False"'
+      );
+    } finally {
+      ce.precision = precision;
+    }
+  });
+
   test('a symbol stays unevaluated', () => {
     expect(ev(['Element', 'x', E(0, 1)])).toBe('Element(x, Enclosure(0, 1))');
   });

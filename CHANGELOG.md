@@ -43,6 +43,21 @@
 
 ### Resolved Issues
 
+- **Above machine precision, a machine double is compared with an exact number
+  by its binary value** (CE-3904). This holds in `=`, `<`, `>`, in the methods
+  `isEqual`, `isLess` and `isGreater`, and in `Max`, `Min` and `Sort`; it also
+  holds when the double is the value of a symbol or of an expression such as
+  `EnclosureUpper(X)`. The upper endpoint of `N(Enclosure(14/15))`, taken out
+  by `match` or `EnclosureUpper`, is the double above 14/15, and `hi >= 14/15`
+  is now `True`. It was `False`: the endpoint was read as its shortest decimal
+  `0.9333333333333333`, which is below 14/15. The lower endpoint of
+  `N(Enclosure(3π))` is now less than `3π`, though it prints as
+  `9.42477796076938`, and the endpoints of `N(Enclosure(1/10))` now differ by
+  exactly `2^-56` under `==`. Against a float, a machine double is still read
+  as its printed digits, so it equals the literal of those digits. At machine
+  precision, a float literal is still the decimal it spells: `0.1 = 1/10` is
+  `True`.
+
 - **A call qualified with a module name reaches the module's function when
   the function has the name of a library operator** (CE-3958). With a module
   `V` that exports its own `Add` for a `vec` type, `V::Add(u, u)` called the
