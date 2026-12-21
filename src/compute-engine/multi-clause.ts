@@ -350,13 +350,17 @@ function clauseSignatureOf(literal: Expression): FunctionSignature {
   return clauseSignatureOfType(literal.type.type);
 }
 
-/** The literal's inferred effect row (its arrow's specifier), for the D5
- * state machine. */
-function inferredEffectsOf(literal: Expression): EffectSet | undefined {
-  const arrow = literal.type.type;
-  if (typeof arrow === 'object' && arrow.kind === 'signature')
-    return arrow.effects;
-  return undefined;
+/** True when the effects of the body of `literal`, a clause of `id`, are
+ * provably not in `row`. A call to `id` itself adds nothing, and a body with
+ * an unresolved head is not refused. */
+function clauseExceedsRow(
+  ce: IComputeEngine,
+  id: string,
+  literal: Expression,
+  row: EffectSet
+): boolean {
+  const inferred = inferFunctionLiteralEffects(ce, literal, { selfName: id });
+  return !inferred.unresolvedHead && !isEffectSubset(inferred.effects, row);
 }
 
 //
@@ -1112,9 +1116,15 @@ export function defineFunctionClause(
   // not only the incoming one: establishing a narrow explicit row over an
   // existing wider-effect clause would silently mark an effectful function
   // pure when the row is stamped onto the arms.
+  //
+  // The test walks the body with `id` as its self-name, as the plain route
+  // does (`_update()`, `boxed-operator-definition.ts`): the arrow of the
+  // boxed literal reads a recursive call to `id`, which has no definition
+  // yet, as `any`. A body whose walk sees another unresolved head cannot
+  // be checked, and its row is trusted, as on the plain route.
   if (effectRow.explicit !== undefined)
     for (const c of clauses)
-      if (!isEffectSubset(inferredEffectsOf(c.literal), effectRow.explicit))
+      if (clauseExceedsRow(ce, id, c.literal, effectRow.explicit))
         throw new ClauseDefinitionError(
           'incompatible-clause-effects',
           c === incoming
@@ -1445,10 +1455,17 @@ function installClauseList(
   effectRow: EffectRowState,
   declared: FunctionSignature | undefined
 ): void {
+  // With no stated row, the row is the union of the walks of the bodies, with
+  // `id` as the self-name: a recursive call adds nothing (an unresolved head
+  // still adds `any`).
   const row =
     effectRow.explicit ??
     clauses.reduce<EffectSet | undefined>(
-      (acc, c) => unionEffectSets(acc, inferredEffectsOf(c.literal)),
+      (acc, c) =>
+        unionEffectSets(
+          acc,
+          inferFunctionLiteralEffects(ce, c.literal, { selfName: id }).effects
+        ),
       undefined
     );
 

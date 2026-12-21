@@ -39,6 +39,19 @@
 
 ### Resolved Issues
 
+- **A recursive `hold` function with the `scope` effect is accepted.** In
+  Epsil, `hold function noted(u, v) scope { count = count + 1; if count < 3 {
+  noted(u, v) } else { u } }` was refused with "incompatible clause effects":
+  the call of `noted` to itself counted as a call with any effect, and
+  `print(noted(x^2, x), count)` printed `noted(x^2, x) 0`. It now prints
+  `x^2 3`, as the same function with no `hold` does. Two `hold` functions
+  that call each other are also accepted. A body that writes a variable
+  outside the function is still refused when the function states `pure`. A
+  recursive `hold` function that states no effects is now pure when its body
+  is: `function h(x) pure { r(x, 2) }` with
+  `hold function r(u, n) { if n > 0 { r(u, n - 1) } else { u } }` was refused
+  with "Expected `pure effects`, got `any effects`", and `h(3)` is now `3`.
+
 - **A derivative, an integral, a limit or a series uses the library
   operators after a program defines its own function with the name of
   one.** With a user `Add := (a, b) ↦ a b`, `∫ sin(x)² dx` of an integral
