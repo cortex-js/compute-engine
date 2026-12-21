@@ -233,6 +233,11 @@ g()
 
 A [hold function](#hold-functions) statement does not declare a local.
 
+An [effect specifier](#effect-specifiers) of a local function is a contract,
+as at the top level: in a block, `function bad() pure -> real { random() }` is
+refused with the error "expected `pure effects`, got `random effects`". A
+local function with no effect specifier can change a variable of its block.
+
 The type of a local function is its declared type, or `function` when it has
 none, and a call of it is typed from that type. A call of a local function
 can name its arguments, also when it has no declared type:

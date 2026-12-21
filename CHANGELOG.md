@@ -94,6 +94,16 @@
   `compileEpsil()` gives the result `invalid`, in place of `declined`, for
   such a program.
 
+- **A function defined in a block or in a function body keeps the effects
+  that it declares.** In `do { function bad() pure -> real { random() };
+  bad() }`, and in the same definition in a function body, the call gave a
+  random number, and neither the check nor the run gave an error. The
+  definition is now refused with the error of a top-level definition,
+  "expected `pure effects`, got `random effects`", which `epsil check`, the
+  editor, `checkEpsil()` and `executeEpsil()` report at the definition. A
+  definition that states no effects is not checked, so that a local function
+  can still change a variable of its block.
+
 - **An Epsil function literal that calls a generic function is accepted where
   a function type is expected.** With `function sq(x: T) -> T where T is Ring`,
   `apply(d => sq(d), 3)` against `apply(f: (d2) -> d2, …)` gave the error

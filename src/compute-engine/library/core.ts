@@ -172,6 +172,7 @@ import {
 import {
   freeAnonymousSlots,
   functionLiteralArity,
+  functionLiteralDeclaredEffects,
   functionLiteralParameterNames,
   isListReceivingParameter,
   isUnknownParameterType,
@@ -479,7 +480,9 @@ import {
   typeHasParameterDefault,
 } from '../boxed-expression/parameter-defaults.js';
 import {
+  EffectContractError,
   effectContractErrorValue,
+  inferFunctionLiteralEffects,
   isEffectContractError,
   signatureEffects,
   storeAdmission,
@@ -499,6 +502,7 @@ import {
 } from '../boxed-expression/effects-of.js';
 import {
   hasDeclaredEffectLabel,
+  isEffectSubset,
   unionEffectSets,
 } from '../../common/type/effects.js';
 import {
@@ -6381,6 +6385,45 @@ function functionLocalOf(
 }
 
 /**
+ * The refusal of a function statement of a block (`functionLocalOf()`)
+ * whose literal states effects that its body breaks (`function bad() pure ->
+ * real { random() }`): the error value and the contract, else `undefined`.
+ * Such a statement installs no clause, so `defineFunctionClause()` does not
+ * check the contract. The check is the one of `assertScopeCeiling()`
+ * (`engine-declarations.ts`): the effects that the walk of the body infers
+ * must be a subset of the stated ones. A literal that states no effects is
+ * not checked: a local function can write a local of its block.
+ *
+ * The walk is made again at each run of the statement (a call of the
+ * enclosing function, a loop): the effects of a callee can change between
+ * two runs, when its definition is replaced.
+ */
+function localEffectContractRefusal(
+  ce: ComputeEngine,
+  name: string,
+  literal: Expression
+): { error: Expression; contract: EffectContract } | undefined {
+  if (!isFunction(literal, 'Function')) return undefined;
+  const stated = functionLiteralDeclaredEffects(literal);
+  if (stated === undefined) return undefined;
+  const inferred = inferFunctionLiteralEffects(ce, literal, {
+    selfName: name,
+  });
+  // A walk that met a callee with no definition yet cannot decide the
+  // check, and the stated contract is trusted, as for a literal that
+  // `installRebuiltLiteral()` installs.
+  if (inferred.unresolvedHead) return undefined;
+  if (isEffectSubset(inferred.effects, stated)) return undefined;
+  return {
+    error: effectContractErrorValue(
+      ce,
+      new EffectContractError(name, stated, inferred.effects)
+    ),
+    contract: { declared: stated, scopeDefault: false },
+  };
+}
+
+/**
  * True when a function statement of `name` that is canonicalized now defines
  * a new function of the current scope, because only an enclosing scope
  * other than the system scope binds the name: a function definition shadows
@@ -10523,13 +10566,26 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
         // A function statement of a block makes a local of the block, a
         // variable (`localFunctionName()`): no clause is installed, and the
-        // statement writes the function value when it runs.
-        if (functionLocalOf(ce, symbolName) !== undefined)
-          return ce._fn('DefineFunction', [
+        // statement writes the function value when it runs. A body that
+        // breaks the effects that the literal states is refused when the
+        // statement runs, and the Epsil static check reads the refusal from
+        // the statement (`effectContractRefusal()`).
+        if (symbolName !== undefined && functionLocalOf(ce, symbolName)) {
+          const literal = args[1].canonical;
+          const statement = ce._fn('DefineFunction', [
             symbol,
-            args[1].canonical,
+            literal,
             ...attrs,
           ]);
+          const refusal = localEffectContractRefusal(ce, symbolName, literal);
+          if (refusal !== undefined)
+            noteEffectContractRefusal(
+              statement,
+              refusal.error,
+              refusal.contract
+            );
+          return statement;
+        }
 
         // §4.3a, PARAMETER half — capture the author-DECLARED signature while
         // it is still readable, so a BARE clause parameter can be ascribed
@@ -10985,6 +11041,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ]);
         const local = functionLocalOf(ce, name);
         if (local !== undefined) {
+          // The local keeps no value: a call of it stays unevaluated, as a
+          // call of a refused top-level function does.
+          const refusal = localEffectContractRefusal(ce, name, op2);
+          if (refusal !== undefined) return refusal.error;
           local.value = op2.evaluate();
           return ce.Nothing;
         }

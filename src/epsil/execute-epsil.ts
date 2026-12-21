@@ -1700,6 +1700,21 @@ function* executeEpsilSteps(
                 d.range[0] >= range[0] &&
                 d.range[1] <= range[1]
             )) ||
+          // A `function` statement of a block or of a function body in this
+          // statement whose body breaks the effects that it states: the
+          // static check reports it at that statement, with the same
+          // description (`nestedEffectRefusals()`, `static-diagnostics.ts`).
+          (markerError !== undefined &&
+            isEffectContractRefusalValue(markerError) &&
+            diagnostics.some(
+              (d) =>
+                Array.isArray(d.message) &&
+                d.message[0] === 'static-type-error' &&
+                d.message[3] === 'incompatible-type' &&
+                d.message[1] === describeError(markerError.json) &&
+                d.range[0] >= range[0] &&
+                d.range[1] <= range[1]
+            )) ||
           // A use of a local before it has a value: see
           // `reportedAsBlockLocalError()`.
           (markerError !== undefined &&
@@ -4361,6 +4376,26 @@ function constantAssignmentName(e: unknown): string | undefined {
     return undefined;
   const name = (e as { constantName?: unknown }).constantName;
   return typeof name === 'string' ? name : undefined;
+}
+
+/**
+ * Whether `error` is the error value of a definition whose body breaks the
+ * effects that it states (`effectContractErrorValue()`):
+ * `Error(ErrorCode("incompatible-type", "<effects> effects", "<effects>
+ * effects"))`.
+ */
+function isEffectContractRefusalValue(error: Expression): boolean {
+  if (!isFunction(error, 'Error') || !isFunction(error.op1, 'ErrorCode'))
+    return false;
+  const [code, expected, got] = error.op1.ops;
+  return (
+    isString(code) &&
+    code.string === 'incompatible-type' &&
+    isString(expected) &&
+    expected.string.endsWith(' effects') &&
+    isString(got) &&
+    got.string.endsWith(' effects')
+  );
 }
 
 /**

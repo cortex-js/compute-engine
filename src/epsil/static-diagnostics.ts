@@ -1561,6 +1561,9 @@ function canonicalizationDiagnostics(
       statement: ReturnType<ComputeEngine['box']>;
       contract: EffectContract;
     }[] = [];
+    // The source range of each nested `function` statement whose refusal is
+    // in `effectRefusals` (`nestedEffectRefusals()`), keyed by its error.
+    const nestedRefusalSites = new Map<MathJsonExpression, [number, number]>();
     const topLevel = new Set(statements);
     const constDeclarations = constantDeclarations(ast);
     const localConstants = constDeclarations.filter(
@@ -1901,6 +1904,27 @@ function canonicalizationDiagnostics(
           effectRefusals.set(json, { statement: boxed, contract });
         errors.push(json);
       }
+      // The same for a `function` statement of a block or of a function
+      // body that the statement holds (`do { function bad() pure -> real {
+      // random() } }`): the run refuses it when it runs. The error is
+      // located at that statement. The second read of the body below can
+      // find more (a body that calls a function defined later), and so can
+      // the canonical members of a conformance block and the cases of a
+      // `match`, which the statement holds uncanonicalized.
+      const addNestedRefusals = (
+        root: ReturnType<ComputeEngine['box']>
+      ): void => {
+        for (const nested of nestedEffectRefusals(root)) {
+          const json = nested.error.json;
+          const contract = effectContractRefusalContract(nested.statement);
+          if (contract !== undefined)
+            effectRefusals.set(json, { statement: nested.statement, contract });
+          if (nested.range !== undefined)
+            nestedRefusalSites.set(json, nested.range);
+          errors.push(json);
+        }
+      };
+      addNestedRefusals(boxed);
       // The errors that only the second read of a function that calls itself,
       // or a function defined later, finds (`secondReadOfBody()`), and the
       // canonical literal that holds them. An error that the statement
@@ -1976,6 +2000,7 @@ function canonicalizationDiagnostics(
           )
             secondReadErrors.push(error);
         errors.push(...secondReadErrors);
+        addNestedRefusals(secondRead);
       }
       // The errors in the bodies of the members of a conformance block
       // (`type S is P { … }`), each with the canonical member that holds it.
@@ -2019,6 +2044,7 @@ function canonicalizationDiagnostics(
           memberOf.set(error, member);
           memberIndexOf.set(error, index);
         }
+        addNestedRefusals(member.boxed);
       }
       // The errors in the guards and the bodies of the cases of the `match`
       // expressions of the statement and of its members, each with the
@@ -2032,6 +2058,7 @@ function canonicalizationDiagnostics(
       const caseTreeOf = new Map<MathJsonExpression, MathJsonExpression>();
       const caseTwins = new Map<string, ReturnType<ComputeEngine['box']>[]>();
       for (const { closure, root } of caseClosures) {
+        addNestedRefusals(closure);
         let json: MathJsonExpression;
         try {
           json = closure.json;
@@ -2318,9 +2345,15 @@ function canonicalizationDiagnostics(
         // (`useBeforeDeclarationCheck()`), and the range of a call `h(1)` is
         // narrowed to the name `h` that starts it.
         const isAssignment = code === 'assignment-to-undeclared-variable';
-        const perSite = isAssignment || code === 'read-before-declaration';
-        let siteRange: [number, number] | undefined;
-        if (perSite) {
+        // The refusal of a nested `function` statement is reported at that
+        // statement, once for each statement.
+        const nestedSite = nestedRefusalSites.get(error);
+        const perSite =
+          isAssignment ||
+          code === 'read-before-declaration' ||
+          nestedSite !== undefined;
+        let siteRange: [number, number] | undefined = nestedSite;
+        if (perSite && nestedSite === undefined) {
           const jsonKey = JSON.stringify(error);
           const n = occurrences.get(jsonKey) ?? 0;
           occurrences.set(jsonKey, n + 1);
@@ -2761,6 +2794,46 @@ function canonicalizationDiagnostics(
   } finally {
     ce._deadlineFrame = savedFrame;
   }
+}
+
+/**
+ * The `function` statements of the blocks and of the function bodies in the
+ * canonical statement `root` whose literal states effects that its body
+ * breaks: the canonical route recorded the error value that the run gives
+ * (`effectContractRefusal()`). Each comes with the source range of the
+ * statement, when it has one. `root` itself is left out: the caller reads
+ * its refusal. A refusal can be recorded on several canonical copies of one
+ * nested statement; the caller reports one diagnostic for each source range.
+ */
+function nestedEffectRefusals(root: ReturnType<ComputeEngine['box']>): {
+  statement: ReturnType<ComputeEngine['box']>;
+  error: ReturnType<ComputeEngine['box']>;
+  range: [number, number] | undefined;
+}[] {
+  const result: ReturnType<typeof nestedEffectRefusals> = [];
+  // The traversal of `indexBoxedErrors()`: the operands of a function and
+  // the values of a dictionary (the initializer of a `let`).
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node !== root && node.operator === 'DefineFunction') {
+      const error = effectContractRefusal(node) as
+        ReturnType<ComputeEngine['box']> | undefined;
+      if (error !== undefined)
+        result.push({
+          statement: node,
+          error,
+          range: sourceOffsetsOfBoxed(node),
+        });
+    }
+    const values = (node as { values?: readonly (typeof node)[] }).values;
+    if (Array.isArray(values))
+      for (let i = values.length - 1; i >= 0; i--) stack.push(values[i]);
+    const ops = (node as { ops?: readonly (typeof node)[] }).ops;
+    if (ops !== undefined)
+      for (let i = ops.length - 1; i >= 0; i--) stack.push(ops[i]);
+  }
+  return result;
 }
 
 /**
