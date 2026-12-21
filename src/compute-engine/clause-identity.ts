@@ -82,6 +82,61 @@ export function noteCanonInstallSkippedName(scope: object, name: string): void {
   names.add(name);
 }
 
+/**
+ * The generic clause literal that a skip by name (`noteCanonInstallSkippedName()`)
+ * left uninstalled, by the scope and the name, with the Epsil batch
+ * (`_epsilBatchId`) of the program that holds it. The run installs it when
+ * its `function` statement runs; until then the name has no definition, and
+ * the effects of a call of the name are read from this literal
+ * (`Walker.applyNamed()`, `effects-inference.ts`), not taken as unknown.
+ *
+ * An entry is read only in the batch that recorded it: a program that does
+ * not define the name reads no clause of another program. In one batch the
+ * first clause of a name is kept: the run installs it and refuses a later
+ * generic clause (rule G2). A program with no batch (a host that boxes a
+ * program) records nothing, and a call of the name keeps the effects of an
+ * unresolved head. Weakly keyed on the scope.
+ */
+const SKIPPED_GENERIC_CLAUSES = new WeakMap<
+  object,
+  Map<string, { literal: object; batch: number }>
+>();
+
+export function noteSkippedGenericClause(
+  scope: object,
+  name: string,
+  literal: object,
+  batch: number | undefined
+): void {
+  if (batch === undefined) return;
+  let clauses = SKIPPED_GENERIC_CLAUSES.get(scope);
+  if (clauses === undefined)
+    SKIPPED_GENERIC_CLAUSES.set(scope, (clauses = new Map()));
+  if (clauses.get(name)?.batch === batch) return;
+  clauses.set(name, { literal, batch });
+}
+
+/** The literal that `noteSkippedGenericClause()` recorded for `name` in the
+ * batch `batch`, in the nearest scope of the chain of `scope` that has an
+ * entry for the name. */
+export function skippedGenericClause(
+  scope: object,
+  name: string,
+  batch: number | undefined
+): object | undefined {
+  if (batch === undefined) return undefined;
+  for (
+    let s: object | null | undefined = scope;
+    s;
+    s = (s as { parent?: object | null }).parent
+  ) {
+    const entry = SKIPPED_GENERIC_CLAUSES.get(s)?.get(name);
+    if (entry !== undefined)
+      return entry.batch === batch ? entry.literal : undefined;
+  }
+  return undefined;
+}
+
 /** True when `noteCanonInstallSkippedName()` recorded `name` in `scope` or
  * in a scope up its chain (`parent`). */
 export function canonInstallSkippedName(scope: object, name: string): boolean {

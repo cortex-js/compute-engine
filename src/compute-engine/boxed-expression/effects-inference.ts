@@ -43,6 +43,7 @@ import {
   programVariableStatementsOf,
 } from './declared-local.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { skippedGenericClause } from '../clause-identity.js';
 import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
 import { protocolEdges } from '../conformance-store.js';
 import { protocolMemberEffects } from './protocol-member-effects-hook.js';
@@ -4153,6 +4154,53 @@ class Walker {
     if (def === undefined) {
       const t = valueSignatureOf(this.ce, name);
       if (t === 'undeclared') {
+        // A generic function whose `function` statement has not run: the
+        // canonical route did not install its clause (`isGenericTarget()`,
+        // `multi-clause.ts`), and the run installs this literal. Its effects
+        // are those of a call of the name: the effects that its signature
+        // states and those of its body. A binding of the name (a block local
+        // whose callable is not known) hides the generic function.
+        const pending =
+          definitionOf(this.ce, name) === undefined
+            ? (skippedGenericClause(
+                walkHome ?? this.ce.context.lexicalScope,
+                name,
+                this.ce._epsilBatchId
+              ) as Expression | undefined)
+            : undefined;
+        if (pending !== undefined) {
+          // A recursive call back into a literal this walk is inside is
+          // neutral, as for a stored literal below.
+          if (this.expanding.has(name)) return;
+          // A run installs the clause, and a later program can skip
+          // another one of the name: the caller re-derives then.
+          this.state.consultsRegistry = true;
+          this.noteContributorEffects(functionLiteralDeclaredEffects(pending));
+          // A literal already walked into this accumulator at this depth or
+          // a smaller one adds nothing (`expandedLiterals`).
+          let walked = expandedLiterals.get(this.state);
+          if (walked === undefined) {
+            walked = new Map();
+            expandedLiterals.set(this.state, walked);
+          }
+          const prior = walked.get(pending);
+          if (prior !== undefined && prior <= this.depth + 1) return;
+          walked.set(pending, this.depth + 1);
+          this.expanding.add(name);
+          try {
+            walkLiteral(
+              this.ce,
+              pending,
+              this.state,
+              this.selfName,
+              this.depth + 1,
+              this.expanding
+            );
+          } finally {
+            this.expanding.delete(name);
+          }
+          return;
+        }
         // Dependency order, ruled (v5): an unresolved named head infers
         // `{any}` — sound; the cost is caching for forward references. An
         // explicit annotation over such a walk installs as a TRUSTED contract.

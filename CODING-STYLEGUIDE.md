@@ -70,7 +70,9 @@ written, and propose a change to a rule rather than skip it.
   functions or files, plans, ROADMAP entries, review rounds, test counts, or
   other projects (Tycho, Desmos). The exceptions are contributor credits, the
   benchmark tables, and Fungrim. Sections: Breaking Changes, New Features,
-  Improvements, Behavior Changes, Resolved Issues, Performance.
+  Improvements, Behavior Changes, Resolved Issues, Performance. An entry goes
+  under the `## [Unreleased]` heading at the top of the file, never under the
+  heading of a version: a version heading lists what that version contains.
 - Generate derived documentation rather than editing it by hand.
 - A test that guards a performance regression asserts something that does not
   depend on the machine. The suite runs on the development machine, on a

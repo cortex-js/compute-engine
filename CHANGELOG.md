@@ -2,22 +2,21 @@
 
 ### New Features
 
-- **JavaScript can replace a numeric matrix cell.** Both
-  `ReplaceAt(A, i, j, x)` and a local update such as `G[i, j] = x` keep
-  the other cells intact. Negative indices count from the end of each axis.
+- **JavaScript can replace a numeric matrix cell.** Both `ReplaceAt(A, i, j, x)`
+  and a local update such as `G[i, j] = x` keep the other cells intact. Negative
+  indices count from the end of each axis.
 
-- **JavaScript can compile sets of average ranks.** The statistics
-  application's Mann-Whitney test can count tied ranks and gives U = 6.5
-  for its two samples.
+- **JavaScript can compile sets of average ranks.** The statistics application's
+  Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
 
-- **JavaScript compiles assignments to Epsil locals that hold a declared
-  sum.** A branch or loop can replace one syntax tree with another. Declare
-  the local with the sum type when the constructor can change.
+- **JavaScript compiles assignments to Epsil locals that hold a declared sum.**
+  A branch or loop can replace one syntax tree with another. Declare the local
+  with the sum type when the constructor can change.
 
-- **JavaScript compiles literal alternatives in Epsil `match` cases.**
-  A case such as `"!" | "-"` shares one body. An explicit base in
-  `numberFrom(text, 10)` also lets the compiler prove that a parsed
-  numeral fits an integer field, as in Monkey's syntax tree.
+- **JavaScript compiles literal alternatives in Epsil `match` cases.** A case
+  such as `"!" | "-"` shares one body. An explicit base in
+  `numberFrom(text, 10)` also lets the compiler prove that a parsed numeral fits
+  an integer field, as in Monkey's syntax tree.
 
 - **The `bigint` compile mode compiles lists of lists of integers whose rows
   have a length known at run time.** A comprehension or a `Map` whose element is
@@ -33,9 +32,9 @@
   at run time and throw a `RangeError`. A row of reals, `Inverse`,
   `LinearSolve`, `Norm` and the numeric kernels still decline.
 
-- **JavaScript can assign a helper’s numeric tuple to several Epsil
-  locals at once.** In the default mode, `(n, j) := readCount(cs, j, 1)`
-  calls the helper once with the old position and assigns both results.
+- **JavaScript can assign a helper’s numeric tuple to several Epsil locals at
+  once.** In the default mode, `(n, j) := readCount(cs, j, 1)` calls the helper
+  once with the old position and assigns both results.
 
 ### Performance
 
@@ -57,14 +56,22 @@
   After formatting, `#line` and `#column` give the position in the formatted
   text. `parseEpsil` has the option `pragmasAsWritten` for this comparison
   (CE-3868).
+- **An Epsil function literal that calls a generic function is accepted where a
+  function type is expected.** With `function sq(x: T) -> T where T is Ring`,
+  `apply(d => sq(d), 3)` against `apply(f: (d2) -> d2, …)` gave the error
+  "expected `(d2) -> d2`, got `(d: d2) any -> unknown`" before the program ran,
+  although the program computed the value. The check now reads the effects of
+  the call from the body of `sq`, as it does for a function that is not generic.
+  A literal that calls a generic function with an effect is still refused where
+  a pure function is expected, and the error now names that effect (CE-3728).
 
-- **Epsil warns when the guard of a `match` case, or the predicate of a
-  `Rule`, calls a function that does not exist.** In
-  `a^q if isInteger(q) => …` and in `Rule(_x^_n, _x, (x, n) => isInteger(n))`
-  the library has no `isInteger`, so the test is never `true`: the case is
-  never selected and the rule never replaces anything. `epsil check` and the
-  run now give the warning `undecided-condition` there, as for the condition
-  of an `if`, with the close library name when there is one.
+- **Epsil warns when the guard of a `match` case, or the predicate of a `Rule`,
+  calls a function that does not exist.** In `a^q if isInteger(q) => …` and in
+  `Rule(_x^_n, _x, (x, n) => isInteger(n))` the library has no `isInteger`, so
+  the test is never `true`: the case is never selected and the rule never
+  replaces anything. `epsil check` and the run now give the warning
+  `undecided-condition` there, as for the condition of an `if`, with the close
+  library name when there is one.
 
 - **A parameter or a variable declared `value` accepts a value of a nominal
   type.** After `type meters = real`, `function g(x: value) { x }` gives

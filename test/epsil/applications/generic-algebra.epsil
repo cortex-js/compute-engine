@@ -470,10 +470,7 @@ type dual is Show {
 }
 
 /// f and f' at x.
-// workaround (CE-3728): `f: (dual) -> dual` refuses the lambda
-// `d => horner(cs, d)`, typed `(d: dual) any -> unknown` although `horner`
-// gives a `dual` there; the parameter has no type.
-function derive(f, x: ℝ) -> tuple<ℝ, ℝ> {
+function derive(f: (dual) -> dual, x: ℝ) -> tuple<ℝ, ℝ> {
   let y = f(dual(x, 1))
   (y.a, y.b)
 }

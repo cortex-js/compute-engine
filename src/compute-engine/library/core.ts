@@ -423,6 +423,7 @@ import {
   canonInstallSkippedName,
   noteBodyReadBeforeInstall,
   noteCanonInstallSkippedName,
+  noteSkippedGenericClause,
 } from '../clause-identity.js';
 import {
   ascribeDeclaredParameterTypes,
@@ -10842,8 +10843,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               // Skipping one clause of a name obliges us to skip the rest of
               // them; `canonInstallSkipped` explains why.
               noteCanonInstallSkipped(target);
-              if (skipScope !== undefined)
+              if (skipScope !== undefined) {
                 noteCanonInstallSkippedName(skipScope, symbolName);
+                // The name stays without a definition until the statement
+                // runs: a call of it reads its effects from this literal.
+                if (isGenericClauseLiteral(canonFn))
+                  noteSkippedGenericClause(
+                    skipScope,
+                    symbolName,
+                    canonFn,
+                    ce._epsilBatchId
+                  );
+              }
             } else {
               try {
                 // REDEFINITION DISCIPLINE — anchored on the RAW name operand,
