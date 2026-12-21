@@ -18,6 +18,11 @@
   row swaps preserve a matrix's common width through loops. A result record
   can hold numeric rows alongside a permutation and a sign.
 
+- **JavaScript keeps numeric rows together at untyped parameters.**
+  The linear algebra examples for triangular substitution, Cholesky,
+  row reduction and Gauss-Jordan inversion compile as written with
+  a matrix input.
+
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
 

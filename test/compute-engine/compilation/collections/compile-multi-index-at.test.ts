@@ -310,15 +310,16 @@ describe('JavaScript matrix cell replacement', () => {
     expect(R).toEqual([[1, 2], [3, 4]]);
   });
 
-  test('the linear algebra application bodies with a declared matrix input', () => {
+  test.each([false, true])('linear algebra with explicit matrix annotation %s', (typed) => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
     const definitions = app.match(
       /^rows\(A\) = .*|^function (?:cholesky|jacobiRotation)\([^]*?^}/gm
     )!.join('\n');
     const ce = new ComputeEngine();
     ce.jit = 'off';
-    // Keep the bodies intact. The untyped signatures infer only collection.
-    const code = definitions.replace(/\bfunction (\w+)\(A/g, 'function $1(A: matrix<real>');
+    const code = typed
+      ? definitions.replace(/\bfunction (\w+)\(A/g, 'function $1(A: matrix<real>')
+      : definitions;
     expect(executeEpsil(ce, code).diagnostics).toEqual([]);
     ce.declare('A', 'matrix<real>');
     const A = [[4, -2, 1], [-2, 4, -2], [1, -2, 4]];
@@ -456,6 +457,51 @@ function resize(A: matrix<real>, n: integer) {
       [0], [3, 4], [5, 6],
     ]);
     expect(() => compile(ce.box(['Transpose', data]), options)).toThrow();
+  });
+
+  test('whole matrix arguments in the triangular and elimination helpers', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^(?:rows|cols)\(A\) = .*|^type alias RREF = .*|^function (?:rref|forwardSub|backSub|gaussJordanInverse)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    ce.declare('rhs', 'list<real>');
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    for (const constantFold of [false, true]) {
+      const run = (name: string, ...args: string[]) =>
+        compile(ce.box([name, 'R', ...args]), { ...options, constantFold }).run!;
+      const rhs = [4, 7];
+      expect(run('forwardSub', 'rhs')({ R: [[1, 0], [2, 1]], rhs })).toEqual([4, -1]);
+      expect(run('backSub', 'rhs')({ R: [[2, 1], [0, 2]], rhs })).toEqual([0.25, 3.5]);
+      expect(rhs).toEqual([4, 7]);
+      expect(run('rref')({ R: [[0, 2, 4], [1, 2, 3]] })).toEqual({
+        R: [[1, 0, -1], [0, 1, 2]], pivots: [1, 2],
+      });
+      expect(run('gaussJordanInverse')({ R: [[4, 2], [2, 3]] })).toEqual([
+        [0.375, -0.25], [-0.25, 0.5],
+      ]);
+    }
+  });
+
+  test('an open parameter distinguishes matrices from unequal rows in either order', () => {
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    ce.declare('T', 'list<list<real>>');
+    expect(executeEpsil(ce, 'widths(A) = [length(row) for row in A]').diagnostics).toEqual([]);
+    const inputs = { R: [[1, 2], [3, 4]], T: [[5], [6, 7, 8]] };
+    for (const order of [['R', 'T'], ['T', 'R']]) {
+      const call = ce.box(['List', ...order.map((n) => ['widths', n])]);
+      for (const constantFold of [false, true]) {
+        const run = compile(call, { ...options, constantFold }).run!;
+        expect(run(inputs)).toEqual(
+          order.map((n) => n === 'R' ? [2, 2] : [1, 3])
+        );
+        expect(run({ ...inputs, T: [] })).toEqual(
+          order.map((n) => n === 'R' ? [2, 2] : [])
+        );
+      }
+    }
   });
 
   test('Bareiss and complete LU factorization in the linear algebra application', () => {

@@ -1317,7 +1317,12 @@ is of the lane when the argument of its first call is (`rowsAt()` of
 `lower-functions.ts`, where the interpreter binds the argument whole), with the
 lane of the elements of that argument; such a name has no type of rows, so the
 readers below take the lane of its elements from the parameter it binds
-(`rowsLaneOf()`, `rowsElements`), and a result of type `list<list<any>>` that
+(`rowsLaneOf()`, `rowsElements`), including a parameter that can hold a
+record. Open row bindings specialize by proven matrix width as well as
+element lane outside recursive cycles. The body can return a local table
+or a comprehension as rows when it has no result constraint. In that
+case the lowered rows establish the element lane. With a declared type
+the existing result checks apply, and a result of type `list<list<any>>` that
 such a body gives is a list of rank 2 of reals or integers (`grid` of
 `signatureTypes()`) (CE-1721). A variable of the engine of that type that a root
 function literal assigns is a positional parameter of the lane

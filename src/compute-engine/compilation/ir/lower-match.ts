@@ -262,12 +262,16 @@ export function matchLowering(
       t.types.some((arm) => isSubtype(arm, 'number'));
     // IdentityMatrix(n) has type matrix<number> when n is dynamic.
     // Its lowered value can still prove both axes and the element lane.
+    // A whole matrix bound to an open parameter can have only a
+    // collection type in the body. The call proves the common width.
+    const bound = javascript && isSymbol(x) ? cx.bound(x.symbol) : undefined;
     const matrix =
-      javascript &&
-      typeof t === 'object' &&
-      t.kind === 'list' &&
-      t.dimensions?.length === 2 &&
-      t.elements === 'number';
+      (bound !== undefined && cx.matrixValues.has(bound)) ||
+      (javascript &&
+        typeof t === 'object' &&
+        t.kind === 'list' &&
+        t.dimensions?.length === 2 &&
+        t.elements === 'number');
     if (!list && !dictionary && !isUntyped(t) && !numericUnion && !matrix)
       decline(
         e,

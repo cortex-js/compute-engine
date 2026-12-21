@@ -1057,6 +1057,8 @@ function signatureTypes(
   // only (P1).
   const statedAt = names.map((_, i) => annotated(i) !== undefined);
   let recursiveRows: boolean | undefined;
+  const specializeWidth = () =>
+    !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
   const params = names
     .map((p, i) => {
       const d = declaredTypes[i];
@@ -1093,10 +1095,7 @@ function signatureTypes(
       const structural = layout(t);
       const rows = rowsParameter(t, wide);
       if (rows) {
-        const specializeRows =
-          javascript &&
-          !rows.width &&
-          !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
+        const specializeRows = javascript && !rows.width && specializeWidth();
         return { ...rows, specializeRows };
       }
       // An array type: the parameter takes an array of those cells
@@ -1407,6 +1406,7 @@ function signatureTypes(
     shaped,
     grid,
     mapsAt,
+    specializeWidth,
     pointsAt,
     bodyDecidesResult,
     inferredResult,
@@ -1821,6 +1821,8 @@ export function functionLowering(
     const n = t.shape[0];
     return typeof n === 'number' ? n > 0 : cx.positive(n.v);
   };
+  const openMatrixAt = (sig: ReturnType<typeof signatureTypes>, v: V) =>
+    provesMatrix(v) && sig.specializeWidth();
   const matrixAt = (
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined
@@ -1988,7 +1990,7 @@ export function functionLowering(
           v === undefined || !openRows(sig, i)
             ? ''
             : s?.lane === 'rows'
-              ? `:${cx.rowsElements.get(v)}`
+              ? `:${cx.rowsElements.get(v)}${openMatrixAt(sig, v) ? ':matrix' : ''}`
               : s?.shape.length === 2 &&
                   (s.lane === 'integer' || s.lane === 'real') &&
                   !cx.tuples.has(v)
@@ -2989,7 +2991,17 @@ export function functionLowering(
       ) {
         const element = cx.rowsElements.get(v!) ?? cx.rowsLaneOf(operands[i]);
         if (element !== undefined)
-          return { lane: 'rows' as const, shape: [], element };
+          return {
+            lane: 'rows' as const,
+            shape: [],
+            element,
+            // Match laneKey. Cycles keep general rows, and checkRows
+            // checks the proof on each call to a specialized function.
+            width:
+              openRows(sig, i) && openMatrixAt(sig, v!)
+                ? ('proved' as const)
+                : undefined,
+          };
       }
       if (
         cx.tuples.get(v!) === 0 &&
@@ -3463,9 +3475,17 @@ export function functionLowering(
           r.dimensions === undefined &&
           isFunction(last, 'ListJoin') &&
           last.ops.some(localCallSource);
+        // With no result constraint the body may itself supply rows
+        // (a local matrix or a comprehension). Keep sum admission too.
+        const inferred =
+          javascript &&
+          sig.inferredResult &&
+          r === undefined &&
+          last !== undefined &&
+          (isSymbol(last) || isFunction(last, 'Comprehension'));
         const made =
-          grid !== undefined || possibleRows
-            ? cx.wholeRows(literal.ops[0])
+          grid !== undefined || possibleRows || inferred
+            ? cx.wholeRows(inferred ? cx.moved(literal.ops[0]) : literal.ops[0])
             : cell || list || open || points !== undefined || shaped || record
               ? // The value of the body can be a sum (`IRType.arms`) where
                 // no result type settles it.
@@ -3639,6 +3659,8 @@ export function functionLowering(
         // elements are of the lane of the result (CE-1736). A matrix result
         // also requires the body to prove that the rows have one width.
         const rows = t.lane === 'rows' ? cx.rowsElements.get(body) : undefined;
+        if (inferred && t.lane === 'rows' && rows === undefined)
+          decline(literal, 'a rows result without a numeric element lane');
         if (
           grid !== undefined &&
           (rows !== undefined
@@ -4507,7 +4529,11 @@ export function functionLowering(
           const lowered = () => {
             const given = cx.engineArgument(op);
             if (given !== undefined) return given;
-            const v = argument(op, p.lane, sig.declaredTypes[i], listed, true);
+            // An open parameter can hold a record or bind a table
+            // whole. Read the latter as rows just as for a list parameter.
+            const lane =
+              openRows(sig, i) && rowsAt(sig, i, op) ? 'rows' : p.lane;
+            const v = argument(op, lane, sig.declaredTypes[i], listed, true);
             // A sum (`IRType.arms`) that the parameter does not hold
             // (`held()`: a union that the static type of the argument does
             // not prove).

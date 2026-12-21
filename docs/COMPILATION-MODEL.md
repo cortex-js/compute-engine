@@ -3065,6 +3065,14 @@ or a numeric cell type from a list of pairs. A flat numeric list passed
 whole to an untyped parameter can also initialize a local that is
 reassigned as a list, as in the state vector of an ODE step.
 
+An untyped parameter can bind a matrix of run-time size whole, even
+when the same parameter can accept a record. For nonrecursive calls
+the proof of a nonempty rectangular layout selects a separate version
+from a general list of rows. This lets the Cholesky example use
+`N(A)` as a numeric matrix. An inferred result with no type constraint
+can return a local table or a comprehension of numeric rows, including
+rows of unequal lengths.
+
 In default JavaScript mode, a `List` literal supplied to a parameter
 declared `list` can also provide rows of integer pairs. At least one
 row must establish the pair layout. Other rows can be empty. The
