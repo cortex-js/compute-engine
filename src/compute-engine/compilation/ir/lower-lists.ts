@@ -2261,8 +2261,8 @@ export function listLowering(
         binder.nops !== 2 ||
         !isSymbol(a) ||
         !isSymbol(b) ||
-        a.symbol === '_' ||
-        (b.symbol === '_' && (!eager || e.op1.has('_') || c.nops !== 2)) ||
+        ((a.symbol === '_' || b.symbol === '_') &&
+          (e.op1.has('_') || c.nops !== 2)) ||
         a.symbol === b.symbol
       )
         decline(e, 'a comprehension pair requires two distinct names');
@@ -2289,6 +2289,8 @@ export function listLowering(
               decline(e, 'a guarded comprehension over pairs of reals');
             const cell = (i: number) =>
               b.op('elem', [x, integer(i)], scalarType(t.lane));
+            if (name === '_')
+              return indexed(second!, cell(1), () => cx.value(body)!);
             return indexed(name, cell(0), () =>
               second === '_'
                 ? cx.value(body)!
@@ -2486,8 +2488,15 @@ export function listLowering(
           cx.isLibrary(list) &&
           (list.operator === 'Range' ||
             (clauses.length === 2 &&
-              list.operator === 'At' &&
-              indexedRow(clauses[0], list)))
+              ((list.operator === 'At' && indexedRow(clauses[0], list)) ||
+                // [xs[i]] binds one whole item, such as a pair, for
+                // each index in 1..Length(xs). The inner build checks
+                // the pair layout and keeps the singleton dimension.
+                (list.operator === 'List' &&
+                  list.nops === 1 &&
+                  isFunction(list.op1, 'At') &&
+                  cx.isLibrary(list.op1) &&
+                  indexedRow(clauses[0], list.op1)))))
         ) {
           dependent = true;
           break;

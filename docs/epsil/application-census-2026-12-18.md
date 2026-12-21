@@ -2605,3 +2605,31 @@ Both sides passed 1,595 checks in each mode. All default whole programs
 still declined. The three differences, four throws and 69 uncompared
 calls were unchanged. The `channel` count varied without changing the
 selected invocation. Both ordered `simpleGraph` results matched.
+
+## Pair comprehensions, December 20
+
+The compression application's `entropy` and `makeModel` both discard
+the first component of a numeric pair. The model then binds a whole
+pair from `[freqs[i]]` for each index in `1..length(freqs)`. An unrelated
+upper bound still declines. Closed execution matched five entropy calls
+(four distinct lists) and both model calls with folding off and on and
+no fallback or free symbols. Both model inputs matched typed execution
+as well, including the order and endpoints of all intervals. Entropy's
+bare `list` gives no typed input layout.
+
+The new baseline used `1669a7db7` plus the pipe change in `f2abdb2b6`.
+Relative to the preceding candidate six more closed calls matched from
+concurrent matrix work. They were `luFactor`, `cholesky`, `householder`,
+`powerIteration`, `rref` and `gaussJordanInverse`. None supplied a new
+typed gain. Across the 26 original programs under the lock, this pair
+change took the 735 calls from 363 declines to 361, from 296 matches
+to 298 and from 147 typed compilations to 148. Eleven of the 23 fewer
+declines since `fc425286f` came from this series.
+
+Selected edges, callers, callees and leaves now number 162, 124, 100
+and 237. All references give 187, 128, 112 and 233. Of 191 suffixes,
+35 span programs. Chemistry's `channel` count varied without changing
+the selected invocation. All 1,595 checks passed twice on each side.
+The same three differences, four throws and 69 uncompared calls
+remain. Both `simpleGraph` cases matched. No default whole program
+compiled.
