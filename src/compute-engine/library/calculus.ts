@@ -348,6 +348,8 @@ const LIST_OF_ANY_TYPE = parseType('list<any>');
 const LIST_OF_LISTS_TYPE = parseType('list<list<any>>');
 const LIST_OF_LISTS_OF_LISTS_TYPE = parseType('list<list<list<any>>>');
 const EMPTY_LIST_TYPE = parseType('list<never>');
+/** The type of the derivative of a name of type `unknown` (CE-3862). */
+const NUMBER_OR_POINT_TYPE = parseType('number | tuple');
 const DERIVATIVE_ORDER = parseType('integer<0..>');
 
 /**
@@ -9140,8 +9142,10 @@ volumes
         const { engine } = context;
         // A stored formula stays in the caller until evaluation. Its
         // parameter can supply a number or a point on successive calls.
-        // Only the free, undeclared names of a differential equation
-        // should take the scalar fallback below (CE-3850).
+        // A free name of a top type gets `number | tuple` below (CE-3862).
+        // The scalar fallback at the end is for the derivative of an
+        // application of an undeclared function (`D(y(x), x)`) and other
+        // bodies whose type names no shape (CE-3850).
         const literal = body.structureOf?.();
         let bodyType = body.type;
         // A value-less symbol has a symbolic zero. A stored list or a
@@ -9158,8 +9162,28 @@ volumes
             literal.lookupByName === false
               ? undefined
               : engine.lookupDefinition(literal.name)?.value;
-          if (!hasStoredFormula(def) || literal.scalarBinder)
+          if (literal.scalarBinder) {
+            // The variable of an enclosing `Integrate` or `Limit` is a
+            // number.
             bodyType = constantSymbolDerivativeType(bodyType);
+          } else if (!hasStoredFormula(def)) {
+            // A name of a top type (an undeclared `p` is `unknown`) can
+            // stand for a point, for example in a definition that passes
+            // `p` and its derivative to a function of points, so its
+            // derivative is a number or a point (CE-3862). The type is not
+            // `unknown`: a top-typed application may be a list, and its
+            // callers would then take the open broadcast type.
+            if (
+              body.type === 'unknown' ||
+              body.type === 'any' ||
+              body.type === 'expression'
+            )
+              return BoxedType.forResult(
+                NUMBER_OR_POINT_TYPE,
+                engine._typeResolver
+              );
+            bodyType = constantSymbolDerivativeType(bodyType);
+          }
         }
         if (body.type === 'unknown' && literal?.kind === 'application')
           bodyType = heldOperandType(context, body);

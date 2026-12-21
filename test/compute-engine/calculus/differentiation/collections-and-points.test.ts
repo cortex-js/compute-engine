@@ -746,10 +746,14 @@ describe('The derivative of a point-typed symbol (CE-3848)', () => {
     expect(d.evaluate().operator).toBe('D');
   });
 
-  test('a function literal with an unknown result keeps the type number', () => {
-    // `\dot{x}` is `D((t) ↦ x, t)` with an undeclared `x`.
+  test('an undeclared symbol: the derivative is a number or a point', () => {
+    // `\dot{x}` is `D(x, t)` with an undeclared `x`, which can name a point
+    // (CE-3862). An equation of it stays a boolean.
     const ce = new ComputeEngine();
-    expect(ce.box(['D', 'x', 't']).type.toString()).toBe('number');
+    expect(ce.box(['D', 'x', 't']).type.toString()).toBe('number | tuple');
+    expect(
+      ce.box(['Equal', ['D', 'x', 't'], ['Negate', 'x']]).type.toString()
+    ).toBe('boolean');
   });
 });
 

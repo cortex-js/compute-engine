@@ -1,6 +1,23 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **The derivative of a name with no value and no declared shape has the type
+  `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also
+  `\dot{x}` and `\frac{d}{dt}x`, had the type `number`; so did a name declared
+  `any` or `expression`. An equation or a comparison of it is still `boolean`,
+  and its value is still `0`.
+
 ### Resolved Issues
+
+- **The derivative of an undeclared name is a valid argument at a point
+  parameter** (CE-3862). With `f` and `s` declared on
+  `broadcastable<tuple<number, number, number>>` and `p` not declared,
+  `["Equal", ["f", "p"], ["s", "p", ["D", "p", "u"]]]` was an
+  `incompatible-type` error at `D(p, u)`, and `["s", "p", ["D", "p", "u"]]`
+  too; both are valid, in each order of the operands. The type of `D(p, u)`
+  for a name `p` of type `unknown` is `number | tuple`, not `number`. A number
+  at a point parameter is still an error.
 
 - **A numeric integral from `-oo` to `oo` of an integrand that oscillates on
   both tails is accurate** (CE-3776). `NIntegrate`, `Integrate(…).N()` and
