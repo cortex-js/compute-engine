@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.231.0 _2026-12-21_
+
 ### New Features
 
 - **Compiled JavaScript searches a range with no end.** `find`, `first`, the
