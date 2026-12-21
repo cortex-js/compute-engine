@@ -1,3 +1,4 @@
+import { Complex } from 'complex.js';
 import { list, thread, tuple } from './machine-lists.js';
 import type { ComputeEngine, Expression } from '../compute-engine.js';
 import {
@@ -38,6 +39,7 @@ const UNARY = [
   'Tanh',
   'Exp',
   'Ln',
+  'Log2',
   'Log',
   'GammaLn',
   'Erfc',
@@ -89,6 +91,38 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
       }
     }
     if (list(a) || list(b)) return thread(apply, a, b);
+    if (
+      (a instanceof Complex || number(a)) &&
+      (b instanceof Complex || number(b) || b === undefined)
+    ) {
+      const z = new Complex(a);
+      let value: Complex;
+      switch (head) {
+        case 'Abs':
+          return z.abs();
+        case 'Negate':
+          value = z.neg();
+          break;
+        case 'Exp':
+          value = z.exp();
+          break;
+        case 'Add':
+          value = z.add(b!);
+          break;
+        case 'Subtract':
+          value = z.sub(b!);
+          break;
+        case 'Multiply':
+          value = z.mul(b!);
+          break;
+        case 'Divide':
+          value = z.div(b!);
+          break;
+        default:
+          throw new TypeError('Unsupported complex operation ' + head);
+      }
+      return value.im === 0 ? value.re : value;
+    }
     if (point(a) && a.every(number)) {
       if (head === 'Abs') return Math.hypot(...a);
       if (

@@ -64,7 +64,7 @@ export function lowerPattern(
         'Array.isArray(' + value + ')',
         head === 'Tuple'
           ? value + '._tuple===true&&R.tag(' + value + ')===undefined'
-          : '!' + value + '._tuple&&!' + value + '._array'
+          : '!' + value + '._tuple&&!' + value + '._array&&!' + value + '._set'
       );
       const rest = items.findIndex((x) => symbol(x)?.startsWith('___'));
       const fixed = items.length - (rest < 0 ? 0 : 1);

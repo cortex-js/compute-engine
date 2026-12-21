@@ -13,6 +13,8 @@ export const tensors = new Set([
   'Dot',
   'Cross',
   'Norm',
+  'PopulationVariance',
+  'ArgMax',
   'LinearSolve',
 ]);
 
@@ -71,10 +73,21 @@ export function machineTensors(
       return products[2 * (rank(a) - 1) + rank(b) - 1](a, b);
     };
   }
-  for (const op of ['Transpose', 'Norm', 'Cross', 'LinearSolve']) {
+  for (const op of [
+    'Transpose',
+    'Norm',
+    'PopulationVariance',
+    'ArgMax',
+    'Cross',
+    'LinearSolve',
+  ]) {
     if (!required.has(op)) continue;
     const left =
-      op === 'Cross' ? 'vector<real^3>' : op === 'Norm' ? vector : matrix;
+      op === 'Cross'
+        ? 'vector<real^3>'
+        : op === 'Transpose' || op === 'LinearSolve'
+          ? matrix
+          : vector;
     const right =
       op === 'Cross' ? left : op === 'LinearSolve' ? vector : undefined;
     const run = kernel(op, left, right);

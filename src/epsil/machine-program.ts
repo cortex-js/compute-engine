@@ -28,6 +28,7 @@ const constants = new Map(
     True: 'true',
     False: 'false',
     Pi: 'Math.PI',
+    i: 'R.imaginary',
     StandardGravity: 'R.quantity(9.80665,"m/s^2")',
     ExponentialE: 'Math.E',
     Nothing: 'null',
@@ -234,7 +235,44 @@ export function lowerMachineProgram(
         fail(node, 'Missing capture of `' + binding.name + '`.');
     }
     const local = new Map(env);
-    const args = params.map((p) => pattern(p, local, true));
+    // A composition of unary/scalar pointwise operations already
+    // threads through lists. Exclude effects, reductions and products
+    // where two list operands might select matrix multiplication.
+    let usesArgument = false;
+    function pointwise(x: Node, param: Node): boolean {
+      if (!operator(x)) {
+        if (machineValue(x) !== null) return true;
+        if (
+          !plan.references.has(param) ||
+          plan.references.get(param) !== plan.references.get(x)
+        )
+          return false;
+        usesArgument = true;
+        return true;
+      }
+      const op = operator(x);
+      if (op === 'Block' && operands(x).length === 1)
+        return pointwise(operands(x)[0], param);
+      return (
+        mathHeads.has(op) &&
+        !env.has(key(x, op)) &&
+        op !== 'Multiply' &&
+        op !== 'Power' &&
+        operands(x).every((child) => pointwise(child, param))
+      );
+    }
+    const args = params.map((p) => {
+      if (params.length === 1 && operator(p) === 'Typed') {
+        const [target, type] = operands(p);
+        if (
+          stringValue(type) === 'broadcastable<real>' &&
+          pointwise(body, target) &&
+          usesArgument
+        )
+          return pattern(target, local, true);
+      }
+      return pattern(p, local, true);
+    });
     if (!params.length && hasPlaceholder(body)) {
       const implicit = fresh();
       local.set('_', implicit);
@@ -513,7 +551,21 @@ export function lowerMachineProgram(
         return iterate(node, env, true);
       }
       case 'MemberCall': {
-        const method = dispatch.get(stringValue(b) ?? '') ?? fail(node);
+        const method = dispatch.get(stringValue(b) ?? '');
+        if (!method) {
+          // A function-valued field is a plain procedure. Resolve the
+          // receiver once and before evaluating any actual arguments.
+          const name = stringValue(b) ?? fail(node);
+          return (
+            'R.member(' +
+            read(a) +
+            ',' +
+            quote(name) +
+            ')(' +
+            args.slice(2).map(argument).join(',') +
+            ')'
+          );
+        }
         return (
           method + '(' + [a, ...args.slice(2)].map(argument).join(',') + ')'
         );
@@ -993,11 +1045,28 @@ export function lowerMachineProgram(
       arity !== 2
     )
       fail(site, 'Expected two operands for ' + name + '.');
+    if (
+      [
+        'Round',
+        'Real',
+        'Conjugate',
+        'Sinc',
+        'Simplify',
+        'Zeros',
+        'Log2',
+      ].includes(name) &&
+      arity !== 1
+    )
+      fail(site, 'Expected one operand for ' + name + '.');
+    if (name === 'BesselI' && arity !== 2) fail(site);
     if ((name === 'Kernel' || name === 'RowReduce') && arity !== 2)
       fail(site, 'Expected a modular matrix operation.');
     if (
       tensors.has(name) &&
-      arity !== (name === 'Transpose' || name === 'Norm' ? 1 : 2)
+      arity !==
+        (['MatrixMultiply', 'Dot', 'Cross', 'LinearSolve'].includes(name)
+          ? 2
+          : 1)
     )
       fail(site, 'Unsupported tensor signature.');
     // A first-class Log or a spread needs both numerical signatures.

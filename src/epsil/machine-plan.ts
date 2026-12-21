@@ -70,7 +70,11 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
         else if (ordered.length >= 2) {
           const leaves: Node[] = [];
           function flatten(n: Node) {
-            if (operator(n) === node.operator) operands(n).forEach(flatten);
+            if (
+              operator(n) === node.operator ||
+              (node.operator === 'Add' && operator(n) === 'Subtract')
+            )
+              operands(n).forEach(flatten);
             else leaves.push(n);
           }
           args.forEach(flatten);
@@ -319,6 +323,34 @@ export function verifyMachinePlan(
     if (owner !== b.owner && b.kind !== 'library' && b.kind !== 'unresolved')
       captures.get(owner)?.add(index);
   }
+  // Follow result positions through direct calls before erasure. A
+  // handled error (for example under IsError) is an ordinary operand.
+  const bodies = new Map<number, Node>();
+  for (const statement of statements) {
+    if (operator(statement) !== 'DefineFunction') continue;
+    const [name, fn] = operands(statement);
+    const index = references.get(name);
+    if (index !== undefined) bodies.set(index, operands(fn)[0]);
+  }
+  function mayReturnError(n: Node, seen = new Set<number>()): boolean {
+    const head = operator(n);
+    const args = operands(n);
+    switch (head) {
+      case 'RuntimeError':
+      case 'NumberFrom':
+        return true;
+      case 'Block':
+        return !!args.length && mayReturnError(args.at(-1)!, seen);
+      case 'Typed':
+        return mayReturnError(args[0], seen);
+      case 'If':
+        return args.slice(1).some((x) => mayReturnError(x, seen));
+    }
+    const index = references.get(n);
+    if (!head || index === undefined || seen.has(index)) return false;
+    const body = bodies.get(index);
+    return !!body && mayReturnError(body, seen.add(index));
+  }
   for (const [i, node] of program.ops.entries()) {
     // A top-level write reports an error in its value even though the
     // statement itself returns Nothing. NumberFrom can fail dynamically.
@@ -327,7 +359,11 @@ export function verifyMachinePlan(
       const attrs = node.ops.at(-1);
       if (isDictionary(attrs)) value = attrs.get('value') ?? node;
     } else if (isFunction(node, 'Assign')) value = node.op2;
-    if (value.type.type === 'never' || isLibraryOperator(value, 'NumberFrom'))
+    if (
+      value.type.type === 'never' ||
+      isLibraryOperator(value, 'NumberFrom') ||
+      mayReturnError(statements[i])
+    )
       throw new UnsupportedProgram(
         statements[i],
         'Cannot report an unhandled error.'

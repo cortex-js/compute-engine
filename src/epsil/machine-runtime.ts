@@ -1,3 +1,5 @@
+import { Complex } from 'complex.js';
+import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineLogic } from './machine-logic.js';
 import { machineSets } from './machine-sets.js';
@@ -31,17 +33,29 @@ import {
 } from './machine-lists.js';
 
 const tag = Symbol('constructor');
+const mutable = Symbol('mutable');
 function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
 function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
+  if (a instanceof Complex || b instanceof Complex)
+    return (
+      a instanceof Complex &&
+      b instanceof Complex &&
+      a.re === b.re &&
+      a.im === b.im
+    );
   if (
     typeof a !== 'object' ||
     typeof b !== 'object' ||
     !a ||
     !b ||
     Array.isArray(a) !== Array.isArray(b) ||
+    mutable in a ||
+    mutable in b ||
+    (Array.isArray(a) && '_array' in a) ||
+    (Array.isArray(b) && '_array' in b) ||
     kind(a) !== kind(b)
   )
     return false;
@@ -51,11 +65,7 @@ function equal(a: unknown, b: unknown): boolean {
       b instanceof Quantity &&
       a.value === b.as(a.unit).value
     );
-  if (
-    Array.isArray(a) &&
-    Array.isArray(b) &&
-    ('_tuple' in a !== '_tuple' in b || '_array' in a !== '_array' in b)
-  )
+  if (Array.isArray(a) && Array.isArray(b) && '_tuple' in a !== '_tuple' in b)
     return false;
   if (Array.isArray(a) && Array.isArray(b) && ('_set' in a || '_set' in b))
     return (
@@ -86,7 +96,12 @@ function comparison(
       a !== null &&
       typeof b === 'object' &&
       b !== null &&
-      !(a instanceof Quantity || b instanceof Quantity);
+      !(
+        a instanceof Quantity ||
+        b instanceof Quantity ||
+        a instanceof Complex ||
+        b instanceof Complex
+      );
     if (!whole && (list(a) || list(b))) return thread(apply, a, b);
     return test(a, b);
   }
@@ -119,6 +134,8 @@ function construct(shape: string, name: string, fields: string[]) {
       shape === 'tuple' || shape === 'variant'
         ? tuple(...args)
         : Object.create(null);
+    if (shape === 'object')
+      Object.defineProperty(value, mutable, { value: true });
     Object.defineProperty(value, tag, { value: name });
     for (const [i, key] of fields.entries())
       Object.defineProperty(value, key, {
@@ -142,12 +159,59 @@ function named(
   return fn(...args);
 }
 
+function concrete(x: unknown): unknown {
+  if (list(x)) return x.map(concrete);
+  if (typeof x !== 'number' && !(x instanceof Complex))
+    throw new TypeError('Expected a number.');
+  return x;
+}
+
+function project(x: unknown, conjugate: boolean): unknown {
+  if (list(x)) return x.map((v) => project(v, conjugate));
+  if (typeof x === 'number') return x;
+  if (!(x instanceof Complex)) throw new TypeError('Expected a number.');
+  return conjugate ? x.conjugate() : x.re;
+}
+
 function text(x: unknown): string {
+  if (x instanceof Complex) {
+    // Complex.toString drops small components. Keep every binary64 digit.
+    const magnitude = Math.abs(x.im);
+    const imag = (magnitude === 1 ? '' : String(magnitude)) + 'i';
+    return x.re === 0
+      ? (x.im < 0 ? '-' : '') + imag
+      : '(' + x.re + (x.im < 0 ? ' - ' : ' + ') + imag + ')';
+  }
   if (Array.isArray(x) && kind(x))
     return String(kind(x)) + '(' + x.map(text).join(', ') + ')';
-  if (Array.isArray(x)) return '[' + x.map(text).join(', ') + ']';
+  if (Array.isArray(x)) {
+    const values = x.map(nestedText);
+    if ('_set' in x) return 'Set(' + values.join(', ') + ')';
+    return '_tuple' in x
+      ? '(' + values.join(', ') + ')'
+      : '[' + values.join(',') + ']';
+  }
+  if (x === null) return 'nothing';
+  if (x === undefined) return 'missing';
+  if (typeof x === 'object' && Object.getPrototypeOf(x) === null)
+    return (
+      '{' +
+      Object.entries(x)
+        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nestedText(v))
+        .join(', ') +
+      '}'
+    );
   if (typeof x === 'object' && x) return JSON.stringify(x);
   return String(x);
+}
+
+function nestedText(x: unknown) {
+  return typeof x === 'string' ? JSON.stringify(x) : text(x);
+}
+
+function concatenate(x: unknown, y: unknown): unknown {
+  if (list(x) || list(y)) return thread(concatenate, x, y);
+  return text(x) + text(y);
 }
 
 function missing(x: unknown): boolean {
@@ -281,6 +345,17 @@ export function machineRuntime(
     ...machineText,
     ...machineGrouping(equal),
     ...rowOperations,
+    member(receiver: object, name: string) {
+      if (
+        receiver &&
+        Object.getPrototypeOf(receiver) === null &&
+        Object.hasOwn(receiver, name)
+      ) {
+        const fn = Reflect.get(receiver, name);
+        if (typeof fn === 'function') return fn;
+      }
+      throw new TypeError('Expected a procedure field.');
+    },
     ZeroMatrix: (m: number, n = m) =>
       Array.from({ length: m }, () => Array(n).fill(0)),
     GraphemeClusters: machineText.Characters,
@@ -494,7 +569,9 @@ export function machineRuntime(
             unitOf(x.unit),
             unitOf(y.unit),
           ])
-        : math.Divide(x, y),
+        : x instanceof Quantity && typeof y === 'number'
+          ? new Quantity(x.value / y, x.unit)
+          : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
@@ -532,7 +609,21 @@ export function machineRuntime(
       return assignAt(xs, ...indices, math.Add(old, rhs()));
     },
     line: (...args: unknown[]) => args.map(text).join(' '),
-    String: (...args: unknown[]) => args.map(text).join(''),
+    String: (...args: unknown[]) => args.reduce(concatenate, ''),
+    // Only concrete machine numbers can reach this operation. There
+    // is no residual algebraic expression to simplify at run time.
+    Simplify: concrete,
+    imaginary: Complex.I,
+    Conjugate: (x: unknown) => project(x, true),
+    Real: (x: unknown) => project(x, false),
+    Sinc: unary(sinc),
+    BesselI: binary(besselI),
+    Zeros(n: number) {
+      if (!Number.isSafeInteger(n) || n < 0)
+        throw new RangeError('Expected a length.');
+      return Array(n).fill(0);
+    },
+
     N: (x: unknown) => x,
     isRecord: (x: unknown) =>
       typeof x === 'object' && x !== null && !Array.isArray(x),

@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Bug Fixes
+
+- The opt-in standalone Epsil compiler preserves tuple and list output,
+  broadcasts string interpolation over lists, and declines discarded
+  calls that can return an unreported error through a direct call chain
+  (CE-3988, CE-3990).
+
 ## 0.231.1 _2026-12-21_
 
 ### New Features
