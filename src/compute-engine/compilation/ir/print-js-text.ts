@@ -165,6 +165,7 @@ export const SUMS = {
   'sum.take.boolean': '$0',
   'sum.take.string': '$0',
   'sum.rest': '$0',
+  'sum.output': '((x) => Number.isNaN(x) ? undefined : x)($0)',
 };
 
 /** A region of an empty body whose list is the array that the runtime

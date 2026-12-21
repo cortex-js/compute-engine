@@ -3752,6 +3752,12 @@ rewrites the arm `-1` to `[-1, -1]`, `C(u, 4)` and `C(u, 4)[1]` of
 result type stated with the body (`integer | list<real>`) is checked as it is
 written, and the call declines.
 
+In JavaScript a direct call at the program result can have an inferred
+result of a string or a flat list with a literal `Missing` alternative.
+When the lowered body proves both alternatives, the host receives the
+string or array on the present branch and `undefined` on the other.
+This rule gives no nested reader permission to assume a present value.
+
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in
 `value`); an input of type `number` is a `real`, or a `complex` in

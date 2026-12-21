@@ -5850,6 +5850,13 @@ the arm declines. The static types in the arm still hold the union: a handler
 that selects its code from the static type of the name can decline there
 (`length(v)` of a string arm).
 
+**Optional outputs.** A direct call at the JavaScript entry can have
+an inferred string or list result with a literal `Missing` branch.
+`optionalOutput` gives that specialization its own key and lets the body
+prove the arms. In a sum of a string or flat list and a number, the
+entry uses `sum.output` to convert any NaN on the number arm
+to `undefined`. Nested calls retain the usual signature checks.
+
 **The passes and the adapter.** `hoist` rewrites an `if` to `and` or `or` only
 for a boolean result (an arm `false` of a sum is not a boolean operation). A sum
 result is not batched nor shipped to a worker (`strings` of `adapter.ts`).

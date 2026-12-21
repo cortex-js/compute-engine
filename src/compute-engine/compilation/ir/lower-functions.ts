@@ -1403,6 +1403,19 @@ function signatureTypes(
     rest: rest !== undefined,
     nothing,
     effectsOnly: false,
+    optionalOutput: false,
+    // A direct return can keep the missing branch as a separate sum arm.
+    optionalCollection:
+      javascript &&
+      !bigint &&
+      inferredResult &&
+      !answered &&
+      typeof rawResult === 'object' &&
+      rawResult.kind === 'union' &&
+      rawResult.types.length === 2 &&
+      rawResult.types.includes('missing') &&
+      (r === 'string' || (typeof r === 'object' && r.kind === 'list')) &&
+      resultsOf(literal.ops[0]).some((x) => isSymbol(x, 'Missing')),
     params,
     declaredTypes,
     result: optional ?? result,
@@ -1984,7 +1997,7 @@ export function functionLowering(
     listedAt: (v: V) => Listed,
     realCells = false
   ) =>
-    (sig.effectsOnly ? '!' : '') +
+    (sig.effectsOnly ? '!' : sig.optionalOutput ? '?' : '') +
     sig.params
       .map((p, i) => {
         // A parameter that holds the type of its argument: one function
@@ -3130,22 +3143,23 @@ export function functionLowering(
     // result. When a list binds whole, its lowered body settles the
     // representation for this specialization (CE-3026).
     const inferFromBody =
-      sig.bodyDecidesResult &&
-      params.slice(0, declaredCount).some((p, i) => {
-        if (p.lane === 'rows' && sig.untypedAt[i]) return true;
-        if (p.shape.length === 0) return false;
-        if (sig.untypedAt[i]) return true;
-        const d = sig.declaredTypes[i];
-        return (
-          javascript &&
-          typeof d === 'object' &&
-          d.kind === 'collection' &&
-          typeof sig.r === 'object' &&
-          sig.r.kind === 'collection' &&
-          p.shape.length === 1 &&
-          !('tuple' in p && p.tuple !== undefined)
-        );
-      });
+      sig.optionalOutput ||
+      (sig.bodyDecidesResult &&
+        params.slice(0, declaredCount).some((p, i) => {
+          if (p.lane === 'rows' && sig.untypedAt[i]) return true;
+          if (p.shape.length === 0) return false;
+          if (sig.untypedAt[i]) return true;
+          const d = sig.declaredTypes[i];
+          return (
+            javascript &&
+            typeof d === 'object' &&
+            d.kind === 'collection' &&
+            typeof sig.r === 'object' &&
+            sig.r.kind === 'collection' &&
+            p.shape.length === 1 &&
+            !('tuple' in p && p.tuple !== undefined)
+          );
+        }));
     // A handler that knows the type of the argument can answer otherwise for
     // the value of the body of the copy than for the body as written: the
     // copy gives the result of this function (CE-3238).
@@ -4403,7 +4417,8 @@ export function functionLowering(
     },
     given?: V[],
     nanForAbsent: () => boolean = () => false,
-    discard = false
+    discard = false,
+    entryResult = false
   ): number => {
     // A call of a function literal bound to a name (`let k = (n, m = 2) =>
     // …`) that leaves out the arguments of its last parameters, each with
@@ -4414,6 +4429,7 @@ export function functionLowering(
       const filled = withDefaults(e, binding);
       if (filled !== undefined) e = filled;
     }
+    let optionalOutput = false;
     let fn = (binding ? undefined : pending.get(e.operator)) as UserFunction;
     // The arguments that the interpreter lists at this call, among those
     // that are lowered before the function (`early`): `define()` reads
@@ -4437,6 +4453,12 @@ export function functionLowering(
     let operands: readonly Expression[] = e.ops;
     if (binding !== undefined) {
       let sig = signatureOf(e, binding);
+      if (sig.optionalCollection && entryResult) {
+        // The entry can expose absence directly. A nested call still
+        // needs the signature checked by every reader of the result.
+        optionalOutput = true;
+        sig = { ...sig, optionalOutput: true };
+      }
       // A statement call can run a mixed loop/value body without joining
       // its results. Keep the cached signature for value readers intact.
       if (
@@ -5101,6 +5123,22 @@ export function functionLowering(
     );
     const all = [...args, ...inputs];
     if (self) fn.self.push(all);
+    const output = (v: V): V => {
+      if (optionalOutput && type(v).lane === 'sum') {
+        // Missing uses NaN inside the function. Only a string or flat
+        // list can be present, so the number arm is unambiguous here.
+        const t = type(v);
+        if (
+          t.shape.length ||
+          t.arms?.length !== 2 ||
+          !t.arms.some((a) => a.lane === 'real' && a.shape.length === 0) ||
+          !t.arms.some((a) => a.shape.length === 1 || a.lane === 'string')
+        )
+          decline(e, 'an optional result without a single string or list arm');
+        return b.op('sum.output', [v], t);
+      }
+      return v;
+    };
     // A function that writes a variable of the engine (CE-1776): the
     // record of its value and of the new value of each variable, which
     // rebinds the variable here, in the order of the program.
@@ -5124,7 +5162,7 @@ export function functionLowering(
       );
       const v = cx.field(e, r, 0);
       if (fn.listed !== undefined) cx.listed.set(v, fn.listed);
-      return v;
+      return output(v);
     }
     b.emit({ k: 'call', outs: [...outs, out], fn: fn.ir.name, args: all });
     // A completed body can return a parameter's length unchanged, even
@@ -5170,7 +5208,7 @@ export function functionLowering(
         : fn.declared?.tuple;
     if (axis !== undefined) cx.tuples.set(out, axis);
     if (fn.listed !== undefined) cx.listed.set(out, fn.listed);
-    return out;
+    return output(out);
   };
 
   /** The call `e` of the arguments `args`, some of them lists that the

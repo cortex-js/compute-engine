@@ -55,6 +55,10 @@
   at run time and throw a `RangeError`. A row of reals, `Inverse`,
   `LinearSolve`, `Norm` and the numeric kernels still decline.
 
+- **A JavaScript result can be a string or flat list that may be missing.**
+  When a direct call returns a value on one branch and `missing` on the
+  other, JavaScript can return `undefined` for the missing branch.
+
 - **JavaScript can assign a helper’s numeric tuple to several Epsil locals at
   once.** In the default mode, `(n, j) := readCount(cs, j, 1)` calls the helper
   once with the old position and assigns both results.

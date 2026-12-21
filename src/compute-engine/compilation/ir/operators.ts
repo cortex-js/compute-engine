@@ -724,6 +724,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], SUM, 'sum.take.list']], list),
   row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
+  row(undefined,      1,          [[[SUM], SUM, 'sum.output']], list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),
   // The integer component widened to the real lane of a JavaScript
   // point. A constant position in a pattern reads it without conversion.

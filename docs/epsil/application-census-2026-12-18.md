@@ -2525,3 +2525,32 @@ call. Each side passed 1,595 checks in each interpreter mode. No default
 whole program compiled. The three differences, four throws and 69
 uncompared calls were unchanged. Both `simpleGraph` probes still gave
 78 and 15 ordered unit edges.
+
+## Optional results of direct calls, December 20
+
+Two programs ended a function with a string or list on one branch
+and `missing` on the other. The entry can keep the two alternatives
+separate and return `undefined` for absence. The initial experiment
+returned NaN, allowed by the compiled-code caveats but different from
+the harness representation. Only the entry gets this conversion.
+A nested length, a nested list result and a scoped helper that writes a
+counter still decline.
+
+All 204 circuit `combine` invocations (194 distinct argument pairs)
+matched closed and typed with fallback disabled, no free symbols and
+folding both off and on. All three graph `twoColouring` invocations
+matched closed. A bare `list` gives no adjacency element layout for a
+typed invocation. Both `simpleGraph` cases kept the same 78 and 15
+ordered unit edges.
+
+The locked comparison added this change alone to the previous
+candidate on `4905e2460`. Across the original 26 programs and 735
+application calls, declines fell from 373 to 371, matches rose from
+286 to 288 and typed compilations rose from 144 to 145. The selected
+edges, callers, callees and leaves now number 169, 130, 105 and 241.
+All references give 194, 134, 117 and 237. Of 196 suffixes, 34 span
+programs. The same invocations were selected even as the chemistry
+`channel` count varied. The 1,595 checks passed in both modes on
+both sides. No default whole program compiled. The same three
+differences, four throws and 69 uncompared calls remain. Seven of
+the 13 fewer declines since `fc425286f` come from these changes.

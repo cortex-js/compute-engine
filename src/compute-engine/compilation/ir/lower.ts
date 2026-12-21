@@ -3816,7 +3816,14 @@ function lowerOnce(
           `a call of \`${e.operator}\`, whose value Nothing is read`,
           POSSIBLE_NOTHING
         );
-      const v = fns.call(e, user, undefined, () => nanForAbsent(e), !want);
+      const v = fns.call(
+        e,
+        user,
+        undefined,
+        () => nanForAbsent(e),
+        !want,
+        entryResult
+      );
       return nothing && !want ? undefined : v;
     }
     // A host's handler (of a library head, or of a host operator): its
