@@ -1,3 +1,4 @@
+import { planFormulas } from './machine-formulas.js';
 import { mathHeads, scalarArities } from './machine-math.js';
 import { tensors } from './machine-tensors.js';
 import type { Expression } from '../compute-engine.js';
@@ -126,6 +127,7 @@ export const relations = new Map([
 
 type Sites = {
   stableReads: Set<Node>;
+  frameReads: Set<Node>;
   checked: Map<Node, Expression>;
   scalar: Set<Node>;
   evaluation: Map<Node, 'forward' | 'reverse'>;
@@ -161,7 +163,7 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       if (!node.isPure && !raw) {
         // Canonicalization can synthesize a product inside a quotient.
         // Its order is immaterial only when at most one operand remains
-        // after excluding constants and immutable scalar reads.
+        // after excluding constants and immutable lexical reads.
         const evaluations = node.ops.filter((x) => {
           if (isNumber(x)) return false;
           const source = x.sourceOffsets && sites.origins.get(x.sourceOffsets);
@@ -201,9 +203,26 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
               !isNumber(node.ops[i]) &&
               (n === undefined || operator(n) || symbol(n))
           );
+          // An indirect call cannot rebind a local it does not capture.
+          // Move such reads only across expressions without inline writes.
+          function noWrites(n: Node): boolean {
+            return (
+              !['Block', 'Assign', 'AddTo', 'Declare', 'Loop'].includes(
+                operator(n)
+              ) && operands(n).every(noWrites)
+            );
+          }
+          const movable = noWrites(raw);
+          const retain = (n: Node | undefined) =>
+            !n ||
+            !(sites.stableReads.has(n) || (movable && sites.frameReads.has(n)));
+          const sequence = checked.filter(retain);
+          const before = original.filter(retain);
           if (
             original.length !== checked.length ||
-            original.some((n, i) => checked[i] !== n)
+            original.some((n) => !checked.includes(n)) ||
+            before.length !== sequence.length ||
+            before.some((n, i) => sequence[i] !== n)
           )
             throw new UnsupportedProgram(
               raw,
@@ -287,6 +306,7 @@ export function verifyMachinePlan(
     ['DeclareType', 'DeclareSumType'].includes(operator(s))
   );
 
+  const variants = new Map<string, string[]>();
   const layouts = new Map<string, { fields: string[]; kind: string }>();
   for (const t of types) {
     const [name, ...metadata] = operands(t);
@@ -295,6 +315,7 @@ export function verifyMachinePlan(
     const tags = variant
       ? cases.map((c) => stringValue(operands(c)[0]) || fail(c))
       : [symbol(name) || fail(name)];
+    if (variant) variants.set(symbol(name) || fail(t), tags);
     for (const tag of tags) {
       const type = program.engine._typeResolver.resolve(tag);
       if (type?.alias && !variant) continue;
@@ -342,6 +363,7 @@ export function verifyMachinePlan(
   }
   const sites: Sites = {
     stableReads: new Set(),
+    frameReads: new Set(),
     checked: new Map(),
     scalar: new Set(),
     evaluation: new Map(),
@@ -404,11 +426,20 @@ export function verifyMachinePlan(
     ...analyzers,
   ]);
   let symbolic = false;
+  const replacements: Node[] = [];
   const predicates = new Map<
     Node,
-    { name: string; negate: boolean; tag?: string }
+    { name: string; negate: boolean; tag?: string; tags?: string[] }
   >();
   function selectPredicate(site: Node, type: string) {
+    if (variants.has(type)) {
+      predicates.set(site, {
+        name: 'tag',
+        negate: false,
+        tags: variants.get(type),
+      });
+      return;
+    }
     predicates.set(
       site,
       layouts.has(type)
@@ -460,6 +491,7 @@ export function verifyMachinePlan(
         }
       }
     }
+    if (head === 'ReplaceAll') replacements.push(n);
     if (head === 'MatchesType') {
       const type = operands(n)[1];
       const name =
@@ -563,9 +595,21 @@ export function verifyMachinePlan(
     if (owner !== b.owner && b.kind !== 'library' && b.kind !== 'unresolved')
       captures.get(owner)?.add(index);
   }
+  const captured = new Set([...captures.values()].flatMap((s) => [...s]));
   for (const [read, index] of references) {
     const b = bindings[index];
-    if (symbol(read) && b.storage === 'real' && !b.mutable)
+    if (
+      symbol(read) &&
+      b.kind === 'local' &&
+      b.form === 'variable' &&
+      !captured.has(index)
+    )
+      sites.frameReads.add(read);
+    if (
+      symbol(read) &&
+      (b.storage === 'real' || b.kind === 'local') &&
+      !b.mutable
+    )
       sites.stableReads.add(read);
   }
   // Follow result positions through direct calls before erasure. A
@@ -600,6 +644,7 @@ export function verifyMachinePlan(
     const body = bodies.get(index);
     return !!body && mayReturnError(body, seen.add(index));
   }
+  const listValues = new Set<number>();
   for (const [i, node] of program.ops.entries()) {
     // A top-level write reports an error in its value even though the
     // statement itself returns Nothing. NumberFrom can fail dynamically.
@@ -607,6 +652,14 @@ export function verifyMachinePlan(
     if (isFunction(node, 'Declare')) {
       const attrs = node.ops.at(-1);
       if (isDictionary(attrs)) value = attrs.get('value') ?? node;
+      const index = references.get(operands(statements[i])[0]);
+      if (
+        index !== undefined &&
+        !bindings[index].mutable &&
+        replacements.length &&
+        value.type.matches('list')
+      )
+        listValues.add(index);
     } else if (isFunction(node, 'Assign')) value = node.op2;
     if (
       value.type.type === 'never' ||
@@ -760,6 +813,15 @@ export function verifyMachinePlan(
   }
   if (sites.products.size) tensorOps.add('MatrixMultiply');
   return {
+    formulas: planFormulas(
+      replacements,
+      statements,
+      parents,
+      references,
+      bindings,
+      key,
+      listValues
+    ),
     required,
     tensorOps,
     layouts,

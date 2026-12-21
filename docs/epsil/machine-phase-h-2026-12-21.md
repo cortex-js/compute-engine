@@ -59,3 +59,49 @@ source formulas gave the following results.
   p+0.5p·0.5, pd and dpd. Twice the off-diagonal and the diagonal
   difference give the Bloch coordinates. Phase damping gives √0.64 p.
   Applying x ← √0.9 x √0.9 ten times gives 0.34867844009999976.
+
+## Ordered reads, protocol receivers and polynomial slices
+
+Sum types use the checked set of constructor tags for both type tests
+and protocol dispatch. The order proof retains every operand identity.
+A local binding read can cross a call if immutable or if no closure
+captures that slot and no inline statement can write it. Reading a
+reference does not read its elements. Reordering element accesses or
+two effectful calls still needs a separate proof.
+
+A closed polynomial slice is admitted for explicit substitution with
+one ordered set of rule variables. Preparation resolves immutable data
+and expression-bodied calls by binding id, projects literal coordinates
+and asks the engine for the derivatives and simplifications. It lowers
+the resulting real scalar expressions through the shared IR. Runtime
+substitution applies those functions to evaluated rule values. The
+engine is absent at link and execution. A checked non-callable list
+named D occupies the value namespace in geometry. The calculus call
+still denotes differentiation. Direct comparison of closed expressions
+requires identical kernel trees. Distinct code is insufficient evidence
+of mathematical inequality. Decline escaping formulas, unknown callback
+flows, effects inside the polynomial and unsupported variable sets.
+The visitor bounds expansion and only accepts small nonnegative literal
+powers. This is a limited compiler input format, no general rewrite service.
+
+The JIT-off references passed all 63 geometry and 49 ODE checks. Separate
+binary64 calculations give the following differences.
+
+- Geometry passed 53/63. Adding 10⁻³⁰ to 2 returns 2. The last Voronoi
+  ordinate is 18−71/12 = 12.083333333333332. Clipping the square by
+  signed half-plane distances with crossing fraction f/(f−g) gives
+  left-edge ordinates 2.0000000000000004 and 0.6666666666666665.
+  Three levels of interpolation at the source knots give x coordinates
+  1.4791666666666665, 3.96875, 4.916666666666666. The inverse quarter
+  turn includes cos(π/2) = 6.123233995736766e−17. Twice that residual
+  subtracted from 2 gives 1.9999999999999998. At π/4 the cosine and
+  sine round to 0.7071067811865476 and 0.7071067811865475. Their
+  squares and product give the composed quaternion, the difference
+  of squares gives the ±2.220446049250313e−16 rotation residuals.
+  The offset ray gives 5−√(25−(25+0.36−1)) = 4.199999999999999.
+- ODE solvers passed 45/49. The fourth Dormand–Prince row sums to
+  0.7999999999999998. Dotting the Kutta, RK4, Dormand–Prince and
+  embedded weights with ones, in index order, gives 0.9999999999999999,
+  0.9999999999999999, 0.9999999999999998 and 0.9999999999999999.
+  Each fails the first order condition. The seven differences between
+  the two Dormand–Prince weight vectors sum to 2.0816681711721685e−17.

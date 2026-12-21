@@ -556,6 +556,12 @@ export function machineRuntime(
       return tuple(1000 * (globalThis.performance.now() - start), result);
     },
     quantity: (x: number, u: string) => new Quantity(x, u),
+    Negate: (x: unknown) =>
+      x instanceof Quantity ? new Quantity(-x.value, x.unit) : math.Negate(x),
+    Abs: (x: unknown) =>
+      x instanceof Quantity
+        ? new Quantity(Math.abs(x.value), x.unit)
+        : math.Abs(x),
     QuantityMagnitude: (x: Quantity) => x.value,
     Add: add,
     Subtract: (x: unknown, y: unknown) =>
@@ -634,8 +640,16 @@ export function machineRuntime(
     },
     line: (...args: unknown[]) => args.map(text).join(' '),
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
-    // Only concrete machine numbers can reach this operation. There
-    // is no residual algebraic expression to simplify at run time.
+    // Apply a verified tree of scalar kernels. No boxed operations.
+    substitute(x: unknown, ...args: number[]) {
+      function apply(v: unknown): unknown {
+        if (Array.isArray(v)) return v.map(apply);
+        if (typeof v === 'number') return v;
+        if (typeof v !== 'function') throw new TypeError('Expected a formula.');
+        return v(...args);
+      }
+      return apply(x);
+    },
     Simplify: concrete,
     imaginary: Complex.I,
     Conjugate: (x: unknown) => project(x, true),

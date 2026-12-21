@@ -37,6 +37,24 @@ describe('Standalone machine applications', () => {
 // Independent binary64 witnesses in the Phase G and H reports. These are failures
 // of the original checks. Keep each label and value observable on both runs.
 const differences = {
+  'ode-solvers': [
+    'row sums equal c: false',
+    'algebraic orders: [1,2,2,0,0,0]',
+    'DOPRI embedded order: 0',
+    'DOPRI error weights sum: 2.0816681711721685e-17',
+  ],
+  'computational-geometry': [
+    'orient near-collinear: 0',
+    'voronoi last: (19.5, 12.083333333333332)',
+    'clip vertices: false',
+    'de Boor: [(1.4791666666666665, 2.84375),(3.96875, 2.53125),(4.916666666666666, 2)]',
+    'inverse transform: (1.9999999999999998, 1)',
+    'exact pi/4: (0.7071067811865476, 0.7071067811865475)',
+    'rotate z: [2.220446049250313e-16,1,0]',
+    'compose rotations: [-2.220446049250313e-16,0,1]',
+    'composed quaternion: [0.5000000000000001,0.5,0.4999999999999999,0.5]',
+    'ray sphere offset: 4.199999999999999',
+  ],
   'quantum-computing': [
     'H^2 = I: [[0.9999999999999998,0],[0,0.9999999999999998]]',
     'T^2 = S: [[1,0],[0,(2.220446049250313e-16 + i)]]',

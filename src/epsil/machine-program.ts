@@ -13,6 +13,7 @@ import {
   stringValue,
 } from '../math-json/utils.js';
 import { machineMath, mathHeads } from './machine-math.js';
+import type { Slice } from './machine-formulas.js';
 import { numericalSlice } from './machine-slices.js';
 import { machineRandom } from './machine-random.js';
 import { machineRuntime } from './machine-runtime.js';
@@ -69,6 +70,15 @@ export function lowerMachineProgram(
   };
   const id = (node: Node) => symbol(node) || fail(node);
   const prelude: string[] = [];
+  const { formulas } = plan;
+  if (formulas.kernels.length)
+    prelude.push('const formula=[' + formulas.kernels.join(',') + '];');
+  function formula(slice: Slice): string {
+    if (Array.isArray(slice)) return '[' + slice.map(formula).join(',') + ']';
+    return typeof slice === 'number'
+      ? String(slice)
+      : 'formula[' + slice.kernel + ']';
+  }
   for (const name of names) {
     const local = fresh();
     globals.set(name, local);
@@ -97,8 +107,9 @@ export function lowerMachineProgram(
   for (const name of plan.methods.keys()) dispatch.set(name, fresh());
 
   function predicate(node: Node, value: string) {
-    const { name, negate, tag } = plan.predicates.get(node) ?? fail(node);
+    const { name, negate, tag, tags } = plan.predicates.get(node) ?? fail(node);
     const test = 'R.' + name + '(' + value + ')';
+    if (tags) return JSON.stringify(tags) + '.includes(' + test + ')';
     return tag
       ? '(' + test + '===' + quote(tag) + ')'
       : (negate ? '!' : '') + test;
@@ -319,6 +330,13 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope): string {
+    const closed = formulas.slices.get(node);
+    if (closed !== undefined) return formula(closed);
+    const replacement = formulas.replacements.get(node);
+    if (replacement)
+      return (
+        'R.substitute(' + replacement.map((n) => expr(n, env)).join(',') + ')'
+      );
     const head = operator(node);
     if (!head) {
       const s = stringValue(node);
