@@ -1,0 +1,242 @@
+import { ComputeEngine } from '../../../src/compute-engine.js';
+
+//
+// An integral, a limit or a series evaluated after a program defines its own
+// function with the name of a library operator (`Add`, `Divide`) builds its
+// result with the library operators (CE-3663, `withLibraryBindings()` in
+// `library-shadowing.ts`). A call of the user function that the program
+// wrote in the operand stays a call of the user function.
+//
+
+describe('CE-3663: the symbolic calculus code reads the library operators', () => {
+  test('the witness: the integral of sin(x)^2 made before a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.parse('\\int \\sin(x)^2 dx');
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // Before the fix: x/2 − sin(2·Add(x, 0))/4, 0.35 at x = 0.7
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(0.1036376, 6);
+  });
+
+  test('the integral of x e^x made before a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.parse('\\int x e^x dx');
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // Before the fix: 0
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(-0.6041258, 6);
+  });
+
+  test('the integral of sin(x)^2 made before a user Divide', () => {
+    const ce = new ComputeEngine();
+    const f = ce.parse('\\int \\sin(x)^2 dx');
+    ce.assign('Divide', ce.parse('(a) \\mapsto 2a'));
+    // Before the fix: 1.1536, then NaN
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(0.1036376, 6);
+  });
+
+  test('a definite integral made before a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.parse('\\int_0^1 \\sin(x)^2 dx');
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // Before the fix: 1/2
+    expect(f.evaluate().N().re).toBeCloseTo(0.2726756, 6);
+  });
+
+  test('an integral parsed after a user Add, with no Add in its integrand', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    const f = ce.parse('\\int \\sin(x)^2 dx');
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(0.1036376, 6);
+  });
+
+  test('a call of the user Add in the integrand stays a call of the user function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // Add(x, 1) is x·1 = x, so the antiderivative is x²/2
+    const f = ce.box(['Integrate', ['Function', ['Add', 'x', 1], 'x'], 'x']);
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(0.245, 10);
+  });
+
+  test('a limit made before a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box([
+      'Limit',
+      ['Function', ['Divide', ['Subtract', ['Exp', 'x'], 1], 'x'], 'x'],
+      0,
+    ]);
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // Before the fix: the limit stayed unevaluated
+    expect(f.evaluate().json).toBe(1);
+  });
+
+  test('a series made before a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Series', ['Power', ['Sin', 'x'], 2], 'x', 0, 6]);
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // Before the fix: Add(x^2, Add(-1/6, -1/6) * x^4, …), with calls of the
+    // user Add
+    const s = f.evaluate();
+    expect(s.toString()).toBe('x^2 - 1/3 * x^4 + 2/45 * x^6 + BigO(x^8)');
+  });
+
+  test('an integral in a function body reads the argument of the call', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign(
+      'F',
+      ce.box([
+        'Function',
+        [
+          'Integrate',
+          ['Function', ['Power', ['Sin', 'x'], 2], 'x'],
+          ['Limits', 'x', 0, 't'],
+        ],
+        't',
+      ])
+    );
+    // ∫₀¹ sin² x dx = 1/2 − sin(2)/4
+    expect(ce.box(['F', 1]).evaluate().N().re).toBeCloseTo(
+      0.5 - Math.sin(2) / 4,
+      8
+    );
+  });
+
+  test('a user function with another name in the integrand keeps its value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('(t) \\mapsto t^2 + 1'));
+    const f = ce.parse('\\int g(x) dx');
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // x³/3 + x at x = 0.7
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(0.8143333, 6);
+  });
+
+  test('a user function defined after a user Add, with a body of library operators', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign('k', ce.parse('(t) \\mapsto \\sin(t)^2'));
+    const f = ce.box(['Integrate', ['Function', ['k', 'x'], 'x'], 'x']);
+    // Before the fix: 0.35
+    expect(f.evaluate().subs({ x: 0.7 }).N().re).toBeCloseTo(0.1036376, 6);
+  });
+
+  test('a handler of a library given to the constructor reads the user Add', () => {
+    // The handler of `Shift` is code that is not read: it builds `Add` by
+    // name, so no name is bound again while the limit of a call of it is
+    // taken. With the user `Add`, Shift(2) is 2·1 = 2.
+    const ce = new ComputeEngine({
+      libraries: [
+        ...ComputeEngine.getStandardLibrary(),
+        {
+          name: 'my-lib',
+          definitions: {
+            Shift: {
+              signature: '(number) -> number',
+              evaluate: ([x], { engine }) =>
+                engine.function('Add', [x, engine.One]).evaluate(),
+            },
+          },
+        },
+      ],
+    } as any);
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    expect(ce.box(['Shift', 2]).evaluate().json).toBe(2);
+    const limit = ce.box(['Limit', ['Function', ['Shift', 'x'], 'x'], 2]);
+    expect(limit.evaluate().json).toBe(2);
+    // The function as a bare symbol, on the numeric route
+    expect(ce.box(['Limit', 'Shift', 2]).N().re).toBeCloseTo(2, 8);
+  });
+
+  test('a value provider of a constant in a bound reads the user Add', () => {
+    // The provider is code that is not read: no name is bound again. With
+    // the user Add, k = Add(2, 3) = 6, and ∫₀⁶ x dx = 18.
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.declare('k', {
+      isConstant: true,
+      type: 'number',
+      value: (engine) =>
+        engine.function('Add', [engine.number(2), engine.number(3)]).evaluate(),
+    });
+    const f = ce.box([
+      'Integrate',
+      ['Function', 'x', 'x'],
+      ['Limits', 'x', 0, 'k'],
+    ]);
+    ce.precision += 1;
+    expect(f.evaluate().N().re).toBeCloseTo(18, 8);
+    expect(f.N().re).toBeCloseTo(18, 8);
+  });
+
+  test.each(['Series', 'D', 'Integrate', 'Limit'])(
+    '%s does not call the value provider of a constant to read it (CE-659)',
+    (op) => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('k', {
+        isConstant: true,
+        type: 'number',
+        value: (engine) => {
+          calls++;
+          return engine.number(5);
+        },
+      });
+      ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+      const formula = ce.box([
+        op,
+        ['Multiply', ['Sin', 'k'], 'x'],
+        'x',
+        ...(op === 'Limit' ? [1] : []),
+      ]);
+      ce.precision += 1;
+      const before = calls;
+      const value = formula.evaluate();
+      expect(value.has('k')).toBe(true);
+      expect(calls).toBe(before);
+    }
+  );
+
+  test('a user function whose body calls the user Add keeps that call', () => {
+    // g(t) = Add(t², t) = t³, through a second function h too. The body of
+    // g reaches a call of the user `Add`, so the name is not bound again to
+    // the library while the rules expand the body.
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign('g', ce.box(['Function', ['Add', ['Power', 't', 2], 't'], 't']));
+    ce.assign('h', ce.box(['Function', ['g', 't'], 't']));
+    for (const f of ['g', 'h']) {
+      // 3x² at x = 2
+      expect(
+        ce
+          .box(['D', [f, 'x'], 'x'])
+          .evaluate()
+          .subs({ x: 2 })
+          .N().re
+      ).toBeCloseTo(12, 10);
+    }
+    const limit = ce.box([
+      'Limit',
+      ['Function', ['Divide', ['g', 'x'], ['Power', 'x', 3]], 'x'],
+      0,
+    ]);
+    expect(limit.evaluate().N().re).toBeCloseTo(1, 10);
+  });
+
+  test('a D inside an integral reads the user Add that its operand calls', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    ce.assign('g', ce.box(['Function', ['Add', ['Power', 't', 2], 't'], 't']));
+    // ∫₀¹ D(sin(x)², x) dx with the library operators, then with g:
+    // sin(1)², and ∫₀¹ 3x² dx = 1
+    const a = ce.box([
+      'Integrate',
+      ['Function', ['D', ['Power', ['Sin', 'x'], 2], 'x'], 'x'],
+      ['Limits', 'x', 0, 1],
+    ]);
+    expect(a.evaluate().N().re).toBeCloseTo(Math.sin(1) ** 2, 8);
+    const b = ce.box([
+      'Integrate',
+      ['Function', ['D', ['g', 'x'], 'x'], 'x'],
+      ['Limits', 'x', 0, 1],
+    ]);
+    expect(b.evaluate().N().re).toBeCloseTo(1, 8);
+  });
+});

@@ -153,15 +153,18 @@ describe('The derivative of Min or Max of a list', () => {
     expect(compiled.run!({ x: 3.25 } as never)).toBeCloseTo(0.5, 5);
   });
 
-  test('a user definition of the selector declines', () => {
-    // The form is built by name: with a user `ArgMin`, it would call that
-    // function. For x > 0 the derivative of `Min([x, -x])` is -1.
+  test('a user definition of the selector does not enter the form', () => {
+    // The form is built by name. The `evaluate` handler of `D` runs with the
+    // library definition of a shadowed name (CE-3663), so the form calls
+    // the library `ArgMin`, not the user function `xs ↦ 1`. The derivative
+    // of `Min([x, -x])` is -1 for x > 0 and 1 for x < 0.
     const ce = engine();
     ce.assign('ArgMin', ce.expr(['Function', 1, 'xs']));
     const result = ce
       .expr(['D', ['Min', ['List', 'x', ['Negate', 'x']]], 'x'] as never)
       .evaluate();
-    expect(result.operator).toBe('D');
+    expect(result.subs({ x: 2 }).N().re).toBe(-1);
+    expect(result.subs({ x: -2 }).N().re).toBe(1);
   });
 
   test('the explanation of a declined rule has no step of the rule', () => {

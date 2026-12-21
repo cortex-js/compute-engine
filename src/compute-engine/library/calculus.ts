@@ -338,6 +338,7 @@ import {
   libraryNamesShadowedIn,
   libraryRuleBlocked,
   shadowsLibraryOperator,
+  withLibraryBindings,
 } from '../library-shadowing.js';
 
 /** `list<any>`, parsed once when the module loads, so the list tests below
@@ -501,7 +502,9 @@ function apartFromCallees(
 }
 
 /** `formulaEvaluation()` for an operator that binds the variable of its
- * formula (`apartFromCallees()`). */
+ * formula (`apartFromCallees()`). The symbolic code runs with the library
+ * definitions of the names that the program shadows
+ * (`withLibraryBindings()`): it builds its results by name. */
 function calculusEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   ...rest: [
@@ -509,7 +512,12 @@ function calculusEvaluation(
     policy?: Parameters<typeof formulaEvaluation>[2],
   ]
 ) {
-  return formulaEvaluation(apartFromCallees(evaluate), ...rest);
+  const separate = apartFromCallees(evaluate);
+  return formulaEvaluation(
+    (ops, options) =>
+      withLibraryBindings(options.engine, ops, () => separate(ops, options)),
+    ...rest
+  );
 }
 
 /** The calculus node `expression` on the operands `ops` with its variable

@@ -39,6 +39,17 @@
 
 ### Resolved Issues
 
+- **A derivative, an integral, a limit or a series uses the library
+  operators after a program defines its own function with the name of
+  one.** With a user `Add := (a, b) ↦ a b`, `∫ sin(x)² dx` of an integral
+  made before the definition was `x/2 − sin(2·Add(x, 0))/4`, which calls
+  the user `Add` and is 0.35 at x = 0.7; it is now `x/2 − sin(2x)/4`,
+  0.1036. `∫₀¹ sin(x)² dx` was 1/2 and is now `1/2 − sin(2)/4`, and
+  `D(x^3 + x, x)` of a sum made before the definition stayed unevaluated
+  and is now `3x² + 1`. A call of the user `Add` that the operand holds,
+  also in the body of a function that it calls, still calls the user
+  function; the integral of such a function can still give a wrong value.
+
 - **A call of the library `D`, `Series` or `Integrate` with respect to the
   parameter of a function gives its value at the argument when a user
   definition shadows the name of the operator.** With a variable `D` that holds the function `t ↦ 2t`,

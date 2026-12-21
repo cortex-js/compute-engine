@@ -110,17 +110,14 @@ describe('D reads the definition of the call', () => {
   test('a library Sinh differentiated in a scope with a user Sinh', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['Sinh', 'x']);
-    // The library rules of `D` build their result by name in the current
-    // scope, so while the scope shadows `Sinh`, the `D` of a library `Sinh`
-    // call stays unevaluated. A symbolic `Apply(Derivative(Sinh, 1), x)`
-    // would be wrong there too: `Derivative` reads `Sinh` by name, and gave 1,
-    // the derivative of the user function, where cosh(x) is right. After the
-    // scope ends, its numeric value is cosh(x), and a new `D` of the library
-    // call gives `Cosh(x)`.
-    const d = inUserScope(ce, 'Sinh', () =>
-      ce.box(['D', l, 'x']).evaluate()
-    );
-    expect(d.operator).toEqual('D');
+    // The library rules of `D` build their result by name. The `evaluate`
+    // handler of `D` runs with the library definition of each shadowed
+    // operator name that its operands do not use with the user's binding
+    // (`withLibraryBindings()`, CE-3663), so the `D` of a library `Sinh`
+    // call is cosh(x) also while the scope shadows `Sinh`. Before, it stayed
+    // unevaluated.
+    const d = inUserScope(ce, 'Sinh', () => ce.box(['D', l, 'x']).evaluate());
+    expect(d.json).toEqual(['Cosh', 'x']);
     expect(d.subs({ x: 1 }).N().re).toBeCloseTo(Math.cosh(1), 6);
     expect(ce.box(['D', l, 'x']).evaluate().json).toEqual(['Cosh', 'x']);
   });
@@ -133,10 +130,11 @@ describe('Integrate reads the definition of the integrand calls', () => {
     const r = inUserScope(ce, 'Sin', () =>
       ce.box(['Integrate', l, 'x']).evaluate()
     );
-    // The library rules of `Integrate` build their result by name in the
-    // current scope, so while the scope shadows `Sin`, the integral of a
-    // library `Sin` call stays unevaluated (`libraryRuleBlocked()`).
-    expect(r.operator).toEqual('Integrate');
+    // The library rules of `Integrate` build their result by name, with the
+    // library definition of each shadowed operator name that the integrand
+    // does not use with the user's binding (`withLibraryBindings()`,
+    // CE-3663): the integral is −cos(x). Before, it stayed unevaluated.
+    expect(r.json).toEqual(['Negate', ['Cos', 'x']]);
   });
 
   test('a user Sin made in a popped scope is integrated as the user function', () => {
@@ -261,42 +259,44 @@ describe('simplify() masks a raw call of a user function', () => {
 });
 
 describe('a library rule does not build its result in a scope that shadows the name', () => {
-  // A library rule builds its result by name in the current scope. A call of
-  // the library `Sin` used in a scope that declares a user `Sin` gets no
-  // library rule, or the result would hold calls of the user `Sin`
-  // (`libraryRuleBlocked()`, `library-shadowing.ts`).
+  // A library rule builds its result by name in the current scope. The
+  // `evaluate` handler of `Integrate` runs with the library definition of
+  // each shadowed operator name that the integrand does not use with the
+  // user's binding (`withLibraryBindings()`, CE-3663), so a call of the
+  // library `Sin` used in a scope that declares a user `Sin` gets the
+  // library rule, and the result holds no call of the user `Sin`. Before,
+  // the integral stayed unevaluated (`libraryRuleBlocked()`).
 
   /** True when `e` holds no call of `Sin` bound to a user definition. */
   const noUserSin = (e: any): boolean =>
     (e.operator !== 'Sin' || isLibraryOperator(e)) &&
     (e.ops ?? []).every(noUserSin);
 
-  test('the antiderivative of a library Sin² stays unevaluated', () => {
+  test('the antiderivative of a library Sin² holds the library Sin', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['Power', ['Sin', 'x'], 2]);
-    // The rule gives x/2 − Sin(2x)/4; in this scope, that `Sin` would be the
-    // user function.
-    const r = inUserScope(ce, 'Sin', () =>
-      ce.box(['Integrate', l, 'x']).evaluate()
-    );
-    expect(noUserSin(r)).toBe(true);
-    expect(r.operator).toEqual('Integrate');
+    // The rule gives x/2 − Sin(2x)/4, with the library `Sin`.
+    const r = inUserScope(ce, 'Sin', () => {
+      const v = ce.box(['Integrate', l, 'x']).evaluate();
+      expect(noUserSin(v)).toBe(true);
+      return v;
+    });
+    expect(r.subs({ x: 1 }).N().re).toBeCloseTo(0.5 - Math.sin(2) / 4, 8);
   });
 
-  test('a definite integral of a library Sin² stays unevaluated under evaluate()', () => {
+  test('a definite integral of a library Sin² under evaluate() and N()', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['Power', ['Sin', 'x'], 2]);
     const [r, n] = inUserScope(ce, 'Sin', () => {
       const i = ce.box(['Integrate', l, ['Limits', 'x', 0, 1]]);
       return [i.evaluate(), i.N()] as const;
     });
-    expect(r.operator).toEqual('Integrate');
-    // The numeric route reads the definition of the call:
-    // ∫₀¹ sin² x dx = 1/2 − sin(2)/4
+    // ∫₀¹ sin² x dx = 1/2 − sin(2)/4, on the symbolic and the numeric route
+    expect(r.N().re).toBeCloseTo(0.5 - Math.sin(2) / 4, 8);
     expect(n.re).toBeCloseTo(0.5 - Math.sin(2) / 4, 8);
   });
 
-  test('the discrete rule does not integrate a library Floor(Sin x)', () => {
+  test('the discrete rule integrates a library Floor(Sin x)', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['Floor', ['Sin', 'x']]);
     const limits = ['Limits', 'x', 0, ['Multiply', 2, 'Pi']];
@@ -307,18 +307,20 @@ describe('a library rule does not build its result in a scope that shadows the n
     const r = inUserScope(ce, 'Sin', () =>
       ce.box(['Integrate', l, limits]).evaluate()
     );
-    expect(r.operator).toEqual('Integrate');
+    expect(r.json).toEqual(['Negate', 'Pi']);
   });
 
-  test('the piecewise rule does not integrate a library Sin in a Which', () => {
+  test('the piecewise rule integrates a library Sin in a Which', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['Which', ['Less', 'x', 0], ['Sin', 'x'], 'True', 'x']);
     const limits = ['Limits', 'x', -1, 1];
-    const r = inUserScope(ce, 'Sin', () =>
-      ce.box(['Integrate', l, limits]).evaluate()
-    );
-    expect(noUserSin(r)).toBe(true);
-    expect(r.operator).toEqual('Integrate');
+    const r = inUserScope(ce, 'Sin', () => {
+      const v = ce.box(['Integrate', l, limits]).evaluate();
+      expect(noUserSin(v)).toBe(true);
+      return v;
+    });
+    // ∫₋₁⁰ sin x dx + ∫₀¹ x dx = cos(1) − 1/2
+    expect(r.N().re).toBeCloseTo(Math.cos(1) - 0.5, 8);
   });
 });
 
@@ -350,9 +352,10 @@ describe('a user value with a library name does not block the library rules', ()
         'Cos',
         'x',
       ]);
-      expect(ce.box(['Integrate', ['Sin', 'x'], 'x']).evaluate().json).toEqual(
-        ['Negate', ['Cos', 'x']]
-      );
+      expect(ce.box(['Integrate', ['Sin', 'x'], 'x']).evaluate().json).toEqual([
+        'Negate',
+        ['Cos', 'x'],
+      ]);
     } finally {
       ce.popScope();
     }

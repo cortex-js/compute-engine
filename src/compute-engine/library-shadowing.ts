@@ -631,6 +631,19 @@ export function hidesLibraryBindingInContext(
   isApplicable?: (def: never) => boolean,
   calculus?: boolean
 ): boolean {
+  // While `withLibraryBindings()` runs, a rebuild of the node by name reads
+  // the library definition.
+  if (lookupOverride === undefined)
+    return hides(ce, name, def, isApplicable, undefined, calculus);
+  const stack = ce._evalContextStack;
+  const library = stack[0]?.lexicalScope.bindings.get(name) as
+    { operator?: unknown } | undefined;
+  if (
+    library?.operator === def &&
+    libraryLookupOverride(name, stack[stack.length - 1].lexicalScope) ===
+      library
+  )
+    return false;
   return hides(ce, name, def, isApplicable, undefined, calculus);
 }
 
@@ -1086,6 +1099,261 @@ export function shadowedLibraryNames(ce: {
     scope = scope.parent as ScopeLike | null;
   }
   return result;
+}
+
+/**
+ * Run `fn`, the symbolic code of a library operator (a derivative, an
+ * integral, a limit, a series), with each operator name that a user binding
+ * shadows in the current scope (`shadowedLibraryNames()`) bound again to
+ * its library definition. A constant that the program defines again (`Pi`,
+ * `EulerGamma`) is not bound again: a rule whose result holds such a
+ * constant declines there (`∫₀¹ Fract(1/x) dx` stays unevaluated after
+ * `EulerGamma` is declared with another value).
+ * This code builds its intermediate and final expressions by name
+ * (`ce._fn('Add', …)`, `ce.expr(['Divide', …])`), and each such name means
+ * the library operator. Without this, after a program defines its own
+ * `Add`, `∫ sin(x)² dx` of an integral made before is
+ * `x/2 − sin(2·Add(x, 0))/4`, where `Add(x, 0)` calls the user function.
+ *
+ * While `fn` runs, the lookup of a definition (`lookup()` and
+ * `lookupApplicable()` in `function-utils.ts`, and so
+ * `shadowsLibraryName()`) gives the library definition of these names, in
+ * every scope of the engine ({@link libraryLookupOverride}). The other
+ * names resolve as before. No scope or evaluation context is pushed: the
+ * values of a call frame are keyed by the lexical scope of the top
+ * context, so a pushed context would hide the arguments of the function
+ * that holds the call. A name that `operands` use with another binding (a
+ * call of the user `Add` that the program wrote after the definition, a
+ * symbol of that name), also in the body of a user function that they call
+ * ({@link dropRebindingNames}), is left out, because the code also rebuilds
+ * the calls of its operands and expands those bodies by name
+ * (`ce._fn(expr.operator, ops)`), and such a call must stay a call of the
+ * user function. No name is bound again when the operands reach a call of an
+ * operator that the program defines with an `evaluate` handler. A name that
+ * a caller-supplied library defines (`_customLibraryOperators`) is left out
+ * too: its library definition is the custom one. With no shadowed name, the
+ * usual case, `fn` runs as it is, with no walk of the operands.
+ *
+ * A call made while another call installed an override for the same engine
+ * starts from the names of that override, and its own override, with the
+ * names that its operands use with another binding removed, replaces that
+ * override while it runs.
+ */
+export function withLibraryBindings<T>(
+  ce: Parameters<typeof shadowedLibraryNames>[0] &
+    Parameters<typeof isLibraryOperator>[0]['engine'],
+  operands: ReadonlyArray<object>,
+  fn: () => T
+): T {
+  const system = ce._evalContextStack[0]?.lexicalScope;
+  if (system === undefined) return fn();
+  // Inside a call that installed an override for this engine (a `D` in an
+  // integrand, the evaluation of a renamed calculus call), the names of that
+  // override are not shadowed any more: start from them, so that a name
+  // that these operands use with the user's binding is removed. A name that
+  // a scope pushed since then shadows, and that the outer call did not
+  // consider, is added.
+  let outer: LookupOverride | undefined = lookupOverride;
+  while (outer !== undefined && outer.system !== system) outer = outer.parent;
+  const bindings = new Map<string, unknown>(outer?.bindings);
+  const considered = new Set<string>(outer?.considered);
+  let changed = false;
+  for (const name of shadowedLibraryNames(ce)) {
+    if (considered.has(name)) continue;
+    considered.add(name);
+    if (ce._customLibraryOperators.has(name)) continue;
+    const library = system.bindings.get(name) as
+      { operator?: object } | undefined;
+    if (library?.operator === undefined) continue;
+    bindings.set(name, library);
+    changed = true;
+  }
+  if (bindings.size === 0) return fn();
+  const visited = new Set<unknown>();
+  const before = bindings.size;
+  for (const operand of operands)
+    if (!dropRebindingNames(operand, bindings, visited)) bindings.clear();
+  if (bindings.size !== before) changed = true;
+  if (!changed || (outer === undefined && bindings.size === 0)) return fn();
+  const saved = lookupOverride;
+  lookupOverride = { system, bindings, considered, parent: saved };
+  try {
+    return fn();
+  } finally {
+    lookupOverride = saved;
+  }
+}
+
+/** The library bindings that {@link withLibraryBindings} installs, for the
+ * engine whose system scope is `system`, and the overrides installed
+ * before it. The innermost override of an engine is the only one that
+ * answers for that engine. */
+type LookupOverride = {
+  readonly system: object;
+  readonly bindings: ReadonlyMap<string, unknown>;
+  /** The shadowed names that the override was computed from, bound again
+   * or not */
+  readonly considered: ReadonlySet<string>;
+  readonly parent: LookupOverride | undefined;
+};
+
+let lookupOverride: LookupOverride | undefined;
+
+/**
+ * The library definition that a lookup of `name` from `scope` gives while
+ * {@link withLibraryBindings} runs, or `undefined` when the lookup reads the
+ * scope chain as usual: no override is installed, the innermost override
+ * of the engine of `scope` (the one whose system scope is the root of
+ * `scope`) does not hold `name`, or no override is for that engine. The
+ * root is read only when an override holds `name`.
+ */
+export function libraryLookupOverride<D>(
+  name: string,
+  scope: { readonly parent: unknown }
+): D | undefined {
+  let o = lookupOverride;
+  if (o === undefined) return undefined;
+  let held = false;
+  for (let p: LookupOverride | undefined = o; p !== undefined; p = p.parent)
+    if (p.bindings.has(name)) {
+      held = true;
+      break;
+    }
+  if (!held) return undefined;
+  let root = scope as { readonly parent: unknown };
+  while (root.parent) root = root.parent as { readonly parent: unknown };
+  for (; o !== undefined; o = o.parent)
+    if (o.system === root) return o.bindings.get(name) as D | undefined;
+  return undefined;
+}
+
+/**
+ * Remove from `bindings` (a map from a library name to its library
+ * definition) each name that `node`, or a node that it reaches, uses with
+ * another binding: a call that is not a call of the library operator
+ * (`isLibraryOperator()`), or a symbol that is not bound to the library
+ * definition of its name ({@link withLibraryBindings}). The nodes that
+ * `node` reaches are its operands, the value of each symbol and call head
+ * that a value definition binds, and the function literal of each user
+ * function that a symbol or a call head names (the body of a user function
+ * `g` for a call `g(x)` or a symbol `g`, and the bodies that it calls in
+ * turn): the symbolic code expands such a body and rebuilds its calls by
+ * name. A value that a host value provider computes is not read.
+ * `visited` holds the definitions already read.
+ *
+ * Return `false` when no name can be bound again: `node` reaches a call of
+ * an operator that the program or a library passed to the constructor
+ * defines with an `evaluate` handler that is not a function literal, or a
+ * symbol whose value a host value provider that is not the library's
+ * computes. Such code is not read, and it can build calls by name.
+ */
+function dropRebindingNames(
+  node: object,
+  bindings: Map<string, unknown>,
+  visited: Set<unknown>
+): boolean {
+  if (bindings.size === 0) return true;
+  type OperatorDef = {
+    readonly evaluate?: unknown;
+    readonly evaluateAsync?: unknown;
+    readonly _isLambda?: boolean;
+    readonly _lambdaLiteral?: object;
+  };
+  type ValueDef = {
+    readonly value?: unknown;
+    readonly _hasValueProvider?: boolean;
+  };
+  const n = node as {
+    readonly symbol?: unknown;
+    readonly operator?: unknown;
+    readonly ops?: ReadonlyArray<object>;
+    readonly operatorDefinition?: OperatorDef;
+    readonly valueDefinition?: ValueDef;
+    readonly engine?: Parameters<typeof isLibraryOperator>[0]['engine'];
+  };
+  const name =
+    typeof n.symbol === 'string'
+      ? n.symbol
+      : typeof n.operator === 'string' && n.ops !== undefined
+        ? n.operator
+        : undefined;
+  if (name === undefined || n.engine === undefined) return true;
+  // The definitions of the node. A node with none (a symbol that names a
+  // function, `Shift` in `Limit(Shift, 2)`, or a node that is not
+  // canonical) is read by its name in the current scope, as the symbolic
+  // code reads it.
+  let def = n.operatorDefinition;
+  let valueDef = n.valueDefinition;
+  if (def === undefined && valueDef === undefined) {
+    const found = n.engine.lookupDefinition(name) as
+      { operator?: OperatorDef; value?: ValueDef } | undefined;
+    def = found?.operator;
+    valueDef = found?.value;
+  }
+  // The value of a symbol or of a call head bound to a value definition. A
+  // value that a host value provider computes is not read: the read could
+  // run the provider. The provider of a library constant (`Pi`) is library
+  // code; any other provider is code that is not read, and it can build
+  // calls by name when the calculus code reads the value, so no name is
+  // bound again.
+  if (valueDef !== undefined && valueDef._hasValueProvider === true) {
+    const library = (
+      n.engine._evalContextStack[0]?.lexicalScope.bindings.get(name) as
+        { value?: unknown } | undefined
+    )?.value;
+    if (library !== valueDef || n.engine._customLibraryOperators.has(name))
+      return false;
+  } else if (valueDef !== undefined && !visited.has(valueDef)) {
+    visited.add(valueDef);
+    const value = valueDef.value;
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      !dropRebindingNames(value, bindings, visited)
+    )
+      return false;
+  }
+  // The node as a call of `name` bound to its definitions: a call, or a
+  // symbol that names a function
+  const isLibrary = isLibraryOperator({
+    operator: name,
+    operatorDefinition: def,
+    valueDefinition: valueDef,
+    engine: n.engine,
+  });
+  if (
+    def !== undefined &&
+    (def.evaluate !== undefined || def.evaluateAsync !== undefined) &&
+    // A definition of a library passed to the constructor (`libraries`) is
+    // not a library operator here: its handlers are the caller's code.
+    !isLibrary
+  ) {
+    // A function that the program defined with a function literal
+    // (`ce.assign('k', t ↦ sin(t)²)`): its body is read as the value of a
+    // value definition is. Any other handler is code that is not read.
+    if (def._isLambda !== true || typeof def._lambdaLiteral !== 'object')
+      return false;
+    if (!visited.has(def)) {
+      visited.add(def);
+      if (!dropRebindingNames(def._lambdaLiteral, bindings, visited))
+        return false;
+    }
+  }
+  if (typeof n.symbol === 'string') {
+    const library = bindings.get(name) as
+      { operator?: object; value?: unknown } | undefined;
+    if (
+      library !== undefined &&
+      !(library.value !== undefined && valueDef === library.value) &&
+      !(library.operator !== undefined && def === library.operator)
+    )
+      bindings.delete(name);
+    return true;
+  }
+  if (bindings.has(name) && !isLibrary) bindings.delete(name);
+  for (const op of n.ops ?? [])
+    if (!dropRebindingNames(op, bindings, visited)) return false;
+  return true;
 }
 
 /**

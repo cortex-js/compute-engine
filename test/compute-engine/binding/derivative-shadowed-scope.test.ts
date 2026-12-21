@@ -5,9 +5,13 @@ import { ComputeEngine } from '../../../src/compute-engine.js';
 // name does not get the library rule, here with `Sqrt` as the example: some
 // rules rebuild the operator of the call by its name in the current scope
 // (the inert partial `Apply(Derivative(Zeta, 1), x)`, the recurrence of the
-// Bessel functions). The `D` stays unevaluated instead
+// Bessel functions). Such a `D` stays unevaluated instead
 // (`differentiateNode()`, `derivative.ts`), and it is differentiated when it
-// is evaluated where the name reads the library.
+// is evaluated where the name reads the library. The `evaluate` handler of
+// `D` runs with the library definition of each shadowed operator name that
+// its operands do not use with the user's binding (`withLibraryBindings()`,
+// CE-3663), so there a library call made before the user definition is
+// differentiated with the library rule.
 //
 
 /** Declare and assign a user function `name` in the current scope:
@@ -18,7 +22,7 @@ function defineUser(ce: ComputeEngine, name: string): void {
 }
 
 describe('D of a library call in a scope that shadows its name', () => {
-  test('a library Sqrt made before a user Sqrt is not differentiated with the library rule', () => {
+  test('a library Sqrt made before a user Sqrt is differentiated with the library rule', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['Sqrt', 'x']);
     ce.pushScope();
@@ -26,15 +30,16 @@ describe('D of a library call in a scope that shadows its name', () => {
     try {
       defineUser(ce, 'Sqrt');
       d = ce.box(['D', l, 'x']).evaluate();
+      // Before the rules built library calls (CE-3599), the rule gave
+      // `1/(2(x + 100))`: 0.0048 at x = 4. Before CE-3663, the `D` stayed
+      // unevaluated. It is the library derivative 1/(2√x), 0.25 at x = 4,
+      // whose `Sqrt` is the library operator, also in this scope.
+      expect(d.operator).toBe('Divide');
+      expect(d.subs({ x: 4 }).N().re).toBeCloseTo(0.25, 10);
     } finally {
       ce.popScope();
     }
-    // Without the guard, and before the rules built library calls
-    // (CE-3599), the rule gave `1/(2(x + 100))`: 0.0048 at x = 4. The `D`
-    // stays unevaluated and holds the library `Sqrt`; after the scope ends,
-    // it evaluates to the library derivative, 0.25 at x = 4.
-    expect(d.operator).toBe('D');
-    expect(d.evaluate().subs({ x: 4 }).N().re).toBeCloseTo(0.25, 10);
+    expect(d.subs({ x: 4 }).N().re).toBeCloseTo(0.25, 10);
   });
 
   test('a library Sqrt differentiated outside any shadowing scope uses the library rule', () => {
@@ -275,11 +280,28 @@ describe('CE-3599: the derivative of another library function after a user opera
     ).toBeCloseTo(-0.3 / (0.7 ** 2 + 0.3 ** 2), 12);
   });
 
-  test('a call whose own name is shadowed stays unevaluated', () => {
+  test('a library call whose own name is shadowed gets the library derivative', () => {
     const ce = new ComputeEngine();
     const f = ce.parse('x^3+x');
     ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
-    expect(ce.box(['D', f, 'x']).evaluate().operator).toBe('D');
+    // 3x² + 1, with the library `Add` (CE-3663; it stayed unevaluated)
+    expect(ce.box(['D', f, 'x']).evaluate().subs({ x: 2 }).N().re).toBeCloseTo(
+      13,
+      12
+    );
+  });
+
+  test('a call of the user Add in the operand of D stays a call of the user function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // `Add(x^3, x)` calls the user function: the name is not bound again
+    // to the library. The derivative is the one of x³·x, 4x³, 32 at x = 2;
+    // the library rule of `Add` would give 3x² + 1, 13.
+    const f = ce.box(['Add', ['Power', 'x', 3], 'x']);
+    expect(ce.box(['D', f, 'x']).evaluate().subs({ x: 2 }).N().re).toBeCloseTo(
+      32,
+      12
+    );
   });
 
   test('without a user operator, the derivative is not changed', () => {

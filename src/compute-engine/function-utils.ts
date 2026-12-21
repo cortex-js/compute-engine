@@ -235,7 +235,11 @@ import {
   setProvisionalLiteral,
   type ProvisionalCapture,
 } from './boxed-expression/provisional-application.js';
-import { isLibraryOperator, isShadowOf } from './library-shadowing.js';
+import {
+  isLibraryOperator,
+  isShadowOf,
+  libraryLookupOverride,
+} from './library-shadowing.js';
 import {
   isSubstitutedPairList,
   readDomainsByElements,
@@ -14102,6 +14106,11 @@ export function lookup(
   scope: Scope
 ): undefined | BoxedDefinition {
   console.assert(typeof id === 'string' && id.length > 0);
+  // While the symbolic code of a library operator runs, a library name that
+  // the program shadows reads the library definition
+  // (`withLibraryBindings()`).
+  const library = libraryLookupOverride<BoxedDefinition>(id, scope);
+  if (library !== undefined) return library;
   // Inside a type computation, the scopes are read in the static view
   // (`static-typing-view.ts`): a call frame of a function literal does not
   // answer, and the body scope answers the bindings that the call took out
@@ -14200,6 +14209,14 @@ export function lookupApplicable(
     }
     const shadowed = engine._shadowedParameterDef(id);
     if (shadowed !== undefined) return shadowed;
+  }
+
+  // While the symbolic code of a library operator runs, a library name that
+  // the program shadows reads the library definition
+  // (`withLibraryBindings()`). A parameter being canonicalized still wins.
+  if (boundary === undefined) {
+    const library = libraryLookupOverride<BoxedDefinition>(id, scope);
+    if (library !== undefined) return library;
   }
 
   let innermost: BoxedDefinition | undefined;
