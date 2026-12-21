@@ -101,7 +101,13 @@ of an item, and the batch goes on in a new runner:
    the issue file that says what is done, what remains and where the worktree
    is, and leave the worktree: the next session resumes from it.
 3. Write a new queue file and launch the items that did not end, the reopened
-   ones first.
+   ones first. When items committed after the last run of the suite that passed,
+   add `--suite-base <commit>` with the commit of that run (the `green` or
+   `fixed` line of `<out>/batch.log`, or the HEAD at the start of the stopped
+   runner when no suite ended). The new runner then runs the suite first, and
+   the session of the suite fixes a failure that those commits cause. Without
+   the option the base is the HEAD at the launch, and such a failure counts as
+   older than the batch.
 
 The sessions of the items do not run the full suite. The runner starts a session
 of its own (`suite-<n>` in the summary, brief
@@ -134,16 +140,20 @@ Read `<out>/summary.md` and each `<out>/<id>.report.md`. Then:
   When the runner exits with code 3, a usage limit stopped the batch: the
   summary marks the item that hit it `stopped: usage limit` and the items after
   it `not run (usage limit)`. Report the reset time of the limit and offer to
-  run the items that were not run in a new batch after it. When the runner exits
-  with code 4, a stop on request ended the batch: the summary marks the items
-  that did not start `not run (stopped on request)`, and they are still in the
-  backlog.
-- **The full suite.** Read each `<out>/suite-<n>.report.md`. A `fixed` run made
-  commits: review them as "Review gaps" says. When the runner exits with code 5,
-  a run of the suite ended `red` or with no report, and the batch started no
-  other item: read its `Failures:` line and the issue file it added, fix the
-  failure or tell the user why you cannot, and run `npm test` under the box lock
-  before you start a new batch.
+  run the items that were not run in a new batch after it, with `--suite-base`
+  as "The launch" says, because no suite ran on the last commits. When the
+  runner exits with code 4, a stop on request ended the batch: the summary marks
+  the items that did not start `not run (stopped on request)`, and they are
+  still in the backlog.
+- **The full suite.** Read each `<out>/suite-<n>.report.md`, and its `Failures:`
+  line also when the result is `green`: a run is `green` when an open issue
+  records each failure, so the suite can still exit with 1. When the issue of
+  such a failure is not in the backlog (a P4), fix the failure, or tell the user
+  that the suite stays red. A `fixed` run made commits: review them as "Review
+  gaps" says. When the runner exits with code 5, a run of the suite ended `red`
+  or with no report, and the batch started no other item: read its `Failures:`
+  line and the issue file it added, fix the failure or tell the user why you
+  cannot, and run `npm test` under the box lock before you start a new batch.
 - **Report to the user**, in this order:
   1. a table: item or run of the suite, result, minutes, the API-price
      equivalent (the sessions run on the user's subscription; the amount is what

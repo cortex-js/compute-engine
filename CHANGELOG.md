@@ -29,6 +29,12 @@
 - JavaScript can compile inverse iteration when a local holds the LU
   factors and a pattern extracts the solution vector from a tagged sum.
 
+- **The derivative of a name with no value and no declared shape has the type
+  `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also
+  `\dot{x}` and `\frac{d}{dt}x`, had the type `number`; so did a name declared
+  `any` or `expression`. An equation or a comparison of it is still `boolean`,
+  and its value is still `0`.
+
 ### Performance
 
 - Compiled JavaScript can update a private matrix in place in loops
@@ -46,6 +52,51 @@
   whose value would hold such a derivative. Derivatives that the library
   computes with other functions (`Gamma`, `BesselJ`, `Erf`) still use the
   library definitions.
+
+- **The derivative of an undeclared name is a valid argument at a point
+  parameter** (CE-3862). With `f` and `s` declared on
+  `broadcastable<tuple<number, number, number>>` and `p` not declared,
+  `["Equal", ["f", "p"], ["s", "p", ["D", "p", "u"]]]` was an
+  `incompatible-type` error at `D(p, u)`, and `["s", "p", ["D", "p", "u"]]`
+  too; both are valid, in each order of the operands. The type of `D(p, u)`
+  for a name `p` of type `unknown` is `number | tuple`, not `number`. A number
+  at a point parameter is still an error.
+
+- **A numeric integral from `-oo` to `oo` of an integrand that oscillates on
+  both tails is accurate** (CE-3776). `NIntegrate`, `Integrate(…).N()` and
+  compiled code integrate such an integrand on each half of the real line as
+  they do on a half line. `NIntegrate(x => cos(x)/(x^2 + 1), -oo, oo)` gave
+  `1.1557239`; it now gives `1.1557273497909213` (`π/e`).
+  `NIntegrate(x => sin(x)/x, -oo, oo)` gave `21` and now gives
+  `3.141592653589792`, and `NIntegrate(x => cos(x^2), -oo, oo)` gave
+  `-14213387` and now gives `1.2533141373155015`. An integrand that oscillates
+  but does not change sign is not fixed:
+  `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)` still gives `1.0000006`
+  (CE-3919).
+
+- **`RSolve` solves a recurrence with a subtraction** (CE-3784).
+  `rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)` gave
+  the error "Not canonical"; it now gives `[a(n) == n * 2^n + 2^n]`. A value
+  of the index in the program is no longer read: after `let n = 3`,
+  `rSolve([a(n+1) == 2*a(n), a(0) == 3], a, n)` gave `[a(n) == 3]`; it now
+  gives `[a(n) == 3 * 2^n]`.
+
+- **`simplify` moves a square root to the denominator when its radicand is a
+  factor of the denominator** (CE-3768). `√(a·t)/(a·t²)` is now
+  `1/(t·√(a·t))`, and `√(a·t)/(a·t)` is `1/√(a·t)`. A term of a sum gets the
+  same rewrite, so `simplify(sqrt(a*t)/(a*t^2) - 1/(t*sqrt(a*t)))` and
+  `simplify(sqrt(x)/x - 1/sqrt(x))` are now `0`; they stayed as written.
+
+- **A sum whose float terms cancel no longer ends with `+ 0`** (CE-3738). The
+  determinant of `[[-0.4 sin(a) - 0.3 sin(a + b), -0.3 sin(a + b)],
+  [0.4 cos(a) + 0.3 cos(a + b), 0.3 cos(a + b)]]` was
+  `0.12 sin(a + b) cos(a) - 0.12 sin(a) cos(a + b) + 0`, also after
+  `simplify`; the `+ 0` is now left out. The float `0` of like terms that
+  cancel is left out when another term of the sum has a float coefficient.
+  Beside exact terms only it stays (`0.5x - 0.5x + y` is `y + 0.0`), and
+  beside a number or a constant it is added to it: `0.5x - 0.5x + 1` is `1.0`
+  and `0.5x - 0.5x + 2π` is `6.283…`, where `evaluate()` gave the sums
+  `0.0 + 1` and `0.0 + 2π`.
 
 ## 0.231.0 _2026-12-21_
 

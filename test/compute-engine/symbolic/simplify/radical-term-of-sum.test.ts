@@ -3,8 +3,15 @@
  * sum, as it simplifies the root alone, when the result costs no more
  * (CE-2481). With `x > 0`, `√(x²)` simplifies to `x`, so `√(x²) + 1`
  * simplifies to `x + 1`.
+ *
+ * A quotient term with a square root whose radicand is a factor of the
+ * denominator is simplified in the same way (CE-3768): `√P/(P·q)` is
+ * `1/(q·√P)`, since `√P·√P = P`, so that two equal terms written in the two
+ * forms cancel.
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { epsilValueText } from '../../../../src/cli/format';
+import { executeEpsil } from '../../../../src/epsil';
 
 function positiveX(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -94,5 +101,62 @@ describe('AN ABSOLUTE VALUE OR A RADICAL TERM OF A SUM IN A QUOTIENT', () => {
   test('a sum with an ellipsis in a quotient stays as written', () => {
     const e = ce.parse('\\frac{|x|+|x+1|+\\dots+|x+n|}{y}');
     expect(e.simplify().json).toEqual(e.json);
+  });
+});
+
+describe('A RADICAND THAT DIVIDES THE DENOMINATOR (CE-3768)', () => {
+  test('the witness of CE-3768 as written, in Epsil', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `simplify(sqrt(a*t)/(a*t^2) - 1/(t*sqrt(a*t)))`
+    );
+    expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    expect(epsilValueText(result.value)).toBe('0');
+  });
+
+  const ce = new ComputeEngine();
+
+  test.each<[string, string]>([
+    ['\\frac{\\sqrt{x}}{x}-\\frac{1}{\\sqrt{x}}', '0'],
+    ['\\frac{\\sqrt{at}}{at}-\\frac{1}{\\sqrt{at}}', '0'],
+    ['\\frac{\\sqrt{at}}{at}', '1 / sqrt(a * t)'],
+    ['\\frac{\\sqrt{at}}{at^2}', '1 / (t * sqrt(a * t))'],
+    ['\\frac{3\\sqrt{at}}{a^2t}', '3 / (a * sqrt(a * t))'],
+    ['\\frac{\\sqrt{x+1}}{x+1}', '1 / sqrt(x + 1)'],
+    // The radicand is not a factor of the denominator: no change
+    ['\\frac{\\sqrt{at}}{a^2}', 'sqrt(a * t) / a^2'],
+    ['\\frac{\\sqrt{a^2t}}{at}', 'sqrt(t * a^2) / (a * t)'],
+  ])('simplify(%s) = %s', (latex, expected) => {
+    expect(ce.parse(latex).simplify().toString()).toBe(expected);
+  });
+
+  test('a float exponent of a factor left in the denominator stays a float', () => {
+    expect(ce.parse('\\frac{\\sqrt{ab}}{abc^{2.0}}').simplify().json).toEqual([
+      'Divide',
+      1,
+      [
+        'Multiply',
+        ['Power', 'c', { num: '2.0' }],
+        ['Sqrt', ['Multiply', 'a', 'b']],
+      ],
+    ]);
+  });
+
+  test('the rewritten quotient has the same value, also for a negative radicand', () => {
+    const x = ce.parse('\\frac{\\sqrt{at}}{at^2}');
+    const y = x.simplify();
+    for (const [a, t] of [
+      [2, 3],
+      [-2, 3],
+      [2, -0.5],
+      [-1.5, -0.25],
+    ]) {
+      const vx = x.subs({ a, t }).N();
+      const vy = y.subs({ a, t }).N();
+      expect(vy.re).toBeCloseTo(vx.re, 12);
+      expect(vy.im).toBeCloseTo(vx.im, 12);
+    }
   });
 });

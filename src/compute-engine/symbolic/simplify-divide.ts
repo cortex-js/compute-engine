@@ -1,6 +1,7 @@
 import type { Expression, RuleStep } from '../global-types.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { asRational } from '../boxed-expression/numerics.js';
+import { matchRadicandInDenominator } from '../boxed-expression/radicand-in-denominator.js';
 import { baseOffset } from './simplify-factorial.js';
 import { isCollectionShaped } from '../collection-utils.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
@@ -159,6 +160,10 @@ export function simplifyDivide(x: Expression): RuleStep | undefined {
     }
   }
 
+  // √P·m/(P·q) -> m/(q·√P)
+  const radicandStep = radicandOutOfDenominator(x);
+  if (radicandStep) return radicandStep;
+
   // ── Factorial quotient: Factorial(a) / Factorial(b) ──
   if (
     num.operator === 'Factorial' &&
@@ -273,4 +278,40 @@ export function simplifyDivide(x: Expression): RuleStep | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * `√P·m/(P·q) -> m/(q·√P)`: a square root in the numerator whose radicand
+ * `P` is a factor of the denominator moves to the denominator. The identity
+ * `√P/P = 1/√P` holds for every `P ≠ 0`, since `√P·√P = P` for the
+ * principal root; at `P = 0` neither side is defined.
+ *
+ * The match is `matchRadicandInDenominator()`: `√(a·t)/(a·t²)` is
+ * `1/(t·√(a·t))`, so that it cancels with the term `1/(t·√(a·t))` of a sum.
+ * A single base is matched too: `√x/x` and `√(x+1)/(x+1)` are `1/√x` and
+ * `1/√(x+1)`. Each base of the radicand must be one that a quotient can
+ * divide out (`canCombineSameBase()`): not a matrix, a draw or a constant
+ * that may be zero.
+ *
+ * Returns `undefined` when the rule does not apply.
+ */
+function radicandOutOfDenominator(x: Expression): RuleStep | undefined {
+  const match = matchRadicandInDenominator(x);
+  if (!match || !isFunction(x)) return undefined;
+  const ce = x.engine;
+  const operands = [x.op1, x.op2];
+  if (
+    !match.bases.every((b) =>
+      canCombineSameBase(b, [ce.One], operands, 'quotient')
+    )
+  )
+    return undefined;
+
+  const newNum =
+    match.m.length === 0 ? ce.One : ce.function('Multiply', match.m);
+  const newDenom = ce.function('Multiply', [...match.q, match.root]);
+  return {
+    value: ce.function('Divide', [newNum, newDenom]),
+    because: '√P·m/(P·q) -> m/(q·√P)',
+  };
 }

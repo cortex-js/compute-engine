@@ -470,8 +470,8 @@ export function calculusLowering(
 
   /** JavaScript: the integrand `body` of the variable `name` of `e` as
    *  `P(t)·g(t)` (`trigProductOf`, library/calculus.ts), with `P` a
-   *  product of sines and cosines of linear arguments, when one bound is a
-   *  literal infinity and the other is not, the engine reads angles in
+   *  product of sines and cosines of linear arguments, when a bound is a
+   *  literal infinity (over `(−∞, ∞)`, each half), the engine reads angles in
    *  radians, and each coefficient, frequency and phase of `P` is pure and
    *  lowers to a real. The runtime then integrates each frequency of `P` on
    *  its own when the lobes of the integrand do not give its integral, as
@@ -487,8 +487,7 @@ export function calculusLowering(
   ): { trig: TrigPlan; values: V[]; envelope: Expression } | undefined => {
     if (!options.javascript || interval || bigint || !e.isPure) return;
     const infinite = (x: Expression) => isNumber(x) && x.isInfinity === true;
-    if (bounds.filter(infinite).length !== 1 || ce.angularUnit !== 'rad')
-      return;
+    if (!bounds.some(infinite) || ce.angularUnit !== 'rad') return;
     // The value of `x` at compile time: it reads no name other than a
     // constant of the library, and no draw.
     const real = (x: Expression): number | undefined => {

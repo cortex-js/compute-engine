@@ -435,7 +435,7 @@ checkNear(
   encircled,
   1e-12,
 )
-// workaround (CE-3776): over [0, ∞) the integral of the oscillating integrand
+// workaround (CE-3919): over [0, ∞) the integral of the oscillating integrand
 // is 1.0000006, an error of 6e-7 that `nIntegrate` does not report.
 checkNear(
   "all the energy",
@@ -745,13 +745,11 @@ check(
   contourIntegrate(cos(x) / (x^2 + 1), x, realLineContour()),
   π / e,
 )
-// workaround (CE-3776): `nIntegrate` gives 1.1557239 for 1.1557273, an error
-// of 3e-6 that it does not report.
 checkNear(
   "pi / e by nIntegrate",
   nIntegrate(x => cos(x) / (x^2 + 1), -∞, ∞),
   π / e,
-  1e-5,
+  1e-12,
 )
 
 // A trigonometric integral: with z = e^(iθ), ∫₀^2π dθ / (a + cos θ) is the
