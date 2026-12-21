@@ -140,7 +140,7 @@ describe('RuntimeError — the boxed application', () => {
     expect(ce.parse(e.latex).json).toEqual(['RuntimeError', "'neg'"]);
   });
 
-  test('the javascript target fails closed on it, naming the operator', () => {
+  test('the javascript target throws for it as the final result, and fails closed on it elsewhere, naming the operator', () => {
     ce.declare('g', {
       value: ce.box([
         'Function',
@@ -148,7 +148,16 @@ describe('RuntimeError — the boxed application', () => {
         'x',
       ]),
     });
-    const r = compile(ce.box(['g', 'y']), { constantFold: false });
+    ce.declare('y', 'real');
+    const final = compile(ce.box(['g', 'y']), {
+      constantFold: false,
+      fallback: false,
+    });
+    expect(final.run!({ y: 2 })).toBe(2);
+    expect(() => final.run!({ y: -1 })).toThrow('neg');
+
+    // The sum could read the error as a value.
+    const r = compile(ce.box(['Add', ['g', 'y'], 1]), { constantFold: false });
     expect(r?.success).toBe(false);
     expect(r?.error).toMatch(/RuntimeError/);
     expect(r?.error).toMatch(/Could not compile/);
