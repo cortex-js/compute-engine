@@ -622,10 +622,10 @@ The [Calculus reference](/epsil/reference/calculus/) has the full description an
 | `circleContour` | `CircleContour` | `(center: complex, radius: real, orientation: integer?) -> expression` | Closed circle: center, positive radius, optional orientation (+1 or -1). |
 | `circularIntegrate` | `CircularIntegrate` | `(function, limits+) -> number` | Closed-path integral. |
 | `contourIntegrate` | `ContourIntegrate` | `(expression, variable: symbol, contour: expression) -> number` | Symbolic integral over an explicit closed contour or the real line (`realLineContour`), using the residue theorem. |
-| — | `D` | `(expression, variables: symbol*) -> expression` | Differentiate the written formula with respect to one or more variables. |
+| — | `D` | `(expression, variables: symbol*) -> expression` | Differentiate a formula with respect to one or more variables. |
 | `dSolve` | `DSolve` | `(equation: expression, dependent: symbol, variable: symbol) -> expression` | Solve a differential equation symbolically. |
 | `derivative` | `Derivative` | `(function, order: integer<0..>*) -> function` | Derivative operator that returns a derivative function. |
-| `integrate` | `Integrate` | `(function, limits+) -> list<tuple> \| number \| tensor \| tuple` | Integrate the written formula with respect to the named variable. |
+| `integrate` | `Integrate` | `(function, limits+) -> list<tuple> \| number \| tensor \| tuple` | Integrate a formula with respect to the named variable. |
 | `interpolatingFunction` | `InterpolatingFunction` | `(list<any>, number?) -> number` | Piecewise-quartic dense-output interpolant of a numeric ODE solution (produced by `ndSolveFunction`). |
 | `jacobianMatrix` | `JacobianMatrix` | `(fs: any, variables: any?) -> value` | JacobianMatrix(fs, variables): the matrix of partial derivatives ∂fᵢ/∂xⱼ, one row per function and one column per variable. |
 | `limit` | `Limit` | `(function, point: number, direction: number?) -> number` | Limit of a function. |
