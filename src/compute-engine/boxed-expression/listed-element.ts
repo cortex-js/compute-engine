@@ -339,7 +339,13 @@ export function listingCountUpperBound(
         ],
         { scope: x.localScope }
       );
-      const n = unguarded.count;
+      // The count is read as a preview reads it: on an engine with no
+      // iteration limit, the walk stops after `maxCollectionSize`
+      // iterations (more elements than the listing can hold), and the count
+      // is then not known.
+      // Without the bound, the listing of `[p + q for p in 1..oo, q in
+      // 1..p]` did not end (CE-3847).
+      const n = x.engine._withBoundedWalk(() => unguarded.count);
       if (n !== undefined && Number.isFinite(Number(n))) count = Number(n);
     } else if (!dependent && product >= 0) {
       // The cells are the elements of the full combinations (at most
@@ -579,7 +585,13 @@ export function listedElement(
     // comprehension `[i for i in 1..3, j in Filter(1..i, keep)]` is found by
     // a walk that calls `keep`.
     if (!pure && (!allowImpure || bound === undefined)) return x;
-    if (!isWalkableFiniteCollection(x)) return x;
+    // The finiteness is read as a preview reads it: on an engine with no
+    // iteration limit, a walk that decides it stops at the bound of a
+    // preview (`_withBoundedWalk()`), and the finiteness is then not known.
+    // Without the bound, the listing of `[j for i in 1..3, j in i..oo]` did
+    // not end (CE-3847).
+    if (!x.engine._withBoundedWalk(() => isWalkableFiniteCollection(x)))
+      return x;
     // A set by its type, or by the value of its source when its type leaves
     // the kind open (`producesSet`: `Filter(d, p)` with `d` declared `any`).
     isSet = !x.isIndexedCollection && producesSet(x);

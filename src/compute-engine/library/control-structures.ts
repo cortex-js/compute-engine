@@ -185,6 +185,7 @@ import { canonInstallSkipped } from '../clause-identity.js';
 import {
   CancellationError,
   checkDeadline,
+  DEFAULT_ITERATION_LIMIT,
   run,
   runAsync,
 } from '../../common/interruptible.js';
@@ -8092,6 +8093,14 @@ interface LoopState {
   stopped: boolean;
   value?: Expression;
   count: number;
+  /** A bound of `count` that replaces `iterationLimit` when it is lower:
+   * the bound of the count walk of a comprehension in a bounded preview
+   * (`comprehensionEnumeratedCount()`). */
+  countLimit?: number;
+  /** True for the count walk of a comprehension
+   * (`comprehensionEnumeratedCount()`): an element of a clause for which
+   * the later clauses give nothing counts as an iteration (`runNested`). */
+  countsEmpty?: boolean;
   /** The walk limit of a `Comprehension` in a bounded preview
    * (`_walkIterationLimit()`, CE-3796): the number of elements in a row
    * that its guards reject (`rejected`) before the walk stops. `count`
@@ -8888,6 +8897,21 @@ function comprehensionEnumeratedCount(
         ? ce._fn('Element', clause.ops.slice(0, 2))
         : clause
     );
+  const state: LoopState = { stopped: false, count: 0, countsEmpty: true };
+  // With no iteration limit (the engine of an Epsil program), the walk of an
+  // infinite comprehension does not end, and the display preview of a
+  // comprehension reads its count (`[p + q for p in 1..oo, q in 1..f(p)]`,
+  // CE-3847). In a bounded preview (`_withBoundedWalk()`, which a listing of
+  // the value of a program uses too), the walk is then bounded at
+  // `unboundedCountWalkLimit()` iterations, and past that bound the count is
+  // not known. The bound applies to a finite comprehension too: a preview or
+  // a listing holds no more elements than the bound, and the walk of
+  // `[i + j for i in 1..3000, j in 1..i]` (4.5 million elements) is too long
+  // for a preview. It applies to the call with `unguarded` as well, the walk
+  // of `comprehensionIsFinite()`. Outside a preview the walk has no bound, so
+  // that the count and the finiteness that `sum(…)` or `length(…)` read are
+  // known for a finite comprehension of any size.
+  if (ce._boundsWalk) state.countLimit = unboundedCountWalkLimit(ce);
   // The count drive binds the indices in an activation of the scope of its
   // own (where dependent clause domains resolve them), so reading `.count`
   // while another walk is paused does not touch that walk's indices.
@@ -8896,7 +8920,6 @@ function comprehensionEnumeratedCount(
     ce._pushEvalContext(scopeActivation(ce.context.lexicalScope, scope));
   try {
     let n = 0;
-    const state: LoopState = { stopped: false, count: 0 };
     // Synchronous full drive under one push/pop — no external yield, so the
     // scope is balanced; the `Nothing` body makes each leaf side-effect-free.
     for (const _ of runNestedElements(
@@ -8924,6 +8947,22 @@ function comprehensionEnumeratedCount(
   } finally {
     if (scope) ce._popEvalContext();
   }
+}
+
+/**
+ * The bound of a count walk of a comprehension in a bounded preview, on an
+ * engine with no iteration limit
+ * (`comprehensionEnumeratedCount()`): `maxCollectionSize`, and at least the
+ * default iteration limit. A listing holds at most `maxCollectionSize`
+ * elements, so a lower bound would make a finite comprehension that a
+ * listing can hold (`[d for n in 1..400, d in divisors(n)]`, 2468
+ * elements) print as written.
+ */
+function unboundedCountWalkLimit(ce: ComputeEngine): number {
+  const max = ce.maxCollectionSize;
+  return Number.isFinite(max)
+    ? Math.max(max, DEFAULT_ITERATION_LIMIT)
+    : DEFAULT_ITERATION_LIMIT;
 }
 
 /** The independent-clause tally: whether any clause is empty / unknown-count /
@@ -9753,7 +9792,7 @@ function countIteration(
   leaf: boolean
 ): void {
   state.count += 1;
-  if (state.count > ce.iterationLimit)
+  if (state.count > Math.min(ce.iterationLimit, state.countLimit ?? Infinity))
     throw new CancellationError({ cause: 'iteration-limit-exceeded' });
   if (state.limit === undefined) return;
   state.rejected = leaf ? 0 : (state.rejected ?? 0) + 1;
@@ -9942,8 +9981,17 @@ function* runNested(
         continue;
       }
     }
+    const before = state.count;
     yield* runNested(body, elements, index + 1, ce, state, onLeaf);
     if (state.stopped) return;
+    // In a count walk, an element for which the later clauses gave no leaf
+    // and no rejected element (a later domain that is empty, or that is not
+    // a collection) is an iteration too. Otherwise a walk over an infinite
+    // domain whose later domains give nothing never reaches the limit and
+    // never ends (`[p + q for p in 1..oo, q in 1..first(filter(1..oo, k =>
+    // k > p + 2000))]`, where the filter stops at the limit, CE-3847).
+    if (state.countsEmpty === true && state.count === before)
+      countIteration(ce, state, false);
   }
   // A walk that gives no element proves that the domain is empty only when
   // the domain is known to be empty (a count of 0, an empty literal). Other

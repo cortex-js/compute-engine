@@ -70,6 +70,24 @@
 
 ### Resolved Issues
 
+- **Epsil: the value of a comprehension whose clause reads an earlier index,
+  over an infinite collection, prints** (CE-3847). The value of
+  `[p + q for p in 1..oo, q in 1..p]` or
+  `[j for i in 1..3, j in i..oo]` now prints as written; before, the printing
+  did not end, also with `toString()` after the program. The preview and the
+  listing of the value read the count and the finiteness of the
+  comprehension, and these walked every element, with no iteration limit. On
+  an engine with no iteration limit, these walks now stop after
+  `maxCollectionSize` iterations (10000) in a preview or a listing, and the
+  comprehension then prints as written. A comprehension with fewer elements
+  still prints its elements (`[d for n in 1..400, d in divisors(n)]`), and
+  outside a preview its count and its finiteness (`length(…)`, `sum(…)`) still
+  walk every element. In the count walk of such a comprehension, an element
+  whose later clauses give no element now counts as an iteration, as an
+  element that a guard rejects does. On an engine with an iteration limit,
+  the count of `[q for p in 1..oo, q in 1..p - x]` (`x` with no value) did not
+  end; it is now not known.
+
 - **A comprehension whose elements are lists prints its elements** (CE-3726).
   With `g` a function that gives a list, `print([g(i) for i in 1..2])` printed
   `Comprehension(g(i), Element(i, 1..2))`, and so did `toString()`. The
