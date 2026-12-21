@@ -129,6 +129,7 @@ import {
   type Threadable,
 } from './generic-instantiation.js';
 import {
+  DictionaryType,
   FunctionSignature,
   NamedElement,
   Type,
@@ -3030,9 +3031,11 @@ function isCollectionKindArm(a: Type): boolean {
  * numeric type, nor an entry with no value whose type can fit.
  * `admissionOf()` is not used for the refusal: it also refutes by the types,
  * and the type `nan` of a `NaN` field is disjoint from `real`, which would
- * refuse `{a: 3.5, b: NaN}` at `record{a: real<0..9>, b: real}`. (A literal
- * dictionary with a `NaN` or an absent entry is still refused at
- * `dictionary<real>` before this test, by its type: CE-3641.)
+ * refuse `{a: 3.5, b: NaN}` at `record{a: real<0..9>, b: real}`. A
+ * dictionary with a `NaN` or an absent entry at a numeric `V` is admitted at
+ * `dictionary<V>` before this test, as a record with such a field is
+ * (`acceptsAbsentOrNaNTypeAt()`), or here, with the other values read
+ * (`dictionaryFieldsCouldFit()`).
  */
 function admittedByDeferredOverlap(
   op: Expression,
@@ -3085,6 +3088,12 @@ function admittedByDeferredOverlap(
  * read: `{a: 1.5}` is refused at `record{a: integer}`. Any other operand (a
  * call, a symbol with no value) is judged by the types of its fields.
  *
+ * A dictionary, or the dictionary that a symbol holds, is admitted the same
+ * way at a `dictionary<V>` arm when each of its values can be a `V`:
+ * `{y: NaN, z: 3}` at `dictionary<integer<0..9>>`, as at
+ * `record{y: real, z: integer<0..9>}`. Its type, `record{y: nan, z: integer}`,
+ * matches neither.
+ *
  * The admission is provisional, so this function is used only for a callee
  * that checks the fields when the call runs (`checksDictionaryEntries()`).
  */
@@ -3094,7 +3103,10 @@ function dictionaryFieldsCouldFit(op: Expression, param: Type): boolean {
       (a): a is RecordType => typeof a !== 'string' && a.kind === 'record'
     );
   const arms = records(param);
-  if (arms.length === 0) return false;
+  const dictionaryArms = paramArms(param).filter(
+    (a): a is DictionaryType => typeof a !== 'string' && a.kind === 'dictionary'
+  );
+  if (arms.length === 0 && dictionaryArms.length === 0) return false;
   // `admissionOf()` requires a ground type.
   if (freeTypeVariables(param).size > 0) return false;
   // An operand whose type has an arm that is not a record is refused, as
@@ -3107,14 +3119,21 @@ function dictionaryFieldsCouldFit(op: Expression, param: Type): boolean {
   const value = held !== undefined && isDictionary(held) ? held : op;
   if (isDictionary(value)) {
     const keys = value.keys;
-    return arms.some(
-      (arm) =>
-        requiredFieldKeys(arm).every((k) => keys.includes(k)) &&
-        keys.every(
-          (k) =>
-            hasRecordField(arm, k) &&
-            fieldCouldFit(value.get(k)!, arm.elements[k])
-        )
+    return (
+      arms.some(
+        (arm) =>
+          requiredFieldKeys(arm).every((k) => keys.includes(k)) &&
+          keys.every(
+            (k) =>
+              hasRecordField(arm, k) &&
+              fieldCouldFit(value.get(k)!, arm.elements[k])
+          )
+      ) ||
+      dictionaryArms.some(
+        (arm) =>
+          keys.length > 0 &&
+          value.values.every((x) => fieldCouldFit(x, arm.values))
+      )
     );
   }
   return own.some((t) => arms.some((arm) => recordTypeCouldFit(t, arm)));

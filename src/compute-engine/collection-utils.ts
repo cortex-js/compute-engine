@@ -3210,7 +3210,9 @@ export function acceptsNaNPointAt(param: Readonly<Type>, n: number): boolean {
  * field or element that this rule accepts read as the type that the
  * parameter declares for it (`acceptsAbsentOrNaNComponentsAt()`): the record
  * `{a: NaN}` at `record{a: real}`, as `NaN` is at `real` and an element
- * `NaN` is at `list<real>` (`listElementsAdmitted()`).
+ * `NaN` is at `list<real>` (`listElementsAdmitted()`). A record is accepted
+ * the same way at `dictionary<V>`, each field read at `V`: the record
+ * `{a: NaN}` at `dictionary<real>`.
  *
  * Each route reads the admission here: the validation of a call at boxing
  * and of the evaluated arguments (`acceptsNaNArgument()`,
@@ -3245,7 +3247,8 @@ export function acceptsAbsentOrNaNTypeAt(
  * Whether the record or tuple type `r` is accepted at the parameter type
  * `param` (or at an arm of it) once each field or element of `r` that the
  * parameter refuses, and that {@link acceptsAbsentOrNaNTypeAt} accepts at
- * the type the parameter declares for it, is read as that type. At least one
+ * the type the parameter declares for it, is read as that type. The type
+ * that `dictionary<V>` declares for each field of a record is `V`. At least one
  * component must be read so: a type that the parameter accepts as it is
  * needs no admission. The other components, the keys and the length are
  * checked by subtyping, so `{a: NaN, b: "x"}` stays refused at
@@ -3272,15 +3275,18 @@ function acceptsAbsentOrNaNComponentsAt(
     acceptsAbsentOrNaNTypeAt(ct, pt, depth + 1)
       ? pt
       : undefined;
-  if (r.kind === 'record' && p.kind === 'record') {
+  if (r.kind === 'record' && (p.kind === 'record' || p.kind === 'dictionary')) {
     let read = false;
     // No prototype: a field named `__proto__` is an own key, as in the
     // record types that `isSubtype()` compares.
     const elements: Record<string, Type> = Object.create(null);
     for (const [key, ct] of Object.entries(r.elements)) {
-      const pt = Object.prototype.hasOwnProperty.call(p.elements, key)
-        ? p.elements[key]
-        : undefined;
+      const pt =
+        p.kind === 'dictionary'
+          ? p.values
+          : Object.prototype.hasOwnProperty.call(p.elements, key)
+            ? p.elements[key]
+            : undefined;
       const as = readAs(ct, pt);
       if (as !== undefined) read = true;
       elements[key] = as ?? ct;
@@ -3304,17 +3310,17 @@ function acceptsAbsentOrNaNComponentsAt(
   return false;
 }
 
-/** Whether `param` is a record or a tuple type, or a union with such an
- * arm: the parameter types where `acceptsAbsentOrNaNComponentsAt()` can
- * accept a value. */
-export function hasRecordOrTupleArm(param: Type, depth = 0): boolean {
+/** Whether `param` is a record, a tuple or a dictionary type, or a union
+ * with such an arm: the parameter types where
+ * `acceptsAbsentOrNaNComponentsAt()` can accept a value. */
+export function hasComponentArm(param: Type, depth = 0): boolean {
   if (depth > 8) return false;
   const p = resolveTypeAlias(param);
   if (typeof p === 'string') return false;
-  if (p.kind === 'record' || p.kind === 'tuple') return true;
+  if (p.kind === 'record' || p.kind === 'tuple' || p.kind === 'dictionary')
+    return true;
   return (
-    p.kind === 'union' &&
-    p.types.some((arm) => hasRecordOrTupleArm(arm, depth + 1))
+    p.kind === 'union' && p.types.some((arm) => hasComponentArm(arm, depth + 1))
   );
 }
 
@@ -3342,7 +3348,7 @@ export function acceptsAbsentOrNaNValueAt(
   // `op.isNaN` reads it for a number: the type of `t` in
   // `let t = (1, NaN)` is widened to `tuple<number, number>`, which no
   // longer shows the `NaN` element.
-  if (isSymbol(op) && hasRecordOrTupleArm(p)) {
+  if (isSymbol(op) && hasComponentArm(p)) {
     const v = op.value;
     if (v !== undefined && !isSymbol(v)) return acceptsAbsentOrNaNValueAt(v, p);
   }

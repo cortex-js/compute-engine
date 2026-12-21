@@ -167,13 +167,17 @@ function first(xs: list<integer>) -> integer { xs[1] }
 first([1, NaN])   // 1
 ```
 
-The same holds for a field of a record and an element of a tuple: `{a: NaN}`
-is accepted at `record{a: real}`, and `(1, NaN)` at `tuple<real, real>`. The
-other fields and elements are still checked.
+The same holds for a field of a record, a value of a dictionary and an element
+of a tuple: `{a: NaN}` is accepted at `record{a: real}` and at
+`dictionary<real>`, and `(1, NaN)` at `tuple<real, real>`. The other fields,
+values and elements are still checked.
 
 ```epsil
 function f(p: record{a: real}) { p.a + 1 }
 f({a: 0 / 0})   // NaN
+
+function g(d: dictionary<real>) { d["a"] + 1 }
+g({a: 0 / 0, b: 2})   // NaN
 ```
 
 A field whose type is wider than the field of the parameter is checked when

@@ -33,6 +33,13 @@
   type is now a subtype of `value` and `expression`. It is still not a subtype
   of its definition: `meters` is not a `real` (CE-3637).
 
+- **A parameter `dictionary<real>` accepts a dictionary with a `NaN` or an
+  absent value, as a parameter `record{y: real}` does.** With
+  `f(d: dictionary<real>) = 1` and `let L = [1]`, `f({y: L[5]})`,
+  `f({y: NaN})` and `f({y: missing})` give `1`; they gave an
+  `incompatible-type` error. The other values are still checked:
+  `f({y: NaN, z: "a"})` is an error (CE-3641).
+
 ## 0.230.2 _2026-12-20_
 
 ### New Features

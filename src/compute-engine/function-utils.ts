@@ -194,7 +194,7 @@ import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
 import {
   acceptsAbsentOrNaNValueAt,
-  hasRecordOrTupleArm,
+  hasComponentArm,
   pointArity,
 } from './collection-utils.js';
 import {
@@ -11840,15 +11840,16 @@ function makeLambda(
     if (t !== undefined && isSubtype(t, 'number')) acc.push(i);
     return acc;
   }, []);
-  /** Whether a parameter is annotated as a record or a tuple, or as a union
-   * with such an arm (`hasRecordOrTupleArm()`). A `NaN` point of the arity
-   * of a point arm is accepted there (`acceptsNaNPointAt()`): at
+  /** Whether a parameter is annotated as a record, a tuple or a dictionary,
+   * or as a union with such an arm (`hasComponentArm()`). A `NaN` point of
+   * the arity of a point arm is accepted there (`acceptsNaNPointAt()`): at
    * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. So is
    * a record or a tuple with a `NaN` or absent component at a numeric
    * component of the annotation (`acceptsAbsentOrNaNTypeAt()`): at
-   * `record{a: real}`, the record `{a: NaN}` is accepted. */
+   * `record{a: real}` and at `dictionary<real>`, the record `{a: NaN}` is
+   * accepted. */
   const hasComponentParam = slotTypes.some(
-    (t) => t !== undefined && hasRecordOrTupleArm(t)
+    (t) => t !== undefined && hasComponentArm(t)
   );
   /** The parameters where `Missing` makes the call `Missing`: the numeric
    * parameters and the parameters annotated as a point. */
