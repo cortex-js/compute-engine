@@ -899,11 +899,8 @@ type trop is Ordered {
 // Lists add element by element when their elements do; the conformance is
 // recursive, so a matrix (a list of lists) adds too.
 type list<T> is AddMonoid where T is AddMonoid {
-  // workaround (CE-3726): `[add(self[i], other[i]) for i in 1..length(self)]`
-  // stays an unevaluated `Comprehension` when the call is the outer one of a
-  // list of lists; `map` over the two lists works.
   function add(self, other: Self) -> Self {
-    map((a, b) => add(a, b), self, other)
+    [add(self[i], other[i]) for i in 1..length(self)]
   }
   function zero(self) -> Self { map(zero, self) }
 }

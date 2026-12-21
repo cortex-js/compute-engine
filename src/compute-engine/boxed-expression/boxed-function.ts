@@ -26262,6 +26262,11 @@ async function resolveHeldEagerSourcesAsync(
  * and a preview over `Random()` gave a different list at each print.
  * Printing must not run a side effect, so `Reverse([1, H(1), 2])` prints
  * `Reverse([1, H(1), 2])`.
+ *
+ * The body of a `Comprehension` is not a source: the walk of the preview
+ * evaluates it once for each element, as it evaluates `[i]` in
+ * `[[i] for i in 1..2]`. With `g` a function that gives a list,
+ * `[g(i) for i in 1..2]` printed as written. (CE-3726)
  */
 function previewHoldsEagerOperand(
   expr: BoxedFunction,
@@ -26269,7 +26274,9 @@ function previewHoldsEagerOperand(
 ): boolean {
   if (!isDisplayPreviewOf(expr, options)) return false;
   if (previewRunsEffect(expr)) return true;
-  return expr.ops.some((x) => isTypedAsCollection(x) && isHeldEagerSource(x));
+  const sources =
+    expr.operator === 'Comprehension' ? expr.ops.slice(1) : expr.ops;
+  return sources.some((x) => isTypedAsCollection(x) && isHeldEagerSource(x));
 }
 
 /**

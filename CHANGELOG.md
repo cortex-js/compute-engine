@@ -54,6 +54,13 @@
 
 ### Resolved Issues
 
+- **A comprehension whose elements are lists prints its elements** (CE-3726).
+  With `g` a function that gives a list, `print([g(i) for i in 1..2])` printed
+  `Comprehension(g(i), Element(i, 1..2))`, and so did `toString()`. The
+  comprehension `[plus(self[i], other[i]) for i in 1..length(self)]` of a
+  conditional conformance printed the same way for a list of lists. They now
+  print the list of the elements, `[[11],[22]]`. A body that calls a function
+  with a side effect still prints as written.
 - **An element read by position from a filtered dictionary is the entry
   again** (CE-3841). With `let d = {a: 1, b: 6, e: 8}`,
   `filter(d, (e) => e[2] > 1)[1]` gave the error "expected
