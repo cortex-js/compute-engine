@@ -229,6 +229,35 @@ describe('VALUE KINDS ADMISSION: group 3, the carrier', () => {
     );
   });
 
+  test('a number beside the kind value is admitted on overlap (CE-3906)', () => {
+    const ce = kindEngine();
+    ce.declare('un', 'umeasurement | nan');
+    ce.declare('uo', 'umeasurement | signed_infinity');
+    ce.declare('lun', 'list<umeasurement | nan>');
+    ce.declare('gn', 'gf8 | nan');
+    for (const x of ['un', 'uo', 'lun'])
+      for (const f of ['Sin', 'Gamma', 'Haversine']) {
+        const call = ce.box([f, x]);
+        expect([f, x, call.isValid, isApplySiteCall(call)]).toEqual([
+          f,
+          x,
+          true,
+          true,
+        ]);
+      }
+    // The type-only route agrees.
+    const t = ce.type('umeasurement | nan').type;
+    expect(
+      ce
+        .type(deriveApplicationType(ce, 'Haversine', [describeType(t)])!)
+        .toString()
+    ).toBe(ce.box(['Haversine', 'un']).type.toString());
+    // The carrier is still checked: `integer` does not hold every real.
+    expect(ce.box(['Fibonacci', 'un']).isValid).toBe(false);
+    // A kind with no carrier is still refused.
+    expect(ce.box(['Haversine', 'gn']).isValid).toBe(false);
+  });
+
   test('admission is not subtyping: a symbol declared as a number refuses a kind value', () => {
     const ce = kindEngine();
     expect(ce.type('umeasurement').matches('real')).toBe(false);
@@ -279,6 +308,10 @@ describe('VALUE KINDS ADMISSION: functions with a body (decision B)', () => {
     });
     expect(errorOf(ce.box(['f', U]))).toBe(
       'incompatible-type: expected real, got umeasurement'
+    );
+    ce.declare('ur', 'umeasurement | nan');
+    expect(errorOf(ce.box(['f', 'ur']))).toBe(
+      'incompatible-type: expected real, got nan | umeasurement'
     );
   });
 
@@ -380,6 +413,164 @@ describe('VALUE KINDS ADMISSION: overloads', () => {
     // hook answers in place of the handler.
     expect(call.type.toString()).toBe('umeasurement');
     expect(isApplySiteCall(call)).toBe(true);
+  });
+
+  test('an arm that holds every number beside the kind is preferred (CE-3906)', () => {
+    const ce = kindEngine();
+    ce.declare('Ov', {
+      signature: '((real) -> string) & ((complex) -> boolean)',
+      evaluate: (ops) => ops[0],
+    });
+    ce.declare('uc', 'umeasurement | complex');
+    ce.declare('un', 'umeasurement | nan');
+    expect(ce.box(['Ov', 'uc']).type.toString()).toBe('boolean');
+    // No arm holds `NaN`: the call is admitted on overlap.
+    expect(ce.box(['Ov', 'un']).isValid).toBe(true);
+  });
+
+  // The exact types: the two routes must give the same type.
+  test.each([
+    ['umeasurement', 'umeasurement | nan', 'boolean | string'],
+    ['integer', 'umeasurement | complex', 'boolean | string'],
+    ['nan', 'umeasurement | nan', 'boolean | string'],
+    ['string', 'umeasurement | nan', 'string'],
+    // A complex value that is not real selects the `complex` arm.
+    ['complex', 'umeasurement | nan', 'boolean | string'],
+    ['complex', 'umeasurement | complex | nan', 'boolean | string'],
+  ])(
+    'a `real` arm beside a `%s` arm, for an operand `%s` (CE-3906)',
+    (other, type, expected) => {
+      const ce = kindEngine();
+      ce.declare('Ov', {
+        signature: `((real) -> string) & ((${other}) -> boolean)`,
+        evaluate: (ops) => ops[0],
+      });
+      ce.declare('u', type);
+      expect(ce.box(['Ov', 'u']).type.toString()).toBe(expected);
+      const derived = deriveApplicationType(ce, 'Ov', [
+        describeType(ce.type(type).type),
+      ]);
+      expect(ce.type(derived!).toString()).toBe(expected);
+    }
+  );
+
+  // The carrier of the kind is `real`, so a `real` result is a kind value too.
+  test.each([
+    [
+      '((real, real) -> real) & ((string) -> boolean)',
+      ['umeasurement | nan', 'value'],
+    ],
+    [
+      '((real, real) -> real) & ((string) -> boolean)',
+      ['umeasurement | nan', 'number'],
+    ],
+    ['((real) -> real) & ((T) -> T where T: complex)', ['umeasurement | nan']],
+    ['((real) -> real) & ((complex) -> complex)', ['umeasurement | nan']],
+    ['((real) -> real) & ((integer) -> integer)', ['umeasurement | complex']],
+  ])('`%s` at %j keeps the kind in the type (CE-3906)', (signature, types) => {
+    const ce = kindEngine();
+    ce.declare('Ov', { signature, evaluate: (ops) => ops[0] });
+    types.forEach((t, i) => ce.declare(`x_${i}`, t));
+    const call = ce.box(['Ov', ...types.map((_, i) => `x_${i}`)]);
+    expect(call.isValid).toBe(true);
+    expect(ce.type('umeasurement').matches(call.type)).toBe(true);
+    const derived = deriveApplicationType(
+      ce,
+      'Ov',
+      types.map((t) => describeType(ce.type(t).type))
+    );
+    expect(ce.type(derived!).toString()).toBe(call.type.toString());
+  });
+
+  // The second operand decides the arm in the second row: a string selects
+  // the `boolean` arm.
+  test.each([
+    [
+      '((real, real) -> string) & ((umeasurement, real) -> boolean)',
+      ['umeasurement | nan', 'umeasurement'],
+    ],
+    [
+      '((real, real) -> string) & ((real, string) -> boolean)',
+      ['umeasurement', 'value'],
+    ],
+  ])('every arm of `%s` that can take %j counts', (signature, types) => {
+    const ce = kindEngine();
+    ce.declare('Ov', { signature, evaluate: (ops) => ops[0] });
+    ce.declare('a', types[0]);
+    ce.declare('b', types[1]);
+    expect(ce.box(['Ov', 'a', 'b']).type.toString()).toBe('boolean | string');
+    const derived = deriveApplicationType(
+      ce,
+      'Ov',
+      types.map((t) => describeType(ce.type(t).type))
+    );
+    expect(ce.type(derived!).toString()).toBe('boolean | string');
+  });
+
+  test('a generic arm is read at its bound', () => {
+    const ce = kindEngine();
+    ce.declare('Ov', {
+      signature: '((real) -> string) & ((T) -> T where T: integer)',
+      evaluate: (ops) => ops[0],
+    });
+    ce.declare('uc', 'umeasurement | complex');
+    // The value can be an integer, which the generic arm takes.
+    expect(ce.box(['Ov', 'uc']).type.toString()).toBe('integer | string');
+    // `provablyDisjoint()` asserts that its types have no type variable.
+    const assertion = jest.spyOn(console, 'assert');
+    try {
+      deriveApplicationType(ce, 'Ov', [
+        describeType(ce.type('umeasurement | nan').type),
+      ]);
+      expect(assertion.mock.calls.filter(([ok]) => !ok)).toEqual([]);
+    } finally {
+      assertion.mockRestore();
+    }
+  });
+
+  test('a `broadcastable<real>` parameter reads the cells of a list only', () => {
+    const ce = kindEngine();
+    ce.declare('Br', {
+      signature: '((broadcastable<real>) -> real) & ((string) -> boolean)',
+      evaluate: (ops) => ops[0],
+    });
+    const isValid = (type: string): boolean => {
+      const name = `s_${type.replace(/\W/g, '_')}`;
+      ce.declare(name, type);
+      return ce.box(['Br', name]).isValid;
+    };
+    expect(isValid('list<umeasurement | nan>')).toBe(true);
+    expect(isValid('tuple<umeasurement, real>')).toBe(false);
+    expect(isValid('set<umeasurement>')).toBe(false);
+  });
+
+  test('a literal `NaN` and a kind value at a bound, in both orders', () => {
+    const ce = kindEngine();
+    ce.declare('G', {
+      signature: '(T, T) -> T where T: complex',
+      nanBehavior: 'propagate',
+      evaluate: (ops) => ops[0],
+    });
+    expect(ce.box(['G', U, 'NaN']).isValid).toBe(true);
+    expect(ce.box(['G', 'NaN', U]).isValid).toBe(true);
+    expect(ce.box(['G', 'NaN', "'a'"]).isValid).toBe(false);
+  });
+
+  test('every operand that violates the bound of a type variable is checked', () => {
+    const ce = kindEngine();
+    ce.declare('G', {
+      signature: '(T, T) -> T where T: real',
+      evaluate: (ops) => ops[0],
+    });
+    ce.declare('un', 'umeasurement | nan');
+    ce.declare('v', 'value');
+    for (const x of [U, 'un'])
+      expect(errorOf(ce.box(['G', x, "'a'"]))).toBe(
+        'incompatible-type: expected real, got string'
+      );
+    expect(ce.box(['G', 'un', U]).isValid).toBe(true);
+    expect(ce.box(['G', 'un', 1]).isValid).toBe(true);
+    expect(ce.box(['G', 'v', 'un']).isValid).toBe(true);
   });
 });
 
@@ -521,9 +712,12 @@ describe('VALUE KINDS ADMISSION: a body typed from the declaration', () => {
       signature: '((residue) -> residue) & ((integer) -> integer)',
       evaluate: functionBody(xOverX),
     });
-    expect(ce.box(['g', ['ResidueClass', 2, 5]]).evaluate().toString()).toBe(
-      'ResidueClass(1, 5)'
-    );
+    expect(
+      ce
+        .box(['g', ['ResidueClass', 2, 5]])
+        .evaluate()
+        .toString()
+    ).toBe('ResidueClass(1, 5)');
     expect(ce.box(['g', 3]).evaluate().toString()).toBe('1');
   });
 

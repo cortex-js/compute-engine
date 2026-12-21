@@ -421,6 +421,104 @@ describe('THE TYPES', () => {
     expect(typeOf(['Abs', 'x'])).toBe('enclosure');
   });
 
+  // The exact type: a type without `nan` would not hold the value `NaN`.
+  test('an operand that may be `NaN` is admitted, and its image may be `NaN` (CE-3906)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('u', 'enclosure | nan');
+    for (const f of ['Sin', 'Abs', 'Gamma', 'Floor', 'Sign', 'Ln']) {
+      const call = engine.box([f, 'u']);
+      expect([f, call.isValid, call.type.toString()]).toEqual([
+        f,
+        true,
+        'enclosure | nan',
+      ]);
+    }
+    expect(engine.box(['Cos', ['Sin', ['Divide', 'u', 2]]]).isValid).toBe(true);
+    engine.assign('u', engine.box(E(1, 2)));
+    expect(engine.box(['Sin', 'u']).evaluate().toString()).toBe(
+      'Enclosure(sin(1), 1)'
+    );
+    engine.assign('u', engine.box('NaN'));
+    expect(engine.box(['Sin', 'u']).evaluate().toString()).toBe('NaN');
+  });
+
+  test('`Sin` of an enclosure divided by a number, beside a function that calls `enclosure` (CE-3906)', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `function point(a) { enclosure(a, a) }
+let tiny = N(enclosure(1 / 10^8))
+sin(tiny / 2)`
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe(
+      'Enclosure(4.9999999999999985e-9, 5.000000000000001e-9)'
+    );
+  });
+
+  test('a list with a cell that may be `NaN` keeps the enclosure in its type', () => {
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<enclosure | nan>');
+    engine.declare('C', 'indexed_collection<enclosure | nan>');
+    for (const call of [
+      ['Sin', 'L'],
+      ['Floor', 'L'],
+      ['Floor', 'C'],
+      ['Mod', 'L', 2],
+    ])
+      expect(engine.box(call as Json).type.toString()).toBe(
+        'list<enclosure | nan>'
+      );
+  });
+
+  // The handler reads numbers: it must not receive an enclosure at `real`.
+  test('an overload set does not call its handler with an enclosure at a `real` parameter (CE-3906)', () => {
+    const engine = new ComputeEngine();
+    const evaluate = jest.fn(() => engine.number(-7));
+    engine.declare('F', {
+      signature: '((real, real) -> real) & ((string) -> boolean)',
+      evaluate,
+    });
+    engine.declare('B', {
+      signature: '((broadcastable<real>) -> real) & ((string) -> boolean)',
+      evaluate,
+    });
+    engine.declare('r', 'real');
+    engine.declare('n', 'number');
+    engine.declare('v', 'value');
+    // The second operand has no value, and its type does not decide the arm.
+    for (const call of [
+      ['F', E(1, 2), 'n'],
+      ['F', E(1, 2), 'v'],
+      ['F', E(1, 2), ['Sqrt', 'r']],
+      ['B', ['List', E(1, 2), 'NaN']],
+    ]) {
+      const expr = engine.box(call as Json);
+      expect(expr.isValid).toBe(true);
+      expect(expr.evaluate().operator).toBe(call[0]);
+      expect(expr.N().operator).toBe(call[0]);
+    }
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  test('a value that an arm takes by its type goes to the handler', () => {
+    const engine = new ComputeEngine();
+    const evaluate = jest.fn(() => engine.True);
+    engine.declare('F', {
+      signature: '((real) -> string) & ((enclosure) -> boolean)',
+      evaluate,
+    });
+    engine.declare('u', 'enclosure | nan');
+    engine.assign('u', engine.box(E(1, 2)));
+    expect(engine.box(['F', 'u']).evaluate().toString()).toBe('"True"');
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  test('a parameter that is a type variable gives the call a type', () => {
+    expect(typeOf(['Conjugate', 'x'])).toBe('enclosure | nan');
+    expect(typeOf(['BaseForm', 'x'])).toBe('enclosure | nan');
+    expect(typeOf(['Remainder', 'x', 2])).toBe('enclosure | nan');
+  });
+
   test('the extrema: `enclosure`, or with the arms of an infinite operand', () => {
     expect(typeOf(['Max', 'x', 3])).toBe('enclosure');
     expect(typeOf(['Max', 'x', 'y'])).toBe('enclosure | nan | signed_infinity');

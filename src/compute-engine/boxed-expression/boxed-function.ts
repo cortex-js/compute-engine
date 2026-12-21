@@ -532,8 +532,7 @@ import {
 } from './kind-dispatch.js';
 import { isKindValue, kindOfValue } from './kind-compare.js';
 import {
-  applySiteOperands,
-  applySiteOperandsOfValues,
+  applySiteOperandsAtEvaluation,
   applySiteResultType,
 } from './apply-site.js';
 import {
@@ -12186,9 +12185,8 @@ export class BoxedFunction
   /**
    * The answer of the `apply` dispatch of the value kinds for this call
    * (`kindApply()`, `kind-dispatch.ts`), or `undefined` when this call is
-   * not an apply site, by the types of its operands
-   * (`applySiteOperands()`) or by their values
-   * (`applySiteOperandsOfValues()`), or the dispatch leaves the
+   * not an apply site, by the types of its operands or by their values
+   * (`applySiteOperandsAtEvaluation()`), or the dispatch leaves the
    * call to the handler with its own operands. `operands` are the evaluated
    * operands the handler would receive; `tail` the operands as evaluated
    * by the call, aligned with the operands as written when it has as many.
@@ -12201,10 +12199,7 @@ export class BoxedFunction
     tail: ReadonlyArray<Expression>,
     numericApproximation: boolean
   ): KindApplyAnswer | undefined {
-    let sites = applySiteOperands(this);
-    // An operand typed as a number whose value is a value of a kind (the
-    // quadrature of an integral is a measurement under `.N()`).
-    if (sites.length === 0) sites = applySiteOperandsOfValues(this, operands);
+    const sites = applySiteOperandsAtEvaluation(this, operands);
     if (sites.length === 0) return undefined;
     return kindApply(
       this.engine,

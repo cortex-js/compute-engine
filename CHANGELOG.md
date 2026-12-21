@@ -89,6 +89,18 @@
 
 ### Resolved Issues
 
+- **A function accepts an enclosure or a measurement that may be `NaN`**
+  (CE-3906). In a program that also defines
+  `function point(a) { enclosure(a, a) }`, `sin(enclosure(1, 2) / 2)` was
+  refused with "Expected `complex | quantity`, got `enclosure | nan`"; it now
+  gives `Enclosure(sin(1/2), sin(1))`. The same holds for the other numeric
+  functions (`cos`, `abs`, `gamma`, `floor`, …), as it did for a number that
+  may be `NaN`. The type of `Sin(x)` with `x` declared `enclosure | nan` is
+  `enclosure | nan`.
+
+- **`Conjugate`, `BaseForm` and `Remainder` of a symbol declared `enclosure`
+  have a type.** Reading the type threw `Maximum call stack size exceeded`.
+
 - **A protocol property read in a function body has its declared type**
   (CE-3890). With `protocol P { readonly primal: real }` and a type `node`
   that conforms to it in the same program, the static check of

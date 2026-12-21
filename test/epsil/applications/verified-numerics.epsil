@@ -572,11 +572,7 @@ checkEncloses(
 // digit is right. The form 2 sin²(x/2)/x² has no cancellation.
 let tiny = N(enclosure(1 / 10^8))
 let naive = (1 - cos(tiny)) / tiny^2
-// workaround (CE-3906): the natural `sin(tiny / 2)` is an incompatible-type
-// error (`enclosure | nan` is not `complex`) once the program defines a
-// function that calls `enclosure`; a variable holds the quotient.
-let half = tiny / 2
-let stable = 2 * sin(half)^2 / tiny^2
+let stable = 2 * sin(tiny / 2)^2 / tiny^2
 let cancelRef = 0.49999999999999999583333333333333334108
 checkEncloses("naive form contains the value", naive, cancelRef, 2)
 check("naive form is wide", isTrue(enclosureWidth(naive) > 1), true)

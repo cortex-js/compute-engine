@@ -5034,7 +5034,11 @@ export function checkOperandType(
 ): Expression {
   if (arg !== undefined && arg !== null) {
     const x = arg.canonical;
-    if (x.isValid && admitsThroughCarrier(ce, x.type.type, type)) return x;
+    if (
+      x.isValid &&
+      admitsThroughCarrier(ce, x.type.type, type, false, false, true)
+    )
+      return x;
   }
   return checkType(ce, arg, type);
 }
@@ -6316,7 +6320,10 @@ function isProvisionalCollectionOperand(op: Expression, param: Type): boolean {
  * - at any other parameter, a value of a kind declared with
  *   `admittedAs: 'real'` or `'number'` whose type, with each kind arm
  *   replaced by the narrowest carrier the parameter admits, is admitted by
- *   the parameter (the carrier rule, `admitsThroughCarrier()`).
+ *   the parameter (the carrier rule, `admitsThroughCarrier()`). A number
+ *   beside the kind value is admitted on overlap (`enclosure | nan` at
+ *   `complex`), except in the first pass of overload resolution, as at
+ *   `overlapAdmission()`.
  *
  * A user function (a function with a body) admits a kind value only by
  * type (decision B): neither rule applies to it.
@@ -6369,7 +6376,8 @@ function kindOperandAdmitted(
     t,
     param,
     isThreadableAt(threadable, idx),
-    stripMissing?.(idx) === true
+    stripMissing?.(idx) === true,
+    !internals?.trial || internals.overlapTrial === true
   );
 }
 
@@ -8114,6 +8122,24 @@ export function validateArguments(
       const idx = f.index ?? 0;
       if (idx >= result.length) continue;
       if (!result[idx].isValid) continue;
+      // The operand `j` is admitted at the violated bound by the `NaN` policy
+      // of the operator or through the carrier of its value kind (both are
+      // described below). Such an admission holds for one operand: a failure
+      // is waived only when every operand whose own type violates the bound is
+      // admitted. With `(T, T) -> T where T: real`, the string of
+      // `f(enclosure(1, 2), "a")` is refused.
+      const admittedAtBound = (j: number): boolean =>
+        ops[j] !== undefined &&
+        (nanPolicyAdmitsParam(ops[j], j, internals?.nanPolicyAt) ||
+          (!internals?.userFunction &&
+            admitsThroughCarrier(
+              ce,
+              ops[j].type.type,
+              f.expected,
+              isThreadableAt(threadable, j),
+              stripMissing?.(j) === true,
+              !internals?.trial || internals.overlapTrial === true
+            )));
       // Contract B NaN admission on the polytype route — the twin of the
       // per-position carve-in (`nanPolicyAdmitsParam`): a proven-`NaN`
       // operand at a `propagate` or `handle` slot is admitted although its
@@ -8127,11 +8153,23 @@ export function validateArguments(
       // (it demands no contravariant instantiation). Deferred like the
       // sibling admissions, so the final inference pass does not narrow a
       // `nan`-typed symbol to the bound.
+      //
+      // A value of a value kind declared with `admittedAs: 'real'` or
+      // `'number'` at a type variable whose declared bound admits its carrier
+      // (`(T) -> T where T: number` at `Conjugate`, `Chop`, `Remainder`,
+      // `BaseForm`): the carrier is checked against the bound, as at a
+      // ground parameter (`admitsThroughCarrier()`), and the call is typed
+      // by the rules of the kinds, not by `T`
+      // (`docs/plans/2026-10-26-value-kinds.md`, section 4.2 and A14 of
+      // section 13). A function with a body admits a kind value only by type
+      // (decision B).
       if (
         f.kind === 'bound' &&
-        nanPolicyAdmitsParam(ops[idx], idx, internals?.nanPolicyAt)
+        admittedAtBound(idx) &&
+        (f.violators ?? []).every((v) => admittedAtBound(v.index))
       ) {
         deferredIdx.add(idx);
+        for (const v of f.violators ?? []) deferredIdx.add(v.index);
         continue;
       }
       // A tuple, or a collection of tuples, whose type was inferred from a
@@ -8146,30 +8184,6 @@ export function validateArguments(
         holdsInferredType(ops[idx]) &&
         (isTupleOrTupleUnionShapedType(ops[idx].type.type) ||
           collectionCellsAreTuples(ops[idx].type.type))
-      ) {
-        deferredIdx.add(idx);
-        continue;
-      }
-      // A value of a value kind declared with `admittedAs: 'real'` or
-      // `'number'` at a type variable whose declared bound admits its carrier
-      // (`(T) -> T where T: number` at `Conjugate`, `Chop`, `Remainder`,
-      // `BaseForm`): the carrier is checked against the bound, as at a
-      // ground parameter (`admitsThroughCarrier()`), and the call is typed
-      // by the rules of the kinds, not by `T`
-      // (`docs/plans/2026-10-26-value-kinds.md`, section 4.2 and A14 of
-      // section 13). A function with a body admits a kind value only by type
-      // (decision B).
-      if (
-        f.kind === 'bound' &&
-        !internals?.userFunction &&
-        ops[idx] !== undefined &&
-        admitsThroughCarrier(
-          ce,
-          ops[idx].type.type,
-          f.expected,
-          isThreadableAt(threadable, idx),
-          stripMissing?.(idx) === true
-        )
       ) {
         deferredIdx.add(idx);
         continue;
@@ -8202,6 +8216,7 @@ export function validateArguments(
           const op = ops[j];
           if (op === undefined || j >= result.length || !result[j].isValid)
             return true;
+          if (admittedAtBound(j)) return false;
           if (
             paramArms(type).some(
               (a) => isCollectionKindArm(a) && !typesOverlap(a, f.expected)

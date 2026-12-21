@@ -436,8 +436,12 @@ refused; `string | measurement` at `real` is refused because its `string`
 arm is (the rule `admitsResidueClassOperand()` in
 `boxed-expression/validate.ts:201` applies today to `string | residue`); and
 `list<measurement>` at `list<real>` passes through the element rule (and
-then dispatches, 4.4). An operand admitted this way, and not through group
-1 or 2, is what makes an operator an `apply` site (4.3).
+then dispatches, 4.4). A number beside the kind value is admitted on overlap,
+as a plain number is: `enclosure | nan` at the `complex` of `Sin` is admitted
+as `real | nan` is, and `Sin(x)` is then typed `enclosure | nan`. The first
+pass of overload resolution does not use this rule. An operand admitted this
+way, and not through group 1 or 2, is what makes an operator an `apply` site
+(4.3).
 
 Admission is not subtyping. `isSubtype('measurement', 'real')` is `false`;
 inference does not read a measurement as a real, `measurement | real` is a

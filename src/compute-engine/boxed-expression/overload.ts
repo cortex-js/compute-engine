@@ -522,14 +522,17 @@ function prefilterAdmits(
   // A value of a value kind declared with `admittedAs: 'real'` or
   // `'number'` is admitted where its carrier is (`admitsThroughCarrier()`,
   // `kind-admission.ts`): `(real) -> real` takes `UserMeasurement(2, 0.1)`.
-  // The trial decides for a function with a body, which refuses it.
+  // The trial decides for a function with a body, which refuses it. A number
+  // beside the kind value refutes no arm (`enclosure | nan` at `real`): the
+  // trial decides, strictly in the first pass and on overlap in the second.
   if (
     admitsThroughCarrier(
       ce,
       op.type.type,
       param,
       isThreadableAt(policies?.threadable, index),
-      policies?.stripMissing?.(index) === true
+      policies?.stripMissing?.(index) === true,
+      true
     )
   )
     return true;
