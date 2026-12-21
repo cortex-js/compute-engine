@@ -41,6 +41,11 @@ when it compiles. A difference that this list does not name is a defect.
   the compiled code can give `NaN`, `0`, `±Infinity`, `undefined` or
   `null`, can throw, or can decline. With `q` holding `Missing`, `Sqrt(q)`
   can give `0` on `javascript` where the interpreter gives `Missing`.
+  In default JavaScript a final `If` can select `RuntimeError("code")`
+  as one arm. That arm throws a JavaScript `Error` with the given
+  message. The conditional or the direct call that contains it must
+  return its result to the host. A caller that could use the error
+  as a value still declines. A written `Error` remains invalid.
 - **Everything computed from an absent value, except at a discharge.** An
   absent value is specified at three kinds of places only. Its producers: a
   read past the end (`At`, `First`, `Last`), a cell of an element-wise

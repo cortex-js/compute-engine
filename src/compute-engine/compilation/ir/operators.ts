@@ -1000,6 +1000,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // string input, which throws on another value, and the text operators.
   // A row that throws where the interpreter gives an error value (a count
   // out of range, an empty pad or target) may fail.
+  row(undefined,      1,          [[[S], I, 'terminal.error']], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[S], S, 'text.in']],         { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[S], I, 'text.length']],     list),
   row(undefined,      1,          [[[S], S, 'text.upper.read']], { ...list, effect: 'may-fail' }),

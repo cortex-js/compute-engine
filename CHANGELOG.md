@@ -17,6 +17,11 @@
 
 ### Behavior Changes
 
+- Default JavaScript compilation accepts a final `if` whose failure
+  arm returns `RuntimeError` with a literal string. Selecting that
+  arm throws with the given message. A caller that needs the error
+  as a value still declines.
+
 - Default JavaScript compilation now accepts the Householder QR and
   least squares examples with a matrix input of run-time size. Two
   range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent

@@ -9709,6 +9709,7 @@ function lowerOnce(
     return result;
   };
 
+  let failure: Fn | undefined;
   const conditional = (
     node: Expression,
     clauses: [Expression, Expression][],
@@ -9733,10 +9734,34 @@ function lowerOnce(
     // integers or reals (the other arms give the element type,
     // `If(n < 1, [], Range(1, n))`): the empty list of that lane, which
     // `branch()` joins with the other arms as lists of two lengths.
-    const arm = (x: Expression): V | undefined => {
+    const arm = (x: Expression, selected = false): V | undefined => {
+      if (
+        want &&
+        javascript &&
+        (options.mode ?? 'strict') === 'strict' &&
+        node.operator === 'If'
+      ) {
+        const err =
+          isFunction(x, 'Block') && x.nops === 1 && isLibrary(x) ? x.op1 : x;
+        if (
+          isFunction(err, 'RuntimeError') &&
+          isLibrary(err) &&
+          err.isValid &&
+          err.type.type === 'never' &&
+          err.nops === 1 &&
+          isString(err.op1)
+        ) {
+          // The failing arm never returns. Use the integer lane for
+          // the join and check that no operation reads it below.
+          failure = err;
+          return apply(err, ofOp('terminal.error'), [
+            b.constant(err.op1.string, 'string'),
+          ]);
+        }
+      }
       // A concrete outer list type takes precedence over the default
       // integer lane inferred for a conditional of empty arms.
-      if (expected !== undefined) return lowered(x);
+      if (selected || expected !== undefined) return lowered(x);
       const lane = want ? emptyListLane(x, node.type.type) : undefined;
       return lane === undefined ? lowered(x) : emptyList(x as Fn, lane);
     };
@@ -9890,7 +9915,7 @@ function lowerOnce(
       (interval || (options.fold !== false && scalarArms)
         ? b.constants.get(cond)
         : undefined);
-    if (decided === true) return lowered(then);
+    if (decided === true) return arm(then, true);
     if (
       decided === false &&
       (rest.length > 0 || otherwise !== undefined || first !== undefined)
@@ -12828,6 +12853,40 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
+    if (failure) {
+      // RuntimeError produces an inspectable value in Epsil. A throw
+      // agrees only at the result boundary. Check before any pass
+      // can erase an unused result or inline a call.
+      const site = failure;
+      const nested = new Set<string>();
+      const failing = new Set<string>();
+      const entry = entryOf(p);
+      for (const g of p.functions) {
+        const visit = (r: Region, tail: boolean): void => {
+          for (const i of r.body) {
+            const last = tail && i === r.body.at(-1) && r.yields.length === 1;
+            const returns = (outs: V[]) =>
+              last && outs.length === 1 && outs[0] === r.yields[0];
+            if (i.k === 'op' && i.op === 'terminal.error') {
+              if (!last || i.out !== r.yields[0])
+                decline(site, 'a runtime error inside another computation');
+              failing.add(g.name);
+            }
+            if (i.k === 'call' && (g !== entry || !returns(i.outs)))
+              nested.add(i.fn);
+            for (const sub of regionsOf(i))
+              visit(sub, i.k === 'if' && returns(i.outs));
+          }
+        };
+        visit(g.body, true);
+      }
+      for (const name of failing)
+        if (nested.has(name))
+          decline(
+            site,
+            'a call that can return a runtime error inside another computation'
+          );
+    }
     const closed = entryOf(p).body.params.length === 0 && !hosts.length;
     // Numeric inputs cannot introduce a host variant, even as a field.
     const numericInputs = entryOf(p).body.params.every(

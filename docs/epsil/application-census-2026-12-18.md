@@ -2790,3 +2790,57 @@ The selected graph has 232 leaves and the all-call graph 228. Of 192
 diagnostic suffixes, 34 span programs. The cumulative change since
 `fc425286f` is 30 fewer declines, 18 from this series, and 14 additional
 typed compilations.
+
+## Returning a runtime error, December 21
+
+Default JavaScript can throw for a literal `RuntimeError` selected by
+a final `If`. The interpreter constructs a value that the caller could
+inspect. Before any inlining or removal of unused results, the compiler
+checks that the error can only reach the host as the whole result.
+A condition decided by the type of an input uses the same rule for
+either arm. An error in a list or inside another computation still
+declines. This leaves two callers of `inverseMod` outside the rule.
+
+On `4c92f44e0` with the preceding changes, enabling this rule reduced
+closed declines from 354 to 353 and raised typed compilations from 154
+to 155. All 62 original `inverseMod` calls (58 distinct) agreed with
+the interpreter in both forms, with folding off and on, no fallback
+and no free symbols. Across the 26 original programs the 791 selections,
+680 matching application pins, logs and call edges stayed the same.
+Only the `channel` invocation count varied (1,857 and 1,869). Automatic
+and interpreted runs each passed 1,595 checks. All 26 default whole
+programs still declined.
+
+| Of 735 application calls | At this step |
+| --- | ---: |
+| Closed declines | 353 |
+| Ordinary matches | 304 |
+| Uncompared, including the two separately checked vector factories | 71 |
+| Throws | 4 |
+| Differences | 3 |
+
+The exceptions and differences are unchanged. Since `fc425286f` there
+are 31 fewer declines, 19 from this series and 12 from concurrent
+changes. Typed compilations rose by 15. Selected dependencies have
+158 edges, 120 callers, 97 callees and 233 leaves. Across invocations
+there are 183 edges, 124 callers, 109 callees and 229 leaves. Of 193
+diagnostic suffixes, 33 span programs.
+
+### Remaining joint opportunities
+
+- Seven leaves in graph algorithms and data structures return mutable
+  objects. In a discarded experiment each of `minHeap`, `disjointSets`,
+  `binaryHeap`, `heapify`, `deque`, `segmentTree` and `lruCache` produced
+  distinct objects on two runs. The type names and stored field values
+  matched on sample inputs. Returning a live engine reference would
+  change the host contract. None is counted.
+- No first diagnostic names a list of declared records. The constructor
+  `reaction` still takes lists of species whose nested atom dictionaries
+  have different keys. A computed dictionary of lists in `dominoRows`
+  and a growing dictionary in `lzwEncode` also need more than a fixed
+  set of fields.
+- Three boxed character leaves still carry pairs, build records or pass
+  an element to a callback. Four function-value leaves need a mutable
+  capture, another callback or a wider argument contract. The remaining
+  three effectful comprehensions span three programs. Allocating fresh
+  numeric rows does not settle their evaluation order.

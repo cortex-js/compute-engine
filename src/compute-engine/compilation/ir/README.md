@@ -4409,6 +4409,15 @@ when the host reuses the same inputs object.
 
 ## Effects
 
+Default JavaScript lowers a literal string `RuntimeError` in an
+`If` arm to `terminal.error`. Its result type is `never` in Epsil.
+The IR uses the integer lane for the join because the operation
+always throws. It is `may-fail`, so it stays inside the branch.
+Before optimization, lowering checks that only final conditionals
+forward this value and that every call of a function that can return
+it is itself a final result of the entry. A loop, a second helper
+or any computation that could read the error prevents this lowering.
+
 A call of a function of the host (a definition with an `evaluate` function that
 is not of the library, `isHostDefinition()` of `lower.ts`) is the effectful
 operation `call.host<k>` (`hostCall()`), whose row and spelling
