@@ -2376,3 +2376,61 @@ of declared records. Both closed `simpleGraph` examples agreed on the
 vertex count, direction and all 78 and 15 ordered unit edges with
 folding off and on and no fallback. The typed input `pairs: list`
 still lacks an element type.
+
+## Inverting a fixed codebook, December 20
+
+Of the six calls stopped at `DictionaryFrom` with unknown elements,
+`huffmanDecode` has both sets of keys at compile time. The input maps
+decimal byte labels to bit strings. Default JavaScript now lowers
+`{codes[s]: numberFrom(s) for s in keys(codes)}` once per known key.
+The labels are exact safe integers, so the lookup of a partial code
+can distinguish a missing entry from a decoded byte. The compiler
+declines an unknown output key, a filter or an effectful comprehension.
+A list of dictionaries has no keys of its own. Both the comprehension
+and the existing loop over keys now require a scalar dictionary.
+
+The selected closed call decoded 149 bits to the 43 UTF-8 bytes of
+“the rain in spain stays mainly in the plain”. For each of the five
+original samples, including one and ten copies of “a”, we passed the
+interpreter's encoded pair to the original decoder. The interpreter
+and compiled code matched the input bytes exactly at defaults, with
+constant folding off and with passes off, without fallback or free
+symbols. Only the selected call counts. The typed codebook parameter
+`dictionary<string>` does not settle the keys. No typed gain.
+
+### Paired census
+
+Both runs used the 26 paths from `2f2c40193` at `ec494a0bc`, Node
+26.13.0 and default precision. Three children ran under the box lock
+without timing or warmup. Starting loads on 18 cores were
+7.90/11.26/12.58 and 5.91/9.27/11.54. All 791 selections matched on
+ordinal, argument hash, signature and both sets of direct callees.
+Only chemistry's `channel` varied in call count (1,901 to 1,897).
+Excluding 56 check helpers left 735 calls, 680 matching historical
+pins. Logs matched and both execution modes passed all 1,595 checks
+on both sides. The same three differences and four throws remained.
+All 26 whole sources declined at the CLI.
+
+| 735 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 385 | 384 |
+| Ordinary matches | 274 | 275 |
+| Uncompared by harness (live) | 69 (51) | 69 (51) |
+| Typed compilations before replay | 140 | 140 |
+| Selected edges / callers / callees / leaves | 176 / 133 / 111 / 252 | 176 / 133 / 111 / 251 |
+| All edges / callers / callees / leaves | 201 / 136 / 123 / 249 | 201 / 136 / 123 / 248 |
+| Diagnostic suffixes / shared | 205 / 35 | 205 / 35 |
+
+Five calls in five programs still reach the same dictionary refusal,
+three of them leaves. The two callers with declining dependencies
+are `readItems` and `parseArgs`. The latter spreads a map of slots
+with unlike values, including a list for repeated positional arguments.
+A fixed inverse table does not settle these layouts. Four leaves in
+three programs now share the restriction on a possibly absent string
+read (`mazeMoves`, `winner`, `bwt` and `literal`).
+
+The three boxed character and six function-value leaves are unchanged.
+There are four list locals across three programs and no first refusal
+for a list of declared records. Both closed `simpleGraph` examples
+again matched all 78 and 15 ordered unit edges with folding off and on
+and no fallback. The typed `pairs: list` still lacks an element type.

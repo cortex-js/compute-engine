@@ -2084,6 +2084,17 @@ function lowerOnce(
           return b.constant(verdict, 'boolean');
         }
       }
+      // A decimal key can supply an integer in the inverse dictionary.
+      // NumberFrom also accepts fractions, so require an exact numeral.
+      if (javascript && r.head === 'NumberFrom' && given.length === 1) {
+        const s = b.constants.get(given[0]);
+        if (
+          typeof s === 'string' &&
+          /^[0-9]+$/.test(s) &&
+          Number.isSafeInteger(Number(s))
+        )
+          return b.constant(Number(s), 'integer');
+      }
       // Two booleans, two lists or two tuples of real numbers, and two
       // colours, have one equality (`equality()`); `NotEqual` is its
       // negation.
@@ -11722,7 +11733,7 @@ function lowerOnce(
         isLibrary(keys)
       ) {
         const t = type(value(keys.ops[0])!);
-        if (t.lane === 'record' && t.head === 'Dictionary') {
+        if (isRecord(t) && t.head === 'Dictionary') {
           const names = t.names ?? [];
           // A carried local that holds a list whose elements are known when
           // the code is emitted (`Binding.known`, CE-1925): a loop cannot
@@ -12049,6 +12060,50 @@ function lowerOnce(
     return v;
   };
 
+  /** The pairs of an unfiltered dictionary comprehension over known
+   *  keys. Bind each key as a constant, as for a loop over Keys(d).
+   *  The source and body must be safe to evaluate eagerly. */
+  const dictionaryPairs = (l: Expression): V[] | undefined => {
+    if (
+      !javascript ||
+      !isFunction(l, 'Comprehension') ||
+      l.nops !== 2 ||
+      !isLibrary(l)
+    )
+      return undefined;
+    const [pair, clause] = l.ops;
+    if (
+      !isFunction(pair, 'Tuple') ||
+      pair.nops !== 2 ||
+      !isFunction(clause, 'Element') ||
+      clause.nops !== 2 ||
+      !isSymbol(clause.op1)
+    )
+      return undefined;
+    const keys = clause.op2;
+    if (
+      !isFunction(keys, 'Keys') ||
+      keys.nops !== 1 ||
+      !isLibrary(keys) ||
+      !cx.canReuseValue(keys) ||
+      !cx.canReuseValue(pair)
+    )
+      return undefined;
+    const index = clause.op1.symbol;
+    const t = type(value(keys.op1)!);
+    if (!isRecord(t) || t.head !== 'Dictionary') return undefined;
+    const before = b.changes();
+    const pairs = (t.names ?? []).map((key) =>
+      withFrame(true, (frame) => {
+        frame.names.set(index, { v: b.constant(key, 'string'), role: 'index' });
+        return value(pair)!;
+      })
+    );
+    if (b.changes() !== before)
+      decline(l, 'a `Comprehension` with an effect');
+    return pairs;
+  };
+
   /** `DictionaryFrom(L)` of a list whose elements are known when the code
    *  is emitted (`knownElements`, CE-1925), each a pair `(k, v)` whose key
    *  is a string known then: the dictionary record of these keys
@@ -12062,13 +12117,13 @@ function lowerOnce(
         '`DictionaryFrom` other than of a list of pairs (JavaScript only)'
       );
     const l = e.ops[0];
-    // A `List` literal, or a local that holds such a list: another operand
-    // (the `Join` of a spread `{...f, k -> v}`) is not lowered.
+    // A literal list, a local holding one, or a comprehension over keys.
+    // A spread such as `{...f, k -> v}` still gives an unsupported `Join`.
     const listed =
       isFunction(l, 'List') ||
       (isSymbol(l) && lookup(l.symbol)?.binding.known === true);
     const pairs = !listed
-      ? undefined
+      ? dictionaryPairs(l)
       : isEmptyList(l)
         ? []
         : knownElements.get(value(l)!);

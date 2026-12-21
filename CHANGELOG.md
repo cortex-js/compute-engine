@@ -44,6 +44,12 @@
   once.** In the default mode, `(n, j) := readCount(cs, j, 1)` calls the helper
   once with the old position and assigns both results.
 
+- **JavaScript can invert a fixed Huffman codebook.** A dictionary
+  comprehension over `keys(codes)` compiles in the default mode when
+  the source and output keys are known at compile time. Decimal digit
+  strings in the safe integer range can supply integer symbols through
+  `numberFrom`.
+
 ### Performance
 
 - **Compiled JavaScript makes one list for a comprehension with a condition, and
@@ -53,6 +59,9 @@
   itself before its loop. Both hold in the default mode and in `mode: 'bigint'`.
 
 ### Resolved Issues
+
+- **JavaScript declines `for k in keys(xs)` when `xs` holds a list of
+  dictionaries.** The loop used to visit the fields of the element type.
 
 - **`epsil format` and `epsil fix` accept a program that reads `#line`,
   `#column`, `#date` or `#time`.** A program with `#line` below lines that the

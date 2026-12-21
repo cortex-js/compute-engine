@@ -6614,6 +6614,17 @@ a later `DictionaryFrom` or `[...pairs, x]` of it declines. A key that is not
 a string known then, an element that is not a pair, and every other target
 decline.
 
+Default JavaScript also accepts an unfiltered comprehension of pairs
+over the keys of one dictionary, as in
+`{codes[s]: numberFrom(s) for s in keys(codes)}`. The compiler must
+know the source keys and each resulting string key. It binds each
+source key in dictionary order and checks that evaluating the source
+and body eagerly is safe. The same last-pair rule applies. For
+`NumberFrom` without a base, a constant string of ASCII decimal digits
+whose value is a safe integer gives an integer. A run-time string
+can still denote a fraction. The comprehension does not permit
+arbitrary dictionary inputs, filters or adding keys in a loop.
+
 ### GPU `At`
 
 On GLSL, `At` keeps the engine's 1-based indexing. With a run-time index the

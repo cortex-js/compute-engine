@@ -6170,6 +6170,16 @@ a tuple, the discharges of `absent()`.
   at run time joins the arms as `branch()` joins any value: arms of two lengths
   decline, and the joined value is not known when the code is emitted, so a
   later `DictionaryFrom` or `[...pairs, x]` of it declines.
+  In default JavaScript, `dictionaryPairs()` also lowers a single
+  unfiltered comprehension of pairs over `Keys(d)` for a dictionary
+  record. Both this path and a loop over keys require a scalar dictionary.
+  Each key becomes a string constant in its own frame. The
+  source and pair must pass `canReuseValue()` and lowering the pairs
+  must add no effects. The existing pair checks then require known
+  string keys. In `apply()`, one-argument `NumberFrom` of constant ASCII
+  digits in the safe integer range gives an integer constant. This
+  keeps a reverse codebook on the integer lane for `IsMissing` and
+  for appending decoded symbols to a list of integers.
 - **Declared record types** (CE-1914). A record type that `type Fig = record{…}`
   declares, with its constructor function `function Fig(…) { {…} }`
   (`declaredRecord()` of `lower-context.ts`; the literal is on the definition,
