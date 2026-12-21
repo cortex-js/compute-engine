@@ -277,7 +277,22 @@ export function matchLowering(
         t.kind === 'list' &&
         t.dimensions?.length === 2 &&
         t.elements === 'number');
-    if (!list && !dictionary && !isUntyped(t) && !numericUnion && !matrix)
+    // A broadcast such as sin(pi * xs) can leave the element type
+    // at number. Only its lowered operand can settle the numeric lane.
+    const vector =
+      javascript &&
+      typeof t === 'object' &&
+      t.kind === 'list' &&
+      t.elements === 'number' &&
+      t.dimensions === undefined;
+    if (
+      !list &&
+      !dictionary &&
+      !isUntyped(t) &&
+      !numericUnion &&
+      !matrix &&
+      !vector
+    )
       decline(
         e,
         `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
@@ -290,19 +305,23 @@ export function matchLowering(
     if (cx.bigint) decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
+    if (vector && (vt.shape.length !== 1 || cx.tuples.has(v)))
+      decline(e, '`N` of a list without a proven vector');
     if (matrix && (vt.shape.length !== 2 || cx.tuples.has(v)))
       decline(e, '`N` of a matrix without a proven rank-two list');
     // The IR must settle both shape and numeric lane.
     // A mixed record or an opaque field cannot supply that proof.
     if (
-      (numericUnion || matrix) &&
+      (numericUnion || matrix || vector) &&
       (vt.opaque !== undefined || vt.mayMiss || !isSubLane(vt.lane, 'real'))
     )
       decline(
         e,
         matrix
           ? '`N` of a matrix without proven real elements'
-          : '`N` of a union without a proven real number or array of reals'
+          : vector
+            ? '`N` of a list without proven real elements'
+            : '`N` of a union without a proven real number or array of reals'
       );
     // A value whose `N` is the value itself: a scalar string, boolean,
     // `Nothing` or number, a list or a tuple of numbers of any depth (a

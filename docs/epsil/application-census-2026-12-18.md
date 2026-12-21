@@ -2633,3 +2633,69 @@ the selected invocation. All 1,595 checks passed twice on each side.
 The same three differences, four throws and 69 uncompared calls
 remain. Both `simpleGraph` cases matched. No default whole program
 compiled.
+
+## Numeric approximation of a flat list, December 20
+
+The finite-difference grid gives `sin(pi * x)` the type `list<number>`.
+When lowering proves a flat, present list of real or integer elements,
+JavaScript can use that value for `N`. A complex broadcast still declines.
+The original five `ftcsError` calls (four distinct inputs) and both
+`observedOrder` calls in the PDE program matched closed and typed, with
+no free symbols, fallback disabled and folding off and on. The unrelated
+ODE solver function of the same name still differs. The quantum sampler
+now reaches an unresolved list argument in a mapped call.
+
+The box-locked comparison added only this proof to the pair comprehension
+candidate at `e61804932`. The original 26 programs gave 791 selections,
+735 application calls and 680 historical pins. Ordinals, hashes,
+signatures, both sets of edges and application logs matched. Only the
+chemistry `channel` count varied. Each side passed 1,595 automatic and
+1,595 interpreted checks. All 26 default whole programs still declined.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 361 | 359 |
+| Ordinary matches | 298 | 300 |
+| Typed compilations | 148 | 150 |
+| Selected edges / callers / callees / leaves | 162 / 124 / 100 / 237 | 161 / 123 / 99 / 236 |
+| All edges / callers / callees / leaves | 187 / 128 / 112 / 233 | 186 / 127 / 111 / 232 |
+| Diagnostic suffixes / shared | 191 / 35 | 191 / 34 |
+
+Since `fc425286f` closed declines fell by 25 from 384. The seven
+comparisons here account for 13 of those calls and all ten additional
+typed compilations. Concurrent changes account for twelve. The evidence
+covers 464 closed and 393 typed invocations per folding setting across
+the new cases. Both `simpleGraph` calls still match all 78 and 15 ordered
+unit edges. Its bare list parameter does not prove a pair layout.
+
+Unchanged are 69 uncompared calls (51 live), four throws and the three
+differences in `floorKey`, `subPoint` and ODE `observedOrder`. These
+totals measure calls. They do not include opt-in whole-program results.
+
+### Remaining joint opportunities
+
+- Six function-value leaves in five programs still lead by program count.
+  Compiling a scaler after the interpreter creates it does not compile
+  its factory. Returning it would require a host calling convention for
+  the captured values. Other examples include a mutable counter, a
+  callback in a record and a captured rule.
+- Five effectful comprehensions in four programs depend on when the
+  interpreter enumerates each element. For example `lcs` builds mutable
+  rows. Eagerly evaluating all such sources would change allocation or
+  store order. Symbolic construction and `ReplaceAll` each span four
+  programs and require expression semantics.
+- Three boxed character leaves remain in `eliminate`, `rleEncode` and
+  `argMaxBy`. Erasing a character to text would lose its identity in a
+  returned field. No first refusal names a list of declared records.
+  The three local list declarations include the cluster list in
+  `upgma`, whose height widens and whose rows are rebuilt after merges.
+  Five dictionary constructions still need unknown keys, including
+  three leaves. A fixed inverse table cannot represent a growing table.
+- A compile-only probe past regex splitting reached unproved text reads
+  in the circuit parser and `StringMatch` in the block parser. Formatting
+  the count in Monkey's `callBuiltin` still left a constructor match on
+  a possibly absent value.
+- An isolated trial accepting a scalar for a tagged `any` field matched
+  `secant`. For `golden`, the interpreter gave 2.249999999976744 and the
+  trial gave 2.250000020007639. That exceeds the census tolerance.
+  The trial was discarded and neither result is counted.
