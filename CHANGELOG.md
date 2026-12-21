@@ -89,6 +89,15 @@
 
 ### Resolved Issues
 
+- **A list of free symbols is accepted at a parameter declared
+  `list<symbol>`** (CE-3926). With `function dims(xs: list<symbol>)`,
+  `dims([r, theta])` gives 2; before, the static check reported "Expected
+  `list<symbol>`, got `vector<2>`". A list of another length than a
+  `vector<symbol^2>` parameter, or with an element that is not a symbol, is
+  still refused. A symbol that the program uses in arithmetic first (`r^2`)
+  is typed `number` and is still refused at `symbol` and in a list at
+  `list<symbol>` (CE-3985).
+
 - **An endpoint of a numeric enclosure compares with an exact number by its
   value** (CE-3904). Above machine precision, a machine float is compared by
   its binary value at the working precision, not by its shortest digits. The

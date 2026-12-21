@@ -174,6 +174,7 @@ import {
   isMappedNumberFreeName,
   resolvedValueDefinition,
 } from './type-guards.js';
+import { isFreeSymbol } from './canonical-utils.js';
 import { narrowStringLiteralToCharacter } from './boxed-character.js';
 import { smallCount } from './collection-count.js';
 import {
@@ -3668,6 +3669,62 @@ export function listElementsAdmitted(op: Expression, param: Type): boolean {
       op.ops.some((el) => acceptsAbsentOrNaNValueAt(el, element)) &&
       !op.ops.some((el) => listElementRefused(el, element)) &&
       typesOverlap(shapeOf(listType), shapeOf(arm))
+    );
+  });
+}
+
+/**
+ * Whether `op` is a `List` of rank 1 with a free symbol of type `unknown` as
+ * an element, that an arm of the parameter type `param` can hold when each
+ * such symbol is read as a symbol: the element type of the arm overlaps
+ * `symbol` (`list<symbol>`, `list<expression>`). The type of the list reads
+ * a free symbol as a number cell (`classifyCellD()`,
+ * `library/collections.ts`), but the symbol itself stays `unknown`, and a
+ * symbol of type `unknown` alone is admitted at `symbol`
+ * (`overlapAdmission()`). So `[r, theta]` was typed `vector<2>`, which does
+ * not overlap `list<symbol>`, and was refused there, while `r` alone was
+ * admitted. A free symbol with no value evaluates to itself, so the body
+ * receives symbols. An arm whose element type a symbol cannot have
+ * (`list<string>`, `list<boolean>`) does not admit the list: the body would
+ * run on values of the wrong type.
+ *
+ * Each other element must have a type that overlaps the element type of the
+ * arm, and the arm must not refuse it (`listElementRefused()`). The length of
+ * the list must overlap the shape of the arm: `[r, theta]` is refused at
+ * `vector<symbol^3>`. A list with a list element is left to its type.
+ */
+export function freeSymbolCellsAdmitted(op: Expression, param: Type): boolean {
+  if (!isFunction(op, 'List') || op.nops === 0) return false;
+  // `listElementRefused()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  const isFreeCell = (el: Expression) =>
+    isSymbol(el) && el.type.isUnknown && isFreeSymbol(el);
+  if (!op.ops.some(isFreeCell)) return false;
+  if (op.ops.some((el) => !el.isValid || isFunction(el, 'List'))) return false;
+  const shape: Type = {
+    kind: 'list',
+    elements: 'any',
+    dimensions: [op.nops],
+  };
+  return paramArms(param).some((arm) => {
+    if (
+      typeof arm === 'string' ||
+      (arm.kind !== 'list' &&
+        arm.kind !== 'collection' &&
+        arm.kind !== 'indexed_collection')
+    )
+      return false;
+    const element = collectionElementType(arm);
+    return (
+      element !== undefined &&
+      typesOverlap('symbol', element) &&
+      op.ops.every(
+        (el) =>
+          isFreeCell(el) ||
+          (typesOverlap(el.type.type, element) &&
+            !listElementRefused(el, element))
+      ) &&
+      typesOverlap(shape, shapeOf(arm))
     );
   });
 }
@@ -7361,9 +7418,11 @@ export function validateArguments(
       // first-pass TRIAL (arm viability keeps the strict reading — see the
       // scoping notes on `overlapAdmission`); active again in the
       // second-pass `overlapTrial`.
+      // A list of free symbols is admitted in the same way, with the same
+      // gate — see `freeSymbolCellsAdmitted`.
       if (
         (!internals?.trial || internals?.overlapTrial) &&
-        overlapAdmission(op, param)
+        (overlapAdmission(op, param) || freeSymbolCellsAdmitted(op, param))
       ) {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7680,11 +7739,11 @@ export function validateArguments(
         i += 1;
         continue;
       }
-      // R1 overlap admission — never in a first-pass trial (see the
-      // required-param gate).
+      // R1 overlap admission and the list of free symbols — never in a
+      // first-pass trial (see the required-param gate).
       if (
         (!internals?.trial || internals?.overlapTrial) &&
-        overlapAdmission(op, param)
+        (overlapAdmission(op, param) || freeSymbolCellsAdmitted(op, param))
       ) {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7962,11 +8021,12 @@ export function validateArguments(
           result.push(op);
           continue;
         }
-        // R1 overlap admission — never in a first-pass trial (see the
-        // required-param gate).
+        // R1 overlap admission and the list of free symbols — never in a
+        // first-pass trial (see the required-param gate).
         if (
           (!internals?.trial || internals?.overlapTrial) &&
-          overlapAdmission(op, varParam)
+          (overlapAdmission(op, varParam) ||
+            freeSymbolCellsAdmitted(op, varParam))
         ) {
           result.push(op);
           deferredIdx.add(result.length - 1);

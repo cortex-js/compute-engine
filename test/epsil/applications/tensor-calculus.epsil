@@ -401,9 +401,10 @@ check(
 // ---------------------------------------------------------------------------
 
 /// The partial derivatives of the metric: dg[i][j][k] = d_k g_ij.
-// workaround (CE-3926): the natural type of the coordinates is `list<symbol>`,
-// but a list of free symbols such as `[r, theta]` is refused at that type
-// ("Expected `list<symbol>`, got `vector<2>`"); the functions take `list`.
+// workaround (CE-3985): the natural type of the coordinates is `list<symbol>`,
+// but a coordinate that a metric uses in arithmetic (`r^2`) is typed `number`,
+// and a list of such symbols is refused at that type ("Expected
+// `list<symbol>`, got `vector<2>`"); the functions take `list`.
 function metricDerivatives(g: matrix, xs: list) -> list {
   let n = length(xs)
   // `evaluate(xs[k])`: the variable of `D` is a name, and `xs[k]` is not one.
