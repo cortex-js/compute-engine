@@ -1,0 +1,1015 @@
+// Discrete-event simulation
+//
+// A small event-scheduling kernel and the models of an operations-research
+// course built on it: an event list kept in a binary heap ordered by time,
+// with a stable order for events at the same time; a simulation clock,
+// `schedule`, and a main loop that takes the next event until the list is
+// empty or a time horizon is reached; single-server and multi-server queues
+// (D/D/1, a fixed list of customers at a checkout with several tills, M/M/1
+// and M/M/c); a machine-repair model with a crew of repairers; and an
+// inventory model with a reorder point. Each run collects the mean and the
+// longest wait, the time-weighted queue length, the utilization of the
+// servers and a histogram of the waits, and the results are compared with
+// queueing theory: the M/M/1 formulas, Erlang C for M/M/c, the birth-death
+// solution of the machine-repair model, and Little's law.
+//
+// Inspiration: the SimPy tutorials (the bank and the car-wash examples, the
+// machine shop), Law, "Simulation Modeling and Analysis" (the event list,
+// time-average statistics), and Gross and Harris, "Fundamentals of Queueing
+// Theory" (M/M/c, the finite-source model).
+//
+// Expected values come from `des_reference.py`, which runs the same models
+// with Python's `heapq` (the deterministic models, and the random models
+// driven by the Wichmann-Hill generator that both programs implement), from
+// scipy and mpmath (the formulas), and from exact identities. The library
+// generator (`random` inside `withRandomSeed`) cannot be replayed outside
+// the engine: its runs are checked for reproducibility and against theory
+// with a tolerance that a comment justifies.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Events and the event list
+// ---------------------------------------------------------------------------
+
+// One variant type for the events of every model below. A model ignores
+// the kinds it does not schedule.
+type Event = arrival(customer: integer)
+  | departure(till: integer)
+  | failure(machine: integer)
+  | repaired(machine: integer)
+  | demand(units: integer)
+  | delivery(units: integer)
+  | review
+  | stop
+
+/// The event list: a binary min-heap kept in three parallel arrays. The key
+/// of an entry is its time, then its sequence number, the count of the
+/// pushes before it, so two events at the same time leave in the order in
+/// which they were scheduled (first in, first out).
+type EventQueue = object{
+  times: array<real>,
+  seqs: array<integer>,
+  events: array<Event>,
+  n: integer,
+  pushed: integer
+}
+
+function eventQueue(capacity: integer) -> EventQueue {
+  EventQueue(
+    times: arrayFrom(repeat(0, capacity), "real"),
+    seqs: arrayFrom(repeat(0, capacity), "integer"),
+    events: arrayFrom(repeat(stop(), capacity), "Event"),
+    n: 0,
+    pushed: 0,
+  )
+}
+
+/// True when the entry at `i` leaves before the entry at `j`.
+function earlier(q: EventQueue, i: integer, j: integer) -> boolean {
+  q.times[i] < q.times[j]
+    or (q.times[i] == q.times[j] and q.seqs[i] < q.seqs[j])
+}
+
+function exchange(q: EventQueue, i: integer, j: integer) {
+  (q.times[i], q.times[j]) := (q.times[j], q.times[i])
+  (q.seqs[i], q.seqs[j]) := (q.seqs[j], q.seqs[i])
+  (q.events[i], q.events[j]) := (q.events[j], q.events[i])
+}
+
+/// A full list doubles its arrays: an array never grows, so the cells are
+/// copied into new arrays twice as long.
+function grow(q: EventQueue) {
+  let more = length(q.times)
+  q.times = arrayFrom([...listFrom(q.times), ...repeat(0, more)], "real")
+  q.seqs = arrayFrom([...listFrom(q.seqs), ...repeat(0, more)], "integer")
+  q.events =
+    arrayFrom([...listFrom(q.events), ...repeat(stop(), more)], "Event")
+}
+
+function push(q: EventQueue, t: real, ev: Event) {
+  if q.n == length(q.times) { grow(q) }
+  q.n = q.n + 1
+  q.pushed = q.pushed + 1
+  q.times[q.n] = t
+  q.seqs[q.n] = q.pushed
+  q.events[q.n] = ev
+  let j = q.n
+  while j > 1 and earlier(q, j, floor(j / 2)) {
+    exchange(q, j, floor(j / 2))
+    j = floor(j / 2)
+  }
+}
+
+/// What `pop` gives: the next event with its time, or `drained` when the
+/// list is empty.
+type Popped = due(t: real, ev: Event) | drained
+
+function siftDown(q: EventQueue) {
+  let j = 1
+  let moving = true
+  while moving {
+    let c = 2j
+    if c < q.n and earlier(q, c + 1, c) { c = c + 1 }
+    if c <= q.n and earlier(q, c, j) {
+      exchange(q, j, c)
+      j = c
+    } else {
+      moving = false
+    }
+  }
+}
+
+function pop(q: EventQueue) -> Popped {
+  if q.n == 0 {
+    drained()
+  } else {
+    let top = due(q.times[1], q.events[1])
+    exchange(q, 1, q.n)
+    q.n = q.n - 1
+    siftDown(q)
+    top
+  }
+}
+
+// A heap sort of event times: the pops come out in increasing time, and
+// the events at the same time in the order of their pushes. Expected: the
+// sort of (time, push number) pairs, written out by hand.
+let eq = eventQueue(2)
+let pushOrder = [(5, 1), (2, 2), (5, 3), (1, 4), (2, 5), (9, 6), (5, 7), (0, 8)]
+for (t, c) in pushOrder { push(eq, t, arrival(c)) }
+check("heap grows past its capacity", (eq.n, length(eq.times)), (8, 8))
+let popped = []
+while let due(t, arrival(c)) = pop(eq) { popped = [...popped, (t, c)] }
+check("heap pops by time, then FIFO", popped, [
+  (0, 8), (1, 4), (2, 2), (2, 5), (5, 1), (5, 3), (5, 7), (9, 6),
+])
+check("heap drained", (eq.n, pop(eq)), (0, drained()))
+
+// Ties at one time over many pushes: 40 events at only 4 distinct times
+// must leave each group in push order. Expected: Python's
+// `sorted(range(40), key=lambda k: (k % 4, k))`.
+let tq = eventQueue(4)
+for k in 0..39 { push(tq, k % 4, arrival(k)) }
+let tieOrder = []
+while let due(_, arrival(c)) = pop(tq) { tieOrder = [...tieOrder, c] }
+check("stable order of 40 ties", tieOrder, [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 2,
+  6, 10, 14, 18, 22, 26, 30, 34, 38, 3, 7, 11, 15, 19, 23, 27, 31, 35, 39,
+])
+
+// ---------------------------------------------------------------------------
+// 2. The simulation kernel
+// ---------------------------------------------------------------------------
+
+/// A simulation: the clock, the event list, a horizon after which no event
+/// is taken (`Infinity` for none) and a count of the events taken.
+type Sim = object{
+  now: real,
+  events: EventQueue,
+  horizon: number,
+  steps: integer
+}
+
+function simulation(horizon: number = Infinity) -> Sim {
+  Sim(now: 0, events: eventQueue(8), horizon: horizon, steps: 0)
+}
+
+/// Schedule `ev` at `delay` time units from now.
+function schedule(sim: Sim, delay: real, ev: Event) {
+  push(sim.events, sim.now + delay, ev)
+}
+
+/// The next event, with the clock moved to its time; `drained` when the
+/// list is empty or the next event is after the horizon. The event after
+/// the horizon stays in the list, and the clock stops at the horizon.
+function nextEvent(sim: Sim) -> Popped {
+  if sim.events.n == 0 {
+    drained()
+  } else if sim.events.times[1] > sim.horizon {
+    sim.now = sim.horizon
+    drained()
+  } else {
+    sim.steps = sim.steps + 1
+    sim.now = sim.events.times[1]
+    pop(sim.events)
+  }
+}
+
+// A trace of a toy model: a clock that ticks every 3 units, and a `stop`
+// at 9 that schedules nothing. The ticks stop at the horizon 12. At time 9
+// the `stop` leaves first: it was scheduled at time 0, the tick at time 6.
+// Expected: by hand.
+let toy = simulation(12)
+let trace = []
+schedule(toy, 9, stop())
+schedule(toy, 3, review())
+while let due(t, ev) = nextEvent(toy) {
+  match ev {
+    review() => {
+      trace = [...trace, (t, "tick")]
+      schedule(toy, 3, review())
+    }
+    stop() => { trace = [...trace, (t, "stop")] }
+    _ => nothing
+  }
+}
+check("kernel trace", trace, [
+  (3, "tick"), (6, "tick"), (9, "stop"), (9, "tick"), (12, "tick"),
+])
+check(
+  "kernel stops at the horizon",
+  (toy.now, toy.steps, toy.events.n),
+  (12, 5, 1),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Statistics collected during a run
+// ---------------------------------------------------------------------------
+
+/// A time-weighted level (the length of a queue, the number of busy
+/// servers): the area under the level is kept up to date at each change.
+type TimeWeighted = object{level: real, last: real, area: real, peak: real}
+
+function timeWeighted() -> TimeWeighted {
+  TimeWeighted(level: 0, last: 0, area: 0, peak: 0)
+}
+
+function setLevel(w: TimeWeighted, now: real, level: real) {
+  w.area = w.area + w.level * (now - w.last)
+  w.last = now
+  w.level = level
+  w.peak = max(w.peak, level)
+}
+
+/// The time average of the level from 0 to `now`.
+function timeAverage(w: TimeWeighted, now: real) -> real {
+  (w.area + w.level * (now - w.last)) / now
+}
+
+// A level 0 on [0, 2), 3 on [2, 5), 1 on [5, 10): the area is 9 + 5 = 14,
+// and the average over 10 units 1.4.
+let tw = timeWeighted()
+setLevel(tw, 2, 3)
+setLevel(tw, 5, 1)
+check("time-weighted average", (timeAverage(tw, 10), tw.peak), (7 / 5, 3))
+
+/// Counts of `xs` in bins of `width` from 0; the last bin also holds every
+/// value past it. This is the waiting-time histogram of a queueing report.
+function waitHistogram(
+  xs: list<real>,
+  width: real,
+  bins: integer,
+) -> list<integer> {
+  let counts = arrayFrom(repeat(0, bins), "integer")
+  for x in xs {
+    let b = min(floor(x / width) + 1, bins)
+    counts[b] += 1
+  }
+  listFrom(counts)
+}
+
+check("histogram by hand", waitHistogram([0, 0.5, 1, 2.5, 7, 0.2], 1, 3), [
+  3, 1, 2,
+])
+
+// ---------------------------------------------------------------------------
+// 4. A queue with c servers
+// ---------------------------------------------------------------------------
+
+type Till = object{busy: boolean, busyTime: real, served: integer}
+
+/// The state of a queueing model. Customer `i` arrives `inter[i]` after
+/// customer `i - 1` (the first one `inter[1]` after time 0) and needs
+/// `service[i]` at a till. A customer who finds a free till goes to the
+/// free till with the lowest number; the others wait in one line, first in,
+/// first out (a ring of customer numbers, `head` its first cell).
+type QueueModel = object{
+  sim: Sim,
+  inter: list<real>,
+  service: list<real>,
+  tills: list<Till>,
+  line: array<integer>,
+  head: integer,
+  waiting: integer,
+  arrived: array<real>,
+  waits: array<real>,
+  inLine: TimeWeighted,
+  inSystem: TimeWeighted
+}
+
+function queueModel(
+  c: integer,
+  inter: list<real>,
+  service: list<real>,
+) -> QueueModel {
+  let n = length(inter)
+  QueueModel(
+    sim: simulation(),
+    inter: inter,
+    service: service,
+    tills: [Till(busy: false, busyTime: 0, served: 0) for k in 1..c],
+    line: arrayFrom(repeat(0, n), "integer"),
+    head: 1,
+    waiting: 0,
+    arrived: arrayFrom(repeat(0, n), "real"),
+    waits: arrayFrom(repeat(0, n), "real"),
+    inLine: timeWeighted(),
+    inSystem: timeWeighted(),
+  )
+}
+
+function startService(m: QueueModel, k: integer, i: integer) {
+  let till = m.tills[k]
+  till.busy = true
+  till.busyTime = till.busyTime + m.service[i]
+  m.waits[i] = m.sim.now - m.arrived[i]
+  schedule(m.sim, m.service[i], departure(k))
+}
+
+/// The free till with the lowest number, or 0 when every till is busy.
+function freeTill(m: QueueModel) -> integer {
+  indexWhere(m.tills, (t) => not t.busy) ?? 0
+}
+
+function onArrival(m: QueueModel, i: integer) {
+  let now = m.sim.now
+  m.arrived[i] = now
+  setLevel(m.inSystem, now, m.inSystem.level + 1)
+  if i < length(m.inter) { schedule(m.sim, m.inter[i + 1], arrival(i + 1)) }
+  let k = freeTill(m)
+  if k == 0 {
+    m.line[(m.head + m.waiting - 1) % length(m.line) + 1] = i
+    m.waiting = m.waiting + 1
+    setLevel(m.inLine, now, m.waiting)
+  } else {
+    startService(m, k, i)
+  }
+}
+
+function onDeparture(m: QueueModel, k: integer) {
+  let now = m.sim.now
+  let till = m.tills[k]
+  till.served = till.served + 1
+  till.busy = false
+  setLevel(m.inSystem, now, m.inSystem.level - 1)
+  if m.waiting > 0 {
+    let next = m.line[m.head]
+    m.head = m.head % length(m.line) + 1
+    m.waiting = m.waiting - 1
+    setLevel(m.inLine, now, m.waiting)
+    startService(m, k, next)
+  }
+}
+
+/// The report of a run that ends when the last customer leaves.
+type alias QueueReport = record{
+  waits: list<real>,
+  meanWait: real,
+  longestWait: real,
+  meanLine: real,
+  meanInSystem: real,
+  utilization: real,
+  served: list<integer>,
+  end: real,
+  steps: integer
+}
+
+function runQueue(
+  c: integer,
+  inter: list<real>,
+  service: list<real>,
+) -> QueueReport {
+  let m = queueModel(c, inter, service)
+  schedule(m.sim, inter[1], arrival(1))
+  while let due(_, ev) = nextEvent(m.sim) {
+    match ev {
+      arrival(i) => onArrival(m, i)
+      departure(k) => onDeparture(m, k)
+      _ => nothing
+    }
+  }
+  let end = m.sim.now
+  let waits = listFrom(m.waits)
+  {
+    waits,
+    meanWait: mean(waits),
+    longestWait: max(waits),
+    meanLine: timeAverage(m.inLine, end),
+    meanInSystem: timeAverage(m.inSystem, end),
+    utilization: sum([t.busyTime for t in m.tills]) / (c * end),
+    served: [t.served for t in m.tills],
+    end,
+    steps: m.sim.steps,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Deterministic queues
+// ---------------------------------------------------------------------------
+
+// D/D/1 with an arrival every 4 and a service of 3: nobody waits, the
+// server is busy 3/4 of the time until the last departure. Expected: by
+// hand; 10 customers leave at 4k + 3, the last at 43, and the server works
+// 30 of the 43 units.
+let dd1 = runQueue(1, repeat(4, 10), repeat(3, 10))
+check("D/D/1 light: no waits", (dd1.longestWait, dd1.meanLine), (0, 0))
+check(
+  "D/D/1 light: end and utilization",
+  (dd1.end, dd1.utilization),
+  (43, 30 / 43),
+)
+check("D/D/1 light: 20 events", dd1.steps, 20)
+
+// D/D/1 overloaded: an arrival every 2 and a service of 3. Customer k
+// starts at 3(k - 1) + 2 and waits k - 1 (Lindley's recursion
+// W[k+1] = W[k] + 3 - 2). The server never idles after the first arrival.
+let ddOver = runQueue(1, repeat(2, 10), repeat(3, 10))
+check("D/D/1 overloaded: waits", ddOver.waits, [k - 1 for k in 1..10])
+check("D/D/1 overloaded: end", (ddOver.end, ddOver.utilization), (32, 30 / 32))
+// Expected from des_reference.py (dd_over): the area under the line length
+// is 45 = sum of the waits, over 32 units.
+check("D/D/1 overloaded: mean line", ddOver.meanLine, 45 / 32)
+check(
+  "D/D/1 overloaded: longest line",
+  (ddOver.longestWait, ddOver.waits[-1]),
+  (9, 9),
+)
+
+// A checkout morning, fixed list of 12 customers, with ties at the same
+// arrival time (customers 2 and 3, 5 to 7, 10 and 11). Expected: des_reference.py
+// (checkout1, checkout2), one till and two tills.
+let gaps = [0, 1, 0, 2, 1, 0, 0, 4, 1, 3, 0, 2]
+let needs = [2, 3, 1, 1, 2, 1, 3, 2, 1, 1, 4, 2]
+let one = runQueue(1, gaps, needs)
+check("checkout, 1 till: waits", one.waits, [
+  0, 1, 4, 3, 3, 5, 6, 5, 6, 4, 5, 7,
+])
+check(
+  "checkout, 1 till: end",
+  (one.end, one.longestWait, one.utilization),
+  (23, 7, 1),
+)
+check("checkout, 1 till: mean line", one.meanLine, 49 / 23)
+check("checkout, 1 till: mean in system", one.meanInSystem, 72 / 23)
+let two = runQueue(2, gaps, needs)
+check("checkout, 2 tills: waits", two.waits, [
+  0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+])
+check("checkout, 2 tills: served per till", two.served, [8, 4])
+check("checkout, 2 tills: end", (two.end, two.utilization), (16, 23 / 32))
+
+// Little's law holds exactly on a run that starts and ends empty: the area
+// under the number in the system is the sum of the times in the system,
+// and the area under the line length the sum of the waits.
+for (name, r, s) in [
+  ("1 till", one, needs),
+  ("2 tills", two, needs),
+  ("D/D/1", ddOver, repeat(3, 10)),
+] {
+  check("Little L = λW, {name}", r.meanInSystem * r.end, sum(r.waits) + sum(s))
+  check("Little Lq = λWq, {name}", r.meanLine * r.end, sum(r.waits))
+}
+
+check("histogram of the 1-till waits", waitHistogram(one.waits, 2, 4), [
+  2, 2, 5, 3,
+])
+// The library counts the same bins when the edges are given.
+check("binCounts agrees", binCounts(one.waits, [0, 2, 4, 6, 8]), [2, 2, 5, 3])
+
+// ---------------------------------------------------------------------------
+// 6. Queueing theory
+// ---------------------------------------------------------------------------
+
+/// M/M/1 with arrival rate λ and service rate μ, ρ = λ/μ < 1: the mean
+/// number in the system L = ρ/(1-ρ), in the line Lq = ρ²/(1-ρ), the mean
+/// time in the system W = 1/(μ-λ) and the mean wait Wq = ρ/(μ-λ).
+function mm1(lambda: real, mu: real) {
+  let rho = lambda / mu
+  {
+    rho,
+    L: rho / (1 - rho),
+    Lq: rho^2 / (1 - rho),
+    W: 1 / (mu - lambda),
+    Wq: rho / (mu - lambda),
+  }
+}
+
+/// Erlang C: the probability that an arrival waits in an M/M/c queue with
+/// offered load a = λ/μ < c.
+function erlangC(c: integer, a: real) -> real {
+  let top = a^c / c! * c / (c - a)
+  top / (sum([a^k / k! for k in 0..(c - 1)]) + top)
+}
+
+/// M/M/c: the probability of a wait, the mean wait Wq = C/(cμ - λ), the
+/// mean line Lq = λWq (Little), the utilization ρ = λ/(cμ).
+function mmc(c: integer, lambda: real, mu: real) {
+  let pw = erlangC(c, lambda / mu)
+  let wq = pw / (c * mu - lambda)
+  {pWait: pw, Wq: wq, Lq: lambda * wq, W: wq + 1 / mu, rho: lambda / (c * mu)}
+}
+
+let t1 = mm1(0.5, 1)
+check("M/M/1 rho 1/2", (t1.L, t1.Lq, t1.W, t1.Wq), (1, 1 / 2, 2, 1))
+let t08 = mm1(4, 5)
+check("M/M/1 rho 0.8", (t08.L, t08.Lq, t08.W, t08.Wq), (4, 16 / 5, 1, 4 / 5))
+// Little's law on the formulas: L = λW and Lq = λWq.
+check("M/M/1 Little", (t08.L - 4 * t08.W, t08.Lq - 4 * t08.Wq), (0, 0))
+
+// Erlang C. Expected: des_reference.py (erlang_c), mpmath at 30 digits.
+checkNear("Erlang C, c=2, a=1", erlangC(2, 1), 1 / 3)
+checkNear("Erlang C, c=3, a=2", erlangC(3, 2), 0.444444444444444444444)
+checkNear("Erlang C, c=5, a=4", erlangC(5, 4), 0.554112554112554112554)
+checkNear("Erlang C, c=10, a=8", erlangC(10, 8), 0.409180150796443532013)
+// With one server Erlang C is ρ, and M/M/c is M/M/1.
+check("Erlang C, c=1", erlangC(1, 3 / 4), 3 / 4)
+let t3 = mmc(3, 2, 1)
+checkNear("M/M/3 Wq", t3.Wq, 0.444444444444444444444)
+checkNear("M/M/3 Lq", t3.Lq, 0.888888888888888888889)
+checkNear("M/M/3 W", t3.W, 1.44444444444444444444)
+
+// ---------------------------------------------------------------------------
+// 7. Random queues with a portable generator
+// ---------------------------------------------------------------------------
+
+/// Wichmann and Hill's generator (Applied Statistics AS 183, 1982): three
+/// small congruential generators whose sum modulo 1 is the draw. Its state
+/// changes in place, and des_reference.py runs the same one, so a run here
+/// can be compared number for number with the Python run.
+type WichmannHill = object{
+  s1: integer,
+  s2: integer,
+  s3: integer,
+  draws: integer
+}
+
+function wichmannHill(seed: integer) -> WichmannHill {
+  WichmannHill(
+    s1: seed % 30268 + 1,
+    s2: (seed * 7) % 30306 + 1,
+    s3: (seed * 13) % 30322 + 1,
+    draws: 0,
+  )
+}
+
+function uniform(g: WichmannHill) -> real {
+  g.s1 = (171 * g.s1) % 30269
+  g.s2 = (172 * g.s2) % 30307
+  g.s3 = (170 * g.s3) % 30323
+  g.draws = g.draws + 1
+  N((g.s1 / 30269 + g.s2 / 30307 + g.s3 / 30323) % 1)
+}
+
+/// An exponential draw with the given rate, by inversion.
+function exponential(g: WichmannHill, rate: real) -> real {
+  -ln(1 - uniform(g)) / rate
+}
+
+// The first draws for seed 1. Expected: des_reference.py (wh_first).
+let wh = wichmannHill(1)
+let firstDraws = [uniform(wh) for k in 1..3]
+checkNear("Wichmann-Hill draw 1", firstDraws[1], 0.13518901698421534)
+checkNear("Wichmann-Hill draw 2", firstDraws[2], 0.08423568040600155)
+checkNear("Wichmann-Hill draw 3", firstDraws[3], 0.8704473919687347)
+check("Wichmann-Hill counts its draws", wh.draws, 3)
+
+// M/M/1 with λ = 0.5 and μ = 1, 150 customers. The interarrival times are
+// drawn first, then the service times, so the order of events does not
+// change the draws.
+let gq = wichmannHill(2024)
+let nq = 150
+let interMM1 = [exponential(gq, 0.5) for k in 1..nq]
+let serviceMM1 = [exponential(gq, 1) for k in 1..nq]
+let mm1run = runQueue(1, interMM1, serviceMM1)
+// Expected: des_reference.py (mm1_wh), the same model in Python.
+checkNear("M/M/1 WH: mean wait", mm1run.meanWait, 0.9445038691490455, 1e-9)
+checkNear("M/M/1 WH: longest wait", mm1run.longestWait, 6.582630369947026, 1e-9)
+checkNear("M/M/1 WH: mean line", mm1run.meanLine, 0.513072396485722, 1e-9)
+checkNear("M/M/1 WH: utilization", mm1run.utilization, 0.5574412127872354, 1e-9)
+checkNear("M/M/1 WH: end", mm1run.end, 276.1317532238346, 1e-9)
+check("M/M/1 WH: histogram", waitHistogram(mm1run.waits, 1, 6), [
+  102, 17, 13, 10, 4, 4,
+])
+
+// The same customers at two tills: an M/M/2.
+let mm2run = runQueue(2, interMM1, serviceMM1)
+checkNear("M/M/2 WH: mean wait", mm2run.meanWait, 0.08085041575355448, 1e-9)
+check("M/M/2 WH: served per till", mm2run.served, [108, 42])
+// Every customer waits less with a second till (the same draws).
+check(
+  "M/M/2 waits no longer",
+  all(zip(mm2run.waits, mm1run.waits), ((a, b)) => a <= b),
+  true,
+)
+checkNear(
+  "M/M/1 WH: Little",
+  mm1run.meanLine * mm1run.end,
+  sum(mm1run.waits),
+  1e-9,
+)
+
+// The M/M/2 run against Erlang C. With λ = 0.5, μ = 1 and two tills,
+// a = 1/2, C(2, 1/2) = 1/10 and Wq = C/(2μ - λ) = 1/15. Over 150
+// customers that start with an empty shop, des_spread.py (mm2_spread)
+// finds by 20 000 replications a mean of 0.0651 and a standard deviation
+// of 0.0424 for the mean wait: the tolerance is four standard deviations
+// plus the start-up bias.
+let t2 = mmc(2, 0.5, 1)
+check("Erlang C(2, 1/2)", (t2.pWait, t2.Wq), (1 / 10, 1 / 15))
+checkNear(
+  "M/M/2 WH mean wait near theory",
+  mm2run.meanWait,
+  t2.Wq,
+  4 * 0.0424 + 0.002,
+)
+
+// ---------------------------------------------------------------------------
+// 8. The library generator: a seed replays a run
+// ---------------------------------------------------------------------------
+
+/// `n` exponential draws of the library generator, in order.
+// workaround: a loop, not the comprehension `[… for k in 1..n]`, which is
+// lazy and would draw after the seed frame of `withRandomSeed` has ended
+// (reference/core.md, withRandomSeed).
+function exponentialDraws(rate: real, n: integer) random state -> list<real> {
+  let xs = arrayFrom(repeat(0, n), "real")
+  for k in 1..n { xs[k] = -ln(1 - random()) / rate }
+  listFrom(xs)
+}
+
+/// A queue with exponential interarrival and service times: the
+/// interarrival times are drawn first, then the service times.
+function poissonQueue(
+  c: integer,
+  lambda: real,
+  mu: real,
+  n: integer,
+) random state -> QueueReport {
+  runQueue(c, exponentialDraws(lambda, n), exponentialDraws(mu, n))
+}
+
+let nl = 250
+let libRun = withRandomSeed(7, poissonQueue(1, 0.5, 1, nl))
+// The same seed gives the same run, draw for draw. The second run is
+// timed: the time depends on the machine, so the checks read only the
+// value, and that the time is a positive number of microseconds.
+let (micros, replay) = timing(withRandomSeed(7, poissonQueue(1, 0.5, 1, nl)))
+check("same seed, same waits", replay.waits, libRun.waits)
+check("same seed, same end", (replay.end, replay.steps), (libRun.end, 2 * nl))
+check("timing gives a duration", isTrue(micros > 0), true)
+check(
+  "another seed, other draws",
+  isTrue(
+    withRandomSeed(8, exponentialDraws(1, 5))
+      == withRandomSeed(7, exponentialDraws(1, 5))
+  ),
+  false,
+)
+// Draws outside any seed frame are live: two of them differ (with
+// probability 1 - 2^-53 or so).
+check("live draws differ", isTrue(random() == random()), false)
+
+// Against theory, M/M/1 with ρ = 1/2: utilization ρ, probability of a wait
+// ρ, mean wait Wq = 1. A run of 250 customers that starts empty is short;
+// des_spread.py (mm1_spread) simulates 20 000 replications of exactly
+// this estimator with numpy and finds:
+//   utilization:    mean 0.5002, standard deviation 0.0445
+//   share waiting:  mean 0.4960, standard deviation 0.0541
+//   mean wait:      mean 0.9848, standard deviation 0.3327
+// Each tolerance is four standard deviations plus the start-up bias.
+checkNear(
+  "M/M/1 library: utilization",
+  libRun.utilization,
+  0.5,
+  4 * 0.0445 + 0.001,
+)
+let shareWaiting = length(filter(libRun.waits, (w) => w > 0)) / nl
+checkNear("M/M/1 library: share waiting", shareWaiting, 0.5, 4 * 0.0541 + 0.004)
+checkNear("M/M/1 library: mean wait", libRun.meanWait, 1, 4 * 0.3327 + 0.016)
+// Little's law is exact on the run itself (it starts and ends empty).
+checkNear(
+  "M/M/1 library: Little",
+  libRun.meanLine * libRun.end,
+  sum(libRun.waits),
+  1e-9,
+)
+
+// ---------------------------------------------------------------------------
+// 9. Machine repair: a finite population with a repair crew
+// ---------------------------------------------------------------------------
+
+/// A shop of `machines` machines and `crew` repairers. A machine runs for
+/// an exponential time with rate `failRate`, then waits for a repairer
+/// (first come, first served) and is repaired in an exponential time with
+/// rate `repairRate`. The draws come from a Wichmann-Hill generator in the
+/// order in which the events need them.
+type Shop = object{
+  sim: Sim,
+  gen: WichmannHill,
+  failRate: real,
+  repairRate: real,
+  crew: integer,
+  repairing: integer,
+  queue: list<integer>,
+  down: TimeWeighted,
+  busyCrew: TimeWeighted,
+  allUp: TimeWeighted,
+  failures: integer
+}
+
+function shop(
+  machines: integer,
+  crew: integer,
+  failRate: real,
+  repairRate: real,
+  seed: integer,
+  horizon: real,
+) -> Shop {
+  let s = Shop(
+    sim: simulation(horizon),
+    gen: wichmannHill(seed),
+    failRate: failRate,
+    repairRate: repairRate,
+    crew: crew,
+    repairing: 0,
+    queue: [],
+    down: timeWeighted(),
+    busyCrew: timeWeighted(),
+    allUp: timeWeighted(),
+    failures: 0,
+  )
+  setLevel(s.allUp, 0, 1)
+  for m in 1..machines {
+    schedule(s.sim, exponential(s.gen, failRate), failure(m))
+  }
+  s
+}
+
+function startRepair(s: Shop, m: integer) {
+  schedule(s.sim, exponential(s.gen, s.repairRate), repaired(m))
+}
+
+function onFailure(s: Shop, m: integer) {
+  let now = s.sim.now
+  s.failures = s.failures + 1
+  setLevel(s.down, now, s.down.level + 1)
+  setLevel(s.allUp, now, 0)
+  if s.repairing < s.crew {
+    s.repairing = s.repairing + 1
+    setLevel(s.busyCrew, now, s.repairing)
+    startRepair(s, m)
+  } else {
+    s.queue = [...s.queue, m]
+  }
+}
+
+function onRepaired(s: Shop, m: integer) {
+  let now = s.sim.now
+  setLevel(s.down, now, s.down.level - 1)
+  if s.down.level == 0 { setLevel(s.allUp, now, 1) }
+  schedule(s.sim, exponential(s.gen, s.failRate), failure(m))
+  match s.queue {
+    [next, ...others] => {
+      // workaround: `...others` binds the rest as a sequence, not a list
+      // (control-flow.md, `while let`: `xs = [t]`), so `s.queue = others`
+      // is `incompatible-type` when the rest is empty; `[others]` is a list.
+      s.queue = [others]
+      startRepair(s, next)
+    }
+    [] => {
+      s.repairing = s.repairing - 1
+      setLevel(s.busyCrew, now, s.repairing)
+    }
+  }
+}
+
+function runShop(s: Shop) {
+  while let due(_, ev) = nextEvent(s.sim) {
+    match ev {
+      failure(m) => onFailure(s, m)
+      repaired(m) => onRepaired(s, m)
+      _ => nothing
+    }
+  }
+  let t = s.sim.now
+  {
+    meanDown: timeAverage(s.down, t),
+    crewUse: timeAverage(s.busyCrew, t) / s.crew,
+    allUp: timeAverage(s.allUp, t),
+    failures: s.failures,
+    end: t,
+  }
+}
+
+/// The long-run distribution of the number of machines down: a
+/// birth-death chain with birth rate (machines - k) failRate and death
+/// rate min(k, crew) repairRate in state k.
+function repairChain(
+  machines: integer,
+  crew: integer,
+  failRate,
+  repairRate,
+) -> list<number> {
+  let w = [1]
+  for k in 1..machines {
+    w =
+      [...w, w[k] * (machines - k + 1) * failRate / (min(k, crew) * repairRate)]
+  }
+  w / sum(w)
+}
+
+// Four machines, a crew of two, a mean run of 10 and a mean repair of 3.
+// The exact chain, with rational rates. Expected: des_reference.py
+// (repair_chain), fractions.
+let chain = repairChain(4, 2, 1 / 10, 1 / 3)
+check("repair chain", chain, [10000, 12000, 5400, 1620, 243] / 29263)
+let chainDown = sum([(k - 1) * chain[k] for k in 1..5])
+check("repair chain: mean down", chainDown, 28632 / 29263)
+let chainCrew = sum([min(k - 1, 2) * chain[k] for k in 1..5]) / 2
+check("repair chain: crew use", chainCrew, 13263 / 29263)
+
+// One shop over 400 time units. Expected: des_reference.py (shop_wh),
+// the same model with the same generator.
+let floor4 = runShop(shop(4, 2, 1 / 10, 1 / 3, 99, 400))
+check("shop: failures and end", (floor4.failures, floor4.end), (110, 400))
+checkNear("shop: mean down", floor4.meanDown, 1.053475505788339)
+checkNear("shop: crew use", floor4.crewUse, 0.4729905815050836)
+checkNear("shop: all up", floor4.allUp, 0.33417829616395367)
+// Against the chain: des_spread.py (shop_spread) simulates the chain 5000
+// times over 400 units from the state with every machine up. The mean
+// number down has a mean of 0.9720 and a standard deviation of 0.1065, the
+// share of time with every machine up a mean of 0.3454 and a standard
+// deviation of 0.0468. Each tolerance is four standard deviations plus the
+// start-up bias.
+checkNear(
+  "shop vs chain: mean down",
+  floor4.meanDown,
+  chainDown,
+  4 * 0.1065 + 0.007,
+)
+checkNear("shop vs chain: all up", floor4.allUp, chain[1], 4 * 0.0468 + 0.004)
+
+// ---------------------------------------------------------------------------
+// 10. Inventory with a reorder point
+// ---------------------------------------------------------------------------
+
+/// The ordering rule of a store: order up to `upTo` when the stock on hand
+/// and on order falls to `s` or below (continuous review), or every `every`
+/// days whatever the stock (periodic review).
+type Policy = reorderPoint(s: integer, upTo: integer)
+  | periodic(every: real, upTo: integer)
+
+/// One item in a store. A demand comes each day; a demand that the stock
+/// on hand cannot meet is lost, in part or in whole. An order arrives
+/// `lead` days after it is placed.
+type Store = object{
+  sim: Sim,
+  policy: Policy,
+  lead: real,
+  demands: list<integer>,
+  day: integer,
+  onHand: integer,
+  onOrder: integer,
+  sold: integer,
+  lost: integer,
+  orders: integer,
+  stock: TimeWeighted
+}
+
+function store(
+  policy: Policy,
+  lead: real,
+  initial: integer,
+  demands: list<integer>,
+) -> Store {
+  let st = Store(
+    sim: simulation(length(demands)),
+    policy: policy,
+    lead: lead,
+    demands: demands,
+    day: 0,
+    onHand: initial,
+    onOrder: 0,
+    sold: 0,
+    lost: 0,
+    orders: 0,
+    stock: timeWeighted(),
+  )
+  setLevel(st.stock, 0, initial)
+  match policy {
+    periodic(every, _) => schedule(st.sim, every, review())
+    _ => nothing
+  }
+  schedule(st.sim, 1, demand(demands[1]))
+  st
+}
+
+function placeOrder(st: Store, units: integer) {
+  st.onOrder = st.onOrder + units
+  st.orders = st.orders + 1
+  schedule(st.sim, st.lead, delivery(units))
+}
+
+function onDemand(st: Store, units: integer) {
+  st.day = st.day + 1
+  let sold = min(units, st.onHand)
+  st.sold = st.sold + sold
+  st.lost = st.lost + units - sold
+  st.onHand = st.onHand - sold
+  setLevel(st.stock, st.sim.now, st.onHand)
+  if st.day < length(st.demands) {
+    schedule(st.sim, 1, demand(st.demands[st.day + 1]))
+  }
+  if let reorderPoint(s, upTo) = st.policy {
+    let position = st.onHand + st.onOrder
+    if position <= s { placeOrder(st, upTo - position) }
+  }
+}
+
+function onDelivery(st: Store, units: integer) {
+  st.onHand = st.onHand + units
+  st.onOrder = st.onOrder - units
+  setLevel(st.stock, st.sim.now, st.onHand)
+}
+
+function onReview(st: Store) {
+  if let periodic(every, upTo) = st.policy {
+    let position = st.onHand + st.onOrder
+    if position < upTo { placeOrder(st, upTo - position) }
+    schedule(st.sim, every, review())
+  }
+}
+
+/// Run the store to the end of its last day. The cost of the run: 1 per
+/// unit and day in stock, 25 per order, 4 per lost unit.
+function runStore(st: Store) {
+  while let due(_, ev) = nextEvent(st.sim) {
+    match ev {
+      demand(units) => onDemand(st, units)
+      delivery(units) => onDelivery(st, units)
+      review() => onReview(st)
+      _ => nothing
+    }
+  }
+  let days = st.sim.now
+  let meanStock = timeAverage(st.stock, days)
+  {
+    meanStock,
+    sold: st.sold,
+    lost: st.lost,
+    fillRate: st.sold / (st.sold + st.lost),
+    orders: st.orders,
+    pending: st.onOrder,
+    cost: meanStock * days + 25 * st.orders + 4 * st.lost,
+  }
+}
+
+// Thirty days of demand.
+let month = [
+  3, 5, 2, 0, 4, 6, 1, 3, 2, 5, 4, 0, 3, 7, 2, 1, 4, 3, 5, 2, 6, 0, 3, 4, 2, 5,
+  1, 3, 4, 2,
+]
+check("a month of demand", sum(month), 92)
+
+// Continuous review, (s, S) = (5, 15), a lead time of 2 days, 10 units at
+// the start. A delivery due on the day of a demand was scheduled first,
+// so it comes first. Expected: des_reference.py (store_sS).
+let sS = runStore(store(reorderPoint(5, 15), 2, 10, month))
+check("(s, S): sold, lost, orders", (sS.sold, sS.lost, sS.orders), (90, 2, 8))
+check("(s, S): mean stock", sS.meanStock, 35 / 6)
+check("(s, S): fill rate", sS.fillRate, 45 / 46)
+check("(s, S): cost", sS.cost, 383)
+check("(s, S): an order is still due", sS.pending, 10)
+check("(s, S): sold + lost = demand", sS.sold + sS.lost, sum(month))
+
+// Periodic review every 7 days, up to 20. The review on day 7 was
+// scheduled at time 0, before the demand of day 7. Expected:
+// des_reference.py (store_RS).
+let rS = runStore(store(periodic(7, 20), 2, 10, month))
+check("(R, S): sold, lost, orders", (rS.sold, rS.lost, rS.orders), (66, 26, 4))
+check("(R, S): mean stock", rS.meanStock, 157 / 30)
+check("(R, S): cost", rS.cost, 361)
+check("(R, S): nothing on order at the end", rS.pending, 0)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "86 passed, 0 failed"

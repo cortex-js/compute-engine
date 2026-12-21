@@ -103,7 +103,14 @@ export function formatEpsil(
   const parseLatex =
     options?.parseLatex ??
     ((latex: string): MathJsonExpression => ({ str: latex }));
-  const parseOptions = { parseLatex, typeNames: options?.typeNames };
+  // The two parses are compared (`sameProgram`): a `#line` that the
+  // formatting moves, or a `#time` read one second later, is the same pragma
+  // in both.
+  const parseOptions = {
+    parseLatex,
+    typeNames: options?.typeNames,
+    pragmasAsWritten: true,
+  };
 
   let ast: MathJsonExpression;
   let diagnostics: ParsingDiagnostic[];
@@ -2493,6 +2500,9 @@ function sameProgram(
   if (b === null || typeof b !== 'object' || Array.isArray(b)) return false;
   const ra = a as Record<string, unknown>;
   const rb = b as Record<string, unknown>;
+  // The value of a position or clock pragma (the parser option
+  // `pragmasAsWritten`) depends on the line and on the time of the parse.
+  if ('pragma' in ra || 'pragma' in rb) return ra.pragma === rb.pragma;
   const keys = (r: Record<string, unknown>): string[] =>
     Object.keys(r).filter((k) => k !== 'sourceOffsets' && k !== 'sourceUrl');
   const ka = keys(ra);

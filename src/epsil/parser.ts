@@ -522,6 +522,13 @@ export class Parser {
    * `#filename`/`#date`/`#time`) are always available. */
   private readonly allowHostPragmas: boolean;
 
+  /** The value of a pragma that depends on where or when the source is
+   * parsed (`#line`, `#column`, `#date`, `#time`) carries the name of the
+   * pragma in the key `pragma`. The formatter compares the program before
+   * and after: with the key, a line that moves, or a second that passes
+   * between the two parses, is not a difference between them. */
+  private readonly pragmasAsWritten: boolean;
+
   /** Whether a name is a function of a library of the engine, so that a math
    * style definition `name(x) := …` would replace it for every later
    * computation on the engine (`parseMathFunctionDef()`). The caller that
@@ -857,6 +864,7 @@ export class Parser {
       offset?: number;
       parseLatex?: (latex: string) => MathJsonExpression;
       allowHostPragmas?: boolean;
+      pragmasAsWritten?: boolean;
       typeNames?: readonly string[];
       protocolNames?: readonly string[];
       sumVariants?: Readonly<Record<string, string>>;
@@ -888,6 +896,7 @@ export class Parser {
     this.endsInput = !this.isSpan || (options?.endsInput ?? false);
     this.parseLatex = options?.parseLatex;
     this.allowHostPragmas = options?.allowHostPragmas ?? false;
+    this.pragmasAsWritten = options?.pragmasAsWritten ?? false;
     this.deadline = options?.deadline;
     this.isLibraryFunction = options?.isLibraryFunction;
     this.functionNameScopes = [new Set(options?.functionNames)];
@@ -10966,28 +10975,47 @@ export class Parser {
     // expressions.
     const values: (string | MathJsonExpression)[] = [];
     let previous: string | undefined;
+    // With `pragmasAsWritten`, a string that holds the value of a pragma
+    // (`"at {#time}"`) carries the key `pragma`: the same text with the name
+    // of the pragma where its value is (`at #time`).
+    let written = '';
+    let hasPragma = false;
+    const flush = (): void => {
+      if (previous === undefined) return;
+      values.push(
+        hasPragma
+          ? ({ str: previous, pragma: written } as MathJsonExpression)
+          : previous
+      );
+      previous = undefined;
+      written = '';
+      hasPragma = false;
+    };
 
     for (const part of parts) {
       if (typeof part === 'string') {
         previous = (previous ?? '') + part;
+        written += part;
         continue;
       }
       const expr = this.parseInterpolation(part);
       if (expr === null) continue;
       if (isStringObject(expr)) {
         previous = (previous ?? '') + expr.str;
+        const name = (expr as { pragma?: unknown }).pragma;
+        if (typeof name === 'string') hasPragma = true;
+        written += typeof name === 'string' ? name : expr.str;
       } else {
-        if (previous !== undefined) {
-          values.push(previous);
-          previous = undefined;
-        }
+        flush();
         values.push(expr);
       }
     }
-    if (previous !== undefined) values.push(previous);
+    flush();
 
     if (values.length === 1 && typeof values[0] === 'string')
       return this.wrap({ str: values[0] }, token.start, token.end);
+    if (values.length === 1 && isStringObject(values[0] as MathJsonExpression))
+      return this.wrap(values[0], token.start, token.end);
 
     const parts2: MathJsonExpression[] = values.map((x) =>
       typeof x === 'string' ? { str: x } : x
@@ -11008,6 +11036,7 @@ export class Parser {
       offset: this.baseOffset + span.start,
       parseLatex: this.parseLatex,
       allowHostPragmas: this.allowHostPragmas,
+      pragmasAsWritten: this.pragmasAsWritten,
       deadline: this.deadline,
       isLibraryFunction: this.isLibraryFunction,
       span: true,
@@ -11060,6 +11089,7 @@ export class Parser {
       offset: this.baseOffset + token.start,
       parseLatex: this.parseLatex,
       allowHostPragmas: this.allowHostPragmas,
+      pragmasAsWritten: this.pragmasAsWritten,
       deadline: this.deadline,
       isLibraryFunction: this.isLibraryFunction,
       nestingDepth: this.expressionNesting,
@@ -12174,11 +12204,22 @@ export class Parser {
       name === '#date' ||
       name === '#time'
     ) {
-      return this.wrap(
-        this.evalSymbolPragma(name, token.end),
-        token.start,
-        token.end
-      );
+      let value = this.evalSymbolPragma(name, token.end);
+      if (
+        this.pragmasAsWritten &&
+        (name === '#line' ||
+          name === '#column' ||
+          name === '#date' ||
+          name === '#time')
+      ) {
+        value = (typeof value === 'number'
+          ? { num: value.toString(), pragma: name }
+          : {
+              ...(value as object),
+              pragma: name,
+            }) as unknown as MathJsonExpression;
+      }
+      return this.wrap(value, token.start, token.end);
     }
 
     // Function pragmas: an argument clause `( … )`.
@@ -12866,7 +12907,8 @@ function nodeOffsets(expr: MathJsonExpression): [number, number] | undefined {
 }
 
 /** If `expr` is a bare number literal (`{num}`), return it with `negative`/
- * positive sign folded in; otherwise `null` (the caller wraps in `Negate`). */
+ * positive sign folded in; otherwise `null` (the caller wraps in `Negate`).
+ * The value of a pragma keeps its key `pragma`. */
 function foldSignedNumber(
   expr: MathJsonExpression,
   negative: boolean
@@ -12874,7 +12916,13 @@ function foldSignedNumber(
   if (typeof expr !== 'object' || expr === null || Array.isArray(expr))
     return null;
   if (!('num' in expr)) return null;
-  return { num: applySign((expr as { num: string }).num, negative) };
+  const num = applySign((expr as { num: string }).num, negative);
+  // The parser option `pragmasAsWritten`.
+  if ('pragma' in expr)
+    return { num, pragma: (expr as { pragma?: unknown }).pragma } as {
+      num: string;
+    };
+  return { num };
 }
 
 /** Apply a leading sign to a MathJSON `num` payload string. Preserves full

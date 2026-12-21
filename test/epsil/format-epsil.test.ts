@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { parseFormatArguments, CliUsageError } from '../../src/cli/arguments';
 import { main, type CliIo } from '../../src/cli/main';
 import { formatEpsil } from '../../src/epsil';
+import { parseEpsil } from '../../src/epsil/parse-epsil';
 
 /** The formatted text of `source`; fails the test when it is not formatted. */
 function format(source: string, margin?: number): string {
@@ -1262,6 +1263,105 @@ describe('formatEpsil: a type written on several lines', () => {
     const union =
       'type u = list<integer | string | boolean | real | complex | tuple<real, real, real, real>>\n';
     expect(format(union)).toBe(union);
+  });
+});
+
+describe('formatEpsil: a pragma whose value depends on the place or the time', () => {
+  test('`#line` and `#column` after a line that the formatting joins', () => {
+    expect(format('let a = [1,\n2]\nlet l = #line\nlet c =   #column\n')).toBe(
+      'let a = [1, 2]\nlet l = #line\nlet c = #column\n'
+    );
+  });
+
+  test('`#time` read at two different times', () => {
+    // Each read of the seconds gives another value, as when a second passes
+    // between the two parses of the formatter.
+    let seconds = 0;
+    const spy = jest
+      .spyOn(Date.prototype, 'getSeconds')
+      .mockImplementation(() => seconds++ % 60);
+    try {
+      const source = 'let t =  #time\n"{#time} {#line}"\n';
+      expect(parseEpsil(source)[0]).not.toEqual(parseEpsil(source)[0]);
+      expect(format(source)).toBe('let t = #time\n"{#time} {#line}"\n');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('the value of a pragma carries its name, also under a sign', () => {
+    const marked = (source: string): string =>
+      JSON.stringify(
+        parseEpsil(source, undefined, { pragmasAsWritten: true })[0]
+      );
+    expect(marked('\n#line')).toContain('"num":"2","pragma":"#line"');
+    expect(marked('\n-#line')).toContain('"num":"-2","pragma":"#line"');
+    expect(marked('#column')).toContain('"pragma":"#column"');
+    expect(marked('#date')).toMatch(/"str":"\d{4}-\d\d-\d\d","pragma":"#date"/);
+    expect(marked('#time')).toMatch(/"str":"\d\d:\d\d:\d\d","pragma":"#time"/);
+    expect(marked('f(x = -#line) = x')).toContain('"pragma":"#line"');
+    // A string that holds the value of a pragma names it in its place.
+    expect(marked('"{#time}"')).toContain('"pragma":"#time"');
+    expect(marked('"at {#time} on {#date}, {1 + 1}"')).toContain(
+      '"pragma":"at #time on #date, "'
+    );
+    expect(marked('"line {#line}"')).toContain('"pragma":"#line"');
+    // Without the option, the pragma is its value alone.
+    expect(JSON.stringify(parseEpsil('#line')[0])).not.toContain('pragma');
+  });
+
+  test('the parser reads the same program with and without the key', () => {
+    const strip = (x: unknown): unknown => {
+      if (Array.isArray(x)) return x.map(strip);
+      if (x === null || typeof x !== 'object') return x;
+      return Object.fromEntries(
+        Object.entries(x as Record<string, unknown>)
+          .filter(([k]) => k !== 'pragma')
+          .map(([k, v]) => [k, strip(v)])
+      );
+    };
+    for (const source of [
+      'function stamp(d = #date, n = #line) { d }',
+      '#line(2)',
+      'let y = 2 #line',
+      '#line²x',
+      '√#column x',
+      '"{#date}, line {#line}"',
+      'function f(s = "on {#date}") { s }',
+      'let k = {"{#date}": 1, "{1 + 1}": 2}',
+      '[1, 2, 3][#line]',
+      '-#line',
+      'let d = {#date: 1, "1970-01-01": 2}',
+    ]) {
+      const [plain, diagnostics] = parseEpsil(source);
+      const [marked, diagnostics2] = parseEpsil(source, undefined, {
+        pragmasAsWritten: true,
+      });
+      expect([source, strip(marked)]).toEqual([source, plain]);
+      expect([source, diagnostics2]).toEqual([source, diagnostics]);
+    }
+  });
+
+  test('a pragma where the parser needs a literal', () => {
+    for (const source of [
+      'function stamp(t = #time, n = -#line) { t }\n',
+      'let d = {#date: 1, "1970-01-01": 2}\n',
+    ])
+      expect(format(source)).toBe(source);
+  });
+
+  test('a pragma is not a literal, nor another pragma', () => {
+    // The formatter never writes one for the other. The comparison of two
+    // programs must still tell them apart.
+    const result = formatEpsil('let l = #line\n');
+    expect(result.ok).toBe(true);
+    const tree = (source: string): unknown =>
+      parseEpsil(source, undefined, { pragmasAsWritten: true })[0];
+    expect(tree('#line')).not.toEqual(tree('1'));
+    expect(tree('#line')).not.toEqual(tree('#column'));
+    expect(tree('-#line')).not.toEqual(tree('-1'));
+    expect(tree('"at {#time}"')).not.toEqual(tree('"on {#time}"'));
+    expect(tree('"at {#time}"')).not.toEqual(tree('"at {#date}"'));
   });
 });
 

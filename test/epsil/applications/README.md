@@ -35,8 +35,9 @@ results of the first run are in
 
 One program:
 `npx tsx src/cli/epsil.ts --time-limit 0 test/epsil/applications/<name>.epsil`
-(`<name>/main.epsil` for a folder). `monkey-interpreter`, `ode-solvers` and
-`polynomial-algebra` can take more than the default time limit of 10 seconds.
+(`<name>/main.epsil` for a folder). `discrete-event-simulation`,
+`monkey-interpreter`, `ode-solvers` and `polynomial-algebra` can take more than
+the default time limit of 10 seconds.
 
 All of them, in the nightly run:
 `CE_NIGHTLY=1 npx jest --config ./config/jest.config.cjs -w 2 -- test/compute-engine/nightly/epsil-applications.test.ts`.

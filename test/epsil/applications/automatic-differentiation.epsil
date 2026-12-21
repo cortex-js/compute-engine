@@ -1,0 +1,770 @@
+// Automatic differentiation
+//
+// Forward and reverse automatic differentiation, written as a user of
+// numerical computing would write them: the arithmetic operators and the
+// elementary functions are overloaded for two new types, so that a function
+// written once with `+`, `*`, `sin` and `exp` computes its value on plain
+// numbers, its derivatives on dual numbers, and its gradient on the nodes of
+// a tape.
+//
+// - Forward mode: a dual number `v + d ε` with ε² = 0. The derivative of a
+//   function of one variable, the gradient, the Jacobian and directional
+//   derivatives of functions of several variables. A dual number over dual
+//   numbers carries second derivatives (a hyper-dual number), and a third
+//   level carries third derivatives.
+// - Reverse mode: a tape records each operation with the partial derivatives
+//   of its result; one backward pass gives the gradient of a scalar function
+//   of any number of variables. Uses: the gradient of a least-squares loss,
+//   gradient descent, the gradient of a small neural-network layer.
+// - A generic layer: a polynomial by Horner's rule, the Rosenbrock function
+//   and a `tanh` layer, written once for every type that conforms to the
+//   `Scalar` protocol, and Newton's method for the minimum of the Rosenbrock
+//   function with the Hessian from hyper-dual numbers.
+//
+// Inspiration: ForwardDiff.jl (dual numbers, nested duals for Hessians),
+// the tape of autograd and of PyTorch, and Griewank and Walther, "Evaluating
+// Derivatives" (2008). Expected values come from a separate Python script
+// (sympy `diff` and `hessian`, mpmath `diff`, numpy for the least-squares
+// problem, the gradient descent, the Newton iterates and the neural layer) or
+// from exact identities (sin² + cos² = 1, the derivative of the sigmoid, the
+// determinant of the polar Jacobian, the symmetry of a Hessian).
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+// workaround: the helpers declare `state`. The program defines `Add` (section
+// 2), and a clause of it writes to the tape, so every `+` has the effect
+// `state`, also `passed + 1`.
+function check(name: string, actual, expected) scope console state {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(
+  name: string,
+  actual,
+  expected,
+  tol = 1e-9,
+) scope console state {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkAllNear(
+  name: string,
+  actual: list,
+  expected: list,
+  tol = 1e-9,
+) scope console state {
+  let ok = length(actual) == length(expected)
+  for k in 1..min(length(actual), length(expected)) {
+    if not isTrue(abs(N(actual[k]) - N(expected[k])) <= tol) { ok = False }
+  }
+  if ok {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. The protocols
+// ---------------------------------------------------------------------------
+
+/// A value that carries a real number: a plain number is its own primal, a
+/// dual number or a tape node carries the value of the function.
+protocol HasPrimal { readonly primal: real }
+
+/// What the generic layer needs of its numbers: a constant of the same kind
+/// as a value, and the order of the derivatives that the value carries.
+protocol Scalar extends HasPrimal {
+  function constant(self: Self, c: real) -> Self
+  readonly order: integer
+}
+
+/// A printed form, written once for nested dual numbers.
+protocol Show { function show(self: Self) -> string }
+
+type real is Scalar {
+  get primal(self) -> real { self }
+  function constant(self, c: real) -> real { c }
+  get order(self) -> integer { 0 }
+}
+
+type real is Show { function show(self) -> string { "{self}" } }
+
+// ---------------------------------------------------------------------------
+// 2. Dual numbers
+// ---------------------------------------------------------------------------
+
+// `dual(v, d)` is v + d ε with ε² = 0, so f(x + ε) = f(x) + f'(x) ε. The parts
+// have the type parameter `T`: a `dual<real>` carries a first derivative, a
+// `dual<dual<real>>` a second one.
+type dual<T> = tuple<v: T, d: T>
+
+// The conformance is conditional: a `dual<T>` is a `Scalar` when `T` is one,
+// so `dual<dual<real>>` is one because `dual<real>` is.
+// workaround (CE-3722): the members write `Self` for `dual<T>`.
+type dual<T> is Scalar where T is Scalar {
+  get primal(self: Self) -> real { self.v.primal }
+  function constant(self: Self, c: real) -> Self {
+    dual(constant(self.v, c), constant(self.v, 0))
+  }
+  get order(self: Self) -> integer { self.v.order + 1 }
+}
+
+type dual<T> is Show where T is Show {
+  function show(self: Self) -> string { "({show(self.v)} + {show(self.d)}ε)" }
+}
+
+// A list shows when its elements do: a gradient of dual numbers, a Jacobian.
+type list<T> is Show where T is Show {
+  function show(self: Self) -> string {
+    "[{stringJoin(map(show, self), ", ")}]"
+  }
+}
+
+/// A value with the order of the derivatives it carries.
+function describe(y: T) -> string where T is Scalar & Show {
+  "{show(y)}, order {y.order}"
+}
+
+// The operators. `+` is `Add`, so a function `Add` of the program is what `+`
+// calls (`src/epsil/docs/naming.md`, "User names and shadowing"). Its clauses
+// are chosen by the types of the arguments.
+// workaround (CE-3722): the clauses take `dual<any>`, where the natural
+// spelling is `x: dual<T>` with `where T`.
+
+// The clauses for two numbers call the library. They come first: a call in
+// a function body is checked against the clauses declared above it.
+// workaround (CE-3886): with these clauses after the clauses for dual numbers,
+// `-x` in a body where `x: real` is refused: "Expected `dual<any>`, got
+// `real`".
+function Add(x: number, y: number) -> number { std::Add(x, y) }
+function Subtract(x: number, y: number) -> number { std::Subtract(x, y) }
+function Negate(x: number) -> number { std::Negate(x) }
+function Multiply(x: number, y: number) -> number { std::Multiply(x, y) }
+function Divide(x: number, y: number) -> number { std::Divide(x, y) }
+function Power(x: number, y: number) -> number { std::Power(x, y) }
+function Sin(x: number) -> number { std::Sin(x) }
+function Cos(x: number) -> number { std::Cos(x) }
+function Exp(x: number) -> number { std::Exp(x) }
+function Ln(x: number) -> number { std::Ln(x) }
+function Sqrt(x: number) -> number { std::Sqrt(x) }
+function Tanh(x: number) -> number { std::Tanh(x) }
+
+function Add(x: dual<any>, y: dual<any>) { dual(x.v + y.v, x.d + y.d) }
+function Add(x: real, y: dual<any>) { dual(x + y.v, y.d) }
+function Add(x: dual<any>, y: real) { dual(x.v + y, x.d) }
+
+function Subtract(x: dual<any>, y: dual<any>) { dual(x.v - y.v, x.d - y.d) }
+function Subtract(x: real, y: dual<any>) { dual(x - y.v, -y.d) }
+function Subtract(x: dual<any>, y: real) { dual(x.v - y, x.d) }
+
+function Negate(x: dual<any>) { dual(-x.v, -x.d) }
+
+function Multiply(x: dual<any>, y: dual<any>) {
+  dual(x.v * y.v, x.v * y.d + x.d * y.v)
+}
+function Multiply(x: real, y: dual<any>) { dual(x * y.v, x * y.d) }
+function Multiply(x: dual<any>, y: real) { dual(x.v * y, x.d * y) }
+
+function Divide(x: dual<any>, y: dual<any>) {
+  dual(x.v / y.v, (x.d * y.v - x.v * y.d) / (y.v * y.v))
+}
+function Divide(x: real, y: dual<any>) { dual(x / y.v, -x * y.d / (y.v * y.v)) }
+function Divide(x: dual<any>, y: real) { dual(x.v / y, x.d / y) }
+
+function Power(x: dual<any>, n: real) { dual(x.v^n, n * x.v^(n - 1) * x.d) }
+function Power(a: real, y: dual<any>) { dual(a^y.v, ln(a) * a^y.v * y.d) }
+
+function Sin(x: dual<any>) { dual(sin(x.v), cos(x.v) * x.d) }
+function Cos(x: dual<any>) { dual(cos(x.v), -sin(x.v) * x.d) }
+function Exp(x: dual<any>) {
+  let ev = exp(x.v)
+  dual(ev, ev * x.d)
+}
+function Ln(x: dual<any>) { dual(ln(x.v), x.d / x.v) }
+function Sqrt(x: dual<any>) {
+  let s = sqrt(x.v)
+  dual(s, x.d / (2 * s))
+}
+function Tanh(x: dual<any>) {
+  let th = tanh(x.v)
+  dual(th, (1 - th * th) * x.d)
+}
+// x^y = exp(y ln x), after the clauses of `Exp` and `Ln` (CE-3886).
+function Power(x: dual<any>, y: dual<any>) { exp(y * ln(x)) }
+
+// ---------------------------------------------------------------------------
+// 3. The tape: reverse mode
+// ---------------------------------------------------------------------------
+
+// The tape records, for each node, the pairs (parent, ∂node/∂parent). A node
+// is its tape, the index of its entry and its value. The tape is an object:
+// every node that refers to it sees the entries added later.
+type Tape = object{parents: list<list<tuple<integer, real>>>}
+
+// workaround (CE-3892): the node carries its value. With
+// `type node = tuple<tape: Tape, id: integer>`, a tuple of two fields like
+// `dual`, a call such as `Add(x, y)` for two nodes stays unevaluated: no
+// clause is chosen between `x: node` and `x: dual<any>`.
+type node = tuple<tape: Tape, id: integer, value: real>
+
+function newTape() -> Tape { Tape(parents: []) }
+
+/// Add an entry to the tape and return its node.
+function record(
+  t: Tape,
+  value: real,
+  parents: list<tuple<integer, real>>,
+) -> node {
+  t.parents = [...t.parents, parents]
+  node(t, length(t.parents), value)
+}
+
+/// A new independent variable on the tape.
+function variable(t: Tape, value: real) -> node { record(t, value, []) }
+
+type node is Scalar {
+  get primal(self) -> real { self.value }
+  function constant(self, c: real) -> node { record(self.tape, c, []) }
+  get order(self) -> integer { 1 }
+}
+
+// The clauses read the field `value`.
+// workaround (CE-3890): the protocol property `y.primal` in a tuple, as in
+// `[(x.id, y.primal)]`, has the static type `error`, and the call of `record`
+// is refused: "Expected `list<tuple<integer, real>>`, got
+// `list<tuple<integer, error>^1>`".
+function Add(x: node, y: node) -> node {
+  record(x.tape, x.value + y.value, [(x.id, 1), (y.id, 1)])
+}
+function Add(x: real, y: node) -> node {
+  record(y.tape, x + y.value, [(y.id, 1)])
+}
+function Add(x: node, y: real) -> node {
+  record(x.tape, x.value + y, [(x.id, 1)])
+}
+
+function Subtract(x: node, y: node) -> node {
+  record(x.tape, x.value - y.value, [(x.id, 1), (y.id, -1)])
+}
+function Subtract(x: real, y: node) -> node {
+  record(y.tape, x - y.value, [(y.id, -1)])
+}
+function Subtract(x: node, y: real) -> node {
+  record(x.tape, x.value - y, [(x.id, 1)])
+}
+
+function Negate(x: node) -> node { record(x.tape, -x.value, [(x.id, -1)]) }
+
+function Multiply(x: node, y: node) -> node {
+  record(x.tape, x.value * y.value, [(x.id, y.value), (y.id, x.value)])
+}
+function Multiply(x: real, y: node) -> node {
+  record(y.tape, x * y.value, [(y.id, x)])
+}
+function Multiply(x: node, y: real) -> node {
+  record(x.tape, x.value * y, [(x.id, y)])
+}
+
+function Divide(x: node, y: node) -> node {
+  let (a, b) = (x.value, y.value)
+  record(x.tape, a / b, [(x.id, 1 / b), (y.id, -a / (b * b))])
+}
+function Divide(x: real, y: node) -> node {
+  let b = y.value
+  record(y.tape, x / b, [(y.id, -x / (b * b))])
+}
+function Divide(x: node, y: real) -> node {
+  record(x.tape, x.value / y, [(x.id, 1 / y)])
+}
+
+function Power(x: node, n: real) -> node {
+  let a = x.value
+  record(x.tape, a^n, [(x.id, n * a^(n - 1))])
+}
+function Power(a: real, y: node) -> node {
+  let p = a^y.value
+  record(y.tape, p, [(y.id, ln(a) * p)])
+}
+
+function Sin(x: node) -> node {
+  record(x.tape, sin(x.value), [(x.id, cos(x.value))])
+}
+function Cos(x: node) -> node {
+  record(x.tape, cos(x.value), [(x.id, -sin(x.value))])
+}
+function Exp(x: node) -> node {
+  let ev = exp(x.value)
+  record(x.tape, ev, [(x.id, ev)])
+}
+function Ln(x: node) -> node {
+  record(x.tape, ln(x.value), [(x.id, 1 / x.value)])
+}
+function Sqrt(x: node) -> node {
+  let s = sqrt(x.value)
+  record(x.tape, s, [(x.id, 1 / (2 * s))])
+}
+function Tanh(x: node) -> node {
+  let th = tanh(x.value)
+  record(x.tape, th, [(x.id, 1 - th * th)])
+}
+function Power(x: node, y: node) -> node { exp(y * ln(x)) }
+
+/// The adjoints of every node of the tape of `out`: ∂out/∂node. The entries
+/// are in the order of evaluation, so one pass from the last entry to the
+/// first sees each node after every node that uses it.
+function backward(out: node) -> list<real> {
+  let t = out.tape
+  let n = length(t.parents)
+  let adj = arrayFrom(repeat(0, n), "number")
+  adj[out.id] = 1
+  for i in Range(n, 1, -1) {
+    for (p, w) in t.parents[i] { adj[p] += w * adj[i] }
+  }
+  listFrom(adj)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Derivatives
+// ---------------------------------------------------------------------------
+
+/// f'(x) by forward mode.
+function deriv(f, x: real) { f(dual(x, 1)).d }
+
+/// f''(x): the input is x + ε₁ + ε₂, a dual number over dual numbers.
+function deriv2(f, x: real) { f(dual(dual(x, 1), dual(1, 0))).d.d }
+
+/// f'''(x): three levels.
+function deriv3(f, x: real) {
+  let one = dual(dual(1, 0), dual(0, 0))
+  f(dual(dual(dual(x, 1), dual(1, 0)), one)).d.d.d
+}
+
+/// The point p with the tangent u: one dual number per coordinate.
+function seeded(p: list, u: list) -> list {
+  [dual(p[i], u[i]) for i in 1..length(p)]
+}
+
+/// The k-th unit vector of length n.
+function unit(n: integer, k: integer) -> list<integer> {
+  [1 if i == k else 0 for i in 1..n]
+}
+
+/// The derivative of f at p in the direction u: one forward pass.
+function directional(f, p: list, u: list) { f(seeded(p, u)).d }
+
+/// The gradient by forward mode: one pass per coordinate.
+function gradientForward(f, p: list) -> list {
+  [directional(f, p, unit(length(p), k)) for k in 1..length(p)]
+}
+
+/// The Jacobian of a function from n to m variables: the column k is the
+/// derivative along the k-th unit vector.
+function jacobian(F, p: list) -> list {
+  let n = length(p)
+  let columns = [map(y => y.d, F(seeded(p, unit(n, k)))) for k in 1..n]
+  [[columns[k][i] for k in 1..n] for i in 1..length(columns[1])]
+}
+
+/// The Hessian: the component i is x_i + δ_ik ε₁ + δ_jk ε₂.
+function hessian(f, p: list) -> list {
+  let n = length(p)
+  [
+    [
+      f([
+        dual(dual(p[k], 1 if k == i else 0), dual(1 if k == j else 0, 0))
+        for k in 1..n
+      ]).d.d
+      for j in 1..n
+    ]
+    for i in 1..n
+  ]
+}
+
+/// The gradient by reverse mode: one forward evaluation on the tape, then
+/// one backward pass. The variables are the first entries of the tape.
+function gradient(f, p: list) -> list {
+  let t = newTape()
+  let xs = [variable(t, c) for c in p]
+  let adj = backward(f(xs))
+  adj[1..length(p)]
+}
+
+// ---------------------------------------------------------------------------
+// 5. The generic layer
+// ---------------------------------------------------------------------------
+
+/// The polynomial with the coefficients `cs` (highest degree first) at x, by
+/// Horner's rule.
+function horner(cs: list<real>, x: T) -> T where T is Scalar {
+  let acc = constant(x, 0)
+  for c in cs { acc = acc * x + c }
+  acc
+}
+
+/// The Rosenbrock function; its minimum is 0 at (1, 1).
+function rosenbrock(x: T, y: T) -> T where T is Scalar {
+  (1 - x)^2 + 100 * (y - x^2)^2
+}
+
+/// One neuron of a `tanh` layer: tanh(w · x + b).
+function neuron(w: list, b: T, x: list) -> T where T is Scalar {
+  let s = b
+  for k in 1..length(w) { s = s + w[k] * x[k] }
+  tanh(s)
+}
+
+// ---------------------------------------------------------------------------
+// 6. Forward mode, one variable
+// ---------------------------------------------------------------------------
+
+f1(x) = x^3 - 2x + 1
+// sympy: f1(3) = 22, f1'(3) = 25, f1''(3) = 18
+check("f1(3) on a dual", f1(dual(3, 1)), dual(22, 25))
+check("f1'(3)", deriv(f1, 3), 25)
+check("f1''(3) with a hyper-dual number", deriv2(f1, 3), 18)
+
+// sympy: (sin x e^x)' = 1 and (sin x e^x)'' = 2 at 0
+check("(sin x e^x)' at 0", deriv(x => sin(x) * exp(x), 0), 1)
+check("(sin x e^x)'' at 0", deriv2(x => sin(x) * exp(x), 0), 2)
+
+// sympy: (ln x / x)' at 2 = 1/4 - ln(2)/4
+checkNear("(ln x / x)' at 2", deriv(x => ln(x) / x, 2), 1 / 4 - ln(2) / 4)
+
+// sympy: sqrt(1 + x^2)' = 3/5 and '' = 64/125 at 3/4
+check("sqrt(1 + x^2)' at 3/4", deriv(x => sqrt(1 + x^2), 3 / 4), 3 / 5)
+checkNear("sqrt(1 + x^2)'' at 3/4", deriv2(x => sqrt(1 + x^2), 3 / 4), 64 / 125)
+
+// sympy: (x^x)' at 2 = 4 ln(2) + 4; mpmath diff: 6.77258872223978123767
+checkNear("(x^x)' at 2", deriv(x => x^x, 2), 6.772588722239781)
+
+// The identity sin² + cos² = 1 has the derivative 0 everywhere.
+checkNear(
+  "(sin^2 + cos^2)' at 0.7",
+  deriv(x => sin(x)^2 + cos(x)^2, 0.7),
+  0,
+  1e-15,
+)
+
+// The sigmoid σ satisfies σ' = σ (1 - σ), so σ'(0) = 1/4.
+let sigmoid = x => 1 / (1 + exp(-x))
+check("sigmoid'(0)", deriv(sigmoid, 0), 1 / 4)
+
+// sympy: tanh'(1/2) = 0.78644773296592741015
+checkNear("tanh'(1/2)", deriv(tanh, 0.5), 0.7864477329659274)
+
+// sympy: (cos x / (1 + x^2))' and '' at 1; mpmath diff agrees
+checkNear(
+  "(cos x / (1 + x^2))' at 1",
+  deriv(x => cos(x) / (1 + x^2), 1.0),
+  -0.690886645338018,
+)
+checkNear(
+  "(cos x / (1 + x^2))'' at 1",
+  deriv2(x => cos(x) / (1 + x^2), 1.0),
+  0.8414709848078965,
+)
+
+// (x^4)''' = 24 x, 48 at 2.
+check("(x^4)''' at 2 with three levels", deriv3(x => x^4, 2), 48)
+
+// ---------------------------------------------------------------------------
+// 7. The protocols at work
+// ---------------------------------------------------------------------------
+
+let h2 = dual(dual(2, 1), dual(1, 0))
+// workaround (CE-3888): `(5).primal` is a parse error, "Expected closing
+// bracket"; the number is bound to a name first.
+let five = 5
+check("primal of a real", five.primal, 5)
+check("primal of a dual number", dual(3, 1).primal, 3)
+check("primal of a hyper-dual number", h2.primal, 2)
+check(
+  "order of a real, a dual and a hyper-dual number",
+  (five.order, dual(1, 0).order, h2.order),
+  (0, 1, 2),
+)
+check(
+  "a constant of the kind of a hyper-dual number",
+  constant(h2, 7),
+  dual(dual(7, 0), dual(0, 0)),
+)
+check("Show of a hyper-dual number", show(h2), "((2 + 1ε) + (1 + 0ε)ε)")
+check(
+  "Show of a list of dual numbers",
+  show([dual(1, 2), dual(3, 4)]),
+  "[(1 + 2ε), (3 + 4ε)]",
+)
+check("Show of a list of lists", show([[1, 2], [3]]), "[[1, 2], [3]]")
+check(
+  "a generic function over Scalar & Show",
+  describe(dual(5, 1)),
+  "(5 + 1ε), order 1",
+)
+// The conformance is conditional: a dual number of strings is not a Scalar.
+check("dual<string> is not a Scalar", dual("a", "b") is Scalar, false)
+check("dual<dual<real>> is a Scalar", h2 is Scalar, true)
+
+// ---------------------------------------------------------------------------
+// 8. Forward mode, several variables
+// ---------------------------------------------------------------------------
+
+g(p) = p[1] * p[2] * p[3] + sin(p[1] * p[2])
+// sympy: ∇g(1, 2, 3) = (6 + 2 cos 2, 3 + cos 2, 2)
+check("gradient of g by forward mode", gradientForward(g, [1, 2, 3]), [
+  6 + 2cos(2),
+  3 + cos(2),
+  2,
+])
+// sympy: ∇g · (2/3, -1/3, 2/3) = 3.9171864967861909463
+let u = [2 / 3, -1 / 3, 2 / 3]
+checkNear(
+  "directional derivative of g",
+  directional(g, [1, 2, 3], u),
+  3.917186496786191,
+)
+checkNear(
+  "directional derivative is the gradient times the direction",
+  directional(g, [1, 2, 3], u),
+  dot(gradientForward(g, [1, 2, 3]), u),
+)
+
+// sympy: the Jacobian of (x^2 y, 5x + sin y, x e^y) at (2, 0)
+F(p) = [p[1]^2 * p[2], 5p[1] + sin(p[2]), p[1] * exp(p[2])]
+check("Jacobian 3x2", jacobian(F, [2, 0]), [[0, 4], [5, 1], [1, 2]])
+
+// The polar map (r cos θ, r sin θ): its Jacobian has the determinant r.
+polar(p) = [p[1] * cos(p[2]), p[1] * sin(p[2])]
+let jp = jacobian(polar, [2, pi / 6])
+check("polar Jacobian", jp, [[sqrt(3) / 2, -1], [1 / 2, sqrt(3)]])
+check("determinant of the polar Jacobian is r", simplify(det(jp)), 2)
+
+// ---------------------------------------------------------------------------
+// 9. Second derivatives: Hessians
+// ---------------------------------------------------------------------------
+
+rosen(p) = rosenbrock(p[1], p[2])
+// sympy: the Hessian of the Rosenbrock function
+check("Hessian at the minimum", hessian(rosen, [1, 1]), [
+  [802, -400], [-400, 200],
+])
+let h = hessian(rosen, [-6 / 5, 1])
+check("Hessian at (-1.2, 1)", h, [[1330, 480], [480, 200]])
+check(
+  "a Hessian is symmetric",
+  hessian(g, [1, 2, 3]) == transpose(hessian(g, [1, 2, 3])),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 10. Reverse mode
+// ---------------------------------------------------------------------------
+
+check("gradient of g by reverse mode", gradient(g, [1, 2, 3]), [
+  6 + 2cos(2),
+  3 + cos(2),
+  2,
+])
+// sympy: ∇rosenbrock(-1.2, 1) = (-1078/5, -88)
+check("gradient of the Rosenbrock function", gradient(rosen, [-6 / 5, 1]), [
+  -1078 / 5,
+  -88,
+])
+check(
+  "forward and reverse mode agree",
+  gradient(F2 => F2[1] / F2[2] + sqrt(F2[1] * F2[2]), [4, 9]),
+  gradientForward(F2 => F2[1] / F2[2] + sqrt(F2[1] * F2[2]), [4, 9]),
+)
+
+// The tape of x * y + sin(x): two variables, a product, a sine and a sum.
+let tape = newTape()
+let a = variable(tape, 2)
+let b = variable(tape, 3)
+let out = a * b + sin(a)
+check("the tape has five entries", length(tape.parents), 5)
+check("the value of the last entry", out.primal, 6 + sin(2))
+check("the adjoints", backward(out), [3 + cos(2), 2, 1, 1, 1])
+
+// Least squares: the line a + b t through five points. The loss is the sum
+// of the squared residuals.
+let ts = [0, 1, 2, 3, 4]
+let ys = [1, 3, 4.5, 7.5, 9]
+function loss(w: list) {
+  let s = constant(w[1], 0)
+  for k in 1..length(ts) { s = s + (w[1] + w[2] * ts[k] - ys[k])^2 }
+  s
+}
+// numpy: L(0, 0) = 167.5, ∇L(0, 0) = (-50, -141), ∇L(1, 2) = (0, -1)
+check("loss at (0, 0)", loss([0, 0]), 167.5)
+check("gradient of the loss at (0, 0)", gradient(loss, [0, 0]), [-50, -141])
+check("gradient of the loss at (1, 2)", gradient(loss, [1, 2]), [0, -1])
+
+// Five steps of gradient descent with the step 0.02, from (0, 0).
+function descend(f, w0: list, step: real, steps: integer) -> list {
+  let w = w0
+  for k in 1..steps {
+    let gw = gradient(f, w)
+    w = [w[i] - step * gw[i] for i in 1..length(w)]
+  }
+  w
+}
+let wd = descend(loss, [0.0, 0.0], 0.02, 5)
+// numpy: (0.78496, 2.101152), and the loss there 0.5019762995199999
+checkAllNear("gradient descent, five steps", wd, [0.78496, 2.101152], 1e-12)
+checkNear("loss after gradient descent", loss(wd), 0.5019762995199999, 1e-12)
+
+// Newton's method: the Hessian from hyper-dual numbers, the gradient from
+// the tape. The loss is quadratic, so one step gives the least-squares line.
+function newtonStep(f, w: list) -> list {
+  let gw = gradient(f, w)
+  let hw = hessian(f, w)
+  let delta = linearSolve(hw, gw)
+  [w[i] - delta[i] for i in 1..length(w)]
+}
+// numpy lstsq and sympy: a = 9/10, b = 41/20
+check(
+  "one Newton step solves the least-squares problem",
+  newtonStep(loss, [0, 0]),
+  [9 / 10, 41 / 20],
+)
+
+// Newton on the Rosenbrock function from (-1.2, 1). The first step is exact.
+// sympy: (-523/445, 3072/2225)
+check(
+  "Newton on Rosenbrock, exact first step",
+  newtonStep(rosen, [-6 / 5, 1]),
+  [-523 / 445, 3072 / 2225],
+)
+let wr = [-1.2, 1.0]
+for k in 1..6 { wr = newtonStep(rosen, wr) }
+// numpy: the sixth iterate (0.9999999999999999, 0.9999999999814724)
+checkAllNear(
+  "Newton on Rosenbrock, six steps", wr,
+  [0.9999999999999999, 0.9999999999814724], 1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 11. One function body, three kinds of numbers
+// ---------------------------------------------------------------------------
+
+let cs = [2, 0, -3, 1, -5]
+// sympy: p = 2x^4 - 3x^2 + x - 5, p(3) = 133, p'(3) = 199, p''(3) = 210
+check("Horner on a number", horner(cs, 3), 133)
+check("Horner on a dual number", horner(cs, dual(3, 1)), dual(133, 199))
+check("Horner on a hyper-dual number", deriv2(x => horner(cs, x), 3), 210)
+check("Horner on the tape", gradient(p => horner(cs, p[1]), [3]), [199])
+
+check("Rosenbrock on numbers", rosenbrock(-6 / 5, 1), 121 / 5)
+// sympy: the directional derivative along (1, 2) at (-1.2, 1) is -1958/5
+check(
+  "Rosenbrock on dual numbers: a directional derivative",
+  rosenbrock(dual(-6 / 5, 1), dual(1, 2)).d,
+  -1958 / 5,
+)
+let rt = newTape()
+let rx = variable(rt, -6 / 5)
+let ry = variable(rt, 1)
+check("Rosenbrock on tape nodes", backward(rosenbrock(rx, ry))[1..2], [
+  -1078 / 5,
+  -88,
+])
+
+// A layer of two tanh neurons, and the loss sum((y - target)^2).
+let W = [[0.5, -0.25], [0.125, 0.75]]
+let bias = [0.1, -0.2]
+let xin = [1.0, 2.0]
+let target = [0.5, 0.25]
+// numpy: tanh(W x + b) = (0.09966799462495582, 0.8906373655681185)
+checkAllNear(
+  "layer on numbers",
+  [neuron(W[i], bias[i], xin) for i in 1..2],
+  [0.09966799462495582, 0.8906373655681185],
+  1e-15,
+)
+// The parameters in one list: W11, W12, W21, W22, b1, b2.
+function layerLoss(q: list) {
+  let y1 = neuron([q[1], q[2]], q[5], xin)
+  let y2 = neuron([q[3], q[4]], q[6], xin)
+  (y1 - target[1])^2 + (y2 - target[2])^2
+}
+let q0 = [0.5, -0.25, 0.125, 0.75, 0.1, -0.2]
+// numpy: the gradient 2 (y - t) (1 - y^2) x^T and 2 (y - t) (1 - y^2)
+let gq = gradient(layerLoss, q0)
+checkAllNear(
+  "gradient of the layer loss by reverse mode",
+  gq[1..4],
+  [
+    -0.7927104473383747, -1.5854208946767494, 0.264922876198224,
+    0.529845752396448,
+  ],
+  1e-12,
+)
+checkNear(
+  "the bias gradient is the weight gradient over x1",
+  gq[5],
+  gq[1] / xin[1],
+  1e-15,
+)
+checkNear(
+  "the same partial derivative by forward mode",
+  directional(layerLoss, q0, unit(6, 4)),
+  0.529845752396448,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 12. Comparison with the symbolic derivative of the engine
+// ---------------------------------------------------------------------------
+
+// This group compares two parts of Epsil with each other: the derivatives
+// of the dual numbers and of the tape against a derivative of the library.
+// workaround (CE-3884): the natural check is `D(x^3 - 2x + 1, x) |> x -> 3`,
+// but `D` stays unevaluated in this program, also on `D(std::Sin(x), x)`:
+// the program defines `Add`, `Sin` and the other operators (section 2), and
+// `D`, `derivative` and `jacobianMatrix` do not differentiate a call of them.
+// The checks use `nd`, the numerical derivative of the library, which calls
+// the function at numbers and so reaches the clauses for numbers.
+
+checkNear("f1' against nd", deriv(f1, 3), nd(f1, 3), 1e-7)
+checkNear(
+  "(sin x e^x)' against nd",
+  deriv(x => sin(x) * exp(x), 0),
+  nd(x => sin(x) * exp(x), 0),
+  1e-7,
+)
+checkNear(
+  "(ln x / x)' against nd",
+  deriv(x => ln(x) / x, 2),
+  nd(x => ln(x) / x, 2),
+  1e-7,
+)
+checkNear("(x^x)' against nd", deriv(x => x^x, 2), nd(x => x^x, 2), 1e-6)
+// workaround (CE-3894): `nd(tanh, 0.5)` stays unevaluated in this program
+// (a short program with the same clauses of `Tanh` gives the number).
+checkNear("tanh' against nd", deriv(tanh, 0.5), nd(x => tanh(x), 0.5), 1e-7)
+checkNear(
+  "a Rosenbrock partial derivative by the tape against nd",
+  gradient(rosen, [-1.2, 1.0])[1],
+  nd(x => rosenbrock(x, 1.0), -1.2),
+  1e-5,
+)
+checkNear(
+  "a layer partial derivative by the tape against nd",
+  gradient(layerLoss, q0)[6],
+  nd(b2 => layerLoss([0.5, -0.25, 0.125, 0.75, 0.1, b2]), -0.2),
+  1e-7,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "67 passed, 0 failed"

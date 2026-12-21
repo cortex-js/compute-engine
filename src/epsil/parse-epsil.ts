@@ -60,6 +60,12 @@ export function analyzeErrors(
  * `#env`/`#navigator`: when off they emit a `host-pragma-disabled` diagnostic
  * instead of reading the host environment.
  *
+ * `options.pragmasAsWritten` (default `false`) adds the key `pragma`, with
+ * the name of the pragma, to the value of `#line`, `#column`, `#date` and
+ * `#time`. The formatter uses it to compare two parses of one program: two
+ * values with the same key are the same pragma, whatever the line or the
+ * time of each parse. The result is for comparison, not for evaluation.
+ *
  * `options.typeNames` seeds the type names an annotation may refer to (the
  * host's already-declared types — `executeEpsil` passes the engine's). A
  * `type` statement in the program extends the set. A name in neither is still a
@@ -90,6 +96,7 @@ export function parseEpsil(
   options?: {
     parseLatex?: (latex: string) => MathJsonExpression;
     allowHostPragmas?: boolean;
+    pragmasAsWritten?: boolean;
     typeNames?: readonly string[];
     protocolNames?: readonly string[];
     sumVariants?: Readonly<Record<string, string>>;
@@ -101,6 +108,7 @@ export function parseEpsil(
     url,
     parseLatex: options?.parseLatex,
     allowHostPragmas: options?.allowHostPragmas,
+    pragmasAsWritten: options?.pragmasAsWritten,
     typeNames: options?.typeNames,
     protocolNames: options?.protocolNames,
     sumVariants: options?.sumVariants,

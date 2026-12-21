@@ -320,8 +320,10 @@ and the exit status is `1`. Formatting changes only the space between tokens,
 the line breaks, the trailing commas and the `;` between statements. Names,
 numbers, strings, comments, LaTeX islands and the spelling of each operator
 (`:=` stays `:=`) are kept. Before it writes anything, the formatter parses its
-output and checks that it is the same program with the same comments. The
-style has no options:
+output and checks that it is the same program with the same comments. A
+position or clock pragma (`#line`, `#column`, `#date`, `#time`) is compared
+as written, not by its value: after formatting, `#line` and `#column` give
+the position in the formatted text. The style has no options:
 
 - An indent is two spaces. A line breaks only where it does not fit in 80
   columns; a line longer than that remains only when nothing in it can break

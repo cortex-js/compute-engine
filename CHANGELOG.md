@@ -47,6 +47,17 @@
 
 ### Resolved Issues
 
+- **`epsil format` and `epsil fix` accept a program that reads `#line`,
+  `#column`, `#date` or `#time`.** A program with `#line` below lines that the
+  formatting joins, such as a list written on two lines, was refused with "the
+  formatted text does not parse to the same program". A program with `#time` was
+  refused when a second passed while it was formatted, so `epsil fix --check`
+  failed from time to time on a file that was already formatted. The formatter
+  compares these pragmas as written, also inside a string (`"at {#time}"`).
+  After formatting, `#line` and `#column` give the position in the formatted
+  text. `parseEpsil` has the option `pragmasAsWritten` for this comparison
+  (CE-3868).
+
 - **Epsil warns when the guard of a `match` case, or the predicate of a
   `Rule`, calls a function that does not exist.** In
   `a^q if isInteger(q) => …` and in `Rule(_x^_n, _x, (x, n) => isInteger(n))`

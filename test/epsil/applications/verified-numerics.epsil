@@ -1,0 +1,785 @@
+// Verified numerics
+//
+// Rigorous numerical computing with interval arithmetic: every result is an
+// enclosure, a pair of bounds that is proved to contain the true value. The
+// program uses the library's `enclosure` values and their arithmetic, and
+// builds on them a small toolkit: the dependency problem and the forms of an
+// expression that give tighter enclosures (Horner, centered, mean-value), range
+// bounds by subdivision and a proof that a function has no zero, the interval
+// Newton method with its existence and uniqueness test, verified quadrature
+// with an interval remainder, the rounding of machine arithmetic against exact
+// rationals, enclosures of e and π from series with a remainder, and
+// Krawczyk's method for a linear system.
+//
+// Inspiration: Moore, Kearfott and Cloud, "Introduction to Interval Analysis"
+// (SIAM, 2009), and Tucker, "Validated Numerics" (Princeton,
+// 2011). Expected values come from a separate Python script: `mpmath` at 50
+// digits (`findroot`, `quad`, `mpmath.iv`), `fractions.Fraction` (an exact
+// interval class written for the script), `sympy` (exact linear solutions) and
+// `numpy` (vertex solutions of an interval system), or from exact identities
+// named next to each check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. The toolkit: endpoints, width, midpoint, containment, hull, intersection
+// ---------------------------------------------------------------------------
+
+// The library has `enclosure` and its arithmetic, but no function that reads
+// an endpoint (`infimum` and `supremum` of an enclosure return the enclosure,
+// as for any real); a pattern takes the value apart. A number is read as the
+// point enclosure [x, x].
+function lo(X) {
+  match X {
+    enclosure(a, b) => a
+    _ => X
+  }
+}
+function hi(X) {
+  match X {
+    enclosure(a, b) => b
+    _ => X
+  }
+}
+function width(X) { hi(X) - lo(X) }
+function mid(X) { (lo(X) + hi(X)) / 2 }
+
+/// True when the enclosure `X` contains the real `v`.
+// workaround (CE-3904): the natural `lo(X) <= v and v <= hi(X)` compares an
+// endpoint that is a machine number through its shortest decimal, so the
+// upper endpoint 0.93333333333333334813… of `N(enclosure(14/15))` compares
+// below 14/15. The subtraction `X - v` is an enclosure operation, rounded
+// outward, and its endpoints are compared with 0.
+function contains(X, v) {
+  let D = X - v
+  isTrue(lo(D) <= 0) and isTrue(hi(D) >= 0)
+}
+
+/// True when `A` is in the interior of `B`: the test of the existence
+/// theorems of Moore and Krawczyk.
+function inside(A, B) { isTrue(lo(B) < lo(A)) and isTrue(hi(A) < hi(B)) }
+
+/// The smallest enclosure of both `A` and `B`.
+function hull(A, B) { enclosure(min(lo(A), lo(B)), max(hi(A), hi(B))) }
+
+/// The intersection of `A` and `B`, or the error value `empty-intersection`
+/// when they are disjoint: the library has no empty enclosure, so the caller
+/// reads the failure as a value.
+function intersect(A, B) {
+  let a = max(lo(A), lo(B))
+  let b = min(hi(A), hi(B))
+  if isTrue(a > b) {
+    RuntimeError("empty-intersection")
+  } else {
+    enclosure(a, b)
+  }
+}
+
+/// A check that `X` contains `ref` and is at most `maxWidth` wide.
+function checkEncloses(name: string, X, ref, maxWidth) scope console {
+  if contains(X, ref) and isTrue(width(X) <= maxWidth) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", X, "should contain", N(ref), "width <=", maxWidth)
+  }
+}
+
+check("lo and hi", (lo(enclosure(2, 1)), hi(enclosure(2, 1))), (1, 2))
+check("a number is a point", (lo(3), hi(3), width(3)), (3, 3, 0))
+check("hull", hull(enclosure(0, 1), enclosure(3, 4)), enclosure(0, 4))
+check(
+  "intersection",
+  intersect(enclosure(0, 2), enclosure(1, 3)),
+  enclosure(1, 2),
+)
+// Disjoint enclosures: the error is a value that `if let` reads.
+let disjoint = if let K: !error =
+  intersect(enclosure(0, 1), enclosure(2, 3)) { K } else { "disjoint" }
+check("empty intersection is an error value", disjoint, "disjoint")
+
+// ---------------------------------------------------------------------------
+// 2. Interval arithmetic
+// ---------------------------------------------------------------------------
+
+// With exact endpoints the library computes exact images; the expected values
+// are Moore's formulas [a, b] ∘ [c, d] = [min, max] of the endpoint results.
+let A = enclosure(1, 2)
+let B = enclosure(-1, 3)
+check("sum", A + B, enclosure(0, 5))
+check("difference", A - B, enclosure(-2, 3))
+check("product", A * B, enclosure(-2, 6))
+check("quotient", B / A, enclosure(-1, 3))
+// A divisor that contains zero in its interior: the image is the whole line
+// (mpmath.iv gives [-inf, inf] for [1, 2] / [-1, 3]).
+check("divisor contains zero", (lo(A / B), hi(A / B)), (-oo, +oo))
+// A zero at an endpoint of the divisor gives a half-line: mpmath.iv gives
+// [1, inf] for 1 / [0, 1].
+check("zero at an endpoint", 1 / enclosure(0, 1), enclosure(1, +oo))
+// The image of 1/x over {0} is empty: there is no empty enclosure, and the
+// value is NaN, which `isMissing` reads.
+check("division by the point zero", isMissing(1 / enclosure(0, 0)), true)
+check("sqrt clips the domain", sqrt(enclosure(-1, 4)), enclosure(0, 2))
+check(
+  "sqrt of negatives has no value",
+  isMissing(sqrt(enclosure(-2, -1))),
+  true,
+)
+check("ln of negatives has no value", isMissing(ln(enclosure(-2, -1))), true)
+// The image of a monotone function comes from its endpoints, of sin from the
+// critical point π/2 inside [0, π] (exact values).
+check("exp is monotone", exp(A), enclosure(e, e^2))
+check("sin over a critical point", sin(enclosure(0, pi)), enclosure(0, 1))
+check("cos over a period", cos(enclosure(0, 2pi)), enclosure(-1, 1))
+check("abs", abs(B), enclosure(0, 3))
+
+// The dependency problem: each occurrence of a variable is a separate
+// interval, so x - x is not 0 and x·x is not x².
+check("x - x", A - A, enclosure(-1, 1))
+check("x * x", B * B, enclosure(-3, 9))
+check("x^2", B^2, enclosure(0, 9))
+// A function of the user is evaluated on the enclosure as written.
+function selfDifference(u) { u - u }
+check("u - u in a function", selfDifference(A), enclosure(-1, 1))
+
+// ---------------------------------------------------------------------------
+// 3. Better forms give tighter enclosures
+// ---------------------------------------------------------------------------
+
+// f(x) = x² - 2x on [0, 2]; its exact range is [-1, 0] (at x = 1 and x = 0).
+// The enclosures by exact interval arithmetic (Fraction script):
+// natural [-4, 4], factored [-4, 0], centered [-1, 0], mean value [-3, 1].
+let X02 = enclosure(0, 2)
+let natural = X02^2 - 2 * X02
+let factored = X02 * (X02 - 2)
+let centered = (X02 - 1)^2 - 1
+// Mean-value form f(m) + f'(X)(X - m) with m = 1 and f'(x) = 2x - 2.
+let meanValue = -1 + (2 * X02 - 2) * (X02 - 1)
+check("natural form", natural, enclosure(-4, 4))
+check("factored form", factored, enclosure(-4, 0))
+check("centered form", centered, enclosure(-1, 0))
+check("mean value form", meanValue, enclosure(-3, 1))
+
+/// A polynomial by its coefficients, highest degree first, in Horner form.
+function horner(coeffs: list, X) { reduce(coeffs, (acc, c) => acc * X + c, 0) }
+/// The same polynomial term by term, as it is written.
+function powerForm(coeffs: list, X) {
+  let n = length(coeffs)
+  sum([coeffs[k] * X^(n - k) for k in 1..n])
+}
+
+// p(x) = (x - 1)(x - 2)(x - 3)(x - 4) = (x² - 5x + 5)² - 1 on [1/2, 3/2]:
+// the range is [-1, 105/16], the minimum -1 at (5 - √5)/2 ≈ 1.382 (a root
+// of p' by mpmath.polyroots) and the maximum p(1/2) = 105/16.
+let quartic = [1, -10, 35, -50, 24]
+let X1 = enclosure(1 / 2, 3 / 2)
+// Fraction script: natural [-1215/16, 1305/16], Horner [-567/16, 353/16];
+// mpmath.iv gives [-75.9375, 81.5625] for the natural form.
+check(
+  "quartic natural",
+  powerForm(quartic, X1),
+  enclosure(-1215 / 16, 1305 / 16),
+)
+check("quartic horner", horner(quartic, X1), enclosure(-567 / 16, 353 / 16))
+check(
+  "horner is tighter",
+  width(horner(quartic, X1)) < width(powerForm(quartic, X1)),
+  true,
+)
+// Both contain the true range [-1, 105/16].
+check(
+  "horner contains the range",
+  contains(horner(quartic, X1), -1) and contains(horner(quartic, X1), 105 / 16),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Range bounds by subdivision, and a proof that a function has no zero
+// ---------------------------------------------------------------------------
+
+/// The hull of the natural enclosures of `f` over `n` equal pieces of `X`,
+/// with doubles rounded outward.
+function rangeBound(f, X, n) {
+  let a = lo(X)
+  let h = width(X) / n
+  let R = f(N(enclosure(a, a + h)))
+  for k in 2..n { R = hull(R, f(N(enclosure(a + (k - 1) * h, a + k * h)))) }
+  R
+}
+
+// g(x) = sin x + cos 2x on [0, 3]: the range is [0, 9/8] exactly (minimum
+// g(π/2) = 0; maximum where sin x = 1/4, g = 1/4 + 1 - 2/16; mpmath.findroot
+// on g' confirms both).
+function wave(x) { sin(x) + cos(2x) }
+let waveRanges = [rangeBound(wave, enclosure(0, 3), n) for n in [1, 4, 16, 64]]
+let waveWidths = [N(width(R)) for R in waveRanges]
+check(
+  "every bound contains the range",
+  [contains(R, 0) and contains(R, 9 / 8) for R in waveRanges],
+  [true, true, true, true],
+)
+// The overestimation is first order in the width of a piece: each refinement
+// by 4 shrinks the excess over the true width 9/8.
+check(
+  "the bounds shrink",
+  [isTrue(waveWidths[k + 1] < waveWidths[k]) for k in 1..3],
+  [true, true, true],
+)
+check("64 pieces are within 0.2", isTrue(waveWidths[4] - 9 / 8 < 0.2), true)
+
+/// Proves f > 0 on X by bisection: a piece is settled when the lower bound of
+/// f over it is positive. Returns the number of pieces it examined, or an
+/// error value: `not-positive` with a midpoint where f ≤ 0 is proved, or
+/// `zero-not-excluded` with a piece narrower than `minWidth`.
+function provePositive(f, X, minWidth = 0.001) {
+  let work = [X]
+  let i = 1
+  // workaround: storing an error value in a variable ends the function body
+  // ("Errors are values"), so the loop keeps the reason as a string and the
+  // last expression makes the error.
+  let failure = ""
+  let at = X
+  while i <= length(work) {
+    let P = work[i]
+    i = i + 1
+    if isTrue(lo(f(P)) <= 0) {
+      let m = mid(P)
+      if isTrue(hi(f(N(enclosure(m)))) <= 0) {
+        failure = "not-positive"
+        at = m
+        break
+      }
+      if isTrue(width(P) < minWidth) {
+        failure = "zero-not-excluded"
+        at = P
+        break
+      }
+      work = [...work, enclosure(lo(P), m), enclosure(m, hi(P))]
+    }
+  }
+  // workaround (CE-3910): the natural `RuntimeError(ErrorCode(failure, at))`
+  // takes the local `failure` as a name (the error reads "Failure: at");
+  // each code is written as a literal.
+  if failure == "not-positive" {
+    RuntimeError(ErrorCode("not-positive", at))
+  } else if failure == "zero-not-excluded" {
+    RuntimeError(ErrorCode("zero-not-excluded", at))
+  } else {
+    length(work)
+  }
+}
+
+// q(x) = x⁴ - 4x³ + 6x² - 4x + 3/2 = (x - 1)⁴ + 1/2 > 0. On [0, 3] the
+// natural form gives [-237/2, 273/2] (Fraction script), which does not
+// prove it; the bisection does.
+function q(x) { x^4 - 4x^3 + 6x^2 - 4x + 3 / 2 }
+check(
+  "natural q contains zero",
+  q(enclosure(0, 3)),
+  enclosure(-237 / 2, 273 / 2),
+)
+let qPieces = provePositive(q, enclosure(0, 3))
+check("q > 0 proved", isTrue(qPieces > 1), true)
+// The Fraction script runs the same bisection with exact intervals: 233
+// pieces.
+check("pieces examined", qPieces, 233)
+// (x - 1)⁴ - 1/2 has zeros at 1 ± 2^(-1/4), and is -7/16 at the midpoint 3/2
+// of [0, 3]: the proof fails, as a value.
+let failedAt = if let n: !error = provePositive(
+  (x) => (x - 1)^4 - 1 / 2,
+  enclosure(0, 3),
+) {
+  "proved"
+} else { "not proved" }
+check("a zero is not excluded", failedAt, "not proved")
+
+// ---------------------------------------------------------------------------
+// 5. The interval Newton method
+// ---------------------------------------------------------------------------
+
+// N(X) = m - f(m) / F'(X), with m the midpoint of X and F' an interval
+// extension of f'. If N(X) is in the interior of X, X holds exactly one root
+// (Moore's existence and uniqueness theorem); if X ∩ N(X) is empty, X holds none. A derivative
+// that contains zero gives the whole line: the step is the error value
+// `singular-derivative`, and the caller bisects.
+function newtonOperator(f, df, X) {
+  let D = df(X)
+  if contains(D, 0) {
+    RuntimeError("singular-derivative")
+  } else {
+    let M = N(enclosure(mid(X)))
+    M - f(M) / D
+  }
+}
+
+/// Contracts an enclosure of a root known to be unique until its width is
+/// below `tol` or a step makes no progress.
+function contract(f, df, X, tol) {
+  let K = X
+  for k in 1..60 {
+    if isTrue(width(K) < tol) { break }
+    if let J: !error = intersect(K, newtonOperator(f, df, K)) {
+      if isTrue(width(J) >= width(K)) { break }
+      K = J
+    } else {
+      break
+    }
+  }
+  K
+}
+
+/// Every root of f in X, each in an enclosure of width below `tol` that is
+/// proved to hold exactly one root. `excluded` counts the pieces proved to
+/// hold none.
+function allRoots(f, df, X, tol = 1e-12) {
+  let work = [N(X)]
+  let i = 1
+  let roots = []
+  let excluded = 0
+  while i <= length(work) and length(work) < 2000 {
+    let P = work[i]
+    i = i + 1
+    // workaround: a statement whose value is an error ends the function body
+    // ("Errors are values"), so `let step = newtonOperator(…)` would end
+    // `allRoots`; `if let` takes the error value apart where it is made.
+    if let NP: !error = newtonOperator(f, df, P) {
+      if inside(NP, P) {
+        roots = [...roots, contract(f, df, NP, tol)]
+      } else if let K: !error = intersect(P, NP) {
+        let m = mid(K)
+        work = [...work, enclosure(lo(K), m), enclosure(m, hi(K))]
+      } else {
+        excluded = excluded + 1
+      }
+    } else {
+      // The derivative contains zero: no proof either way, bisect, unless
+      // the range of f excludes zero.
+      if not contains(f(P), 0) {
+        excluded = excluded + 1
+      } else {
+        let m = mid(P)
+        work = [...work, enclosure(lo(P), m), enclosure(m, hi(P))]
+      }
+    }
+  }
+  {roots, excluded}
+}
+
+// √2 as the root of x² - 2 on [1, 2] (exact identity; mpmath 1.41421356…).
+let sqrt2 = allRoots((x) => x^2 - 2, (x) => 2x, enclosure(1, 2))
+check("one root of x^2 - 2", length(sqrt2.roots), 1)
+checkEncloses("sqrt 2", sqrt2.roots[1], sqrt(2), 1e-12)
+// One step from [1, 2]: m = 3/2, N = 3/2 - (1/4)/[2, 4] = [11/8, 23/16].
+let firstStep = newtonOperator((x) => x^2 - 2, (x) => 2x, enclosure(1, 2))
+checkEncloses("first Newton step", firstStep, sqrt(2), 1 / 16 + 1e-15)
+check("first step is inside", inside(firstStep, enclosure(1, 2)), true)
+
+// (x - 1)(x - 2)(x - 3) on [0.3, 4.1]: three roots, exact identity.
+function cubic(x) { x^3 - 6x^2 + 11x - 6 }
+function cubicPrime(x) { 3x^2 - 12x + 11 }
+let cubicRoots = allRoots(cubic, cubicPrime, enclosure(3 / 10, 41 / 10))
+check("three roots", length(cubicRoots.roots), 3)
+let sortedCubic = sort(cubicRoots.roots, (P, R) => isTrue(lo(P) < lo(R)))
+for (k, r) in [(1, 1), (2, 2), (3, 3)] {
+  checkEncloses("cubic root {r}", sortedCubic[k], r, 1e-12)
+}
+
+// x³ - 2x - 5 (Wallis's equation) on [-3, 3]: one real root,
+// mpmath.findroot 2.0945514815423265914823865405793029638573.
+let wallis = allRoots((x) => x^3 - 2x - 5, (x) => 3x^2 - 2, enclosure(-3, 3))
+check("Wallis has one real root", length(wallis.roots), 1)
+checkEncloses(
+  "Wallis root",
+  wallis.roots[1],
+  2.0945514815423265914823865405793029638573,
+  1e-12,
+)
+check("pieces without a root", isTrue(wallis.excluded >= 1), true)
+
+// sin x = x/2 on [-3, 2.9]: three roots, 0 and ±1.8954942670339809471440357
+// (mpmath.findroot).
+let halfSine =
+  allRoots((x) => sin(x) - x / 2, (x) => cos(x) - 1 / 2, enclosure(-3, 29 / 10))
+check("sin x = x/2 has three roots", length(halfSine.roots), 3)
+let sortedSine = sort(halfSine.roots, (P, R) => isTrue(lo(P) < lo(R)))
+let sineRef = 1.8954942670339809471440357380936016917513
+checkEncloses("negative root", sortedSine[1], -sineRef, 1e-12)
+checkEncloses("zero root", sortedSine[2], 0, 1e-12)
+checkEncloses("positive root", sortedSine[3], sineRef, 1e-12)
+
+// cos x = x (the Dottie number) and e^(-x) = x (the omega constant, W(1)):
+// mpmath.findroot and mpmath.lambertw(1).
+let dottie = allRoots((x) => cos(x) - x, (x) => -sin(x) - 1, enclosure(0, 1))
+checkEncloses(
+  "Dottie number",
+  dottie.roots[1],
+  0.73908513321516064165531208767387340401341,
+  1e-12,
+)
+let omega = allRoots((x) => exp(-x) - x, (x) => -exp(-x) - 1, enclosure(0, 1))
+checkEncloses(
+  "omega constant",
+  omega.roots[1],
+  0.56714329040978387299996866221035554975381,
+  1e-12,
+)
+
+// x² + 1 has no real root: every piece is excluded, as a proof.
+let noRoot = allRoots((x) => x^2 + 1, (x) => 2x, enclosure(-2, 2))
+check(
+  "no root of x^2 + 1",
+  (length(noRoot.roots), isTrue(noRoot.excluded > 0)),
+  (0, true),
+)
+// One Newton step on [1/2, 1] lands outside the piece: N = 3/4 - (25/16)/[1, 2]
+// = [-13/16, -1/32], and the intersection is the error value.
+let missStep = newtonOperator((x) => x^2 + 1, (x) => 2x, enclosure(1 / 2, 1))
+let missed = if let K: !error =
+  intersect(enclosure(1 / 2, 1), missStep) { K } else { "no root" }
+check("a Newton step proves no root", missed, "no root")
+// A derivative that contains zero makes the step fail, as a value.
+let singular = if let S: !error = newtonOperator(
+  (x) => x^2 - 2,
+  (x) => 2x,
+  enclosure(-1, 2),
+) {
+  S
+} else { "singular" }
+check("singular derivative", singular, "singular")
+
+// ---------------------------------------------------------------------------
+// 6. Verified quadrature
+// ---------------------------------------------------------------------------
+
+// Midpoint rule with its remainder: on a cell of width h around c,
+// ∫ f = h f(c) + h³/24 f''(ξ) for some ξ in the cell, so h³/24 F''(cell)
+// encloses the error. Doubles are rounded outward.
+function midpointEnclosure(f, d2f, a, b, n) {
+  let h = (b - a) / n
+  let total = enclosure(0)
+  for k in 1..n {
+    let C = N(enclosure(a + (k - 1 / 2) * h))
+    let cell = N(enclosure(a + (k - 1) * h, a + k * h))
+    total = total + h * f(C) + h^3 / 24 * d2f(cell)
+  }
+  total
+}
+
+/// The crude enclosure Σ h F(cell), with no remainder: first order.
+function riemannEnclosure(f, a, b, n) {
+  let h = (b - a) / n
+  let total = enclosure(0)
+  for k in 1..n {
+    total = total + h * f(N(enclosure(a + (k - 1) * h, a + k * h)))
+  }
+  total
+}
+
+// ∫₀¹ e^(-x²) dx = √π/2 erf(1) = 0.746824132812427025399467436131853 (mpmath.quad
+// and the closed form agree to 50 digits). f''(x) = (4x² - 2) e^(-x²).
+let gaussRef = 0.74682413281242702539946743613185300535
+let gauss = (x) => exp(-x^2)
+let gaussSecond = (x) => (4x^2 - 2) * exp(-x^2)
+let gaussMid = midpointEnclosure(gauss, gaussSecond, 0, 1, 50)
+let gaussCrude = riemannEnclosure(gauss, 0, 1, 50)
+checkEncloses("midpoint with remainder", gaussMid, gaussRef, 1e-5)
+checkEncloses("crude Riemann bound", gaussCrude, gaussRef, 0.02)
+check(
+  "the remainder form is tighter",
+  isTrue(width(gaussMid) * 100 < width(gaussCrude)),
+  true,
+)
+checkEncloses("closed form", gaussMid, sqrt(pi) / 2 * erf(1), 1e-5)
+
+// ∫₁² dx/x = ln 2 by the trapezoid rule with its remainder
+// -h³/12 f''(ξ) per cell, f''(x) = 2/x³. Exact endpoints: the enclosure has
+// rational endpoints, and contains ln 2 (exact identity).
+function trapezoidEnclosure(a, b, n) {
+  let h = (b - a) / n
+  let total = enclosure(0)
+  for k in 1..n {
+    let x0 = a + (k - 1) * h
+    let x1 = a + k * h
+    total =
+      total + h / 2 * (1 / x0 + 1 / x1) - h^3 / 12 * (2 / enclosure(x0, x1)^3)
+  }
+  total
+}
+let ln2 = trapezoidEnclosure(1, 2, 16)
+check(
+  "exact rational endpoints",
+  lo(ln2) in rationalNumbers and hi(ln2) in rationalNumbers,
+  true,
+)
+checkEncloses("ln 2", ln2, ln(2), 1e-4)
+// The width is Σ h³/12 (2/x0³ - 2/x1³) = h²/6 (1 - 1/8)... exactly
+// (h³/6)·Σ(1/x0³ - 1/x1³) = (h³/6)(1 - 1/8) with h = 1/16: telescoping.
+check("telescoping width", width(ln2), (1 / 16)^3 / 6 * (1 - 1 / 8))
+
+// ---------------------------------------------------------------------------
+// 7. Rounding: exact rationals, floats and enclosures
+// ---------------------------------------------------------------------------
+
+// The harmonic number H₃₀: exact as a rational (Fraction script
+// 9304682830147/2329089562800), rounded at each step as a float, and
+// enclosed by doubles rounded outward.
+let H30 = sum([1 / k for k in 1..30])
+let H30float = sum([N(1 / k) for k in 1..30])
+let H30box = sum([N(enclosure(1 / k)) for k in 1..30])
+check("H30 exact", H30, 9304682830147 / 2329089562800)
+// `==` compares at the working precision, where the two are equal; their
+// difference shows the rounding.
+check("H30 float is rounded", isTrue(H30float - H30 != 0), true)
+check("H30 float error is small", isTrue(abs(H30float - H30) < 1e-18), true)
+checkEncloses("H30 enclosure", H30box, H30, 1e-13)
+
+// 1/10 has no binary double: the outward enclosure holds the two doubles
+// around it, one unit in the last place apart (2^-56 near 0.1; the double
+// 0.1 is 3602879701896397/2^55, above 1/10).
+let tenth = N(enclosure(1 / 10))
+checkEncloses("1/10 enclosed", tenth, 1 / 10, 2e-17)
+// workaround (CE-3904): the natural `width(tenth) == 2^(-56)` is false, though
+// the difference of the two doubles is 2^-56 exactly.
+checkNear("one ulp", width(tenth), 2^(-56), 1e-30)
+checkEncloses("14/15 enclosed", N(enclosure(14 / 15)), 14 / 15, 2e-16)
+checkEncloses(
+  "0.1 + 0.2 in doubles",
+  N(enclosure(1 / 10)) + N(enclosure(2 / 10)),
+  3 / 10,
+  1e-15,
+)
+
+// Cancellation: (1 - cos x)/x² at x = 10⁻⁸ is 0.49999999999999999583…
+// (mpmath at 50 digits). In doubles, cos x rounds to 1 and the enclosure of
+// the quotient is about [0, 1.1]: it contains the value and shows that no
+// digit is right. The form 2 sin²(x/2)/x² has no cancellation.
+let tiny = N(enclosure(1 / 10^8))
+let naive = (1 - cos(tiny)) / tiny^2
+// workaround (CE-3906): the natural `sin(tiny / 2)` is an incompatible-type
+// error (`enclosure | nan` is not `complex`) once the program defines a
+// function that calls `enclosure`; a variable holds the quotient.
+let half = tiny / 2
+let stable = 2 * sin(half)^2 / tiny^2
+let cancelRef = 0.49999999999999999583333333333333334108
+checkEncloses("naive form contains the value", naive, cancelRef, 2)
+check("naive form is wide", isTrue(width(naive) > 1), true)
+checkEncloses("stable form", stable, cancelRef, 1e-14)
+// Exact arithmetic at 30 digits gives the digits the enclosure lost.
+checkNear(
+  "high precision",
+  N((1 - cos(1 / 10^8)) * 10^16, 30),
+  cancelRef,
+  1e-25,
+)
+
+// Rump's example (1988): f(a, b) = 333.75 b⁶ + a²(11a²b² - b⁶ - 121b⁴ - 2)
+// + 5.5 b⁸ + a/(2b) at a = 77617, b = 33096 is -54767/66192 exactly
+// (Fraction script). The terms cancel to 36 digits.
+function rump(a, b, c1, c2) {
+  c1 * b^6 + a^2 * (11 * a^2 * b^2 - b^6 - 121 * b^4 - 2) + c2 * b^8 + a / (2b)
+}
+let rumpExact = rump(77617, 33096, 1335 / 4, 11 / 2)
+check("Rump exact", rumpExact, -54767 / 66192)
+// The float literals 333.75 and 5.5 make the result a float at the working
+// precision, which is far from the value (documented float semantics).
+let rumpFloat = rump(77617, 33096, 333.75, 5.5)
+check("Rump float is wrong", isTrue(abs(rumpFloat - rumpExact) > 1), true)
+// In doubles rounded outward, the enclosure is huge, and contains the value:
+// interval arithmetic reports that no digit is known.
+let rumpBox = rump(N(enclosure(77617)), N(enclosure(33096)), 1335 / 4, 11 / 2)
+checkEncloses(
+  "Rump enclosure contains the value",
+  rumpBox,
+  -54767 / 66192,
+  1e23,
+)
+check("Rump enclosure is wide", isTrue(width(rumpBox) > 1e20), true)
+
+// Big integers stay exact. In doubles, 2^100 + 1 is not representable (the
+// spacing of the doubles is 2^48 above 2^100 and 2^47 below), so the
+// enclosure of (2^100 + 1) - 2^100 holds 1 and is about 2^48 wide: no digit
+// of the 1 is left.
+let big = 2^100
+let bigPlusOne = big + 1
+check("exact big integers", bigPlusOne - big, 1)
+let bigBox = N(enclosure(big))
+let bigBoxPlusOne = bigBox + 1
+let lostOne = bigBoxPlusOne - bigBox
+checkEncloses("doubles lose the 1", lostOne, 1, 2^50)
+check("no digit is left", isTrue(width(lostOne) >= 2^47), true)
+// Written in one expression, the same symbol cancels before the arithmetic:
+// the enclosure stands for one real number, and B + 1 - B is 1 exactly.
+check("symbolic cancellation", bigBox + 1 - bigBox, enclosure(1, 1))
+
+// e = Σ 1/k!: the partial sum S_n and the remainder 0 < e - S_n < 1/(n!·n)
+// give an enclosure with exact rational endpoints.
+function eEnclosure(n) {
+  let S = sum([1 / k! for k in 0..n])
+  enclosure(S, S + 1 / (n! * n))
+}
+let eBox = eEnclosure(25)
+check(
+  "e box is exact",
+  lo(eBox) in rationalNumbers and hi(eBox) in rationalNumbers,
+  true,
+)
+// The width is 1/(25!·25) ≈ 2.58e-27 (Fraction script).
+checkEncloses("e", eBox, e, 3e-27)
+checkEncloses(
+  "e to 40 digits", eBox, 2.718281828459045235360287471352662497757, 3e-27,
+)
+
+// π by Machin's formula π = 16 arctan(1/5) - 4 arctan(1/239). The series of
+// arctan alternates with decreasing terms, so a partial sum and the next
+// term bound it.
+function arctanEnclosure(x, n) {
+  let S = sum([(-1)^k * x^(2k + 1) / (2k + 1) for k in 0..n - 1])
+  let next = (-1)^n * x^(2n + 1) / (2n + 1)
+  enclosure(S, S + next)
+}
+let piBox = 16 * arctanEnclosure(1 / 5, 20) - 4 * arctanEnclosure(1 / 239, 8)
+check(
+  "pi box is exact",
+  lo(piBox) in rationalNumbers and hi(piBox) in rationalNumbers,
+  true,
+)
+checkEncloses("pi", piBox, pi, 1e-27)
+checkEncloses(
+  "pi to 40 digits", piBox, 3.141592653589793238462643383279502884197, 1e-27,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Domains as assumptions
+// ---------------------------------------------------------------------------
+
+// The step of a quadrature rule is positive: the sign of the remainder term
+// and of the error bound follow, and `abs` and `sqrt` simplify.
+assume(h > 0)
+check("h^3/24 is positive", h^3 / 24 > 0, true)
+check("the remainder of the trapezoid rule is negative", -h^3 / 12 < 0, true)
+check("sign of h^3", sign(h^3), 1)
+check("abs(h^3)", abs(h^3), h^3)
+check("sqrt(h^2)", simplify(sqrt(h^2)), h)
+// A negative bound of a derivative, for a monotone decreasing function.
+assume(s < -1)
+check("s is negative", s < 0, true)
+check("sign of s", sign(s), -1)
+check("abs(s)", abs(s), -s)
+// workaround (CE-3882): `s + 1 < 0` stays undecided under `assume(s < -1)`,
+// though `assume(s + 1 < 0)` reports "tautology"; the program asks the
+// assumption as it was written.
+check("s < -1 is known", s < -1, true)
+check("the shifted bound is a tautology", assume(s + 1 < 0), "tautology")
+// A variable in [0, 1], the domain of the quadrature of section 6.
+assume(t >= 0)
+assume(t <= 1)
+check("t^2 is nonnegative", t^2 >= 0, true)
+check("t is below 2", t < 2, true)
+check("t h is nonnegative", t * h >= 0, true)
+
+// ---------------------------------------------------------------------------
+// 9. A verified solution of a linear system: Krawczyk's method
+// ---------------------------------------------------------------------------
+
+// For A x = b with Y an approximate inverse of mid(A), the Krawczyk operator
+// K(X) = Y b + (I - Y A) X. If K(X) is in the interior of X, A is regular
+// and the system has exactly one solution, in K(X) (Krawczyk, 1969).
+// The library's matrix functions take numbers, not enclosures, so the
+// products are written with loops over the entries.
+function matVec(M, v) {
+  let n = length(v)
+  [sum([M[i][j] * v[j] for j in 1..n]) for i in 1..n]
+}
+function matMul(P, Q) {
+  let n = length(P)
+  [[sum([P[i][k] * Q[k][j] for k in 1..n]) for j in 1..n] for i in 1..n]
+}
+function midMatrix(M) {
+  [[mid(M[i][j]) for j in 1..length(M)] for i in 1..length(M)]
+}
+
+/// The verified solution of A x = b (A may hold enclosures), or an error
+/// value: `singular-midpoint` when mid(A) has no inverse, `not-verified`
+/// when K(X) is not inside X after a few inflations.
+function krawczyk(A, b) {
+  let n = length(b)
+  let Am = midMatrix(A)
+  if isTrue(det(Am) == 0) {
+    RuntimeError("singular-midpoint")
+  } else {
+    let Y = N(inverse(Am))
+    let Yb = matVec(Y, b)
+    let YA = matMul(Y, A)
+    let C = [[(1 if i == j else 0) - YA[i][j] for j in 1..n] for i in 1..n]
+    // A first box: the approximate solution, inflated.
+    let X = [N(enclosure(Yb[i] - 1, Yb[i] + 1)) for i in 1..n]
+    let K = X
+    let verified = false
+    for round in 1..10 {
+      K = [Yb[i] + sum([C[i][j] * X[j] for j in 1..n]) for i in 1..n]
+      if all([inside(K[i], X[i]) for i in 1..n]) {
+        verified = true
+        break
+      }
+      X = [hull(X[i], K[i]) + enclosure(-1 / 10, 1 / 10) for i in 1..n]
+    }
+    if verified { K } else { RuntimeError("not-verified") }
+  }
+}
+
+// A point system: sympy LUsolve gives x = (2/9, 1/9, 13/9).
+let A3 = [[4, 1, 0], [1, 3, 1], [0, 1, 2]]
+let x3 = krawczyk(A3, [1, 2, 3])
+for (k, ref) in [(1, 2 / 9), (2, 1 / 9), (3, 13 / 9)] {
+  checkEncloses("Krawczyk x{k}", x3[k], ref, 1e-12)
+}
+
+// An interval system: every entry of A known to ±1/100. sympy gives
+// x = (217/208, 59/26, -225/208) at the midpoint; numpy.linalg.solve at the
+// 512 vertex matrices gives solutions from 1.03745832 to 1.04912006 for x1,
+// 2.26450361 to 2.27396812 for x2, and -1.08757078 to -1.07590914 for x3.
+// The enclosure must hold all of them.
+let A4mid = [[10, -1, 2], [-1, 11, -1], [2, -1, 10]]
+let A4 = [
+  [enclosure(A4mid[i][j] - 1 / 100, A4mid[i][j] + 1 / 100) for j in 1..3]
+  for i in 1..3
+]
+let x4 = krawczyk(A4, [6, 25, -11])
+let x4mid = [217 / 208, 59 / 26, -225 / 208]
+let vertexLo = [1.03745832, 2.26450361, -1.08757078]
+let vertexHi = [1.04912006, 2.27396812, -1.07590914]
+for k in 1..3 {
+  checkEncloses("interval system x{k}", x4[k], x4mid[k], 0.05)
+  check(
+    "vertex solutions in x{k}",
+    contains(x4[k], vertexLo[k]) and contains(x4[k], vertexHi[k]),
+    true,
+  )
+}
+
+// A singular midpoint matrix: the method fails, as a value.
+let singularSystem = if let S: !error =
+  krawczyk([[1, 2], [2, 4]], [1, 2]) { S } else { "singular" }
+check("singular system", singularSystem, "singular")
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "114 passed, 0 failed"
