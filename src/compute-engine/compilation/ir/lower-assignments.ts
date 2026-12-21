@@ -88,6 +88,7 @@ type AssignmentContext = {
   emptyKnown(x: Expression): V;
   emptyList(e: Expression, lane: Lane, element: (zero: V) => V): V;
   tuple(e: Fn, elements: V[]): V;
+  tupleValues(e: Fn, targets: Fn, v: V): V[];
   records: ReturnType<typeof recordLowering>;
   /** `place()` of `lower-objects.ts`: the numeric field of the target
    *  `Field(p, name)` of the store `e`, `p` evaluated. */
@@ -469,14 +470,44 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  field), then every `e_i`, then the writes from left to right. */
   const parallelAssign = (e: Fn, targets: Fn, want: boolean): undefined => {
     const values = e.ops[1];
-    if (!isFunction(values, 'Tuple') || values.nops !== targets.nops)
+    const seen = targets.ops.flatMap((x) => (isSymbol(x) ? [x.symbol] : []));
+    if (new Set(seen).size !== seen.length)
+      decline(e, 'a parallel assignment that writes a name twice');
+    if (!isFunction(values, 'Tuple')) {
+      if (!options.javascript || bigint || cx.interval || want)
+        decline(e, 'a computed tuple in a parallel assignment');
+      // Evaluate the right side once. Keep the old bindings until every
+      // component has been checked, as for the literal tuple below.
+      const bindings = targets.ops.map((x) => {
+        if (!isSymbol(x) || x.symbol === '_')
+          decline(e, 'a computed tuple assigned outside scalar locals');
+        const binding = writable(e, x);
+        if (
+          binding.role !== 'local' ||
+          type(binding.v).shape.length ||
+          (binding.lane !== 'integer' && binding.lane !== 'real')
+        )
+          decline(e, 'a computed tuple assigned outside numeric locals');
+        return binding;
+      });
+      const v = value(values);
+      if (v === undefined) decline(e, 'a parallel assignment without a value');
+      const parts = context.tupleValues(e, targets, v).map((x, k) => {
+        if (type(x).shape.length)
+          decline(e, 'a list component in a parallel assignment');
+        return writtenScalar(e, x, bindings[k]);
+      });
+      bindings.forEach((binding, k) => {
+        binding.v = parts[k];
+        stageWrite(targets.ops[k], binding);
+      });
+      return undefined;
+    }
+    if (values.nops !== targets.nops)
       decline(
         e,
         'a parallel assignment whose value is not a `Tuple` of the same length'
       );
-    const seen = targets.ops.flatMap((x) => (isSymbol(x) ? [x.symbol] : []));
-    if (new Set(seen).size !== seen.length)
-      decline(e, 'a parallel assignment that writes a name twice');
     const places = targets.ops.map((x) =>
       isStoredPlace(x) ? cellPlace(e, x, values) : namePlace(e, x)
     );

@@ -25,6 +25,10 @@
   at run time and throw a `RangeError`. A row of reals, `Inverse`,
   `LinearSolve`, `Norm` and the numeric kernels still decline.
 
+- **JavaScript can assign a helper’s numeric tuple to several Epsil
+  locals at once.** In the default mode, `(n, j) := readCount(cs, j, 1)`
+  calls the helper once with the old position and assigns both results.
+
 ### Performance
 
 - **Compiled JavaScript makes one list for a comprehension with a condition, and

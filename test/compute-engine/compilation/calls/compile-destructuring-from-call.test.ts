@@ -22,11 +22,11 @@
  * is untouched.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { parseEpsil } from '../../../../src/epsil/parse-epsil';
-import { operand, operator } from '../../../../src/math-json/utils';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { parseEpsil } from '../../../../src/epsil/parse-epsil.js';
+import { operand, operator } from '../../../../src/math-json/utils.js';
 
 const strip = (x: any) =>
   JSON.parse(
@@ -170,6 +170,22 @@ describe('non-JavaScript targets keep the fail-closed refusal', () => {
   }
 });
 
+test('a call with proven integer components can write an integer local', () => {
+  const expr = withDefs(
+    STEP +
+      'function g(k) {\n' +
+      '  let v: integer = 0\n' +
+      '  let j = k\n' +
+      '  (v, j) := step(j)\n' +
+      '  100*v + j\n' +
+      '}',
+    ['g', 1]
+  );
+  const r = compile(expr, { constantFold: false, fallback: false });
+  expect(expr.evaluate().isSame(202)).toBe(true);
+  expect(r.run?.()).toBe(202);
+});
+
 //
 // The interpreter's destructuring `Assign` is ATOMIC: every leaf is validated
 // against its target's existing binding — a `const` target, a value that does
@@ -246,25 +262,6 @@ describe('a destructuring assign the interpreter would refuse fails closed', () 
     expect(r?.success).toBe(false);
     // `7` has the static type `integer`, which proves the type of `gx`;
     // `4.5` does not prove the type of `gy`.
-    expect(r?.error).toMatch(/Could not compile/);
-  });
-
-  test('the from-CALL path is gated too, before any temporary is minted', () => {
-    const expr = withDefs(
-      STEP +
-        'function g(k) {\n' +
-        '  let v: integer = 0\n' +
-        '  let j = k\n' +
-        '  (v, j) := step(j)\n' +
-        '  100*v + j\n' +
-        '}',
-      ['g', 1]
-    );
-    // `constantFold: false`: `g(1)` has no free variables, so compile-time
-    // constant folding would otherwise emit a literal and never reach the
-    // destructuring-assignment refusal under test.
-    const r = compile(expr, { constantFold: false });
-    expect(r?.success).toBe(false);
     expect(r?.error).toMatch(/Could not compile/);
   });
 

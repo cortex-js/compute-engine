@@ -4747,7 +4747,11 @@ of strings. A declared `list<string>` still requires string elements.
 A destructuring declaration such as `let (u,v) = (x,y)` can bind
 lists that the block replaces whole (CE-3242). A simultaneous write
 such as `(u,v) := (v,u)` reads all the sources before it changes either
-binding. Computed list replacements in simultaneous assignments still
+binding. In the default JavaScript mode the right side may also
+compute a tuple of the same length, as in `(n, j) := readCount(cs, j, 1)`.
+The compiler evaluates the call once and checks each component against
+its destination. This form requires distinct local names holding integers
+or reals. Computed list replacements in simultaneous assignments still
 decline, including the polynomial remainder in `pgcd` (CE-3254).
 
 For a JavaScript local without a type annotation the compiler tries the

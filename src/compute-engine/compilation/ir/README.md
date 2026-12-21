@@ -4597,8 +4597,12 @@ that is not such a statement (`If(c, Break(), 1)` read as a value, one outside a
 `(a, b) := (u, v)`) lowers every `e_i`, then writes every `a_i`, on every
 target; a name written twice, a target that is not a local, a value that is not
 a `Tuple` of the same length, a lane change (a real value for an integer local)
-and a read of its value decline. `facts()` counts the targets of both as writes,
-so a `Loop` carries them.
+and a read of its value decline. In the default JavaScript mode,
+`parallelAssign()` also accepts a computed tuple for distinct integer
+or real locals. It lowers the source once, uses `destructure()` to check
+the arity and recover component types, and checks every `writtenScalar()`
+before changing any binding. `facts()` counts the targets as writes, so
+a `Loop` carries them.
 
 `ParallelLoop(body, Element(x, coll), …)` (the Epsil `parallel for`) is the
 `Loop` of the same operands on all targets (`parallelLoop()`): the passes run in

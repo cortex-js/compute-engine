@@ -2314,3 +2314,65 @@ a scalar input. None of these probes compiles the factory call.
 of arguments. `orthogonal` takes a record whose `step` field holds the
 recurrence function. Its result is a polynomial. Treating every one
 of these declines as a returned closure would miss that case.
+
+## Assigning a computed numeric tuple, December 20
+
+Chemistry uses `(n, j) := readCount(cs, j + 1, 1)` to read a multiplier
+and advance the cursor. Default JavaScript now evaluates the right side
+once, checks the length and each component, then writes the distinct
+numeric locals. The position keeps its integer proof when a different
+component is real. This does not admit computed list replacements
+(CE-3254), record targets or a read of the assignment's value.
+
+We replayed the 196 `readCount` inputs in separate wrappers assigning
+the pair to two locals. The typed wrapper took a character list and the
+closed wrapper split a string with `characters`. Both components matched
+the interpreter exactly on every call with folding off and on, without
+fallback. The closed wrapper taking boxed characters directly still
+declined on `H2O` with folding off. The wrappers are outside the census.
+
+### Paired census
+
+We took the 26 program paths from `2f2c40193` and used their contents at
+`a49f3db8e` for both runs. Node 26.13.0 ran three children under the box
+lock at default precision without timing or warmup. Starting loads on
+18 cores were 39.36/26.06/18.45 and 9.71/14.56/15.38. The selections
+matched on ordinal, argument hash, signature and both sets of direct
+callees for all 791 rows. Only the call count of chemistry's `channel`
+varied (1,856 to 1,861). Excluding 56 check helpers left 735 calls,
+680 matching historical pins. Logs matched. Interpreted and automatic
+execution each passed all 1,595 checks on both sides. The CLI still
+declined all 26 whole sources.
+
+| Measure | Both runs |
+| --- | ---: |
+| Closed declines | 388 |
+| Ordinary matches | 271 |
+| Uncompared by harness (live) | 69 (51) |
+| Known differences / throws | 3 / 4 |
+| Typed compilations before replay | 138 |
+| Selected edges / callers / callees / leaves | 176 / 133 / 111 / 255 |
+| All edges / callers / callees / leaves | 201 / 136 / 123 / 252 |
+| Diagnostic suffixes / shared | 203 / 36 |
+
+Only three calls changed their first refusal, each in both forms.
+`readItems` reaches the dictionary `{[sym]: 1}`. In `parseFormula`
+and its caller `parseReaction`, the next pair `(part, j)` includes a
+composition record. There is no closed or typed gain.
+
+### Shared opportunities
+
+Six calls in five programs now stop at `DictionaryFrom` with unknown
+elements. Four are leaves across three programs. The uses differ.
+`dominoRows` spreads two dictionaries of lists, `huffmanDecode` looks
+up a code that may be absent and `lzwEncode` adds keys in a loop.
+A fixed set of fields cannot represent a growing dictionary.
+Chemistry also needs `addInto` to update a key in a local copy.
+
+The six function values in five programs and three boxed characters
+in three programs remain leaves as in the preceding census. Four list
+locals remain across three programs. No call stops directly at a list
+of declared records. Both closed `simpleGraph` examples agreed on the
+vertex count, direction and all 78 and 15 ordered unit edges with
+folding off and on and no fallback. The typed input `pairs: list`
+still lacks an element type.

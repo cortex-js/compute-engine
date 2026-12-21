@@ -12396,6 +12396,8 @@ function lowerOnce(
     emptyKnown,
     emptyList,
     tuple,
+    tupleValues: (e, targets, v) =>
+      destructure(e, targets, v).map(([, part]) => part),
     fieldPlace: objects.place,
   });
 
