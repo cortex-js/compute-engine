@@ -3702,6 +3702,11 @@ ledger row 371, filed 2026-10-12); the typed-array copy and the result copy
 were as long as the data. The engine-initiated compilations already ran with
 `entryChecks: false`.
 
+In JavaScript machine mode, `Take`, `Drop`, `Rest` and `Most` on a
+statically known string slice its grapheme clusters and return a string.
+A list of strings keeps its list shape. String reversal can change
+cluster boundaries and still declines on a variable input.
+
 A string is the one value the entry refuses for a binding whose declared type
 is a list, an indexed collection or a `collection`, bare (`indexed_collection`)
 or with an element type (`list<number>`, `list<string>`). The engine reads a

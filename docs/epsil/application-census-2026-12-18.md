@@ -2554,3 +2554,29 @@ programs. The same invocations were selected even as the chemistry
 both sides. No default whole program compiled. The same three
 differences, four throws and 69 uncompared calls remain. Seven of
 the 13 fewer declines since `fc425286f` come from these changes.
+
+## Grapheme slices, December 20
+
+The bioinformatics suffix comparison drops a different prefix at
+each index. Slicing the grapheme clusters and rejoining the result
+lets the original `bwt` compile. All seven calls (two distinct strings)
+matched closed and typed, folding off and on, with no fallback or free
+symbols. The transform of `banana$` is `annb$aa`. The next blocker in
+`fmCount` is `Join(text, "$")`.
+
+`Take`, `Drop`, `Rest` and `Most` preserve a string's shape. An experiment
+that also reversed clusters changed a double reversal of `🇺🇸🇬` into
+`🇸🇬🇺`. Rejoining between reversals can regroup regional indicators.
+String reversal stays outside this rule.
+
+The box-locked candidate on top of the optional outputs changed
+one of 735 application calls across the original 26 programs. Closed
+declines went from 371 to 370, matches from 288 to 289 and typed
+compilations from 145 to 146. Eight of the 14 fewer declines since
+`fc425286f` came from this series. Selected edges, callers, callees
+and leaves are 168, 129, 104 and 241. All references give 193, 133,
+116 and 237. Of 196 suffixes, 35 span programs. The chemistry
+`channel` invocation count varied again without changing the selected
+call. The three differences, four throws and 69 uncompared calls were
+unchanged. No default whole program compiled. Both modes passed 1,595
+checks on each side. Both `simpleGraph` edge lists matched again.

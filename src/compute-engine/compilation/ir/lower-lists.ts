@@ -6071,10 +6071,19 @@ export function listLowering(
     const effects = b.changes();
     // A slice moves whole elements. A count reads only the length.
     const lengthOnly = h === 'Count' || h === 'IsEmpty';
-    const field = SLICES.has(h) ? cx.integerSource(e) : undefined;
-    const s =
-      field ??
-      source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
+    // Slice grapheme clusters and rejoin before a reader observes the
+    // result. A list of text elements remains a list.
+    const text =
+      checks &&
+      (h === 'Take' || h === 'Drop' || h === 'Rest' || h === 'Most') &&
+      isSubtype(e.op1.type.type, 'string');
+    const sliced = (v: V) =>
+      text ? cx.apply(e, rowOfHead(cx.rows, 'StringJoin', 1)!, [v]) : v;
+    const field = !text && SLICES.has(h) ? cx.integerSource(e) : undefined;
+    const s = text
+      ? listSource(textClusters(e, e.op1, cx))
+      : field ??
+        source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
     const n = s.length;
     if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);
@@ -6097,7 +6106,7 @@ export function listLowering(
           m.v,
           cx.apply(e, 'Add', [length, cx.apply(e, 'Subtract', [absent, n])])
         );
-      return r;
+      return sliced(r);
     }
     if (h === 'Reverse')
       return reindexed(e, s, n, (k) =>
@@ -6131,9 +6140,10 @@ export function listLowering(
             ? tail
             : zero;
       // Keep a prefix's index so forward can read a mapped element at k.
-      return reindexed(e, s, length, (k) =>
+      const slice = reindexed(e, s, length, (k) =>
         start === zero ? k : int(e, 'Add', start, k)
       );
+      return sliced(slice);
     }
     if (h === 'RotateLeft' || h === 'RotateRight') {
       // The element at `k` is the element at `k + m`, modulo the length

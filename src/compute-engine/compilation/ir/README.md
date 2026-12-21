@@ -1164,6 +1164,11 @@ the input once, as a list (`plan.lists`), and its `lowered` is `point`. GLSL,
 the interval and the bigint modes, a positional parameter and a parameter of a
 user function of that type decline.
 
+On a string, `Take`, `Drop`, `Rest` and `Most` use `textClusters` and the
+ordinary list index calculations. `StringJoin` gives the slice back its
+string type before any other operation reads it. Reordering can change
+grapheme boundaries, so this path excludes rotations and reversal.
+
 A list of strings (CE-1548, CE-1556) is checked by `stringListRefusal()` of
 `index.ts` after the passes: it has rank 1; it is made by a `list` instruction,
 by a region of `TEXT_LIST_MAKERS` of `lower-strings.ts` (`text.chars`,

@@ -36,6 +36,10 @@
   A branch or loop can replace one syntax tree with another. Declare the local
   with the sum type when the constructor can change.
 
+- **JavaScript can slice strings by grapheme cluster.** `Take`, `Drop`,
+  `Rest` and `Most` return text when given a string. Negative counts
+  select or remove characters from the end.
+
 - **JavaScript compiles literal alternatives in Epsil `match` cases.** A case
   such as `"!" | "-"` shares one body. An explicit base in
   `numberFrom(text, 10)` also lets the compiler prove that a parsed numeral fits
