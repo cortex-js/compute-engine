@@ -847,6 +847,13 @@ in `conformance-store.ts`.
   (`protocol-conformance-not-owned`). The edge is stored on the type record
   when the program declares the type, on the protocol record when it
   declares only the protocol.
+- The functions of a program are canonicalized before its conformance
+  statements. The conformances of the program are announced for that time
+  (`announceConformance()`, `engine-protocols.ts`), so that the body of a
+  function has the types that the registry gives later: the type of a
+  property read, and whether a call of a member can reach an
+  implementation. An announcement registers no edge, and no implementation
+  is selected from it.
 - The `configureProfile` callback of `createDocumentEnvironment()` declares
   in the profile scope: the rows of the documents see its types and
   protocols, and code outside the environment does not. The registries are

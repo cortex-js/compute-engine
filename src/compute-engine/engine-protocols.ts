@@ -1398,7 +1398,7 @@ function unknownTargetMessage(
  */
 function edgeTargetAt(
   ce: ProtocolReadView,
-  edge: ConformanceRecord,
+  edge: Pick<ConformanceRecord, 'target' | 'where'>,
   receiver: Type
 ): Type | null {
   if (edge.where === undefined)
@@ -1426,7 +1426,7 @@ function edgeComparisonTarget(edge: ConformanceRecord): Type {
  * `TypeResolver.mayConform`, and the two must agree. */
 function edgeCouldApply(
   ce: ProtocolReadView,
-  edge: ConformanceRecord,
+  edge: Pick<ConformanceRecord, 'target' | 'where'>,
   receiver: Type
 ): boolean {
   if (edgeTargetAt(ce, edge, receiver) !== null) return true;
@@ -1437,6 +1437,232 @@ function edgeCouldApply(
     receiver,
     conformsToOracle(ce),
     (type, protocol) => ce._typeResolver.mayConform?.(type, protocol) ?? false
+  );
+}
+
+//
+// ── The conformances that a program declares ─────────────────────────────────
+//
+// The functions of a program are canonicalized before its conformance
+// statements, which are registered in source order. While the body of a
+// function is canonicalized, a type can therefore have a conformance that
+// the registry does not hold yet. The conformances of the program are
+// announced for that time, and the static questions read them: the type of
+// a property (`y.primal`), whether a call of a member can reach an
+// implementation (`area(y)`), and the type `Self` of that call.
+//
+// An announcement registers nothing. No implementation is selected from it,
+// and the statement still checks and reports its own errors.
+//
+
+type AnnouncedConformance = Pick<
+  ConformanceRecord,
+  'target' | 'targetKey' | 'where'
+> & {
+  /** The implementation keys that the conformance will have: the keys of its
+   * block, and the accessors of the properties that a stored field of the
+   * target satisfies. */
+  keys: ReadonlySet<string>;
+};
+
+const ANNOUNCED = new WeakMap<ProtocolRecord, AnnouncedConformance[]>();
+
+/**
+ * Announce the conformance that a raw `DeclareConformance` statement with
+ * the operands `ops` declares, until the returned function is called.
+ *
+ * A statement that names no known type or no known protocol, or whose
+ * `where` clause does not parse, announces nothing: it is in error, and
+ * reports it when it is canonicalized.
+ */
+export function announceConformance(
+  ce: IComputeEngine,
+  ops: ReadonlyArray<Expression>
+): () => void {
+  const nothing = (): void => {};
+  const targetSource = typeTextOf(ops[0]);
+  if (targetSource === undefined || ops[1] === undefined) return nothing;
+  const where = isString(ops[2]) ? ops[2].string : undefined;
+  const block = where === undefined ? ops[2] : ops[3];
+
+  const names = isFunction(ops[1], 'List') ? ops[1].ops : [ops[1]];
+  const records = new Set<ProtocolRecord>();
+  for (const name of names) {
+    const text = typeTextOf(name);
+    const record = text === undefined ? undefined : registryRecord(ce, text);
+    if (record === undefined) return nothing;
+    for (const r of protocolClosureRecords(ce, record)) records.add(r);
+  }
+
+  const targets = announcedTargets(ce, targetSource, where);
+
+  const written: string[] = [];
+  if (isFunction(block, 'Dictionary'))
+    for (const entry of block.ops) {
+      const key = isFunction(entry, 'KeyValuePair')
+        ? typeTextOf(entry.ops[0])
+        : undefined;
+      if (key !== undefined) written.push(key);
+    }
+
+  const added: [ProtocolRecord, AnnouncedConformance][] = [];
+  for (const { target, params } of targets)
+    for (const record of records) {
+      const keys = new Set(
+        written.filter((key) =>
+          Object.prototype.hasOwnProperty.call(
+            record.members,
+            memberOfImplementationKey(key)
+          )
+        )
+      );
+      for (const name of fieldBackedProperties(
+        ce,
+        record,
+        target,
+        undefined,
+        params
+      ).satisfied)
+        keys.add(`${GET_PREFIX}${name}`);
+      const conformance: AnnouncedConformance = {
+        target,
+        targetKey: conformanceTargetKey(target, params),
+        keys,
+      };
+      if (params !== undefined) conformance.where = params;
+      const list = ANNOUNCED.get(record);
+      if (list === undefined) ANNOUNCED.set(record, [conformance]);
+      else list.push(conformance);
+      added.push([record, conformance]);
+    }
+
+  return () => {
+    for (const [record, conformance] of added) {
+      const left = ANNOUNCED.get(record)?.filter((x) => x !== conformance);
+      if (left === undefined || left.length === 0) ANNOUNCED.delete(record);
+      else ANNOUNCED.set(record, left);
+    }
+    // A type computed from an announcement is not the type that the registry
+    // gives when the statement was refused, so it must be computed again. A
+    // registration sends this event itself.
+    const refused = added.some(
+      ([record, { targetKey, keys }]) =>
+        !edgesOf(ce, record).some(
+          (edge) =>
+            edge.targetKey === targetKey &&
+            [...keys].every((key) => edge.impl?.[key] !== undefined)
+        )
+    );
+    if (refused) ce._noteStateEvent({ kind: 'config' });
+  };
+}
+
+/** The {@link ConformanceRecord.targetKey} of a conformance of `target`,
+ * with the variables `params` of its clause when it is conditional. */
+function conformanceTargetKey(
+  target: Type,
+  params: readonly TypeParameter[] | undefined
+): string {
+  return params === undefined
+    ? typeToIdentityKey(target)
+    : `${typeToIdentityKey(target)} where ${clauseToString(params)}`;
+}
+
+/** The targets of a conformance statement, as {@link declareConformance}
+ * reads them: one for each variant of a sum type. Empty when the target does
+ * not parse. */
+function announcedTargets(
+  ce: IComputeEngine,
+  targetSource: string,
+  where: string | undefined
+): { target: Type; params?: TypeParameter[] }[] {
+  if (where !== undefined) {
+    const conditional = parseConditionalTarget(ce, targetSource, where);
+    return conditional.problem !== undefined
+      ? []
+      : [{ target: conditional.head, params: conditional.params }];
+  }
+  const variants = desugarableSumVariants(ce, targetSource);
+  if (variants !== null)
+    return variants.flatMap(({ target }) =>
+      target === undefined ? [] : [{ target }]
+    );
+  const implicit = implicitConditionalTarget(ce, targetSource);
+  if (implicit !== undefined)
+    return [{ target: implicit.head, params: implicit.params }];
+  try {
+    return [{ target: parseType(targetSource, ce._typeResolver) }];
+  } catch {
+    return [];
+  }
+}
+
+/** The announced conformances to `record`. */
+function announcedOf(record: ProtocolRecord): readonly AnnouncedConformance[] {
+  return ANNOUNCED.get(record) ?? [];
+}
+
+/**
+ * {@link edgeTargetAt} for a registered or an announced conformance, where
+ * registered and announced conformances together satisfy the clause of a
+ * conditional one. `asked` holds the questions being answered: a question
+ * that asks itself again is answered "no", as in `TypeResolver.conformsTo`.
+ */
+function programTargetAt(
+  ce: ProtocolReadView,
+  conformance: Pick<ConformanceRecord, 'target' | 'where'>,
+  receiver: Type,
+  asked: ReadonlySet<string> = new Set()
+): Type | null {
+  if (conformance.where === undefined)
+    return edgeTargetAt(ce, conformance, receiver);
+  const registered = conformsToOracle(ce);
+  return conditionalTargetInstance(
+    conformance.target,
+    conformance.where,
+    receiver,
+    (type, protocol) => {
+      if (registered(type, protocol)) return true;
+      const key = `${typeToIdentityKey(type)} ${protocol}`;
+      if (asked.has(key)) return false;
+      const record = recordOfKey(
+        ce._protocolRegistry as Readonly<Record<string, ProtocolRecord>>,
+        protocol
+      );
+      if (record === undefined) return false;
+      const next = new Set(asked).add(key);
+      return [...edgesOf(ce, record), ...announcedOf(record)].some(
+        (x) => programTargetAt(ce, x, type, next) !== null
+      );
+    }
+  );
+}
+
+/** The announced conformances to a protocol of `records` that will have the
+ * implementation key `key` and that apply to a receiver of type `receiver`,
+ * each with its target at that receiver. A registered conditional
+ * conformance counts too: an announced one can satisfy its clause. */
+function announcedCandidates(
+  ce: ProtocolReadView,
+  records: readonly ProtocolRecord[],
+  key: string,
+  receiver: Type
+): { record: ProtocolRecord; targetKey: string; target: Type }[] {
+  return records.flatMap((record) =>
+    [
+      ...edgesOf(ce, record).filter(
+        (edge) =>
+          edge.where !== undefined &&
+          !edge.pending &&
+          edge.impl?.[key] !== undefined
+      ),
+      ...announcedOf(record).filter((x) => x.keys.has(key)),
+    ].flatMap((conformance) => {
+      const target = programTargetAt(ce, conformance, receiver);
+      return target === null
+        ? []
+        : [{ record, targetKey: conformance.targetKey, target }];
+    })
   );
 }
 
@@ -2369,10 +2595,7 @@ export function declareConformance(
   if (problem !== null)
     return ce.error(['protocol-conformance-target-invalid', problem]);
 
-  const targetKey =
-    params === undefined
-      ? typeToIdentityKey(target)
-      : `${typeToIdentityKey(target)} where ${clauseToString(params)}`;
+  const targetKey = conformanceTargetKey(target, params);
 
   const failure = registerConformance(ce, {
     host: false,
@@ -4851,10 +5074,7 @@ export function declareProtocolImplementationImpl(
   const gated = mutabilityGateProblem(ce, record, target, targetSource);
   if (gated !== null) throw Error(`protocol-requires-object: ${gated}`);
 
-  const targetKey =
-    params === undefined
-      ? typeToIdentityKey(target)
-      : `${typeToIdentityKey(target)} where ${clauseToString(params)}`;
+  const targetKey = conformanceTargetKey(target, params);
   const existing = edgesOf(ce, record).find((c) => c.targetKey === targetKey);
   // What P5 refuses to replace is an implementation somebody WROTE — an
   // AUTHORED block, empty or not. An edge carrying nothing but the accessors
@@ -5971,6 +6191,9 @@ function isEagerTwin(ce: IComputeEngine, twin: string): boolean {
  * batches (Appendix A's notebook posture, "declare in one cell, implement in
  * the next").
  *
+ * A conformance that the program being canonicalized declares, and has not
+ * registered yet, counts as one ({@link announceConformance}).
+ *
  * `null` is the remaining case — a decided receiver that conforms to none of
  * the protocols that DO have conformances: Appendix A's static
  * `protocol-implementation-missing`.
@@ -5985,7 +6208,11 @@ function candidateRecords(
   if (receiver === undefined || !isDecidedReceiverType(receiver)) return all;
 
   const applicable = all.filter((r) =>
-    edgesOf(ce, r).some((edge) => edgeCouldApply(ce, edge, receiver))
+    [...edgesOf(ce, r), ...announcedOf(r)].some(
+      (x) =>
+        edgeCouldApply(ce, x, receiver) ||
+        programTargetAt(ce, x, receiver) !== null
+    )
   );
   if (applicable.length > 0) return applicable;
   return all.every((r) => edgesOf(ce, r).length === 0) ? all : null;
@@ -6016,6 +6243,9 @@ function candidateRecords(
  * binding it was checked against: an implementation landing later on a
  * WIDER target does not re-check it, as with every canonical-time verdict.
  *
+ * A conformance that the program being canonicalized declares counts as a
+ * registered one ({@link announceConformance}).
+ *
  * `receiver` itself when the record carries no applicable conformance yet —
  * there is nothing to be more specific than, and a member declared before
  * any conformance is implemented refutes nothing. `null` when two
@@ -6032,10 +6262,16 @@ function selfBindingTarget(
   const served: Type[] = [];
   const declared: Type[] = [];
   for (const edge of edgesOf(ce, record)) {
-    const target = edgeTargetAt(ce, edge, receiver);
+    const target = programTargetAt(ce, edge, receiver);
     if (target === null) continue;
     declared.push(target);
     if (!edge.pending && edge.impl?.[member] !== undefined) served.push(target);
+  }
+  for (const conformance of announcedOf(record)) {
+    const target = programTargetAt(ce, conformance, receiver);
+    if (target === null) continue;
+    declared.push(target);
+    if (conformance.keys.has(member)) served.push(target);
   }
   const admitted = served.length > 0 ? served : declared;
   if (admitted.length === 0) return receiver;
@@ -7496,20 +7732,46 @@ export function protocolPropertyTypeOfReceiver(
   only?: ProtocolRecord
 ): Type | undefined {
   if (receiver === 'error') return undefined;
-  const resolved = resolveProtocolProperty(ce, receiver, name, only);
-  if (resolved.status === 'undecided') return 'unknown';
-  if (resolved.status === 'ambiguous') return 'error';
-  if (resolved.status === 'none') return undefined;
+  const records = protocolsWithProperty(ce, name, only);
+  if (records.length === 0) return undefined;
+  if (!isDecidedReceiverType(receiver)) return 'unknown';
+
+  // The selection of `resolveProtocolProperty`, over the registered
+  // conformances and the announced ones together: an announced conformance
+  // can be more specific than a registered one, or make the read ambiguous.
+  const key = `${GET_PREFIX}${name}`;
+  const candidates = [
+    ...bestCandidates(ce, records, key, receiver).map((c) => ({
+      record: c.record,
+      targetKey: c.edge.targetKey,
+      target: c.target,
+    })),
+    ...announcedCandidates(ce, records, key, receiver),
+  ];
+  const best = candidates.filter(
+    (c) =>
+      !candidates.some(
+        (d) => isSubtype(d.target, c.target) && !isSubtype(c.target, d.target)
+      )
+  );
+  if (best.length === 0) return undefined;
+  const { record, targetKey } = best[0];
+  // A conformance that the program declares again is both registered and
+  // announced: one candidate.
+  if (best.some((c) => c.record !== record || c.targetKey !== targetKey))
+    return 'error';
+  const requirement = record.members[name]!;
+  if (requirement.kind === 'function') return undefined;
   try {
     return parseType(
-      resolved.declared,
+      requirement.type,
       storedTextResolver(
         selfSubstitutingResolver(
           ce._typeResolver,
           receiver,
           typeToString(receiver)
         ),
-        recordNames(resolved.record)
+        recordNames(record)
       )
     );
   } catch {

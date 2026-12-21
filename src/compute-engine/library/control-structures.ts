@@ -291,7 +291,10 @@ import {
   noteProgramVariableStatements,
   recordSingleFunctionSignature,
 } from '../boxed-expression/declared-local.js';
-import { isProtocolDispatcher } from '../engine-protocols.js';
+import {
+  announceConformance,
+  isProtocolDispatcher,
+} from '../engine-protocols.js';
 import {
   bindNamespace,
   holdsImportableName,
@@ -6485,8 +6488,20 @@ function canonicalSequence(
   }
   const initializedLater = new Set(laterInitializers.values());
   let statements: Expression[];
+  const withdrawConformances: (() => void)[] = [];
   enterBody();
   try {
+    // The functions of a program are canonicalized before its conformance
+    // statements. The body of a function reads a property, and calls a
+    // member, of a type that conforms by one of those statements.
+    if (program)
+      ce._inScope(scope, () => {
+        for (const op of ops) {
+          const statement = typedStatement(op);
+          if (isFunction(statement, 'DeclareConformance'))
+            withdrawConformances.push(announceConformance(ce, statement.ops));
+        }
+      });
     // We canonicalize the statements in the local scope. A refused
     // re-declaration stands as its error value.
     //
@@ -6597,6 +6612,7 @@ function canonicalSequence(
       });
     });
   } finally {
+    for (const withdraw of withdrawConformances) withdraw();
     exitBody();
     ce._popShadowedParameters();
   }

@@ -1,5 +1,6 @@
 import { operand } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
+import { checkEpsil } from '../../src/epsil/check-epsil';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
@@ -1479,6 +1480,280 @@ type string is Comparable {
     executeEpsil(ce, PROGRAM);
     const r = executeEpsil(ce, 'compare("a", 3)');
     expect(r.value.toString()).toContain('incompatible-type');
+  });
+});
+
+// The functions of a program are canonicalized before its conformance
+// statements, so the body of a function is typed when the conformances of
+// the program are not registered yet.
+describe('a function body that uses a conformance of its own program (CE-3890)', () => {
+  const messages = (ce: ComputeEngine, source: string): string[] =>
+    checkEpsil(ce, source).diagnostics.map((d) =>
+      Array.isArray(d.message) ? d.message.join(' | ') : String(d.message)
+    );
+
+  /** The errors of the static check, then the value and the diagnostics of
+   * the run, each on a new engine. */
+  const checkAndRun = (source: string) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    return [
+      messages(new ComputeEngine(), source),
+      r.value.toString(),
+      r.diagnostics.map((d) => d.message),
+    ];
+  };
+
+  const PRIMAL = `protocol P { readonly primal: real }
+function pair(p: tuple<integer, real>) -> real { p[2] }`;
+  const NODE = `${PRIMAL}
+type node = tuple<id: integer, val: real>
+type node is P { get primal(self) -> real { self.val } }`;
+
+  test('the program of the issue has no error and prints the declared type', () => {
+    const source = `protocol P { readonly primal: real }
+type node = tuple<id: integer, val: real>
+type node is P { get primal(self) -> real { self.val } }
+function rec(parents: list<tuple<integer, real>>) -> integer { length(parents) }
+function f(x: node, y: node) { rec([(x.id, y.primal)]) }
+print(f(node(1, 2), node(2, 3)))
+let n = node(1, 2)
+print(type((n.id, n.primal)))`;
+    expect(messages(new ComputeEngine(), source)).toEqual([]);
+    consoleLog.mockClear();
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics).toEqual([]);
+    expect(consoleLog.mock.calls.map((c) => c.join(' '))).toEqual([
+      '1',
+      'TypeFrom("tuple<integer, real>")',
+    ]);
+  });
+
+  test('the result type of the function has the type of the property', () => {
+    expect(
+      checkAndRun(`${NODE}
+function f(y: node) { (1, y.primal) }
+let m = node(1, 2)
+m = node(3, 4)
+pair(f(m))`)
+    ).toEqual([[], '4', []]);
+  });
+
+  test.each([
+    [
+      'a read that names the protocol',
+      `${NODE}\nfunction f(y: node) { pair((1, y.(P.primal))) }\nf(node(1, 2))`,
+      '2',
+    ],
+    [
+      'a stored field that satisfies the property',
+      `${PRIMAL}\ntype ob = object{primal: real} is P
+function f(y: ob) { pair((1, y.(P.primal))) }\nf(ob(primal: 2))`,
+      '2',
+    ],
+    [
+      'a conformance of a supertype',
+      `${PRIMAL}\ntype number is P { get primal(self) -> real { 7 } }
+function f(y: integer) { pair((1, y.primal)) }\nf(2)`,
+      '7',
+    ],
+    [
+      'a conformance of a sum type',
+      `${PRIMAL}\ntype shape = circle(r: real) | square(s: real)
+type shape is P { get primal(self) -> real { 3 } }
+function f(y: circle) { pair((1, y.primal)) }\nf(circle(2))`,
+      '3',
+    ],
+    [
+      'a protocol that extends the one of the property',
+      `${PRIMAL}\nprotocol Q extends P { readonly other: real }
+type node = tuple<id: integer, val: real>
+type node is Q {
+  get primal(self) -> real { self.val }
+  get other(self) -> real { 1 }
+}
+function f(y: node) { pair((1, y.primal)) + pair((1, y.other)) }
+f(node(1, 2))`,
+      '3',
+    ],
+    [
+      'a conditional conformance, whose clause needs another one of the program',
+      `${NODE}\ntype box<T> = tuple<v: T>
+type box<T> is P where T is P { get primal(self) -> real { self.v.primal } }
+function f(y: box<node>) { pair((1, y.primal)) }\nf(box(node(1, 2)))`,
+      '2',
+    ],
+  ])('%s', (_, source, value) => {
+    expect(checkAndRun(source)).toEqual([[], value, []]);
+  });
+
+  test('a record type with the property has no `unknown-field` error', () => {
+    expect(
+      messages(
+        new ComputeEngine(),
+        `${PRIMAL}
+type rc = record{v: real} is P { get primal(self) -> real { self.v } }
+function f(y: rc) { pair((1, y.primal)) }`
+      )
+    ).toEqual([]);
+  });
+
+  test.each([
+    [
+      'the type of the receiver does not conform',
+      'type other = tuple<z: real>\nfunction f(y: other) { pair((1, y.primal)) }',
+      'got `tuple<integer, error>`',
+    ],
+    [
+      'the type of the property does not fit',
+      'function text(p: tuple<integer, string>) -> integer { 1 }\nfunction f(y: node) { text((1, y.primal)) }',
+      'expected `tuple<integer, string>`, got `tuple<integer, real>`',
+    ],
+    [
+      'two protocols of the program give the property',
+      'protocol R { readonly primal: real }\ntype node is R { get primal(self) -> real { 1 } }\nfunction f(y: node) { pair((1, y.primal)) }',
+      'got `tuple<integer, error>`',
+    ],
+  ])('an error is kept when %s', (_, source, expected) => {
+    const found = messages(new ComputeEngine(), `${NODE}\n${source}`);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain(expected);
+  });
+
+  test('a refused conformance leaves no type behind', () => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(
+      ce,
+      `${PRIMAL}
+type node = tuple<id: integer, val: real>
+type node is P { get primal(self) -> string { "a" } }
+function f(y: node) { y.primal }`
+    );
+    // The conformance is evaluated last: its error is the value of the program.
+    expect(r.value.toString()).toContain('protocol-signature-mismatch');
+    const found = messages(ce, 'function g(y: node) { pair((1, y.primal)) }');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('got `tuple<integer, error>`');
+  });
+
+  test('a member that a type of an earlier program implements can be called', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `protocol Q { function area(self) -> real }
+type real is Q { function area(self) -> real { 1 } }`
+    );
+    const source = `type sq = tuple<id: integer, val: real>
+type sq is Q { function area(self) -> real { self.val } }
+function f(y: sq) { area(y) + y.area() }
+f(sq(1, 2))`;
+    expect(messages(ce, source)).toEqual([]);
+    const r = executeEpsil(ce, source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('4');
+  });
+
+  test('`Self` is the target of the conformance that the program declares', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `protocol Q { function gap(self, other: Self) -> real }
+type string is Q { function gap(self, other: Self) -> real { 0 } }`
+    );
+    const source = `type number is Q { function gap(self, other: Self) -> real { other - self } }
+function f(y: integer) { gap(y, 0.5) }
+f(2)`;
+    expect(messages(ce, source)).toEqual([]);
+    const r = executeEpsil(ce, source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('-1.5');
+  });
+
+  test('a conformance of the program is chosen over a wider one of an earlier program', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `${PRIMAL}
+protocol R { readonly primal: string }
+type number is R { get primal(self) -> string { "r" } }`
+    );
+    const source = `type integer is P { get primal(self) -> real { 7 } }
+function f(y: integer) { pair((1, y.primal)) }
+f(2)`;
+    expect(messages(ce, source)).toEqual([]);
+    const r = executeEpsil(ce, source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('7');
+  });
+
+  test('a conformance of the program can make a property ambiguous', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `${PRIMAL}
+protocol R { readonly primal: string }
+type node = tuple<id: integer, val: real>
+type node is R { get primal(self) -> string { "r" } }`
+    );
+    const found = messages(
+      ce,
+      `type node is P { get primal(self) -> real { 7 } }
+function text(p: tuple<integer, string>) -> integer { 1 }
+function f(y: node) { text((1, y.primal)) }`
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('got `tuple<integer, error>`');
+  });
+
+  test('conformances of an earlier program and of this one satisfy a clause together', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `${PRIMAL}
+type wrap<T> = tuple<w: T>
+type wrap<T> is P where T is P { get primal(self) -> real { self.w.primal } }`
+    );
+    const source = `type node = tuple<id: integer, val: real>
+type node is P { get primal(self) -> real { self.val } }
+type box<T> = tuple<v: T>
+type box<T> is P where T is P { get primal(self) -> real { self.v.primal } }
+function f(y: wrap<node>) { pair((1, y.primal)) }
+function g(y: box<wrap<node>>) { pair((1, y.primal)) }
+f(wrap(node(1, 2))) + g(box(wrap(node(1, 3))))`;
+    expect(messages(ce, source)).toEqual([]);
+    const r = executeEpsil(ce, source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('5');
+  });
+
+  test('a conformance declared again is one conformance, not two', () => {
+    const ce = new ComputeEngine();
+    const source = `type node is P { get primal(self) -> real { self.val } }
+function f(y: node) { pair((1, y.primal)) }
+f(node(1, 2))`;
+    executeEpsil(ce, `${PRIMAL}\ntype node = tuple<id: integer, val: real>`);
+    for (let i = 0; i < 2; i++) {
+      const r = executeEpsil(ce, source);
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.toString()).toBe('2');
+    }
+  });
+
+  test('a member named like a library function is not replaced by it', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `protocol Q { function take(self, n: integer) -> real }
+type real is Q { function take(self, n: integer) -> real { 1 } }`
+    );
+    const r = executeEpsil(
+      ce,
+      `type sq = tuple<id: integer, val: real>
+type sq is Q { function take(self, n: integer) -> real { self.val } }
+function f(y: sq) { take(y, 1) }
+f(sq(1, 2))`
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('2');
   });
 });
 

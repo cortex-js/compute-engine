@@ -89,6 +89,17 @@
 
 ### Resolved Issues
 
+- **A protocol property read in a function body has its declared type**
+  (CE-3890). With `protocol P { readonly primal: real }` and a type `node`
+  that conforms to it in the same program, the static check of
+  `function f(y: node) { g((1, y.primal)) }` reported "expected
+  `tuple<integer, real>`, got `tuple<integer, error>`", and on a record type
+  "`primal` is not a field"; both are now accepted. A property of the wrong
+  type is now reported with its type: "expected `string`, got `real`". A call
+  of a protocol function in a function body is no longer refused with
+  `protocol-implementation-missing` when another type conforms to the
+  protocol in an earlier program.
+
 - **A call selects its clause between two types declared with `type` that
   have the same definition** (CE-3892). With
   `type box = tuple<a: real, b: real>`, `type node = tuple<id: integer, val: real>`
