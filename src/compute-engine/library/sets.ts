@@ -78,6 +78,8 @@ import {
   pushDistinct,
 } from '../collection-utils.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
+import { enclosureContains, isEnclosure } from './enclosure-arithmetic.js';
+import { exactValue } from '../boxed-expression/kind-compare.js';
 import { isPrime as isPrimeExpression } from '../boxed-expression/predicates.js';
 import type { TypeSaturatedSet } from '../collection-utils.js';
 import type {
@@ -1252,7 +1254,9 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       }
       return ce._fn('Element', [value.canonical, canonicalCollection]);
     },
-    evaluate: ([value, collection, _condition], { engine: ce }) => {
+    evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+      const value = ops[0];
+      let collection = ops[1];
       // Note: condition is only used during Sum/Product iteration,
       // not for standalone Element evaluation
       if (!collection) return undefined;
@@ -1260,6 +1264,17 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       // (decision D3 of `docs/plans/2026-11-29-tuple-as-value.md`).
       if (isFunction(collection, 'Tuple'))
         return ce.typeError('collection', collection.type, collection);
+      // An enclosure is not a collection: a real is in it when it is between
+      // the endpoints, an enclosure when it is a part of it, compared exactly
+      // (`enclosureContains()`). An undecided case stays unevaluated.
+      if (isEnclosure(collection)) {
+        const inside = enclosureMembership(
+          ops,
+          numericApproximation,
+          expression
+        );
+        return inside === undefined ? undefined : inside ? ce.True : ce.False;
+      }
       // Membership does not depend on the order of the elements, so a `Sort`
       // that could not order them (`Sort([3, x, 1])`) is read as its source,
       // also under a `Unique`, as for `Contains`.
@@ -1343,8 +1358,19 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       const [value, collection] = args;
       return ce._fn('NotElement', [value.canonical, collection.canonical]);
     },
-    evaluate: ([value, collection], { engine: ce }) => {
+    evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+      const value = ops[0];
+      let collection = ops[1];
       if (!collection) return undefined;
+      // As for `Element`: an enclosure is decided by `enclosureContains()`.
+      if (isEnclosure(collection)) {
+        const inside = enclosureMembership(
+          ops,
+          numericApproximation,
+          expression
+        );
+        return inside === undefined ? undefined : inside ? ce.False : ce.True;
+      }
       // As for `Element`: a `Sort` that could not order its elements is read
       // as its source.
       collection = orderIndependentSource(collection, peekMembershipPreserving);
@@ -2572,6 +2598,37 @@ function boundKleene(
   if (op === 'LessEqual') return x.isLessEqual(bound);
   if (op === 'Greater') return x.isGreater(bound);
   return x.isGreaterEqual(bound);
+}
+
+/**
+ * The membership of `ops[0]` in the enclosure `ops[1]`, the evaluated
+ * operands of `Element` or `NotElement` (`enclosureContains()`). Under
+ * `.N()`, each operand is read by its exact value, as the comparisons of a
+ * kind read theirs (`exactValue()`, `kind-compare.ts`): the operand as
+ * written (`expression.ops`) is evaluated again without the approximation
+ * when that cannot run a side effect twice, else its approximated value is
+ * used. So `Element(Pi, Enclosure(0, 3.141592653589793)).N()` is `False`,
+ * as without `.N()`, where the approximated operands would widen the upper
+ * endpoint above π. An `N(...)` written inside an operand keeps its
+ * meaning: it is part of the operand as written.
+ */
+function enclosureMembership(
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined,
+  expression: Expression | undefined
+): boolean | undefined {
+  let [value, set] = ops;
+  if (
+    numericApproximation === true &&
+    expression !== undefined &&
+    isFunction(expression) &&
+    expression.nops === ops.length
+  ) {
+    value = exactValue(value, expression.ops[0], true);
+    const exact = exactValue(set, expression.ops[1], true);
+    if (isEnclosure(exact)) set = exact;
+  }
+  return enclosureContains(value, set);
 }
 
 /**

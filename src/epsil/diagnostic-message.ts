@@ -190,6 +190,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`${args[1]}\` compares the name as written. Use \`===\` to compare the values structurally`;
     case 'pipe-into-variable':
       return `\`${args[1]}\` is the expression of \`${args[0]}\` here, not the variable. To use the piped value as the expression, write \`${args[0]}(_, ${args[1]})\``;
+    case 'invalid-pipe-unit':
+      return 'A unit stage is a string literal, such as `q |> "min"`. For a unit computed at run time, write `unitConvert(q, evaluate(u))`';
+    case 'function-named-unit':
+      return `\`|> ${args[0]}\` calls the function \`${args[0]}\`. To convert to the unit \`${args[0]}\`, write \`|> "${args[0]}"\``;
     case 'unused-variable':
       return `\`${args[0]}\` is never read. Remove the declaration, or start the name with \`_\``;
     case 'overwritten-before-read':

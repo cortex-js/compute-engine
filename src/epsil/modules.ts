@@ -161,7 +161,24 @@ interface InternalModuleSession extends EpsilModuleSession {
     cache: InterfaceCache,
     options?: EpsilModulePrepareOptions
   ): EpsilModulePreparation;
+  /** The names that `from specifier import all`, written in the program
+   * `url`, brings (`epsilModuleExports()`). */
+  exportsOf(
+    specifier: string,
+    url: string | undefined
+  ): EpsilModuleExports | undefined;
 }
+
+/** The answer of `epsilModuleExports()` for a module that can be read. */
+export type EpsilModuleExports = {
+  /** The names that the module exports, which `import all` brings. */
+  names: readonly string[];
+  /** `true` when the module, or a module that it imports (by name, with
+   * `import all` or as a namespace, directly or through other modules),
+   * declares a `hold function`, which receives its arguments as written.
+   * Any name of the module may then be one (`export const look = inspect`). */
+  hasHoldFunction: boolean;
+};
 
 /** A checker of the imports of a program, for an editor: it reads the
  * modules and checks them, and runs none. */
@@ -185,6 +202,13 @@ export interface EpsilModuleChecker {
     source: string,
     options?: EpsilModulePrepareOptions
   ): EpsilModulePreparation;
+  /** `epsilModuleExports()`, with the parses of the checker: a module whose
+   * source did not change is not parsed again. Each call reads the sources
+   * again. */
+  exportsOf(
+    specifier: string,
+    options?: { url?: string }
+  ): EpsilModuleExports | undefined;
 }
 
 /**
@@ -212,7 +236,39 @@ export function createEpsilModuleChecker(
         cache,
         checkOptions
       ),
+    exportsOf: (specifier, exportOptions) =>
+      createSession(ce, host, options, parses).exportsOf(
+        specifier,
+        exportOptions?.url
+      ),
   };
+}
+
+/**
+ * The names that each module that a program imports exports, read with no
+ * Epsil code run: for a specifier written in the program `options.url`, the
+ * names that `from specifier import all` brings, or `undefined` when the
+ * import fails (a module that the host cannot resolve or read, a syntax
+ * error, an import cycle, rule M1, or the same problem in a module that it
+ * imports). The checks are those of `prepare()` before a module runs. The
+ * names are the export list of the module, which holds each name that it
+ * exports again (`export gain as level`): an `import all` in a module
+ * exports nothing by itself. `hasHoldFunction` tells whether the module or
+ * a module that it reaches declares a `hold function`. `epsil fix` reads
+ * them (`fixEpsil()`, `moduleExports`).
+ *
+ * ```ts
+ * const exportsOf = epsilModuleExports(ce, host, { url });
+ * fixEpsil(source, { ce, moduleExports: exportsOf });
+ * ```
+ */
+export function epsilModuleExports(
+  ce: ComputeEngine,
+  host: EpsilModuleHost,
+  options?: Pick<EpsilModuleSessionOptions, 'parseLatex'> & { url?: string }
+): (specifier: string) => EpsilModuleExports | undefined {
+  const session = createSession(ce, host, options);
+  return (specifier) => session.exportsOf(specifier, options?.url);
 }
 
 /** A problem of a module, reported at the import item that leads to it. */
@@ -824,7 +880,60 @@ function createSession(
     }
   };
 
+  /**
+   * Whether the checked module `id`, or a module that it reaches through its
+   * imports, declares a `hold function`. Each module is read once; the
+   * check of the module rules out a cycle.
+   */
+  const reachesHoldFunction = (id: string): boolean => {
+    const visited = new Set<string>([id]);
+    const pending = [id];
+    while (pending.length > 0) {
+      const record = modules.get(pending.pop()!)!;
+      if (JSON.stringify(record.program).includes('{"sym":"hold"')) return true;
+      for (const item of record.interface!.imports) {
+        if (item.specifier === undefined) continue;
+        const found = record.resolutions.get(item.specifier);
+        if (found === undefined || !('id' in found) || visited.has(found.id))
+          continue;
+        visited.add(found.id);
+        pending.push(found.id);
+      }
+    }
+    return false;
+  };
+
   return {
+    exportsOf(specifier, url) {
+      if (host.read === undefined) return undefined;
+      const item: ProgramImport = {
+        specifier,
+        name: '*',
+        local: '*',
+        range: [0, 0],
+      };
+      const resolutions = new Map<string, EpsilModuleResolution>();
+      try {
+        const steps = discover(
+          { imports: [item], exports: [], diagnostics: [] },
+          resolutions,
+          url
+        );
+        for (let step = steps.next(); !step.done;)
+          step = steps.next(host.read(step.value));
+        const found = resolutions.get(specifier);
+        if (found === undefined || !('id' in found)) return undefined;
+        if (checkImport(item, found, []) !== undefined) return undefined;
+        return {
+          names: modules.get(found.id)!.interface!.exports.map((e) => e.name),
+          hasHoldFunction: reachesHoldFunction(found.id),
+        };
+      } catch {
+        // A host that throws: the module cannot be read.
+        return undefined;
+      }
+    },
+
     checkInterfaces(source, cache, prepareOptions) {
       if (host.read === undefined)
         throw new Error(

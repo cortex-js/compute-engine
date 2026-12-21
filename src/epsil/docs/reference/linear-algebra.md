@@ -260,6 +260,17 @@ N(inverse([[1, 2], [3, 4]]))
 
 A matrix with a decimal element gives a decimal result.
 
+`matrixRank`, `rowReduce` and `kernel` also compute over the integers modulo
+a prime `p`, with the option `{modulus: p}`. The entries of the result are
+then from 0 to `p - 1`. Over GF(2), the kernel of the parity-check matrix of
+the Hamming(7,4) code is a basis of its codewords:
+
+```epsil
+let H = [[1, 0, 1, 0, 1, 0, 1], [0, 1, 1, 0, 0, 1, 1], [0, 0, 0, 1, 1, 1, 1]]
+(matrixRank(H, {modulus: 2}), kernel(H, {modulus: 2}))
+// ➔ (3, [[1,1,1,0,0,0,0],[1,0,0,1,1,0,0],[0,1,0,1,0,1,0],[1,1,0,1,0,0,1]])
+```
+
 `eigenvalues` and `eigenvectors` give exact values for a triangular matrix
 and for a 2×2 matrix whose eigenvalues are rational or complex rational.
 Otherwise they can give decimal values.
@@ -664,15 +675,22 @@ isSymmetric([[1, 2], [2, 3]])
 
 ### kernel
 
-MathJSON `Kernel` · `(value) -> list`
+MathJSON `Kernel` · `(value, options: dictionary?) -> list`
 
 - argument 1 — The matrix of the linear map; a vector is read as a matrix of one row. Sample: `[[1, 2], [2, 4]]`.
+- `options` — Optional: a dictionary `{modulus: p}` with a prime `p`, to compute over the integers modulo `p` (the field GF(p)) instead of the rationals; an unknown key is an error. Under `N()`, a call with an operand that has an effect, such as an assignment, stays unevaluated when an entry or the prime is not exact after the approximation. Sample: `{modulus: 2}`.
+  - `modulus` (`integer`) — A prime `p`. The entries must be exact integers or rationals whose denominator is not a multiple of `p`. Sample: `2`.
 
-Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent.
+Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent. The basis is read from the reduced row echelon form: one vector for each column without a pivot, in the order of these columns, with 1 at that column and 0 at the other columns without a pivot. With the option `{modulus: p}` the kernel is over the integers modulo the prime `p`, and the entries of the vectors are from 0 to `p - 1`.
 
 ```epsil
 kernel([[1, 2], [2, 4]])
 // ➔ [[-2,1]]
+```
+
+```epsil
+kernel([[1, 1, 0], [0, 1, 1], [1, 0, 1]], {modulus: 2})
+// ➔ [[1,1,1]]
 ```
 
 ### luDecomposition
@@ -772,14 +790,21 @@ matrixPower([[1, 1], [1, 0]], 10)
 
 ### matrixRank
 
-MathJSON `MatrixRank` · `(value) -> integer`
+MathJSON `MatrixRank` · `(value, options: dictionary?) -> integer`
 
 - argument 1 — The matrix whose independent rows are counted; a vector is read as a matrix of one row. Sample: `[[1, 2], [2, 4]]`.
+- `options` — Optional: a dictionary `{modulus: p}` with a prime `p`, to compute over the integers modulo `p` (the field GF(p)) instead of the rationals; an unknown key is an error. Under `N()`, a call with an operand that has an effect, such as an assignment, stays unevaluated when an entry or the prime is not exact after the approximation. Sample: `{modulus: 2}`.
+  - `modulus` (`integer`) — A prime `p`. The entries must be exact integers or rationals whose denominator is not a multiple of `p`. Sample: `2`.
 
-Rank of a matrix (number of linearly independent rows/columns).
+Rank of a matrix (number of linearly independent rows/columns). With the option `{modulus: p}` the rank is over the integers modulo the prime `p`.
 
 ```epsil
 matrixRank([[1, 2], [2, 4]])
+// ➔ 1
+```
+
+```epsil
+matrixRank([[1, 2], [3, 4]], {modulus: 2})
 // ➔ 1
 ```
 
@@ -891,15 +916,22 @@ reshape([1, 2, 3, 4, 5, 6], (2, 3))
 
 ### rowReduce
 
-MathJSON `RowReduce` · `(matrix) -> matrix`
+MathJSON `RowReduce` · `(matrix, options: dictionary?) -> matrix`
 
 - argument 1 — The matrix to reduce, of any shape; exact entries give an exact result. Sample: `[[1, 2, 3], [4, 5, 6]]`.
+- `options` — Optional: a dictionary `{modulus: p}` with a prime `p`, to compute over the integers modulo `p` (the field GF(p)) instead of the rationals; an unknown key is an error. Under `N()`, a call with an operand that has an effect, such as an assignment, stays unevaluated when an entry or the prime is not exact after the approximation. Sample: `{modulus: 2}`.
+  - `modulus` (`integer`) — A prime `p`. The entries must be exact integers or rationals whose denominator is not a multiple of `p`. Sample: `2`.
 
-Return the reduced row echelon form (RREF) of a matrix.
+Return the reduced row echelon form (RREF) of a matrix. With the option `{modulus: p}` the elimination is over the integers modulo the prime `p`, and the entries of the result are from 0 to `p - 1`.
 
 ```epsil
 rowReduce([[1, 2, 3], [4, 5, 6]])
 // ➔ [[1,0,-1],[0,1,2]]
+```
+
+```epsil
+rowReduce([[2, 3, 1], [4, 1, 3]], {modulus: 5})
+// ➔ [[1,4,0],[0,0,1]]
 ```
 
 ### svd

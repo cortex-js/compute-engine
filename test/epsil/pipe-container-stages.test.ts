@@ -179,6 +179,136 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     expect(r.value.toString()).toBe('[2 K/W,5 K]');
   });
 
+  test.each([
+    ['let q = 90 s\nq |> "min"', '1.5 min'],
+    ['let q = 90 s\nq |> "min" |> quantityMagnitude |> round', '2'],
+    ['72 km/h |> "m/s" |> quantityMagnitude', '20'],
+    ['[30 s, 60 s] |> sum |> "min"', '1.5 min'],
+    ['90 s |> "h" |> "min"', '1.5 min'],
+    ['function f(q) { q |> "min" }\nf(90 s)', '1.5 min'],
+    // An alias is read as in the unit operand of `unitConvert`.
+    ['1 h |> "second"', '3600 s'],
+    ['1 h |> "minutes"', '60 min'],
+    ['1 turn |> "degrees"', '360 deg'],
+    ['36 km/h |> "meters/second" |> "km/hour"', '36 km/h'],
+  ])('a string literal after a pipe is a unit: %s', async (source, expected) => {
+    const [ast, diagnostics] = parseEpsil(source);
+    expect(diagnostics).toEqual([]);
+    for (const program of new Set([source, serializeEpsil(ast)])) {
+      for (const run of [executeEpsil, executeEpsilAsync]) {
+        const result = await run(new ComputeEngine(), program);
+        expect(result.diagnostics).toEqual([]);
+        expect(result.value.toString()).toBe(expected);
+      }
+    }
+  });
+
+  test.each([
+    ['90 s', '"min"'],
+    ['3 m', '"min"'],
+    ['3 m', '"foo"'],
+    ['3 m', '"kg/("'],
+    ['2 J/(mol*K)', '"J/mol*K"'],
+    ['1 h', '"second"'],
+    ['1 rad', '"degrees"'],
+    ['1 m/s', '"feet/second"'],
+    ['"ab"', '"min"'],
+  ])('%s |> %s gives the value and the type of unitConvert', (q, unit) => {
+    const run = (source: string) => {
+      const r = executeEpsil(new ComputeEngine(), `let r = ${source}\nr`);
+      return [r.value.toString(), r.value.type.toString()];
+    };
+    expect(run(`${q} |> ${unit}`)).toEqual(run(`unitConvert(${q}, ${unit})`));
+  });
+
+  test.each([
+    ['3 |> "min"', 'write `quantity(3, "min")`'],
+    ['function f(q) { q |> "min" }\nf(3)', 'write `quantity(3, "min")`'],
+  ])('reject %s', (program, message) => {
+    const r = executeEpsil(new ComputeEngine(), program);
+    expect(r.value.operator).toBe('Error');
+    expect(JSON.stringify(r.value.json)).toContain(JSON.stringify(message).slice(1, -1));
+  });
+
+  test.each([
+    'let u = "min"\nlet q = 90 s\nq |> "{u}"',
+    'let u = 1\nlet q = 90 s\nq |> "a{u}b"',
+  ])('an interpolated string after a pipe is a static error: %s', (source) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    const error = r.diagnostics.find((d) => d.message[0] === 'invalid-pipe-unit');
+    expect(error?.severity).toBe('error');
+    expect(source.slice(error!.range[0], error!.range[1])).toMatch(/^".*"$/);
+  });
+
+  test.each([
+    ['42 |> String(_)', '"42"'],
+    ['function String(x) { 1 }\n42 |> String(_)', '1'],
+    ['function String(x, y) { "s" }\n42 |> String(1)', '"s"'],
+    // A parameter named `String` is the function the caller supplies.
+    ['function f(String) { 42 |> String(1) }\nf((a, b) => a + b)', '43'],
+  ])('a call of String is not a unit stage: %s', (source, expected) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe(expected);
+  });
+
+  test('a string stage does not compile', () => {
+    const ce = new ComputeEngine();
+    for (const topic of [['Quantity', 90, 's'], 'q'])
+      expect(() =>
+        compile(ce.box(['Pipe', topic, "'min'"] as never), { fallback: false })
+      ).toThrow();
+  });
+
+  test.each([
+    ['90 s |> min', 'min'],
+    ['2 h |> min', 'min'],
+    ['let q = 90 s\nq |> min', 'min'],
+    ['let f = 2 kg*m/s^2\nf |> N', 'N'],
+    ['function f(q: quantity) { q |> min }\nf(2 h)', 'min'],
+  ])('warn of a function named like a unit in %s', (source, name) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    const warning = r.diagnostics.find((d) => d.message[0] === 'function-named-unit');
+    expect(warning?.message).toEqual(['function-named-unit', name]);
+    expect(warning?.fixits?.[0]?.[2]).toBe(`"${name}"`);
+  });
+
+  test.each([
+    ['90 s', 'min'],
+    ['1 kg*m/s^2', 'N'],
+    ['1 kg', 'lb'],
+    ['1 h', 'second'],
+    ['1 rad', 'degree'],
+    ['1 rad', 'degrees'],
+    ['1 rad', 'arcsec'],
+  ])('the fix-it of the unit warning on %s |> %s converts', (q, name) => {
+    const source = `let q = ${q}\nq |> ${name}`;
+    const warning = executeEpsil(new ComputeEngine(), source).diagnostics.find(
+      (d) => d.message[0] === 'function-named-unit'
+    );
+    const [start, end, text] = warning!.fixits![0];
+    const fixed = source.slice(0, start) + text + source.slice(end);
+    expect(fixed).toBe(`let q = ${q}\nq |> "${name}"`);
+    const r = executeEpsil(new ComputeEngine(), fixed);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.operator).toBe('Quantity');
+  });
+
+  test.each([
+    'let q = [90 s, 30 s]\nq |> min',
+    'let x = 3\nx |> min',
+    'function min(x) { x }\nlet q = 90 s\nq |> min',
+    'let q = 90 s\nq |> std::min',
+    'let q = 90 s\nq |> "min"',
+    'function f(q: quantity, N) { q |> N }\nf(2 N, x => x)',
+    'function f(q: quantity, min) { q |> min }\n0',
+    'function f(q: quantity) { let min = x => x; q |> min }\n0',
+    'function f(q: quantity) { for min in [x => x] { print(q |> min) } }\n0',
+  ])('no unit warning in %s', (source) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics.some((d) => d.message[0] === 'function-named-unit')).toBe(false);
+  });
+
   test('editor describes and completes units', () => {
     const ce = new ComputeEngine();
     const source = '2 feet |> inch';

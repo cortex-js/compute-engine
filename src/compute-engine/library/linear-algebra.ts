@@ -85,6 +85,7 @@ import { kindTypeNames } from '../boxed-expression/value-kinds.js';
 import {
   isAbsentSymbol,
   isCharacter,
+  isDictionary,
   isExpression,
   isFunction,
   isNumber,
@@ -95,7 +96,11 @@ import {
   isRestriction,
   restrictionParts,
 } from '../boxed-expression/conditional-value.js';
-import { asRational, toInteger } from '../boxed-expression/numerics.js';
+import {
+  asBigint,
+  asRational,
+  toInteger,
+} from '../boxed-expression/numerics.js';
 import {
   awaitedOperandOptions,
   boxBignumResult,
@@ -121,6 +126,7 @@ import {
   squareSingularValueDecomposition,
 } from '../numerics/matrix-decompositions.js';
 import { matrixExponential } from '../numerics/matrix-exponential.js';
+import { isPrimeBigint } from '../numerics/primes.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
@@ -3174,6 +3180,22 @@ function constantTensor(
   return ce.function('List', level);
 }
 
+/** The documentation of the options operand of `MatrixRank`, `Kernel` and
+ * `RowReduce`. */
+const MODULUS_OPTIONS_DOC = {
+  description:
+    'Optional: a dictionary `{modulus: p}` with a prime `p`, to compute over the integers modulo `p` (the field GF(p)) instead of the rationals; an unknown key is an error. Under `N()`, a call with an operand that has an effect, such as an assignment, stays unevaluated when an entry or the prime is not exact after the approximation.',
+  sample: '{modulus: 2}',
+  keys: {
+    modulus: {
+      type: 'integer',
+      description:
+        'A prime `p`. The entries must be exact integers or rationals whose denominator is not a multiple of `p`.',
+      sample: '2',
+    },
+  },
+};
+
 export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
   {
     Matrix: {
@@ -4482,17 +4504,21 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
     }),
 
     Kernel: {
-      examples: ['Kernel([[1, 2], [2, 4]])'],
+      examples: [
+        'Kernel([[1, 2], [2, 4]])',
+        'Kernel([[1, 1, 0], [0, 1, 1], [1, 0, 1]], {modulus: 2})',
+      ],
       description:
-        'Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent.',
+        'Return a basis of the kernel (null space) of a matrix, as a list of vectors; the list is empty when the columns are independent. The basis is read from the reduced row echelon form: one vector for each column without a pivot, in the order of these columns, with 1 at that column and 0 at the other columns without a pivot. With the option `{modulus: p}` the kernel is over the integers modulo the prime `p`, and the entries of the vectors are from 0 to `p - 1`.',
       complexity: 8200,
-      signature: '(value) -> list',
+      signature: '(value, options: dictionary?) -> list',
       parameters: [
         {
           description:
             'The matrix of the linear map; a vector is read as a matrix of one row.',
           sample: '[[1, 2], [2, 4]]',
         },
+        MODULUS_OPTIONS_DOC,
       ],
       // The kernel is a list of basis vectors, possibly empty (the kernel of
       // a matrix of full column rank is `[]`). Each basis vector has one cell
@@ -4520,10 +4546,36 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: ([map], { engine: ce }) => {
+      evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+        const modular = modularOperands(
+          ce,
+          'Kernel',
+          ops,
+          numericApproximation,
+          expression
+        );
+        if (modular !== undefined && 'value' in modular) return modular.value;
+
         // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, map);
+        const op = listedLazyRows(ce, modular?.matrix ?? ops[0]);
         if (op === undefined) return undefined;
+
+        if (modular !== undefined) {
+          const reduced = modularRref(ce, op, modular.modulus);
+          if (reduced === undefined || !('pivotCols' in reduced))
+            return reduced;
+          const basis = modularNullSpaceBasis(
+            reduced.matrix,
+            reduced.pivotCols,
+            modular.modulus
+          );
+          return ce.expr([
+            'List',
+            ...basis.map((vector) =>
+              ce.expr(['List', ...vector.map((x) => ce.number(x))])
+            ),
+          ]);
+        }
 
         // Kernel of scalar map x -> a*x over R
         if (op.isNumber) {
@@ -5386,23 +5438,43 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
     }),
 
     MatrixRank: {
-      examples: ['MatrixRank([[1, 2], [2, 4]])'],
+      examples: [
+        'MatrixRank([[1, 2], [2, 4]])',
+        'MatrixRank([[1, 2], [3, 4]], {modulus: 2})',
+      ],
       description:
-        'Rank of a matrix (number of linearly independent rows/columns).',
+        'Rank of a matrix (number of linearly independent rows/columns). With the option `{modulus: p}` the rank is over the integers modulo the prime `p`.',
       complexity: 8200,
-      signature: '(value) -> integer',
+      signature: '(value, options: dictionary?) -> integer',
       parameters: [
         {
           description:
             'The matrix whose independent rows are counted; a vector is read as a matrix of one row.',
           sample: '[[1, 2], [2, 4]]',
         },
+        MODULUS_OPTIONS_DOC,
       ],
       sgn: (): Sign => 'non-negative',
-      evaluate: ([map], { engine: ce }) => {
+      evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+        const modular = modularOperands(
+          ce,
+          'MatrixRank',
+          ops,
+          numericApproximation,
+          expression
+        );
+        if (modular !== undefined && 'value' in modular) return modular.value;
+
         // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, map);
+        const op = listedLazyRows(ce, modular?.matrix ?? ops[0]);
         if (op === undefined) return undefined;
+
+        if (modular !== undefined) {
+          const reduced = modularRref(ce, op, modular.modulus);
+          if (reduced === undefined || !('pivotCols' in reduced))
+            return reduced;
+          return ce.number(reduced.pivotCols.length);
+        }
 
         // Rank of a scalar map x ↦ a·x: 1 if non-zero, 0 if zero.
         if (op.isNumber) return ce.number(op.isSame(0) ? 0 : 1);
@@ -6111,16 +6183,21 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
     }),
 
     RowReduce: withRangeRowsListed({
-      examples: ['RowReduce([[1, 2, 3], [4, 5, 6]])'],
-      description: 'Return the reduced row echelon form (RREF) of a matrix.',
+      examples: [
+        'RowReduce([[1, 2, 3], [4, 5, 6]])',
+        'RowReduce([[2, 3, 1], [4, 1, 3]], {modulus: 5})',
+      ],
+      description:
+        'Return the reduced row echelon form (RREF) of a matrix. With the option `{modulus: p}` the elimination is over the integers modulo the prime `p`, and the entries of the result are from 0 to `p - 1`.',
       complexity: 8200,
-      signature: '(matrix) -> matrix',
+      signature: '(matrix, options: dictionary?) -> matrix',
       parameters: [
         {
           description:
             'The matrix to reduce, of any shape; exact entries give an exact result.',
           sample: '[[1, 2, 3], [4, 5, 6]]',
         },
+        MODULUS_OPTIONS_DOC,
       ],
       // The reduced row echelon form has the shape of the operand. A matrix
       // with a float entry (also an entry typed `integer`, such as
@@ -6129,13 +6206,42 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // `number`.
       type: ([m], context) =>
         matrixMapType(m, 'numeric', (dims) => dims, context),
-      evaluate: ([m], { engine: ce }) => {
-        const op = m;
+      evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+        const modular = modularOperands(
+          ce,
+          'RowReduce',
+          ops,
+          numericApproximation,
+          expression
+        );
+        if (modular !== undefined && 'value' in modular) return modular.value;
+
+        // Under `N()` the matrix can be the operand as written, evaluated
+        // again (`modularOperands()`): its `Range` rows and a lazy view are
+        // listed as the wrapper `withRangeRowsListed()` lists the operand.
+        const op =
+          modular === undefined
+            ? ops[0]
+            : rangeRowsAsMatrix(ce, modular.matrix, parseType('matrix'));
+        if (op === undefined) return undefined;
+        if (!op.isValid) return op;
         if (!isTensorValue(op)) return undefined;
 
         const shape = op.shape;
         if (shape.length !== 2)
           return ce.error('expected-matrix', op.toString());
+
+        if (modular !== undefined) {
+          const reduced = modularRref(ce, op, modular.modulus);
+          if (reduced === undefined || !('pivotCols' in reduced))
+            return reduced;
+          return ce.expr([
+            'List',
+            ...reduced.matrix.map((row) =>
+              ce.expr(['List', ...row.map((x) => ce.number(x))])
+            ),
+          ]);
+        }
 
         // Exact path: when every entry is an exact integer/rational, compute
         // the RREF with exact rational arithmetic (fraction pivoting) so the
@@ -10684,6 +10790,218 @@ function exactRationalNullSpaceBasis(matrix: BigRat[][]): BigRat[][] {
       const [n, d] = reduced[row][freeCol];
       vector[pivotCols[row]] = [-n, d]; // v[pivotCol] = -reduced[row][freeCol]
     }
+    basis.push(vector);
+  }
+  return basis;
+}
+
+/**
+ * The prime `p` of the options operand (`{modulus: p}`) of `MatrixRank`,
+ * `Kernel` or `RowReduce`, which computes over the integers modulo `p`.
+ * `undefined` without the operand or without the key: the computation is
+ * over the rationals. As for `Fourier`, the options are strict: an unknown
+ * key, or a modulus that is not a prime integer, is an
+ * `unexpected-argument` error (over the integers modulo a composite, a
+ * pivot can have no inverse).
+ *
+ * When `approximated` is true, the options are the operand approximated by
+ * `N()`, where an exact prime above `Number.MAX_SAFE_INTEGER` can be a
+ * float: a modulus that is a number but not exact is then `null`, and the
+ * call stays unevaluated instead of reporting a valid prime as an error.
+ */
+function matrixModulus(
+  ce: ComputeEngine,
+  operator: string,
+  options: Expression | undefined,
+  approximated = false
+): bigint | Expression | null | undefined {
+  if (options === undefined) return undefined;
+  const fail = (msg: string) =>
+    ce.error('unexpected-argument', `${operator}: ${msg}`);
+  if (!isDictionary(options))
+    return fail('the options argument must be a dictionary');
+  let modulus: bigint | undefined = undefined;
+  for (const [key, value] of options.entries) {
+    if (key !== 'modulus') return fail(`unknown option \`${key}\``);
+    if (approximated && isNumber(value) && !value.isExact) return null;
+    const p =
+      isNumber(value) && value.isExact && value.isInteger
+        ? asBigint(value)
+        : null;
+    if (p === null || !isPrimeBigint(p))
+      return fail('the `modulus` option must be a prime integer');
+    modulus = p;
+  }
+  return modulus;
+}
+
+/**
+ * The matrix and the prime of a call of `MatrixRank`, `Kernel` or
+ * `RowReduce` whose options operand has a `modulus`; `undefined` when it
+ * has none (the computation is over the rationals); otherwise `{value}`,
+ * the value of the call: the error of options that are not valid
+ * (`matrixModulus()`), or `undefined` when the call stays unevaluated.
+ *
+ * Under `N()` the operands have been approximated before the handler runs,
+ * and the computation modulo `p` needs the exact entries and the exact
+ * prime (`1/2` is `0.5`, `2^61 - 1` is a float). The operands as written are
+ * then evaluated again, exactly, when no operand of the call has a side
+ * effect (`isTransitivelyPure()`), as `singularMatrixError()` does. The
+ * result is the same exact integers as under `evaluate()`, and a matrix
+ * written with a float entry still has a float entry. When an operand has
+ * an effect, the call is not computed under `N()`: the approximated
+ * operands are used, so a rational entry, or a prime that became a float,
+ * leaves the call unevaluated.
+ */
+function modularOperands(
+  ce: ComputeEngine,
+  operator: string,
+  [matrix, options]: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined,
+  expression: Expression | undefined
+):
+  | { matrix: Expression; modulus: bigint }
+  | { value: Expression | undefined }
+  | undefined {
+  if (options === undefined) return undefined;
+  // Every operand must be pure, the options included: an options operand
+  // that assigns the symbol of the matrix would otherwise change the value
+  // that the second evaluation of the matrix reads.
+  const written =
+    numericApproximation &&
+    isFunction(expression) &&
+    expression.ops.every((op) => isTransitivelyPure(op))
+      ? expression.ops
+      : undefined;
+  const exact = (index: number, value: Expression): Expression =>
+    written?.[index]?.evaluate() ?? value;
+  const modulus = matrixModulus(
+    ce,
+    operator,
+    exact(1, options),
+    numericApproximation === true && written === undefined
+  );
+  if (modulus === undefined) return undefined;
+  if (modulus === null) return { value: undefined };
+  if (typeof modulus !== 'bigint') return { value: modulus };
+  return { matrix: exact(0, matrix), modulus };
+}
+
+/** The inverse of `a` modulo `p`, or `undefined` when they share a factor. */
+function modularInverse(a: bigint, p: bigint): bigint | undefined {
+  let [r0, r1] = [p, ((a % p) + p) % p];
+  let [t0, t1] = [0n, 1n];
+  while (r1 !== 0n) {
+    const q = r0 / r1;
+    [r0, r1] = [r1, r0 - q * r1];
+    [t0, t1] = [t1, t0 - q * t1];
+  }
+  return r0 === 1n ? ((t0 % p) + p) % p : undefined;
+}
+
+/**
+ * The reduced row echelon form, over the integers modulo the prime `p`, of
+ * the matrix of exact integers and rationals `op` (`MatrixRank`, `Kernel`
+ * and `RowReduce` with the `modulus` option). The entries are in
+ * `0 … p−1`; a rational entry is the product of its numerator by the
+ * inverse of its denominator. A number is read as a 1×1 matrix, and a
+ * vector as a matrix of one row.
+ *
+ * `undefined` (the call stays unevaluated, as it does over the rationals
+ * for an entry that is not a number) when an entry is not an exact
+ * rational (a float, a radical, a symbol), or when its denominator is a
+ * multiple of `p`; an `expected-matrix` error for a tensor of rank 3 or
+ * more.
+ */
+function modularRref(
+  ce: ComputeEngine,
+  op: Expression,
+  p: bigint
+): { matrix: bigint[][]; pivotCols: number[] } | Expression | undefined {
+  let rational: BigRat[][] | undefined;
+  if (isNumber(op)) {
+    const r = op.isExact ? asRational(op) : undefined;
+    if (r === undefined) return undefined;
+    rational = [[[BigInt(r[0]), BigInt(r[1])]]];
+  } else {
+    if (!isTensorValue(op)) return undefined;
+    const shape = op.shape;
+    if (shape.length > 2) return ce.error('expected-matrix', op.toString());
+    const rowCount = shape.length === 1 ? 1 : shape[0];
+    const columnCount = shape.length === 1 ? shape[0] : shape[1];
+    rational = tensorToRationalMatrix(op, rowCount, columnCount);
+  }
+  if (rational === undefined) return undefined;
+
+  const out: bigint[][] = [];
+  for (const row of rational) {
+    const modRow: bigint[] = [];
+    for (const [n, d] of row) {
+      const inverse = modularInverse(d, p);
+      if (inverse === undefined) return undefined;
+      modRow.push(((((n % p) + p) % p) * inverse) % p);
+    }
+    out.push(modRow);
+  }
+
+  // Gauss–Jordan elimination, as `exactRationalRref()`, in the field.
+  const rowCount = out.length;
+  const colCount = out[0]?.length ?? 0;
+  const pivotCols: number[] = [];
+  let pivotRow = 0;
+  for (let col = 0; col < colCount && pivotRow < rowCount; col++) {
+    let sel = -1;
+    for (let row = pivotRow; row < rowCount; row++) {
+      if (out[row][col] !== 0n) {
+        sel = row;
+        break;
+      }
+    }
+    if (sel === -1) continue;
+    if (sel !== pivotRow) [out[pivotRow], out[sel]] = [out[sel], out[pivotRow]];
+
+    // A pivot has an inverse when `p` is prime; a composite that passed
+    // the probable-prime test leaves the call unevaluated.
+    const inverse = modularInverse(out[pivotRow][col], p);
+    if (inverse === undefined) return undefined;
+    for (let j = col; j < colCount; j++)
+      out[pivotRow][j] = (out[pivotRow][j] * inverse) % p;
+
+    for (let row = 0; row < rowCount; row++) {
+      if (row === pivotRow) continue;
+      const factor = out[row][col];
+      if (factor === 0n) continue;
+      for (let j = col; j < colCount; j++)
+        out[row][j] = (((out[row][j] - factor * out[pivotRow][j]) % p) + p) % p;
+    }
+
+    pivotCols.push(col);
+    pivotRow++;
+  }
+  return { matrix: out, pivotCols };
+}
+
+/**
+ * A basis of the null space over the integers modulo `p`, read from the
+ * reduced form of `modularRref()` as `exactRationalNullSpaceBasis()` reads
+ * it: one vector for each free column, in the order of the free columns,
+ * with 1 at the free column, 0 at the other free columns, and at each pivot
+ * column the negated entry of the reduced form, in `0 … p−1`.
+ */
+function modularNullSpaceBasis(
+  reduced: bigint[][],
+  pivotCols: number[],
+  p: bigint
+): bigint[][] {
+  const colCount = reduced[0]?.length ?? 0;
+  const pivotSet = new Set(pivotCols);
+  const basis: bigint[][] = [];
+  for (let freeCol = 0; freeCol < colCount; freeCol++) {
+    if (pivotSet.has(freeCol)) continue;
+    const vector = Array.from({ length: colCount }, () => 0n);
+    vector[freeCol] = 1n;
+    for (let row = 0; row < pivotCols.length; row++)
+      vector[pivotCols[row]] = (p - reduced[row][freeCol]) % p;
     basis.push(vector);
   }
   return basis;

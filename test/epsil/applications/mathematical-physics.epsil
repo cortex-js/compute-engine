@@ -421,8 +421,7 @@ check("the first zero of J1 is dark", abs(besselJ(1, j11)) < 1e-10, true)
 // Rayleigh's criterion for a 10 cm telescope in green light.
 let λ = 550 nm
 let aperture = 10 cm
-let airyAngle =
-  unitConvert(quantity(arcsin(j11 / π * λ / aperture), rad), arcsec)
+let airyAngle = quantity(arcsin(j11 / π * λ / aperture), rad) |> "arcsec"
 checkRel(
   "angular radius of the Airy disk", airyAngle, 1.3836623559516419 arcsec, 1e-9,
 ) // ref.py

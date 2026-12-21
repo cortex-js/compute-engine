@@ -50,6 +50,15 @@ describe('formatEpsil: the style', () => {
     expect(format('xs |> m/b')).toBe('xs |> m / b\n');
   });
 
+  test('a unit written as a string after a pipe formats to itself', () => {
+    for (const source of [
+      'q |> "min"\n',
+      'q |> "km/h" |> quantityMagnitude\n',
+      '[30 s, 60 s] |> sum |> "gal/min"\n',
+    ])
+      expect(format(source)).toBe(source);
+  });
+
   test('the index of an assignment target is spaced as any expression', () => {
     expect(format('let L = [0, 0]\nL[2*1] = L[2*1] + 2*1')).toBe(
       'let L = [0, 0]\nL[2 * 1] = L[2 * 1] + 2 * 1\n'

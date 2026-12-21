@@ -963,7 +963,8 @@ export function resolveLibraryNames(
     targets.size === 0 &&
     unitHeads.size === 0 &&
     !source.includes('::') &&
-    !source.includes(']')
+    !source.includes(']') &&
+    !source.includes('|>')
   )
     return ast;
 
@@ -1056,11 +1057,21 @@ export function resolveLibraryNames(
       for (let i = 1; i < fn.length; i++) {
         const named =
           unitOperands && i >= first ? namedArgument(fn[i]) : undefined;
+        // A string literal stage of a pipe is a unit (`q |> "second"`), read
+        // as the string unit operand of `unitConvert`.
+        const pipeUnit =
+          op === 'Pipe' &&
+          i === 2 &&
+          fn.length === 3 &&
+          typeof fn[2] === 'object' &&
+          fn[2] !== null &&
+          'str' in fn[2];
         const inSlot = named
           ? named.name === unitOperands?.name
           : unitOperands && i >= first
             ? unitOperands.positions.includes(i - first + 1)
-            : algebra && (i === 1 || (op !== 'Power' && op !== 'Root'));
+            : pipeUnit ||
+              (algebra && (i === 1 || (op !== 'Power' && op !== 'Root')));
         const args = named?.args ?? fn;
         const index = named ? 2 : i;
         if (inSlot) {

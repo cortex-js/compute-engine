@@ -3516,7 +3516,7 @@ calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet`, `BitLength`, `BitRotateLeft` and `BitRotateRight` on the
+`BitGet`, `BitLength`, `BitCount`, `BitRotateLeft` and `BitRotateRight` on the
 JavaScript target compute on the integer that
 the double holds, in two's complement, with no guard either: an operand of 32
 bits takes the native operator, a larger one the `bigint` operator, so
@@ -3527,7 +3527,8 @@ integer gives `NaN`. `BitGet(n, k)` is the parity of `⌊n / 2^k⌋`, which is
 exact for every integer that a double holds; a negative index, an error of
 the interpreter, gives `NaN`, and throws a `RangeError` in the `bigint` mode.
 `BitLength` is exact for every integer that a double holds: it counts the
-bits of the double's integer, not of a logarithm. `BitRotateLeft` and
+bits of the double's integer, not of a logarithm; `BitCount` counts its
+1 bits by the `bigint` operator, also exact. `BitRotateLeft` and
 `BitRotateRight` read the low `width` bits of the double's integer, with the
 native operators for a `width` of 32 or less and the `bigint` operators
 above it; a `width` that is not positive, an error of the interpreter, gives
@@ -4370,7 +4371,7 @@ arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Divide`,
 `Abs`, `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` of any integer
 exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight`),
+`BitGet`, `BitLength`, `BitCount`, `BitRotateLeft`, `BitRotateRight`),
 `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
 `Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
 `PrimeOmega`, `Sigma0`, `Sigma1`, `NextPrime`, `FactorInteger`,

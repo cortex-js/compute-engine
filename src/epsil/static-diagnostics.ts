@@ -111,6 +111,12 @@ import {
   resolvedValueDefinition,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import { isLibraryDefinition } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
+import {
+  getUnitDimension,
+  parseUnitDSL,
+} from '../compute-engine/numerics/unit-data.js';
+import { unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
 
 import type { Fixit, ParsingDiagnostic } from './diagnostics.js';
 import {
@@ -1636,6 +1642,7 @@ function canonicalizationDiagnostics(
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
     diagnostics.push(...sameOfVariableDiagnostics(ce, ast, source, bindings));
     diagnostics.push(...pipedExpressionDiagnostics(ce, ast, source, bindings));
+    diagnostics.push(...interpolatedUnitStageDiagnostics(ast, source));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -3448,6 +3455,40 @@ function pipedExpressionDiagnostics(
   const visit = (node: MathJsonExpression): void => {
     const args = [...operands(node)];
     if (operator(node) === 'Pipe' && args.length === 2) check(args[1]);
+    for (const arg of args) visit(arg);
+  };
+  visit(ast);
+  return found;
+}
+
+/**
+ * A pipe stage written as an interpolated string (`q |> "{u}"`). A string
+ * literal stage is a unit (`q |> "min"`), but an interpolation is a call of
+ * `String`, whose value is a string and never a function. The stage is told
+ * from a written call (`String(_)`, a `String` that the program binds) by
+ * its source text: it starts with a double quote. The engine has no such
+ * check: there the stage is a `String` call like any other.
+ */
+function interpolatedUnitStageDiagnostics(
+  ast: MathJsonExpression,
+  source: string
+): ParsingDiagnostic[] {
+  const found: ParsingDiagnostic[] = [];
+  const visit = (node: MathJsonExpression): void => {
+    const args = [...operands(node)];
+    if (operator(node) === 'Pipe' && args.length === 2) {
+      const range = sourceRangeOf(args[1]);
+      if (
+        operator(args[1]) === 'String' &&
+        range !== undefined &&
+        source[range[0]] === '"'
+      )
+        found.push({
+          severity: 'error',
+          message: ['invalid-pipe-unit'],
+          range: [range[0], range[1], range[0]],
+        });
+    }
     for (const arg of args) visit(arg);
   };
   visit(ast);
@@ -5784,7 +5825,7 @@ function indexBoxedErrors(
       else into.set(key, [node]);
     }
     if (warnings !== undefined) {
-      const warning = nominalTupleComparison(node);
+      const warning = nominalTupleComparison(node) ?? functionNamedUnit(node);
       if (warning !== undefined) warnings.push(warning);
     }
     // `ops` (functions) and `values` (dictionaries — the `let` initializer
@@ -5799,6 +5840,67 @@ function indexBoxedErrors(
     if (ops !== undefined)
       for (let i = ops.length - 1; i >= 0; i--) stack.push(ops[i]);
   }
+}
+
+/**
+ * A pipe of a quantity into a name that is a unit and the name of a library
+ * function (`q |> min`, `f |> N`): the pipe calls the function, as for any
+ * name that the program or the library defines, and a string stage
+ * (`q |> "min"`) converts. Reported when the topic is a quantity literal
+ * (`90 s |> min`) or a canonical expression of type `quantity` (a variable,
+ * a typed parameter, a chained pipe). A held topic that is not a literal
+ * (`a * b |> min`) is not reported: its type needs canonicalization, which
+ * can declare its names.
+ */
+function functionNamedUnit(
+  node: ReturnType<ComputeEngine['box']>
+): ParsingDiagnostic | undefined {
+  if (node.operator !== 'Pipe' || !isFunction(node) || node.nops !== 2)
+    return undefined;
+  const [topic, stage] = node.ops;
+  if (!isSymbol(stage)) return undefined;
+  // A library name is in its canonical spelling here (`Min`), a name of the
+  // program as written.
+  const ce = node.engine;
+  const library = stage.symbol;
+  const name = [epsilNameOf(library), library].find(
+    (spelling) => spelling !== undefined && isUnitName(spelling)
+  );
+  if (name === undefined) return undefined;
+  // A literal is `quantity(90, "s")`, by its qualified name when the parser
+  // wrote it.
+  const literal =
+    isFunction(topic, 'Quantity') ||
+    (isFunction(topic, 'Apply') &&
+      isFunction(topic.op1, 'Module') &&
+      isSymbol(topic.op1.op1, 'Quantity'));
+  if (!literal && !(topic.isCanonical && topic.type.matches('quantity')))
+    return undefined;
+  // `Pipe` binds a stage name whose definition is not the library's (a
+  // parameter, a local, a loop variable): its own binding decides. A stage
+  // left raw resolves in the engine's scope.
+  const def = stage.isCanonical
+    ? (stage.operatorDefinition ?? stage.valueDefinition)
+    : ce.lookupDefinition(library);
+  if (!isLibraryDefinition(ce, library, def)) return undefined;
+  const range = sourceOffsetsOfBoxed(stage);
+  if (range === undefined) return undefined;
+  return {
+    severity: 'warning',
+    message: ['function-named-unit', name],
+    range: [range[0], range[1], range[0]],
+    fixits: [[range[0], range[1], `"${name}"`]],
+  };
+}
+
+/** `true` when `name` is a simple unit that the unit DSL reads, as a unit
+ * stage reads it (`pipeUnit`, `library/core.ts`). */
+function isUnitName(name: string): boolean {
+  const unit = parseUnitDSL(unitSpelling(name, false));
+  return (
+    unit !== null &&
+    (typeof unit !== 'string' || getUnitDimension(unit) !== null)
+  );
 }
 
 /** A plain tuple and a tagged value of a nominal tuple type compare unequal

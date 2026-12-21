@@ -53,6 +53,65 @@ describe('floor-division comment lint', () => {
     expect(parseCodes('let q = 7 // 2.5')).toContain('floor-division-comment');
   });
 
+  test('stays quiet after a whole call of the command `print`', () => {
+    // The comment gives the expected output: a statement has no quotient.
+    expect(parseCodes('print(1 + 1) // 2')).toEqual([]);
+    expect(parseCodes('print(max(1, 2))            // 2')).toEqual([]);
+    expect(parseCodes('  print(1 + 1); // 2')).toEqual([]);
+    // A parenthesis in a string or in a block comment is not a delimiter.
+    expect(parseCodes('print(length(")")) // 1')).toEqual([]);
+    expect(parseCodes('print(length("a\\")(")) // 4')).toEqual([]);
+    expect(parseCodes('print(3 /* ) */) // 3')).toEqual([]);
+    expect(parseCodes('print(3 /* a /* ) */ ) */) // 3')).toEqual([]);
+    // In a block, and after another statement of the line.
+    expect(parseCodes('if 1 < 2 { print(1) }\nprint(1 + 2) // 3')).toEqual([]);
+    expect(parseCodes('print(1); print(1 + 2) // 3')).toEqual([]);
+    // A call written on several lines.
+    expect(parseCodes('print(\n  1 + 2\n) // 3')).toEqual([]);
+    // A long run of spaces is read in linear time.
+    expect(parseCodes(`print(${' '.repeat(20_000)}1) // 1`)).toEqual([]);
+    // The call is an operand, or the name only starts with `print`.
+    expect(parseCodes('let printed = 1\nprinted + (2) // 3')).toContain(
+      'floor-division-comment'
+    );
+    expect(parseCodes('let n = max(7, 1) // 2')).toContain(
+      'floor-division-comment'
+    );
+    expect(parseCodes('print(1) + (2) // 3')).toContain(
+      'floor-division-comment'
+    );
+  });
+
+  test('warns after a call of a `print` that the program could bind', () => {
+    // The call has a value, so `// 2` can be a mistaken floor division.
+    for (const program of [
+      'print(x) = x^2\nprint(3) // 2',
+      'function print(x) { x^2 }\nprint(3) // 2',
+      'let print = (x) => x^2\nprint(3) // 2',
+      'function f(print) {\n  print(3) // 2\n}',
+      'if let [print] = [(x) => x^2] {\n  print(3) // 2\n}',
+      'for print in [(x) => x^2] {\n  print(3) // 2\n}',
+      'type T = print(integer) | other\nprint(3) // 2',
+      'from "m" import all\nprint(3) // 2',
+      'let `print` = (x) => x^2\nprint(3) // 2',
+      'type T =\n  print(integer) | other\nprint(3) // 2',
+      'type T =\n  | other\n  | print(integer)\nprint(3) // 2',
+    ])
+      expect(parseCodes(program)).toContain('floor-division-comment');
+  });
+
+  test('a long line of `print` statements is read in linear time', () => {
+    const line = Array.from({ length: 20_000 }, () => 'print(1);').join(' ');
+    expect(parseCodes(`${line} // 1`)).toEqual([]);
+  });
+
+  test('a long chain of operands before a `print` does not overflow', () => {
+    const chain = Array.from({ length: 20_000 }, () => 'a').join(' + ');
+    expect(parseCodes(`${chain}\nprint(1) // 1`)).not.toContain(
+      'floor-division-comment'
+    );
+  });
+
   test('the parse itself is unchanged (7 // 2 is still 7)', () => {
     const ce = new ComputeEngine();
     expect(executeEpsil(ce, 'let q = 7 // 2\nq').value.toString()).toBe('7');

@@ -898,6 +898,19 @@ countIf([1, 4, 9, 16], x => x > 5)
 // ➔ 2
 ```
 
+### counts
+
+MathJSON `Counts` · `(xs: collection) -> dictionary<integer>`
+
+- `xs` — The finite collection whose elements are counted; elements with the same key are counted together. Sample: `["a", "b", "a"]`.
+
+Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). The keys of a dictionary are strings: as for `groupBy`, the key of an element is its text, a string or a character as it is, a symbol by its name and another value by its text (`counts([1, 2, 1])` is `{"1": 2, "2": 1}`), so two elements with the same text are counted together. An empty collection gives an empty dictionary. Unlike `tally`, the result is read by key: `counts(xs)["a"]`.
+
+```epsil
+counts(["a", "b", "a", "c", "a"])
+// ➔ {"a": 3, "b": 1, "c": 1}
+```
+
 ### cycle
 
 MathJSON `Cycle` · `(list<any>) -> list`

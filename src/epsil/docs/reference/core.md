@@ -678,6 +678,40 @@ type string is Copyable
 conforms("abc", "Copyable")
 ```
 
+### decimalString
+
+MathJSON `DecimalString` · `(x: broadcastable<real>, digits: integer) -> string`
+
+- `x` — The real number: an integer, an exact rational or a float of any precision. Sample: `3.14159`.
+- `digits` — The number of digits after the decimal point, from 0 to 1,000,000. Sample: `3`.
+
+`decimalString(x, digits)` return the decimal text of the real number `x` with exactly `digits` digits after the decimal point, as `%.3f` in C or Python, and no decimal point when `digits` is 0. The value is rounded as `round(x, 10^-digits)`: a tie away from zero by default, or by the rule of the `roundingTies` setting. A float is rounded from its decimal digits, so `decimalString(1.005, 2)` is `"1.01"`, and an exact rational from its exact value. The text is that of the rounded value: a negative value keeps its sign, and a value that rounds to zero has none, so `decimalString(-0.0004, 3)` is `"0.000"` where `%.3f` writes `-0.000`. A value that is not a finite real number, as `NaN`, an infinity or a complex number, is a type error. A value whose text would have more than 1,000,000 digits before the decimal point stays unevaluated, as a `digits` above 1,000,000 does. An operand that is not a number literal, as `pi` or a symbol with no value, stays unevaluated; `N(decimalString(pi, 5))` gives the text of the constant, `"3.14159"`.
+
+```epsil
+decimalString(3.14159, 3)
+// ➔ "3.142"
+```
+
+```epsil
+decimalString(-12.3456, 3)
+// ➔ "-12.346"
+```
+
+```epsil
+decimalString(1/3, 4)
+// ➔ "0.3333"
+```
+
+```epsil
+decimalString(2.5, 0)
+// ➔ "3"
+```
+
+```epsil
+decimalString(-0.0004, 3)
+// ➔ "0.000"
+```
+
 ### Declare
 
 `(symbol, type: (string | symbol)?, value: any?, attributes: dictionary<any>?) scope -> any`
@@ -1325,7 +1359,7 @@ A set tests membership or filters a sequence. A dictionary looks up one or more 
 
 A tuple or nonempty dictionary of functions passes the whole input to each in order.
 
-An unbound unit expression converts a quantity to that unit.
+An unbound unit expression, or a unit written as a string literal (`"min"`), converts a quantity to that unit.
 
 `Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements, the pipe applies `filter(x, f)` when `f` returns a boolean and `map(f, x)` otherwise.
 

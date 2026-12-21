@@ -79,6 +79,8 @@ A pipe stage is checked on the same grounds but reports \`pipe-stage-arity\`, be
 
   'invalid-pipe-branch': `Each branch takes the whole input. Write \`xs |> (sum, ys => take(ys, 3))\`. Materialize a bounded input first if it has effects.`,
 
+  'invalid-pipe-unit': `A string after a pipe is a unit, written as a literal: \`90 s |> "min"\` converts to minutes. An interpolated string (\`q |> "{u}"\`) is not a literal, so it is not a unit stage, and a string is never a function. To convert to a unit computed at run time, write \`unitConvert(q, evaluate(u))\`: a bare name in the unit position of \`unitConvert\` is a unit name, not a variable.`,
+
   'unitless-pipe': `A unit after a pipe converts a quantity. Attach a unit to a number with a space, as in \`2 feet\`. Then convert it with \`2 feet |> inches\`.`,
 
   'pipe-stage-arity': `A pipe stage declares a number of parameters it can never be called with — \`[100, 200] |> (x, y, z) => x + y + z\`. A pipe passes its stage exactly one value, so only a stage that accepts one argument can be applied.
@@ -179,7 +181,9 @@ Write two statements, \`b := 5; a := b\`, or \`a := (b == 5)\` if the comparison
 
   'floor-division-comment': `\`//\` starts a line comment, not floor division — everything after it on the line is ignored, which silently truncates an expression like \`a // b\`.
 
-Use \`Floor(a / b)\` for the integer quotient.`,
+Use \`Floor(a / b)\` for the integer quotient.
+
+The warning is for a comment that holds only numbers and arithmetic after code on the same line. It is not given after a whole call of the command \`print\`, where such a comment gives the expected output (\`print(f(3)) // 9\`).`,
 
   'control-outside-loop': `\`break\` and \`continue\`, and their call forms \`Break()\` and \`Continue()\`, are only valid directly inside a \`while\` or \`for\` body — and the loop context resets at every function, so a \`break\` inside a function literal DEFINED in a loop is still outside the loop.
 
@@ -204,6 +208,8 @@ The warning applies to the whole body of a \`match\` case, of a branch of a cond
   'same-of-variable': `\`isSame\` compares expressions as written. With \`let a = 1\`, \`isSame(a, 1)\` is \`false\` because the name \`a\` differs from the number \`1\`. The same rule applies to function parameters and loop variables.
 
 Write \`a === 1\` for structural identity of the values or \`a == 1\` for mathematical equality. To evaluate only one operand before comparing the expressions, write \`isSame(evaluate(a), 1)\`. The warning lets the program run.`,
+
+  'function-named-unit': `A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as \`min\` (minute) and \`N\` (newton). With \`let q = 90 s\`, \`q |> min\` calls the function \`min\` and gives \`90 s\`. Write the unit as a string to convert: \`q |> "min"\` gives \`1.5 min\`. The string form also writes a compound unit, as \`unitConvert\` does: \`q |> "gal/min"\`.`,
 
   'pipe-into-variable': `A pipe adds the piped value to a call only when a required argument is missing. The variable of \`solve\`, \`D\`, \`factor\`, \`series\` and the other operators on polynomials can be left out (\`solve(x^2 == 4)\` finds its unknown), so \`solve(x)\` is a complete call that solves the expression \`x\`. As a result, \`x^2 == 4 |> solve(x)\` gives \`[0]\`, and \`x^3 |> D(x)\` gives \`1\`.
 

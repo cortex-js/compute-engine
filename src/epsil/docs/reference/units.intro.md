@@ -341,3 +341,11 @@ function, such as `min` (minute) or `lb` (pound). In another place, a bare
 unitConvert(quantity(2, h), min)
 // ➔ 120 min
 ```
+
+After a pipe, a name of a function is the function: `2 h |> min` gives
+`2 h`. Write the unit as a string there.
+
+```epsil
+2 h |> "min"
+// ➔ 120 min
+```

@@ -48,7 +48,7 @@ bytesOfHex(s: string) =
   partition(characters(s), 2) |> map(p => numberFrom(stringJoin(p), 16), _)
 bitsOfBytes(bs: list<integer>) = flatten(map(b => integerDigits(b, 2, 8), bs))
 /// The number of 1 bits of a non-negative integer (its Hamming weight).
-weight(n: integer) = digitCount(n, 2, 1)
+weight(n: integer) = bitCount(n)
 
 check("hex of bytes", hexOfBytes(utf8("Hi!")), "486921")
 check("bytes of hex", stringFrom(bytesOfHex("436f646573"), "utf-8"), "Codes")
@@ -384,10 +384,11 @@ check(
 // ---------------------------------------------------------------------------
 
 // The library's matrix product is over the integers: a product taken modulo 2
-// is a product over GF(2). `matrixRank` and `kernel` work over the rationals,
-// so the rank and the null space over GF(2) are computed here, by a Gaussian
-// elimination on rows packed in integers (column 1 is the highest bit) where
-// adding two rows is one `bitXor`.
+// is a product over GF(2). `matrixRank`, `kernel` and `rowReduce` work over
+// the rationals, and over GF(2) with the option `{modulus: 2}`. The rank and
+// the null space are also computed here, by a Gaussian elimination on rows
+// packed in integers (column 1 is the highest bit) where adding two rows is
+// one `bitXor`: this is the form a decoder uses, and the library checks it.
 
 /// The reduced row echelon form over GF(2), and the pivot columns.
 function gf2RowReduce(
@@ -445,6 +446,15 @@ check(
   (2, 3),
 )
 check("GF(2) null space of the cycle", gf2NullSpace(cyclic3), [[1, 1, 1]])
+check(
+  "the library over GF(2)",
+  (
+    matrixRank(cyclic3, {modulus: 2}),
+    kernel(cyclic3, {modulus: 2}),
+    rowReduce(cyclic3, {modulus: 2}) == gf2RowReduce(cyclic3)[1],
+  ),
+  (2, [[1, 1, 1]], true),
+)
 
 // ---------------------------------------------------------------------------
 // 5. Block codes: repetition, parity check, Hamming
@@ -560,6 +570,15 @@ check(
 check("Hamming(7,4) encode", encode([1, 0, 1, 1], G74), [1, 0, 1, 1, 0, 1, 0])
 // galois: rank 4 and 3 over GF(2); the null space of G spans the rows of H
 check("ranks of G and H", (gf2Rank(G74), gf2Rank(H74)), (4, 3))
+check(
+  "the library agrees on G and H",
+  (
+    matrixRank(G74, {modulus: 2}),
+    matrixRank(H74, {modulus: 2}),
+    kernel(G74, {modulus: 2}) == gf2NullSpace(G74),
+  ),
+  (4, 3, true),
+)
 check(
   "null space of G is the row space of H",
   (length(gf2NullSpace(G74)), gf2Rank([...H74, ...gf2NullSpace(G74)])),
@@ -1221,4 +1240,4 @@ check(
 
 if length(failures) > 0 { print("failures:", failures) }
 "{passed} passed, {length(failures)} failed"
-// ➔ "81 passed, 0 failed"
+// ➔ "83 passed, 0 failed"

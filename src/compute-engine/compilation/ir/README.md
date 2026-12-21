@@ -1586,8 +1586,9 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `Sign` (`bsign`), `Power` (`bpow`), `Factorial` (`bfactorial`), `Binomial`,
 `Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane
 only), `BitAnd`, `BitOr`, `BitXor`, `BitNot` (the `bigint` operators),
-`BitShiftLeft`, `BitShiftRight`, `BitGet`, `BitLength`, `BitRotateLeft`,
-`BitRotateRight` (`bshiftLeft`, `bshiftRight`, `bbitGet`, `bbitLength`,
+`BitShiftLeft`, `BitShiftRight`, `BitGet`, `BitLength`, `BitCount`,
+`BitRotateLeft`, `BitRotateRight` (`bshiftLeft`, `bshiftRight`, `bbitGet`,
+`bbitLength`, `bbitCount`,
 `brotateLeft`, `brotateRight`), the tests of integers `IsPrime`, `IsComposite`,
 `IsSquare`, `IsTriangular`, `Divides`, `Congruent` (`bisPrime`, `bisComposite`,
 `bisSquare`, `bisTriangular`, `bdivides`, `bcongruent`), `IsOdd` and `IsEven`,

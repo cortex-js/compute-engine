@@ -99,6 +99,10 @@ A projection takes different field names in the requested order. Write `people[[
 
 Each branch takes the whole input. Write `xs |> (sum, ys => take(ys, 3))`. Materialize a bounded input first if it has effects.
 
+## `invalid-pipe-unit`
+
+A string after a pipe is a unit, written as a literal: `90 s |> "min"` converts to minutes. An interpolated string (`q |> "{u}"`) is not a literal, so it is not a unit stage, and a string is never a function. To convert to a unit computed at run time, write `unitConvert(q, evaluate(u))`: a bare name in the unit position of `unitConvert` is a unit name, not a variable.
+
 ## `unitless-pipe`
 
 A unit after a pipe converts a quantity. Attach a unit to a number with a space, as in `2 feet`. Then convert it with `2 feet |> inches`.
@@ -244,6 +248,8 @@ Write two statements, `b := 5; a := b`, or `a := (b == 5)` if the comparison was
 
 Use `Floor(a / b)` for the integer quotient.
 
+The warning is for a comment that holds only numbers and arithmetic after code on the same line. It is not given after a whole call of the command `print`, where such a comment gives the expected output (`print(f(3)) // 9`).
+
 ## `control-outside-loop`
 
 `break` and `continue`, and their call forms `Break()` and `Continue()`, are only valid directly inside a `while` or `for` body — and the loop context resets at every function, so a `break` inside a function literal DEFINED in a loop is still outside the loop.
@@ -275,6 +281,10 @@ The warning applies to the whole body of a `match` case, of a branch of a condit
 `isSame` compares expressions as written. With `let a = 1`, `isSame(a, 1)` is `false` because the name `a` differs from the number `1`. The same rule applies to function parameters and loop variables.
 
 Write `a === 1` for structural identity of the values or `a == 1` for mathematical equality. To evaluate only one operand before comparing the expressions, write `isSame(evaluate(a), 1)`. The warning lets the program run.
+
+## `function-named-unit`
+
+A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as `min` (minute) and `N` (newton). With `let q = 90 s`, `q |> min` calls the function `min` and gives `90 s`. Write the unit as a string to convert: `q |> "min"` gives `1.5 min`. The string form also writes a compound unit, as `unitConvert` does: `q |> "gal/min"`.
 
 ## `pipe-into-variable`
 

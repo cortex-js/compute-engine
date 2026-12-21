@@ -34,18 +34,86 @@
 import type {
   Expression,
   IComputeEngine as ComputeEngine,
+  OperatorDefinition,
   SymbolDefinitions,
 } from '../global-types.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { isKindValue } from '../boxed-expression/kind-compare.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
+import type { Type } from '../../common/type/types.js';
+import { HELD_ROLE, everyOperand } from './operand-roles.js';
 import {
+  ACCESSOR_OPERAND_TYPE as OPERAND_TYPE,
   ENCLOSURE_ARITHMETIC,
+  enclosureCombine,
+  enclosureEndpoint,
   enclosureEndpointClass,
   enclosureEndpointOrder,
   enclosureEq,
+  enclosureMidpoint,
+  enclosureWidth,
   numericEnclosure,
 } from './enclosure-arithmetic.js';
+
+/** True when an operand of the type `t` may give the indeterminate value
+ * (`NaN`, or an infinite number, which is not a point enclosure). */
+function mayBeIndeterminate(
+  ce: Pick<ComputeEngine, 'type'>,
+  t: Readonly<Type>
+): boolean {
+  return !provablyDisjoint(t, ce.type('nan | signed_infinity').type);
+}
+
+/**
+ * The handlers of an accessor, of the hull and of the intersection. The
+ * operands are held, and evaluated once each, EXACTLY (also under `.N()`,
+ * as the operands of `Enclosure` are): a scalar operand keeps its exact
+ * value until the outward conversion, so `EnclosureUpper(Pi).N()` is the
+ * double above π, as `EnclosureUpper(Enclosure(Pi)).N()` is. The
+ * asynchronous route awaits each operand, with the caller's options. When
+ * `compute` does not decide (an operand is a symbol with no value), the
+ * result is the call over the evaluated operands, so that a later
+ * evaluation of the result does not evaluate an operand again.
+ */
+function heldOperandHandlers(
+  operator: string,
+  compute: (
+    ce: ComputeEngine,
+    xs: ReadonlyArray<Expression>,
+    numericApproximation: boolean
+  ) => Expression | undefined
+): Pick<OperatorDefinition, 'operands' | 'evaluate' | 'evaluateAsync'> {
+  const finish = (
+    ce: ComputeEngine,
+    xs: ReadonlyArray<Expression>,
+    numericApproximation: boolean | undefined
+  ): Expression =>
+    compute(ce, xs, numericApproximation === true) ?? ce._fn(operator, [...xs]);
+  return {
+    operands: everyOperand(HELD_ROLE),
+    evaluate: (ops, options) => {
+      const { engine: ce, numericApproximation, ...rest } = options;
+      return finish(
+        ce,
+        ops.map((x) => x.evaluate(rest)),
+        numericApproximation
+      );
+    },
+    evaluateAsync: async (ops, options) => {
+      const { engine: ce, numericApproximation, ...rest } = options;
+      const xs: Expression[] = [];
+      for (const x of ops) xs.push(await x.evaluateAsync(rest));
+      return finish(ce, xs, numericApproximation);
+    },
+  };
+}
+
+/** The parameter of an accessor. */
+const ACCESSOR_PARAMETER = {
+  description:
+    'The enclosure; a real number is the point enclosure `[x, x]`. A symbol with no value leaves the call unevaluated.',
+  sample: 'enclosure(1/3, 2)',
+};
 
 /** The types an endpoint may have: an extended real, or `NaN`. */
 const ENDPOINT_TYPE = 'real | signed_infinity | nan';
@@ -271,5 +339,150 @@ export const ENCLOSURE_LIBRARY: SymbolDefinitions = {
     evaluatesOperands: true,
     evaluate: (ops, { numericApproximation, engine: ce }) =>
       evaluateEnclosure(ce, ops, numericApproximation === true),
+  },
+
+  // The accessors, the hull and the intersection (`enclosure-arithmetic.ts`,
+  // `enclosureEndpoint()`, `enclosureWidth()`, `enclosureMidpoint()`,
+  // `enclosureCombine()`), with the handlers of `heldOperandHandlers()`.
+  // They are not compiled: every target declines them.
+  EnclosureLower: {
+    description:
+      'The lower endpoint of an enclosure, as it is stored: exact when the endpoint is exact. Under `N`, the endpoint of the enclosure rounded outward, as `N(enclosure(...))` gives it.',
+    complexity: 1200,
+    signature: `(${OPERAND_TYPE}) -> real | signed_infinity | nan`,
+    parameters: [ACCESSOR_PARAMETER],
+    type: ([x], { engine: ce }) =>
+      ce.type(
+        mayBeIndeterminate(ce, x.type)
+          ? 'real | signed_infinity | nan'
+          : 'real | signed_infinity'
+      ),
+    examples: [
+      'EnclosureLower(Enclosure(2, 1))',
+      'EnclosureLower(Enclosure(-oo, 3))',
+      'EnclosureLower(N(Enclosure(0, Pi)))',
+    ],
+    ...heldOperandHandlers('EnclosureLower', (ce, [x], n) =>
+      enclosureEndpoint(ce, 'lower', x, n)
+    ),
+  },
+
+  EnclosureUpper: {
+    description:
+      'The upper endpoint of an enclosure, as it is stored: exact when the endpoint is exact. Under `N`, the endpoint of the enclosure rounded outward, as `N(enclosure(...))` gives it.',
+    complexity: 1200,
+    signature: `(${OPERAND_TYPE}) -> real | signed_infinity | nan`,
+    parameters: [ACCESSOR_PARAMETER],
+    type: ([x], { engine: ce }) =>
+      ce.type(
+        mayBeIndeterminate(ce, x.type)
+          ? 'real | signed_infinity | nan'
+          : 'real | signed_infinity'
+      ),
+    examples: [
+      'EnclosureUpper(Enclosure(1/3, 2))',
+      'EnclosureUpper(Pi)',
+      'EnclosureUpper(N(Enclosure(0, Pi)))',
+    ],
+    ...heldOperandHandlers('EnclosureUpper', (ce, [x], n) =>
+      enclosureEndpoint(ce, 'upper', x, n)
+    ),
+  },
+
+  EnclosureWidth: {
+    description:
+      'The width `hi - lo` of an enclosure: exact when the endpoints are exact. When an endpoint is a float, the width is rounded upward, so that it is an upper bound of the width. The width of an unbounded enclosure, or of one whose width exceeds the largest double, is `+oo`.',
+    complexity: 1200,
+    signature: `(${OPERAND_TYPE}) -> real<0..> | +oo | nan`,
+    parameters: [ACCESSOR_PARAMETER],
+    type: ([x], { engine: ce }) =>
+      ce.type(
+        mayBeIndeterminate(ce, x.type)
+          ? 'real<0..> | +oo | nan'
+          : 'real<0..> | +oo'
+      ),
+    examples: [
+      'EnclosureWidth(Enclosure(1/3, 2))',
+      'EnclosureWidth(3)',
+      'EnclosureWidth(N(Enclosure(1/10)))',
+    ],
+    ...heldOperandHandlers('EnclosureWidth', (ce, [x], n) =>
+      enclosureWidth(ce, x, n)
+    ),
+  },
+
+  EnclosureMidpoint: {
+    description:
+      'The midpoint `(lo + hi) / 2` of an enclosure: exact when the endpoints are exact. When an endpoint is a float, the double nearest to the midpoint, or the lower endpoint when that double is not known to be inside the enclosure. The midpoint of an unbounded enclosure is a point inside it, as in IEEE 1788: `0` for `Enclosure(-oo, +oo)`, the largest double for `Enclosure(a, +oo)`, and its negative for `Enclosure(-oo, b)`.',
+    complexity: 1200,
+    signature: `(${OPERAND_TYPE}) -> real | nan`,
+    parameters: [ACCESSOR_PARAMETER],
+    type: ([x], { engine: ce }) =>
+      ce.type(mayBeIndeterminate(ce, x.type) ? 'real | nan' : 'real'),
+    examples: [
+      'EnclosureMidpoint(Enclosure(1, 2))',
+      'EnclosureMidpoint(Enclosure(0, Pi))',
+      'EnclosureMidpoint(Enclosure(-oo, +oo))',
+    ],
+    ...heldOperandHandlers('EnclosureMidpoint', (ce, [x], n) =>
+      enclosureMidpoint(ce, x, n)
+    ),
+  },
+
+  EnclosureHull: {
+    description:
+      'The smallest enclosure that contains every operand. The endpoints are taken from the operands, so the result is exact when they are. Under `N`, the result is rounded outward, as `N(enclosure(...))` is.',
+    complexity: 1200,
+    signature: `(${OPERAND_TYPE}, ${OPERAND_TYPE}*) -> enclosure | nan`,
+    parameters: [
+      {
+        description:
+          'An enclosure; a real number is the point enclosure `[x, x]`.',
+        sample: 'enclosure(0, 1)',
+      },
+      {
+        description: 'More enclosures or real numbers.',
+        sample: 'enclosure(3, 4)',
+      },
+    ],
+    type: (ops, { engine: ce }) =>
+      ce.type(
+        ops.some((x) => mayBeIndeterminate(ce, x.type))
+          ? 'enclosure | nan'
+          : 'enclosure'
+      ),
+    examples: [
+      'EnclosureHull(Enclosure(0, 1), Enclosure(3, 4))',
+      'EnclosureHull(1, 3)',
+    ],
+    ...heldOperandHandlers('EnclosureHull', (ce, xs, n) =>
+      enclosureCombine(ce, 'hull', xs, n)
+    ),
+  },
+
+  EnclosureIntersection: {
+    description:
+      'The enclosure of the points common to every operand. Two operands that touch at one point give the point enclosure; operands with no common point give the indeterminate value `NaN`, since there is no empty enclosure.',
+    complexity: 1200,
+    signature: `(${OPERAND_TYPE}, ${OPERAND_TYPE}*) -> enclosure | nan`,
+    parameters: [
+      {
+        description:
+          'An enclosure; a real number is the point enclosure `[x, x]`.',
+        sample: 'enclosure(0, 2)',
+      },
+      {
+        description: 'More enclosures or real numbers.',
+        sample: 'enclosure(1, 3)',
+      },
+    ],
+    examples: [
+      'EnclosureIntersection(Enclosure(0, 2), Enclosure(1, 3))',
+      'EnclosureIntersection(Enclosure(0, 1), Enclosure(1, 2))',
+      'EnclosureIntersection(Enclosure(0, 1), Enclosure(2, 3))',
+    ],
+    ...heldOperandHandlers('EnclosureIntersection', (ce, xs, n) =>
+      enclosureCombine(ce, 'intersection', xs, n)
+    ),
   },
 };

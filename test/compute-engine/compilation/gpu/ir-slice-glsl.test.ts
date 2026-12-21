@@ -149,7 +149,7 @@ describe('IR slice: GLSL text', () => {
       'icell', 'icell.ok',
       // The bitwise operators of a real operand (CE-3102); those of an
       // integer are functions of `REAL_FUNCTIONS`, below.
-      'rbitand', 'rbitor', 'rbitxor', 'rbitnot', 'rbitshiftleft', 'rbitshiftright', 'rbitget', 'rbitlength',
+      'rbitand', 'rbitor', 'rbitxor', 'rbitnot', 'rbitshiftleft', 'rbitshiftright', 'rbitget', 'rbitlength', 'rbitcount',
       'rbitrotateleft', 'rbitrotateright',
       // `Mod` and `Remainder` with a check of an integer dividend (CE-3234).
       'safemod', 'safemod.int', 'saferemainder', 'saferemainder.int',

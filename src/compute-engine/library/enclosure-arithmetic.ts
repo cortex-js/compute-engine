@@ -67,6 +67,7 @@ import {
   orderOfNumbers,
 } from '../boxed-expression/compare.js';
 import { exactCompareNumbers } from '../boxed-expression/constraint-subject.js';
+import { isKindValue } from '../boxed-expression/kind-compare.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { halfTurnAngle } from '../boxed-expression/trigonometry.js';
 import {
@@ -172,8 +173,11 @@ function compareRationals(a: Rational, b: Rational): -1 | 0 | 1 {
   return l < r ? -1 : l > r ? 1 : 0;
 }
 
-/** The exact value of the finite double `d`. */
+/** The exact value of the finite double `d`. A non-finite `d` has no
+ * rational value: its bits would decode as 2^1024. */
 function rationalOfDouble(d: number): Rational {
+  if (!Number.isFinite(d))
+    throw new Error(`rationalOfDouble: ${d} is not a finite double`);
   if (d === 0) return [0n, 1n];
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, d);
@@ -277,8 +281,17 @@ function outwardOfConstant(x: Expression, d: number): [number, number] {
       ? [Number.MAX_VALUE, Infinity]
       : [-Infinity, -Number.MAX_VALUE];
   const ce = x.engine;
+  // A finite value is below `+Infinity` (`nextUp()` of the largest double)
+  // and above `-Infinity`.
   const order = (y: number): -1 | 0 | 1 | undefined =>
-    exactConstantOrder(x, ce.number(rationalOfDouble(y) as [bigint, bigint]));
+    Number.isFinite(y)
+      ? exactConstantOrder(
+          x,
+          ce.number(rationalOfDouble(y) as [bigint, bigint])
+        )
+      : y > 0
+        ? -1
+        : 1;
   const o = order(d);
   if (o === 1) {
     let hi = nextUp(d);
@@ -2201,6 +2214,17 @@ const EXTREMA: ReadonlySet<string> = new Set([
   'ElementMin',
 ]);
 
+/** The operators of the kind that type their result with their own `type`
+ * handler. */
+const OWN_RESULT_TYPE: ReadonlySet<string> = new Set([
+  'EnclosureLower',
+  'EnclosureUpper',
+  'EnclosureWidth',
+  'EnclosureMidpoint',
+  'EnclosureHull',
+  'EnclosureIntersection',
+]);
+
 /** True when a value of the type `t` may be infinite or `NaN`. */
 function admitsNonFinite(t: Type): boolean {
   return (
@@ -2221,6 +2245,9 @@ function enclosureResultType(
   operator: string,
   operandTypes: ReadonlyArray<Type>
 ): string | undefined {
+  // The accessors, the hull and the intersection type their result
+  // themselves (`enclosure.ts`): an endpoint is not an enclosure.
+  if (OWN_RESULT_TYPE.has(operator)) return undefined;
   if (ENCLOSURE_RESULT.has(operator)) return 'enclosure';
   if (SUM_LIKE.has(operator))
     return operandTypes.some(admitsNonFinite) ? 'enclosure | nan' : 'enclosure';
@@ -2291,4 +2318,374 @@ export function enclosureEndpointOrder(
 /** The class of an endpoint, for the head (`endpointClass()`). */
 export function enclosureEndpointClass(x: Expression): 1 | 2 | 3 {
   return endpointClass(x);
+}
+
+//
+// The accessors, the hull, the intersection and the containment
+// (`EnclosureLower`, `EnclosureUpper`, `EnclosureWidth`,
+// `EnclosureMidpoint`, `EnclosureHull`, `EnclosureIntersection` in
+// `enclosure.ts`, and `Element` with an enclosure in `sets.ts`)
+//
+
+/** The type of an operand of the accessors, the hull and the intersection. */
+export const ACCESSOR_OPERAND_TYPE = 'enclosure | real | signed_infinity | nan';
+
+/**
+ * The operand `x` of an accessor, of the hull or of the intersection, as a
+ * range: an enclosure whose endpoints are of class 1 or 2, or a finite real
+ * number (a literal or an exact constant) read as the point `[x, x]`. The
+ * answer is `{ value }` when the operand decides the result: `NaN` for `NaN`
+ * and for an infinite number (as `Enclosure(+oo)` is), the
+ * `incompatible-type` error for a complex number and for a value of another
+ * kind. `undefined` when the operand is not known yet (a symbol, an endpoint
+ * of class 3).
+ */
+function accessorOperand(
+  ce: ComputeEngine,
+  x: Expression
+): { range: Range } | { value: Expression } | undefined {
+  if (isEnclosure(x)) {
+    const r = enclosureRange(x);
+    return r === undefined ? undefined : { range: r };
+  }
+  if (isNumber(x)) {
+    if (x.isNaN === true || (!x.isComplex && x.isFinite === false))
+      return { value: ce.NaN };
+    if (x.isComplex)
+      return {
+        value: ce.typeError(ce.type(ACCESSOR_OPERAND_TYPE).type, x.type, x),
+      };
+    return { range: pointRange(x) };
+  }
+  if (isKindValue(x))
+    return {
+      value: ce.typeError(ce.type(ACCESSOR_OPERAND_TYPE).type, x.type, x),
+    };
+  if (endpointClass(x) === 2) return { range: pointRange(x) };
+  return undefined;
+}
+
+/** `a - b` and `(a + b) / 2` of two rationals. */
+function subtractRationals(a: Rational, b: Rational): Rational {
+  return [a[0] * b[1] - b[0] * a[1], a[1] * b[1]];
+}
+function halfSumRationals(a: Rational, b: Rational): Rational {
+  return [a[0] * b[1] + b[0] * a[1], 2n * a[1] * b[1]];
+}
+
+/** A double near the rational `q`, a guess for `outwardOfRational()`: the
+ * quotient of 64 significant bits, scaled by powers of two (the numerator
+ * and the denominator of a subnormal double do not fit in a double). */
+function approximateRational(q: Rational): number {
+  const [n, d] = q;
+  if (n === 0n) return 0;
+  const a = n < 0n ? -n : n;
+  const k = 64 - (a.toString(2).length - d.toString(2).length);
+  let r = Number(k >= 0 ? (a << BigInt(k)) / d : a / (d << BigInt(-k)));
+  let e = -k;
+  while (e > 1000) {
+    r *= 2 ** 1000;
+    e -= 1000;
+  }
+  while (e < -1000) {
+    r *= 2 ** -1000;
+    e += 1000;
+  }
+  r *= 2 ** e;
+  return n < 0n ? -r : r;
+}
+
+/**
+ * The exact rational values of the endpoints of the range `r`, for the
+ * numeric route of the width and the midpoint: a number literal as the
+ * rational it holds (a machine double exactly, a decimal as written), unless
+ * `fromDoubles`; an exact constant (or every endpoint, when `fromDoubles`)
+ * as its outward double, down for the lower endpoint and up for the upper
+ * one. The range is read as `[min, max]` when its order is not decided.
+ * `undefined` when an outward double that is read is not finite (an
+ * endpoint beyond the largest double, `Pi * 10^400`).
+ */
+function rationalEndpoints(
+  r: Range,
+  fromDoubles: boolean
+): [Rational, Rational] | undefined {
+  const d = doublesOf(r);
+  const read = (x: Expression, double: number): Rational | undefined => {
+    const q = fromDoubles || !r.ordered ? undefined : rationalOfLiteral(x);
+    if (q !== undefined) return q;
+    return Number.isFinite(double) ? rationalOfDouble(double) : undefined;
+  };
+  const lo = read(r.lo, d.lo);
+  const hi = read(r.hi, d.hi);
+  return lo === undefined || hi === undefined ? undefined : [lo, hi];
+}
+
+/**
+ * The order of the endpoints `x` and `y` (class 1 or 2), as
+ * `endpointOrder()`, and, when it is not decided there, a float literal
+ * against an exact constant by the exact rational the float holds
+ * (`endpointOrder()` compares them by their outward doubles, which overlap
+ * when the float is the double nearest to the constant: `Math.PI` and π).
+ */
+function decidedEndpointOrder(
+  x: Expression,
+  y: Expression
+): -1 | 0 | 1 | undefined {
+  const o = endpointOrder(x, y);
+  if (o !== undefined) return o;
+  const against = (
+    literal: Expression,
+    constant: Expression
+  ): -1 | 0 | 1 | undefined => {
+    if (!isInexactEndpoint(literal) || endpointClass(constant) !== 2)
+      return undefined;
+    const q = rationalOfLiteral(literal);
+    if (q === undefined) return undefined;
+    const c = exactConstantOrder(
+      constant,
+      constant.engine.number([q[0], q[1]] as [bigint, bigint])
+    );
+    return c === undefined || c === 0 ? undefined : c;
+  };
+  const a = against(x, y);
+  if (a !== undefined) return a === 1 ? -1 : 1;
+  return against(y, x);
+}
+
+/**
+ * The lower (`'lower'`) or the upper endpoint of the operand `x`: the
+ * endpoint as it is stored, or, under `.N()` or when the order of the
+ * endpoints is not decided, its outward double (as in `N(Enclosure(…))`).
+ * `undefined` when the operand is not known yet.
+ */
+export function enclosureEndpoint(
+  ce: ComputeEngine,
+  which: 'lower' | 'upper',
+  x: Expression,
+  numericApproximation: boolean
+): Expression | undefined {
+  const op = accessorOperand(ce, x);
+  if (op === undefined || 'value' in op) return op?.value;
+  const r = op.range;
+  if (!numericApproximation && r.ordered)
+    return which === 'lower' ? r.lo : r.hi;
+  const d = doublesOf(r);
+  return boxDouble(ce, which === 'lower' ? d.lo : d.hi);
+}
+
+/**
+ * The width `hi - lo` of the operand `x`: exact when the endpoints are
+ * exact; else the smallest double that is not below the exact difference of
+ * the endpoints (a float endpoint is the rational it holds), an upper bound
+ * of the width. `+oo` for an unbounded enclosure, and when the difference
+ * cannot be bounded by a double (an endpoint beyond the largest double).
+ */
+export function enclosureWidth(
+  ce: ComputeEngine,
+  x: Expression,
+  numericApproximation: boolean
+): Expression | undefined {
+  const op = accessorOperand(ce, x);
+  if (op === undefined || 'value' in op) return op?.value;
+  const r = op.range;
+  if (infinitySign(r.lo) !== 0 || infinitySign(r.hi) !== 0)
+    return ce.PositiveInfinity;
+  if (!numericApproximation && r.exact && r.ordered) {
+    try {
+      return ev(ce, 'Subtract', [r.hi, r.lo]);
+    } catch (e) {
+      if (e !== UNDECIDED) throw e;
+    }
+  }
+  const ends = rationalEndpoints(r, numericApproximation);
+  if (ends === undefined) return ce.PositiveInfinity;
+  const q = subtractRationals(ends[1], ends[0]);
+  return boxDouble(ce, outwardOfRational(q, approximateRational(q))[1]);
+}
+
+/**
+ * The midpoint `(lo + hi) / 2` of the operand `x`: exact when the endpoints
+ * are exact; else a double inside the enclosure, the one nearest to the
+ * exact midpoint of the endpoints when it is inside. An unbounded enclosure
+ * has a midpoint inside it too, as in IEEE 1788 (and Julia's
+ * `IntervalArithmetic.mid`): `0` for the whole line, the largest double for
+ * a half-line `[a, +oo]`, its negative for `[-oo, b]`. When no double is
+ * known to be inside (two endpoints closer than a double, an endpoint
+ * beyond the largest double, an order that is not decided), the midpoint is
+ * the lower endpoint, a point of the enclosure.
+ *
+ * Under `.N()`, the enclosure is read through its outward doubles, as
+ * `N(Enclosure(…))` gives it, and the midpoint is a double of that
+ * enclosure.
+ */
+export function enclosureMidpoint(
+  ce: ComputeEngine,
+  x: Expression,
+  numericApproximation: boolean
+): Expression | undefined {
+  const op = accessorOperand(ce, x);
+  if (op === undefined || 'value' in op) return op?.value;
+  const r = op.range;
+  if (numericApproximation) {
+    const d = doublesOf(r);
+    if (d.lo === -Infinity && d.hi === Infinity) return ce.Zero;
+    if (d.hi === Infinity) return boxDouble(ce, Number.MAX_VALUE);
+    if (d.lo === -Infinity) return boxDouble(ce, -Number.MAX_VALUE);
+    const q = halfSumRationals(rationalOfDouble(d.lo), rationalOfDouble(d.hi));
+    // The double nearest to a point of `[d.lo, d.hi]` is in it: the two
+    // bounds are doubles.
+    return boxDouble(ce, nearestDouble(q));
+  }
+  const sLo = infinitySign(r.lo);
+  const sHi = infinitySign(r.hi);
+  if (sLo !== 0 && sHi !== 0) return ce.Zero;
+  // A candidate is returned when it is known to be inside the enclosure,
+  // else the lower endpoint (the finite endpoint of a half-line).
+  const inside = (m: number): Expression => {
+    const c = boxDouble(ce, m);
+    const a = sLo < 0 ? -1 : decidedEndpointOrder(r.lo, c);
+    const b = sHi > 0 ? -1 : decidedEndpointOrder(c, r.hi);
+    const ok = a !== undefined && a <= 0 && b !== undefined && b <= 0;
+    return ok ? c : sLo < 0 ? r.hi : r.lo;
+  };
+  if (sHi > 0) return inside(Number.MAX_VALUE);
+  if (sLo < 0) return inside(-Number.MAX_VALUE);
+  if (!r.ordered) return r.lo;
+  if (r.exact) {
+    try {
+      return ev(ce, 'Divide', [ev(ce, 'Add', [r.lo, r.hi]), ce.number(2)]);
+    } catch (e) {
+      if (e !== UNDECIDED) throw e;
+    }
+  }
+  const ends = rationalEndpoints(r, false);
+  if (ends === undefined) {
+    // An endpoint beyond the largest double: the largest double, or its
+    // negative, may be inside.
+    const d = doublesOf(r);
+    return inside(d.hi === Infinity ? Number.MAX_VALUE : -Number.MAX_VALUE);
+  }
+  return inside(nearestDouble(halfSumRationals(ends[0], ends[1])));
+}
+
+/** The double nearest to the finite rational `q`; a value beyond the largest
+ * double gives the largest double, with its sign. */
+function nearestDouble(q: Rational): number {
+  const [down, up] = outwardOfRational(q, approximateRational(q));
+  if (!Number.isFinite(up)) return down;
+  if (!Number.isFinite(down)) return up;
+  const below = subtractRationals(q, rationalOfDouble(down));
+  const above = subtractRationals(rationalOfDouble(up), q);
+  return compareRationals(above, below) < 0 ? up : down;
+}
+
+/**
+ * The hull (`'hull'`, the smallest enclosure of every operand) or the
+ * intersection (`'intersection'`, the indeterminate value when the operands
+ * have no common point) of the operands `xs`. The endpoints are picked from
+ * the operands, compared exactly, so the result has no rounding; under
+ * `.N()` it is converted outward as `N(Enclosure(…))` is. When an order is
+ * not decided, the result is computed from the outward doubles of the
+ * operands. `undefined` when an operand is not known yet.
+ */
+export function enclosureCombine(
+  ce: ComputeEngine,
+  which: 'hull' | 'intersection',
+  xs: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): Expression | undefined {
+  const ranges: Range[] = [];
+  let pending = false;
+  for (const x of xs) {
+    const op = accessorOperand(ce, x);
+    if (op === undefined) pending = true;
+    else if ('value' in op) return op.value;
+    else ranges.push(op.range);
+  }
+  if (pending || ranges.length === 0) return undefined;
+  const nan = indeterminate(ce);
+  const los = ranges.map((r) => r.lo);
+  const his = ranges.map((r) => r.hi);
+  if (ranges.every((r) => r.ordered)) {
+    try {
+      // The deciding order separates a float from an exact constant that
+      // its outward doubles cannot (`Math.PI` and π): the intersection of
+      // two different points is empty.
+      const decided = (x: Expression, y: Expression): -1 | 0 | 1 =>
+        decidedEndpointOrder(x, y) ?? undecided();
+      const pick = (xs: ReadonlyArray<Expression>, sign: 1 | -1) =>
+        xs.reduce((m, x) => (decided(x, m) * sign > 0 ? x : m));
+      const lo = which === 'hull' ? pick(los, -1) : pick(los, 1);
+      const hi = which === 'hull' ? pick(his, 1) : pick(his, -1);
+      if (decided(lo, hi) > 0) return nan();
+      if (numericApproximation)
+        return numericEnclosure(ce, lo, hi) ?? exactEnclosure(ce, lo, hi, nan);
+      return exactEnclosure(ce, lo, hi, nan);
+    } catch (e) {
+      if (e !== UNDECIDED) throw e;
+    }
+  }
+  const ds = ranges.map(doublesOf);
+  const pick = (f: (...v: number[]) => number, v: number[]) => f(...v);
+  const lo = pick(
+    which === 'hull' ? Math.min : Math.max,
+    ds.map((d) => d.lo)
+  );
+  const hi = pick(
+    which === 'hull' ? Math.max : Math.min,
+    ds.map((d) => d.hi)
+  );
+  return fromInterval(ce, { lo, hi }, nan);
+}
+
+/**
+ * Whether the value `x` is in the enclosure `set`, for `Element`: a real
+ * number (a literal, exact or a float, or an exact constant such as `Pi`)
+ * when `lo ≤ x ≤ hi`, an enclosure when it is a part of `set`. The
+ * endpoints are compared exactly: a machine double as the rational it
+ * holds. `false` for a number that is not a finite real (an infinity, a
+ * complex number, `NaN`), for a value of another kind (a quantity, a
+ * measurement) and for a value whose type is not a number (a string, a
+ * list): an enclosure holds reals only. `undefined` when it is not decided
+ * (a symbol, an endpoint of class 3, two values closer than the working
+ * precision).
+ */
+export function enclosureContains(
+  x: Expression,
+  set: Expression
+): boolean | undefined {
+  if (!isEnclosure(set)) return undefined;
+  const r = enclosureRange(set);
+  if (r === undefined || !r.ordered) return undefined;
+  // `a ≤ b`, from the exact order or, when it is not decided, `false` when
+  // the outward doubles of the two are disjoint.
+  const le = (a: Expression, b: Expression): boolean | undefined => {
+    const o = decidedEndpointOrder(a, b);
+    if (o !== undefined) return o <= 0;
+    return outwardDoubles(a)[0] > outwardDoubles(b)[1] ? false : undefined;
+  };
+  let lo: Expression;
+  let hi: Expression;
+  if (isEnclosure(x)) {
+    const s = enclosureRange(x);
+    if (s === undefined || !s.ordered) return undefined;
+    [lo, hi] = [s.lo, s.hi];
+  } else if (isNumber(x)) {
+    if (x.isNaN === true || x.isComplex || x.isFinite !== true) return false;
+    [lo, hi] = [x, x];
+  } else if (isKindValue(x)) {
+    return false;
+  } else if (endpointClass(x) === 2) {
+    [lo, hi] = [x, x];
+  } else if (
+    !isFunction(x, 'Error') &&
+    provablyDisjoint(x.type.type, x.engine.type('number | enclosure').type)
+  ) {
+    return false;
+  } else return undefined;
+  const a = le(r.lo, lo);
+  const b = le(hi, r.hi);
+  if (a === false || b === false) return false;
+  if (a === undefined || b === undefined) return undefined;
+  return true;
 }

@@ -120,6 +120,33 @@ export function shiftBits(n: bigint, k: bigint): bigint | undefined {
 }
 
 /**
+ * The number of 1 bits of `n` (its population count). A negative `n` has
+ * infinitely many 1 bits in two's complement: it gives the number of bits
+ * that differ from its sign bit, the 1 bits of `~n`, as `bitLength()` of a
+ * negative `n` counts the bits of `~n`.
+ */
+export function popCount(n: bigint): number {
+  const x = n < 0n ? ~n : n;
+  // The hexadecimal text of a bigint is made in linear time (the radix is a
+  // power of two), and each digit is a nibble: a shift of the whole integer
+  // per word would be quadratic in its size.
+  const hex = x.toString(16);
+  let count = 0;
+  for (let i = 0; i < hex.length; i++) count += NIBBLE_BITS[hex.charCodeAt(i)];
+  return count;
+}
+
+/** The number of 1 bits of each hexadecimal digit, by its character code. */
+const NIBBLE_BITS: number[] = (() => {
+  const table: number[] = new Array(128).fill(0);
+  for (let d = 0; d < 16; d++) {
+    const bits = (d & 1) + ((d >> 1) & 1) + ((d >> 2) & 1) + ((d >> 3) & 1);
+    table[d.toString(16).charCodeAt(0)] = bits;
+  }
+  return table;
+})();
+
+/**
  * The `width` bits of `n` modulo `2^width` (a negative `n` in two's
  * complement), rotated `k` places to the left, or `-k` places to the right
  * when `k < 0`: a value in `0..2^width - 1`. `width` must be positive.

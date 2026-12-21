@@ -246,6 +246,17 @@ N(inverse([[1, 2], [3, 4]]))
 
 A matrix with a decimal element gives a decimal result.
 
+`matrixRank`, `rowReduce` and `kernel` also compute over the integers modulo
+a prime `p`, with the option `{modulus: p}`. The entries of the result are
+then from 0 to `p - 1`. Over GF(2), the kernel of the parity-check matrix of
+the Hamming(7,4) code is a basis of its codewords:
+
+```epsil
+let H = [[1, 0, 1, 0, 1, 0, 1], [0, 1, 1, 0, 0, 1, 1], [0, 0, 0, 1, 1, 1, 1]]
+(matrixRank(H, {modulus: 2}), kernel(H, {modulus: 2}))
+// ➔ (3, [[1,1,1,0,0,0,0],[1,0,0,1,1,0,0],[0,1,0,1,0,1,0],[1,1,0,1,0,0,1]])
+```
+
 `eigenvalues` and `eigenvectors` give exact values for a triangular matrix
 and for a 2×2 matrix whose eigenvalues are rational or complex rational.
 Otherwise they can give decimal values.

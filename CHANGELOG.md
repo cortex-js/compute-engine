@@ -87,6 +87,70 @@
   Compiled code keeps `StringCompare` and `StringJoin` inside the branch
   guarding their inputs.
 
+- **`MatrixRank`, `Kernel` and `RowReduce` compute over the integers modulo a
+  prime.** With the option `{modulus: p}`, the rank, the reduced row echelon
+  form and a basis of the null space are computed over GF(p), with entries from
+  0 to `p - 1`: `matrixRank([[1, 2], [3, 4]], {modulus: 2})` is `1`, where the
+  rank over the rationals is `2`. Over GF(2), the kernel of the parity-check
+  matrix of the Hamming(7,4) code is a basis of its 4-dimensional code. A
+  modulus that is not a prime, or an unknown option, is an `unexpected-argument`
+  error. A float or symbolic entry, or a rational whose denominator is a
+  multiple of `p`, leaves the call unevaluated.
+
+- **`BitCount(n)` (Epsil `bitCount`) gives the number of 1 bits of an integer**,
+  its population count, exact at any size: `bitCount(13)` is `3`. A negative
+  integer gives the count of `bitNot(n)`, as `bitLength` does, so `bitCount(-8)`
+  is `3`. It compiles to JavaScript in the default and the `bigint` modes.
+
+- **`Counts(xs)` (Epsil `counts`) gives a dictionary from each distinct element
+  of a finite collection to the number of times it occurs**:
+  `counts(["a", "b", "a", "c", "a"])` is `{"a": 3, "b": 1, "c": 1}`. The keys
+  are those of `groupBy`: an element that is not a string is keyed by its text.
+  `tally` still gives the pair of lists.
+
+- **`DecimalString(x, digits)` (Epsil `decimalString`) writes a real number with
+  exactly `digits` digits after the decimal point**, as `%.3f` does:
+  `decimalString(3.14159, 3)` is `"3.142"`. A tie rounds as `round` does, from
+  the decimal digits of a float (`decimalString(1.005, 2)` is `"1.01"`), and an
+  exact rational is rounded from its exact value. A value that rounds to zero
+  has no sign: `decimalString(-0.0004, 3)` is `"0.000"`.
+
+- **Epsil: a unit written as a string after a pipe converts a quantity.**
+  `q |> "min"` is `unitConvert(q, "min")`, with the same value, errors and type,
+  unit aliases included (`1 h |> "second"` is `3600 s`). It is the way to write
+  a unit whose name is also a library function: with `let q = 90 s`,
+  `q |> "min"` gives `1.5 min`, while `q |> min` calls the function `min` and
+  gives `90 s`. The new warning `function-named-unit` reports such a call and
+  suggests the string, `epsil fix` writes `unitConvert(t, min)` and
+  `unitConvert(t, "min")` as `t |> "min"`, and an interpolated string as a stage
+  (`q |> "{u}"`) is the error `invalid-pipe-unit`.
+
+- **Six functions read and combine enclosures.** `EnclosureLower(X)` and
+  `EnclosureUpper(X)` give the endpoints of an enclosure, `EnclosureWidth(X)` an
+  upper bound of its width, `EnclosureMidpoint(X)` a point inside it, and
+  `EnclosureHull(X, Y)` and `EnclosureIntersection(X, Y)` the smallest enclosure
+  that holds both and their common part (Epsil `enclosureLower`,
+  `enclosureUpper`, `enclosureWidth`, `enclosureMidpoint`, `enclosureHull`,
+  `enclosureIntersection`). With `X = enclosure(1, 2)`, `enclosureWidth(X)` is
+  `1`, `enclosureMidpoint(X)` is `3/2`, and `enclosureHull(X, enclosure(3, 4))`
+  is `Enclosure(1, 4)`. Two enclosures with no common point intersect to `NaN`.
+  A real number is read as a point enclosure, and under `N` an exact operand is
+  rounded outward from its exact value: `N(enclosureUpper(pi))` is
+  `3.1415926535897936`, the double above π. `x in X` and `x not in X` test a
+  real number against an enclosure: `1.5 in X` is `true`. The functions are not
+  compiled.
+
+- **`epsil fix` reads the modules that a program imports.** It reads them
+  without running them, for the names they export, the types of those names and
+  their `hold function`s. A program with `from "./m.epsil" import all` now gets
+  the unit and `quantity` rewrites, which were skipped for such a program:
+  `unitConvert(d, cm)` becomes `d |> cm` unless a module exports the name `cm`,
+  `unitConvert` or `quantity`. The command and the code actions of the VS Code
+  extension do this for a file; from standard input no module is read and such a
+  program is left as before. For a host, `fixEpsil()` takes the new options
+  `moduleExports` and `resolveImport`, and the new function
+  `epsilModuleExports(ce, host, { url })` gives the exported names of a module.
+
 ### Performance
 
 - **Compiled JavaScript makes one list for a comprehension with a condition, and
@@ -159,6 +223,26 @@
   `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
   `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`. `^`
   keeps its spaces after a postfix operator (`n! ^ 2`).
+
+- **Epsil no longer warns about a numeric comment after a `print` statement.**
+  `print(f(3)) // 9` gave the warning `floor-division-comment`, which is for a
+  `//` that looks like a floor division (`let q = 7 // 2`). A comment after a
+  statement that is one whole call of `print` gives the expected output, so it
+  is not reported. A program that defines its own `print` keeps the warning.
+
+- **`epsil fix` gives the same result from run to run on a program with `#time`,
+  `#date` or `#line`.** It compared two readings of the program made at
+  different times, so a rewrite such as `unitConvert(t, min)` to `t |> "min"`
+  was made in some runs only, and a rewrite that changed the number of lines
+  before a `#line` was never made.
+
+- **`epsil fix` keeps a call that an imported module gives another meaning.**
+  For a file whose modules it can read: `unitConvert(d, cm)` stays when the
+  module exports `const d: real = 2`, where the pipe is the error
+  `unitless-pipe`; a program that imports a module with a `hold function` is
+  left as written by the unit, `quantity`, loop and pipe rules, because such a
+  function receives its arguments as written; and `Range(1, 5)` stays when a
+  module of an `import all` exports a function `Range`, or cannot be read.
 
 ## 0.230.4 _2026-12-20_
 

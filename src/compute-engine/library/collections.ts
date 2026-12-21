@@ -24953,6 +24953,54 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
   },
 
+  Counts: {
+    examples: [
+      'Counts(["a", "b", "a", "c", "a"])  // {"a": 3, "b": 1, "c": 1}',
+    ],
+    description:
+      'Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). The keys of a dictionary are strings: as for `GroupBy`, the key of an element is its text, a string or a character as it is, a symbol by its name and another value by its text (`Counts([1, 2, 1])` is `{"1": 2, "2": 1}`), so two elements with the same text are counted together. An empty collection gives an empty dictionary. Unlike `Tally`, the result is read by key: `Counts(xs)["a"]`.',
+    complexity: 8200,
+    // A restricted collection is threaded whole, as for `Tally`.
+    threadsConditionals: true,
+    signature: '(xs: collection) -> dictionary<integer>',
+    parameters: {
+      xs: {
+        description:
+          'The finite collection whose elements are counted; elements with the same key are counted together.',
+        sample: '["a", "b", "a"]',
+      },
+    },
+    // Provable declines only (finite, walkable source required), as for
+    // `Tally`.
+    canEnumerate: canEnumerateFiniteSource,
+    evaluate: ([xs], { engine: ce }) => {
+      // An infinite or unwalkable collection stays unevaluated, as for
+      // `Tally`.
+      if (!isWalkableFiniteCollection(xs)) return undefined;
+      const walk = eagerElementWalk(xs);
+      if (walk === undefined) return undefined;
+      // A `Map` keeps the order of first occurrence; the keys of a plain
+      // object that read as integers come first, in numeric order.
+      const counts = new Map<string, number>();
+      for (const x of walk) {
+        // A dictionary has no position to hold the error of a failed cell:
+        // the error is the value of the call, as for a key error of
+        // `GroupBy`.
+        const failed = failedCellError(x);
+        if (failed !== undefined) return failed;
+        const key = dictionaryKeyText(x);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      if (!walk.complete) return undefined;
+      return ce.function(
+        'Dictionary',
+        [...counts].map(([k, n]) =>
+          ce._fn('Tuple', [ce.string(k), ce.number(n)])
+        )
+      );
+    },
+  },
+
   // Return the first element of Tally()
   // Equivalent to `Union` in Mathematica, `distinct` in Scala,
   // Unique or Nub ∪, ↑ in APL
@@ -33271,6 +33319,19 @@ function canonicalOptimumForm(
   return engine._fn(operator, [fn, d]);
 }
 
+/** The key of a dictionary entry for the value `x`, as `GroupBy` and
+ * `Counts` write it: a string as it is, a symbol by its name, another value
+ * by its text. A character is the same value as the one-character string
+ * (`ce.string('a').isSame(ce.character('a'))`), so it has the same key:
+ * `toString()` would quote it (`"a"`). */
+function dictionaryKeyText(x: Expression): string {
+  return (
+    (isSymbol(x) ? x.symbol : undefined) ??
+    (isString(x) || isCharacter(x) ? x.string : undefined) ??
+    x.toString()
+  );
+}
+
 /** The eager walk of `GroupBy`, shared by its synchronous and asynchronous
  * handlers, which differ only in how the key function is applied (`route`,
  * see `CallbackRoute`). */
@@ -33339,15 +33400,7 @@ function* groupByWalk(
         }
       }
 
-      // A character key is the same value as the one-character string
-      // (`ce.string('a').isSame(ce.character('a'))`), so it groups under
-      // the same text key: `toString()` would quote it (`"a"`).
-      const key =
-        (isSymbol(keyExpr) ? keyExpr.symbol : undefined) ??
-        (isString(keyExpr) || isCharacter(keyExpr)
-          ? keyExpr.string
-          : undefined) ??
-        keyExpr.toString();
+      const key = dictionaryKeyText(keyExpr);
 
       if (!(key in groups)) groups[key] = [];
       groups[key].push(item);

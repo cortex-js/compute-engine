@@ -31,6 +31,7 @@ import {
 import {
   integerDigitCount,
   MAX_SHIFT_BITS,
+  popCount,
   rotateBits,
   shiftBits,
 } from '../numerics/bigint.js';
@@ -250,6 +251,15 @@ export function bbitGet(a: bigint, k: bigint): bigint {
  */
 export function bbitLength(a: bigint): bigint {
   return BigInt(bitLength(a < 0n ? ~a : a));
+}
+
+/**
+ * `BitCount(a)`: the number of 1 bits of `a`; of a negative `a`, the number
+ * of 1 bits of `~a`, the bits of its two's complement that differ from the
+ * sign bit.
+ */
+export function bbitCount(a: bigint): bigint {
+  return BigInt(popCount(a));
 }
 
 /**
@@ -821,6 +831,7 @@ export const BIGINT_HELPERS = {
   bshiftRight,
   bbitGet,
   bbitLength,
+  bbitCount,
   brotateLeft,
   brotateRight,
   babs,
@@ -884,6 +895,7 @@ export const HELPER_FAILURES: Readonly<
   bshiftRight: true,
   bbitGet: true,
   bbitLength: false,
+  bbitCount: false,
   brotateLeft: true,
   brotateRight: true,
   babs: false,

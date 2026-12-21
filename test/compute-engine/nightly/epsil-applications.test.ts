@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { nodeModuleHost } from '../../../src/cli/module-host';
 import { ComputeEngine } from '../../../src/compute-engine';
 import {
+  createEpsilModuleChecker,
   createEpsilModuleSession,
   executeEpsil,
   fixEpsil,
@@ -154,8 +155,17 @@ describeNightly('the Epsil application programs', () => {
   test.each([...programs, ...folderFiles])(
     '%s is formatted',
     (name) => {
-      const source = readFileSync(join(DIR, name), 'utf8');
-      const result = fixEpsil(source, { ce: new ComputeEngine() });
+      const url = join(DIR, name);
+      const source = readFileSync(url, 'utf8');
+      const ce = new ComputeEngine();
+      // As `epsil fix <file>`: the modules of a folder program are read for
+      // the names that they export and the types of the imported names.
+      const modules = createEpsilModuleChecker(ce, nodeModuleHost(DIR));
+      const result = fixEpsil(source, {
+        ce,
+        moduleExports: (specifier) => modules.exportsOf(specifier, { url }),
+        resolveImport: modules.check(source, { url }).resolveImport,
+      });
       expect(result.ok && result.text).toBe(source);
     },
     TIMEOUT

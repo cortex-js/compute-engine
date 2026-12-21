@@ -48,9 +48,11 @@ export type {
 export {
   createEpsilModuleChecker,
   createEpsilModuleSession,
+  epsilModuleExports,
 } from './epsil/modules.js';
 export type {
   EpsilModuleChecker,
+  EpsilModuleExports,
   EpsilModuleHost,
   EpsilModulePreparation,
   EpsilModulePrepareOptions,

@@ -3,7 +3,13 @@ import { Origin } from '../common/debug.js';
 import type { DeadlineFrame } from '../common/interruptible.js';
 
 import { ParsingDiagnostic } from './diagnostics.js';
+import { tokenize } from './lexer.js';
 import { Parser } from './parser.js';
+import type { Token } from './tokens.js';
+import {
+  CONTEXTUAL_STATEMENT_WORDS,
+  RESERVED_WORDS,
+} from './reserved-words.js';
 
 /**
  * `7 // 2` is `7` followed by a line comment — the Python floor-division
@@ -13,17 +19,31 @@ import { Parser } from './parser.js';
  * (`// the 2nd item`) and expected-output annotations (`// ➔ 21`) contain
  * other characters and never match. A comment that holds `..` (`// 0..25`)
  * gives the range of a value: no divisor is a range, so it does not match.
+ * A comment after a statement that is one whole call of the command `print`
+ * (`print(f(3)) // 9`) gives the expected output: the statement has no value
+ * to divide, so it does not match ({@link printStatementEnds}).
  */
 function lintFloorDivisionComments(
   source: string,
-  diagnostics: ParsingDiagnostic[]
+  diagnostics: ParsingDiagnostic[],
+  deadline?: DeadlineFrame
 ): void {
   const suspicious =
     /^(.*?[^\s/])[ \t]*\/\/(?!\/)(?!.*\.\.)[ \t]*[\d+\-*/(). \t]*\d[\d+\-*/(). \t]*\r?$/;
   let offset = 0;
+  // The ends of the `print` statements, found when a line needs them.
+  let printEnds: Set<number> | undefined;
   for (const line of source.split('\n')) {
     const m = suspicious.exec(line);
-    if (m !== null) {
+    if (
+      m !== null &&
+      !(
+        m[1].includes(')') &&
+        (printEnds ??= printStatementEnds(source, deadline)).has(
+          offset + m[1].length
+        )
+      )
+    ) {
       const commentStart = line.indexOf('//', m[1].length);
       diagnostics.push({
         severity: 'warning',
@@ -33,6 +53,100 @@ function lintFloorDivisionComments(
     }
     offset += line.length + 1;
   }
+}
+
+/**
+ * The offset of the end of each statement of `source` that is one whole
+ * call of the command `print`: the name starts a statement, and the
+ * parenthesis that opens after it closes at the end of the statement, with
+ * or without a `;`. The tokens are the lexer's, so a parenthesis in a string
+ * or in a comment is not a delimiter.
+ *
+ * The set is empty when the source could bind the name `print`, since a
+ * call of such a `print` can have a value: every `print` of the source must
+ * be such a statement. A `print` anywhere else (a declaration, a parameter,
+ * a pattern, a loop variable, an import, a variant of a `type`, a
+ * definition `print(x) = …`, an operand), a name written between backticks
+ * and the import of every name of a module all empty the set. The test
+ * reads this source only: a `print` that a host or another cell of a
+ * document defines is not seen.
+ */
+function printStatementEnds(
+  source: string,
+  deadline?: DeadlineFrame
+): Set<number> {
+  const none = new Set<number>();
+  const ends = new Set<number>();
+  const tokens = tokenize(source, deadline);
+
+  // The index of the `)` that closes each `(`, in one pass.
+  const closing = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].type === 'OPEN_PAREN') open.push(i);
+    else if (tokens[i].type === 'CLOSE_PAREN' && open.length > 0)
+      closing.set(open.pop()!, i);
+  }
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'VERBATIM_SYMBOL' && token.text === '`print`')
+      return none;
+    if (token.type !== 'SYMBOL') continue;
+    if (token.text === 'all' && tokens[i - 1]?.text === 'import') return none;
+    if (token.text !== 'print') continue;
+
+    if (!startsStatement(tokens, i)) return none;
+    const close = closing.get(i + 1);
+    if (close === undefined) return none;
+    let after = tokens[close + 1];
+    let end = tokens[close].end;
+    if (after?.type === 'SEMICOLON') {
+      end = after.end;
+      after = tokens[close + 2];
+    }
+    if (
+      after !== undefined &&
+      after.type !== 'EOF' &&
+      after.type !== 'CLOSE_BRACE' &&
+      after.type !== 'SYMBOL' &&
+      !after.precededByLinebreak
+    )
+      return none;
+    if (after?.type === 'SYMBOL' && !after.precededByLinebreak) {
+      // `print(1); print(2)`: the next statement on the line.
+      if (tokens[close + 1].type !== 'SEMICOLON') return none;
+      continue;
+    }
+    ends.add(end);
+  }
+  return ends;
+}
+
+/**
+ * Whether the token `i` can start a statement: it is the first token, it
+ * follows `;` or `{`, or it is the first token of a line whose previous
+ * token ends an expression (a closing bracket, a literal, or a name that is
+ * not a word of the language such as `function` or `let`).
+ */
+function startsStatement(tokens: readonly Token[], i: number): boolean {
+  const before = tokens[i - 1];
+  if (before === undefined) return true;
+  if (before.type === 'SEMICOLON' || before.type === 'OPEN_BRACE') return true;
+  if (!tokens[i].precededByLinebreak) return false;
+  if (before.type === 'SYMBOL')
+    return (
+      !RESERVED_WORDS.has(before.text) &&
+      !CONTEXTUAL_STATEMENT_WORDS.has(before.text)
+    );
+  return [
+    'CLOSE_PAREN',
+    'CLOSE_BRACKET',
+    'CLOSE_BRACE',
+    'NUMBER',
+    'STRING',
+    'VERBATIM_SYMBOL',
+  ].includes(before.type);
 }
 
 /** Analyze the reported errors and combine them when possible */
@@ -120,7 +234,7 @@ export function parseEpsil(
     program: true,
   }) ?? { fn: ['Program'], sourceOffsets: [0, source.length] };
 
-  lintFloorDivisionComments(source, parser.diagnostics);
+  lintFloorDivisionComments(source, parser.diagnostics, options?.deadline);
 
   const diagnostics = analyzeErrors(parser.diagnostics);
   if (diagnostics.length === 0) return [value, []];

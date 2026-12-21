@@ -2,14 +2,16 @@
 //
 // Rigorous numerical computing with interval arithmetic: every result is an
 // enclosure, a pair of bounds that is proved to contain the true value. The
-// program uses the library's `enclosure` values and their arithmetic, and
-// builds on them a small toolkit: the dependency problem and the forms of an
-// expression that give tighter enclosures (Horner, centered, mean-value), range
-// bounds by subdivision and a proof that a function has no zero, the interval
-// Newton method with its existence and uniqueness test, verified quadrature
-// with an interval remainder, the rounding of machine arithmetic against exact
-// rationals, enclosures of e and π from series with a remainder, and
-// Krawczyk's method for a linear system.
+// program uses the library's `enclosure` values, their arithmetic, the
+// functions that read and combine them (`enclosureLower`, `enclosureWidth`,
+// `enclosureMidpoint`, `enclosureHull`, `enclosureIntersection`, …) and the
+// containment test `v in X`, and builds on them: the dependency problem and
+// the forms of an expression that give tighter enclosures (Horner, centered,
+// mean-value), range bounds by subdivision and a proof that a function has no
+// zero, the interval Newton method with its existence and uniqueness test,
+// verified quadrature with an interval remainder, the rounding of machine
+// arithmetic against exact rationals, enclosures of e and π from series with
+// a remainder, and Krawczyk's method for a linear system.
 //
 // Inspiration: Moore, Kearfott and Cloud, "Introduction to Interval Analysis"
 // (SIAM, 2009), and Tucker, "Validated Numerics" (Princeton,
@@ -44,59 +46,23 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 // 1. The toolkit: endpoints, width, midpoint, containment, hull, intersection
 // ---------------------------------------------------------------------------
 
-// The library has `enclosure` and its arithmetic, but no function that reads
-// an endpoint (`infimum` and `supremum` of an enclosure return the enclosure,
-// as for any real); a pattern takes the value apart. A number is read as the
-// point enclosure [x, x].
-function lo(X) {
-  match X {
-    enclosure(a, b) => a
-    _ => X
-  }
-}
-function hi(X) {
-  match X {
-    enclosure(a, b) => b
-    _ => X
-  }
-}
-function width(X) { hi(X) - lo(X) }
-function mid(X) { (lo(X) + hi(X)) / 2 }
-
-/// True when the enclosure `X` contains the real `v`.
-// workaround (CE-3904): the natural `lo(X) <= v and v <= hi(X)` compares an
-// endpoint that is a machine number through its shortest decimal, so the
-// upper endpoint 0.93333333333333334813… of `N(enclosure(14/15))` compares
-// below 14/15. The subtraction `X - v` is an enclosure operation, rounded
-// outward, and its endpoints are compared with 0.
-function contains(X, v) {
-  let D = X - v
-  isTrue(lo(D) <= 0) and isTrue(hi(D) >= 0)
-}
+// The library reads an enclosure (`enclosureLower`, `enclosureUpper`,
+// `enclosureWidth`, `enclosureMidpoint`), combines enclosures
+// (`enclosureHull`, `enclosureIntersection`, which is `NaN` for disjoint
+// enclosures: there is no empty enclosure) and tests containment (`v in X`,
+// with the endpoints compared exactly). A number is read as the point
+// enclosure [x, x].
 
 /// True when `A` is in the interior of `B`: the test of the existence
 /// theorems of Moore and Krawczyk.
-function inside(A, B) { isTrue(lo(B) < lo(A)) and isTrue(hi(A) < hi(B)) }
-
-/// The smallest enclosure of both `A` and `B`.
-function hull(A, B) { enclosure(min(lo(A), lo(B)), max(hi(A), hi(B))) }
-
-/// The intersection of `A` and `B`, or the error value `empty-intersection`
-/// when they are disjoint: the library has no empty enclosure, so the caller
-/// reads the failure as a value.
-function intersect(A, B) {
-  let a = max(lo(A), lo(B))
-  let b = min(hi(A), hi(B))
-  if isTrue(a > b) {
-    RuntimeError("empty-intersection")
-  } else {
-    enclosure(a, b)
-  }
+function inside(A, B) {
+  isTrue(enclosureLower(B) < enclosureLower(A))
+    and isTrue(enclosureUpper(A) < enclosureUpper(B))
 }
 
 /// A check that `X` contains `ref` and is at most `maxWidth` wide.
 function checkEncloses(name: string, X, ref, maxWidth) scope console {
-  if contains(X, ref) and isTrue(width(X) <= maxWidth) {
+  if (ref in X) and isTrue(enclosureWidth(X) <= maxWidth) {
     passed = passed + 1
   } else {
     failures = [...failures, name]
@@ -104,18 +70,27 @@ function checkEncloses(name: string, X, ref, maxWidth) scope console {
   }
 }
 
-check("lo and hi", (lo(enclosure(2, 1)), hi(enclosure(2, 1))), (1, 2))
-check("a number is a point", (lo(3), hi(3), width(3)), (3, 3, 0))
-check("hull", hull(enclosure(0, 1), enclosure(3, 4)), enclosure(0, 4))
+check(
+  "lo and hi",
+  (enclosureLower(enclosure(2, 1)), enclosureUpper(enclosure(2, 1))),
+  (1, 2),
+)
+check(
+  "a number is a point",
+  (enclosureLower(3), enclosureUpper(3), enclosureWidth(3)),
+  (3, 3, 0),
+)
+check("hull", enclosureHull(enclosure(0, 1), enclosure(3, 4)), enclosure(0, 4))
 check(
   "intersection",
-  intersect(enclosure(0, 2), enclosure(1, 3)),
+  enclosureIntersection(enclosure(0, 2), enclosure(1, 3)),
   enclosure(1, 2),
 )
-// Disjoint enclosures: the error is a value that `if let` reads.
-let disjoint = if let K: !error =
-  intersect(enclosure(0, 1), enclosure(2, 3)) { K } else { "disjoint" }
-check("empty intersection is an error value", disjoint, "disjoint")
+// Disjoint enclosures: the intersection is `NaN`, which the type pattern
+// `enclosure` of `if let` does not match.
+let empty = enclosureIntersection(enclosure(0, 1), enclosure(2, 3))
+let disjoint = if let K: enclosure = empty { K } else { "disjoint" }
+check("empty intersection is NaN", disjoint, "disjoint")
 
 // ---------------------------------------------------------------------------
 // 2. Interval arithmetic
@@ -131,7 +106,11 @@ check("product", A * B, enclosure(-2, 6))
 check("quotient", B / A, enclosure(-1, 3))
 // A divisor that contains zero in its interior: the image is the whole line
 // (mpmath.iv gives [-inf, inf] for [1, 2] / [-1, 3]).
-check("divisor contains zero", (lo(A / B), hi(A / B)), (-oo, +oo))
+check(
+  "divisor contains zero",
+  (enclosureLower(A / B), enclosureUpper(A / B)),
+  (-oo, +oo),
+)
 // A zero at an endpoint of the divisor gives a half-line: mpmath.iv gives
 // [1, inf] for 1 / [0, 1].
 check("zero at an endpoint", 1 / enclosure(0, 1), enclosure(1, +oo))
@@ -202,13 +181,13 @@ check(
 check("quartic horner", horner(quartic, X1), enclosure(-567 / 16, 353 / 16))
 check(
   "horner is tighter",
-  width(horner(quartic, X1)) < width(powerForm(quartic, X1)),
+  enclosureWidth(horner(quartic, X1)) < enclosureWidth(powerForm(quartic, X1)),
   true,
 )
 // Both contain the true range [-1, 105/16].
 check(
   "horner contains the range",
-  contains(horner(quartic, X1), -1) and contains(horner(quartic, X1), 105 / 16),
+  (-1 in horner(quartic, X1)) and (105 / 16 in horner(quartic, X1)),
   true,
 )
 
@@ -219,10 +198,12 @@ check(
 /// The hull of the natural enclosures of `f` over `n` equal pieces of `X`,
 /// with doubles rounded outward.
 function rangeBound(f, X, n) {
-  let a = lo(X)
-  let h = width(X) / n
+  let a = enclosureLower(X)
+  let h = enclosureWidth(X) / n
   let R = f(N(enclosure(a, a + h)))
-  for k in 2..n { R = hull(R, f(N(enclosure(a + (k - 1) * h, a + k * h)))) }
+  for k in 2..n {
+    R = enclosureHull(R, f(N(enclosure(a + (k - 1) * h, a + k * h))))
+  }
   R
 }
 
@@ -231,10 +212,10 @@ function rangeBound(f, X, n) {
 // on g' confirms both).
 function wave(x) { sin(x) + cos(2x) }
 let waveRanges = [rangeBound(wave, enclosure(0, 3), n) for n in [1, 4, 16, 64]]
-let waveWidths = [N(width(R)) for R in waveRanges]
+let waveWidths = [N(enclosureWidth(R)) for R in waveRanges]
 check(
   "every bound contains the range",
-  [contains(R, 0) and contains(R, 9 / 8) for R in waveRanges],
+  [(0 in R) and (9 / 8 in R) for R in waveRanges],
   [true, true, true, true],
 )
 // The overestimation is first order in the width of a piece: each refinement
@@ -261,19 +242,23 @@ function provePositive(f, X, minWidth = 0.001) {
   while i <= length(work) {
     let P = work[i]
     i = i + 1
-    if isTrue(lo(f(P)) <= 0) {
-      let m = mid(P)
-      if isTrue(hi(f(N(enclosure(m)))) <= 0) {
+    if isTrue(enclosureLower(f(P)) <= 0) {
+      let m = enclosureMidpoint(P)
+      if isTrue(enclosureUpper(f(N(enclosure(m)))) <= 0) {
         failure = "not-positive"
         at = m
         break
       }
-      if isTrue(width(P) < minWidth) {
+      if isTrue(enclosureWidth(P) < minWidth) {
         failure = "zero-not-excluded"
         at = P
         break
       }
-      work = [...work, enclosure(lo(P), m), enclosure(m, hi(P))]
+      work = [
+        ...work,
+        enclosure(enclosureLower(P), m),
+        enclosure(m, enclosureUpper(P)),
+      ]
     }
   }
   // workaround (CE-3910): the natural `RuntimeError(ErrorCode(failure, at))`
@@ -323,10 +308,10 @@ check("a zero is not excluded", failedAt, "not proved")
 // `singular-derivative`, and the caller bisects.
 function newtonOperator(f, df, X) {
   let D = df(X)
-  if contains(D, 0) {
+  if (0 in D) {
     RuntimeError("singular-derivative")
   } else {
-    let M = N(enclosure(mid(X)))
+    let M = N(enclosure(enclosureMidpoint(X)))
     M - f(M) / D
   }
 }
@@ -336,9 +321,9 @@ function newtonOperator(f, df, X) {
 function contract(f, df, X, tol) {
   let K = X
   for k in 1..60 {
-    if isTrue(width(K) < tol) { break }
-    if let J: !error = intersect(K, newtonOperator(f, df, K)) {
-      if isTrue(width(J) >= width(K)) { break }
+    if isTrue(enclosureWidth(K) < tol) { break }
+    if let J: enclosure = enclosureIntersection(K, newtonOperator(f, df, K)) {
+      if isTrue(enclosureWidth(J) >= enclosureWidth(K)) { break }
       K = J
     } else {
       break
@@ -364,20 +349,28 @@ function allRoots(f, df, X, tol = 1e-12) {
     if let NP: !error = newtonOperator(f, df, P) {
       if inside(NP, P) {
         roots = [...roots, contract(f, df, NP, tol)]
-      } else if let K: !error = intersect(P, NP) {
-        let m = mid(K)
-        work = [...work, enclosure(lo(K), m), enclosure(m, hi(K))]
+      } else if let K: enclosure = enclosureIntersection(P, NP) {
+        let m = enclosureMidpoint(K)
+        work = [
+          ...work,
+          enclosure(enclosureLower(K), m),
+          enclosure(m, enclosureUpper(K)),
+        ]
       } else {
         excluded = excluded + 1
       }
     } else {
       // The derivative contains zero: no proof either way, bisect, unless
       // the range of f excludes zero.
-      if not contains(f(P), 0) {
+      if not (0 in f(P)) {
         excluded = excluded + 1
       } else {
-        let m = mid(P)
-        work = [...work, enclosure(lo(P), m), enclosure(m, hi(P))]
+        let m = enclosureMidpoint(P)
+        work = [
+          ...work,
+          enclosure(enclosureLower(P), m),
+          enclosure(m, enclosureUpper(P)),
+        ]
       }
     }
   }
@@ -398,7 +391,10 @@ function cubic(x) { x^3 - 6x^2 + 11x - 6 }
 function cubicPrime(x) { 3x^2 - 12x + 11 }
 let cubicRoots = allRoots(cubic, cubicPrime, enclosure(3 / 10, 41 / 10))
 check("three roots", length(cubicRoots.roots), 3)
-let sortedCubic = sort(cubicRoots.roots, (P, R) => isTrue(lo(P) < lo(R)))
+let sortedCubic = sort(
+  cubicRoots.roots,
+  (P, R) => isTrue(enclosureLower(P) < enclosureLower(R)),
+)
 for (k, r) in [(1, 1), (2, 2), (3, 3)] {
   checkEncloses("cubic root {r}", sortedCubic[k], r, 1e-12)
 }
@@ -420,7 +416,8 @@ check("pieces without a root", isTrue(wallis.excluded >= 1), true)
 let halfSine =
   allRoots((x) => sin(x) - x / 2, (x) => cos(x) - 1 / 2, enclosure(-3, 29 / 10))
 check("sin x = x/2 has three roots", length(halfSine.roots), 3)
-let sortedSine = sort(halfSine.roots, (P, R) => isTrue(lo(P) < lo(R)))
+let sortedSine =
+  sort(halfSine.roots, (P, R) => isTrue(enclosureLower(P) < enclosureLower(R)))
 let sineRef = 1.8954942670339809471440357380936016917513
 checkEncloses("negative root", sortedSine[1], -sineRef, 1e-12)
 checkEncloses("zero root", sortedSine[2], 0, 1e-12)
@@ -451,10 +448,10 @@ check(
   (0, true),
 )
 // One Newton step on [1/2, 1] lands outside the piece: N = 3/4 - (25/16)/[1, 2]
-// = [-13/16, -1/32], and the intersection is the error value.
+// = [-13/16, -1/32], and the intersection is `NaN`.
 let missStep = newtonOperator((x) => x^2 + 1, (x) => 2x, enclosure(1 / 2, 1))
-let missed = if let K: !error =
-  intersect(enclosure(1 / 2, 1), missStep) { K } else { "no root" }
+let missed = if let K: enclosure =
+  enclosureIntersection(enclosure(1 / 2, 1), missStep) { K } else { "no root" }
 check("a Newton step proves no root", missed, "no root")
 // A derivative that contains zero makes the step fail, as a value.
 let singular = if let S: !error = newtonOperator(
@@ -505,7 +502,7 @@ checkEncloses("midpoint with remainder", gaussMid, gaussRef, 1e-5)
 checkEncloses("crude Riemann bound", gaussCrude, gaussRef, 0.02)
 check(
   "the remainder form is tighter",
-  isTrue(width(gaussMid) * 100 < width(gaussCrude)),
+  isTrue(enclosureWidth(gaussMid) * 100 < enclosureWidth(gaussCrude)),
   true,
 )
 checkEncloses("closed form", gaussMid, sqrt(pi) / 2 * erf(1), 1e-5)
@@ -527,13 +524,14 @@ function trapezoidEnclosure(a, b, n) {
 let ln2 = trapezoidEnclosure(1, 2, 16)
 check(
   "exact rational endpoints",
-  lo(ln2) in rationalNumbers and hi(ln2) in rationalNumbers,
+  enclosureLower(ln2) in rationalNumbers
+    and enclosureUpper(ln2) in rationalNumbers,
   true,
 )
 checkEncloses("ln 2", ln2, ln(2), 1e-4)
 // The width is Σ h³/12 (2/x0³ - 2/x1³) = h²/6 (1 - 1/8)... exactly
 // (h³/6)·Σ(1/x0³ - 1/x1³) = (h³/6)(1 - 1/8) with h = 1/16: telescoping.
-check("telescoping width", width(ln2), (1 / 16)^3 / 6 * (1 - 1 / 8))
+check("telescoping width", enclosureWidth(ln2), (1 / 16)^3 / 6 * (1 - 1 / 8))
 
 // ---------------------------------------------------------------------------
 // 7. Rounding: exact rationals, floats and enclosures
@@ -557,9 +555,9 @@ checkEncloses("H30 enclosure", H30box, H30, 1e-13)
 // 0.1 is 3602879701896397/2^55, above 1/10).
 let tenth = N(enclosure(1 / 10))
 checkEncloses("1/10 enclosed", tenth, 1 / 10, 2e-17)
-// workaround (CE-3904): the natural `width(tenth) == 2^(-56)` is false, though
-// the difference of the two doubles is 2^-56 exactly.
-checkNear("one ulp", width(tenth), 2^(-56), 1e-30)
+// workaround (CE-3904): the natural `enclosureWidth(tenth) == 2^(-56)` is
+// false, though the difference of the two doubles is 2^-56 exactly.
+checkNear("one ulp", enclosureWidth(tenth), 2^(-56), 1e-30)
 checkEncloses("14/15 enclosed", N(enclosure(14 / 15)), 14 / 15, 2e-16)
 checkEncloses(
   "0.1 + 0.2 in doubles",
@@ -581,7 +579,7 @@ let half = tiny / 2
 let stable = 2 * sin(half)^2 / tiny^2
 let cancelRef = 0.49999999999999999583333333333333334108
 checkEncloses("naive form contains the value", naive, cancelRef, 2)
-check("naive form is wide", isTrue(width(naive) > 1), true)
+check("naive form is wide", isTrue(enclosureWidth(naive) > 1), true)
 checkEncloses("stable form", stable, cancelRef, 1e-14)
 // Exact arithmetic at 30 digits gives the digits the enclosure lost.
 checkNear(
@@ -612,7 +610,7 @@ checkEncloses(
   -54767 / 66192,
   1e23,
 )
-check("Rump enclosure is wide", isTrue(width(rumpBox) > 1e20), true)
+check("Rump enclosure is wide", isTrue(enclosureWidth(rumpBox) > 1e20), true)
 
 // Big integers stay exact. In doubles, 2^100 + 1 is not representable (the
 // spacing of the doubles is 2^48 above 2^100 and 2^47 below), so the
@@ -625,7 +623,7 @@ let bigBox = N(enclosure(big))
 let bigBoxPlusOne = bigBox + 1
 let lostOne = bigBoxPlusOne - bigBox
 checkEncloses("doubles lose the 1", lostOne, 1, 2^50)
-check("no digit is left", isTrue(width(lostOne) >= 2^47), true)
+check("no digit is left", isTrue(enclosureWidth(lostOne) >= 2^47), true)
 // Written in one expression, the same symbol cancels before the arithmetic:
 // the enclosure stands for one real number, and B + 1 - B is 1 exactly.
 check("symbolic cancellation", bigBox + 1 - bigBox, enclosure(1, 1))
@@ -639,7 +637,8 @@ function eEnclosure(n) {
 let eBox = eEnclosure(25)
 check(
   "e box is exact",
-  lo(eBox) in rationalNumbers and hi(eBox) in rationalNumbers,
+  enclosureLower(eBox) in rationalNumbers
+    and enclosureUpper(eBox) in rationalNumbers,
   true,
 )
 // The width is 1/(25!·25) ≈ 2.58e-27 (Fraction script).
@@ -659,7 +658,8 @@ function arctanEnclosure(x, n) {
 let piBox = 16 * arctanEnclosure(1 / 5, 20) - 4 * arctanEnclosure(1 / 239, 8)
 check(
   "pi box is exact",
-  lo(piBox) in rationalNumbers and hi(piBox) in rationalNumbers,
+  enclosureLower(piBox) in rationalNumbers
+    and enclosureUpper(piBox) in rationalNumbers,
   true,
 )
 checkEncloses("pi", piBox, pi, 1e-27)
@@ -714,7 +714,7 @@ function matMul(P, Q) {
   [[sum([P[i][k] * Q[k][j] for k in 1..n]) for j in 1..n] for i in 1..n]
 }
 function midMatrix(M) {
-  [[mid(M[i][j]) for j in 1..length(M)] for i in 1..length(M)]
+  [[enclosureMidpoint(M[i][j]) for j in 1..length(M)] for i in 1..length(M)]
 }
 
 /// The verified solution of A x = b (A may hold enclosures), or an error
@@ -740,7 +740,7 @@ function krawczyk(A, b) {
         verified = true
         break
       }
-      X = [hull(X[i], K[i]) + enclosure(-1 / 10, 1 / 10) for i in 1..n]
+      X = [enclosureHull(X[i], K[i]) + enclosure(-1 / 10, 1 / 10) for i in 1..n]
     }
     if verified { K } else { RuntimeError("not-verified") }
   }
@@ -771,7 +771,7 @@ for k in 1..3 {
   checkEncloses("interval system x{k}", x4[k], x4mid[k], 0.05)
   check(
     "vertex solutions in x{k}",
-    contains(x4[k], vertexLo[k]) and contains(x4[k], vertexHi[k]),
+    (vertexLo[k] in x4[k]) and (vertexHi[k] in x4[k]),
     true,
   )
 }

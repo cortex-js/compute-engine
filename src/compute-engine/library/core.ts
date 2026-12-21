@@ -122,6 +122,10 @@ import {
   displayDigits,
   setDisplayDigits,
 } from '../numeric-value/big-numeric-value.js';
+import { BigDecimal } from '../../big-decimal/index.js';
+import { exactRealValueOf } from '../boxed-expression/constraint-subject.js';
+import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import { bitLength } from '../../big-decimal/utils.js';
 import {
   addSequenceBaseCase,
   addSequenceRecurrence,
@@ -1370,9 +1374,11 @@ function ruleStageCall(
   return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
-/** A `Pipe` right operand that is statically refutable as a function: a bare
- * number, string, or boolean (`True`/`False`) literal. Such an operand can
- * never become applicable, so `Pipe` rejects it early. A general symbol is NOT
+/** A `Pipe` stage that is statically refutable as a function: a bare number,
+ * string, or boolean (`True`/`False`). Such a stage can never become
+ * applicable, so `Pipe` rejects it. A string literal written as the stage is
+ * a unit (`pipeUnit`) and never reaches this check; a string here is the
+ * value of a stage (`q |> u` with `u = "min"`). A general symbol is NOT
  * refutable — its definition may arrive later (deferral). */
 function isRefutablePipeTarget(f: Expression): boolean {
   return (
@@ -2676,11 +2682,17 @@ function pipeCompletedCall(
 }
 
 /** A unit stage is syntax. Resolve its factors without evaluating their
- * product, which can simplify or give a bound variable a value. */
+ * product, which can simplify or give a bound variable a value.
+ *
+ * A string literal (`q |> "min"`) is a unit stage too, whatever it holds:
+ * `UnitConvert` parses it (`unitOperand`) and reports an unknown unit. It is
+ * the way to write a unit whose name is also the name of a function, which
+ * the bare form calls (`q |> min`). */
 function pipeUnit(
   ce: ComputeEngine,
   stage: Expression
 ): Expression | undefined {
+  if (isString(stage)) return stage;
   if (isSymbol(stage)) {
     if (ce.lookupDefinition(stage.symbol) !== undefined) return undefined;
     const unit = parseUnitDSL(unitSpelling(stage.symbol, false));
@@ -2743,7 +2755,9 @@ function unitlessPipe(
 ): Expression {
   return ce.error([
     'unitless-pipe',
-    `Conversion requires a quantity. To attach a unit, write \`${input} ${sym(stage) ?? stage}\`.`,
+    isString(stage)
+      ? `Conversion requires a quantity. To attach a unit, write \`quantity(${input}, ${stage})\`.`
+      : `Conversion requires a quantity. To attach a unit, write \`${input} ${sym(stage) ?? stage}\`.`,
   ]);
 }
 
@@ -10145,7 +10159,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Pass a value to a function or rewrite a formula with rules.',
         'A set tests membership or filters a sequence. A dictionary looks up one or more keys.',
         'A tuple or nonempty dictionary of functions passes the whole input to each in order.',
-        'An unbound unit expression converts a quantity to that unit.',
+        'An unbound unit expression, or a unit written as a string literal (`"min"`), converts a quantity to that unit.',
         '`Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements,',
         'the pipe applies `Filter(x, f)` when `f` returns a boolean and `Map(f, x)` otherwise.',
         'A known rule stage matches the written formula, taking the value of',
@@ -10205,9 +10219,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (invalidBranch) return invalidBranch;
         if (knownRuleStage(ce, provider))
           return ruleStageCall(ce, ops[0], provider);
-        // Reject early only a statically-refutable rhs: a bare number, string,
-        // or boolean literal can never become applicable, so wrap it in an
+        // Reject early only a statically-refutable rhs: a bare number or
+        // boolean literal can never become applicable, so wrap it in an
         // `incompatible-type` error (mirroring non-lazy signature validation).
+        // A string literal is a unit stage, handled above.
         // Deferral is correct for everything else: definitions may arrive
         // between canonicalization and evaluation, held operands are
         // deliberately unbound per the lazy contract, and a non-refutable type
@@ -15891,6 +15906,116 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           digits.length >= length
             ? digits.slice(digits.length - length)
             : digits.padStart(length, '0')
+        );
+      },
+    },
+
+    DecimalString: {
+      description:
+        '`DecimalString(x, digits)` return the decimal text of the real number `x` with exactly `digits` digits after the decimal point, as `%.3f` in C or Python, and no decimal point when `digits` is 0. The value is rounded as `Round(x, 10^-digits)`: a tie away from zero by default, or by the rule of the `roundingTies` setting. A float is rounded from its decimal digits, so `DecimalString(1.005, 2)` is `"1.01"`, and an exact rational from its exact value. The text is that of the rounded value: a negative value keeps its sign, and a value that rounds to zero has none, so `DecimalString(-0.0004, 3)` is `"0.000"` where `%.3f` writes `-0.000`. A value that is not a finite real number, as `NaN`, an infinity or a complex number, is a type error. A value whose text would have more than 1,000,000 digits before the decimal point stays unevaluated, as a `digits` above 1,000,000 does. An operand that is not a number literal, as `Pi` or a symbol with no value, stays unevaluated; `N(DecimalString(Pi, 5))` gives the text of the constant, `"3.14159"`.',
+      signature: '(x: broadcastable<real>, digits: integer) -> string',
+      parameters: {
+        x: {
+          description:
+            'The real number: an integer, an exact rational or a float of any precision.',
+          sample: '3.14159',
+        },
+        digits: {
+          description:
+            'The number of digits after the decimal point, from 0 to 1,000,000.',
+          sample: '3',
+        },
+      },
+      examples: [
+        'DecimalString(3.14159, 3)  // "3.142"',
+        'DecimalString(-12.3456, 3)  // "-12.346"',
+        'DecimalString(1/3, 4)  // "0.3333"',
+        'DecimalString(2.5, 0)  // "3"',
+        'DecimalString(-0.0004, 3)  // "0.000"',
+      ],
+      evaluate: (
+        [x, digitsOp],
+        { engine: ce, numericApproximation, expression }
+      ) => {
+        // As for `IntegerString`: a value that is not a finite real is a
+        // type error, and an operand with no known value stays unevaluated.
+        if (x.isFinite === false) return ce.typeError('real', x.type, x);
+        if (!isNumber(x)) return undefined;
+
+        // Under `.N()`, the rounding jumps: an exact operand is rounded from
+        // its exact value, not from its approximation, as `Round` does
+        // (`exactRealValueOf()`). A constant such as `Pi` has no exact
+        // value and is rounded from its approximation.
+        const exactOperand =
+          numericApproximation && !x.isExact && isFunction(expression)
+            ? exactRealValueOf(expression.ops[0])
+            : undefined;
+        const value =
+          exactOperand !== undefined && isNumber(exactOperand)
+            ? exactOperand
+            : x;
+
+        // A count of digits that is negative or past the cap stays
+        // unevaluated, as the length of `IntegerString`.
+        const digits = asSmallInteger(digitsOp);
+        if (digits === null || digits < 0 || digits > MAX_INTEGER_STRING_LENGTH)
+          return undefined;
+
+        // The exact value to round: an exact number as it is, and a float
+        // as its decimal digits (`1.005` is `1005/1000`, not the binary
+        // double below it), so that its tie is a tie.
+        let exact: Expression = value;
+        let n: bigint | null = null;
+        if (!value.isExact) {
+          const decimal = value.bignumRe ?? new BigDecimal(value.re);
+          if (!decimal.isFinite()) return ce.typeError('real', x.type, x);
+          const s = decimal.significand;
+          const e = decimal.exponent;
+          // `|x| < 10^order`. The powers of ten are built only when the
+          // exponent is in range: a value below `10^-(digits + 1)` is under
+          // half the last digit and rounds to 0 at any tie rule
+          // (`1e-1000000000`), and a value whose text has more than
+          // `MAX_INTEGER_STRING_LENGTH` digits stays unevaluated.
+          const order = e + (s < 0n ? -s : s).toString().length;
+          if (s === 0n || order <= -digits - 1) n = 0n;
+          else if (order > MAX_INTEGER_STRING_LENGTH) return undefined;
+          else
+            exact =
+              e >= 0
+                ? ce.number(s * 10n ** BigInt(e))
+                : ce.number([s, 10n ** BigInt(-e)]);
+        } else if (value.numericValue instanceof ExactNumericValue) {
+          // The digits of `|x| = p·√r/q` before the point, from the bit
+          // lengths, as for a float.
+          const [p, q] = value.numericValue.rational;
+          const r = BigInt(value.numericValue.radical);
+          const bits =
+            bitLength(BigInt(p) < 0n ? -BigInt(p) : BigInt(p)) -
+            bitLength(BigInt(q) < 0n ? -BigInt(q) : BigInt(q)) +
+            bitLength(r) / 2;
+          if (bits * Math.LOG10E * Math.LN2 > MAX_INTEGER_STRING_LENGTH)
+            return undefined;
+        }
+
+        // `Round(x · 10^digits)`, with the tie rule of `Round`.
+        if (n === null) {
+          const scaled = ce
+            .function('Round', [
+              ce.function('Multiply', [
+                exact,
+                ce.number(10n ** BigInt(digits)),
+              ]),
+            ])
+            .evaluate();
+          n = asBigint(scaled);
+          if (n === null) return undefined;
+        }
+
+        const text = (n < 0n ? -n : n).toString().padStart(digits + 1, '0');
+        const sign = n < 0n ? '-' : '';
+        if (digits === 0) return ce.string(sign + text);
+        return ce.string(
+          `${sign}${text.slice(0, -digits)}.${text.slice(-digits)}`
         );
       },
     },

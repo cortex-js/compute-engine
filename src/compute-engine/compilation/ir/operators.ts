@@ -326,6 +326,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('BitShiftRight', 2,         [[[I, I], I, 'bitshiftright'], [[R, R], R, 'rbitshiftright']], { fold: F.bitshiftright }),
   row('BitGet',       2,          [[[I, I], I, 'bitget'], [[R, R], R, 'rbitget']], { fold: F.bitget }),
   row('BitLength',    1,          [[[I], I, 'bitlength'], [[R], R, 'rbitlength']], { fold: F.bitlength }),
+  row('BitCount',     1,          [[[I], I, 'bitcount'], [[R], R, 'rbitcount']], { fold: F.bitcount }),
   row('BitRotateLeft', 3,         [[[I, I, I], I, 'bitrotateleft'], [[R, R, R], R, 'rbitrotateleft']], { fold: F.bitrotateleft }),
   row('BitRotateRight', 3,        [[[I, I, I], I, 'bitrotateright'], [[R, R, R], R, 'rbitrotateright']], { fold: F.bitrotateright }),
   row('Factorial2',   1,          [[[R], R, 'factorial2']],      { fold: F.factorial2 }),
