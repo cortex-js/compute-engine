@@ -32,6 +32,10 @@
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
 
+- **JavaScript compiles text transformations in Epsil pipes.** A stage
+  such as `s |> stringReplace(_, "&", "&amp;")` takes the piped text
+  in its first slot and literal options after it.
+
 - **JavaScript compiles assignments to Epsil locals that hold a declared sum.**
   A branch or loop can replace one syntax tree with another. Declare the local
   with the sum type when the constructor can change.

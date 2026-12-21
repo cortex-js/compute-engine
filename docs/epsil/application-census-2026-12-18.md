@@ -2580,3 +2580,28 @@ and leaves are 168, 129, 104 and 241. All references give 193, 133,
 call. The three differences, four throws and 69 uncompared calls were
 unchanged. No default whole program compiled. Both modes passed 1,595
 checks on each side. Both `simpleGraph` edge lists matched again.
+
+## Leading text slots in pipes, December 20
+
+The text application's `escapeHtml` runs three replacements in order.
+A JavaScript text transformation with a single leading `_` and literal
+options can lower as one direct library call. The same rule works for
+padding. A second placeholder, a callback or an arbitrary expression as
+an option does not qualify. A broader trial reached the result of
+`kneighbors` but could not prove integer indices after sorting pairs
+of distances and indices. That trial is excluded.
+
+All four distinct `escapeHtml` calls matched closed and typed without
+fallback or free symbols, with folding off and on. Against the preceding
+grapheme slice candidate, the locked run of the original 26 programs
+moved one of 735 application calls. Closed declines fell from 370 to
+369, matches rose from 289 to 290 and typed compilations from 146 to
+147. Selected edges, callers, callees and leaves now number 167, 128,
+103 and 241. All references give 192, 132, 115 and 237. Of 196 suffixes,
+35 span programs. Nine of the 15 fewer declines since `fc425286f` are
+from this series.
+
+Both sides passed 1,595 checks in each mode. All default whole programs
+still declined. The three differences, four throws and 69 uncompared
+calls were unchanged. The `channel` count varied without changing the
+selected invocation. Both ordered `simpleGraph` results matched.

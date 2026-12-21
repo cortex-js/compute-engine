@@ -10031,6 +10031,26 @@ function lowerOnce(
         );
       return call;
     }
+    // A text transformation with a leading slot and literal options
+    // consumes the topic once, before any other operand. No option can
+    // introduce another slot or capture a binding from the topic.
+    if (
+      javascript &&
+      !bigint &&
+      isFunction(stage) &&
+      !stage.isCanonical &&
+      stage.nops > 1 &&
+      isSymbol(stage.op1, '_') &&
+      stage.ops.slice(1).every((x) => isString(x) || isNumber(x)) &&
+      rowOfHead(rows, stage.operator, stage.nops)?.signatures.some(
+        ([args, result]) => args[0] === 'string' && result === 'string'
+      )
+    ) {
+      const call = inScope(() =>
+        ce.function(stage.operator, [topic, ...stage.ops.slice(1)])
+      );
+      if (isFunction(call, stage.operator) && cx.isLibrary(call)) return call;
+    }
     // An explicit Map topic follows a function literal, so completing
     // the call neither moves an evaluation nor duplicates the topic.
     if (

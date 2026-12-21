@@ -5182,6 +5182,11 @@ reductions. For example, in `xs[_ > 0] |> (min, mean, max)`, the extrema share a
 test for an empty list. When only the results need that test, `filters` moves it
 after the loop that counts the elements kept. The loop needs no filtered list.
 
+For an explicit first slot in a text transformation, `pipeCall()` checks
+the row for a string input and output, requires literal trailing operands
+and verifies the completed library call in the current scope. The topic
+occurs once, in its original position.
+
 For a single function, `Pipe(x, f)` is the call that the interpreter evaluates
 (`pipeStep()` of `library/core.ts`), lowered in its place: of a canonical
 function literal of one parameter (also Epsil's shorthand `x |> _ + 1`) or of a

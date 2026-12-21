@@ -6259,6 +6259,11 @@ JavaScript also compiles `xs |> map(x => x+1, _)` as the direct call
 with the topic in the second slot (CE-3256). The callback is a unary
 literal without another placeholder.
 
+In JavaScript machine mode a text transformation with a leading
+placeholder can take literal string or number options. For instance,
+`s |> padEnd(_, 4, "0")` lowers as the direct call. An additional
+placeholder or a callback is outside this rule.
+
 A `Pipe` compiles as the call that the interpreter evaluates. With a stage
 that is a function, the static types select that call: the call of the
 function with the piped value, a `Map` or a `Filter`. The interpreter reads the
