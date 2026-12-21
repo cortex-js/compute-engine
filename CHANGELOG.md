@@ -15,6 +15,16 @@
   any other read a `takeWhile` of a range with no end declines, and so do a
   span with no end (`S[3..]`) and a local that is assigned twice.
 
+- **JavaScript compiles a set of integers held in a local**, in the default
+  mode and in the `bigint` mode. `set(…)` of integers (also `set()`), `union`
+  of such sets, `in` and `not in` for an integer, and `length` compile, and a
+  loop can rewrite the local: `seen = union(seen, set(m))` under
+  `while m not in seen`. `exercism/sieve` of the Epsil corpus now compiles in
+  both modes. `listFrom(set(3, 1, 2))` gives `[1, 2, 3]`; `listFrom` of a local
+  set declines (CE-3975), and so do a set with an element that is not an
+  integer, a tested value whose type is not `integer` (state the type of a
+  parameter: `n: integer`), and the other set operations.
+
 - Default JavaScript compilation accepts the Soundex example. A
   character can supply a dictionary key or change case, and a loop
   can append strings to a list that starts with a string.

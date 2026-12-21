@@ -3055,6 +3055,52 @@ export function listLowering(
     return result;
   };
 
+  /** A set of integers (`integerSet()` of `lower.ts`) of the elements of
+   *  the list of integers `l`: the ascending list of its distinct elements,
+   *  the order of the interpreter's `Set`. */
+  const integerSet = (e: Fn, l: V): V => {
+    const t = type(l);
+    if (t.lane !== 'integer' || t.shape.length !== 1 || cx.tuples.has(l))
+      decline(e, 'a set of other than integers');
+    const s = listSource(cx.apply(e, op('sort.int'), [l]));
+    const result = over(
+      e,
+      s,
+      '',
+      (x, k) =>
+        cx.branch(
+          e,
+          cx.apply(e, 'Equal', [k, integer(0)]),
+          () => b.constant(true, 'boolean'),
+          () =>
+            cx.apply(e, 'NotEqual', [
+              x,
+              s.at(int(e, 'Subtract', k, integer(1))),
+            ]),
+          true
+        )!,
+      true,
+      e
+    );
+    distinct.add(result);
+    return result;
+  };
+
+  /** `Element(x, S)` of an integer `x` and a set of integers `S`
+   *  (`integerSet()`): an element of `S` equals `x`. */
+  const integerElement = (e: Fn, set: V, x: V): V => {
+    const s = listSource(set);
+    const kept = over(
+      e,
+      { length: s.length, at: (k) => k },
+      '',
+      (_x, k) => cx.apply(e, 'Equal', [s.at(k), x]),
+      true,
+      e
+    );
+    return cx.apply(e, 'Less', [integer(0), listSource(kept).length]);
+  };
+
   /** The sum from `zero` (the integer 0, or the value 0 of a check of
    *  `agree()`) of `f` at each index of the length `n`. */
   const sumOf = (e: Fn, n: V, f: (k: V) => V, zero = integer(0)): V =>
@@ -6803,6 +6849,10 @@ export function listLowering(
     bindEndless,
     isEndlessLocal,
     setFrom,
+    integerSet,
+    integerUnion: (e: Fn, sets: V[]): V =>
+      integerSet(e, joined(e, sets.map(listSource))),
+    integerElement,
     stringSet,
     roundedConstants,
     checkMachineValues,

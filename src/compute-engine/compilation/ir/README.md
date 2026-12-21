@@ -3640,6 +3640,26 @@ interpreter's value for every length, also 0:
   length. A safe sum gives an exact integer or half-integer. After removing
   duplicates, `keyOrder()` groups the sorted values stably by fractional part
   unless an outer numeric sort consumes the set.
+- A set of integers on JavaScript, the `bigint` mode included (`integerSet()`
+  of `lower.ts`): `Set(a, b, …)` whose operands lower to the integer lane,
+  `Union` of such sets, and a local marked `Binding.integerSet`. The value is
+  the list that `lists.integerSet()` makes: a `sort.int` copy filtered of
+  adjacent equal elements, ascending as the interpreter's `Set`; `Union` joins
+  its operands and does the same, and `Set()` is the empty integer list. Only
+  `Element` and `NotElement` of a needle on the integer lane (a search for an
+  equal element, `lists.integerElement()`), `Length`, `ListFrom` and `Union`
+  read it. `ListFrom` is the only read of the order, and compiles only where
+  the interpreter lists the set in ascending order (`listedAscending()`): a
+  `Set`, or a `Union` of `Set`s of at most 100 operands in all. The
+  interpreter holds a larger `Union` as written and lists its elements in the
+  order of its operands (CE-3975), and a local that a loop writes can be one.
+  A declaration of no stated type whose value is a `Set` or a `Union` makes
+  such a local when `integerSetUses()` finds every later read of the name
+  in one of those places and every write an `Assign` of another set; a written
+  local is a list local written whole (`wholeLocal()`), which a loop carries,
+  and `assign()` writes it with `integerSet()` of the new value. `nameValue()`
+  declines every other read of the local. A real needle declines: the
+  interpreter can hold it exactly where the double equals an integer.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the

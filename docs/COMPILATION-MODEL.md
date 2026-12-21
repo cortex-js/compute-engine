@@ -241,6 +241,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript`, `bigint` mode (crafted): `listFrom(set(k, k + 2, k + 1))` at `k = 2^60` gives `[k, k + 1, k + 2]`, and so does `ListFrom` of a `Union` of such `Set`s. The interpreter gives `[k + 2, k, k + 1]`: its `Set` does not put integers that are one machine number in ascending order (CE-3977).
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
 - `javascript`: `listFrom(takeWhile(1..oo, n => n^2 < 50))` gives `[1, 2, 3, 4, 5, 6, 7]`, and so does every operator that reads the whole of a `TakeWhile` of an endless list (`Sum`, `Length`, `Last`) give its value; the interpreter leaves the form unevaluated (CE-3792).
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
@@ -2329,13 +2330,47 @@ Replacing `and` with `or` loses that proof.
 
 ### Distinct numbers and strings
 
-Default JavaScript can bind a local set once if every use lists its
-elements with `ListFrom` or performs a supported membership test.
-Reassigning the set, indexing it or passing it to another function
+Default JavaScript can bind a local `SetFrom(…)` once if every use lists
+its elements with `ListFrom` or performs a supported membership test.
+Reassigning that set, indexing it or passing it to another function
 declines. An integer membership test can use a set of bounded integer
 array cells collected by a comprehension. `SetFrom` enumerates the cells
 before a later store. A lazy comprehension on its own has no such
 guarantee.
+
+A set of integers compiles on JavaScript, the `bigint` mode included:
+`Set(a, b, …)` of integers (`set()` too), `Union` of such sets, and a
+local of no stated type whose value is one. The code holds the ascending
+list of the distinct elements. Only `Element(x, S)` and `NotElement(x, S)`
+of an integer `x`, `Length(S)`, `ListFrom(S)` and `Union` read it, and a
+write of the local replaces it with another such set, also in a loop:
+
+```epsil
+f(n: integer) = do {
+  let seen = set()
+  let m = n
+  while m != 1 and m not in seen {
+    seen = union(seen, set(m))
+    m = integerDigits(m) |> _^2 |> sum
+  }
+  m == 1
+}
+```
+
+`ListFrom(S)` compiles for a `Set`, and for a `Union` of `Set`s of at most
+100 operands in all: the interpreter evaluates those to a `Set`, which
+lists its elements in ascending order. It holds a larger `Union` as
+written and lists its elements in the order of its operands (CE-3975), and
+a local that a loop writes can be one, so `ListFrom` of a local and of any
+other `Union` declines.
+
+Every other read of such a local declines (`sum(s)`, `for x in s`, the
+set as the value of the program), and so does a set with an element that
+is not an integer, a tested value that is not an integer (`1.5 in s`;
+also `n in s` for a parameter `n` of no stated type that reads an element
+of `1..oo` in the default mode, where that element is a real number), a
+local declared `set<integer>`, and `Intersection`, `SetMinus` and the
+other set operators.
 
 In default JavaScript mode an unfiltered comprehension over numeric
 pairs can ignore either coordinate with `_` when the body does not

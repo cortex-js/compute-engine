@@ -90,6 +90,8 @@ type AssignmentContext = {
   isEmptyList(x: Expression): boolean;
   emptyKnown(x: Expression): V;
   emptyList(e: Expression, lane: Lane, element: (zero: V) => V): V;
+  /** `integerSet()` of `lower.ts`: the value of a set of integers. */
+  integerSet(x: Expression): V;
   tuple(e: Fn, elements: V[]): V;
   tupleValues(e: Fn, targets: Fn, v: V): V[];
   records: ReturnType<typeof recordLowering>;
@@ -325,6 +327,19 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       return listWrite(e, owned, r.ops[1], r.ops[2], false, want);
     }
     const binding = writable(e, name);
+    if (binding.integerSet === true) {
+      // A local that holds a set of integers (`integerSet()` of
+      // `lower.ts`): another such set. Its value would leave the reads
+      // that `integerSetUses()` admits.
+      if (want) decline(e, 'the value of a write to a set local');
+      binding.v = fitWhole(
+        e,
+        context.integerSet(e.ops[1]),
+        binding.whole!,
+        'integer'
+      );
+      return undefined;
+    }
     if (binding.grid !== undefined) {
       // A list of lists of a variable of the engine (CE-1721), written by a
       // statement of the body (`assignedNames()`): a list of rank 2 of
