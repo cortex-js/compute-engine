@@ -454,8 +454,26 @@ export function logarithmicExponent(expr: UnitExpression): number | null {
   return null;
 }
 
+/**
+ * True when `unit` is a temperature difference: `deltaK`, `deltaF`, or a
+ * compound unit with the dimension of a temperature that holds one of them.
+ * A heat divided by a mass flow and a heat capacity in `J/(kg⋅deltaK)` is
+ * in `deltaK⋅kW⋅s/J`, a difference. A compound unit with no `deltaK` or
+ * `deltaF` (`K⋅kW⋅s/J`) is a reading in kelvin.
+ */
 export function isTemperatureInterval(unit: UnitExpression | null): boolean {
-  return unit === 'deltaK' || unit === 'deltaF';
+  if (unit === 'deltaK' || unit === 'deltaF') return true;
+  if (unit === null || typeof unit === 'string') return false;
+  if (!holdsTemperatureInterval(unit)) return false;
+  const dim = getExpressionDimension(unit);
+  return dim !== null && dimensionsEqual(dim, [0, 0, 0, 0, 1, 0, 0, 0, 0]);
+}
+
+function holdsTemperatureInterval(unit: UnitExpression): boolean {
+  if (typeof unit === 'string') return unit === 'deltaK' || unit === 'deltaF';
+  if (!Array.isArray(unit)) return false;
+  if (unit[0] === 'Power') return holdsTemperatureInterval(unit[1]);
+  return unit.slice(1).some((u) => holdsTemperatureInterval(u));
 }
 
 /** Additional conditions for conversion after matching dimensions.

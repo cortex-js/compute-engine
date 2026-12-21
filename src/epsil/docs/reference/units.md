@@ -100,6 +100,17 @@ unitConvert(10 deltaC, deltaF)
 // ➔ 18 deltaF
 ```
 
+A compound unit with the dimension of a temperature is a difference when
+it holds `deltaK` or `deltaF`, and a reading in kelvin otherwise. A
+heat capacity in `J/(kg*deltaK)` makes a temperature change computed from
+a formula a difference. `unitSimplify` gives such a change in `deltaK`.
+
+```epsil
+let cp = 4200 J/(kg*deltaK)
+150 degC - 352.8 kW / (1 kg/s * cp)
+// ➔ 66 degC
+```
+
 Adding readings on offset scales still gives a sum in kelvin.
 For conversion, `K` can describe a reading or a difference. Use
 `deltaK` to keep a difference explicit. Converting it directly to

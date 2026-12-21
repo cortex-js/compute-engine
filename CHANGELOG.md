@@ -62,6 +62,16 @@
 
 ### Resolved Issues
 
+- **A temperature change computed from a formula is a difference**
+  (CE-3708). With `cp = 4200 J/(kg*deltaK)`, `q = 352.8 kW` and
+  `m = 1 kg/s`, the change `q / (m * cp)` is in `deltaK⋅kW⋅s/J`.
+  `150 degC - q / (m * cp)` now gives `66 degC`; it gave `339.15 deltaK`,
+  because the compound unit was read as a reading in kelvin. A compound
+  unit with the dimension of a temperature that holds `deltaK` or `deltaF`
+  is a difference, and `unitSimplify` gives it in `deltaK` (`84 deltaK`).
+  A compound unit with no `deltaK` or `deltaF`, such as `K⋅kW⋅s/J`, is
+  still a reading in kelvin.
+
 - **A spread of a set in a call is an `incompatible-type` error** (CE-3832).
   In Epsil, `union(...set(set(1, 2), set(3)))` stayed `Union(Spread(…))`
   with no diagnostic. A call spreads only a tuple or a list, so a set, a

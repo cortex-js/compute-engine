@@ -1051,6 +1051,19 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       // A named unit is not logarithmic: `dB/s` is not `Hz`
       if (logarithmicExponent(ue) !== 0) return arg;
 
+      // A compound temperature difference (`deltaK⋅kW⋅s/J`) is converted to
+      // `deltaK` as `UnitConvert` does, with its exact scale (`deltaF` is
+      // 5/9 `deltaK`).
+      if (typeof ue !== 'string' && isTemperatureInterval(ue))
+        return (
+          convertQuantity(
+            ce,
+            arg,
+            ce.symbol('deltaK', { autoDeclare: false }),
+            false
+          ) ?? arg
+        );
+
       // Search named derived units for a matching dimension with scale=1
       const match = findNamedUnit(dim);
       if (!match) return arg;
