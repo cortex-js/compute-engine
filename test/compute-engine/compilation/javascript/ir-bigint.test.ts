@@ -775,7 +775,12 @@ describe('IR bigint: the ABI', () => {
     const ops = new Set(
       OPERATORS.flatMap((r) => r.signatures.map((s) => s[2]))
     );
-    for (const op of Object.keys(JS_BIGINT.ops)) expect(ops.has(op)).toBe(true);
+    // Or a refinement of one, which the printer picks (`spell()` of
+    // `print.ts`): `mod.int.trunc`.
+    for (const op of Object.keys(JS_BIGINT.ops))
+      expect(ops.has(op.replace(/\.(trunc|positive|nonnegative)$/, ''))).toBe(
+        true
+      );
   });
 });
 

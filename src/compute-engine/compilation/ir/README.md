@@ -1579,7 +1579,11 @@ row, a signature whose result is an integer, a boolean, a string or an element
 `print-js.ts`) in which an integer literal is `5n` and each operation it spells
 is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `_SYS`): `Add`, `Subtract`, `Negate`, `Multiply`, `Abs` (`babs`), `Mod`
-(`bfloorMod`), `Divide` (`bexactDiv`, below), `Max`, `Min` (`bmax`, `bmin`),
+(`bfloorMod`; the truncated remainder `a % c` of JavaScript, `mod.int.trunc`,
+where `c` is an integer constant other than 0 and either every read of the value
+compares it with 0, as in `Mod(n, 3) = 0`, or `a` is `nonnegative()` and
+`c > 0`: `truncates()` of `print.ts`), `Divide` (`bexactDiv`, below), `Max`,
+`Min` (`bmax`, `bmin`),
 `Sign` (`bsign`), `Power` (`bpow`), `Factorial` (`bfactorial`), `Binomial`,
 `Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane
 only), `BitAnd`, `BitOr`, `BitXor`, `BitNot` (the `bigint` operators),

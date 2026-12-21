@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Performance
+
+- **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
+  `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
+  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
+  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
+  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
+  about 13 ms.
+
 ### Behavior Changes
 
 - **The derivative of a name with no value and no declared shape has the type

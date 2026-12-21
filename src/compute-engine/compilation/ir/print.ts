@@ -563,16 +563,57 @@ export function printProgram(
     );
   };
 
+  /** The number of reads of each value by an `eq` or a `ne` with the
+   *  constant 0, made at the first use. */
+  let zeroTests: Map<V, number> | undefined;
+  /** Whether the floor remainder `i` (`mod.int(a, c)`) is the truncated
+   *  remainder `a % c`: `c` is an integer constant other than 0, and either
+   *  every read of the value compares it with 0 (the two remainders are 0
+   *  together, for each sign of `a` and of `c`), or `a` is `nonnegative()`
+   *  and `c > 0` (the two are equal). A value with no counted read keeps
+   *  the helper: `index.uses` does not count a read as a length of a
+   *  type. */
+  const truncates = (i: Instr & { k: 'op' }): boolean => {
+    const d = index.def.get(i.args[1]);
+    const c = d?.k === 'const' ? d.value.value : undefined;
+    if (typeof c === 'number' && !Number.isInteger(c)) return false;
+    if (typeof c !== 'number' && typeof c !== 'bigint') return false;
+    if (c === 0 || c === 0n) return false;
+    if (c > 0 && nonnegative(i.args[0])) return true;
+    if (zeroTests === undefined) {
+      zeroTests = new Map();
+      const zero = (v: V) => {
+        const z = index.def.get(v);
+        return (
+          z?.k === 'const' && (z.value.value === 0 || z.value.value === 0n)
+        );
+      };
+      for (const t of new Set(index.def.values())) {
+        if (t.k !== 'op' || (t.op !== 'eq' && t.op !== 'ne')) continue;
+        if (t.args.length !== 2) continue;
+        const [x, y] = t.args;
+        const tested = zero(y) ? x : zero(x) ? y : undefined;
+        if (tested !== undefined)
+          zeroTests.set(tested, (zeroTests.get(tested) ?? 0) + 1);
+      }
+    }
+    const reads = index.uses.get(i.out) ?? 0;
+    return reads > 0 && zeroTests.get(i.out) === reads;
+  };
+
   /** The text of `op` applied to the texts of `operands`; `$#k` is the
    *  length of the list operand `k` of `i`. An operation whose operand 0 is
    *  `positive()` is spelled `<op>.positive`, one whose operand 0 is
-   *  `nonnegative()` `<op>.nonnegative`, when the target has that spelling. */
+   *  `nonnegative()` `<op>.nonnegative`, when the target has that spelling.
+   *  A floor remainder that `truncates()` is spelled `<op>.trunc`, when the
+   *  target has that spelling. */
   const spell = (
     op: string,
     operands: (k: number) => string,
     i?: Instr & { k: 'op' }
   ): string => {
     const refined = [
+      [`${op}.trunc`, () => i!.op === 'mod.int' && truncates(i!)],
       [`${op}.positive`, positive],
       [`${op}.nonnegative`, nonnegative],
     ] as const;
