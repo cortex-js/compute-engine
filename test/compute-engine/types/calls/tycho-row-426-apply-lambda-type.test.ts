@@ -733,7 +733,7 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
     ],
     ['Add', (v) => ['Add', 1, iff(v)], 'If(y < 3, 3, 0) + 1'],
     ['List', (v) => ['List', iff(v)], '[If(y < 3, 3, 0)]'],
-    ['Hold', (v) => ['Hold', v], 'Hold(3)'],
+    ['Hold with an explicit read', (v) => ['Hold', ['Evaluate', v]], 'Hold(3)'],
   ];
   for (const [label, make, expected] of stored) {
     test(`${label}: a parameter, sync and async`, async () => {
@@ -1103,7 +1103,7 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
           'Declare',
           'r',
           "'unknown'",
-          ['Hold', ['Assign', 'b', ['Add', 'b', 1]]],
+          ['Hold', ['Assign', 'b', ['Add', ['Evaluate', 'b'], 1]]],
         ],
         ['Assign', 'b', 100],
         'r',
@@ -1140,8 +1140,8 @@ describe('row 426 fifth review: the copy at assignment', () => {
   });
 
   test('a call whose head is a variable of the run applies the function held at the assignment', () => {
-    // `g` is a parameter; `r := Hold(g(1))`, then `g` is given another
-    // function. The stored call applies the first one.
+    // The conditional defers the call while `g` is given another function.
+    // Resolving the condition must still apply the first function.
     ce.declare('f', 'function');
     ce.assign(
       'f',
@@ -1149,7 +1149,7 @@ describe('row 426 fifth review: the copy at assignment', () => {
         F(
           [
             'Block',
-            ['Declare', 'r', "'unknown'", ['Hold', ['g', 1]]],
+            ['Declare', 'r', "'unknown'", ['If', 'c', ['g', 1], 0]],
             ['Assign', 'g', F(['Multiply', 1000, 'v'], 'v')],
             'r',
           ],
@@ -1158,20 +1158,18 @@ describe('row 426 fifth review: the copy at assignment', () => {
       )
     );
     const r = ce.box(['f', F(['Multiply', 2, 'u'], 'u')]).evaluate();
-    expect(ce.box(['ReleaseHold', r]).evaluate().toString()).toBe('2');
+    expect(r.subs({ c: ce.True }).evaluate().toString()).toBe('2');
   });
 
-  test('a rebuilt call keeps the function its head was bound to', () => {
-    // `Hold(h(b))` is written where `h` is the outer function `u ↦ 2u`: the
-    // block declares its own `h` after it. The `b` is the local of the
-    // block, replaced by its value, 3, and the call still applies the outer
-    // `h`: 6, not 1000.
+  test('a quoted call captures the argument and keeps its head as written', () => {
+    // Capture the local b before reassignment. Releasing the quotation
+    // outside the block resolves h to the outer function.
     ce.declare('h', 'function');
     ce.assign('h', ce.box(F(['Multiply', 2, 'u'], 'u')));
     const block = ce.box([
       'Block',
       ['Declare', 'b', "'unknown'", 3],
-      ['Declare', 'r', "'unknown'", ['Hold', ['h', 'b']]],
+      ['Declare', 'r', "'unknown'", ['Hold', ['h', ['Evaluate', 'b']]]],
       ['Declare', 'h', "'unknown'", F(1000, 'u')],
       ['Assign', 'b', 100],
       'r',
@@ -1183,7 +1181,7 @@ describe('row 426 fifth review: the copy at assignment', () => {
 });
 
 describe('row 426 sixth review: the copy at assignment', () => {
-  test('a call head keeps its callable binding when a declared function shadows it', () => {
+  test('a typed function declared later leaves the quoted call head alone', () => {
     // As in the fifth review's case, with the inner `h` declared with a
     // signature: it is a function-valued variable of the block, and the
     // held call still applies the outer `h`: 6, not 1000.
@@ -1192,7 +1190,7 @@ describe('row 426 sixth review: the copy at assignment', () => {
     const block = ce.box([
       'Block',
       ['Declare', 'b', "'unknown'", 3],
-      ['Declare', 'r', "'unknown'", ['Hold', ['h', 'b']]],
+      ['Declare', 'r', "'unknown'", ['Hold', ['h', ['Evaluate', 'b']]]],
       ['Declare', 'h', "'(real) -> real'", F(1000, 'u')],
       ['Assign', 'b', 100],
       'r',

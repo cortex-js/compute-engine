@@ -9,6 +9,8 @@
  * exact, and the orbits are chaotic: section 2 of the note).
  */
 
+import { readFileSync } from 'node:fs';
+import { parseEpsil, resolveLibraryNames } from '../../../../src/epsil';
 import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
@@ -217,7 +219,9 @@ describe('A list local written in place (4.1)', () => {
         'function f(n: integer) -> list<integer> { let L = [0, n]; L[1] += 1; map(x => L[x], [1, 2]) }',
         { n: 0 }
       )
-    ).toMatch(/the list local `L`, written in place, read in a function literal/);
+    ).toMatch(
+      /the list local `L`, written in place, read in a function literal/
+    );
   });
 
   test('a constant, a local of a range and a write inside ReplaceAt decline', () => {
@@ -355,6 +359,109 @@ describe('The parallel assignment (4.3)', () => {
         { x: 0.5 }
       )
     ).toMatch(/a value that is not integer/);
+  });
+
+  test('a cell of a list or of an array (CE-3140, CE-3602)', () => {
+    for (const source of [
+      'function f(x: real) -> real { let a = [x, 2.5]; (a[1], a[2]) := (a[2], a[1]); a[1] }',
+      'function f(x: real) -> real { let a = arrayFrom([x, 2.5], "real"); (a[1], a[2]) := (a[2], a[1]); a[1] }',
+    ])
+      agrees(source, [{ x: 1.5 }, { x: -4 }]);
+  });
+});
+
+describe('CE-3602: A DESTRUCTURING ASSIGNMENT TO CELLS AND FIELDS', () => {
+  test('the witness: the swap of two elements of a list local gives 7.5, not a decline', () => {
+    const witness = `function f(n: integer) -> real {
+  let a = [k * 1.5 for k in 1..n]
+  (a[1], a[n]) := (a[n], a[1])
+  a[1]
+}`;
+    const p = program(witness, { n: 5 });
+    expect(p.compiled().run({ n: 5 })).toBe(7.5);
+    expect(p.interpreted({ n: 5 })).toBe(7.5);
+    agrees(witness, [{ n: 5 }, { n: 1 }, { n: 2 }]);
+  });
+
+  test('a swap in a loop, and a value that reads both cells', () => {
+    agrees(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; for j in 1..n-1 { (a[j], a[j+1]) := (a[j+1], a[j]) }; a }',
+      [{ n: 4 }, { n: 1 }]
+    );
+    agrees(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; (a[1], a[n]) := (a[n], a[n] + a[1]); a }',
+      [{ n: 3 }, { n: 1 }]
+    );
+  });
+
+  test('the index of a cell is read before a name target is written', () => {
+    agrees(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; let i = 1; (i, a[i]) := (2, 9.5); [i, a[1], a[2]] }',
+      [{ n: 4 }]
+    );
+    agrees(
+      'function f(n: integer) -> list<real> { let a = arrayFrom([k * 1.5 for k in 1..n], "real"); let i = 1; (i, a[i]) := (n, 9.5); [i, a[1], a[n]] }',
+      [{ n: 4 }]
+    );
+  });
+
+  test('a list read whole in a value is the list before the write', () =>
+    agrees(
+      'function f(x: real) -> list<real> { let l = [x, 2, 3]; let y = [0.5, 0.5, 0.5]; (l[1], y) := (5, l); [l[1], y[1]] }',
+      [{ x: 1.5 }]
+    ));
+
+  test('an index out of range throws before any write', () =>
+    throwsAt(
+      'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..3]; (a[1], a[n]) := (a[2], a[1]); a }',
+      { n: 7 }
+    ));
+
+  test('two fields of an object, and a field with a cell of an array', () => {
+    agrees(
+      'type P = object{x: number, y: number}\nfunction f(x: real) -> list<real> { let p = P(x: x, y: 2); (p.x, p.y) := (p.y, p.x); [p.x, p.y] }',
+      [{ x: 1.5 }]
+    );
+    agrees(
+      'type Q = object{x: number, n: integer}\nfunction f(x: real) -> list<real> { let p = Q(x: x, n: 2); let b = arrayFrom([1.0, 2, 3], "number"); (p.x, b[p.n], p.n) := (b[p.n], p.x, 3); [p.x, p.n, b[1], b[2], b[3]] }',
+      [{ x: 1.5 }]
+    );
+  });
+
+  test('the swap of two cells of an array of an object (siftUp of data-structures.epsil)', () =>
+    agrees(
+      `type BinaryHeap = object{cells: array<number>, n: integer}
+function siftUp(h: BinaryHeap, i: integer) {
+  let j = i
+  while j > 1 and h.cells[j] < h.cells[floor(j / 2)] {
+    let p = floor(j / 2)
+    (h.cells[j], h.cells[p]) := (h.cells[p], h.cells[j])
+    j = p
+  }
+}
+function f(n: integer) -> list<real> {
+  let h = BinaryHeap(cells: arrayFrom(repeat(0, n), "number"), n: 0)
+  for k in 1..n { h.n = h.n + 1; h.cells[h.n] = (k * 37) % 11; siftUp(h, h.n) }
+  listFrom(h.cells)
+}`,
+      [{ n: 8 }, { n: 1 }]
+    ));
+
+  // A selection target (`a[1..2]`) is a static error of the interpreter.
+  test('a nested pattern and an array on GLSL decline', () => {
+    expect(
+      declines(
+        'function f(n: integer) -> list<real> { let a = [k * 1.5 for k in 1..n]; let m = 0; ((a[1], m), a[2]) := ((5, 6), 7); a }',
+        { n: 4 }
+      )
+    ).toMatch(/a write that is not to a name/);
+    expect(
+      declines(
+        'function f(x: real) -> list<real> { let a = arrayFrom([x, 2.5], "real"); (a[1], a[2]) := (a[2], a[1]); listFrom(a) }',
+        { x: 1.5 },
+        'glsl'
+      )
+    ).toBeDefined();
   });
 });
 
@@ -633,4 +740,129 @@ describe('The buddhabrot step (CE-1462)', () => {
       }`,
       [{ H: new Array(15).fill(0), n: 20 }]
     ));
+});
+
+describe('Selection writes to an owned numeric list', () => {
+  function expression(source: string) {
+    const engine = new ComputeEngine();
+    engine.declare('xs', 'list<real>');
+    engine.declare('ix', 'list<integer>');
+    engine.declare('mask', 'list<boolean>');
+    engine.declare('vs', 'list<real>');
+    engine.declare('n', 'integer');
+    const [tree, errors] = parseEpsil(source);
+    expect(errors).toEqual([]);
+    return engine.box(resolveLibraryNames(tree, source, engine));
+  }
+  const js = (source: string) =>
+    compile(expression(source), { to: 'javascript', fallback: false });
+  const update = (write: string) => js('let ys = xs\n' + write + '\nys');
+
+  test.each([
+    ['stereo', [20, 4, 15, 3, 10, 2, 5, 1]],
+    ['station-balance', [[2, 4, 4, 0], 10]],
+  ] as const)('executes the %s workflow', async (name, expected) => {
+    const source = readFileSync('test/epsil/corpus/workflows/' + name + '.epsil', 'utf8');
+    const e = expression(source);
+    const code = compile(e, { fallback: false });
+    expect(read(e.evaluate({ materialization: true }))).toEqual(expected);
+    expect(code.run!({})).toEqual(expected);
+    expect(await code.runAsync!({})).toEqual(expected);
+  });
+
+  test.each([
+    ['ys[[1, 2]] = ys[[2, 1]]', [-1, 3, 4]],
+    ['ys[[-1, 1]] = [10, 20]', [20, -1, 10]],
+    ['ys[..1 by -1] = ys', [4, -1, 3]],
+    ['ys[..1 by -1] += [1, 2, 3]', [6, 1, 5]],
+    ['ys[-2..] = 1', [3, 1, 1]],
+    ['ys[[true, false]] -= 1', [2, -1, 4]],
+    ['ys[[true, false, true, true]] += [1, 2]', [4, -1, 6]],
+    ['ys[ys > 1] = ys[[false, true, true]]', [-1, -1, 4]],
+    ['ys[_ < 0] += 10', [3, 9, 4]],
+    ['ys[isPrime] = 0', [0, -1, 4]],
+    ['ys[[]] = []', [3, -1, 4]],
+    ['ys[_ > 10] = 1', [3, -1, 4]],
+    ['ys[[1, 2]] = 0.5', [0.5, 0.5, 4]],
+    ['parallel for i in 1..2 { ys[i..] += i }', [4, 2, 7]],
+  ] as const)('matches the interpreter for %s', (write, expected) => {
+    const e = expression('let ys = [3,-1,4]\n' + write + '\nys');
+    const code = compile(e, { fallback: false });
+    expect(read(e.evaluate({ materialization: true }))).toEqual(expected);
+    expect(code.run!({})).toEqual(expected);
+  });
+
+  test.each([
+    '[1,2,3] |> (_ + 1)',
+    '[1,2,3][set(1,2)]',
+    '[0 for i in 1..3]',
+  ])('requires a materialized target for %s', (initial) => {
+    const source = (xs: string) => 'let ys = ' + xs + '\nys[[1,2]] = 7\nys';
+    const lazy = expression(source(initial));
+    expect(() => compile(lazy, { fallback: false })).toThrow(/materialized/);
+    const listed = expression(source('listFrom(' + initial + ')'));
+    const result = compile(listed, { fallback: false });
+    expect(result.run!({})).toEqual(read(listed.evaluate({ materialization: true })));
+  });
+
+  test('a helper parameter needs a materialized list at each call', () => {
+    const helper = `function f(a: list<integer>) -> list<integer> {
+      let ys = a
+      ys[[1,2]] = 7
+      ys
+    }\n`;
+    expect(js(helper + 'f([1,2,3])').run!({})).toEqual([7, 7, 3]);
+    expect(js(helper + 'f(listFrom([1,2,3][_ > 1]))').run!({})).toEqual([7, 7]);
+    const lazy = expression(helper + '(f([1,2,3]), f([1,2,3] |> (_ + 1)))');
+    expect(() => compile(lazy, { fallback: false })).toThrow(/materialized/);
+  });
+
+  test('a scalar write to a mapped list still compiles', () => {
+    const code = js('let ys = [1,2,3] |> (_ + 1)\nys[1] = 7\nys');
+    expect(code.run!({})).toEqual([7, 3, 4]);
+  });
+
+  test('snapshots aliases and runs selector and replacement once in order', () => {
+    const result = js(`let ys = xs
+      let old = ys
+      let c = 0
+      ys[do { c += 1; [1,3] }] = do { c += 1; c }
+      (ys, old, c)`);
+    const xs = [3, -1, 4];
+    expect(result.run!({ xs })).toEqual([[2, -1, 2], [3, -1, 4], 2]);
+    expect(xs).toEqual([3, -1, 4]);
+  });
+
+  test('checks dynamic destinations and replacement lengths before storage', () => {
+    const xs = [3, -1, 4];
+    const code = update('ys[ix] += vs');
+    const run = (ix: number[], vs = [1, 2]) => code.run!({ xs, ix, vs });
+    expect(run([1, -1])).toEqual([4, -1, 6]);
+    expect(run([], [])).toEqual(xs);
+    expect(() => run([1, -3])).toThrow(/duplicate/);
+    expect(() => run([1, 0])).toThrow(/out-of-range/);
+    expect(() => run([1, 4])).toThrow(/out-of-range/);
+    expect(() => run([1, 3], [1])).toThrow(/incompatible-dimensions/);
+    const span = update('ys[..n] = vs');
+    expect(span.run!({ xs, n: 2, vs: [4, 5] })).toEqual([4, 5, 4]);
+    expect(() => span.run!({ xs, n: 4, vs: [] })).toThrow(/out-of-range/);
+    const mask = update('ys[mask] = vs');
+    expect(mask.run!({ xs, mask: [false, true], vs: [6] })).toEqual([3, 6, 4]);
+    expect(() => mask.run!({ xs, mask: [], vs: [1] })).toThrow(/incompatible-dimensions/);
+    expect(xs).toEqual([3, -1, 4]);
+  });
+
+  test.each([
+    'ys[[1,-3]] = 4',
+    'ys[[1,1]] += 5',
+    'ys[[1,4]] = 0',
+    'ys[[1,2]] = [8]',
+    'ys[[1,2]] = do {ys[1] = 3; 2}',
+    'parallel for i in 1..2 {ys[[1,2]] = 1}',
+    'parallel for i in 1..2 {ys[_ > 0] += 1}',
+    'parallel for i in 1..2 {ys[[1,2]] += ys[3]}',
+  ])('declines %s', (write) => {
+    const e = expression('let ys = [1,2,3]\n' + write + '\nys');
+    expect(() => compile(e, { fallback: false })).toThrow(/compile/i);
+  });
 });

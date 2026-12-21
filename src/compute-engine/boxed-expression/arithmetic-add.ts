@@ -25,6 +25,7 @@ import { declarationOf } from '../../common/type/reference.js';
 import { COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import type {
   Expression,
+  NumberLiteralInterface,
   Tensor,
   TensorDataType,
   IComputeEngine as ComputeEngine,
@@ -71,6 +72,11 @@ import {
   isAbsentScalarTerm,
   MAX_SIZE_EAGER_COLLECTION,
 } from '../collection-utils.js';
+import {
+  callsLibraryReplacement,
+  libraryFn,
+  libraryFunction,
+} from '../library-shadowing.js';
 import { machinePairBroadcast } from './machine-broadcast.js';
 
 import type { NumericValue } from '../numeric-value/types.js';
@@ -148,7 +154,7 @@ export function canonicalAdd(
   if (ops.some((x) => hasAdditiveContinuation(x))) {
     const terms: Expression[] = [];
     for (const op of ops) additiveTerms(op, false, terms);
-    return ce._fn('Add', terms);
+    return libraryFn(ce, 'Add', terms);
   }
 
   // Make canonical, flatten, and lift nested expressions (associative)
@@ -158,13 +164,14 @@ export function canonicalAdd(
   // (e.g. `x + (1 + 2 + … + n)`); if a placeholder surfaced, stay inert and
   // skip the fold/sort below. (Operand order for the nested case is not
   // guaranteed to match the source.)
-  if (ops.some((x) => isContinuationOperand(x))) return ce._fn('Add', ops);
+  if (ops.some((x) => isContinuationOperand(x)))
+    return libraryFn(ce, 'Add', ops);
 
   // A sum with a residue class is only flattened and sorted: only the residue
   // rules of the evaluate handler know its ring. The folds below would read
   // `c + ∞` as `∞` (see `holdsKindValue()`).
   if (ops.some(holdsKindValue))
-    return ops.length === 1 ? ops[0] : ce._fn('Add', sortAddTerms(ops));
+    return ops.length === 1 ? ops[0] : libraryFn(ce, 'Add', sortAddTerms(ops));
 
   // A numeric tuple (point/vector in ℝⁿ) cannot be added to a scalar. Reject
   // `scalar + tuple` at canonicalization when provable: some operand is a
@@ -403,8 +410,9 @@ export function canonicalAdd(
 
   if (xs.length === 1) return lone(xs[0]);
 
-  // Commutative: sort
-  return ce._fn('Add', sortAddTerms(xs));
+  // Commutative: sort. The sum is a call of the library `Add`, also in a
+  // scope where a user function `Add` shadows it (`libraryFn()`).
+  return libraryFn(ce, 'Add', sortAddTerms(xs));
 }
 
 /**
@@ -754,7 +762,7 @@ export function add(...xs: ReadonlyArray<Expression>): Expression {
   // (`walksImpureCollection()`). The `Add` evaluate handler calls
   // `addArray()`, which walks it at each evaluation.
   if (xs.length > 1 && walksImpureCollection(xs))
-    return xs[0].engine.function('Add', xs);
+    return libraryFunction(xs[0].engine, 'Add', xs);
   return addArray(xs);
 }
 
@@ -767,12 +775,14 @@ export function add(...xs: ReadonlyArray<Expression>): Expression {
  */
 export function addArray(xs: ReadonlyArray<Expression>): Expression {
   console.assert(xs.length > 0);
-  if (xs.some(isInvalidNonCollection)) return xs[0].engine._fn('Add', xs);
+  if (xs.some(isInvalidNonCollection))
+    return libraryFn(xs[0].engine, 'Add', xs);
 
   // Ellipsis fold barrier: a direct `ContinuationPlaceholder` operand makes
   // this a notational sum; stay inert (do not fold via `Terms`).
   if (xs.some((x) => isContinuationOperand(x)))
-    return xs[0].engine._fn(
+    return libraryFn(
+      xs[0].engine,
       'Add',
       xs.map((x) => x.canonical)
     );
@@ -895,11 +905,13 @@ export function addNEvaluated(
   numeric?: ReadonlyArray<boolean>
 ): Expression {
   console.assert(xs.length > 0);
-  if (xs.some(isInvalidNonCollection)) return xs[0].engine._fn('Add', xs);
+  if (xs.some(isInvalidNonCollection))
+    return libraryFn(xs[0].engine, 'Add', xs);
 
   // Ellipsis fold barrier: stay inert for a notational sum.
   if (xs.some((x) => isContinuationOperand(x)))
-    return xs[0].engine._fn(
+    return libraryFn(
+      xs[0].engine,
       'Add',
       xs.map((x) => x.canonical)
     );
@@ -1085,7 +1097,7 @@ function addTuples(
   // Compute now only when every tuple exposes its components; otherwise stay
   // symbolic (e.g. `z + (1,2)` with `z` a tuple-typed symbol).
   if (!ops.every((x) => hasAccessibleComponents(x) && isFunction(x)))
-    return ce._fn('Add', ops);
+    return libraryFn(ce, 'Add', ops);
 
   const n = isFunction(ops[0]) ? ops[0].nops : 0;
   const components: Expression[] = [];
@@ -1279,6 +1291,15 @@ function addTensors(
   return build(0);
 }
 
+/**
+ * True when `x` is a sum whose terms the sum of `Terms` can read: a call
+ * `Add(…)` that is not a call of a user function `Add`
+ * (`callsLibraryReplacement()`). A call of a user `Add` is one term.
+ */
+function isLibrarySum(x: Expression): x is Expression & { ops: Expression[] } {
+  return isFunction(x, 'Add') && !callsLibraryReplacement(x, 'Add');
+}
+
 //
 // Terms class — represents a sum of terms with coefficients
 //
@@ -1353,10 +1374,12 @@ export class Terms {
       // large, and its common factor is a float when one coefficient is a
       // float with an integer value: `(6x + 4.0y) + z` became
       // `6.0x + 4.0y + z`.
-      const [split, rest] = isFunction(term, 'Add')
+      const [split, factor] = isFunction(term, 'Add')
         ? [ce._numericValue(1), term]
         : exactSplit(ce, term);
-      const coef = scale ? scale.mul(split, ce.precision) : split;
+      const [coef, rest] = scale
+        ? scaleSplit(ce, scale, split, factor)
+        : [split, factor];
       // A sum, or a multiple of a sum `k·(a + b)`: each of its terms, scaled
       // by `k`, goes through the tests below, as in the expanded sum. An
       // `∞`, a `±∞·c` of unknown sign or a `NaN` inside it then decides the
@@ -1369,7 +1392,7 @@ export class Terms {
         coef.isNegativeInfinity ||
         coef.isComplexInfinity ||
         coef.isNaN;
-      if (isFunction(rest, 'Add') && !notFinite) {
+      if (isLibrarySum(rest) && !notFinite) {
         for (const x of rest.ops) if (addTerm(x, coef)) return true;
         return false;
       }
@@ -1474,7 +1497,7 @@ export class Terms {
     // A sum with a coefficient that is not finite is kept whole:
     // `−∞·(x + 1)` is `+∞` at `x = −2`, where `−∞·x − ∞` is `∞ − ∞`.
     if (
-      isFunction(term, 'Add') &&
+      isLibrarySum(term) &&
       !(
         coef.isPositiveInfinity ||
         coef.isNegativeInfinity ||
@@ -1489,10 +1512,19 @@ export class Terms {
       return;
     }
 
-    if (isFunction(term, 'Negate')) {
+    if (
+      isFunction(term, 'Negate') &&
+      !callsLibraryReplacement(term, 'Negate')
+    ) {
       this._add(coef.neg(), term.op1);
       return;
     }
+
+    // A number is a factor that the coefficient cannot hold: `√1009·√1013` has
+    // no exact value, and its split is the coefficient `√1009` and the term
+    // `√1013`.
+    if (isNumber(term))
+      [coef, term] = normalizeRadicalSplit(this.engine, coef, term);
 
     // Try to find a like term, i.e. if "2x", look for "x". A term that draws
     // (`Random()`, a call of a function with the `random` effect) is not
@@ -1507,7 +1539,7 @@ export class Terms {
     }
 
     // This is a new term: just add it
-    console.assert(!isNumber(term) || term.isSame(1));
+    console.assert(!isNumber(term) || term.isExact);
     this.push({ coef: [coef], term, original });
   }
 
@@ -1613,7 +1645,11 @@ export class Terms {
             coefs.map((x) => ce.expr(x))
           );
           if (term.isSame(1)) return coefSum;
-          return ce._fn('Multiply', [coefSum, term].sort(order));
+          // Two numbers are ordered by the canonical product, by their
+          // radicals: `2√1009·√1013`
+          if (isNumber(term))
+            return libraryFunction(ce, 'Multiply', [coefSum, term]);
+          return libraryFn(ce, 'Multiply', [coefSum, term].sort(order));
         }
         const sum = coefs[0];
         if (sum.isNaN) return ce.NaN;
@@ -1627,6 +1663,11 @@ export class Terms {
         if (sum.eq(1, ce.precision) && sum.isExact) return term;
         if (sum.eq(-1, ce.precision) && sum.isExact) return term.neg();
         if (term.isSame(1)) return ce.expr(sum);
+
+        // The product of two exact numbers that has no exact value stays a
+        // product: `term.mul()` would compute it as a float.
+        if (isNumber(term) && sum instanceof ExactNumericValue)
+          return libraryFunction(ce, 'Multiply', [ce.number(sum), term]);
 
         // The original canonical product has this same exact coefficient
         // and remainder, so keep it and its cached type. A collection still
@@ -1664,7 +1705,10 @@ function zeroTimesList(
   term: Expression
 ): Expression | undefined {
   if (!isUnresolvedList(term)) return undefined;
-  return ce._fn('Multiply', [coef.isExact ? ce.Zero : ce.number(coef), term]);
+  return libraryFn(ce, 'Multiply', [
+    coef.isExact ? ce.Zero : ce.number(coef),
+    term,
+  ]);
 }
 
 function nvSum(
@@ -1721,6 +1765,75 @@ function exactSplit(
   )
     return [coef, rest];
   return [ce._numericValue(1), term];
+}
+
+/**
+ * The coefficient and the rest of `scale·split·rest`, where `split` and `rest`
+ * are the split of a term.
+ *
+ * The product of two exact coefficients can have no exact value
+ * (`√1013·√1009`): the coefficient would be a float. The split is then made
+ * on the canonical product, which keeps one of the radicals as a factor of the
+ * rest. A `rest` that is a number is such a factor, and the canonical product
+ * can fold it with `scale`: `√1009·(√1009·√1013)` is `1009√1013`.
+ */
+function scaleSplit(
+  ce: ComputeEngine,
+  scale: NumericValue,
+  split: NumericValue,
+  rest: Expression
+): [NumericValue, Expression] {
+  const coef = scale.mul(split, ce.precision);
+  const losesExactness =
+    scale instanceof ExactNumericValue &&
+    split instanceof ExactNumericValue &&
+    !(coef instanceof ExactNumericValue) &&
+    !coef.isNaN;
+  if (!losesExactness && (!isNumber(rest) || rest.isSame(1)))
+    return [coef, rest];
+  return libraryFunction(ce, 'Multiply', [
+    ce.number(scale),
+    ce.number(split),
+    rest,
+  ]).toNumericValue();
+}
+
+/**
+ * The coefficient and the term of the product of two exact numbers, written so
+ * that like products have the same term: the term is the larger of the two
+ * square roots, and the coefficient holds the rational factor, the sign and the
+ * imaginary unit. `√1013·(−√1009·i)` is the coefficient `−√1009·i` and the term
+ * `√1013`, as `√1013·(√1009·i)` is `√1009·i` and `√1013`. When one of the
+ * numbers is a float, they are returned as given.
+ */
+function normalizeRadicalSplit(
+  ce: ComputeEngine,
+  coef: NumericValue,
+  term: Expression & NumberLiteralInterface
+): [NumericValue, Expression] {
+  const value = term.numericValue;
+  if (
+    !(coef instanceof ExactNumericValue) ||
+    !(value instanceof ExactNumericValue)
+  )
+    return [coef, term];
+
+  // An exact value is one radical times a Gaussian rational
+  const radicand = (x: ExactNumericValue) =>
+    x.radical === 1 ? x.imRadical : x.radical;
+  const root = (radical: number) => ce._numericValue({ radical });
+  const prec = ce.precision;
+  const [a, b] = [radicand(coef), radicand(value)];
+  // `1/√r` is `√r/r`
+  const inverse = (radical: number) =>
+    ce._numericValue({ radical, rational: [1, radical] });
+  const factor = coef
+    .mul(inverse(a), prec)
+    .mul(value.mul(inverse(b), prec), prec);
+  return [
+    factor.mul(root(Math.min(a, b)), prec),
+    ce.number(root(Math.max(a, b))),
+  ];
 }
 
 /** True when a number literal of `x`, at any depth, is not exact (a

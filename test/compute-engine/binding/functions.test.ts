@@ -679,11 +679,14 @@ describe('Pipe', () => {
   test('N() numericizes the applied result', () =>
     expect(engine.box(['Pipe', 5, 'Sin']).N().re).toBeCloseTo(Math.sin(5), 10));
 
-  // `x |> f` must behave exactly like `f(x)`, so a LAZY `f` receives `x`
-  // unevaluated — Pipe holds its operands. Evaluating `x` eagerly stripped a
-  // bare function reference of its definition, so `Pipe(F, JacobianMatrix)`
-  // could not see F's body.
-  test('a lazy right-hand side receives its argument unevaluated', () => {
+  test('a bare formula stage takes the topic value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('x y'));
+    expect(ce.box(['Pipe', 'g', 'D']).evaluate().toString()).toBe('y');
+    expect(ce.box(['Pipe', 'g', 'Series']).evaluate().toString()).toBe('x * y');
+  });
+
+  test('a named function retains its body through a formula pipe', () => {
     const ce = new ComputeEngine();
     ce.assign(
       'F',
@@ -806,9 +809,9 @@ describe('Pipe', () => {
   // pipe defers (stays symbolic) and reduces once the symbol is assigned.
   test('a symbol rhs defers and reduces after assignment', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Pipe', 5, 'g']).evaluate().toString()).toBe('g(5)');
-    ce.assign('g', ce.parse('x \\mapsto x + 1'));
-    expect(ce.box(['Pipe', 5, 'g']).evaluate().toString()).toBe('6');
+    expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe('laterFn(5)');
+    ce.assign('laterFn', ce.parse('x \\mapsto x + 1'));
+    expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe('6');
   });
 });
 
@@ -1531,20 +1534,8 @@ describe('makeLambda post-evaluation parameter substitution', () => {
     ).toBe('w + 2');
   });
 
-  // KNOWN LIMITATION, characterized rather than fixed. A pre-boxed RAW
-  // argument — no `ce.box` or `ce.parse` route produces one — still
-  // double-applies. It was recorded as owned by the makeLambda-frame work
-  // (activation records, stage 11 of the binder-mechanism design); measured
-  // there, activation records do NOT reach it, and the reason is structural:
-  // the doubling comes from the RAW-NAME fallback in `bindingKeyedSubs`, and a
-  // raw symbol carries no binding at all, so no amount of binding identity can
-  // tell "raw `w` from the held BODY" (which must be substituted — the held
-  // conditional above) from "raw `w` from the ARGUMENT" (which must not).
-  // Distinguishing them needs provenance, not identity.
-  test('a PRE-BOXED raw argument still double-applies (known limitation)', () => {
+  test('a quoted argument keeps its raw names on every boxing route', () => {
     const id = engine.expr(['Function', 'w', 'w']);
-    // The canonical routes are correct: `w` inside the `Hold` carries a
-    // binding, which is not the parameter's, so nothing is substituted.
     expect(
       engine.function('Apply', [id, engine.box(['Hold', 'w'])]).evaluate().json
     ).toEqual(['Hold', 'w']);
@@ -1553,16 +1544,11 @@ describe('makeLambda post-evaluation parameter substitution', () => {
         .function('Apply', [id, engine.function('Hold', [engine.symbol('w')])])
         .evaluate().json
     ).toEqual(['Hold', 'w']);
-    // Built raw, the occurrence has no binding and the name is all there is.
-    // The CORRECT output of both assertions below is `['Hold', 'w']`; the
-    // fix needs argument provenance and is owned by the future
-    // raw-name-fallback work. Current (wrong) behavior is pinned so the
-    // limitation stays visible rather than silently becoming a contract.
     expect(
       engine
         .function('Apply', [id, engine.box(['Hold', 'w'], { canonical: false })])
         .evaluate().json
-    ).toEqual(['Hold', ['Hold', 'w']]); // @fixme
+    ).toEqual(['Hold', 'w']);
     expect(
       engine
         .function('Apply', [
@@ -1570,7 +1556,7 @@ describe('makeLambda post-evaluation parameter substitution', () => {
           engine.function('Hold', [engine.symbol('w', { canonical: false })]),
         ])
         .evaluate().json
-    ).toEqual(['Hold', ['Hold', 'w']]); // @fixme
+    ).toEqual(['Hold', 'w']);
   });
 });
 

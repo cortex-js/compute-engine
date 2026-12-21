@@ -1,6 +1,6 @@
 // Anagrams of a target word among candidates: same letters, different word,
 // case-insensitive.
-key(w) = sort(characters(toLowerCase(w)))
+key(w) = toLowerCase(w) |> characters |> sort
 anagramsOf(target, candidates) = filter(
   candidates,
   c => toLowerCase(c) != toLowerCase(target) and key(c) == key(target),

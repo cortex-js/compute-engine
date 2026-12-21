@@ -15,7 +15,10 @@
  * - `effectful`: changes or reads state; is evaluated exactly once per
  *   evaluation that the program asks for, in program order.
  *
- * The effect of an operation is its row's; of a region, the largest of its
+ * The effect of an operation is its row's (in the bigint mode, the rows of
+ * `bigintRows()`, where an operation that can throw is `may-fail`, and one
+ * that fails only at a zero divisor is `pure` where the divisor is a
+ * constant other than 0); of a region, the largest of its
  * row and its body; of a call, its callee's. The effects of the functions
  * are the least fixed point over the call graph from `pure`, and from
  * `may-fail` for a function on a cycle of calls (each round only raises an
@@ -28,6 +31,7 @@ import {
   outsOf,
   recursiveFunctions,
   regionsOf,
+  type Constant,
   type IRFunction,
   type Instr,
   type Program,
@@ -53,19 +57,36 @@ function maxEffect(a: Effect, b: Effect): Effect {
   return RANK[a] >= RANK[b] ? a : b;
 }
 
+/** The constant value of a value, where it is one. */
+type Constants = (v: V) => Constant | undefined;
+
 /**
  * The instruction's own effect. During lowering the builder has already
  * counted every instruction in its child regions. A host call has no row
- * until after lowering and must be treated as effectful.
+ * until after lowering and must be treated as effectful. An operation of a
+ * row's `failsAtZero` whose operand there is a constant other than 0 is
+ * `pure`.
  */
 export function ownEffect(
   rows: readonly OperatorRow[],
   i: Instr,
-  fn: (name: string) => Effect
+  fn: (name: string) => Effect,
+  constant?: Constants
 ): Effect {
   switch (i.k) {
-    case 'op':
-      return rowOfOp(rows, i.op)?.row.effect ?? 'effectful';
+    case 'op': {
+      const row = rowOfOp(rows, i.op)?.row;
+      const k = row?.failsAtZero?.[i.op];
+      if (k !== undefined && constant !== undefined) {
+        const c = constant(i.args[k]);
+        if (
+          (typeof c === 'number' && c !== 0 && Number.isInteger(c)) ||
+          (typeof c === 'bigint' && c !== 0n)
+        )
+          return 'pure';
+      }
+      return row?.effect ?? 'effectful';
+    }
     case 'call':
       return fn(i.fn);
     case 'loop':
@@ -83,11 +104,12 @@ function instrEffect(
   rows: readonly OperatorRow[],
   i: Instr,
   fn: (name: string) => Effect,
-  memo?: RegionMemo
+  memo?: RegionMemo,
+  constant?: Constants
 ): Effect {
   return regionsOf(i).reduce<Effect>(
-    (e, r) => maxEffect(e, regionEffect(rows, r, fn, memo)),
-    ownEffect(rows, i, fn)
+    (e, r) => maxEffect(e, regionEffect(rows, r, fn, memo, constant)),
+    ownEffect(rows, i, fn, constant)
   );
 }
 
@@ -102,13 +124,14 @@ function regionEffect(
   rows: readonly OperatorRow[],
   r: Region,
   fn: (name: string) => Effect,
-  memo?: RegionMemo
+  memo?: RegionMemo,
+  constant?: Constants
 ): Effect {
   const known = memo?.get(r);
   if (known?.body === r.body && known.length === r.body.length)
     return known.effect;
   const effect = r.body.reduce<Effect>(
-    (e, i) => maxEffect(e, instrEffect(rows, i, fn, memo)),
+    (e, i) => maxEffect(e, instrEffect(rows, i, fn, memo, constant)),
     'pure'
   );
   memo?.set(r, { body: r.body, length: r.body.length, effect });
@@ -120,7 +143,8 @@ function regionEffect(
  *  the list is effectful. */
 export function functionEffects(
   rows: readonly OperatorRow[],
-  functions: readonly IRFunction[]
+  functions: readonly IRFunction[],
+  constant?: Constants
 ): Map<string, Effect> {
   const effects = new Map<string, Effect>();
   const cyclic = recursiveFunctions(functions);
@@ -131,7 +155,10 @@ export function functionEffects(
   for (let changed = true; changed;) {
     changed = false;
     for (const f of functions) {
-      const e = maxEffect(floor(f.name), regionEffect(rows, f.body, fn));
+      const e = maxEffect(
+        floor(f.name),
+        regionEffect(rows, f.body, fn, undefined, constant)
+      );
       if (e !== effects.get(f.name)) {
         effects.set(f.name, e);
         changed = true;
@@ -155,10 +182,13 @@ export type Effects = {
 };
 
 export function effects(p: Program, rows: readonly OperatorRow[]): Effects {
-  const fns = functionEffects(rows, p.functions);
+  const constant = rows.some((r) => r.failsAtZero !== undefined)
+    ? constantsOf(p)
+    : undefined;
+  const fns = functionEffects(rows, p.functions, constant);
   const memo: RegionMemo = new Map();
   const callee = (name: string) => fns.get(name) ?? 'effectful';
-  const of = (i: Instr) => instrEffect(rows, i, callee, memo);
+  const of = (i: Instr) => instrEffect(rows, i, callee, memo, constant);
   return {
     of,
     mergeable: (i) => of(i) === 'pure',
@@ -166,6 +196,18 @@ export function effects(p: Program, rows: readonly OperatorRow[]): Effects {
     crossable: (i) => of(i) !== 'effectful',
     speculatable: (i) => of(i) === 'pure',
   };
+}
+
+/** The constant value of each value of `p` that a `const` defines. */
+function constantsOf(p: Program): Constants {
+  const values = new Map<V, Constant>();
+  const walk = (r: Region): void =>
+    r.body.forEach((i) => {
+      if (i.k === 'const') values.set(i.out, i.value.value);
+      regionsOf(i).forEach(walk);
+    });
+  p.functions.forEach((f) => walk(f.body));
+  return (v) => values.get(v);
 }
 
 export type TraceEntry = {

@@ -2,8 +2,8 @@
  * The lowering of records (README, "Records"; CE-1652, step 2): a value
  * whose fields each have a settled shape, made by the constructor of a
  * named tuple type, or by a `Tuple` or a `List` literal whose elements are
- * not of one lane. A record is read at a constant position only (`Field`,
- * `At` of a constant index). No run-time test of a type is emitted
+ * not of one lane. A dictionary with a common scalar type also supports
+ * a run-time string key. No run-time test of a type is emitted
  * (`docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time").
  */
 
@@ -38,9 +38,18 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
+import {
+  laneProves,
+  listProves,
+  localProof,
+  loweredTypeOf,
+} from './declared-type.js';
+import { readVariantField, variantType } from './lower-variants.js';
 import { arrayCells } from './lower-arrays.js';
 import { inputType, tupleAxis, tupleOrInputType } from './lower-functions.js';
 import {
+  dictionaryLane,
+  lookupVariant,
   elementIndex,
   isRecord,
   isSubType,
@@ -206,82 +215,54 @@ function settledList(
   return { lane: t.lane, inner: t.shape.slice(1) as number[] };
 }
 
-/** The scalar of the IR type `t` (no tuple mark when `!marked`) is of the
- *  engine type `d`: its lane names an engine type that is a subtype of
- *  `d`. A list, a tuple and a record do not prove a type here, nor does a
- *  `mixed` opaque value, whose lane is one of those it can hold. */
-export function laneProves(t: FieldType, marked: boolean, d: Type): boolean {
-  if (t.shape.length > 0 || marked || t.opaque === 'mixed') return false;
-  // An array: its type, of its cells (`lower-arrays.ts`).
-  if (t.array !== undefined)
-    return isSubtype({ kind: 'array', elements: t.array.type }, d);
-  const lanes: Partial<Record<IRType['lane'], Type>> = {
-    string: 'string',
-    color: 'color',
-    boolean: 'boolean',
-    integer: 'integer',
-    real: 'real',
-    complex: 'complex',
-    nothing: 'nothing',
-  };
-  const e = lanes[t.lane];
-  return e !== undefined && isSubtype(e, d);
-}
+/** The most functions that a call through a field of a list of records tests
+ *  (`withFunctions()`): the code holds the body of each one at each call. */
+const MAX_FIELD_FUNCTIONS = 16;
 
-/** A value of the IR type `t` (no tuple mark when `!marked`) is a list of
- *  the declared list type `d` (`list`, `list<real | string>`; CE-1921) by
- *  its lanes: a flat list of a lane that proves the element type, a record
- *  of no names (a `List` literal of mixed lanes, not a dictionary nor the
- *  arguments of a rest parameter) each of whose fields does, or a list of
- *  records. An element type `any` or `unknown` (`list`) admits every
- *  element; another one a scalar field only (`laneProves()`).
- *
- *  A `Tuple` of mixed lanes has the same IR type as such a `List`: a
- *  caller refuses it by its static type where it has one (`held()`). Held
- *  at `any`, it is admitted, where the interpreter gives `incompatible-type`:
- *  an error that the static type does not show, so the value is
- *  unspecified (AGENTS.md). */
-export function listProves(t: FieldType, marked: boolean, d: Type): boolean {
-  const x =
-    d === 'list'
-      ? 'any'
-      : typeof d === 'object' && d.kind === 'list' && d.dimensions === undefined
-        ? d.elements
-        : undefined;
-  if (x === undefined || marked) return false;
-  const admits = (f: FieldType, mark: number | undefined) =>
-    isUntyped(x) || laneProves(f, mark !== undefined, x);
-  if (isRecord(t))
-    return (
-      t.names === undefined &&
-      t.nominal === undefined &&
-      (t.head === undefined || t.head === 'List') &&
-      (t.fields ?? []).every((f, k) => admits(f, t.marks?.[k]))
-    );
-  if (t.shape.length !== 1) return false;
-  if (t.lane === 'record') return isUntyped(x);
-  return (
-    ['real', 'integer', 'boolean', 'string'].includes(t.lane) &&
-    admits({ ...t, shape: [] }, undefined)
-  );
-}
-
-/** `javascript`: the target holds records (JavaScript, not the interval
- *  or the `bigint` mode). Elsewhere a constructor declines and a `Tuple`
- *  or a `List` of several lanes is lowered as before (user decision Q3 of
- *  the plan of CE-1652). `vectors`: the target holds the records of a
- *  nominal tuple type of two to four real or integer numbers
- *  (`type P2 = tuple<x: real, y: real>`, a pixel) and no other (GLSL in
- *  the default mode, where such a record is a `vec2` to a `vec4`). */
+/** `records`: the target holds records (JavaScript, the `bigint` mode
+ *  included, not the interval mode). Elsewhere a constructor declines and a
+ *  `Tuple` or a `List` of several lanes is lowered as before (user
+ *  decision Q3 of the plan of CE-1652). `javascript`: the default mode of
+ *  JavaScript, which also holds an opaque field and a table of rows.
+ *  `vectors`: the target holds the records of a nominal tuple type of two
+ *  to four real or integer numbers (`type P2 = tuple<x: real, y: real>`, a
+ *  pixel) and no other (GLSL in the default mode, where such a record is a
+ *  `vec2` to a `vec4`). */
 export function recordLowering(
   cx: Lowering,
   javascript: boolean,
-  vectors = false
+  vectors = false,
+  records = javascript,
+  recordList?: (op: Expression, d: Type) => V | undefined
 ) {
   const { b, type, tuples } = cx;
   /** The values of the fields of each record made in this lowering: a
    *  read of a field of one is that value (a constant stays a constant). */
   const parts = new Map<V, V[]>();
+
+  // A positional list of flat numeric lists and a table of variable
+  // row lengths are both arrays of arrays in JavaScript (CE-3248).
+  // Neither a tuple mark nor an opaque field proves a numeric row.
+  const tableLane = (t: FieldType): 'real' | 'integer' | undefined => {
+    if (
+      !javascript ||
+      !isRecord(t) ||
+      t.names ||
+      t.nominal ||
+      t.opaque ||
+      (t.head !== undefined && t.head !== 'List') ||
+      !t.fields?.every(
+        (f, k) =>
+          f.shape.length === 1 &&
+          t.marks?.[k] === undefined &&
+          !f.opaque &&
+          (f.lane === 'integer' || f.lane === 'real')
+      )
+    )
+      return undefined;
+    return t.fields.some((f) => f.lane === 'real') ? 'real' : 'integer';
+  };
+
   /** The operand of a constructor at an `opaque` field (`FieldType`)
    *  while it is lowered: the one read of an opaque field that compiles is
    *  this expression, a copy of the field into the new record (`field()`). */
@@ -373,7 +354,10 @@ export function recordLowering(
       tuple &&
       elements.some(
         (v) =>
-          tuples.has(v) || type(v).lane === 'sum' || type(v).lane === 'held'
+          tuples.has(v) ||
+          type(v).variant ||
+          type(v).lane === 'sum' ||
+          type(v).lane === 'held'
       )
     )
       return false;
@@ -405,7 +389,7 @@ export function recordLowering(
     tuple: boolean,
     known = false
   ): V | undefined =>
-    !javascript || fitsList(elements, tuple)
+    !records || fitsList(elements, tuple)
       ? undefined
       : make(
           e,
@@ -414,6 +398,51 @@ export function recordLowering(
           [],
           known && cx.trackListed ? (tuple ? 'Tuple' : 'List') : undefined
         );
+
+  /** The records `elements` of a list literal, of which a field holds a
+   *  function (`IRType.engine`), not the same one in each: the field holds
+   *  the index of its function (`IRType.functions`), so that the records
+   *  are of one type. */
+  const withFunctions = (e: Expression, elements: V[]): V[] => {
+    const all = elements.map(type);
+    if (all.length < 2 || !all.every((t) => isRecord(t))) return elements;
+    const sets = new Map<number, number[]>();
+    all[0].fields!.forEach((_, k) => {
+      const ks = all.map((t) => t.fields![k]?.engine);
+      if (ks.some((x) => x === undefined)) return;
+      const set = [...new Set(ks as number[])].sort((x, y) => x - y);
+      if (set.length === 1) return;
+      if (set.length > MAX_FIELD_FUNCTIONS)
+        decline(
+          e,
+          `a list of records with more than ${MAX_FIELD_FUNCTIONS} different functions in one field`
+        );
+      sets.set(k, set);
+    });
+    if (sets.size === 0) return elements;
+    return elements.map((r) => {
+      const t = type(r);
+      const values = t.fields!.map((f, k) =>
+        sets.has(k)
+          ? b.constant(f.engine!, 'integer')
+          : copying(e, () => field(e, r, k))
+      );
+      const v = b.list(values, {
+        ...t,
+        fields: t.fields!.map((f, k) =>
+          sets.has(k)
+            ? { lane: 'integer', shape: [], functions: sets.get(k)! }
+            : f
+        ),
+      });
+      parts.set(v, values);
+      cx.listed.set(
+        v,
+        values.map((x) => listedOf(cx, x))
+      );
+      return v;
+    });
+  };
 
   /** Why a value of the nominal tuple type of the constructor `c` is not
    *  a vector on GLSL (`vectorRecord()` of `ir.ts`): it has two to four
@@ -447,12 +476,12 @@ export function recordLowering(
    *  `nothing`. */
   const construct = (e: Fn): V => {
     const c = recordConstructor(e)!;
-    if (!javascript && !vectors)
+    if (!records && !vectors)
       decline(
         e,
         `a value of the type \`${keyName(c.nominal)}\`, a record: records compile on javascript only`
       );
-    if (!javascript) {
+    if (!records) {
       const why = notVector(c);
       if (why !== undefined)
         decline(
@@ -478,11 +507,18 @@ export function recordLowering(
         fields.push(t);
         return b.op('nothing', [], t);
       }
+      // The object and destination declarations prove the element type.
+      const snapshot = recordList?.(op, d);
+      if (snapshot !== undefined) {
+        fields.push(undefined);
+        return snapshot;
+      }
       // A value of no stated type or of type `any` (a parameter that holds
       // the type of its argument, `held()` of `lower-functions.ts`): its
       // lane proves the field's type, in the function lowered for it.
-      const open = !isSubtype(op.type.type, d) && isUntyped(op.type.type);
-      if (!open && !isSubtype(op.type.type, d))
+      const proof = localProof(op.type.type, d);
+      const untyped = proof !== 'proven' && isUntyped(op.type.type);
+      if (!untyped && proof === 'incompatible')
         decline(
           op,
           `${what}: a value of type \`${engineTypeToString(op.type.type)}\`, which does not prove \`${engineTypeToString(d)}\``
@@ -490,7 +526,8 @@ export function recordLowering(
       // A list of a settled lane and no stated length (`list<real>`): the
       // field has the lane, and the length of the operand (`make()`); an
       // empty list is the empty list of the lane.
-      const list = open || opaque ? undefined : settledList(d, cx.wide);
+      const list =
+        proof !== 'proven' || opaque ? undefined : settledList(d, cx.wide);
       if (list !== undefined) {
         if (
           isFunction(op, 'List') &&
@@ -522,6 +559,16 @@ export function recordLowering(
       } finally {
         copied = outer;
       }
+      // A broadcast can leave the shape open. As for a local, keep
+      // every settled part of the static type when reading the shape.
+      if (!untyped && proof === 'open') {
+        const actual = loweredTypeOf(op.type.type, type(v), tuples.get(v));
+        if (actual === undefined || !isSubtype(actual, d))
+          decline(
+            op,
+            `${what}: the lowered value does not prove \`${engineTypeToString(d)}\``
+          );
+      }
       // The copy of a `mixed` opaque field (`field()`): the type of the
       // record it is read from, of the same field, proves it.
       if (opaque && type(v).opaque === 'mixed') {
@@ -532,7 +579,7 @@ export function recordLowering(
       // or its proven static type does (`IRType.proven`; CE-1923).
       const proven = type(v).proven;
       if (
-        open &&
+        untyped &&
         !laneProves(type(v), tuples.has(v), d) &&
         !listProves(type(v), tuples.has(v), d) &&
         !(proven !== undefined && isSubtype(proven, d))
@@ -567,7 +614,7 @@ export function recordLowering(
    *  and whose head is `Dictionary` (`IRType.head`). The keys of a
    *  dictionary are strings, so each one is known when the code is emitted.
    *  A read of a key (`d.k`, `d["k"]`) is the field of that name; a key
-   *  that the literal does not have declines. A tagged dictionary (a
+   *  absent from the literal can use the uniform lookup. A tagged dictionary (a
    *  string `__tag`, the form of a host's handler, CE-1904) with the keys
    *  `re` and `im` declines, as the result convention would read it as a
    *  complex number, and its empty `List()` is the empty list of reals.
@@ -576,9 +623,10 @@ export function recordLowering(
    *  a declared record type does at a field of a union type (`payload()`). */
   const dictionary = (
     e: Expression & DictionaryInterface,
-    copies?: (key: string) => boolean
+    copies?: (key: string) => boolean,
+    callback?: (literal: Fn) => V | undefined
   ): V => {
-    if (!javascript)
+    if (!records)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tagged = isString(e.get('__tag'));
     if (tagged && e.hasKey('re') && e.hasKey('im'))
@@ -587,6 +635,12 @@ export function recordLowering(
         'a tagged result with fields re and im, reserved for complex results'
       );
     const values = e.values.map((x, k) => {
+      if (callback && isFunction(x, 'Function')) {
+        const v = callback(x);
+        if (v !== undefined) return v;
+      }
+      const f = cx.fieldFunction(x);
+      if (f !== undefined) return f;
       // A key of the value `Nothing`: the interpreter keeps it, and the
       // field is of the lane `nothing`, as a field of a named tuple.
       if (isSymbol(x, 'Nothing'))
@@ -624,7 +678,7 @@ export function recordLowering(
     names: readonly string[],
     values: V[]
   ): V => {
-    if (!javascript)
+    if (!records)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tag = names.indexOf('__tag');
     if (
@@ -691,9 +745,31 @@ export function recordLowering(
         typeof pt === 'object' && pt.kind === 'record'
           ? pt.elements[n]
           : undefined;
-      return (
+      const field = t.fields![k];
+      const marked = t.marks?.[k] !== undefined;
+      if (
         (have !== undefined && isSubtype(have, want)) ||
-        laneProves(t.fields![k], t.marks?.[k] !== undefined, want)
+        laneProves(field, marked, want)
+      )
+        return true;
+      if (
+        !javascript ||
+        marked ||
+        have === undefined ||
+        !isSubtype(have, 'list')
+      )
+        return false;
+      if (listProves(field, false, want)) return true;
+      const lane = tableLane(field);
+      return (
+        lane !== undefined &&
+        typeof want === 'object' &&
+        want.kind === 'list' &&
+        want.dimensions === undefined &&
+        typeof want.elements === 'object' &&
+        want.elements.kind === 'list' &&
+        want.elements.dimensions === undefined &&
+        isSubtype(lane, want.elements.elements)
       );
     };
     if (
@@ -742,7 +818,7 @@ export function recordLowering(
     def: TupleType
   ): V => {
     const what = `a value of the type \`${keyName(d.nominal)}\``;
-    if (!javascript)
+    if (!records)
       decline(e, `${what}, a record: records compile on javascript only`);
     if (sumVariantInfo(e.engine, d.type) !== undefined)
       decline(e, `${what}, a variant of a sum`);
@@ -812,7 +888,11 @@ export function recordLowering(
    *  (`T({a -> s.a})`): a copy of that field, as an argument of the
    *  constructor function is (`construct()`); its static type proves the
    *  key's type in `declared()`. */
-  const payload = (e: Fn, d: DeclaredRecord): V => {
+  const payload = (
+    e: Fn,
+    d: DeclaredRecord,
+    callback: (literal: Fn) => V | undefined
+  ): V => {
     const x = e.ops[0];
     if (!isDictionary(x))
       decline(
@@ -825,7 +905,7 @@ export function recordLowering(
       const want = def.elements[key];
       return typeof want === 'object' && want.kind === 'union';
     };
-    return declared(e, x, dictionary(x, copies), d);
+    return declared(e, x, dictionary(x, copies, callback), d);
   };
 
   /** The field `k` (from 0) of the record `r`: the value it was made of,
@@ -848,6 +928,11 @@ export function recordLowering(
       decline(
         e,
         `a read of the field \`${t.names?.[k] ?? k + 1}\` of ${t.nominal === undefined ? 'a record' : `\`${keyName(t.nominal)}\``}, of a union type, other than to copy it into a record (its value can be of several types)`
+      );
+    if ((g.engine !== undefined || g.functions !== undefined) && e !== copied)
+      decline(
+        e,
+        `a read of the field \`${t.names?.[k] ?? k + 1}\`, a function, other than as the head of a call`
       );
     const known = parts.get(r)?.[k];
     if (known !== undefined) return known;
@@ -904,12 +989,34 @@ export function recordLowering(
     // position.
     if (t.head === 'Dictionary') {
       const key = b.constants.get(i);
-      if (typeof key !== 'string')
-        decline(
-          e,
-          '`At` of a dictionary at an index that is not a constant key'
-        );
-      return named(e, r, key);
+      if (typeof key === 'string' && t.names?.includes(key))
+        return named(e, r, key);
+      if (type(i).lane === 'string' && !type(i).shape.length) {
+        const lane = dictionaryLane(t);
+        if (lane) return b.op('lookup.' + lane, [r, i], scalarType(lane));
+        if (javascript) {
+          const result = lookupVariant(
+            t,
+            t.fields?.length === 0
+              ? variantType(e.engine, e.type.type)
+              : undefined
+          );
+          if (result) {
+            const v = b.op('lookup.variant', [r, i], result);
+            // Only a successful guard on these same two values discharges
+            // the miss. A write to the dictionary gives it a new value.
+            if (
+              !cx.frames.some(
+                ({ presentEntry: p }) => p?.dictionary === r && p.key === i
+              )
+            )
+              return v;
+            const { mayMiss: _, ...present } = result;
+            return b.op('sum.rest', [v], present);
+          }
+        }
+      }
+      decline(e, '`At` of a dictionary at an index that is not a constant key');
     }
     const k = elementIndex(t.fields!.length, cx.constant(i));
     if (k === undefined)
@@ -924,6 +1031,7 @@ export function recordLowering(
    *  type or of a dictionary. */
   const named = (e: Expression, r: V, name: string | undefined): V => {
     const t = type(r);
+    if (t.variant) return readVariantField(cx, e, r, name);
     if (!isRecord(t))
       decline(
         e,
@@ -958,6 +1066,7 @@ export function recordLowering(
   return {
     construct,
     copying,
+    withFunctions,
     literal,
     dictionary,
     dictionaryOf,
@@ -967,6 +1076,8 @@ export function recordLowering(
     named,
     make,
     field,
-    listProves,
+    listRecord: (e: Expression, values: V[]) =>
+      make(e, values, undefined, [], 'List'),
+    tableLane,
   };
 }

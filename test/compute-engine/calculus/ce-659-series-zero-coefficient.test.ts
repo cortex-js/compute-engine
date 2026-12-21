@@ -91,6 +91,53 @@ describe('CE-659: a coefficient that reads a symbol value is not tested', () => 
 });
 
 describe('CE-659: a constant whose value calls host code is not tested', () => {
+  test.each(['Series', 'D', 'Integrate', 'Limit'])(
+    '%s does not request a hidden constant after a precision change',
+    (op) => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('k', {
+        isConstant: true,
+        type: 'number',
+        value: (engine) => {
+          calls++;
+          return engine.number(5);
+        },
+      });
+      const formula = ce.box([
+        op,
+        ['Multiply', ['Sin', 'k'], 'x'],
+        'x',
+        ...(op === 'Limit' ? [1] : []),
+      ]);
+      ce.precision += 1;
+      const before = calls;
+      const value = formula.evaluate();
+      expect(value.has('k')).toBe(true);
+      expect(value.operator).not.toBe(op);
+      expect(calls).toBe(before);
+    }
+  );
+
+  test('D does not request a hidden constant through an alias after a precision change', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('k', {
+      isConstant: true,
+      type: 'number',
+      value: (engine) => {
+        calls++;
+        return engine.number(5);
+      },
+    });
+    ce.declare('a', { type: 'number', value: ce.box('k', { form: 'raw' }) });
+    const formula = ce.box(['D', ['Multiply', ['Sin', 'a'], 'x'], 'x']);
+    ce.precision += 1;
+    const before = calls;
+    formula.evaluate();
+    expect(calls).toBe(before);
+  });
+
   test('a host constant with a host call value does not run it', () => {
     const ce = new ComputeEngine();
     let calls = 0;

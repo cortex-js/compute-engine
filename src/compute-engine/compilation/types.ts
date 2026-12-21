@@ -36,7 +36,15 @@ import type { Expression } from '../types-expression.js';
  *   compiled code returns a `bigint` for every finite integer value, a
  *   `boolean` for a boolean value, and a `number` (`NaN` or `Infinity`)
  *   when a sub-expression had no finite value; that `number` has no defined
- *   relation to the value of `evaluate()`. The rules are in
+ *   relation to the value of `evaluate()`. A quotient or a power whose
+ *   value the code needs as an integer and that is not one (`n/2` at an odd
+ *   `n`, `2^m` at `m < 0`) throws a `RangeError` at run time; a quotient
+ *   under `Floor`, `Ceil`, `Round` or `Truncate`, or in a comparison, is
+ *   computed exactly and does not throw. A name, a parameter or a result
+ *   of no declared type is an integer (an integer input, reported as
+ *   `integer` in `freeSymbolTypes`); a declared `real` or `number` declines.
+ *   The absent value of a number (`If` with no else at a false condition)
+ *   is the `number` `NaN`. The rules are in
  *   `docs/COMPILATION-MODEL.md`, "Compile modes", and in
  *   `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`.
  *
@@ -281,7 +289,12 @@ export interface CompilationOptions {
    * with `diagnostic.code === 'bigint-lane'`. The inputs are `bigint` values
    * or safe-integer numbers; the result is a `bigint`, a `boolean`, or a
    * `number` (`NaN`, `Infinity`) that has no defined relation to the value
-   * of `evaluate()`. `broadcast()` and `broadcastAsync()` refuse the mode.
+   * of `evaluate()`. A quotient or a power whose value the code needs as an
+   * integer and that is not one (`n/2` at an odd `n`) throws a `RangeError`
+   * at run time; `Floor(n/2)`, `n < 7/2` and `n/m < 3` do not throw. A
+   * name, a parameter or a function result of no declared type is an
+   * integer.
+   * `broadcast()` and `broadcastAsync()` refuse the mode.
    * See `docs/COMPILATION-MODEL.md`, "Compile modes".
    *
    * The result reports the discipline the returned code was compiled under
@@ -419,6 +432,18 @@ export interface CompilationOptions {
    * the structural code gives `25`.
    */
   constantFold?: boolean;
+
+  /**
+   * Hint for JavaScript `broadcast()` and `broadcastAsync()`. These
+   * numeric inputs are normally fixed across a batch. Each synchronous
+   * batch or async chunk (including on a worker) checks the layout and
+   * refreshes reusable calculations. A column or index in their place
+   * takes the ordinary path. Use `[]` for index-only reduction tables.
+   * Names outside the compiled parameters, including names read only
+   * through `vars`, are ignored. No effect on scalar calls, stored code,
+   * or other targets.
+   */
+  frameInputs?: readonly string[];
 
   /**
    * Where the values of a free symbol live on a SHADER target, per symbol
@@ -872,6 +897,9 @@ export type StoredEntryPlan = {
    * which only the `run()` of the compilation result gives it: a runtime
    * refuses to load a plan that has the flag. */
   arrays?: true;
+  /** A declared sum crosses the JavaScript boundary. Its representation
+   *  is already final, even for a variant with fields named re and im. */
+  variants?: 'input' | 'result';
   /** The symbols declared `boolean` (`vars` plans only). `broadcast()`
    * reads an empty array for one as an empty column. */
   booleans?: (string | number)[];

@@ -380,9 +380,8 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
       [4, 5],
     ],
   ])('%s', (_, program, values) => {
-    // (Both decline first at the local `function` statement.)
     expect(declined(program)).toMatch(
-      /a function definition that is not the binding of its calls|calls (addK|bump), which reads or writes k/
+      /a function that reads (addK|bump), a name of the compiled code/
     );
     const a = engine(`let frame = ${program}`);
     const r = compile(a.ce.expr('frame').evaluate(), { to: 'javascript' });

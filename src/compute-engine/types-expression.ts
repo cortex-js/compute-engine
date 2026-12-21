@@ -235,6 +235,8 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
 
   /** See `types-definitions.ts`. @internal */
   _widenedDictionaryContract?: boolean;
+  /** See `types-definitions.ts`. @internal */
+  _dictionaryInitializer?: Expression;
 
   /** See `types-definitions.ts`. @internal */
   _requiresInitialization?: boolean;
@@ -395,9 +397,14 @@ type OperandFactsMirror = {
 type OperandStructureMirror =
   /** `local`: the symbol is a block-local binding a `Block` hoisted for a
    * `let` or a block-introducing assignment, still waiting for the statement
-   * that gives it a value. Present only when true. `assignedParameter`: the
+   * that gives it a value. Present only when true. `settledLocal`: that
+   * statement has fixed the type of the local, so no use infers it. Present
+   * beside `local` or alone for an iteration variable of unknown element
+   * type. `assignedParameter`: the
    * symbol is a parameter of a function literal, with no type annotation,
    * that the body of the literal assigns. Present only when true.
+   * `parameter`: the symbol is a parameter of a function literal. Present
+   * only when true.
    * `restParameter`: the symbol is a rest parameter (`...rest`) of a
    * function literal, a finite `List`. Present only when true. `free`: the symbol is free (no
    * value, not a constant, not a wildcard, not a function-literal
@@ -412,7 +419,9 @@ type OperandStructureMirror =
       system?: boolean;
       inferred?: boolean;
       local?: boolean;
+      settledLocal?: true;
       assignedParameter?: true;
+      parameter?: true;
       restParameter?: true;
       free?: true;
       captured?: true;
@@ -506,6 +515,23 @@ type ParameterDocumentation =
         >
       >;
     };
+
+/** Mirror of `EvaluateHandlerOptions` (types-definitions.ts), which
+ * documents the fields. */
+type EvaluateHandlerOptionsMirror = Partial<EvaluateOptions> & {
+  engine: ComputeEngine;
+  expression?: Expression;
+  precision?: number;
+  effects: EffectHandlers;
+  readonly inherited?: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptionsMirror
+  ) => Expression | undefined;
+  readonly inheritedAsync?: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptionsMirror
+  ) => Promise<Expression | undefined>;
+};
 
 /** Mirror of the exported `BoxedOperatorDefinition` (types-definitions.ts).
  * A field is declared in four places that must change together: the input
@@ -659,27 +685,16 @@ interface BoxedOperatorDefinition
     ops: ReadonlyArray<Expression>,
     options: { engine: ComputeEngine; scope: Scope | undefined }
   ) => Expression | null;
-  /** The options are `EvaluateHandlerOptions` — spelled out here because that
-   * alias lives in `types-definitions.ts`, which imports this file, and
-   * because the engine member is narrowed to `ComputeEngine`. Keep
-   * the two in sync; `EvaluateHandlerOptions` documents the fields. */
+  /** The options are `EvaluateHandlerOptions`, mirrored by
+   * `EvaluateHandlerOptionsMirror` because that alias lives in
+   * `types-definitions.ts`, which imports this file. Keep the two in sync. */
   evaluate?: (
     ops: ReadonlyArray<Expression>,
-    options: Partial<EvaluateOptions> & {
-      engine: ComputeEngine;
-      expression?: Expression;
-      precision?: number;
-      effects: EffectHandlers;
-    }
+    options: EvaluateHandlerOptionsMirror
   ) => Expression | undefined;
   evaluateAsync?: (
     ops: ReadonlyArray<Expression>,
-    options: Partial<EvaluateOptions> & {
-      engine: ComputeEngine;
-      expression?: Expression;
-      precision?: number;
-      effects: EffectHandlers;
-    }
+    options: EvaluateHandlerOptionsMirror
   ) => Promise<Expression | undefined>;
   /** See `OperatorDefinition.evaluateMod` (types-definitions.ts). */
   evaluateMod?: EvaluateModHandler;
@@ -765,7 +780,14 @@ export type OperatorCompileContext = {
    * `"interval-javascript"`. */
   readonly language: string;
   /** The operand type including facts established by this compilation's local
-   * bindings. The expression's type remains the target-independent contract. */
+   * bindings. For a parameter declared with a union type, such as
+   * `real | list<real>`, it is the type that the argument of the call proves:
+   * `real`, `integer` or `list<number>`. An operand that reads the parameter
+   * gets its type from that one. For a call of a function with no stated
+   * result type, whose
+   * body a `compile` handler rewrites, it is the type of the expression
+   * that the handler gives for the value of the body. The expression's type
+   * remains the target-independent contract. */
   readonly typeOf?: (expr: Expression) => Type;
   /** Set on the handler of a definition made with
    * `ce.declare(name, { compile }, { extend: true })`: the `compile` handler
@@ -1759,7 +1781,9 @@ export interface Expression {
   /**
    * The free variables of the expression: symbols that are not constants,
    * not operators, not bound to a value, and not locally scoped (e.g.,
-   * summation/product index variables are excluded).
+   * summation/product index variables are excluded). In a quotation,
+   * only active escape arguments contribute reads. Use `symbols` to inspect
+   * the entire tree.
    *
    * This is an alias for {@link unknowns}.
    */
@@ -2130,7 +2154,10 @@ export interface Expression {
    * indicated.
    *
    * The occurrences replaced are exactly those that `freeVariables` reports
-   * as free, except the target of an `Assign` (see below). A name bound by
+   * as free, with two exceptions. An assignment target is protected (see
+   * below). Explicit substitution also edits names inside quoted syntax,
+   * where only active escape arguments contribute to free variables.
+   * A name bound by
    * a binder is not replaced where the binder binds it: the index of a
    * `Sum`, `Product` or `Comprehension`, the parameter of a `Function`
    * literal, the variable of a definite `Integrate`, a local of
@@ -3130,6 +3157,10 @@ export interface Expression {
    * ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
    * makes a complete decision procedure impossible).
    *
+   * Two expressions that differ only at isolated points where one of them is
+   * not defined or has a pole are identical: `(x²−1)/(x−1)` and `x+1`, or
+   * `x/(x+1) + 1/(x+1)` and `1`.
+   *
    * When each free variable is known to be non-negative, by an assumption
    * (`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the
    * identity is on that domain: two expressions that differ at a sample
@@ -3612,11 +3643,42 @@ export interface FunctionInterface {
   /**
    * Internal. Is this node written-out DATA: a canonical `List` or `Tuple`
    * bound to the standard library whose every element is a number literal,
-   * a failed cell, or such a `List` or `Tuple` in turn? A failed cell is an
-   * `Error` node with no symbol in it, and is data too. Such a node holds no
-   * symbol and evaluates to itself. The answer is computed once per node.
+   * a string literal, a failed cell, or such a `List` or `Tuple` in turn? A
+   * failed cell is an `Error` node with no symbol in it, and is data too.
+   * Such a node holds no symbol and evaluates to itself. The answer is
+   * computed once per node.
    */
   _isLiteralData(): boolean;
+  /**
+   * Internal. Does this node evaluate to itself, with no effect: written-out
+   * data (`_isLiteralData()`), such data with the constants `True` and
+   * `False` or dictionaries of such data among its elements, or a tagged
+   * value of a nominal type whose operands are such values
+   * (`node(1, leaf(), leaf())`)? Such a node holds no symbol other than
+   * `True` and `False`, but it can hold user names as heads. With `options`,
+   * the answer is for an evaluation with these options: under a numeric
+   * approximation, a list that holds an exact number that is not a machine
+   * number is not its own value.
+   */
+  _isValueData(options?: Partial<EvaluateOptions>): boolean;
+  /**
+   * Internal. For a node that is its own value (`_isValueData()`) and not
+   * written-out data: the nodes below it that hold a name, one for each
+   * distinct name. These are the constants `True` and `False`, and one tagged
+   * value for each tag constructor (same head, same definition), at any
+   * depth. A walk that collects the names an expression reads visits these
+   * nodes in place of the operands. `undefined` when the node is not such
+   * data, or when it holds a dictionary: walk the operands then. Computed
+   * once per node, with `_isValueData()`.
+   */
+  _valueDataReads(): ReadonlyArray<Expression> | undefined;
+  /**
+   * Internal. For a new `List` whose first operands are the operands of the
+   * `List` `prefix`, in the same order: take the answers of `isValid` and of
+   * `_isValueData()` that `prefix` has already computed, and read only the
+   * other operands. Does nothing in any other case.
+   */
+  _continueAnswersOf(prefix: Expression): void;
   readonly op1: Expression;
   readonly op2: Expression;
   readonly op3: Expression;
@@ -3998,6 +4060,10 @@ export interface ArrayInterface {
    * holds the value after the call, else the error (`out-of-range`,
    * `incompatible-type`, or the value when it is an error). @internal */
   _store(index: number, value: Expression): Expression | undefined;
+
+  /** The error that `_store()` gives for the same operands, or `undefined`
+   * when it stores the value. Nothing is written. @internal */
+  _storeRefusal(index: number, value: Expression): Expression | undefined;
 }
 
 /** Interface for dictionary-like structures.
@@ -4017,6 +4083,17 @@ export interface DictionaryInterface {
   get keys(): string[];
   get entries(): [string, Expression][];
   get values(): Expression[];
+  /**
+   * @internal
+   *
+   * Is this dictionary its own value, as a list of data is
+   * (`FunctionInterface._isValueData()`)? `0` no, `1` under `evaluate()`,
+   * `2` under a numeric approximation too. It is when each value is a
+   * number, a string, the constant `True` or `False`, a list, a tuple or a
+   * tagged value that is such data, or such a dictionary. The answer is
+   * computed once per node.
+   */
+  _valueDataLevel(): 0 | 1 | 2;
 }
 
 /**

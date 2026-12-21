@@ -1390,7 +1390,11 @@ same call. The option `pipes` (`false` by default) also writes a chain of
 three or more nested calls as a pipeline, as `epsil fix --pipes` does; the
 guard then reads each stage that has one `_` as the call it stands for. It
 needs `ce`, whose library tells which functions read their operand as
-written; without `ce`, no pipeline is written. The option `loops` (`false` by
+written. With `ce`, the same option also shortens selection expressions.
+For instance, `filter(1..10, isPrime)` becomes `(1..10)[isPrime]`.
+The guard checks the new parse against the intended bracket expression
+and checks for static errors. `epsilIdioms()` offers these changes when
+given `ce`. The option `loops` (`false` by
 default) also writes a loop that builds a list or counts as a comprehension or
 the length of a comprehension, as `epsil fix --loops` does. The two forms parse to different
 MathJSON, so the rule checks conditions instead (the body and the collection
@@ -1649,6 +1653,10 @@ Destructuring assignment puts the pattern in the target position:
 ```json
 ["Assign", ["Tuple", "a", "b"], ["Tuple", "b", "a"]]
 ```
+
+An element or a field in the pattern is an `At` or a `Field`:
+`(a[1], p.x) := t` is
+`["Assign", ["Tuple", ["At", "a", 1], ["Field", "p", "'x'"]], "t"]`.
 
 ### Type annotations
 

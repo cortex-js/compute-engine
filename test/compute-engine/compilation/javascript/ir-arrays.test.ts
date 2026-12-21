@@ -6,14 +6,16 @@
  * compared with the interpreter's where both have one.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine';
-import type { ArrayInterface } from '../../../../src/compute-engine/types-expression';
-import { isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards';
-import { implicitCompile } from '../../../../src/compute-engine/implicit-compile';
-import { executeEpsil } from '../../../../src/epsil';
-import { createJavaScriptRuntime } from '../../../../src/runtime';
+import { readFileSync } from 'node:fs';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine.js';
+import type { ArrayInterface } from '../../../../src/compute-engine/types-expression.js';
+import { isFunction, isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import { peekNextSerial } from '../../../../src/compute-engine/boxed-expression/boxed-object.js';
+import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { createJavaScriptRuntime } from '../../../../src/runtime.js';
 
 type Run = (...args: unknown[]) => unknown;
 type Arr = Expression & ArrayInterface;
@@ -455,7 +457,11 @@ let g = (x: array<Byte>, i: integer) => x[i]`);
       3,
       [
         'At',
-        ['At', ['ArrayFrom', ['List', ['Random'], 5], "'real'"], ['Range', 1, 2]],
+        [
+          'At',
+          ['ArrayFrom', ['List', ['Random'], 5], "'real'"],
+          ['Range', 1, 2],
+        ],
         'i',
       ],
     ]);
@@ -485,6 +491,268 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     expect(asked[0]).toEqual([3, 1]);
     ce.arrayAllocation = () => false;
     expect(() => compiled(ce, 'f').run(3)).toThrow(/array-allocation-refused/);
+  });
+
+  // CE-3228: the source is a value, so the construction fills the storage
+  // and makes no list of the cells, which took about 0.3 ms for 1,000 cells.
+  test('ArrayFrom of a Repeat fills the storage with no list of the cells', () => {
+    const ce = new ComputeEngine();
+    const program = executeEpsil(
+      ce,
+      'function mk(n: integer) -> integer { let a = arrayFrom(repeat(0, n), "integer<0..32767>"); a[1] = 5; a[1] }'
+    );
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    const run = compile(ce.box(['mk', 'n']), {
+      to: 'javascript',
+      fallback: false,
+    }).run as (vars: { n: number }) => unknown;
+    const fn = jest.spyOn(ce, '_fn');
+    expect(run({ n: 1000 })).toBe(5);
+    const listed = fn.mock.calls.filter(
+      ([name, ops]) => name === 'List' && ops.length > 1
+    );
+    fn.mockRestore();
+    expect(listed).toEqual([]);
+    expect(interpreted(ce, 'mk', 1000)).toBe(5);
+  });
+
+  describe('private real cell recurrences', () => {
+    function scan(seed: string, body: string, range = '2..n') {
+      const { ce } = engine(`let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[${seed}] = 3
+        for k in ${range} { ${body} }
+        listFrom(a)
+      }`);
+      return { ce, ...compiled(ce, 'f') };
+    }
+
+    test('forward and backward scans keep the stored cells across chunks', () => {
+      const forward = scan('1', 'a[k] = a[k - 1] + 2');
+      const reverse = scan('n', 'a[k] = a[k + 1] + 2', 'Range(n - 1, 1, -1)');
+      for (const { result, run } of [forward, reverse]) {
+        expect(result.code).toContain('_prev_boxed');
+        expect(result.code).toMatch(/return v\d+\._cells;/);
+        const first = run(3) as number[];
+        expect(Array.isArray(first)).toBe(true);
+        first[1] = 91;
+        expect((run(3) as number[])[1]).toBe(5);
+        expect(first[1]).toBe(91);
+      }
+      for (const n of [1, 2, 2051]) {
+        const expected = Array.from({ length: n }, (_, k) => 3 + 2 * k);
+        expect(forward.run(n)).toEqual(expected);
+        expect(reverse.run(n)).toEqual(expected.reverse());
+      }
+      expect(() =>
+        forward.ce.withStepBudget({ steps: 1 }, () => forward.run(4097))
+      ).toThrow(/step/i);
+    });
+
+    test.each([
+      ['1', '2..n', 'k - 1', [3, 5, 7], [10, 20, 22]],
+      ['n', 'Range(n - 1, 1, -1)', 'k + 1', [7, 5, 3], [22, 20, 30]],
+    ] as const)('a late hook can change the preceding cell in %s / %s', (
+      seed, range, previous, plain, hooked
+    ) => {
+      const { ce } = engine('');
+      let saved: Arr | undefined;
+      ce.declare('touchCell', {
+        signature: '(integer) -> nothing',
+        evaluate: ([k]) => {
+          saved?._store(k.re, ce.number(10 * k.re));
+          return ce.symbol('Nothing');
+        },
+      });
+      executeEpsil(ce, `let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[${seed}] = 3
+        for k in ${range} { touchCell(${previous}); a[k] = a[${previous}] + 2 }
+        listFrom(a)
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_prev_boxed');
+      expect(run(3)).toEqual(plain);
+      ce.arrayCreated = (a) => void (saved = a);
+      const snapshot = run(3);
+      expect(Array.isArray(snapshot)).toBe(true);
+      saved!._store(1, ce.number(91));
+      expect(snapshot).toEqual(hooked);
+      ce.arrayCreated = undefined;
+      expect(run(3)).toEqual(plain);
+    });
+
+    function repeated(seed: string, size = 'n') {
+      const { ce } = engine(`function step(m: integer, x: real) -> real {
+        let a = arrayFrom(repeat(0.0, m), "real")
+        a[1] = ${seed}
+        for k in 2..m { a[k] = a[k - 1] + 1 }
+        a[m]
+      }
+      let f = (n: integer) => do {
+        let sum = 0.0
+        for j in 1..n { sum = sum + step(${size}, j) }
+        sum
+      }`);
+      return { ce, ...compiled(ce, 'f') };
+    }
+
+    test('scratch for repeated scans respects length and late hooks', () => {
+      const { ce, result, run } = repeated('x');
+      expect(result.code).toContain('_scratch');
+      const serial = peekNextSerial(ce);
+      expect(run(3)).toBe(12);
+      expect(peekNextSerial(ce)).toBe(serial + 3);
+      expect(run(1)).toBe(1);
+      const made: Arr[] = [];
+      ce.arrayCreated = (a) => void made.push(a);
+      expect(run(3)).toBe(12);
+      expect(made.map((a) => a._read(3).re)).toEqual([3, 4, 5]);
+      ce.arrayCreated = undefined;
+      expect(run(3)).toBe(12);
+      const growing = repeated('x', 'j');
+      expect(growing.result.code).toContain('_scratch');
+      expect(growing.run(3)).toBe(9);
+      ce.arrayAllocation = () => false;
+      expect(() => run(3)).toThrow(/array-allocation-refused/);
+      ce.arrayAllocation = undefined;
+      expect(run(3)).toBe(12);
+    });
+
+    test('a reentrant call has its own scratch', () => {
+      const { ce } = engine('');
+      let enter: (() => void) | undefined;
+      ce.declare('visit', {
+        signature: '(integer) -> nothing',
+        evaluate: () => {
+          enter?.();
+          return ce.symbol('Nothing');
+        },
+      });
+      executeEpsil(ce, `function step(m: integer, x: real) -> real {
+        let a = arrayFrom(repeat(0.0, m), "real")
+        a[1] = x
+        for k in 2..m { a[k] = a[k - 1] + 1 }
+        visit(m)
+        a[m]
+      }
+      let f = (n: integer, offset: real) => do {
+        let sum = 0.0
+        for j in 1..n { sum = sum + step(n, offset + j) }
+        sum
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_scratch');
+      let nested: unknown;
+      enter = () => {
+        enter = undefined;
+        nested = run(3, 10);
+      };
+      expect(run(3, 0)).toBe(12);
+      expect(nested).toBe(42);
+    });
+
+    test('scratch must not supply an unwritten cell to the seed', () => {
+      const { result, run } = repeated('a[m] + x');
+      expect(result.code).toContain('_prev_boxed');
+      expect(result.code).not.toContain('_scratch');
+      expect(run(3)).toBe(12);
+    });
+
+    test('a seed that reads an unwritten cell needs the zero fill', () => {
+      const { ce } = engine(`let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[1] = a[n] + 3
+        for k in 2..n { a[k] = a[k - 1] + 2 }
+        listFrom(a)
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_prev_boxed');
+      expect(result.code).not.toMatch(/return v\d+\._cells;/);
+      expect(run(3)).toEqual([3, 5, 7]);
+    });
+
+    test.each([
+      ['2', 'a[k] = a[k - 1] + 2', [0, 2, 4]],
+      ['1', 'a[k - 1] = 7; a[k] = a[k - 1] + 2', [7, 7, 9]],
+      ['1', 'a[k] = a[k - 2] + 2', [3, NaN, 5]],
+    ] as const)('keeps the reads for seed %s and body %s', (seed, body, expected) => {
+      const { result, run } = scan(seed, body);
+      expect(result.code).not.toContain('_prev_boxed');
+      expect(result.code).not.toMatch(/return v\d+\._cells;/);
+      expect(run(3)).toEqual(expected);
+    });
+  });
+
+  test('private real zero fills have fresh storage and honor late hooks', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      let a = arrayFrom(repeat(0.0, n), "real")
+      a[1] = a[1] + 1
+      listFrom(a)
+    }`);
+    const run = compiled(ce, 'f').run;
+    const serial = peekNextSerial(ce);
+    const make = jest.spyOn(ce, '_array');
+    try {
+      const first = run(3) as number[];
+      first[1] = 9;
+      expect(run(3)).toEqual([1, 0, 0]);
+      expect(first).toEqual([1, 9, 0]);
+      expect(make).not.toHaveBeenCalled();
+      expect(peekNextSerial(ce)).toBe(serial + 2);
+      ce.arrayCreated = (a) => void a._store(1, ce.number(7));
+      expect(run(2)).toEqual([8, 0]);
+      expect(make).toHaveBeenCalledTimes(1);
+      ce.arrayCreated = undefined;
+      ce.arrayAllocation = () => false;
+      expect(() => run(2)).toThrow(/array-allocation-refused/);
+      ce.arrayAllocation = undefined;
+      expect(run(1)).toEqual([1]);
+    } finally {
+      make.mockRestore();
+    }
+  });
+
+  test('real zero fills respect budgets, empty lengths and allocation limits', () => {
+    const { ce } = engine(
+      `let f = (n: integer) => length(arrayFrom(repeat(0.0, n), "real"))`
+    );
+    const run = compiled(ce, 'f').run;
+    expect([run(0), run(-1), run(4)]).toEqual([0, 0, 4]);
+    expect(() => run(2 ** 28 + 1)).toThrow(/array-allocation-refused/);
+    ce._deadlineFrame = {
+      at: Infinity,
+      spans: [],
+      allocation: { left: 1000, limit: 1000 },
+    };
+    try {
+      expect(run(600)).toBe(600);
+      expect(() => run(600)).toThrow(/allocation limit/i);
+    } finally {
+      ce._deadlineFrame = undefined;
+    }
+  });
+
+  test('a real zero fill passed to a host remains an engine array', () => {
+    const { ce, drawn } = engine(`let show = (n: integer) => do {
+      let a = arrayFrom(repeat(0.0, n), "real")
+      a[1] = 7
+      draw(a)
+    }`);
+    compiled(ce, 'show').run(3);
+    expect(isMutableArray(drawn[0])).toBe(true);
+    expect((drawn[0] as Arr)._read(1).re).toBe(7);
+  });
+
+  test('ArrayFrom of a Repeat of no cells, compiled', () => {
+    const { ce } = engine(
+      `let f = (n: integer) => length(arrayFrom(repeat(7, n), "Byte"))`
+    );
+    const run = compiled(ce, 'f').run;
+    expect([run(0), run(-2), run(3)]).toEqual([0, 0, 3]);
+    expect([0, -2, 3].map((n) => interpreted(ce, 'f', n))).toEqual([0, 0, 3]);
   });
 });
 
@@ -635,7 +903,10 @@ let paint = (i: integer, x: real, y: real) => do { b[i] = if x > y { "red" } els
 
   test('an assignment of a name that holds an array compiles (section 10.7)', () => {
     const { ce } = engine(source);
-    const result = compile(fn(ce, 'd11'), { to: 'javascript', fallback: false });
+    const result = compile(fn(ce, 'd11'), {
+      to: 'javascript',
+      fallback: false,
+    });
     expect(result.assigns).toEqual(['a']);
     expect((result.run as Run)(1, 2)).toBe(0);
     expect(array(ce, 'a')).toBe(array(ce, 'b'));
@@ -814,7 +1085,7 @@ describe('A LOCAL HELPER IN A CALLBACK', () => {
 let f = (n: integer) => do { let get = (k) => a[k]; let L = map(k => get(k), 1..n); a[1] = 9; L[1] }`;
     const { ce } = engine(source);
     expect(declined(ce, 'f')).toMatch(
-      /a function value that is not the program or the literal of a `Map`/
+      /a local function that reads `a`, a name of the program/
     );
     const ref = engine(source).ce;
     expect(interpreted(ref, 'f', 3)).toBe(1);
@@ -1069,18 +1340,635 @@ let k = (i: integer) => h(a, i)`);
     expect(declined(ce, 'k')).toMatch(/the bare type `array`/);
   });
 
-  // CE-2096: `"integer"` with no bound is an expression cell; the message
-  // names the cell types that compile, and a range makes machine cells.
-  test('an array of unbounded integer cells declines and names the remedy', () => {
-    const { ce } = engine(`let a = arrayFrom(repeat(0, 10), "integer")
-let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
-let f = (i: integer) => do { a[i] = a[i] + 1; a[i] }
-let g = (i: integer) => do { s[i] = -1; s[i] }`);
-    expect(declined(ce, 'f')).toMatch(
-      /`array<integer>`\).*an integer type with a range such as `integer<0\.\.255>`/
+  test('a captured integer array shares writes and swaps with its aliases', () => {
+    const { ce } = engine(`let a = arrayFrom([1, 2], "integer")
+let b = arrayFrom([3], "integer")
+let f = (v: integer) => do {
+  let alias = a
+  alias[1] += v
+  swap(a, b)
+  (alias[1], b[1..2][1])
+}`);
+    const { run } = compiled(ce, 'f');
+    expect(run(4294967296)).toEqual([3, 4294967297]);
+    expect(array(ce, 'b')._read(1).re).toBe(4294967297);
+  });
+
+  test('a captured table keeps exact cells until compiled code writes them', () => {
+    const { ce } = engine(`let a = arrayFrom([9007199254740993, 0], "integer")
+let f = (i: integer) => do { a[2] = a[i]; a[2] }`);
+    const source = array(ce, 'a');
+    const exact = { num: '9007199254740993' };
+    expect(source._read(1).json).toEqual(exact);
+    const { run } = compiled(ce, 'f');
+    expect(run(1)).toBe(2 ** 53);
+    expect(source._read(1).json).toEqual(exact);
+    expect(source._read(2).re).toBe(2 ** 53);
+    expect(source._read(2).json).not.toEqual(exact);
+  });
+
+  test('a nested lookup checks the current cell of each captured table', () => {
+    const { ce } = engine(`let a = arrayFrom([1, 2], "integer")
+let b = arrayFrom([11, 13], "integer")
+let c = arrayFrom([17, 19], "integer")
+lookup(i: integer) = b[a[i]]
+let f = (i: integer) => lookup(i) + 1`);
+    ce.declare('unresolved', 'integer');
+    array(ce, 'b')._store(2, ce.box('unresolved'));
+    const { result, run } = compiled(ce, 'f');
+    expect(result.arrays?.slice().sort()).toEqual(['a', 'b']);
+    expect(run(1)).toBe(12);
+    expect(() => run(2)).toThrow(/numeric integer cell/);
+    ce.box(['Assign', 'b', 'c']).evaluate();
+    expect(run(2)).toBe(20);
+    array(ce, 'c')._store(2, ce.box('unresolved'));
+    expect(() => run(2)).toThrow(/numeric integer cell/);
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'f'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'f'), { to }).success).toBe(false);
+  });
+
+  test('a host can rebind a captured integer table between reads', () => {
+    const { ce } = engine(`let a = arrayFrom([2], "integer")
+let b = arrayFrom([4], "integer")`);
+    ce.declare('replaceTable', {
+      signature: '(any) -> nothing',
+      evaluate: () => {
+        ce.box(['Assign', 'a', 'b']).evaluate();
+        return ce.symbol('Nothing');
+      },
+    });
+    executeEpsil(
+      ce,
+      `let f = (i: integer) => do {
+  let before = a[i]
+  replaceTable(i)
+  (before, a[i])
+}`
     );
+    expect(compiled(ce, 'f').run(1)).toEqual([2, 4]);
+  });
+
+  test('a bounded integer array uses machine cells', () => {
+    const { ce } = engine(`let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
+let g = (i: integer) => do { s[i] = -1; s[i] }`);
     expect(compiled(ce, 'g').run(2)).toBe(-1);
     expect(cells(ce, 's')).toEqual([0, -1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe('Local expression arrays', () => {
+  function application(program: string, name: string) {
+    const text = readFileSync(
+      `test/epsil/applications/${program}.epsil`,
+      'utf8'
+    );
+    const start = text.indexOf(`function ${name}(`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const { ce } = engine(text.slice(start, text.indexOf('\n}', start) + 2));
+    ce.jit = 'off';
+    return ce;
+  }
+
+  test('Bellman–Ford preserves unreachable vertices and detects a negative cycle', () => {
+    const text = readFileSync('test/epsil/applications/graph-algorithms.epsil', 'utf8');
+    const part = (start: string, end: string) =>
+      text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+    const { ce } = engine([
+      part('type Edge =', '/// An undirected'),
+      part('function lcg(', '/// Out-neighbours'),
+      part('type Relaxation =', '/// Floyd-Warshall'),
+      part('let W =', 'let wAdj'),
+      part('let NB =', '// NetworkX'),
+      part('let NBc =', 'let cyc'),
+    ].join('\n'));
+    ce.jit = 'off';
+    for (const name of ['W', 'NB', 'NBc']) {
+      const call = ce.function('bellmanFord', [ce.box(name).evaluate(), ce.One]);
+      const result = call.evaluate();
+      const expected =
+        name === 'NBc'
+          ? { _tag: 'negativeCycle', at: 12 }
+          : {
+              _tag: 'distances',
+              d: name === 'NB'
+                ? [0, 1, Infinity, 2, 9, Infinity, 0, 6, 8, 3, 2, 3]
+                : [0, 73, 23, 75, 66, 16, 43, 26, 112, 45, 39, 32, 5, 37,
+                   64, 58, 95, 54, 52, 101, 38, 33, 101, 15, 48, 38, 41,
+                   45, 47, 19, 53, 78, 45, 57, 54, Infinity, 27, 70, 67, 17],
+            };
+      if (!isFunction(result)) throw new Error(result.toString());
+      expect(result.operator).toBe(expected._tag);
+      if (expected.d)
+        expect([...result.op1.each()].map((x) => x.re)).toEqual(expected.d);
+      else expect(result.op1.re).toBe(expected.at);
+      for (const constantFold of [true, false]) {
+        const code = compile(call, { fallback: false, constantFold });
+        expect(code.freeSymbols ?? []).toEqual([]);
+        expect(code.run!({})).toEqual(expected);
+      }
+    }
+  }, 30000);
+
+  test('Floyd–Warshall keeps each row separate, including unreachable pairs', () => {
+    const text = readFileSync('test/epsil/applications/graph-algorithms.epsil', 'utf8');
+    const part = (start: string, end: string) =>
+      text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+    const { ce } = engine([
+      part('type Edge =', 'const karatePairs'),
+      part('function floydWarshall(', '// W:'),
+      part('let F =', 'let fw ='),
+    ].join('\n'));
+    ce.jit = 'off';
+    const call = ce.function('floydWarshall', [ce.expr('F').evaluate()]);
+    const expected = [...call.evaluate().each()].map((row) =>
+      [...row.each()].map((v) => v.re)
+    );
+    const finite = expected.flat().filter(Number.isFinite);
+    expect(finite).toHaveLength(198);
+    expect(finite.reduce((a, b) => a + b, 0)).toBe(2046);
+    expect(expected[0][14]).toBe(6);
+    for (const constantFold of [false, true]) {
+      const code = compile(call, { fallback: false, constantFold });
+      expect(code.freeSymbols ?? []).toEqual([]);
+      for (let i = 0; i < 2; i++) expect(code.run!({})).toEqual(expected);
+    }
+  });
+
+  const rows = 'let m = [arrayFrom(repeat(i, 2), "number") for i in 1..n]';
+
+  test('row aliases, nested writes and evaluated indexes share one allocation per row', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      ${rows}
+      let x = m[1]
+      let k = 0
+      m[do { k += 1; k }][do { k += 1; k }] += k
+      m[-1][1] = x[2] + k
+      x[1] = 10
+      map(row => listFrom(row), m)
+    }`);
+    ce.jit = 'off';
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    const expected = [...ce.expr(['f', 3]).evaluate().each()].map((row) =>
+      [...row.each()].map((v) => v.re)
+    );
+    expect(expected).toEqual([[10, 3], [2, 2], [5, 3]]);
+    expect(created).toHaveLength(3);
+    const { run } = compiled(ce, 'f');
+    for (let i = 0; i < 2; i++) expect(run(3)).toEqual(expected);
+    expect(created).toHaveLength(9);
+    expect(new Set(created).size).toBe(9);
+  });
+
+  test('assigned rows allocate in order before any use, even when unread', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      ${rows}
+      let other = arrayFrom([9], "number")
+      other[1]
+    }`);
+    ce.jit = 'off';
+    const log: number[] = [];
+    ce.arrayCreated = (a) => void log.push(a._read(1).re);
+    expect(interpreted(ce, 'f', 3)).toBe(9);
+    expect(log).toEqual([1, 2, 3, 9]);
+    const { run } = compiled(ce, 'f');
+    log.length = 0;
+    expect(run(3)).toBe(9);
+    expect(log).toEqual([1, 2, 3, 9]);
+  });
+
+  test.each([
+    'm',
+    'm[1]',
+    'isMissing(m[n + 1])',
+    'let x = m[n + 1]; isMissing(x)',
+    'let x = m[1]; x = m[2]; x[1]',
+    'm[1] = arrayFrom([0], "number"); m[1][1]',
+    'map(row => row[1], m)',
+    'let saved = map(row => listFrom(row), m); m[1][1] = 9; saved',
+  ])('declines an unsupported use of local array rows: %s', (use) => {
+    const { ce } = engine(`let f = (n: integer) => do { ${rows}; ${use} }`);
+    expect(declined(ce, 'f')).not.toBe('');
+  });
+
+  test('a held case in a row uses the index shadowing an outer string', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      let i = "outer"
+      let m = [arrayFrom(repeat(match n {
+        1 => i
+        _ => (if i is string { 42 } else { 73 })
+      }, 2), "number") for i in 1..n]
+      m[n][1]
+    }`);
+    ce.jit = 'off';
+    expect(interpreted(ce, 'f', 2)).toBe(73);
+    for (const constantFold of [true, false]) {
+      const result = compile(fn(ce, 'f'), { fallback: false, constantFold });
+      expect(result.run!(2)).toBe(73);
+    }
+  });
+
+  test.each(['1..(do { k += 1; n })', '(do { k += 1; 1 })..n'])(
+    'a range with a local write declines in a row initializer: %s',
+    (range) => {
+      const { ce } = engine(`let f = (n: integer) => do {
+        let k = 0
+        let m = [arrayFrom([k], "number") for i in ${range}]
+        map(row => listFrom(row), m)
+      }`);
+      expect(declined(ce, 'f')).toMatch(/range bound/);
+    }
+  );
+
+  test('an array row declaration alone gives Nothing', () => {
+    const { ce } = engine(`let f = (n: integer) => do { ${rows} }`);
+    ce.jit = 'off';
+    expect(ce.expr(['f', 2]).evaluate().symbol).toBe('Nothing');
+    expect(compiled(ce, 'f').run(2)).toBeNaN();
+  });
+
+  test('the only effect in the comprehension must be the fresh row', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      let a = arrayFrom([1], "number")
+      let m = [arrayFrom(repeat(a[1], 2), "number") for i in 1..n]
+      m[1][1]
+    }`);
+    expect(declined(ce, 'f')).toMatch(/another effect/);
+  });
+
+  test('a later effect in a caller precludes taking a row snapshot', () => {
+    const { ce } = engine(`function table(n: integer) {
+      ${rows}
+      map(row => listFrom(row), m)
+    }
+    let f = (n: integer) => do {
+      let saved = table(n)
+      let a = arrayFrom([2], "number")
+      saved[1][1] + a[1]
+    }`);
+    expect(declined(ce, 'f')).toMatch(/after the snapshot/);
+  });
+
+  test('array rows are local to default JavaScript', () => {
+    const { ce } = engine(`let f = (n: integer) => do { ${rows}; m[1][1] }`);
+    expect(compiled(ce, 'f').run(3)).toBe(1);
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'f'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'f'), { to }).success).toBe(false);
+  });
+
+  test('maxFlow uses the residual rows in each search and the final cut', () => {
+    const text = readFileSync('test/epsil/applications/graph-algorithms.epsil', 'utf8');
+    const part = (start: string, end: string) =>
+      text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+    const { ce } = engine([
+      part('type Edge =', 'const karatePairs'),
+      part('type alias FlowResult', 'let fc ='),
+      'let network = Graph(20, true, randomEdges(21, 20, 80, 15))',
+    ].join('\n'));
+    ce.jit = 'off';
+    const check = (name: string, target: number, value: number, sourceSide: number[]) => {
+      const call = ce.function('maxFlow', [
+        ce.expr(name).evaluate(), ce.number(1), ce.number(target),
+      ]);
+      const expected = { value, sourceSide, cut: value };
+      expect(call.evaluate().json).toEqual({ dict: expected });
+      for (const constantFold of [false, true]) {
+        const code = compile(call, { fallback: false, constantFold });
+        expect(code.freeSymbols ?? []).toEqual([]);
+        for (let i = 0; i < 2; i++) expect(code.run!({})).toEqual(expected);
+      }
+    };
+    check('clrs', 6, 23, [1, 2, 3, 5]);
+    check('network', 20, 5, Array.from({ length: 19 }, (_, i) => i + 1)
+      .filter((v) => v !== 14));
+  });
+
+  test('the loop test sees the outer array and runs once more than the body', () => {
+    const { ce } = engine(`function probe(n: integer) {
+      let a = arrayFrom([0], "number")
+      let k = 0
+      function advance() { a[1] += 1; a[1] <= n }
+      while advance() { let a = arrayFrom([10], "number"); k += a[1] }
+      (k, a[1])
+    }`);
+    ce.jit = 'off';
+    const fn = ce.expr(['Function', ['probe', 'idx'], ['Typed', 'idx', "'integer'"]]);
+    const code = compile(fn, { fallback: false });
+    for (const n of [0, 3]) {
+      const result = [...ce.expr(['probe', n]).evaluate().each()].map((x) => x.re);
+      expect(result).toEqual([10 * n, n + 1]);
+      expect(code.run!(n)).toEqual(result);
+    }
+  });
+
+  test.each([
+    ['a[1] += 1; a[1] <= n', 'a = arrayFrom([1], "number")', 'k', /a store of an array/],
+    ['k += 1; k <= n', 'a[1] += 1', 'k', /a write to a name that is not a local/],
+    ['a[1] += 1; a[1] <= n', 'k += 1', 'advance()', /a store of an array/],
+    ['a[1] += 1; a[1] <= n', 'k += 1', 'map(i => advance(), 1..n)', /a store of an array/],
+  ])('declines changed captures and other uses of a loop test: %s %s %s',
+    (test, body, result, message) => {
+      const { ce } = engine(`function probe(n: integer) {
+        let a = arrayFrom([0], "number")
+        let k = 0
+        function advance() { ${test} }
+        while advance() { ${body} }
+        ${result}
+      }`);
+      expect(compile(ce.expr(['probe', 3])).diagnostic?.message)
+        .toMatch(message);
+    }
+  );
+
+  test('number arrays keep boxed cells, snapshots and alias writes', () => {
+    const { ce } = engine(`let f = (i: integer) => do {
+  let a = arrayFrom([oo, 1 / 2], "number")
+  let b = a
+  let before = listFrom(a)
+  b[i] = -1.5
+  b[i] += 2
+  (before, listFrom(a))
+}`);
+    const { run } = compiled(ce, 'f');
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    expect(run(1)).toEqual([[Infinity, 0.5], [0.5, 0.5]]);
+    expect(created).toHaveLength(1);
+    expect(created[0].version).toBe(2);
+    expect(created[0]._read(1).re).toBe(0.5);
+    expect(() => run(3)).toThrow(/out-of-range/);
+  });
+
+  test('number reads check cells changed by the allocation hook', () => {
+    const { ce } = engine(`let f = (k: integer) => do {
+  let a = arrayFrom(repeat(oo, 2), "number")
+  a[k]
+}`);
+    const { run } = compiled(ce, 'f');
+    const tiny = ce.number({ re: 1, im: ce.bignum('1e-800') });
+    expect(tiny.im).toBe(0);
+    for (const x of [ce.box('Pi'), ce.box(['Complex', 2, 3]), tiny]) {
+      ce.arrayCreated = (a) => void a._store(1, x);
+      expect(run(2)).toBe(Infinity);
+      expect(() => run(1)).toThrow(/real numeric cell/);
+    }
+  });
+
+  test('a number fill with a write cannot be shared across cells', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let x = 0
+  let a = arrayFrom(repeat(do { x = x + 1; x / 2 }, n), "number")
+  (x, listFrom(a))
+}
+let cap = arrayFrom(repeat(oo, 2), "number")
+let captured = (k: integer) => cap[k]`);
+    ce.jit = 'off';
+    expect(ce.expr(['f', 3]).evaluate().isSame(
+      ce.expr(['Tuple', 3, ['List', 0.5, 1, 1.5]])
+    )).toBe(true);
+    expect(declined(ce, 'f')).toMatch(/write in a loop/);
+    expect(declined(ce, 'captured')).toMatch(/expression cells/);
+  });
+
+  test('the application sieve agrees with trial division and the interpreter', () => {
+    const ce = application('number-theory', 'sieve');
+    const options = { fallback: false, constantFold: false };
+    const typed = compile(
+      ce.expr(['Function', ['sieve', 'arg_1'], ['Typed', 'arg_1', "'integer'"]]),
+      options
+    );
+    for (const n of [0, 1, 2, 49, 10000, 9]) {
+      const primes: number[] = [];
+      for (let k = 2; k <= n; k++) {
+        let d = 2;
+        while (d * d <= k && k % d !== 0) d++;
+        if (d * d > k) primes.push(k);
+      }
+      const call = ce.expr(['sieve', n]);
+      expect([...call.evaluate().each()].map((x) => x.re)).toEqual(primes);
+      expect(compile(call, options).run!({})).toEqual(primes);
+      expect(typed.run!(n)).toEqual(primes);
+    }
+  }, 30000);
+
+  test.each([
+    ['repeat(x, do { x = 1; n })', 1],
+    ['arrayFrom(repeat(x, do { x = 1; n }), "real")', 1],
+    ['arrayFrom(repeat(x, do { x = 1; n }), "integer")', 1],
+    ['arrayFrom(repeat(x, do { x = 1; n }), "number")', 1],
+    ['arrayFrom(repeat(x == 1, do { x = 1; n }), "boolean")', true],
+  ] as const)('the count runs first in %s', (source, expected) => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let x = 0
+  let a = ${source}
+  a[1]
+}`);
+    ce.jit = 'off';
+    expect(ce.expr(['f', 2]).evaluate().isSame(expected === true ? ce.True : ce.One)).toBe(true);
+    expect(compiled(ce, 'f').run(2)).toBe(expected);
+  });
+
+  test('an empty table does not evaluate the boolean fill', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let a = arrayFrom(repeat([true][n], n), "boolean")
+  length(a)
+}`);
+    expect(interpreted(ce, 'f', 0)).toBe(0);
+    expect(compiled(ce, 'f').run(0)).toBe(0);
+  });
+
+  test('boolean aliases share writes and snapshots keep their cells', () => {
+    const { ce } = engine(`let f = (i: integer) => do {
+  let a = arrayFrom(repeat(false, 3), "boolean")
+  let b = a
+  let before = listFrom(a)
+  b[i] = true
+  b[i] = true
+  (before, listFrom(a))
+}
+let missing = (i: real) => do {
+  let a = arrayFrom(repeat(true, 3), "boolean")
+  isMissing(a[i])
+}`);
+    const { run } = compiled(ce, 'f');
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    expect(run(-1)).toEqual([[false, false, false], [false, false, true]]);
+    expect(created).toHaveLength(1);
+    expect(created[0].version).toBe(1);
+    expect(created[0]._read(3)).toBe(ce.True);
+    const missing = compiled(ce, 'missing').run;
+    expect(missing(-3)).toBe(false);
+    for (const i of [0, -4, 4, 1.5]) expect(missing(i)).toBe(true);
+    expect(() => run(4)).toThrow(/out-of-range/);
+    ce.declare('unresolved', 'boolean');
+    ce.arrayCreated = (a) => void a._store(1, ce.box('unresolved'));
+    expect(() => run(1)).toThrow(/boolean cell/);
+  });
+
+  test.each([
+    'let b = a; let xs = [k for k in 1..3 if not a[k]]; b[1] = true; xs',
+    'let xs = [k for k in 1..3 if not a[k]]; draw(1); xs',
+    '[a[k] for k in 1..3 if not a[k]]',
+    'a[1] = 1; a[1]',
+    'a[1] = [true]; a[1]',
+    'a',
+  ])('declines %s', (body) => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let a = arrayFrom(repeat(false, n), "boolean")
+  ${body}
+}`);
+    expect(declined(ce, 'f')).not.toBe('');
+  });
+
+  test('a caller can run a host hook after the lazy guard', () => {
+    const { ce } = engine(`function flags(n: integer) -> list<integer> {
+  let a = arrayFrom(repeat(false, n), "boolean")
+  [k for k in 1..n if not a[k]]
+}
+let f = (n: integer) => do {
+  let xs = flags(n)
+  let b = arrayFrom(repeat(true, n), "boolean")
+  xs
+}`);
+    expect(compile(ce.expr(['flags', 2]), { fallback: false }).run!({})).toEqual([1, 2]);
+    expect(declined(ce, 'f')).toMatch(/array may change/);
+  });
+
+  test('a boolean array parameter, invalid fill and other modes decline', () => {
+    const { ce } = engine(`let f = (a: array<boolean>) => a[1]
+let g = (v: integer) => do { let a = arrayFrom(repeat(true, v), "boolean"); a[1] }
+let h = (v: integer) => do { let a = arrayFrom(repeat(v, 2), "boolean"); a[1] }`);
+    expect(declined(ce, 'f')).toMatch(/expression cells/);
+    expect(declined(ce, 'h')).not.toBe('');
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'g'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'g'), { to }).success).toBe(false);
+  });
+
+  test.each([
+    ['coinWays', [1, 5, 10, 25, 50], 100, 292],
+    ['fewestCoins', [1, 5, 10, 21, 25], 63, 3],
+  ] as const)('%s', (name, coins, amount, expected) => {
+    const ce = application('search-and-puzzles', name);
+    const call = ce.box([name, ['List', ...coins], amount]);
+    expect(call.evaluate().re).toBe(expected);
+    expect(compile(call, { fallback: false }).run!({})).toBe(expected);
+  });
+
+  test('partitionTable keeps every entry through p(200) without narrowing', () => {
+    const ce = application('number-theory', 'partitionTable');
+    const call = ce.box(['partitionTable', 200]);
+    const expected = [...call.evaluate().each()].map((x) => x.re);
+    expect(expected[200]).toBe(3972999029388);
+    expect(compile(call, { fallback: false }).run!({})).toEqual(expected);
+  });
+
+  test('indexing a gather constructs the integer array once', () => {
+    const { ce } = engine(
+      'let f = (i: integer) => arrayFrom([3, 5], "integer")[1..2][i]'
+    );
+    const { run } = compiled(ce, 'f');
+    let count = 0;
+    ce.arrayCreated = (a) => void a._store(1, ce.number(++count));
+    expect(run(1)).toBe(1);
+    expect(count).toBe(1);
+  });
+
+  test('an alias shares the boxed cells, a snapshot keeps its own values', () => {
+    const { ce } = engine(`let f = (v: integer) => do {
+  let a = arrayFrom([0, 1], "integer")
+  let b = a
+  let before = listFrom(a)
+  b[-1] += v
+  b[-1] = b[-1]
+  (before, listFrom(a))
+}`);
+    const { run } = compiled(ce, 'f');
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    const epoch = ce._objectStoreEpoch;
+    expect(run(-4294967297)).toEqual([
+      [0, 1],
+      [0, -4294967296],
+    ]);
+    expect(created).toHaveLength(1);
+    expect(created[0]._read(2).re).toBe(-4294967296);
+    expect(created[0].version).toBe(1);
+    expect(ce._objectStoreEpoch).toBe(epoch + 1);
+  });
+
+  test('reads the current storage after an exchange', () => {
+    const { ce } = engine(`let f = (v: integer) => do {
+  let a = arrayFrom([0, 1], "integer")
+  let b = arrayFrom([v], "integer")
+  swap(a, b)
+  (listFrom(a), listFrom(b))
+}`);
+    expect(compiled(ce, 'f').run(3)).toEqual([[3], [0, 1]]);
+  });
+
+  test('the engine handles negative, absent and invalid indices', () => {
+    const { ce } = engine(`let f = (i: real) => do {
+  let a = arrayFrom([1, 2], "integer")
+  a[i]
+}
+let g = (i: real) => do {
+  let a = arrayFrom([1, 2], "integer")
+  a[i] = 7
+  a[1]
+}`);
+    const read = compiled(ce, 'f').run;
+    const write = compiled(ce, 'g').run;
+    expect(read(-1)).toBe(2);
+    expect(write(-2)).toBe(7);
+    for (const i of [0, -3, 3, 1.5]) {
+      expect(read(i)).toBeNaN();
+      expect(() => write(i)).toThrow(/out-of-range/);
+    }
+  });
+
+  test('a host can change the cells but cannot feed a symbolic integer to arithmetic', () => {
+    const { ce } = engine(
+      'let f = (v: integer) => do { let a = arrayFrom([v], "integer"); a[1] + 1 }'
+    );
+    ce.declare('unresolved', 'integer');
+    const { run } = compiled(ce, 'f');
+    ce.arrayCreated = (a) => void a._store(1, ce.number(9));
+    expect(run(2)).toBe(10);
+    ce.arrayCreated = (a) => void a._store(1, ce.box('unresolved'));
+    expect(() => run(2)).toThrow(/numeric integer cell/);
+  });
+
+  test.each([
+    'let a = arrayFrom([v / 2], "integer"); a[1]',
+    'let a = arrayFrom(repeat(v / 2, 2), "integer"); a[1]',
+    'let a = arrayFrom([v], "integer"); a[1] = v / 2; a[1]',
+    'let a = arrayFrom([v], "integer"); a',
+    'let a = arrayFrom([v], "rational"); a[1]',
+    'let a = arrayFrom([v], "number"); a[1] = sqrt(-1); a[1]',
+    'let a = arrayFrom([v], "number"); a[1] = [1, 2]; a[1]',
+    'let a = arrayFrom(repeat([v], 2), "number"); a[1]',
+    'let a = arrayFrom(repeat(true, v), "number"); a[1]',
+    'let a = arrayFrom([v], "number"); a',
+  ])('declines %s', (body) => {
+    const { ce } = engine(`let f = (v: integer) => do { ${body} }`);
+    expect(declined(ce, 'f')).not.toBe('');
+  });
+
+  test.each(['integer', 'number'])('a boxed %s input and other modes decline', (cell) => {
+    const { ce } = engine(`let f = (a: array<${cell}>) => a[1]
+let g = (v: integer) => do { let a = arrayFrom([v], "${cell}"); a[1] }`);
+    expect(declined(ce, 'f')).toMatch(/expression cells/);
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'g'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'g'), { to }).success).toBe(false);
   });
 });
 
@@ -1099,20 +1987,146 @@ let f = (i: integer) => invert(px[i]).r
   });
 });
 
-test.each([true, false])('array identity is checked across engines with entryChecks=%s', (entryChecks) => {
-  const ce = new ComputeEngine();
-  executeEpsil(ce, `let put = (a: array<integer<0..255>>, x: integer) => do {
+test.each([true, false])(
+  'array identity is checked across engines with entryChecks=%s',
+  (entryChecks) => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `let put = (a: array<integer<0..255>>, x: integer) => do {
     a[1] = x
     a[1]
-  }`);
-  const run = compile(ce.box('put').evaluate(), {
-    fallback: false,
-    entryChecks,
-  }).run as Run;
-  const other = new ComputeEngine();
-  const cells = new Uint8Array([9]);
-  expect(() => run(other.array(cells), 5)).toThrow(/object-foreign-engine/);
-  expect(cells[0]).toBe(9);
-  const local = ce.array(new Uint8Array([9]));
-  expect(run(local, 5)).toBe(5);
+  }`
+    );
+    const run = compile(ce.box('put').evaluate(), {
+      fallback: false,
+      entryChecks,
+    }).run as Run;
+    const other = new ComputeEngine();
+    const cells = new Uint8Array([9]);
+    expect(() => run(other.array(cells), 5)).toThrow(/object-foreign-engine/);
+    expect(cells[0]).toBe(9);
+    const local = ce.array(new Uint8Array([9]));
+    expect(run(local, 5)).toBe(5);
+  }
+);
+
+// CE-3500. A typed array of integers stores 0 for NaN, so the NaN of a
+// remainder whose dividend is past 2^53 became a finite number.
+describe('A LOST REMAINDER STORED IN A CELL OF INTEGERS', () => {
+  const lcg = `let lcg = (seed: integer, count: integer) => do {
+  let x = seed
+  let out = arrayFrom(repeat(0, count), "integer<0..32767>")
+  for k in 1..count {
+    x = (1103515245 * x + 12345) % 2147483648
+    out[k] = floor(x / 65536)
+  }
+  listFrom(out)
+}
+`;
+  const list = (x: unknown) => Array.from(x as ArrayLike<number>);
+
+  test('the store throws, where it stored 0', () => {
+    const { ce } = engine(lcg);
+    const { run } = compiled(ce, 'lcg');
+    // The first product stays below 2^53.
+    expect(list(run(7, 1))).toEqual([19564]);
+    expect(ce.box(['lcg', 7, 5]).evaluate().toString()).toBe(
+      '[19564,9806,10868,22674,32531]'
+    );
+    expect(() => run(7, 5)).toThrow(/incompatible-type/);
+  });
+
+  test.each([
+    [
+      'through a function',
+      `let step = (x: integer) => (1103515245 * x + 12345) % 2147483648
+let f = (n: integer) => do { a[1] = floor(step(n) / 65536); a[1] }`,
+    ],
+    [
+      'through a branch',
+      `let f = (n: integer) => do {
+  let x = (1103515245 * n + 12345) % 2147483648
+  a[1] = if n > 0 { floor(x / 65536) } else { 0 }
+  a[1]
+}`,
+    ],
+    [
+      'through a list',
+      `let f = (n: integer) => do {
+  let xs = [floor(((1103515245 * n + 12345) % 2147483648) / 65536), 1]
+  a[1] = xs[1]
+  a[1]
+}`,
+    ],
+  ])('the remainder is followed %s', (_label, source) => {
+    const { ce } = engine(
+      `let a = arrayFrom([0, 0], "integer<0..32767>")\n${source}`
+    );
+    const { run } = compiled(ce, 'f');
+    expect(run(7)).toBe(interpreted(ce, 'f', 7));
+    expect(interpreted(ce, 'f', 900000001)).toBe(3579);
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+  });
+
+  test('a byte of a tuple cell', () => {
+    const { ce } = engine(
+      `let px = arrayFrom(repeat(Pixel(0, 0, 0, 0), 2), "Pixel")
+let f = (n: integer) => do {
+  px[1] = Pixel(min(255, max(0, (1103515245 * n) % 256)), 0, 0, 255)
+  px[1].r
+}`
+    );
+    const { run } = compiled(ce, 'f');
+    expect(run(3)).toBe(interpreted(ce, 'f', 3));
+    expect(interpreted(ce, 'f', 900000001)).toBe(109);
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+  });
+
+  test('a later byte of a tuple cell: the store that throws writes nothing', () => {
+    const { ce } = engine(
+      `let px = arrayFrom(repeat(Pixel(1, 2, 3, 4), 2), "Pixel")
+let f = (n: integer) => do {
+  px[1] = Pixel(7, 8, min(255, max(0, (1103515245 * n) % 256)), 255)
+  px[1].r
+}`
+    );
+    const { run } = compiled(ce, 'f');
+    const version = array(ce, 'px').version;
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+    expect(cells(ce, 'px').slice(0, 4)).toEqual([1, 2, 3, 4]);
+    expect(array(ce, 'px').version).toBe(version);
+    expect(run(3)).toBe(7);
+    expect(cells(ce, 'px').slice(0, 4)).toEqual([7, 8, 71, 255]);
+  });
+
+  test('a channel of a color cell', () => {
+    const source = `let cs = arrayFrom(repeat(rgb(0, 0, 0), 2), "color")
+let f = (n: integer) => do {
+  cs[1] = rgb(((1103515245 * n) % 256) / 255, 0, 0)
+  round(255 * cs[1].r)
+}`;
+    const { ce } = engine(source);
+    const { run } = compiled(ce, 'f');
+    expect(run(3)).toBe(interpreted(engine(source).ce, 'f', 3));
+    expect(interpreted(engine(source).ce, 'f', 900000001)).toBe(109);
+    expect(() => run(900000001)).toThrow(/incompatible-type/);
+    expect(cells(ce, 'cs').slice(0, 4)).toEqual([71, 0, 0, 255]);
+  });
+
+  test('no test of a lost remainder where the program bounds the dividend, or has no remainder', () => {
+    const { ce } = engine(
+      `let a = arrayFrom([1, 2, 3], "Byte")
+let bounded = (n: integer<0..1000>) => do { a[1] = (n * 7) % 5; a[1] }
+let plain = (n: integer) => do { a[1] = n; a[1] }`
+    );
+    for (const name of ['bounded', 'plain']) {
+      const { result, run } = compiled(ce, name);
+      expect(result.code).not.toMatch(/_stored/);
+      // The proof that a value is finite (`dropCellChecks()`) does not read
+      // the range of the declared type of `n`, so `bounded` keeps `_icell`.
+      if (name === 'plain') expect(result.code).not.toMatch(/_icell/);
+      expect(run(9)).toBe(interpreted(ce, name, 9));
+    }
+  });
 });

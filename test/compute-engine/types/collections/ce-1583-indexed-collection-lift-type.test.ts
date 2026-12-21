@@ -1,23 +1,16 @@
 /**
- * CE-1583: an element-wise application over an operand declared
- * `indexed_collection<number>` is typed `indexed_collection<…>` for `Divide`,
- * `Multiply` and `Negate`, and `list<…>` for `Sin`, `Power` and `Mod`.
+ * CE-1583, CE-3051: an element-wise application over an operand declared
+ * `indexed_collection<number>` is typed `list<…>`, as over an operand
+ * declared `list<number>`.
  *
- * Such an operand can hold a list or a point. A head that maps a point to a
- * point (`Divide`, `Multiply`, `Negate`: the point arithmetic) gives a point
- * for a point, so `list<…>` did not hold the value of `u/5` for
- * `u := (1, 2)`. A tuple is not an indexed collection and no function maps
- * over it, so `Sin`, `Power` and `Mod` of such an operand are typed
- * `list<…>`.
- *
- * A tuple is no longer a value of `indexed_collection<number>` (a tuple is
- * not a collection, `docs/plans/2026-11-29-tuple-as-value.md`, item 1), so
- * the tests below assign a list only.
+ * Such an operand holds a list or a range, never a point: a tuple is not a
+ * collection (`docs/TYPE-SYSTEM.md`), and an assignment of a point to the
+ * name is refused. So the result of `Divide`, `Multiply`, `Negate`, `Sin`,
+ * `Power` and `Mod` is a list, and the exact `list<…>` types below guard
+ * against a wider type with an `indexed_collection` or a scalar arm.
  *
  * A point divided by `NaN` is the point of `NaN` coordinates, as a point
- * multiplied by `NaN` is. Before, `(1, 2) / NaN` was the scalar `NaN`, so
- * `u / s` for `u := (1, 2)` and `s := NaN` gave a value that its type
- * `indexed_collection<number>` does not hold. A literal `NaN` divisor of a
+ * multiplied by `NaN` is. A literal `NaN` divisor of a
  * numerator that is not typed as a point still folds the quotient to `NaN`
  * at boxing, and the type of that quotient is `NaN`.
  */
@@ -37,10 +30,10 @@ function engine(): ComputeEngine {
 
 describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
   test.each([
-    [['Divide', 'u', 5], 'indexed_collection<number>'],
-    [['Divide', 'u', 's'], 'indexed_collection<number>'],
-    [['Multiply', 'u', 's'], 'indexed_collection<number>'],
-    [['Negate', 'u'], 'indexed_collection<number>'],
+    [['Divide', 'u', 5], 'list<number>'],
+    [['Divide', 'u', 's'], 'list<number>'],
+    [['Multiply', 'u', 's'], 'list<number>'],
+    [['Negate', 'u'], 'list<number>'],
     [['Sin', 'u'], 'list<number>'],
     [['Power', 'u', 2], 'list<number>'],
     [['Mod', ['Divide', 'u', 5], 1], 'list<nan | real>'],
@@ -53,7 +46,14 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
     const ce = engine();
     const q = ce.box(['Divide', 'u', 5]);
     expect(q.operator).toBe('Multiply');
-    expect(q.type.toString()).toBe('indexed_collection<number>');
+    expect(q.type.toString()).toBe('list<number>');
+  });
+
+  test('a point cannot be assigned to the name', () => {
+    const ce = engine();
+    expect(() => ce.assign('u', ['Tuple', 1, 2])).toThrow(
+      /is not compatible with the type `indexed_collection<number>`/
+    );
   });
 
   test.each([
@@ -77,20 +77,18 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
   });
 });
 
-// CE-1840: a norm head (`Abs`, `Hypot`) reads a point as one value, whose
-// norm is a number, so the result is a number or a list.
+// CE-3051: a norm head (`Abs`, `Hypot`) reads a point as one value, but the
+// operand never holds a point, so the result is a list, with no scalar arm,
+// and a read of one element keeps the type of the cell.
 describe('CE-1840: a norm head over an indexed_collection<number> operand', () => {
   test.each([
-    [
-      ['Abs', 'u'],
-      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
-    ],
-    [
-      ['Abs', ['Divide', 'u', 5]],
-      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
-    ],
-    [['Hypot', 'u', 3], 'list<number> | number'],
-    [['Hypot', 'u', 'u'], 'list<number> | number'],
+    // The cell is that of `list<number>`, `NaN` included (CE-1977).
+    [['Abs', 'u'], 'list<nan | real<0..> | signed_infinity>'],
+    [['Abs', ['Divide', 'u', 5]], 'list<nan | real<0..> | signed_infinity>'],
+    [['Hypot', 'u', 3], 'list<number>'],
+    [['Hypot', 'u', 'u'], 'list<number>'],
+    [['At', ['Abs', 'u'], 1], 'nan | real<0..> | signed_infinity'],
+    [['Sum', ['Abs', 'u']], 'nan | real | signed_infinity'],
   ])('%j is typed %s', (json, expected) => {
     const ce = engine();
     expect(ce.box(json as never).type.toString()).toBe(expected);

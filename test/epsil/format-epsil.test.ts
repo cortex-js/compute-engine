@@ -39,6 +39,16 @@ describe('formatEpsil: the style', () => {
     expect(format('let y = x ^ 2 + 1 .. 3')).toBe('let y = x^2 + 1..3\n');
   });
 
+  test('a compound unit written tight after a pipe stays tight', () => {
+    expect(format('let v = 36 km/h|>m/s')).toBe('let v = 36 km/h |> m/s\n');
+    expect(format('h ~> W/(m^2*K) |> print')).toBe('h ~> W/(m^2*K) |> print\n');
+    expect(format('f |> kg*m/s^2 == 1 N')).toBe('f |> kg*m/s^2 == 1 N\n');
+    // Written with spaces, and names that are not units: the usual spacing.
+    expect(format('v |> m / s')).toBe('v |> m / s\n');
+    expect(format('xs |> a/b')).toBe('xs |> a / b\n');
+    expect(format('xs |> m/b')).toBe('xs |> m / b\n');
+  });
+
   test('the index of an assignment target is spaced as any expression', () => {
     expect(format('let L = [0, 0]\nL[2*1] = L[2*1] + 2*1')).toBe(
       'let L = [0, 0]\nL[2 * 1] = L[2 * 1] + 2 * 1\n'
@@ -367,6 +377,102 @@ describe('formatEpsil: the style', () => {
   test('a prefix on the next line starts another case', () => {
     const source =
       'match x {\n  0 => 1\n  = pi => 2\n  in xs => 3\n  :real => 4\n}\n';
+    expect(format(source)).toBe(source);
+  });
+
+  // A line that starts with an operator ends a case: a pattern can start
+  // with one (`== lim => …`). In a case, outside brackets, a chain breaks
+  // after each operator.
+  test('a chain too long for the line of its case breaks after each operator', () => {
+    const source = [
+      'type scheme = upwind | laxWendroff',
+      'function step(u: real, a: real, b: real, s: scheme) -> real {',
+      '  match s {',
+      '    upwind() => u - a * b',
+      '    laxWendroff() => u - alpha / 2 * (alphabet - betagamma) + gamma^2 / 2 * (deltaepsilon - 2 * u + b)',
+      '  }',
+      '}',
+    ].join('\n');
+    expect(format(source)).toBe(
+      [
+        'type scheme = upwind | laxWendroff',
+        'function step(u: real, a: real, b: real, s: scheme) -> real {',
+        '  match s {',
+        '    upwind() => u - a * b',
+        '    laxWendroff() => u -',
+        '      alpha / 2 * (alphabet - betagamma) +',
+        '      gamma^2 / 2 * (deltaepsilon - 2 * u + b)',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    );
+    // `and`, a chain in a chain, and the condition of an `if`. Inside
+    // brackets, the chain breaks before its operators, as elsewhere.
+    expect(
+      format(
+        [
+          'match t {',
+          '  node(l, r) => isBalancedTree(l) and isBalancedTree(r) and abs(height(l) - height(r)) <= 1 and isOrdered(t)',
+          '  node(l) => alphaalpha * betabeta + gammagamma * deltadelta + epsilonepsilon * zetazeta - etaeta * thetatheta',
+          '  leaf(l) => f(alphaalpha * betabeta + gammagamma * deltadelta + epsilonepsilon * zetazeta - etaeta * thetatheta)',
+          '  _ => if alphaalpha + betabeta + gammagamma + deltadelta + epsilonepsilon > zetazeta { 1 } else { 2 }',
+          '}',
+        ].join('\n')
+      )
+    ).toBe(
+      [
+        'match t {',
+        '  node(l, r) => isBalancedTree(l) and',
+        '    isBalancedTree(r) and',
+        '    abs(height(l) - height(r)) <= 1 and',
+        '    isOrdered(t)',
+        '  node(l) => alphaalpha * betabeta +',
+        '    gammagamma * deltadelta +',
+        '    epsilonepsilon * zetazeta -',
+        '    etaeta * thetatheta',
+        '  leaf(l) => f(',
+        '    alphaalpha * betabeta',
+        '      + gammagamma * deltadelta',
+        '      + epsilonepsilon * zetazeta',
+        '      - etaeta * thetatheta',
+        '  )',
+        '  _ => if alphaalpha + betabeta + gammagamma + deltadelta + epsilonepsilon >',
+        '      zetazeta {',
+        '    1',
+        '  } else {',
+        '    2',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the guard of a case and the body after `if match` break before operators', () => {
+    const source = [
+      'match x {',
+      '  x if alphaalphaalphaalpha > 1',
+      '    and betabetabetabetabeta > 2',
+      '    and gammagammagammagamma > 3 =>',
+      '    1',
+      '  _ => 2',
+      '}',
+      'function f(a, b) {',
+      '  if match a {',
+      '    0 => true',
+      '    _ => false',
+      '  } {',
+      '    let y = alphaalphaalpha',
+      '      + betabetabetabeta',
+      '      + gammagammagamma',
+      '      + deltadeltadelta',
+      '      + epsilon',
+      '    y',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
     expect(format(source)).toBe(source);
   });
 
@@ -803,7 +909,11 @@ function programs(): { name: string; source: string }[] {
       else visit(p);
     }
   };
-  for (const dir of ['test/epsil/corpus', 'test/compute-engine/fixtures']) {
+  for (const dir of [
+    'test/epsil/corpus',
+    'test/epsil/applications',
+    'test/compute-engine/fixtures',
+  ]) {
     walk(dir, (p) => {
       if (p.endsWith('.epsil'))
         result.push({ name: p, source: readFileSync(p, 'utf8') });
@@ -979,5 +1089,170 @@ describe('formatEpsil: the type names of the host', () => {
     expect(!result.ok && result.diagnostics[0].message[0]).toBe(
       'type-annotation-error'
     );
+  });
+});
+
+describe('formatEpsil: a type written on several lines', () => {
+  test.each([
+    [
+      'a record type on several lines',
+      'type point = record{\n  x: real,\n  y: real\n}\n',
+      'type point = record{x: real, y: real}\n',
+    ],
+    [
+      'a record type with two spaces',
+      'type point = record{x: real,  y: real}\n',
+      'type point = record{x: real, y: real}\n',
+    ],
+    [
+      'a parameter type on two lines',
+      'function f(p: record{x: real,\n   y: real}) -> real { p.x }\n',
+      'function f(p: record{x: real, y: real}) -> real { p.x }\n',
+    ],
+    [
+      'a protocol member with its parameters on two lines',
+      'protocol P {\n  function f(self: Self, x: real,\n    y: real) -> real\n}\n',
+      'protocol P { function f(self: Self, x: real, y: real) -> real }\n',
+    ],
+    [
+      'a sum type with a variant on a line',
+      'type shape = circle(r: real)\n  | square(s: real)\n',
+      'type shape = circle(r: real) | square(s: real)\n',
+    ],
+    [
+      'a comment at the end of the line of a variant keeps its parentheses',
+      'type shape = circle(r: real) // round\n  | square(s: real)\n',
+      'type shape = circle(r: real) // round\n  | square(s: real)\n',
+    ],
+    [
+      'a comment at the end of the line of each variant',
+      'type shape = circle(r: real) // round\n  | square(s: real) // square\n  | rect(w: real, h: real) // flat\n',
+      'type shape = circle(r: real) // round\n  | square(s: real)          // square\n  | rect(w: real, h: real)   // flat\n',
+    ],
+    [
+      'a block comment after a variant',
+      'type shape = circle(r: real) /* round */ | square(s: real)\n',
+      'type shape = circle(r: real) /* round */ | square(s: real)\n',
+    ],
+    [
+      'a variant on a line with no space after `|`',
+      'type u = a\n|b\n',
+      'type u = a | b\n',
+    ],
+    [
+      'a variant on a line after a type that ends with `>`',
+      'type u = list<integer>\n  | string\n',
+      'type u = list<integer> | string\n',
+    ],
+    [
+      'a long variant that ends with `>`',
+      'type result = list<tuple<real, real, real, real, real, real, real, real, real, real>> | nothing\n',
+      'type result = list<tuple<real, real, real, real, real, real, real, real, real, real>>\n  | nothing\n',
+    ],
+    [
+      'a record in the arguments of a variant has no comma after its last field',
+      'type event = data(record{alpha: real, beta: real, gamma: real, delta: real, epsilon: real}) | empty\n',
+      'type event = data(\n  record{alpha: real, beta: real, gamma: real, delta: real, epsilon: real}\n)\n  | empty\n',
+    ],
+  ])('%s', (_, source, expected) => {
+    expect(format(source)).toBe(expected);
+    expect(format(expected)).toBe(expected);
+  });
+
+  test('a long record type has a field on each line, with no comma after the last', () => {
+    expect(
+      format(
+        'type state = record{position: tuple<real, real>, velocity: tuple<real, real>, mass: real, name: string}'
+      )
+    ).toBe(
+      [
+        'type state = record{',
+        '  position: tuple<real, real>,',
+        '  velocity: tuple<real, real>,',
+        '  mass: real,',
+        '  name: string',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the arguments of a variant break, and a type among them stays on one line', () => {
+    const expected = [
+      'type event = data(',
+      '  record{alpha: real, beta: real, gamma: real, delta: real},',
+      '  integer',
+      ')',
+      '  | empty',
+      '',
+    ].join('\n');
+    expect(
+      format(
+        'type event = data(record{alpha: real, beta: real, gamma: real, delta: real}, integer) | empty',
+        40
+      )
+    ).toBe(expected);
+    expect(format(expected, 40)).toBe(expected);
+  });
+
+  test('a type on two lines among the arguments of a variant', () => {
+    expect(
+      format(
+        'type ev = data(record{alpha: real,\n  beta: real}, list<integer>) | empty\n'
+      )
+    ).toBe(
+      'type ev = data(record{alpha: real, beta: real}, list<integer>) | empty\n'
+    );
+  });
+
+  test('an exported sum type keeps its variant lines', () => {
+    const expected = [
+      'export type event = click(x: integer, y: integer)',
+      '  | key(code: integer)',
+      '  | scroll(delta: real, horizontal: boolean)',
+      '',
+    ].join('\n');
+    expect(
+      format(
+        'export type event = click(x: integer, y: integer) | key(code: integer) | scroll(delta: real, horizontal: boolean)'
+      )
+    ).toBe(expected);
+    expect(format(expected)).toBe(expected);
+  });
+
+  test('a comment after a field keeps the fields on lines of their own', () => {
+    const source =
+      'type point = record{\n  x: real, // abscissa\n  y: real\n}\n';
+    expect(format(source)).toBe(source);
+  });
+
+  test('a long sum type has a variant on each line, after `|`', () => {
+    expect(
+      format(
+        'type event = click(x: integer, y: integer) | key(code: integer) | scroll(delta: real, horizontal: boolean)'
+      )
+    ).toBe(
+      [
+        'type event = click(x: integer, y: integer)',
+        '  | key(code: integer)',
+        '  | scroll(delta: real, horizontal: boolean)',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a short sum type keeps its spelling, and a union in `<…>` does not break', () => {
+    expect(format('type u = a|b')).toBe('type u = a|b\n');
+    const union =
+      'type u = list<integer | string | boolean | real | complex | tuple<real, real, real, real>>\n';
+    expect(format(union)).toBe(union);
+  });
+});
+
+describe('formatEpsil: an `if` whose condition is a `match`', () => {
+  test('one space before the body', () => {
+    const source =
+      'function f(a, b) {\n  if match a == b {\n    true => true\n    _ => false\n  } {\n    1\n  } else {\n    2\n  }\n}\n';
+    expect(format(source)).toBe(source);
   });
 });

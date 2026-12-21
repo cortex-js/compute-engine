@@ -119,6 +119,18 @@ let tick = (t: real) => ${body}`,
     );
   });
 
+  // The first call takes rows of reals and gives a grid of integers of
+  // fixed lengths: the second call calls the same function (`laneKey()`).
+  test('a step of integer cells, called twice, gives the interpreter its state', () => {
+    sameAsInterpreter(
+      `let n = 3
+let g = map(i => map(j => Mod(i + j, 2), Range(1, n)), Range(1, n))
+step(g: list) = map(i => map(j => Mod(i + j + Round(g[i][j]), 2), Range(1, n)), Range(1, n))
+let tick = (t: real) => do { g = step(g); g = step(g) }`,
+      2
+    );
+  });
+
   test('a write of a map that reads the grid gives the next grid', () => {
     const source = `let n = 3
 let g = map(i => map(j => Mod(i + j, 2), Range(1, n)), Range(1, n))

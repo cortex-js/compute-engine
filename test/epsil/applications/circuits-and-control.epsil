@@ -48,11 +48,11 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 // --- Netlist ---------------------------------------------------------------
 
 type element = resistor(name: string, a: integer, b: integer, r: number)
-| capacitor(name: string, a: integer, b: integer, c: number)
-| inductor(name: string, a: integer, b: integer, l: number)
-| vsource(name: string, a: integer, b: integer, v: number)
-| isource(name: string, a: integer, b: integer, i: number)
-| diode(name: string, a: integer, b: integer, is: number, vt: number)
+  | capacitor(name: string, a: integer, b: integer, c: number)
+  | inductor(name: string, a: integer, b: integer, l: number)
+  | vsource(name: string, a: integer, b: integer, v: number)
+  | isource(name: string, a: integer, b: integer, i: number)
+  | diode(name: string, a: integer, b: integer, is: number, vt: number)
 
 // SPICE scale suffixes (case-insensitive, so `m` is milli and `meg` is mega)
 const suffixes = {
@@ -92,8 +92,8 @@ function parseLine(line: string) -> element {
 function parseNetlist(text: string) -> list<element> {
   // workaround: a stage `l => length(l) > 0` on strings takes the whole list,
   // since a string is a collection; the call stages say what is meant.
-  // workaround (CE-3178): listFrom, else a `const` that holds the result runs
-  // the map again at each read
+  // listFrom: the netlist is read many times, and a list is cheaper to read
+  // than a view over three stages
   stringSplit(text, "\n")
     |> map(trim)
     |> filter(l => length(l) > 0 and not startsWith(l, "*"))
@@ -114,7 +114,11 @@ function parseNetlist(text: string) -> list<element> {
 //   laplace(s)    the same with a symbolic s
 //   tran(h, x)    backward Euler with step h; x holds the previous solution
 //   newton(x)     a diode linearized around the previous iterate x
-type analysis = dcOp | ac(w: real) | laplace(s: any) | tran(h: real, x: list) | newton(x: list)
+type analysis = dcOp
+  | ac(w: real)
+  | laplace(s: any)
+  | tran(h: real, x: list)
+  | newton(x: list)
 
 function hasBranch(e: element) -> boolean { e is vsource or e is inductor }
 
@@ -289,9 +293,7 @@ checkNear("AC: real part at 20 krad/s", re(h20k), -0.3275109170305677, 1e-9)
 function transient(es: list<element>, h: real, steps: integer) {
   let (mat, _, size) = allStamps(es, tran(h, []))
   let Ainv = inverse(N(matrixOf(mat, size)))
-  // workaround: without `: any` the later assignment of a solution is refused (the
-  // result type of `N(linearSolve(…))` is `value`)
-  let x: any = repeat(0, size)
+  let x = repeat(0, size)
   for k in 1..steps {
     let (_, rhs, _) = allStamps(es, tran(h, x))
     x = dot(Ainv, rhsOf(rhs, size))
@@ -392,19 +394,17 @@ const rlcSym = [
   capacitor("C1", 3, 0, C),
 ]
 let Hs = simplify(solveCircuit(rlcSym, laplace(s))[3])
-// workaround (CE-3116): simplify(Hs - 1 / (L C s^2 + R C s + 1)) does not reach
-// 0 (the solver gives the denominator with the opposite sign); compare 1/Hs
 check(
   "symbolic: H(s) of the series RLC",
-  expand(1 / Hs),
-  C * L * s^2 + C * R * s + 1,
+  simplify(Hs - 1 / (C * L * s^2 + C * R * s + 1)),
+  0,
 )
 // at R = 20, L = 10m, C = 1u and s = j w0 it gives the AC value -5j
 checkNear(
   "symbolic: H(j w0) = -5j (imaginary part)",
   im(
     N(
-      replaceAll(Hs, [
+      replaceAll(evaluate(Hs), [
         Rule(R, 20),
         Rule(L, 1 / 100),
         Rule(C, 1 / 10^6),
@@ -425,15 +425,13 @@ checkNear(
 /// Product of two polynomials: the convolution of their coefficients
 function polyMul(p: list, q: list) -> list {
   let n = length(p) + length(q) - 1
-  // workaround (CE-3178): listFrom, else the lazy comprehension is evaluated
-  // again at each read, and the program is several times slower
-  listFrom([
+  [
     sum([
       p[j] * q[k - j + 1]
       for j in max(1, k - length(q) + 1)..min(k, length(p))
     ])
     for k in 1..n
-  ])
+  ]
 }
 
 /// Sum of two polynomials: pad the shorter one on the left
@@ -458,15 +456,14 @@ function parallel(g: tf, h: tf) -> tf {
     polyMul(g.den, h.den),
   )
 }
-/// Negative feedback: G / (1 + G H), and unity feedback as a second clause
-function feedback(g: tf, h: tf) -> tf {
+const unity = tf([1], [1])
+/// Negative feedback: G / (1 + G H); H is 1 when it is not given
+function feedback(g: tf, h: tf = unity) -> tf {
   tf(
     polyMul(g.num, h.den),
     polyAdd(polyMul(g.den, h.den), polyMul(g.num, h.num)),
   )
 }
-// workaround (CE-3152): a default `h: tf = unity` (a const tf) is refused, "got unknown"
-function feedback(g: tf) -> tf { feedback(g, tf([1], [1])) }
 function evalTf(g: tf, z) { polyVal(g.num, z) / polyVal(g.den, z) }
 
 /// Roots of a polynomial: the eigenvalues of its companion matrix
@@ -546,7 +543,7 @@ check(
   signChanges(routhColumn([1, 6, 5, 40])),
   2,
 )
-check("Routh: the limit gain", solve(routhK[3] == 0, K), [30])
+check("Routh: the limit gain", solve(evaluate(routhK[3]) == 0, K), [30])
 
 // --- Bode data and margins ------------------------------------------------------
 
@@ -617,9 +614,7 @@ function toSS(g: tf) -> ss {
 
 function ctrb(sys: ss) {
   let n = length(sys.A)
-  // workaround (CE-3080): dot(dot(A, B), C) is refused (dot gives `value`); matrixMultiply nests
-  let cols =
-    [flatten(matrixMultiply(matrixPower(sys.A, k), sys.B)) for k in 0..(n - 1)]
+  let cols = [flatten(dot(matrixPower(sys.A, k), sys.B)) for k in 0..(n - 1)]
   transpose(cols)
 }
 
@@ -686,7 +681,14 @@ check("step: DC gain", evalTf(T, 0), 1)
 
 // --- Discrete PID on a first-order plant ---------------------------------------------
 
-type pid = object{kp: real, ki: real, kd: real, dt: real, integ: real, prev: real}
+type pid = object{
+  kp: real,
+  ki: real,
+  kd: real,
+  dt: real,
+  integ: real,
+  prev: real
+}
 
 function pidStep(c: pid, e: real) state -> real {
   c.integ = c.integ + e * c.dt
@@ -747,10 +749,6 @@ checkNear("Kalman: velocity variance", Pkf[2][2], 0.04780541655077578, 1e-10)
 // An implicant is a string over 0, 1 and - (a variable that does not matter),
 // most significant variable first: "01-1" is A'BD.
 
-function toBits(m: integer, width: integer) -> string {
-  stringJoin([String(floor(m / 2^(width - k)) % 2) for k in 1..width])
-}
-
 /// Two implicants combine when they differ in exactly one position and have
 /// their dashes at the same places
 function combine(a: string, b: string) {
@@ -763,13 +761,13 @@ function combine(a: string, b: string) {
 }
 
 function covers(imp: string, m: integer) -> boolean {
-  let bits = toBits(m, length(imp))
+  let bits = integerString(m, 2, length(imp))
   all(1..length(imp), k => imp[k] == "-" or imp[k] == bits[k])
 }
 
 /// All prime implicants of the minterms and don't-cares
 function primeImplicants(terms: list<integer>, width: integer) -> list<string> {
-  let current = setFrom(map(m => toBits(m, width), terms))
+  let current = setFrom(map(m => integerString(m, 2, width), terms))
   let primes = set()
   while length(current) > 0 {
     let cs = listFrom(current)
@@ -813,7 +811,7 @@ function literal(imp: string) -> string {
   ])
 }
 
-check("QM: bits of 5", toBits(5, 4), "0101")
+check("QM: bits of 5", integerString(5, 2, 4), "0101")
 check("QM: combine 0101 and 0111", combine("0101", "0111"), "01-1")
 check("QM: no combine across a dash", isMissing(combine("01-1", "0-11")), true)
 

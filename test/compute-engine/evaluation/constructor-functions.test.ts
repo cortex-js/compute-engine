@@ -505,17 +505,17 @@ f().size`
     expect(Number((r.json as { num: string }).num ?? r.json)).toBe(16);
   });
 
-  test('a function declared below the caller with a result of another type is an error when it is checked and when the call runs', () => {
+  test('a function declared below the caller with a result of another type is an error when it is checked', () => {
     // The static check reads the body of `f` again after `later` is
-    // declared (CE-2217).
+    // declared (CE-2217). The call finds the same error at the same place,
+    // the dictionary literal, and is not reported a second time.
     const r = run(
       `function f() -> S { S({fill: nothing, size: later()}) }
 function later() -> string { "abc" }
 f()`
     );
-    expect(r.errors.length).toBe(2);
+    expect(r.errors.length).toBe(1);
     expect(r.errors[0]).toMatch(/^static-type-error.*incompatible-type/);
-    expect(r.errors[1]).toMatch(/^runtime-error.*incompatible-type/);
   });
 
   test('the result of a host function (any) -> any in a member of a protocol', () => {

@@ -75,6 +75,12 @@ A few operators read the callback's arity as a choice between two modes and acce
 
 A pipe stage is checked on the same grounds but reports \`pipe-stage-arity\`, because the remedy there is different.`,
 
+  'invalid-projection': `A projection takes different field names in the requested order. Write \`people[["age", "name"]]\` for two fields or \`people[[2, 1]]\` for two positions.`,
+
+  'invalid-pipe-branch': `Each branch takes the whole input. Write \`xs |> (sum, ys => take(ys, 3))\`. Materialize a bounded input first if it has effects.`,
+
+  'unitless-pipe': `A unit after a pipe converts a quantity. Attach a unit to a number with a space, as in \`2 feet\`. Then convert it with \`2 feet |> inches\`.`,
+
   'pipe-stage-arity': `A pipe stage declares a number of parameters it can never be called with — \`[100, 200] |> (x, y, z) => x + y + z\`. A pipe passes its stage exactly one value, so only a stage that accepts one argument can be applied.
 
 As with a callback slot, an ordinary call may supply fewer arguments than a function declares — \`f(1)\` on a two-parameter \`f\` is partial application — but a pipe is not an ordinary call: the piped value is the whole argument list, so a leftover function is never the result the pipeline was written to produce.
@@ -120,7 +126,7 @@ The message gives the reason:
 - A symbol that names a variable (\`k = n\`, \`k = weights\`), or that is not declared and is not listed by a \`symbol<…>\` parameter type, is refused: a default is a constant, and such a symbol would be read when the call runs. Write a constant, or pass the argument.
 - A default that names a parameter of the same list (\`(x, k = x) => …\`) is refused.
 - A function with a rest parameter (\`(x, k = 2, ...rest) => …\`) has no defaults: drop the default or the rest parameter.
-- \`Nothing\` and \`Missing\` are refused: \`Nothing\` is the value of an empty block, not an argument value, and \`Missing\` is a result only, not a value that a call supplies.
+- \`Nothing\` and \`Missing\` are refused: \`Nothing\` is the value of an empty block, not an argument value, and \`Missing\` is a result only, not a value that a call supplies. Write a constant that the body can test (\`f(n: integer, start: list = []) = [n] if start == [] else start\`), or define a second function without the parameter (\`run(n)\` and \`runFrom(n, start)\`).
 - A \`bind\` parameter of a \`hold\` definition cannot have a default: it names a variable that the caller writes.
 - A default beside a literal parameter (\`function f(0, k = 2)\`) is refused: a literal parameter makes the definition a clause of a multi-clause function, and a default in a multi-clause function is not supported yet, because the clause that receives a call is not always known when the call is completed with the default. For the same reason, adding a second clause to a function with a default (or a clause with a default to a function that has several) is refused when the definition runs.`,
 
@@ -128,6 +134,8 @@ The message gives the reason:
 
 The last element is \`xs[-1]\` — negative indices count from the end, which is usually what a 0-index habit is reaching for.`,
 
+  'unmatched-pipe-rule':
+    'A pipe stage written with `->` replaces matches in the whole formula. To square each number, write `[1, 2, 3] |> x => x^2`.',
   'mapsto-arrow-expected': `\`->\` and \`=>\` are different operators: \`->\` pairs a key with a value (the key must be a string, as in a dictionary entry) and also writes function TYPES in annotations (\`(number) -> number\`), while \`=>\` is the mapsto arrow that builds a function value.
 
 So \`(x) -> x^2\` reads as a key-value pair with a malformed key, not a function literal. Write \`(x) => x^2\` for the function; the fixit in the diagnostic applies exactly that rewrite.
@@ -193,13 +201,25 @@ Write \`1 => { a = 2 }\` to assign, or \`1 => a == 2\` if the comparison was mea
 
 The warning applies to the whole body of a \`match\` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (\`a[1] = 2\`, \`p.x = 2\`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (\`let r = match k { 1 => a = 2 }\`, a function literal passed to \`map\` or \`solve\`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.`,
 
+  'same-of-variable': `\`isSame\` compares expressions as written. With \`let a = 1\`, \`isSame(a, 1)\` is \`false\` because the name \`a\` differs from the number \`1\`. The same rule applies to function parameters and loop variables.
+
+Write \`a === 1\` for structural identity of the values or \`a == 1\` for mathematical equality. To evaluate only one operand before comparing the expressions, write \`isSame(evaluate(a), 1)\`. The warning lets the program run.`,
+
+  'pipe-into-variable': `A pipe adds the piped value to a call only when a required argument is missing. The variable of \`solve\`, \`D\`, \`factor\`, \`series\` and the other operators on polynomials can be left out (\`solve(x^2 == 4)\` finds its unknown), so \`solve(x)\` is a complete call that solves the expression \`x\`. As a result, \`x^2 == 4 |> solve(x)\` gives \`[0]\`, and \`x^3 |> D(x)\` gives \`1\`.
+
+Write \`_\` where the piped value goes: \`x^2 == 4 |> solve(_, x)\` gives \`[2, -2]\`, and \`x^3 |> D(_, x)\` gives \`3x^2\`. When the variable can be left out, name the function alone: \`x^2 == 4 |> solve\`. It is a warning: the program still runs.`,
+
   'unused-variable': `A \`let\` or \`const\` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in \`function f(n) { let unused = n * 2; n + 1 }\` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
 
 Remove the declaration, or read the name where it was meant. When the value has an effect (\`let r = print(x)\`), keep it as a statement (\`print(x)\`). When the value is not needed, start the name with \`_\` (\`let _t = …\`), which gets no warning. An assignment to the name is not a read. A binding at the top level of a program gets no warning, because another cell of a notebook, or the host, can read it. It is a warning: the program still runs.`,
   'overwritten-before-read': `A local variable is given a value, by its \`let\` or by an assignment statement, and the next statement of the same block that uses the name assigns it again, before anything reads the first value. So in \`let s = 0; s = n * n; s\` the value \`0\` is never read.
 
 Remove the first value (\`let s = n * n\`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a \`break\` or a \`continue\` is between the two statements, for a \`const\`, or for a binding at the top level of a program. It is a warning: the program still runs.`,
-  'undecided-predicate': `The test of a \`filter\`, a \`count\` or a \`countIf\` gave a value that is neither \`true\` nor \`false\` for an element. A comparison with a name that has no value stays a comparison: for the element \`z^2 + y\`, the test \`t => t != 0\` gives \`z^2 + y != 0\`. A \`filter\` keeps an element only when its test is \`true\`, so this element is not kept, and \`count\` and \`countIf\` stay unevaluated.
+  'undecided-condition': `The condition of an \`if\` or a \`while\` calls a function that the library, the host and the program do not define: \`g(x) = "{x}" if isInteger(x) else "{N(x)}"\`, where the library has no \`isInteger\`. A call of an unknown function is not an error: it stays as written, as a symbolic value. So the condition is neither \`true\` nor \`false\` and stays unevaluated: \`g(2)\` gives \`If(isInteger(2), …)\`.
+
+Call a function that exists (\`epsil doc <keyword>\` searches the library), or define the function in the program. To test the type of a value, write \`x is integer\`. It is a warning: the program still runs.`,
+
+  'undecided-predicate': `The test of a \`filter\`, a \`count\`, a \`countIf\` or the \`if\` of a comprehension gave a value that is neither \`true\` nor \`false\` for an element. A comparison with a name that has no value stays a comparison: for the element \`z^2 + y\`, the test \`t => t != 0\` gives \`z^2 + y != 0\`, and a call of a function that has no definition stays a call. A \`filter\` and a comprehension keep an element only when its test is \`true\`, so this element is not kept, and \`count\` and \`countIf\` stay unevaluated.
 
 Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`true\` when \`p\` is \`true\`, and \`false\` otherwise. So \`filter(pairs, t => !isTrue(t[2] == 0))\` keeps each pair whose second element is not known to be \`0\`, and \`filter(pairs, t => isTrue(t[2] != 0))\` keeps each pair whose second element is known not to be \`0\`.
 
@@ -227,6 +247,12 @@ The verbatim form always works: the name wrapped in backquote characters, "let \
 
 The spacing rule is what lets line breaks alone separate statements: the parser decides where an expression ends from the spacing, so a program without semicolons still parses exactly one way. The same abutment idea splits postfix from prefix \`!\`: \`x!\` (abutting) is Factorial, while \`x !y\` ends the expression \`x\` and starts the prefix Not \`!y\`.`,
 
+  'infinite-span':
+    'Use `drop` for a suffix of an infinite sequence or write a bounded prefix such as `xs[..10]`.',
+  'span-in-expression':
+    'Only a selector can omit a bound or use a stride. Use `Range(start, end, step)` to construct a range anywhere.',
+  'invalid-span':
+    'Bounds are integer positions. A stride advances by a nonzero integer, for example `xs[..1 by -1]` reads the elements in reverse order.',
   'range-empty': `A range written with \`..\` has two literal bounds, and the first is greater than the second: \`5..1\`. The range \`a..b\` counts up from \`a\` by 1, so this one has no element: a \`for\` loop over it does not run, and a slice with it is the empty list.
 
 To count down, write the step: \`Range(5, 1, -1)\` is 5, 4, 3, 2, 1. The quick fix writes this call. The call \`Range(5, 1)\` with no step counts down too: a \`Range\` with no step counts toward its end in either direction.`,
@@ -283,6 +309,8 @@ In Epsil, \`let d = {"a": 3}\` gives the value as the \`value\` attribute, so a 
 To define a function of your own, give it another name: \`mySin(x) := 5\`. A name with an initial lowercase letter, \`sin(x) := 5\`, is a name of the program: it hides the library function \`Sin\` only where the program writes \`sin\`. To replace the library function on purpose, write a \`function\` statement: \`function Sin(x) { 5 }\`. A math-style definition after that statement in the same block adds to that function: \`function Sin(x) { 5 }\` then \`Sin(0) := 7\`. In a block inside it, the definition is accepted too, and defines a local function that hides it.
 
 \`At(xs, k) := v\` is not a definition: it assigns to the element \`k\` of the list \`xs\`, as \`xs[k] := v\` does.`,
+
+  'selection-write': `A selection can update several elements of a list or matrix. Give all positions in the last bracket. Each destination must exist and occur only once, including positions counted from the end. Supply a scalar or a replacement with the same shape as the selection. The target must stay unchanged while the assignment runs.`,
 
   'assignment-to-list-element': `An assignment to a list element, \`xs[i] = v\`, gives \`xs\` a new list with the element replaced, as \`xs = replaceAt(xs, i, v)\` does. This error is a write that cannot give a list, and the variable keeps its value.
 
@@ -368,7 +396,7 @@ To hold a new value, declare a name of the run: \`let x = 3\` makes a new bindin
 
   'scope-not-declared': `A function changes a variable outside it or makes an assumption, and it does not declare the \`scope\` effect. A function that writes outside itself must say so: an assignment to a top-level \`let\`, to a parameter or to a local of an enclosing function, an \`assume\`, or a call of a function that does one of these, in its body. A new function is not defined, and each call of it is not evaluated; a function that had a definition keeps it.
 
-A local function that the body only calls, and that changes only names that the body declares before it, does not write outside the body: \`function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }\` needs no effect. When the body returns, stores or passes the local function, or calls it from another function literal, its writes count as writes outside the body.
+A local function that the body only calls, and that changes only names that the body declares before it, does not write outside the body: \`function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }\` needs no effect. When the body returns, stores or passes the local function, or calls it from another function literal, its writes count as writes outside the body. A call from a function literal that \`count\`, \`any\`, \`all\` or \`indexWhere\` applies is a call of the body: the result of these functions cannot keep the literal.
 
 With \`let a = 1\`, \`function f(x) { a = 2; x }\` is this error. Declare the effect after the parameters: \`function f(x) scope { a = 2; x }\`. A function literal cannot declare effects, so a function assigned as \`g = (k) => { a = k }\` is written as a \`function\` statement: \`function g(k) scope { a = k }\`.
 

@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { CancellationError } from '../../../src/common/interruptible';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { CancellationError } from '../../../src/common/interruptible.js';
 import type { Expression } from '../../../src/math-json/types.ts';
 
 /** A boxed expression, as the engine hands it back. */
@@ -305,7 +305,11 @@ describe('lazy collection evaluate memo', () => {
   test('a self-referential binding memoizes neither direction', () => {
     const ce = new ComputeEngine();
     ce.declare('xs', 'collection');
-    ce.box(['Assign', 'xs', ['Append', 'xs', 1]]).evaluate();
+    // Assign snapshots an uninitialized target (CE-3509). Bind the
+    // boxed view directly so its source still reads this very binding.
+    const view = ce.box(['Append', 'xs', 1]);
+    ce.assign('xs', view);
+    expect((view as any).op1.valueDefinition?.value).toBe(view);
 
     // The cycle guard answers this one PROVISIONALLY (fail-closed), and the
     // answer depends on the route: through the symbol the inner dereference
@@ -1029,7 +1033,11 @@ describe('conditional-handler memo staleness gates', () => {
     // depend on which route ran first.
     const ce = new ComputeEngine();
     ce.declare('xs', 'collection');
-    ce.box(['Assign', 'xs', ['Insert', 'xs', 1, 1]]).evaluate();
+    // Assign snapshots an uninitialized target (CE-3509). Bind the
+    // boxed view directly so its source still reads this very binding.
+    const view = ce.box(['Insert', 'xs', 1, 1]);
+    ce.assign('xs', view);
+    expect((view as any).op1.valueDefinition?.value).toBe(view);
 
     const value = (ce.symbol('xs') as any).valueDefinition.value;
     expect(value.operator).toBe('Insert');

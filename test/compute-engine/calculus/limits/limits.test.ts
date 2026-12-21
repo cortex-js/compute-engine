@@ -1,5 +1,6 @@
-import { engine } from '../../../utils';
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { engine } from '../../../utils.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { limit } from '../../../../src/compute-engine/numerics/numeric.js';
 
 describe('LIMIT', () => {
   expect(
@@ -373,12 +374,8 @@ describe('LIMIT', () => {
     test('a function literal keeps a symbolic point with a direction', () => {
       // The form that `\lim_{x \to a^+}` makes.
       expect(
-        engine.box([
-          'Limit',
-          ['Function', ['Divide', 1, 'x'], 'x'],
-          'a',
-          1,
-        ]).json
+        engine.box(['Limit', ['Function', ['Divide', 1, 'x'], 'x'], 'a', 1])
+          .json
       ).toEqual([
         'Limit',
         ['Function', ['Block', ['Divide', 1, 'x']], 'x'],
@@ -478,5 +475,279 @@ describe('CE-161 Limit toString() prints the variable', () => {
     expect(ce.parse('\\lim_{x\\to\\infty} f(x)').toString()).toBe(
       'lim_(x -> +oo) {f(x)}'
     );
+  });
+});
+
+// The samples of a numeric limit start at the distance 1 from the point. A
+// function can have no value there, or at the next sample, and have a limit.
+describe('CE-3224 a numeric limit of a function with no value at the first samples', () => {
+  const ce = new ComputeEngine();
+
+  test('x^(1/ln x) at 0⁺ is e', () => {
+    expect(ce.parse('\\lim_{x\\to0^+}x^{1/\\ln x}').N().re).toBeCloseTo(
+      Math.E,
+      12
+    );
+  });
+
+  // From below, the first sample is 0^(-1).
+  test('the two-sided limit of (1+x)^(1/x) at 0 is e', () => {
+    expect(ce.parse('\\lim_{x\\to0}(1+x)^{1/x}').N().re).toBeCloseTo(Math.E, 9);
+  });
+
+  test('a pole or the end of the domain at a first sample', () => {
+    expect(limit((x) => (x + 1) / (x - 1), Infinity)).toBeCloseTo(1, 9);
+    expect(limit((x) => (x + 1) / (8 * x - 1), 0)).toBeCloseTo(-1, 9);
+    expect(limit((x) => Math.sqrt(1 / 20 - x), 0)).toBeCloseTo(
+      Math.sqrt(1 / 20),
+      9
+    );
+  });
+
+  test('an exponential convergence is not read as a cancellation', () => {
+    expect(limit((x) => 1 / (1 - Math.exp(3 * (1 - x))), Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+  });
+
+  test('a function with no value near the point, or no limit, gives NaN', () => {
+    expect(limit((x) => Math.sqrt(-x), 0)).toBeNaN();
+    expect(limit((x) => Math.sin(1 / x) / (x - 1), 0)).toBeNaN();
+  });
+
+  // At each power of 8, cos(πx) is 1.
+  test('an oscillation with the same phase at each sample gives NaN', () => {
+    expect(
+      limit((x) => (x * Math.cos(Math.PI * x)) / (x - 1), Infinity)
+    ).toBeNaN();
+  });
+
+  // The samples converge too slowly: the estimate was 4.9987 for a limit of 5.
+  test('a logarithmic convergence gives NaN', () => {
+    expect(limit((x) => 5 + 1 / Math.log(x), 0)).toBeNaN();
+  });
+
+  // The limit is 2, but 1 + e^(-x) is rounded to 1 from x ≈ 37.
+  test('samples lost to cancellation are not read as the limit 1', () => {
+    const f = (x: number) => Math.log(1 + Math.exp(-x)) / Math.exp(-x);
+    for (const c of [1, 1e-3])
+      expect(limit((x) => 1 + (c * f(x) * x) / (x - 1), Infinity)).toBeNaN();
+    expect(limit((x) => 1 + f(x) * Math.sqrt(1 - 10 / x), Infinity)).toBeNaN();
+  });
+
+  // The limit is -e². The two terms cancel to 0 from x ≈ 40.
+  test('samples lost to cancellation are not read as the limit 0', () => {
+    const f = (x: number) =>
+      (Math.exp(
+        (x * Math.exp(-x)) / (Math.exp(-x) + Math.exp((-2 * x * x) / (x + 1)))
+      ) -
+        Math.exp(x)) /
+      x;
+    for (const start of [1, 2, 10])
+      expect(
+        limit(
+          (x) => f(x) * Math.sqrt(1 - start / x) * (x / (x - start)),
+          Infinity
+        )
+      ).toBeNaN();
+  });
+});
+
+// The extrapolation samples at distances that are powers of 8. Samples at
+// other distances must confirm its estimate.
+describe('CE-3445 a numeric limit is confirmed by samples at other distances', () => {
+  const ce = new ComputeEngine();
+
+  // At each power of 8, the cosine is 1.
+  test.each([
+    '\\lim_{x\\to\\infty}\\frac{(x+1)\\cos(\\pi x)}{x}',
+    '\\lim_{x\\to\\infty}\\frac{(x+1)\\cos(2\\pi x)}{x}',
+    '\\lim_{x\\to0^+}(1+x)\\cos(\\pi/x)',
+    '\\lim_{x\\to\\infty}\\cos(\\pi x)',
+    '\\lim_{x\\to\\infty}\\frac{x\\cos(\\pi x)}{x+1}',
+  ])('%s oscillates: NaN', (latex) => {
+    expect(ce.parse(latex).N().re).toBeNaN();
+  });
+
+  // The samples converge too slowly: the estimate was 9.99866 for a limit of
+  // 10.
+  test('a logarithmic convergence gives NaN', () => {
+    expect(limit((x) => 10 + 1 / (Math.log(x) - 1), 0)).toBeNaN();
+    expect(limit((x) => 5 + 1 / Math.log(x + 2), Infinity)).toBeNaN();
+  });
+
+  test('a small oscillation, or one around a large value, gives NaN', () => {
+    const f = (x: number) => ((x + 1) * Math.cos(Math.PI * x)) / x;
+    expect(limit((x) => 1e-5 * f(x), Infinity)).toBeNaN();
+    expect(limit((x) => 1e5 + f(x), Infinity)).toBeNaN();
+    expect(
+      limit((x) => (1 + 1 / x) * Math.cos(Math.PI * x * x), Infinity)
+    ).toBeNaN();
+  });
+
+  test('an oscillation that decreases keeps its limit', () => {
+    expect(limit((x) => 1 + Math.cos(Math.PI * x) / x, Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+    expect(limit((x) => 2 + x * Math.cos(Math.PI / x), 0)).toBeCloseTo(2, 9);
+  });
+
+  test('a fast or a slow convergence keeps its limit', () => {
+    expect(limit((x) => 1 + Math.exp(-Math.exp(x)), Infinity)).toBe(1);
+    expect(limit((x) => (x > 3 ? 1 : 0), Infinity)).toBe(1);
+    expect(limit((x) => 1 + x ** 0.1, 0)).toBeCloseTo(1, 9);
+  });
+
+  // Every double from 2^53 up is an even integer, so ⌊x⌋ is even on each
+  // sample there, and the samples near 1 come only from there.
+  test('CE-3515 an oscillation that only the samples above 2^53 hide gives NaN', () => {
+    expect(
+      ce
+        .parse(
+          '\\lim_{x\\to\\infty}(-1)^{\\lfloor x\\rfloor}(1+\\frac{1}{\\sqrt{x}})'
+        )
+        .N().re
+    ).toBeNaN();
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    const f = (x: number) => parity(x) * (1 + 1 / Math.sqrt(Math.abs(x)));
+    expect(limit(f, Infinity)).toBeNaN();
+    expect(limit(f, -Infinity, -1)).toBeNaN();
+    expect(
+      limit((x) => 1 + 0.1 * parity(x) + 1 / Math.sqrt(x), Infinity)
+    ).toBeNaN();
+    // A large error near x = 1 does not hide the oscillation.
+    expect(
+      limit((x) => parity(x) * (1 + 1000 / Math.sqrt(x)), Infinity)
+    ).toBeNaN();
+    expect(
+      limit((x) => 1 + 0.1 * parity(x) + 100 / Math.sqrt(x), Infinity)
+    ).toBeNaN();
+    expect(limit((x) => 1 + 1e-3 * parity(x) + 100 / x, Infinity)).toBeNaN();
+    expect(
+      limit((x) => x - Math.floor(x) + 1 / Math.sqrt(x), Infinity)
+    ).toBeNaN();
+  });
+
+  // The oscillation is small next to the slow term near 2^53, so the errors
+  // there do not show it, but it does not decrease below 2^53.
+  test('CE-3575 a small oscillation next to a slow term gives NaN', () => {
+    expect(
+      ce
+        .parse(
+          '\\lim_{x\\to\\infty}(1+10^{-5}(-1)^{\\lfloor x\\rfloor}+x^{-1/4})'
+        )
+        .N().re
+    ).toBeNaN();
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    expect(limit((x) => 1 + 1e-5 * parity(x) + x ** -0.25, Infinity)).toBeNaN();
+    expect(
+      limit((x) => 1 + 1e-5 * parity(x) + (-x) ** -0.25, -Infinity, -1)
+    ).toBeNaN();
+    // The slow term changes more than the oscillation from x to x + 1.
+    expect(limit((x) => 1 + 1e-8 * parity(x) + x ** -0.2, Infinity)).toBeNaN();
+    expect(
+      limit((x) => 1 + 1e-5 * (x - Math.floor(x)) + x ** -0.25, Infinity)
+    ).toBeNaN();
+    // A jump of period 3 or 4 falls between x and x + 1 for some x only.
+    const jumps = (x: number, period: number, offset: number) =>
+      Math.floor(x / period + offset) % 2 === 0 ? 1 : -1;
+    for (const [period, offset] of [
+      [3, 0.625],
+      [4, 0.5],
+      [4, 0],
+    ])
+      expect(
+        limit((x) => 1 + 1e-5 * jumps(x, period, offset) + x ** -0.25, Infinity)
+      ).toBeNaN();
+  });
+
+  // Twice a sample near the largest double has no value.
+  test('CE-3575 a limit near the largest double keeps its value', () => {
+    const value = limit((x) => 1e308 + 1e306 * x ** -0.1, Infinity);
+    expect(value / 1e308).toBeCloseTo(1, 9);
+  });
+
+  // The samples of `1 + x^(-1/5)` come within 1e-4 of 1 only above 2^53.
+  test('CE-3515 a slow power keeps its limit at ∞', () => {
+    expect(limit((x) => 1 + x ** -0.2, Infinity)).toBeCloseTo(1, 9);
+    expect(limit((x) => 1 + 10 * x ** -0.1, Infinity)).toBeCloseTo(1, 9);
+    // The error decreases by 1.9^4 at each sample near 2^53.
+    expect(limit((x) => (2 ** 60 / x) ** 4, Infinity)).toBe(0);
+    // A damped oscillation of ⌊x⌋ keeps its limit.
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    expect(limit((x) => 1 + (2 + parity(x)) * x ** -0.1, Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+    expect(limit((x) => 3 - (-x) ** -0.2, -Infinity, -1)).toBeCloseTo(3, 9);
+    // CE-3575: the oscillation grows up to about 10¹⁰, then decreases.
+    expect(
+      limit((x) => 1 + ((2 + parity(x)) * x ** 0.9) / (1e9 + x), Infinity)
+    ).toBeCloseTo(1, 6);
+  });
+
+  test('CE-3689 an oscillation can peak after both early sample groups', () => {
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    const f = (x: number) => 1 + ((2 + parity(x)) * x ** 0.9) / (1e11 + x);
+    expect(limit(f, Infinity)).toBeCloseTo(1, 6);
+    expect(limit((x) => f(-x), -Infinity, -1)).toBeCloseTo(1, 6);
+    // A late increase to a constant jump still has no limit.
+    expect(
+      limit((x) => 1 + 1e-5 * parity(x) * (x / (1e11 + x)) + x ** -0.25, Infinity)
+    ).toBeNaN();
+  });
+
+  test('a function with a large scale keeps its limit', () => {
+    expect(limit((x) => 2 ** 200 * x, 0)).toBe(0);
+  });
+
+  // Rounding spoils the samples very close to 0.
+  test('a limit with few good samples keeps its value', () => {
+    expect(limit((x) => (Math.exp(x) - 1 - x) / x ** 2, 0)).toBeCloseTo(0.5, 7);
+    expect(
+      limit(
+        (x) => x ** 3 * (Math.log(1 + 1 / x) - 1 / x + 1 / (2 * x * x)),
+        Infinity
+      )
+    ).toBeCloseTo(1 / 3, 6);
+    expect(
+      limit((x) => (1e306 * x + 1e306) / (1e306 * x), Infinity)
+    ).toBeCloseTo(1, 9);
+  });
+
+  // The sums stop at the iteration budget, far from their limit.
+  test('a sum with a slow convergence keeps its limit', () => {
+    const limitOfSum = (latex: string) => ce.parse(latex).N().re;
+    expect(
+      limitOfSum('\\lim_{n\\to\\infty}(\\sum_{k=1}^{n}\\frac{100k}{n^2}-50)')
+    ).toBeCloseTo(0, 6);
+    expect(
+      limitOfSum(
+        '\\lim_{n\\to\\infty}(\\sum_{k=1}^{n^2}\\frac{k}{n^4}+\\frac1n)'
+      )
+    ).toBeCloseTo(0.5, 6);
+  });
+
+  // A compiled sum has no value over its iteration budget, and each sample over
+  // the budget is expensive.
+  test('a function with no value above 10⁶', () => {
+    const partialSum = (x: number) => {
+      if (x > 1e6) return NaN;
+      let sum = 0;
+      for (let i = 1; i <= x; i++) sum += 1 / i ** 2;
+      return sum;
+    };
+    expect(limit(partialSum, Infinity)).toBeCloseTo(Math.PI ** 2 / 6, 9);
+
+    let samplesWithNoValue = 0;
+    const oscillation = (x: number) => {
+      if (x <= 1e6) return (1 + 1 / x) * Math.cos(Math.PI * x);
+      samplesWithNoValue += 1;
+      return NaN;
+    };
+    expect(limit(oscillation, Infinity)).toBeNaN();
+    expect(samplesWithNoValue).toBeLessThan(10);
   });
 });

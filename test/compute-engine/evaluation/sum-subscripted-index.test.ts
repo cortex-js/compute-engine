@@ -169,6 +169,17 @@ describe('a joined name that stays a name in a sum', () => {
     ).toEqual(['Add', ['Cos', 'x_1'], ['Cos', 'x_2']]);
   });
 
+  // CE-3412: the factor i kept its name, which has no value outside the sum.
+  test('a factor and the subscripts in an indexed derivative read the index', async () => {
+    const ce = new ComputeEngine();
+    const sum = ce.parse(
+      '\\sum_{i=1}^{2} \\frac{\\partial}{\\partial x_i} (i x_i y_i)'
+    );
+    const expected = ['Add', 'y_1', ['Multiply', 2, 'y_2']];
+    expect(sum.evaluate().json).toEqual(expected);
+    expect((await sum.evaluateAsync()).json).toEqual(expected);
+  });
+
   test('an inner derivative of a symbol or a number', () => {
     expect(
       evaluated('\\sum_{i=1}^{2} \\frac{\\partial x_i}{\\partial x_i}')

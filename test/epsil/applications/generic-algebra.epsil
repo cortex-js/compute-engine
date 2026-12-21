@@ -1,0 +1,1115 @@
+// Generic algebra
+//
+// A small library of algebraic structures and the algorithms written once
+// over them, as a course in abstract algebra or a numerical code that runs
+// over several number types would write it. Protocols name the structures
+// (additive and multiplicative monoids, semirings, rings, fields, Euclidean
+// domains, total and partial orders) in a hierarchy. Conforming types: the
+// built-in integers, rationals, numbers and strings, the integers modulo a
+// prime, the Gaussian integers, dual numbers (forward-mode automatic
+// differentiation), intervals with outward bounds, the tropical (min, +)
+// semiring, 2x2 matrices over a ring, polynomials over a ring and lists of
+// any additive monoid. The generic algorithms: power by repeated squaring,
+// Horner evaluation, the extended Euclidean algorithm, a dot product, a
+// matrix product and a Laplace determinant over any ring, Newton's method
+// with dual numbers, and sorting over a total order.
+//
+// Inspiration: the `Ring`/`Field`/`EuclideanDomain` hierarchy of Julia's
+// AbstractAlgebra.jl and of sympy's `polys.domains`, Stepanov and McJones's
+// "Elements of Programming" (power over a monoid), and the dual numbers of
+// ForwardDiff.jl. Expected values come from a sympy and scipy script
+// (`GF(p)` polynomials, `ZZ_I.gcd`, `charpoly`, `chebyshevt`, `nsolve`,
+// `floyd_warshall`) or from exact identities (Fermat's little theorem, the
+// Cayley-Hamilton theorem, Bezout's identity, interval inclusion).
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. The structures
+// ---------------------------------------------------------------------------
+
+// The identities take a receiver: the zero of the integers modulo 7 is not
+// the zero of the integers modulo 11, so `zero(x)` is the zero of the
+// structure that `x` belongs to.
+
+/// A set with an associative addition and its neutral element.
+protocol AddMonoid {
+  function add(self: Self, other: Self) -> Self
+  function zero(self: Self) -> Self
+}
+
+/// A set with an associative multiplication and its neutral element.
+protocol Monoid {
+  function mul(self: Self, other: Self) -> Self
+  function one(self: Self) -> Self
+}
+
+/// Both monoids, multiplication distributing over addition. `lift` is the
+/// image of an integer: `lift(x, 3)` is `1 + 1 + 1` in the structure of `x`.
+protocol Semiring extends AddMonoid, Monoid {
+  function lift(self: Self, n: integer) -> Self
+}
+
+/// A semiring with additive inverses.
+protocol Ring extends Semiring {
+  function neg(self: Self) -> Self
+  readonly characteristic: integer
+}
+
+/// A ring whose nonzero elements have a multiplicative inverse.
+protocol Field extends Ring { function inv(self: Self) -> Self }
+
+/// A ring with a division with remainder whose remainder has a smaller norm.
+protocol Euclidean extends Ring {
+  function divmod(self: Self, other: Self) -> tuple<Self, Self>
+  readonly norm: integer
+}
+
+/// A total order: a negative, zero or positive integer.
+protocol Ordered { function compare(self: Self, other: Self) -> integer }
+
+/// A partial order, where two elements can be incomparable ("~").
+protocol Poset {
+  function compare(self: Self, other: Self) -> "<" | "=" | ">" | "~"
+}
+
+/// A printed form. The protocol owns the default number of digits.
+protocol Show { function show(self: Self, digits: integer = 6) -> string }
+
+// ---------------------------------------------------------------------------
+// 2. The generic algorithms
+// ---------------------------------------------------------------------------
+
+function sub(a: T, b: T) -> T where T is Ring { add(a, neg(b)) }
+
+function isZero(a: T) -> boolean where T is AddMonoid { a == zero(a) }
+
+/// x^n by repeated squaring: one squaring per bit of n, one product per bit
+/// set.
+function power(x: T, n: ℕ) -> T where T is Monoid {
+  let result = one(x)
+  let base = x
+  let k = n
+  while k > 0 {
+    if k % 2 == 1 { result = mul(result, base) }
+    base = mul(base, base)
+    k = floor(k / 2)
+  }
+  result
+}
+
+/// The value at x of the polynomial with the integer coefficients `cs`
+/// (constant first), by Horner's rule. The coefficients enter the structure
+/// of x through `lift`, so the same polynomial evaluates at a residue, a
+/// dual number, an interval or a matrix.
+function horner(cs: list<ℤ>, x: T) -> T where T is Ring {
+  let acc = lift(x, cs[length(cs)])
+  for k in reverse(1..(length(cs) - 1)) {
+    acc = add(mul(acc, x), lift(x, cs[k]))
+  }
+  acc
+}
+
+function dot(xs: list<T>, ys: list<T>) -> T where T is Semiring {
+  let acc = zero(xs[1])
+  for i in 1..length(xs) { acc = add(acc, mul(xs[i], ys[i])) }
+  acc
+}
+
+function matmul(
+  a: list<list<T>>,
+  b: list<list<T>>,
+) -> list<list<T>> where T is Semiring {
+  let cols = [[row[j] for row in b] for j in 1..length(b[1])]
+  [[dot(row, col) for col in cols] for row in a]
+}
+
+function matpow(a: list<list<T>>, n: ℕ) -> list<list<T>> where T is Semiring {
+  let result = a
+  for k in 2..n { result = matmul(result, a) }
+  result
+}
+
+/// The determinant by expansion along the first row: no division, so it is
+/// valid in every commutative ring (polynomial entries included).
+function det(m: list<list<T>>) -> T where T is Ring {
+  let n = length(m)
+  if n == 1 {
+    m[1][1]
+  } else {
+    let acc = zero(m[1][1])
+    for j in 1..n {
+      let minor = [[row[k] for k in 1..n if k != j] for row in drop(m, 1)]
+      let term = mul(m[1][j], det(minor))
+      acc = if j % 2 == 1 { add(acc, term) } else { sub(acc, term) }
+    }
+    acc
+  }
+}
+
+/// The greatest common divisor in a Euclidean domain, with Bezout's
+/// coefficients: s a + t b = g.
+function extEuclid(a: T, b: T) -> tuple<T, T, T> where T is Euclidean {
+  let r0 = a
+  let r1 = b
+  let s0 = one(a)
+  let s1 = zero(a)
+  let t0 = zero(a)
+  let t1 = one(a)
+  while not isZero(r1) {
+    let qr = divmod(r0, r1)
+    let q = qr[1]
+    r0 = r1
+    r1 = qr[2]
+    let s = sub(s0, mul(q, s1))
+    s0 = s1
+    s1 = s
+    let t = sub(t0, mul(q, t1))
+    t0 = t1
+    t1 = t
+  }
+  (r0, s0, t0)
+}
+
+function euclid(a: T, b: T) -> T where T is Euclidean { extEuclid(a, b)[1] }
+
+function maximum(xs: list<T>) -> T where T is Ordered {
+  let best = xs[1]
+  for x in xs { if Ordered.compare(x, best) > 0 { best = x } }
+  best
+}
+
+/// Insertion sort: stable, and a handful of comparisons for short lists.
+function insertionSort(xs: list<T>) -> list<T> where T is Ordered {
+  let out = xs
+  for i in 2..length(out) {
+    let j = i
+    while j > 1 and Ordered.compare(out[j - 1], out[j]) > 0 {
+      let tmp = out[j]
+      out[j] = out[j - 1]
+      out[j - 1] = tmp
+      j = j - 1
+    }
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// 3. The built-in number types
+// ---------------------------------------------------------------------------
+
+// The reals are a field. A rational and an integer are reals, so they are
+// fields too (`inv(3)` is the rational 1/3), and the members of `real` stay
+// exact on exact values.
+type real is Field {
+  function add(self, other: real) -> real { self + other }
+  function zero(self) -> real { 0 }
+  function mul(self, other: real) -> real { self * other }
+  function one(self) -> real { 1 }
+  function lift(self, n: integer) -> real { n }
+  function neg(self) -> real { -self }
+  get characteristic(self) -> integer { 0 }
+  function inv(self) -> real { 1 / self }
+}
+
+// The integers are also a Euclidean domain. The block gives only the members
+// of `Euclidean`: the ring members come from `real`. Integer ring members
+// (`mul(self, other: integer)`) would be wrong here: a call dispatches on its
+// first argument, so in a computation over Q whose intermediate value is a
+// whole number, `mul(128, 1/2)` would reach the integer member and refuse
+// its second argument.
+type integer is Euclidean {
+  function divmod(self, other: integer) -> tuple<integer, integer> {
+    (floor(self / other), self % other)
+  }
+  get norm(self) -> integer { abs(self) }
+}
+
+type rational is Ordered {
+  function compare(self, other: rational) -> integer { sign(self - other) }
+}
+
+/// Divisibility orders the positive integers partially.
+type integer is Poset {
+  function compare(self, other: integer) -> "<" | "=" | ">" | "~" {
+    if self == other {
+      "="
+    } else if other % self == 0 {
+      "<"
+    } else if self % other == 0 {
+      ">"
+    } else {
+      "~"
+    }
+  }
+}
+
+type number is Show {
+  function show(self, digits: integer) -> string { "{N(self, digits)}" }
+}
+
+// Strings are a monoid under concatenation, and totally ordered.
+type string is Monoid {
+  function mul(self, other: string) -> string { join(self, other) }
+  function one(self) -> string { "" }
+}
+type string is Ordered {
+  function compare(self, other: string) -> integer {
+    stringCompare(self, other)
+  }
+}
+
+check("an integer sum is an integer", add(2, 3) is integer, true)
+check("rational inverse", inv(2 / 3), 3 / 2)
+check("integer inverse is rational", Field.inv(4), 1 / 4)
+let q = 2 / 3
+check("dot form on a rational", q.inv().add(1 / 2), 2)
+check("characteristic of Q", q.characteristic, 0)
+let m = -17
+check("norm of an integer (property)", m.norm, 17)
+// Python: divmod(-17, 5) == (-4, 3)
+check("floored integer division", divmod(m, 5), (-4, 3))
+check("power of an integer", power(3, 13), 1594323)
+// "ab" * 3 in Python
+check("power in the string monoid", power("ab", 3), "ababab")
+check("string order", maximum(["pear", "fig", "plum", "apple"]), "plum")
+check("sort rationals", insertionSort([2 / 3, -1 / 2, 5 / 7, 0, 1 / 3]), [
+  -1 / 2,
+  0,
+  1 / 3,
+  2 / 3,
+  5 / 7,
+])
+// `compare` is declared by both `Ordered` and `Poset`, and an integer
+// conforms to both (to `Ordered` as a rational): the bare name is ambiguous,
+// so each call names its protocol.
+check("divisibility: 4 divides 12", Poset.compare(4, 12), "<")
+check("divisibility: incomparable", Poset.compare(4, 6), "~")
+let twelve = 12
+check("qualified dot form", twelve.(Poset.compare)(3), ">")
+check("total order on integers", Ordered.compare(4, 6), -1)
+check("default digits", show(pi), "3.14159")
+check("named digits in the dot form", pi.show(digits: 3), "3.14")
+check("a sort of integers", insertionSort([5, 3, 9, 1, 3]), [1, 3, 3, 5, 9])
+
+// ---------------------------------------------------------------------------
+// 4. The integers modulo a prime
+// ---------------------------------------------------------------------------
+
+type Zp = tuple<v: ℤ, p: ℤ> is Field {
+  function add(self, other: Zp) -> Zp {
+    Zp((self.v + other.v) % self.p, self.p)
+  }
+  function zero(self) -> Zp { Zp(0, self.p) }
+  function mul(self, other: Zp) -> Zp { Zp(self.v * other.v % self.p, self.p) }
+  function one(self) -> Zp { Zp(1, self.p) }
+  function lift(self, n: integer) -> Zp { Zp(n % self.p, self.p) }
+  function neg(self) -> Zp { Zp(-self.v % self.p, self.p) }
+  get characteristic(self) -> integer { self.p }
+  /// Fermat: a^(p-2) is the inverse of a.
+  function inv(self) -> Zp { power(self, self.p - 2) }
+}
+type Zp is Show {
+  function show(self, digits: integer) -> string { "{self.v} mod {self.p}" }
+}
+
+/// The multiplicative order of a modulo p.
+function order(a: Zp) -> ℕ {
+  let k = 1
+  let x = a
+  while not (x == one(a)) {
+    x = mul(x, a)
+    k = k + 1
+  }
+  k
+}
+
+// sympy: pow(3, -1, 7) == 5, pow(17, -1, 101) == 6
+check("inverse mod 7", Zp(3, 7).inv(), Zp(5, 7))
+check("inverse mod 101", inv(Zp(17, 101)), Zp(6, 101))
+// Fermat's little theorem: a^(p-1) = 1 for every a not divisible by p.
+check(
+  "Fermat mod 101",
+  all([power(Zp(a, 101), 100) == Zp(1, 101) for a in 1..100]),
+  true,
+)
+// sympy: pow(7, 222, 101) == 76, pow(2, 1000, 101) == 1
+check("7^222 mod 101", power(Zp(7, 101), 222), Zp(76, 101))
+check("2^1000 mod 101", power(Zp(2, 101), 1000).v, 1)
+// sympy: n_order(2, 101) == 100 (2 is a primitive root), n_order(3, 101) == 100
+check("order of 2 mod 101", order(Zp(2, 101)), 100)
+check("order of 10 mod 101", order(Zp(10, 101)), 4)
+check("characteristic of Z/101", Zp(4, 101).characteristic, 101)
+check("Show of a residue", show(Zp(4, 101)), "4 mod 101")
+check("Zp is a field", Zp(1, 7) is Field, true)
+check(
+  "conforms() names the protocols",
+  conforms(Zp(1, 7), "Ring", "Show"),
+  true,
+)
+check(
+  "an integer is a Euclidean domain and a field",
+  conforms(3, "Euclidean", "Field"),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Gaussian integers
+// ---------------------------------------------------------------------------
+
+type gauss = tuple<re: ℤ, im: ℤ> is Euclidean {
+  function add(self, other: gauss) -> gauss {
+    gauss(self.re + other.re, self.im + other.im)
+  }
+  function zero(self) -> gauss { gauss(0, 0) }
+  function mul(self, other: gauss) -> gauss {
+    gauss(
+      self.re * other.re - self.im * other.im,
+      self.re * other.im + self.im * other.re,
+    )
+  }
+  function one(self) -> gauss { gauss(1, 0) }
+  function lift(self, n: integer) -> gauss { gauss(n, 0) }
+  function neg(self) -> gauss { gauss(-self.re, -self.im) }
+  get characteristic(self) -> integer { 0 }
+  /// The quotient rounds a / b = a conj(b) / N(b) to the nearest lattice
+  /// point, so the remainder has at most half the norm of b.
+  function divmod(self, other: gauss) -> tuple<gauss, gauss> {
+    let n = other.norm
+    let re = self.re * other.re + self.im * other.im
+    let im = self.im * other.re - self.re * other.im
+    let quo = gauss(round(re / n), round(im / n))
+    (quo, sub(self, mul(quo, other)))
+  }
+  get norm(self) -> integer { self.re^2 + self.im^2 }
+}
+type gauss is Show {
+  function show(self, digits: integer) -> string {
+    if self.im < 0 {
+      "{self.re} - {-self.im}i"
+    } else {
+      "{self.re} + {self.im}i"
+    }
+  }
+}
+
+/// The associate in the first quadrant (re > 0, im >= 0), as sympy's ZZ_I
+/// normalizes a gcd.
+function normalized(g: gauss) -> gauss {
+  let x = g
+  for k in 1..4 { if not (x.re > 0 and x.im >= 0) { x = mul(x, gauss(0, 1)) } }
+  x
+}
+
+// sympy: ZZ_I.gcd(ZZ_I(11, 3), ZZ_I(1, 8)) == 2 + I (norm 5)
+let ga = gauss(11, 3)
+let gb = gauss(1, 8)
+let gg = normalized(euclid(ga, gb))
+check("gcd of 11+3i and 1+8i", gg, gauss(2, 1))
+check("norm of the gcd", gg.norm, 5)
+check("the gcd divides a", divmod(ga, gg)[2], gauss(0, 0))
+check("the gcd divides b", isZero(divmod(gb, gg)[2]), true)
+// sympy: ZZ_I.gcd(ZZ_I(85, 0), ZZ_I(7, 6)) == 7 + 6*I (85 = 5 * 17 splits)
+check(
+  "gcd of 85 and 7+6i",
+  normalized(euclid(gauss(85, 0), gauss(7, 6))),
+  gauss(7, 6),
+)
+// Bezout's identity holds for the coefficients of the extended algorithm.
+let (g3, s3, t3) = extEuclid(gauss(4, 7), gauss(1, -2))
+check("Bezout in Z[i]", add(mul(s3, gauss(4, 7)), mul(t3, gauss(1, -2))), g3)
+check("gcd of 4+7i and 1-2i", normalized(g3), gauss(2, 1))
+check("remainder norm is smaller", divmod(ga, gb)[2].norm < gb.norm, true)
+check("Show of a Gaussian integer", gauss(3, -4).show(), "3 - 4i")
+// (1 + i)^8 = 16
+check("power in Z[i]", power(gauss(1, 1), 8), gauss(16, 0))
+
+// ---------------------------------------------------------------------------
+// 6. Dual numbers: forward-mode differentiation
+// ---------------------------------------------------------------------------
+
+// a + b ε with ε² = 0. The value of a function at x + ε is f(x) + f'(x) ε,
+// so one evaluation gives the derivative.
+type dual = tuple<a: ℝ, b: ℝ> is Field {
+  function add(self, other: dual) -> dual {
+    dual(self.a + other.a, self.b + other.b)
+  }
+  function zero(self) -> dual { dual(0, 0) }
+  function mul(self, other: dual) -> dual {
+    dual(self.a * other.a, self.a * other.b + self.b * other.a)
+  }
+  function one(self) -> dual { dual(1, 0) }
+  function lift(self, n: integer) -> dual { dual(n, 0) }
+  function neg(self) -> dual { dual(-self.a, -self.b) }
+  get characteristic(self) -> integer { 0 }
+  function inv(self) -> dual { dual(1 / self.a, -self.b / self.a^2) }
+}
+type dual is Show {
+  function show(self, digits: integer) -> string {
+    "{N(self.a, digits)} + {N(self.b, digits)}ε"
+  }
+}
+
+/// f and f' at x.
+// workaround (CE-3728): `f: (dual) -> dual` refuses the lambda
+// `d => horner(cs, d)`, typed `(d: dual) any -> unknown` although `horner`
+// gives a `dual` there; the parameter has no type.
+function derive(f, x: ℝ) -> tuple<ℝ, ℝ> {
+  let y = f(dual(x, 1))
+  (y.a, y.b)
+}
+
+/// Written once for every field: (x^2 + 1) / (x - 3).
+function ratfun(x: T) -> T where T is Field {
+  mul(add(mul(x, x), one(x)), inv(sub(x, lift(x, 3))))
+}
+
+/// Newton's method: the derivative comes from the dual numbers.
+function newton(cs: list<ℤ>, x0: ℝ, steps: ℕ) -> ℝ {
+  let x = x0
+  for k in 1..steps {
+    let (fx, dfx) = derive(d => horner(cs, d), x)
+    x = x - fx / dfx
+  }
+  x
+}
+
+// sympy: diff((x^2 + 1)/(x - 3)).subs(x, 2) == -9, f(2) == -5
+check("rational function and derivative at 2", derive(ratfun, 2), (-5, -9))
+check("the same function over Q", ratfun(2), -5)
+check("the same function over Z/7", ratfun(Zp(2, 7)), Zp(2, 7))
+// sympy: h = x^5 - 3x^2 + x, h(2) == 22, h'(2) == 69
+check(
+  "Horner over the duals",
+  derive(d => horner([0, 1, -3, 0, 0, 1], d), 2),
+  (22, 69),
+)
+// sympy, exact Newton steps for x^3 - 2x - 5 from 2:
+// 21/10, 11761/5615, 4138744325037/1975957316495
+check(
+  "Newton, exact third iterate",
+  newton([-5, -2, 0, 1], 2, 3),
+  4138744325037 / 1975957316495,
+)
+// sympy: nsolve(x**3 - 2x - 5, 2) == 2.0945514815423265915
+checkNear(
+  "Newton, Wallis's cubic",
+  newton([-5, -2, 0, 1], 2.0, 6),
+  2.0945514815423266,
+  1e-14,
+)
+check("dual inverse", mul(dual(3, 2), inv(dual(3, 2))), dual(1, 0))
+check("Show of a dual number", dual(1 / 3, 2).show(3), "0.333 + 2ε")
+
+// ---------------------------------------------------------------------------
+// 7. Intervals with outward bounds
+// ---------------------------------------------------------------------------
+
+// The bounds are kept on the dyadic grid of step 2^-16: the lower bound is
+// rounded down and the upper bound up, so an interval always contains the
+// exact result of its operations.
+const grid = 2^16
+function down(x: ℝ) -> ℝ { floor(x * grid) / grid }
+function up(x: ℝ) -> ℝ { ceil(x * grid) / grid }
+
+type interval = tuple<lo: ℝ, hi: ℝ> is Ring {
+  function add(self, other: interval) -> interval {
+    interval(down(self.lo + other.lo), up(self.hi + other.hi))
+  }
+  function zero(self) -> interval { interval(0, 0) }
+  function mul(self, other: interval) -> interval {
+    let ps = [
+      self.lo * other.lo,
+      self.lo * other.hi,
+      self.hi * other.lo,
+      self.hi * other.hi,
+    ]
+    interval(down(min(ps)), up(max(ps)))
+  }
+  function one(self) -> interval { interval(1, 1) }
+  function lift(self, n: integer) -> interval { interval(n, n) }
+  function neg(self) -> interval { interval(-self.hi, -self.lo) }
+  get characteristic(self) -> integer { 0 }
+}
+
+function point(x: ℝ) -> interval { interval(down(x), up(x)) }
+function contains(i: interval, x: ℝ) -> boolean { i.lo <= x and x <= i.hi }
+
+// x^2 - 2x on [0, 3]: the exact range is [-1, 3] (sympy minimum, maximum).
+// Horner gives ((x - 2) x) = [-2, 1] [0, 3] = [-6, 3], a valid enclosure.
+let range1 = horner([0, -2, 1], interval(0, 3))
+check("Horner enclosure", range1, interval(-6, 3))
+check(
+  "the enclosure contains the range",
+  contains(range1, -1) and contains(range1, 3),
+  true,
+)
+let third = point(1 / 3)
+check("outward rounding of 1/3", third.lo < 1 / 3 and 1 / 3 < third.hi, true)
+check("width of a grid interval", third.hi - third.lo, 1 / grid)
+// The cubic changes sign on [2, 2.25]: its enclosure there contains 0.
+let cubicBox = horner([-5, -2, 0, 1], interval(2, 9 / 4))
+check("the cubic's root is enclosed", contains(cubicBox, 0), true)
+check(
+  "the enclosure contains f at the root",
+  contains(cubicBox, -5 - 2 * 2.0945514815423266 + 2.0945514815423266^3),
+  true,
+)
+check("interval square", power(interval(-1, 2), 2), interval(-2, 4))
+
+// ---------------------------------------------------------------------------
+// 8. Polynomials over a ring
+// ---------------------------------------------------------------------------
+
+// The coefficients come constant first, with no zero leading coefficient
+// except for the zero polynomial `poly([zero])`.
+type poly<out T> = tuple<c: list<T>>
+
+function trimmed(cs: list<T>) -> list<T> where T is Ring {
+  let k = length(cs)
+  while k > 1 and isZero(cs[k]) { k = k - 1 }
+  take(cs, k)
+}
+
+function padded(cs: list<T>, n: ℕ, z: T) -> list<T> where T {
+  [...cs, ...[z for k in 1..(n - length(cs))]]
+}
+
+// workaround (CE-3722): `function degree(p: poly<T>) -> integer where T is Ring`
+// is `unsolvable-type-variable` ("`T` is quantified but never used"): a
+// declared generic type applied to `T` does not count as a use of `T`. The
+// functions over `poly<T>` and `mat2<T>` take an untyped parameter.
+function degree(p) -> integer {
+  if length(p.c) == 1 and isZero(p.c[1]) { -1 } else { length(p.c) - 1 }
+}
+
+// workaround (CE-3722): the members write `Self` for `poly<T>`: spelled
+// `poly<T>` in a parameter or the result, the conformance is
+// `unsolvable-type-variable` ("`T` is quantified but never used").
+type poly<T> is Ring where T is Ring {
+  function add(self, other: Self) -> Self {
+    let n = max(length(self.c), length(other.c))
+    let z = zero(self.c[1])
+    poly(
+      trimmed(
+        map((a, b) => add(a, b), padded(self.c, n, z), padded(other.c, n, z))
+      )
+    )
+  }
+  function zero(self) -> Self { poly([zero(self.c[1])]) }
+  function mul(self, other: Self) -> Self {
+    let z = zero(self.c[1])
+    let out = [z for k in 1..(length(self.c) + length(other.c) - 1)]
+    for i in 1..length(self.c) {
+      for j in 1..length(other.c) {
+        out[i + j - 1] = add(out[i + j - 1], mul(self.c[i], other.c[j]))
+      }
+    }
+    poly(trimmed(out))
+  }
+  function one(self) -> Self { poly([one(self.c[1])]) }
+  function lift(self, n: integer) -> Self { poly([lift(self.c[1], n)]) }
+  function neg(self) -> Self { poly(map(neg, self.c)) }
+  get characteristic(self) -> integer { self.c[1].characteristic }
+}
+
+// Over a field the polynomials are a Euclidean domain, with the degree as
+// the norm. The members of `Ring` come from the conformance above.
+type poly<T> is Euclidean where T is Field {
+  function divmod(self, other: Self) -> tuple<Self, Self> {
+    let z = zero(self.c[1])
+    let d = other.c
+    let n = length(d)
+    let r = self.c
+    if length(r) < n {
+      (poly([z]), self)
+    } else {
+      let li = inv(d[n])
+      let quo = [z for k in 1..(length(r) - n + 1)]
+      for k in reverse(n..length(r)) {
+        let coef = mul(r[k], li)
+        quo[k - n + 1] = coef
+        for j in 1..n { r[k - n + j] = sub(r[k - n + j], mul(coef, d[j])) }
+      }
+      (
+        poly(trimmed(quo)),
+        poly(trimmed(if n == 1 { [z] } else { take(r, n - 1) })),
+      )
+    }
+  }
+  get norm(self) -> integer { length(self.c) - 1 }
+}
+
+type poly<T> is Show where T is Ring & Show {
+  function show(self, digits: integer) -> string {
+    let terms = []
+    for k in reverse(1..length(self.c)) {
+      let c = self.c[k]
+      if not isZero(c) {
+        let cs = show(c, digits)
+        let term = if k == 1 {
+          cs
+        } else if c == one(c) {
+          if k == 2 { "x" } else { "x^{k - 1}" }
+        } else if k == 2 {
+          "{cs}x"
+        } else {
+          "{cs}x^{k - 1}"
+        }
+        terms = [...terms, term]
+      }
+    }
+    if terms == [] { "0" } else { stringJoin(terms, " + ") }
+  }
+}
+
+/// The monic associate, for a gcd over a field.
+function monic(p) {
+  let li = inv(p.c[length(p.c)])
+  poly(map(c => mul(c, li), p.c))
+}
+
+function gfpoly(cs: list<ℤ>, p: ℤ) -> poly<Zp> {
+  poly([Zp(c % p, p) for c in cs])
+}
+
+let xp = poly([0, 1])
+let x1 = poly([1, 1])
+// sympy: Poly((x + 1)**5).all_coeffs() reversed
+check("(x + 1)^5", power(x1, 5), poly([1, 5, 10, 10, 5, 1]))
+// The Frobenius map: (x + 1)^7 = x^7 + 1 over GF(7).
+check(
+  "Frobenius over GF(7)",
+  power(gfpoly([1, 1], 7), 7),
+  gfpoly([1, 0, 0, 0, 0, 0, 0, 1], 7),
+)
+check("degree", degree(power(x1, 5)), 5)
+check("degree of zero", degree(sub(x1, x1)), -1)
+check("Show of a polynomial", show(power(x1, 3)), "x^3 + 3x^2 + 3x + 1")
+check(
+  "Show of a polynomial over Q",
+  poly([1 / 3, 0, 2]).show(digits: 3),
+  "2x^2 + 0.333",
+)
+
+// sympy over GF(7): div(x^4 + 3x^3 + 2x + 5, x^3 + 4x^2 + 6) is
+// (x + 6, 4x^2 + 3x + 4); the lists below are constant first.
+let fa = gfpoly([5, 2, 0, 3, 1], 7)
+let fb = gfpoly([6, 0, 4, 1], 7)
+let (fq, fr) = divmod(fa, fb)
+check("division over GF(7): quotient", fq, gfpoly([6, 1], 7))
+check("division over GF(7): remainder", fr, gfpoly([4, 3, 4], 7))
+check("division identity", add(mul(fq, fb), fr), fa)
+// sympy: gcd(..., modulus=7) == x + 2
+check("gcd over GF(7)", monic(euclid(fa, fb)), gfpoly([2, 1], 7))
+// sympy over GF(11): gcd((x+2)(x+3)(x^2+1), (x+3)(x+5)(x^2+1)) == x^3 + 3x^2 + x + 3
+check(
+  "gcd over GF(11)",
+  monic(euclid(gfpoly([6, 5, 7, 5, 1], 11), gfpoly([4, 8, 5, 8, 1], 11))),
+  gfpoly([3, 1, 3, 1], 11),
+)
+check("norm of a polynomial is its degree", fa.norm, 4)
+check("characteristic of GF(7)[x]", fa.characteristic, 7)
+
+// Chebyshev polynomials by their recurrence: one clause per base case.
+cheb(0) = poly([1])
+cheb(1) = poly([0, 1])
+cheb(n: ℕ) = sub(mul(poly([0, 2]), cheb(n - 1)), cheb(n - 2))
+
+// sympy: chebyshevt(5, x), chebyshevt(8, x)
+check("Chebyshev T5", cheb(5), poly([0, 5, 0, -20, 0, 16]))
+check("Chebyshev T8", cheb(8), poly([1, 0, -32, 0, 160, 0, -256, 0, 128]))
+// sympy: chebyshevt(5, 3) == 3363; T_n(1/2) = cos(n pi / 3)
+check("T5(3) by Horner", horner(cheb(5).c, 3), 3363)
+check("T8(1/2) over Q", horner(cheb(8).c, 1 / 2), -1 / 2)
+checkNear("T7(cos 0.3) = cos 2.1", horner(cheb(7).c, cos(0.3)), cos(2.1), 1e-12)
+
+// Polynomials of polynomials: (x + y + 1)^3 as a polynomial in x whose
+// coefficients are polynomials in y. sympy: the coefficients of x^0..x^3
+// are 1 + 3y + 3y^2 + y^3, 3 + 6y + 3y^2, 3 + 3y, 1.
+let yx = poly([poly([1, 1]), poly([1])])
+check(
+  "(x + y + 1)^3 in Z[y][x]",
+  power(yx, 3),
+  poly([poly([1, 3, 3, 1]), poly([3, 6, 3]), poly([3, 3]), poly([1])]),
+)
+check("a polynomial of polynomials is a ring", yx is Ring, true)
+check("type of a polynomial of polynomials", type(yx), type(poly([poly([1])])))
+check("strings make no ring", poly(["a"]) is Ring, false)
+check("a polynomial over GF(7) is Euclidean", fa is Euclidean, true)
+
+// `poly` is covariant (`out T`): a polynomial over Z is one over Q.
+function leading(p: poly<rational>) -> rational { p.c[length(p.c)] }
+check("covariance", leading(power(x1, 4)), 1)
+
+// ---------------------------------------------------------------------------
+// 9. 2x2 matrices over a ring
+// ---------------------------------------------------------------------------
+
+type mat2<T> = tuple<a: T, b: T, c: T, d: T>
+
+type mat2<T> is Ring where T is Ring {
+  function add(self, other: Self) -> Self {
+    mat2(
+      add(self.a, other.a),
+      add(self.b, other.b),
+      add(self.c, other.c),
+      add(self.d, other.d),
+    )
+  }
+  function zero(self) -> Self {
+    let z = zero(self.a)
+    mat2(z, z, z, z)
+  }
+  function mul(self, other: Self) -> Self {
+    mat2(
+      add(mul(self.a, other.a), mul(self.b, other.c)),
+      add(mul(self.a, other.b), mul(self.b, other.d)),
+      add(mul(self.c, other.a), mul(self.d, other.c)),
+      add(mul(self.c, other.b), mul(self.d, other.d)),
+    )
+  }
+  function one(self) -> Self {
+    let z = zero(self.a)
+    let u = one(self.a)
+    mat2(u, z, z, u)
+  }
+  function lift(self, n: integer) -> Self {
+    let z = zero(self.a)
+    let k = lift(self.a, n)
+    mat2(k, z, z, k)
+  }
+  function neg(self) -> Self {
+    mat2(neg(self.a), neg(self.b), neg(self.c), neg(self.d))
+  }
+  get characteristic(self) -> integer { self.a.characteristic }
+}
+
+function det2(m) { sub(mul(m.a, m.d), mul(m.b, m.c)) }
+
+function trace2(m) { add(m.a, m.d) }
+
+/// The characteristic polynomial det(x I - m), computed in the ring Z[x].
+function charpoly2(m: mat2<ℤ>) -> poly<ℤ> {
+  det2(mat2(poly([-m.a, 1]), poly([-m.b]), poly([-m.c]), poly([-m.d, 1])))
+}
+
+fib(0) = 0
+fib(1) = 1
+fib(n: ℕ) = fib(n - 1) + fib(n - 2)
+
+let qm = mat2(1, 1, 1, 0)
+check("Fibonacci by the clauses", fib(20), 6765)
+// sympy: fibonacci(30) == 832040, fibonacci(90) == 2880067194370816120
+check("F(30) by matrix power", power(qm, 30).b, 832040)
+check("F(90) by matrix power", power(qm, 90).b, 2880067194370816120)
+check("matrix power agrees with the clauses", power(qm, 20).b, fib(20))
+// sympy: fibonacci(100) % 11 == 0, and the Pisano period of 11 is 10.
+let qm11 = mat2(Zp(1, 11), Zp(1, 11), Zp(1, 11), Zp(0, 11))
+check("F(100) mod 11", power(qm11, 100).b, Zp(0, 11))
+check("Pisano period of 11", power(qm11, 10), one(qm11))
+// sympy: A = [[2, 1], [7, 4]], B = [[3, 5], [1, 4]]: det A = 1, det B = 7
+let ma = mat2(2, 1, 7, 4)
+let mb = mat2(3, 5, 1, 4)
+check("det is multiplicative", det2(mul(ma, mb)), det2(ma) * det2(mb))
+check("det(AB)", det2(mul(ma, mb)), 7)
+// sympy: A**10
+check("A^10", power(ma, 10), mat2(14622323, 7997214, 55980498, 30616751))
+// sympy: A.charpoly(x) == x^2 - 6x + 1
+let pa = charpoly2(ma)
+check("characteristic polynomial", pa, poly([1, -6, 1]))
+check(
+  "trace and det in the char. polynomial",
+  (trace2(ma), det2(ma)),
+  (-pa.c[2], pa.c[1]),
+)
+// Cayley-Hamilton: A^2 - 6A + I = 0, evaluated by the same Horner.
+check("Cayley-Hamilton", horner(pa.c, ma), zero(ma))
+check(
+  "Cayley-Hamilton over GF(11)",
+  isZero(horner(pa.c, mat2(Zp(2, 11), Zp(1, 11), Zp(7, 11), Zp(4, 11)))),
+  true,
+)
+check("matrices of residues have the characteristic", qm11.characteristic, 11)
+
+// ---------------------------------------------------------------------------
+// 10. The tropical semiring and lists
+// ---------------------------------------------------------------------------
+
+// A tropical number is a finite integer or infinity. A sum type conforms
+// variant by variant, with `Self` the variant: that suits `Show`, but `add`
+// must take and give both variants, so the semiring is a wrapper type.
+// workaround: a sum type cannot conform to a protocol with a binary member
+// on `Self` (protocols.md, "Conforming a sum type").
+type tval = fin(v: integer) | inf
+
+type tval is Show {
+  function show(self, digits: integer) -> string {
+    match self {
+      fin(v) => "{v}"
+      inf() => "∞"
+    }
+  }
+}
+
+/// (min, +): the "addition" is the minimum and the "product" the sum.
+type trop = tuple<x: tval>
+type trop is Semiring {
+  function add(self, other: trop) -> trop {
+    match (self.x, other.x) {
+      (inf(), y) => trop(y)
+      (x, inf()) => trop(x)
+      (fin(a), fin(b)) => trop(fin(min(a, b)))
+    }
+  }
+  function zero(self) -> trop { trop(inf()) }
+  function mul(self, other: trop) -> trop {
+    match (self.x, other.x) {
+      (fin(a), fin(b)) => trop(fin(a + b))
+      _ => trop(inf())
+    }
+  }
+  function one(self) -> trop { trop(fin(0)) }
+  function lift(self, n: integer) -> trop {
+    if n == 0 { trop(inf()) } else { trop(fin(0)) }
+  }
+}
+type trop is Ordered {
+  function compare(self, other: trop) -> integer {
+    match (self.x, other.x) {
+      (inf(), inf()) => 0
+      (inf(), _) => 1
+      (_, inf()) => -1
+      (fin(a), fin(b)) => sign(a - b)
+    }
+  }
+}
+
+// Lists add element by element when their elements do; the conformance is
+// recursive, so a matrix (a list of lists) adds too.
+type list<T> is AddMonoid where T is AddMonoid {
+  // workaround (CE-3726): `[add(self[i], other[i]) for i in 1..length(self)]`
+  // stays an unevaluated `Comprehension` when the call is the outer one of a
+  // list of lists; `map` over the two lists works.
+  function add(self, other: Self) -> Self {
+    map((a, b) => add(a, b), self, other)
+  }
+  function zero(self) -> Self { map(zero, self) }
+}
+
+function tropical(row: list<integer>) -> list<trop> {
+  [if w < 0 { trop(inf()) } else { trop(fin(w)) } for w in row]
+}
+
+// A weighted digraph, -1 for no edge, and 0 on the diagonal.
+let wg: list<list<trop>> =
+  map(tropical, [[0, 3, -1, 7], [8, 0, 2, -1], [5, -1, 0, 1], [2, -1, -1, 0]])
+// scipy floyd_warshall: [[0, 3, 5, 6], [5, 0, 2, 3], [3, 6, 0, 1], [2, 5, 7, 0]]
+let paths = matpow(wg, 3)
+check(
+  "shortest paths by min-plus powers",
+  paths,
+  map(tropical, [[0, 3, 5, 6], [5, 0, 2, 3], [3, 6, 0, 1], [2, 5, 7, 0]]),
+)
+check("the tropical addition is idempotent", add(wg, wg), wg)
+check(
+  "longest of the shortest paths",
+  maximum([maximum(row) for row in paths]),
+  trop(fin(7)),
+)
+check("sort with infinity last", insertionSort(wg[2]), tropical([0, 2, 8, -1]))
+check(
+  "Show of a tropical value",
+  [show(t.x) for t in wg[2]],
+  ["8", "0", "2", "∞"],
+)
+check(
+  "a matrix of integers adds",
+  add([[1, 2], [3, 4]], [[10, 20], [30, 40]]),
+  [[11, 22], [33, 44]],
+)
+check("the zero of a list", zero([[1, 2], [3]]), [[0, 0], [0]])
+// workaround (CE-3730): `wg is AddMonoid` stays `Conforms(wg, "AddMonoid")`
+// when `wg` holds the result of `map` or of a comprehension; the spread makes
+// a list.
+check(
+  "lists of tropical values are additive monoids",
+  [...wg] is AddMonoid,
+  true,
+)
+check("lists of strings are not", ["a"] is AddMonoid, false)
+
+// The determinant of a 3x3 matrix in three rings: sympy M.det() == -90,
+// -90 mod 7 == 1, and M.charpoly(x) == x^3 - 13x^2 - 8x + 90.
+let m3 = [[3, 1, 4], [1, 5, 9], [2, 6, 5]]
+check("det over Z", det(m3), -90)
+check("det over GF(7)", det([[Zp(v, 7) for v in row] for row in m3]), Zp(1, 7))
+// x I - M, with entries in Z[x].
+let xm3 = [
+  [if i == j { poly([-m3[i][j], 1]) } else { poly([-m3[i][j]]) } for j in 1..3]
+  for i in 1..3
+]
+check(
+  "characteristic polynomial of a 3x3 matrix",
+  det(xm3),
+  poly([90, -8, -13, 1]),
+)
+// sympy: M = [[2,-1,0],[-1,2,-1],[0,-1,2]]: det 4
+check(
+  "det of the discrete Laplacian",
+  det([[2, -1, 0], [-1, 2, -1], [0, -1, 2]]),
+  4,
+)
+check(
+  "dot product over Z/5",
+  dot([Zp(1, 5), Zp(2, 5), Zp(3, 5)], [Zp(4, 5), Zp(4, 5), Zp(4, 5)]),
+  Zp(4, 5),
+)
+check("integer matrix product", matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]]), [
+  [19, 22], [43, 50],
+])
+
+// ---------------------------------------------------------------------------
+// 11. Counting the work: a protocol with a settable property
+// ---------------------------------------------------------------------------
+
+/// Something that counts: the count can be read and set, the label read.
+protocol Tally {
+  readwrite count: integer
+  readonly label: string
+}
+
+// A settable property needs an object type (the mutability gate).
+type OpCounter = object{what: string, n: integer} is Tally {
+  get count(self) -> integer { self.n }
+  set count(self, value: integer) -> OpCounter {
+    self.n = value
+    self
+  }
+  get label(self) -> string { "{self.what}: {self.n}" }
+}
+
+/// The power by repeated squaring, counting its products in `t`.
+function countedPower(x: T, n: ℕ, t: OpCounter) -> T where T is Monoid {
+  let result = one(x)
+  let base = x
+  let k = n
+  while k > 0 {
+    if k % 2 == 1 {
+      result = mul(result, base)
+      t.count = t.count + 1
+    }
+    base = mul(base, base)
+    t.count = t.count + 1
+    k = floor(k / 2)
+  }
+  result
+}
+
+// Python: n.bit_length() + bin(n).count("1") products for n = 10, 1000, 1023
+let tally = OpCounter(what: "products", n: 0)
+check(
+  "counted power is the power",
+  countedPower(Zp(3, 101), 1000, tally),
+  power(Zp(3, 101), 1000),
+)
+check("products for n = 1000", tally.count, 16)
+tally.count = 0
+countedPower(qm, 1023, tally)
+check("products for n = 1023", tally.count, 20)
+check("the read-only label", tally.label, "products: 20")
+tally.count = 0
+countedPower("ab", 10, tally)
+check("the count is the same in every monoid", tally.n, 6)
+
+// ---------------------------------------------------------------------------
+// 12. Optional results and type tests
+// ---------------------------------------------------------------------------
+
+type opt<T> = T | boolean
+
+/// The inverse of a modulo m, when gcd(a, m) = 1.
+function inverseMod(a: ℤ, m: ℤ) -> opt<ℤ> {
+  let (g, s, _t) = extEuclid(a, m)
+  if abs(g) == 1 { opt(s * g % m) } else { opt(false) }
+}
+
+/// The first element above a bound, if any.
+function firstAbove(xs: list<T>, bound: T) -> opt<T> where T is Ordered {
+  // workaround: `T` is not visible in the body, so `let found: opt<T>` is
+  // `Unknown type`; and `let found = opt(false)` has the type `opt<never>`,
+  // which cannot hold `opt(x)` later (CE-3724 for the diagnostic).
+  let hits = filter(xs, x => Ordered.compare(x, bound) > 0)
+  if length(hits) > 0 { opt(hits[1]) } else { opt(false) }
+}
+
+function describe(r: opt<ℤ>) -> string {
+  match r {
+    opt(k: integer) => "inverse {k}"
+    opt(b: boolean) => "no inverse"
+  }
+}
+
+// sympy: pow(17, -1, 101) == 6; gcd(6, 15) == 3, so 6 has no inverse mod 15.
+check("inverse by Bezout", describe(inverseMod(17, 101)), "inverse 6")
+check("no inverse", describe(inverseMod(6, 15)), "no inverse")
+check("inverse of 7 mod 40", describe(inverseMod(7, 40)), "inverse 23")
+check("first above, found", firstAbove([1 / 2, 3 / 4, 5 / 4, 2], 1), opt(5 / 4))
+check("first above, not found", firstAbove(["a", "b"], "c"), opt(false))
+check("type of an optional", type(inverseMod(3, 7)), type(opt(1)))
+
+function kind(v: any) -> string {
+  if v is Field {
+    "field"
+  } else if v is Euclidean {
+    "Euclidean domain"
+  } else if v is Ring {
+    "ring"
+  } else if v is Semiring {
+    "semiring"
+  } else if v is Monoid {
+    "monoid"
+  } else {
+    "set"
+  }
+}
+
+check(
+  "the structure of each value",
+  [
+    kind(Zp(1, 5)),
+    kind(gauss(1, 1)),
+    kind(interval(0, 1)),
+    kind(trop(inf())),
+    kind("s"),
+    kind(true),
+    kind(poly([gauss(0, 1)])),
+    kind(fa),
+  ],
+  [
+    "field", "Euclidean domain", "ring", "semiring", "monoid", "set", "ring",
+    "Euclidean domain",
+  ],
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "120 passed, 0 failed"

@@ -17,7 +17,7 @@
 
 let passed = 0
 let failures = []
-// `isTrue`: an undecided comparison runs neither branch of an `if` (CE-3078),
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
 // so the helpers make it false.
 function check(name: string, actual, expected) scope console {
   if isTrue(actual == expected) {
@@ -164,8 +164,7 @@ function readItems(
       let sym = stringJoin(cs[j..(k - 1)])
       let n = 1
       (n, j) := readCount(cs, k, 1)
-      // workaround (CE-3086): {[sym]: 1} is typed dictionary<any>
-      acc[sym] = (acc[sym] ?? 0) + n
+      acc = addInto(acc, {[sym]: 1}, n)
     } else if c == "(" or c == "[" {
       let inner: composition = {}
       (inner, j) := readItems(cs, j + 1)
@@ -337,10 +336,8 @@ molarMassQ(s: species) = quantity(molarMass(s), "g/mol")
 // The extent of reaction that each reactant allows; the smallest is limiting.
 function limiting(r: reaction, masses: list<quantity>) {
   let nu = balance(r)
-  let moles = [
-    unitConvert(masses[k] / molarMassQ(r.reactants[k]), "mol")
-    for k in 1..length(masses)
-  ]
+  let moles =
+    [masses[k] / molarMassQ(r.reactants[k]) |> mol for k in 1..length(masses)]
   let extents = [moles[k] / nu[k] for k in 1..length(masses)]
   let k = indexOf(extents, min(extents))
   {reagent: r.reactants[k].formula, extent: extents[k], nu}
@@ -350,25 +347,21 @@ let alcl3 = parseReaction("Al + Cl2 -> AlCl3")
 let lim = limiting(alcl3, [10 g, 20 g])
 check("limiting reagent", lim.reagent, "Cl2")
 // Product mass: extent * nu * M; reference 25.07418899858956 g (Python).
-let yieldAlCl3 =
-  unitConvert(lim.extent * lim.nu[3] * molarMassQ(alcl3.products[1]), "g")
+let yieldAlCl3 = lim.extent * lim.nu[3] * molarMassQ(alcl3.products[1]) |> g
 checkNear(
   "AlCl3 yield g",
   quantityMagnitude(yieldAlCl3),
   25.074188998589563,
   1e-9,
 )
-let alLeft = unitConvert(
-  10 g - lim.extent * lim.nu[1] * molarMassQ(alcl3.reactants[1]),
-  "g",
-)
+let alLeft = 10 g - lim.extent * lim.nu[1] * molarMassQ(alcl3.reactants[1]) |> g
 checkNear("Al left over g", quantityMagnitude(alLeft), 4.9258110014104375, 1e-9)
 
 // ---------------------------------------------------------------------------
 // 5. Gases
 // ---------------------------------------------------------------------------
 
-idealPressure(n, T, V) = unitConvert(n * gasConstant * T / V, "Pa")
+idealPressure(n, T, V) = n * gasConstant * T / V |> Pa
 
 // One mole at 0 °C in the molar volume 22.414 L is one atmosphere.
 // Reference: 101324.8623229544 Pa (Python, R = 8.314462618).
@@ -447,7 +440,7 @@ let haber = parseReaction("N2 + H2 -> NH3")
 let dH = reactionSum(haber, formationH) * 1 kJ/mol
 let dS = reactionSum(haber, entropyS) * 1 J/(mol*K)
 let T0 = 298.15 K
-let dG = unitConvert(dH - T0 * dS, "kJ/mol")
+let dG = dH - T0 * dS |> kJ / mol
 // Python: ΔG = -32.736485 kJ/mol, K = 543480.59...
 checkNear("ΔG Haber", quantityMagnitude(dG), -32.736485, 1e-9)
 let Keq = exp(-dG / (gasConstant * T0))
@@ -463,7 +456,7 @@ const Kw = 1e-14
 // A weak monoprotic acid HA at concentration C: [H+]² + Ka [H+] - Ka C = 0,
 // solved exactly (Ka and C are exact decimals), then evaluated.
 function weakAcidH(Ka: real, C: real) -> real {
-  let roots = solve(h^2 + Ka * h - Ka * C == 0, h)
+  let roots = solve(h^2 + evaluate(Ka) * h - evaluate(Ka * C) == 0, h)
   N(max(roots))
 }
 // Python: pH of 0.1 M acetic acid (Ka = 1.8e-5) is 2.8752770615501357.
@@ -559,8 +552,9 @@ let yEnd = rk4(consecutive, [1, 0, 0], 0, 3, 150)
 checkNear("RK4 B(3)", yEnd[2], 0.5428024599093277, 1e-8)
 checkNear("RK4 mass balance", sum(yEnd), 1, 1e-12)
 // B is largest at t = ln(k1/k2)/(k1 - k2) (calculus: dB/dt = 0).
-// workaround: `solve` leaves this exponential equation unevaluated, so the
-// closed form is checked against the zero of the symbolic derivative.
+// `solve(D(bAnalytic(t), t) == 0, t)` gives the three families of complex
+// roots of the equation; this is the real one, checked against the zero of
+// the symbolic derivative.
 let tMax = ln(k1 / k2) / (k1 - k2)
 checkNear("t of B max", tMax, 3.054302439580517, 1e-12)
 checkNear("dB/dt at t max", derivative(bAnalytic)(tMax), 0, 1e-12)
@@ -586,7 +580,7 @@ activation(kA, TA, kB, TB) = gasConstant * ln(kB / kA) / (1 / TA - 1 / TB)
 // Python: R ln 10 / (1/300 - 1/320) = 91894.83686622261 J/mol
 checkNear(
   "Arrhenius Ea",
-  quantityMagnitude(unitConvert(activation(1e-3, 300 K, 1e-2, 320 K), "J/mol")),
+  quantityMagnitude(activation(1e-3, 300 K, 1e-2, 320 K) |> J/mol),
   91894.83686622261,
   1e-6,
 )
@@ -598,7 +592,10 @@ checkNear(
 // The direct method: with propensities a_j(x), wait an exponential time of
 // rate a0 = sum a_j, then fire reaction j with probability a_j / a0.
 
-type channel = record{propensity: (list<integer>) -> number, change: list<integer>}
+type channel = record{
+  propensity: (list<integer>) -> number,
+  change: list<integer>
+}
 function channel(propensity: (list<integer>) -> number, change: list<integer>) {
   {propensity, change}
 }
@@ -668,7 +665,7 @@ const faraday = avogadroConstant * elementaryCharge
 nernst(E0, n, Q, T = 298.15) =
   E0 - gasConstant * (T * 1 K) / (n * faraday) * ln(Q)
 // Daniell cell, [Zn2+] = 1 M, [Cu2+] = 0.01 M: Python with F = N_A e
-let Ecell = unitConvert(nernst(1.10 V, 2, 1 / 0.01), "V")
+let Ecell = nernst(1.10 V, 2, 1 / 0.01) |> V
 checkNear("Nernst Daniell", quantityMagnitude(Ecell), 1.0408406503163081, 1e-12)
 checkNear(
   "Faraday constant",
@@ -687,11 +684,9 @@ capacity(s: subshell) = 2 * (2 * s.l + 1)
 label(s: subshell) = "{s.n}{letters[s.l + 1]}"
 
 // Madelung (n + l, then n) filling order up to 7p.
-// workaround (CE-3084): a comparator `(a.n + a.l, a.n) < (b.n + b.l, b.n)` is
-// undecided on tuples and `sort` then keeps the input order; sort by a key.
 let madelung = sort(
   [subshell(n, l) for n in 1..7, l in 0..min(n - 1, 3)],
-  s => 10 * (s.n + s.l) + s.n,
+  by(_.n + _.l, _.n),
 )
 
 // Ground-state exceptions in the first five periods (NIST ASD), as moves of
@@ -753,7 +748,7 @@ check("unpaired", map(unpaired, ["N", "O", "Cr", "Mn", "Fe", "Cu", "Zn"]), [
 // reduced-mass correction gives the Rydberg constant of hydrogen.
 const rydbergH = quantity(10973731.568160, "1/m") / (1 + 1 / 1836.15267343)
 wavelength(lo: integer, hi: integer) =
-  unitConvert(1 / (rydbergH * (1 / lo^2 - 1 / hi^2)), "nm")
+  1 / (rydbergH * (1 / lo^2 - 1 / hi^2)) |> nm
 
 // Python with the same constants (vacuum wavelengths, nm):
 let balmer = map(n => quantityMagnitude(wavelength(2, n)), 3..6)
@@ -766,7 +761,7 @@ checkNear(
   121.56844561723405,
   1e-9,
 )
-let ionization = unitConvert(rydbergH * planckConstant * speedOfLight, "eV")
+let ionization = rydbergH * planckConstant * speedOfLight |> eV
 checkNear(
   "ionization energy eV",
   quantityMagnitude(ionization),

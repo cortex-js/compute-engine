@@ -1,4 +1,5 @@
 import { BigDecimal } from '../../src/big-decimal';
+import { fromFixedPoint } from '../../src/big-decimal/transcendentals';
 
 // Save and restore precision around tests
 const DEFAULT_PRECISION = 50;
@@ -9,6 +10,35 @@ beforeEach(() => {
 
 afterAll(() => {
   BigDecimal.precision = DEFAULT_PRECISION;
+});
+
+describe('CE-3384: fixed-point conversion rounds once', () => {
+  test('ln(6033) is just below 8.705', () => {
+    expect(new BigDecimal(6033).ln(3).toString()).toBe('8.7');
+  });
+
+  // Inverse images of 0.705 ± 10^-14, computed at 50 digits with mpmath.
+  test.each([
+    ['sin', '0.7824231458434149693200133', '0.7824231458434431698192018'],
+    ['cos', '0.7883731809514816499113084', '0.7883731809514534494121199'],
+    ['atan', '0.8508718493519503011108755', '0.8508718493519847807689559'],
+    ['exp', '-0.3495574761698825836341822', '-0.349557476169854214839856'],
+  ] as const)('%s resolves both sides of 0.705', (op, below, above) => {
+    expect(new BigDecimal(below)[op](2).toString()).toBe('0.7');
+    expect(new BigDecimal(above)[op](2).toString()).toBe('0.71');
+  });
+
+  test.each([1n, -1n])('midpoints and adjacent binary units, sign %s', (sign) => {
+    const unit = 1n << 80n;
+    for (const factor of [1n, 100000000n]) {
+      const mid = (5n * unit * factor) / 4n;
+      for (const delta of [-1n, 0n, 1n]) {
+        const result = fromFixedPoint(sign * (mid + delta), 80, 2);
+        const expected = new BigDecimal(delta < 0n ? '1.2' : '1.3');
+        expect(result.eq(expected.mul(new BigDecimal(sign * factor)))).toBe(true);
+      }
+    }
+  });
 });
 
 // ================================================================

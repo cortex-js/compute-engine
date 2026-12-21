@@ -1,13 +1,13 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compile';
-import { CancellationError } from '../../../src/common/interruptible';
-import { _withIrProfileTestExtension } from '../../../src/compute-engine/compilation/ir/adapter';
-import { implicitCompile } from '../../../src/compute-engine/implicit-compile';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { compile } from '../../../src/compile.js';
+import { CancellationError } from '../../../src/common/interruptible.js';
+import { _withIrProfileTestExtension } from '../../../src/compute-engine/compilation/ir/adapter.js';
+import { implicitCompile } from '../../../src/compute-engine/implicit-compile.js';
 import type {
   CompilationResult,
   CompileDiagnostic,
-} from '../../../src/compute-engine/compilation/types';
-import type { Expression } from '../../../src/compute-engine/global-types';
+} from '../../../src/compute-engine/compilation/types.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
 import {
   COMPLEX_FUNCTIONS,
   createJavaScriptRuntime,
@@ -17,21 +17,21 @@ import {
   REAL_FUNCTIONS,
   RUNTIME_VERSION,
   type StoredJavaScript,
-} from '../../../src/compute-engine/compilation/javascript-runtime';
-import { JS } from '../../../src/compute-engine/compilation/ir/print-js';
+} from '../../../src/compute-engine/compilation/javascript-runtime.js';
+import { JS, runtimeOf } from '../../../src/compute-engine/compilation/ir/print-js.js';
 import {
   compileSlice,
   sliceProgram,
-} from '../../../src/compute-engine/compilation/ir';
-import { ALL_PASSES } from '../../../src/compute-engine/compilation/ir/passes';
-import { rangeCount } from '../../../src/compute-engine/numerics/range-count';
+} from '../../../src/compute-engine/compilation/ir/index.js';
+import { ALL_PASSES } from '../../../src/compute-engine/compilation/ir/passes.js';
+import { rangeCount } from '../../../src/compute-engine/numerics/range-count.js';
 import {
   agrees,
   interpret,
   makeEngine,
   pointsFor,
   PROGRAMS,
-} from '../ir-slice-oracle';
+} from '../ir-slice-oracle.js';
 
 // The profile `ir` of `compile()` (experimental): the IR compiler of
 // `src/compute-engine/compilation/ir`, selected with `profile: 'ir'` on the
@@ -210,22 +210,22 @@ describe('the option selects the IR compiler', () => {
 
 describe('a decline', () => {
   test('falls back to the interpreter with the diagnostic', () => {
-    const r = quiet(() => compile(box(['LogGamma', 'x']), IR));
+    const r = quiet(() => compile(box(['LogBarnesG', 'x']), IR));
     expect(r.success).toBe(false);
     expect(r.diagnostic).toMatchObject({
       code: 'outside-profile',
       kind: 'capability',
-      operator: 'LogGamma',
-      value: 'LogGamma(x)',
+      operator: 'LogBarnesG',
+      value: 'LogBarnesG(x)',
     });
-    // The interpreter's `LogGamma(3)`, ln 2.
-    expect(r.run!({ x: 3 })).toBeCloseTo(Math.LN2, 12);
+    // The interpreter's `LogBarnesG(4)`, ln 2.
+    expect(r.run!({ x: 4 })).toBeCloseTo(Math.LN2, 12);
   });
   test('with fallback: false is thrown', () => {
-    const o = outcome(box(['LogGamma', 'x']));
+    const o = outcome(box(['LogBarnesG', 'x']));
     expect('diagnostic' in o && o.diagnostic.code).toBe('outside-profile');
     expect('message' in o && o.message).toMatch(
-      /^Could not compile: LogGamma\(x\)/
+      /^Could not compile: LogBarnesG\(x\)/
     );
   });
 
@@ -484,7 +484,7 @@ describe('an internal error', () => {
       {
         rows: [
           {
-            head: 'LogGamma',
+            head: 'LogBarnesG',
             arity: 1,
             signatures: [[['real'], 'real', 'broken']],
             threads: false,
@@ -497,14 +497,14 @@ describe('an internal error', () => {
     );
 
   test('is a compile-error and falls back', () => {
-    const r = broken(() => quiet(() => compile(box(['LogGamma', 'x']), IR)));
+    const r = broken(() => quiet(() => compile(box(['LogBarnesG', 'x']), IR)));
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('compile-error');
     expect(r.diagnostic?.message).toMatch(/internal error/);
-    expect(r.run!({ x: 3 })).toBeCloseTo(Math.LN2, 12);
+    expect(r.run!({ x: 4 })).toBeCloseTo(Math.LN2, 12);
   });
   test('with fallback: false is thrown as a compile-error', () => {
-    const o = broken(() => outcome(box(['LogGamma', 'x'])));
+    const o = broken(() => outcome(box(['LogBarnesG', 'x'])));
     expect('diagnostic' in o && o.diagnostic.code).toBe('compile-error');
   });
 });
@@ -550,12 +550,12 @@ describe('a row whose head is the name of an IR operation', () => {
 
 describe('a cancellation', () => {
   // A row whose fold is cancelled: `Length(L)` is the constant 3, so the
-  // `fold` pass folds `LogGamma(3)` with the row.
+  // `fold` pass folds `LogBarnesG(3)` with the row.
   test('propagates, with fallback', () => {
     const cancelled = {
       rows: [
         {
-          head: 'LogGamma',
+          head: 'LogBarnesG',
           arity: 1,
           signatures: [[['real'], 'real', 'si']],
           threads: false,
@@ -570,7 +570,7 @@ describe('a cancellation', () => {
     let error: unknown;
     try {
       _withIrProfileTestExtension(cancelled, () =>
-        quiet(() => compile(box(['LogGamma', ['Length', 'L']]), IR))
+        quiet(() => compile(box(['LogBarnesG', ['Length', 'L']]), IR))
       );
     } catch (e) {
       error = e;
@@ -802,6 +802,14 @@ describe('stored code', () => {
   });
   test('every member of the runtime that the code calls is a member of _SYS', () => {
     const sys = createSysRuntime() as unknown as Record<string, unknown>;
+    // Array helpers belong to the engine that owns the cells.
+    const bound = runtimeOf(ce, undefined, {
+      names: [],
+      refs: [],
+      makers: [],
+      stores: false,
+      cellAccess: true,
+    }) as unknown as Record<string, unknown>;
     const names = new Set<string>();
     const spellings = [
       ...Object.values(JS.ops).map((s) => (typeof s === 'string' ? s : s.text)),
@@ -827,10 +835,11 @@ describe('stored code', () => {
       // `_SYS.hosts` and `_SYS.arrays` are: code that calls it is not stored.
       // So is `_SYS.slots`, the record of compiled code (CE-1988).
       if (head === 'state' || head === 'slots') continue;
+      const entry = head === 'arrays' ? bound[head] : sys[head];
       const value =
         member === undefined
-          ? sys[head]
-          : (sys[head] as Record<string, unknown>)[member];
+          ? entry
+          : (entry as Record<string, unknown>)[member];
       expect([path, typeof value]).toEqual([path, 'function']);
     }
     // `_SYS.ir` holds the functions that the folds compute.
@@ -858,7 +867,7 @@ describe('the compilations of the engine', () => {
     // A decline: no compiled function, the caller interprets.
     const declined = implicitCompile(
       engine,
-      engine.box(['Function', ['LogGamma', 'u'], 'u']),
+      engine.box(['Function', ['LogBarnesG', 'u'], 'u']),
       'nd'
     );
     expect(declined).toBeUndefined();
@@ -1747,7 +1756,7 @@ describe('a name whose held value is an expression is that expression where it i
     );
   });
 
-  test('a name of vars in the value declines; a name of symbolic or inputs is an input', () => {
+  test('vars, symbolic and inputs supply the value inside a stored list', () => {
     const e = engine();
     e.declare('cc', { type: 'real', value: 5 });
     e.declare('Rc', {
@@ -1756,10 +1765,13 @@ describe('a name whose held value is an expression is that expression where it i
     });
     const json = ['At', 'Rc', 2];
     // The host's text of cc is read where it is used: not the stored 5.
-    for (const to of ['javascript', 'interval-js'])
-      expect(failure(e, json, { to, vars: { cc: '_.cc' } })).toMatch(
-        /the value of `Rc`, which has an effect/
-      );
+    const vars = { cc: '_.cc' };
+    const js = outcome(box(json, e), { vars });
+    expect('result' in js && js.result.run!({ cc: 1.5 } as never)).toBe(3);
+    const interval = outcome(box(json, e), { to: 'interval-js', vars });
+    expect('result' in interval && interval.result.run!({
+      cc: { lo: 1.5, hi: 1.5 },
+    } as never)).toEqual({ kind: 'interval', value: { lo: 3, hi: 3 } });
     for (const options of [{ symbolic: ['cc'] }, { inputs: { cc: 'real' } }]) {
       const r = outcome(box(json, e), options);
       expect('result' in r && r.result.run!({ cc: 1.5 } as never)).toBe(3);

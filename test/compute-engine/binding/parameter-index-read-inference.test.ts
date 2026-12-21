@@ -514,9 +514,7 @@ describe('the three routes that define a function agree on a free argument', () 
     const result = executeEpsil(ce, source, { parseLatex });
     expect(result.diagnostics).toEqual([]);
     const [ws, zs] = result.value!.ops!;
-    expect(ws.type.toString()).toBe(
-      'indexed_collection<number> | tuple'
-    );
+    expect(ws.type.toString()).toBe('indexed_collection<number> | tuple');
     expect(zs.type.toString()).toBe('tuple<number, number>');
   });
 
@@ -685,5 +683,85 @@ describe('issue #448: a bare parameter read at literal indices', () => {
     ]);
     expect(e.evaluate().json).toEqual(['Tuple', 10, 24]);
   });
+});
 
+// `x[1] >= 0` types a bare parameter `x` as `dictionary<any> |
+// indexed_collection<any> | tuple`. The parameter of `Norm`
+// (`number | tensor | tuple | list<tuple>`) narrows it to the arms that both
+// admit, not to `tuple` alone (`inferredNarrowTarget`,
+// `boxed-expression/validate.ts`).
+describe('CE-3364: an index read, then Norm, then a write of an element', () => {
+  const value = (source: string): string | undefined => {
+    const result = run(source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value?.toString();
+  };
+
+  test('replaceAt', () => {
+    expect(
+      value(`function f(x) {
+  let a = norm(x) if x[1] >= 0 else 1
+  replaceAt(x, 1, a)
+}
+f([3, 4])`)
+    ).toBe('[5,4]');
+  });
+
+  test('an assignment to an element of a copy', () => {
+    expect(
+      value(`function f(x) {
+  let a = norm(x) if x[1] >= 0 else 1
+  let v = x
+  v[1] = a
+  v
+}
+f([3, 4])`)
+    ).toBe('[5,4]');
+  });
+
+  test('a tuple argument is still accepted by a function that writes nothing', () => {
+    const source = `function f(x) {
+  let a = norm(x) if x[1] >= 0 else 1
+  x[1] + a
+}`;
+    expect(value(`${source}\nf([3, 4])`)).toBe('8');
+    expect(value(`${source}\nf((3, 4))`)).toBe('8');
+  });
+
+  // The parameter of `g` admits no whole alternative of the type that `x[1]`
+  // gave, so `g(x)` does not type `x` as `string` for the other branch.
+  test('calls with different union parameters in two branches', () => {
+    const source = `function g(s: integer | string) { 1 }
+function h(s: list<number> | number) { 2 }
+function f(x, k) {
+  let a = x[1]
+  if k { g(x) } else { h(x) }
+}`;
+    const ce = new ComputeEngine();
+    const result = executeEpsil(
+      ce,
+      `${source}\n(f([3, 4], false), f("ab", true))`
+    );
+    // `a` and the parameters `s` are not read: only a warning is expected.
+    expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    expect(result.value?.toString()).toBe('(2, 1)');
+  });
+
+  // The exact type is the contract: a wider type admits a number, which the
+  // index read refuses, and a narrower one drops an alternative that both
+  // uses admit.
+  test('the parameter keeps each alternative that both uses admit', () => {
+    const ce = new ComputeEngine();
+    const fn = ce.box([
+      'Function',
+      ['Block', ['Greater', ['At', 'x', 1], 0], ['Norm', 'x']],
+      'x',
+    ]);
+    expect(fn.isValid).toBe(true);
+    expect(fn.type.toString()).toMatch(
+      /^\(x: list<tuple> \| tensor \| tuple\) -> /
+    );
+  });
 });

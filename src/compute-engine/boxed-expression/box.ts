@@ -1,6 +1,21 @@
+import { activationOnLinks } from './ambient-chain.js';
+import {
+  deferFormula,
+  hasFormulaRequests,
+  isFormulaHead,
+  isConstructedQuotation,
+  isConstructedRule,
+  markConstructedRule,
+  preserveConstruction,
+  requestComputedNames,
+} from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
-import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFunction,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { canonicalBranch } from '../statement-position.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import type {
@@ -17,7 +32,6 @@ import type {
 import type { FormOption } from '../types-serialization.js';
 
 import type {
-  MathJsonExpression,
   ExpressionObject,
   MathJsonSymbol,
 } from '../../math-json/types.js';
@@ -44,6 +58,7 @@ import {
   NUMERIC_CANONICAL_NAMES,
   canonicalNumericOperator,
   canonicalProductOperands,
+  hasNestedProductOperand,
 } from './canonical-numeric.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
@@ -221,6 +236,7 @@ import {
 import {
   isProvisionalCaptureOpen,
   noteProvisionalCall,
+  provisionalLiteral,
 } from './provisional-application.js';
 import { curriedSignature } from './call-result-type.js';
 import { isFunctionStatementLocal } from './declared-local.js';
@@ -956,12 +972,13 @@ function boxFunctionInternal(
   // Hold
   //
 
-  if (name === 'Hold') {
+  if (name === 'Hold' && !shadowsLibraryName(ce, name)) {
     // `Hold` takes one operand. Each extra operand is reported as an
     // `unexpected-argument` error, as for any other operator (`Sin(1, 2)` is
     // `Sin(1, Error('unexpected-argument', '2'))`). They were dropped with no
     // error, so `Hold(x, 1)` was the valid `Hold(x)`. The node is built as
-    // canonical, so no signature check runs after this one. The operands
+    // canonical in a value context. A raw call must wait for name resolution
+    // so a local function named Hold can shadow it. The operands
     // are not flattened (`checkArity()` would flatten a `Sequence`): a held
     // operand is kept as written. An operand that is already this error
     // (the node is boxed again from its boxed operands) is kept as it is.
@@ -978,7 +995,7 @@ function boxFunctionInternal(
     }
     return new BoxedFunction(ce, 'Hold', held, {
       ...options,
-      canonical: true,
+      canonical: options.canonical !== false,
       structural,
     });
   }
@@ -1115,7 +1132,7 @@ function boxFunctionInternal(
       )
         return first.isPure
           ? first.mul(ce.I)
-          : ce.function('Multiply', [first, ce.I]);
+          : libraryFunction(ce, 'Multiply', [first, ce.I]);
 
       const checked = components.map((op) =>
         op.isValid &&
@@ -1142,9 +1159,9 @@ function boxFunctionInternal(
         (real.type.matches(COMPLEX_COMPONENT_TYPE) &&
           imaginary.type.matches(COMPLEX_COMPONENT_TYPE))
       )
-        return ce.function('Add', [
+        return libraryFunction(ce, 'Add', [
           real,
-          ce.function('Multiply', [imaginary, ce.I]),
+          libraryFunction(ce, 'Multiply', [imaginary, ce.I]),
         ]);
 
       ops = [real, imaginary];
@@ -1285,10 +1302,62 @@ function mayPreboxOperands(
   // A LAZY operator receives its operands raw and unbound and decides itself
   // what to canonicalize; a SCOPED one canonicalizes its operands in a scope
   // that does not exist yet when this runs. Boxing an operand up front would
-  // take that decision away from both.
-  if (def !== undefined && !isValueDef(def))
-    if (def.operator.lazy || def.operator.scoped) return false;
+  // take that decision away from both. One exception: a lazy arithmetic
+  // operator whose canonical form is computed by name makes each operand
+  // canonical on its own (`numericRouteBoxesOperands`).
+  if (def !== undefined && !isValueDef(def)) {
+    if (def.operator.scoped) return false;
+    if (def.operator.lazy && !numericRouteBoxesOperands(ce, name, ops))
+      return false;
+  }
 
+  return true;
+}
+
+/**
+ * The lazy arithmetic operators whose by-name canonical form
+ * (`makeNumericFunction`) makes each operand canonical on its own, with no
+ * options, before it reads the operand (`semiCanonical`). `Negate` and
+ * `Divide` are not in the list: `boxFunctionInternal()` reads their raw
+ * operands first.
+ */
+const PREBOX_NUMERIC_HEADS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'Square',
+  'Sqrt',
+  'Exp',
+  'Ln',
+  'Log',
+  'Power',
+  'Root',
+]);
+
+/**
+ * True when the construction of `name(…ops)` takes the by-name route of
+ * `makeNumericFunction()` and that route boxes each operand on its own, in
+ * order, as the work stack of `preboxDeepOperands()` does. Without this, a
+ * deep sum or product (a polynomial in Horner form) recursed at every level.
+ *
+ * The route is not taken when a definition of the program shadows the
+ * library operator (`shadowsLibraryName`). A product reads an operand that
+ * can be a nested product before it is canonical, to splice its factors
+ * (`canonicalProductOperands`), so such a product is left to the recursion.
+ * The test declines while `ce._qualifiedHead` is set: during the walk it holds
+ * the head of the construction that started the walk, and the boxing of an
+ * operand clears it, so a test of an operand here would read another value
+ * than the recursion reads.
+ */
+function numericRouteBoxesOperands(
+  ce: ComputeEngine,
+  name: string,
+  ops: ReadonlyArray<ExpressionInput>
+): boolean {
+  if (!PREBOX_NUMERIC_HEADS.has(name)) return false;
+  if (ce._qualifiedHead !== undefined) return false;
+  if (shadowsLibraryName(ce, name) && !keepsNumericCanonicalForm(ce, name))
+    return false;
+  if (name === 'Multiply' && hasNestedProductOperand(ops)) return false;
   return true;
 }
 
@@ -1868,12 +1937,20 @@ export function rebind(
   const scope = options?.scope;
 
   if (canonical !== false) {
-    const shared = new Map<Expression, MathJsonExpression>();
-    const toSharedJson = (node: Expression): MathJsonExpression => {
+    const shared = new Map<Expression, ExpressionInput>();
+    const toSharedJson = (node: Expression): ExpressionInput => {
       if (!isFunction(node)) return node.json;
       let out = shared.get(node);
       if (out === undefined) {
-        out = [node.operator, ...serializedOperands(node).map(toSharedJson)];
+        // Keep quotations as data across an in-memory rebind. Serializing
+        // their wrapper as source would enable any literal escapes again.
+        out = isConstructedQuotation(node)
+          ? ce.hold(toSharedJson(node.op1))
+          : [node.operator, ...serializedOperands(node).map(toSharedJson)];
+        if (isConstructedRule(node))
+          out = markConstructedRule(
+            box(ce, out, { canonical, structural, scope })
+          );
         shared.set(node, out);
       }
       return out;
@@ -1936,6 +2013,7 @@ function unboundRebuilder(
             { canonical: false }
           )
         : boxHold(ce, node.json, nodeOptions);
+      preserveConstruction(node, out);
       held.set(node, out);
     }
     return out;
@@ -2093,6 +2171,7 @@ function unboundRebuilder(
                 ? { ...nodeOptions, unboundSymbols: underBinder, hidden }
                 : nodeOptions
             );
+        preserveConstruction(node, out);
         cache.set(node, out);
         return settle(f, defs, out, false);
       }
@@ -2167,6 +2246,7 @@ function unboundRebuilder(
                     }
                   : nodeOptions
               );
+        if (out !== node) preserveConstruction(node, out);
         f.cache!.set(node, out);
         if (expand && f.clean && out.engine === ce)
           macroFree.set(out, ce._macroCount);
@@ -2681,7 +2761,9 @@ export function threadableGate(
  * `opDef.signature.type` alone does not, since a bare overload set can be
  * the clauses of a user function, which take a list whole.
  */
-function operatorThreadableGate(opDef: BoxedOperatorDefinition): Threadable {
+export function operatorThreadableGate(
+  opDef: BoxedOperatorDefinition
+): Threadable {
   const handlerPlan = handlerBroadcastPlan(opDef);
   if (handlerPlan !== undefined)
     return (i: number) => handlerPlan.at(i).declared === true;
@@ -3971,6 +4053,7 @@ function makeCanonicalFunctionCore(
       undefined
     );
     const dict = new BoxedDictionary(ce, ce._fn('Dictionary', boxedOps), {
+      metadata,
       canonical: true,
     });
     // A malformed entry (a non-pair element, a `Nothing` or non-string key, a
@@ -4685,18 +4768,18 @@ function makeCanonicalFunctionCore(
         assigned === undefined ? undefined : assigned.type.type;
       if (assignedType !== undefined)
         narrowArgsFromInferredSignature(assignedType, boxedOps);
-    }
 
-    // A sealed import whose value cannot change is not waited on: no
-    // definition can supersede its value, so the call is final. A Document
-    // row that applies such an import (declared `function`, with a
-    // `Function` literal value) was refused with `provisional heads`
-    // (CE-1705).
-    if (wildcardCallee || inferredFunctionValue) {
+      // The result and effects of a call without arguments depend on
+      // the assigned body, including the first assignment to a wildcard.
+      // A call with arguments can also be waiting for the body itself
+      // to resolve. A sealed import cannot change (CE-1705).
       if (
         isProvisionalCaptureOpen() &&
-        hasNarrowableArg(boxedOps) &&
-        !isSealedImportValue(def.value)
+        !isSealedImportValue(def.value) &&
+        (boxedOps.length === 0 ||
+          assigned === undefined ||
+          provisionalLiteral(assigned) !== undefined ||
+          hasNarrowableArg(boxedOps))
       )
         noteProvisionalCall(name);
     }
@@ -4963,8 +5046,50 @@ function makeCanonicalFunctionCore(
   // agree about which binding the variable denotes.
   // See `docs/SCOPING-MODEL.md`
   const sites = opDef.bindingSites;
+  // An escape can disappear during canonicalization (0 * Evaluate(f()))
+  // or read the very name the binder is about to shadow. Delay both
+  // phases. Limit binds in its function literal and has no sites itself.
+  // A `Symbol` call that computes its name is such an escape
+  // (`requestComputedNames()`).
+  const raw =
+    opDef.lazy && isFormulaHead(name)
+      ? requestComputedNames(name, boxRawOperands(ce, ops))
+      : undefined;
+  if (raw && hasFormulaRequests(name, raw)) {
+    const caller = scope?.parent ?? ce.context.lexicalScope;
+    const call = ce._fn(name, raw, {
+      metadata,
+      scope: scope ?? { parent: caller, bindings: new Map() },
+    });
+    if (isLibraryOperator(call))
+      return deferFormula(call, (args) => {
+        const parent = activationOnLinks(ce.context.lexicalScope, caller);
+        if (!sites)
+          return ce._inScope(parent, () =>
+            applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
+          );
+        return canonicalizeBinder(
+          ce,
+          name,
+          args,
+          metadata,
+          { parent, bindings: new Map() },
+          opDef,
+          sites
+        );
+      });
+  }
   if (sites !== undefined && scope !== undefined)
-    return canonicalizeBinder(ce, name, ops, metadata, scope, opDef, sites);
+    return canonicalizeBinder(
+      ce,
+      name,
+      ops,
+      metadata,
+      scope,
+      opDef,
+      sites,
+      raw
+    );
 
   if (opDef.scoped && scope !== undefined)
     return applyOperatorDefinition(ce, name, ops, metadata, scope, opDef);
@@ -4983,7 +5108,7 @@ function makeCanonicalFunctionCore(
     metadata,
     scope,
     opDef,
-    undefined,
+    raw,
     checked
   );
   // An assignment can replace a user function (`h := (u: real) ↦ 7`) after
@@ -5057,10 +5182,6 @@ function isCollectionOnlyType(t: Type): boolean {
 /**
  * True when at least one operand is a symbol `narrowArgsFromInferredSignature`
  * could still write evidence onto: its type is INFERRED and still `unknown`.
- * That is the only case a re-derivation of the enclosing `Function` literal
- * could learn something from, so it gates the noting of a call through a
- * variable that holds an inferred function (`noteProvisionalCall`): such a
- * call with closed or already-typed arguments waits on nothing.
  */
 function hasNarrowableArg(args: ReadonlyArray<Expression>): boolean {
   return args.some(
@@ -5908,9 +6029,13 @@ function applyOperatorDefinition(
   // the callee's parameters still narrows unknown symbol arguments (see
   // `narrowArgsFromInferredSignature`).
   if (opDef.inferredSignature) {
-    // As in the lazy path above: an inferred signature is a guess, so wait on
-    // a redefinition of `name` that could supersede it with real evidence.
-    if (isProvisionalCaptureOpen() && hasNarrowableArg(args))
+    // A stored function can change its result and effects even when
+    // there is no argument to narrow (CE-3607). A placeholder without
+    // a body still needs the parameter evidence from a later definition.
+    if (
+      isProvisionalCaptureOpen() &&
+      (opDef._lambdaLiteral !== undefined || hasNarrowableArg(args))
+    )
       noteProvisionalCall(name);
     narrowArgsFromInferredSignature(opDef.signature.type, args);
   }
@@ -6190,13 +6315,9 @@ function canonicalizeBinder(
   metadata: Metadata | undefined,
   scope: Scope,
   opDef: BoxedOperatorDefinition,
-  sites: BindingSiteSelector
+  sites: BindingSiteSelector,
+  xs = boxRawOperands(ce, ops)
 ): Expression {
-  // The selector reads the operands, so they must be boxed before the handler
-  // runs. Raw (unbound) boxing is what a lazy operator does anyway, and the
-  // result is handed on so it is done once.
-  const xs = boxRawOperands(ce, ops);
-
   const preSites = sites(xs, 'pre');
 
   let result: Expression;
@@ -6411,6 +6532,8 @@ function bindBindingSites(
   // it, so a rebuild is needed even when no operand moved.
   let changed = ops !== result.ops || result.localScope !== scope;
   const next = ops.map((op, m) => {
+    // The expansion point and order belong to the enclosing scope.
+    if (name === 'Series' && m >= 2) return op;
     // An operand before the first clause is the body: it is inside every
     // clause, so it sees every binding.
     const limit = m < firstClause ? Number.POSITIVE_INFINITY : m;
@@ -6627,21 +6750,28 @@ function fromNumericValue(ce: ComputeEngine, value: NumericValue): Expression {
       terms.push(ce.number(exactValue.rational));
     } else {
       const rational = exactValue.rational;
-      // At least a radical, maybe a rational as well.
-      const radical = ce.function('Sqrt', [ce.number(exactValue.radical)]);
+      // At least a radical, maybe a rational as well. The value is a
+      // number, so each call is a call of the library operator, also in a
+      // scope where a user function shadows its name (`libraryFunction()`).
+      const radical = libraryFunction(ce, 'Sqrt', [
+        ce.number(exactValue.radical),
+      ]);
       if (isOne(rational)) terms.push(radical);
       else {
         const [n, d] = rational;
         if (d === 1) {
           if (n === 1) terms.push(radical);
-          else terms.push(ce.function('Multiply', [ce.number(n), radical]));
-        } else {
-          if (n === 1)
-            terms.push(ce.function('Divide', [radical, ce.number(d)]));
           else
             terms.push(
-              ce.function('Divide', [
-                ce.function('Multiply', [ce.number(n), radical]),
+              libraryFunction(ce, 'Multiply', [ce.number(n), radical])
+            );
+        } else {
+          if (n === 1)
+            terms.push(libraryFunction(ce, 'Divide', [radical, ce.number(d)]));
+          else
+            terms.push(
+              libraryFunction(ce, 'Divide', [
+                libraryFunction(ce, 'Multiply', [ce.number(n), radical]),
                 ce.number(d),
               ])
             );

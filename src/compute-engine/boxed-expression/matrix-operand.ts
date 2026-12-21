@@ -277,6 +277,9 @@ function mayHoldNumericArray(t: Type, rank: number, depth: number): boolean {
       return r.types.every((arm) => next(arm, rank));
     case 'numeric':
       return rank === 0;
+    case 'value':
+      // A literal type: `1` is the type of the number 1.
+      return rank === 0 && isSubtype(r, 'number');
     case 'list': {
       if (rank === 0) return false;
       const dims = r.dimensions;

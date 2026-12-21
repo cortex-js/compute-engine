@@ -1473,6 +1473,73 @@ describe('9 — confined vs escaping vs conditional-declare', () => {
 //   checked, and is checked again when that definition changes.
 // ───────────────────────────────────────────────────────────────────────────
 describe('10 — forward reference: `{any}` until the head resolves, or a trusted annotation', () => {
+  test.each([true, false])(
+    'CE-3607: a call without arguments follows a chain (outer first: %s)',
+    (outerFirst) => {
+      const reading = () =>
+        ce.assign('reading', ce.box(['Function', ['sourceX']]));
+      const display = () =>
+        ce.assign('displayX', ce.box(['Function', ['reading']]));
+      for (const define of outerFirst ? [display, reading] : [reading, display])
+        define();
+      const type = () => ce.box('displayX').type.toString();
+      expect(type()).toBe('() any -> unknown');
+      ce.assign('sourceX', ce.box(['Function', ['Random']]));
+      expect(type()).toBe('() random -> real');
+      expect(ce.lookupDefinition('displayX')!['operator'].drawsRandom).toBe(true);
+      ce.assign('sourceX', ce.box(['Function', 2]));
+      expect(type()).toBe('() -> integer');
+      expect(ce.lookupDefinition('displayX')!['operator'].pure).toBe(true);
+      ce.undeclare('sourceX');
+      expect(type()).toBe('() any -> unknown');
+    }
+  );
+
+  test('a call with a literal argument follows a provisional result', () => {
+    ce.assign('reading', ce.box(['Function', ['sourceX', 'x'], 'x']));
+    ce.assign('displayX', ce.box(['Function', ['reading', 2]]));
+    ce.assign('sourceX', ce.box(['Function', ['Random'], 'x']));
+    expect(ce.box('displayX').type.toString()).toBe('() random -> real');
+  });
+
+  test.each([true, false])(
+    'a call through a variable follows its literal (caller first: %s)',
+    (callerFirst) => {
+      ce.declare('reading', 'function');
+      const display = () =>
+        ce.assign('displayX', ce.box(['Function', ['reading']]));
+      if (callerFirst) display();
+      ce.assign('reading', ce.box(['Function', ['sourceX']]));
+      if (!callerFirst) display();
+      ce.assign('sourceX', ce.box(['Function', ['Random']]));
+      expect(ce.box('displayX').type.toString()).toBe('() random -> real');
+      ce.assign('reading', ce.box(['Function', 2]));
+      expect(ce.box('displayX').type.toString()).toBe('() -> integer');
+      ce.assign('reading', ce.box(['Function', ['Random']]));
+      expect(ce.box('displayX').type.toString()).toBe('() random -> real');
+    }
+  );
+
+  test('a draw reaches callers while another head keeps the effects unknown', () => {
+    ce.assign(
+      'reading',
+      ce.box(['Function', ['Block', ['sourceX'], ['stillMissing']]])
+    );
+    ce.assign('displayX', ce.box(['Function', ['reading']]));
+    const def = ce.lookupDefinition('displayX')!['operator'];
+    expect(def.drawsRandom).toBe(false);
+    ce.assign('sourceX', ce.box(['Function', ['Random']]));
+    expect(def.signature.toString()).toBe('() any -> unknown');
+    expect(def.drawsRandom).toBe(true);
+  });
+
+  test('a closed call is rechecked when the result makes its caller invalid', () => {
+    ce.assign('readX', ce.box(['Function', ['sourceX']]));
+    ce.assign('doubleX', ce.box(['Function', ['Multiply', 2, ['readX']]]));
+    expect(() => ce.assign('sourceX', ce.box(['Function', { str: 'x' }])))
+      .toThrow(/incompatible-type/);
+  });
+
   it('`f() := g()` with `g` undefined infers `{any}`', () => {
     ce.box(['Assign', 'fwd10', ['Function', ['undefined10']]]).evaluate();
     const def = ce.lookupDefinition('fwd10')!['operator'];
@@ -2719,7 +2786,7 @@ describe('A REBUILT VALUE-BOUND LITERAL IS CHECKED AGAINST ITS DECLARED EFFECTS'
   // `g` is declared with an effects contract and assigned a literal whose
   // body reads `2h(x)` as a product, because `h` is not a function yet. When
   // `h` becomes a function, the body is rebuilt as an application of `h`
-  // (`installRebuiltLiteral`, function-utils.ts), and the effects of the
+  // (`installRebuiltLiteral`, literal-installation.ts), and the effects of the
   // rebuilt body are checked against the contract, as for an operator
   // definition.
   function setup(contract: string): ComputeEngine {

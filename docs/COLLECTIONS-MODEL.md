@@ -467,7 +467,9 @@ the fold over the lazy form answered a rounded float.
 Stacked eligible `Map` views may lower to one element loop. Lowering preserves
 per-level numeric-approximation mode, effects, dependency revalidation,
 failure behavior, and `at()`/iterator parity. It does not fuse through
-predicate or reshaping views.
+predicate or reshaping views, nor through a `Map` that keeps another
+activation than the drained map (`docs/SCOPING-MODEL.md`, "Lazy view context
+lifetime").
 
 Implicit JIT is controlled by the engine-wide `jit` setting. Exact and
 bignum drains remain interpreted unless an exactness proof admits a compiled

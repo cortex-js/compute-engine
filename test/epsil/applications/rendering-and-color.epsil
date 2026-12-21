@@ -1,0 +1,783 @@
+// Rendering and color toolkit
+//
+// A small toolkit for generative images and design palettes, and its
+// self-test: a ray tracer for three spheres on a checkered plane (Lambert
+// shading, one point light, hard shadows, gamma encoding), image filters on a
+// grayscale image held as a matrix (box blur, Sobel edges, histogram
+// equalization, Floyd–Steinberg dithering, bilinear resize), color work with
+// the colors library (conversions between sRGB, HSL, HSV, OKLab and OKLCh, a
+// palette of evenly spaced OKLCh hues, a gradient, an APCA contrast audit,
+// gamut mapping), and the Mandelbrot and Julia sets, with an escape-time loop
+// written here that must agree with the fractals library.
+//
+// The per-pixel work runs in `parallel for` loops and parallel
+// comprehensions, and each is checked against the same computation done with
+// an ordinary loop.
+//
+// Inspiration: "Ray Tracing in One Weekend" (P. Shirley), the filters of
+// `scipy.ndimage`, Björn Ottosson's OKLab article, and the APCA contrast
+// method. Expected values come from separate Python scripts (numpy and scipy
+// for the renderer and the filters; Ottosson's published matrices, `colorsys`
+// and the APCA-W3 0.0.98G-4g constants for the colors; an escape-time loop for
+// the fractals), or from the published values named next to each check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. A ray tracer
+// ---------------------------------------------------------------------------
+
+// The scene: a camera at (0, 1, -4) looking along +z, three spheres resting
+// on the plane y = 0, and a point light up and to the left.
+const W = 24
+const H = 16
+const eye = [0.0, 1.0, -4.0]
+const tanHalf = 0.5
+const aspect = W / H
+// A hit closer than this is the surface the ray starts from.
+const EPS = 1e-4
+const spheres = [
+  {center: [0.0, 1.0, 0.0], radius: 1.0, albedo: 0.9},
+  {center: [-2.0, 0.6, 1.0], radius: 0.6, albedo: 0.7},
+  {center: [1.8, 0.5, -0.5], radius: 0.5, albedo: 0.5},
+]
+const lightPos = [-3.0, 5.0, -3.0]
+const up = [0.0, 1.0, 0.0]
+
+/// The distance along the ray o + t·d (d of length 1) to the first point of
+/// the sphere in front of o, or -1 when the ray misses it.
+function hitSphere(
+  o: vector<real^3>,
+  d: vector<real^3>,
+  c: vector<real^3>,
+  r: real,
+) -> real {
+  let oc = o - c
+  let b = dot(oc, d)
+  let disc = b^2 - (dot(oc, oc) - r^2)
+  if disc < 0 {
+    -1
+  } else {
+    let s = sqrt(disc)
+    if -b - s > EPS { -b - s } else if -b + s > EPS { -b + s } else { -1 }
+  }
+}
+
+/// The direction of the primary ray through the center of pixel k (from 0,
+/// row by row from the top left).
+function rayDir(k: integer) -> vector<real^3> {
+  let j = floor(k / W)
+  let i = k % W
+  let u = (2 * (i + 0.5) / W - 1) * aspect * tanHalf
+  let v = (1 - 2 * (j + 0.5) / H) * tanHalf
+  let d = [u, v, 1.0]
+  d / norm(d)
+}
+
+/// The albedo of the floor: squares of side 2, offset so that no pixel
+/// center falls on an edge of a square.
+function checker(p: vector<real^3>) -> real {
+  if (fract((p[1] + 0.3) / 2) < 0.5) == (fract((p[3] + 0.3) / 2) < 0.5) {
+    0.8
+  } else {
+    0.3
+  }
+}
+
+/// The nearest surface along a primary ray: its distance (infinity for the
+/// sky), the point, the normal and the albedo.
+function intersect(d: vector<real^3>) {
+  let best = infinity
+  let p = eye
+  let n = up
+  let albedo = 0.0
+  for s in spheres {
+    let t = hitSphere(eye, d, s.center, s.radius)
+    if t < 0 { continue }
+    if t < best {
+      best = t
+      p = eye + t * d
+      n = (p - s.center) / s.radius
+      albedo = s.albedo
+    }
+  }
+  // The floor: a ray going down meets the plane y = 0 at t = -eye.y / d.y.
+  if d[2] < 0 {
+    let t = -eye[2] / d[2]
+    if t < best {
+      best = t
+      p = eye + t * d
+      n = up
+      albedo = checker(p)
+    }
+  }
+  {t: best, point: p, normal: n, albedo}
+}
+
+/// Whether the segment from a surface point to the light is free.
+function lit(p: vector<real^3>, n: vector<real^3>) -> boolean {
+  let dist = distance(p, lightPos)
+  let l = (lightPos - p) / dist
+  let o = p + EPS * n
+  let free = true
+  for s in spheres {
+    let t = hitSphere(o, l, s.center, s.radius)
+    if t > 0 and t < dist { free = false }
+  }
+  free
+}
+
+/// The linear intensity of pixel k: a vertical gradient for the sky, and
+/// ambient plus Lambert terms for a surface.
+function shade(k: integer) -> real {
+  let d = rayDir(k)
+  let h = intersect(d)
+  if h.t == infinity {
+    0.3 + 0.5 * smoothstep(-0.1, 0.5, d[2])
+  } else {
+    let l = (lightPos - h.point) / distance(h.point, lightPos)
+    let diffuse = max(0, dot(h.normal, l))
+    let visible = 1.0 if lit(h.point, h.normal) else 0.0
+    0.08 + 0.92 * h.albedo * diffuse * visible
+  }
+}
+
+/// A linear intensity to a gamma-2.2 byte.
+function encodeGamma(x: real) -> integer {
+  floor(255 * clamp(x, 0, 1)^(1 / 2.2) + 0.5)
+}
+
+// One ray first: a ray along +z from the origin meets the sphere of radius 1
+// centered at (0, 0, 5) at t = 4, and misses it when moved 1.5 to the side.
+check("hit t", hitSphere([0, 0, 0], [0, 0, 1], [0, 0, 5], 1), 4)
+check("miss", hitSphere([1.5, 0, 0], [0, 0, 1], [0, 0, 5], 1), -1)
+// From inside the sphere the hit is the far side, at t = 1.
+check("hit from inside", hitSphere([0, 0, 5], [0, 0, 1], [0, 0, 5], 1), 1)
+checkNear("unit ray", norm(rayDir(100)), 1, 1e-15)
+
+// Every pixel, in a parallel comprehension: the passes are independent.
+let linear = [shade(k) parallel for k in 0..W * H - 1]
+// The same with an ordinary loop.
+let serial = []
+for k in 0..W * H - 1 { serial = [...serial, shade(k)] }
+check("parallel = serial", linear, serial)
+
+// numpy reference (ref_render.py), the same arithmetic in doubles.
+checkNear("sky pixel", linear[1], 0.7271812585158308, 1e-12)
+checkNear("big sphere pixel", linear[133], 0.6052701503653746, 1e-12)
+checkNear("shadow side", linear[205], 0.2776017248858373, 1e-12)
+checkNear("floor pixel", linear[292], 0.32108552547867286, 1e-12)
+checkNear("mean intensity", mean(linear), 0.4658621231147803, 1e-12)
+
+let img: matrix<integer> = reshape(map(encodeGamma, linear), (H, W))
+// The whole 24 × 16 image, from the numpy script.
+let expectedImage = [
+  [
+    221, 222, 223, 224, 225, 225, 226, 226, 227, 227, 227, 228, 228, 227, 227,
+    227, 226, 226, 225, 225, 224, 223, 222, 221,
+  ],
+  [
+    215, 216, 217, 218, 219, 220, 221, 222, 222, 223, 223, 223, 223, 223, 223,
+    222, 222, 221, 220, 219, 218, 217, 216, 215,
+  ],
+  [
+    207, 209, 210, 211, 212, 213, 214, 215, 215, 216, 216, 216, 216, 216, 216,
+    215, 215, 214, 213, 212, 211, 210, 209, 207,
+  ],
+  [
+    199, 200, 201, 202, 203, 204, 205, 206, 207, 207, 208, 208, 208, 208, 207,
+    207, 206, 205, 204, 203, 202, 201, 200, 199,
+  ],
+  [
+    189, 190, 191, 192, 193, 194, 195, 196, 196, 197, 241, 229, 213, 189, 197,
+    196, 196, 195, 194, 193, 192, 191, 190, 189,
+  ],
+  [
+    179, 180, 181, 181, 182, 183, 183, 184, 184, 240, 231, 219, 203, 182, 151,
+    184, 184, 183, 183, 182, 181, 181, 180, 179,
+  ],
+  [
+    169, 169, 170, 170, 171, 171, 171, 172, 230, 226, 216, 204, 188, 167, 136,
+    81, 172, 171, 171, 171, 170, 170, 169, 169,
+  ],
+  [
+    160, 160, 160, 160, 160, 210, 160, 160, 213, 208, 198, 185, 168, 145, 110,
+    81, 160, 160, 160, 160, 160, 160, 160, 160,
+  ],
+  [
+    96, 97, 97, 97, 213, 201, 172, 98, 190, 186, 176, 162, 142, 114, 81, 81, 98,
+    97, 97, 190, 178, 150, 95, 95,
+  ],
+  [
+    166, 122, 123, 163, 180, 166, 128, 81, 156, 157, 147, 131, 105, 81, 81, 81,
+    120, 119, 188, 186, 174, 153, 105, 114,
+  ],
+  [
+    139, 198, 199, 199, 111, 88, 81, 81, 81, 110, 101, 81, 81, 81, 81, 81, 81,
+    81, 170, 168, 157, 134, 85, 173,
+  ],
+  [
+    148, 149, 148, 148, 213, 212, 212, 147, 146, 145, 81, 81, 81, 81, 81, 81,
+    81, 81, 126, 135, 123, 93, 81, 133,
+  ],
+  [
+    221, 221, 153, 152, 152, 151, 218, 216, 215, 214, 213, 81, 81, 81, 81, 81,
+    81, 203, 201, 81, 81, 81, 81, 81,
+  ],
+  [
+    155, 155, 154, 154, 153, 221, 220, 219, 218, 217, 150, 149, 148, 148, 147,
+    146, 208, 207, 205, 204, 203, 141, 141, 140,
+  ],
+  [
+    226, 225, 225, 224, 154, 153, 153, 152, 152, 151, 217, 216, 215, 214, 213,
+    212, 211, 146, 145, 145, 144, 143, 143, 202,
+  ],
+  [
+    226, 226, 155, 155, 154, 154, 153, 153, 152, 152, 218, 217, 216, 215, 214,
+    213, 212, 147, 146, 146, 145, 145, 144, 143,
+  ],
+]
+check("image", img, expectedImage)
+check("image shape", shape(img), (16, 24))
+
+// A depth pass: the distance to the nearest surface, infinity for the sky.
+let depth = [intersect(rayDir(k)).t parallel for k in 0..W * H - 1]
+// numpy: the nearest surface is the floor at the bottom of the frame, at
+// pixel 371 (0-based), 2.3570226039551585 away.
+checkNear("nearest depth", min(depth), 2.3570226039551585, 1e-12)
+check("nearest pixel", argMin(depth), 372)
+
+// Statistics of the frame in a parallel loop: the passes only add, to a
+// total and to the elements of a list declared outside the loop.
+let total = 0
+let rowSums = zeros(H)
+let skyCount = 0
+parallel for k in 0..W * H
+  - 1 {
+    let b = encodeGamma(linear[k + 1])
+    total += b
+    rowSums[floor(k / W) + 1] += b
+    if depth[k + 1] == infinity { skyCount += 1 }
+  }
+// The same with an ordinary loop, which can skip the sky with `continue`.
+let total2 = 0
+let surfaceCount = 0
+for k in 0..W * H - 1 {
+  total2 = total2 + img[floor(k / W) + 1, k % W + 1]
+  if depth[k + 1] == infinity { continue }
+  surfaceCount = surfaceCount + 1
+}
+// numpy: img.sum(), img.sum(axis=1), and 165 sky pixels of 384.
+check("byte total", total, 66503)
+check("byte total (loop)", total2, total)
+check("row sums", rowSums, [
+  5402, 5278, 5108, 4900, 4738, 4500, 4174, 3918, 3203, 3227, 2842, 3007, 3421,
+  4203, 4381, 4201,
+])
+check("sky pixels", skyCount, 165)
+check("surface pixels", surfaceCount, W * H - 165)
+// The darkest byte is the ambient term alone in a shadow: 0.08^(1/2.2).
+check("darkest", min(flatten(img)), encodeGamma(0.08))
+check("darkest value", encodeGamma(0.08), 81)
+
+// ---------------------------------------------------------------------------
+// 2. Image filters
+// ---------------------------------------------------------------------------
+
+/// The correlation of an image with a 3 × 3 kernel, the border pixels
+/// repeated outward (`scipy.ndimage.correlate(mode="nearest")`).
+function correlate3(img: matrix<real>, kernel: matrix<real>) -> matrix<real> {
+  let (rows, cols) = shape(img)
+  [
+    [
+      sum([
+        kernel[di + 2, dj + 2]
+          * img[clamp(r + di, 1, rows), clamp(c + dj, 1, cols)]
+        for di in -1..1, dj in -1..1
+      ])
+      for c in 1..cols
+    ]
+    for r in 1..rows
+  ]
+}
+
+const box3 = fill(1 / 9, 3, 3)
+const sobelX = [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]
+
+// scipy.ndimage.correlate(img, ones((3, 3)) / 9, mode="nearest"). The bytes
+// are integers, so the blur is exact: 658/3 at the top left corner.
+let blurred = correlate3(img, box3)
+check("blur corner", blurred[1, 1], 658 / 3)
+checkNear("blur center", blurred[8, 12], 182.1111111111111)
+checkNear("blur bottom right", blurred[16, 24], 156.33333333333331)
+// The weights sum to 1 and the border is repeated, but the sum of the image
+// is not kept exactly: numpy gives 66503.0 for this image.
+checkNear("blur sum", sum(flatten(blurred)), 66503)
+
+let gx = correlate3(img, sobelX)
+let gy = correlate3(img, transpose(sobelX))
+// The magnitude of the Sobel gradient.
+let edges = hypot(gx, gy)
+check("sobel gx", gx[9, 13], -186)
+check("sobel gy", gy[9, 13], -244)
+checkNear("sobel magnitude", edges[9, 13], 306.80938707933956)
+checkNear("sobel max", max(flatten(edges)), 557.5894547065968)
+check("sobel argmax", argMax(flatten(edges)), 11 * W + 7 + 1)
+checkNear("sobel total", sum(flatten(edges)), 60366.06483743061, 1e-7)
+// The sky is a smooth gradient: a small vertical and a tiny horizontal
+// difference.
+check("sobel sky", (gx[1, 6], gy[1, 6]), (5, -21))
+
+/// Histogram equalization of an 8-bit image: each level goes to its rank in
+/// the cumulative histogram, stretched to 0..255.
+function equalize(img: matrix<integer>) -> matrix<integer> {
+  let n = length(flatten(img))
+  let counts = binCounts(flatten(img), 0..256)
+  let cdf = scan(counts, (a, b) => a + b)
+  let cmin = first(filter(cdf, (x) => x > 0))
+  let lut = [floor((x - cmin) / (n - cmin) * 255 + 0.5) for x in cdf]
+  map((row) => [lut[v + 1] for v in row], img)
+}
+
+// numpy: bincount, cumsum, and the same lookup table.
+let eq = equalize(img)
+check("equalized corner", eq[1, 1], 223)
+check("equalized center", eq[9, 13], 28)
+check("equalized range", (min(flatten(eq)), max(flatten(eq))), (0, 255))
+check("equalized total", sum(flatten(eq)), 44760)
+check("distinct levels", length(unique(flatten(img))), 111)
+// Equalization never splits a level, and here it merges 7 of them.
+check("distinct after", length(unique(flatten(eq))), 104)
+// numpy.histogram(img, 8): 8 bins of width 20 from 81 to 241.
+check("histogram counts", binCounts(flatten(img), 8), [
+  51, 10, 12, 75, 34, 51, 100, 51,
+])
+let hist = histogram(flatten(img), 8)
+check(
+  "histogram edges",
+  [hist[k][1] for k in 1..8],
+  [81, 101, 121, 141, 161, 181, 201, 221],
+)
+
+/// Floyd–Steinberg dithering to black and white. The error buffer is an
+/// array of machine numbers, written in place.
+function diffuse(
+  buf: array<real>,
+  cols: integer,
+  rows: integer,
+  r: integer,
+  c: integer,
+  e: real,
+) {
+  if c < cols { buf[(r - 1) * cols + c + 1] += e * 7 / 16 }
+  if r < rows {
+    if c > 1 { buf[r * cols + c - 1] += e * 3 / 16 }
+    buf[r * cols + c] += e * 5 / 16
+    if c < cols { buf[r * cols + c + 1] += e * 1 / 16 }
+  }
+}
+function dither(img: matrix<real>) -> matrix<integer> {
+  let (rows, cols) = shape(img)
+  let buf = arrayFrom(flatten(img), "real")
+  let out = []
+  for r in 1..rows {
+    let row = []
+    for c in 1..cols {
+      let old = buf[(r - 1) * cols + c]
+      let new = 1 if old >= 0.5 else 0
+      row = [...row, new]
+      diffuse(buf, cols, rows, r, c, old - new)
+    }
+    out = [...out, row]
+  }
+  out
+}
+
+// A diagonal ramp from 0 to 1; the numpy loop gives this pattern.
+let ramp = [[(r + c) / 14 for c in 0..7] for r in 0..7]
+let dots = dither(ramp)
+check("dither", dots, [
+  [0, 0, 0, 0, 0, 1, 0, 1], [0, 0, 0, 1, 0, 0, 1, 0], [0, 0, 1, 0, 1, 0, 1, 1],
+  [0, 1, 0, 0, 1, 0, 1, 0], [0, 0, 1, 0, 1, 1, 1, 1], [1, 0, 1, 0, 1, 0, 1, 1],
+  [0, 1, 0, 1, 1, 1, 1, 1], [1, 0, 1, 1, 0, 1, 1, 1],
+])
+// Error diffusion keeps the mean gray: 33 white dots of 64 for a mean of 1/2.
+check("dither mean", mean(flatten(dots)), 33 / 64)
+check("ramp mean", mean(flatten(ramp)), 1 / 2)
+
+/// Bilinear resize with the corners aligned, as `scipy.ndimage.zoom(order=1)`.
+function resize(
+  img: matrix<real>,
+  outRows: integer,
+  outCols: integer,
+) -> matrix<real> {
+  let (rows, cols) = shape(img)
+  let ys = linspace(1, rows, outRows)
+  let xs = linspace(1, cols, outCols)
+  [
+    [
+      do {
+        let r0 = min(floor(y), rows - 1)
+        let c0 = min(floor(x), cols - 1)
+        let fy = y - r0
+        let fx = x - c0
+        (1 - fy) * ((1 - fx) * img[r0, c0] + fx * img[r0, c0 + 1])
+          + fy * ((1 - fx) * img[r0 + 1, c0] + fx * img[r0 + 1, c0 + 1])
+      }
+      for x in xs
+    ]
+    for y in ys
+  ]
+}
+
+let small =
+  [[0, 10, 20, 30], [40, 50, 200, 70], [80, 90, 100, 110], [120, 130, 140, 150]]
+// scipy.ndimage.zoom(small, 7/4, order=1)
+check("resize 4 -> 7", resize(small, 7, 7), [
+  [0, 5, 10, 15, 20, 25, 30], [20, 25, 30, 70, 110, 80, 50],
+  [40, 45, 50, 125, 200, 135, 70], [60, 65, 70, 110, 150, 120, 90],
+  [80, 85, 90, 95, 100, 105, 110], [100, 105, 110, 115, 120, 125, 130],
+  [120, 125, 130, 135, 140, 145, 150],
+])
+// Resizing to the same size gives the image back.
+check("resize identity", resize(small, 4, 4), small)
+
+// ---------------------------------------------------------------------------
+// 3. Colors: spaces, channels and conversions
+// ---------------------------------------------------------------------------
+
+// Expected values: ref_color.py, with Python's `colorsys` for HSL and HSV and
+// the OKLab matrices of Ottosson's article. The engine uses refined
+// matrices, so OKLab values agree to about 1e-9.
+let brand = color("#3366cc")
+check("hex round trip", brand.hex, "#3366cc")
+check("rgb255", rgb255(51, 102, 204), brand)
+check("hex channel", brand.g, 102 / 255)
+checkNear("oklch l", brand.l, 0.5324825595499145, 1e-7)
+checkNear("oklch c", brand.c, 0.16786550444738138, 1e-7)
+checkNear("oklch h", brand.h, 262.29304699681325, 1e-6)
+let lab = colorToColorspace(brand, "oklab")
+checkNear("oklab a", lab[2], -0.022511845706522426, 1e-7)
+checkNear("oklab b", lab[3], -0.16634916406841227, 1e-7)
+// colorsys.rgb_to_hls gives (220/360, 0.5, 0.6), rgb_to_hsv (220/360, 0.75, 0.8).
+check("as hsl", asHsl(brand), hsl(220, 0.6, 0.5))
+let hsvChannels = colorToColorspace(brand, "hsv")
+checkNear("hsv h", hsvChannels[1], 220)
+checkNear("hsv s", hsvChannels[2], 0.75)
+checkNear("hsv v", hsvChannels[3], 0.8)
+check(
+  "from hsl channels",
+  colorFromColorspace((220, 0.6, 0.5), "hsl").hex,
+  "#3366cc",
+)
+// colorsys.hls_to_rgb and hsv_to_rgb, then bytes.
+check("hsl to hex", hsl(210, 0.6, 0.5).hex, "#337fcc")
+check("hsv to hex", hsv(140, 0.5, 0.8).hex, "#66cc88")
+check("oklch to hex", oklch(0.7, 0.1, 250).hex, "#6da3da")
+check("oklab to hex", oklab(0.6, -0.1, 0.05).hex, "#439360")
+check("css hsl", color("hsl(120 100% 50%)"), rgb(0, 1, 0))
+// CSS Color 4 named color.
+check("css name", color("rebeccapurple").hex, "#663399")
+// A round trip through OKLCh gives the color back.
+check("oklch round trip", asRgb(asOklch(brand)), brand)
+check(
+  "oklch string",
+  colorToString(oklch(0.7, 0.15, 30), "oklch"),
+  "oklch(0.7 0.15 30)",
+)
+// A list of channels gives a list of colors: a gray ramp of 5 steps.
+// Bytes: floor(255·t + 0.5) for t = 0, 1/4, 1/2, 3/4, 1.
+let grays = rgb(linspace(0, 1, 5), linspace(0, 1, 5), linspace(0, 1, 5))
+check(
+  "gray ramp",
+  [c.hex for c in grays],
+  ["#000000", "#404040", "#808080", "#bfbfbf", "#ffffff"],
+)
+
+// Changing channels: a lighter tint keeps the hue and chroma in OKLCh. At
+// l = 0.8 the color is outside sRGB, so its hex goes through the CSS Color 4
+// gamut mapping (ref_color.py implements section 13.2).
+let tint = colorUpdate(brand, {l: 0.8})
+checkNear("tint hue", tint.h, brand.h, 1e-9)
+check("tint hex", tint.hex, "#93bdff")
+let complement = brand.update({h: fract((brand.h + 180) / 360) * 360})
+check("complement hex", complement.hex, "#916300")
+check("translucent", brand.update({alpha: 0.5}).hex, "#3366cc80")
+// matches: one byte of difference is within 1/255.
+check("matches one step", brand.matches(rgb255(52, 102, 204), 1.01 / 255), true)
+check("no match", colorMatches(brand, rgb255(54, 102, 204), 2 / 255), false)
+check("alpha differs", brand.matches(brand.update({alpha: 0.9}), 0.05), false)
+
+// ---------------------------------------------------------------------------
+// 4. Palettes, gradients and contrast
+// ---------------------------------------------------------------------------
+
+// A palette of 6 evenly spaced hues at one lightness and chroma. In OKLCh the
+// colors look equally bright, which HSL hues do not.
+function palette(n: integer, l: real, c: real, start: real) -> list<color> {
+  [oklch(l, c, start + 360 * k / n) parallel for k in 0..n - 1]
+}
+let pal = palette(6, 0.72, 0.11, 20)
+// ref_color.py: each color is inside sRGB, so the hex has no gamut mapping.
+check(
+  "palette",
+  [c.hex for c in pal],
+  ["#e18888", "#c99d4e", "#7fb673", "#35b9c0", "#7ca5e9", "#c38ecf"],
+)
+// Two neighbors are 60° apart on a circle of radius 0.11 in the a-b plane:
+// a chord of 2·0.11·sin(30°) = 0.11.
+let neighborDeltas = [colorDelta(pal[k], pal[k % 6 + 1]) for k in 1..6]
+checkNear("palette spacing", max(neighborDeltas), 0.11, 1e-6)
+checkNear("palette spacing min", min(neighborDeltas), 0.11, 1e-6)
+// Every color has the same OKLCh lightness.
+checkNear("palette lightness", max([abs(c.l - 0.72) for c in pal]), 0, 1e-12)
+
+// A gradient from coral to teal, mixed in OKLCh along the shorter hue arc.
+let coral = color("#ff6b6b")
+let teal = color("#4ecdc4")
+let gradient = [colorMix(coral, teal, t) for t in linspace(0, 1, 5)]
+check(
+  "gradient",
+  [colorToString(c) for c in gradient],
+  ["#ff6b6b", "#ec8d02", "#b9b12a", "#76c780", "#4ecdc4"],
+)
+checkNear("mid hue", gradient[3].h, 105.68758290389778, 1e-6)
+// The mix of red and blue goes through magenta, not through gray.
+let purple = colorMix("#ff0000", "#0000ff")
+checkNear("mix l", purple.l, 0.5399845394999472, 1e-7)
+checkNear("mix c", purple.c, 0.28544883970037893, 1e-7)
+checkNear("mix h", purple.h, 326.64295291519886, 1e-6)
+
+// A contrast audit of text on backgrounds with APCA (ref_color.py, APCA-W3
+// 0.0.98G-4g). The scale here is Lc/100: body text needs |Lc| >= 60.
+let pairs = [
+  ("#ffffff", "#000000"), ("#ffffff", "#767676"), ("#ffffff", "#3366cc"),
+  ("#1e1e1e", "#e0e0e0"), ("#fdf6e3", "#657b83"), ("#000080", "#ffd700"),
+  ("#ff6b6b", "#ffffff"),
+]
+let lc = [colorContrast(p[1], p[2]) parallel for p in pairs]
+let lcExpected = [
+  1.0604067321268862, 0.7157239122246546, 0.7629153658110456,
+  -0.8604548935423227, 0.6567133015026241, -0.8025718872713364,
+  -0.5798474176256061,
+]
+checkNear("apca", max(abs(lc - lcExpected)), 0, 1e-12)
+// Light text on a dark background has a negative contrast.
+checkNear(
+  "apca reversed",
+  colorContrast("#000000", "#ffffff"),
+  -1.0788473318309848,
+  1e-12,
+)
+let failing = [p for p in pairs if abs(colorContrast(p[1], p[2])) < 0.6]
+check("audit", failing, [("#ff6b6b", "#ffffff")])
+// White or black text, whichever has the larger |Lc| (ref_color.py).
+check("text on navy", contrastingColor("#000080"), rgb(1, 1, 1))
+check("text on gold", contrastingColor("#ffd700"), rgb(0, 0, 0))
+check("text on brand", contrastingColor(brand), rgb(1, 1, 1))
+check("text on gray", contrastingColor("#777777"), rgb(1, 1, 1))
+check(
+  "candidate",
+  contrastingColor("#000080", "#ffd700", "#800080").hex,
+  "#ffd700",
+)
+
+// Perceptual distances (ΔE_OK, ref_color.py).
+checkNear(
+  "delta red",
+  colorDelta(rgb(1, 0, 0), rgb(0.9, 0, 0)),
+  0.05197810440998345,
+  1e-7,
+)
+checkNear("delta white black", colorDelta("#ffffff", "#000000"), 1, 1e-7)
+
+// Gamut mapping: a vivid OKLCh red is outside sRGB. The CSS Color 4 algorithm
+// lowers the chroma at constant lightness and hue, then clips.
+let vivid = gamutMap(oklch(0.7, 0.4, 30))
+checkNear("gamut r", vivid.r, 1, 1e-9)
+checkNear("gamut g", vivid.g, 0.3451350729997231, 1e-6)
+checkNear("gamut b", vivid.b, 0.2645751051005592, 1e-6)
+check(
+  "in gamut",
+  [vivid.r, vivid.g, vivid.b] == clamp([vivid.r, vivid.g, vivid.b], 0, 1),
+  true,
+)
+checkNear(
+  "mapped green",
+  colorDelta(gamutMap(oklch(0.9, 0.3, 140)), color("#62ff30")),
+  0,
+  0.003,
+)
+
+// Named palettes. Viridis ends at matplotlib's #440154 and #fde725; its
+// middle sample is #21918c in matplotlib, within a just noticeable
+// difference here. "tableau10" is the classic Tableau 10 (matplotlib's
+// "tab10"): #1f77b4, #ff7f0e, #2ca02c.
+check(
+  "viridis ends",
+  (colormap("viridis", 0).hex, colormap("viridis", 1).hex),
+  ("#440154", "#fde725"),
+)
+check(
+  "viridis middle",
+  colorDelta(colormap("viridis", 0.5), "#21918c") < 0.02,
+  true,
+)
+check(
+  "tableau",
+  [c.hex for c in colormap("tableau10", 3)],
+  ["#1f77b4", "#ff7f0e", "#2ca02c"],
+)
+
+// ---------------------------------------------------------------------------
+// 5. Fractals
+// ---------------------------------------------------------------------------
+
+/// The smooth escape time of z -> z^2 + c from z0 = x0 + i·y0, in [0, 1]:
+/// 1 for an orbit that stays within |z| <= 2 for maxIter steps. After the
+/// escape the orbit runs on, up to 16 more steps, until |z|^2 > 65536, so
+/// that the fractional count n - log2(log2 |z|^2) is continuous.
+function escapeTime(
+  x0: real,
+  y0: real,
+  cx: real,
+  cy: real,
+  maxIter: integer,
+) -> real {
+  let x = x0
+  let y = y0
+  let value = 1.0
+  for n in 0..maxIter - 1 {
+    let xn = x^2 - y^2 + cx
+    y = 2 * x * y + cy
+    x = xn
+    let m = x^2 + y^2
+    if m <= 4 { continue }
+    let m0 = m
+    let k = n
+    let extra = 0
+    while extra < 16 and m <= 65536 {
+      let xk = x^2 - y^2 + cx
+      y = 2 * x * y + cy
+      x = xk
+      m = x^2 + y^2
+      k = k + 1
+      extra = extra + 1
+    }
+    value = if m > 65536 {
+      (k - log(log(m, 2), 2) + 4) / maxIter
+    } else {
+      (n - log(log(m0, 2), 2) + 4) / maxIter
+    }
+    value = clamp(value, 0, 1)
+    break
+  }
+  value
+}
+
+/// Whether c is in the main cardioid or the period-2 bulb, where every
+/// orbit stays bounded.
+function inMainBody(x: real, y: real) -> boolean {
+  let q = (x - 1 / 4)^2 + y^2
+  q * (q + x - 1 / 4) <= y^2 / 4 or (x + 1)^2 + y^2 <= 1 / 16
+}
+
+const maxIter = 40
+let xs = linspace(-2.2, 0.8, 24)
+let ys = linspace(-1.2, 1.2, 12)
+// The library, one pixel per pass. Only the first clause is parallel.
+let field = [mandelbrot(x + y * i, maxIter) parallel for y in ys, x in xs]
+// ref_fractal.py: 54 points inside, and the sum of the smooth values.
+check("inside count", length(filter(field, (v) => v == 1)), 54)
+checkNear("smooth sum", sum(field), 91.04354391612732, 1e-9)
+checkNear("outer corner", field[1], 0.07257561824161403, 1e-12)
+checkNear("near the edge", field[4 * 24 + 9], 0.6871621986189418, 1e-12)
+
+// The loop written here, over the same grid. Points of the main body are
+// inside without iterating.
+let ours = []
+let skipped = 0
+for y in ys {
+  for x in xs {
+    if inMainBody(x, y) {
+      ours = [...ours, 1]
+      skipped = skipped + 1
+      continue
+    }
+    ours = [...ours, escapeTime(0, 0, x, y, maxIter)]
+  }
+}
+checkNear("loop = library", max(abs(ours - field)), 0, 1e-9)
+check("main body", skipped <= 54, true)
+
+checkNear("mandelbrot 1+i", mandelbrot(1 + i, 100), 0.03277553368580627, 1e-12)
+checkNear(
+  "mandelbrot seahorse",
+  mandelbrot(-0.75 + 0.1i, 100),
+  0.34424567860562516,
+  1e-12,
+)
+checkNear(
+  "seahorse loop",
+  escapeTime(0, 0, -0.75, 0.1, 100),
+  0.34424567860562516,
+  1e-9,
+)
+check("cardioid cusp", mandelbrot(0.25, 100), 1)
+
+// Julia sets for c = -0.8 + 0.156i (ref_fractal.py).
+let juliaStarts = [0, 0.5i, -0.3 + 0.2i, 0.8 - 0.4i]
+let juliaValues = [julia(z, -0.8 + 0.156i, 60) parallel for z in juliaStarts]
+checkNear(
+  "julia",
+  max(
+    abs(
+      juliaValues
+        - [1, 0.40495529684151893, 0.38168388370112055, 0.1464039968903304]
+    )
+  ),
+  0,
+  1e-12,
+)
+checkNear(
+  "julia loop",
+  escapeTime(-0.3, 0.2, -0.8, 0.156, 60),
+  0.38168388370112055,
+  1e-9,
+)
+// The documented example: c = -0.4 + 0.6i from z = 1.
+checkNear("julia doc", julia(1, -0.4 + 0.6i, 100), 0.04959683987941814, 1e-12)
+
+// Four bands of escape speed, counted in a parallel loop, and the same
+// counts from `binCounts` (ref_fractal.py: 212, 10, 10, 56).
+let bands = zeros(4)
+parallel for v in field { bands[min(floor(4 * v), 3) + 1] += 1 }
+check("bands", bands, [212, 10, 10, 56])
+check("bands (binCounts)", binCounts(field, [0, 0.25, 0.5, 0.75, 1]), bands)
+
+// A false-color rendering: the inside of the set takes the end of viridis.
+let colored = [colormap("viridis", v).hex parallel for v in field]
+check("inside color", colored[5 * 24 + 11], "#fde725")
+check("color count", length(colored), 288)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "118 passed, 0 failed"

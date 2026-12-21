@@ -255,8 +255,13 @@ check(
 // each square, numbered by rows from 1. The board record holds the units
 // (rows, columns, boxes) and the peers of every square, computed once.
 
-// workaround (CE-3204): a type on two lines stops the formatter
-type alias board = record{side: integer, digits: string, units: list<list<integer>>, unitsOf: list<list<list<integer>>>, peers: list<list<integer>>}
+type alias board = record{
+  side: integer,
+  digits: string,
+  units: list<list<integer>>,
+  unitsOf: list<list<list<integer>>>,
+  peers: list<list<integer>>
+}
 
 function makeBoard(n: integer) -> board {
   let side = n^2
@@ -391,7 +396,7 @@ let first4 = solveSudoku(b4, open4)
 check(
   "shidoku search",
   (
-    take(first4, 2),
+    first4[..2],
     all(b4.units, u => sort([first4[s] for s in u]) == characters("1234")),
   ),
   (["1", "2"], true),
@@ -533,10 +538,7 @@ function exactCover(
     let k = argMin(candidates, rs => length(rs))
     let found = []
     for r in candidates[k] {
-      // workaround: a dictionary comprehension has the static type
-      // `dictionary`, refused at a `dictionary<list<integer>>` parameter;
-      // the annotation gives it the element type (CE-3124).
-      let rest: dictionary<list<integer>> = {
+      let rest = {
         q: rows[q] for q in keys(rows) if length(intersection(rows[q], rows[r]))
           == 0
       }
@@ -621,7 +623,6 @@ let (opt3, x3, _) = simplex([1, 1], [[3, 2], [1, 4]], [7, 6])
 check("simplex rational", (opt3, x3), (27 / 10, [8 / 5, 11 / 10]))
 // `==` compares numbers by value (27/10 == 2.7 is true), so a type test
 // checks that the optimum is an exact rational and not a decimal.
-// workaround: `opt3 === 27/10` is false although opt3 is 27/10 (CE-3120).
 check(
   "simplex exact",
   (opt3 is rational, all(x3, v => v is rational), 2.7 is rational),
@@ -954,13 +955,7 @@ function occurs(n: string, t: term, s: dictionary<term>) -> boolean {
   }
 }
 
-// workaround: the spread `{...s, [x]: t}` has the static type
-// `dictionary<any>`, refused where a `dictionary<term>` is expected (CE-3086).
-function extend(s: dictionary<term>, x: string, t: term) -> dictionary<term> {
-  let r = s
-  r[x] = t
-  r
-}
+extend(s: dictionary<term>, x: string, t: term) = {...s, [x]: t}
 
 function unify(a: term, b: term, s: dictionary<term>) -> unifier {
   match (walk(a, s), walk(b, s)) {
@@ -971,9 +966,7 @@ function unify(a: term, b: term, s: dictionary<term>) -> unifier {
       if f != g or length(xs) != length(ys) {
         clash()
       } else {
-        // workaround: without the annotation `result` gets the variant type
-        // `bindings`, and storing a `clash` in it is an error.
-        let result: unifier = bindings(s)
+        let result = bindings(s)
         for k in 1..length(xs) {
           if let bindings(cur) = result { result = unify(xs[k], ys[k], cur) }
         }

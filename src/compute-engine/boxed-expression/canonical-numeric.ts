@@ -17,7 +17,10 @@ import { isExpression, isFunction, isNumber } from './type-guards.js';
 import { registerNumericCanonicalHandler } from './numeric-canonical-registry.js';
 import { readJuxtaposition } from './invisible-operator.js';
 import { productMayHaveMatrix } from './matrix-operand.js';
-import { shadowsLibraryNameInOperand } from '../library-shadowing.js';
+import {
+  shadowsLibraryNameInOperand,
+  withCallsBoundByName,
+} from '../library-shadowing.js';
 import { logOperandMayThread } from './logarithm.js';
 
 /**
@@ -83,7 +86,7 @@ export function canonicalProductOperands(
   ops: ReadonlyArray<ExpressionInput | Expression>,
   scope: Scope | undefined
 ): ReadonlyArray<Expression> | undefined {
-  if (!ops.some(mayBeNestedProduct)) return undefined;
+  if (!hasNestedProductOperand(ops)) return undefined;
   // A product with an ellipsis (`2·4·…·2n`) is not changed: the operands on
   // each side of the ellipsis are read as the terms of a pattern, so a
   // nested product such as `2n` must stay one operand.
@@ -139,6 +142,18 @@ const NESTED_PRODUCT_OPERATORS = new Set([
 function mayBeNestedProduct(x: ExpressionInput | Expression): boolean {
   const parts = rawParts(x);
   return parts !== undefined && NESTED_PRODUCT_OPERATORS.has(parts.name);
+}
+
+/**
+ * True when an operand of a product can be a nested product, that is, when
+ * `canonicalProductOperands()` reads an operand before it is made canonical.
+ * When this is false, each operand of the product is made canonical on its
+ * own (`semiCanonical()` in `box.ts`).
+ */
+export function hasNestedProductOperand(
+  ops: ReadonlyArray<ExpressionInput | Expression>
+): boolean {
+  return ops.some(mayBeNestedProduct);
 }
 
 function factorNode(
@@ -402,9 +417,14 @@ export function canonicalNumericOperator(
   if (!ops.every((x) => x.isValid))
     return ce._fn(name, ops, { metadata, canonical: true });
 
-  if (name === 'Add') return canonicalAdd(ce, ops);
-  if (name === 'Negate') return canonicalNegate(ops[0]);
-  if (name === 'Multiply') return canonicalMultiply(ce, ops);
+  // The canonical form of a written call stays a call of the definition it
+  // is bound to, also an extension of the library operator
+  if (name === 'Add')
+    return withCallsBoundByName('Add', () => canonicalAdd(ce, ops));
+  if (name === 'Negate')
+    return withCallsBoundByName('Negate', () => canonicalNegate(ops[0]));
+  if (name === 'Multiply')
+    return withCallsBoundByName('Multiply', () => canonicalMultiply(ce, ops));
   if (name === 'Divide') {
     if (ops.length === 2)
       return canonicalDivide(...(ops as [Expression, Expression]));
@@ -412,9 +432,12 @@ export function canonicalNumericOperator(
   }
   if (name === 'Exp') return canonicalPower(ce.E, ops[0]);
   if (name === 'Square') return canonicalPower(ops[0], ce.number(2));
-  if (name === 'Power') return canonicalPower(ops[0], ops[1]);
-  if (name === 'Root') return canonicalRoot(ops[0], ops[1]);
-  if (name === 'Sqrt') return canonicalRoot(ops[0], 2);
+  if (name === 'Power')
+    return withCallsBoundByName('Power', () => canonicalPower(ops[0], ops[1]));
+  if (name === 'Root')
+    return withCallsBoundByName('Root', () => canonicalRoot(ops[0], ops[1]));
+  if (name === 'Sqrt')
+    return withCallsBoundByName('Sqrt', () => canonicalRoot(ops[0], 2));
 
   // Ln or Log
   if (ops.length > 0) {

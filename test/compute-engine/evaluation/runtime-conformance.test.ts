@@ -6,6 +6,7 @@
  * behaviors and the route/mode boundaries.
  */
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 let ce: ComputeEngine;
 beforeEach(() => {
@@ -126,6 +127,145 @@ describe('generic runtime conformance at non-lazy dispatch (§4.4)', () => {
     expect(result.op1.isValid).toBe(true);
     expect(result.op2.isValid).toBe(false);
     expect(result.op2.toString()).toContain('incompatible-type');
+  });
+});
+
+// A variable whose type does not state the keys of its value is admitted at a
+// record parameter when the call is boxed, and a collection parameter of a
+// library operator is left to its handler. The handler of a host operator
+// does not expect a value outside its declared type, so it does not run
+// (CE-3477).
+describe('a record parameter of a host operator', () => {
+  let calls: number;
+  const declareHost = (name: string, signature: string) =>
+    ce.declare(name, {
+      signature,
+      evaluate: () => {
+        calls += 1;
+        return ce.string('called');
+      },
+    });
+  const run = (source: string) => executeEpsil(ce, source).value.toString();
+
+  beforeEach(() => {
+    calls = 0;
+    declareHost('HostP', '(record{face: integer, c: integer}) -> string');
+  });
+
+  test('the witness: the handler does not run when a key is missing', () => {
+    expect(run('let a = {face: 1, z: 3}\nHostP(a)')).toBe(
+      'Error(ErrorCode("incompatible-type", "record{face: integer, c: integer}", "record{face: integer, z: integer}"), {"face" -> 1, "z" -> 3})'
+    );
+    expect(calls).toBe(0);
+  });
+
+  test('the handler runs when the value fits', () => {
+    expect(run('let a = {face: 1, c: 3}\nHostP(a)')).toBe('"called"');
+    expect(calls).toBe(1);
+  });
+
+  test('a symbol typed any that holds a dictionary', () => {
+    ce.declare('b', 'any');
+    run('b = {face: 1, z: 3}');
+    expect(ce.box(['HostP', 'b']).evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
+    expect(calls).toBe(0);
+  });
+
+  test('each element of a map is checked', () => {
+    expect(
+      run(
+        'let a = {face: 1, z: 3}\nlet b = {face: 1, c: 3}\nmap(HostP, [a, b])'
+      )
+    ).toMatch(/^\[Error\(.*,"called"\]$/);
+    expect(calls).toBe(1);
+  });
+
+  test('a variadic parameter', () => {
+    declareHost('HostV', '(record{x: real}+) -> string');
+    expect(run('let a = {y: 1}\nlet b = {x: 1}\nHostV(b, a)')).toMatch(
+      /incompatible-type/
+    );
+    expect(run('HostV(b, b)')).toBe('"called"');
+  });
+
+  test('an overloaded signature', () => {
+    declareHost(
+      'HostO',
+      '((record{x: real}, integer) -> string) & ((string, integer) -> string)'
+    );
+    run('g(b) = HostO(b, 1)');
+    expect(run('g({x: 1})')).toBe('"called"');
+    expect(run('g("s")')).toBe('"called"');
+    expect(calls).toBe(2);
+    expect(run('g({y: 1})')).toMatch(/incompatible-type/);
+    expect(calls).toBe(2);
+  });
+
+  test('a handler that is a function literal without annotations', () => {
+    ce.declare('H', {
+      signature: '(integer, record{face: integer, c: integer}) -> integer',
+      evaluate: ce.box(['Function', ['Field', 'x', "'face'"], 'k', 'x']),
+    });
+    expect(run('let a = {face: 1, z: 3}\nH(1, a)')).toMatch(
+      /incompatible-type/
+    );
+    expect(run('let b = {face: 1, c: 3}\nH(1, b)')).toBe('1');
+  });
+
+  test('a NaN argument that the policy of the operator accepts', () => {
+    ce.declare('HostN', {
+      signature: '(real | record{x: real}) -> string',
+      nanBehavior: 'handle',
+      evaluate: () => ce.string('called'),
+    });
+    expect(run('g(b) = HostN(b)\ng(NaN)')).toBe('"called"');
+    expect(run('g({y: 1})')).toMatch(/incompatible-type/);
+  });
+
+  test('a function literal accepts NaN at a numeric type only', () => {
+    for (const [name, type] of [
+      ['Hs', 'string'],
+      ['Hr', 'real'],
+    ])
+      ce.declare(name, {
+        signature: `(dictionary<${type}>) -> integer`,
+        evaluate: ce.box(['Function', 7, 'x']),
+      });
+    ce.declare('d', 'any');
+    run('d = {k: NaN}');
+    expect(ce.box(['Hs', 'd']).evaluate().toString()).toMatch(
+      /incompatible-type/
+    );
+    expect(ce.box(['Hr', 'd']).evaluate().toString()).toBe('7');
+  });
+
+  test('a dictionary at a scalar parameter', () => {
+    declareHost('HostS', '(number) -> string');
+    expect(run('g(b) = HostS(b)\ng({x: 1})')).toMatch(/incompatible-type/);
+    expect(calls).toBe(0);
+  });
+
+  test('an asynchronous handler', async () => {
+    ce.declare('HostA', {
+      signature: '(record{x: real, y: real}) -> string',
+      evaluateAsync: async () => {
+        calls += 1;
+        return ce.string('called');
+      },
+    });
+    run('let a = {x: 1}\nlet b = {x: 1, y: 2}');
+    const refused = await ce.box(['HostA', 'a']).evaluateAsync();
+    expect(refused.toString()).toMatch(/incompatible-type/);
+    expect(calls).toBe(0);
+    const accepted = await ce.box(['HostA', 'b']).evaluateAsync();
+    expect(accepted.toString()).toBe('"called"');
+  });
+
+  test('strict: false skips the check', () => {
+    ce.strict = false;
+    expect(run('let a = {face: 1, z: 3}\nHostP(a)')).toBe('"called"');
   });
 });
 

@@ -18,6 +18,7 @@ import {
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
+import { isLibraryOperator, libraryFn } from '../library-shadowing.js';
 import { bignumPreferred } from '../boxed-expression/utils.js';
 import {
   affineMagnitude,
@@ -170,14 +171,17 @@ function convertMagnitude(
 // square of a zero error, and for an infinite value that product is
 // `NaN`: `2 · Quantity(+∞, m)` gave `(+∞ ± NaN) m`. The
 // helpers below use the combinators only when an operand is a `Measurement`,
-// and plain expression arithmetic otherwise.
+// and plain expression arithmetic otherwise. The sum and the product are
+// calls of the library operators (`libraryFn()`): in a program that defines
+// a function named `Add` or `Multiply`, a call built by name would be a call
+// of that function.
 
 function addMagnitudes(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (ops.some((x) => isMeasurement(x))) return measurementAdd(ce, ops);
-  return ce.function('Add', ops).evaluate();
+  return libraryFn<Expression>(ce, 'Add', ops).evaluate();
 }
 
 function multiplyMagnitudes(
@@ -185,7 +189,7 @@ function multiplyMagnitudes(
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (ops.some((x) => isMeasurement(x))) return measurementMultiply(ce, ops);
-  return ce.function('Multiply', ops).evaluate();
+  return libraryFn<Expression>(ce, 'Multiply', ops).evaluate();
 }
 
 function divideMagnitudes(
@@ -235,7 +239,14 @@ export function quantityAdd(
   }
   if (quantities.length === 0) return undefined;
 
+  // A sum of differences with a compound one (`deltaK⋅kW⋅s/J`) has no
+  // reading and no offset: it takes the ordinary path, which keeps the
+  // compound unit and accepts a scale with no exact value.
+  const compoundDifferences =
+    unitExprs.every(isTemperatureInterval) &&
+    unitExprs.some((ue) => typeof ue !== 'string');
   if (
+    !compoundDifferences &&
     unitExprs.some(
       (ue) => isTemperatureInterval(ue) || isTemperatureReading(ue)
     )
@@ -349,14 +360,20 @@ export function isTemperatureReading(ue: UnitExpression | null): boolean {
  * `Add(Multiply(2, Negate(b)), a)`). The term is negated when the number of
  * negations (a `Negate`, a negative real number factor or divisor) is odd.
  */
-function isNegatedOperand(op: Expression | undefined, depth = 0): boolean {
+export function isNegatedOperand(
+  op: Expression | undefined,
+  depth = 0
+): boolean {
   if (op === undefined || depth > 8) return false;
   const isNegativeNumber = (c: Expression | undefined): boolean =>
     c !== undefined && isNumber(c) && c.im === 0 && c.re < 0;
+  // A user function named `Negate`, `Divide` or `Multiply` is not a
+  // negation: the node is tested by its definition.
+  if (!isFunction(op) || !isLibraryOperator(op)) return false;
   if (op.operator === 'Negate') return true;
-  if (isFunction(op, 'Divide'))
+  if (op.operator === 'Divide')
     return isNegatedOperand(op.op1, depth + 1) !== isNegativeNumber(op.op2);
-  if (!isFunction(op, 'Multiply')) return false;
+  if (op.operator !== 'Multiply') return false;
   let negated = false;
   for (const factor of op.ops) {
     if (isNegativeNumber(factor) || isNegatedOperand(factor, depth + 1))
@@ -458,9 +475,120 @@ function temperatureSum(
 }
 
 /**
+ * The quantity `q` in kelvin when it is a temperature reading on a scale
+ * with an offset (`degC`, `degF`), and `q` itself otherwise; `undefined`
+ * when the reading cannot be converted.
+ *
+ * A product of a reading by another quantity, a quotient with a reading and
+ * a quantity, and a power of a reading read the temperature from absolute
+ * zero, as the sum of two readings does (`temperatureSum()`):
+ * `2 J/K * 100 degC` is `746.3 J`, and `(100 degC)^4` is `(373.15 K)^4`.
+ * The number of degrees would give another value on each scale.
+ *
+ * Only a unit that is the scale itself is a reading. A compound unit
+ * (`J/(kg*degC)`, `degC/m`) holds the size of a degree, and a difference
+ * (`deltaK`) and a scale with no offset (`K`, `mK`) are unchanged.
+ *
+ * A product converts a reading when at least two of its quantities have a
+ * unit with a dimension (`productReadsKelvin()`), a quotient when its
+ * divisor has one (`hasDimension()`), and a power always, except the
+ * power 1.
+ */
+export function readingInKelvin(
+  ce: ComputeEngine,
+  q: QuantityExpr
+): QuantityExpr | undefined {
+  const symbol = unitSymbol(q);
+  if (symbol === null || symbol === 'K') return q;
+  const ue = boxedToUnitExpression(q.op2);
+  if (ue === null || !isTemperatureReading(ue)) return q;
+  const map = exactUnitConversion(ue, 'K');
+  if (map === null || map.piPower !== 0) return undefined;
+  const [kn, kd] = map.factor;
+  const [on, od] = map.offset;
+  if (on === 0n) return q;
+  const kelvin = ce.symbol('K', { autoDeclare: false });
+  if (usesExpressionArithmetic([q.op1])) {
+    const scaled =
+      kn === kd ? q.op1 : multiplyMagnitudes(ce, [q.op1, ce.number([kn, kd])]);
+    if (scaled === undefined) return undefined;
+    const mag = addMagnitudes(ce, [scaled, ce.number([on, od])]);
+    if (mag === undefined) return undefined;
+    return ce._fn('Quantity', [mag, kelvin]) as QuantityExpr;
+  }
+  const value = q.op1.re;
+  if (value === undefined) return undefined;
+  const scaled = kn === kd ? value : (value * Number(kn)) / Number(kd);
+  return ce._fn('Quantity', [
+    asFloat(ce.number(scaled + Number(on) / Number(od))),
+    kelvin,
+  ]) as QuantityExpr;
+}
+
+/**
+ * True when the unit of `q` has a dimension, or a dimension that is not
+ * known. A quantity with a dimensionless unit (`50 percent`, `2 rad`) scales
+ * a temperature reading as a plain number does.
+ */
+export function hasDimension(q: QuantityExpr): boolean {
+  const dimension = decodedUnit(q.op2).dimension;
+  return !dimension || !isDimensionless(dimension);
+}
+
+/**
+ * True when the product of `quantities`, and of any plain numbers, reads a
+ * temperature reading in kelvin (`readingInKelvin()`): at least two of
+ * them have a unit with a dimension. With one, the product scales the
+ * number of degrees of a reading: `2 * 100 degC` and `100 degC * 50 percent`.
+ */
+export function productReadsKelvin(
+  quantities: ReadonlyArray<QuantityExpr>
+): boolean {
+  let dimensioned = 0;
+  for (const q of quantities) if (hasDimension(q)) dimensioned += 1;
+  return dimensioned > 1;
+}
+
+/** True when the unit of `q` is `degC` or `degF`: a reading on a scale with
+ * an offset. */
+function isOffsetReading(q: Expression): boolean {
+  if (!isQuantity(q)) return false;
+  const symbol = unitSymbol(q);
+  return symbol === 'degC' || symbol === 'degF';
+}
+
+/**
+ * The value `v` of a product, a quotient or a power with no operand that is
+ * a reading in `degC` or `degF` (`isOffsetReading()`; the operations that
+ * read their readings in kelvin have none), with the unit `degC` or `degF`
+ * replaced by the difference `deltaK` or `deltaF`. The degree comes from a
+ * compound unit, which holds the size of a degree: `3 degC/m * 2 m` is the
+ * difference `6 deltaK`. As a reading, a later product would read it as
+ * 279.15 K.
+ */
+function degreeAsInterval(
+  ce: ComputeEngine,
+  v: Expression | undefined
+): Expression | undefined {
+  if (v === undefined || !isQuantity(v)) return v;
+  const symbol = unitSymbol(v);
+  if (symbol !== 'degC' && symbol !== 'degF') return v;
+  const interval = symbol === 'degF' ? 'deltaF' : 'deltaK';
+  return ce._fn('Quantity', [
+    v.op1,
+    ce.symbol(interval, { autoDeclare: false }),
+  ]);
+}
+
+/**
  * Multiply expressions where at least one is a Quantity.
- * - scalar * Quantity => Quantity with scaled magnitude
- * - Quantity * Quantity => Quantity with compound unit
+ * - scalar * Quantity => Quantity with scaled magnitude. For a temperature
+ *   reading this scales the number of degrees (`2 * 100 degC` is
+ *   `200 degC`), so that `x * 1 degC` gives the reading `x degC`.
+ * - Quantity * Quantity => Quantity with compound unit. A temperature
+ *   reading on a scale with an offset is a factor in kelvin
+ *   (`readingInKelvin()`, `productReadsKelvin()`), and a degree left by the
+ *   units is a difference (`degreeAsInterval()`).
  */
 export function quantityMultiply(
   ce: ComputeEngine,
@@ -476,6 +604,29 @@ export function quantityMultiply(
 
   if (quantities.length === 0) return undefined;
 
+  if (!productReadsKelvin(quantities)) {
+    // The number of degrees of a reading is scaled, and the product is a
+    // reading.
+    const product = multiplyQuantities(ce, scalars, quantities);
+    return quantities.some(isOffsetReading)
+      ? product
+      : degreeAsInterval(ce, product);
+  }
+  for (let i = 0; i < quantities.length; i++) {
+    const q = readingInKelvin(ce, quantities[i]);
+    if (q === undefined) return undefined;
+    quantities[i] = q;
+  }
+  return degreeAsInterval(ce, multiplyQuantities(ce, scalars, quantities));
+}
+
+/** The product of the plain values `scalars` and of `quantities` (at least
+ * one), with no rule for a temperature (`quantityMultiply()`). */
+function multiplyQuantities(
+  ce: ComputeEngine,
+  scalars: ReadonlyArray<Expression>,
+  quantities: ReadonlyArray<QuantityExpr>
+): Expression | undefined {
   // Measurement-carrying magnitudes (or scalars): multiply magnitudes with
   // error-propagating multiplication instead of raw numeric products. A
   // symbolic or exact scalar or magnitude uses the same expression
@@ -544,9 +695,37 @@ export function quantityNegate(
 }
 
 /**
- * Divide two expressions where at least one is a Quantity.
+ * Divide two expressions where at least one is a Quantity. A temperature
+ * reading on a scale with an offset is read in kelvin
+ * (`readingInKelvin()`) when the divisor is a quantity whose unit has a
+ * dimension (`hasDimension()`): `(20 degC)/(300 degC)` is the ratio of two
+ * absolute temperatures, and `1/(100 degC)` is `1/(373.15 K)`. A degree left
+ * by the units is then a difference (`degreeAsInterval()`). A reading
+ * divided by a plain number or by a dimensionless quantity keeps its scale,
+ * as the product by a plain number does (`quantityMultiply()`).
  */
 export function quantityDivide(
+  ce: ComputeEngine,
+  num: Expression,
+  den: Expression
+): Expression | undefined {
+  if (!isQuantity(den) || !hasDimension(den)) {
+    const quotient = divideQuantities(ce, num, den);
+    return isOffsetReading(num) || isOffsetReading(den)
+      ? quotient
+      : degreeAsInterval(ce, quotient);
+  }
+  const d = readingInKelvin(ce, den);
+  if (d === undefined) return undefined;
+  let n: Expression | undefined = num;
+  if (isQuantity(num)) n = readingInKelvin(ce, num);
+  if (n === undefined) return undefined;
+  return degreeAsInterval(ce, divideQuantities(ce, n, d));
+}
+
+/** The quotient of two expressions where at least one is a Quantity, with
+ * no rule for a temperature (`quantityDivide()`). */
+function divideQuantities(
   ce: ComputeEngine,
   num: Expression,
   den: Expression
@@ -891,7 +1070,11 @@ function scaleMagnitude(
 }
 
 /**
- * Raise a Quantity to a power.
+ * Raise a Quantity to a power. A power of a temperature reading on a scale
+ * with an offset is a power of the temperature in kelvin
+ * (`readingInKelvin()`), and a degree left by the unit is a difference
+ * (`degreeAsInterval()`): `(4 degC^2)^(1/2)` is `2 deltaK`. The power 1 is
+ * the quantity itself.
  */
 export function quantityPower(
   ce: ComputeEngine,
@@ -899,6 +1082,19 @@ export function quantityPower(
   exp: Expression
 ): Expression | undefined {
   if (!isQuantity(base)) return undefined;
+  if (exp.re === 1 && exp.im === 0) return powerOfQuantity(ce, base, exp);
+  const kelvin = readingInKelvin(ce, base);
+  if (kelvin === undefined) return undefined;
+  return degreeAsInterval(ce, powerOfQuantity(ce, kelvin, exp));
+}
+
+/** The power of the quantity `base`, with no rule for a temperature
+ * (`quantityPower()`). */
+function powerOfQuantity(
+  ce: ComputeEngine,
+  base: QuantityExpr,
+  exp: Expression
+): Expression | undefined {
   // A symbolic or exact magnitude is raised with the expression arithmetic of
   // the `Measurement` branch, with no error: `Quantity(3, m)^-1` is
   // `Quantity(1/3, m^-1)` and `Quantity(2, m)^(1/2)` is `Quantity(√2, m^(1/2))`

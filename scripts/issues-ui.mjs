@@ -339,11 +339,14 @@ function fixedSince(all, closedText) {
 
 /**
  * The status files that `scripts/roadmap-batch.mjs` writes, one per batch
- * (see its header): every batch whose process is alive and that has not
- * ended, then the last one that ended or stopped. `alive` is false for a
- * batch that ended, and for one whose process is gone without an end time
- * (it stopped before the end).
+ * (see its header): every batch that runs, then the last one that ended or
+ * stopped. `alive` is false for a batch that ended, and for one that stopped
+ * before the end: its process is gone, or its status file is older than
+ * `BATCH_STALE_MS`. A running batch writes the file once a minute, and the
+ * process id alone is not enough, because the system gives the id of an ended
+ * process to a new one.
  */
+const BATCH_STALE_MS = 5 * 60_000;
 const BATCH_DIR = path.join(
   os.homedir(),
   '.local',
@@ -364,7 +367,10 @@ function batches() {
   for (const n of names) {
     try {
       const b = JSON.parse(fs.readFileSync(path.join(BATCH_DIR, n), 'utf8'));
-      b.alive = !b.finished && processAlive(b.pid);
+      b.alive =
+        !b.finished &&
+        Date.now() - Date.parse(b.updated) < BATCH_STALE_MS &&
+        processAlive(b.pid);
       list.push(b);
     } catch {}
   }
@@ -914,7 +920,7 @@ function card(i, note) {
   return '<article class="card" data-id="' + esc(id) + '" data-note="' + esc(note ?? '') + '">' +
     '<div class="meta"><span class="id">' + esc(id) + '</span>' +
       '<span class="badge ' + esc(f.priority) + '">' + esc(f.priority ?? '?') + '</span>' + originBadge +
-      '<span>' + esc(f.state) + '</span><span>size ' + esc(f.size) + '</span><span>' + src + '</span>' + tags +
+      '<span>' + esc(f.state) + '</span><span>size ' + esc(f.size) + '</span>' + (f.area ? '<span>' + esc(f.area) + '</span>' : '') + '<span>' + src + '</span>' + tags +
       (note ? '<span class="note">' + inline(note) + '</span>' : '') + '</div>' +
     '<div class="title">' + inline(i.title) + '</div>' +
     (f.ask ? '<div class="ask">' + inline(f.ask) + '</div>' : '') + lint +
@@ -946,7 +952,7 @@ function list(title, refs, map, total) {
 const matches = (i) => {
   if (!filter) return true;
   const q = filter.toLowerCase();
-  return [i.id, i.title, i.fields.source, i.fields['source-ref']].some((s) => String(s ?? '').toLowerCase().includes(q));
+  return [i.id, i.title, i.fields.source, i.fields['source-ref'], i.fields.area].some((s) => String(s ?? '').toLowerCase().includes(q));
 };
 
 /**
@@ -1000,7 +1006,7 @@ const filtering = () => !!(filter || prioFilter || stateFilter || chips.size);
 function refineTools() {
   const opt = (v, label, cur) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
   return '<div class="tools" id="refine-tools">' +
-    '<input type="search" id="filter" placeholder="Filter on id, title or source" value="' + esc(filter) + '">' +
+    '<input type="search" id="filter" placeholder="Filter on id, title, area or source" value="' + esc(filter) + '">' +
     '<label>Sort <select id="sort">' + SORTS.map(([v, l]) => opt(v, l, sort)).join('') + '</select></label>' +
     '<label>Priority <select id="prio-filter">' + opt('', 'any', prioFilter) + data.priorities.map((p) => opt(p, p, prioFilter)).join('') + '</select></label>' +
     '<label>State <select id="state-filter">' + opt('', 'any', stateFilter) + data.states.map((s) => opt(s, s, stateFilter)).join('') + '</select></label>' +
@@ -1047,7 +1053,7 @@ function renderMain() {
     if (bad.length) html += list('Files with lint errors', bad, map);
     for (const [k, title] of SECTIONS) html += list(title, refine(data.board.sections[k], map), map, data.board.sections[k].length);
   } else if (view === 'backlog') {
-    html += '<div class="tools"><input type="search" id="filter" placeholder="Filter on id, title or source" value="' + esc(filter) + '"></div>';
+    html += '<div class="tools"><input type="search" id="filter" placeholder="Filter on id, title, area or source" value="' + esc(filter) + '"></div>';
     const keep = (refs) => refs.filter((r) => map.get(r.id) && matches(map.get(r.id)));
     if (data.backlog.p0.length) {
       html += '<div class="banner">A confirmed P0 is open: no other work starts.</div>' + list('Confirmed P0', keep(data.backlog.p0), map);

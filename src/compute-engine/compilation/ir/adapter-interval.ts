@@ -56,6 +56,7 @@ import {
  *  `IR_OPTIONS` takes its JavaScript class here, with no type error. */
 const IR_INTERVAL_OPTIONS = {
   ...IR_OPTIONS,
+  frameInputs: 'no-op',
   entryChecks: 'no-op',
   mode: 'declined',
   quadrature: 'no-op',

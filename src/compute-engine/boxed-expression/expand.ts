@@ -8,7 +8,8 @@ import { checkDeadline } from '../../common/interruptible.js';
 import { isContinuationOperand, isFunction, isNumber } from './type-guards.js';
 
 import { asSmallInteger } from './numerics.js';
-import { mul, expandProducts } from './arithmetic-mul-div.js';
+import { mul, expandProducts, negateTerm } from './arithmetic-mul-div.js';
+import { isInvalidNonCanonical } from './error-value.js';
 import { add } from './arithmetic-add.js';
 import { mayBeMatrixValued, typeMayHoldNumber } from './matrix-operand.js';
 import { holdsKindValue, residueFoldOrKeep } from './residue-class.js';
@@ -153,9 +154,9 @@ function expandPower(base: Expression, exp: number): Expression | null {
     const expr = expandPower(base, -exp);
     return expr ? expr.inv() : null;
   }
-  // A constant symbol whose value may be zero keeps the power
-  // (`isConstantThatMayBeZero()`): `z^0` with `z` a constant of value 0 is
-  // `0^0`.
+  // A base that holds a constant symbol whose value may be zero keeps the
+  // power (`isConstantThatMayBeZero()`): with `z` a constant of value 0,
+  // `(1/z)^0` is `(~∞)^0`, which is `NaN`, not `1`.
   if (exp === 0) return isConstantThatMayBeZero(base) ? null : ce.One;
   if (exp === 1) return expand(base);
   if (isFunction(base, 'Negate')) {
@@ -269,8 +270,16 @@ export function expandFunction(
     // Each term of the numerator gets a copy of the denominator, so a
     // denominator that draws (see `isMergeable()`) is not distributed:
     // `(x + 1)/r(t)` is not `x/r(t) + 1/r(t)`.
+    // A term that is an invalid tree is not canonical, and `.div()` refuses
+    // it: its quotient is kept as written.
     if (isFunction(num, 'Add') && isMergeable(ops[1]))
-      return add(...num.ops.map((x) => x.div(ops[1])));
+      return add(
+        ...num.ops.map((x) =>
+          isInvalidNonCanonical(x)
+            ? ce._fn('Divide', [x, ops[1]], { canonical: false })
+            : x.div(ops[1])
+        )
+      );
     return libraryFn(ce, 'Divide', [num, ops[1]]);
   }
 
@@ -300,7 +309,7 @@ export function expandFunction(
   //
   // Negate
   //
-  if (h === 'Negate') return expand(ops[0]).neg();
+  if (h === 'Negate') return negateTerm(expand(ops[0]));
 
   //
   //
@@ -323,7 +332,7 @@ export function expandFunction(
     // (MAX_EXACT_POW_DIGITS); if it stays symbolic, the power is returned
     // unchanged.
     if (result === null && exp !== null && isNumber(ops[0]))
-      result = ce._fn('Power', [ops[0], ops[1]]).evaluate();
+      result = libraryFn(ce, 'Power', [ops[0], ops[1]]).evaluate();
   }
 
   return result;
@@ -334,8 +343,8 @@ export function expandFunction(
  * Expand the expression if it is a power of a sum.
  * Expand the terms of the expression if it is a sum or negate.
  * If the expression is a fraction, expand the numerator.
- * If the exression is a relational operator, expand the operands.
- * Return null if the expression cannot be expanded.
+ * If the expression is a relational operator, expand the operands.
+ * Return the expression unchanged if it cannot be expanded.
  */
 export function expand(expr: Expression): Expression {
   // To expand an expression, we need to use its canonical form

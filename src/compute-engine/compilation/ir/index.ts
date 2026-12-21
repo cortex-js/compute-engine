@@ -35,6 +35,8 @@ import {
   type PassOptions,
 } from './passes.js';
 import {
+  bigintFold,
+  bigintRows,
   JS,
   JS_BIGINT,
   printJavaScript,
@@ -54,6 +56,11 @@ import {
   type IntervalPrinted,
 } from './print-interval.js';
 import { spellingOf, type Spelling, type Syntax } from './print.js';
+import {
+  checkStoredRemainders,
+  dropCellChecks,
+  dropDividendChecks,
+} from './dividends.js';
 import { narrow } from './narrow.js';
 import { outline, type Outline } from './outline.js';
 import type { ParallelLoopFallbackReason } from '../types.js';
@@ -70,6 +77,7 @@ import {
 import {
   argsOf,
   entryOf,
+  holdsFunction,
   isRecord,
   lengthValues,
   mapDirectArgs,
@@ -80,6 +88,7 @@ import {
   useIndex,
   vectorRecord,
   fieldValueType,
+  type FieldType,
   type IRType,
   type Instr,
   nativeVectorArithmetic,
@@ -143,8 +152,14 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'record',
       'nothing',
       'array',
+      'object',
+      'stringList',
+      'boxedList',
+      'characterList',
+      'boxedDictionary',
       'sum',
       'held',
+      'variant',
     ],
     rank: Infinity,
     runtimeLengths: true,
@@ -153,7 +168,15 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
     recursion: true,
     elementwise: true,
     // A list of records is of the lane `record` (README, "Records").
-    scalarLanes: ['rows', 'nothing', 'array'],
+    scalarLanes: [
+      'rows',
+      'nothing',
+      'object',
+      'stringList',
+      'boxedList',
+      'characterList',
+      'boxedDictionary',
+    ],
     resultOnly: Object.fromEntries(
       ['rows.chunk', 'rows.partition', 'rows.pair'].map((op) => [
         op,
@@ -194,6 +217,17 @@ export type Refusal = {
   readonly cause: string;
 };
 
+/** The lane of a field of the record type `t`, at any depth, that is not
+ *  one of `lanes`, or `undefined`. */
+function refusedField(t: FieldType, lanes: readonly Lane[]): Lane | undefined {
+  for (const f of t.fields ?? []) {
+    if (!lanes.includes(f.lane)) return f.lane;
+    const inner = refusedField(f, lanes);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
 export function admits(
   p: Program,
   profile: Profile,
@@ -210,9 +244,14 @@ export function admits(
         vectorRecord(t) === undefined)
     )
       return { cause: `${what}: the lane ${t.lane}` };
+    // A field of a record holds a value of an admitted lane too: in the
+    // `bigint` mode, a field declared `real` declines as a real does.
+    const field = refusedField(t, profile.lanes);
+    if (field !== undefined)
+      return { cause: `${what}: a field of the lane ${field}` };
     if (profile.scalarLanes.includes(t.lane) && t.shape.length > 0)
       return {
-        cause: `${what}: a list of ${t.lane === 'color' ? 'colours' : t.lane === 'string' ? 'strings' : t.lane === 'rows' ? 'lists of rows' : t.lane === 'record' ? 'records' : t.lane === 'nothing' ? 'Nothing' : t.lane === 'array' ? 'arrays' : 'complex numbers'}`,
+        cause: `${what}: a list of ${t.lane === 'color' ? 'colours' : t.lane === 'string' ? 'strings' : t.lane === 'rows' ? 'lists of rows' : t.lane === 'record' ? 'records' : t.lane === 'nothing' ? 'Nothing' : t.lane === 'array' ? 'arrays' : t.lane === 'object' ? 'objects' : 'complex numbers'}`,
       };
     if (
       t.shape.length > profile.rank &&
@@ -321,6 +360,10 @@ export function admits(
     const m = nothingRefusal(p);
     if (m !== undefined) return m;
   }
+  if (p.types.some(holdsFunction)) {
+    const m = functionFieldRefusal(p);
+    if (m !== undefined) return m;
+  }
   if (entry.tuple === true && profile.syntax.retTuple === undefined)
     return { head: 'Tuple', cause: 'a `Tuple` of elements of several shapes' };
   if (!profile.recursion) {
@@ -377,21 +420,56 @@ function nothingRefusal(p: Program): Refusal | undefined {
   return undefined;
 }
 
+/** The operators that read a record with a function in a field, or a list of
+ *  them, without giving the field to anything else. */
+const FUNCTION_FIELD_READS = new Set(['field', 'field.len', 'elem', 'at']);
+
+/**
+ * A record with a field that names a function (`IRType.engine`, `functions`)
+ * holds no value of the engine there: it is an element of a list, a field, a
+ * value that a branch, a loop or a call of a user function moves, or the
+ * operand of a read. Any other use of it, and a result of the entry, refuses.
+ */
+function functionFieldRefusal(p: Program): Refusal | undefined {
+  const entry = entryOf(p);
+  const held = (v: V) => holdsFunction(p.types[v]);
+  const refusal: Refusal = {
+    cause:
+      'a record with a function in a field, other than to read its fields or to give it to a user function',
+  };
+  const walk = (r: Region): Refusal | undefined => {
+    for (const i of r.body) {
+      if (i.k === 'op' && !FUNCTION_FIELD_READS.has(i.op) && i.args.some(held))
+        return refusal;
+      for (const x of regionsOf(i)) {
+        const m = walk(x);
+        if (m !== undefined) return m;
+      }
+    }
+    return undefined;
+  };
+  for (const f of p.functions) {
+    const m = walk(f.body);
+    if (m !== undefined) return m;
+  }
+  return entry.body.yields.some(held) ? refusal : undefined;
+}
+
 /**
  * A list of strings (CE-1548, CE-1556) has rank 1; it is made by a `list`
  * instruction, by a region of `TEXT_LIST_MAKERS` (`Characters`, a build or
  * a filter of a list operator), or it is a parameter of the entry or of a
  * user function; and it is
  * read only as the list operand of `TEXT_LIST_READS` (`StringJoin`, an
- * element, `At`, the order of `Sort`), each of which conditions what it
+ * element, `At`, `IndexOf`, the order of `Sort`), each of which conditions what it
  * reads, or, when it is not a parameter, it is a result of the entry. A
  * field of a record (a `list` of the lane `record`) and an argument of a
  * function of the host (`call.host<k>`) hold it as it is (`boxValue()` of
  * `print-js.ts`; CE-1906), and so does an argument of a user function,
  * whose parameter is read under these rules (CE-1949). An element-wise
- * operation, another order (`Max`, `Ordering`, a `Sort` by a key or a
- * comparator) or a carried value refuses. A branch can yield its list
- * into a sum. After narrowing, the same read rules apply. The
+ * operation refuses. Helpers, loops and branches can forward constructed
+ * lists. A branch can also yield a list into a sum. After narrowing, the
+ * same read rules apply. The
  * passes run before, so a list of constant length whose reads they fold is
  * a `list` of its elements.
  *
@@ -399,7 +477,8 @@ function nothingRefusal(p: Program): Refusal | undefined {
  * operation on a string takes: it is used only by `text.isundef`, as the
  * operand 1 of `text.present`, as the yield of the `else` arm of an `if`
  * whose condition is `text.isundef` of it (`Coalesce`), or as a result of
- * the entry. Any other use refuses.
+ * the entry. Character reads can also be compared, searched for or
+ * rendered. Rendering handles an absent character before concatenation.
  */
 function stringListRefusal(p: Program): Refusal | undefined {
   const entry = entryOf(p);
@@ -416,10 +495,23 @@ function stringListRefusal(p: Program): Refusal | undefined {
   };
   // The values of `text.at`, and the operand of each `text.isundef`.
   const reads = new Set<V>();
+  const clusters = new Set<V>();
+  const characters = new Set<V>();
   const tested = new Map<V, V>();
+  // A parameter, record field or sum payload can contain raw host text.
+  // Never forward it through a loop, branch or call result without a read
+  // that conditions each string first.
+  const projection = (op: string) =>
+    op === 'field' || op === 'sum.take.list' || op === 'variant.field';
+  const raw = new Set(p.functions.flatMap((f) => f.body.params.filter(listOf)));
   const index = (r: Region): void =>
     r.body.forEach((i) => {
-      if (i.k === 'op' && i.op === 'text.at') reads.add(i.out);
+      if (i.k === 'op' && projection(i.op) && listOf(i.out)) raw.add(i.out);
+      if (i.k === 'region' && i.op === 'text.chars') clusters.add(i.outs[1]);
+      if (i.k === 'op' && i.op === 'text.at') {
+        reads.add(i.out);
+        if (clusters.has(i.args[0])) characters.add(i.out);
+      }
       if (i.k === 'op' && i.op === 'text.isundef') tested.set(i.out, i.args[0]);
       regionsOf(i).forEach(index);
     });
@@ -462,26 +554,54 @@ function stringListRefusal(p: Program): Refusal | undefined {
   }
   // The bodies of the user functions: a parameter there holds the list of
   // strings of its argument, read under the same rules (CE-1949).
-  const bodies = new Set(p.functions.map((f) => f.body));
+  const byName = new Map(p.functions.map((f) => [f.name, f.body]));
+  const bodies = new Set(byName.values());
+  // A helper can take an absent character if every use compares it
+  // directly. Include nested regions and reject returns and forwarding.
+  const compared = new Map<V, boolean>();
+  const comparesOnly = (fn: string, k: number): boolean => {
+    const body = byName.get(fn)!;
+    const v = body.params[k];
+    const known = compared.get(v);
+    if (known !== undefined) return known;
+    const safe = (r: Region): boolean =>
+      !r.yields.includes(v) &&
+      r.body.every(
+        (i) =>
+          (!argsOf(i).includes(v) ||
+            (i.k === 'op' && (i.op === 'text.eq' || i.op === 'text.ne'))) &&
+          regionsOf(i).every(safe)
+      );
+    const result = safe(body);
+    compared.set(v, result);
+    return result;
+  };
   const walk = (
     r: Region,
     guard?: V,
     outputs?: readonly V[]
   ): Refusal | undefined => {
-    if (!bodies.has(r) && r.params.some(listOf)) return refusal;
+    if (!bodies.has(r) && !outputs && r.params.some(listOf)) return refusal;
     for (const i of r.body) {
       const made = outsOf(i).filter(listOf);
       if (
         made.some((v) => p.types[v].shape.length !== 1) ||
         (made.length > 0 &&
           i.k !== 'list' &&
-          !(i.k === 'op' && (i.op === 'field' || i.op === 'sum.take.list')) &&
+          i.k !== 'loop' &&
+          i.k !== 'call' &&
+          i.k !== 'if' &&
+          !(i.k === 'op' && projection(i.op)) &&
           !(i.k === 'region' && TEXT_LIST_MAKERS.includes(i.op)))
       )
         return refusal;
       const read = i.k === 'op' && TEXT_LIST_READS.includes(i.op);
       if (read && !listOf(i.args[0])) {
-        const head = i.op.startsWith('text.joinl') ? 'StringJoin' : 'At';
+        const head = i.op.startsWith('text.joinl')
+          ? 'StringJoin'
+          : i.op === 'text.indexOf'
+            ? 'IndexOf'
+            : 'At';
         return { head, cause: `\`${head}\` of a list that is not of strings` };
       }
       // A field of a record, and an argument of a function of the host,
@@ -489,16 +609,31 @@ function stringListRefusal(p: Program): Refusal | undefined {
       // of `print-js.ts`; CE-1906).
       const held =
         (i.k === 'list' && isRecord(p.types[i.out])) ||
+        // A tagged constructor can store an already conditioned list.
+        (i.k === 'list' &&
+          p.types[i.out].variant?.layout?.kind === 'tagged' &&
+          !i.args.some((v) => raw.has(v))) ||
         (i.k === 'op' && isHostCallOp(i.op)) ||
-        i.k === 'call';
+        i.k === 'call' ||
+        (i.k === 'loop' && !i.init.some((v) => raw.has(v)));
       if (!held && argsOf(i).some((v, k) => listOf(v) && !(read && k === 0)))
         return refusal;
       if (
         argsOf(i).some(
           (v, k) =>
             reads.has(v) &&
+            !(
+              characters.has(v) &&
+              i.k === 'op' &&
+              (i.op === 'text.eq' ||
+                i.op === 'text.ne' ||
+                i.op === 'text.render' ||
+                (i.op === 'text.indexOf' && k === 1))
+            ) &&
+            !(characters.has(v) && i.k === 'call' && comparesOnly(i.fn, k)) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
+            !(i.k === 'op' && i.op === 'lookup.nested' && k > 0) &&
             !(i.k === 'op' && i.op === 'text.present' && k === 1)
         )
       )
@@ -508,7 +643,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
         const m = walk(
           x,
           i.k === 'if' && x === i.else ? tested.get(i.cond) : undefined,
-          i.k === 'if' ? i.outs : undefined
+          i.k === 'if' || i.k === 'loop' ? i.outs : undefined
         );
         if (m !== undefined) return m;
       }
@@ -517,8 +652,8 @@ function stringListRefusal(p: Program): Refusal | undefined {
       r.yields.some(
         (v, k) =>
           listOf(v) &&
-          (r !== entry.body || r.params.includes(v)) &&
-          !(outputs && p.types[outputs[k]].lane === 'sum')
+          !(outputs && p.types[outputs[k]].lane === 'sum') &&
+          (raw.has(v) || (!bodies.has(r) && !(outputs && listOf(outputs[k]))))
       )
     )
       return refusal;
@@ -635,7 +770,7 @@ export type SliceOptions = {
   readonly storage?: readonly string[];
   /** JavaScript: a `Sum` or a `Product` of constant bounds of at most
    *  `MAX_UNROLLED_SUM` passes is written out (`LowerOptions.unrollSums`).
-   *  Default: on, except in the bigint and complex modes; never on GLSL,
+   *  Default: on, except in the complex mode; never on GLSL,
    *  whose compiler unrolls a constant loop itself. `false` (a test of a
    *  loop of constant bounds) also gives the pass `inline` the rule
    *  `'loop'` outside the interval mode. Not an option of `compile()`.
@@ -1008,7 +1143,7 @@ function splitRecords(p: Program): string | undefined {
  *  per name of `vars`, of one operation per lane, and a row per function
  *  of the host that the program `p` calls (`Program.hosts`), of one
  *  effectful operation spelled as a call of `_SYS.hosts[k]`. */
-function tables(
+export function tables(
   options: SliceOptions,
   p?: Program
 ): {
@@ -1109,10 +1244,9 @@ export function sliceProgram(
       UNSUPPORTED_MODE
     );
   let { rows, syntax } = tables(options);
-  // Sums and short lists written out: JavaScript, the interval mode
-  // included, not the bigint and complex modes (README, "Lists").
-  let unroll =
-    options.target === 'javascript' && !bigint && options.mode !== 'complex';
+  // Sums and short lists written out: JavaScript, the interval and bigint
+  // modes included, not the complex mode (README, "Lists").
+  let unroll = options.target === 'javascript' && options.mode !== 'complex';
   let sums = unroll && (options.unrollSums ?? true);
   let attempted = false;
   const lowering = {
@@ -1172,9 +1306,11 @@ export function sliceProgram(
     if (checks) verify(p, rows);
   }
   const passes = options.passes === false ? {} : (options.passes ?? ALL_PASSES);
-  // The passes that the bigint mode (README, "The `bigint` mode") and the
-  // interval mode (README, "The interval mode", and "Effects" for
-  // `listLoops`) turn off.
+  // The passes that the interval mode (README, "The interval mode", and
+  // "Effects" for `listLoops`) turns off. The bigint mode runs them with
+  // the effects of its operations, which throw where the other modes give
+  // NaN (`bigintRows()`), folds exactly, and is the only mode that runs
+  // `loopReads` (README, "The `bigint` mode").
   runPasses(
     p,
     {
@@ -1188,13 +1324,13 @@ export function sliceProgram(
         (options.storage?.length ?? 0) === 0,
       shaderIndices: options.target === 'glsl' && passes.fold === true,
       shaderRecurrences: options.target === 'glsl',
-      fuseLoops: passes.fuseLoops && !interval && !bigint,
+      fuseLoops: passes.fuseLoops && !interval,
       ...(bigint
-        ? { fold: false, hoist: false, inline: false, invariants: false }
-        : {}),
-      // A build read where it is: JavaScript, not the bigint and interval
-      // modes (README, "Lists", where a view is a list).
-      ...(options.target !== 'javascript' || bigint || interval
+        ? { bigint: true, foldWith: bigintFold }
+        : { loopReads: false }),
+      // A build read where it is: JavaScript, not the interval mode
+      // (README, "Lists", where a view is a list).
+      ...(options.target !== 'javascript' || interval
         ? { forward: false }
         : {}),
       ...(interval
@@ -1217,7 +1353,7 @@ export function sliceProgram(
         ? { listLoops: false }
         : {}),
     },
-    rows
+    bigint ? bigintRows(rows) : rows
   );
   // A function that no call reaches from the entry (each of its calls is a
   // copy, the pass `inline`) leaves the program: no call passes it a list in
@@ -1239,7 +1375,10 @@ export function sliceProgram(
       ...p.functions.filter((f) => reached.has(f.name))
     );
     Object.assign(p, {
-      captures: [...(p.captures ?? []), ...dropped.map((f) => f.source!)],
+      captures: [
+        ...(p.captures ?? []),
+        ...dropped.flatMap((f) => f.source ?? []),
+      ],
     });
   }
   if (interval) {
@@ -1252,9 +1391,14 @@ export function sliceProgram(
     if (refused !== undefined)
       throw new Decline('program', `${refused} on glsl`);
   }
+  if (options.target === 'javascript' && !bigint && !interval) {
+    dropDividendChecks(p);
+    dropCellChecks(p);
+    checkStoredRemainders(p);
+  }
   verify(p, rows);
   const lanes: Lane[] = bigint
-    ? ['integer', 'boolean']
+    ? ['integer', 'boolean', 'string', 'record', 'nothing']
     : interval
       ? ['real', 'integer', 'boolean']
       : [...profile.lanes];

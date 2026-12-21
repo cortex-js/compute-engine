@@ -11,14 +11,15 @@ import { Parser } from './parser.js';
  * `//` on the same line and the comment text is pure arithmetic (digits,
  * operators, and parentheses only, with at least one digit). Prose comments
  * (`// the 2nd item`) and expected-output annotations (`// ➔ 21`) contain
- * other characters and never match.
+ * other characters and never match. A comment that holds `..` (`// 0..25`)
+ * gives the range of a value: no divisor is a range, so it does not match.
  */
 function lintFloorDivisionComments(
   source: string,
   diagnostics: ParsingDiagnostic[]
 ): void {
   const suspicious =
-    /^(.*?[^\s/])[ \t]*\/\/(?!\/)[ \t]*[\d+\-*/(). \t]*\d[\d+\-*/(). \t]*$/;
+    /^(.*?[^\s/])[ \t]*\/\/(?!\/)(?!.*\.\.)[ \t]*[\d+\-*/(). \t]*\d[\d+\-*/(). \t]*\r?$/;
   let offset = 0;
   for (const line of source.split('\n')) {
     const m = suspicious.exec(line);
@@ -27,7 +28,7 @@ function lintFloorDivisionComments(
       diagnostics.push({
         severity: 'warning',
         message: ['floor-division-comment'],
-        range: [offset + commentStart, offset + line.length],
+        range: [offset + commentStart, offset + line.trimEnd().length],
       });
     }
     offset += line.length + 1;

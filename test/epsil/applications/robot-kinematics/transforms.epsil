@@ -1,0 +1,114 @@
+// Homogeneous transforms
+//
+// A rigid motion of space as a 4x4 matrix [[R, p], [0, 1]]: building one from
+// a rotation and a translation, reading them back, composition (the matrix
+// product), the inverse of a rigid transform in closed form, the transform of
+// a point, and the Denavit-Hartenberg link transform (standard convention,
+// as in Spong, "Robot Modeling and Control", and Corke's Robotics Toolbox).
+
+from "./vec.epsil" import rotX, rotZ as rot3Z, isRotation
+
+/// One row of a Denavit-Hartenberg table: the link length a, the link twist
+/// alpha, the link offset d and the joint angle theta.
+export type DHRow = tuple<a: real, alpha: real, d: real, theta: real>
+
+/// A value that places a frame in space.
+export protocol Placement {
+  function toTransform(p: Self) -> matrix<real^(4x4)>
+}
+
+/// The transform with rotation R and translation p.
+function homogeneous(
+  R: matrix<real^(3x3)>,
+  p: list<real>,
+) -> matrix<real^(4x4)> {
+  [[...R[1], p[1]], [...R[2], p[2]], [...R[3], p[3]], [0, 0, 0, 1]]
+}
+
+function rotationOf(T: matrix<real^(4x4)>) -> matrix<real^(3x3)> {
+  [T[i][1..3] for i in 1..3]
+}
+
+function translationOf(T: matrix<real^(4x4)>) -> list<real> {
+  [T[1][4], T[2][4], T[3][4]]
+}
+
+/// A pure translation.
+function transl(x: real, y: real, z: real) -> matrix<real^(4x4)> {
+  homogeneous(identityMatrix(3), [x, y, z])
+}
+
+/// A pure rotation about z. `vec.epsil` exports a `rotZ` too, the 3x3 one:
+/// a program that imports both reads them as `vec::rotZ` and `tf::rotZ`.
+function rotZ(t: real) -> matrix<real^(4x4)> {
+  homogeneous(rot3Z(t), [0, 0, 0])
+}
+
+/// The inverse of a rigid transform: [[R^T, -R^T p], [0, 1]]. No general
+/// matrix inverse is needed. This `inverse` hides the library's inside this
+/// file, so the general one is `std::inverse`.
+export function inverse(T: matrix<real^(4x4)>) -> matrix<real^(4x4)> {
+  let Rt = transpose(rotationOf(T))
+  homogeneous(Rt, -matrixMultiply(Rt, translationOf(T)))
+}
+
+/// Whether T is a rigid transform: a rotation block and a last row 0 0 0 1.
+export function isRigid(T: matrix, tol: real = 1e-9) -> boolean {
+  isRotation(rotationOf(T), tol) and T[4] == [0, 0, 0, 1]
+}
+
+/// The point p (three coordinates) moved by the transform T.
+export function transformPoint(
+  T: matrix<real^(4x4)>,
+  p: list<real>,
+) -> list<real> {
+  let h = matrixMultiply(T, [...p, 1])
+  h[1..3]
+}
+
+/// The transform of a link: Rz(theta) Tz(d) Tx(a) Rx(alpha).
+function dh(row: DHRow) -> matrix<real^(4x4)> {
+  rotZ(row.theta)
+    * transl(row.a, 0, row.d)
+    * homogeneous(rotX(row.alpha), [0, 0, 0])
+}
+
+/// The same transform, written out, as the textbooks give it.
+function dhClosedForm(row: DHRow) -> matrix<real^(4x4)> {
+  let (ct, st) = (cos(row.theta), sin(row.theta))
+  let (ca, sa) = (cos(row.alpha), sin(row.alpha))
+  [
+    [ct, -st * ca, st * sa, row.a * ct],
+    [st, ct * ca, -ct * sa, row.a * st],
+    [0, sa, ca, row.d],
+    [0, 0, 0, 1],
+  ]
+}
+
+/// The largest difference between the product form and the closed form of a
+/// link transform: a self-test of `dh`.
+export function dhSelfTest(row: DHRow) -> real {
+  max(...flatten(abs(dh(row) - dhClosedForm(row))))
+}
+
+/// A DH row places the frame of its link.
+type DHRow is Placement {
+  function toTransform(p: Self) -> matrix<real^(4x4)> { dh(p) }
+}
+
+/// The transform of b seen from a: inverse(Ta) Tb.
+export function relative(
+  a: A,
+  b: B,
+) -> matrix<real^(4x4)> where A is Placement, B is Placement {
+  inverse(toTransform(a)) * toTransform(b)
+}
+
+// workaround (CE-3742): these functions are exported here, in a list, and not
+// with `export function`: when such a definition does not fit on one line,
+// or its body is a list, `epsil fix` writes the body on the line of the
+// signature, with no space after the `{` and no indentation.
+export homogeneous, rotationOf, translationOf, transl, rotZ, dh
+
+// The member of the protocol is exported on its own.
+export toTransform

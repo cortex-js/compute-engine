@@ -115,8 +115,9 @@ later, with values of the widened type of its first values: after
 `let d = {"a": 1}`, `d["b"] = "x"` is an error, and `d` keeps its value.
 Declare the type (`let d: dictionary<number | string> = …`) to hold values of
 more types. A local whose first value is a record with values of several
-types (`{ok: true, x: 1}`) keeps its fields, and a write of another key
-is an error too. A key in a nested target (`d["a"][1] = 9`), and a key with
+types (`{ok: true, x: 1}`) keeps its keys, and a write of another key is an
+error too. The type of each of its fields is widened (`x` holds a
+`number`). A key in a nested target (`d["a"][1] = 9`), and a key with
 no value when the write runs, are the error `assignment-to-list-element`. Each write copies the dictionary, so a write
 costs time in proportion to the number of entries.
 
@@ -252,6 +253,147 @@ evaluated as usual. A held parameter read twice is evaluated twice — read
 it once into a `let` when that matters. See
 [Hold functions](/epsil/control-flow/#hold-functions).
 
+### Asking for a value explicitly
+
+Some library functions take an expression or a name in a particular
+position. Use `evaluate` to supply a value in that position.
+For example, `replaceAll` matches the target before evaluating the result.
+To match the expression stored in a list, read it first.
+
+```epsil
+let k = [h^2, 3h]
+(replaceAll(k[2], Rule(h, 2)), replaceAll(Evaluate(k[2]), Rule(h, 2)))
+// ➔ (3h, 6)
+```
+
+A parameter follows the same rule as a variable. In a function with
+parameter `e`, write `replaceAll(evaluate(e), Rule(x, 3))` to match inside
+the argument. A bare `e` matches the name itself.
+
+For structural replacement, hold the target. The rule can match inside
+the wrapper, which keeps the result unevaluated.
+
+```epsil
+replaceAll(Hold(x^2), Rule(x, 3)) // Hold(3^2)
+ReleaseHold(replaceAll(Hold(x^2), Rule(x, 3))) // 9
+```
+
+A rule can itself come from a variable or a list. Its left side is a
+pattern. Write `Rule(Evaluate(names[i]), 5)` to use the value of a list
+element as the pattern.
+
+Escapes work anywhere inside the target or pattern, up to the next
+quotation. `evaluate` inserts a value. `ReleaseHold` splices one layer of
+syntax. For example, the first rule below sees `x^2` and the second sees
+`9`.
+
+```epsil
+let x = 3
+let p = Hold(x^2)
+(replaceAll(ReleaseHold(p), Rule(x, 5)), replaceAll(evaluate(ReleaseHold(p)), Rule(x, 5)))
+// ➔ (25, 9)
+```
+
+A [rule stage](/epsil/operators/#pipe) matches a compound formula as
+written, including calls, member access and indexing. A bare name supplies
+its value if bound, including a function parameter. An unbound name
+supplies the symbol. A previous pipe supplies its result. Parentheses
+around the input or stage make no difference.
+
+```epsil-live
+let x = 5
+let r = Rule(x, 3)
+(x^2 + 1 |> r, Evaluate(x^2 + 1) |> r)
+// ➔ (10, 26)
+```
+
+This holds for a literal rule, the built-in `Rule`, a nonempty list of
+known rules and a stage whose type guarantees a rule or a collection of
+rules. A stage of type `expression<Rule> | function` is dynamic. Epsil
+evaluates the input first, then the stage, and applies a returned rule
+to that value. To match the formula even with a dynamic stage, write
+`replaceAll(formula, stage)`. To match a bound name itself, use
+`replaceAll(name, rule)`.
+
+Building a rule prepares its pattern once. Storing it copies the values
+its right side reads. A wildcard such as `_x` takes its value from the match.
+
+If a function declares which effects it uses, write the rules directly
+in `replaceAll` or in a list there. The effect checker can inspect those
+replacements and predicates. When it cannot see the rules supplied by a
+variable or a computation, it assumes they can have any effect.
+
+```epsil
+let x = 7
+let r = Rule(x, x + 1)
+(r, replaceAll(x^2, r))
+// ➔ (Rule(x, 7 + 1), 64)
+```
+
+`D`, `integrate`, `limit`, `series` and `jacobianMatrix` take the **formula as written**.
+A name in the formula stands for that symbol, even if it has a value.
+Use `evaluate` on just the part whose value you want.
+Here the first derivative keeps both symbols,
+the second uses the value of the coefficient, and the third differentiates
+the number `75`.
+
+```epsil
+let a = 3
+let x = 5
+(D(a*x^2, x), D(evaluate(a)*x^2, x), D(evaluate(a*x^2), x))
+// ➔ (2*a*x, 6*x, 0)
+```
+
+The result stays symbolic until another operation evaluates it. To keep
+the formula for later use, wrap the calculation in `Hold` and request its
+value inside the quotation.
+
+```epsil
+let a = 3
+let x = 5
+Hold(evaluate(D(a*x^2, x)))
+// ➔ Hold(2*a*x)
+```
+
+The variable of `D`, `integrate`, `limit`, `series` and polynomial operations
+such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
+`0`. Write `D(x^3, Evaluate(v))` for `3x^2`. The request runs before the
+variable is bound and must yield a symbol. In an order specification,
+write `D(x^3, [Evaluate(v), 2])` for `6x`.
+
+With `let g = [x*y, x+y]`, the gradient `jacobianMatrix(g, [x,y])`
+is `[0,0]` because neither variable occurs in the name `g`.
+Use `jacobianMatrix(evaluate(g), [x,y])` for the matrix
+`[[y,x],[1,1]]`. The pipe `g |> jacobianMatrix` also supplies the value.
+A named function supplies its body and its declared parameter order.
+
+In `solve` and `nSolve`, a bare first name supplies its value. With
+`let eqs = [x+y == 3, x-y == 1]`, both `solve(eqs, [x,y])` and
+`solve(evaluate(eqs), [x,y])` give `[(2, 1)]`.
+
+Inside a written equation or list, names are literal. With `let a = 5`,
+`solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
+After `let a: real`, with no value, `solve(x-a, x)` is the error
+`read-before-initialization`.
+To keep an equation intact when `x` has a value, store
+`let h = Hold(x^2 == 4)` and use `solve(ReleaseHold(h), x)`.
+
+Names are also literal in variable lists in `solve`, `nSolve` and
+`jacobianMatrix`. With `let vs = [y, x]`, bare `vs` names a single
+variable. Use `evaluate(vs)` to read the list. Its order determines the
+order of solution tuples and the columns of a Jacobian.
+
+```epsil
+let vs = [y, x]
+solve([x + y == 3, x - y == 1], evaluate(vs))
+// ➔ [(1, 2)]
+```
+
+To compute one name, use `[x, evaluate(v)]`. To unpack a collection
+alongside other names, use `[...vs, z]`. A domain applies to the names
+supplied by a request. For example, with `let v = x`,
+`solve(x^2 - 4, Element(evaluate(v), 1..5))` gives `[2]`.
+
 ## Collections: literals are values, pipelines are generators
 
 A collection **literal** — a list `[…]`, set `set(…)` or dictionary — and a
@@ -264,6 +406,26 @@ let xs = [k, k + 1]
 k = 10
 xs
 // ➔ [1, 2]
+```
+
+A value of a type with a constructor is a snapshot in the same way: each
+finite collection that it is made with is stored as the list of its elements.
+
+```epsil
+type tf = tuple<num: list, gain: number>
+let k = 1
+let t = tf(filter([1, 2, 3], x => x > k), 4)
+k = 0
+t.num
+// ➔ [2, 3]
+```
+
+`repeat(v, n)` holds the elements of a finite collection `v` too, as the list
+literal of `n` copies of `v` does:
+
+```epsil
+repeat(map(x => x + 1, [1, 6]), 2)
+// ➔ [[2, 7], [2, 7]]
 ```
 
 A spread inside a list literal, `[...xs, k]`, is a snapshot too: the literal
@@ -284,9 +446,8 @@ when the expression is, but enumeration is deferred until the collection is
 materialized (displayed, indexed, aggregated, or iterated).
 
 An **assignment** is a snapshot for them too. When the right-hand side of a
-`let` or an `=` is a finite lazy collection that reads a variable, the
-statement stores the list of its elements, computed with the values the
-variables have at that statement:
+`let` or an `=` is a lazy collection that reads a variable, its elements are
+those that the values of the variables at that statement give:
 
 ```epsil
 let xs = [1, 2, 3]
@@ -296,38 +457,129 @@ xs = filter(xs, c => c > 2)
 // ➔ ([3], [2, 3])
 ```
 
-Two lazy collections stay lazy when they are assigned: one with no last
-element (`filter(1..oo, p)`), which cannot be listed, and one that reads no
-variable (`map(f, 1..1000000)`), which nothing can change. A `filter` over a
-dictionary also stays lazy. Such a collection is made as a call is: a
-variable that is one of its operands (`xs` in `filter(xs, p)`, `f` in
-`map(f, xs)`) gives the value that it holds at that statement, and its inline
-function is a closure. The closure reads a local of the block or the
-function that made the collection, and a global, when an element is
-computed, so a later assignment of the variable is seen:
+A collection inside a list, a tuple, a set or a dictionary is stored in the
+same way: after `let k = 3`, `let d = {a: filter(1..oo, c => c > k)}` and
+`k = 10`, `first(d.a)` is `4`.
+
+An assignment to a field of an object stores a snapshot too, so a field can be
+computed from its own elements:
+
+```epsil
+type Counter = object{counts: list<integer>}
+let c = Counter(counts: [1, 2])
+c.counts = [n + 1 for n in c.counts]
+c.counts
+// ➔ [2, 3]
+```
+
+The constructor of an object type stores each field in the same way, and
+`arrayFrom` each cell: with `type T = object{f: any}`, after `let k = 3`,
+`let o = T(f: filter(1..oo, c => c > k))` and `k = 5`, `first(o.f)` is `4`.
+
+The statement stores such a collection in one of two forms. A short one is
+stored as the list of its elements. One with no last element
+(`filter(1..oo, p)`), or whose source has more elements than the
+[materialization cap](/epsil/reference/collections/#the-materialization-cap),
+stays lazy, and the statement saves with it the values of the variables that
+it reads, also those that its function reads:
 
 ```epsil
 let k = 3
 let big = filter(1..oo, c => c > k)
 k = 10
 first(big)
-// ➔ 11
+// ➔ 4
 ```
 
-To keep the elements that the collection has at a statement, list them
-there: a finite part of it is listed by `listFrom`.
+The variable that the statement initializes has no value yet, so an element
+that reads it is the error `read-before-initialization`, for a short
+collection as for one with no last element. In a collection with no last
+element, this includes a read in a function that is itself an element. Define
+a recursive sequence with a function:
+
+```epsil
+function fib(n) { if n < 3 { 1 } else { fib(n - 1) + fib(n - 2) } }
+let fibs = map(fib, 1..oo)
+fibs[6]
+// ➔ 8
+```
+
+A function that a `let` gives a name is a variable too, and is saved with the
+values of the variables that it reads. Three things are not saved:
+
+- The content of an object or of an array. The collection holds the object
+  itself, so an infinite collection sees a later write to one of its fields
+  or elements. A finite collection that reads an object or an array is
+  stored as a list, whatever its length.
+- What a function defined with `function` or `f(x) = …` reads. See the end of
+  this section.
+- Any variable of an infinite collection whose function has an effect, or
+  calls a function whose effects are not known (an element of a list of
+  functions). The function reads the variables when an element is computed.
+
+A collection that reads no variable and has no effect (`map(f, 1..1000000)`)
+stays lazy whatever its length: nothing can change it. The elements that a
+read computes are kept (up to 100 000 of them), so a second read of the same
+`let` or `const` does not call the function again. A `filter` over a
+dictionary that has no effect also stays lazy, with the values of its
+variables. One that has an effect is stored as a dictionary.
+
+To store the elements of a part of an infinite collection, list them with
+`listFrom`:
 
 ```epsil
 let k = 3
-let big = filter(1..oo, c => c > k)
-let firsts = listFrom(take(big, 3))
-k = 10
+let firsts = listFrom(take(filter(1..oo, c => c > k), 3))
 firsts
 // ➔ [4, 5, 6]
 ```
 
 A lazy collection that is not assigned (an argument, an operand) still reads
 program state **at materialization time**, like a generator in Python.
+
+A finite lazy collection **with an effect** is listed when it is assigned
+and when it is passed to a function of the program, to `print`, which
+writes its elements, or to `dedup`, which compares them. It has an effect when
+its function assigns a variable outside itself, prints, draws a random
+number, or calls a function that does; here a named function counts. Its
+effects happen once, in the order of the elements, at the statement or at
+the call, and a read of the variable or of the parameter does not make them
+again:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let a = [bump(k) for k in 1..3]
+(sum(a), sum(a), c)
+// ➔ (6, 6, 3)
+```
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+function two(xs) { (listFrom(xs), listFrom(xs)) }
+(two(map(bump, 1..3)), c)
+// ➔ (([1, 2, 3], [1, 2, 3]), 3)
+```
+
+Each element of a comprehension is a computation of its own, also when it
+is a collection that reads no index:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let t = [[bump(i) for i in 1..2] for j in 1..2]
+(t, c)
+// ➔ ([[1, 2], [3, 4]], 4)
+```
+
+A collection with an effect and no last element (`map(bump, 1..oo)`) stays
+lazy: its function runs when an element is read, at each read. An argument
+that can have more elements than the
+[materialization cap](/epsil/reference/collections/#the-materialization-cap)
+stays lazy too, so `print(map(bump, 1..1000000))` writes the call and does
+not run `bump`. For a `filter` or a `takeWhile`, the length of its source
+counts. A collection with no effect stays lazy, whatever its length.
 
 The **value of a program**, that is the value of its last statement, is a
 snapshot too. When the last statement gives a finite lazy collection, the
@@ -350,10 +602,10 @@ gives is not listed: nothing reads its value.
 flowchart TD
   rhs["let xs = … or xs = …"] --> lit{"right-hand side<br/>is a literal?"}
   lit -- yes --> snap["stored as its elements: a snapshot"]
-  lit -- "no: a lazy collection" --> reads{"reads a variable, as written?<br/>(an inline function counts;<br/>a named function is not inspected)"}
+  lit -- "no: a lazy collection" --> reads{"reads a variable, as written?<br/>(an inline function counts;<br/>a named function is not inspected)<br/>or has an effect?"}
   reads -- "no, as map(f, 1..1000000)" --> lazy["stays lazy: enumerated when materialized"]
-  reads -- yes --> fin{"has a last element?"}
-  fin -- "no, as filter(1..oo, c => c > k)" --> bound["stays lazy: its variable operands<br/>are read now, its function<br/>when an element is computed"]
+  reads -- yes --> fin{"short?<br/>(a last element, and a source<br/>within the materialization cap)"}
+  fin -- "no, as filter(1..oo, c => c > k)" --> bound["stays lazy, with the values<br/>of its variables at this statement"]
   fin -- yes --> snap2["stored as the list of its elements,<br/>computed with the values at this statement"]
 ```
 
@@ -384,6 +636,24 @@ v
 To get the elements with the value of `n` at the `let`, write the function
 inline, or make a list literal of the elements:
 `let v = [...map(scale, 1..3)]` gives `[1, 2, 3]` after `n = 10`.
+
+Such a function can also read the collection that the statement assigns.
+By the time the function runs, the variable holds the collection. For
+example, the second element below needs only the first element.
+
+```epsil
+function f(x) { if x == 1 { 42 } else { take(v, 1) } }
+let v: any
+v = map(f, 1..oo)
+v[2][1]
+// ➔ 42
+```
+
+A single read can finish even when displaying the entire result would
+never finish. With `function f(x) { x + v }`, displaying `v[1]` expands
+another view of `v` at every step. The engine stops the expansion with
+`recursion-depth-exceeded`. Calling the collection as `v(x)` gives
+`incompatible-type` because a collection is not a function.
 
 ## Arrays: cells that change in place {#arrays}
 
@@ -426,10 +696,14 @@ The type of the cells chooses the storage:
 | A tuple of four integers in `0..255` (a pixel)     | Four bytes for each cell         |
 | Any other type                                     | One value for each cell          |
 
-Only an array of machine cells (the first three rows, and `color`) compiles.
-An array of any other cell type, `"integer"` with no bound included, runs in
-the interpreter: give the range of the integers, such as `"integer<-1..1>"`
-for steps of -1, 0 and 1, to get machine cells. An integer cell holds its
+JavaScript compiles machine cells (the first three rows and `color`).
+For unbounded `"integer"` cells, compiled code can use a named array
+from the engine or make a local array from a list of integers or a
+repeated integer. It reads the current cells and throws if a cell holds
+a symbolic value. Compiled arithmetic uses JavaScript numbers.
+For an array parameter, give the range of the integers, such as
+`"integer<-1..1>"` for steps of -1, 0 and 1, to get machine cells.
+In the interpreter an integer cell holds its
 value exactly. A `real` cell holds the machine
 number of the value, so `a[1] = 1/3` reads back as `0.3333333333333333`,
 where a list keeps `1/3`; declare `array<rational>` or `array<number>` to keep
@@ -813,6 +1087,15 @@ runs an Epsil program, and it stays removed for everything that engine
 evaluates afterwards, so that a lazy collection the program returns can be
 read in full.
 
+The printed value of a lazy collection shows only its first elements, and that
+reading keeps a bound: it stops after 1024 elements in a row that a `filter`
+of an infinite collection rejects or that a set made from one drops as
+duplicates. A collection whose first elements it does not find prints as
+written. The walk of a finite collection and a loop have no limit. The value of `filter(1..oo, x => x < 5)` has 4 elements,
+and the reading looks for a fifth one, so it prints as
+`Filter(1..oo, (x) => x < 5)`; `filter(1..oo, x => x < 7)` prints as
+`[1,2,3,4,5,...]`.
+
 ```epsil
 let total = 0
 for i in 1..5000 { total = total + i * 2 }
@@ -824,8 +1107,10 @@ A host that wants a count-based bound assigns `ce.iterationLimit` before it
 runs a program. An assigned limit is kept and applies to Epsil programs: a
 loop that exceeds it stops with `iteration-limit-exceeded`, and the host must
 then surface `diagnostics` with `value`, because the variables the loop
-assigned hold a partial result. The recursion limit (256 nested calls of user
-functions by default) always applies.
+assigned hold a partial result. The recursion limit defaults to 256 nested
+calls of user functions. The engine also checks this limit when it lists
+nested lazy collections. Each element gets the same remaining depth as its
+siblings. Expansion stops at 256 levels even if the host sets a higher limit.
 
 These limits are cooperative. A browser that evaluates untrusted or potentially
 unbounded programs should run Epsil in a Web Worker it can terminate from the

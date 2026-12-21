@@ -1,15 +1,15 @@
 /**
- * The matrix kernels of compiled JavaScript (`_SYS.matrix…`): the
- * determinant, the inverse, the integer power and the reduced row echelon
- * form of a matrix of numbers, held as an array of rows. The determinant,
- * the power and the row echelon form are the interpreter's kernels on
- * machine numbers (`determinant()` of `tensor/tensors.ts`, `rref()` and
- * `MatrixPower` of `library/linear-algebra.ts`), with the same operations in
- * the same order, so their value is the value of `.N()`. The inverse is
- * the interpreter's kernel itself (`numberMatrixInverse()` of
- * `numerics/linear-algebra.ts`). The compiler settles the
- * shapes (`ir/lower-matrices.ts`): every matrix here is square, except the
- * operand of `matrixRowReduce`, which is rectangular.
+ * The matrix kernels of compiled JavaScript (`_SYS.matrix…`), of a matrix of
+ * numbers held as an array of rows. The determinant, the power and the
+ * adjugate are the interpreter's kernels on machine numbers (`determinant()`
+ * and `adjugateMatrix()` of `tensor/tensors.ts`, `MatrixPower` of
+ * `library/linear-algebra.ts`), with the same operations in the same order,
+ * so their value is the value of `.N()`. The others are the interpreter's
+ * kernels themselves (`numerics/linear-algebra.ts`,
+ * `numerics/matrix-decompositions.ts`). The compiler settles the shapes
+ * (`ir/lower-matrices.ts`): a kernel that takes the order `n` reads a square
+ * matrix. A kernel with several results gives their rows one after the
+ * other, which the code slices.
  *
  * Where the interpreter has no value (a singular matrix, an exponent past
  * `MAX_MATRIX_POWER_EXPONENT`), the kernels give a matrix of `NaN` of the
@@ -18,13 +18,24 @@
 
 import { dft, dft2, type ComplexVector } from '../numerics/fourier.js';
 import { matrixExponential } from '../numerics/matrix-exponential.js';
-import { numberMatrixInverse } from '../numerics/linear-algebra.js';
+import {
+  numberMatrixInverse,
+  singularValues,
+} from '../numerics/linear-algebra.js';
+import {
+  choleskyDecomposition,
+  hasWideRange,
+  luDecomposition,
+  matrixNorm,
+  qrDecomposition,
+  rref,
+  squareSingularValueDecomposition,
+} from '../numerics/matrix-decompositions.js';
 import { MAX_MATRIX_POWER_EXPONENT } from '../numerics/value-scaled-caps.js';
 
-/** The `n × n` matrix of `NaN`. */
-function nanMatrix(n: number): number[][] {
-  return Array.from({ length: n }, () => new Array<number>(n).fill(NaN));
-}
+/** A matrix of NaN. */
+const nanRows = (rows: number, columns: number): number[][] =>
+  Array.from({ length: rows }, () => new Array<number>(columns).fill(NaN));
 
 /** The determinant of the `n × n` matrix whose entries, row by row, are
  *  `a`: the entry for `n = 1`, the products of the rule of Sarrus for
@@ -74,8 +85,9 @@ function matrixDeterminant(a: readonly number[], n: number): number {
   return sign === -1 ? -det : det;
 }
 
-/** The inverse of the square matrix `m`, or a matrix of `NaN` where the
- *  interpreter leaves `Inverse` unevaluated: a singular matrix. The kernel
+/** The inverse of the square matrix `m`, or a matrix of `NaN` for a
+ *  singular matrix, where the interpreter gives the `singular-matrix` error
+ *  or leaves `Inverse` unevaluated. The kernel
  *  is the interpreter's (`numberMatrixInverse()`), so the value is the
  *  value of `.N()`. `n` is the order: the code of a matrix of a run-time
  *  size passes the order that its check gives (`rows.order`). */
@@ -83,7 +95,7 @@ function matrixInverse(
   m: readonly (readonly number[])[],
   n: number = m.length
 ): number[][] {
-  return numberMatrixInverse(m) ?? nanMatrix(n);
+  return numberMatrixInverse(m) ?? nanRows(n, n);
 }
 
 /** The product of two square matrices of `n` rows, each entry the sum
@@ -118,7 +130,7 @@ function matrixPower(
       Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))
     );
   if (!Number.isInteger(p) || Math.abs(p) > MAX_MATRIX_POWER_EXPONENT)
-    return nanMatrix(n);
+    return nanRows(n, n);
   let result: readonly (readonly number[])[] | undefined = undefined;
   let base: readonly (readonly number[])[] = m;
   for (let e = Math.abs(p); e > 0; e = Math.floor(e / 2)) {
@@ -129,53 +141,118 @@ function matrixPower(
   return p < 0 ? matrixInverse(result!) : result!.map((row) => row.slice());
 }
 
-/** The reduced row echelon form of the matrix `m` by the elimination of
- *  Gauss and Jordan with partial pivoting, a pivot or a factor of at most
- *  `1e-10` in magnitude read as 0, and the entries of at most `tolerance`
- *  in magnitude made 0 at the end: the interpreter's numeric `RowReduce`
- *  (`rref()`, then `ce.chop()` at the engine's tolerance). */
-function matrixRowReduce(
-  m: readonly (readonly number[])[],
-  tolerance: number
-): number[][] {
-  const small = 1e-10;
-  const rowCount = m.length;
-  const colCount = m[0]?.length ?? 0;
-  const out = m.map((row) => [...row]);
-  let pivotRow = 0;
-  for (let col = 0; col < colCount && pivotRow < rowCount; col++) {
-    let maxRow = pivotRow;
-    let maxVal = Math.abs(out[pivotRow][col] ?? 0);
-    for (let row = pivotRow + 1; row < rowCount; row++) {
-      const v = Math.abs(out[row][col] ?? 0);
-      if (v > maxVal) {
-        maxVal = v;
-        maxRow = row;
-      }
-    }
-    if (maxVal <= small) continue;
-    if (maxRow !== pivotRow)
-      [out[pivotRow], out[maxRow]] = [out[maxRow], out[pivotRow]];
-    const pivot = out[pivotRow][col];
-    for (let j = col; j < colCount; j++) out[pivotRow][j] /= pivot;
-    for (let row = 0; row < rowCount; row++) {
-      if (row === pivotRow) continue;
-      const factor = out[row][col];
-      if (Math.abs(factor) <= small) {
-        out[row][col] = 0;
-        continue;
-      }
-      for (let j = col; j < colCount; j++)
-        out[row][j] -= factor * out[pivotRow][j];
-    }
-    pivotRow++;
-  }
-  for (const row of out)
-    for (let j = 0; j < colCount; j++) {
-      if (Math.abs(row[j]) <= small) row[j] = 0;
-      if (Math.abs(row[j]) <= tolerance) row[j] = 0;
-    }
-  return out;
+type Rows = readonly (readonly number[])[];
+
+/** The reduced row echelon form of the matrix `m`, with the entries of at
+ *  most `tolerance` in magnitude made 0 at the end: the interpreter's
+ *  numeric `RowReduce` (`rref()`, then `ce.chop()` at the engine's
+ *  tolerance). */
+function matrixRowReduce(m: Rows, tolerance: number): number[][] {
+  return rref(m).matrix.map((row) =>
+    row.map((x) => (Math.abs(x) <= tolerance ? 0 : x))
+  );
+}
+
+/** Every entry of `m` is finite. The kernels below give NaN for another
+ *  matrix, which the interpreter leaves unevaluated. */
+const isFiniteMatrix = (m: Rows) =>
+  m.every((row) => row.every((x) => Number.isFinite(x)));
+
+/** `m` with each -0 made 0, as the interpreter boxes a computed entry. */
+const boxed = (m: Rows) => m.map((row) => row.map((x) => x + 0));
+
+/** The rank of `m`: the number of pivots of its numeric row echelon form. */
+function matrixRank(m: Rows): number {
+  return isFiniteMatrix(m) ? rref(m).pivotCols.length : NaN;
+}
+
+/** The adjugate of the matrix `m` of the order `n`: the entry `(i, j)` is
+ *  `(−1)^(i+j)` times the determinant of `m` without its row `j` and its
+ *  column `i`; `[[1]]` for `n = 1`. */
+function matrixAdjugate(m: Rows, n: number): number[][] {
+  if (n === 1) return [[1]];
+  const adjugate = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => {
+      const minor = m.flatMap((row, r) =>
+        r === j ? [] : row.filter((_, c) => c !== i)
+      );
+      const d = matrixDeterminant(minor, n - 1);
+      return (i + j) % 2 === 0 ? d : -d;
+    })
+  );
+  return boxed(adjugate);
+}
+
+/** The factor `L` of the matrix `m`. It throws where the interpreter's
+ *  value is an error. */
+function matrixCholesky(m: Rows, n: number): number[][] {
+  if (!isFiniteMatrix(m)) return nanRows(n, n);
+  const l = choleskyDecomposition(m);
+  if (typeof l === 'string')
+    throw new RangeError(`${l}: \`CholeskyDecomposition\``);
+  return boxed(l);
+}
+
+/** The rows of `P`, of `L` and of `U`, in that order. */
+function matrixLU(m: Rows, n: number): number[][] {
+  if (!isFiniteMatrix(m)) return nanRows(3 * n, n);
+  const { perm, L, U } = luDecomposition(m);
+  const P = perm.map((p) => perm.map((_, j) => (p === j ? 1 : 0)));
+  return [...P, ...boxed(L), ...boxed(U)];
+}
+
+/** The rows of `Q`, then the rows of `R`. */
+function matrixQR(m: Rows): number[][] {
+  const [rows, columns] = [m.length, m[0]?.length ?? 0];
+  if (!isFiniteMatrix(m))
+    return [...nanRows(rows, rows), ...nanRows(rows, columns)];
+  const { Q, R } = qrDecomposition(m);
+  return [...boxed(Q), ...boxed(R)];
+}
+
+/** The rows of `U`, of `S` and of `V`, in that order. */
+function matrixSVD(m: Rows): number[][] {
+  const [rows, columns] = [m.length, m[0]?.length ?? 0];
+  const svd = squareSingularValueDecomposition(m);
+  if (svd === undefined)
+    return [
+      ...nanRows(rows, rows),
+      ...nanRows(rows, columns),
+      ...nanRows(columns, columns),
+    ];
+  return [...boxed(svd.U), ...boxed(svd.S), ...boxed(svd.V)];
+}
+
+/** One row: the singular values of `m`, in descending order. */
+function matrixSingularValues(m: Rows): number[][] {
+  const count = Math.min(m.length, m[0]?.length ?? 0);
+  if (!isFiniteMatrix(m) || hasWideRange(m)) return nanRows(1, count);
+  return [
+    singularValues(
+      m.map((row) => [...row]),
+      m.map((row) => row.map(() => 0))
+    ),
+  ];
+}
+
+/** `m`, of rows of the length `n`, is square, has a row and is equal to its
+ *  transpose. */
+function matrixIsSymmetric(m: Rows, n: number): boolean {
+  return (
+    n > 0 &&
+    m.length === n &&
+    m.every((row, i) => row.every((x, j) => j <= i || x === m[j][i]))
+  );
+}
+
+/** `m`, of rows of the length `n`, is square, has a row and is 0 off its
+ *  diagonal. */
+function matrixIsDiagonal(m: Rows, n: number): boolean {
+  return (
+    n > 0 &&
+    m.length === n &&
+    m.every((row, i) => row.every((x, j) => i === j || x === 0))
+  );
 }
 
 type Complex = { re: number; im: number };
@@ -245,4 +322,14 @@ export const MATRIX_HELPERS = {
   matrixInverse,
   matrixPower,
   matrixRowReduce,
+  matrixRank,
+  matrixNorm,
+  matrixAdjugate,
+  matrixCholesky,
+  matrixLU,
+  matrixQR,
+  matrixSVD,
+  matrixSingularValues,
+  matrixIsSymmetric,
+  matrixIsDiagonal,
 };

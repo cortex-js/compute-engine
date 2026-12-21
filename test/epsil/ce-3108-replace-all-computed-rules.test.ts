@@ -14,25 +14,33 @@ function run(source: string): string | undefined {
 describe('CE-3108 REPLACEALL WITH A COMPUTED LIST OF RULES', () => {
   test('the witness: a comprehension in a variable', () => {
     expect(
-      run('let rules = [Rule(s, 1) for s in [x, y]]\nreplaceAll(x + y, rules)')
+      run(
+        'let rules = [Rule(evaluate(s), 1) for s in [x, y]]\nreplaceAll(x + y, rules)'
+      )
     ).toBe('2');
   });
 
   test('a comprehension in the call', () => {
-    expect(run('replaceAll(x + y, [Rule(s, 1) for s in [x, y]])')).toBe('2');
+    expect(
+      run('replaceAll(x + y, [Rule(evaluate(s), 1) for s in [x, y]])')
+    ).toBe('2');
   });
 
   test('a map', () => {
-    expect(run('replaceAll(x + y, map((s) => Rule(s, 3), [x, y]))')).toBe('6');
     expect(
-      run('let rs = map((s) => Rule(s, 4), [x, y])\nreplaceAll(x + y, rs)')
+      run('replaceAll(x + y, map((s) => Rule(evaluate(s), 3), [x, y]))')
+    ).toBe('6');
+    expect(
+      run(
+        'let rs = map((s) => Rule(evaluate(s), 4), [x, y])\nreplaceAll(x + y, rs)'
+      )
     ).toBe('8');
   });
 
   test('a comprehension that reads a parameter', () => {
     expect(
       run(
-        'function at(e, a) { replaceAll(e, [Rule(s, a) for s in [x, y]]) }\n' +
+        'function at(e, a) { replaceAll(evaluate(e), [Rule(evaluate(s), a) for s in [x, y]]) }\n' +
           'at(x + y, 3)'
       )
     ).toBe('6');
@@ -41,11 +49,20 @@ describe('CE-3108 REPLACEALL WITH A COMPUTED LIST OF RULES', () => {
   test('a comprehension passed to a parameter', () => {
     expect(
       run(
-        'function at(e, rs) { replaceAll(e, rs) }\n' +
-          'at(x * y, [Rule(s, 2) for s in [x, y]])'
+        'function at(e, rs) { replaceAll(evaluate(e), rs) }\n' +
+          'at(x * y, [Rule(evaluate(s), 2) for s in [x, y]])'
       )
     ).toBe('4');
   });
+
+  test.each(['map(s => Rule(s, 2), [x,y])', '[Rule(s, 2) for s in [x,y]]'])(
+    'the literal pattern s stays s in %s',
+    (rules) => {
+      expect(run('let rs=' + rules + '\nreplaceAll(s+x+y,rs)')).toBe(
+        'x + y + 2'
+      );
+    }
+  );
 
   // Unchanged: a written list, and an infinite collection, which stays.
   test('a written list', () => {

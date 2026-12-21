@@ -15,18 +15,21 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../global-types.js';
-import { isFunction, isNumber, sym } from './type-guards.js';
+import { isFunction, isNumber, isSymbol, sym } from './type-guards.js';
+import {
+  noteUninitializedRead,
+  recordUninitializedReads,
+  uninitializedReadIn,
+  type Candidate,
+} from './uninitialized-read.js';
+import { hasDefinedEffect } from './effects-of.js';
 import { withLibraryBindings } from './binders.js';
 import {
   conditionalValue,
   isRestriction,
   restrictionParts,
 } from './conditional-value.js';
-import { isValueDef } from './definition-guards.js';
-import {
-  implicitVariableCandidates,
-  loneSymbolFormula,
-} from './implicit-variable-rule.js';
+import { implicitVariableCandidatesAsWritten } from './implicit-variable-rule.js';
 import {
   namesReadByCalledFunctions,
   readValuesAndCalls,
@@ -36,6 +39,8 @@ import {
   withValueShield,
 } from './utils.js';
 import {
+  declaredRange,
+  filterRootsByType,
   findUnivariateRoots,
   hasHostSolveRules,
   lambertWForm,
@@ -66,6 +71,7 @@ import {
 } from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
+import { variableItems } from './quotation.js';
 
 /**
  * Inequality relational operators. A univariate `Solve` of one of these is
@@ -152,6 +158,7 @@ function passesSideConditions(
 ): boolean {
   for (const cond of sideConditions) {
     const v = cond.subs(subs).evaluate();
+    noteUninitializedRead(v, subs);
     if (sym(v) === 'False') return false;
   }
   return true;
@@ -171,7 +178,7 @@ function keepUnderConditions(
   for (let i = 0; i < specs.length; i++) subs[specs[i].unknown] = values[i];
   for (let i = 0; i < specs.length; i++) {
     const c = specs[i].condition;
-    if (c && conditionValue(c, specs[i].unknown, values[i]) === false)
+    if (c && conditionValue(c, specs[i].unknown, values[i], subs) === false)
       return false;
   }
   return passesSideConditions(sideConditions, subs);
@@ -229,118 +236,12 @@ export interface SolveSpec {
   condition?: Expression;
 }
 
-/**
- * The canonical `Solve` and `NSolve` expressions whose unknown
- * `canonicalSolve()` chose because none was written. The unknown is chosen
- * again at evaluation (`unknownAtEvaluation()`). A `WeakSet`, so that the
- * canonical form keeps the shape `Solve(eq, x)` of a written unknown.
- */
-const CHOSEN_UNKNOWN = new WeakSet<Expression>();
-
-/**
- * `to`, the canonical form `from` with another operator (`NSolve` for
- * `Solve`), marked as `from` is when its unknown was not written.
- */
-export function withChosenUnknownMark(
-  from: Expression,
-  to: Expression
-): Expression {
-  if (CHOSEN_UNKNOWN.has(from)) CHOSEN_UNKNOWN.add(to);
-  return to;
-}
-
-/**
- * The unknown of a `Solve` whose unknown is not written (`Solve(eq)`,
- * `eq |> Solve`): the single name of the names below; else `x` when one of
- * them is `x`; else the single unknown written in `eq`. `undefined`
- * otherwise.
- *
- * The names are the unknowns of `eq`, and the candidates of
- * `implicitVariableCandidates()` that have no value: these are the symbols
- * of the formulas that the symbols of `eq` hold. With `p := 3x² − 2x − 4`, the unknown of `Solve(p)` and of
- * `Solve(p + y = 1)` is `x`: the solver reads the value of `p`, so `p` is
- * not an unknown. A symbol with a value that is not a formula (`a := 3`) is
- * not a name, so the unknown of `Solve(a·y = 1)` is `y`. With
- * `G := sin(t)`, the names of `Solve(G = y)` are `t` and `y`, and the
- * unknown is `y`, the single unknown written.
- *
- * Works on a held (non-canonical) equation.
- */
-function implicitSolveUnknown(
-  ce: ComputeEngine,
-  eq: Expression
-): string | undefined {
-  return chooseImplicitUnknown(implicitSolveNames(ce, eq));
-}
-
-/** The unknown that `implicitSolveUnknown()` chooses from these names. */
-function chooseImplicitUnknown({
-  written,
-  names,
-}: {
-  written: Set<string>;
-  names: Set<string>;
-}): string | undefined {
-  if (names.size === 1) return names.values().next().value;
-  if (names.has('x')) return 'x';
-  // With `G := sin(t)`, the unknown of `Solve(G = y)` is `y`, the single
-  // unknown written in the equation.
-  if (written.size === 1) return written.values().next().value;
-  return undefined;
-}
-
-/**
- * The names from which `implicitSolveUnknown()` chooses the unknown of `eq`:
- * `written`, the unknowns of `eq`, and `names`, these and the candidates of
- * `implicitVariableCandidates()` that have no value.
- */
-function implicitSolveNames(
-  ce: ComputeEngine,
-  eq: Expression
-): { written: Set<string>; names: Set<string> } {
-  // The pipe topic `_` is never an unknown (see `canonicalSolve()`).
-  const written = new Set<string>();
-  for (const name of eq.unknowns) if (name !== '_') written.add(name);
-  const names = new Set(written);
-  for (const name of implicitVariableCandidates(eq)) {
-    const def = ce.lookupDefinition(name);
-    if (!isValueDef(def) || def.value.value === undefined) names.add(name);
-  }
-  return { written, names };
-}
-
-/**
- * The operands of the evaluation of `expression`, a `Solve` or an `NSolve`
- * with the operands `ops`.
- *
- * When `canonicalSolve()` chose the unknown, it read the formulas that the
- * symbols held then. A symbol can get its formula after the canonical form
- * is made: a local of an Epsil program (`let p = 3x^2 - 2x - 4`, then
- * `solve(p)`), or a symbol assigned after boxing. The unknown chosen then is
- * the symbol itself, and the solver would solve `p = 0` for `p`. When the
- * chosen unknown holds a formula at evaluation, the unknown is chosen again
- * (`implicitSolveUnknown()`); when no unknown can be chosen, the operands
- * are the equation alone, as in the canonical form of an equation with no
- * unknown, and the evaluation chooses the unknown from the reduced equation
- * or leaves the `Solve` unevaluated. A written unknown is never changed:
- * `Solve(p, p)` is `[0]`.
- */
-export function unknownAtEvaluation(
-  ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>,
-  expression: Expression | undefined
-): ReadonlyArray<Expression> {
-  if (
-    expression === undefined ||
-    !CHOSEN_UNKNOWN.has(expression) ||
-    ops.length !== 2
-  )
-    return ops;
-  const chosen = sym(ops[1]);
-  if (chosen === undefined || loneSymbolFormula(ce, chosen) === undefined)
-    return ops;
-  const unknown = implicitSolveUnknown(ce, ops[0]);
-  return unknown === undefined ? [ops[0]] : [ops[0], ce.symbol(unknown)];
+// Infer from the prepared equation. Stored values of coefficients do
+// not contribute additional names.
+function implicitSolveUnknown(eq: Expression): string | undefined {
+  const names = implicitVariableCandidatesAsWritten(eq);
+  if (names.length === 1) return names[0];
+  return names.includes('x') ? 'x' : undefined;
 }
 
 /**
@@ -348,38 +249,16 @@ export function unknownAtEvaluation(
  *
  * The equation (`ops[0]`) is held lazily — it must NOT be canonicalized, or an
  * `Equal` collapses to a boolean before solving. Each remaining operand is a
- * *spec*: a bare symbol (today's behavior) or `Element(symbol, collection[,
- * condition])`. A spec that is neither becomes an `Error` operand.
+ * prepared name, optionally constrained by
+ * `Element(name, collection[, condition])`.
  */
 export function canonicalSolve(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
 ): Expression {
   if (ops.length === 1) {
-    // The unknown may be omitted (`Solve(eq)`, e.g. from `expr |> Solve`).
-    // It is chosen by `implicitSolveUnknown()`, and chosen again at
-    // evaluation when it then holds a formula (`unknownAtEvaluation()`).
-    const unknown = implicitSolveUnknown(ce, ops[0]);
-    if (unknown !== undefined) {
-      const solve = ce._fn('Solve', [ops[0], ce.symbol(unknown)]);
-      CHOSEN_UNKNOWN.add(solve);
-      return solve;
-    }
-
-    // When the operand as written gives no unknown, the arity-1 form is
-    // kept, and the evaluation chooses the unknown from the reduced
-    // equation, which holds the values of the operand
-    // (`solveReducedOperands()`). The operand can get a value that holds
-    // the unknown after the canonical form is made: a local of an Epsil
-    // program (`let p = 3x^2 - 1`, then `solve(p == y)`), a call of a host
-    // operator (`Solve(Out(2))`), or the pipe topic `_` of a deferred stage
-    // (`\rhd Solve` → `Function(Solve(_), _)`). A collection or `And` that
-    // holds `Element(symbol, collection)` constraints
-    // (`Solve(\{eq, a ∈ 1..9, b ∈ 0..9\})`) gives its unknowns at
-    // evaluation (`evaluateSolve()` lifts the `Element`s into specs). When
-    // the evaluation gives no unknown either (`Solve(y² + a = 1)`, with
-    // several names and no `x`), the `Solve` stays unevaluated.
-    return ce._fn('Solve', [ops[0]]);
+    const unknown = implicitSolveUnknown(ops[0]);
+    return ce._fn('Solve', unknown ? [ops[0], ce.symbol(unknown)] : ops);
   }
 
   if (ops.length < 2) {
@@ -394,19 +273,11 @@ export function canonicalSolve(
   // `Solve(eq, \{a, b, c\})`) is a variable list: splat its elements into
   // individual specs. The splat is on the raw (non-canonical) operand, so the
   // written order — which defines the result-tuple order — is preserved.
-  const specOps = ops
-    .slice(1)
-    .flatMap((spec) =>
-      isFunction(spec, 'List') ||
-      isFunction(spec, 'Tuple') ||
-      isFunction(spec, 'Set')
-        ? [...spec.ops]
-        : [spec]
-    );
+  const specOps = ops.slice(1).flatMap((spec) => variableItems('Solve', spec));
 
   // Mathematica-style trailing bare domain-set spec (`Solve(eq, x, ℤ)`): the
   // LAST spec is not an unknown but a set naming the domain for ALL the
-  // unknowns. Detect a bare symbol whose canonical form is a collection
+  // unknowns. Only a constant collection names a trailing domain
   // (`Integers`, `Reals`, …), with at least one other spec preceding it, then
   // strip it and wrap every BARE-SYMBOL spec `s` as `Element(s, domain)`. A
   // spec that already carries an explicit `Element` domain keeps it (the
@@ -415,7 +286,7 @@ export function canonicalSolve(
     const last = specOps[specOps.length - 1];
     if (sym(last) !== undefined) {
       const domain = last.canonical;
-      if (domain.isCollection) {
+      if (domain.isConstant && domain.isCollection) {
         const specs = specOps.slice(0, -1).map((spec) => {
           const s = sym(spec);
           const wrapped =
@@ -435,10 +306,9 @@ export function canonicalSolve(
 
 /** Validate/canonicalize a single `Solve` spec operand. */
 function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
-  // A bare symbol: exactly today's behavior.
   if (sym(spec) !== undefined) return spec;
 
-  // `Element(symbol, collection[, condition])`.
+  // Keep the name raw until evaluation, including under a domain.
   if (isFunction(spec, 'Element')) {
     const c = spec.canonical;
     if (isFunction(c, 'Element') && sym(c.op1) !== undefined) return c;
@@ -791,18 +661,8 @@ function evaluateSolveOperands(
   const specs = parseSolveSpecs(ops.slice(1));
   if (specs === undefined) return undefined; // invalid spec → stay inert
 
-  // Reduce transformer heads (`Solve(Simplify(eq), x)`) before solving. A
-  // nested transformer resolves the value-bound symbols in its operand, which
-  // would substitute an unknown that also carries a global value (`x := 5`),
-  // turning `Solve(Simplify(x - 2) = 0, x)` into `Solve(1 = 0, x)` → `[]`.
-  // Protect each value-bound unknown by shadow-declaring it VALUELESS in a
-  // temporary scope for the duration of the reduction: with no value in scope,
-  // the nested transformer resolves the OTHER bound symbols but keeps the
-  // unknown symbolic (`Simplify` no longer folds it, and neither does its
-  // `resolveBoundSymbols`). This protects at the SOURCE — the binding — so it
-  // also covers the doubly-contradictory case where the unknown both carries a
-  // value AND is reintroduced by another bound symbol's value (`s := (9-w²)/4`,
-  // `w := 9`): resolving `s` re-introduces `w`, which is still valueless here.
+  // A nested transformer can fold a value-bound unknown. Hide its
+  // assignment during reduction, including in a spliced equation.
   const reduced = reduceWithUnknownsShielded(ce, eq, specs);
   if (reduced === undefined) return undefined;
 
@@ -819,6 +679,9 @@ function evaluateSolveOperands(
   const read = namesReadByCalledFunctions(reduced);
   for (const name of solveUnknownNames(eq, specs))
     if (read.has(name)) return undefined;
+
+  const unset = uninitializedReadError(reduced, specs, read);
+  if (unset !== undefined) return unset;
 
   // The reduction inlines the calls of user functions: in a scope with a
   // user function `Divide := (u, v) ↦ 1000`, `y + Divide(y, 2) = 1003` is
@@ -859,7 +722,7 @@ function solveReducedOperands(
   // The first operand can be a collection only when it is written as a
   // `List`, `Set` or `Tuple` of equations, or as an `And` of equations. A
   // collection of other form is not an equation: a `Range`, a `Linspace`, a
-  // `Map`, an `Interval` or a symbol that holds a list. The solver finds no
+  // `Map`, an `Interval` or a symbol that holds a range. The solver finds no
   // root in such a collection, and an empty root list would state that there
   // is no solution. Report an `incompatible-type` error on the operand. A
   // string is also a collection, but it is a literal value and not a
@@ -1059,17 +922,8 @@ function solveReducedOperands(
     }
   }
 
-  // An arity-1 `Solve` is a deferred pipeline stage whose unknown-inference
-  // was postponed at canonicalization (the operand contained the pipe topic
-  // placeholder `_` — see `canonicalSolve`). If the stage has been applied,
-  // `_` is bound in the evaluation scope: resolve it to the actual piped
-  // expression, then infer the unknown from that. An unbound placeholder
-  // stays inert. (Evaluating a bare bound `_` returns its stored value
-  // without collapsing it — a symbolic `Equal` value survives. Note the
-  // lambda machinery pre-evaluates arguments *before* binding, so an
-  // `Equal` piped through the prefix form collapses to a boolean upstream
-  // of this function; that pre-existing limitation makes such a stage
-  // inert here — no unknown to infer from `False` — rather than wrong.)
+  // A deferred stage can still contain the topic placeholder. Resolve
+  // it before inferring an unknown from the reduced equation.
   if (specs.length === 0) {
     if (ceq.has('_')) {
       const resolved = ceq.evaluate();
@@ -1078,7 +932,7 @@ function solveReducedOperands(
       if (equation === undefined) return undefined;
       ceq = equation;
     }
-    const unknown = implicitSolveUnknown(ce, ceq);
+    const unknown = implicitSolveUnknown(ceq);
     if (unknown === undefined) return undefined;
     specs = [{ unknown }];
   }
@@ -1086,21 +940,8 @@ function solveReducedOperands(
   // The `_` placeholder resolved above can give a new `List` of equations.
   ceq = plainItemsAsEquations(ce, ceq);
 
-  // A symbol bound to an expression that *contains* the unknown hides it:
-  // `Solve(s = 2, w)` with `s := (9 - w²)/4` saw an equation with no `w` and
-  // returned `[]` — "proven no solutions". Resolve such bindings, protecting
-  // the unknowns so the very variable being solved for is never substituted.
-  //
-  // A value can call a user function whose body reads an unknown: with
-  // `g := a ↦ a·x²` and `G := g(2)`, `G + x = 3` is `g(2) + x = 3`. The test
-  // of `evaluateSolveOperands()` read the equation before the values: the
-  // call is inlined here, and the values of the inlined body are read in
-  // turn (`readValuesAndCalls()`). When the call is not inlined (a body of
-  // several statements), the `Solve` stays unevaluated: the solver would
-  // otherwise take the call for a constant.
-  //
-  // A value can bring in a binder whose index has the name of an unknown
-  // (`S := Σ_{k=1}^{n} sin(k)`): it is renamed (`renameBindersOfUnknowns()`).
+  // Written coefficients stay shielded. Inlined functions and host calls
+  // can introduce other bindings and binders that mention an unknown.
   const unknownNames = specs.map((spec) => spec.unknown);
   const read = readValuesAndCalls(ceq, unknownNames);
   if (read === null) return undefined;
@@ -1110,6 +951,52 @@ function solveReducedOperands(
   // `At(List(…), k)` structurally so the solver can see through `roots[1]`.
   ceq = reduceStructuralIndex(ceq);
 
+  const { result, error } = recordUninitializedReads(
+    (candidate) => admitsCandidate(ce, specs, sideConditions, candidate),
+    () => solveForSpecs(ce, ceq, specs, sideConditions)
+  );
+  return error ?? result;
+}
+
+/**
+ * Whether a candidate can be a solution for the specs: no domain, condition,
+ * side condition, assumption or declared type excludes the values that
+ * `candidate` gives to the unknowns. A candidate for another variable (the new
+ * variable of a substitution) is admitted.
+ */
+function admitsCandidate(
+  ce: ComputeEngine,
+  specs: ReadonlyArray<SolveSpec>,
+  sideConditions: ReadonlyArray<Expression>,
+  candidate: Candidate
+): boolean {
+  for (const { unknown, domain, condition } of specs) {
+    const value = candidate[unknown]?.evaluate();
+    if (value === undefined) continue;
+    if (domain === undefined) {
+      const stats = { undecided: false };
+      const kept = filterRootsByType(ce, unknown, [value], undefined, stats);
+      if (kept.length === 0 && !stats.undecided) return false;
+    } else if (domainMembership(domain, value) === false) return false;
+    if (condition && conditionValue(condition, unknown, value) === false)
+      return false;
+    if (filterRootsByAssumptions(ce, [value], unknown)?.length === 0)
+      return false;
+  }
+  return passesSideConditions(sideConditions, candidate);
+}
+
+/**
+ * The value of a `Solve` of the equation `ceq` for the unknowns of `specs`,
+ * once the domains and the conditions written in its first operand are in
+ * `specs` and `sideConditions`, or `undefined` when there is no answer.
+ */
+function solveForSpecs(
+  ce: ComputeEngine,
+  ceq: Expression,
+  specs: SolveSpec[],
+  sideConditions: Expression[]
+): Expression | undefined {
   const domainSpecs = specs.filter((s) => s.domain !== undefined);
 
   // No domains: existing behavior.
@@ -1393,6 +1280,101 @@ function solveReducedOperands(
   return ce.function('List', tuples);
 }
 
+/** The lazy operators that evaluate each operand. */
+const READS_ALL_OPERANDS = new Set([
+  'Add',
+  'Multiply',
+  'Equal',
+  ...INEQUALITY_OPERATORS,
+  'NotEqual',
+  'List',
+  'Set',
+]);
+
+/** Whether `def` is the definition of a variable that a `let` declares and
+ * that has no value yet. */
+function isUninitialized(def: Expression['valueDefinition']): boolean {
+  return def?._requiresInitialization === true && def.storedValue === undefined;
+}
+
+/**
+ * The `read-before-initialization` error that the equation `reduced`, or the
+ * domain of one of `specs`, gives whatever the values of the unknowns, when it
+ * reads a variable that a `let` declares without a value; `undefined` when
+ * there is none. `calledNames` are the names that the bodies of the functions
+ * called in `reduced` read.
+ *
+ * A linear system is solved with no candidate, so `recordUninitializedReads()`
+ * alone does not find its reads.
+ *
+ * The parts that do not hold an unknown are evaluated, because an occurrence
+ * is not always a read: `if k > 3 { a } else { k }` does not read `a` when `k`
+ * is 1. For the same reason, an operator that can leave an operand
+ * unevaluated (`If`, `Or`, `Sum`) and that holds an unknown is not examined:
+ * its reads depend on the candidate. So do those of several equations over a
+ * domain, which are a conjunction that each element tests. Without a domain,
+ * they are a system, and each equation is examined.
+ */
+function uninitializedReadError(
+  reduced: Expression,
+  specs: ReadonlyArray<SolveSpec>,
+  calledNames: ReadonlySet<string>
+): Expression | undefined {
+  const unknowns = solveUnknownNames(reduced, specs);
+  // With no unknown, the `Solve` stays unevaluated.
+  if (unknowns.size === 0) return undefined;
+  const isUnknown = (e: Expression) => isSymbol(e) && unknowns.has(e.symbol);
+
+  const roots: Expression[] = [];
+  for (const { domain } of specs) if (domain) roots.push(domain);
+  const items =
+    isFunction(reduced) &&
+    ['List', 'Set', 'Tuple', 'And'].includes(reduced.operator)
+      ? reduced.ops
+      : undefined;
+  for (const item of items ?? [])
+    if (isFunction(item, 'Element')) roots.push(item.op2);
+  if (items === undefined) roots.push(reduced);
+  else if (roots.length === 0) roots.push(...items);
+  // An effect must not run one more time. An equation with an effect is not
+  // solved, so only a domain can have one here.
+  if (roots.some((root) => hasDefinedEffect(root))) return undefined;
+
+  // The evaluation below is needed only when such a variable occurs, or when
+  // a called function, whose body has a scope of its own, can read one.
+  const visited = new Set<Expression>();
+  const occursIn = (expr: Expression): boolean => {
+    if (visited.has(expr) || isUnknown(expr)) return false;
+    visited.add(expr);
+    if (isUninitialized(expr.valueDefinition)) return true;
+    return isFunction(expr) && expr.ops.some(occursIn);
+  };
+  if (calledNames.size === 0 && !roots.some(occursIn)) return undefined;
+
+  const names = [...unknowns];
+  visited.clear();
+  const readError = (expr: Expression): Expression | undefined => {
+    if (visited.has(expr) || isUnknown(expr)) return undefined;
+    visited.add(expr);
+    if (!expr.has(names) || isUninitialized(expr.valueDefinition))
+      return uninitializedReadIn(expr.evaluate());
+    if (!isFunction(expr)) return undefined;
+    if (expr.operatorDefinition?.lazy && !READS_ALL_OPERANDS.has(expr.operator))
+      return undefined;
+    return firstReadError(expr.ops);
+  };
+  const firstReadError = (
+    exprs: ReadonlyArray<Expression>
+  ): Expression | undefined => {
+    for (const expr of exprs) {
+      const error = readError(expr);
+      if (error !== undefined) return error;
+    }
+    return undefined;
+  };
+  return firstReadError(roots);
+}
+
 /**
  * Reduce the transformer heads in a held `Solve` equation while shielding the
  * value-bound unknowns.
@@ -1402,14 +1384,8 @@ function solveReducedOperands(
  * global value, which erases the very variable being solved for (`x := 5` makes
  * `Solve(Simplify(x - 2) = 0, x)` reduce to `Solve(1 = 0, x)` → `[]`).
  *
- * Shield each such unknown by shadow-declaring it VALUELESS (with its current
- * type) in a temporary scope: with no value in scope it reduces as a genuine
- * unknown and stays symbolic. Protecting the *binding* also handles the case
- * where the unknown is reintroduced by another bound symbol's value
- * (`s := (9 - w²)/4`), which a name-level rename could not. Unknowns with no
- * value need no shield. Building `ceq` inside the scope is safe: the returned
- * expression references the unknowns by name, re-resolved against the restored
- * (value-carrying) binding once the scope is popped.
+ * Hide those assignments during reduction, leaving declared types
+ * available for the subsequent root search.
  */
 function reduceWithUnknownsShielded(
   ce: ComputeEngine,
@@ -2140,7 +2116,10 @@ export function solveOverMultipleDomains(
         let keep = true;
         for (let d = 0; d < n; d++) {
           const cond = specs[d].condition;
-          if (cond && conditionValue(cond, unknowns[d], tuple[d]) === false) {
+          if (
+            cond &&
+            conditionValue(cond, unknowns[d], tuple[d], subs) === false
+          ) {
             keep = false;
             break;
           }
@@ -3683,6 +3662,87 @@ function exactSpacingRatio(
   return asRational(ratio);
 }
 
+/** The largest power of ten that `decimalValueOfLiteral()` writes. */
+const MAX_DECIMAL_EXPONENT = 10000;
+
+/**
+ * The exact rational value of the decimal that the real float literal `x`
+ * holds: the digits that `String()` prints for a machine float (`0.2` is
+ * `1/5`, not the binary value of the double), the significand and exponent
+ * of a big decimal. `undefined` for a value that is not a finite real
+ * number, or whose decimal exponent is larger than `MAX_DECIMAL_EXPONENT` in
+ * magnitude.
+ */
+function decimalValueOfLiteral(x: Expression): [bigint, bigint] | undefined {
+  // `isComplex` and not `im !== 0`: the machine value of a very small
+  // imaginary part (`1e-800`) is 0.
+  if (!isNumber(x) || x.isComplex !== false) return undefined;
+  const nv = x.numericValue;
+  const big = typeof nv === 'number' ? undefined : nv.bignumRe;
+  let n: bigint;
+  let e: number;
+  if (big !== undefined) {
+    if (!big.isFinite()) return undefined;
+    n = big.significand;
+    e = big.exponent;
+  } else {
+    const v = x.re;
+    if (!Number.isFinite(v)) return undefined;
+    const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(v));
+    if (m === null) return undefined;
+    const fraction = m[3] ?? '';
+    n = BigInt(m[2] + fraction) * (m[1] === '-' ? -1n : 1n);
+    e = Number(m[4] ?? 0) - fraction.length;
+  }
+  // A big decimal can have a very large exponent (`1e1000000000`): its
+  // power of ten would be a very large `bigint`.
+  if (Math.abs(e) > MAX_DECIMAL_EXPONENT) return undefined;
+  return e >= 0 ? [n * 10n ** BigInt(e), 1n] : [n, 10n ** BigInt(-e)];
+}
+
+/**
+ * `expr` with each float literal written as the exact rational value of its
+ * decimal (`decimalValueOfLiteral()`), or `undefined` when a float literal
+ * has no such value.
+ */
+function withExactDecimals(
+  ce: ComputeEngine,
+  expr: Expression
+): Expression | undefined {
+  if (isNumber(expr)) {
+    if (expr.isExact) return expr;
+    const r = decimalValueOfLiteral(expr);
+    return r === undefined ? undefined : ce.number(r);
+  }
+  if (!isFunction(expr) || !hasInexactLiteral(expr)) return expr;
+  const ops: Expression[] = [];
+  for (const op of expr.ops) {
+    const exact = withExactDecimals(ce, op);
+    if (exact === undefined) return undefined;
+    ops.push(exact);
+  }
+  return ce.function(expr.operator, ops);
+}
+
+/**
+ * The exact ratio `a / b` of two coefficients of the unknown in exponents,
+ * for `exponentialFactorFamilies()`, as `exactSpacingRatio()` gives it. A
+ * float literal in `a` or `b` (`e^(-0.5·t)`) is read as the decimal it
+ * holds: `0.2 / 0.5` is `2/5`. Two floats that differ give a ratio other
+ * than 1, also when they differ only in the last digit (`0.5` and
+ * `0.5000000000001`), so that two distinct rates are never merged.
+ */
+function exponentCoefficientRatio(
+  ce: ComputeEngine,
+  a: Expression,
+  b: Expression
+): ReturnType<typeof asRational> {
+  const exactA = withExactDecimals(ce, a);
+  const exactB = withExactDecimals(ce, b);
+  if (exactA === undefined || exactB === undefined) return undefined;
+  return exactSpacingRatio(ce, exactA, exactB);
+}
+
 /** Return `true` when the spacings `a` and `b` are the same exact value. */
 function sameSpacing(ce: ComputeEngine, a: Expression, b: Expression): boolean {
   if (a.isSame(b)) return true;
@@ -4431,6 +4491,12 @@ function exponentialNodes(
 const MAX_EXPONENTIAL_DEGREE = 64;
 
 /**
+ * The largest common denominator `L` of the ratios of the coefficients of
+ * the unknown in `exponentialFactorFamilies()`.
+ */
+const MAX_EXPONENT_DENOMINATOR = 64;
+
+/**
  * Return `true` when each power in `expr` whose base holds `u` has a
  * constant integer exponent of at most `MAX_EXPONENTIAL_DEGREE` in
  * magnitude.
@@ -4501,9 +4567,10 @@ function principalLog(ce: ComputeEngine, u: Expression): Expression {
  * `unknown` is only in powers `bᵍ` of one constant base `b` (`e`, or a
  * positive real number other than 1), each with an exponent `g = aᵢ·x + dᵢ`
  * linear in `unknown`, where the ratios of the coefficients `aᵢ` are
- * rational numbers. With `a₀` the coefficient of the first power (made
- * positive when its sign is known) and `L` the least common denominator of
- * the ratios `aᵢ/a₀`, each power is `b^dᵢ·uⁿⁱ`, with `u = b^(a₀·x/L)` and
+ * rational numbers (a float is read as the decimal it holds:
+ * `exponentCoefficientRatio()`). With `a₀` the coefficient of the first
+ * power (made positive when its sign is known) and `L` the least common
+ * denominator of the ratios `aᵢ/a₀`, each power is `b^dᵢ·uⁿⁱ`, with `u = b^(a₀·x/L)` and
  * the integer `nᵢ = L·aᵢ/a₀`. The factor is then a rational function
  * `N(u)/D(u)`, and each root `uⱼ` of the polynomial `N` where `uⱼ ≠ 0` and
  * `D(uⱼ) ≠ 0` gives the family `x = (Ln uⱼ + 2πik)·L/(a₀·ln b)`
@@ -4532,7 +4599,7 @@ function exponentialFactorFamilies(
   if (a0.isEqual(0) !== false) return undefined;
   const ratios: [number, number][] = [];
   for (const n of nodes) {
-    const r = exactSpacingRatio(ce, n.a, a0);
+    const r = exponentCoefficientRatio(ce, n.a, a0);
     if (r === undefined) return undefined;
     const [num, den] = [Number(r[0]), Number(r[1])];
     if (!Number.isSafeInteger(num) || !Number.isSafeInteger(den) || den === 0)
@@ -4543,7 +4610,7 @@ function exponentialFactorFamilies(
   let lcd = 1;
   for (const [, den] of ratios)
     lcd = (lcd * Math.abs(den)) / gcd(lcd, Math.abs(den));
-  if (lcd > 64) return undefined;
+  if (lcd > MAX_EXPONENT_DENOMINATOR) return undefined;
 
   // When each exponent is `aᵢ·(x + c)` for one constant `c`
   // (`2e^(3x + 1) = 5`), `u = b^(a₀·(x + c)/L)`, and the roots are written
@@ -5682,9 +5749,35 @@ const FILTERABLE_ASSUMPTION_OPS = new Set([
 /**
  * The assumptions in effect that constrain only `unknown`, with an operator
  * of `FILTERABLE_ASSUMPTION_OPS` (see `filterRootsByAssumptions()`).
+ *
+ * The finite bounds of a declared range (`declaredRange()`) are in the list
+ * too, as inequalities: a `u` declared `real<0..>` gives `u ≥ 0`, and one
+ * declared `real<..<3>` gives `u < 3`. A root outside the range is then
+ * removed as a root outside an assumption is.
  */
-function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
+export function unknownAssumptions(
+  ce: ComputeEngine,
+  unknown: string
+): Expression[] {
   const relevant: Expression[] = [];
+  const range = declaredRange(ce, unknown);
+  if (range !== undefined) {
+    const u = ce.symbol(unknown);
+    if (range.lower !== undefined && Number.isFinite(range.lower))
+      relevant.push(
+        ce.function(range.lowerOpen === true ? 'Greater' : 'GreaterEqual', [
+          u,
+          ce.number(range.lower),
+        ])
+      );
+    if (range.upper !== undefined && Number.isFinite(range.upper))
+      relevant.push(
+        ce.function(range.upperOpen === true ? 'Less' : 'LessEqual', [
+          u,
+          ce.number(range.upper),
+        ])
+      );
+  }
   for (const [a, records] of contextAssumptions(ce).entries()) {
     if (!isFactTrue(records)) continue;
     const op = a.operator;
@@ -5694,6 +5787,28 @@ function unknownAssumptions(ce: ComputeEngine, unknown: string): Expression[] {
     relevant.push(a);
   }
   return relevant;
+}
+
+/**
+ * The assumptions in effect, with an operator of `FILTERABLE_ASSUMPTION_OPS`,
+ * whose free symbols are two or more of `unknowns` and no other symbol: the
+ * assumptions that relate the unknowns of a system (`x > y`), which
+ * `unknownAssumptions()` does not give.
+ */
+export function jointAssumptions(
+  ce: ComputeEngine,
+  unknowns: ReadonlyArray<string>
+): Expression[] {
+  const result: Expression[] = [];
+  for (const [a, records] of contextAssumptions(ce).entries()) {
+    if (!isFactTrue(records)) continue;
+    const op = a.operator;
+    if (!op || !FILTERABLE_ASSUMPTION_OPS.has(op)) continue;
+    const free = a.unknowns;
+    if (free.length < 2 || !free.every((s) => unknowns.includes(s))) continue;
+    result.push(a);
+  }
+  return result;
 }
 
 /**
@@ -5797,7 +5912,10 @@ function keepInDomain(
 
 /**
  * Whether the evaluated root `value` is an element of `domain`: `true` or
- * `false` when this is decided, `undefined` otherwise.
+ * `false` when this is decided, `undefined` otherwise. The answer is that of
+ * `domain.contains()`, of `contains()` for the numeric value, or else that
+ * of the `Element` operator: `-2` is not in `Interval(0, a)`, and `2` is not
+ * decided.
  */
 function domainMembership(
   domain: Expression,
@@ -5812,7 +5930,17 @@ function domainMembership(
   // is a finite real number; a truly symbolic value (with free variables) still
   // yields `NaN` and is not decided.
   const n = value.N();
-  if (Number.isFinite(n.re) && n.im === 0) return domain.contains(n);
+  if (Number.isFinite(n.re) && n.im === 0) {
+    const numeric = domain.contains(n);
+    if (numeric !== undefined) return numeric;
+  }
+  // The `Element` operator decides more than `contains()`: it compares the
+  // value with each bound of an `Interval` or a `Range` on its own, so `-2`
+  // is not in `Interval(0, a)` for each value of `a`, as it is below the
+  // lower bound.
+  const element = sym(value.engine._fn('Element', [value, domain]).evaluate());
+  if (element === 'True') return true;
+  if (element === 'False') return false;
   return undefined;
 }
 
@@ -5968,6 +6096,7 @@ function confirmExact(
   subs: Record<string, Expression>
 ): boolean | undefined {
   const v = predBody.subs(subs).evaluate();
+  noteUninitializedRead(v, subs);
   if (isEquation) {
     if (v.isIdenticallyEqual(0) === true) return true;
     return v.unknowns.length > 0 || hasArbitraryConstant(v) ? undefined : false;
@@ -5985,13 +6114,16 @@ function confirmExact(
 /**
  * Evaluate a condition predicate at a concrete value. Returns `true`/`false`
  * for a decided boolean, `undefined` when it does not reduce to a boolean.
+ * With several unknowns, `candidate` holds the values of all of them.
  */
 function conditionValue(
   condition: Expression,
   unknown: string,
-  value: Expression
+  value: Expression,
+  candidate: Candidate = { [unknown]: value }
 ): boolean | undefined {
   const c = condition.subs({ [unknown]: value }).evaluate();
+  noteUninitializedRead(c, candidate);
   const s = sym(c);
   if (s === 'True') return true;
   if (s === 'False') return false;

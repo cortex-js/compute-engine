@@ -1,3 +1,4 @@
+import { activeQuotationOperands } from './quotation-operands.js';
 import type { EffectLabel, EffectSet, Type } from '../../common/type/types.js';
 import type { ComputedEffects } from '../../common/type/effects.js';
 import {
@@ -33,6 +34,7 @@ import { protocolMemberEffects } from './protocol-member-effects-hook.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { overloadArms, resolveOverload } from './overload.js';
 import { waitingMemberDispatcher } from './definition-guards.js';
+import { isStoredPlace, tuplePatternPlaces } from './tuple-pattern.js';
 import type { ProtocolRecord } from '../types-engine.js';
 
 import type {
@@ -48,6 +50,7 @@ import {
   isDictionary,
   isFreeName,
   isFunction,
+  isNumber,
   isString,
   sym,
 } from './type-guards.js';
@@ -56,6 +59,11 @@ import {
   equivalentChains,
   isActivatedDefinition,
 } from './ambient-chain.js';
+import {
+  beginEffectsDerivation,
+  endEffectsDerivation,
+  notePartialEffects,
+} from './effects-derivations.js';
 
 /**
  * # The runtime effect channel (`docs/EFFECTS-MODEL.md`, "Runtime counterpart")
@@ -82,7 +90,8 @@ import {
  *   the `WithRandomSeed` body): `effectsOf(aᵢ) − discharge(op, i)`, where a
  *   discharge the operand provably ESCAPES does not apply — see
  *   {@link effectiveDischarge};
- * - **held, quote/store** (`holdClass: 'quote'` — `Hold`): ∅. The effects
+ * - **held, quote/store** (`holdClass: 'quote'` — `Hold`): only active
+ *   escape arguments contribute during construction. The deferred effects
  *   resurface at forcing (`holdClass: 'release'` — `ReleaseHold`), which is
  *   itself an application: the projection strips one quote layer and recurses
  *   into the content there, resolving a symbol-bound held value through its
@@ -526,6 +535,20 @@ export function applicationEffects(expr: Expression): ComputedEffects {
   // rule as the static walk, which also stops at `Function`.
   if (expr.operator === 'Function') return undefined;
 
+  // A release accounts for both construction and execution. Keep direct
+  // releases under the recursion guard below, including inline quotations.
+  const reads = activeQuotationOperands(expr);
+  if (reads !== undefined && expr.operator !== 'ReleaseHold') {
+    if (reads.unknownRules) return 'any';
+    let effects: ComputedEffects;
+    for (const arg of reads)
+      effects = unionComputedEffects(effects, effectsOf(arg));
+    if (reads.predicates)
+      for (const predicate of reads.predicates)
+        effects = unionComputedEffects(effects, latentEffectsOf(predicate));
+    return effects;
+  }
+
   const def = operatorDefinitionOf(expr);
   if (def === undefined) {
     // No OPERATOR definition — but the head may still be bound to a function
@@ -591,8 +614,7 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     ownEffects(expr.engine, expr.ops, def)
   );
 
-  // A quote/store position is never evaluated by the operator, so nothing
-  // beneath it contributes: `effectsOf(Hold(Random()))` is ∅.
+  // Other quote/store positions have no construction requests.
   if (def.holdClass === 'quote') return effects;
 
   // A forcing position evaluates the content of a quote: strip one quote layer
@@ -605,8 +627,11 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     if (releaseDepth >= MAX_RELEASE_DEPTH) return 'any';
     releaseDepth += 1;
     try {
-      for (const op of expr.ops)
-        effects = unionComputedEffects(effects, effectsOf(releasedContent(op)));
+      for (const op of reads ?? expr.ops)
+        effects = unionComputedEffects(
+          effects,
+          effectsOf(reads === undefined ? releasedContent(op) : op)
+        );
     } finally {
       releaseDepth -= 1;
     }
@@ -640,6 +665,8 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     // only stores or selects the value (an `Assign` value, an `If` branch)
     // contributes the production effects above and no latent set.
     if (!def.invokesAt(i)) continue;
+    if (i === 1 && expr.operator === 'Pipe' && isLibraryOperator(expr))
+      effects = unionComputedEffects(effects, pipeBranchEffects(ops[i]));
     effects = unionComputedEffects(
       effects,
       subtractEffects(latentEffectsOf(op), discharge)
@@ -896,6 +923,8 @@ export function shallowApplicationEffects(expr: Expression): ComputedEffects {
   for (let i = 0; i < ops.length; i++) {
     if (effects === 'any') return 'any';
     if (!def.invokesAt(i)) continue;
+    if (i === 1 && expr.operator === 'Pipe' && isLibraryOperator(expr))
+      effects = unionComputedEffects(effects, pipeBranchEffects(ops[i]));
     effects = unionComputedEffects(
       effects,
       subtractEffects(latentEffectsOf(ops[i]), def.discharges?.[i])
@@ -1135,7 +1164,11 @@ export function protocolAccessorEffects(
   // selects a DIFFERENT union: a qualified site sees one protocol's accessors,
   // an unqualified one sees every protocol declaring the name.
   const memoKey = `${accessor}\u0000${protocol ?? ''}\u0000${name}`;
-  if (accessorEffectsInFlight.has(memoKey)) return undefined;
+  const inFlight = accessorEffectsInFlight.get(memoKey);
+  if (inFlight !== undefined) {
+    notePartialEffects(inFlight);
+    return undefined;
+  }
 
   let perEngine = accessorEffectsMemo.get(ce);
   if (perEngine === undefined) {
@@ -1160,7 +1193,10 @@ export function protocolAccessorEffects(
   )
     return cached.value;
 
-  accessorEffectsInFlight.add(memoKey);
+  // Learns whether the union read the partial answer of an older
+  // computation.
+  const frame = beginEffectsDerivation(false);
+  accessorEffectsInFlight.set(memoKey, frame.start);
   let union: EffectSet | undefined;
   try {
     union = accessorEffectsUnion(
@@ -1171,6 +1207,7 @@ export function protocolAccessorEffects(
     );
   } finally {
     accessorEffectsInFlight.delete(memoKey);
+    endEffectsDerivation(frame);
   }
   // A value computed while an outer resolution was in flight saw a partial
   // union — a cyclic accessor's union is a fixed point and cutting the cycle
@@ -1179,7 +1216,9 @@ export function protocolAccessorEffects(
   // `BoxedFunction._effectsOf` applies to a provisional read. The consequence
   // to know: for a SELF-REFERENTIAL accessor the exact set can differ between
   // the first read and later ones.
-  if (accessorEffectsInFlight.size === 0)
+  // Nor is one that read the partial answer of an older computation in
+  // progress, such as a derivation (`EffectsDerivation.cut`).
+  if (accessorEffectsInFlight.size === 0 && frame.cut === undefined)
     perEngine.set(memoKey, {
       conformance: ce._conformanceVersion,
       callable: ce._callableVersion,
@@ -1191,10 +1230,11 @@ export function protocolAccessorEffects(
 }
 
 /** Keys (`accessor\0name`) whose union is currently being computed — the
- * cycle breaker described on {@link protocolAccessorEffects}. Module-level
+ * cycle breaker described on {@link protocolAccessorEffects} — each with
+ * the start of its computation (`startEffectsComputation()`). Module-level
  * rather than per-engine because the recursion it guards is a single
  * synchronous call stack. */
-const accessorEffectsInFlight = new Set<string>();
+const accessorEffectsInFlight = new Map<string, number>();
 
 /** The {@link protocolAccessorEffects} memo, per engine and per
  * `(accessor, name)`, stamped on the conformance and callable versions. */
@@ -1273,8 +1313,8 @@ function accessorEffectsUnion(
 }
 
 /**
- * The parts of an `Assign` that is a property STORE, or `undefined` when it is
- * not one.
+ * The parts of the target of an `Assign` that is a property STORE, or
+ * `undefined` when it is not one.
  *
  * Two target shapes spell the same write. `Field(receiver, "name")` is the
  * unqualified `p.name = v`, whose protocol is chosen from the receiver at
@@ -1285,10 +1325,8 @@ function accessorEffectsUnion(
  * qualified store trip the default-`!scope` ceiling.
  */
 function propertyStoreTarget(
-  expr: Expression & FunctionInterface
+  target: Expression | undefined
 ): { receiver: Expression; name: string; protocol?: string } | undefined {
-  if (expr.operator !== 'Assign') return undefined;
-  const target = expr.ops[0];
   if (isFunction(target, 'ProtocolProperty') && target.ops.length === 3) {
     const name = target.ops[1];
     const receiver = target.ops[2];
@@ -1393,9 +1431,10 @@ export function mayStoreIntoReceiverOfType(t: Type | undefined): boolean {
  * `docs/TYPE_SYSTEM_ROADMAP.md` Appendix B). The store is recognised by the
  * same evidence the static walk uses (`Walker.isFieldStore` in
  * `effects-inference.ts`): a `Field` target whose receiver's static type is an
- * object type. Every other assignment — a plain symbol, a destructuring target,
- * a `Field` on a record or other immutable value (which is an error rather than
- * a write) — keeps `scope` exactly as before.
+ * object type. A destructuring target has the labels of each of its cells and
+ * fields, and `scope` for its names. Every other assignment — a plain symbol, a
+ * `Field` on a record or other immutable value (which is an error rather than a
+ * write) — keeps `scope`.
  *
  * **`ProtocolProperty`** with FOUR operands is the setter invocation
  * (`ProtocolProperty(P, "name", receiver, value)`); with three it is the
@@ -1480,13 +1519,40 @@ function mutationEffects(
       );
     return effects;
   }
+  if (expr.operator !== 'Assign' && expr.operator !== 'AddTo') return declared;
+  const target = expr.ops[0];
+  if (expr.operator === 'Assign' && isFunction(target, 'Tuple')) {
+    // Each cell and each field of a destructuring assignment has the labels
+    // of a single store to it. `scope` is the label of its names.
+    const places = tuplePatternPlaces(target);
+    if (places.length === 0) return declared;
+    return places.reduce<ComputedEffects>(
+      (effects, place) =>
+        unionComputedEffects(effects, storeEffects(expr, place, declared)),
+      writesOnlyPlaces(target) ? subtractEffects(declared, ['scope']) : declared
+    );
+  }
+  return storeEffects(expr, target, declared);
+}
+
+/** True when each leaf of the destructuring pattern `pattern` is a cell or a
+ * field (`isStoredPlace()`), or `_`, which writes nothing. */
+function writesOnlyPlaces(pattern: Expression): boolean {
+  if (isFunction(pattern, 'Tuple')) return pattern.ops.every(writesOnlyPlaces);
+  return isStoredPlace(pattern) || sym(pattern) === '_';
+}
+
+/** The effects of the write that the `Assign` or `AddTo` `expr` makes to
+ * `target`, its target or a leaf of its destructuring target, where
+ * `declared` is the declared effect set of the operator
+ * (`mutationEffects()`). */
+function storeEffects(
+  expr: Expression & FunctionInterface,
+  target: Expression | undefined,
+  declared: ComputedEffects
+): ComputedEffects {
   // The store of a cell, `Assign(At(x, p…), v)` or `AddTo(At(x, p…), e)`.
-  if (
-    (expr.operator === 'Assign' || expr.operator === 'AddTo') &&
-    isFunction(expr.ops[0], 'At') &&
-    expr.ops[0].nops >= 2
-  ) {
-    const target = expr.ops[0];
+  if (isFunction(target, 'At') && target.nops >= 2) {
     const root = target.ops[0];
     const name = sym(root);
     let rootType: Type | undefined;
@@ -1506,7 +1572,8 @@ function mutationEffects(
     if (labels.state) effects = unionComputedEffects(effects, ['state']);
     return effects;
   }
-  const store = propertyStoreTarget(expr);
+  if (expr.operator !== 'Assign') return declared;
+  const store = propertyStoreTarget(target);
   if (store === undefined) return declared;
   // A store is not a binding write, so `scope` is REPLACED rather than joined:
   // reporting both would claim the statement also wrote a binding.
@@ -1830,6 +1897,25 @@ function valueHeadEffects(
   return effects === UNIMPLEMENTED ? 'any' : effects;
 }
 
+/** A literal pipe fan-out invokes the functions stored in the stage.
+ * Reading a dictionary with a nonfunction field is a lookup instead. */
+export function pipeBranches(stage: Expression): readonly Expression[] {
+  if (isFunction(stage, 'Tuple')) return stage.ops;
+  if (
+    isDictionary(stage) &&
+    stage.values.every((v) => v.type.matches('function'))
+  )
+    return stage.values;
+  return [];
+}
+
+function pipeBranchEffects(stage: Expression): ComputedEffects {
+  let effects: ComputedEffects;
+  for (const branch of pipeBranches(stage))
+    effects = unionComputedEffects(effects, latentEffectsOf(branch));
+  return effects;
+}
+
 /**
  * The **latent** effects of an operand: the effects on the arrow of the
  * function value it denotes — what fires if the operator invokes it.
@@ -1841,7 +1927,7 @@ function valueHeadEffects(
  * optimism the inference applies to an unannotated parameter, and the shipped
  * `isPure` behavior for a bare symbol operand.
  */
-function latentEffectsOf(op: Expression): ComputedEffects {
+export function latentEffectsOf(op: Expression): ComputedEffects {
   // An inline literal: the effects of its own arrow, stamped by the
   // construction seam. A `BoxedFunction` computes them without the types of
   // the parameters and of the body when its type is not in its cache
@@ -1877,7 +1963,147 @@ function latentEffectsOf(op: Expression): ComputedEffects {
   const def = operatorDefinitionOf(op);
   if (def === undefined) return undefined;
   if (!couldBeCallable(functionResult(def.signature.type))) return undefined;
-  return signatureEffects(op.type.type);
+  const type = op.type.type;
+  if (hasBareFunctionArm(type))
+    return unionComputedEffects(
+      signatureEffects(type),
+      heldValueArrowEffects(op)
+    );
+  return signatureEffects(type);
+}
+
+/** Whether `t` is the bare `function` type, or a union with that arm. */
+function hasBareFunctionArm(t: Type): boolean {
+  if (typeof t === 'string') return t === 'function';
+  return t.kind === 'union' && t.types.some(hasBareFunctionArm);
+}
+
+/**
+ * The latent effects of an element or a field read (`At(fs, 1)`,
+ * `Field(r, "f")`, `First(fs)`, `Last(fs)`, at any depth) whose type has
+ * the bare `function` arm,
+ * read from the value that the root name holds now. The type of a local of
+ * a block widens each arrow of its first value to `function`
+ * (`widenLocalType()`), and that type keeps no effect: a closure in a local
+ * list that writes a variable would read as pure.
+ *
+ * A literal index of a list or a tuple and a literal key of a dictionary
+ * select their element of the value: `fs[1]()` has the effects of
+ * `fs[1]` only. From the first index or key that is not a literal, or
+ * that does not select an element, every arrow of the rest of the value
+ * counts.
+ */
+function heldValueArrowEffects(op: Expression): ComputedEffects {
+  // The selectors of each read, from the outermost read inward: a literal
+  // index or key, or `undefined` for a selector that is not a literal.
+  const path: (number | string | undefined)[][] = [];
+  let root = op;
+  while (isFunction(root)) {
+    if (root.operator === 'At' || root.operator === 'Field')
+      path.push(root.ops.slice(1).map(literalSelector));
+    else if (root.operator === 'First') path.push([1]);
+    else if (root.operator === 'Last') path.push([-1]);
+    else break;
+    root = root.op1;
+  }
+  const name = sym(root);
+  if (name === undefined) return operandValueArrowEffects(root);
+  if (path.length === 0) return undefined;
+  const def = nodeDefinition(root, name);
+  if (def === undefined || !('value' in def)) return undefined;
+  let value = readBindingValue(def.value);
+  if (value === undefined) return undefined;
+  for (const selectors of path.reverse()) {
+    for (const selector of selectors) {
+      const selected = selectElement(value, selector);
+      if (selected === undefined) return nestedArrowEffects(value.type.type);
+      value = selected;
+    }
+  }
+  return latentEffectsOf(value);
+}
+
+/**
+ * The latent effects of a read whose root is not a name (`Rest(fs)`,
+ * `Reverse(fs)`): the union of the effects of every arrow in the values
+ * that the names of the root hold now. The operator between the value and
+ * the read is not followed, so every arrow of each value counts.
+ */
+function operandValueArrowEffects(root: Expression): EffectSet | undefined {
+  let effects: EffectSet | undefined = undefined;
+  for (const name of root.symbols) {
+    const def = nodeDefinition(root, name);
+    if (def === undefined || !('value' in def)) continue;
+    const value = readBindingValue(def.value);
+    if (value === undefined) continue;
+    effects = unionEffectSets(effects, nestedArrowEffects(value.type.type));
+  }
+  return effects;
+}
+
+/** The literal integer index or string key `x`, or `undefined`. */
+function literalSelector(x: Expression): number | string | undefined {
+  if (isString(x)) return x.string;
+  if (isNumber(x) && Number.isInteger(x.re)) return x.re;
+  return undefined;
+}
+
+/** The element of the value `value` that `selector` selects: an index of a
+ * `List` or a `Tuple` (from the end when it is negative), or a key of a
+ * dictionary. `undefined` for any other selector or value, or an index out
+ * of range. */
+function selectElement(
+  value: Expression,
+  selector: number | string | undefined
+): Expression | undefined {
+  if (typeof selector === 'string')
+    return isDictionary(value) ? value.get(selector) : undefined;
+  if (selector === undefined) return undefined;
+  if (!isFunction(value, 'List') && !isFunction(value, 'Tuple'))
+    return undefined;
+  if (selector > 0) return value.ops[selector - 1];
+  if (selector < 0) return value.ops[value.nops + selector];
+  return undefined;
+}
+
+/** The union of the effects of the arrows of `t` and of its elements, its
+ * fields and its values, at any depth. The parameters and the result of an
+ * arrow are not read, and a nominal type is not unfolded. */
+function nestedArrowEffects(t: Readonly<Type>): EffectSet | undefined {
+  if (typeof t === 'string') return undefined;
+  switch (t.kind) {
+    case 'signature':
+    case 'intersection':
+      return signatureEffects(t);
+    case 'union': {
+      let effects: EffectSet | undefined = undefined;
+      for (const member of t.types)
+        effects = unionEffectSets(effects, nestedArrowEffects(member));
+      return effects;
+    }
+    case 'list':
+    case 'set':
+    case 'collection':
+    case 'indexed_collection':
+    case 'broadcastable':
+      return nestedArrowEffects(t.elements);
+    case 'tuple': {
+      let effects: EffectSet | undefined = undefined;
+      for (const e of t.elements)
+        effects = unionEffectSets(effects, nestedArrowEffects(e.type));
+      return effects;
+    }
+    case 'record': {
+      let effects: EffectSet | undefined = undefined;
+      for (const field of Object.values(t.elements))
+        effects = unionEffectSets(effects, nestedArrowEffects(field));
+      return effects;
+    }
+    case 'dictionary':
+      return nestedArrowEffects(t.values);
+    default:
+      return undefined;
+  }
 }
 
 /** Whether a declared result type could denote a callable value. Deliberately

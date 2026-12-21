@@ -132,8 +132,8 @@ head(x^2)
 // ➔ [1, x]
 ```
 
-`Hold` keeps an expression in its written form: the expression is not
-evaluated until `ReleaseHold` removes the `Hold`.
+`Hold` quotes the written expression. Ordinary calls inside it stay
+unevaluated until you release the quotation.
 
 ```epsil
 Hold(1 + 2)
@@ -143,6 +143,41 @@ Hold(1 + 2)
 ```epsil
 ReleaseHold(Hold(1 + 2))
 // ➔ 3
+```
+
+Inside `Hold` and the two operands of `isSame`, use `evaluate(e)` to insert
+the value of `e`. Use `ReleaseHold(p)` to splice the contents of a quotation
+without running them. If `p` has no wrapper, its value goes in unchanged.
+
+```epsil
+let p = Hold(1 + 2)
+(Hold(evaluate(p)), Hold(ReleaseHold(p)), Hold(evaluate(ReleaseHold(p))))
+// ➔ (Hold(Hold(1 + 2)), Hold(1 + 2), Hold(3))
+```
+
+```epsil
+let y = a
+let z = Hold(x + ReleaseHold(y))
+y = 4
+z
+// ➔ Hold(x + a)
+```
+
+Escapes run once each, from left to right, when the quotation is built.
+The surrounding syntax does not run. Even a term multiplied by zero can
+contain an active escape. A nested `Hold` protects its own escapes until
+that quotation is constructed. Inserted syntax is left alone for this pass.
+
+Assignment and function return keep written names intact. Use `evaluate`
+to capture a value now. When you release the quotation, the remaining
+names resolve in the scope where you release it.
+
+```epsil
+function f(v) { Hold([v, evaluate(v)]) }
+let p = f(3)
+let v = 7
+ReleaseHold(p)
+// ➔ [7, 3]
 ```
 
 A function declared with `hold` receives each argument as it is written, not
@@ -159,24 +194,31 @@ f(a + 1)
 
 The `==` operator compares **values**. It approximates an exact value when
 the other operand is a float, and it uses no tolerance: `1e-12 == 0` is
-`false`. The `===` operator compares the expressions as they are
-**written** (after canonicalization). It never evaluates and never reads the
-value of a declared or assigned name.
+`false`. The `===` operator evaluates its operands and compares the
+structure of the resulting values. Use `isSame` to compare the expressions
+as written.
 
 ```epsil
-(sin(pi) == 0, sin(pi) === 0, 1e-12 == 0, 1e-12 > 0)
-// ➔ (true, false, false, true)
+(sin(pi) == 0, sin(pi) === 0, isSame(sin(pi), 0), 1e-12 == 0, 1e-12 > 0)
+// ➔ (true, true, false, false, true)
 ```
 
 ```epsil
 let x = 5
 (x == 5, x === 5)
+// ➔ (true, true)
+```
+
+To compare canonical expressions without reading the value of `x`,
+canonicalize the contents of a quotation and compare the held results.
+
+```epsil
+let x = 3
+(canonicalForm(Hold(x + 0)) === Hold(x), canonicalForm(Hold(x + 0)) === Hold(3))
 // ➔ (true, false)
 ```
 
-A parameter of a function, and the variable of a `for` loop or of a
-comprehension, is replaced by its argument before the comparison, so `===`
-can be used in a predicate:
+The same value comparison works in a predicate.
 
 ```epsil
 filter([1, 2, 3], e => e === 2)
@@ -531,6 +573,8 @@ MathJSON `CanonicalForm` · `(any, (string | symbol)*) -> any`
 
 Return the canonical form of an expression.
 
+For a quotation, construct it before canonicalizing the contents. Use `canonicalForm(evaluate(h))` for a stored quotation.
+
 Can be used to sort arguments of an expression.
 
 Sorting arguments of commutative functions is a weak form of canonicalization that can be useful in some cases, for example to accept "x+1" and "1+x" while rejecting "x+1" and "2x-x+1"
@@ -771,7 +815,7 @@ MathJSON `Evaluate` · `(any) -> unknown`
 
 Evaluate an expression.
 
-As an operand of `isSame`, which compares its operands as written, the expression is evaluated before the comparison: `isSame(evaluate(1 + 1), 2)` is True.
+Inside `Hold` or `isSame`, insert the value at that position. For example, `isSame(evaluate(1 + 1), 2)` is True.
 
 ```epsil
 evaluate(x + x)
@@ -801,9 +845,9 @@ Export names of a program: `Export(item, …)`, where an item is a name or `Tupl
 
 ### findRoot
 
-MathJSON `FindRoot` · `(equations: any, params: any, options: dictionary?) -> dictionary`
+MathJSON `FindRoot` · `(equations: any, params: list<symbol | tuple> | symbol | tuple, options: dictionary?) -> dictionary`
 
-- `equations` — An equation, a residual expression read as `= 0`, or a list of either. Sample: `x^2 - 2`.
+- `equations` — An equation, a residual expression read as `= 0`, or a list of either; a bare name that is not a parameter supplies its value. Sample: `x^2 - 2`.
 - `params` — The list of parameter specs: a symbol, `(a, a0)` with a start value, or `(a, a0, lo, hi)` with bounds. Sample: `[(x, 1)]`.
 - `options` — The options of the search; an unknown key is an error. Sample: `{global: {x: [0, 2]}}`.
   - `global` (`dictionary<list<real>>`) — The parameters (at most two) to search over a range `[lo, hi]` or `[lo, hi, step]` for the lowest sum of squared residuals. Sample: `{x: [0, 2]}`.
@@ -814,7 +858,7 @@ FindRoot(equations, params): numerically find parameter values that zero the res
 
 When the residual is above `tolerance`, the residual itself must confirm the Jacobian term: with each parameter moved by `±2 · tolerance · max(1, |θ_j|)` toward and away from the zero, the change of the residual is the change the Jacobian predicts to within half, and the residual reaches `tolerance`, changes sign, or touches 0 to within the rounding of the parameters. So a steep equation with no root (`2 - sin(10^18 a) = 0`) is not `converged` either.
 
-`stationary` is the solver's own stop test, true at such a minimum too; a stacked system of data rows next to an equation reads it as `findFit` reads `converged`. An optional third argument is the options dictionary of `findFit`: `{global: {b: [lo, hi]}}` searches the named parameters (at most two) over the range for the lowest sum of squared residuals of the whole system; the constant phase coefficients of the equations (`3.22` in `cos(3.22 b + c)`) space the grid as the span of a variable does for a fit. With a kernel pool on the engine (`ce.workers`), `evaluateAsync()` scans the grid on the workers.
+`stationary` is the solver's own stop test, true at such a minimum too; a stacked system of data rows next to an equation reads it as `findFit` reads `converged`. An equation given as a bare name supplies its value; use `evaluate(G)` for a stored equation inside a larger expression or a list, and `evaluate(ps)` for stored specs, because a bare `ps` is a parameter. An optional third argument is the options dictionary of `findFit`: `{global: {b: [lo, hi]}}` searches the named parameters (at most two) over the range for the lowest sum of squared residuals of the whole system; the constant phase coefficients of the equations (`3.22` in `cos(3.22 b + c)`) space the grid as the span of a variable does for a fit. With a kernel pool on the engine (`ce.workers`), `evaluateAsync()` scans the grid on the workers.
 
 ```epsil
 findRoot(x^2 - 2, [(x, 1)])
@@ -869,7 +913,7 @@ head(x^2)
 
 `(any) -> unknown`
 
-Hold an expression, preventing it from being canonicalized or evaluated until `ReleaseHold` is applied to it
+Quote an expression as written. During construction, `evaluate` inserts a value and `ReleaseHold` splices one layer of quoted syntax. A nested quotation owns its own escapes.
 
 ```epsil
 Hold(1 + 2)
@@ -1100,7 +1144,9 @@ MathJSON `NSolve` · `(any, any*) -> list`
 
 NSolve(equation, unknown): the solutions of an equation as floats.
 
-It is Mathematica `nSolve`: it takes the same operands as `solve`, including domain specs and systems of equations, and gives the `N` of each solution of `solve`, so `nSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `solve` finds no solution set, `nSolve` stays unevaluated: for a polynomial `solve` already gives numeric roots when there is no closed form, and `findRoot` gives one local root from a start value.
+It is Mathematica `nSolve`: it takes the same operands as `solve`, including literal unknowns, `evaluate(vs)` for computed names, domain specs and systems of equations, and gives the `N` of each solution of `solve`. A bare first name supplies its value.
+
+Inside an equation use `evaluate(a)` to read a coefficient or `ReleaseHold(h)` to splice held syntax. For example, `nSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `solve` finds no solution set, `nSolve` stays unevaluated: for a polynomial `solve` already gives numeric roots when there is no closed form, and `findRoot` gives one local root from a start value.
 
 ```epsil
 nSolve(x^2 == 2, x)
@@ -1271,9 +1317,19 @@ perpendicular(l, m)
 
 ### Pipe
 
-`(value, function) -> unknown`
+`(value, collection<expression<Rule>> | dictionary | expression<By> | expression<Rule> | function | set | tuple) -> unknown`
 
-Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `filter(x, f)` when `f` returns a boolean, `map(f, x)` otherwise.
+Pass a value to a function or rewrite a formula with rules.
+
+A set tests membership or filters a sequence. A dictionary looks up one or more keys.
+
+A tuple or nonempty dictionary of functions passes the whole input to each in order.
+
+An unbound unit expression converts a quantity to that unit.
+
+`Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements, the pipe applies `filter(x, f)` when `f` returns a boolean and `map(f, x)` otherwise.
+
+A known rule stage matches the written formula, taking the value of a bare name or a preceding pipe. A dynamic stage takes the evaluated input.
 
 ```epsil
 Pipe([3, 1, 2], sort)
@@ -1330,7 +1386,7 @@ MathJSON `Print` · `(any*) console -> nothing`
 
 - arguments 1, … — A value to print; a string prints its content, without the quotes. Sample: `"Hello"`.
 
-Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Evaluates to `nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.
+Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with a symbol written as its name, without quotes, and the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Evaluates to `nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.
 
 ```epsil
 print("Hello", 42)
@@ -1450,7 +1506,7 @@ randomExpression()
 
 `(any) -> unknown`
 
-Release an expression held by `Hold` As an operand of `isSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `evaluate`.
+Release an expression held by `Hold` In a value position, evaluate the released contents. In a quotation, including a replacement target or pattern, splice the contents without running them. A value without a wrapper is inserted unchanged.
 
 ```epsil
 ReleaseHold(Hold(1 + 2))
@@ -1459,18 +1515,24 @@ ReleaseHold(Hold(1 + 2))
 
 ### replaceAll
 
-MathJSON `ReplaceAll` · `(any, any+) -> any`
+MathJSON `ReplaceAll` · `(any, (collection<expression<Rule> | nothing> | expression<Rule> | nothing)+) -> any`
 
 - argument 1 — The expression in which to replace; it is evaluated after the replacement. Sample: `x^2 + x`.
 - arguments 2, … — A rule, or a list of rules; all the rules are applied at once, in a single pass. Sample: `Rule(x, 3)`.
 
 ReplaceAll(expr, rules): apply one or more replacement rules to `expr`, then evaluate the result (Mathematica `expr /. rules`).
 
-A rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `to`; in Epsil `->` builds a dictionary entry, which is not a rule). Several rules may be given as extra arguments or as a `List`/`set` of rules; they are applied simultaneously in a single pass.
+Write `Rule(lhs, rhs)` here. LaTeX also accepts `lhs -> rhs` (parsed as `to`).
+
+In Epsil, `->` builds a rule only as a pipe stage or in its rule list.
+
+A stored key-value pair cannot supply a rule. Several rules may be given as extra arguments or as a `List`/`set` of rules; they are applied simultaneously in a single pass.
 
 A rule whose left side is a sum or a product, with no term or factor that is a wildcard, also replaces some of the terms of a longer sum, or some of the factors of a longer product, and keeps the others, so `replaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one group of terms or factors of a sum or product. A product that has a matrix factor keeps the order of its factors, so it is replaced whole only.
 
-An argument that is a variable with a value is read as its value: after `let e = x + f(x)`, `replaceAll(e, Rule(x, 5))` is `5 + f(5)`, and a variable can hold a rule or a list of rules. A symbol with no value, a mathematical constant such as `pi` and the name of a function stay the symbol.
+Match the target as written, then evaluate the result. With `let k = [h^2, 3h]`, `replaceAll(k[2], Rule(h, 2))` gives `3h`.
+
+Use `replaceAll(evaluate(k[2]), Rule(h, 2))` to match the value of the element and get `6`. Inside the target and the pattern, `evaluate` inserts a value and `ReleaseHold` splices quoted syntax before matching. A variable or computation can supply a rule or a finite collection of rules.
 
 ```epsil
 replaceAll(x^2 + x, Rule(x, 3))
@@ -1484,9 +1546,15 @@ replaceAll(a*b*c, Rule(a*b, z))
 
 ### Rule
 
-`(match: expression, replace: expression, predicate: function?) -> expression`
+`(match: expression, replace: expression, predicate: function?) -> expression<Rule>`
 
 Rule(match, replace, predicate): a pattern replacement rule.
+
+In Epsil, `expr |> lhs -> rhs` means `expr |> Rule(lhs, rhs)`.
+
+Use the call form for a guard or to store a rule.
+
+Inside the pattern, `evaluate` inserts a value and `ReleaseHold` splices syntax once when the rule is built. The replacement waits for a match.
 
 With a predicate, `replaceAll` replaces a match only when the predicate gives `True`. The predicate receives one argument for each named wildcard of `match`, in the order of their first occurrence; the capture of a sequence wildcard (`__x`) is a list. A predicate that is not decided (`x > 0` for an unknown `x`) does not replace.
 
@@ -1567,11 +1635,19 @@ The unknown may be omitted: it defaults to the equation's single free variable, 
 
 When no unknown can be chosen, Solve stays unevaluated.
 
+A bare first name supplies its value once, including a stored system.
+
+A compound equation is literal. Use `evaluate(a)` to read a coefficient or `ReleaseHold(h)` to splice a held equation.
+
 If a host function returns an error while reducing a coefficient, Solve stays unevaluated. An empty list means there are no solutions.
+
+A solution outside the declared range of an unknown (`u: real<0..>`) or outside an assumption on it (`u > 0`) is removed, also for a system. When this is not decided, Solve stays unevaluated.
 
 The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or `p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with `lambertW`: `solve(x·e^x == 2, x)` → `[lambertW(2)]`. For an unknown declared `real`, the roots are the principal branch `W₀` and, when `-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second real root; there is none for `z < -1/e`. For an unknown with no type, a linear `q` gives the family `lambertW(z, k)` for an integer `k`.
 
 Solve([eq1, eq2, …], [x, y, …]): solve a system of equations; each solution is a tuple of values in the order of the variable list, e.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].
+
+Unknowns are literal names. Use `evaluate(vs)` to supply a symbol or list of symbols by value, or `[x, evaluate(v)]` to compute one name. A spread such as `[...vs, z]` reads the collection.
 
 An equation that is a polynomial in `u = x^a`, for a real symbol or an exact constant `a` other than zero, is solved for `u`, then `x = u^(1/a)`: `solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.
 
@@ -1614,7 +1690,7 @@ max(...(4, 9, 2))
 
 `(broadcastable<any>*) -> string`
 
-A string created by joining its arguments. The arguments are converted to their default string representation.
+A string created by joining its arguments. A string argument contributes its content; another argument its text form as `print` writes it, with a symbol written as its name and a boolean or an absence marker as `true`, `false`, `nothing` or `missing`.
 
 ```epsil
 String("x", 2)
@@ -1760,7 +1836,7 @@ Subtype("integer", "number")
 
 MathJSON `Symbol` · `(broadcastable<any>*) -> unknown`
 
-Construct a new symbol with a name formed by concatenating the arguments
+Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise. The value is the value of the new symbol, as for the name written out: with `x = 5` and `nm = "x"`, `symbol(nm) + 1` is 6. In the formula of `D`, `integrate`, `limit`, `series`, `solve` or `jacobianMatrix`, the new symbol stays a symbol and its value does not apply, also as a coefficient and inside an `evaluate` of the formula
 
 ```epsil
 symbol("x", 2)
@@ -2045,6 +2121,8 @@ Scoping is dynamic: the frame is active through user-function calls, not just le
 Counters are per-frame, so a nested frame does not perturb its parent's subsequent draws.
 
 Outside any frame, draws are live (non-deterministic).
+
+A lazy collection (a comprehension, a `map`) draws when it is read, which can be after the frame has ended: read it inside the frame to replay it, `withRandomSeed(42, listFrom([random(1..6) for k in 1..5]))`.
 
 ```epsil
 withRandomSeed(42, [random(1..6), random(1..6), random(1..6)])

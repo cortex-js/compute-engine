@@ -1,7 +1,7 @@
 /**
  * The dispatch of a protocol method at compile time (README, "Records";
  * CE-1652, step 4): a call whose head is the dispatcher of a protocol
- * member and whose first operand is a record of a named type `T` calls the
+ * member and whose first operand is of a settled type `T` calls the
  * one implementation that the interpreter selects for every value of `T`,
  * lowered as a user function (`lower-functions.ts`). Every other call
  * declines. No run-time test of a type is emitted
@@ -31,10 +31,28 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
-import { laneProves } from './lower-records.js';
+import { laneProves } from './declared-type.js';
 import { isRecord, typeToString, type V } from './ir.js';
 
-export function protocolLowering(cx: Lowering) {
+/** The key of the implementation of each member on each edge. It is the same
+ *  object in each lowering of a program, as the binding of a named function
+ *  is, because `lowerWide()` finds the length of a result by it in the next
+ *  lowering (`ResultLengths`). */
+const implementationKeys = new WeakMap<
+  ConformanceRecord,
+  Map<string, object>
+>();
+
+function implementationKey(edge: ConformanceRecord, member: string): object {
+  let byMember = implementationKeys.get(edge);
+  if (byMember === undefined)
+    implementationKeys.set(edge, (byMember = new Map()));
+  let key = byMember.get(member);
+  if (key === undefined) byMember.set(member, (key = {}));
+  return key;
+}
+
+export function protocolLowering(cx: Lowering, javascript: boolean) {
   const { type } = cx;
   /** The implementation of each member on each edge, as a function
    *  literal made canonical once, and the key of its lowered functions. */
@@ -61,7 +79,11 @@ export function protocolLowering(cx: Lowering) {
       if (!isFunction(literal, 'Function')) return undefined;
       // Its result is the one its body declares, at `Self` = the target
       // (`signatureTypes()`): the interpreter checks the value against it.
-      binding = { key: {}, literal: literal as Fn, implementation: true };
+      binding = {
+        key: implementationKey(edge, member),
+        literal: literal as Fn,
+        implementation: true,
+      };
       byMember.set(member, binding);
     }
     return binding;
@@ -154,31 +176,56 @@ export function protocolLowering(cx: Lowering) {
     const what = `the protocol method \`${member}\``;
     const receiver = e.ops[0];
     if (receiver === undefined) decline(e, `${what} with no argument`);
-    // The interpreter selects the implementation by the type of the value
-    // of the receiver at run time. The type of a record is settled here:
-    // the named tuple type of its constructor.
     const self = cx.value(receiver)!;
     const t = type(self);
-    if (!isRecord(t))
-      decline(
-        receiver,
-        `${what} on a value that is not a record (\`${typeToString(t)}\`): the implementation is selected at run time`
-      );
-    if (t.nominal === undefined)
-      decline(receiver, `${what} on a record of no named type`);
-    const T = recordOfKey(ce._typeRegistry, t.nominal);
-    if (T === undefined)
-      decline(
-        receiver,
-        `${what} on a record of the unknown type \`${keyName(t.nominal)}\``
-      );
-    // A value of a parameterized type has a type of its arguments at run
-    // time (`Box(1)` is a `Box<integer>`), which the record does not hold.
-    if ((T.typeParams?.length ?? 0) > 0)
-      decline(
-        receiver,
-        `${what} on a record of the parameterized type \`${keyName(t.nominal)}\` (the type of its arguments selects the implementation at run time)`
-      );
+    const receiverType = () => {
+      if (!isRecord(t)) {
+        if (
+          javascript &&
+          t.shape.length === 0 &&
+          !cx.tuples.has(self) &&
+          !t.variant &&
+          !t.opaque &&
+          !t.nominal
+        ) {
+          if (t.lane === 'string' || t.lane === 'boolean') return t.lane;
+          // Dispatch widens literal values to their tier. The numeric lane
+          // alone cannot exclude an imaginary or non-finite value, and a
+          // real parameter can receive an integer on a later call.
+          if (t.lane === 'integer' || t.lane === 'real') {
+            const s = cx.staticType(receiver);
+            if (
+              provenInteger(cx, self) ||
+              (s !== 'never' && isSubtype(s, 'integer'))
+            )
+              return 'integer';
+            return s !== 'never' && isSubtype(s, 'real') ? 'real' : 'number';
+          }
+        }
+        decline(
+          receiver,
+          `${what} on a value of type \`${typeToString(t)}\`: the implementation is selected at run time`
+        );
+      }
+      if (t.nominal === undefined)
+        decline(receiver, `${what} on a record of no named type`);
+      const T = recordOfKey(ce._typeRegistry, t.nominal);
+      if (T === undefined)
+        decline(
+          receiver,
+          `${what} on a record of the unknown type \`${keyName(t.nominal)}\``
+        );
+      // A value of a parameterized type has a type of its arguments at run
+      // time (`Box(1)` is a `Box<integer>`), which the record does not hold.
+      if ((T.typeParams?.length ?? 0) > 0)
+        decline(
+          receiver,
+          `${what} on a record of the parameterized type \`${keyName(t.nominal)}\` (the type of its arguments selects the implementation at run time)`
+        );
+      return T;
+    };
+    const T = receiverType();
+    const name = typeof T === 'string' ? T : T.name;
     // The edges that can serve a value of `T`: the interpreter selects the
     // most specific edge whose target holds the type of the value, a
     // subtype of `T`. With exactly one edge that overlaps `T`, whose target
@@ -189,12 +236,12 @@ export function protocolLowering(cx: Lowering) {
     if (candidates.length === 0)
       decline(
         e,
-        `${what}: no implementation applies to a value of type \`${T.name}\``
+        `${what}: no implementation applies to a value of type \`${name}\``
       );
     if (candidates.length > 1)
       decline(
         e,
-        `${what} on a value of type \`${T.name}\`, which ${candidates.length} implementations can serve (${candidates.map((c) => `\`${c.record.name}(${c.edge.targetKey})\``).join(', ')}): the interpreter decides between them at run time, by the type of the value`
+        `${what} on a value of type \`${name}\`, which ${candidates.length} implementations can serve (${candidates.map((c) => `\`${c.record.name}(${c.edge.targetKey})\``).join(', ')}): the interpreter decides between them at run time, by the type of the value`
       );
     const c = candidates[0];
     if (c.conditional)
@@ -203,7 +250,7 @@ export function protocolLowering(cx: Lowering) {
     if (!isSubtype(T, c.target))
       decline(
         e,
-        `${what} on a value of type \`${T.name}\`, which the implementation for \`${engineTypeToString(c.target)}\` serves for some values only`
+        `${what} on a value of type \`${name}\`, which the implementation for \`${engineTypeToString(c.target)}\` serves for some values only`
       );
     // The arguments, with the defaults that the call leaves out.
     const filled = protocolCallArguments(ce, c.record, member, e.ops);
@@ -232,7 +279,7 @@ export function protocolLowering(cx: Lowering) {
     // The stores of the record of compiled code of the function literals
     // among the arguments, after the last one (CE-1988).
     const stores = cx.recordStores();
-    const values = args.map((op, i) => {
+    const lowerArgument = (op: Expression, i: number): V => {
       if (i === 0) return self;
       // A function value at a parameter of no stated type or of type
       // `any`, which the implementation passes on (`held()` of
@@ -322,7 +369,13 @@ export function protocolLowering(cx: Lowering) {
         );
       if (captured !== undefined) cx.b.captures.add(captured);
       return v;
-    });
+    };
+    // A function literal reads its captures after the other arguments, which
+    // can write them, as in `call()` of `lower-functions.ts`.
+    const first = args.map((op, i) =>
+      cx.readsLate(op) ? undefined : lowerArgument(op, i)
+    );
+    const values = args.map((op, i) => first[i] ?? lowerArgument(op, i));
     stores();
     return { call: ce._fn(member, args) as Fn, binding, values };
   };

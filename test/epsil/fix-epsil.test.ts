@@ -73,6 +73,137 @@ describe('fixEpsil: the rewrites', () => {
   });
 });
 
+describe('fixEpsil: a unit conversion as a pipe', () => {
+  test.each([
+    ['unitConvert(d, km)', 'd |> km'],
+    ['UnitConvert(d, km)', 'd |> km'],
+    ['unitConvert(36 km/h, m/s)', '36 km/h |> m/s'],
+    ['unitConvert(2 feet, inches)', '2 feet |> inches'],
+    ['unitConvert(a + b, cm)', 'a + b |> cm'],
+    ['N(unitConvert(d, cm))', 'N(d |> cm)'],
+    ['let f = r => unitConvert(r.length, mm)', 'let f = r => r.length |> mm'],
+    ['unitConvert(unitConvert(d, m), cm)', 'd |> m |> cm'],
+    ['unitConvert(w, s^-1)', 'w |> s^-1'],
+    // A unit written as a string is written as an expression.
+    ['unitConvert(v, "m/s")', 'v |> m/s'],
+    ['unitConvert(60 mph, "km/h")', '60 mph |> km/h'],
+    ['unitConvert(f, "kg*m/s^2")', 'f |> kg*m/s^2'],
+    ['unitConvert(h, "W/(m^2*K)")', 'h |> W/(m^2*K)'],
+    // In a string, everything after `/` is the denominator.
+    ['unitConvert(c, "J/mol*K")', 'c |> J/(mol*K)'],
+  ])('%s', (source, expected) => {
+    expect(fix(source)).toBe(`${expected}\n`);
+  });
+
+  test.each([
+    // The preferred unit: there is no unit to pipe to.
+    ['unitConvert(5 mi)'],
+    // `f |> N` is the numeric value of `f` and `t |> min` its minimum.
+    ['unitConvert(f, N)'],
+    ['unitConvert(t, min)'],
+    ['unitConvert(t, "min")'],
+    ['unitConvert(q, "gal/min")'],
+    // A computed unit.
+    ['unitConvert(q, u)'],
+    ['unitConvert(q, evaluate(name))'],
+    // A number in the string: `"1/s"` is not written `s^-1`.
+    ['unitConvert(w, "1/s")'],
+    ['unitConvert(q, "furlongs per fortnight")'],
+    // The pipe would need parentheses.
+    ['unitConvert(d, km) + 1 km'],
+    ['unitConvert(d, km) == 3 km'],
+    // The slot belongs to the stage.
+    ['d |> unitConvert(_, km)'],
+    ['unitConvert(d, unit: km)'],
+    ['Hold(unitConvert(d, km))'],
+    // The call reads this operand as written.
+    ['isSame(unitConvert(3 m, cm), 3 m |> cm)'],
+    ['D(unitConvert(x * 1 m, cm), x)'],
+    ['std::isSame(unitConvert(3 m, cm), 300 cm)'],
+    ['hold function f(x) { x }\nf(unitConvert(d, km))'],
+    // A name of the program is not a unit after a pipe.
+    ['let s = 4\nunitConvert(2 min, s)'],
+    ['unitConvert(2 min, s)\nlet s = 4'],
+    ['function g(d, m) { unitConvert(d, m) }'],
+    ['for m in 1..2 { print(unitConvert(d, m)) }'],
+    ['[unitConvert(d, cm) for cm in [1, 2]]'],
+    ['m() = 2\nunitConvert(d, m)'],
+    // The pipe of a value known to be a number is the error `unitless-pipe`.
+    ['unitConvert(2, cm)'],
+    ['let n = 2\nunitConvert(n, cm)'],
+    ['function f(n: real) { unitConvert(n, cm) }'],
+    // The same error of another statement does not hide the new one.
+    ['2 |> cm\nunitConvert(2, cm)'],
+    // A module can export any name.
+    ['from "./lengths.epsil" import all\nunitConvert(d, km)'],
+    ['// epsil-format: off\nunitConvert(d, km)'],
+  ])('%s stays', (source) => {
+    const result = fixEpsil(source, { ce });
+    expect(result.ok && result.fixes).toBe(0);
+  });
+
+  test('a function of the program named UnitConvert is not the library', () => {
+    expect(fix('function UnitConvert(q, u) { q }\nUnitConvert(d, km)')).toBe(
+      'function UnitConvert(q, u) { q }\nunitConvert(d, km)\n'
+    );
+  });
+
+  test('a name bound in another scope does not hide the unit', () => {
+    expect(
+      fix('function g(m) { 2 * m }\nlet d = 3 km\nunitConvert(d, m)')
+    ).toBe('function g(m) { 2 * m }\nlet d = 3 km\nd |> m\n');
+  });
+
+  test('a name of the host engine is not a unit after a pipe', () => {
+    const host = new ComputeEngine();
+    host.declare('km', 'integer');
+    const result = fixEpsil('unitConvert(d, km)', { ce: host });
+    expect(result.ok && result.fixes).toBe(0);
+  });
+
+  test('checking a rewrite declares no name in the engine', () => {
+    const host = new ComputeEngine();
+    expect(fixEpsil('unitConvert(d, parsec)', { ce: host }).ok).toBe(true);
+    expect(host.lookupDefinition('parsec')).toBeUndefined();
+    expect(host.lookupDefinition('d')).toBeUndefined();
+  });
+
+  test('without an engine, the call stays', () => {
+    const result = fixEpsil('unitConvert(d, km)');
+    expect(result.ok && result.fixes).toBe(0);
+  });
+
+  test.each([
+    ['let d = 3 km\nunitConvert(d, m)'],
+    ['unitConvert(36 km/h, "m/s")'],
+    ['unitConvert(2 J/(mol*K), "J/mol*K")'],
+    ['unitConvert(100 degC, degF)'],
+    ['unitConvert(60 mph, "km/h")'],
+    ['function f(q) { unitConvert(q, cm) }\nf(2 inches)'],
+    // A unit of another dimension is the same error.
+    ['unitConvert(3 km, kg)'],
+  ])('%s has the same value', (source) => {
+    const value = (text: string) => {
+      const result = executeEpsil(new ComputeEngine(), text);
+      return JSON.stringify(result.value?.json ?? result.diagnostics);
+    };
+    const fixed = fix(source);
+    expect(fixed).not.toBe(`${source}\n`);
+    expect(value(fixed)).toBe(value(source));
+  });
+
+  test('the editor offers the rewrite', () => {
+    expect(epsilIdioms('print(unitConvert(d, km))', { ce })).toEqual([
+      {
+        start: 6,
+        end: 24,
+        text: 'unitConvert(d, km)',
+        replacement: 'd |> km',
+      },
+    ]);
+  });
+});
+
 describe('fixEpsil: what stays as written', () => {
   test.each([
     // `"{c}"` parses to `["String", "", c]`.
@@ -188,6 +319,78 @@ describe('fixEpsil: pipes', () => {
     expect(again.ok && again.text).toBe(result.text);
     return result.text;
   };
+
+  test.each([
+    ['filter(1..10, isPrime)', '(1..10)[isPrime]'],
+    ['let xs = 1..10\nfilter(xs, isPrime)', 'let xs = 1..10\nxs[isPrime]'],
+    ['filter([1, 2], x => x % 2 == 0)', '[1, 2][_ % 2 == 0]'],
+    ['let xs = [3, -1]\nfilter(xs, x => x > 0)', 'let xs = [3, -1]\nxs[_ > 0]'],
+    ['[1, 2][n => n > 1]', '[1, 2][_ > 1]'],
+    ['sort([3, 1], by(x => -x))', '[3, 1][by(-_)]'],
+    ['[{age: 1}] |> by(x => x.age)', '[{age: 1}] |> by(_.age)'],
+    [
+      'let xs = [2, 3]\nxs = replaceAt(xs, [1, 2], 0)\nxs',
+      'let xs = [2, 3]\nxs[[1, 2]] = 0\nxs',
+    ],
+    ['sum(filter(1..5, x => x > 2))', 'sum((1..5)[_ > 2])'],
+  ])('selection shortcut for %s', (source, expected) => {
+    expect(fix(source)).toBe(source + '\n');
+    const out = pipes(source);
+    expect(out).toBe(expected + '\n');
+    const run = (s: string) => {
+      const r = executeEpsil(new ComputeEngine(), s);
+      expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      return r.value.toString();
+    };
+    expect(run(out)).toBe(run(source));
+  });
+
+  test.each([
+    'filter(xs, x => x > 0)',
+    'filter({a: 1}, x => x > 0)',
+    'filter((1, 2), isPrime)',
+    'filter([1, 2], p)',
+    'filter([1, 2], isPrime) |> filter(_x, _p) -> 42',
+    'filter([1, 2], x => x + 1)',
+    'function Filter(xs, f) { xs }\nFilter([1, 2], isPrime)',
+    'function isPrime(x) { false }\nfilter(1..10, isPrime)',
+    'filter([1, 2], /* why */ isPrime)',
+    'let h = Hold(filter([1, 2], isPrime))',
+    'hold function g(x) { x }\ng(filter([1, 2], isPrime))',
+    'function filter(xs, p) { xs }\nfilter([1, 2], isPrime)',
+    'function by(x) { x }\nby(x => x.age)',
+    'by((x: integer) => -x)',
+    'by(x => x + x)',
+    'by(x => map(x => x.age, x))',
+    'xs = replaceAt(ys, [1, 2], 0)',
+    'xs = replaceAt(xs, /* keep */ 2, 0)',
+    '// epsil-format: off\nfilter(1..5, isPrime)\n// epsil-format: on',
+  ])('no unsafe shortcut for %s', (source) => {
+    expect(pipes(source)).toBe(fix(source));
+  });
+
+  test('a stage or selector expression has no library name to look up', () => {
+    const lookup = jest.spyOn(ce, '_isLibraryFunction');
+    try {
+      pipes('[1, 2] |> by(x => -x)');
+      pipes('filter([1, 2], choosePredicate())');
+      expect(lookup).not.toHaveBeenCalledWith('');
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test('the editor offers the same selection rewrite within the range', () => {
+    const source = 'filter(1..7, isPrime)\nfilter(1..8, isPrime)';
+    expect(epsilIdioms(source, { ce, range: [2, 3] })).toEqual([
+      {
+        start: 0,
+        end: source.indexOf('\n'),
+        text: 'filter(1..7, isPrime)',
+        replacement: '(1..7)[isPrime]',
+      },
+    ]);
+  });
 
   test('a chain of three calls becomes a pipeline', () => {
     expect(pipes('sum(map(d => d^4, integerDigits(n)))')).toBe(

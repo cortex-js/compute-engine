@@ -311,7 +311,7 @@ describe('THE INDEXES OF ONE SOLVE', () => {
     const engine = new ComputeEngine();
     engine.assign('a', engine.box(['Multiply', 'Pi', Z(1)]));
     const r = engine
-      .box(['Solve', ['Equal', ['Sin', ['Subtract', 'x', 'a']], 0], 'x'])
+      .box(['Solve', ['Equal', ['Sin', ['Subtract', 'x', ['Evaluate', 'a']]], 0], 'x'])
       .evaluate();
     expect(JSON.stringify(r.json)).toContain('["ArbitraryInteger",2]');
   });
@@ -471,7 +471,7 @@ describe('THE INDEXES OF ONE SOLVE', () => {
     const r = engine
       .box([
         'Solve',
-        ['Equal', ['Sin', ['Subtract', 'x', ['At', 'd', "'k'"]]], 0],
+        ['Equal', ['Sin', ['Subtract', 'x', ['At', ['Evaluate', 'd'], "'k'"]]], 0],
         'x',
       ])
       .evaluate();

@@ -1,0 +1,118 @@
+import { readFileSync } from 'node:fs';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+
+const ce = new ComputeEngine();
+ce.jit = 'off';
+const app = readFileSync('test/epsil/applications/interpolation-quadrature.epsil', 'utf8');
+const start = app.indexOf('function barycentric(');
+const setup = executeEpsil(ce, app.slice(start, app.indexOf('\n}', start) + 2) + `
+function pos(xs: list, t) { indexOf(xs, t) }
+function recur(xs: list, t, n: integer) {
+  if n > 0 { recur(xs, t + 1, n - 1) } else { indexOf(xs, t) }
+}
+`);
+
+const opts = { fallback: false, constantFold: false } as const;
+const close = { num: '0.54000000000000000001' };
+
+test('barycentric interpolation at and between the Runge nodes', () => {
+  expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const xs = Array.from({ length: 17 }, (_, i) => (i - 8) / 8);
+  const ys = xs.map((x) => 1 / (1 + 25 * x * x));
+  const weights = xs.map((x) =>
+    1 / xs.reduce((p, y) => x === y ? p : p * (x - y), 1)
+  );
+  for (const t of [0.54, 0.5, 0, -1]) {
+    const call = ce.expr([
+      'barycentric', ['List', ...xs], ['List', ...ys], ['List', ...weights], t,
+    ]);
+    // Evaluate the Lagrange basis directly, without a node lookup.
+    const expected = xs.reduce((sum, x, i) =>
+      sum + ys[i] * xs.reduce((p, y) => x === y ? p : p * (t - y) / (x - y), 1), 0
+    );
+    expect(call.evaluate().re).toBeCloseTo(expected, 12);
+    for (const constantFold of [false, true]) {
+      const f = compile(call, { ...opts, constantFold });
+      expect(f.freeSymbols).toEqual([]);
+      expect(f.run!()).toBeCloseTo(expected, 12);
+    }
+  }
+});
+
+test('a shared search checks its arguments at every call', () => {
+  const a = ce.expr(['pos', ['List', 0.125, 0.54], 0.54]);
+  const b = ce.expr(['pos', ['List', 0.25, 0.25], 0.25]);
+  expect(compile(ce.function('List', [a, b]), opts).run!()).toEqual([2, 1]);
+  for (const c of [
+    ce.expr(['pos', ['List', 0.125, close], 0.54]),
+    ce.expr(['pos', ['List', 0.125, 0.54], close]),
+    ce.expr(['pos', ['List', 0.125, ['Rational', 1, 3]], 1 / 3]),
+  ]) {
+    expect(c.evaluate().re).toBe(0);
+    for (const pair of [[a, c], [c, a]])
+      expect(() => compile(ce.function('List', pair), opts)).toThrow(/exactly|literal double/);
+  }
+  const recursive = ce.expr(['recur', ['List', 0.125, 0.54], 0.54, 1]);
+  expect(() => compile(recursive, opts)).toThrow(/exactly|literal double/);
+});
+
+test.each(['IndexOf', 'Contains', 'Element'])('%s refuses colliding literals', (op) => {
+  for (const [x, y] of [
+    [close, 0.54],
+    [{ num: '9007199254740993' }, { num: '9007199254740992' }],
+  ] as const) {
+    const list = ce.expr(['List', x]);
+    const needle = ce.expr(y);
+    const call = ce.function(op, op === 'Element' ? [needle, list] : [list, needle]);
+    expect(call.evaluate().json).toEqual(op === 'IndexOf' ? 0 : 'False');
+    expect(() => compile(call, opts)).toThrow(/exactly/);
+  }
+});
+
+test('a declaration alone cannot guarantee equality of numerical values', () => {
+  const f = ce.expr(['Function', ['pos', 'l', 't'],
+    ['Typed', 'l', "'list<real>'"], ['Typed', 't', "'real'"]]);
+  expect(() => compile(f, opts)).toThrow(/exactly/);
+});
+
+test('a second call cannot reuse a literal proof for a free input', () => {
+  ce.declare('searchInput', 'real');
+  const first = ['pos', ['List', 0.125, 0.54], 0.54];
+  for (const second of [
+    ['pos', ['List', 0.125, 0.54], 'searchInput'],
+    ['pos', ['List', 0.125, 'searchInput'], 0.54],
+  ]) {
+    const expr = ce.expr(['List', first, second] as never);
+    expect(() => compile(expr, opts)).toThrow(/literal double/);
+  }
+});
+
+test.each([{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])(
+  'the literal proof does not extend other targets %j',
+  (target) => {
+    const expr = ce.expr(['pos', ['List', 0.125, 0.54], 0.54]);
+    expect(() => compile(expr, { ...opts, ...target } as never)).toThrow();
+  }
+);
+
+test('the search checks numeric literals before a Map binds a row or cell', () => {
+  for (const [x, y] of [
+    [close, 0.54],
+    [{ num: '9007199254740993' }, { num: '9007199254740992' }],
+  ] as const) {
+    for (const row of [true, false]) {
+      const a = ce.expr(row ? ['List', x] : x);
+      const b = ce.expr(row ? ['List', y] : y);
+      const list = ce.function('List', [b]);
+      const fn = ce.function('Function', [
+        ce.function('IndexOf', [list, ce.symbol('k')]), ce.symbol('k'),
+      ]);
+      const call = ce.function('Map', [fn, ce.function('List', [a, b])]);
+      expect([...call.evaluate().each()].map((v) => v.re)).toEqual([0, 1]);
+      for (const constantFold of [false, true])
+        expect(() => compile(call, { ...opts, constantFold })).toThrow(/exactly/);
+    }
+  }
+});

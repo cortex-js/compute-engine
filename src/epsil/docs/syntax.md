@@ -615,11 +615,19 @@ collection may use an earlier binding:
 // ➔ [3]
 ```
 
+If the element type is unknown, the body can still operate on rows.
+For example, `[x^2 for x in s]` squares each entry of each row when
+`s` contains lists. You can index a row of the result, or a coordinate
+of a sum of rows, without declaring the row type.
+
 The binding is a name or a tuple destructuring pattern, with the same grammar
 as the `for` statement. The bound names are visible in the guard, in the later
 clauses and in the body, and nowhere outside the brackets. An element is kept
 only when its guard evaluates to `true`; a guard that cannot be decided
-excludes the element. An element that does not match a tuple pattern is the
+excludes the element, and the run gives the warning
+[`undecided-predicate`](/epsil/errors/#undecided-predicate): with `q` that has no
+definition, `[k for k in 1..3 if q(k) != 5]` is `[]`, with the warning. Write
+`isTrue(…)` around such a guard to decide it. An element that does not match a tuple pattern is the
 `incompatible-type` error value in its position, and the comprehension goes
 on with the next element: `[p + q for (p, q) in [(1, 2), 5, (3, 4)]]` has
 three elements, the second one the error. (A `for` loop stops on such an
@@ -630,7 +638,9 @@ A list comprehension is the engine's `Comprehension`, a lazy collection like
 iterated. A set comprehension deduplicates its values. In a dictionary
 comprehension the key is an **expression** — it is evaluated, and must produce
 a string — unlike the unquoted key of a literal `{one: 1}`, which is the
-string `"one"`. A repeated key keeps the last value.
+string `"one"`. A key in brackets has the meaning it has in a literal, so
+`{["a{k}"]: k for k in [1, 2]}` is the same as `{"a{k}": k for k in [1, 2]}`,
+`{"a1": 1, "a2": 2}`. A repeated key keeps the last value.
 
 The collection and the guard are read above the conditional expression, so a
 conditional, a pipeline, a `??` or a `->` in either position must be

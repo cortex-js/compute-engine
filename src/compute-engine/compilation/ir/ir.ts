@@ -47,9 +47,16 @@ export type Lane =
   | 'record'
   | 'nothing'
   | 'array'
+  | 'object'
+  // Boxed collections held only between a field read and its consumer.
+  | 'stringList'
+  | 'boxedList'
+  | 'characterList'
+  | 'boxedDictionary'
   // Immutable values that the program moves without inspecting their
   // representation. The CE alias identifies the elements of the stack.
   | 'held'
+  | 'variant'
   | 'sum';
 
 /** The space of a value of the lane `color` (`IRType.space`). */
@@ -77,10 +84,10 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
 }
 
 /** The cells of a value of the lane `array`, a mutable array of the engine
- *  of machine cells (`lower-arrays.ts`, `arrayStorageKind()`): `cell`, its
- *  cell type spelled (`typeToString()` of the engine); `type`, that cell
+ *  of machine cells, boxed numbers or booleans (`lower-arrays.ts`):
+ *  `cell`, its cell type spelled (`typeToString()` of the engine); `type`, that cell
  *  type; `layout`, the ordered fields and ranges of a tuple cell; `lane`, the lane of a
- *  cell of one number or of each byte of a tuple cell; `tuple`, for the
+ *  scalar cell or of each byte of a tuple cell; `tuple`, for the
  *  tuple cell of four bytes, the head of the value of a cell (the name of
  *  its nominal type, or `Tuple`) and its field names; `color`, for the
  *  cell of the type `color`, four bytes R, G, B, A of sRGB whose read is a
@@ -88,7 +95,7 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
 export type ArrayCells = {
   readonly cell: string;
   readonly type: Type;
-  readonly lane: 'integer' | 'real';
+  readonly lane: 'integer' | 'real' | 'boolean';
   readonly layout?: string;
   readonly tuple?: { readonly tag: string; readonly names?: readonly string[] };
   readonly color?: true;
@@ -150,6 +157,19 @@ export function opaqueLane(t: FieldType, marked: boolean): boolean {
   );
 }
 
+/** A closed declared sum. Only a constructor instruction needs its layout.
+ *  Recursive fields refer to a family by key, never by an expanded type. */
+export type Variant = {
+  owner: string;
+  args: readonly string[];
+  tags: readonly string[];
+  layout?: {
+    kind: 'tagged' | 'nothing' | 'tuple' | 'value';
+    keys: readonly string[];
+    operands: readonly FieldType[];
+  };
+};
+
 /** `storage`: a list that the host holds in a storage of that kind (the
  *  option `storage` of `compile()`), set after the passes; it is read only
  *  by `elem` and `at` and passed to calls (`holdStorage()` of `index.ts`).
@@ -164,6 +184,7 @@ export function opaqueLane(t: FieldType, marked: boolean): boolean {
  *  (none for a `Tuple` or a `List` literal of mixed lanes). A field of the
  *  lane `nothing` holds `Nothing`. */
 export type IRType = {
+  readonly variant?: Variant;
   readonly lane: Lane;
   readonly shape: readonly Length[];
   /** A field declared with a union type, or a copy of one (`FieldType`):
@@ -201,6 +222,7 @@ export type IRType = {
    *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). Also of
    *  a point at such a parameter (`tuple<real, integer>` of `(t, 1)`;
    *  CE-1968). For a sum, the static type of its producer or argument.
+   *  For a boxed list it identifies the declared element type.
    *  For the held lane it is required, either the folded reference T
    *  or list<T>. The stack length lives only in shape.
    *  A test can use this evidence even when the type of a local holding
@@ -215,22 +237,37 @@ export type IRType = {
    *  of the head `Dictionary` is a dictionary literal (CE-1771): its
    *  `names` are the keys, and it is read by its keys only. */
   readonly head?: 'Tuple' | 'List' | 'Dictionary';
-  /** A value of the lane `array` (shape `[]`): its cells. */
+  /** The cells of one array (shape `[]`) or each row in a local list
+   *  of arrays (shape `[n]`). */
   readonly array?: ArrayCells;
+  /** An engine object with a fixed layout and mutable fields. */
+  readonly object?: {
+    readonly key: string;
+    readonly names: readonly string[];
+    readonly fields: readonly IRType[];
+    /** Direct object fields, expanded one level at each read. */
+    readonly children?: ReadonlyMap<string, TypeReference>;
+  };
   /** A value of the engine that the code does not hold (lane `nothing`,
-   *  shape `[]`; CE-1911): a function value given to a function of the
-   *  host, the index of its expression in the lowering. Two such values are
-   *  two types, so that a user function that passes one on is lowered once
-   *  per value. Only the argument of a call reads it (`engineArgument()`
-   *  of `lower.ts`). */
+   *  shape `[]`; CE-1911): the index of a function expression in the
+   *  lowering. Each value specializes the receiving function separately,
+   *  also when held in a record field. Only a call can use the value
+   *  (`engineArgument()` and `closedLiteral()` of `lower.ts`). */
   readonly engine?: number;
+  /** A field of the lane `integer` that holds the index (`engine`) of one of
+   *  these functions, in increasing order: the records of a list whose
+   *  functions differ (`withFunctions()` of `lower-records.ts`; CE-3496).
+   *  Only a call reads it, as a branch on the index (`applyCall()` of
+   *  `lower.ts`). */
+  readonly functions?: readonly number[];
   /** A value of the lane `sum` (scalar or flat list; CE-2563, `README.md`, "Sum
    *  values"): the types of which its value is one, known only when the
    *  code runs. Two or more, in the order of `sumOf()`, each an arm that
    *  JavaScript tells apart from the others in constant time (`sumArm()`).
    *  The value is the value of its arm, unchanged. */
   readonly arms?: readonly FieldType[];
-  /** A sum or a held value selected at an index that can be out of range.
+  /** An optional named tuple, or a sum or held value selected at an
+   *  index that can be out of range.
    *  A type test cannot discharge absence. On a list this describes its
    *  elements. */
   readonly mayMiss?: true;
@@ -249,7 +286,8 @@ export type SumKind =
   | `nominal:${string}`;
 
 export function sumArm(t: FieldType): SumKind | undefined {
-  if (t.opaque !== undefined || t.engine !== undefined) return undefined;
+  if (t.opaque !== undefined || t.engine !== undefined || holdsFunction(t))
+    return undefined;
   if (t.fields !== undefined) {
     if (
       !isRecord(t) ||
@@ -274,6 +312,14 @@ export function sumArm(t: FieldType): SumKind | undefined {
       : undefined;
   if (t.lane === 'real' || t.lane === 'integer') return 'number';
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
+}
+
+/** A record, or a list of records, with a field that names a function. */
+export function holdsFunction(t: FieldType): boolean {
+  return (t.fields ?? []).some(
+    (f) =>
+      f.engine !== undefined || f.functions !== undefined || holdsFunction(f)
+  );
 }
 
 /** Every possible value is a present positional tuple or flat list. */
@@ -441,7 +487,15 @@ export type Region = {
 
 export type Instr =
   | { k: 'const'; out: V; value: Literal }
-  | { k: 'op'; out: V; op: string; args: V[] }
+  | {
+      k: 'op';
+      out: V;
+      op: string;
+      args: V[];
+      /** A field proved across every declared constructor of the receiver.
+       *  Inlining may narrow the set of constructors, never widen it. */
+      common?: { receiver: IRType; key: string; cell: IRType; list: boolean };
+    }
   | { k: 'list'; out: V; args: V[] }
   /** A list of number literals, held whole (`PACKED_LIST`): its type is a
    *  list of `values.length` reals or integers. It reads no value, and is
@@ -486,8 +540,7 @@ export type Instr =
 
 export type IRFunction = {
   readonly name: string;
-  /** The name of the user function this function compiles (absent for the
-   *  entry). */
+  /** The user function name, absent for the entry and callback literals. */
   readonly source?: string;
   /** The name of each parameter, for the host (the inputs of the entry). A
    *  `lengthOf` parameter is the length of the input of that name. */
@@ -579,10 +632,11 @@ export type Program = {
  *  the arrays that a value of a name holds (a field of a named tuple),
  *  which the operation `arr.ref` of index `k` reads (`_SYS.arrays.refs`);
  *  `makers`, the constructions `ArrayFrom(xs, type)` that the code asks the
- *  engine for (`_SYS.arrays.make`); `stores`, the program stores to a cell
+ *  engine for (`_SYS.arrays.make`); `stores`, the program writes a machine cell
  *  or exchanges two arrays, so the code advances the store epoch of the
  *  engine and registers one state event before each call of a function of
- *  the host and when `run()` returns or throws; `cellAccess`, the program
+ *  the host and when `run()` returns or throws (boxed integer stores report
+ *  their own state events through `_store()`); `cellAccess`, the program
  *  reads or stores a cell or exchanges two arrays, so the JavaScript code
  *  runs the fetch of a stale array (`markStale()`) that it can reach, at
  *  the points of `arraySync()` of `print-js.ts`. A program that does
@@ -598,8 +652,36 @@ export type ArrayUse = {
   }[];
   readonly refs: readonly Expression[];
   readonly makers: readonly ArrayMaker[];
+  /** Local objects share the same engine and callback restrictions. */
+  readonly objects?: readonly ObjectMaker[];
+  /** Pinned named tuple layouts for dictionary and list fields. */
+  readonly collectionRecords?: readonly IRType[];
+  /** How to restore the declared constructors before a list field store. */
+  readonly variantLists?: readonly VariantListPlan[];
+  /** Engine objects supplied directly as operands. Only the reference
+   *  and its pinned layout are fixed across calls. */
+  readonly objectRefs?: readonly {
+    value: Expression;
+    layout: NonNullable<IRType['object']>;
+  }[];
   readonly stores: boolean;
   readonly cellAccess: boolean;
+};
+
+export type VariantListPlan = {
+  readonly owner: string;
+  readonly constructors: readonly {
+    readonly record: TypeReference;
+    readonly layout: NonNullable<Variant['layout']>;
+    /** Constructor name when tagged, JavaScript representation otherwise. */
+    readonly key: string;
+  }[];
+};
+
+export type ObjectMaker = {
+  readonly name: string;
+  readonly pinned: Expression['type'];
+  readonly layout: NonNullable<IRType['object']>;
 };
 
 /** A construction `ArrayFrom(xs, type)` of the program (`call`): the source
@@ -760,6 +842,25 @@ export function regionsOf(i: Instr): Region[] {
   return i.k === 'region' ? i.regions : [];
 }
 
+/** SSA reads at one instruction for code motion. In addition to its
+ *  operands, keep the lengths its results name and the values its child
+ *  regions yield (even an empty arm can return a capture). The caller
+ *  visits child instructions separately. Only argsOf gives call positions
+ *  or the ordered operands of a recipe. */
+export function motionInputs(p: Program, i: Instr): readonly V[] {
+  const args = argsOf(i);
+  if ('out' in i && p.types[i.out].shape.length === 0) return args;
+  let inputs: V[] | undefined;
+  for (const out of outsOf(i)) {
+    const type = p.types[out];
+    if (type.shape.length)
+      for (const v of lengthValues(type)) (inputs ??= args.slice()).push(v);
+  }
+  for (const r of regionsOf(i))
+    for (const v of r.yields) (inputs ??= args.slice()).push(v);
+  return inputs ?? args;
+}
+
 /** Replace each value that `i` reads directly with `f(value)`. */
 export function mapDirectArgs(i: Instr, f: (v: V) => V): void {
   if (i.k === 'if') i.cond = f(i.cond);
@@ -867,6 +968,11 @@ export function fitsHeldCell(
  *  `head`), so that a list of records and its element are of one record
  *  type (README, "Records"). */
 export function withShape(t: IRType, shape: readonly Length[]): IRType {
+  if (t.lane === 'array') return { lane: 'array', shape, array: t.array };
+  if (t.variant) {
+    const { layout: _, ...variant } = t.variant;
+    return { lane: 'variant', variant, shape };
+  }
   if (t.lane === 'held') {
     const cell = heldCell(t)!;
     return {
@@ -903,6 +1009,7 @@ export function withShape(t: IRType, shape: readonly Length[]): IRType {
     ...(nominal === undefined ? {} : { nominal }),
     ...(names === undefined ? {} : { names }),
     ...(head === undefined ? {} : { head }),
+    ...(t.mayMiss ? { mayMiss: true } : {}),
   };
 }
 
@@ -911,6 +1018,89 @@ export function withShape(t: IRType, shape: readonly Length[]): IRType {
  *  records of one record type (README, "Records"). */
 export function isRecord(t: FieldType): boolean {
   return t.lane === 'record' && t.shape.length === 0;
+}
+
+/** A computed key can select any field. Do not carry a field's constant,
+ *  tuple mark or other evidence through a run-time choice. */
+export function dictionaryLane(
+  t: FieldType
+): 'integer' | 'real' | 'string' | undefined {
+  if (
+    !isRecord(t) ||
+    t.head !== 'Dictionary' ||
+    !t.fields?.length ||
+    t.nominal !== undefined ||
+    t.fields.some(
+      (f) =>
+        f.shape.length ||
+        f.opaque ||
+        f.engine !== undefined ||
+        f.functions !== undefined
+    )
+  )
+    return undefined;
+  if (t.fields.every((f) => f.lane === 'string')) return 'string';
+  if (t.fields.every((f) => f.lane === 'integer')) return 'integer';
+  if (t.fields.every((f) => isSubLane(f.lane, 'real'))) return 'real';
+  return undefined;
+}
+
+/** A dynamic key can select any constructor in the dictionary or miss.
+ *  An empty dictionary has only the miss, with the expected sum type. */
+export function lookupVariant(
+  t: FieldType,
+  empty?: IRType
+): IRType | undefined {
+  if (
+    !isRecord(t) ||
+    t.head !== 'Dictionary' ||
+    t.nominal !== undefined ||
+    t.mayMiss ||
+    !t.fields
+  )
+    return undefined;
+  if (!t.fields.length)
+    return empty?.variant && !empty.shape.length
+      ? { ...empty, mayMiss: true }
+      : undefined;
+  const owner = t.fields[0].variant?.owner;
+  if (
+    !owner ||
+    t.fields.some(
+      (f) =>
+        f.shape.length ||
+        f.opaque ||
+        f.mayMiss ||
+        f.variant?.owner !== owner ||
+        f.variant.args.length ||
+        f.variant.layout?.kind !== 'tagged'
+    )
+  )
+    return undefined;
+  const tags = [...new Set(t.fields.flatMap((f) => f.variant!.tags))].sort();
+  return {
+    lane: 'variant',
+    shape: [],
+    mayMiss: true,
+    variant: { owner, args: [], tags },
+  };
+}
+
+/** Two string keys select a numeric cell. Each row can have its own keys. */
+export function numericTable(t: FieldType): boolean {
+  return (
+    isRecord(t) &&
+    t.head === 'Dictionary' &&
+    t.nominal === undefined &&
+    !t.mayMiss &&
+    !!t.fields?.length &&
+    t.fields.every((f) => {
+      if (f.opaque || f.engine !== undefined || f.functions || f.mayMiss)
+        return false;
+      const lane = dictionaryLane(f);
+      return lane === 'real' || lane === 'integer';
+    })
+  );
 }
 
 /** A value of the lane `a` is read as is where `b` is read. A real read
@@ -962,6 +1152,19 @@ export function isSubType(
   b: FieldType,
   constant?: (v: V) => number | undefined
 ): boolean {
+  if (a.variant || b.variant) {
+    const x = a.variant,
+      y = b.variant;
+    return (
+      !!x &&
+      !!y &&
+      x.owner === y.owner &&
+      (!x.args.length || x.args.join() === y.args.join()) &&
+      x.tags.every((tag) => y.tags.includes(tag)) &&
+      (!a.mayMiss || !!b.mayMiss) &&
+      subShape(a.shape, b.shape, constant)
+    );
+  }
   if (a.lane === 'held' || b.lane === 'held')
     return (
       heldCell(a) !== undefined &&
@@ -1022,10 +1225,13 @@ export function sameFields(
   b: FieldType,
   constants: 'same' | 'sub' | 'loose' | 'join' = 'same'
 ): boolean {
+  if (a.lane === 'object' || b.lane === 'object')
+    return !!a.object && a.object.key === b.object?.key;
   // Two arrays are one type when their cell types are (an array type is
   // invariant in its cell type).
   if (a.lane === 'array' || b.lane === 'array')
     return a.lane === b.lane && sameArrayCells(a.array, b.array);
+  if (a.variant || b.variant) return isSubType(a, b) && isSubType(b, a);
   // A folded field keeps the same alias and presence across every arm
   // or assignment, including two aliases with identical definitions.
   if (a.lane === 'held' || b.lane === 'held')
@@ -1035,6 +1241,7 @@ export function sameFields(
       a.mayMiss === b.mayMiss
     );
   if (a.lane !== 'record' && b.lane !== 'record') return true;
+  if (constants === 'sub' && a.mayMiss && !b.mayMiss) return false;
   const [f, g] = [a.fields ?? [], b.fields ?? []];
   const [m, n] = [a.marks ?? [], b.marks ?? []];
   return (
@@ -1046,6 +1253,8 @@ export function sameFields(
     f.every(
       (x, k) =>
         m[k] === n[k] &&
+        x.engine === g[k].engine &&
+        x.functions?.join() === g[k].functions?.join() &&
         (x.opaque || g[k].opaque
           ? sameOpaque(x, g[k], constants)
           : x.lane === g[k].lane &&
@@ -1246,6 +1455,7 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
     ...rest,
     shape,
     ...(proven === undefined || proven !== b.proven ? {} : { proven }),
+    ...(b.mayMiss ? { mayMiss: true } : {}),
     fields: a.fields?.map((f, k) => commonConstants(f, b.fields![k])),
   } as T;
 }
@@ -1258,6 +1468,24 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
  *  carried length where they differ (`widens()`). */
 export function joinType(a: IRType, b: IRType): IRType | undefined {
   if (!sameShape(a.shape, b.shape)) return undefined;
+  if (a.variant || b.variant) {
+    const x = a.variant,
+      y = b.variant;
+    if (
+      !x ||
+      !y ||
+      x.owner !== y.owner ||
+      (x.args.length && y.args.length && x.args.join() !== y.args.join())
+    )
+      return undefined;
+    const tags = [...new Set([...x.tags, ...y.tags])].sort();
+    return {
+      lane: 'variant',
+      shape: a.shape,
+      variant: { owner: x.owner, args: x.args.length ? x.args : y.args, tags },
+      ...(a.mayMiss || b.mayMiss ? { mayMiss: true } : {}),
+    };
+  }
   if (a.lane === 'held' || b.lane === 'held')
     return isSubType(a, b) ? b : isSubType(b, a) ? a : undefined;
   // A sum and a value of one of its arms, or two sums of which one holds
@@ -1276,7 +1504,12 @@ export function joinType(a: IRType, b: IRType): IRType | undefined {
     const { proven: _, ...rest } = t;
     return rest;
   }
-  if (a.lane === 'array' || b.lane === 'array')
+  if (
+    a.lane === 'object' ||
+    b.lane === 'object' ||
+    a.lane === 'array' ||
+    b.lane === 'array'
+  )
     return sameFields(a, b) ? a : undefined;
   if (a.lane === 'record' || b.lane === 'record')
     return sameFields(a, b, 'join') ? commonConstants(a, b) : undefined;
@@ -1344,16 +1577,25 @@ export function typeToString(
    *  (`tuple<real, real>`) or -1, and a run-time length without its value. */
   axis: number | false = false
 ): string {
+  if (t.variant) {
+    const { owner, args, tags } = t.variant;
+    const name = owner + (args.length ? '<' + args.join() + '>' : '');
+    const key = axis === false ? name + ':' + tags.join('|') : name;
+    return t.shape.length === 0 ? key : 'list<' + key + '>';
+  }
   if (t.lane === 'held') {
     const name = heldCell(t)?.name ?? 'held';
     return t.shape.length === 0 ? name : `list<${name}>`;
   }
+  if (t.object) return `object<${t.object.key}>`;
   // An opaque field that can hold values of several types (`FieldType`).
   if (t.opaque === 'mixed') return 'mixed';
   // A string field of a known value (CE-1652, step 4c).
   if (t.constant !== undefined) return JSON.stringify(t.constant);
   if (t.array !== undefined) return `array<${t.array.cell}>`;
   if (t.engine !== undefined) return `function value ${t.engine}`;
+  if (t.functions !== undefined)
+    return `function values ${t.functions.join(', ')}`;
   if (t.lane === 'sum') {
     const arms = (t.arms ?? []).map((a) => typeToString(a, axis)).join(' | ');
     return t.shape.length === 0 ? arms : `list<${arms}>`;
@@ -1768,4 +2010,241 @@ export function useIndex(p: Program): UseIndex {
   };
   for (const f of p.functions) walk(f.body);
   return { uses, def };
+}
+
+/**
+ * Maker indices whose zero-filled real arrays never leave cell operations.
+ * Count direct receivers against all uses, including yields, loop arguments
+ * and calls. After inlining, every copy of a site must pass the same test.
+ */
+export function privateZeroFills(p: Program): ReadonlySet<number> {
+  const { uses, def } = useIndex(p);
+  const receivers = new Map<V, number>();
+  for (const i of def.values()) {
+    if (i.k !== 'op') continue;
+    if (i.op !== 'arr.len' && i.op !== 'arr.get' && i.op !== 'arr.set')
+      continue;
+    const a = i.args[0];
+    receivers.set(a, (receivers.get(a) ?? 0) + 1);
+  }
+
+  const sites = new Set<number>();
+  const excluded = new Set<number>();
+  for (const i of def.values()) {
+    if (i.k !== 'op' || i.op !== 'arr.from.fill') continue;
+    const fill = def.get(i.args[0]);
+    const site = def.get(i.args[2]);
+    if (site?.k !== 'const' || typeof site.value.value !== 'number')
+      return new Set();
+    const k = site.value.value;
+    if (
+      p.types[i.out].array?.cell === 'real' &&
+      fill?.k === 'const' &&
+      Object.is(fill.value.value, 0) &&
+      receivers.get(i.out) === uses.get(i.out)
+    )
+      sites.add(k);
+    else excluded.add(k);
+  }
+  for (const k of excluded) sites.delete(k);
+  return sites;
+}
+
+/** A private array filled from one end, reading the previous cell before
+ *  storing the next. The stored values can supply that read on a target
+ *  with private, unrounded real cells. Keep the original read in the IR:
+ *  a host hook can require visible storage at run time. */
+export function cellRecurrences(
+  loop: Instr & { k: 'loop' },
+  region: Region,
+  { def }: UseIndex,
+  sites: ReadonlySet<number>
+): { array: V; read: V; seed: V; store: V }[] {
+  if (
+    !sites.size ||
+    loop.parallel ||
+    loop.window ||
+    loop.init.length ||
+    !loop.passes ||
+    loop.body.body.some((x) => regionsOf(x).length)
+  )
+    return [];
+  const literal = (v: V) => {
+    const x = def.get(v);
+    return x?.k === 'const' ? x.value.value : undefined;
+  };
+  const args = (v: V, op: string) => {
+    const x = def.get(v);
+    return x?.k === 'op' && x.op === op ? x.args : undefined;
+  };
+  // For a private allocation n is a positive machine count. Traversing
+  // 2..n or (n-1)..1 by unit steps visits only valid one-based cells.
+  const hi = args(loop.hi, 'sub.int');
+  if (literal(loop.lo) !== 0 || !hi || literal(hi[1]) !== 1) return [];
+  const range = args(hi[0], 'rangecount');
+  if (!range) return [];
+  const [start, end, step] = range;
+  const forward = literal(step) === 1;
+  let n = end;
+  if (forward) {
+    if (literal(start) !== 2) return [];
+  } else {
+    const last = args(start, 'add.int');
+    if (
+      literal(step) !== -1 ||
+      literal(end) !== 1 ||
+      !last ||
+      literal(last[1]) !== -1
+    )
+      return [];
+    n = last[0];
+  }
+  // A direct write before the loop seeds the first read. Stop at a
+  // nested region that could write again. Private receivers never escape.
+  const seeds = new Map<V, Instr>();
+  for (let j = region.body.indexOf(loop) - 1; j >= 0; j--) {
+    const x = region.body[j];
+    if (regionsOf(x).length) break;
+    if (x.k === 'op' && x.op === 'arr.set' && !seeds.has(x.args[0]))
+      seeds.set(x.args[0], x);
+  }
+  const k = loop.body.params[0];
+  const stores = new Map<V, Instr | null>();
+  const result = [];
+  for (const x of loop.body.body) {
+    if (x.k !== 'op' || x.op !== 'arr.set') continue;
+    const a = x.args[0];
+    stores.set(a, stores.has(a) ? null : x);
+  }
+  for (const x of loop.body.body) {
+    if (x.k !== 'op') continue;
+    const a = x.args[0];
+    if (x.op === 'arr.set') stores.delete(a);
+    if (x.op !== 'arr.get') continue;
+    const store = stores.get(a);
+    if (store?.k !== 'op') continue;
+    const fill = args(a, 'arr.from.fill');
+    if (!fill || fill[1] !== n) continue;
+    const site = literal(fill[2]);
+    if (typeof site !== 'number' || !sites.has(site)) continue;
+    const at = args(store.args[1], 'add.int');
+    const prev = args(x.args[1], 'add.int');
+    if (
+      !at ||
+      at[0] !== start ||
+      !prev ||
+      prev[0] !== store.args[1] ||
+      literal(prev[1]) !== (forward ? -1 : 1)
+    )
+      continue;
+    if (forward) {
+      if (at[1] !== k) continue;
+    } else {
+      const offset = args(at[1], 'mul.int');
+      if (!offset || offset[0] !== k || literal(offset[1]) !== -1) continue;
+    }
+    const seed = seeds.get(a);
+    if (seed?.k !== 'op') continue;
+    if (forward ? literal(seed.args[1]) === 1 : seed.args[1] === n)
+      result.push({ array: a, read: x.out, seed: seed.out, store: store.out });
+  }
+  return result;
+}
+
+/** A final ListFrom can return the storage of a complete private scan.
+ *  The five receiver uses are the seed, the preceding read, the store,
+ *  the count and the copy read. Together they rule out observing a hole
+ *  or overwriting a cell after the scan. */
+export function scanOutput(
+  f: IRFunction,
+  index: UseIndex,
+  sites: ReadonlySet<number>
+): { array: V; copy: Instr } | undefined {
+  const r = f.body;
+  const copy = r.body.at(-1);
+  if (
+    f.tuple ||
+    copy?.k !== 'region' ||
+    copy.op !== 'build' ||
+    r.yields.length !== 1 ||
+    r.yields[0] !== copy.outs[0]
+  )
+    return undefined;
+  const { def, uses } = index;
+  const count = def.get(copy.args[0]);
+  if (count?.k !== 'op' || count.op !== 'arr.len') return undefined;
+  const array = count.args[0];
+  if (uses.get(array) !== 5) return undefined;
+  const inner = copy.regions[0];
+  const [at, read] = inner.body;
+  if (
+    inner.body.length !== 2 ||
+    at.k !== 'op' ||
+    at.op !== 'add.int' ||
+    at.args[0] !== inner.params[0] ||
+    read.k !== 'op' ||
+    read.op !== 'arr.get' ||
+    read.args[0] !== array ||
+    read.args[1] !== at.out ||
+    inner.yields[0] !== read.out
+  )
+    return undefined;
+  const one = def.get(at.args[1]);
+  if (one?.k !== 'const' || one.value.value !== 1) return undefined;
+  for (const i of r.body) {
+    if (i.k !== 'loop') continue;
+    for (const scan of cellRecurrences(i, r, index, sites)) {
+      // Both writes may convert to a machine number at the assignment.
+      // No expression may depend on the unconverted assignment result.
+      if (scan.array === array && !uses.get(scan.seed) && !uses.get(scan.store))
+        return { array, copy };
+    }
+  }
+  return undefined;
+}
+
+/** Private buffers of a function called directly in a serial loop.
+ *  Each top-level fill runs at most once per call. Its scan must finish
+ *  before any read other than the preceding cell in that scan. */
+export function scanScratch(
+  p: Program,
+  index: UseIndex,
+  sites: ReadonlySet<number>
+): Map<string, V[]> {
+  const repeated = new Set<string>();
+  for (const f of p.functions)
+    for (const i of f.body.body)
+      if (i.k === 'loop' && !i.parallel && !i.window)
+        for (const call of i.body.body)
+          if (call.k === 'call') repeated.add(call.fn);
+
+  const slots = new Map<string, V[]>();
+  for (const f of p.functions) {
+    if (!f.source || !repeated.has(f.name)) continue;
+    const output = scanOutput(f, index, sites)?.array;
+    const fills = new Set<V>();
+    // Count all reads through the end of the scan, including reads
+    // in nested regions. Later reads see only this call's stores.
+    const soleRead = new Map<V, V | null>();
+    const buffers: V[] = [];
+    const reads = (i: Instr) => {
+      if (i.k === 'op' && i.op === 'arr.get')
+        soleRead.set(i.args[0], soleRead.has(i.args[0]) ? null : i.out);
+      for (const r of regionsOf(i)) r.body.forEach(reads);
+    };
+    for (const i of f.body.body) {
+      if (i.k === 'op' && i.op === 'arr.from.fill') fills.add(i.out);
+      reads(i);
+      if (i.k !== 'loop') continue;
+      for (const { array, read } of cellRecurrences(i, f.body, index, sites))
+        if (
+          fills.has(array) &&
+          array !== output &&
+          soleRead.get(array) === read
+        )
+          buffers.push(array);
+    }
+    if (buffers.length) slots.set(f.name, buffers);
+  }
+  return slots;
 }

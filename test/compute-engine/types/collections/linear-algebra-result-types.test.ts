@@ -30,6 +30,8 @@ const L = (...xs: unknown[]): unknown[] => ['List', ...xs];
 const A = L(L(1, 2), L(3, 4));
 /** Integer 2×2, singular. */
 const S = L(L(1, 2), L(2, 4));
+/** Singular 2×2 with a radical cell: `Inverse` stays unevaluated. */
+const SRad = L(L(1, ['Sqrt', 2]), L(['Sqrt', 2], 2));
 /** Integer 2×3. */
 const R = L(L(1, 2, 3), L(4, 5, 6));
 /** Integer 3×2. */
@@ -119,7 +121,7 @@ describe('Shape', () => {
     sound(ce, ['Shape', 'm'], 'tuple<integer, integer>');
   });
   test('an unevaluated matrix-valued application', () => {
-    sound(ce, ['Shape', ['Inverse', S]], 'tuple<integer, integer>');
+    sound(ce, ['Shape', ['Inverse', SRad]], 'tuple<integer, integer>');
   });
   test('a scalar, a ragged list and a tensor of unknown rank decline', () => {
     expect(sound(ce, ['Shape', 5], 'tuple').toString()).toBe('()');
@@ -134,7 +136,11 @@ describe('PseudoInverse', () => {
     // `1 / 1.5e-320` overflows to `+∞`, which `real` does not admit.
     const v = sound(ce, ['PseudoInverse', L(L(1.5e-320))], 'matrix<1x1>');
     expect(v.evaluate().toString()).toBe('[[+oo]]');
-    sound(ce, ['LinearSolve', L(L(1.5e-320, 0), L(0, 1.5)), L(1, 1)], 'vector<2>');
+    sound(
+      ce,
+      ['LinearSolve', L(L(1.5e-320, 0), L(0, 1.5)), L(1, 1)],
+      'vector<2>'
+    );
   });
   test('an m×n matrix gives an n×m matrix', () => {
     sound(ce, ['PseudoInverse', T], 'matrix<real^(2x3)>');
@@ -182,9 +188,16 @@ describe('LinearSolve', () => {
       'matrix<real^(2x1)>'
     );
   });
-  test('a singular matrix stays unevaluated', () => {
+  test('a singular matrix gives an error, and the type its successes', () => {
+    const e = ce.box(['LinearSolve', S, L(3, 5)] as any);
+    expect(e.type.toString()).toBe('vector<real^2>');
+    expect(e.evaluate().toString()).toBe(
+      'Error("singular-matrix", "[[1,2],[2,4]]")'
+    );
+  });
+  test('a singular matrix with a radical cell stays unevaluated', () => {
     expect(
-      sound(ce, ['LinearSolve', S, L(3, 5)], 'vector<real^2>').operator
+      sound(ce, ['LinearSolve', SRad, L(3, 5)], 'vector<2>').operator
     ).toBe('LinearSolve');
   });
   test('complex cells give number cells', () => {
@@ -194,8 +207,8 @@ describe('LinearSolve', () => {
     sound(ce, ['LinearSolve', 'm', L(1, 2, 3)], 'vector<real^3>');
   });
   test('a non-square matrix or a length mismatch declines', () => {
-    declines(ce, ['LinearSolve', R, L(3, 5)], 'value');
-    declines(ce, ['LinearSolve', A, L(1, 2, 3)], 'value');
+    declines(ce, ['LinearSolve', R, L(3, 5)], 'matrix | vector');
+    declines(ce, ['LinearSolve', A, L(1, 2, 3)], 'matrix | vector');
   });
 });
 
@@ -329,9 +342,17 @@ describe('HadamardProduct', () => {
     // before the two were aligned, which gave `undefined` cells, and reading
     // the type of the value threw a `TypeError` (`elementwise()`,
     // `tensor/tensors.ts`).
-    const v = sound(ce, ['HadamardProduct', L(L(0.5, 1), L(1, 3)), A], 'matrix<real^(2x2)>');
+    const v = sound(
+      ce,
+      ['HadamardProduct', L(L(0.5, 1), L(1, 3)), A],
+      'matrix<real^(2x2)>'
+    );
     expect(v.evaluate().toString()).toBe('[[0.5,2],[3,12]]');
-    const w = sound(ce, ['HadamardProduct', A, L(L(0.5, 1), L(1, 3))], 'matrix<real^(2x2)>');
+    const w = sound(
+      ce,
+      ['HadamardProduct', A, L(L(0.5, 1), L(1, 3))],
+      'matrix<real^(2x2)>'
+    );
     expect(w.evaluate().toString()).toBe('[[0.5,2],[3,12]]');
   });
 });
@@ -664,9 +685,28 @@ describe('SVD', () => {
     // CE-1385: the names had no type when the product was boxed, so the
     // factors were sorted like numbers and `U * S` was `S * U`
     for (const [source, expected] of [
-      ['[[1, 2], [3, 4]]', [[1, 2], [3, 4]]],
-      ['[[1, 2, 3], [4, 5, 6]]', [[1, 2, 3], [4, 5, 6]]],
-      ['[[1, 2], [3, 4], [5, 6]]', [[1, 2], [3, 4], [5, 6]]],
+      [
+        '[[1, 2], [3, 4]]',
+        [
+          [1, 2],
+          [3, 4],
+        ],
+      ],
+      [
+        '[[1, 2, 3], [4, 5, 6]]',
+        [
+          [1, 2, 3],
+          [4, 5, 6],
+        ],
+      ],
+      [
+        '[[1, 2], [3, 4], [5, 6]]',
+        [
+          [1, 2],
+          [3, 4],
+          [5, 6],
+        ],
+      ],
     ] as const) {
       const result = executeEpsil(
         new ComputeEngine(),

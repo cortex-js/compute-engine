@@ -458,10 +458,13 @@ describe('EPSIL LEXER — extended strings', () => {
 
   test('an unterminated extended string carries a diagnostic', () => {
     expect(single('#"hello world"').diagnostics).toEqual([
-      ['string-literal-closing-delimiter-expected', '#"'],
+      ['string-literal-closing-delimiter-expected', '"#'],
     ]);
     expect(single('##"hello world"#').diagnostics).toEqual([
-      ['string-literal-closing-delimiter-expected', '##"'],
+      ['string-literal-closing-delimiter-expected', '"##'],
+    ]);
+    expect(single('##"""\nhello\n"""#').diagnostics).toEqual([
+      ['string-literal-closing-delimiter-expected', '"""##'],
     ]);
   });
 });

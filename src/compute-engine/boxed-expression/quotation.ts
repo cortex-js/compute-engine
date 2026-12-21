@@ -1,0 +1,1087 @@
+import type { Expression, FunctionInterface } from '../global-types.js';
+import {
+  isLibraryOperator,
+  shadowsLibraryNameInOperand,
+} from '../library-shadowing.js';
+import { declaredBinders, flatLimitsSpan } from './binding-sites.js';
+import { isOperatorDef } from './definition-guards.js';
+import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import {
+  isForcedOperand,
+  isVariableRequest,
+  pendingFormula,
+  quotationOperator,
+} from './operand-evaluation.js';
+
+// A host-supplied quotation is data, even when its contents resemble source.
+const constructed = new WeakSet<Expression>();
+
+export function markConstructedQuotation(value: Expression): Expression {
+  constructed.add(value);
+  return value;
+}
+
+export function isConstructedQuotation(value: Expression): boolean {
+  return value.operator === 'Hold' && constructed.has(value);
+}
+
+/** A stored rule keeps the prepared pattern even if it still contains
+ * literal escape syntax from a splice. Its other operands remain live. */
+export function markConstructedRule(rule: Expression): Expression {
+  constructed.add(rule);
+  return rule;
+}
+
+export function isConstructedRule(rule: Expression): boolean {
+  return rule.operator === 'Rule' && constructed.has(rule);
+}
+
+export function preserveConstruction(
+  source: Expression,
+  copy: Expression
+): void {
+  if (source.operator === copy.operator && constructed.has(source))
+    constructed.add(copy);
+}
+
+/** Positions owned by an inner quotation. Control flow alone (If, Loop)
+ * does not introduce a quotation. Indices exclude a qualified callee. */
+export function isQuotedOperand(head: string, index: number): boolean {
+  switch (head) {
+    case 'Hold':
+    case 'IsSame':
+    case 'D':
+    case 'JacobianMatrix':
+    case 'Solve':
+    case 'NSolve':
+      return true;
+    case 'Series':
+      return index < 2;
+    case 'CanonicalForm':
+    case 'ReplaceAll':
+    case 'Rule':
+    case 'Integrate':
+    case 'Limit':
+      return index === 0;
+    default:
+      return false;
+  }
+}
+
+type Call = Expression & FunctionInterface;
+export type FormulaHead =
+  | 'D'
+  | 'Integrate'
+  | 'Limit'
+  | 'Series'
+  | 'JacobianMatrix'
+  | 'Solve'
+  | 'NSolve';
+
+export function isFormulaHead(head: string): head is FormulaHead {
+  return (
+    head === 'D' ||
+    head === 'Integrate' ||
+    head === 'Limit' ||
+    head === 'Series' ||
+    head === 'JacobianMatrix' ||
+    isSolverHead(head)
+  );
+}
+
+export function isSolverHead(head: string): head is 'Solve' | 'NSolve' {
+  return head === 'Solve' || head === 'NSolve';
+}
+
+/** Literal lists keep their written order. Sets and tuples are also
+ * accepted by the equation solvers. */
+export function variableItems(
+  head: string,
+  spec: Expression
+): readonly Expression[] {
+  return isFunction(spec, 'List') ||
+    (isSolverHead(head) &&
+      (isFunction(spec, 'Set') || isFunction(spec, 'Tuple')))
+    ? spec.ops
+    : [spec];
+}
+
+export function solverDomain(item: Expression): Call | undefined {
+  return isFunction(item, 'Element') && (item.nops === 2 || item.nops === 3)
+    ? item
+    : undefined;
+}
+
+type Visit = (i: number) => boolean | 'bounds';
+
+/** A formula's name request belongs to its binder. An enclosing quotation
+ * still visits the ordinary values of its bounds or derivative order. */
+export function formulaPositions(
+  head: string,
+  ops: readonly Expression[]
+): Visit {
+  const specs = new Set(formulaSpecs(head, ops));
+  return (i) => {
+    if (i <= 0) return false;
+    if (!specs.has(i)) return true;
+    const spec = ops[i];
+    if (!isFormulaClause(head, spec)) return false;
+    return isForcedOperand(spec.op1) ? 'bounds' : true;
+  };
+}
+
+function libraryPositions(call: Call, head: string, offset: number): Visit {
+  if (!isFormulaHead(head))
+    return (i) => i >= offset && !isQuotedOperand(head, i - offset);
+  const visit = formulaPositions(
+    head,
+    offset ? call.ops.slice(offset) : call.ops
+  );
+  return offset ? (i) => visit(i - offset) : visit;
+}
+
+/** An unresolved callee might own its arguments. Never execute it to find out. */
+function childPositions(call: Call): Visit | undefined {
+  if (call.operator === 'Apply') {
+    const callee = call.op1;
+    if (
+      isFunction(callee, 'Module') &&
+      callee.nops === 1 &&
+      isSymbol(callee.op1)
+    ) {
+      return libraryPositions(call, callee.op1.symbol, 1);
+    }
+    if (isFunction(callee, 'Function')) return (i) => i !== 0;
+    if (!isSymbol(callee)) return undefined;
+    const name = callee.symbol;
+    if (!call.engine.lookupDefinition(name)) return undefined;
+    return libraryPositions(call, name, 1);
+  }
+  const head = call.operator;
+  if (isLibraryOperator(call)) return libraryPositions(call, head, 0);
+  const def = call.engine.lookupDefinition(head);
+  if (def && ('operator' in def || def.value.type.matches('function')))
+    return () => true;
+  return undefined;
+}
+
+type Frame = {
+  call: Call;
+  visit?: Visit;
+  active: boolean;
+  next: number;
+  requests: number;
+  changed?: Expression[];
+};
+
+/** Walk original occurrences in order. Sending no value scans for effects.
+ * Only copy the path to an insertion. A yielded subtree is never revisited.
+ * An explicit stack also handles very deep held syntax. */
+export function* quotationRequests(
+  body: Expression,
+  mode: 'construct' | 'scan' | 'store' = 'construct',
+  rewrite?: (request: Call) => Expression
+): Generator<Call, Expression, Expression | undefined> {
+  const stack: Frame[] = [];
+  // Shared syntax can represent exponentially many paths. During execution
+  // skip only subtrees proved inert. Each occurrence of an active escape
+  // still runs, even when two occurrences are the same boxed object.
+  const seen = new Set<Expression>();
+  // MathJSON boxing binds symbol leaves for host inspection. When storing
+  // Hold, detach written names, including those inside an inner quotation.
+  // Keep the original bindings in active requests and inserted values.
+  const storing = mode === 'store';
+  const copies =
+    rewrite || storing ? new Map<Expression, Expression>() : undefined;
+  const inert = storing ? new Map<Expression, Expression>() : undefined;
+  let requests = 0;
+  let node = body;
+  let active = true;
+  for (;;) {
+    const copy = (active ? copies : inert)?.get(node);
+    if (copy) node = copy;
+    else if (
+      storing &&
+      isSymbol(node) &&
+      node.isCanonical &&
+      !stack.at(-1)?.call.isCanonical
+    )
+      node = node.engine.expr(node.symbol, { form: 'raw' });
+    else if (
+      isFunction(node) &&
+      !constructed.has(node) &&
+      (!active || !seen.has(node))
+    ) {
+      if (mode === 'scan') seen.add(node);
+      const op = active ? quotationOperator(node) : undefined;
+      if (op === 'Evaluate' || op === 'ReleaseHold') {
+        requests++;
+        if (rewrite) node = rewrite(node);
+        else {
+          const value = yield node;
+          if (value !== undefined)
+            node =
+              op === 'ReleaseHold' &&
+              isFunction(value, 'Hold') &&
+              isLibraryOperator(value)
+                ? value.op1
+                : value;
+        }
+      } else if (node.nops > 0) {
+        const visit =
+          active && op !== 'Hold' ? childPositions(node) : undefined;
+        if (visit || (storing && !node.isCanonical))
+          stack.push({ call: node, visit, active, next: 0, requests });
+      }
+    }
+    for (;;) {
+      const frame = stack.at(-1);
+      if (!frame) return node;
+      const { call } = frame;
+      const previous = frame.next - 1;
+      if (previous >= 0 && node !== call.ops[previous])
+        (frame.changed ??= [...call.ops])[previous] = node;
+      if (!storing || call.isCanonical)
+        while (frame.next < call.nops && !frame.visit?.(frame.next))
+          frame.next++;
+      if (frame.next < call.nops) {
+        const position = frame.visit?.(frame.next);
+        node = call.ops[frame.next++];
+        if (position === 'bounds' && isFunction(node)) {
+          // This same tuple may also occur as ordinary syntax. A clause
+          // has a different first slot, so keep it out of the node cache.
+          stack.push({
+            call: node,
+            visit: bounds,
+            active: true,
+            next: 0,
+            requests,
+          });
+          continue;
+        }
+        active = position === true;
+        break;
+      }
+      stack.pop();
+      active = frame.active;
+      const reusable =
+        frame.visit !== bounds && (frame.requests === requests || rewrite);
+      if (active && reusable) seen.add(call);
+      node = frame.changed
+        ? call.engine.function(call.operator, frame.changed, { form: 'raw' })
+        : call;
+      if (reusable) (active ? copies : inert)?.set(call, node);
+    }
+  }
+}
+
+const bounds: Visit = (i) => i > 0;
+
+export function hasQuotationRequests(body: Expression): boolean {
+  return !quotationRequests(body, 'scan').next().done;
+}
+
+export function quotationArgument(request: Call): Expression {
+  const offset = request.operator === 'Apply' ? 1 : 0;
+  if (request.nops !== offset + 1)
+    return request.engine.error(
+      request.nops <= offset ? 'missing' : 'unexpected-argument'
+    );
+  return request.ops[offset];
+}
+
+/** True for a prepared formula whose variable is written and bound by the
+ * scope of the node, as in `D(f, x)`. The other names of the formula are
+ * ordinary free names, and a parameter or a local of a call has no meaning
+ * once the call has ended. With no variable written, `D(y*t)` keeps both
+ * names, since replacing one would choose the other. The unknowns of a
+ * solver and the variables of a Jacobian have no scope, so a rewrite of the
+ * formula could replace or capture them: `closeFormula()`
+ * (`function-utils.ts`) rewrites these formulas, and the pending ones. */
+function bindsWrittenVariable(expr: Expression, head: FormulaHead): boolean {
+  return (
+    isFunction(expr) &&
+    expr.nops > 1 &&
+    head !== 'JacobianMatrix' &&
+    !isSolverHead(head)
+  );
+}
+
+/** The operands that write the unknowns of a `Solve` or an `NSolve`, or the
+ * variables of a `JacobianMatrix`, read from the syntax, so that the call can
+ * be raw. An empty list for every other node. */
+export function solverVariables(expr: Expression): readonly Expression[] {
+  const head = expr.operator;
+  if (!isFunction(expr) || !(head === 'JacobianMatrix' || isSolverHead(head)))
+    return [];
+  return expr.ops
+    .slice(1)
+    .flatMap((spec) => variableItems(head, spec))
+    .map((item) => (isSolverHead(head) && solverDomain(item)?.op1) || item);
+}
+
+/** The variables of a formula that no scope binds: the unknowns of a `Solve`
+ * or an `NSolve`, the variables of a `JacobianMatrix`, and the written
+ * variable of a pending formula, which gets its scope when its requests have
+ * run. An empty list is for a pending formula that is a function literal,
+ * which binds its own variable.
+ *
+ * `undefined` for every other node, and when the variables are not known: an
+ * `evaluate(...)` supplies one that `nameOf` does not know, or none is
+ * written. The names of the formula then stay, since replacing one could
+ * choose the variable. */
+export function unscopedFormulaVariables(
+  expr: Expression,
+  nameOf: (variable: Expression) => string | undefined = (variable) =>
+    isSymbol(variable) ? variable.symbol : undefined
+): readonly string[] | undefined {
+  const head = expr.operator;
+  if (
+    !isFormulaHead(head) ||
+    !isFunction(expr) ||
+    !expr.isCanonical ||
+    constructed.has(expr) ||
+    !isLibraryOperator(expr)
+  )
+    return undefined;
+  const names: string[] = [];
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (const variable of solverVariables(expr)) {
+      const name = nameOf(variable);
+      if (name === undefined) return undefined;
+      names.push(name);
+    }
+  } else {
+    if (!pendingFormula(expr)) return undefined;
+    for (const i of formulaSpecs(head, expr.ops)) {
+      const spec = expr.ops[i];
+      const name = nameOf(isFormulaClause(head, spec) ? spec.op1 : spec);
+      if (name === undefined) return undefined;
+      names.push(name);
+    }
+    if (names.length === 0 && isFunction(expr.op1, 'Function')) return names;
+  }
+  return names.length === 0 ? undefined : names;
+}
+
+/** A binding rewrite sees the computations that a future constructor will
+ * run, never the names it will quote. Already constructed values retain
+ * their syntax, even if a splice inserted another escape.
+ *
+ * `undefined` means that the caller walks the operand as any other. That is
+ * the answer for the formula of a prepared node (`bindsWrittenVariable()`),
+ * so the caller must rename the variable of the formula when a value that it
+ * inserts holds that name (`atCapturingPoint()`, `function-utils.ts`).
+ *
+ * `rewriteValue` gets, with the condition of a solver domain, the unknowns:
+ * in `Element(x, RealNumbers, x > a)`, the `x` of the condition is the
+ * unknown. */
+export function rewriteQuotedOperand(
+  expr: Expression,
+  index: number,
+  operand: Expression,
+  rewrite: (request: Expression) => Expression,
+  rewriteValue: (
+    value: Expression,
+    unknowns?: readonly string[]
+  ) => Expression = rewrite
+): Expression | undefined {
+  const head = quotationHeadAt(expr, index);
+  if (!head) return undefined;
+  if (constructed.has(expr)) return operand;
+  if (isFormulaHead(head)) {
+    const qualified = expr.operator === 'Apply';
+    // In an already prepared formula a splice can have inserted
+    // literal escape syntax, which does not become a new request.
+    if (!qualified && expr.isCanonical && !pendingFormula(expr))
+      return index === 0 && bindsWrittenVariable(expr, head)
+        ? undefined
+        : operand;
+    if (
+      isSolverHead(head) &&
+      index === (qualified ? 1 : 0) &&
+      isSymbol(operand)
+    )
+      return rewriteValue(operand);
+    if (index > (qualified ? 1 : 0)) {
+      if (head === 'JacobianMatrix' || isSolverHead(head)) {
+        const mapName = (item: Expression) => {
+          if (!isVariableRequest(item) || !isFunction(item)) return item;
+          if (item.operator !== 'Spread') return rewrite(item);
+          const value = rewriteValue(item.op1);
+          return value === item.op1
+            ? item
+            : item.engine.function('Spread', [value], { form: 'raw' });
+        };
+        const map = (item: Expression) => {
+          const domain = isSolverHead(head) && solverDomain(item);
+          if (!domain) return mapName(item);
+          const args = [
+            mapName(domain.op1),
+            rewriteValue(domain.op2),
+            ...domain.ops.slice(2).map((x) =>
+              rewriteValue(
+                x,
+                solverVariables(expr)
+                  .filter((v) => isSymbol(v))
+                  .map((v) => v.symbol)
+              )
+            ),
+          ];
+          return args.every((arg, i) => arg === domain.ops[i])
+            ? item
+            : item.engine.function('Element', args, { form: 'raw' });
+        };
+        const items = variableItems(head, operand);
+        if (items[0] === operand) return map(operand);
+        const args = items.map(map);
+        return args.every((arg, i) => arg === items[i])
+          ? operand
+          : expr.engine.function(operand.operator, args, { form: 'raw' });
+      }
+      const request = formulaNameRequest(head, operand);
+      if (request === operand) return rewrite(operand);
+      if (!isFormulaClause(head, operand)) return operand;
+      const implicit =
+        head === 'Integrate' &&
+        operand.nops === 2 &&
+        !request &&
+        !isSymbol(operand.op1) &&
+        !isFunction(operand.op1, 'Hold');
+      const args = operand.ops.map((arg, i) => {
+        if (implicit || i > 0) return rewriteValue(arg);
+        return request ? rewrite(arg) : arg;
+      });
+      return args.every((arg, i) => arg === operand.ops[i])
+        ? operand
+        : expr.engine.function(operand.operator, args, { form: 'raw' });
+    }
+  }
+  return quotationRequests(operand, 'construct', rewrite).next().value;
+}
+
+/** Once a parameter read has supplied a symbolic value, preparing the
+ * delayed formula must insert it as data. Evaluating it again could read
+ * the point of the derivative instead of the original argument. */
+export function captureFormulaRequest(
+  request: Expression,
+  replacement: Expression
+): Expression {
+  if (
+    request === replacement ||
+    !isFunction(request) ||
+    !isFunction(replacement) ||
+    quotationOperator(request) !== 'Evaluate' ||
+    !isSymbol(quotationArgument(request))
+  )
+    return replacement;
+  const value = quotationArgument(replacement);
+  if (isNumber(value)) return replacement;
+  const ce = request.engine;
+  const hold = markConstructedQuotation(ce._fn('Hold', [value]));
+  return ce.function('ReleaseHold', [hold], { form: 'raw' });
+}
+
+export function isQuotationPosition(expr: Expression, index: number): boolean {
+  return quotationHeadAt(expr, index) !== undefined;
+}
+
+function quotationHeadAt(expr: Expression, index: number): string | undefined {
+  let head = expr.operator;
+  const offset = head === 'Apply' ? 1 : 0;
+  if (offset) {
+    if (index === 0 || !isFunction(expr)) return undefined;
+    const module = expr.op1;
+    if (
+      !isFunction(module, 'Module') ||
+      module.nops !== 1 ||
+      !isSymbol(module.op1)
+    )
+      return undefined;
+    head = module.op1.symbol;
+  }
+  switch (head) {
+    case 'Hold':
+    case 'IsSame':
+    case 'D':
+    case 'JacobianMatrix':
+    case 'Solve':
+    case 'NSolve':
+      break;
+    case 'Rule':
+    case 'ReplaceAll':
+      if (index !== offset) return undefined;
+      break;
+    case 'Limit':
+    case 'Series': {
+      if (index === offset) break;
+      if (index !== offset + 1 || !isFunction(expr)) return undefined;
+      const ops = offset ? expr.ops.slice(offset) : expr.ops;
+      if (formulaSpecs(head, ops).next().done) return undefined;
+      break;
+    }
+    case 'Integrate': {
+      if (index === offset) break;
+      if (!isFunction(expr)) return undefined;
+      // A flat variable is a name. Bounds such as b in (x, 0, b)
+      // are values. For an already bound clause, the binder walk owns
+      // the scopes of its bounds.
+      const spec = expr.ops[index];
+      if (isFormulaClause(head, spec)) {
+        if (!offset && expr.isCanonical && !pendingFormula(expr))
+          return undefined;
+        break;
+      }
+      if (!isSymbol(spec) && !isForcedOperand(spec)) return undefined;
+      const ops = offset ? expr.ops.slice(offset) : expr.ops;
+      if (![...formulaSpecs(head, ops)].includes(index - offset))
+        return undefined;
+      break;
+    }
+    default:
+      return undefined;
+  }
+  return offset === 1 || isLibraryOperator(expr) ? head : undefined;
+}
+
+export {
+  deferFormula,
+  formulaBinder,
+  pendingFormula,
+} from './operand-evaluation.js';
+
+export function isFormulaClause(head: string, spec: Expression): spec is Call {
+  if (!isFunction(spec) || !spec.nops) return false;
+  if (head === 'Limit') return spec.operator === 'To';
+  if (head === 'Series' || head === 'JacobianMatrix' || isSolverHead(head))
+    return false;
+  return head === 'D'
+    ? formulaOrder(spec) !== undefined
+    : ['Limits', 'List', 'Tuple', 'Pair', 'Triple'].includes(spec.operator);
+}
+
+export function formulaNameRequest(
+  head: string,
+  spec: Expression
+): Expression | undefined {
+  if (isForcedOperand(spec)) return spec;
+  return isFormulaClause(head, spec) && isForcedOperand(spec.op1)
+    ? spec.op1
+    : undefined;
+}
+
+/** A higher derivative uses a value for the order, in the caller's scope. */
+export function formulaOrder(spec: Expression): Expression | undefined {
+  return isFunction(spec) &&
+    (spec.operator === 'List' || spec.operator === 'Set') &&
+    spec.nops === 2
+    ? spec.op2
+    : undefined;
+}
+
+/** Skip the bounds of flat limits. Even an explicit Evaluate in a bound
+ * supplies a value, never the name of another integration variable. */
+export function* formulaSpecs(head: string, ops: readonly Expression[]) {
+  if (head === 'Series') {
+    if (ops.length > 1) yield 1;
+    return;
+  }
+  if (head === 'Limit') {
+    const [body, spec] = ops;
+    if (isFunction(spec, 'To')) yield 1;
+    else if (
+      ops.length >= 3 &&
+      !isFunction(body, 'Function') &&
+      (isSymbol(spec) || isForcedOperand(spec))
+    ) {
+      // A named function already determines its variable. Its point
+      // and direction are values, including a computed point.
+      const def = isSymbol(body) && body.engine.lookupDefinition(body.symbol);
+      if (def && ('operator' in def || def.value.type.matches('function')))
+        return;
+      const point = isSymbol(spec) && spec.engine.lookupDefinition(spec.symbol);
+      if (point && 'value' in point && point.value.isConstant) return;
+      yield 1;
+    }
+    return;
+  }
+  for (let i = 1; i < ops.length; i++) {
+    yield i;
+    if (head === 'Integrate' && (isSymbol(ops[i]) || isForcedOperand(ops[i])))
+      i += flatLimitsSpan(ops, i) - 1;
+  }
+}
+
+export function hasFormulaRequests(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
+  if (!ops.length) return false;
+  if (isSolverHead(head) && isSymbol(ops[0])) return true;
+  if (hasQuotationRequests(ops[0])) return true;
+  if (head === 'JacobianMatrix' || isSolverHead(head))
+    return ops
+      .slice(1)
+      .some((spec) =>
+        variableItems(head, spec).some((item) =>
+          isVariableRequest(
+            isSolverHead(head) ? (solverDomain(item)?.op1 ?? item) : item
+          )
+        )
+      );
+  for (const i of formulaSpecs(head, ops)) {
+    const spec = ops[i];
+    if (formulaNameRequest(head, spec)) return true;
+    const order = head === 'D' && formulaOrder(spec);
+    // A signed numeric literal is already known. Keep the canonical
+    // diagnostic for a negative order, including parsed superscripts.
+    if (
+      order &&
+      !isNumber(order) &&
+      !(isFunction(order, 'Negate') && isNumber(order.op1))
+    )
+      return true;
+  }
+  return false;
+}
+
+/** The lazy library operators that bind no name: `requestComputedNames()`
+ * goes into their operands. */
+const BINDS_NO_NAME: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'List',
+  'Set',
+  'Matrix',
+  'Delimiter',
+  'InvisibleOperator',
+  'Sequence',
+  'If',
+  'Which',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'And',
+  'Or',
+  'Not',
+]);
+
+/**
+ * Whether `x` is a `Symbol` call that computes its name, also when it is
+ * qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`). A call whose
+ * name is written out with strings and integers is the symbol itself (the
+ * canonical form of `Symbol`), and is not one.
+ */
+export function isComputedNameCall(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  const qualified =
+    x.operator === 'Apply' &&
+    isFunction(x.op1, 'Module') &&
+    x.op1.nops === 1 &&
+    isSymbol(x.op1.op1) &&
+    x.op1.op1.symbol === 'Symbol';
+  if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
+    return false;
+  const parts = qualified ? x.ops.slice(1) : x.ops;
+  return (
+    parts.length > 0 &&
+    !parts.every(
+      (op) => isString(op) || (isNumber(op) && op.isInteger === true)
+    )
+  );
+}
+
+/** The most terms that `expandedFiniteSum()` writes out for the sums of one
+ * formula. */
+const MAX_EXPANDED_TERMS = 1000;
+
+/** The value of `x` when it is an integer literal, written as a number or as
+ * the negation of a number. */
+function integerLiteral(x: Expression): number | undefined {
+  if (isFunction(x, 'Negate') && x.nops === 1 && isLibraryOperator(x)) {
+    const value = integerLiteral(x.op1);
+    return value === undefined ? undefined : -value;
+  }
+  if (!isNumber(x) || x.isInteger !== true) return undefined;
+  const value = x.re;
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** The index and its values for the raw spec `spec` of a `Sum` or a
+ * `Product` with integer literal bounds, written `Element(k, Range(a, b))`
+ * (step 1), `Limits(k, a, b)`, `Tuple(k, a, b)` or `Triple(k, a, b)`.
+ * `undefined` for another spec, for a spec whose operators are not those of
+ * the library, and for an empty range. */
+function literalIndex(
+  spec: Expression
+): { name: string; from: number; to: number } | undefined {
+  if (!isFunction(spec) || !isLibraryOperator(spec)) return undefined;
+  let name: Expression | undefined;
+  let bounds: readonly Expression[] = [];
+  if (spec.operator === 'Element' && spec.nops === 2) {
+    const range = spec.op2;
+    if (
+      !isFunction(range, 'Range') ||
+      !isLibraryOperator(range) ||
+      range.nops < 2 ||
+      range.nops > 3
+    )
+      return undefined;
+    if (range.nops === 3 && integerLiteral(range.ops[2]) !== 1)
+      return undefined;
+    name = spec.op1;
+    bounds = range.ops.slice(0, 2);
+  } else if (
+    ['Limits', 'Tuple', 'Triple'].includes(spec.operator) &&
+    spec.nops === 3
+  ) {
+    name = spec.op1;
+    bounds = spec.ops.slice(1);
+  }
+  if (name === undefined || !isSymbol(name)) return undefined;
+  const from = integerLiteral(bounds[0]);
+  const to = integerLiteral(bounds[1]);
+  if (from === undefined || to === undefined || from > to) return undefined;
+  return { name: name.symbol, from, to };
+}
+
+/** Whether `x` holds a `Symbol` call that computes its name and reads one
+ * of `names`, or any such call when `names` is `undefined`. */
+function holdsNameCall(
+  x: Expression,
+  names: ReadonlySet<string> | undefined
+): boolean {
+  const pending = [x];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (isComputedNameCall(node)) {
+      if (names === undefined) return true;
+      const parts = [node];
+      for (let part = parts.pop(); part; part = parts.pop()) {
+        if (isSymbol(part) && names.has(part.symbol)) return true;
+        if (isFunction(part)) parts.push(...part.ops);
+      }
+    }
+    if (isFunction(node)) pending.push(...node.ops);
+  }
+  return false;
+}
+
+/** The raw expression `x` with each symbol of `values` replaced by its
+ * integer, or `undefined` when `x` holds a node that could bind one of
+ * these names or hold it as data: a binder of the name, a scoped or a lazy
+ * operator that is not known to bind no name, a qualified call other than a
+ * `Symbol` call, a quotation, a `Symbol` call whose name starts with one of
+ * these names. */
+function substituteIndices(
+  x: Expression,
+  values: ReadonlyMap<string, number>
+): Expression | undefined {
+  if (isSymbol(x)) {
+    const value = values.get(x.symbol);
+    return value === undefined ? x : x.engine.number(value);
+  }
+  if (!isFunction(x)) return x;
+  // The parts of the name of a qualified `Symbol` call follow its head
+  // `Module(Symbol)`, which holds no index.
+  let start = 0;
+  if (isComputedNameCall(x)) {
+    if (x.operator === 'Apply') start = 1;
+    // The first part of the name, written as a symbol whose value is an
+    // integer, gives its own name (`Symbol(k, "x")` is `kx`), not digits.
+    const first = x.ops[start];
+    if (isSymbol(first) && values.has(first.symbol)) return undefined;
+  } else {
+    if (quotationOperator(x) !== undefined || x.operator === 'Apply')
+      return undefined;
+    const binders = declaredBinders(x);
+    if (binders) {
+      for (const name of binders.visibleFrom.keys())
+        if (values.has(name)) return undefined;
+    } else {
+      const def = x.engine.lookupDefinition(x.operator);
+      if (
+        isOperatorDef(def) &&
+        (def.operator.scoped ||
+          (def.operator.lazy && !BINDS_NO_NAME.has(x.operator)))
+      )
+        return undefined;
+    }
+  }
+  const ops: Expression[] = x.ops.slice(0, start);
+  for (const op of x.ops.slice(start)) {
+    const value = substituteIndices(op, values);
+    if (value === undefined) return undefined;
+    ops.push(value);
+  }
+  return ops.every((op, i) => op === x.ops[i])
+    ? x
+    : x.engine.function(x.operator, ops, { form: 'raw' });
+}
+
+/**
+ * The raw `Sum` or `Product` `x` as the `Add` or the `Multiply` of its
+ * terms, when its bounds are integer literals and its body holds a `Symbol`
+ * call that computes its name and reads an index: `Sum(Symbol("x{k}")^2, k
+ * in 1..3)` is `x1^2 + x2^2 + x3^2`. Each call of a term reads no index, so
+ * it is a request of the caller (`requestComputedNames()`) and the formula
+ * reads its symbol as a variable. A qualified `std::sum`, which the walk of
+ * `requestComputedNames()` does not go into, is written out also for a call
+ * that reads no index. `undefined` for another expression, for more terms
+ * than are left in `budget`, and when a term cannot be written
+ * (`substituteIndices()`). The terms written are taken from `budget`, which
+ * is shared by the sums of one formula: an inner sum is written out once for
+ * each term of the outer one.
+ */
+function expandedFiniteSum(
+  x: Expression,
+  budget: { terms: number }
+): Expression | undefined {
+  if (!isFunction(x)) return undefined;
+  let head: string | undefined;
+  let parts: readonly Expression[] = x.ops;
+  if (
+    x.operator === 'Apply' &&
+    isFunction(x.op1, 'Module') &&
+    x.op1.nops === 1 &&
+    isSymbol(x.op1.op1)
+  ) {
+    head = x.op1.op1.symbol;
+    parts = x.ops.slice(1);
+  } else if (isLibraryOperator(x)) head = x.operator;
+  if ((head !== 'Sum' && head !== 'Product') || parts.length < 2)
+    return undefined;
+  // The terms are joined by the library `Add` or `Multiply`: a binding of
+  // the program with that name would read them as its own call.
+  const join = head === 'Sum' ? 'Add' : 'Multiply';
+  if (shadowsLibraryNameInOperand(x.engine, join)) return undefined;
+  const [body, ...specs] = parts;
+  const indices: { name: string; from: number; to: number }[] = [];
+  let count = 1;
+  for (const spec of specs) {
+    const index = literalIndex(spec);
+    if (!index) return undefined;
+    indices.push(index);
+    count *= index.to - index.from + 1;
+    if (count > budget.terms) return undefined;
+  }
+  const names = new Set(indices.map((index) => index.name));
+  if (names.size !== indices.length) return undefined;
+  if (!holdsNameCall(body, x.operator === 'Apply' ? undefined : names))
+    return undefined;
+  const terms: Expression[] = [];
+  const values = new Map<string, number>();
+  const write = (i: number): boolean => {
+    if (i === indices.length) {
+      const term = substituteIndices(body, values);
+      if (term === undefined) return false;
+      terms.push(term);
+      return true;
+    }
+    const { name, from, to } = indices[i];
+    for (let value = from; value <= to; value++) {
+      values.set(name, value);
+      if (!write(i + 1)) return false;
+    }
+    return true;
+  };
+  if (!write(0)) return undefined;
+  budget.terms -= count;
+  return x.engine.function(join, terms, { form: 'raw' });
+}
+
+/**
+ * The raw operands `ops` of the formula operator `head`, where each
+ * `Symbol` call of the formula (the first operand) that computes its name is
+ * the request `Evaluate(Symbol(…))`. The request runs in the caller, before the
+ * operator binds its variables, so the name is a variable of the formula:
+ * with `nm = "x"`, `D(Symbol(nm)^2, x)` is `2x`. Kept as a call, the name is
+ * in a string, and the derivative would read the call as a constant.
+ *
+ * A variable operand that is such a call is a request too:
+ * `D(Symbol(nm)^2, Symbol(nm))` is `2x`. A call of the formula is left as it
+ * is when it reads a name that the formula binds, or the name of a variable
+ * of the operator: in `Sum(Symbol(String("x", k)), …)`, the name reads the
+ * index `k` of each term, and the caller has no such value. A sum or a
+ * product with integer literal bounds is written out first, so that each
+ * term has its name (`expandedFiniteSum()`). A bound, a point
+ * or an order is a value of the caller, not a variable. A call in a scoped
+ * operator that declares no binding site (a `Block` with locals) stays too.
+ * A call whose name is written out with strings and integers is the symbol
+ * itself (the canonical form of `Symbol`), and needs no request.
+ */
+export function requestComputedNames(
+  head: FormulaHead,
+  ops: Expression[]
+): Expression[] {
+  const formula = ops[0];
+  if (!formula) return ops;
+  const ce = formula.engine;
+
+  // `x` as a request when it is a `Symbol` call that computes its name. The
+  // request reads the name, not the value of the symbol (`syntaxRequests()`).
+  const request = (x: Expression): Expression | undefined => {
+    if (!isComputedNameCall(x)) return undefined;
+    const wrapped = ce.function('Evaluate', [x], { form: 'raw' });
+    return quotationOperator(wrapped) === 'Evaluate' ? wrapped : x;
+  };
+
+  // The names of the variables, read from the positions of the variables
+  // only: a bound, a point or an order is a value of the caller. A variable
+  // that is a computed name is a request too (`formulaNameRequest()`,
+  // `isVariableRequest()`).
+  const args = [...ops];
+  const variables = new Set<string>();
+  const variable = (x: Expression): Expression => {
+    if (isSymbol(x)) variables.add(x.symbol);
+    return request(x) ?? x;
+  };
+  const rebuild = (x: Expression & FunctionInterface, items: Expression[]) =>
+    items.every((item, i) => item === x.ops[i])
+      ? x
+      : ce.function(x.operator, items, { form: 'raw' });
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (let i = 1; i < ops.length; i++) {
+      const spec = ops[i];
+      const item = (x: Expression): Expression => {
+        const domain = isSolverHead(head) ? solverDomain(x) : undefined;
+        if (!domain) return variable(x);
+        return rebuild(domain, [variable(domain.op1), ...domain.ops.slice(1)]);
+      };
+      const items = variableItems(head, spec);
+      args[i] =
+        items.length === 1 && items[0] === spec
+          ? item(spec)
+          : rebuild(spec as Expression & FunctionInterface, items.map(item));
+    }
+  } else {
+    // The positions of the variables depend on whether an operand is a
+    // request (the variable of a `Limit`, the bounds after a flat variable
+    // of an `Integrate`): read them with each computed name as a request.
+    // The operands at the other positions stay as written.
+    const requested = ops.map((op, i) => (i > 0 && request(op)) || op);
+    for (const i of formulaSpecs(head, requested)) {
+      const spec = requested[i];
+      args[i] = isFormulaClause(head, spec)
+        ? rebuild(spec, [variable(spec.op1), ...spec.ops.slice(1)])
+        : variable(spec);
+    }
+  }
+
+  // Whether a symbol of `x` is one of `names`. An explicit stack, as in the
+  // walk below, also handles a deep operand.
+  const reads = (x: Expression, names: ReadonlySet<string>): boolean => {
+    const pending = [x];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      if (isSymbol(node) && names.has(node.symbol)) return true;
+      if (isFunction(node)) pending.push(...node.ops);
+    }
+    return false;
+  };
+
+  // The replacement of `node` when it is a leaf of the walk: a request, or
+  // `node` itself when the walk does not go into it. When the walk visits
+  // its operands, the names bound in them.
+  const leaf = (
+    node: Expression,
+    bound: ReadonlySet<string>
+  ): Expression | { bound: ReadonlySet<string> } => {
+    if (!isFunction(node) || constructed.has(node)) return node;
+    const wrapped = request(node);
+    if (wrapped) return reads(node, bound) ? node : wrapped;
+    // A request already runs in the caller, and the operand of a quotation
+    // is not a formula of this operator.
+    if (quotationOperator(node) !== undefined) return node;
+    const binders = declaredBinders(node);
+    if (binders)
+      return { bound: new Set([...bound, ...binders.visibleFrom.keys()]) };
+    const def = ce.lookupDefinition(node.operator);
+    if (isOperatorDef(def) && def.operator.scoped) return node;
+    // A qualified call (`std::sum(…)` is `Apply(Module(Sum), …)`) has no
+    // binding site of its own: the walk does not go into a qualified binder
+    // or a qualified scoped operator, which can bind a name its operands
+    // read.
+    if (
+      node.operator === 'Apply' &&
+      isFunction(node.op1, 'Module') &&
+      node.op1.nops === 1 &&
+      isSymbol(node.op1.op1)
+    ) {
+      const library = ce.lookupDefinition(node.op1.op1.symbol);
+      if (
+        !isOperatorDef(library) ||
+        library.operator.scoped ||
+        library.operator.bindingSites !== undefined ||
+        (library.operator.lazy && !BINDS_NO_NAME.has(node.op1.op1.symbol))
+      )
+        return node;
+      return { bound };
+    }
+    // A lazy operator holds its operands as written, and its canonical form
+    // can bind a name that they read: `Table(Symbol("x{k}"), (k, 1, 2))` is
+    // a comprehension over `k`. The walk goes only into the lazy operators
+    // known to bind no name.
+    if (
+      isOperatorDef(def) &&
+      def.operator.lazy &&
+      !BINDS_NO_NAME.has(node.operator)
+    )
+      return node;
+    return { bound };
+  };
+
+  type Frame = {
+    node: Expression & FunctionInterface;
+    bound: ReadonlySet<string>;
+    next: number;
+    changed?: Expression[];
+  };
+  const stack: Frame[] = [];
+  // The terms that the sums of the formula may still write out.
+  const budget = { terms: MAX_EXPANDED_TERMS };
+  let result: Expression | undefined;
+  let start: { node: Expression; bound: ReadonlySet<string> } | undefined = {
+    node: formula,
+    bound: variables,
+  };
+  for (;;) {
+    if (start) {
+      const node = expandedFiniteSum(start.node, budget) ?? start.node;
+      const visit = leaf(node, start.bound);
+      if ('engine' in visit) result = visit;
+      else
+        stack.push({
+          node: node as Expression & FunctionInterface,
+          bound: visit.bound,
+          next: 0,
+        });
+      start = undefined;
+    }
+    const frame = stack.at(-1);
+    if (!frame) break;
+    // Record the operand that the last step rewrote.
+    if (result !== undefined) {
+      const i = frame.next - 1;
+      if (result !== frame.node.ops[i])
+        (frame.changed ??= [...frame.node.ops])[i] = result;
+      result = undefined;
+    }
+    while (
+      frame.next < frame.node.nops &&
+      isQuotedOperand(frame.node.operator, frame.next)
+    )
+      frame.next++;
+    if (frame.next < frame.node.nops) {
+      start = { node: frame.node.ops[frame.next++], bound: frame.bound };
+      continue;
+    }
+    stack.pop();
+    result = frame.changed
+      ? ce.function(frame.node.operator, frame.changed, { form: 'raw' })
+      : frame.node;
+  }
+  if (result !== undefined) args[0] = result;
+  return args.every((x, i) => x === ops[i]) ? ops : args;
+}

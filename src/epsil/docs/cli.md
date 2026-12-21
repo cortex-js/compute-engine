@@ -159,7 +159,8 @@ The compiled route differs from the interpreter in three ways:
 - **Arithmetic is machine arithmetic.** Every number is a float: `1/3` is
   `0.3333333333333333`, `sqrt(2)` is `1.4142135623730951`, and `2 + 1` is the
   float `3.0` (written `3`, and `{num: "3.0"}` with `--json`). A pole is
-  `+oo` or `NaN`, where the interpreter answers an exact value.
+  `+oo` or `NaN`, where the interpreter answers an exact value. Rounding can
+  change the answer of a test for equality, as the example below shows.
 - **Every symbol must have a value.** The interpreter keeps a symbol with no
   value symbolic (`x + 1` evaluates to `x + 1`); compiled code has no
   symbolic values, so such a program is a runtime error naming the symbol.
@@ -179,6 +180,24 @@ error: Unbound symbol: `x` has no value; a compiled program cannot keep a symbol
 1 | x + 1
   | ^^^^^
 ```
+
+The weights `1/6`, `1/3`, `1/3` and `1/6` add to exactly 1, and the sum of the
+four floats does not. A program that tests the sum with `==` takes the other
+branch when it is compiled:
+
+```bash
+$ npx epsil -e 'isUnit(w: list<real>) = sum(w) == 1
+isUnit([1/6, 1/3, 1/3, 1/6])'
+true
+$ npx epsil --compile -e 'isUnit(w: list<real>) = sum(w) == 1
+isUnit([1/6, 1/3, 1/3, 1/6])'
+false
+```
+
+Where an approximate answer is enough, compare with a tolerance:
+`abs(sum(w) - 1) < 1e-9` gives `true` on both routes. Where the algorithm needs
+exact cancellation, such as a polynomial division that tests a remainder for
+zero, do not compile it.
 
 A value the compiled code answers that cannot be printed (the program
 evaluates to a function) is a runtime error too. A color is answered in the
@@ -308,8 +327,13 @@ style has no options:
   columns; a line longer than that remains only when nothing in it can break
   (a long string, a comment).
 - `^` and `..` are written tight (`x^2`, `1..10`); every other infix operator
-  has a space on each side (`1 / k`, `2 * x`). A type keeps its spelling
-  (`list<real>`).
+  has a space on each side (`1 / k`, `2 * x`). A compound unit written tight
+  after a pipe stays tight, as in a quantity (`36 km/h |> m/s`). A type keeps
+  its spelling
+  (`list<real>`). A type written on several lines is put on one line. A type
+  declaration that does not fit has each field of its record type on a line,
+  with no comma after the last field, or each variant of its sum type on a
+  line that starts with `|`. A field whose type is a record stays on one line.
 - A list, a tuple or an argument list that does not fit has one element per
   line and a trailing comma. A list of literals (numbers, strings, names, and
   lists or tuples of them) fills each line instead. When the last argument of
@@ -324,7 +348,9 @@ style has no options:
   the next line, the line breaks after `=`, and each operand is on a line of
   its own, one level in. In the condition of `if`,
   `while` and `for`, the continuation lines are indented by four spaces, so
-  they stand apart from the body.
+  they stand apart from the body. In the result of a case of `match`, after `=>`
+  and outside brackets, the chain breaks after each operator: a line that starts with an operator
+  starts the next case (`== lim => …`).
 - A body with one statement is on one line when it fits; a body with several
   statements has one statement per line. `else` follows `}` on the same line.
   A dictionary is written tight against its braces (`{a: 1}`), a body with a
@@ -424,6 +450,20 @@ type; `Range(a, b)` becomes `a..b` only when `a` and `b` are integers with
 `Length(xs)` stays when the program defines `length`. Each operand keeps its
 text, its comments and its LaTeX islands.
 
+A conversion to a unit that the call writes out becomes a pipe:
+`unitConvert(d, km)` becomes `d |> km`, and `unitConvert(v, "m/s")` becomes
+`v |> m/s`. The call stays when the pipe would not read the same unit: when a
+name of the unit is also a name of the library (`unitConvert(t, min)`,
+`unitConvert(f, N)`) or a name that the program defines around the call, when
+the unit is computed or has a number in it (`"1/s"`), and in a program that
+imports every name of a module. It also stays where the pipe would need
+parentheses (`unitConvert(d, km) + 1 km`). For a quantity the two forms give
+the same value. For a plain number the call stays unevaluated, and the pipe
+is the error `unitless-pipe`: the call stays when `epsil check` would report
+that error (`unitConvert(2, cm)`, a variable declared `real`). A value whose
+type the program does not declare, such as an untyped parameter, is taken to
+be a quantity.
+
 The MathJSON spelling is valid Epsil: `epsil fix` changes the style of a
 program, and `epsil check` does not report it. In VS Code, the light bulb on
 such a call offers its rewrite.
@@ -450,6 +490,23 @@ is its only argument). A chain is rewritten only when each call has exactly
 one call among its arguments, and not when the pipeline would need parentheses
 around it, as inside a comparison. Two nested calls, such as
 `sum(filter(xs, p))`, stay as they are.
+
+The same `--pipes` option shortens selections when it can identify a list
+or a range and a suitable predicate or ordering.
+
+```shell
+$ echo 'let xs = [3, -1, 4]
+filter(xs, x => x > 0)' | npx epsil fix --pipes
+let xs = [3, -1, 4]
+xs[_ > 0]
+```
+
+A simple key such as `by(row => row.age)` becomes `by(_.age)`.
+An assignment such as `xs = replaceAt(xs, [1, 2], 0)` becomes
+`xs[[1, 2]] = 0`. The editor also offers these shortcuts individually.
+A dictionary or an unknown source keeps the explicit `filter` call.
+This matters because a dictionary accepts a string key in brackets and
+does not accept a predicate there.
 
 With `--loops`, `epsil fix` also writes a loop that builds a list or counts
 as the expression it stands for. A declaration followed by its loop becomes one

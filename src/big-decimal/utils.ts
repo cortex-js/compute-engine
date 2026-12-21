@@ -75,115 +75,43 @@ export function fpdiv(a: bigint, b: bigint, bits: number): bigint {
   return (a << BigInt(bits)) / b;
 }
 
-/**
- * Fixed-point square root via Newton/Heron iteration on the base-2 grid.
- *
- * Input:  `a` is a fixed-point value representing `a / 2^bits`.
- * Output: `sqrt(a / 2^bits) * 2^bits` as a bigint.
- *
- * Note `sqrt(a/scale)·scale = sqrt(a·scale) = isqrt(a << bits)`, so the kernel
- * is just an integer square root of `a << bits`.
- *
- * Algorithm:
- *   x_{n+1} = (x + (a << bits) / x) / 2
- * Converge until |x_{n+1} - x_n| <= 1 (one ULP in the fixed-point grid).
- */
+/** Nearest square root on the binary grid, sqrt(a / scale) · scale. */
 export function fpsqrt(a: bigint, bits: number): bigint {
-  if (a === 0n) return 0n;
   if (a < 0n) throw new RangeError('fpsqrt: negative input');
-
-  // as = a * scale = a << bits; the result is isqrt(as).
-  const as = a << BigInt(bits);
-
-  // Seed the final refinement. At low/medium precision the float-seeded Heron
-  // converges in a few full-width divisions and wins outright; at high
-  // precision a recursive giant-steps isqrt (root the top half, then refine)
-  // does ~3× fewer full-width divisions. Dispatch on `bits` (a plain number
-  // compare, no bitLength) so the hot low-precision path is unchanged — fpsqrt
-  // callers pass a ≈ O(1)·2^bits, so as ≈ 2^(2·bits) and bits ≥ FP_SQRT_GIANT_BITS
-  // ⇒ as ≳ SQRT_GIANT_MIN_BITS (and isqrtGiant falls back to flat Heron if not).
-  let x: bigint;
-  if (bits < FP_SQRT_GIANT_BITS) {
-    x = bigSqrtSeed(as);
-    let prev: bigint;
-    do {
-      prev = x;
-      x = (x + as / x) / 2n;
-    } while (bigintAbs(x - prev) > 1n);
-  } else {
-    x = isqrtGiant(as, bitLength(as));
-  }
-
-  // One more iteration, then pick whichever of {x, next} has x²
-  // closest to `as` (the true floor-root or one above it).
-  const next = (x + as / x) / 2n;
-  const diffX = bigintAbs(x * x - as);
-  const diffNext = bigintAbs(next * next - as);
-  return diffNext < diffX ? next : x;
+  return bigintSqrt(a << BigInt(bits), 'nearest');
 }
 
 /**
- * Seed for an integer square root of `n`: a value within a few bits of
- * sqrt(n). Uses a float64 sqrt directly when `n` fits in a double, else
- * extracts the top ~52 bits and scales the float result back by 2^(shift/2).
+ * Return an integer strictly within one unit of sqrt(n), for positive n.
+ * Below 2^96, converting to double and taking the square root introduces
+ * less than 1/4 unit of error before rounding to the nearest integer.
  */
-function bigSqrtSeed(n: bigint): bigint {
-  const bl = bitLength(n);
-  if (bl <= 1023) {
-    const s = Math.sqrt(Number(n));
-    if (Number.isFinite(s) && s >= 1) return BigInt(Math.floor(s));
-  }
-  // n ≈ lead · 2^shift with lead ~52-bit. sqrt(n) ≈ sqrt(lead) · 2^(shift/2).
-  const shift = bl - 52; // > 0 here
-  const lead = Number(n >> BigInt(shift));
-  let fs = Math.sqrt(lead);
-  if (shift & 1) fs *= Math.SQRT2; // odd shift: absorb one factor of √2
-  const seed = BigInt(Math.round(fs)) << BigInt(shift >> 1);
-  return seed > 0n ? seed : 1n;
+function approximateRoot(n: bigint, bits: number): bigint {
+  if (bits <= 96) return BigInt(Math.round(Math.sqrt(Number(n))));
+
+  // Drop 2k bits. The high root is at least 2^k, so its approximation a
+  // is too. For x = a·2^k, |x − sqrt(n)| < 2^k (the integer square bounds
+  // (a ± 1)² survive restoring the low bits). Thus one Heron step overshoots
+  // by (x − sqrt(n))²/(2x) < 1/2. Floor it, dividing only by the short a.
+  const k = Math.floor((bits - 3) / 4);
+  const a = approximateRoot(n >> BigInt(2 * k), bits - 2 * k);
+  return (a << BigInt(k - 1)) + (n >> BigInt(k + 1)) / a;
 }
 
-// Below this bit length the float-seeded Heron converges in a few full-width
-// divisions and wins outright; above it, recursing on the top half (a smaller,
-// cheaper division) and refining cuts the number of full-width divisions ~3×
-// — measured ~1.5× faster at 500 digits, rising to ~2× at 1000+ digits.
-const SQRT_GIANT_MIN_BITS = 1024;
-
-// fpsqrt dispatches on `bits` (a plain number compare, no bitLength) so its hot
-// low-precision path is untouched. Callers pass a ≈ O(1)·2^bits, so the radicand
-// as = a·2^bits has ≈ 2·bits bits; 640 ⇒ as ≈ 1280 ≳ SQRT_GIANT_MIN_BITS.
-const FP_SQRT_GIANT_BITS = 640;
-
-/**
- * Floor integer square root of `N` (with bit length `n`) via recursive
- * giant-steps: root the top ~half of the bits — a smaller, cheaper isqrt —
- * scale that up to a seed accurate to ~n/2 bits, then refine with one
- * full-width Heron pass and settle the exact floor. The full-width division
- * runs ≈ once per recursion level (vs ≈ log₂(n/52) times for flat Heron), so
- * ~3× fewer at high precision. `n` (= bitLength(N)) is threaded so it is never
- * recomputed down the recursion. Bit-identical to the flat Heron floor.
- */
-function isqrtGiant(N: bigint, n: number): bigint {
-  if (n < SQRT_GIANT_MIN_BITS) {
-    let x = bigSqrtSeed(N);
-    let prev: bigint;
-    do {
-      prev = x;
-      x = (x + N / x) / 2n;
-    } while (bigintAbs(x - prev) > 1n);
-    while (x * x > N) x -= 1n;
-    while ((x + 1n) * (x + 1n) <= N) x += 1n;
-    return x;
-  }
-  const h = (n >> 2) << 1; // even number of low bits to drop (≈ n/2)
-  let x = isqrtGiant(N >> BigInt(h), n - h) << BigInt(h >> 1);
-  let prev: bigint;
-  do {
-    prev = x;
-    x = (x + N / x) / 2n;
-  } while (bigintAbs(x - prev) > 1n);
-  while (x * x > N) x -= 1n;
-  while ((x + 1n) * (x + 1n) <= N) x += 1n;
-  return x;
+/** Integer square root. Only the outermost step needs an exact correction. */
+export function bigintSqrt(
+  n: bigint,
+  rounding: 'floor' | 'ceiling' | 'nearest' = 'floor'
+): bigint {
+  if (n < 0n) throw new RangeError('bigintSqrt: negative input');
+  if (n === 0n) return 0n;
+  const x = approximateRoot(n, bitLength(n));
+  const square = x * x;
+  if (rounding === 'floor') return square > n ? x - 1n : x;
+  if (rounding === 'ceiling') return square < n ? x + 1n : x;
+  // (x ± 1/2)² = x² ± x + 1/4. An integral n cannot tie.
+  const remainder = n - square;
+  return remainder > x ? x + 1n : remainder <= -x ? x - 1n : x;
 }
 
 /** Absolute value of a bigint. */
@@ -267,22 +195,6 @@ function bigintDigitsLarge(n: bigint, hex: string): number {
   return n >= pow10(k) ? k + 1 : k;
 }
 
-/**
- * Extra argument-reduction depth for `fpexp`, as a multiple of √bits.
- *
- * The bare Taylor series for exp needs O(bits) terms once |r| is only reduced
- * to O(1). Halving the argument a further ≈ `EXP_REDUCE_COEF·√bits` times and
- * squaring the result back up trades those O(bits) full-width Taylor multiplies
- * for O(√bits) terms plus O(√bits) cheap squarings — a net ~1.5–2.5× fewer
- * full-width multiplies from 21 to 500 digits (the win grows with precision as
- * the Taylor arm shrinks relative to the squaring arm). 0.7 sits at the flat
- * top of the speed/accuracy curve: near-minimal total multiplies while keeping
- * the squaring count — and thus the guard bits needed to absorb its ~2^k error
- * amplification — modest. Formerly a wrapper (`fpexpReduced`) in
- * transcendentals.ts; folded into the kernel so EVERY caller (exp(), fpln's
- * Newton iterations, pow paths, gamma via exp) inherits it.
- */
-const EXP_REDUCE_COEF = 0.7;
 // On Node 26, splitting is consistently faster for exp at 50 decimal digits
 // and above. The kernel precision includes the caller's guard bits.
 const EXP_TAYLOR_SPLIT_MIN_BITS = 224;
@@ -298,15 +210,7 @@ function fpexpTaylor(r: bigint, scale: bigint, shift: bigint): bigint {
   }
 }
 
-function fpexpTaylorSplit(
-  r: bigint,
-  bits: number,
-  rBits: number,
-  scale: bigint
-): bigint {
-  const B = BigInt(bits);
-  const argumentShift = bits - rBits;
-
+function expTaylorDegree(bits: number, argumentShift: number): number {
   // |r/scale| < 2^-argumentShift. Bound each term by also taking at least
   // floor(log2(n)) bits from division by n. Once a term is below half an
   // internal ULP, the remaining tail is below one ULP.
@@ -317,6 +221,17 @@ function fpexpTaylorSplit(
     if (termBits <= -1) break;
     degree = n;
   }
+  return degree;
+}
+
+function fpexpTaylorSplit(
+  r: bigint,
+  bits: number,
+  rBits: number,
+  scale: bigint
+): bigint {
+  const B = BigInt(bits);
+  const degree = expTaylorDegree(bits, bits - rBits);
   if (degree < 2) return scale + r;
 
   const blockSize = Math.ceil(Math.sqrt(degree));
@@ -351,9 +266,10 @@ function fpexpTaylorSplit(
 /**
  * Fixed-point exponential: compute exp(x/2^bits) * 2^bits.
  *
- * Uses a Taylor series with √-depth argument reduction (halving) and repeated
+ * Uses bit-burst evaluation for long reduced arguments. Otherwise uses
+ * a Taylor series with √-depth argument reduction (halving) and repeated
  * squaring to reconstruct the full result. The argument is brought down to
- * ≈ 2^−targetHalvings (targetHalvings ≈ 0.7·√bits) so the series converges in
+ * ≈ 2^−targetHalvings so the series converges in
  * O(√bits) terms, then squared back up `targetHalvings` times.
  *
  * Precision contract: the result is accurate to the requested scale `bits`.
@@ -372,11 +288,24 @@ export function fpexp(x: bigint, bits: number): bigint {
   // exp(0) = 1
   if (x === 0n) return 1n << BigInt(bits);
 
+  // Binary splitting pays off for long, reduced inputs. Bound the
+  // exact intermediates on engines with a limit on BigInt size. Other
+  // callers retain the general reduction below.
+  if (bits >= 5000 && bits <= 200_000) {
+    // After 12 halvings the first 48 fractional bits include 36 bits
+    // of the input fraction. Skip the squarings for a tiny magnitude.
+    const head = bigintAbs(x) >> BigInt(bits - 36);
+    if (head > 0n && head < 4n << 36n) return expBitBurst(x, bits);
+  }
+
   // Elevated internal scale. `targetHalvings` extra halvings shorten the Taylor
   // series to O(√bits) terms; `guard` guard bits absorb the ~2^targetHalvings
   // error amplification of the squaring-back phase (and the final downshift's
   // rounding).
-  const targetHalvings = Math.round(EXP_REDUCE_COEF * Math.sqrt(bits));
+  // At high precision rectangular splitting makes a longer Taylor series
+  // cheaper than the extra full-width squarings (see DECIMAL-KERNELS.md).
+  const depth = bits >= 3000 ? 0.35 : 0.7;
+  const targetHalvings = Math.round(depth * Math.sqrt(bits));
   const guard = targetHalvings + 8;
   const bits2 = bits + guard;
   const B = BigInt(bits2);
@@ -388,7 +317,7 @@ export function fpexp(x: bigint, bits: number): bigint {
 
   // Argument reduction: halve until |r/scale| < 2^−targetHalvings. The shift
   // count is derived from the ACTUAL magnitude of r, so a small argument (e.g.
-  // fpln's Newton seed near ln 1 = 0) is never over-reduced to 0 — the shift
+  // fpln's seed near ln 1 = 0) is never over-reduced to 0 — the shift
   // always leaves ~bits2 − targetHalvings significant bits. Sign is carried
   // separately (a right-shift of a negative bigint would round toward −∞).
   const neg = r < 0n;
@@ -412,28 +341,9 @@ export function fpexp(x: bigint, bits: number): bigint {
   return (sum + (1n << (g - 1n))) >> g;
 }
 
-// AGM-vs-direct-log crossover, in bits. Below LN_AGM_MIN_BITS the direct-log
-// kernel (`fplnDirect`: one √-reduced fpexp + a short log1p series) wins; above
-// it AGM's O(M(p)·log p) cost (≈ log₂p square roots) pulls ahead.
-//
-// Re-tuned for `fplnDirect` (it had been left at 2300 bits ≈ 700 digits, the
-// value tuned for the giant_steps Newton `fplnDirect` replaced). `fplnDirect` is
-// far faster than that Newton, so it now beats AGM to MUCH higher precision.
-// Measured (warm, interleaved, median-of-5/7, distinct O(1) args), speed ratio
-// AGM_µs/direct_µs: 7.7× at 500 digits, 5.6× at 1000, 3.6× at 2000, 2.1× at
-// 5000, 1.4× at 8000, 1.29× at 10000, 1.23× at 11000, 1.04× at 12000, ~1.0× at
-// 13000, then AGM ahead: 1.03× at 14000, 1.15× at 16000, 1.38× at 20000. The
-// pure-speed crossover is ≈ 43000 bits (~13000 digits); the 40000–46000-bit band
-// is flat (within a few %). 40000 bits (≈ 12040 decimal digits) hands off with a
-// deliberate safety margin toward AGM — direct still wins by ~1.2× at 11000
-// digits and by a hair at 12000, but AGM's asymptotic advantage is real and the
-// boundary band is too flat to chase. Accuracy is not the bound: end-to-end
-// `.ln()` under `fplnDirect` is correctly rounded (min ≈ digits−0.6 relative
-// figures, ~1 ulp, near-1 args included) vs mpmath all the way to 14000 digits —
-// at the kernel level it is marginally MORE accurate than AGM (1025 vs 1023
-// figures at 1000 digits). (ln 2, which AGM needs, comes from the LN2_DIGITS
-// table or binary splitting, so there is no upper bound.)
-const LN_AGM_MIN_BITS = 40000; // ≈ 12040 decimal digits
+// Near 80,000 decimal digits the two kernels are close on V8. Switching
+// here also keeps the exact seed polynomial below the JSC BigInt limit.
+const LN_AGM_MIN_BITS = 270000;
 
 export function fpln(x: bigint, bits: number): bigint {
   const scale = 1n << BigInt(bits);
@@ -448,27 +358,77 @@ export function fpln(x: bigint, bits: number): bigint {
   return bits >= LN_AGM_MIN_BITS ? fplnAGM(x, bits) : fplnDirect(x, bits);
 }
 
+// Evaluate exp(a / 2^h) on a grid of 2^work. Binary splitting keeps
+// the numerators short near the leaves and needs just one division.
+function expDyadic(a: bigint, h: number, work: number): bigint {
+  const scale = 1n << BigInt(work);
+  if (a === 0n) return scale;
+  const degree = expTaylorDegree(work, h - bitLength(a));
+  if (degree === 0) return scale;
+  // Equal-length subtrees use the same power.
+  const powers = [1n, a];
+
+  // On (i, j], return Q = j!/i! and T such that T / (Q·2^(h(j-i)))
+  // equals the sum of (a/2^h)^k · i!/(i+k)! for k = 1,…,j-i.
+  function split(i: number, j: number): [bigint, bigint] {
+    if (j === i + 1) return [BigInt(j), a];
+    const mid = Math.floor((i + j) / 2);
+    const [q, u] = split(i, mid);
+    const [r, v] = split(mid, j);
+    const power = (powers[mid - i] ??= a ** BigInt(mid - i));
+    return [q * r, ((u * r) << BigInt(h * (j - mid))) + power * v];
+  }
+
+  const [q, t] = split(0, degree);
+  return scale + (t << BigInt(work - h * degree)) / q;
+}
+
+// The logarithm seed a/2^52 needs only one chunk after 12 halvings.
+function expLogSeed(a: bigint, bits: number): bigint {
+  return expRestore(expDyadic(a, 64, bits + 24), bits);
+}
+
+// Split x/2^(bits+12) at 48, 96, 192, … fractional bits. Each new
+// chunk starts twice as far out, so its Taylor degree roughly halves
+// as the denominator doubles. The first prefix carries the sign, and
+// differences of successive prefixes telescope exactly even for x < 0.
+function expBitBurst(x: bigint, bits: number): bigint {
+  const end = bits + 12;
+  const work = end + 12;
+  let h = 48;
+  let prefix = x >> BigInt(end - h);
+  let sum = expDyadic(prefix, h, work);
+  while (h < end) {
+    const next = Math.min(2 * h, end);
+    const head = x >> BigInt(end - next);
+    const chunk = head - (prefix << BigInt(next - h));
+    if (chunk !== 0n)
+      sum = (sum * expDyadic(chunk, next, work)) >> BigInt(work);
+    prefix = head;
+    h = next;
+  }
+  return expRestore(sum, bits);
+}
+
+// Twelve extra bits absorb the squarings and twelve cover truncation
+// in the individual factors and products.
+function expRestore(sum: bigint, bits: number): bigint {
+  const B = BigInt(bits + 24);
+  for (let i = 0; i < 12; i++) sum = (sum * sum) >> B;
+  return (sum + (1n << 23n)) >> 24n;
+}
+
 /**
  * Direct-log fixed-point natural logarithm (machine-seed + log1p correction).
  *
  * ln(v) = y₀ + log1p(v·e^{−y₀} − 1), where y₀ = Math.log(v) is a ~48-bit-accurate
  * float64 seed. Because v·e^{−y₀} = 1 + ε with ε ≈ 2^{−48}, the correction
  * log1p(ε) = 2·atanh(ε/(2+ε)) needs only ≈ bits/96 series terms (each step
- * squares the tiny ratio u ≈ ε/2), so the whole kernel costs ONE fpexp(−y₀)
- * plus that short series.
+ * multiplies by u² with u ≈ ε/2).
  *
- * With `fpexp` now carrying the √-depth argument reduction (O(√bits) terms),
- * this measured 1.7–3.8× faster than the giant_steps Newton it replaced (which
- * spent ~3 full fpexp evaluations per ln) across 21–500 digits, at ≤5 low bits
- * of error vs an 80-guard-bit reference over the whole sub-AGM range
- * (70–2299 bits) — well inside the ≥15 guard digits every caller carries.
- *
- * Rejected alternatives (both measured):
- *  - giant_steps Newton on exp(y)=x, float-seeded: correct but ~2–4× slower here
- *    (multiple fpexp evaluations per ln); superseded by this kernel.
- *  - atanh of (m−1)/(m+1) with k sqrt-halvings of m: slower than Newton at every
- *    precision (the sqrt-halvings dominate — the wrong trade now that fpexp is
- *    cheap) and less accurate (8–18 low bits).
+ * For longer corrections, rectangular splitting reduces the number of
+ * wide products from linear to roughly twice the square root of the term
+ * count. Short corrections cost less to accumulate directly.
  *
  * @param x  Fixed-point input (represents x/2^bits), positive and O(1) (callers
  *           range-reduce so the kernel only sees values ≈ [1, 10]).
@@ -482,19 +442,15 @@ function fplnDirect(x: bigint, bits: number): bigint {
   // Overflow-safe ~48-bit float seed y₀ ≈ ln(x/scale)·scale. Extract the top
   // ~52 bits of x so Number() stays finite even when 2^bits overflows a double
   // (bits ≥ 1024); the log1p correction restores full precision regardless.
-  const topBits = 52;
-  const sh = bits - topBits;
-  let y0Fp: bigint;
-  if (sh > 0) {
-    const v = Number(x >> BigInt(sh)) / 2 ** topBits;
-    y0Fp = BigInt(Math.round(Math.log(v) * 2 ** topBits)) << BigInt(sh);
-  } else {
-    const v = Number(x) / Number(scale);
-    y0Fp = BigInt(Math.round(Math.log(v) * Number(scale)));
-  }
+  const shift = BigInt(Math.max(0, bits - 52));
+  const unit = bits >= 52 ? 2 ** 52 : Number(scale);
+  const seed = BigInt(Math.round(Math.log(Number(x >> shift) / unit) * unit));
+  const y0Fp = seed << shift;
 
-  // p = x·e^{−y₀} = (1 + ε)·scale, ε ≈ 2^{−48}. The single fpexp call.
-  const p = (x * fpexp(-y0Fp, bits)) >> B;
+  // p = v·exp(−y₀) ≈ 1. At low precision the general kernel costs less
+  // than building the binary splitting tree.
+  const exp = bits >= 1400 ? expLogSeed(-seed, bits) : fpexp(-y0Fp, bits);
+  const p = (x * exp) >> B;
   const eps = p - scale; // ε·scale (may be negative if y₀ overshot ln v)
 
   // log1p(ε) = 2·atanh(u), u = ε/(2+ε). The atanh terms all share u's sign, so
@@ -503,6 +459,16 @@ function fplnDirect(x: bigint, bits: number): bigint {
   // terminate the loop.
   const u = (eps << B) / (p + scale);
   const uAbs = u < 0n ? -u : u;
+  if (bits >= 2048) {
+    // |u| < 2^-d. At m terms the remaining tail is bounded by
+    // |u|^(2m+1) / (1-u²), below one grid unit for d >= 1.
+    const d = bits - bitLength(uAbs);
+    const terms = d >= 1 ? Math.ceil(bits / (2 * d)) : 0;
+    if (terms >= 20) {
+      const correction = oddSeriesRectangular(uAbs, B, scale, terms, d, true);
+      return y0Fp + (u < 0n ? -2n : 2n) * correction;
+    }
+  }
   const u2 = (uAbs * uAbs) >> B;
   let term = uAbs;
   let sum = uAbs;
@@ -516,8 +482,8 @@ function fplnDirect(x: bigint, bits: number): bigint {
 }
 
 /**
- * ln(2) · 2^bits, cached. Computed once via the Newton path (NOT the AGM path,
- * which depends on ln 2). "Compute high, downshift for lower."
+ * ln(2) · 2^bits from the table or binary splitting, independently of AGM.
+ * Cache the highest precision and downshift for lower requests.
  */
 let _ln2Cache: { bits: number; value: bigint } | null = null;
 export function lnTwoFixed(bits: number): bigint {
@@ -542,38 +508,39 @@ export function lnTwoFixed(bits: number): bigint {
 
 /**
  * AGM logarithm (Sasaki–Kanada): for s large, ln(s) = π / (2·AGM(1, 4/s)).
- * We pick m so s = (x/2^bits)·2^m is large enough (≥ 2^(bits/2+4)), compute
+ * We pick m so s = (x/2^bits)·2^m is large enough (≥ 2^(bits/2+3)), compute
  * ln(s) via the arithmetic-geometric mean, then ln(x/2^bits) = ln(s) − m·ln2.
  *
- * The AGM converges quadratically (≈ log₂(bits) iterations, each one sqrt), so
- * this is O(M(p)·log p) — far cheaper than Newton's repeated exp at high
- * precision. ln 2 is computed once via Newton and cached.
+ * The AGM converges quadratically once the operands have similar sizes.
+ * Both π and ln 2 are cached.
  */
 function fplnAGM(x: bigint, bits: number): bigint {
-  const B = BigInt(bits);
-  // Choose m so that s = value·2^m is large: L = s/4 ≥ 2^(bits/2 + 2), making
-  // the asymptotic error O(1/L²) < 2^(−bits).
-  const log2v = bitLength(x) - bits; // ≈ log2(value)
-  const m = Math.max(2, Math.ceil(bits / 2 + 4 - log2v));
+  // Scale the input by 2^m so L = s/4 is large. By homogeneity,
+  // ln(s) ≈ π·L / (2·AGM(L, 1)). Keep guard bits for the shifts below.
+  const m = Math.max(2, Math.ceil(bits / 2 + 4 - (bitLength(x) - bits)));
+  const work = bits + 24;
+  const L = x << BigInt(m - 2 + 24);
+  let a = L;
+  let b = 1n << BigInt(work);
+  let shifted = 0n;
+  let excess = bitLength(a) - 1 - work;
 
-  // Work with L = s/4 (LARGE) rather than 4/s (tiny) — a tiny argument at scale
-  // 2^bits would carry only ~bits/2 significant bits and halve the accuracy.
-  // By AGM homogeneity AGM(1, 4/s) = AGM(1, L)/L, so
-  //   ln(s) = π/(2·AGM(1,4/s)) = π·L/(2·AGM(1,L)).
-  // In fixed point (scale 2^bits): L_fp = L·2^bits = x << (m−2).
-  const Lfp = x << BigInt(m - 2);
-
-  // AGM(1, L): a = 1 = 2^bits, b = L_fp; a' = (a+b)/2, b' = sqrt(a·b).
-  let a = 1n << B;
-  let b = Lfp;
-  while (bigintAbs(a - b) > 1n) {
-    const an = (a + b) >> 1n;
-    b = bigintSqrt(a * b);
-    a = an;
+  // In units of 2^work, a ≥ 2^excess and b ≥ 1. The next geometric
+  // mean is at least 2^(excess/2), so both means can drop floor(excess/2)
+  // low bits when excess is positive. The arithmetic mean is at least a/2.
+  const limit = 1n << BigInt(Math.floor(work / 2));
+  while (a - b > limit) {
+    const drop = Math.max(0, Math.floor(excess / 2));
+    const next = (a + b) >> BigInt(1 + drop);
+    b = bigintSqrt((a * b) >> BigInt(2 * drop));
+    a = next;
+    shifted += BigInt(drop);
+    excess -= 1 + drop;
   }
 
-  // ln(s) = π·L/(2·AGM(1,L)); in fp: (π_fp · L_fp) / (2·agm_fp).
-  const lnS = (fppi(bits) * Lfp) / (2n * a);
+  // The next means differ by (a-b)² / (2(√a+√b)²), now below one
+  // grid unit. Use their arithmetic bound and scale L by the same shifts.
+  const lnS = (fppi(bits) * (L >> shifted)) / (a + b);
   // ln(value) = ln(s) − m·ln2.
   return lnS - BigInt(m) * lnTwoFixed(bits);
 }
@@ -601,10 +568,8 @@ export const PI_DIGITS =
 const LOG10_2 = Math.log10(2); // ≈ 0.30103
 
 /**
- * Fractional digits of ln(2) (2400 digits, no leading "0."). Lets the AGM
- * logarithm obtain ln 2 instantly instead of bootstrapping it with a full
- * Newton evaluation (which would make a one-shot high-precision ln regress).
- * Beyond this table `lnTwoFixed` falls back to Newton.
+ * Fractional digits of ln(2) (2400 digits, no leading "0."). For higher
+ * precisions lnTwoFixed uses binary splitting.
  */
 const LN2_DIGITS =
   '693147180559945309417232121458176568075500134360255254120680009493393621969694715605863326996418687542001481020570685733685520235758130557032670751635075961930727570828371435190307038623891673471123350115364497955239120475172681574932065155524734139525882950453007095326366642654104239157814952043740430385500801944170641671518644712839968171784546957026271631064546150257207402481637773389638550695260668341137273873722928956493547025762652098859693201965058554764703306793654432547632744951250406069438147104689946506220167720424524529612687946546193165174681392672504103802546259656869144192871608' +
@@ -676,8 +641,7 @@ export function piChudnovskyDecimal(digits: number): bigint {
 
 // ln 2 = 2·atanh(1/3) = (2/3)·Σ_{k≥0} (1/9)^k / (2k+1).  Each term shrinks by
 // 9× (≈ log2(9) = 3.17 bits/term). Binary splitting sums the rational terms as
-// a single fraction T/Q (the per-term ratio is (2k−1)/(9(2k+1))), so only one
-// big division is needed — quasi-linear with fast bigint multiplication.
+// a fraction T/Q per block (the per-term ratio is (2k−1)/(9(2k+1))).
 function ln2BS(a: number, b: number): [bigint, bigint, bigint] {
   if (b - a === 1) {
     const P = a === 0 ? 1n : BigInt(2 * a - 1);
@@ -693,28 +657,18 @@ function ln2BS(a: number, b: number): [bigint, bigint, bigint] {
 /** ln(2) · 2^bits via binary splitting (accurate at any precision). */
 export function ln2ChudnovskyBits(bits: number): bigint {
   const n = Math.max(2, Math.ceil(bits / 3.169925) + 5); // log2(9) ≈ 3.17 bits/term
-  const [, Q, T] = ln2BS(0, n);
-  // ln2 = (2/3)·(T/Q) → ln2·2^bits = (T << (bits+1)) / (3·Q)
-  return (T << BigInt(bits + 1)) / (3n * Q);
-}
-
-/** Floor integer square root of a non-negative bigint. */
-export function bigintSqrt(n: bigint): bigint {
-  if (n < 0n) throw new RangeError('bigintSqrt: negative input');
-  if (n === 0n) return 0n;
-  // Large inputs (the AGM/Chudnovsky callers) take the giant-steps path.
-  const bl = bitLength(n);
-  if (bl >= SQRT_GIANT_MIN_BITS) return isqrtGiant(n, bl);
-  let x = bigSqrtSeed(n);
-  let prev: bigint;
-  do {
-    prev = x;
-    x = (x + n / x) / 2n;
-  } while (bigintAbs(x - prev) > 1n);
-  // Settle on the exact floor (Heron can leave x one above or below).
-  while (x * x > n) x -= 1n;
-  while ((x + 1n) * (x + 1n) <= n) x += 1n;
-  return x;
+  // One fraction for the entire series outgrows JavaScriptCore's BigInt
+  // limit at 50,000 decimal digits. Sum blocks with 16 guard bits. For
+  // i > 0, ln2BS(i, end) gives terms relative to term i−1, whose
+  // denominator is (2i−1)·9^(i−1). The initial block starts with 1.
+  const block = 4096;
+  let sum = 0n;
+  for (let i = 0; i < n; i += block) {
+    const [, q, t] = ln2BS(i, Math.min(n, i + block));
+    const factor = i === 0 ? 1n : BigInt(2 * i - 1) * 9n ** BigInt(i - 1);
+    sum += (t << BigInt(bits + 17)) / (3n * q * factor);
+  }
+  return sum >> 16n;
 }
 
 /**
@@ -785,6 +739,14 @@ function sincosTaylor(r: bigint, B: bigint, scale: bigint): [bigint, bigint] {
   return [sin, cos];
 }
 
+// In a descending Horner evaluation, the block at k still has a factor
+// t^k outside it. If |t| <= 2^-d, it needs k*d fewer fractional bits.
+// Reuse the full table for short operands where shifting costs more than
+// it saves. The constant term at k = 0 always uses the full grid.
+function blockPowers(powers: bigint[], drop: bigint): bigint[] {
+  return drop === 0n ? powers : powers.map((v) => v >> drop);
+}
+
 /**
  * Evaluate cos(t) and sin(t)/t as polynomials in z = -t². Rectangular
  * splitting shares the powers within each block and uses Horner's rule
@@ -808,11 +770,12 @@ function sincosRectangular(
   }
   if (terms === 1) return [r, scale];
 
+  const step = bits >= 1600 ? 2 * argumentBits : 0;
   const blockSize = Math.ceil(Math.sqrt(terms));
   const z = -((r * r) >> B);
   const powers = [scale, z];
   for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
-  const blockPower = powers[blockSize];
+  let prevBits = B;
 
   let cos = 0n;
   let sinc = 0n;
@@ -821,8 +784,11 @@ function sincosRectangular(
     start >= 0;
     start -= blockSize
   ) {
-    let cosNumerator = (cos * blockPower) >> B;
-    let sincNumerator = (sinc * blockPower) >> B;
+    const drop = step ? BigInt(start * step) : 0n;
+    const p = blockPowers(powers, drop);
+    const blockPower = p[blockSize];
+    let cosNumerator = (cos * blockPower) >> prevBits;
+    let sincNumerator = (sinc * blockPower) >> prevBits;
     let cosDenominator = 1n;
     let sincDenominator = 1n;
     // Use the factorial at the next block boundary as the common
@@ -830,16 +796,17 @@ function sincosRectangular(
     // the previous one. The final block needs only its last term's factorial.
     const end = Math.min(start + blockSize, terms - 1);
     if (end < start + blockSize) {
-      cosNumerator = powers[end - start];
+      cosNumerator = p[end - start];
       sincNumerator = cosNumerator;
     }
     for (let j = end; j > start; j--) {
       const degree = 2n * BigInt(j);
       cosDenominator *= degree * (degree - 1n);
       sincDenominator *= (degree + 1n) * degree;
-      cosNumerator += powers[j - start - 1] * cosDenominator;
-      sincNumerator += powers[j - start - 1] * sincDenominator;
+      cosNumerator += p[j - start - 1] * cosDenominator;
+      sincNumerator += p[j - start - 1] * sincDenominator;
     }
+    if (step) prevBits = B - drop;
     cos = cosNumerator / cosDenominator;
     sinc = sincNumerator / sincDenominator;
   }
@@ -960,7 +927,7 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
 // ================================================================
 
 /**
- * Evaluate atan(t)/t in blocks of powers of t², using Horner's rule
+ * Evaluate atan(t) or atanh(t) in blocks of powers of t², using Horner's rule
  * between blocks. The power table and Horner steps reduce the number
  * of full-width multiplications to O(√terms).
  *
@@ -969,18 +936,29 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
  * a wide bigint by one limb costs much more than a multiplication by one
  * limb, most of all on ARM64, which has no 128-by-64-bit divide.
  */
-function atanRectangular(
+function oddSeriesRectangular(
   r: bigint,
   B: bigint,
   scale: bigint,
-  terms: number
+  terms: number,
+  argumentBits: number,
+  hyperbolic = false
 ): bigint {
+  // Unlike exp and sincos, these coefficients have no factorial decay.
+  // Keep one extra bit per term so rounding errors still shrink when r
+  // is just below a power of two.
+  const step = B >= 1600n ? 2 * argumentBits - 1 : 0;
   // A multiple of 4, so that each group of four starts at an even k (+).
-  const blockSize = 4 * Math.ceil(Math.sqrt(terms) / 4);
+  const blockSize = 4 * Math.ceil(((step ? 0.6 : 1) * Math.sqrt(terms)) / 4);
   const z = (r * r) >> B;
   const powers = [scale, z];
   for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
-  const blockPower = powers[blockSize];
+  // The block polynomial alternates. Negating its odd powers gives
+  // atanh, leaving the even block multiplier unchanged.
+  if (hyperbolic) {
+    for (let j = 1; j < blockSize; j += 2) powers[j] = -powers[j];
+  }
+  let prevBits = B;
 
   let sum = 0n;
   for (
@@ -988,7 +966,10 @@ function atanRectangular(
     start >= 0;
     start -= blockSize
   ) {
-    sum = (sum * blockPower) >> B;
+    const drop = step ? BigInt(start * step) : 0n;
+    const p = blockPowers(powers, drop);
+    sum = (sum * p[blockSize]) >> prevBits;
+    if (step) prevBits = B - drop;
     const count = Math.min(blockSize, terms - start);
     let j = 0;
     for (; j + 3 < count; j += 4) {
@@ -1004,15 +985,15 @@ function atanRectangular(
       // remaining terms take one division each.
       if (!Number.isSafeInteger(abcd)) break;
       sum +=
-        (powers[j] * BigInt(b * cd) -
-          powers[j + 1] * BigInt(a * cd) +
-          powers[j + 2] * BigInt(ab * d) -
-          powers[j + 3] * BigInt(ab * c)) /
+        (p[j] * BigInt(b * cd) -
+          p[j + 1] * BigInt(a * cd) +
+          p[j + 2] * BigInt(ab * d) -
+          p[j + 3] * BigInt(ab * c)) /
         BigInt(abcd);
     }
     for (; j < count; j++) {
       const k = start + j;
-      const term = powers[j] / BigInt(2 * k + 1);
+      const term = p[j] / BigInt(2 * k + 1);
       if (k % 2 === 0) sum += term;
       else sum -= term;
     }
@@ -1071,8 +1052,10 @@ export function fpatan(x: bigint, bits: number): bigint {
     // has magnitude below one unit on the working grid.
     const argumentBits = bits - bitLength(r);
     const terms = Math.ceil(bits / (2 * argumentBits));
-    if (terms >= 24)
-      return atanRectangular(r, B, scale, terms) << BigInt(halvings);
+    if (terms >= 24) {
+      const angle = oddSeriesRectangular(r, B, scale, terms, argumentBits);
+      return angle << BigInt(halvings);
+    }
   }
 
   // Taylor series: atan(t) = t - t³/3 + t⁵/5 - t⁷/7 + ...

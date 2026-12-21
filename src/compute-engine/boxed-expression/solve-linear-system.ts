@@ -4,7 +4,11 @@ import type {
   RuleSteps,
 } from '../global-types.js';
 import { polynomialDegree } from './polynomials.js';
-import { findUnivariateRoots, rootsAsEquations } from './solve.js';
+import {
+  findUnivariateRoots,
+  mayDivideByZero,
+  rootsAsEquations,
+} from './solve.js';
 import { expand } from './expand.js';
 import { add } from './arithmetic-add.js';
 import { isFunction, isSymbol, numericValue } from './type-guards.js';
@@ -188,9 +192,16 @@ export function solveLinearSystem(
 
   const { A, b } = matrix;
 
+  // The elimination divides by a pivot that `isEffectivelyZero()` does not
+  // show to be zero. A pivot that can be zero for each value of its
+  // parameters (`|a|² - a²`) gives no solution.
+
   // For under-determined systems, use parametric solver
   if (m < n) {
-    return solveParametric(A, b, variables, ce, trace);
+    const solution = solveParametric(A, b, variables, ce, trace);
+    return solution === null || mayDivideByZero(Object.values(solution))
+      ? null
+      : solution;
   }
 
   // Solve using Gaussian elimination with partial pivoting
@@ -203,7 +214,7 @@ export function solveLinearSystem(
     result[variables[i]] = solutions[i].simplify();
   }
 
-  return result;
+  return mayDivideByZero(Object.values(result)) ? null : result;
 }
 
 /**
@@ -416,22 +427,11 @@ function gaussianElimination(
 
   // Forward elimination with partial pivoting
   for (let col = 0; col < n; col++) {
-    // Find pivot row (row with largest absolute value in current column)
-    // Use symbolic comparison for exact arithmetic
-    let maxRow = col;
+    const maxRow = pivotRow(aug, col, col);
 
-    for (let row = col + 1; row < m; row++) {
-      const cmp = compareAbsoluteValues(aug[row]?.[col], aug[maxRow]?.[col]);
-      if (cmp === 1) {
-        // |aug[row][col]| > |aug[maxRow][col]|
-        maxRow = row;
-      }
-    }
-
-    // Check for zero pivot (singular matrix or no unique solution)
-    if (isEffectivelyZero(aug[maxRow]?.[col])) {
-      return null; // Singular matrix - no unique solution
-    }
+    // No row has a non-zero entry in this column (singular matrix or no
+    // unique solution)
+    if (maxRow === undefined) return null;
 
     // Swap rows if needed
     if (maxRow !== col) {
@@ -550,18 +550,10 @@ function solveParametric(
   let currentRow = 0;
   for (let col = 0; col < n && currentRow < m; col++) {
     // Find the best pivot in this column (from currentRow down)
-    let maxRow = currentRow;
-    for (let row = currentRow + 1; row < m; row++) {
-      const cmp = compareAbsoluteValues(aug[row]?.[col], aug[maxRow]?.[col]);
-      if (cmp === 1) {
-        maxRow = row;
-      }
-    }
+    const maxRow = pivotRow(aug, col, currentRow);
 
     // If no valid pivot in this column, skip it (it's a free variable)
-    if (isEffectivelyZero(aug[maxRow]?.[col])) {
-      continue;
-    }
+    if (maxRow === undefined) continue;
 
     // Swap rows if needed
     if (maxRow !== currentRow) {
@@ -661,6 +653,36 @@ function solveParametric(
   }
 
   return result;
+}
+
+/**
+ * The row of the pivot of column `col` of the augmented matrix `aug`, from
+ * the row `start` down: of the rows whose entry is not zero, the first one
+ * whose entry has the largest absolute value. An entry with a symbol
+ * (`L³`) cannot be compared, and the first row with a non-zero entry is kept
+ * then. `undefined` when every entry is zero.
+ *
+ * Zero entries are skipped before the comparison, because an undecided
+ * comparison would otherwise keep a zero pivot: the elimination would give
+ * up on a column that has a pivot, or make its variable free and lose its
+ * terms in the other rows.
+ */
+function pivotRow(
+  aug: ReadonlyArray<ReadonlyArray<Expression>>,
+  col: number,
+  start: number
+): number | undefined {
+  let best: number | undefined;
+  for (let row = start; row < aug.length; row++) {
+    const entry = aug[row][col];
+    if (isEffectivelyZero(entry)) continue;
+    if (
+      best === undefined ||
+      compareAbsoluteValues(entry, aug[best][col]) === 1
+    )
+      best = row;
+  }
+  return best;
 }
 
 /**

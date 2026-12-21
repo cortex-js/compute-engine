@@ -178,8 +178,8 @@ export function numericCollectionAsList(x: Expression): Expression | undefined {
  * The rank of a finite indexed collection `x` that is not a list literal (a
  * lazy `Scan`, `Map`, `Take` or `Reverse` view) and whose elements are lists
  * of numbers, read from the type of its elements without iterating: 2 for a
- * collection of vectors or of lists of numbers, 3 for a collection of
- * matrices, and so on. `undefined` when the rank is not 2 or more, or when
+ * collection of vectors, of lists of numbers or of ranges, 3 for a collection
+ * of matrices, and so on. `undefined` when the rank is not 2 or more, or when
  * the type does not give it (elements of unknown type, a `tensor<U>` element
  * of unknown rank). A rank-1 collection of numbers is a vector source
  * (`isNumericVectorSource()`).
@@ -192,7 +192,45 @@ export function lazyCollectionRank(x: Expression): number | undefined {
   if (isSubtype(t, 'string') || isSubtype(t, 'tuple')) return undefined;
   const elt = collectionElementType(t);
   const rank = elt === undefined ? undefined : numericListRank(elt);
-  return rank !== undefined && rank >= 1 ? rank + 1 : undefined;
+  if (rank !== undefined && rank >= 1) return rank + 1;
+  // Rows that are not typed as lists: `Reverse([3..4, 1..2])`.
+  return isCollectionOfNumericRows(t) ? 2 : undefined;
+}
+
+/**
+ * The rank of a `List` literal that is not a tensor value because a row is
+ * a finite collection that is not a list literal: the `Reverse` rows of
+ * `[reverse(r) for r in M]`, the `Range` rows of `[1..2, 3..4]`, the last
+ * row of `[[1, 2], 3..4]`. The row read is the first one that is not a list
+ * literal: 2 when it is a collection of numbers (`isNumericVectorSource()`),
+ * one more than its `lazyCollectionRank()` when it is a collection of
+ * vectors or matrices. `undefined` otherwise. Its value, read with
+ * `lazyCollectionAsList()`, is the tensor of the same rows written as lists
+ * when its rows have one shape.
+ *
+ * When the first element is not a list literal, this reads the type of that
+ * element only, so a dispatch site may call it. When it is a list literal,
+ * and `x` is not a tensor value, the rows are walked to find one that is
+ * not.
+ */
+export function listOfLazyRowsRank(x: Expression): number | undefined {
+  if (!isFunction(x, 'List') || x.nops === 0) return undefined;
+  if (x._numericStore !== undefined) return undefined;
+  if (isFunction(x.ops[0], 'List') && isTensorValue(x)) return undefined;
+  const row = x.ops.find((op) => !isFunction(op, 'List'));
+  if (row === undefined) return undefined;
+  // A list with such a row is not a tensor value: its type has no
+  // dimensions, because the row can be a list (`cellListType()`). So the
+  // type of `x`, which reads every row, is not read here.
+  if (row.isIndexedCollection !== true || row.isFiniteCollection !== true)
+    return undefined;
+  if (isNumericVectorSource(row)) return 2;
+  // A row of numbers that may be absent (`Reverse([1, Missing])`), whose
+  // absent cells `mulTensors()` reads as `NaN`.
+  const rowRank = numericListRank(row.type.type);
+  if (rowRank !== undefined && rowRank >= 1) return rowRank + 1;
+  const rank = lazyCollectionRank(row);
+  return rank === undefined ? undefined : rank + 1;
 }
 
 /**
@@ -211,6 +249,37 @@ export function isLazyCollectionOfUnknownElements(x: Expression): boolean {
   if (isSubtype(t, 'string') || isSubtype(t, 'tuple')) return false;
   const elt = collectionElementType(t);
   return elt === 'unknown' || elt === 'any';
+}
+
+/**
+ * Whether `t` is the type of an indexed collection whose elements are indexed
+ * collections of numbers that are not all typed as lists: `list<range>`, the
+ * type of `[1..2, 3..4]`. Such a type does not match `matrix`, but the value
+ * has the rows of a matrix. A tuple is a point, not a row.
+ */
+export function isCollectionOfNumericRows(t: Type): boolean {
+  if (isSubtype(t, 'string') || isSubtype(t, 'tuple')) return false;
+  const row = collectionElementType(t);
+  return (
+    row !== undefined &&
+    row !== 'never' &&
+    isSubtype(row, INDEXED_COLLECTION_OF_NUMBER) &&
+    !isSubtype(row, 'string') &&
+    !isSubtype(row, 'tuple')
+  );
+}
+
+/**
+ * The matrix of the rows of `x`, as a `List` of `List` rows, when `x` is a
+ * collection of rows of numbers that is not written as lists: a lazy
+ * collection of rank 2 (`lazyCollectionRank()`) or a list with a lazy row
+ * (`listOfLazyRowsRank()`). The rows can have different lengths: the type of
+ * the result tells. `undefined` for any other value, and for one over the
+ * limit of `lazyCollectionAsList()`. This iterates over the rows.
+ */
+export function lazyMatrixAsList(x: Expression): Expression | undefined {
+  if ((lazyCollectionRank(x) ?? listOfLazyRowsRank(x)) !== 2) return undefined;
+  return lazyCollectionAsList(x);
 }
 
 /** The rank of a list type whose cells are numbers: 0 for a number, the
@@ -237,8 +306,9 @@ function numericListRank(t: Type, depth = 0): number | undefined {
 
 /** The `List` literal with the elements of `x`, a collection with a
  * `lazyCollectionRank()` or of unknown elements
- * (`isLazyCollectionOfUnknownElements()`), when it has at most 100 000
- * elements at all its levels; `undefined` otherwise. An element that is itself a lazy
+ * (`isLazyCollectionOfUnknownElements()`), or a `List` literal with such
+ * rows (`listOfLazyRowsRank()`), when it has at most 100 000 elements at all
+ * its levels; `undefined` otherwise. An element that is itself a lazy
  * collection (the `Reverse` rows of `Map(L, Reverse)`) is converted too, at
  * any depth, so the result is a nested `List` that is a tensor value as the
  * same list literal is. This iterates over `x`: call it only once a tensor
@@ -246,7 +316,8 @@ function numericListRank(t: Type, depth = 0): number | undefined {
 export function lazyCollectionAsList(x: Expression): Expression | undefined {
   if (
     lazyCollectionRank(x) === undefined &&
-    !isLazyCollectionOfUnknownElements(x)
+    !isLazyCollectionOfUnknownElements(x) &&
+    listOfLazyRowsRank(x) === undefined
   )
     return undefined;
   // A collection whose length is known to be over the limit is not read:
@@ -349,8 +420,12 @@ export function isMatrixProductOfValues(
       continue;
     }
     tensors += 1;
-    if (shape.length >= 2) matrix = true;
-    if (shape.length < 3) belowRank3 = true;
+    // A list whose rows are lazy collections (`[reverse(r) for r in M]`) has
+    // the rank of the same rows written as lists.
+    const rank =
+      shape.length === 1 ? (listOfLazyRowsRank(v) ?? 1) : shape.length;
+    if (rank >= 2) matrix = true;
+    if (rank < 3) belowRank3 = true;
   }
   if (matrix && vectorSources > 0) {
     tensors += vectorSources;

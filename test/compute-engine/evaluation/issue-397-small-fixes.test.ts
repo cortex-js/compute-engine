@@ -74,7 +74,10 @@ describe('Wikidata ids name the concept of the head', () => {
 
 describe('Solve of an identity, a contradiction, an unsolved equation', () => {
   test('an identity has one solution with a free parameter', () => {
-    expect(solve(['Equal', 'x', 'x'])).toEqual(['List', ['ArbitraryConstant', 1]]);
+    expect(solve(['Equal', 'x', 'x'])).toEqual([
+      'List',
+      ['ArbitraryConstant', 1],
+    ]);
     expect(solve(['Equal', 0, 0])).toEqual(['List', ['ArbitraryConstant', 1]]);
     expect(
       solve([
@@ -86,7 +89,10 @@ describe('Solve of an identity, a contradiction, an unsolved equation', () => {
   });
 
   test('the free parameter is a constant, not a symbol of the equation', () => {
-    expect(solve(['Equal', 't', 't'], 't')).toEqual(['List', ['ArbitraryConstant', 1]]);
+    expect(solve(['Equal', 't', 't'], 't')).toEqual([
+      'List',
+      ['ArbitraryConstant', 1],
+    ]);
   });
 
   test('the free parameter does not depend on a symbol with a type or an assumption', () => {
@@ -105,16 +111,22 @@ describe('Solve of an identity, a contradiction, an unsolved equation', () => {
   test('a chain of equalities holds when each adjacent pair is equal', () => {
     // `x = x = 0` is not an identity: the second equality gives x = 0.
     expect(solve(['Equal', 'x', 'x', 0])).toEqual(['List', 0]);
-    expect(ce.box(['Equal', 'x', 'x', 0]).solve('x')?.map((r) => r.json)).toEqual(
-      [0]
-    );
+    expect(
+      ce
+        .box(['Equal', 'x', 'x', 0])
+        .solve('x')
+        ?.map((r) => r.json)
+    ).toEqual([0]);
     // -2 is a root of x² = 4 but not of 4 = 2x.
     expect(
       solve(['Equal', ['Power', 'x', 2], 4, ['Multiply', 2, 'x']])
     ).toEqual(['List', 2]);
     expect(solve(['Equal', 'x', 0, ['Add', 'x', 1]])).toEqual(['List']);
     expect(solve(['Equal', 'x', 'x', ['Add', 'x', 1]])).toEqual(['List']);
-    expect(solve(['Equal', 'x', 'x', 'x'])).toEqual(['List', ['ArbitraryConstant', 1]]);
+    expect(solve(['Equal', 'x', 'x', 'x'])).toEqual([
+      'List',
+      ['ArbitraryConstant', 1],
+    ]);
   });
 
   test('a contradiction has no solution', () => {
@@ -373,6 +385,45 @@ describe('Solve: logarithm and linear equations', () => {
       expect(roots).toHaveLength(1);
       expect(roots[0].N().re).toBeCloseTo(value, 12);
     }
+  });
+
+  // CE-3176: the coefficient `s² + 3s + 2` is zero at `s = -1`, a sample
+  // point of the check of the root, where the residual is `~∞`.
+  test('a linear equation whose coefficient is a polynomial in a parameter', () => {
+    const engine = new ComputeEngine();
+    for (const src of [
+      's^2u + 3su + 2u - s - 3 = 0',
+      's^2u + 3su + 2u = s + 3',
+    ]) {
+      const roots = engine.parse(src).solve('u') as Expression[];
+      expect(roots.map((r) => r.toString())).toEqual([
+        '(s + 3) / (s^2 + 3s + 2)',
+      ]);
+    }
+  });
+
+  test('a coefficient that is zero for each parameter gives no root', () => {
+    const engine = new ComputeEngine();
+    for (const src of [
+      '((a + 1)^2 - a^2 - 2a - 1) u + 1 = 0',
+      '(\\sin^2 a + \\cos^2 a - 1) u + 1 = 0',
+    ]) {
+      const roots = engine.parse(src).solve('u') as Expression[] | null;
+      expect(roots === null || roots.length === 0).toBe(true);
+    }
+  });
+
+  test('a coefficient that is small, not zero, gives its root', () => {
+    const engine = new ComputeEngine();
+    // Each sample of the coefficient is within the tolerance of 0, and the
+    // coefficient has a pole at the sample point `s = -1`.
+    const roots = engine
+      .parse(
+        '10^{-30} s^2 u + \\frac{3}{10^{30}} s u + \\frac{2}{10^{30}} u - s - 3 = 0'
+      )
+      .solve('u') as Expression[];
+    expect(roots).toHaveLength(1);
+    expect(roots[0].subs({ s: 2 }).N().re).toBeCloseTo(5e30 / 12, -17);
   });
 });
 

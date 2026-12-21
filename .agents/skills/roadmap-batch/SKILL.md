@@ -55,14 +55,16 @@ counts the other Compute Engine sessions that run. Run one batch at a time: a
 runner counts neither the sessions nor the areas of another runner. When three
 other sessions already run and the user wants progress anyway, add
 `--one-at-a-time`: the script then runs one session at a time, also when the
-others run (the exception in §9), and does not read the areas. The script ends
-when every item has ended. Wait for its end notice; do not poll. When the user
-asks to stop the batch, run `node scripts/roadmap-batch.mjs --stop`: the batch
-starts no other session, the sessions that run end on their own, and the runner
-exits with code 4. Do not stop the process of the runner, because its sessions
-then stop in the middle of an item. Each session marks its item `in-progress`
-with `issues.mjs start` and removes it (or sets `fixed` for a Tycho issue) in
-its commit.
+others run (the exception in §9), and does not read the areas. In both modes the
+script starts no session while a run of `scripts/ci-nightly.sh` holds the box
+lock, and its log then says `waiting: the nightly run holds the box lock`: this
+is not a stall. The script ends when every item has ended. Wait for its end
+notice; do not poll. When the user asks to stop the batch, run
+`node scripts/roadmap-batch.mjs --stop`: the batch starts no other session, the
+sessions that run end on their own, and the runner exits with code 4. Do not
+stop the process of the runner, because its sessions then stop in the middle of
+an item. Each session marks its item `in-progress` with `issues.mjs start` and
+removes it (or sets `fixed` for a Tycho issue) in its commit.
 
 Before the launch, check two things:
 
@@ -112,6 +114,11 @@ the suite off.
 
 Read `<out>/summary.md` and each `<out>/<id>.report.md`. Then:
 
+- **Witnesses.** Read the `Witness:` line of each report. An item whose value
+  now is not the value that its issue expects is not fixed: when its issue file
+  is gone, restore the text (`git show <hash>~1:issues/<id>.md`) into a file
+  with the same id and state `open`, with what remains. A report with no
+  `Witness:` line: run the witness yourself.
 - **Review gaps.** For each committed item whose report says "own reading", read
   the commit (`git show --stat <hash>`). When it changes more than about five
   lines of logic in `src/`, run the dual review of the commit with the

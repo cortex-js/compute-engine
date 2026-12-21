@@ -29,6 +29,11 @@
 //
 
 import type { MathJsonExpression } from '../math-json/types.js';
+import { unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
+import {
+  getUnitDimension,
+  parseUnitDSL,
+} from '../compute-engine/numerics/unit-data.js';
 
 import type { ParsingDiagnostic } from './diagnostics.js';
 import { tokenize } from './lexer.js';
@@ -37,7 +42,7 @@ import {
   postfixOperatorForSymbol,
 } from './operators.js';
 import { parseEpsil } from './parse-epsil.js';
-import { unitEnd } from './unit-literal.js';
+import { unitEnd, unitFactorsEnd, unitName } from './unit-literal.js';
 import type { Token } from './tokens.js';
 
 /** Options of {@link formatEpsil}. */
@@ -141,8 +146,7 @@ export function formatEpsil(
   // The guard: the output must mean what the source means.
   const sameAst =
     diagnostics2.every((d) => d.severity !== 'error') &&
-    JSON.stringify(withoutOffsets(ast)) ===
-      JSON.stringify(withoutOffsets(ast2));
+    sameProgram(ast, source, ast2, text);
   const sameComments =
     commentTexts(source, tokens).join('\n') ===
     commentTexts(text, tokenize(text)).join('\n');
@@ -382,6 +386,8 @@ type GroupNode = {
   comprehension: boolean;
   /** The arguments of a call: `f(x)`. */
   isCall: boolean;
+  /** The body of a `match`: its items are cases. */
+  matchCases: boolean;
 };
 
 type Elem = TokNode | GroupNode;
@@ -563,9 +569,15 @@ type Context = {
   /** Write no comma after the last item of a group that breaks: the syntax
    * of a protocol member refuses it. */
   noTrailingComma?: boolean;
+  /** Break a chain of operators after each operator, not before it: in a
+   * case of a `match`, outside brackets, the parser ends the case at a line
+   * that starts with an operator, because a pattern can start with one
+   * (`== lim => …`). */
+  breakAfterOperators?: boolean;
 };
 
 const DEFAULT_CONTEXT: Context = { chainIndent: 2, verbatim: false };
+const CASE_CONTEXT: Context = { ...DEFAULT_CONTEXT, breakAfterOperators: true };
 
 class Formatter {
   private pos = 0;
@@ -770,10 +782,15 @@ class Formatter {
       trailingComma = false;
       this.pos += 1;
       if (OPEN[type] !== undefined) {
-        const inner = this.parseItems(
-          node,
-          type === 'OPEN_BRACE' && cur.some((e) => isWord(e, 'match'))
-        );
+        // The cases follow the subject of the last `match`: in
+        // `if match x { … } {`, the second brace is a body.
+        let matchAt = cur.length - 1;
+        while (matchAt >= 0 && !isWord(cur[matchAt], 'match')) matchAt -= 1;
+        const matchCases =
+          type === 'OPEN_BRACE' &&
+          matchAt >= 0 &&
+          !cur.slice(matchAt + 1).some((e) => isBlock(e));
+        const inner = this.parseItems(node, matchCases);
         const g: GroupNode = {
           kind: 'group',
           open: node,
@@ -784,6 +801,7 @@ class Formatter {
           hasComments: false,
           comprehension: inner.comprehension,
           isCall: false,
+          matchCases: matchCases && inner.statements,
         };
         g.isBlock =
           type === 'OPEN_BRACE' &&
@@ -842,6 +860,14 @@ class Formatter {
     if (p.type === 'OPEN_PAREN' || p.type === 'OPEN_BRACKET') return false;
     if (p.type === 'OPEN_BRACE' || p.type === 'SEMICOLON') return true;
     if (p.type === 'COMMA') return false;
+    // The next variant of a sum type: `| square(s: real)`, also after a
+    // variant that ends with `>` or `?`.
+    if (
+      next.tok.type === 'OPERATOR' &&
+      next.tok.text === '|' &&
+      isTypeDeclaration(item)
+    )
+      return false;
     if (p.type === 'OPERATOR') {
       // `>` that closes the `<` of a type (`tuple<number, number>`), and
       // the `?` of an optional type, end a statement.
@@ -875,7 +901,7 @@ class Formatter {
   /** The statements of a program or of a body, one per line. The statements
    * between `// epsil-format: off` and `// epsil-format: on` (or the end of
    * the body) are copied from the source. */
-  private statements(items: Elem[][]): Doc[] {
+  private statements(items: Elem[][], matchCases = false): Doc[] {
     const docs: Doc[] = [];
     let on = true;
     let i = 0;
@@ -883,7 +909,7 @@ class Formatter {
       if (i > 0) docs.push(hardline);
       on = this.directiveState(items[i], on);
       if (on) {
-        docs.push(this.statement(items[i], i === 0));
+        docs.push(this.statement(items[i], i === 0, matchCases));
         i += 1;
         continue;
       }
@@ -1011,13 +1037,15 @@ class Formatter {
     return before;
   }
 
-  private statement(item: Elem[], first: boolean): Doc {
+  private statement(item: Elem[], first: boolean, matchCase = false): Doc {
     const before = this.leadingComments(item, first);
     // A comment at the end of the statement's last line stays there, out of
     // the groups of the statement.
     const last = lastTok(item);
     const trail = last ? last.trail.splice(0) : [];
-    const doc = this.moduleStatement(item) ?? this.expr(item, DEFAULT_CONTEXT);
+    const doc =
+      this.moduleStatement(item) ??
+      this.expr(item, matchCase ? CASE_CONTEXT : DEFAULT_CONTEXT);
     return [...before, doc, ...trail.map(trailingComment)];
   }
 
@@ -1100,14 +1128,7 @@ class Formatter {
     )
       return this.construct(elems, ctx);
 
-    // A type declaration (`type point = tuple<x: real, y: real>`): the space
-    // of the source is kept.
-    if (
-      isWord(first, 'type') &&
-      elems[1]?.kind === 'tok' &&
-      elems[1].tok.type === 'SYMBOL'
-    )
-      return this.run(elems, { ...ctx, verbatim: true, noBreak: true });
+    if (isTypeDeclaration(elems)) return this.typeDeclaration(elems, ctx);
 
     // A member of a protocol (`function f(self: Self) -> list<real>`) has no
     // body: its result type is not an expression.
@@ -1152,6 +1173,61 @@ class Formatter {
     return this.run(elems, ctx);
   }
 
+  /**
+   * A type declaration (`type point = record{x: real, y: real}`): the space
+   * of the source between tokens. When it does not fit, the variants of a
+   * sum type start a line each, after `|`, and the fields of a record type
+   * a line each, as the items of a dictionary, with no comma after the last
+   * one: the syntax of types refuses it.
+   */
+  private typeDeclaration(elems: Elem[], ctx: Context): Doc {
+    const typeCtx: Context = {
+      ...ctx,
+      verbatim: true,
+      noBreak: false,
+      noTrailingComma: true,
+    };
+    const variants: Elem[][] = [[]];
+    const bars: TokNode[] = [];
+    for (const [i, e] of elems.entries()) {
+      // A `|` inside `<…>` is a union in a type argument (`list<a | b>`).
+      if (isOperator(e, '|') && typeArgumentDepth(elems.slice(0, i)) === 0) {
+        bars.push(e as TokNode);
+        variants.push([]);
+      } else variants[variants.length - 1].push(e);
+    }
+    if (bars.length === 0 || variants.some((v) => v.length === 0))
+      return group(this.run(elems, typeCtx));
+    // A comment at the end of a variant's line follows the variant, out of
+    // its parentheses: it breaks the line after the variant, not the
+    // parentheses of `circle(r: real) // round`.
+    const variant = (elems: Elem[]): Doc => {
+      const last = lastTok(elems);
+      const trail = last ? last.trail.splice(0) : [];
+      return [this.run(elems, typeCtx), ...trail.map(trailingComment)];
+    };
+    return group([
+      variant(variants[0]),
+      indent(
+        bars.map((bar, i) => {
+          const next = variants[i + 1];
+          // On one line, `a|b` stays tight; any other `|` has a space on
+          // each side.
+          const space =
+            precededByWhitespace(bar) || precededByWhitespace(next[0])
+              ? ' '
+              : '';
+          return [
+            ifBreak(line, space),
+            this.tok(bar),
+            ifBreak(' ', space),
+            variant(next),
+          ];
+        })
+      ),
+    ]);
+  }
+
   /** `if … { … } else if … { … } else { … }`, one group. */
   private ifChain(elems: Elem[], ctx: Context): Doc {
     const parts: Doc[] = [];
@@ -1173,11 +1249,19 @@ class Formatter {
         words.push(this.tok(header[k] as TokNode));
         k += 1;
       }
-      if (parts.length > 0) parts.push(' ');
+      // No word after a body that ends the condition: `if match x { … } {`.
+      if (parts.length > 0 && words.length > 0) parts.push(' ');
       parts.push(join(' ', words));
       const cond = header.slice(k);
       if (cond.length > 0)
-        parts.push(' ', this.expr(cond, { chainIndent: 4, verbatim: false }));
+        parts.push(
+          ' ',
+          this.expr(cond, {
+            chainIndent: 4,
+            verbatim: false,
+            breakAfterOperators: ctx.breakAfterOperators,
+          })
+        );
       parts.push(' ', this.block(elems[blockAt] as GroupNode));
       i = blockAt + 1;
     }
@@ -1237,7 +1321,7 @@ class Formatter {
     if (g.items.length === 0 && closeLead.length === 0 && !g.hasComments)
       return [open, closeDoc];
 
-    const stmts: Doc[] = this.statements(g.items);
+    const stmts: Doc[] = this.statements(g.items, g.matchCases);
     this.useDirectives(closeLead);
     for (const c of closeLead) stmts.push(hardline, c.text);
 
@@ -1249,14 +1333,22 @@ class Formatter {
   /** Split an expression at its operators of lowest precedence. */
   private split(elems: Elem[], split: Split, ctx: Context): Doc {
     const at = split.positions;
-    const child: Context = { chainIndent: 2, verbatim: false };
+    const child: Context = {
+      chainIndent: 2,
+      verbatim: false,
+      breakAfterOperators: ctx.breakAfterOperators,
+    };
 
     if (split.kind === 'rhs') {
       const p = at[0];
       const op = elems[p] as TokNode;
       const lhs = elems.slice(0, p);
+      // The pattern and the guard of a case, before its `=>`, continue on a
+      // line that starts with an operator, as any expression.
       const head: Doc = [
-        isAssignment(op) ? this.target(lhs, ctx) : this.expr(lhs, child),
+        isAssignment(op)
+          ? this.target(lhs, ctx)
+          : this.expr(lhs, { ...child, breakAfterOperators: false }),
         ' ',
         this.tok(op),
       ];
@@ -1326,6 +1418,7 @@ class Formatter {
       const opDoc = this.tok(op);
       if (split.kind === 'tight') rest.push(opDoc, doc);
       else if (split.kind === 'unbreakable') rest.push(' ', opDoc, ' ', doc);
+      else if (ctx.breakAfterOperators) rest.push(' ', opDoc, line, doc);
       else rest.push(line, opDoc, ' ', doc);
     });
     if (split.kind !== 'breakable') return [...parts, ...rest];
@@ -1407,7 +1500,15 @@ class Formatter {
       chainIndent: 2,
       verbatim: ctx.verbatim,
       dictionary: g.open.tok.type === 'OPEN_BRACE',
-      noBreak: ctx.noBreak,
+      // In a type, the arguments of a variant (`data(record{…}, integer)`)
+      // and the parameters of a protocol member are on one line each: the
+      // tree holds the text of each, or a `tuple<…>` of their texts, which
+      // is not in the source.
+      noBreak:
+        ctx.noBreak ||
+        (ctx.noTrailingComma === true && g.open.tok.type === 'OPEN_PAREN'),
+      // In a type, a group inside a group refuses a trailing comma too.
+      noTrailingComma: ctx.noTrailingComma,
     };
 
     if (g.items.length === 0 && closeLead.length === 0) return [open, close];
@@ -1594,11 +1695,43 @@ class Formatter {
   }
 }
 
-/** Keep a quantity literal or a tight `!in` together when spacing operators. */
+/** `true` for the name of a unit, as a pipe reads its stage. */
+function namesUnit(name: string): boolean {
+  if (!unitName(name)) return false;
+  const unit = parseUnitDSL(unitSpelling(name, false));
+  return typeof unit === 'string'
+    ? getUnitDimension(unit) !== null
+    : unit !== null;
+}
+
+/** The last token of a compound unit written tight after the pipe
+ * `tokens[i]` (`v |> m/s`), or `i` when the stage is not one. */
+function pipedUnitEnd(tokens: Token[], i: number): number {
+  const first = tokens[i + 1];
+  if (first?.type !== 'SYMBOL' || !unitName(first.text)) return i;
+  const last = unitFactorsEnd(tokens, i + 1);
+  return last > i + 1 &&
+    tokens
+      .slice(i + 1, last + 1)
+      .every((t) => t.type !== 'SYMBOL' || namesUnit(t.text))
+    ? last
+    : i;
+}
+
+/** Keep a quantity literal, a compound unit after a pipe or a tight `!in`
+ * together when spacing operators. */
 function mergeTokens(source: string, tokens: Token[]): Token[] {
   const result: Token[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
+    if (t.type === 'OPERATOR' && (t.text === '|>' || t.text === '~>')) {
+      const last = pipedUnitEnd(tokens, i);
+      if (last > i) {
+        result.push(t, { ...tokens[i + 1], end: tokens[last].end });
+        i = last;
+        continue;
+      }
+    }
     // The lexer joins a colon and a following prefix, as in `{x:-1}`.
     if (t.type === 'OPERATOR' && /^:[^:=]/.test(t.text)) {
       result.push(
@@ -1640,6 +1773,15 @@ function mergeTokens(source: string, tokens: Token[]): Token[] {
 function trailingComment(c: Comment): Doc {
   if (c.text.startsWith('/*') && !c.text.includes('\n')) return [' ', c.text];
   return [{ k: 'suffix', text: ` ${TRAILING_MARK}${c.text}` }, breakParent];
+}
+
+/** Whether `elems` is a type declaration: `type point = …`, or
+ * `export type point = …`. */
+function isTypeDeclaration(elems: Elem[]): boolean {
+  const [first, name] = isWord(elems[0], 'export') ? elems.slice(1) : elems;
+  return (
+    isWord(first, 'type') && name?.kind === 'tok' && name.tok.type === 'SYMBOL'
+  );
 }
 
 function isBlock(e: Elem | undefined): boolean {
@@ -2314,17 +2456,104 @@ function alignTrailingComments(text: string, margin: number): string {
 // ─── The guard and the cursor ────────────────────────────────────────────────
 //
 
-function withoutOffsets(x: unknown): unknown {
-  if (Array.isArray(x)) return x.map(withoutOffsets);
-  if (x !== null && typeof x === 'object') {
-    const result: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(x)) {
-      if (k === 'sourceOffsets' || k === 'sourceUrl') continue;
-      result[k] = withoutOffsets(v);
-    }
-    return result;
+/**
+ * Whether `a`, the parse of `source`, and `b`, the parse of `text`, are the
+ * same program: the same MathJSON without the source offsets.
+ *
+ * The tree holds a type as its source text (`record{x: real, y: real}`),
+ * with its spaces and line breaks, which the formatter changes. So two
+ * strings that differ match when each is the text of its source at its
+ * offsets (a type, not a string literal, whose text has quotes) and both
+ * have the same tokens.
+ */
+function sameProgram(
+  a: unknown,
+  source: string,
+  b: unknown,
+  text: string
+): boolean {
+  if (Array.isArray(a)) {
+    return (
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((x, i) => sameProgram(x, source, b[i], text))
+    );
   }
-  return x;
+  if (a === null || typeof a !== 'object') return a === b;
+  if (b === null || typeof b !== 'object' || Array.isArray(b)) return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const keys = (r: Record<string, unknown>): string[] =>
+    Object.keys(r).filter((k) => k !== 'sourceOffsets' && k !== 'sourceUrl');
+  const ka = keys(ra);
+  const kb = keys(rb);
+  if (ka.length !== kb.length || ka.some((k) => !(k in rb))) return false;
+  return ka.every((k) => {
+    if (
+      k === 'str' &&
+      typeof ra.str === 'string' &&
+      typeof rb.str === 'string' &&
+      ra.str !== rb.str
+    ) {
+      try {
+        const ta = tokenTexts(ra.str);
+        return (
+          sameTexts(ta, tokenTexts(rb.str)) &&
+          isSourceText(ta, ra, source) &&
+          isSourceText(ta, rb, text)
+        );
+      } catch {
+        return false;
+      }
+    }
+    return sameProgram(ra[k], source, rb[k], text);
+  });
+}
+
+/** Whether `tokens`, the tokens of the string of `node`, are tokens of
+ * `source` at the offsets of the node, one after the other: the string is
+ * a type written in the source. The offsets of the type of a variant
+ * (`data(record{…})`) are those of the whole declaration. The text of a
+ * string literal is inside one token, so it does not match. */
+function isSourceText(
+  tokens: string[],
+  node: Record<string, unknown>,
+  source: string
+): boolean {
+  const offsets = node.sourceOffsets;
+  if (!Array.isArray(offsets) || offsets.length !== 2) return false;
+  const [start, end] = offsets as [number, number];
+  const all = tokenTexts(source.slice(start, end));
+  const isRun = (run: string[]): boolean => {
+    for (let i = 0; i + run.length <= all.length; i += 1)
+      if (sameTexts(run, all.slice(i, i + run.length))) return true;
+    return false;
+  };
+  if (isRun(tokens)) return true;
+  // The arguments of a variant (`data(a, b)`) are the type `tuple<a, b>`:
+  // the tokens between `tuple<` and its `>` are in the source.
+  const last = /^OPERATOR (>+)$/.exec(tokens[tokens.length - 1] ?? '');
+  if (
+    tokens[0] !== 'SYMBOL tuple' ||
+    tokens[1] !== 'OPERATOR <' ||
+    last === null
+  )
+    return false;
+  const inner = tokens.slice(2, -1);
+  if (last[1].length > 1) inner.push(`OPERATOR ${last[1].slice(1)}`);
+  return isRun(inner);
+}
+
+/** The type and the text of each token of `s`, without the space, the line
+ * breaks and the comments between them. */
+function tokenTexts(s: string): string[] {
+  return tokenize(s)
+    .filter((t) => t.type !== 'EOF')
+    .map((t) => `${t.type} ${t.text}`);
+}
+
+function sameTexts(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((t, i) => t === b[i]);
 }
 
 /** The offset in `text` of the position `cursor` of `source`: the same

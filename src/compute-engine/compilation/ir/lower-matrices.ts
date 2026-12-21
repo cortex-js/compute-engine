@@ -4,9 +4,13 @@
  * a value. Each operator settles the shape of its value from the
  * shapes of its operands and declines a shape it cannot settle. The
  * operators that read whole rows and columns in a data-dependent order
- * (`Determinant`, `Inverse`, `MatrixPower`, `RowReduce`) are the kernels
- * of the runtime (`matrix-runtime.ts`), JavaScript only; the others are
- * builds of reads of the elements.
+ * (`Determinant`, `Inverse`, `MatrixPower`, `RowReduce`, the
+ * decompositions) are the kernels of the runtime (`matrix-runtime.ts`),
+ * JavaScript only (the bigint mode has exact kernels of its own for
+ * `Determinant` and `MatrixPower`, `bigint-runtime.ts`); the others are
+ * builds of reads of the elements. The
+ * constructors of a constant list or matrix (`IdentityMatrix`, `Zeros`) are
+ * builds of one value.
  */
 
 import {
@@ -30,6 +34,24 @@ import type { listLowering } from './lower-lists.js';
 const RUN_TIME_SIZE = (head: string) =>
   `\`${head}\` of a matrix whose number of rows is known at run time only (a list of lists of run-time length)`;
 
+/** The heads of a list or a matrix whose elements are constants: builds
+ *  over their extents, which are loops. */
+export const CONSTANT_MATRIX_HEADS: readonly string[] = Object.freeze([
+  'Zeros',
+  'Ones',
+  'Fill',
+  'IdentityMatrix',
+  'ZeroMatrix',
+  'OnesMatrix',
+]);
+
+/** The heads whose value is a tuple of matrices (`decomposition()`). */
+export const DECOMPOSITION_HEADS: readonly string[] = Object.freeze([
+  'LUDecomposition',
+  'QRDecomposition',
+  'SVD',
+]);
+
 /** The heads that `matrix()` lowers. */
 export const MATRIX_HEADS: readonly string[] = Object.freeze([
   'Matrix',
@@ -44,12 +66,22 @@ export const MATRIX_HEADS: readonly string[] = Object.freeze([
   'Fourier',
   'InverseFourier',
   'MatrixMultiply',
+  'LinearSolve',
   'RowReduce',
   'Rank',
   'Shape',
   'Flatten',
   'Reshape',
   'Cross',
+  'HadamardProduct',
+  'AdjugateMatrix',
+  'CholeskyDecomposition',
+  'SingularValues',
+  'MatrixRank',
+  'IsSquareMatrix',
+  'IsSymmetric',
+  'IsDiagonal',
+  ...CONSTANT_MATRIX_HEADS,
 ]);
 
 export function matrixLowering(
@@ -104,6 +136,15 @@ export function matrixLowering(
     return v;
   };
 
+  /** The length `n`, in the bigint mode a number where it is a constant: a
+   *  build of a constant length (`IdentityMatrix(4)`, `Ones(4, 4)` and an
+   *  operation on their elements) has a value as its length. JavaScript
+   *  reads such a matrix as one of a size known at run time (`kernel()`);
+   *  the mode, which has no such reader, reads it as a matrix of a stated
+   *  size. */
+  const stated = (n: Length): Length =>
+    typeof n === 'number' || !cx.bigint ? n : (cx.constant(n.v) ?? n);
+
   /** The order of the square matrix `m`: both lengths stated and equal.
    *  The interpreter's value of a matrix that is not square is the error
    *  `expected-square-matrix`, and a number of rows known at run time only
@@ -112,7 +153,7 @@ export function matrixLowering(
     const shape = type(m).shape;
     if (shape.length !== 2)
       decline(e, `\`${e.operator}\` of a value that is not a matrix`);
-    const [r, c] = shape;
+    const [r, c] = shape.map(stated);
     if (typeof r !== 'number' || typeof c !== 'number')
       decline(
         e,
@@ -124,7 +165,7 @@ export function matrixLowering(
 
   /** The elements of the matrix `m`, row by row. */
   const flatten = (e: Fn, m: V): V => {
-    const [r, c] = type(m).shape;
+    const [r, c] = type(m).shape.map(stated);
     if (typeof c !== 'number') decline(e, 'a list of lists of run-time length');
     const n =
       typeof r === 'number'
@@ -133,7 +174,12 @@ export function matrixLowering(
     const columns = integer(c);
     return build(e, n, (k) =>
       at(
-        at(m, cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, columns])])),
+        at(
+          m,
+          cx.bigint
+            ? cx.apply(e, op('floordiv.int'), [k, columns])
+            : cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, columns])])
+        ),
         cx.apply(e, 'Mod', [k, columns])
       )
     );
@@ -152,9 +198,16 @@ export function matrixLowering(
     x === y ||
     (cx.constant(x) !== undefined && cx.constant(x) === cx.constant(y));
 
-  /** JavaScript outside the interval and the bigint modes: the target
-   *  where two lengths are compared at run time (`agree()`). */
+  /** JavaScript outside the interval and the bigint modes: the paths that
+   *  read doubles or that the bigint mode does not spell. `agree()` itself
+   *  also compares two lengths in the bigint mode (`lists.agreements`). */
   const checks = cx.runtimeLengths && !cx.interval && !cx.bigint;
+
+  /** JavaScript, the bigint mode included: the builds of the constructors
+   *  of a constant matrix (`constantMatrix()`), whose elements are the
+   *  integers 0 and 1 or a value of the program, and whose extent the
+   *  mode compares as a `bigint` (`rows.extent`). */
+  const constructors = checks || cx.bigint;
 
   /** The initial value 0 of the sums of an operator that reads two
    *  lengths `x` and `y` that must be equal: the inner lengths of
@@ -219,23 +272,242 @@ export function matrixLowering(
     };
   };
 
+  /** The order of the matrix `m`, which must be square: its number of rows.
+   *  Where `same()` does not prove the two lengths equal, the order is
+   *  `rows.order`, which throws a `RangeError` where they differ (the
+   *  interpreter's `expected-square-matrix`). */
+  const squareOrder = (e: Fn, m: V): V => {
+    const { shape } = type(m);
+    if (shape.length !== 2)
+      decline(e, `\`${e.operator}\` of a value that is not a matrix`);
+    const [n, w] = shape.map(length);
+    const [cn, cw] = [cx.constant(n), cx.constant(w)];
+    if (cn !== undefined && cw !== undefined && cn !== cw)
+      decline(e, `\`${e.operator}\` of a matrix that is not square`);
+    return same(n, w) ? n : b.op('rows.order', [n, w], scalarType('integer'));
+  };
+
+  /** The matrix of `rows` rows of the length `columns` that the kernel `name`
+   *  gives for `args`: its value, of the lane `rows`, read as a list of rank
+   *  2, of a stated size where both lengths are constants. */
+  const kernelMatrix = (
+    e: Fn,
+    name: string,
+    args: V[],
+    rows: V,
+    columns: V,
+    lane: 'integer' | 'real' = 'real'
+  ): V => {
+    const v = b.op(name, args, scalarType('rows'));
+    cx.rowsParams.add(v);
+    cx.rowsElements.set(v, lane);
+    cx.rowCounts.set(v, rows);
+    cx.rowWidths.set(v, columns);
+    const out = cx.asMatrix(e, v)!;
+    const [r, c] = [cx.constant(rows), cx.constant(columns)];
+    if (r !== undefined && c !== undefined && r > 0 && c > 0)
+      b.types[out] = { lane, shape: [r, c] };
+    return out;
+  };
+
+  /** The matrix operand of a kernel on JavaScript, and its two lengths. */
+  const kernelOperand = (e: Fn): { m: V; rows: V; columns: V } => {
+    if (!checks) decline(e, `\`${e.operator}\` compiles only on JavaScript`);
+    if (e.nops !== 1)
+      decline(
+        e,
+        `${e.operator} of ${e.nops} operands is not supported by the compiler`
+      );
+    const m = numbers(e, e.ops[0]);
+    const { shape } = type(m);
+    if (shape.length !== 2)
+      decline(e, `\`${e.operator}\` of a value that is not a matrix`);
+    const [rows, columns] = shape.map(length);
+    return { m, rows, columns };
+  };
+
+  /** The factors of a decomposition (`DECOMPOSITION_HEADS`), the elements of
+   *  the interpreter's tuple. The kernel gives the rows of all of them, one
+   *  factor after the other, and each factor is a slice of them. */
+  const decomposition = (e: Fn): V[] => {
+    const { m, rows: r, columns: c } = kernelOperand(e);
+    const g = cx.rowsOfMatrix(m);
+    const n = e.operator === 'LUDecomposition' ? squareOrder(e, m) : r;
+    const [name, args, shapes]: [string, V[], [V, V][]] =
+      e.operator === 'LUDecomposition'
+        ? [
+            'rows.lu',
+            [g, n],
+            [
+              [n, n],
+              [n, n],
+              [n, n],
+            ],
+          ]
+        : e.operator === 'QRDecomposition'
+          ? [
+              'rows.qr',
+              [g],
+              [
+                [r, r],
+                [r, c],
+              ],
+            ]
+          : [
+              'rows.svd',
+              [g],
+              [
+                [r, r],
+                [r, c],
+                [c, c],
+              ],
+            ];
+    const all = b.op(name, args, scalarType('rows'));
+    let start = integer(0);
+    return shapes.map(([rows, columns], k) => {
+      const end = cx.apply(e, 'Add', [start, rows]);
+      // The permutation matrix holds integers.
+      const lane = name === 'rows.lu' && k === 0 ? 'integer' : 'real';
+      const args = [all, start, end];
+      start = end;
+      return kernelMatrix(e, 'rows.slice', args, rows, columns, lane);
+    });
+  };
+
+  /** `Zeros`, `Ones` and `Fill` of their extents, and `IdentityMatrix`,
+   *  `ZeroMatrix` and `OnesMatrix` of one or two: a build for each axis. The
+   *  value of `Fill` is evaluated once. An extent of 0 or less of the first
+   *  three is an empty axis; of the others it is an error of the
+   *  interpreter, so the code throws (`rows.extent`). */
+  const constantMatrix = (e: Fn): V => {
+    const h = e.operator;
+    if (!constructors) decline(e, `\`${h}\` compiles only on JavaScript`);
+    const value =
+      h === 'Fill'
+        ? cx.value(e.ops[0])!
+        : integer(h === 'Ones' || h === 'OnesMatrix' ? 1 : 0);
+    const extents = (h === 'Fill' ? e.ops.slice(1) : e.ops).map((x) => {
+      const n = cx.scalar(x);
+      if (type(n).lane !== 'integer')
+        decline(x, `an extent of \`${h}\` that is not an integer`);
+      return n;
+    });
+    if (extents.length === 0) decline(e, `\`${h}\` with no extent`);
+    if (h === 'Zeros' || h === 'Ones' || h === 'Fill') {
+      const one = integer(1);
+      const counts = extents.map((n) => {
+        const c = cx.constant(n);
+        return c !== undefined && Number.isFinite(c)
+          ? integer(Math.max(0, c))
+          : cx.apply(e, op('rangecount'), [one, n, one]);
+      });
+      const axis = (k: number): V =>
+        build(e, counts[k], () =>
+          k === counts.length - 1 ? value : axis(k + 1)
+        );
+      return axis(0);
+    }
+    const [rows, columns = rows] = extents.map((n) => {
+      const c = cx.constant(n);
+      if (c === undefined)
+        return b.op('rows.extent', [n], scalarType('integer'));
+      if (!(c >= 1)) decline(e, `\`${h}\` of an extent below 1`);
+      return n;
+    });
+    return build(e, rows, (i) =>
+      build(e, columns, (j) =>
+        h === 'IdentityMatrix'
+          ? cx.branch(
+              e,
+              cx.apply(e, 'Equal', [i, j]),
+              () => integer(1),
+              () => value,
+              true
+            )!
+          : value
+      )
+    );
+  };
+
+  /** `HadamardProduct(a, b)` of two lists or two matrices: their product
+   *  element by element, with the check of their lengths of any operation
+   *  on elements. */
+  const hadamard = (e: Fn): V => {
+    const [a, c] = e.ops.map((x) => numbers(e, x, true));
+    const rank = type(a).shape.length;
+    if (rank === 0 || rank !== type(c).shape.length)
+      decline(e, '`HadamardProduct` of other than two lists or two matrices');
+    const multiply = (xs: V[]) => cx.apply(e, 'Multiply', xs);
+    // `Multiply` of two matrices is not their product element by element, so
+    // its row refuses them: their elements are multiplied here.
+    if (rank === 1) return multiply([a, c]);
+    if (!checks) decline(e, '`HadamardProduct` of matrices on this target');
+    return (
+      elementwise(e, [a, c], multiply, (v, i, j) => at(at(v, i), j))?.value ??
+      decline(e, '`HadamardProduct` of matrices of two sizes')
+    );
+  };
+
+  /** `IsSquareMatrix`, `IsSymmetric` and `IsDiagonal`: false for a number, a
+   *  list or a matrix of no row, whose value in the interpreter is the empty
+   *  list. */
+  const predicate = (e: Fn): V => {
+    const m = numbers(e, e.ops[0]);
+    const { shape } = type(m);
+    const [r, c] = shape.map(length);
+    const [cr, cc] = shape.length === 2 ? [r, c].map(cx.constant) : [];
+    if (
+      shape.length !== 2 ||
+      cr === 0 ||
+      (cr !== undefined && cc !== undefined && cr !== cc)
+    )
+      return b.constant(false, 'boolean');
+    if (e.operator === 'IsSquareMatrix') {
+      const tests: V[] = [];
+      if (!same(r, c)) tests.push(cx.apply(e, 'Equal', [r, c]));
+      if (!cx.positive(r)) tests.push(cx.apply(e, 'Less', [integer(0), r]));
+      if (tests.length === 0) return b.constant(true, 'boolean');
+      return tests.length === 1 ? tests[0] : cx.apply(e, 'And', tests);
+    }
+    if (!checks) decline(e, `\`${e.operator}\` compiles only on JavaScript`);
+    return b.op(
+      e.operator === 'IsSymmetric' ? 'rows.symmetric' : 'rows.diagonal',
+      [cx.rowsOfMatrix(m), c],
+      scalarType('boolean')
+    );
+  };
+
+  /** `AdjugateMatrix`, `CholeskyDecomposition`, `SingularValues` and
+   *  `MatrixRank`: the kernels of the runtime. */
+  const reading = (e: Fn): V => {
+    const { m, rows, columns } = kernelOperand(e);
+    const g = cx.rowsOfMatrix(m);
+    if (e.operator === 'MatrixRank')
+      return b.op('rows.rank', [g], scalarType('integer'));
+    if (e.operator === 'SingularValues') {
+      const count = cx.apply(e, 'Min', [rows, columns]);
+      const one = kernelMatrix(e, 'rows.singular', [g], integer(1), count);
+      return at(one, integer(0));
+    }
+    const n = squareOrder(e, m);
+    return kernelMatrix(
+      e,
+      e.operator === 'AdjugateMatrix' ? 'rows.adjugate' : 'rows.cholesky',
+      [g, n],
+      n,
+      n
+    );
+  };
+
   /** `Determinant`, `Inverse` and `MatrixPower` of `m`, a matrix of a size
    *  known at run time: the kernels of a square matrix, of the order of its
-   *  number of rows. Where `same()` does not prove the two lengths equal,
-   *  the order is `rows.order`, which throws a `RangeError` where they
-   *  differ (the interpreter's `expected-square-matrix`); each kernel reads
+   *  number of rows (`squareOrder()`). Each kernel reads
    *  the order, so that the check runs before it, and the value of
    *  `Inverse` and of `MatrixPower`, of the lane `rows`, has that order as
    *  its count and its row length, so that a reader of the result that
    *  reads no element runs the check too. */
   const kernel = (e: Fn, m: V): V => {
-    const [n, w] = type(m).shape.map(length);
-    const [cn, cw] = [cx.constant(n), cx.constant(w)];
-    if (cn !== undefined && cw !== undefined && cn !== cw)
-      decline(e, `\`${e.operator}\` of a matrix that is not square`);
-    const order = same(n, w)
-      ? n
-      : b.op('rows.order', [n, w], scalarType('integer'));
+    const order = squareOrder(e, m);
     // The kernel reads the rows (the same array) and the order; the value
     // of the determinant at the order 1 is the element.
     const rows = cx.rowsOfMatrix(m);
@@ -245,7 +517,7 @@ export function matrixLowering(
         order,
       ]);
     const out =
-      e.operator === 'Inverse'
+      e.operator === 'Inverse' || e.operator === 'LinearSolve'
         ? b.op('rows.inverse', [rows, order], scalarType('rows'))
         : b.op('rows.power', [rows, exponent(e), order], scalarType('rows'));
     cx.rowsParams.add(out);
@@ -268,6 +540,13 @@ export function matrixLowering(
         e,
         '`MatrixPower` by an exponent past the cap of the interpreter'
       );
+    // The bigint mode computes no inverse (`bmatrixPower()`, which throws
+    // at a negative exponent known at run time only).
+    if (cx.bigint && isNumber(x) && x.re < 0)
+      decline(
+        e,
+        '`MatrixPower` by a negative exponent: the inverse of a power, whose entries are rationals unless the determinant is ±1'
+      );
     const p = cx.scalar(e.ops[1]);
     if (type(p).lane !== 'integer')
       decline(e, '`MatrixPower` by an exponent that is not an integer');
@@ -279,21 +558,70 @@ export function matrixLowering(
    *  product of two vectors, each entry the sum from 0 of the products in
    *  the order of the inner index. */
   const product = (e: Fn): V => {
-    const a = numbers(e, e.ops[0]);
+    let a = numbers(e, e.ops[0]);
     const c = cx.withMaterializedMatrices((keep) => {
       keep(a);
       return numbers(e, e.ops[1]);
     });
+    // LinearSolve evaluates both operands before forming Inverse(A)·B.
+    if (e.operator === 'LinearSolve') {
+      if (!checks || type(a).shape.length !== 2)
+        decline(e, 'LinearSolve requires a matrix on JavaScript');
+      if (type(a).shape.every((d) => typeof d === 'number')) {
+        order(e, a);
+        a = cx.apply(e, op('minverse'), [a]);
+      } else {
+        a = cx.asMatrix(e, kernel(e, a))!;
+      }
+    }
+    return productOf(e, a, c);
+  };
+
+  /** The operands have already been lowered, including for matrix Dot. */
+  const productOf = (e: Fn, a: V, c: V): V => {
     const [sa, sc] = [type(a).shape, type(c).shape];
     if (sa.length === 0 || sc.length === 0)
       decline(e, '`MatrixMultiply` of a scalar');
     const [ka, kc] = [length(sa[sa.length - 1]), length(sc[0])];
     const [ca, cc] = [cx.constant(ka), cx.constant(kc)];
     if (ca !== undefined && cc !== undefined && ca !== cc)
-      decline(e, '`MatrixMultiply` of operands of two inner lengths');
+      decline(
+        e,
+        e.operator === 'Dot'
+          ? '`Dot` of operands of two inner lengths'
+          : '`MatrixMultiply` of operands of two inner lengths'
+      );
     // A constant inner length, when there is one, so that a short sum is
     // written out.
     const k = ca !== undefined ? ka : kc;
+    // The JavaScript kernel accumulates eight columns of a dense product
+    // at a time. Keep short, unrolled dots and dynamic shape checks here.
+    if (
+      checks &&
+      e.operator === 'MatrixMultiply' &&
+      sa.length === 2 &&
+      sc.length === 2 &&
+      typeof sa[0] === 'number' &&
+      typeof sa[1] === 'number' &&
+      typeof sc[0] === 'number' &&
+      typeof sc[1] === 'number' &&
+      sa[1] > 16 &&
+      sc[1] >= 8 &&
+      Math.max(sa[0], sa[1], sc[1]) < 2 ** 32
+    ) {
+      const m = integer(sa[0]);
+      const n = integer(sc[1]);
+      return kernelMatrix(
+        e,
+        'rows.product',
+        [a, c, m, k, n],
+        m,
+        n,
+        type(a).lane === 'integer' && type(c).lane === 'integer'
+          ? 'integer'
+          : 'real'
+      );
+    }
     // The check of inner lengths that are not proved equal (`agree()`): the
     // interpreter's value of other lengths is `incompatible-dimensions`.
     const zero = agree(ka, kc);
@@ -456,6 +784,7 @@ export function matrixLowering(
   /** The operators of `MATRIX_HEADS`. */
   const matrix = (e: Fn): V => {
     const h = e.operator;
+    if (CONSTANT_MATRIX_HEADS.includes(h)) return constantMatrix(e);
     if (h === 'Fourier' || h === 'InverseFourier' || h === 'MatrixExp') {
       if (!checks) decline(e, `${h} requires the JavaScript numeric runtime`);
       if (e.nops < 1) decline(e, `${h} requires an operand`);
@@ -501,9 +830,11 @@ export function matrixLowering(
       ]);
     }
     const arity =
+      h === 'LinearSolve' ||
       h === 'MatrixMultiply' ||
       h === 'Reshape' ||
       h === 'Cross' ||
+      h === 'HadamardProduct' ||
       h === 'MatrixPower'
         ? 2
         : h === 'Flatten' && e.nops === 2
@@ -514,7 +845,17 @@ export function matrixLowering(
     if (h === 'Cross') return cross(e);
     if (cx.interval && h !== 'Matrix') decline(e, `${h} on interval-js`);
     if (h === 'Matrix') return cx.value(e.ops[0])!;
-    if (h === 'MatrixMultiply') return product(e);
+    if (h === 'MatrixMultiply' || h === 'LinearSolve') return product(e);
+    if (h === 'HadamardProduct') return hadamard(e);
+    if (h === 'IsSquareMatrix' || h === 'IsSymmetric' || h === 'IsDiagonal')
+      return predicate(e);
+    if (
+      h === 'AdjugateMatrix' ||
+      h === 'CholeskyDecomposition' ||
+      h === 'SingularValues' ||
+      h === 'MatrixRank'
+    )
+      return reading(e);
     if (h === 'Reshape') return reshape(e);
     if (h === 'Flatten') {
       const v = flattenRows(e);
@@ -610,25 +951,42 @@ export function matrixLowering(
     // matrix).
     if (h === 'RowReduce') {
       if (rank !== 2) decline(e, '`RowReduce` of a value that is not a matrix');
-      if (free) decline(e, RUN_TIME_SIZE(h));
+      if (free && !checks) decline(e, RUN_TIME_SIZE(h));
       // The interpreter chops the entries at the engine's tolerance at the
       // evaluation (`ce.chop()`); the code holds it at the compilation.
-      return cx.apply(e, op('mrowreduce'), [
-        m,
-        b.constant(e.engine.tolerance, 'real'),
-      ]);
+      const tolerance = b.constant(e.engine.tolerance, 'real');
+      if (!free) return cx.apply(e, op('mrowreduce'), [m, tolerance]);
+      const [rows, columns] = shape.map(length);
+      const args = [cx.rowsOfMatrix(m), tolerance];
+      return kernelMatrix(e, 'rows.rowreduce', args, rows, columns);
     }
     // A square matrix of a size known at run time: its order is checked
     // at run time (`kernel()`), on JavaScript.
     if (sized && checks) return kernel(e, m);
     const n = order(e, m);
+    // The bigint mode: the exact kernels of a matrix of integers
+    // (`bigint-runtime.ts`). The inverse of such a matrix has rational
+    // entries unless its determinant is `±1`, so `Inverse` declines there.
     if (h === 'Determinant')
       return n === 1
         ? at(at(m, integer(0)), integer(0))
-        : cx.apply(e, op('mdet'), [flatten(e, m), integer(n)]);
-    if (h === 'Inverse') return cx.apply(e, op('minverse'), [m]);
-    return cx.apply(e, op('mpower'), [m, exponent(e)]);
+        : cx.apply(e, op(cx.bigint ? 'matdet.int' : 'mdet'), [
+            flatten(e, m),
+            integer(n),
+          ]);
+    if (h === 'Inverse') {
+      if (cx.bigint)
+        decline(
+          e,
+          '`Inverse` of a matrix, whose entries are rationals unless its determinant is ±1'
+        );
+      return cx.apply(e, op('minverse'), [m]);
+    }
+    return cx.apply(e, op(cx.bigint ? 'matpow.int' : 'mpower'), [
+      m,
+      exponent(e),
+    ]);
   };
 
-  return { matrix, elementwise };
+  return { matrix, productOf, decomposition, elementwise, kernelMatrix };
 }

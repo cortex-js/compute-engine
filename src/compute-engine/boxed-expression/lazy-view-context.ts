@@ -216,7 +216,7 @@ const READS_ACTIVATED_NAME = new WeakSet<Expression>();
  * activation holds: a parameter, a binder variable or a block local
  * (`isActivatedDefinition`). A symbol with no definition (held content)
  * may be such a name. A collection that reads none needs no activation. */
-function readsActivatedName(expr: Expression): boolean {
+export function readsActivatedName(expr: Expression): boolean {
   if (READS_ACTIVATED_NAME.has(expr)) return true;
   const visited = new Set<Expression>();
   // The definitions that a scope of `expr` binds: an occurrence of one is
@@ -252,7 +252,7 @@ function readsActivatedName(expr: Expression): boolean {
  * parameters of a function literal, and the binder variables and the block
  * locals of its scope. Its scope can also hold the binding of a parameter of
  * an enclosing literal that its body reads, which `e` does not bind. */
-function noteOwnNames(e: Expression, bound: Set<object>): void {
+export function noteOwnNames(e: Expression, bound: Set<object>): void {
   if (isFunction(e, 'Function'))
     for (const param of e.ops.slice(1)) {
       const name = isFunction(param, 'Typed') ? param.op1 : param;
@@ -400,7 +400,15 @@ function readContext(
   stack: ReadonlyArray<EvalContext>
 ): EvalContext | undefined {
   const scope = RECORDS.get(expr);
-  if (scope == null) return undefined;
+  return scope == null ? undefined : contextOfScope(scope, stack);
+}
+
+/** The context that a read in `scope` pushes, or `undefined` when `scope` is
+ * the current lexical scope. */
+function contextOfScope(
+  scope: Scope,
+  stack: ReadonlyArray<EvalContext>
+): EvalContext | undefined {
   const top = stack[stack.length - 1];
   if (top === undefined || top.lexicalScope === scope) return undefined;
   return {
@@ -419,7 +427,24 @@ function readContext(
  */
 export function inLazyViewContext<T>(expr: Expression, fn: () => T): T {
   const ce = expr.engine as unknown as IComputeEngine;
-  const context = readContext(expr, ce._evalContextStack);
+  return inContext(ce, readContext(expr, ce._evalContextStack), fn);
+}
+
+/** Run `fn` with `scope` as the lexical scope: the scope of the body of a
+ * function value, to read the variables that the function reads. */
+export function inScopeContext<T>(
+  ce: IComputeEngine,
+  scope: Scope,
+  fn: () => T
+): T {
+  return inContext(ce, contextOfScope(scope, ce._evalContextStack), fn);
+}
+
+function inContext<T>(
+  ce: IComputeEngine,
+  context: EvalContext | undefined,
+  fn: () => T
+): T {
   if (context === undefined) return fn();
   const stack = ce._evalContextStack;
   stack.push(context);

@@ -98,6 +98,47 @@ export function integerDigitCount(v: bigint | number): number {
 }
 
 /**
+ * The largest result of a bit shift (`shiftBits`), in bits: the million
+ * decimal digits of the largest exact power (`MAX_EXACT_POW_DIGITS` in
+ * `boxed-expression/arithmetic-power.ts`).
+ */
+export const MAX_SHIFT_BITS = Math.floor(1_000_000 / Math.log10(2));
+const MAX_SHIFT_BITS_BIGINT = BigInt(MAX_SHIFT_BITS);
+
+/**
+ * `⌊n · 2^k⌋`: `n` shifted `k` bits to the left, or `-k` bits to the right
+ * when `k < 0`. A shift to the right rounds toward `-∞`, so the sign of
+ * `n` stays (`-5` shifted one bit to the right is `-3`). `undefined` when
+ * the result has more than `MAX_SHIFT_BITS` bits.
+ */
+export function shiftBits(n: bigint, k: bigint): bigint | undefined {
+  if (n === 0n || k === 0n) return n;
+  const bits = BigInt(bitLength(n));
+  if (k < 0n) return -k >= bits ? (n < 0n ? -1n : 0n) : n >> -k;
+  if (bits + k > BigInt(MAX_SHIFT_BITS)) return undefined;
+  return n << k;
+}
+
+/**
+ * The `width` bits of `n` modulo `2^width` (a negative `n` in two's
+ * complement), rotated `k` places to the left, or `-k` places to the right
+ * when `k < 0`: a value in `0..2^width - 1`. `width` must be positive.
+ * `undefined` when `width` is above `MAX_SHIFT_BITS`.
+ */
+export function rotateBits(
+  n: bigint,
+  k: bigint,
+  width: bigint
+): bigint | undefined {
+  if (width > MAX_SHIFT_BITS_BIGINT) return undefined;
+  const mask = (1n << width) - 1n;
+  const x = n & mask;
+  const r = ((k % width) + width) % width;
+  if (r === 0n) return x;
+  return ((x << r) | (x >> (width - r))) & mask;
+}
+
+/**
  * Exact integer n-th root of a non-negative bigint: the integer `r` with
  * `r^n = v`, or `null` when `v` is not a perfect n-th power.
  *

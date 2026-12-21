@@ -16,10 +16,9 @@
 // with Python 3 (`hashlib`, `zlib`, `base64`, `numpy.random.RandomState`) and
 // a small Python reference implementation, as noted at each check.
 //
-// Epsil has no bitwise operators (CE-3102), so a 32-bit word is an integer in
-// [0, 2^32), and the bitwise operations go through its binary digits:
-// XOR is the sum of the digit vectors mod 2, AND their product. Shifts and
-// rotations are plain arithmetic.
+// A 32-bit word is an integer in [0, 2^32). XOR, AND, OR and the right shift are
+// the library operators on integers; NOT, the left shift and the rotations
+// also keep the result to 32 bits.
 
 let passed = 0
 let failures = []
@@ -39,23 +38,8 @@ function check(name: string, actual, expected) scope console {
 const W32 = 2^32
 
 bits(x: integer, n: integer = 32) = integerDigits(x, 2, n)
-fromBits(v) = fromDigits(v, 2)
-
-// Broadcasting does the work: digit vectors add and multiply elementwise.
-xor(a: integer, b: integer, n: integer = 32) =
-  fromBits((bits(a, n) + bits(b, n)) % 2)
-xor3(a: integer, b: integer, c: integer) =
-  fromBits((bits(a) + bits(b) + bits(c)) % 2)
-band(a: integer, b: integer, n: integer = 32) =
-  fromBits(bits(a, n) * bits(b, n))
-bor(a: integer, b: integer, n: integer = 32) =
-  fromBits(sign(bits(a, n) + bits(b, n)))
 bnot(a: integer) = W32 - 1 - a
-
-shr(x: integer, r: integer) = floor(x / 2^r)
-shl(x: integer, r: integer) = (x * 2^r) % W32
-rotr(x: integer, r: integer) = shr(x, r) + shl(x % 2^r, 32 - r)
-rotl(x: integer, r: integer) = rotr(x, 32 - r)
+shl(x: integer, r: integer) = bitShiftLeft(x, r) % W32
 add32(...ws) = sum(ws) % W32
 
 /// Big-endian and little-endian packing of bytes into words.
@@ -69,15 +53,19 @@ hexOfBytes(bs) = stringJoin(map(b => integerString(b, 16, 2), bs))
 bytesOfHex(s: string) =
   partition(characters(s), 2) |> map(p => digitsFrom(stringJoin(p), 16), _)
 
-check("xor", xor(0xdeadbeef, 0x12345678), 0xcc99e897)
+check("xor", bitXor(0xdeadbeef, 0x12345678), 0xcc99e897)
 check(
   "and, or, not",
-  (band(0xf0f0, 0xff00), bor(0xf0f0, 0x0f00), bnot(0)),
+  (bitAnd(0xf0f0, 0xff00), bitOr(0xf0f0, 0x0f00), bnot(0)),
   (0xf000, 0xfff0, 0xffffffff),
 )
 check(
   "rotations",
-  (rotr(1, 1), rotl(0x80000000, 1), rotr(0x12345678, 8)),
+  (
+    bitRotateRight(1, 1, 32),
+    bitRotateLeft(0x80000000, 1, 32),
+    bitRotateRight(0x12345678, 8, 32),
+  ),
   (0x80000000, 1, 0x78123456),
 )
 check("hex round trip", hexOfBytes(bytesOfHex("00ff10a5")), "00ff10a5")
@@ -88,7 +76,7 @@ check("hex round trip", hexOfBytes(bytesOfHex("00ff10a5")), "00ff10a5")
 
 /// The integer k-th root of n, by Newton's method on integers.
 function iroot(n: integer, k: integer) -> integer {
-  let x = 2^(ceil(length(integerDigits(n, 2)) / k))
+  let x = 2^(ceil(bitLength(n) / k))
   let y = floor(((k - 1) * x + floor(n / x^(k - 1))) / k)
   while y < x {
     x = y
@@ -122,18 +110,34 @@ function mdPad(
 function sha256Block(H: list<integer>, block: list<integer>) -> list<integer> {
   let w = arrayFrom([...beWords(block), ...repeat(0, 48)], "integer")
   for t in 17..64 {
-    let s0 = xor3(rotr(w[t - 15], 7), rotr(w[t - 15], 18), shr(w[t - 15], 3))
-    let s1 = xor3(rotr(w[t - 2], 17), rotr(w[t - 2], 19), shr(w[t - 2], 10))
+    let s0 = bitXor(
+      bitRotateRight(w[t - 15], 7, 32),
+      bitRotateRight(w[t - 15], 18, 32),
+      bitShiftRight(w[t - 15], 3),
+    )
+    let s1 = bitXor(
+      bitRotateRight(w[t - 2], 17, 32),
+      bitRotateRight(w[t - 2], 19, 32),
+      bitShiftRight(w[t - 2], 10),
+    )
     w[t] = add32(w[t - 16], s0, w[t - 7], s1)
   }
   let (a, b, c, d, e, f, g, h) =
     (H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8])
   for t in 1..64 {
-    let S1 = xor3(rotr(e, 6), rotr(e, 11), rotr(e, 25))
-    let ch = xor(band(e, f), band(bnot(e), g))
+    let S1 = bitXor(
+      bitRotateRight(e, 6, 32),
+      bitRotateRight(e, 11, 32),
+      bitRotateRight(e, 25, 32),
+    )
+    let ch = bitXor(bitAnd(e, f), bitAnd(bnot(e), g))
     let t1 = add32(h, S1, ch, K256[t], w[t])
-    let S0 = xor3(rotr(a, 2), rotr(a, 13), rotr(a, 22))
-    let maj = xor3(band(a, b), band(a, c), band(b, c))
+    let S0 = bitXor(
+      bitRotateRight(a, 2, 32),
+      bitRotateRight(a, 13, 32),
+      bitRotateRight(a, 22, 32),
+    )
+    let maj = bitXor(bitAnd(a, b), bitAnd(a, c), bitAnd(b, c))
     (a, b, c, d, e, f, g, h) :=
       (add32(t1, S0, maj), a, b, c, add32(d, t1), e, f, g)
   }
@@ -181,21 +185,28 @@ function sha1Round(
   d: integer,
 ) -> tuple<integer, integer> {
   match ceil(t / 20) {
-    1 => (xor(band(b, c), band(bnot(b), d)), 0x5a827999)
-    3 => (xor3(band(b, c), band(b, d), band(c, d)), 0x8f1bbcdc)
-    q => (xor3(b, c, d), 0x6ed9eba1 if q == 2 else 0xca62c1d6)
+    1 => (bitXor(bitAnd(b, c), bitAnd(bnot(b), d)), 0x5a827999)
+    3 => (bitXor(bitAnd(b, c), bitAnd(b, d), bitAnd(c, d)), 0x8f1bbcdc)
+    q => (bitXor(b, c, d), 0x6ed9eba1 if q == 2 else 0xca62c1d6)
   }
 }
 
 function sha1Block(H: list<integer>, block: list<integer>) -> list<integer> {
   let w = arrayFrom([...beWords(block), ...repeat(0, 64)], "integer")
   for t in 17..80 {
-    w[t] = rotl(xor(xor3(w[t - 3], w[t - 8], w[t - 14]), w[t - 16]), 1)
+    w[t] =
+      bitRotateLeft(bitXor(w[t - 3], w[t - 8], w[t - 14], w[t - 16]), 1, 32)
   }
   let (a, b, c, d, e) = (H[1], H[2], H[3], H[4], H[5])
   for t in 1..80 {
     let (f, k) = sha1Round(t, b, c, d)
-    (a, b, c, d, e) := (add32(rotl(a, 5), f, e, k, w[t]), a, rotl(b, 30), c, d)
+    (a, b, c, d, e) := (
+      add32(bitRotateLeft(a, 5, 32), f, e, k, w[t]),
+      a,
+      bitRotateLeft(b, 30, 32),
+      c,
+      d,
+    )
   }
   (H + [a, b, c, d, e]) % W32
 }
@@ -214,8 +225,8 @@ function hmacSha256(key: list<integer>, msg: list<integer>) -> string {
   let k =
     if length(key) > 64 { flatten(map(beBytes, sha256Bytes(key))) } else { key }
   let k0 = [...k, ...repeat(0, 64 - length(k))]
-  let ipad = map(b => xor(b, 0x36, 8), k0)
-  let opad = map(b => xor(b, 0x5c, 8), k0)
+  let ipad = bitXor(k0, 0x36)
+  let opad = bitXor(k0, 0x5c)
   let inner = flatten(map(beBytes, sha256Bytes([...ipad, ...msg])))
   hexOfWords(sha256Bytes([...opad, ...inner]))
 }
@@ -235,9 +246,10 @@ check(
 function crc32(bytes: list<integer>) -> integer {
   let crc = 0xffffffff
   for byte in bytes {
-    crc = xor(crc, byte)
+    crc = bitXor(crc, byte)
     for _ in 1..8 {
-      crc = xor(shr(crc, 1), 0xedb88320) if crc % 2 == 1 else shr(crc, 1)
+      crc = bitXor(bitShiftRight(crc, 1), 0xedb88320) if crc % 2 == 1
+        else bitShiftRight(crc, 1)
     }
   }
   bnot(crc)
@@ -267,20 +279,20 @@ check("Adler-32 Wikipedia", adler32(utf8("Wikipedia")), 0x11e60398)
 
 function murmur3(bytes: list<integer>, seed: integer) -> integer {
   const (c1, c2) = (0xcc9e2d51, 0x1b873593)
-  mix(k) = (rotl((k * c1) % W32, 15) * c2) % W32
+  mix(k) = (bitRotateLeft(k * c1, 15, 32) * c2) % W32
   let n = length(bytes)
   let full = 4 * floor(n / 4)
   let h = seed
   for block in partition(take(bytes, full), 4) {
-    h = xor(h, mix(leWord(block)))
-    h = (rotl(h, 13) * 5 + 0xe6546b64) % W32
+    h = bitXor(h, mix(leWord(block)))
+    h = (bitRotateLeft(h, 13, 32) * 5 + 0xe6546b64) % W32
   }
-  if n > full { h = xor(h, mix(leWord(drop(bytes, full)))) }
+  if n > full { h = bitXor(h, mix(leWord(drop(bytes, full)))) }
   // finalization mix: avalanche the last bits
-  h = xor(h, n)
-  h = (xor(h, shr(h, 16)) * 0x85ebca6b) % W32
-  h = (xor(h, shr(h, 13)) * 0xc2b2ae35) % W32
-  xor(h, shr(h, 16))
+  h = bitXor(h, n)
+  h = (bitXor(h, bitShiftRight(h, 16)) * 0x85ebca6b) % W32
+  h = (bitXor(h, bitShiftRight(h, 13)) * 0xc2b2ae35) % W32
+  bitXor(h, bitShiftRight(h, 16))
 }
 
 // SMHasher verification vectors as collected on Stack Overflow ("MurmurHash3
@@ -300,16 +312,14 @@ check(
 // 7. AES-128 (FIPS 197), with the S-box computed in GF(2^8)
 // ---------------------------------------------------------------------------
 
-xor8(a, b) = xor(a, b, 8)
-
 /// Multiplication by x in GF(2^8) = GF(2)[x] / (x^8 + x^4 + x^3 + x + 1).
-xtime(a: integer) = xor8((2a) % 256, 0x1b) if a >= 128 else 2a
+xtime(a: integer) = bitXor((2a) % 256, 0x1b) if a >= 128 else 2a
 
 /// Peasant multiplication in GF(2^8).
 function gmul(a: integer, b: integer) -> integer {
   let (p, x) = (0, a)
   for bit in reverse(bits(b, 8)) {
-    if bit == 1 { p = xor8(p, x) }
+    if bit == 1 { p = bitXor(p, x) }
     x = xtime(x)
   }
   p
@@ -319,7 +329,7 @@ function gmul(a: integer, b: integer) -> integer {
 let expTable = arrayFrom(repeat(1, 255), "integer")
 let logTable = arrayFrom(repeat(0, 256), "integer")
 for k in 2..255 {
-  expTable[k] = xor8(xtime(expTable[k - 1]), expTable[k - 1]) // times 3
+  expTable[k] = bitXor(xtime(expTable[k - 1]), expTable[k - 1]) // times 3
   logTable[expTable[k] + 1] = k - 1
 }
 ginv(a: integer) = 0 if a == 0 else expTable[(255 - logTable[a + 1]) % 255 + 1]
@@ -327,22 +337,18 @@ ginv(a: integer) = 0 if a == 0 else expTable[(255 - logTable[a + 1]) % 255 + 1]
 /// S(a) = M ginv(a) + 0x63: the affine map XORs the byte with four rotations.
 function sboxEntry(a: integer) -> integer {
   let v = bits(ginv(a), 8)
-  fromBits(
-    (
-      v
-        + rotateLeft(v, 1)
-        + rotateLeft(v, 2)
-        + rotateLeft(v, 3)
-        + rotateLeft(v, 4)
-        + bits(0x63, 8)
-    )
-      % 2
+  let image = bitXor(
+    v,
+    rotateLeft(v, 1),
+    rotateLeft(v, 2),
+    rotateLeft(v, 3),
+    rotateLeft(v, 4),
+    bits(0x63, 8),
   )
+  fromDigits(image, 2)
 }
 const SBOX = map(sboxEntry, 0..255)
 sub(b: integer) = SBOX[b + 1]
-
-xorBytes(a, b) = [xor8(x, y) for (x, y) in zip(a, b)]
 
 /// The 44 words of the key schedule, each a list of 4 bytes, kept as the
 /// 176 bytes of an array: word i is bytes 4i - 3 .. 4i.
@@ -352,10 +358,10 @@ function expandKey(key: list<integer>) -> list<list<integer>> {
   for i in 5..44 {
     let t = [w[4i - 7], w[4i - 6], w[4i - 5], w[4i - 4]]
     if i % 4 == 1 {
-      t = xorBytes(map(sub, rotateLeft(t, 1)), [rcon, 0, 0, 0])
+      t = bitXor(map(sub, rotateLeft(t, 1)), [rcon, 0, 0, 0])
       rcon = xtime(rcon)
     }
-    for j in 1..4 { w[4i - 4 + j] = xor8(w[4i - 20 + j], t[j]) }
+    for j in 1..4 { w[4i - 4 + j] = bitXor(w[4i - 20 + j], t[j]) }
   }
   partition(listFrom(w), 4)
 }
@@ -368,22 +374,22 @@ function mixColumn(col: list<integer>) -> list<integer> {
   let d = map(xtime, col)
   // 2 a_i + 3 a_(i+1) + a_(i+2) + a_(i+3), with 3a = 2a + a
   [
-    xor8(xor8(d[1], xor8(d[2], a1)), xor8(a2, a3)),
-    xor8(xor8(d[2], xor8(d[3], a2)), xor8(a3, a0)),
-    xor8(xor8(d[3], xor8(d[4], a3)), xor8(a0, a1)),
-    xor8(xor8(d[4], xor8(d[1], a0)), xor8(a1, a2)),
+    bitXor(d[1], d[2], a1, a2, a3),
+    bitXor(d[2], d[3], a2, a3, a0),
+    bitXor(d[3], d[4], a3, a0, a1),
+    bitXor(d[4], d[1], a0, a1, a2),
   ]
 }
 
 function aesEncrypt(key: list<integer>, block: list<integer>) -> list<integer> {
   let ks = expandKey(key)
   roundKey(r) = flatten(ks[(4r + 1)..(4r + 4)])
-  let s = xorBytes(block, roundKey(0))
+  let s = bitXor(block, roundKey(0))
   for r in 1..10 {
     s = map(sub, s)
     s = s[shiftPerm]
     if r < 10 { s = flatten(map(mixColumn, partition(s, 4))) }
-    s = xorBytes(s, roundKey(r))
+    s = bitXor(s, roundKey(r))
   }
   s
 }
@@ -438,13 +444,13 @@ function quarterRound(
   d: integer,
 ) {
   s[a] = add32(s[a], s[b])
-  s[d] = rotl(xor(s[d], s[a]), 16)
+  s[d] = bitRotateLeft(bitXor(s[d], s[a]), 16, 32)
   s[c] = add32(s[c], s[d])
-  s[b] = rotl(xor(s[b], s[c]), 12)
+  s[b] = bitRotateLeft(bitXor(s[b], s[c]), 12, 32)
   s[a] = add32(s[a], s[b])
-  s[d] = rotl(xor(s[d], s[a]), 8)
+  s[d] = bitRotateLeft(bitXor(s[d], s[a]), 8, 32)
   s[c] = add32(s[c], s[d])
-  s[b] = rotl(xor(s[b], s[c]), 7)
+  s[b] = bitRotateLeft(bitXor(s[b], s[c]), 7, 32)
 }
 
 const columnsAndDiagonals = [
@@ -493,7 +499,11 @@ check(
 // 9. Base64, base32 and hex (RFC 4648)
 // ---------------------------------------------------------------------------
 
-type alias codec = record{alphabet: string, bitsPerChar: integer, groupBytes: integer}
+type alias codec = record{
+  alphabet: string,
+  bitsPerChar: integer,
+  groupBytes: integer
+}
 
 const base64Codec: codec = {
   alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
@@ -614,9 +624,9 @@ check(
 // ---------------------------------------------------------------------------
 
 function xorshift32(x: integer) -> integer {
-  let y = xor(x, shl(x, 13))
-  y = xor(y, shr(y, 17))
-  xor(y, shl(y, 5))
+  let y = bitXor(x, shl(x, 13))
+  y = bitXor(y, bitShiftRight(y, 17))
+  bitXor(y, shl(y, 5))
 }
 
 /// MT19937 state from a seed (Matsumoto-Nishimura init_genrand).
@@ -624,7 +634,7 @@ function mtInit(seed: integer) -> list<integer> {
   let mt = arrayFrom([seed, ...repeat(0, 623)], "integer")
   for i in 1..623 {
     let prev = mt[i]
-    mt[i + 1] = (1812433253 * xor(prev, shr(prev, 30)) + i) % W32
+    mt[i + 1] = (1812433253 * bitXor(prev, bitShiftRight(prev, 30)) + i) % W32
   }
   listFrom(mt)
 }
@@ -635,14 +645,14 @@ function mtFirst(seed: integer, n: integer) -> list<integer> {
   let mt = mtInit(seed)
   map(
     i => {
-      let y = band(mt[i], 0x80000000) + band(mt[i + 1], 0x7fffffff)
-      let x = xor(mt[i + 397], shr(y, 1))
-      x = xor(x, 0x9908b0df) if y % 2 == 1 else x
+      let y = bitAnd(mt[i], 0x80000000) + bitAnd(mt[i + 1], 0x7fffffff)
+      let x = bitXor(mt[i + 397], bitShiftRight(y, 1))
+      x = bitXor(x, 0x9908b0df) if y % 2 == 1 else x
       // tempering
-      x = xor(x, shr(x, 11))
-      x = xor(x, band(shl(x, 7), 0x9d2c5680))
-      x = xor(x, band(shl(x, 15), 0xefc60000))
-      xor(x, shr(x, 18))
+      x = bitXor(x, bitShiftRight(x, 11))
+      x = bitXor(x, bitAnd(shl(x, 7), 0x9d2c5680))
+      x = bitXor(x, bitAnd(shl(x, 15), 0xefc60000))
+      bitXor(x, bitShiftRight(x, 18))
     },
     1..n,
   )

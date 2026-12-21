@@ -82,12 +82,14 @@ import type {
   BroadcastAsyncResult,
 } from './compilation/types.js';
 import {
-  broadcastCellCount,
+  readShape,
   broadcastSharedNames,
   broadcastStride,
   plainSharedArray,
   sharedInputsReadInPlace,
   type BroadcastSlice,
+  type BroadcastFrame,
+  type FrameSource,
 } from './compilation/broadcast.js';
 // The runtime versions come from a module with no imports: the pool is part
 // of the light runtime entry, which must not hold the interval library.
@@ -149,6 +151,7 @@ interface SliceResult {
 /** A task queued for a worker: one slice of one batch. */
 interface Task {
   type: 'cells';
+  frame?: FrameSource;
   kind: KernelKind;
   stored: StoredResult;
   inputs: BroadcastInputs;
@@ -699,7 +702,8 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
     slice: BroadcastSlice,
     iterationLimit: number | undefined,
     signal: AbortSignal | undefined,
-    batch?: SharedBatch
+    batch?: SharedBatch,
+    frame?: FrameSource
   ): Promise<SliceResult> {
     if (this.unusable !== undefined)
       return Promise.reject(new Error(this.unusable));
@@ -708,6 +712,7 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
     return new Promise<SliceResult>((resolve, reject) =>
       this.enqueue(slot, {
         type: 'cells',
+        frame,
         kind,
         stored,
         inputs,
@@ -1070,7 +1075,8 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
     slot: Slot,
     id: number,
     kind: KernelKind,
-    stored: StoredResult
+    stored: StoredResult,
+    frame?: FrameSource
   ): void {
     if (slot.loaded.has(id)) return;
     slot.loaded.add(id);
@@ -1095,6 +1101,7 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
       type: 'load',
       id,
       kernel,
+      ...(frame && { frame }),
     } satisfies MainToWorkerMessage);
   }
 
@@ -1159,7 +1166,10 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
       this.sendFit(slot, task);
       return;
     }
-    const id = this.kernelId(task.stored);
+    // A column can load the ordinary body before a scalar batch needs
+    // preparation. Give the two loads distinct identities on this worker.
+    const frame = task.type === 'cells' ? task.frame : undefined;
+    const id = this.kernelId(frame ?? task.stored);
     const refusal = slot.refused.get(id);
     if (refusal !== undefined) {
       task.reject(new Error(refusal));
@@ -1170,7 +1180,8 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
       slot,
       id,
       task.type === 'call' ? 'javascript' : task.kind,
-      task.stored
+      task.stored,
+      frame
     );
     if (task.type === 'call') {
       this.sendCall(slot, id, task);
@@ -1188,7 +1199,7 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
     const wire: WireInputs = { names: [], values: [] };
     const transfer: ArrayBuffer[] = [];
     const { from, to } = task.slice;
-    // `makeBroadcastAsync()` validated the inputs (`broadcastCellCount()`)
+    // `makeBroadcastAsync()` validated the inputs (`readShape()`)
     // before it made any task, so a wrong input here is a caller that
     // changed `inputs` during the batch: the task is rejected, and the
     // caller finishes the batch inline, where the loop throws.
@@ -1403,6 +1414,8 @@ function recordCalibration(stored: object, cells: number, ms: number): void {
 
 /** What a compile target gives `makeBroadcastAsync` for one result. */
 export interface BroadcastAsyncSpec {
+  /** Only a live JavaScript compile can supply a preparation program. */
+  frame?: BroadcastFrame;
   kind: KernelKind;
   /** The compilation result itself: the stored form a worker rebuilds, and
    * the identity the pool keys its kernel ids and calibration on. */
@@ -1493,7 +1506,7 @@ export function makeBroadcastAsync(
     // slice scans its own cells of them again, since the caller can change
     // an element while the batch yields (`rescanBooleanSlice`).
     const validated = new WeakMap<object, number>();
-    const count = broadcastCellCount(
+    const shape = readShape(
       inputs,
       options,
       perCellIn,
@@ -1501,6 +1514,7 @@ export function makeBroadcastAsync(
       spec.booleans,
       validated
     );
+    const count = shape.count;
     const sharedNames = broadcastSharedNames(spec.lists, inputs, options);
     // The values per cell: the `lo, hi, kind` triple of an interval, or the
     // stride of a `javascript` result (the `outputs` option, or the default
@@ -1649,6 +1663,12 @@ export function makeBroadcastAsync(
     for (let from = 0; from < count; from += chunk)
       slices.push({ from, to: Math.min(count, from + chunk), deadline });
     const iterationLimit = spec.iterationLimit();
+    // Emit once before enqueueing. Each worker gets the program only on
+    // kernel load, and checks the actual layout on every task.
+    const frame =
+      spec.frame && count > 1 && !signal?.aborted && !pastDeadline()
+        ? spec.frame.source(shape)
+        : undefined;
     // One batch id per call: each worker receives the shared inputs once,
     // with the first slice of this call it runs, and forgets them below.
     const batch =
@@ -1665,7 +1685,8 @@ export function makeBroadcastAsync(
           slice,
           iterationLimit,
           signal,
-          batch
+          batch,
+          frame
         )
       )
     );

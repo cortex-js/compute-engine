@@ -21,6 +21,7 @@ const DEFINITIONS = [
   String.raw`c(y,D,e_{ps})\coloneq\int_{-D}^Dn\left(x,y,e_{ps}\right)dx`,
 ];
 const E = [0.001, 0.005, 0.01, 0.05, 0.1, 0.2];
+const listValue = String.raw`\operatorname{Evaluate}(E)`;
 const BOUNDS = [
   ['0', '1'],
   ['.8', '1'],
@@ -70,7 +71,7 @@ describe('CE-604: the list route keeps the call', () => {
   test('the four Tycho heads: one integral per element, with the call kept', () => {
     const ce = documentEngine();
     for (const [lo, hi] of BOUNDS) {
-      const value = ce.parse(head(lo, hi, 'E')).evaluate();
+      const value = ce.parse(head(lo, hi, listValue)).evaluate();
       expect(value.operator).toBe('List');
       expect(value.nops).toBe(E.length);
       value.ops!.forEach((element, k) => {
@@ -93,7 +94,7 @@ describe('CE-604: the list route keeps the call', () => {
   test('the four Tycho heads, with the functions held as values', () => {
     const ce = valueEngine();
     for (const [lo, hi] of BOUNDS) {
-      const value = ce.parse(head(lo, hi, 'E')).evaluate();
+      const value = ce.parse(head(lo, hi, listValue)).evaluate();
       expect(value.operator).toBe('List');
       expect(value.nops).toBe(E.length);
       value.ops!.forEach((element, k) => {
@@ -113,7 +114,7 @@ describe('CE-604: the list route keeps the call', () => {
     const e = [0.001, 0.2];
     const ce = valueEngine(e);
     ce.assign('L', 0.5);
-    const list = ce.parse(head('0', '1', 'E')).N();
+    const list = ce.parse(head('0', '1', listValue)).N();
     expect(list.operator).toBe('List');
     e.forEach((eps, k) => {
       const scalar = ce.parse(head('0', '1', String(eps))).N().re;
@@ -132,7 +133,7 @@ describe('CE-604: the list route keeps the call', () => {
     const e = [0.001, 0.2];
     const ce = valueEngine(e);
     ce.assign('L', 0.5);
-    const integral = ce.parse(head('0', '1', 'E'));
+    const integral = ce.parse(head('0', '1', listValue));
     const scalars = e.map((eps) => ce.parse(head('0', '1', String(eps))));
     const outer = integral.N().ops!.map((x) => x.re);
     ce.pushScope();
@@ -165,7 +166,7 @@ describe('CE-604: the list route keeps the call', () => {
       ce.assign('E', ce.parse('[1, 2, 3]'));
       ce.declare('f', '(real, real | list) -> real');
       ce.assign('f', ce.parse(String.raw`(t,a)\mapsto t+\max(a)`));
-      const integral = ce.parse(String.raw`\int_0^1 f(x,E)\,dx`).evaluate();
+      const integral = ce.parse(String.raw`\int_0^1 f(x,\operatorname{Evaluate}(E))\,dx`).evaluate();
       expect(integral.json).toEqual(['Rational', 7, 2]);
       const call = ce.parse(String.raw`f(x,E)`).evaluate();
       expect(
@@ -182,7 +183,7 @@ describe('CE-604: the list route keeps the call', () => {
       ce.assign('E', ce.parse('[1, 2]'));
       ce.declare('f', 'function');
       ce.assign('f', ce.parse(String.raw`(t,a)\mapsto t^2+a`));
-      const integral = ce.parse(String.raw`\int_0^1 f(x,E,1)\,dx`).evaluate();
+      const integral = ce.parse(String.raw`\int_0^1 f(x,\operatorname{Evaluate}(E),1)\,dx`).evaluate();
       const call = ce.parse(String.raw`f(x,E,1)`).evaluate();
       expect(call.operator).toBe('Error');
       expect(call.ops![0].string).toBe('unexpected-argument');
@@ -204,15 +205,22 @@ describe('CE-604: the list route keeps the call', () => {
         )
       );
       // `a` receives the list whole (P1). The call with a symbolic `t` is
-      // held, as it is with a scalar in place of the list, and so is the
-      // integral.
-      const integral = ce.parse(String.raw`\int_0^1 r(x,E)\,dx`).evaluate();
+      // held, because the value of the inner call is not a part of its
+      // arguments, and so is the integral. It is the same with the scalar 3 in
+      // place of the list. With the scalar 2, the value of the inner call
+      // `r(x,1)` is its argument `x`, so the call gives its value (CE-3162).
+      const integral = ce.parse(String.raw`\int_0^1 r(x,\operatorname{Evaluate}(E))\,dx`).evaluate();
       const call = ce.parse(String.raw`r(x,E)`).evaluate();
       expect(call.json).toEqual(['r', 'x', ['List', 1, 2]]);
-      expect(ce.parse(String.raw`r(x,2)`).evaluate().json).toEqual([
+      expect(ce.parse(String.raw`r(x,3)`).evaluate().json).toEqual([
         'r',
         'x',
+        3,
+      ]);
+      expect(ce.parse(String.raw`r(x,2)`).evaluate().json).toEqual([
+        'Multiply',
         2,
+        'x',
       ]);
       expect(integral.operator).toBe('Integrate');
       expect(ce.parse(String.raw`r(3,E)`).evaluate().json).toEqual([
@@ -229,11 +237,11 @@ describe('CE-604: the list route keeps the call', () => {
     ce.declare('h', 'function');
     ce.assign('h', ce.parse(String.raw`(t,e)\mapsto t\cdot\operatorname{Length}(e)`));
     expect(
-      ce.parse(String.raw`\int_0^1 h(x,E)\,dx`).evaluate().json
+      ce.parse(String.raw`\int_0^1 h(x,\operatorname{Evaluate}(E))\,dx`).evaluate().json
     ).toEqual(['Rational', 3, 2]);
     ce.declare('f', 'function');
     ce.assign('f', ce.parse(String.raw`(t,a)\mapsto t^2+a`));
-    const value = ce.parse(String.raw`\int_0^1 f(x,E)\,dx`).evaluate();
+    const value = ce.parse(String.raw`\int_0^1 f(x,\operatorname{Evaluate}(E))\,dx`).evaluate();
     expect(value.json).toEqual([
       'List',
       ['Rational', 4, 3],
@@ -247,7 +255,7 @@ describe('CE-604: the list route keeps the call', () => {
     const value = ce
       .box([
         'Integrate',
-        ['Function', ['Multiply', 'y', ['c', 'y', 'L', 'E']], 'y'],
+        ['Function', ['Multiply', 'y', ['c', 'y', 'L', ['Evaluate', 'E']]], 'y'],
         ['Limits', 'y', 0, 1],
       ])
       .evaluate();
@@ -265,9 +273,9 @@ describe('CE-604: the list route keeps the call', () => {
     const ce = documentEngine(e);
     // The symbolic result, with `L` valueless, takes the value of `L` when
     // it is assigned afterwards.
-    const symbolic = ce.parse(head('0', '1', 'E')).evaluate();
+    const symbolic = ce.parse(head('0', '1', listValue)).evaluate();
     ce.assign('L', 0.5);
-    const list = ce.parse(head('0', '1', 'E')).N();
+    const list = ce.parse(head('0', '1', listValue)).N();
     expect(list.operator).toBe('List');
     e.forEach((eps, k) => {
       const scalar = ce.parse(head('0', '1', String(eps))).N().re;
@@ -285,7 +293,7 @@ describe('CE-604: the list route keeps the call', () => {
         ce.function('Function', [
           ce.function('Multiply', [
             y,
-            ce.function('c', [y, ce.symbol('L'), ce.symbol('E')]),
+            ce.function('c', [y, ce.symbol('L'), ce.function('Evaluate', [ce.symbol('E')])]),
           ]),
           y,
         ]),
@@ -309,7 +317,7 @@ describe('CE-604: the list route keeps the call', () => {
     const e = [0.001, 0.2];
     const ce = documentEngine(e);
     ce.assign('L', 0.5);
-    const integral = ce.parse(head('0', '1', 'E'));
+    const integral = ce.parse(head('0', '1', listValue));
     const scalars = e.map((eps) => ce.parse(head('0', '1', String(eps))));
     const outer = integral.N().ops!.map((x) => x.re);
     ce.pushScope();
@@ -343,7 +351,7 @@ describe('CE-604: the list route keeps the call', () => {
         ['Declare', 'a', "'unknown'", 0.5],
         [
           'Integrate',
-          ['Function', ['Multiply', 'y', ['c', 'y', 'a', 'E']], 'y'],
+          ['Function', ['Multiply', 'y', ['c', 'y', 'a', ['Evaluate', 'E']]], 'y'],
           ['Limits', 'y', 0, 1],
         ],
       ])
@@ -363,7 +371,7 @@ describe('CE-604: the list route keeps the call', () => {
     const value = ce
       .box([
         'Integrate',
-        ['Function', ['r', ['Random'], 'E'], 'x'],
+        ['Function', ['r', ['Evaluate', ['Random']], ['Evaluate', 'E']], 'x'],
         ['Limits', 'x', 0, 1],
       ])
       .evaluate();
@@ -377,7 +385,7 @@ describe('CE-604: the list route keeps the call', () => {
     ce.assign('E', ce.parse('[1, 2, 3]'));
     ce.parse(String.raw`h(t,e)\coloneq t\cdot\operatorname{Length}(e)`).evaluate();
     expect(
-      ce.parse(String.raw`\int_0^1 h(x,E)\,dx`).evaluate().json
+      ce.parse(String.raw`\int_0^1 h(x,\operatorname{Evaluate}(E))\,dx`).evaluate().json
     ).toEqual(['Rational', 3, 2]);
   });
 
@@ -388,7 +396,7 @@ describe('CE-604: the list route keeps the call', () => {
     ce.assign('E', ce.parse('[1, 2]'));
     ce.parse(String.raw`g(t,a)\coloneq[t,a]`).evaluate();
     expect(
-      ce.parse(String.raw`\int_0^1 g(x,E)\,dx`).evaluate().json
+      ce.parse(String.raw`\int_0^1 g(x,\operatorname{Evaluate}(E))\,dx`).evaluate().json
     ).toEqual(['List', ['Rational', 1, 2], ['List', 1, 2]]);
   });
 
@@ -401,7 +409,7 @@ describe('CE-604: the list route keeps the call', () => {
       ['Rational', 1, 2],
       1,
     ]);
-    expect(integral(String.raw`\int_0^1 x E\,dx`).json).toEqual([
+    expect(integral(String.raw`\int_0^1 x \operatorname{Evaluate}(E)\,dx`).json).toEqual([
       'List',
       ['Rational', 1, 2],
       1,
@@ -421,13 +429,13 @@ describe('CE-604: the list route keeps the call', () => {
         .box(['Integrate', ['Function', body, 'x'], ['Limits', 'x', 0, 1]])
         .evaluate().json;
     expect(
-      integral(['Multiply', ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 3]], 'E'])
+      integral(['Multiply', ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 3]], ['Evaluate', 'E']])
     ).toEqual(['List', 3, 6]);
     expect(
-      integral(['Multiply', ['D', ['Power', 'x', 3], 'x'], 'E'])
+      integral(['Multiply', ['D', ['Power', 'x', 3], 'x'], ['Evaluate', 'E']])
     ).toEqual(['List', 1, 2]);
     expect(
-      integral(['Multiply', ['Product', 'x', ['Limits', 'k', 1, 2]], 'E'])
+      integral(['Multiply', ['Product', 'x', ['Limits', 'k', 1, 2]], ['Evaluate', 'E']])
     ).toEqual(['List', ['Rational', 1, 3], ['Rational', 2, 3]]);
   });
 
@@ -444,25 +452,27 @@ describe('CE-604: the list route keeps the call', () => {
       } else ce.parse(String.raw`f(t,a)\coloneq t^2+a`).evaluate();
       expect(
         ce
-          .parse(String.raw`\int_0^1 \left(\sum_{k=1}^3 kx\right) f(x,E)\,dx`)
+          .parse(String.raw`\int_0^1 \left(\sum_{k=1}^3 kx\right) f(x,\operatorname{Evaluate}(E))\,dx`)
           .evaluate().json
       ).toEqual(['List', ['Rational', 9, 2], ['Rational', 15, 2]]);
     }
   });
 
   test('a list longer than the eager broadcast limit is not split', () => {
-    // A broadcast over more than 100 elements is a lazy `Map`: the list
-    // route keeps the results it gave before the split existed.
+    // Evaluate(B) inserts a literal list. The scalar product integrates
+    // element by element, while the user call exceeds the split limit.
     const ce = new ComputeEngine();
     ce.assign(
       'B',
       ce.box(['List', ...Array.from({ length: 101 }, (_, i) => i + 1)])
     );
     ce.parse(String.raw`f(t,a)\coloneq t^2+a`).evaluate();
-    expect(ce.parse(String.raw`\int_0^1 x B\,dx`).evaluate().operator).toBe(
-      'Map'
+    const product = ce.parse(String.raw`\int_0^1 x \operatorname{Evaluate}(B)\,dx`).evaluate();
+    expect(product.operator).toBe('List');
+    expect(product.ops!.map((x) => x.re)).toEqual(
+      Array.from({ length: 101 }, (_, i) => (i + 1) / 2)
     );
-    const call = ce.parse(String.raw`\int_0^1 x f(x,B)\,dx`).evaluate();
+    const call = ce.parse(String.raw`\int_0^1 x f(x,\operatorname{Evaluate}(B))\,dx`).evaluate();
     expect(call.operator).toBe('Integrate');
     expect(hasCall(call.json, 'f')).toBe(true);
   });
@@ -474,13 +484,13 @@ describe('CE-604: the list route keeps the call', () => {
     // which writes the body of `c` in. This pins the decline, not a shape
     // that is wanted.
     const declined = ce
-      .parse(String.raw`\int_0^1 y\,c(y,L,0.1)\operatorname{Reverse}(E)\,dy`)
+      .parse(String.raw`\int_0^1 y\,c(y,L,0.1)\operatorname{Reverse}(\operatorname{Evaluate}(E))\,dy`)
       .evaluate();
     expect(declined.operator).toBe('List');
     expect(hasCall(declined.ops![0].json, 'c')).toBe(false);
     expect(hasCall(declined.ops![0].json, 'n')).toBe(true);
     // A list symbol beside a call maps without evaluating the call.
-    const split = ce.parse(String.raw`\int_0^1 y\,c(y,L,0.1)E\,dy`).evaluate();
+    const split = ce.parse(String.raw`\int_0^1 y\,c(y,L,0.1)\operatorname{Evaluate}(E)\,dy`).evaluate();
     expect(split.operator).toBe('List');
     expect(hasCall(split.ops![0].json, 'c')).toBe(true);
     expect(hasCall(split.ops![0].json, 'n')).toBe(false);
@@ -493,7 +503,7 @@ describe('CE-604: the list route keeps the call', () => {
     const ce = new ComputeEngine();
     ce.assign('E', ce.parse('[1, 2]'));
     ce.parse(String.raw`f(t,a)\coloneq t^2+a`).evaluate();
-    const value = ce.parse(String.raw`\int_0^1 f(x,E)\,dx`).evaluate();
+    const value = ce.parse(String.raw`\int_0^1 f(x,\operatorname{Evaluate}(E))\,dx`).evaluate();
     expect(value.json).toEqual(['List', ['Rational', 4, 3], ['Rational', 7, 3]]);
     [1, 2].forEach((a, k) =>
       expect(value.ops![k].json).toEqual(
@@ -501,7 +511,7 @@ describe('CE-604: the list route keeps the call', () => {
       )
     );
     const tycho = documentEngine([0.001, 0.2]);
-    const heads = tycho.parse(head('0', '1', 'E')).evaluate();
+    const heads = tycho.parse(head('0', '1', listValue)).evaluate();
     [0.001, 0.2].forEach((eps, k) =>
       expect(heads.ops![k].json).toEqual(
         tycho.parse(head('0', '1', String(eps))).evaluate().json
@@ -514,13 +524,13 @@ describe('CE-604: the list route keeps the call', () => {
     ce.assign('E', ce.parse('[1, 2, 3]'));
     ce.parse(String.raw`f(t,a)\coloneq t^2+a`).evaluate();
     expect(
-      ce.parse(String.raw`\int_0^1 x\,f(x, E)\,dx`).evaluate().json
+      ce.parse(String.raw`\int_0^1 x\,f(x, \operatorname{Evaluate}(E))\,dx`).evaluate().json
     ).toEqual(['List', ['Rational', 3, 4], ['Rational', 5, 4], ['Rational', 7, 4]]);
     expect(
-      ce.parse(String.raw`\int_0^{E} f(x, E)\,dx`).evaluate().json
+      ce.parse(String.raw`\int_0^{E} f(x, \operatorname{Evaluate}(E))\,dx`).evaluate().json
     ).toEqual(['List', ['Rational', 4, 3], ['Rational', 20, 3], 18]);
     expect(
-      ce.parse(String.raw`\int_0^1 f(x, [1,2,3,4]) E\,dx`).evaluate().operator
+      ce.parse(String.raw`\int_0^1 f(x, [1,2,3,4]) \operatorname{Evaluate}(E)\,dx`).evaluate().operator
     ).toBe('Error');
   });
 
@@ -537,7 +547,7 @@ describe('CE-604: the list route keeps the call', () => {
       for (const definition of DEFINITIONS) ce.parse(definition).evaluate();
       ce.assign('E', ce.parse(`[${e.join(',')}]`));
       ce.assign('L', 0.5);
-      const value = ce.parse(head('0', '1', 'E'));
+      const value = ce.parse(head('0', '1', listValue));
       expect(value.type.matches('number')).toBe(true);
       const n = value.N().re;
       expect(Number.isFinite(n)).toBe(true);

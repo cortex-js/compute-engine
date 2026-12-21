@@ -1,12 +1,23 @@
-import type { Type, TypeReference } from '../../common/type/types.js';
-import { isComplexInfinityValue } from '../../common/type/types.js';
+import type {
+  TupleType,
+  Type,
+  TypeReference,
+} from '../../common/type/types.js';
+import {
+  hasRecordField,
+  isComplexInfinityValue,
+  requiredFieldKeys,
+} from '../../common/type/types.js';
 import { isSubtype, provablyDisjoint } from '../../common/type/subtype.js';
 import { aliasDefinitionAt } from '../../common/type/instantiate.js';
 
 import type { Expression } from '../global-types.js';
 
+import { matchesForValueCheck } from './broadcast-cell-widening.js';
 import {
+  isAbsentSymbol,
   isCharacter,
+  isDictionary,
   isFunction,
   isNumber,
   isString,
@@ -44,26 +55,54 @@ import {
  *   reject its own members. Those two are decided on the value (see
  *   `accepts`).
  * - Error values are members of nothing.
- * - `false` means "not provably a member" — a symbolic or partially-known
- *   expression yields `false` and the caller keeps its ordinary behavior
- *   (the tri-state refinement is Phase 1 of the design).
+ * - **Composite values**: a dictionary, a list, a set or a tuple that is not a
+ *   concrete value is read component by component (`admissionByComponents`),
+ *   also at a type with no value component: the type of `{a: 2}` is
+ *   `record{a: integer}`, not `record{a: integer<0..9>}`. A composite with a
+ *   component that is a variable symbol is not a member: the answer is kept
+ *   with a stored value, and a later assignment can change the symbol.
+ * - **Tuple names**: a tuple is a member of a tuple type with names only when
+ *   it has those names. `admissionOf` admits `(3, 4)` at a parameter of type
+ *   `tuple<x: integer, y: integer>`; this predicate does not.
+ * - `false` means "not provably a member" — another symbolic or
+ *   partially-known expression yields `false` and the caller keeps its
+ *   ordinary behavior (the tri-state refinement is Phase 1 of the design).
  */
 export function typeAcceptsValue(
   expr: Expression,
   type: Type | undefined
 ): boolean {
   if (type === undefined) return false;
+  // The answer is kept with the stored value (`storeAdmission()`), so a
+  // component that a later assignment can change decides nothing: with
+  // `a := 2`, `{a: a}` is not a `record{a: integer}` for good.
+  if (holdsVariableComponent(expr)) return false;
+  const v = concreteValueOf(expr);
+  if (v === undefined)
+    return expr.isValid && admissionByComponents(expr, type, true) === 'admit';
+
   // Fast bail: without a value-kind/bounded-numeric component, membership
   // coincides with subtyping and the caller has already checked that. The
   // `nan` and `infinity` primitives are the exception — they are decided on
   // the value by `accepts` — so this entry point does not answer for them;
   // `admissionOf` reaches `accepts` directly and does.
-  if (!hasValueComponent(type)) return false;
+  //
+  // The names of a tuple type are part of it: `(3, 4)` is not a
+  // `tuple<x: integer<0..9>, y: integer>`, as it is not a
+  // `tuple<x: integer, y: integer>`.
+  return hasValueComponent(type) && accepts(v, type, undefined, true);
+}
 
-  const v = concreteValueOf(expr);
-  if (v === undefined) return false;
-
-  return accepts(v, type);
+/**
+ * Whether the value `v` is of type `t`: the check whose answer decides a
+ * value, such as a type test (`(2, 3) is tuple<integer<0..9>, integer>`) or
+ * the store of a value in an array cell or in a field of an object. The type
+ * of a composite value gives the tier of each number in it
+ * (`tuple<integer, integer>`), so a value whose type does not match is read
+ * component by component.
+ */
+export function valueHasType(v: Expression, t: Type): boolean {
+  return matchesForValueCheck(v, t) || typeAcceptsValue(v, t);
 }
 
 /**
@@ -89,6 +128,14 @@ export function typeAcceptsValue(
 export type Admission = 'admit' | 'refute' | 'undecidable';
 
 export function admissionOf(op: Expression, param: Type): Admission {
+  return admission(op, param, false);
+}
+
+/** `admissionOf()`. With `named`, a tuple is of a tuple type only when it has
+ * the names of its slots: a parameter accepts `(3, 4)` at
+ * `tuple<x: integer, y: integer>`, but the tuple is not a value of that
+ * type. */
+function admission(op: Expression, param: Type, named: boolean): Admission {
   if (!op.isValid) return 'refute';
 
   const opType = op.type;
@@ -119,12 +166,194 @@ export function admissionOf(op: Expression, param: Type): Admission {
   // the subtype match above nor disjointness below could settle it): NaN is
   // simply one fully-known value among all the others.
   const v = concreteValueOf(op);
-  if (v !== undefined) return accepts(v, param) ? 'admit' : 'refute';
+  if (v !== undefined)
+    return accepts(v, param, undefined, named) ? 'admit' : 'refute';
+
+  const byComponents = admissionByComponents(op, param, named);
+  if (byComponents !== 'undecidable') return byComponents;
 
   // No concrete value: a value component keeps the answer open, and so does
   // any other parameter, unless the STATIC types are already disjoint (an
   // operand typed `string` can never inhabit `0`).
   return provablyDisjoint(opType.type, param) ? 'refute' : 'undecidable';
+}
+
+/** `list<any>`: a value of this type is a list. */
+const LIST_OF_ANY: Type = Object.freeze({ kind: 'list', elements: 'any' });
+
+/**
+ * The admission of a dictionary, or of a `List`, `Set` or `Tuple` that is not
+ * a concrete value (`concreteValueOf()`), read component by component. The
+ * type of such a value holds the tier of each number in it, not the number:
+ * `{a: 2}` is a `record{a: integer}`, which is not a subtype of
+ * `record{a: integer<0..9>}`, although the value is of that type.
+ *
+ * A dictionary is refuted at a record type by a missing key, by a key that
+ * the record does not have, or by a field that is refuted, and at a
+ * dictionary type by a value that is refuted. In every other
+ * case, a component that is not admitted gives `'undecidable'`: the
+ * callers decide the other collections by their types. `'undecidable'` is
+ * also the answer for an expression that is none of these values.
+ *
+ * `named` is that of `admission()`. `seen` holds the transparent aliases
+ * unfolded for `v` itself, and is dropped for a component, which is a smaller
+ * value.
+ */
+function admissionByComponents(
+  v: Expression,
+  t: Type,
+  named: boolean,
+  seen: ReadonlyArray<TypeReference> = []
+): Admission {
+  if (typeof t === 'string') return 'undecidable';
+  const dictionary = isDictionary(v);
+  if (
+    !dictionary &&
+    !isFunction(v, 'List') &&
+    !isFunction(v, 'Tuple') &&
+    !isFunction(v, 'Set')
+  )
+    return 'undecidable';
+
+  const all = (xs: ReadonlyArray<Expression>, element: Type): Admission =>
+    xs.every((x) => componentAdmission(x, element, named) === 'admit')
+      ? 'admit'
+      : 'undecidable';
+
+  switch (t.kind) {
+    case 'reference': {
+      // A value of a nominal type is tagged: its definition is not read.
+      if (t.alias !== true || seen.includes(t)) return 'undecidable';
+      const def = aliasDefinitionAt(t);
+      if (def === undefined) return 'undecidable';
+      return admissionByComponents(v, def, named, [...seen, t]);
+    }
+    case 'union': {
+      let refuted = true;
+      for (const arm of t.types) {
+        if (isSubtype(v.type.type, arm)) return 'admit';
+        const a = admissionByComponents(v, arm, named, seen);
+        if (a === 'admit') return 'admit';
+        if (a !== 'refute' && !provablyDisjoint(v.type.type, arm))
+          refuted = false;
+      }
+      return refuted ? 'refute' : 'undecidable';
+    }
+    case 'record': {
+      if (!dictionary) return 'undecidable';
+      const keys = v.keys;
+      if (
+        keys.some((k) => !hasRecordField(t, k)) ||
+        requiredFieldKeys(t).some((k) => !keys.includes(k))
+      )
+        return 'refute';
+      let result: Admission = 'admit';
+      for (const k of keys) {
+        const a = componentAdmission(v.get(k)!, t.elements[k], named);
+        if (a === 'refute') return 'refute';
+        if (a === 'undecidable') result = 'undecidable';
+      }
+      return result;
+    }
+    case 'dictionary': {
+      if (!dictionary) return 'undecidable';
+      // Each value must be of the type of the values, as each field of a
+      // record must be of the type of its field.
+      let result: Admission = 'admit';
+      for (const x of v.values) {
+        const a = componentAdmission(x, t.values, named);
+        if (a === 'refute') return 'refute';
+        if (a === 'undecidable') result = 'undecidable';
+      }
+      return result;
+    }
+    case 'tuple':
+      return isFunction(v, 'Tuple') &&
+        v.nops === t.elements.length &&
+        (!named || hasSlotNames(v, t)) &&
+        v.ops.every(
+          (x, i) => componentAdmission(x, t.elements[i].type, named) === 'admit'
+        )
+        ? 'admit'
+        : 'undecidable';
+    case 'set':
+      return isFunction(v, 'Set') ? all(v.ops, t.elements) : 'undecidable';
+    case 'collection':
+      return isFunction(v, 'List') || isFunction(v, 'Set')
+        ? all(v.ops, t.elements)
+        : 'undecidable';
+    case 'indexed_collection':
+      return isFunction(v, 'List') ? all(v.ops, t.elements) : 'undecidable';
+    case 'list': {
+      if (!isFunction(v, 'List')) return 'undecidable';
+      // The shape of a matrix or of a tensor is decided by the types.
+      if (t.dimensions === null || (t.dimensions?.length ?? 0) > 1)
+        return 'undecidable';
+      const length = t.dimensions?.[0];
+      if (
+        length !== undefined &&
+        Number.isFinite(length) &&
+        length >= 0 &&
+        v.nops !== length
+      )
+        return 'undecidable';
+      // The elements of a rank-1 tensor are cells, and a cell is not a list:
+      // a value with an element that can be a list is decided by the types,
+      // which read the rank.
+      if (
+        t.dimensions !== undefined &&
+        v.ops.some(
+          (x) =>
+            isFunction(x, 'List') || !provablyDisjoint(x.type.type, LIST_OF_ANY)
+        )
+      )
+        return 'undecidable';
+      return all(v.ops, t.elements);
+    }
+    default:
+      return 'undecidable';
+  }
+}
+
+/** The admission of the component `x` of a composite value. An absent
+ * component and a `NaN` are not refuted: whether a call accepts them at a
+ * type that does not hold them is the decision of the caller. */
+function componentAdmission(x: Expression, t: Type, named: boolean): Admission {
+  const a = admission(x, t, named);
+  return a === 'refute' && x.isValid && (x.isNaN === true || isAbsentSymbol(x))
+    ? 'undecidable'
+    : a;
+}
+
+/** Whether a component of the list, set, tuple or dictionary `expr`, at any
+ * depth, is a symbol whose value is not constant. */
+function holdsVariableComponent(expr: Expression): boolean {
+  const variable = (x: Expression): boolean => {
+    if (isSymbol(x))
+      return !isBooleanLiteral(x) && x.valueDefinition?.isConstant !== true;
+    return holdsVariableComponent(x);
+  };
+  if (isDictionary(expr)) return expr.values.some(variable);
+  if (
+    isFunction(expr, 'List') ||
+    isFunction(expr, 'Tuple') ||
+    isFunction(expr, 'Set')
+  )
+    return expr.ops.some(variable);
+  return false;
+}
+
+/** Whether the tuple `v` has the name of each named slot of `t`. */
+function hasSlotNames(v: Expression, t: TupleType): boolean {
+  if (t.elements.every((e) => e.name === undefined)) return true;
+  const own = v.type.type;
+  return (
+    typeof own !== 'string' &&
+    own.kind === 'tuple' &&
+    t.elements.every(
+      (e, i) => e.name === undefined || own.elements[i]?.name === e.name
+    )
+  );
 }
 
 /** Does `type` contain a component whose membership depends on the VALUE
@@ -275,11 +504,12 @@ export function heldNonNumericScalar(op: Expression): boolean {
  * case. It is threaded rather than module-level because the recursion never
  * leaves this file (`isSubtype` cannot call back into `accepts`), and it is
  * allocated lazily at the first structural alias, so the ground-type path
- * allocates nothing. */
+ * allocates nothing. `named` is that of `admission()`. */
 function accepts(
   v: Expression,
   t: Type,
-  seen?: Map<TypeReference, Set<Expression>>
+  seen?: Map<TypeReference, Set<Expression>>,
+  named = false
 ): boolean {
   if (typeof t === 'string') {
     // Two primitive names have members whose SYNTHESIZED type is the wide
@@ -303,7 +533,7 @@ function accepts(
       // A scalar probability can lie inside [0, 1] even when its rounded
       // type bounds straddle 1. A mapped list checks each cell on dispatch.
       if (isFunction(v, 'List')) return isSubtype(v.type.type, t);
-      return accepts(v, t.elements, seen);
+      return accepts(v, t.elements, seen, named);
 
     case 'numeric': {
       // Bounds are only meaningful over an ordered (real) domain — a
@@ -336,11 +566,11 @@ function accepts(
     }
 
     case 'union':
-      return t.types.some((u) => accepts(v, u, seen));
+      return t.types.some((u) => accepts(v, u, seen, named));
     case 'intersection':
-      return t.types.every((u) => accepts(v, u, seen));
+      return t.types.every((u) => accepts(v, u, seen, named));
     case 'negation':
-      return !accepts(v, t.type, seen);
+      return !accepts(v, t.type, seen, named);
     case 'reference': {
       // Nominal references are opaque — synthesized subtyping decides.
       if (!t.alias || t.def === undefined) return isSubtype(v.type.type, t);
@@ -385,7 +615,7 @@ function accepts(
       else if (values.has(v)) return false;
       values.add(v);
       try {
-        return accepts(v, def, seen);
+        return accepts(v, def, seen, named);
       } finally {
         // Path-scoped: each frame drops its OWN entry, so a sibling arm asked
         // later at the same value still gets a full unfold.
@@ -396,8 +626,8 @@ function accepts(
     // Fully-known constructor shapes recurse element-wise (spec §4.1):
     // `List(0)` inhabits `list<0>`. `concreteValueOf` only admits List/Tuple
     // applications whose elements are all concrete, so `v.ops` is safe to
-    // walk here. Other constructor kinds (set, record, dictionary) stay
-    // conservative — they fall through to synthesized subtyping.
+    // walk here. A set or a dictionary is not a concrete value
+    // (`concreteValueOf`): `admissionByComponents` reads it.
     case 'list': {
       if (!isFunction(v, 'List')) return isSubtype(v.type.type, t);
       // A tensor of unknown rank (`tensor<U>`, whose `dimensions` is
@@ -411,7 +641,7 @@ function accepts(
       if (t.dimensions === null) {
         const cells: Expression[] = [];
         if (concreteTensorShape(v, cells) === undefined) return false;
-        return cells.every((cell) => accepts(cell, t.elements, seen));
+        return cells.every((cell) => accepts(cell, t.elements, seen, named));
       }
       // A tensor of rank 2 or more (`matrix<0^(2x2)>`) is read the same
       // way: the shape of the value must have the same rank, and each fixed
@@ -424,24 +654,29 @@ function accepts(
         if (shape === undefined || shape.length !== dims.length) return false;
         if (dims.some((d, i) => Number.isFinite(d) && d >= 0 && shape[i] !== d))
           return false;
-        return cells.every((cell) => accepts(cell, t.elements, seen));
+        return cells.every((cell) => accepts(cell, t.elements, seen, named));
       }
       // A declared length of a rank-1 list must match the element count.
+      // The elements of a rank-1 tensor (`vector<U>`, `list<U^N>`) are its
+      // cells, and a cell is not a list: a matrix is not a rank-1 tensor,
+      // also at `vector<unknown>` (`listElementType()`).
       if (t.dimensions && t.dimensions.length > 0) {
         const d0 = t.dimensions[0];
         if (Number.isFinite(d0) && d0 >= 0 && v.ops.length !== d0) return false;
+        if (v.ops.some((op) => isFunction(op, 'List'))) return false;
       }
       return v.ops.every((op) => {
         const el = concreteValueOf(op);
-        return el !== undefined && accepts(el, t.elements, seen);
+        return el !== undefined && accepts(el, t.elements, seen, named);
       });
     }
     case 'tuple': {
       if (!isFunction(v, 'Tuple')) return isSubtype(v.type.type, t);
       if (v.ops.length !== t.elements.length) return false;
+      if (named && !hasSlotNames(v, t)) return false;
       return v.ops.every((op, i) => {
         const el = concreteValueOf(op);
-        return el !== undefined && accepts(el, t.elements[i].type, seen);
+        return el !== undefined && accepts(el, t.elements[i].type, seen, named);
       });
     }
 

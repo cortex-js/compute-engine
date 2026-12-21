@@ -91,6 +91,63 @@ For conversion, `K` can describe a reading or a difference. Use
 `deltaK` to keep a difference explicit. Converting it directly to
 `degC` or `degF` gives an error.
 
+A reading in `degC` or `degF` is read in kelvin when it is multiplied or
+divided by another quantity, when it divides a number, and when it is
+raised to a power. A formula with an absolute temperature gives the same
+value for a reading on any scale.
+
+```epsil
+2 J/K * 100 degC
+// ➔ 7463/10 J
+```
+
+```epsil
+N(1 - (20 degC) / (300 degC))
+// ➔ 0.488528308470731920091
+```
+
+The literal `-5 degC` is a reading below zero. A reading with a minus sign
+in front of it is the negated temperature. Its value is the negation,
+`Negate(5 degC)`, so a variable that holds it is the negated temperature
+too.
+
+```epsil
+let t = 5 degC
+let u = -t
+[(-5 degC) * 2 J/K, -t * 2 J/K, u * 2 J/K]
+// ➔ [5363/10 J, -5563/10 J, -5563/10 J]
+```
+
+A reading multiplied or divided by a plain number keeps its scale: the
+number of degrees is scaled. Convert the reading to `K` first to scale the
+absolute temperature.
+
+```epsil
+2 * 100 degC
+// ➔ 200 degC
+```
+
+```epsil
+2 * unitConvert(100 degC, K)
+// ➔ 746.3 K
+```
+
+Attach `degC` to a number with `quantity(x, degC)`, or with `x * 1 degC`
+in a statement of its own. In one product with another quantity, the plain
+number is a factor of the product in kelvin: `x * 1 degC * 2 J/K` is
+`x * 274.15 K * 2 J/K`. The number of degrees of a reading is
+`quantityMagnitude(t)`; the quotient `t / 1 degC` is a ratio of two
+temperatures in kelvin.
+
+In a compound unit, `degC` and `degF` mean the size of a degree:
+`4200 J/(kg*degC)` is `4200 J/(kg*K)`. A product that leaves a degree
+alone gives a difference.
+
+```epsil
+3 degC/m * 2 m
+// ➔ 6 deltaK
+```
+
 ## Information and data rates
 
 One byte (`B`) is eight bits (`bit`). You can also write `byte`,
@@ -259,9 +316,17 @@ An unknown unit has no default.
 
 ## Unit arguments
 
-Use `quantity` for a computed magnitude. In a unit argument, a local
-binding takes precedence over an alias. A quoted unit such as `"inches"`
-or a literal such as `2 inches` works even with a variable named `inches`.
+Use `quantity` for a computed magnitude. In `quantity`, `unitConvert`,
+`isCompatibleUnit` and `unitDimension`, a unit name or alias keeps its
+meaning even if a variable has the same name. With `let t = "m"`,
+`quantity(2, t)` means two tonnes. Write `quantity(2, Evaluate(t))`
+for two metres. A function can read a unit from its caller the same way.
+
+```epsil
+function inUnit(q, target: string) { unitConvert(q, Evaluate(target)) }
+inUnit(2 km, "m")
+// ➔ 2000 m
+```
 
 A unit is a name such as `m`, `km` or `h`, or a product, quotient or power
 of names. Each unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`

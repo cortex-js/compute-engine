@@ -398,6 +398,20 @@ export function copyContextStack<T>(
   return contextStackLike(stack, [...stack, ...frames]);
 }
 
+// A formula request can suspend while it computes a symbol's name. Only
+// that request and its descendants should read names across the suspension.
+const nameReaders = new WeakSet<object>();
+
+export function nameReadingStack<T>(stack: readonly T[]): T[] {
+  const copy = copyContextStack(stack);
+  nameReaders.add(copy);
+  return copy;
+}
+
+export function stackReadsNames(stack: object): boolean {
+  return nameReaders.has(stack);
+}
+
 /**
  * Make the new array `contexts` a context stack of the same asynchronous
  * evaluation as `stack`, with the same deadline frame, and return it. A
@@ -416,5 +430,6 @@ export function contextStackLike<T>(
   const frame = stackDeadlineFrames.get(stack);
   if (frame !== undefined) stackDeadlineFrames.set(contexts, frame);
   inheritSuspendedFrames(stack, contexts);
+  if (nameReaders.has(stack)) nameReaders.add(contexts);
   return contexts;
 }

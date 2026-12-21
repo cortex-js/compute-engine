@@ -1,0 +1,472 @@
+import type {
+  Expression,
+  FunctionInterface,
+  IComputeEngine as ComputeEngine,
+} from '../global-types.js';
+import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
+import {
+  binderBindingOf,
+  boundVariableNames,
+  parameterActivation,
+  readsActivationHalf,
+  valueDefinitionInContext,
+  withCallableBinding,
+} from '../boxed-expression/binders.js';
+import { isEnclosingCoefficient } from '../boxed-expression/hidden-values.js';
+import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+
+/**
+ * A symbolic operator (`Integrate`, `Limit`, `Series`) computes its formula
+ * with the values of the coefficients hidden. A list at a bound or at the
+ * point gives a list of closed forms, one for each element, in which a
+ * coefficient is still a symbol. When a coefficient is a parameter of the
+ * running call that holds a list, element `i` of the result reads element
+ * `i` of that list. With `F := (x, p) ↦ ∫₀ˣ p·t² dt`, `F([1, 2], [10, 100])`
+ * is `[F(1, 10), F(2, 100)]`. Putting the whole list in each closed form
+ * would give a matrix.
+ */
+
+/** A lazy collection with more elements is not written out as a list. */
+const MAX_PAIRED_ELEMENTS = 10_000;
+
+/** The elements of `value` when it is a list, or a finite indexed collection
+ * such as `Range(1, 3)` or the lazy value of a broadcast over a long list. A
+ * tuple is a point, not a list. */
+export function listElements(
+  value: Expression | undefined
+): ReadonlyArray<Expression> | undefined {
+  if (value === undefined) return undefined;
+  if (isFunction(value, 'List')) return value.ops;
+  if (
+    !isFunction(value) ||
+    value.operator === 'Tuple' ||
+    !value.isIndexedCollection ||
+    value.isFiniteCollection !== true ||
+    value.count === undefined ||
+    value.count > MAX_PAIRED_ELEMENTS
+  )
+    return undefined;
+  return [...value.each()];
+}
+
+/** `value`, written as a `List` when it is another collection that
+ * `listElements()` reads, such as `Range(1, 3)`. */
+export function asWrittenList(ce: ComputeEngine, value: Expression) {
+  if (isFunction(value, 'List')) return value;
+  const elements = listElements(value);
+  return elements === undefined ? value : ce.function('List', elements);
+}
+
+/** The node `e` over the operands `ops`, bound to the definition of the
+ * operator of `e` (`withCallableBinding()`), with the scope of `e`, in the
+ * form of `e`. A rebuild through `ce.function()` alone would look the
+ * operator up in the current scope, which can declare another function with
+ * that name.
+ */
+export function rebuildWithBinding(
+  ce: ComputeEngine,
+  e: Expression,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  const form = e.isCanonical
+    ? 'canonical'
+    : e.isStructural
+      ? 'structural'
+      : 'raw';
+  return withCallableBinding(e, () =>
+    ce.function(e.operator, ops, { form, scope: e.localScope })
+  );
+}
+
+/** The operators that hold their operands and whose value maps over a list
+ * in every operand, or in the operands that the predicate accepts. */
+const HELD_MAPPING_OPERATORS = new Map<
+  string,
+  (e: Expression & FunctionInterface, i: number) => boolean
+>([
+  ['If', () => true],
+  ['Which', () => true],
+  ['EvaluateAt', () => true],
+  ['Block', (e) => e.ops.length === 1],
+  ['Function', (_e, i) => i === 0],
+  ['Limits', (_e, i) => i > 0],
+  ['Integrate', () => true],
+  ['Limit', () => true],
+  ['D', (_e, i) => i === 0],
+  // With no index, `Sum(p)` reads the whole list `p`.
+  ['Sum', (e) => e.ops.length > 1],
+  ['Product', (e) => e.ops.length > 1],
+]);
+
+/** True when a list at operand `i` of `e` is mapped: the value of `e` is then
+ * the list of its values at the elements. An operator such as `At` or `Max`
+ * reads the whole list, and so does a function parameter that is not declared
+ * `broadcastable<T>`. */
+function mapsOperand(e: Expression & FunctionInterface, i: number): boolean {
+  // The value of `(p·t, t)` for one element is one point.
+  if (e.operator === 'Tuple') return true;
+  const def = e.operatorDefinition;
+  if (def === undefined) return false;
+  const held = HELD_MAPPING_OPERATORS.get(e.operator);
+  if (held !== undefined && isLibraryOperator(e)) return held(e, i);
+  return (
+    def._mapsEveryOperand ||
+    broadcastableParamSlots(def)?.at(i).declared === true
+  );
+}
+
+/** The names shadowed in the operands of `e`.
+ *
+ * The scope of the block that is the body of a function literal holds each
+ * name that the body reads, also a name of an enclosing scope. A block of one
+ * expression declares no name of its own: the names that the literal binds
+ * are its parameters. */
+function shadowedIn(
+  e: Expression & FunctionInterface,
+  shadowed: ReadonlySet<string>
+): ReadonlySet<string> {
+  if (e.operator === 'Block' && e.nops === 1) return shadowed;
+  const names = boundVariableNames(e);
+  return names.length === 0 ? shadowed : new Set([...shadowed, ...names]);
+}
+
+const NO_NAMES: ReadonlySet<string> = new Set();
+
+/** The value of the parameter of the running call, or of the local variable
+ * of its body, that `s` denotes. It is `undefined` for a coefficient of an
+ * enclosing formula: in `∫₀ˣ ∫₀ᵗ p·t·u du dt`, the inner integral leaves `p`
+ * as a symbol, and the outer one puts its value in the closed form. */
+function parameterValue(
+  ce: ComputeEngine,
+  s: Expression & { symbol: string }
+): Expression | undefined {
+  let def = parameterActivation(ce, s);
+  if (def === undefined && s.valueDefinition !== undefined) {
+    const local = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    if (local !== undefined && readsActivationHalf(local)) def = local;
+  }
+  return def === undefined || isEnclosingCoefficient(def)
+    ? undefined
+    : def.value;
+}
+
+/** The elements of the list that the symbol `s` holds, when `s` is neither a
+ * parameter nor a local variable. Such a symbol stays in a closed form, and
+ * the evaluation of an element reads its value: the whole list. */
+function globalListElements(
+  ce: ComputeEngine,
+  s: Expression & { symbol: string }
+): ReadonlyArray<Expression> | undefined {
+  const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+  return def === undefined || isEnclosingCoefficient(def)
+    ? undefined
+    : listElements(def.value);
+}
+
+/** True when `formula` reads a symbol that holds a list and that is neither
+ * a parameter nor a local variable. */
+export function readsGlobalList(
+  ce: ComputeEngine,
+  formula: Expression
+): boolean {
+  const visit = (e: Expression, shadowed: ReadonlySet<string>): boolean => {
+    if (isSymbol(e))
+      return !shadowed.has(e.symbol) && globalListElements(ce, e) !== undefined;
+    if (!isFunction(e)) return false;
+    const inner = shadowedIn(e, shadowed);
+    return e.ops.some((op) => visit(op, inner));
+  };
+  return visit(formula, NO_NAMES);
+}
+
+/**
+ * True when `formula` reads a parameter of the running call that holds a
+ * list, and its result can be paired with the list of a bound or a point.
+ *
+ * It cannot when the list is an element of a list or a tuple that the formula
+ * writes: the value of `[p, t]` is a list whose first element is the whole
+ * list `p`.
+ */
+export function readsParameterList(
+  ce: ComputeEngine,
+  formula: Expression
+): boolean {
+  let reads = false;
+  const seen = new Map<string, Set<Expression>>();
+  /** False when a list that the formula writes holds a parameter list. */
+  const visit = (
+    e: Expression,
+    shadowed: ReadonlySet<string>,
+    written: boolean
+  ): boolean => {
+    if (isSymbol(e)) {
+      if (
+        shadowed.has(e.symbol) ||
+        listElements(parameterValue(ce, e)) === undefined
+      )
+        return true;
+      reads = true;
+      return !written;
+    }
+    if (!isFunction(e)) return true;
+    const key = `${written} ${[...shadowed].join(' ')}`;
+    let visited = seen.get(key);
+    if (visited === undefined) seen.set(key, (visited = new Set()));
+    if (visited.has(e)) return true;
+    visited.add(e);
+    const inner = shadowedIn(e, shadowed);
+    const writes = e.operator === 'List' || e.operator === 'Tuple';
+    // An operator that reads a whole list gives a value of its own:
+    // `Length([p, t])` writes no list in the result.
+    return e.ops.every((op, i) =>
+      visit(op, inner, writes || (written && mapsOperand(e, i)))
+    );
+  };
+  return visit(formula, NO_NAMES, false) && reads;
+}
+
+/**
+ * The `incompatible-dimensions` error for a list that `formula` maps over
+ * and whose length is not `count`, or `undefined`. The lengths are compared
+ * in the formula, because a result can hold no coefficient: the limit of
+ * `p·t` at 0 is 0.
+ */
+export function listLengthError(
+  ce: ComputeEngine,
+  formula: Expression,
+  count: number
+): Expression | undefined {
+  const visit = (
+    e: Expression,
+    shadowed: ReadonlySet<string>
+  ): number | undefined => {
+    if (isSymbol(e)) {
+      if (shadowed.has(e.symbol)) return undefined;
+      const value = parameterValue(ce, e);
+      const elements =
+        value === undefined ? globalListElements(ce, e) : listElements(value);
+      return elements?.length === count ? undefined : elements?.length;
+    }
+    if (!isFunction(e)) return undefined;
+    const inner = shadowedIn(e, shadowed);
+    for (const [i, op] of e.ops.entries()) {
+      const length = mapsOperand(e, i) ? visit(op, inner) : undefined;
+      if (length !== undefined) return length;
+    }
+    return undefined;
+  };
+  const length = visit(formula, NO_NAMES);
+  return length === undefined
+    ? undefined
+    : ce.error('incompatible-dimensions', `${length} vs ${count}`);
+}
+
+/**
+ * The value of `result`, a closed form that the enclosing operator computed
+ * with its coefficients hidden, with the values of the parameters of the
+ * running call in it. `count` is the length of the list at the bound or the
+ * point: the value is then a list in which element `i` reads element `i` of
+ * each parameter list. Without a `count`, each list is put in whole.
+ *
+ * `slice` says that `result` is for `length` elements of the list at the
+ * bound, from the element `start`. The value then has `length` elements.
+ *
+ * `compute` gives the value of one element; by default, it evaluates the
+ * element, except when it holds an operator that stays unevaluated.
+ *
+ * Return `undefined` when a free name of a list would be captured by a
+ * variable that `result` binds, or when an operator reads a whole list and
+ * an element is the row of a matrix: the value then does not show which of
+ * its lists is to be paired. The call then puts the whole lists in, and it
+ * renames a variable that captures a name.
+ */
+export function withParameterLists(
+  ce: ComputeEngine,
+  result: Expression,
+  count: number | undefined,
+  options: {
+    numericApproximation?: boolean;
+    scope?: Expression['localScope'];
+    compute?: (element: Expression) => Expression;
+    slice?: { start: number; length: number };
+  }
+): Expression | undefined {
+  const { start, length } = options.slice ?? { start: 0, length: count ?? 0 };
+  let mismatch: number | undefined;
+  let captured = false;
+  let foldable = true;
+  let readsWhole = false;
+  // True when one element is a list itself: a row of a matrix.
+  let rows = false;
+
+  const insert = (
+    value: Expression,
+    shadowed: ReadonlySet<string>
+  ): Expression => {
+    for (const name of value.freeVariables) {
+      if (shadowed.has(name)) captured = true;
+      // The call frame would give its own value to this name.
+      if (binderBindingOf(ce, name, options.scope?.parent) !== undefined)
+        foldable = false;
+    }
+    return value;
+  };
+
+  const lists = new Map<Expression, ReadonlyArray<Expression> | undefined>();
+  const elementsOf = (value: Expression) => {
+    if (!lists.has(value)) lists.set(value, listElements(value));
+    return lists.get(value);
+  };
+  // A collection such as `Range(1, 3)` is put in as a list: `Sort` of a range
+  // is a lazy collection, which the integral does not read as a list.
+  const written = new Map<Expression, Expression>();
+  const asList = (value: Expression): Expression => {
+    let list = written.get(value);
+    if (list === undefined) {
+      list = asWrittenList(ce, value);
+      written.set(value, list);
+    }
+    return list;
+  };
+  const rowTests = new Map<ReadonlyArray<Expression>, boolean>();
+  const holdsRow = (elements: ReadonlyArray<Expression>): boolean => {
+    let known = rowTests.get(elements);
+    if (known === undefined) {
+      known = elements.some((x) => isFunction(x, 'List'));
+      rowTests.set(elements, known);
+    }
+    return known;
+  };
+
+  const elementAt = (index: number | undefined): Expression => {
+    const memo = new Map<string, Map<Expression, Expression>>();
+    // `taken` is true in an element of a list of `result`. A list in it is a
+    // row of a matrix: the element `index` of a parameter applies to the
+    // whole row.
+    const visit = (
+      e: Expression,
+      shadowed: ReadonlySet<string>,
+      maps: boolean,
+      taken: boolean
+    ): Expression => {
+      if (isSymbol(e)) {
+        if (shadowed.has(e.symbol)) return e;
+        const value = parameterValue(ce, e);
+        const elements =
+          index === undefined
+            ? undefined
+            : value === undefined
+              ? globalListElements(ce, e)
+              : elementsOf(value);
+        if (elements === undefined)
+          return value === undefined ? e : insert(value, shadowed);
+        if (holdsRow(elements)) rows = true;
+        if (!maps) {
+          readsWhole = true;
+          return value === undefined ? e : insert(asList(value), shadowed);
+        }
+        if (elements.length !== count) {
+          mismatch ??= elements.length;
+          return e;
+        }
+        return count === 0 ? e : insert(elements[start + index!], shadowed);
+      }
+      if (!isFunction(e)) return e;
+      const isList = maps && index !== undefined && e.operator === 'List';
+      if (isList && !taken) {
+        if (e.nops !== length) mismatch ??= e.nops;
+        else if (length > 0) {
+          // The entries of a row of `result` itself are computed one by one.
+          if (e !== result && isFunction(e.ops[index], 'List')) rows = true;
+          return visit(e.ops[index], shadowed, true, true);
+        }
+        return e;
+      }
+      const key = `${maps} ${taken} ${[...shadowed].join(' ')}`;
+      let known = memo.get(key);
+      if (known === undefined) memo.set(key, (known = new Map()));
+      const done = known.get(e);
+      if (done !== undefined) return done;
+      const inner = shadowedIn(e, shadowed);
+      const ops = e.ops.map((op, i) =>
+        visit(op, inner, isList || (maps && mapsOperand(e, i)), taken)
+      );
+      const rebuilt = ops.every((op, i) => op === e.ops[i])
+        ? e
+        : rebuildWithBinding(ce, e, ops);
+      known.set(e, rebuilt);
+      return rebuilt;
+    };
+    return visit(result, NO_NAMES, true, false);
+  };
+
+  const compute =
+    options.compute ??
+    ((element: Expression) =>
+      element.has(['Integrate', 'Limit'])
+        ? element
+        : element.evaluate({
+            numericApproximation: options.numericApproximation,
+          }));
+
+  if (count === undefined) {
+    const value = elementAt(undefined);
+    if (captured) return undefined;
+    return foldable ? compute(value) : value;
+  }
+
+  /** The value of `element`, built from the element `source` of `result`. The
+   * entries of a row are computed one by one. */
+  const valueOf = (
+    element: Expression,
+    source: Expression | undefined,
+    i: number
+  ): Expression | undefined => {
+    if (isFunction(source, 'List') && isFunction(element, 'List')) {
+      const entries: Expression[] = [];
+      for (const [k, entry] of element.ops.entries()) {
+        const value = valueOf(entry, source.ops[k], i);
+        if (value === undefined) return undefined;
+        entries.push(value);
+      }
+      return ce.function('List', entries);
+    }
+    const value = foldable ? compute(element) : element;
+    // An operator that reads a whole list can give a list of its own, as
+    // `Sort(p)` does, or a function that maps over it in its body. That list
+    // is paired too. When an element is a row, the list can be that row.
+    const own = readsWhole ? listElements(value) : undefined;
+    if (own === undefined) return value;
+    if (rows) return undefined;
+    if (own.length === count) return own[start + i];
+    mismatch = own.length;
+    return value;
+  };
+
+  const values: Expression[] = [];
+  // With no element, only the lengths of the lists are compared.
+  if (length === 0) {
+    elementAt(0);
+    if (mismatch !== undefined)
+      return ce.error('incompatible-dimensions', `${mismatch} vs ${count}`);
+  }
+  for (let i = 0; i < length; i++) {
+    readsWhole = false;
+    foldable = true;
+    const element = elementAt(i);
+    if (mismatch !== undefined)
+      return ce.error('incompatible-dimensions', `${mismatch} vs ${count}`);
+    if (captured) return undefined;
+    const value = valueOf(
+      element,
+      isFunction(result, 'List') ? result.ops[i] : undefined,
+      i
+    );
+    if (value === undefined) return undefined;
+    if (mismatch !== undefined)
+      return ce.error('incompatible-dimensions', `${mismatch} vs ${count}`);
+    values.push(value);
+  }
+  return ce.function('List', values);
+}

@@ -44,6 +44,7 @@ import type {
 } from './ir.js';
 import { scalarType, sumArm, sumOf } from './ir.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
+import type { RealLaneFacts } from './dividends.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
@@ -172,7 +173,32 @@ export class Decline extends Error {
   }
 }
 
-/** The decline of a real written to a list local written in place whose
+/** A decline that `lowerWide()` answers with another lowering of the whole
+ *  program, which knows what this one found. An attempt at one form of a
+ *  node (`trial()` of `lower.ts`) rethrows it. */
+export abstract class LowerAgain extends Decline {
+  constructor(d: Decline) {
+    super(d.node, d.cause, d.head, d.reason, d.expr);
+  }
+}
+
+/** A literal given to a user function reaches a function of the host
+ *  (`engineArgument()` of `lower.ts`): `lowerWide()` lowers the program
+ *  again with every such literal also given as a value of the engine, with
+ *  the checks and the record of compiled code that the host needs. */
+export class NeedsHostFunctions extends LowerAgain {}
+
+/** A local or a parameter of the code that a function literal given to a
+ *  user function reads (`Lowering.closures`): its name and definition where
+ *  the literal is written, a read of it, and its value at the call. */
+export type Capture = {
+  readonly name: string;
+  readonly definition: object;
+  readonly op: Expression;
+  readonly v: V;
+};
+
+/** The decline of a real written to an inferred integer scalar or a list local written in place whose
  *  integer lane comes from its value (`listWrite()` of `lower-assignments.ts`), or of
  *  reals written to a local that holds a list of lists of run-time length
  *  of integers (`assign()`): `lower()` lowers the program again with the
@@ -181,13 +207,33 @@ export class Decline extends Error {
  *  widening that keeps the local in its space, marked `mixed` (a loop
  *  writes it with a `mixed` colour of the same space, CE-2292); without
  *  it, the local is held in OKLCh. */
-export class WidenList extends Decline {
+export class WidenList extends LowerAgain {
   constructor(
     d: Decline,
     readonly declaration: Expression,
     readonly marked = false
   ) {
-    super(d.node, d.cause, d.head, d.reason, d.expr);
+    super(d);
+  }
+}
+
+/** The constant length of the list result of each recursive user function
+ *  whose signature states none: by its binding, then by its `laneKey()`. */
+export type ResultLengths = ReadonlyMap<object, ReadonlyMap<string, number>>;
+
+/** The decline of a user function whose body is a list of the constant
+ *  length `length`, where its recursive call took the declared list of a
+ *  run-time length (`define()` of `lower-functions.ts`): `lower()` lowers
+ *  the program again with that length as the one of the result
+ *  (`ResultLengths`). `key` and `lane` name the function. */
+export class SettleLength extends LowerAgain {
+  constructor(
+    d: Decline,
+    readonly key: object,
+    readonly lane: string,
+    readonly length: number
+  ) {
+    super(d);
   }
 }
 
@@ -433,16 +479,70 @@ export function hasOwnLowering(
   return def.compile !== standard?.compile;
 }
 
+/** The type of `x` where each parameter whose definition is in `parameters`
+ *  has the type given there: of `n < 3` with `n` a `real`, `boolean`. A
+ *  node is built again with a symbol of that type in place of the
+ *  parameter; its other names keep their definitions. The static type of
+ *  `x` when `x` reads no such parameter, when the name of one has another
+ *  definition too (a callback in `x` binds the name again), or when the
+ *  type found is not a subtype of the static type. */
+export function typeGivenParameters(
+  x: Expression,
+  parameters: ReadonlyMap<object, Type>
+): Type {
+  const own = x.type.type;
+  if (parameters.size === 0) return own;
+  if (isSymbol(x))
+    return (x.valueDefinition && parameters.get(x.valueDefinition)) ?? own;
+
+  const given = new Map<string, Type>();
+  const others = new Set<string>();
+  const seen = new Set<Expression>();
+  const visit = (y: Expression): void => {
+    if (seen.has(y)) return;
+    seen.add(y);
+    if (isSymbol(y)) {
+      const t = y.valueDefinition && parameters.get(y.valueDefinition);
+      if (t === undefined || (given.get(y.symbol) ?? t) !== t)
+        others.add(y.symbol);
+      else given.set(y.symbol, t);
+    } else if (isFunction(y)) y.ops.forEach(visit);
+    else if (isDictionary(y)) y.values.forEach(visit);
+  };
+  visit(x);
+  const names = [...given.keys()];
+  if (names.length === 0 || names.some((name) => others.has(name))) return own;
+
+  try {
+    const ce = x.engine as unknown as IComputeEngine;
+    const symbols = ce._inScope(ce.createScope(Object.fromEntries(given)), () =>
+      Object.fromEntries(names.map((name) => [name, ce.symbol(name)]))
+    );
+    // A question about a type infers no type for the other names of `x`.
+    const t = ce._resolveOnly(() => x.subs(symbols).type.type);
+    return isUntyped(own) || isSubtype(t, own) ? t : own;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'CancellationError')
+      throw error;
+    return own;
+  }
+}
+
 /** The answer of the host's `compile` handler of `e` (`hasOwnLowering()`)
  *  on the target `language`: `undefined` when it defers, the expression it
  *  returns, or the cause of a decline (text, a call of the `compile`
  *  callback, a throw). The callback gives `'0'`, so that a handler that
  *  builds code text from its operands' code declines and does not see
- *  their code. README, "Selecting the pipeline". */
+ *  their code. `parameters`: the types of `Lowering.handlerTypes`, which
+ *  `typeOf` reads for a parameter and for a node over it. `callType`: the
+ *  type of a node that the lowering knows better than its static type
+ *  (`answeredCallType` of `lower-functions.ts`). README, "Selecting the
+ *  pipeline". */
 export function handlerAnswer(
   e: Fn,
-  lists: WeakSet<object>,
-  language: string
+  parameters: ReadonlyMap<object, Type>,
+  language: string,
+  callType?: (x: Fn) => Type | undefined
 ): Expression | string | undefined {
   const own = `the definition of \`${e.operator}\` has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
   const handler = e.operatorDefinition?.compile;
@@ -452,9 +552,8 @@ export function handlerAnswer(
     const r: unknown = handler(e.ops, () => ((asked = true), '0'), {
       language,
       typeOf: (x) =>
-        isSymbol(x) && x.valueDefinition && lists.has(x.valueDefinition)
-          ? { kind: 'list', elements: 'number' }
-          : x.type.type,
+        (isFunction(x) ? callType?.(x) : undefined) ??
+        typeGivenParameters(x, parameters),
     });
     if (!asked && (r == null || r === '')) return undefined;
     return !asked && isExpression(r) ? r : own;
@@ -496,7 +595,7 @@ export function decline(
  *  writes. A `list` is a list local that its block writes in place: `v` is
  *  the array that it owns, which its writes change (`README.md`, "Lists").
  *  `exact` is the number literal of a local that no `Assign` of its block
- *  writes. `whole`: a `local` that holds a list, which its block writes
+ *  writes. `whole`: a `local` that holds a list or point written
  *  whole (`Assign(L, value)`): the lengths of its shape after the first,
  *  which a write keeps, and the tuple mark of a list of points; `lane` is
  *  the lane of its elements; `widen`, the declaration of a list of integers
@@ -508,8 +607,31 @@ export type Binding = {
   v: V;
   lane?: Lane;
   exact?: Expression;
+  /** Lexical identity for a call through a parameter or a capture by
+   *  a block-local helper. */
+  parameter?: object;
+  /** A local function of the block of the frame `owner`, written once
+   *  (`bindHelper()` of `lower.ts`; CE-3496). `v` names the literal. Each
+   *  call reads the captures of the literal again. */
+  helper?: { readonly literal: Fn; readonly owner: Frame };
+  /** Literal evidence for numeric search and formatting. Keep the
+   *  original parameter even when an assignment rebinds the name. */
+  numericLiteral?: {
+    parameter: V;
+    argument?: Expression;
+    search: boolean;
+    scales?: Set<number>;
+  };
+  /** Proof shared by all calls to this specialization, including back edges. */
+  precision?: { definition: object; valid: boolean; used: boolean };
+  /** An inferred integer local to lower again as real on a real write. */
+  integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
   whole?: {
+    /** Record or variant layout shared by the loop parameter and all writes. */
+    readonly element?: IRType;
+    /** A numeric tuple is carried without a separate list length. */
+    readonly tupleLength?: number;
     readonly inner: readonly number[];
     readonly points: boolean;
     readonly widen?: Expression;
@@ -525,7 +647,11 @@ export type Binding = {
    *  the value that a loop carries (`rowsElements` of its parameter), and
    *  the declaration that `WidenList` puts on the real lane where a write
    *  gives reals. */
-  rows?: { lane: 'integer' | 'real'; declaration: Expression };
+  rows?: {
+    lane: 'integer' | 'real';
+    declaration: Expression;
+    declared?: boolean;
+  };
   /** A local of the lane `record` that statements write whole (CE-1919):
    *  the type that a loop carries, of which each value written is a
    *  subtype (`looseRecord()` of `lower.ts`), and the declaration that
@@ -553,7 +679,15 @@ export type Binding = {
   known?: true;
 };
 /** The names of one scope. A loop frame stops writes to outer locals. */
-export type Frame = { names: Map<string, Binding>; loop: boolean };
+export type Frame = {
+  presentEntry?: { dictionary: V; key: V };
+  /** A pass over 1..last with a fixed positive upper bound. */
+  range?: { index: V; offset: V; last: number };
+  names: Map<string, Binding>;
+  loop: boolean;
+  /** A closed callback cannot read the caller's bindings. */
+  isolated?: boolean;
+};
 
 /** A list operand: its length, and its element at a value from 0 (a
  *  `Range` is a list only when its value is read). */
@@ -563,7 +697,7 @@ export type Source = {
   length: V;
   at: (k: V) => V;
   /** Range(1, n) or Range(1, n, 1). The former can also descend. */
-  unitFromOne?: boolean;
+  unitEnd?: V;
 };
 
 /** The heads that take a tuple (a point) as an operand, by how they read
@@ -616,6 +750,16 @@ export function coversListed(a: Listed, p: Listed): boolean {
     : p.every((x) => coversListed(false, x));
 }
 
+/** A constructor pattern can leave a provisional type on the symbol.
+ *  A scalar string projection is unambiguous because variant layouts
+ *  admit string fields but not character fields. */
+export function variantString(cx: Lowering, v: V): boolean {
+  const t = cx.type(v);
+  if (t.lane !== 'string' || t.shape.length || t.mayMiss) return false;
+  const op = cx.b.defs.get(v)?.op;
+  return op === 'variant.field' || op === 'variant.value';
+}
+
 /** The integer-lane value `v` is an integer in the interpreter for every
  *  input of its declared type: a held parameter (`held()` of
  *  `lower-functions.ts`, which holds the integer lane on such a proof), an
@@ -637,6 +781,13 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
     );
   const def = cx.b.defs.get(v);
   if (def === undefined || depth >= 32) return false;
+  // The constructor proved the declared integer field before storing it.
+  if (
+    def.op === 'variant.field' ||
+    def.op === 'variant.value' ||
+    def.op === 'variant.common'
+  )
+    return true;
   // A remainder by an integer constant that is not 0 (CE-2076: a wrapped
   // coordinate `(x + 1) % 64`): the interpreter's value is `NaN` for a
   // divisor 0. Only a constant divisor is checked, so a divisor that is
@@ -697,6 +848,8 @@ export type Lowering = {
   initializer(x: Expression): Expression;
   /** Admit a flat list of sums as a container, never as a scalar. */
   listOperand(x: Expression): Expression;
+  /** An integer list field captured once for a slice. */
+  integerSource(e: Fn): Source | undefined;
   /** One-based At, including an absent result for index zero. */
   at(e: Expression, l: V, i: V): V;
   /** `x`, admitted as `moved()` does when the node being lowered is: its
@@ -705,6 +858,8 @@ export type Lowering = {
   passed(x: Expression): Expression;
   /** The value of `e`, which must be a scalar. */
   scalar(e: Expression): V;
+  /** A search compares characters by text, including in captured lists. */
+  searchText(e: Expression): V;
   /** The value of `e`, which may be of the lane `rows` (`rowsParams`): a
    *  read of such a value is admitted only here, where a reader of its rows,
    *  a parameter of that lane, a local or the result takes it whole; a
@@ -720,9 +875,28 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
-  /** Proven numeric list parameters in a fresh copy of a function
-   *  (`asAny()`), by definition, for a host's `compile` handler. */
-  readonly handlerLists: WeakSet<object>;
+  /** What tells an integer on the lane `real` from a real (`dividends.ts`). */
+  readonly realLane: RealLaneFacts;
+  /** The lower bound that the declared type of an integer parameter states
+   *  (`n: integer<1..>`). */
+  readonly leastValues: Map<V, number>;
+  /** The `Sum` nodes whose value is the value of a function whose declared
+   *  result is a point (`lower-functions.ts`). Over a range of no term the
+   *  interpreter's value of the call is an error, so the loop can throw.
+   *  JavaScript only. */
+  readonly pointResults: WeakSet<object>;
+  /** A minimum or maximum of integers, possibly NaN on an empty list. */
+  readonly integerExtrema: Set<V>;
+  /** The type that the argument proves for a parameter in a fresh copy of a
+   *  function (`asAny()`, `retypeApplied()`), by the definition of the
+   *  parameter, for a host's `compile` handler: `list<number>`, or the type
+   *  of a scalar. */
+  readonly handlerTypes: Map<object, Type>;
+  /** The answer of the host's `compile` handler for the node `e`
+   *  (`handlerAnswer()`), asked once per node: `undefined` when there is no
+   *  such handler or it defers, the expression that it returns, or the
+   *  cause of a decline. */
+  handled(e: Fn): Expression | string | undefined;
   /** The definition of each parameter of a stated union type of a function
    *  literal that `Apply` applies, boxed again with the parameter declared
    *  `any` (`retypeApplied()` of `lower-functions.ts`; CE-2876), and the
@@ -800,6 +974,22 @@ export type Lowering = {
    *  (CE-1988); otherwise it declines: the engine does not see the value of
    *  that name. */
   engineArgument(op: Expression): V | undefined;
+  /** The value of a field of a record at `x`, a parameter that holds a
+   *  function (`IRType.engine`; CE-3496), or `undefined` when `x` is not
+   *  one. A function with captures, or one that is not a literal,
+   *  declines. */
+  fieldFunction(x: Expression): V | undefined;
+  /** Whether the argument `op` is a function that reads its captures when it
+   *  is called: a function literal or a local function. It has no effect, so
+   *  it is lowered after the other arguments, which can write a name that it
+   *  captures. */
+  readsLate(op: Expression): boolean;
+  /** The captures of each function value that has some, by its value
+   *  (`engineArgument()`; CE-3496): a call that takes the value, or that
+   *  calls it, passes them as arguments after its own (`call()` of
+   *  `lower-functions.ts`). The type of the value names the literal
+   *  (`IRType.engine`), not its captures. */
+  readonly closures: Map<V, readonly Capture[]>;
   /** Before the arguments of a call of a user function or of a protocol
    *  method are lowered: the function that emits, after the last one and
    *  before the call, the stores of the record of compiled code of their
@@ -1010,6 +1200,13 @@ export type Lowering = {
    *  An operator whose value on a tuple differs from its value on a list
    *  declines such an operand (`README.md`, "Tuples"). */
   readonly tuples: Map<V, number>;
+  /** The elements of a list or tuple literal whose elements are known when
+   *  the code is emitted (`knownElements` of `lower.ts`). */
+  readonly knownElements: { get(v: V): readonly V[] | undefined };
+  /** A positional record built by Tuple, or the integer positions of a
+   *  real point before widening. Unlike the components themselves, these
+   *  facts can cross a completed call. */
+  readonly tupleProofs: Map<V, 'record' | readonly boolean[]>;
 };
 
 /** The field names of the named tuple type `t` (a reference to a nominal
@@ -1112,6 +1309,17 @@ export function rawPayloadCall(e: Fn, d: DeclaredRecord): boolean {
   );
 }
 
+/** A comprehension whose element calls a local function. Its result
+ *  type may still be unknown. Only the lowered body can prove a row. */
+export function localCallSource(x: Expression): boolean {
+  return (
+    isFunction(x, 'Comprehension') &&
+    isFunction(x.op1) &&
+    x.op1.valueDefinition?._blockLocal === true &&
+    x.op1.valueDefinition.type.type === 'function'
+  );
+}
+
 /** The definition that the head of the call `e` resolves to, when it is a
  *  user function with a function literal, and the literal. The constructor
  *  function of a declared record type is one (`declared`), but at a call of
@@ -1146,20 +1354,29 @@ export function userBinding(
   return { key, literal: value as Fn };
 }
 
-/** Whether every name of `x`, operator names included, holds the
- *  definition of the system scope (a literal, `True`, `Pi`, `[]`, `{->}`):
- *  such a value reads no name of the program, so it can be inlined (a
- *  default of a protocol member, or of a function literal: `call()` of
- *  `lower-functions.ts`). */
+// Defaults of protocol members and function literals must read only
+// system definitions, even when a callback could capture a constant.
 export function readsNoProgramName(ce: IComputeEngine, x: Expression): boolean {
+  return readsOnlyAllowedNames(ce, x);
+}
+
+/** Check operator and symbol bindings against the system scope, with
+ *  optional exceptions for callback parameters and immutable constants. */
+export function readsOnlyAllowedNames(
+  ce: IComputeEngine,
+  x: Expression,
+  parameters?: ReadonlySet<object>,
+  constant?: (x: Expression & { symbol: string }) => boolean
+): boolean {
   const system = ce.contextStack[0]?.lexicalScope.bindings;
   const walk = (x: Expression): boolean => {
     if (isSymbol(x)) {
+      if (x.valueDefinition && parameters?.has(x.valueDefinition)) return true;
       const d = system?.get(x.symbol);
+      if (d === undefined) return constant?.(x) ?? false;
       return (
-        d !== undefined &&
-        (('value' in d && d.value === x.valueDefinition) ||
-          ('operator' in d && d.operator === x.operatorDefinition))
+        ('value' in d && d.value === x.valueDefinition) ||
+        ('operator' in d && d.operator === x.operatorDefinition)
       );
     }
     if (isFunction(x)) {

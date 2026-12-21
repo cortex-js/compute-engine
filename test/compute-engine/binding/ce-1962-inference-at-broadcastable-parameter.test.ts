@@ -122,11 +122,7 @@ describe('a free name at a parameter declared broadcastable<T>', () => {
     const call = ce.box(['f', 'n'] as never);
     expect(call.type.toString()).toBe('number');
     ce.assign('n', ce.box(['List', 1, 2] as never));
-    expect(ce.box(['f', 'n'] as never).evaluate().json).toEqual([
-      'List',
-      2,
-      3,
-    ]);
+    expect(ce.box(['f', 'n'] as never).evaluate().json).toEqual(['List', 2, 3]);
   });
 
   test('a function with several clauses takes a list whole: the name keeps broadcastable<T>', () => {
@@ -146,5 +142,49 @@ describe('a free name at a parameter declared broadcastable<T>', () => {
     const e = ce.box(['m', 'n'] as never);
     expect(operand(e, 0).type.toString()).toBe('broadcastable<number>');
     expect(e.type.toString()).toBe('unknown');
+  });
+});
+
+describe('CE-3214: a point literal at a parameter declared broadcastable<tuple<…>>', () => {
+  // A call does not map over a tuple, so the point is one `tuple<real, real>`
+  // and its slots get `real`. They are not cells of type `tuple<real, real>`:
+  // that type would make the iterator `i` (an `integer`) `never`, the point
+  // `missing | tuple` and the row `list | missing`.
+  // Witness: Tycho D-401, `[T((i,0),(i+1,0),(i,1)) for i=[1...n]]`.
+  function comprehension(point: unknown, end: unknown): Expression {
+    const ce = new ComputeEngine();
+    ce.declare('n', 'real');
+    ce.declare('f', '(broadcastable<tuple<real, real>>) -> real');
+    return ce.box([
+      'Comprehension',
+      ['f', point],
+      ['Element', 'i', ['Range', 1, end]],
+    ] as never);
+  }
+
+  test('the iterator of a range with a bound that is not a literal', () => {
+    const e = comprehension(['Tuple', 'i', 0], 'n');
+    expect(e.type.toString()).toBe('list<real>');
+    expect(operand(e, 0, 0).type.toString()).toBe('tuple<integer, integer>');
+    expect(operand(e, 0, 0, 0).type.toString()).toBe('integer');
+  });
+
+  test('the same row with a literal bound', () => {
+    const e = comprehension(['Tuple', 'i', 0], 3);
+    expect(e.type.toString()).toBe('list<real>');
+    expect(operand(e, 0, 0).type.toString()).toBe(
+      'tuple<integer<1..3>, integer>'
+    );
+  });
+
+  test('a list of points still maps, and each point keeps its type', () => {
+    const e = comprehension(
+      ['List', ['Tuple', 'i', 0], ['Tuple', 'i', 1]],
+      'n'
+    );
+    expect(e.type.toString()).toBe('list<vector<real^2>>');
+    expect(operand(e, 0, 0).type.toString()).toBe(
+      'list<tuple<integer, integer>^2>'
+    );
   });
 });

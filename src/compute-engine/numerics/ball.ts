@@ -78,6 +78,14 @@ export function rational(p: bigint, q: bigint, prec: number): Ball {
   return { mid, rad: upDiv(error, new BigDecimal(q < 0n ? -q : q)) };
 }
 
+/** `√n` for an integer `n ≥ 0`, at `prec` digits. */
+export function sqrtInteger(n: bigint, prec: number): Ball {
+  const x = new BigDecimal(n);
+  const floor = x.sqrtToward('floor', prec);
+  const ceiling = x.sqrtToward('ceiling', prec);
+  return { mid: floor, rad: up(ceiling.sub(floor, prec)) };
+}
+
 /** The ball's least value. */
 export const lower = (x: Ball, prec: number): BigDecimal =>
   x.mid.sub(x.rad, prec);

@@ -68,6 +68,7 @@ const PRELUDE = `
   function noFill(t: real) { let fig = circle((t, 0), 1); if fig.fillPaint is nothing { t } else { 2 } }
   function hasText(t: real) { let fig = filled(t); if fig.fillPaint is string { t } else { 2 } }
   function matchP(t: real) { match P(t, 3) { (u, v) => v; _ => 0 } }
+  function matchResult(t: real) { match pair(t) { (u, v) => v; _ => 0 } }
   function matchPair(t: real) { match ("a", t) { (u, v) => v; _ => 0 } }
   function twoTypes(t: real) { if t > 0 { filled(t) } else { circle((t, 0), 1) } }
   function many(t: real) { [P(k, t) for k in 1..3] }
@@ -176,6 +177,11 @@ function expectDeclines(
 describe('making a record', () => {
   const ce = engine();
 
+  test('a variant of a sum type (its tag is a value at run time)', () => {
+    const leaf = compile(ce.box(['Leaf', 't']), { fallback: false });
+    expect(leaf.run!({ t: 4 })).toEqual({ _tag: 'Leaf', v: 4 });
+  });
+
   test('an If can return two nominal types with the same fields', () => {
     expectAgrees(ce, ['If', ['Greater', 't', 0], ['A', 't'], ['B', 't']]);
   });
@@ -264,6 +270,10 @@ describe('reading a record', () => {
     expectAgrees(ce, ['hasText', 't']);
   });
 
+  test('a literal Tuple proves the head of a record with no names', () => {
+    expectAgrees(ce, ['matchPair', 't']);
+  });
+
   test('a Tuple pattern does not take a value of a named tuple type', () => {
     expectAgrees(ce, ['matchP', 't']);
   });
@@ -283,6 +293,14 @@ describe('review fixes', () => {
     type YS = tuple<y: real, s: string>
     function drawn(t: real) { if K(Nothing, random() + t).p is nothing { t } else { 2 } }
     function namesOk(t: real) -> tuple<x: real, s: string> { XS(t, "a") }
+    function namesList(t: real) -> list<tuple<x: real, s: string>> { [XS(t, "a")] }
+    function xsList(t: real) -> list<XS> { [XS(t, "a")] }
+    function xsOrNothing(t: real) -> tuple<x: real, s: string> | nothing { XS(t, "a") }
+    function xsInTuple(t: real) -> tuple<tuple<x: real, s: string>, real> { (XS(t, "a"), t) }
+    function xsAtValue(t: real) -> value { XS(t, "a") }
+    function xsListAtValue(t: real) -> list<value> { [XS(t, "a")] }
+    function xsTuple(t: real) -> tuple<XS, real> { (XS(t, "a"), t) }
+    function xsTwice(t: real) -> tuple<XS, tuple<x: real, s: string>> { (XS(t, "a"), XS(t, "b")) }
     function otherNames(t: real) -> tuple<x: real, s: string> { YS(t, "a") }
     function noNames(t: real) -> tuple<x: real, s: string> { (t, "a") }
   `
@@ -328,11 +346,42 @@ describe('review fixes', () => {
   });
 
   test('a structural result type with field names requires those names', () => {
-    expectAgrees(ce, ['namesOk', 't']);
+    // A value of the named type `XS` is not a value of the structural type
+    // that defines it: the interpreter gives an error (CE-3431).
+    expectDeclines(
+      ce,
+      ['namesOk', 't'],
+      /a body of `namesOk` that is not `tuple<x: real, s: string>`/
+    );
+    expectDeclines(
+      ce,
+      ['namesList', 't'],
+      /a body of `namesList` that is not `list<tuple<x: real, s: string>>`/
+    );
+    expectAgrees(ce, ['xsList', 't']);
+    expectDeclines(
+      ce,
+      ['xsOrNothing', 't'],
+      /a body of `xsOrNothing` that is not `nothing \| tuple<x: real, s: string>`/
+    );
+    expectDeclines(
+      ce,
+      ['xsInTuple', 't'],
+      /a body of `xsInTuple` that is not `tuple<tuple<x: real, s: string>, real>`/
+    );
+    expectDeclines(
+      ce,
+      ['xsTwice', 't'],
+      /a body of `xsTwice` that is not `tuple<XS, tuple<x: real, s: string>>`/
+    );
+    // A type that admits every value takes a value of a named type.
+    expectAgrees(ce, ['xsAtValue', 't']);
+    expectAgrees(ce, ['xsListAtValue', 't']);
+    expectAgrees(ce, ['xsTuple', 't']);
     expectDeclines(
       ce,
       ['otherNames', 't'],
-      /a body of `otherNames` that is not a record of the field names of `tuple<x: real, s: string>`/
+      /a body of `otherNames` that is not `tuple<x: real, s: string>`/
     );
     expectDeclines(
       ce,
@@ -359,10 +408,6 @@ describe('a record declines', () => {
     expectAgrees(ce, ['twoTypes', 't']);
   });
 
-  test('a variant of a sum type (its tag is a value at run time)', () => {
-    expectDeclines(ce, ['Leaf', 't'], /`Leaf` is not the library operator/);
-  });
-
   test('At of an index that is not a constant', () =>
     expectDeclines(
       ce,
@@ -377,7 +422,7 @@ describe('a record declines', () => {
   test('a Tuple pattern on a record with no names', () =>
     expectDeclines(
       ce,
-      ['matchPair', 't'],
+      ['matchResult', 't'],
       /a `Tuple` pattern of a `Match` on a record with no names/
     ));
 
@@ -434,14 +479,21 @@ describe('a record declines', () => {
     }
   });
 
-  test('in the bigint mode', () => {
+  // The bigint mode compiles a record of integers, whose fields are
+  // `bigint` values (`ir-bigint-records.test.ts`); one of a real field
+  // declines there, as a real does.
+  test('in the bigint mode, of a real field (one of integers compiles)', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('n', 'integer');
     executeEpsil(ce2, 'type Z = tuple<a: integer, b: integer>');
+    executeEpsil(ce2, 'type W = tuple<a: integer, b: real>');
+    const r = compileTo(ce2, ['Z', 'n', 2], 'javascript', 'bigint');
+    if (!r.ok) throw new Error(r.message);
+    expect(r.result.run({ n: 2n ** 70n })).toEqual({ a: 2n ** 70n, b: 2n });
     expectDeclines(
       ce2,
-      ['Z', 'n', 2],
-      /records compile on javascript only/,
+      ['W', 'n', 2],
+      /a field of the lane real/,
       'javascript',
       'bigint'
     );

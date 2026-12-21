@@ -29,13 +29,43 @@ function evaluateBoth(expr: MathJsonExpression): Promise<[string, string]> {
     .then((x) => [sync, show(x)]);
 }
 
+describe('CE-3373 ReleaseHold as a value operand', () => {
+  test('a tuple can pair a quotation with its released value', () => {
+    const source = 'let h = Hold(2 + 3)\n(h, ReleaseHold(h))';
+    expect(executeEpsil(new ComputeEngine(), source).value?.toString()).toBe(
+      '(Hold(2 + 3), 5)'
+    );
+  });
+
+  test('release one layer before comparison, sync and async', async () => {
+    const held = ['Hold', ['Add', 2, 3]] as MathJsonExpression;
+    for (const expr of [
+      ['Same', ['ReleaseHold', held], 5],
+      ['Same', ['ReleaseHold', ['Hold', held]], held],
+    ] as MathJsonExpression[])
+      expect(await evaluateBoth(expr)).toEqual(['True', 'True']);
+  });
+
+  test('value identity evaluates each operand once, raw identity runs none', () => {
+    const source = `let n = 0
+function tick() scope { n = n + 1; n }
+let identical = isSame(tick(), tick())
+let equal = tick() === tick() === tick()
+(identical, equal, n)`;
+    expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual([
+      'Tuple', 'True', 'False', 3,
+    ]);
+  });
+});
+
 describe('A forced operand of a lazy operator', () => {
   test.each([
     [['IsSame', ['ReleaseHold', 'a'], 0], 'True'],
     [['IsSame', ['Evaluate', 'a'], 0], 'True'],
     [['IsSame', ['ReleaseHold', ['Add', 1, 1]], 2], 'True'],
     [['IsSame', ['Evaluate', ['Add', 1, 1]], 2], 'True'],
-    [['IsSame', ['ReleaseHold', ['Hold', ['Add', 1, 1]]], 2], 'True'],
+    [['IsSame', ['ReleaseHold', ['Hold', ['Add', 1, 1]]], 2], 'False'],
+    [['IsSame', ['ReleaseHold', ['Hold', ['Add', 1, 1]]], ['Add', 1, 1]], 'True'],
     [['IsSame', 2, ['Evaluate', ['Add', 1, 1]]], 'True'],
     [['IsSame', ['Evaluate', ['Add', 1, 1]], 3], 'False'],
   ] as [MathJsonExpression, string][])(
@@ -116,10 +146,10 @@ describe('A forced operand of a lazy operator', () => {
     ).toEqual(['False', 'False']);
   });
 
-  test('the operand of Hold is never forced', async () => {
+  test('Hold constructs a quotation with an explicit value', async () => {
     const [sync, async] = await evaluateBoth(['Hold', ['Evaluate', 'a']]);
-    expect(sync).toBe('Hold(Evaluate(a))');
-    expect(async).toBe('Hold(Evaluate(a))');
+    expect(sync).toBe('Hold(0)');
+    expect(async).toBe('Hold(0)');
   });
 
   test('an Evaluate operand of a Block runs after the statements before it', async () => {

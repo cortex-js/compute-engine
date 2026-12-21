@@ -75,7 +75,7 @@ describe('Debug check of dead bindings: copies of a scope', () => {
 describe('Integrate of a function parameter', () => {
   test('the antiderivative reads the variable of the enclosing scope', () => {
     const ce = engine();
-    ce.parse('g(f) := \\int f\\,dx').evaluate();
+    ce.parse('g(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     const r = ce.parse('g(x)').evaluate();
     expect(r.toString()).toBe('1/2 * x^2');
     expect(r.isSame(ce.parse('\\frac12 x^2'))).toBe(true);

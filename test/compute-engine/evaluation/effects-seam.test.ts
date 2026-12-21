@@ -116,7 +116,15 @@ describe('The Function-literal construction seam is the only builder', () => {
       // RUNS the walk over the rebuilt literal to read the inferred set and
       // `unresolvedHead`, and builds `EffectContractError` for the message.
       // It builds no arrow.
+      'compute-engine/boxed-expression/literal-installation.ts',
+      // Repair recognizes effects errors so assignment can roll back.
+      'compute-engine/boxed-expression/provisional-repair.ts',
+      // Function utilities ask the seam for the parameter signature and
+      // translate effects errors into expression values.
       'compute-engine/function-utils.ts',
+      // If and Which ask hasDeferredEffect() whether an undecided guard
+      // may leave a branch symbolic. They construct no signature.
+      'compute-engine/library/control-structures.ts',
       // The protocol dispatcher's DERIVED effect set: a function requirement
       // with a bare effect specifier imposes no bound, so the dispatcher's
       // effects are the union of the inferred effects of the registered

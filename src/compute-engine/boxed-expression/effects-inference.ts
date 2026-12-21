@@ -1,3 +1,4 @@
+import { activeQuotationOperands } from './quotation-operands.js';
 import type {
   EffectLabel,
   EffectSet,
@@ -51,6 +52,9 @@ import { scopeActivationTemplate } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
 import {
+  computedEffectsInclude,
+  isPureComputedEffects,
+  isPureEffectSet,
   effectSetToString,
   hasDeclaredEffectLabel,
   isCoFiniteEffects,
@@ -82,6 +86,7 @@ import {
   waitingMemberDispatcher,
 } from './definition-guards.js';
 import {
+  effectsOf,
   cellStoreLabels,
   homeValueType,
   effectiveDischarge,
@@ -90,6 +95,7 @@ import {
   homeDefinition,
   mayStoreIntoReceiverOfType,
   protocolAccessorEffects,
+  pipeBranches,
 } from './effects-of.js';
 import { typeAcceptsValue } from './value-membership.js';
 import {
@@ -123,6 +129,11 @@ import {
 } from './function-literal.js';
 import { signatureResultType } from './callee-type-derivation.js';
 import { matchPatternReferences } from './pattern-utils.js';
+import { isStoredPlace, tuplePatternPlaces } from './tuple-pattern.js';
+import {
+  notePartialEffects,
+  startEffectsComputation,
+} from './effects-derivations.js';
 
 /**
  * # The `Function`-literal construction seam (`docs/EFFECTS-MODEL.md`, "Inference")
@@ -1286,7 +1297,7 @@ function excludesEveryScalar(t: Type): boolean {
  *   declared `function` and assigned a literal or an operator, is read
  *   through its value definition ({@link calledValueSlotArm}). With `ce.assign()`, both definition orders
  *   give the same result: the definition of `h` derives the signature of
- *   `k` again (`repairProvisionalDependents()`, `function-utils.ts`). In a
+ *   `k` again (`repairProvisionalDependents()`, `provisional-repair.ts`). In a
  *   `Block`, `h` is read through the definition that the call dispatches to
  *   when the signature of `k` is derived ({@link calledOperatorDefinition}),
  *   and the `Assign` of `h` derives the signature of `k` again when an
@@ -1877,6 +1888,32 @@ export function functionLiteralParameterSignature(
   );
 }
 
+/** A bare parameter keeps its name for named calls. Its default has no
+ * bearing on its type. Indexing (`v[1]`) can infer a collection directly.
+ * A whole-collection use (`Mean(v)`) can lift a slot beyond the type used
+ * to box the body, so `liftedSlotsResult` checks the result under it too.
+ * Only the literal's arrow follows a parameter forwarded to another literal.
+ */
+export function inferredParameterSlot(
+  param: Expression | undefined,
+  body: Expression,
+  source: 'literal' | 'definition'
+): { name?: string; type: Type; lifted?: boolean } {
+  if (param === undefined) return { type: 'unknown' };
+  const target = optionalParameterTarget(param);
+  const name = inferredSignatureParameterName(param);
+  const evidence = inferredCollectionParameterType(target);
+  let lifted: Type | undefined;
+  if (evidence === undefined) {
+    lifted = wholeCollectionParameterType(target, body);
+    if (lifted === undefined && source === 'literal')
+      lifted = forwardedCollectionParameterType(target, body);
+  }
+  const type: Type = evidence ?? lifted ?? 'unknown';
+  const slot = name !== undefined ? { name, type } : { type };
+  return lifted !== undefined ? { ...slot, lifted: true } : slot;
+}
+
 /**
  * The positional parameter slots of the `Function` literal `expr` with the
  * body `body`, or `undefined` when it has none. A rest parameter is not a
@@ -1912,32 +1949,7 @@ export function functionLiteralParameterSlots(
     // for why the slot must not read as a bare `unknown` scalar.
     if (paramOps[i] !== undefined && isDestructuringParameter(paramOps[i]))
       return { type: destructuringParameterType(paramOps[i]) };
-    // A parameter the body consumes whole is lifted too, even when its
-    // inferred type admits a scalar (`wholeCollectionParameterType`).
-    // A parameter that the body only passes to a slot of another literal
-    // takes the collection type of that slot
-    // (`forwardedCollectionParameterType`).
-    // A parameter with a default value is read through its `Optional`
-    // wrapper: the slot type does not depend on the default.
-    const target =
-      paramOps[i] === undefined
-        ? undefined
-        : optionalParameterTarget(paramOps[i]);
-    const selfEvidence = inferredCollectionParameterType(target);
-    const lifted =
-      selfEvidence === undefined
-        ? (wholeCollectionParameterType(target, body) ??
-          forwardedCollectionParameterType(target, body))
-        : undefined;
-    const name =
-      paramOps[i] !== undefined
-        ? inferredSignatureParameterName(paramOps[i])
-        : undefined;
-    const type = selfEvidence ?? lifted ?? ('unknown' as Type);
-    // `lifted`: the slot takes a collection the body was not typed with
-    // (`liftedSlotsResult` in `functionLiteralSignatureType`).
-    const slot = name !== undefined ? { name, type } : { type };
-    return lifted !== undefined ? { ...slot, lifted: true } : slot;
+    return inferredParameterSlot(paramOps[i], body, 'literal');
   });
 }
 
@@ -2300,6 +2312,9 @@ function isGenericSignature(t: FunctionSignature): boolean {
 
 /** Mutable accumulator of the walk. */
 interface WalkState {
+  /** A conditional asks about known effects of running a branch now.
+   * Signature inference also counts unknown heads and quoted code. */
+  deferredBranch?: boolean;
   effects: EffectSet | undefined;
   readsRandomFrame: boolean;
   draws: boolean;
@@ -2392,9 +2407,8 @@ function withBinderIndices(expr: Expression, ctx: WalkContext): WalkContext {
  *   parameters too: a parameter that a nested literal only reads stays
  *   confined, and a parameter that a nested literal writes is not confined.
  *
- * `Hold` is NOT skipped: `Hold(Random())` marks the literal as drawing even
- * though nothing draws until `Release`. That is the conservative direction and
- * keeps the walk a plain structural scan.
+ * A quotation contributes the effects of its active escapes. A release
+ * also demands the quoted code.
  *
  * The literal may arrive in `'raw'` form, so its nodes can be UNBOUND and
  * `operatorDefinition` `undefined` throughout — the lookup by name is the
@@ -2421,6 +2435,33 @@ export function inferFunctionLiteralEffects(
   // `normalizeStatedEffectSet`, `common/type/effects.ts`).
   state.effects = normalizeEffectSet(state.effects);
   return state;
+}
+
+/**
+ * Can evaluating this operand of an undecided conditional have an
+ * observable effect? The runtime set includes writes to temporaries. For
+ * a possible scope effect, use the same confinement frontier as a body
+ * without parameters. Only declarations inside the operand can confine
+ * a write. An unknown mathematical head leaves its arguments visible.
+ */
+export function hasDeferredEffect(arm: Expression): boolean {
+  const effects = effectsOf(arm);
+  if (isPureComputedEffects(effects)) return false;
+  if (effects !== 'any' && !computedEffectsInclude(effects, 'scope'))
+    return true;
+  const state: WalkState = {
+    deferredBranch: true,
+    effects: undefined,
+    readsRandomFrame: false,
+    draws: false,
+    unresolvedHead: false,
+    escapingWrite: false,
+    consultsRegistry: false,
+  };
+  const ce = arm.engine;
+  const body = isFunction(arm, 'Block') ? arm : ce._fn('Block', [arm]);
+  walkLiteral(ce, ce._fn('Function', [body]), state, undefined, 0, new Set());
+  return !isPureEffectSet(state.effects);
 }
 
 /**
@@ -2668,6 +2709,11 @@ function walkBody(
  * runs only while the caller runs, so it keeps the callee when the caller
  * is kept. The result is the largest set closed under this rule: a local
  * function that an excluded one calls is excluded.
+ *
+ * A literal that a library operator applies only while it runs
+ * ({@link appliesOnlyDuringCall}, CE-3208), as in `Count(xs, l ↦ go(l))`,
+ * is read as the code that holds it: a call there runs only while that
+ * code runs. A mention in its parameter list still excludes the name.
  */
 function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
   // Without a candidate, there is no need to scan nested literals or
@@ -2746,6 +2792,19 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
     if (isFunction(expr)) {
       noteCall(expr.operator, expr.nops);
       if (owner !== undefined) noteEdge(owner, expr.operator);
+      // A literal that a library operator applies only while it runs is
+      // read as the code around it (CE-3208); its parameter list is a
+      // nested literal's.
+      expr.ops.forEach((op, i) => {
+        if (!isFunction(op, 'Function') || !appliesOnlyDuringCall(expr, i))
+          scan(op, false, owner);
+        else {
+          for (const p of op.ops.slice(1))
+            collectLiteralMentions(p, new Set(), excluded);
+          scan(op.ops[0], false, owner);
+        }
+      });
+      return;
     }
     for (const op of ops) scan(op, false, owner);
   };
@@ -3095,7 +3154,12 @@ class Walker {
      * calls, the group of the local functions of that body. */
     private outerGroup: HelperGroup | undefined
   ) {
-    this.ownGroup = { members: localLiterals, active: new Set() };
+    this.ownGroup = {
+      members: localLiterals,
+      active: new Set(),
+      parent: outerGroup,
+      binds: (name) => params.has(name) || this.reboundInBody().has(name),
+    };
   }
 
   /** The local functions of this body that it only calls, for the walks
@@ -3284,6 +3348,16 @@ class Walker {
     // its own arrow.
     if (head === 'Function') return;
 
+    if (!this.params.has(head) && !this.localLiterals.has(head)) {
+      const reads = activeQuotationOperands(expr);
+      if (reads !== undefined) {
+        if (reads.unknownRules) this.state.effects = 'any';
+        if (reads.predicates) this.projectOperands('Rule', reads.predicates, 0);
+        for (const arg of reads) this.visit(arg, ctx);
+        return;
+      }
+    }
+
     // The index of a loop, of a comprehension or of a big operator is a
     // binding of the scope of the operator (`binderNames`). An assignment to
     // it in the body writes that binding, which does not outlive the
@@ -3355,56 +3429,7 @@ class Walker {
     }
 
     if (head === 'Assign') {
-      // `Assign` spells two different operations. When the target is a `Field`
-      // whose receiver is declared to be a mutable object, it is a HEAP STORE:
-      // it overwrites a field of the object the caller handed in, so the
-      // mutation is observable to the caller and the function is not pure
-      // ("Changing a field is an effect", `docs/TYPE_SYSTEM_ROADMAP.md`
-      // Appendix B). It gets no confinement exemption — the confinement
-      // analysis proves that a write cannot outlive the call, which is never
-      // true of a store into someone else's object ("Confinement does not
-      // apply to `state`", `docs/EFFECTS-MODEL.md`). Everything else — a plain
-      // name, a destructuring target, a receiver whose declared type does not
-      // establish an object — stays on the `scope` path, where `assignTargets`
-      // judges the write on the base symbol.
-      // The store of a cell, `Assign(At(x, p…), v)`: `state` for an array
-      // base, both labels when the types do not decide (`cellStore()`).
-      if (this.cellStore(expr, ctx)) {
-        for (const op of expr.ops.slice(1)) this.visit(op, ctx);
-        return;
-      }
-      const store = this.propertyStoreTarget(expr);
-      if (store !== undefined) {
-        this.state.effects = unionEffectSets(this.state.effects, ['state']);
-        // …plus whatever the AUTHORED `set` accessor's body does, when the name
-        // is answered by a computed property rather than a stored slot. The
-        // unqualified `p.name = v` keeps its `Field` target through
-        // canonicalization, so this arm — not the `ProtocolProperty` one — is
-        // where a setter that draws, or writes an outer binding, has to be
-        // accounted for. Union over every protocol declaring the name, since
-        // which one answers is a runtime question; a field-backed accessor is a
-        // host callback and adds nothing (`protocolAccessorEffects`,
-        // `effects-of.ts`). Registry-derived, hence `consultsRegistry`: the set
-        // widens as conformances register, and the definition being stamped
-        // must re-derive rather than freeze what the registry said here.
-        //
-        // Skipped when the receiver's DECLARED layout owns the name: the slot
-        // store wins that precedence and no accessor runs, so unioning one in
-        // would attribute code that cannot execute. A QUALIFIED store never
-        // skips — it goes through the protocol view, whose accessor runs even
-        // for a field-backed property — and narrows the union to the protocol
-        // it names.
-        if (
-          store.protocol !== undefined ||
-          !this.layoutOwns(store.receiver, store.name)
-        ) {
-          this.state.consultsRegistry = true;
-          this.state.effects = unionEffectSets(
-            this.state.effects,
-            protocolAccessorEffects(this.ce, store.name, 'set', store.protocol)
-          );
-        }
-      } else this.scopeWrite(expr, ctx, /* confinable */ true);
+      this.assignTarget(expr, ctx);
       for (const op of expr.ops.slice(1)) this.visit(op, ctx);
       return;
     }
@@ -3417,7 +3442,7 @@ class Walker {
       // of an `At` target and the value are evaluated. A target whose base
       // can be an array is the store of a cell (`cellStore()`).
       if (!this.cellStore(expr, ctx)) {
-        this.scopeWrite(expr, ctx, /* confinable */ true);
+        this.scopeWrite(assignTargets(expr), ctx, /* confinable */ true);
         const target = expr.ops[0];
         if (isFunction(target, 'At'))
           for (const op of target.ops.slice(1)) this.visit(op, ctx);
@@ -3614,6 +3639,15 @@ class Walker {
     // LATENT set rather than the body directly inherited that: `Map` reported
     // impure for a body `Comprehension` reported pure.
     const def = operatorDefinitionOf(this.ce, head);
+    if (this.state.deferredBranch && def?.holdClass === 'quote') return;
+    // The contents of a stored quotation can change before a function
+    // runs. A deferred branch can use the current binding, through the
+    // runtime walk with its cycle guard.
+    if (def?.holdClass === 'release' && isSymbol(expr.op1)) {
+      if (!this.state.deferredBranch || !isPureComputedEffects(effectsOf(expr)))
+        this.state.effects = 'any';
+      return;
+    }
     const discharges = def?.lazy ? def.discharges : undefined;
     if (discharges === undefined) {
       for (const op of expr.ops) this.visit(op, ctx);
@@ -3669,6 +3703,7 @@ class Walker {
     } else {
       const entryGen = this.localLiteralsGen;
       inner = {
+        deferredBranch: outer.deferredBranch,
         effects: undefined,
         readsRandomFrame: false,
         draws: false,
@@ -3773,6 +3808,11 @@ class Walker {
     for (let i = start; i < ops.length; i++) {
       if (def !== undefined && !def.invokesAt(i)) continue;
       const op = ops[i];
+      if (head === 'Pipe' && i === 1 && !start) {
+        const branches = pipeBranches(op);
+        if (branches.length)
+          this.projectOperands(head, [ops[0], ...branches], 1);
+      }
       const literal = isFunction(op, 'Function');
       const name = sym(op);
 
@@ -3791,11 +3831,27 @@ class Walker {
             this.localLiterals.has(name) ||
             name === this.selfName ||
             this.isFunctionValued(name) ||
-            (start === 0 ? acceptsCallableAt(def, i) : acceptsCallable(def))
+            // At also takes ordinary indices in every selector position.
+            // An unresolved local index (e.g. histogram[c]) gives no
+            // evidence of invocation. Project predicates identified by
+            // their local type as well as the bindings checked above.
+            (start !== 0
+              ? acceptsCallable(def)
+              : head === 'At' || head === 'ReplaceAt'
+                ? i > 0 &&
+                  (head === 'At' || i < ops.length - 1) &&
+                  isCallableType(op.type.type)
+                : acceptsCallableAt(def, i))
           ))
       )
         continue;
       const project = (): void => {
+        // The local functions of this body are visible to the walk of an
+        // inline literal: a call there of one that the body only calls
+        // (`onlyCalledLocalLiterals()`, which reads a literal that the
+        // operator applies only while it runs as the body, CE-3208) is
+        // walked as a call of the body is. A local function that the
+        // literal can outlive is excluded there, and keeps the general rule.
         if (literal)
           walkLiteral(
             this.ce,
@@ -3803,7 +3859,10 @@ class Walker {
             this.state,
             this.selfName,
             this.depth + 1,
-            this.expanding
+            this.expanding,
+            undefined,
+            undefined,
+            this.ownGroup
           );
         else this.applyNamed(name);
       };
@@ -4060,11 +4119,30 @@ class Walker {
     }
 
     // In the literal of a local function that its body only calls, a call
-    // of another local function of that body, or of itself.
-    const member = this.outerGroup?.members.get(name);
-    if (member !== undefined && member.inherited !== undefined) {
-      this.applyLocal(member, this.outerGroup!);
-      return;
+    // of another local function of that body, or of itself. In a literal
+    // that a body runs only while it runs (CE-3208), a call of a local
+    // function of that body, or of a body that encloses it. The nearest
+    // group that binds the name answers: a parameter or a `let` of the
+    // name in a body between, or in this body, hides the members of the
+    // outer groups.
+    for (
+      let group =
+        this.outerGroup !== undefined && !this.reboundInBody().has(name)
+          ? this.outerGroup
+          : undefined;
+      group !== undefined;
+      group = group.parent
+    ) {
+      const member = group.members.get(name);
+      if (member === undefined) {
+        if (group.binds(name)) break;
+        continue;
+      }
+      if (member.inherited !== undefined) {
+        this.applyLocal(member, group);
+        return;
+      }
+      break;
     }
 
     // A self-call is neutral: the definition under construction is this very
@@ -4078,7 +4156,7 @@ class Walker {
         // Dependency order, ruled (v5): an unresolved named head infers
         // `{any}` — sound; the cost is caching for forward references. An
         // explicit annotation over such a walk installs as a TRUSTED contract.
-        this.state.effects = 'any';
+        if (!this.state.deferredBranch) this.state.effects = 'any';
         this.state.unresolvedHead = true;
         return;
       }
@@ -4178,8 +4256,86 @@ class Walker {
   }
 
   /**
-   * The parts of this `Assign` if it is, or may be, a property STORE —
-   * `undefined` when it is not one.
+   * The contribution of the write that the `Assign` `expr` makes to its
+   * target. `target` is the target itself, or a leaf of a destructuring
+   * target: each cell and each field of `(a[1], p.x, n) := v` is labelled as a
+   * single store to it, and its names as a write of these names.
+   *
+   * `Assign` spells two different operations. When the target is a `Field`
+   * whose receiver is declared to be a mutable object, it is a HEAP STORE:
+   * it overwrites a field of the object the caller handed in, so the
+   * mutation is observable to the caller and the function is not pure
+   * ("Changing a field is an effect", `docs/TYPE_SYSTEM_ROADMAP.md`
+   * Appendix B). It gets no confinement exemption — the confinement
+   * analysis proves that a write cannot outlive the call, which is never
+   * true of a store into someone else's object ("Confinement does not
+   * apply to `state`", `docs/EFFECTS-MODEL.md`). Everything else — a plain
+   * name, a receiver whose declared type does not establish an object — stays
+   * on the `scope` path, where `assignTargets` judges the write on the base
+   * symbol.
+   */
+  private assignTarget(
+    expr: Expression & FunctionInterface,
+    ctx: WalkContext,
+    target: Expression | undefined = expr.ops[0]
+  ): void {
+    const places = isFunction(target, 'Tuple')
+      ? tuplePatternPlaces(target)
+      : [];
+    if (places.length > 0) {
+      for (const place of places) this.assignTarget(expr, ctx, place);
+      const names = patternLeaves(target!, (leaf) =>
+        isStoredPlace(leaf) ? [] : undefined
+      );
+      if (names.length > 0) this.scopeWrite(names, ctx, /* confinable */ true);
+      return;
+    }
+    // The store of a cell, `Assign(At(x, p…), v)`: `state` for an array
+    // base, both labels when the types do not decide (`cellStore()`).
+    if (this.cellStore(expr, ctx, target)) return;
+    // The receiver of a property is evaluated: `g().x = v` calls `g`.
+    if (isFunction(target, 'Field')) this.visit(target.ops[0], ctx);
+    if (isFunction(target, 'ProtocolProperty') && target.nops === 3)
+      this.visit(target.ops[2], ctx);
+    const store = this.propertyStoreTarget(target);
+    if (store === undefined) {
+      this.scopeWrite(writtenNames(target, true), ctx, /* confinable */ true);
+      return;
+    }
+    this.state.effects = unionEffectSets(this.state.effects, ['state']);
+    // …plus whatever the AUTHORED `set` accessor's body does, when the name
+    // is answered by a computed property rather than a stored slot. The
+    // unqualified `p.name = v` keeps its `Field` target through
+    // canonicalization, so this arm — not the `ProtocolProperty` one — is
+    // where a setter that draws, or writes an outer binding, has to be
+    // accounted for. Union over every protocol declaring the name, since
+    // which one answers is a runtime question; a field-backed accessor is a
+    // host callback and adds nothing (`protocolAccessorEffects`,
+    // `effects-of.ts`). Registry-derived, hence `consultsRegistry`: the set
+    // widens as conformances register, and the definition being stamped
+    // must re-derive rather than freeze what the registry said here.
+    //
+    // Skipped when the receiver's DECLARED layout owns the name: the slot
+    // store wins that precedence and no accessor runs, so unioning one in
+    // would attribute code that cannot execute. A QUALIFIED store never
+    // skips — it goes through the protocol view, whose accessor runs even
+    // for a field-backed property — and narrows the union to the protocol
+    // it names.
+    if (
+      store.protocol !== undefined ||
+      !this.layoutOwns(store.receiver, store.name)
+    ) {
+      this.state.consultsRegistry = true;
+      this.state.effects = unionEffectSets(
+        this.state.effects,
+        protocolAccessorEffects(this.ce, store.name, 'set', store.protocol)
+      );
+    }
+  }
+
+  /**
+   * The parts of the target of an `Assign` if it is, or may be, a property
+   * STORE — `undefined` when it is not one.
    *
    * Two target shapes spell the same write: `Field(receiver, "name")` is the
    * unqualified `p.name = v`, and `ProtocolProperty(P, "name", receiver)` is
@@ -4233,9 +4389,8 @@ class Walker {
    * must not disagree about the same assignment.
    */
   private propertyStoreTarget(
-    expr: Expression & FunctionInterface
+    target: Expression | undefined
   ): { receiver: Expression; name: string; protocol?: string } | undefined {
-    const target = expr.ops[0];
     // The QUALIFIED spelling `p.(P.name) = v` keeps its
     // `ProtocolProperty(P, "name", p)` target through canonicalization. It is
     // unconditionally a store: a protocol that declares a settable property
@@ -4328,9 +4483,9 @@ class Walker {
    */
   private cellStore(
     expr: Expression & FunctionInterface,
-    ctx: WalkContext
+    ctx: WalkContext,
+    target: Expression | undefined = expr.ops[0]
   ): boolean {
-    const target = expr.ops[0];
     if (!isFunction(target, 'At') || target.nops < 2) return false;
     const root = target.ops[0];
     const name = sym(root);
@@ -4352,19 +4507,19 @@ class Walker {
     if (expr.operator === 'AddTo' && !labels.state) return false;
     if (labels.state)
       this.state.effects = unionEffectSets(this.state.effects, ['state']);
-    if (labels.scope) this.scopeWrite(expr, ctx, /* confinable */ true);
+    if (labels.scope) this.scopeWrite([name], ctx, /* confinable */ true);
     if (name === undefined) this.visit(root, ctx);
     for (const op of target.ops.slice(1)) this.visit(op, ctx);
     return true;
   }
 
-  /** An `Assign`: `{scope}` unless provably confined. */
+  /** An `Assign` that writes the names `targets` (`assignTargets()`):
+   * `{scope}` unless provably confined. */
   private scopeWrite(
-    expr: Expression,
+    targets: readonly (string | undefined)[],
     ctx: WalkContext,
     confinable: boolean
   ): void {
-    const targets = assignTargets(expr);
     // Destructuring / compound targets are judged per target symbol; any
     // target the analysis cannot resolve ⇒ `scope`.
     // NOTE (2026-08-15): an "implicit local declaration" exemption — treating
@@ -4484,6 +4639,7 @@ class Walker {
     depth: number
   ): void {
     const inner: WalkState = {
+      deferredBranch: this.state.deferredBranch,
       effects: undefined,
       readsRandomFrame: false,
       draws: false,
@@ -4690,6 +4846,30 @@ function acceptsCallableAt(
 }
 
 /**
+ * Whether the call `expr` applies a function value that it receives at the
+ * operand `index` only while it runs (CE-3208): `expr` is a call of a pure
+ * operator of the standard library that can invoke that operand and
+ * declares `keeps: false` there (`keepsAt()`). `Count(xs, p)`, `CountIf`,
+ * `Any`, `All` and `IndexWhere` are such calls. `Map(xs, f)` is not: its
+ * lazy result keeps `f`. `ForAll(p, S)` and `Limit(f, 0)` are not either:
+ * staying unevaluated, with the literal, is their usual result.
+ *
+ * A call of an admitted operator that stays unevaluated (its collection has
+ * no value or is unbounded, a verdict of the predicate is undecided, a limit
+ * is reached) holds the literal, as `Hold(go(1))` holds a call of a local
+ * function that the body only calls: both are read as calls during the
+ * application.
+ */
+function appliesOnlyDuringCall(expr: Expression, index: number): boolean {
+  if (!isFunction(expr) || !isLibraryOperator(expr)) return false;
+  const def =
+    expr.operatorDefinition ?? operatorDefinitionOf(expr.engine, expr.operator);
+  if (def === undefined || !def.invokesAt(index) || def.keepsAt(index))
+    return false;
+  return def.effects === undefined || def.effects.length === 0;
+}
+
+/**
  * Whether a call of the name `name` with the operands `args` is known to
  * invoke its operand `at`.
  *
@@ -4814,6 +4994,8 @@ const CALLED_PARAMETERS = new WeakMap<Expression, CalledParameters>();
 const calledParametersInFlight: {
   literal: Expression;
   cuts: Set<Expression>;
+  /** See `startEffectsComputation()`. */
+  start: number;
 }[] = [];
 
 /**
@@ -4830,11 +5012,13 @@ let calledParametersQuery:
   | Map<Expression, { result: CalledParameters; cuts: ReadonlySet<Expression> }>
   | undefined = undefined;
 
-/** Record that every scan in progress from the scan of `literal` on depends
- * on the incomplete answer of `literal`. */
+/** Record that every scan in progress from the scan of `literal` on, and
+ * every derivation of an effect set that started after it, depends on the
+ * incomplete answer of `literal`. */
 function noteCalledParametersCut(literal: Expression): void {
   const from = calledParametersInFlight.findIndex((f) => f.literal === literal);
   if (from < 0) return;
+  notePartialEffects(calledParametersInFlight[from].start);
   for (let k = from; k < calledParametersInFlight.length; k++)
     calledParametersInFlight[k].cuts.add(literal);
 }
@@ -4888,7 +5072,11 @@ function calledParameters(
 
   const outermost = calledParametersQuery === undefined;
   const query = (calledParametersQuery ??= new Map());
-  const frame = { literal, cuts: new Set<Expression>() };
+  const frame = {
+    literal,
+    cuts: new Set<Expression>(),
+    start: startEffectsComputation(),
+  };
   calledParametersInFlight.push(frame);
   try {
     const result: CalledParameters = {
@@ -5197,6 +5385,14 @@ interface HelperGroup {
   members: ReadonlyMap<string, LocalLiteral>;
   /** The literals of the group that the walk is inside. */
   active: Set<Expression>;
+  /** The group of the body that encloses this body, when this body is the
+   * literal of a local function that the enclosing body only calls: a
+   * literal that this body runs only while it runs (CE-3208) can call a
+   * member of either group. */
+  parent: HelperGroup | undefined;
+  /** Whether the body binds `name` (a parameter, a `let`, a loop variable):
+   * a binding there hides a member of a `parent` group of the same name. */
+  binds: (name: string) => boolean;
 }
 
 /** True when `a` and `b` are both absent or hold the same names. */
@@ -5300,15 +5496,30 @@ function sameEffectSet(
  * (`let (a, (b, c)) = …` yields `a`, `b` and `c`), with no entry for a `_`
  * leaf; a pattern of `_` leaves only yields none. `undefined` marks a
  * component the analysis cannot resolve to a symbol (e.g.
- * `Assign(At(v, 1), …)`), which forces the conservative `scope`.
+ * `Assign(At(f(x), 1), …)`), which forces the conservative `scope`.
  */
 function assignTargets(expr: Expression): (string | undefined)[] {
   if (!isFunction(expr)) return [undefined];
-  const target = expr.ops[0];
+  return writtenNames(
+    expr.ops[0],
+    expr.operator === 'AddTo' || expr.operator === 'Assign'
+  );
+}
+
+/** The names that a write to `target` writes (`assignTargets()`). `stores`
+ * is true for the target of an `Assign` or an `AddTo`, which can be a cell,
+ * and for an `Assign`, a destructuring with cells and fields. */
+function writtenNames(
+  target: Expression | undefined,
+  stores: boolean
+): (string | undefined)[] {
   if (target === undefined) return [undefined];
   const name = sym(target);
   if (name !== undefined) return [name];
-  if (isDestructuringPattern(target)) return patternLeaves(target);
+  if (isDestructuringPattern(target))
+    return patternLeaves(target, (leaf) =>
+      stores && isStoredPlace(leaf) ? writtenNames(leaf, stores) : undefined
+    );
   // A `Field`-target write — `Assign(Field(p, "name"), v)` — is judged on its
   // BASE symbol. This path is reached only for a receiver whose declared type
   // is DECIDED and is not an object: `Walker.propertyStoreTarget` claims every
@@ -5340,10 +5551,7 @@ function assignTargets(expr: Expression): (string | undefined)[] {
   // list (`evaluateAddTo()`, `library/control-structures.ts`, and
   // `cellAssignSteps()`, `library/core.ts`); a store of a cell of an array
   // is labelled `state` by `Walker.cellStore`.
-  if (
-    (expr.operator === 'AddTo' || expr.operator === 'Assign') &&
-    isFunction(target, 'At')
-  ) {
+  if (stores && isFunction(target, 'At')) {
     const base = sym(target.ops[0]);
     if (base !== undefined) return [base];
   }
@@ -5366,13 +5574,17 @@ function isDestructuringPattern(expr: Expression): boolean {
  * symbol, `undefined` for any other leaf. A `_` leaf binds nothing and is
  * left out. As `tuplePatternNames()`, the run time recurses only into a
  * nested `Tuple`: a nested `List` is a leaf it refuses, so it gives
- * `undefined` here. */
-function patternLeaves(pattern: Expression): (string | undefined)[] {
+ * `undefined` here. `names(leaf)`, when it gives an array, replaces the entry
+ * of the leaf. */
+function patternLeaves(
+  pattern: Expression,
+  names: (leaf: Expression) => (string | undefined)[] | undefined
+): (string | undefined)[] {
   if (!isFunction(pattern)) return [undefined];
   return pattern.ops.flatMap((op) => {
-    if (isFunction(op, 'Tuple')) return patternLeaves(op);
+    if (isFunction(op, 'Tuple')) return patternLeaves(op, names);
     const name = sym(op);
-    return name === '_' ? [] : [name];
+    return name === '_' ? [] : (names(op) ?? [name]);
   });
 }
 

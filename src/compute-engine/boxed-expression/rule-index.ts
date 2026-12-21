@@ -87,19 +87,28 @@ export const VARIANT_CAPABLE: ReadonlySet<string> = new Set([
  *   (`Divide(1, x)` matches `Power` patterns, i.e. x^-1)
  * - expr `Root`     → pattern `Power`  — match.ts:220-236
  *   (`Root(x, n)` matches `Power` patterns, i.e. x^(1/n))
+ * - expr `Add`      → pattern `Subtract` — `matchSignedSum()`
+ *   (`Add(x, Negate(y))` matches `Subtract` patterns, i.e. x - y)
+ * - expr `Multiply`, `Divide`, `Rational`, `Complex` → pattern `Negate` —
+ *   `hasNegativeCoefficient()` (`Multiply(-2, y)` matches `Negate`
+ *   patterns, i.e. -2y)
  *
  * Plus, handled directly in `candidateRules()`: a number literal must
  * consult the `Divide` bucket — match.ts:142-156 (rational literals like
- * `3/2` match `Divide` patterns).
+ * `3/2` match `Divide` patterns) — and the `Negate` bucket (`-3` matches
+ * `Negate` patterns).
  *
  * Also mirrored in classification (not here): a pattern head starting with
  * `_` (wildcard operator) matches any function — match.ts:238-244 — so such
  * rules are `alwaysTry`.
  */
 export const HEAD_COMPAT: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
-  ['Multiply', ['Divide']],
-  ['Divide', ['Power']],
+  ['Multiply', ['Divide', 'Negate']],
+  ['Divide', ['Power', 'Negate']],
+  ['Rational', ['Negate']],
+  ['Complex', ['Negate']],
   ['Root', ['Power']],
+  ['Add', ['Subtract']],
 ]);
 
 /** Below this rule count, `getRuleIndex()` returns `undefined` and callers
@@ -232,7 +241,7 @@ function lowerBound(
  * - `alwaysTry`,
  * - `byHead[expr.operator]`,
  * - the `HEAD_COMPAT[expr.operator]` buckets, and
- * - the `Divide` bucket when `expr` is a number literal (match.ts:142-156).
+ * - the `Divide` and `Negate` buckets when `expr` is a number literal.
  *
  * A rule hinted with several `operators` may appear in more than one
  * consulted bucket; duplicates are removed during the merge (distinct rules
@@ -259,11 +268,15 @@ export function* candidateRules(
   }
 
   // Number literals (rationals like 3/2) match 'Divide' patterns
-  // (match.ts:142-156). Conservatively consult the bucket for every number
-  // literal: over-inclusion is sound (the match itself filters).
+  // (match.ts:142-156), and negative ones match 'Negate' patterns
+  // (`hasNegativeCoefficient()`). Conservatively consult the buckets for
+  // every number literal: over-inclusion is sound (the match itself
+  // filters).
   if (isNumber(expr)) {
-    const bucket = index.byHead.get('Divide');
-    if (bucket !== undefined) buckets.push(bucket);
+    for (const head of ['Divide', 'Negate']) {
+      const bucket = index.byHead.get(head);
+      if (bucket !== undefined) buckets.push(bucket);
+    }
   }
 
   // Ordinal-merge of the (sorted) buckets, deduplicating by ordinal.

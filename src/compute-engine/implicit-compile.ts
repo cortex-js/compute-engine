@@ -73,7 +73,10 @@ export function implicitCompile(
     // the variable or call the host function a second time.
     // So is a function that reads or writes an array of the engine
     // (`arrays`): a store would run again.
-    return result.assigns === undefined &&
+    // An implicit caller cannot encode a variant or recover the nominal
+    // constructor of an erased result from its JavaScript value.
+    return result.entryPlan?.variants === undefined &&
+      result.assigns === undefined &&
       result.hostCalls === undefined &&
       result.arrays === undefined
       ? result

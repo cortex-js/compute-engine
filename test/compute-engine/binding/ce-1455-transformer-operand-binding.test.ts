@@ -138,11 +138,11 @@ describe('CE-1455: a symbol of a stored value is not the index of the same name'
 });
 
 describe('CE-1455: Solve reads a stored equation with its own variables', () => {
-  test('Solve(s = 2, w) in a function with a parameter x, with s := x + w', () => {
+  test('Solve(Evaluate(s) = 2, w) in a function with a parameter x, with s := x + w', () => {
     expect(
       run(
         ['Assign', 's', ['Add', 'x', 'w']],
-        defineF(['Solve', ['Equal', 's', 2], 'w']),
+        defineF(['Solve', ['Equal', ['Evaluate', 's'], 2], 'w']),
         ['f', 5]
       )
     ).toEqual(['List', ['Add', ['Negate', 'x'], 2]]);
@@ -203,12 +203,12 @@ describe('CE-1455: the values that the change must keep', () => {
     const s: MathJsonExpression = [
       'Assign',
       's',
-      ['Divide', ['Subtract', 9, ['Power', 'w', 2]], 4],
+      ['Hold', ['Divide', ['Subtract', 9, ['Power', 'w', 2]], 4]],
     ];
     const w: MathJsonExpression = ['Assign', 'w', 9];
     for (const equation of [
-      ['Equal', 's', 2],
-      ['Equal', ['Expand', 's'], 2],
+      ['Equal', ['ReleaseHold', 's'], 2],
+      ['Equal', ['Expand', ['ReleaseHold', 's']], 2],
     ] as MathJsonExpression[]) {
       expect(run(s, w, ['Solve', equation, 'w'])).toEqual(['List', 1, -1]);
       // The same equation solved in a function: the value of `w` is hidden

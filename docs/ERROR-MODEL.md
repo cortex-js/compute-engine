@@ -231,7 +231,9 @@ Those passages are kept as history.
 
 1. **`Indeterminate` is not a value.** The exact route gives `NaN` for a
    form that has no value, as `.N()` and every compiled target do: `0/0`,
-   `∞ − ∞`, `0^0`, `Mod(5, 0)` and `Variance([3])` are `NaN`. An operator
+   `∞ − ∞`, `Mod(5, 0)` and `Variance([3])` are `NaN`. (`0^0` was one of
+   these forms; it is `1` since the user decision of 2026-12-15, see
+   "Zero to the power zero" below.) An operator
    over `NaN` gives `NaN`: `Mean([1, 0/0])` and `Max(1, 0/0)` are `NaN`.
    `NaN` keeps its IEEE behavior. The API has no `ce.Indeterminate`, no
    `Expression.isIndeterminate`, no `INDETERMINATE_VALUE` and no
@@ -881,7 +883,7 @@ also serves as the *absence* marker inside numeric domains.
 **A form with no value is `NaN` on every route** (user decision of
 2026-11-02, "One static error, one dynamic non-value per domain", above).
 The exact route answers `NaN` for a form that has no value: `0/0`, `∞/∞`,
-`0·∞`, `∞ − ∞`, `0^0`, `∞^0`, `1^∞`, `(−1)^±∞`, `Mod(x, 0)`,
+`0·∞`, `∞ − ∞`, `∞^0`, `1^∞`, `(−1)^±∞`, `Mod(x, 0)`,
 `Remainder(x, 0)`, `Fract(±∞)`, `Log(1, 1)`, a special function at an
 infinite point where it has no limit (`Gamma(−∞)`), the sample variance and
 standard deviation of one datum (`Variance([5])`), and the skewness and
@@ -895,6 +897,24 @@ compared with 1 after it is rounded to the working precision, so a base
 closer to 1 than that precision can show is read as `1`: at
 `ce.precision = 21`, with `x := (10^{100} + 1)/10^{100}`, `x^∞` evaluates
 to `+∞` but its `.N()` is `NaN`. A pole stays `~oo` (`5/0`, `Gamma(0)`).
+
+**Zero to the power zero** (user decision of 2026-12-15, CE-3146). A
+finite base to the power 0 is `1` on every route, `0^0` included: at
+canonicalization, under `evaluate()`, `.N()` and `simplify()`, over a
+list (`[0, 1, 2]^0` is `[1, 1, 1]`), in a residue (`Mod(0^0, 5)` is `1`)
+and on every compile target. This holds for an exact `0`, for `0.0` and
+`-0.0`, for a complex 0, for a variable or a constant whose value is 0,
+and for an exponent known only at run time: compiled JavaScript cannot tell
+`0` from `0.0`, and a power series written from `k = 0` (`Σ x^k/k!`) or
+the row `[t^j for j in 0..n]` of a Vandermonde matrix must have its first
+term `1` at 0. `∞^0`, `NaN^0`, `1^∞`, `0^{-1}` (`~oo`) and a base whose
+finiteness is not known (it keeps its power) do not change. `Root(0, ±∞)`
+stays `NaN`: the exponent `1/n` is a limit there, and `0^{1/n}` is 0 for
+every finite `n`. `Limit` does not read this value: in a limit, `0^0` is an
+indeterminate form (`x^x` at `0⁺` is 1, `0^x` at `0⁺` is 0), and a limit
+that does not exist is `NaN`. On `interval-js`, `x^0` is `[1, 1]` for every
+base box, and the point base `0` with an exponent box `[0, d]` is a
+`singular` jump enclosed by `[0, 1]` (`docs/COMPILATION-MODEL.md`).
 
 **`Missing` — the position-preserving absent datum.** For non-numeric
 domains, "there is no element there" is answered by the `Missing` symbol
@@ -1264,8 +1284,12 @@ first three in `_invalidValue()`,
     (`Element(0, Map(h, Range(1, +oo)))` stays unevaluated). A `List` or
     `Set` literal is read in full. A lazy view is read at most
     `maxCollectionSize` elements, and a read that stops there leaves the
-    answer undecided, since a failed element can come later. A set
-    operation over several operands gives a definite error that it finds
+    answer undecided, since a failed element can come later. `Dedup` does
+    not check a lazy source that has an effect and is not listed (it can
+    have more than `maxCollectionSize` elements, or its length has no known
+    bound), because the check would run the effects one more time: a failed
+    cell is then an element of the view.
+    A set operation over several operands gives a definite error that it finds
     in any operand, also when the walk of another operand stopped early.
     The `contains` handler of a valid view decides alone when it declines:
     `Filter` declines when its predicate gives an error for the searched
@@ -2081,13 +2105,19 @@ for a real number, as a symbol with no declared type does:
 applied. A later value outside the parameter type (`q := ("a", "b")`) is not
 checked in that result. At `record{x: integer}`, the call with `r` stays, and
 after `r := {x: 2}` it gives the value of the body (CE-2270). A record with a key
-that the parameter does not have is still refused. Unlike a tuple component, a
-record field of a wider declared type does not defer: `r: record{x: real}` at
-`record{x: integer}` is an `incompatible-type` error, where
-`q: tuple<real, real>` at `tuple<integer, integer>` stays. A dictionary value is
-not checked field by field, as a tuple value is checked component by component,
-so such a deferral would also admit the value `{x: 1.5}` and apply the body to
-it.
+that the parameter does not have is still refused. A record field of a wider
+declared type defers, as a tuple component does: `r: record{x: real}` at
+`record{x: integer}` stays, as `q: tuple<real, real>` at
+`tuple<integer, integer>` does, and after `r := {x: 1.5}` the call is an
+`incompatible-type` error. The call of a user function checks the fields of a
+dictionary value when it runs. A dictionary literal is read field by field: with
+`L = [1, 2]`, `h({a: L[1]})` at `record{a: real}` is admitted, as `L[1]` is at
+`real`, and `{a: "s"}` is refused at once (CE-3299). A record argument that
+has a field with no value waits, as a scalar argument does: with `y` declared
+`number`, `h({a: y})` at `record{a: integer}` stays. An argument whose type
+has an arm that is not a record (`real | record{x: real}`) is refused. A host
+operator does not check the fields when it runs, so it still refuses a field of
+a wider type.
 
 A symbol is a value of the type `symbol`, so at a parameter that admits `symbol`
 the body is applied to it: with `f` declared `(symbol) -> symbol` and assigned
@@ -2750,13 +2780,19 @@ answer and the fix landed. An entry with no FIXED date is still open.
   runtime counterpart instead of exempting held bodies from the validity
   rule: `RuntimeError("neg")` is a valid application, typed `never` because
   a signature describes the successes (§4) and it has none, whose evaluation
-  produces `Error("neg")`. So `(x) => If(x > 0, x, RuntimeError("neg"))`
-  types `(unknown) -> number`, is declarable, and answers `Error("neg")`
+  produces `Error("neg")`. An operand of type `never` of a selecting
+  operator (`selectsOperands`: `If`, `Which`, `And`, `Or`, `Implies`, …)
+  does not make the selection `never`, because another operand can still
+  give the value: `If(c, RuntimeError("e"), 2)` has the type `integer`, and
+  `And(RuntimeError("e"), False)` is `False` (CE-3154).
+  So `(x) => If(x > 0, x, RuntimeError("neg"))` types
+  `(unknown) -> unknown`, as with any other second arm, is declarable, and
+  answers `Error("neg")`
   for a non-positive argument. Only the code is taken — the `where` operand
   of `Error` names the offending sub-expression of a static diagnostic,
   which a runtime failure does not have (user ruling). The `javascript`
   target has no lowering and fails closed, naming the operator. Pinned by
-  `test/compute-engine/runtime-error.test.ts` and
+  `test/compute-engine/evaluation/runtime-error.test.ts` and
   `test/epsil/runtime-error.test.ts`.
 - **FIXED 2026-09-03: a user function answers with the error value its
   body evaluates to.** Application of a function literal (`makeLambda`,

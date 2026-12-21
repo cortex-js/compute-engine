@@ -161,6 +161,8 @@ describe('the operators and the functions give the values of the synchronous rou
   };
 
   const relations: [string, any, string][] = [
+    ['Same(3!, 6)', ['Same', ['Factorial', 3], 6], 'True'],
+    ['Same(x + 1, 1)', ['Same', ['Add', 'x', 1], 1], 'False'],
     ['Less(Sum, 2)', ['Less', SMALL_SUM, 2], 'True'],
     ['Less(2, Sum)', ['Less', 2, SMALL_SUM], 'False'],
     ['LessEqual(Sum, Sum)', ['LessEqual', SMALL_SUM, SMALL_SUM], 'True'],
@@ -271,7 +273,6 @@ describe('the operators and the functions give the values of the synchronous rou
     ).toBe('x + 1');
     await same(['Numerator', ['Divide', 4, 6]]);
     expect(await same(['IsSame', ['Add', 1, 1], 2])).toBe('False');
-    expect(await same(['Same', ['Add', 'x', 1], 1])).toBe('False');
   });
 });
 
@@ -725,16 +726,12 @@ describe('every lazy operator with a synchronous handler is accounted for', () =
     'IsExpanded',
     'IsFactored',
     'IsLowestTerms',
-    'IsSame',
-    'JacobianMatrix',
-    'Limit',
     'Match',
     'MatchesType',
     'ND',
     'NDSolve',
     'NIntegrate',
     'NLimit',
-    'NSolve',
     'Numerator',
     'NumeratorDenominator',
     'NumericApproximation',
@@ -747,17 +744,12 @@ describe('every lazy operator with a synchronous handler is accounted for', () =
     'PolynomialRemainder',
     'PolynomialRoots',
     'Predicate',
-    'ReplaceAll',
     'Residue',
     'Resultant',
     'RSolve',
-    'Rule',
-    'Same',
     'Signature',
-    'Solve',
     'Spread',
     'Subscript',
-    'Symbol',
     'Tail',
     'Timing',
     'Together',

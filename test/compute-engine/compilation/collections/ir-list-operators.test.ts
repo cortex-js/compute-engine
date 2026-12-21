@@ -16,15 +16,15 @@
  */
 
 import { existsSync } from 'node:fs';
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 type Point = Record<string, number | number[]>;
@@ -230,12 +230,14 @@ describe('IR profile, batch G17: a Comprehension of several clauses', () => {
 
   // prettier-ignore
   test.each([
+    ['a list that reads an earlier index', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['Range', 1, 'k']]]],
     ['two Ranges', ['Comprehension', ['Add', ['Multiply', 10, 'k'], 'j'], ['Element', 'k', ['Range', 1, 2]], ['Element', 'j', ['Range', 1, 3]]]],
     ['two lists (the last index the fastest)', ['Comprehension', ['Add', ['Multiply', 10, 'k'], 'j'], ['Element', 'k', 'A'], ['Element', 'j', 'B']]],
     ['three clauses', ['Comprehension', ['Add', ['Multiply', 100, 'i'], ['Multiply', 10, 'k'], 'j'], ['Element', 'i', 'C'], ['Element', 'k', 'A'], ['Element', 'j', ['Range', 1, 2]]]],
     ['a tuple body over lists', ['Comprehension', ['Tuple', 'k', ['Multiply', 'x', 'j']], ['Element', 'k', 'A'], ['Element', 'j', 'C']]],
     ['Sum of a comprehension', ['Sum', ['Comprehension', ['Multiply', 'k', 'j'], ['Element', 'k', 'A'], ['Element', 'j', 'B']]]],
     ['a Range of an input', ['Comprehension', ['Power', 'k', 'j'], ['Element', 'k', ['Range', 1, 'n']], ['Element', 'j', ['Range', 0, 2]]]],
+    ['a condition of the last clause (CE-3498)', ['Comprehension', ['Add', ['Multiply', 10, 'k'], 'j'], ['Element', 'k', ['Range', 1, 'n']], ['Element', 'j', ['Range', 1, 3], ['Less', 'j', 'k']]]],
     ['a later index named in an earlier list (that list reads the input)', ['Comprehension', 'k', ['Element', 'k', ['Range', 1, 'n']], ['Element', 'n', ['Range', 1, 2]]]],
   ])('%s', (_, json) => {
     check(json, LISTS.map((p, i) => ({ ...p, n: [0, 1, 4][i] })));
@@ -243,8 +245,7 @@ describe('IR profile, batch G17: a Comprehension of several clauses', () => {
 
   // prettier-ignore
   test.each([
-    ['a list that reads an earlier index', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['Range', 1, 'k']]], /that reads no index/],
-    ['a clause with a condition', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3]], ['Element', 'j', ['Range', 1, 3], ['Less', 'j', 'k']]], /that reads no index/],
+    ['an earlier clause with a condition', ['Comprehension', ['Add', 'k', 'j'], ['Element', 'k', ['Range', 1, 3], ['Less', 1, 'k']], ['Element', 'j', ['Range', 1, 3]]], /several clauses/],
     ['a draw in the body', ['Comprehension', ['Add', 'k', ['Random']], ['Element', 'k', 'A'], ['Element', 'j', 'B']], /with an effect/],
   ])('%s declines', (_, json, cause) => {
     expect(failure(() => js(json))).toMatch(cause);

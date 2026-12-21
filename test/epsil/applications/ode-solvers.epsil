@@ -26,19 +26,25 @@
 let passed = 0
 let failures = []
 function check(name: string, actual, expected) scope console {
-  if isTrue(actual == expected) { passed = passed + 1 } else {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
     failures = [...failures, name]
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
-  if isTrue(abs(N(actual) - N(expected)) <= tol) { passed = passed + 1 } else {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
     failures = [...failures, name]
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
 function checkTrue(name: string, cond) scope console {
-  if isTrue(cond) { passed = passed + 1 } else {
+  if isTrue(cond) {
+    passed = passed + 1
+  } else {
     failures = [...failures, name]
     print("FAIL {name}: condition is", cond)
   }
@@ -62,33 +68,66 @@ type tableau = record{
   order: integer,
   bhat: list<number>
 }
-function tableau(name: string, a: list, b: list, c: list, order: integer, bhat: list) {
-  {name: name, a: a, b: b, c: c, order: order, bhat: bhat}
+function tableau(
+  name: string,
+  a: list,
+  b: list,
+  c: list,
+  order: integer,
+  bhat: list,
+) {
+  {name, a, b, c, order, bhat}
 }
 
 const euler = tableau("Euler", [[]], [1], [0], 1, [])
-const midpoint = tableau("explicit midpoint", [[], [1/2]], [0, 1], [0, 1/2], 2, [])
-const heun = tableau("Heun", [[], [1]], [1/2, 1/2], [0, 1], 2, [])
-const kutta3 = tableau("Kutta 3", [[], [1/2], [-1, 2]], [1/6, 2/3, 1/6], [0, 1/2, 1], 3, [])
-const rk4 = tableau("RK4", [[], [1/2], [0, 1/2], [0, 0, 1]],
-  [1/6, 1/3, 1/3, 1/6], [0, 1/2, 1/2, 1], 4, [])
+const midpoint =
+  tableau("explicit midpoint", [[], [1 / 2]], [0, 1], [0, 1 / 2], 2, [])
+const heun = tableau("Heun", [[], [1]], [1 / 2, 1 / 2], [0, 1], 2, [])
+const kutta3 = tableau(
+  "Kutta 3",
+  [[], [1 / 2], [-1, 2]],
+  [1 / 6, 2 / 3, 1 / 6],
+  [0, 1 / 2, 1],
+  3,
+  [],
+)
+const rk4 = tableau(
+  "RK4",
+  [[], [1 / 2], [0, 1 / 2], [0, 0, 1]],
+  [1 / 6, 1 / 3, 1 / 3, 1 / 6],
+  [0, 1 / 2, 1 / 2, 1],
+  4,
+  [],
+)
 
 // Dormand and Prince (1980), the pair of scipy's RK45. The seventh stage is
 // evaluated at the new point (first same as last), so the last row of `a` is
 // `b` itself.
 const dopriA = [
   [],
-  [1/5],
-  [3/40, 9/40],
-  [44/45, -56/15, 32/9],
-  [19372/6561, -25360/2187, 64448/6561, -212/729],
-  [9017/3168, -355/33, 46732/5247, 49/176, -5103/18656],
-  [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84]
+  [1 / 5],
+  [3 / 40, 9 / 40],
+  [44 / 45, -56 / 15, 32 / 9],
+  [19372 / 6561, -25360 / 2187, 64448 / 6561, -212 / 729],
+  [9017 / 3168, -355 / 33, 46732 / 5247, 49 / 176, -5103 / 18656],
+  [35 / 384, 0, 500 / 1113, 125 / 192, -2187 / 6784, 11 / 84],
 ]
-const dopri = tableau("Dormand-Prince 5(4)", dopriA,
-  [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84, 0],
-  [0, 1/5, 3/10, 4/5, 8/9, 1, 1], 5,
-  [5179/57600, 0, 7571/16695, 393/640, -92097/339200, 187/2100, 1/40])
+const dopri = tableau(
+  "Dormand-Prince 5(4)",
+  dopriA,
+  [35 / 384, 0, 500 / 1113, 125 / 192, -2187 / 6784, 11 / 84, 0],
+  [0, 1 / 5, 3 / 10, 4 / 5, 8 / 9, 1, 1],
+  5,
+  [
+    5179 / 57600,
+    0,
+    7571 / 16695,
+    393 / 640,
+    -92097 / 339200,
+    187 / 2100,
+    1 / 40,
+  ],
+)
 
 const explicitMethods = [euler, midpoint, heun, kutta3, rk4, dopri]
 
@@ -105,18 +144,18 @@ function orderConditions(t: tableau) {
   let ac = aTimes(t, c)
   let conds = [
     (1, dot(b, repeat(1, length(b))) - 1),
-    (2, dot(b, c) - 1/2),
-    (3, dot(b, c^2) - 1/3),
-    (3, dot(b, ac) - 1/6),
-    (4, dot(b, c^3) - 1/4),
-    (4, dot(b * c, ac) - 1/8),
-    (4, dot(b, aTimes(t, c^2)) - 1/12),
-    (4, dot(b, aTimes(t, ac)) - 1/24),
-    (5, dot(b, c^4) - 1/5),
-    (5, dot(b * c^2, ac) - 1/10),
-    (5, dot(b, ac^2) - 1/20),
-    (5, dot(b * c, aTimes(t, c^2)) - 1/15),
-    (5, dot(b, aTimes(t, c^3)) - 1/20)
+    (2, dot(b, c) - 1 / 2),
+    (3, dot(b, c^2) - 1 / 3),
+    (3, dot(b, ac) - 1 / 6),
+    (4, dot(b, c^3) - 1 / 4),
+    (4, dot(b * c, ac) - 1 / 8),
+    (4, dot(b, aTimes(t, c^2)) - 1 / 12),
+    (4, dot(b, aTimes(t, ac)) - 1 / 24),
+    (5, dot(b, c^4) - 1 / 5),
+    (5, dot(b * c^2, ac) - 1 / 10),
+    (5, dot(b, ac^2) - 1 / 20),
+    (5, dot(b * c, aTimes(t, c^2)) - 1 / 15),
+    (5, dot(b, aTimes(t, c^3)) - 1 / 20),
   ]
   conds
 }
@@ -134,10 +173,16 @@ function algebraicOrder(t: tableau) -> integer {
 
 // The row sums of A equal c for every method (the "simplifying assumption"),
 // exactly.
-check("row sums equal c", all([rowSums(t) == t.c for t in explicitMethods]), true)
+check(
+  "row sums equal c",
+  all([rowSums(t) == t.c for t in explicitMethods]),
+  true,
+)
 // The order conditions give back the documented order of each method
 // (Hairer-Norsett-Wanner I, Table II.1.1 and Section II.5).
-check("algebraic orders", [algebraicOrder(t) for t in explicitMethods], [1, 2, 2, 3, 4, 5])  // workaround (CE-3170): map(...) == list gave false here
+check("algebraic orders", map(algebraicOrder, explicitMethods), [
+  1, 2, 2, 3, 4, 5,
+])
 // The embedded weights of Dormand-Prince make a method of order 4: they meet
 // every condition of order 4 and miss one of order 5.
 const dopriHat = tableau("DP embedded", dopriA, dopri.bhat, dopri.c, 4, [])
@@ -155,18 +200,14 @@ function stages(tab: tableau, f, t, y, h) {
   for i in 1..length(tab.b) {
     let yi = y
     let row = tab.a[i]
-    for j in 1..i - 1 {
-      if row[j] != 0 { yi = yi + h * row[j] * ks[j] }
-    }
+    for j in 1..i - 1 { if row[j] != 0 { yi = yi + h * row[j] * ks[j] } }
     ks = [...ks, f(t + tab.c[i] * h, yi)]
   }
   ks
 }
 function combine(y, h, w: list, ks: list) {
   let r = y
-  for i in 1..length(w) {
-    if w[i] != 0 { r = r + h * w[i] * ks[i] }
-  }
+  for i in 1..length(w) { if w[i] != 0 { r = r + h * w[i] * ks[i] } }
   r
 }
 rkStep(tab: tableau, f, t, y, h) = combine(y, h, tab.b, stages(tab, f, t, y, h))
@@ -193,12 +234,20 @@ let orders = [N(observedOrder(t, 16)) for t in explicitMethods]
 // Theory: the global error of a method of order p is O(h^p), so halving h
 // divides it by 2^p. The observed exponent is within 0.2 of p.
 for i in 1..length(explicitMethods) {
-  checkNear("observed order {explicitMethods[i].name}", orders[i],
-    explicitMethods[i].order, 0.25)
+  checkNear(
+    "observed order {explicitMethods[i].name}",
+    orders[i],
+    explicitMethods[i].order,
+    0.25,
+  )
 }
 // RK4 with 20 steps reaches exp(-1) = 0.36787944117144233 to 1e-6.
-checkNear("RK4 on exp(-t^2)", solveFixed(rk4, decay, 0, 1.0, 1, 20),
-  0.36787944117144233, 1e-6)
+checkNear(
+  "RK4 on exp(-t^2)",
+  solveFixed(rk4, decay, 0, 1.0, 1, 20),
+  0.36787944117144233,
+  1e-6,
+)
 
 // ---------------------------------------------------------------------------
 // 3. Adaptive Dormand-Prince with dense output and events
@@ -209,9 +258,14 @@ checkNear("RK4 on exp(-t^2)", solveFixed(rk4, decay, 0, 1.0, 1, 20),
 type direction = rising | falling | anyway
 /// An event: a function g(t, y) whose zeros are located; a terminal event
 /// stops the integration.
-type event = record{name: string, g: function, terminal: boolean, dir: direction}
+type event = record{
+  name: string,
+  g: function,
+  terminal: boolean,
+  dir: direction
+}
 function event(name: string, g: function, terminal: boolean, dir: direction) {
-  {name: name, g: g, terminal: terminal, dir: dir}
+  {name, g, terminal, dir}
 }
 /// How an integration ended.
 type status = finished | stopped(by: string) | tooManySteps(at: real)
@@ -227,8 +281,16 @@ type solution = record{
   nfev: integer,
   rejected: integer
 }
-function solution(ts: list, ys: list, fs: list, events: list, status: status, nfev: integer, rejected: integer) {
-  {ts: ts, ys: ys, fs: fs, events: events, status: status, nfev: nfev, rejected: rejected}
+function solution(
+  ts: list,
+  ys: list,
+  fs: list,
+  events: list,
+  status: status,
+  nfev: integer,
+  rejected: integer,
+) {
+  {ts, ys, fs, events, status, nfev, rejected}
 }
 
 /// The cubic Hermite interpolant on one step, from the states and the
@@ -295,7 +357,16 @@ function errorNorm(err, y, yNew, rtol, atol) {
 }
 
 /// scipy.integrate.solve_ivp(f, (t0, t1), y0, method="RK45", events=...).
-function solveIVP(f, t0, y0, t1, rtol = 1e-6, atol = 1e-9, events = [], maxSteps = 5000) {
+function solveIVP(
+  f,
+  t0,
+  y0,
+  t1,
+  rtol = 1e-6,
+  atol = 1e-9,
+  events = [],
+  maxSteps = 5000,
+) {
   let tab = dopri
   let t = t0
   let y = y0
@@ -308,7 +379,7 @@ function solveIVP(f, t0, y0, t1, rtol = 1e-6, atol = 1e-9, events = [], maxSteps
   let found = []
   let rejected = 0
   let gPrev = [ev.g(t, y) for ev in events]
-  let status: status = finished()  // workaround (CE-3156): a variant initializer types the variable as that variant
+  let status: status = finished() // without the type, a variant gives the variable its own type
   let steps = 0
   while t < t1 {
     if steps >= maxSteps {
@@ -321,9 +392,7 @@ function solveIVP(f, t0, y0, t1, rtol = 1e-6, atol = 1e-9, events = [], maxSteps
     for i in 2..7 {
       let yi = y
       let row = tab.a[i]
-      for j in 1..i - 1 {
-        if row[j] != 0 { yi = yi + h * row[j] * ks[j] }
-      }
+      for j in 1..i - 1 { if row[j] != 0 { yi = yi + h * row[j] * ks[j] } }
       ks = [...ks, f(t + tab.c[i] * h, yi)]
     }
     nfev = nfev + 6
@@ -341,7 +410,8 @@ function solveIVP(f, t0, y0, t1, rtol = 1e-6, atol = 1e-9, events = [], maxSteps
         let g1 = ev.g(tNew, yNew)
         if crosses(ev.dir, gPrev[e], g1) {
           let te = locate(ev, t, y, fy, tNew, yNew, fNew)
-          found = [...found, (ev.name, te, hermite(t, y, fy, tNew, yNew, fNew, te))]
+          found =
+            [...found, (ev.name, te, hermite(t, y, fy, tNew, yNew, fNew, te))]
           if ev.terminal {
             stop = true
             status = stopped(ev.name)
@@ -362,7 +432,7 @@ function solveIVP(f, t0, y0, t1, rtol = 1e-6, atol = 1e-9, events = [], maxSteps
     }
     // The step size controller of Hairer-Norsett-Wanner (II.4.13), with the
     // safety factor 0.9 and the factor clamped to [0.2, 10] as in scipy.
-    let factor = 10 if en == 0 else min(10, max(0.2, 0.9 * en^(-1/5)))
+    let factor = 10 if en == 0 else min(10, max(0.2, 0.9 * en^(-1 / 5)))
     h = h * factor
   }
   solution(ts, ys, fs, found, status, nfev, rejected)
@@ -380,34 +450,74 @@ pendulum(t, y) = [y[2], -w2 * sin(y[1])]
 // Release from rest at 1 rad; the angle first passes 0 at a quarter period,
 // T/4 = K(m) / sqrt(g/L) with m = sin(1/2)^2 (scipy.special.ellipk):
 // 0.654974451371291 s.
-let swing = solveIVP(pendulum, 0, [1.0, 0.0], 2.5, 1e-7, 1e-10,
-  [event("theta = 0", (t, y) => y[1], false, falling())])
+let swing = solveIVP(
+  pendulum,
+  0,
+  [1.0, 0.0],
+  2.5,
+  1e-7,
+  1e-10,
+  [event("theta = 0", (t, y) => y[1], false, falling())],
+)
 let firstCrossing = swing.events[1]
 check("pendulum event name", firstCrossing[1], "theta = 0")
-checkNear("quarter period from event", firstCrossing[2], 0.654974451371291, 1e-7)
+checkNear(
+  "quarter period from event",
+  firstCrossing[2],
+  0.654974451371291,
+  1e-7,
+)
 // At the crossing the angle is 0 and the speed is the energy maximum,
 // |theta'| = sqrt(2 (g/L) (1 - cos 1)).
-checkNear("speed at the bottom", abs(firstCrossing[3][2]),
-  sqrt(2 * w2 * (1 - cos(1))), 1e-6)
+checkNear(
+  "speed at the bottom",
+  abs(firstCrossing[3][2]),
+  sqrt(2 * w2 * (1 - cos(1))),
+  1e-6,
+)
 // Dense output: the state at t = 1.234 (between mesh points), against
 // solve_ivp DOP853 rtol 1e-13: (-0.9841551375094675, -0.4165346547658364).
-checkNear("dense output", maxDiff(sol(swing, 1.234), [-0.9841551375094675, -0.4165346547658364]), 0, 1e-6)
+checkNear(
+  "dense output",
+  maxDiff(sol(swing, 1.234), [-0.9841551375094675, -0.4165346547658364]),
+  0,
+  1e-6,
+)
 // The endpoint, from the same reference: (0.9606134748310541, 0.6541501718023855).
-checkNear("pendulum at 2.5 s", maxDiff(swing.ys[-1], [0.9606134748310541, 0.6541501718023855]), 0, 1e-6)
+checkNear(
+  "pendulum at 2.5 s",
+  maxDiff(swing.ys[-1], [0.9606134748310541, 0.6541501718023855]),
+  0,
+  1e-6,
+)
 check("pendulum status", swing.status, finished())
 // The mesh is increasing and ends exactly at t1.
-checkTrue("mesh increasing", all([swing.ts[i] < swing.ts[i + 1] for i in 1..length(swing.ts) - 1]))
+checkTrue(
+  "mesh increasing",
+  all([swing.ts[i] < swing.ts[i + 1] for i in 1..length(swing.ts) - 1]),
+)
 check("mesh ends at t1", swing.ts[-1], 2.5)
 
 // --- The Lorenz system ---
 const sigma = 10
 const rho = 28
-const betaL = 8/3
-lorenz(t, u) = [sigma * (u[2] - u[1]), u[1] * (rho - u[3]) - u[2], u[1] * u[2] - betaL * u[3]]
+const betaL = 8 / 3
+lorenz(t, u) = [
+  sigma * (u[2] - u[1]),
+  u[1] * (rho - u[3]) - u[2],
+  u[1] * u[2] - betaL * u[3],
+]
 let lz = solveIVP(lorenz, 0, [1.0, 1.0, 1.0], 1.5, 1e-6, 1e-9)
 // solve_ivp DOP853 rtol 1e-13 at t = 1.5: (-9.672324282181933,
 // -10.431944632612472, 27.5174336360749).
-checkNear("Lorenz at t = 1.5", maxDiff(lz.ys[-1], [-9.672324282181933, -10.431944632612472, 27.5174336360749]), 0, 1e-4)
+checkNear(
+  "Lorenz at t = 1.5",
+  maxDiff(lz.ys[-1], [
+    -9.672324282181933, -10.431944632612472, 27.5174336360749,
+  ]),
+  0,
+  1e-4,
+)
 // A tolerance of 1e-8 needs fewer than 2000 evaluations here (scipy RK45 at
 // the same tolerances uses 1316).
 checkTrue("Lorenz work", lz.nfev < 2000)
@@ -419,7 +529,12 @@ lotka(t, z) = [1.5 * z[1] - z[1] * z[2], -3 * z[2] + z[1] * z[2]]
 lvInvariant(z) = z[1] - 3 * ln(z[1]) + z[2] - 1.5 * ln(z[2])
 let lv = solveIVP(lotka, 0, [10.0, 5.0], 15, 1e-6, 1e-9)
 // solve_ivp DOP853 rtol 1e-13 at t = 15: (0.7137513780977655, 0.07540779624079641).
-checkNear("Lotka-Volterra at t = 15", maxDiff(lv.ys[-1], [0.7137513780977655, 0.07540779624079641]), 0, 1e-4)
+checkNear(
+  "Lotka-Volterra at t = 15",
+  maxDiff(lv.ys[-1], [0.7137513780977655, 0.07540779624079641]),
+  0,
+  1e-4,
+)
 let drift = max([abs(lvInvariant(z) - lvInvariant([10.0, 5.0])) for z in lv.ys])
 checkTrue("Lotka-Volterra invariant drift < 1e-4", drift < 1e-4)
 
@@ -432,15 +547,27 @@ const r0 = betaS / gammaS
 sir(t, u) = [-betaS * u[1] * u[2], betaS * u[1] * u[2] - gammaS * u[2]]
 const i0 = 0.001
 // i' = 0 when s = gamma / beta = 1 / R0: the peak.
-let epidemic = solveIVP(sir, 0, [1 - i0, i0], 200, 1e-7, 1e-10,
-  [event("peak", (t, u) => u[1] - 1 / r0, true, falling())])
+let epidemic = solveIVP(
+  sir,
+  0,
+  [1 - i0, i0],
+  200,
+  1e-7,
+  1e-10,
+  [event("peak", (t, u) => u[1] - 1 / r0, true, falling())],
+)
 let (peakName, peakDay, peakState) = epidemic.events[1]
 check("SIR stopped at the peak", epidemic.status, stopped("peak"))
 // solve_ivp DOP853 with the same event: 38.35530767198547 days.
 checkNear("SIR peak day", peakDay, 38.35530767198547, 1e-3)
 // The conserved quantity s + i - ln(s) / R0 gives the peak in closed form:
 // i_max = i0 + s0 - 1/R0 - ln(R0 s0) / R0 = 0.3007960705551579.
-checkNear("SIR peak prevalence", peakState[2], i0 + (1 - i0) - 1 / r0 - ln(r0 * (1 - i0)) / r0, 1e-5)
+checkNear(
+  "SIR peak prevalence",
+  peakState[2],
+  i0 + (1 - i0) - 1 / r0 - ln(r0 * (1 - i0)) / r0,
+  1e-5,
+)
 // The final size: s_inf solves ln(s_inf / s0) = R0 (s_inf - 1)
 // (scipy.optimize.brentq: 0.059447768316357). Run the rest of the epidemic
 // from the peak.
@@ -451,7 +578,13 @@ let sInf = tail.ys[-1][1]
 checkNear("final-size identity", ln(sInf / (1 - i0)) - r0 * (sInf - 1), 0, 1e-5)
 // A step budget too small to finish reports where it stopped.
 let short = solveIVP(sir, 0, [1 - i0, i0], 200, 1e-9, 1e-12, [], 5)
-checkTrue("too many steps", match short.status { tooManySteps(t) => t > 0 and t < 200; _ => false })
+checkTrue(
+  "too many steps",
+  match short.status {
+    tooManySteps(t) => t > 0 and t < 200
+    _ => false
+  },
+)
 
 // ---------------------------------------------------------------------------
 // 4. A stiff problem: Robertson's kinetics with an L-stable SDIRK method
@@ -462,16 +595,24 @@ checkTrue("too many steps", match short.status { tooManySteps(t) => t > 0 and t 
 // y3' =  3e7 y2^2
 // The right side is written once, as expressions in the symbols u1, u2, u3;
 // the program derives the Jacobian from it symbolically.
-const robertsonRHS = [-0.04 * u1 + 10^4 * u2 * u3,
+const robertsonRHS = [
+  -0.04 * u1 + 10^4 * u2 * u3,
   0.04 * u1 - 10^4 * u2 * u3 - 3 * 10^7 * u2^2,
-  3 * 10^7 * u2^2]
-const robertsonJ = jacobianMatrix(robertsonRHS, [u1, u2, u3])
+  3 * 10^7 * u2^2,
+]
+const robertsonJ = jacobianMatrix(evaluate(robertsonRHS), [u1, u2, u3])
 // The Jacobian, row 3: (0, 6e7 u2, 0), exactly.
 check("symbolic Jacobian row 3", robertsonJ[3], [0, 60000000 * u2, 0])
 // Each column of J sums to 0: the total mass y1 + y2 + y3 is conserved.
-check("columns sum to 0", simplify(robertsonJ[1] + robertsonJ[2] + robertsonJ[3]), [0, 0, 0])
+check(
+  "columns sum to 0",
+  simplify(robertsonJ[1] + robertsonJ[2] + robertsonJ[3]),
+  [0, 0, 0],
+)
 
-function atState(e, y) { replaceAll(e, [Rule(u1, y[1]), Rule(u2, y[2]), Rule(u3, y[3])]) }
+function atState(e, y) {
+  replaceAll(evaluate(e), [Rule(u1, y[1]), Rule(u2, y[2]), Rule(u3, y[3])])
+}
 robertson(t, y) = atState(robertsonRHS, y)
 robertsonJac(t, y) = atState(robertsonJ, y)
 
@@ -522,12 +663,18 @@ function solveStiff(f, jac, y0, t1, h0, growth) {
   }
   (y, n)
 }
-let (yRob, nRob) = solveStiff(robertson, robertsonJac, [1.0, 0.0, 0.0], 40, 1e-4, 1.25)
+let (yRob, nRob) =
+  solveStiff(robertson, robertsonJac, [1.0, 0.0, 0.0], 40, 1e-4, 1.25)
 // solve_ivp Radau rtol 1e-10 at t = 40: (0.71582706871941215,
 // 9.1855347645589942e-06, 0.28416374574582437). The second-order method with
 // about 50 steps agrees to 1e-3 relative.
 checkNear("Robertson y1(40)", yRob[1], 0.71582706871941215, 1e-3)
-checkNear("Robertson y2(40) relative", yRob[2] / 9.1855347645589942e-06, 1, 2e-2)
+checkNear(
+  "Robertson y2(40) relative",
+  yRob[2] / 9.1855347645589942e-06,
+  1,
+  2e-2,
+)
 checkNear("Robertson y3(40)", yRob[3], 0.28416374574582437, 1e-3)
 // Any Runge-Kutta method preserves linear invariants: y1 + y2 + y3 = 1.
 checkNear("Robertson mass", sum(yRob), 1, 1e-12)
@@ -544,7 +691,7 @@ checkTrue("explicit Euler blows up", not (abs(yExp[2]) < 1))
 
 /// A Hamiltonian system q' = p, p' = a(q) as a record of its force.
 type separable = record{name: string, accel: function}
-function separable(name: string, accel: function) { {name: name, accel: accel} }
+function separable(name: string, accel: function) { {name, accel} }
 
 /// Velocity Verlet (Stormer-Verlet): second order, symplectic, time
 /// reversible. Returns the trajectory as a list of (q, p) tuples.
@@ -592,7 +739,12 @@ checkNear("Verlet invariant", max(verletQ) - min(verletQ), 0, 1e-12)
 checkNear("Verlet invariant value", verletQ[1], 0.9975, 1e-15)
 let seQ = [q^2 + p^2 - hOsc * q * p for (q, p) in sPath]
 checkNear("symplectic Euler invariant", max(seQ) - min(seQ), 0, 1e-12)
-checkNear("explicit Euler energy growth", sum(eState^2) / (1 + hOsc^2)^200, 1, 1e-12)
+checkNear(
+  "explicit Euler energy growth",
+  sum(eState^2) / (1 + hOsc^2)^200,
+  1,
+  1e-12,
+)
 // The Verlet state after 200 steps, from an independent Python loop of the
 // same recurrence: q = 0.4004515000753575, p = -0.9151718415670238.
 let (qEnd, pEnd) = vPath[-1]
@@ -607,7 +759,8 @@ checkNear("Verlet closed form", qEnd, cos(200 * arccos(1 - hOsc^2 / 2)), 1e-12)
 // perihelion r = a (1 - e) = 1/2 with speed sqrt((1 + e) / (1 - e)) = sqrt(3).
 const kepler = separable("Kepler", q => -q / norm(q)^3)
 const nOrbit = 400
-let orbit = verlet(kepler, [0.5, 0.0], [0.0, sqrt(3.0)], 2 * pi / nOrbit, nOrbit)
+let orbit =
+  verlet(kepler, [0.5, 0.0], [0.0, sqrt(3.0)], 2 * pi / nOrbit, nOrbit)
 keplerEnergy(q, p) = dot(p, p) / 2 - 1 / norm(q)
 angularMomentum(q, p) = q[1] * p[2] - q[2] * p[1]
 let energies = [keplerEnergy(q, p) for (q, p) in orbit]
@@ -618,11 +771,21 @@ checkNear("Kepler angular momentum", max(momenta) - min(momenta), 0, 1e-12)
 checkNear("Kepler L value", momenta[1], sqrt(3) / 2, 1e-15)
 // The energy E = -1/(2a) = -1/2 is not conserved but stays bounded; an
 // independent Python loop over the 401 states gives 3.355001773183153e-4.
-checkNear("Kepler energy oscillation", max(energies) - min(energies), 3.355001773183153e-4, 1e-9)
+checkNear(
+  "Kepler energy oscillation",
+  max(energies) - min(energies),
+  3.355001773183153e-4,
+  1e-9,
+)
 // After one period the planet is back near perihelion; the Python loop gives
 // (0.49991473152538524, -0.011074375908550548).
 let (qOrbit, pOrbit) = orbit[-1]
-checkNear("Kepler return", maxDiff(qOrbit, [0.49991473152538524, -0.011074375908550548]), 0, 1e-10)
+checkNear(
+  "Kepler return",
+  maxDiff(qOrbit, [0.49991473152538524, -0.011074375908550548]),
+  0,
+  1e-10,
+)
 
 "{passed} passed, {length(failures)} failed"
 // ➔ "49 passed, 0 failed"

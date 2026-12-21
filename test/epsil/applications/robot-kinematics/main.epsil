@@ -1,0 +1,480 @@
+// Robot arm kinematics
+//
+// The kinematics of robot arms, organized as a robotics student would write
+// it for a course project, in five files:
+//
+// - `vec.epsil`: vector helpers, rotations (2D, about an axis, Euler angles),
+//   angle wrapping;
+// - `transforms.epsil`: homogeneous transforms, the inverse of a rigid
+//   transform, the Denavit-Hartenberg link transform;
+// - `arm.epsil`: forward kinematics of planar 2R and 3R arms and of the
+//   PUMA 560, Jacobians (closed form, symbolic, numeric, geometric), inverse
+//   kinematics (closed form, damped least squares), workspace, singularities;
+// - `trajectory.epsil`: cubic, quintic and trapezoidal joint profiles, and a
+//   straight Cartesian line followed by inverse kinematics;
+// - this file: the checks.
+//
+// Expected values come from a separate Python script (numpy, and
+// scipy.spatial.transform.Rotation for the rotations), from Corke's Robotics
+// Toolbox model of the PUMA 560 computed with that script, or from exact
+// identities such as FK(IK(p)) = p.
+
+from "./vec.epsil" import angle, wrapAngle as wrap, normalize, perp, cross2
+from "./vec.epsil" import rotAxis, eulerZYX, eulerFromMatrix, isRotation
+from "./vec.epsil" import rotationAngle, rotationAxis, rot2
+from "./transforms.epsil" import (
+  Placement, toTransform, homogeneous, rotationOf, translationOf, transl,
+  transformPoint, isRigid, dhSelfTest, relative,
+)
+from "./arm.epsil" import (
+  Pose,
+  DHRow,
+  fk2R,
+  jacobian2R,
+  jacobian2RAt,
+  ik2R,
+  workspace2R,
+  reachable2R,
+  manipulability,
+  fk3R,
+  jacobian3R,
+  ik3R,
+  puma560 as puma,
+  frames,
+  fkDH,
+  geometricJacobian,
+  numericJacobian,
+)
+from "./trajectory.epsil" import all
+import "./vec.epsil" as vec
+import "./transforms.epsil" as tf
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  let err = max(...flatten([abs(N(actual) - N(expected))]))
+  if isTrue(err <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected, "error", err)
+  }
+}
+
+// This file's tolerance for a zero vector. `vec.epsil` has a private `eps`
+// of 1e-12, which its `normalize` reads.
+const eps = 1e-6
+
+/// The magnitude of a length in meters, or of an angle in radians.
+function meters(q) -> real { quantityMagnitude(q |> m) }
+function radians(a) -> real { quantityMagnitude(a |> rad) }
+
+// ---------------------------------------------------------------------------
+// 1. Vectors and rotations
+// ---------------------------------------------------------------------------
+
+// numpy: (t + pi) % (2 pi) - pi
+checkNear("wrap 7", wrap(7), 0.7168146928204138, 1e-15)
+checkNear("wrap -4", wrap(-4), 2.2831853071795862, 1e-15)
+// The interval is (-pi, pi]: pi stays, -pi becomes pi.
+check("wrap pi", wrap(Pi), Pi)
+check("wrap -pi", wrap(-Pi), Pi)
+
+// `angle` is the angle between two vectors of `vec.epsil`; it hides the
+// library's `angle`, an opaque angle mark, which `std::angle` still names.
+check("angle of the axes", angle([1, 0], [0, 1]), Pi / 2)
+// numpy: arctan2(|u x v|, u . v)
+checkNear("angle in space", angle([1, 2, 2], [-2, 1, 0.5]), 1.4247996316695428)
+check("the library angle mark", std::angle(A, O, B), Angle(A, O, B))
+
+// A vector of norm 1e-9 is not a zero vector for `vec.epsil` (eps = 1e-12),
+// and it is one for this file (eps = 1e-6): each file reads its own `eps`.
+check("normalize reads its own eps", normalize([1e-9, 0, 0]), [1, 0, 0])
+check("this file reads its own eps", norm([1e-9, 0, 0]) < eps, true)
+check("2D cross with the perpendicular", cross2([3, 4], perp([3, 4])), 25)
+
+// scipy: Rotation.from_euler('ZYX', [0.3, -0.5, 1.1]).as_matrix()
+let Rypr = eulerZYX(0.3, -0.5, 1.1)
+checkNear(
+  "Euler Z-Y-X matrix", Rypr,
+  [
+    [0.8383866435942033, -0.5422311184532653, 0.0556169940195162],
+    [0.25934338005223073, 0.30707072594972223, -0.9156683791022786],
+    [0.47942553860420295, 0.7821080382182701, 0.3980680463041945],
+  ],
+  1e-14,
+)
+checkNear("Euler angles back", eulerFromMatrix(Rypr), [0.3, -0.5, 1.1], 1e-14)
+check("an Euler matrix is a rotation", isRotation(Rypr), true)
+// scipy: Rotation.from_matrix(R).as_rotvec(), its norm and its direction
+checkNear("rotation angle", rotationAngle(Rypr), 1.2955721246489451, 1e-14)
+checkNear(
+  "rotation axis",
+  rotationAxis(Rypr),
+  [0.8820861452228843, -0.22019132884129655, 0.4164610559331286],
+  1e-14,
+)
+// scipy: Rotation.from_rotvec([2, -1, 2] / 3 * 0.9).as_matrix()
+checkNear(
+  "Rodrigues",
+  rotAxis([2, -1, 2], 0.9),
+  [
+    [0.7897833157059246, -0.6063046134692858, -0.09293562244056755],
+    [0.4381312660340255, 0.6636533051294795, -0.6063046134692858],
+    [0.4292823173110881, 0.4381312660340255, 0.7897833157059246],
+  ],
+  1e-14,
+)
+// A turn of 120 degrees about (1, 1, 1) permutes the axes: x -> y -> z -> x.
+checkNear(
+  "a third of a turn about the diagonal",
+  rotAxis([1, 1, 1], 120 * Pi / 180),
+  [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+  1e-15,
+)
+// Rotations of the plane add their angles.
+checkNear("rot2 composes", rot2(0.4) * rot2(-1.3), rot2(-0.9), 1e-15)
+// Two modules export a `rotZ`: the 3x3 rotation of `vec.epsil` is the
+// rotation block of the 4x4 transform of `transforms.epsil`.
+check("vec::rotZ and tf::rotZ", rotationOf(tf::rotZ(0.7)), vec::rotZ(0.7))
+
+// ---------------------------------------------------------------------------
+// 2. Homogeneous transforms
+// ---------------------------------------------------------------------------
+
+let T = homogeneous(Rypr, [0.1, -0.2, 0.3])
+check("a transform is rigid", isRigid(T), true)
+check("a scaling is not rigid", isRigid(2 * T), false)
+// numpy: T @ [1, 2, 3, 1]
+checkNear(
+  "transform a point",
+  transformPoint(T, [1, 2, 3]),
+  [0.020775388746221313, -2.0735203053551605, 3.537845753953327],
+  1e-14,
+)
+// `tf::inverse` is the closed-form inverse of a rigid transform; `inverse`
+// in this file is the library's general matrix inverse.
+checkNear("rigid inverse", tf::inverse(T), inverse(T), 1e-14)
+checkNear("rigid inverse times T", tf::inverse(T) * T, identityMatrix(4), 1e-15)
+check("translation and rotation back", translationOf(transl(1, 2, 3)), [
+  1, 2, 3,
+])
+
+// numpy: the standard DH matrix of (a, alpha, d, theta)
+let link2 = DHRow(0.4318, 0, 0.15005, 0.7)
+checkNear(
+  "DH link transform",
+  tf::dh(link2),
+  [
+    [0.7648421872844885, -0.644217687237691, 0, 0.33025885646944214],
+    [0.644217687237691, 0.7648421872844885, 0, 0.278173197349235],
+    [0, 0, 1, 0.15005], [0, 0, 0, 1],
+  ],
+  1e-15,
+)
+check(
+  "DH product = closed form",
+  dhSelfTest(DHRow(0.3, -0.8, 0.2, 1.9)) < 1e-15,
+  true,
+)
+
+// A tool on the flange: this file declares the type and conforms it to the
+// protocol of `transforms.epsil`, as `arm.epsil` does for `Pose`.
+type Tool = tuple<length: real>
+type Tool is Placement {
+  function toTransform(p: Self) -> matrix<real^(4x4)> { transl(0, 0, p.length) }
+}
+check("a tool is a placement", Tool(0.1) is Placement, true)
+check("a pose is a placement", Pose(1, 2, 0) is tf::Placement, true)
+check("a DH row is a placement", link2 is Placement, true)
+check("tool transform", translationOf(toTransform(Tool(0.12))), [0, 0, 0.12])
+// The frame of a pose seen from itself is the identity; the tool seen from
+// the link frame is inverse(dh(link2)) transl(0, 0, 0.12).
+checkNear(
+  "relative to itself",
+  relative(Pose(1, 2, 0.5), Pose(1, 2, 0.5)),
+  identityMatrix(4),
+  1e-15,
+)
+checkNear(
+  "tool seen from the link",
+  relative(link2, Tool(0.12)),
+  inverse(tf::dh(link2)) * transl(0, 0, 0.12),
+  1e-14,
+)
+
+// ---------------------------------------------------------------------------
+// 3. The planar 2R arm
+// ---------------------------------------------------------------------------
+
+const l1 = meters(0.4 m)
+const l2 = meters(30 cm)
+const qa = radians(30 deg)
+const qb = radians(45 deg)
+
+// numpy: [l1 cos q1 + l2 cos(q1 + q2), l1 sin q1 + l2 sin(q1 + q2)]
+let tip = fk2R(l1, l2, qa, qb)
+checkNear(
+  "2R forward kinematics", tip, [0.4240558750445318, 0.48977774788672046],
+  1e-15,
+)
+let J2 = jacobian2R(l1, l2, qa, qb)
+checkNear(
+  "2R Jacobian", J2,
+  [
+    [-0.48977774788672046, -0.28977774788672045],
+    [0.4240558750445318, 0.07764571353075629],
+  ],
+  1e-15,
+)
+checkNear("2R Jacobian from D", jacobian2RAt(l1, l2, qa, qb), J2, 1e-14)
+checkNear(
+  "2R Jacobian by differences",
+  numericJacobian(q => fk2R(l1, l2, q[1], q[2]), [qa, qb]),
+  J2,
+  1e-9,
+)
+// det J = l1 l2 sin(q2), the singularity is the stretched or folded arm.
+checkNear("det J = l1 l2 sin q2", det(J2), l1 * l2 * sin(qb), 1e-15)
+// workaround (CE-3736): the natural code is a function of `arm.epsil` that
+// gives simplify(trigExpand(det(jacobian2RSymbolic(l1, l2))) - l1 l2 sin(q2)).
+// It gives a sum of terms that do not cancel, such as
+// -2sin(q2) cos(q1) cos(q1) + ...: in a module, the joint symbol of a
+// derivative is not the joint symbol of the formula. The same code works in
+// this file, with its own symbols.
+function detResidual(a: real, b: real) {
+  let x = a * cos(q1) + b * cos(q1 + q2)
+  let y = a * sin(q1) + b * sin(q1 + q2)
+  let J = [
+    [D(evaluate(x), q1), D(evaluate(x), q2)],
+    [D(evaluate(y), q1), D(evaluate(y), q2)],
+  ]
+  simplify(trigExpand(det(J)) - a * b * sin(q2))
+}
+check("det J = l1 l2 sin q2, symbolically", detResidual(1, 2), 0)
+check("det J = l1 l2 sin q2, decimal lengths", detResidual(l1, l2), 0)
+// numpy: sqrt(det(J J^T))
+checkNear("manipulability", manipulability(J2), 0.08485281374238567, 1e-14)
+check(
+  "singular when stretched",
+  manipulability(jacobian2R(l1, l2, 0.3, 0)) < 1e-15,
+  true,
+)
+
+// Inverse kinematics: both elbows (numpy, the same closed form).
+let elbows = ik2R(l1, l2, tip[1], tip[2])
+check("two elbow solutions", length(elbows), 2)
+checkNear(
+  "elbow down",
+  elbows[1],
+  [0.5235987755982989, 0.7853981633974481],
+  1e-14,
+)
+checkNear(
+  "elbow up",
+  elbows[2],
+  [1.190788047274867, -0.7853981633974481],
+  1e-14,
+)
+checkNear("FK(IK(p)) = p, elbow down", fk2R(l1, l2, ...elbows[1]), tip, 1e-15)
+checkNear("FK(IK(p)) = p, elbow up", fk2R(l1, l2, ...elbows[2]), tip, 1e-15)
+
+// The workspace is the annulus 0.1 <= r <= 0.7.
+checkNear("workspace radii", workspace2R(l1, l2), (0.1, 0.7), 1e-15)
+check(
+  "out of reach",
+  (reachable2R(l1, l2, [0.8, 0]), ik2R(l1, l2, 0.8, 0)),
+  (false, []),
+)
+check("inside the hole", reachable2R(l1, l2, [0.05, 0.05]), false)
+check("one solution on the boundary", length(ik2R(l1, l2, 0, 0.7)), 1)
+
+// ---------------------------------------------------------------------------
+// 4. The planar 3R arm
+// ---------------------------------------------------------------------------
+
+const L3 = [0.5, 0.4, 0.2]
+let goal = fk3R(L3, [0.3, 0.8, -0.6])
+// numpy: cumulative angles, then the sums of the link vectors
+checkNear(
+  "3R forward kinematics",
+  [goal.x, goal.y, goal.phi],
+  [0.8346232055111085, 0.6001281550760846, 0.5],
+  1e-15,
+)
+checkNear(
+  "3R Jacobian by differences",
+  numericJacobian(
+    q => {
+      let p = fk3R(L3, q)
+      [p.x, p.y, p.phi]
+    },
+    [0.3, 0.8, -0.6],
+  ),
+  jacobian3R(L3, [0.3, 0.8, -0.6]),
+  1e-9,
+)
+let solved = ik3R(L3, goal, [0, 0.2, 0.2])
+let reached = fk3R(L3, solved.q)
+checkNear(
+  "3R IK by damped least squares",
+  [reached.x, reached.y, reached.phi],
+  [goal.x, goal.y, goal.phi],
+  1e-12,
+)
+check("3R IK converges", solved.iterations < 200, true)
+
+// ---------------------------------------------------------------------------
+// 5. The PUMA 560 from its DH table
+// ---------------------------------------------------------------------------
+
+check("six links", length(puma), 6)
+// numpy: the product of the six link transforms at q = 0
+checkNear(
+  "PUMA at zero",
+  fkDH(puma, [0, 0, 0, 0, 0, 0]),
+  [[1, 0, 0, 0.4521], [0, 1, 0, -0.15005], [0, 0, 1, 0.4318], [0, 0, 0, 1]],
+  1e-15,
+)
+let qp = [0, Pi / 4, -Pi / 3, 0.2, Pi / 6, -0.4]
+let Tp = fkDH(puma, qp)
+checkNear(
+  "PUMA forward kinematics", Tp,
+  [
+    [
+      0.949047564605656, 0.19290437118839074, -0.24919194146778695,
+      0.4366950660652878,
+    ],
+    [-0.223184882797847, 0.9697015687008411, -0.09933466539753058, -0.15005],
+    [
+      0.22247972538320132, 0.1498891965271001, 0.9633462516446907,
+      0.7171614532923898,
+    ],
+    [0, 0, 0, 1],
+  ],
+  1e-14,
+)
+check("PUMA pose is rigid", isRigid(Tp), true)
+let Fs = frames(puma, qp)
+check("seven frames", length(Fs), 7)
+// Two consecutive origins are sqrt(a^2 + d^2) apart: link 2 has a = 0.4318.
+checkNear(
+  "shoulder to elbow",
+  distance(translationOf(Fs[2]), translationOf(Fs[3])),
+  0.4318,
+  1e-15,
+)
+// numpy: the columns z(i-1) x (p - p(i-1)). The wrist joints do not move the
+// wrist center, so their columns are zero.
+let Jv = geometricJacobian(puma, qp)
+checkNear(
+  "PUMA geometric Jacobian", Jv,
+  [
+    [0.15005, -0.7171614532923898, -0.4118327451760386, 0, 0, 0],
+    [0.4366950660652878, 0, 0, 0, 0, 0],
+    [0, 0.4366950660652878, 0.13136635794893653, 0, 0, 0],
+  ],
+  1e-14,
+)
+checkNear(
+  "geometric = numeric Jacobian",
+  numericJacobian(q => translationOf(fkDH(puma, q)), qp),
+  Jv,
+  1e-9,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Trajectories
+// ---------------------------------------------------------------------------
+
+// numpy.linalg.solve of the four boundary conditions
+checkNear(
+  "cubic coefficients",
+  cubicCoefficients(0.2, 1.4, 0.3, -0.1, 2),
+  [0.2, 0.3, 0.65, -0.25],
+  1e-15,
+)
+// s = 1/4: 3 s^2 - 2 s^3 = 0.15625; 0.2 + 1.2 * 0.15625 = 0.3875
+checkNear("cubic at t = 0.5", cubic(0.2, 1.4, 2, 0.5), 0.3875, 1e-15)
+check("cubic at the middle", cubic(0.2, 1.4, 2, 1), 0.8)
+// s = 1/4: 10 s^3 - 15 s^4 + 6 s^5 = 0.103515625
+checkNear("quintic at t = 0.5", quintic(0.2, 1.4, 2, 0.5), 0.32421875, 1e-15)
+// workaround: `D` and `replaceAll` read their argument as written, so a
+// variable that holds a formula is evaluated first.
+let qt = quinticFormula(0.2, 1.4, 2, t)
+let vt = D(evaluate(qt), t)
+let at = D(evaluate(qt), t, t)
+function atTime(f, s) { replaceAll(evaluate(f), Rule(t, s)) }
+check(
+  "quintic starts and ends at rest",
+  [atTime(vt, 0), atTime(vt, 2), atTime(at, 0), atTime(at, 2)],
+  [0, 0, 0, 0],
+)
+// The peak speed of the quintic is 15/8 (qf - q0) / T.
+check("quintic peak speed", atTime(vt, 1), 15 / 8 * 1.2 / 2)
+check("quintic speed is symmetric", atTime(vt, 0.5), atTime(vt, 1.5))
+
+// vmax = 0.5, amax = 1 over 1 rad: 0.5 s of acceleration, 2.5 s in all.
+let timing = trapezoidTiming(1, 0.5, 1)
+check(
+  "trapezoid timing",
+  [timing.ta, timing.total, timing.vpeak],
+  [0.5, 2.5, 0.5],
+)
+checkNear(
+  "trapezoid positions",
+  [trapezoidal(0, 1, 0.5, 1, t) for t in [0.25, 1.25, 2.3, 3]],
+  [0.03125, 0.5, 0.98, 1],
+  1e-15,
+)
+checkNear("trapezoid backwards", trapezoidal(1, 0, 0.5, 1, 1.25), 0.5, 1e-15)
+// Over 0.1 rad the speed limit is never reached: a triangle of 2 sqrt(0.1) s.
+checkNear(
+  "triangle profile",
+  trapezoidTiming(0.1, 0.5, 1).total,
+  2 * sqrt(0.1),
+  1e-15,
+)
+
+// A straight line of the end effector, then the IK at each point.
+let (p0, p1) = ([0.55, -0.1], [0.2, 0.45])
+let path = cartesianLine(l1, l2, p0, p1, 20)
+check("21 points", length(path), 21)
+checkNear(
+  "the tip follows the line",
+  [fk2R(l1, l2, ...q) for q in path],
+  linePoints(p0, p1, 20),
+  1e-14,
+)
+// numpy: the same closed form at each of the 21 points
+checkNear(
+  "largest joint step",
+  largestJointStep(path),
+  0.10102165355269266,
+  1e-14,
+)
+checkNear(
+  "first and last joint angles",
+  [path[1], last(path)],
+  [
+    [-0.7245279788943808, 1.3073425920203026],
+    [0.4978860407449033, 1.6020514152943917],
+  ],
+  1e-14,
+)
+let poses = posesAlong(l1, l2, path)
+checkNear("last pose", [last(poses).x, last(poses).y], p1, 1e-14)
+check("a line out of reach", cartesianLine(l1, l2, p0, [0.9, 0], 10), [])
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "80 passed, 0 failed"

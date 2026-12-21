@@ -1,11 +1,14 @@
 /**
- * A chained access `At(R, i, j)` (`R[i, j]`) has the type and the value of
- * the nested access `At(At(R, i), j)`: the `evaluate` handler of `At` reads
- * the indices one at a time, and each index applies to the value that the
- * index before it selected. The compiler declines the chained form.
+ * A chained access `At(R, i, j)` (`R[i, j]`) with scalar indices has the type
+ * and the value of the nested access `At(At(R, i), j)`: the `evaluate`
+ * handler of `At` reads the indices one at a time, and each index applies to
+ * the value that the index before it selected. After a collection index, the
+ * next indices read each selected element (CE-3118). JavaScript reads a
+ * numeric matrix cell with two scalar indices.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 
 /** An engine with `R` and `n` declared, and the functions of the calls. */
 function engine(type: string): ComputeEngine {
@@ -29,14 +32,8 @@ describe('A chained read has the type of the nested read', () => {
     ['record{a: list<real>}', 'r', ['At', 'r', { str: 'a' }, 1], 'real'],
     ['list<record{a: real}>', 'L', ['At', 'L', 1, { str: 'a' }], 'real'],
     ['dictionary<list<real>>', 'd', ['At', 'd', { str: 'a' }, 1], 'real'],
-    [
-      'list<tuple<real, list<real>>>',
-      'tl',
-      ['At', 'tl', 1, 2, 1],
-      'real',
-    ],
+    ['list<tuple<real, list<real>>>', 'tl', ['At', 'tl', 1, 2, 1], 'real'],
     ['list<list<real>>', 'm', ['At', 'm', 1, ['List', 1, 2]], 'list<real>'],
-    ['list<list<real>>', 'm', ['At', 'm', ['List', 1, 2], 1], 'list<real>'],
   ] as const;
   test.each(BASES_OF_READS)('%s: %s', (type, name, read, expected) => {
     const ce = new ComputeEngine();
@@ -89,14 +86,34 @@ describe('A chained read has the type of the nested read', () => {
   // The marker has the domain of the read: a number gives `NaN`, as the nested
   // read does, also when a step goes through a record, a dictionary or a tuple.
   test.each([
-    ['list<tuple<real, string>>', 'X', ['List', ['Tuple', 1.5, "'a'"]], ['At', 'X', 9, 1]],
-    ['list<record{a: real}>', 'L', ['List', ['Dictionary', ['KeyValuePair', "'a'", 1.5]]], ['At', 'L', 9, { str: 'a' }]],
-    ['dictionary<list<real>>', 'd', ['Dictionary', ['KeyValuePair', "'a'", ['List', 1.5]]], ['At', 'd', { str: 'z' }, 1]],
+    [
+      'list<tuple<real, string>>',
+      'X',
+      ['List', ['Tuple', 1.5, "'a'"]],
+      ['At', 'X', 9, 1],
+    ],
+    [
+      'list<record{a: real}>',
+      'L',
+      ['List', ['Dictionary', ['KeyValuePair', "'a'", 1.5]]],
+      ['At', 'L', 9, { str: 'a' }],
+    ],
+    [
+      'dictionary<list<real>>',
+      'd',
+      ['Dictionary', ['KeyValuePair', "'a'", ['List', 1.5]]],
+      ['At', 'd', { str: 'z' }, 1],
+    ],
   ] as const)('%s: the marker is NaN', (type, name, value, read) => {
     const ce = new ComputeEngine();
     ce.declare(name, type);
     ce.assign(name, ce.box(value as never));
-    expect(ce.box(read as never).evaluate().toString()).toBe('NaN');
+    expect(
+      ce
+        .box(read as never)
+        .evaluate()
+        .toString()
+    ).toBe('NaN');
   });
 });
 
@@ -130,5 +147,96 @@ describe('Shader targets decline a chained At', () => {
     expect(() =>
       compile(ce.box(['At', 'R', 1, 2] as never), { to, fallback: false })
     ).toThrow(message);
+  });
+});
+
+describe('JavaScript At with two scalar matrix indices', () => {
+  const options = { fallback: false, constantFold: false } as const;
+  test.each(['matrix<real>', 'matrix<integer^2x2>'])(
+    '%s reads and absence',
+    (type) => {
+      const ce = engine(type);
+      ce.declare('j', 'real');
+      const R = [
+        [1, 2],
+        [3, 4],
+      ];
+      const read = ce.box(['At', 'R', 'n', 'j']);
+      const cell = compile(read, options);
+      const present = compile(
+        ce.function('Coalesce', [read, ce.number(42)]),
+        options
+      );
+      ce.assign('R', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+      for (const [n, j] of [
+        [1, 2],
+        [-1, -2],
+        [0, 1],
+        [1, 0],
+        [3, 1],
+        [1, -3],
+        [1, 1.5],
+      ]) {
+        const expected = read.subs({ n, j }).evaluate().re;
+        expect(cell.run!({ R, n, j })).toBe(expected);
+        expect(present.run!({ R, n, j })).toBe(
+          Number.isNaN(expected) ? 42 : expected
+        );
+      }
+    }
+  );
+
+  test('negative columns count from the selected row, including empty rows', () => {
+    const ce = engine('list<list<real>>');
+    const R = [[1, 2], [], [3]];
+    for (const j of [-1, 2]) {
+      const cell = compile(ce.box(['At', 'R', 'n', j]), options);
+      const nested = compile(ce.box(['At', ['At', 'R', 'n'], j]), options);
+      for (const n of [1, 2, 3, -1, 4]) {
+        const expected = nested.run!({ R, n });
+        expect(cell.run!({ R, n })).toBe(expected);
+      }
+      expect(cell.run!({ R, n: 2 })).toBeNaN();
+      expect(cell.run!({ R, n: 3 })).toBe(j === -1 ? 3 : NaN);
+    }
+  });
+
+  test('the matrix and both indices run once in order', () => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const code = `function access(n: integer) {
+      let x = 0
+      let a = (if n > 0 { x = x + 1; [[1,2],[3,4]] } else { [[0,0],[0,0]] })[
+        (if n > 0 { x = x + 1; x - 1 } else { 1 }),
+        (if n > 0 { x = x + 1; x - 1 } else { 1 })
+      ]
+      a + 10*x
+    }`;
+    expect(
+      executeEpsil(ce, code).diagnostics.filter((d) => d.severity === 'error')
+    ).toEqual([]);
+    const call = ce.box(['access', 1]);
+    expect(call.evaluate().re).toBe(32);
+    expect(compile(call, options).run!()).toBe(32);
+  });
+
+  test('a collection index, point list, higher rank or extra index declines', () => {
+    const ce = engine('matrix<real^2x2>');
+    for (const x of [
+      ['At', 'R', 1, ['List', 1, 2]],
+      ['At', 'R', ['List', 1, 2], 1],
+      ['At', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]], 1, 2],
+      ['At', ['List', ['List', ['List', 1]]], 1, 1],
+      ['At', 'R', 1, 1, 1],
+    ])
+      expect(() => compile(ce.box(x), options)).toThrow();
+    for (const target of [
+      { mode: 'bigint' },
+      { to: 'interval-js' },
+      { to: 'glsl' },
+    ] as const)
+      expect(() =>
+        compile(ce.box(['At', 'R', 1, 1]), { ...options, ...target })
+      ).toThrow();
   });
 });

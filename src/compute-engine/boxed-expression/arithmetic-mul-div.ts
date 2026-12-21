@@ -16,6 +16,7 @@ import {
   isNumericVectorSource,
   lazyCollectionAsList,
   lazyCollectionRank,
+  listOfLazyRowsRank,
   numericCollectionAsList,
   tensorShape,
   packTensor,
@@ -127,6 +128,7 @@ import {
   asSmallInteger,
   exactRationalExponent,
 } from './numerics.js';
+import { isInvalidNonCanonical } from './error-value.js';
 import { heldNonNumericScalar } from './value-membership.js';
 import { negateProduct } from './negate.js';
 import { addArray } from './arithmetic-add.js';
@@ -414,7 +416,9 @@ export class Product {
    * Otherwise, terms and their exponent are tallied.
    */
   mul(term: Expression, exp?: Rational, inversePower = false) {
-    console.assert(term.isCanonical || term.isStructural);
+    // An invalid tree is not canonical (`.canonical` returns it as it is),
+    // and `Expand` and `Factor` read it: it is a factor as written.
+    console.assert(term.isCanonical || term.isStructural || !term.isValid);
     if (this._hasMatrix === false && isMatrixFactor(term))
       this._hasMatrix = true;
     // Only a NUMBER LITERAL whose value is `NaN` makes the coefficient `NaN`.
@@ -506,6 +510,8 @@ export class Product {
             this.mul(this.engine.ComplexInfinity, [1, 1], inversePower);
             return;
           }
+          // A zero exponent makes the factor `0^0`, which is `1`.
+          if (isZero(exp)) return;
           // infinity * 0 -> NaN (indeterminate form). The unsigned complex
           // infinity counts too. Canonical sorting places `~oo` before the
           // zero, so `Multiply(~oo, 0)` — and with it every broadcast
@@ -523,10 +529,10 @@ export class Product {
             return;
           }
           // A float `0` absorbs the product and keeps it a float: `0.0·x`
-          // is the float `0`. A zero exponent is the indeterminate form `0^0`.
+          // is the float `0`.
           this.coefficient =
-            isZero(exp) || !isNumber(term) || term.isExact
-              ? this.engine._numericValue(isZero(exp) ? NaN : 0)
+            !isNumber(term) || term.isExact
+              ? this.engine._numericValue(0)
               : this.engine._numericValue(num);
           return;
         }
@@ -738,11 +744,10 @@ export class Product {
     // (isLiteral for the value-independent folds. `.isSame()` is strictly
     // syntactic, so the `isSame(0) === false` guard admits ANY non-literal
     // base to the x^0 → 1 fold — a generic-symbol fold like x/x → 1: `z^0`
-    // canonicalizes to 1 even while `z := 0`. Only the literal `0^0` falls
-    // through and canonicalizes to NaN.)
+    // canonicalizes to 1, and so does `0^0`.)
     // A constant symbol whose value may be zero is not a generic symbol
-    // (`isConstantThatMayBeZero()`): with `c` a constant of value 0, `c^0` is
-    // `0^0`. The factor is the canonical power: `NaN` when the value is the
+    // (`isConstantThatMayBeZero()`): its value may be infinite, and `∞^0` is
+    // `NaN`. The factor is the canonical power: `1` when the value is the
     // number 0, and otherwise the power, kept as one term.
     // An exact 1 is dropped at any exponent: `exp` is a rational, and 1 to a
     // rational power is 1. The numerator of `(1/x)^2` reaches here as `1`
@@ -758,8 +763,9 @@ export class Product {
       return;
     }
     if (isLiteral(term, 0)) {
-      if (exp && isZero(exp)) this.coefficient = this.engine._numericValue(NaN);
-      else this.coefficient = this.engine._numericValue(0);
+      // `0^0` is `1`: the factor is dropped.
+      if (!(exp && isZero(exp)))
+        this.coefficient = this.engine._numericValue(0);
       return;
     }
 
@@ -1389,7 +1395,7 @@ export class Product {
         return coef.isPositiveInfinity
           ? ce.NegativeInfinity
           : ce.PositiveInfinity;
-      return ce._fn('Multiply', [infinity, rest]);
+      return libraryFn(ce, 'Multiply', [infinity, rest]);
     }
 
     // If the coef is -1, temporarily set it to 1 (only an exact -1: a float
@@ -1404,11 +1410,9 @@ export class Product {
 
     // If the coef is -1, negate the expression and reset the coef
     if (isNegativeOne) {
-      const result = termsAsExpression(
-        ce,
-        this._matrixContext,
-        groupedTerms
-      ).neg();
+      const result = negateTerm(
+        termsAsExpression(ce, this._matrixContext, groupedTerms)
+      );
       this.coefficient = ce._numericValue(-1);
       return result;
     }
@@ -1503,7 +1507,7 @@ export class Product {
           coef.isPositiveInfinity ? ce.NegativeInfinity : ce.PositiveInfinity,
           ce.One,
         ];
-      return [ce._fn('Multiply', [infinity, rest]), ce.One];
+      return [libraryFn(ce, 'Multiply', [infinity, rest]), ce.One];
     }
 
     // If the coef is -1, temporarily set it to 1 (only an exact -1: a float
@@ -1666,7 +1670,7 @@ function termsAsExpression(
     const base =
       t.length <= 1
         ? t[0]
-        : ce._fn('Multiply', sortProductOperands(t, matrixContext));
+        : libraryFn(ce, 'Multiply', sortProductOperands(t, matrixContext));
     if (isOne(exponent)) return base;
     // Numeric rational powers may expose an exact coefficient plus a proper
     // radical (`2^(5/3) -> 2*2^(2/3)`). Route them through evaluation so
@@ -1681,7 +1685,7 @@ function termsAsExpression(
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
 
-  return ce._fn('Multiply', sortProductOperands(result, matrixContext));
+  return libraryFn(ce, 'Multiply', sortProductOperands(result, matrixContext));
 }
 
 /**
@@ -1820,7 +1824,7 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
   //   would report is being swallowed — the carrier
   //   `(complex | infinity, (complex | infinity)+)` has no off-carrier
   //   point at all. `canonicalPower` keeps the analogous in-carrier folds
-  //   (`0^0`, `1^∞`) for the same reason; what it had to stop folding was
+  //   (`1^∞`, `∞^0`) for the same reason; what it had to stop folding was
   //   the OFF-carrier points, which do carry an error.
   // - The fold is SHARPER. `Divide` declares the top numeric result
   //   `number` (the compiled lanes' kind preservation relies on it), and
@@ -2735,7 +2739,7 @@ export function canonicalMultiply(
   if (ops.some(holdsKindValue))
     return ops.length === 1
       ? ops[0]
-      : ce._fn('Multiply', sortProductOperands(ops));
+      : libraryFn(ce, 'Multiply', sortProductOperands(ops));
 
   // Two or more tuples (points/vectors) have no implicit product (dot/cross);
   // reject `tuple · tuple` at canonicalization. Counted by tuple-ness
@@ -3100,12 +3104,26 @@ export function canonicalMultiply(
     return ys[0];
   }
 
-  return ce._fn('Multiply', sortProductOperands(ys));
+  return libraryFn(ce, 'Multiply', sortProductOperands(ys));
 }
 
 // Tensor-aware product ordering (matrix products are non-commutative) is
 // shared with the serializer and `negateProduct`: see `sortProductOperands`
 // and `isTensorProductOperand` in `./order` (CORRECTNESS_FINDINGS P0-26).
+
+/**
+ * The negation of `x`, also when `x` is an invalid tree. `.canonical`
+ * returns an invalid tree as it is, so the operand that `Expand` and
+ * `Factor` read can hold one (`2·(x + If(0 < x, Error("bad"), 0))`), and
+ * `.neg()` refuses an expression that is not canonical. The negation of
+ * such a tree is `Negate(x)` as written: it stays invalid, as `x` is.
+ */
+export function negateTerm(x: Expression): Expression {
+  if (!isInvalidNonCanonical(x)) return x.neg();
+  // `-(-a)` is `a`, as `.neg()` gives for a valid tree.
+  if (isFunction(x, 'Negate') && isLibraryOperator(x, 'Negate')) return x.op1;
+  return x.engine._fn('Negate', [x], { canonical: false });
+}
 
 function unnegate(op: Expression): [Expression, sign: number] {
   let sign = 1;
@@ -3141,9 +3159,9 @@ function expandProduct(
   const ce = lhs.engine;
 
   if (isFunction(lhs, 'Negate'))
-    return expandProduct(lhs.op1, rhs, matrixContext).neg();
+    return negateTerm(expandProduct(lhs.op1, rhs, matrixContext));
   if (isFunction(rhs, 'Negate'))
-    return expandProduct(lhs, rhs.op1, matrixContext).neg();
+    return negateTerm(expandProduct(lhs, rhs.op1, matrixContext));
 
   // In a product with a matrix, a quotient whose denominator can be a matrix
   // is kept as one factor: the quotient is element-wise, so `(A/g(x))·A` is
@@ -3482,7 +3500,7 @@ export function mul(...xs: ReadonlyArray<Expression>): Expression {
   // written (`walksImpureCollection()`). The `Multiply` evaluate handler
   // calls `mulFactoredArray()`, which walks it at each evaluation.
   if (xs.length > 1 && walksImpureCollection(xs))
-    return xs[0].engine.function('Multiply', xs);
+    return libraryFunction(xs[0].engine, 'Multiply', xs);
   return mulImpl(xs, true);
 }
 
@@ -3630,10 +3648,12 @@ function mulImpl(
   // Tensor (matrix/vector) operands follow matrix-product / scalar-scaling
   // semantics rather than the scalar Product machinery. A matrix held by a
   // symbol is a matrix too (`isMatrixProductOfValues()`): the broadcast
-  // below would multiply each entry.
+  // below would multiply each entry. A matrix with no column is a matrix too
+  // (`emptyColumnsProduct()`).
   if (
     !unresolvedFactor &&
-    (xs.some((x) => isTensorValue(x)) || isMatrixProductOfValues(xs))
+    (xs.some((x) => isTensorValue(x) || emptyRowsCount(x) !== undefined) ||
+      isMatrixProductOfValues(xs))
   ) {
     const r = mulTensors(ce, xs, false, expand, operandsAreValues);
     if (r) return r;
@@ -3685,6 +3705,15 @@ function mulImpl(
   );
   if (residue !== undefined) return residue;
 
+  // An invalid cell of a list is not canonical, and the fold below takes
+  // canonical factors only. On the evaluate route the product stays as
+  // written, as `addArray()` keeps a sum with an invalid term, and the
+  // evaluation of the cell product gives the error. `mul()` is not changed:
+  // `Expand` and `Factor` multiply such a factor by a coefficient that can be
+  // `1`, and the fold removes the `1`.
+  if (!expand && xs.some(isInvalidNonCanonical))
+    return libraryFn(ce, 'Multiply', xs);
+
   // A zero factor beside a factor that reads a variable with an assigned
   // value is not folded to `0`: the product must keep the value the variable
   // holds when it is evaluated, not the value it holds now. With `w := NaN`,
@@ -3713,7 +3742,7 @@ function mulImpl(
     // `Multiply(0, 2.5, w)` keeps it. The zero itself is excluded from them: a
     // float zero is inexact too, and `0.0.mul(w)` was `0 · 0 · w`.
     if (held.length > 0)
-      return ce.function('Multiply', [
+      return libraryFunction(ce, 'Multiply', [
         zero,
         ...xs.filter((x) => x !== zero && isNumber(x) && !x.isExact),
         ...held,
@@ -4141,8 +4170,8 @@ function exactCoefficientOutOfRange(
     return undefined;
   const rest =
     op === 'Divide'
-      ? ce.function('Divide', [ce.One, x.ops[1]])
-      : ce.function('Multiply', x.ops.slice(1));
+      ? libraryFunction(ce, 'Divide', [ce.One, x.ops[1]])
+      : libraryFunction(ce, 'Multiply', x.ops.slice(1));
   return [nv.bignumReAt(ce.precision), rest];
 }
 
@@ -4190,7 +4219,7 @@ export function mulAroundNotationalProducts(
   const result = flattenKeepingNotationalProducts(factors, 'Multiply');
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
-  return ce._fn('Multiply', result);
+  return libraryFn(ce, 'Multiply', result);
 }
 
 export function mulN(...xs: ReadonlyArray<Expression>): Expression {
@@ -4258,10 +4287,11 @@ export function mulNEvaluated(
   }
   // The `Multiply` evaluate handler passes a symbol as it is here, so a
   // matrix held by a symbol is read by `isMatrixProductOfValues()` (see
-  // `mulImpl`).
+  // `mulImpl`), and so is a matrix with no column.
   if (
     !unresolvedFactor &&
-    (xs.some((x) => isTensorValue(x)) || isMatrixProductOfValues(xs))
+    (xs.some((x) => isTensorValue(x) || emptyRowsCount(x) !== undefined) ||
+      isMatrixProductOfValues(xs))
   ) {
     const r = mulTensors(ce, xs, true);
     if (r) return r;
@@ -4306,6 +4336,8 @@ export function mulNEvaluated(
       tupleInert = true;
     }
   }
+  // An invalid factor that is not canonical (see `mulImpl`)
+  if (xs.some(isInvalidNonCanonical)) return libraryFn(ce, 'Multiply', xs);
   // An exact integer or rational literal is remembered here and, when every
   // factor is a number literal, folded into the product's coefficient as is
   // in the scalar assembly at the end: its product with a float factor is
@@ -4406,7 +4438,10 @@ export function mulNEvaluated(
         isBroadcastableCollection,
         true
       );
-    if (!unresolvedFactor && xs.some((x) => isTensorValue(x))) {
+    if (
+      !unresolvedFactor &&
+      xs.some((x) => isTensorValue(x) || emptyRowsCount(x) !== undefined)
+    ) {
       const rt = mulTensors(ce, xs, true);
       if (rt) return rt;
     }
@@ -4680,7 +4715,7 @@ function mulTuples(
   if (!hasAccessibleComponents(tuple) || !isFunction(tuple)) {
     const factors = xs.filter((x) => !isLiteral(x, 1));
     if (factors.length === 1) return factors[0];
-    return ce._fn('Multiply', sortProductOperands(factors));
+    return libraryFn(ce, 'Multiply', sortProductOperands(factors));
   }
 
   // Combine the scalar factors (commutative). `scalars` is non-empty because
@@ -4999,13 +5034,21 @@ function mulTensors(
     return read;
   });
   // The rank of each operand that is a lazy collection of vectors or
-  // matrices, read once from its type (`lazyCollectionRank()`).
-  const lazyRanks = evaluated.map((x) => lazyCollectionRank(x));
+  // matrices, read once from its type (`lazyCollectionRank()`), or a list
+  // whose rows are lazy collections (`[reverse(r) for r in M]`,
+  // `listOfLazyRowsRank()`).
+  const lazyRanks = evaluated.map(
+    (x) => lazyCollectionRank(x) ?? listOfLazyRowsRank(x)
+  );
   // A matrix whose shape is known: a matrix value, or a lazy collection of
-  // vectors or matrices.
+  // vectors or matrices. A list whose rows are lazy collections counts too,
+  // although its rows can have different lengths: its shape is checked once
+  // it is read (a ragged list is not a tensor value, and is broadcast). A
+  // matrix with no column (`[[], []]`) counts too (`emptyColumnsProduct()`).
   const knownMatrix = evaluated.some(
     (x, i) =>
       (isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2) ||
+      emptyRowsCount(x) !== undefined ||
       lazyRanks[i] !== undefined
   );
   // A lazy collection is read as the `List` of its elements, so the rules
@@ -5024,7 +5067,7 @@ function mulTensors(
   for (const [i, x] of evaluated.entries()) {
     if (lazyRanks[i] !== undefined) {
       const list = lazyCollectionAsList(x);
-      if (list === undefined) return ce._fn('Multiply', xs);
+      if (list === undefined) return libraryFn(ce, 'Multiply', xs);
       // The list can hold absent cells, read as `NaN` as above.
       operands.push(absentCellsAsNaN(ce, list));
     } else if (knownMatrix && isLazyCollectionOfUnknownElements(x)) {
@@ -5034,8 +5077,12 @@ function mulTensors(
   }
   // The matrices once the lazy collections are read: a `Range` beside one
   // is a vector.
+  // A matrix with no column (`[[], []]`) is a matrix too
+  // (`emptyColumnsProduct()`).
   const hasMatrix = operands.some(
-    (x) => isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2
+    (x) =>
+      (isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2) ||
+      emptyRowsCount(x) !== undefined
   );
   for (const [i, _op] of xs.entries()) {
     let x = operands[i];
@@ -5044,7 +5091,7 @@ function mulTensors(
       // read as a vector, and is not broadcast either (that would change the
       // operation): the product stays unevaluated.
       const list = numericCollectionAsList(x);
-      if (list === undefined) return ce._fn('Multiply', xs);
+      if (list === undefined) return libraryFn(ce, 'Multiply', xs);
       x = list;
     }
     values.push(x);
@@ -5090,6 +5137,17 @@ function mulTensors(
       scalars.push(x);
     }
   }
+
+  // A matrix with no column (`[[], []]`) is not a tensor value, and the
+  // broadcast below would pair its rows with the elements of a vector:
+  // `[[], []]·[1, 2]` was `[[], []]`. Its product with vectors and matrices
+  // is the matrix product (`emptyColumnsProduct()`).
+  const emptyColumns = emptyColumnsProduct(
+    ce,
+    values.filter((x) => !scalars.includes(x)),
+    tensors
+  );
+  if (emptyColumns !== undefined) return emptyColumns;
 
   // No tensors survived evaluation: let the caller fall through to the generic
   // (broadcast / tuple / Product) path.
@@ -5152,7 +5210,7 @@ function mulTensors(
         `${tensors[0].shape[0]} vs ${other.shape[0]}`
       );
     }
-    return ce._fn('Multiply', xs);
+    return libraryFn(ce, 'Multiply', xs);
   }
 
   // Combine the scalar factors (these are commutative). Through `multiply`,
@@ -5221,13 +5279,14 @@ function mulTensors(
       if (product.shape[0] !== nextTensor.shape[0])
         return (
           broadcastLengthMismatch(ce, [product, nextTensor]) ??
-          ce._fn('Multiply', xs)
+          libraryFn(ce, 'Multiply', xs)
         );
       // Pack both vector operands once for the element-wise fold. A pack
       // failure falls back to an inert product.
       const productTensor = packTensor(ce, product);
       const nextTensorPacked = packTensor(ce, nextTensor);
-      if (!productTensor || !nextTensorPacked) return ce._fn('Multiply', xs);
+      if (!productTensor || !nextTensorPacked)
+        return libraryFn(ce, 'Multiply', xs);
       if (i === 1) collectAbsentCells(product);
       collectAbsentCells(nextTensor);
       // Each element is a float when its own element of the list is a float
@@ -5282,7 +5341,7 @@ function mulTensors(
     // A partial fold that didn't reduce (e.g. a scalar dot-product result
     // followed by another matrix): stay inert.
     if (!next.isValid || next.operator === 'MatrixMultiply')
-      return ce._fn('Multiply', xs);
+      return libraryFn(ce, 'Multiply', xs);
     product = next;
     absentCells = undefined;
   }
@@ -5301,6 +5360,73 @@ function mulTensors(
     );
   }
   return product;
+}
+
+/** The number of rows of `x` when it is a list of one or more empty lists
+ * (`[[], []]`, a matrix with no column), and `undefined` otherwise. */
+function emptyRowsCount(x: Expression): number | undefined {
+  if (!isFunction(x, 'List') || x.nops === 0) return undefined;
+  return x.ops.every((row) => isFunction(row, 'List') && row.nops === 0)
+    ? x.nops
+    : undefined;
+}
+
+/**
+ * The product of the factors `factors`, in their order, when one of them is a
+ * matrix with no column (`emptyRowsCount()`) and each other one is a vector
+ * or a matrix value in `tensors` (a value that packs: a list of points is
+ * broadcast); `undefined` otherwise, also when there is one factor only.
+ *
+ * The factors are multiplied left to right as in `mulTensors()`: two vectors
+ * element by element, and a step with a matrix as the matrix product. Two
+ * extents that must agree and do not give the `incompatible-dimensions` error
+ * `<left> vs <right>`, the error of `MatrixMultiply` for the same step:
+ * `[[], []]·[1, 2]` is `0 vs 2`. The extents of the other factors are 1 or
+ * more, so a step after the matrix with no column never agrees, and the
+ * product without an error is that of a vector or a matrix by the matrix with
+ * no column, the last factor: `[1, 2]·[[], []]` is `[]`, and
+ * `[[1, 2], [3, 4], [5, 6]]·[[], []]` is `[[], [], []]`. A scalar factor
+ * leaves an empty list empty.
+ */
+function emptyColumnsProduct(
+  ce: ComputeEngine,
+  factors: ReadonlyArray<Expression>,
+  tensors: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (factors.length < 2) return undefined;
+  if (factors.every((x) => emptyRowsCount(x) === undefined)) return undefined;
+  const shapes: number[][] = [];
+  for (const x of factors) {
+    const rows = emptyRowsCount(x);
+    if (rows !== undefined) {
+      shapes.push([rows, 0]);
+      continue;
+    }
+    const shape = tensors.includes(x) ? tensorShape(x) : null;
+    if (shape === null || shape.length > 2) return undefined;
+    shapes.push(shape);
+  }
+  let dims = shapes[0];
+  for (const d of shapes.slice(1)) {
+    // The extent of the left factor that meets the first extent of the right
+    // factor, and the shape of the product of the step.
+    const left = dims.length === 2 ? dims[1] : dims[0];
+    const next =
+      dims.length === 1 && d.length === 1
+        ? dims
+        : dims.length === 2
+          ? [dims[0], ...d.slice(1)]
+          : d.slice(1);
+    if (left !== d[0])
+      return ce.error('incompatible-dimensions', `${left} vs ${d[0]}`);
+    dims = next;
+  }
+  // The product is empty: `[]`, or a list of empty rows.
+  if (dims.length === 1) return ce.function('List', []);
+  return ce.function(
+    'List',
+    Array.from({ length: dims[0] }, () => ce.function('List', []))
+  );
 }
 
 /**
@@ -5520,7 +5646,7 @@ function scaleTensor(
 
   // Pack once for the whole scaling. A pack failure leaves the scaling inert.
   const packed = packTensor(ce, tensor);
-  if (!packed) return ce._fn('Multiply', [scalar, tensor]);
+  if (!packed) return libraryFn(ce, 'Multiply', [scalar, tensor]);
   // Each element is a float when its own element of the list is a float
   // (`elementFloatMask()`).
   const floats = elementFloatMask(tensor, packed);
@@ -5569,5 +5695,5 @@ function scaleTensor(
           : multiply(scalar, x)
       )
     );
-  return ce._fn('Multiply', [scalar, tensor]);
+  return libraryFn(ce, 'Multiply', [scalar, tensor]);
 }

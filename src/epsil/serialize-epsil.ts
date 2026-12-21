@@ -1,4 +1,9 @@
 import {
+  needsAtCall,
+  selectorBody,
+  endsInnerBracket,
+} from './selector-syntax.js';
+import {
   operand,
   operands,
   nops,
@@ -11,6 +16,7 @@ import {
   mapArgs,
   matchesNumber,
   matchesString,
+  isOffsetReadingJson,
 } from '../math-json/utils.js';
 import { splitGraphemes } from '../common/grapheme-splitter.js';
 import { checkDeadline, type DeadlineFrame } from '../common/interruptible.js';
@@ -305,6 +311,49 @@ export function serializeEpsil(
     const isPairKey = atPairKey;
     atPairKey = false;
     if (expr === null) return new EmptyBlock(fmt);
+    // Restore the boundary between an intermediate scalar read and
+    // the last bracket. A span is only legal inside brackets.
+    const assignment = operator(expr) === 'Assign';
+    if (assignment || operator(expr) === 'AddTo') {
+      const path = operand(expr, assignment ? 2 : 1);
+      if (path && operator(path) === (assignment ? 'ReplaceAt' : 'At')) {
+        const args = operands(path);
+        let base = args[0];
+        const positions = args.slice(1, assignment ? -1 : undefined);
+        if (
+          (!assignment ||
+            (symbol(base) && symbol(base) === symbol(operand(expr, 1)))) &&
+          positions.some(
+            (p) =>
+              endsInnerBracket(p) ||
+              (assignment &&
+                (operator(p) === '_IndexSpan' || selectorBody(p) !== null))
+          )
+        ) {
+          let group: MathJsonExpression[] = [];
+          for (const p of positions) {
+            group.push(operator(p) === '_ScalarIndex' ? operand(p, 1)! : p);
+            if (endsInnerBracket(p)) {
+              base = ['At', base, ...group];
+              group = [];
+            }
+          }
+          const rhs = assignment ? args[args.length - 1] : operand(expr, 2)!;
+          const subtract = !assignment && operator(rhs) === 'Negate';
+          const head = assignment
+            ? 'Assign'
+            : subtract
+              ? 'SubtractFrom'
+              : 'AddTo';
+          const write: MathJsonExpression = [
+            head,
+            ['At', base, ...group],
+            subtract ? operand(rhs, 1)! : rhs,
+          ];
+          return serializeOperator(write) ?? serializeGenericFunction(write);
+        }
+      }
+    }
     // `["AddTo", t, ["Negate", e]]` is what `t -= e` parses to.
     if (operator(expr) === 'AddTo' && operator(operand(expr, 2)) === 'Negate')
       return serializeExpression([
@@ -1022,11 +1071,31 @@ export function serializeEpsil(
     //
     // At (indexing), 1-based: `["At", xs, i]` → `xs[i]`
     //
+    _IndexSpan: (expr: MathJsonExpression): FormattingBlock => {
+      const [lo, hi, step] = operands(expr);
+      const bound = (x: MathJsonExpression): FormattingBlock => {
+        if (symbol(x) === 'Nothing') return fmt.line('');
+        const value = serializeExpression(x);
+        return (operatorInfo(x)?.precedence ?? Infinity) <= 65
+          ? fmt.line('(', value, ')')
+          : value;
+      };
+      return fmt.line(
+        bound(lo),
+        '..',
+        bound(hi),
+        symbol(step) === 'Nothing' ? '' : fmt.line(' by ', bound(step))
+      );
+    },
+
     At: (expr: MathJsonExpression): FormattingBlock => {
       const base = operand(expr, 1);
       const indices = operands(expr).slice(1);
       if (base === null || indices.length === 0)
         return serializeGenericFunction(expr);
+      // A call introduces no selector scope. Rewriting At(_, _ > 2)
+      // with brackets would change the second slot to an element.
+      if (needsAtCall(expr)) return serializeGenericFunction(expr);
       // Parenthesize a base that is itself an operator expression, so the
       // postfix `[…]` binds to the whole thing.
       const baseBlock =
@@ -1039,7 +1108,7 @@ export function serializeEpsil(
           '[',
           fmt.separator(','),
           ']',
-          indices.map((x) => serializeExpression(x))
+          indices.map((x) => serializeExpression(selectorBody(x) ?? x))
         )
       );
     },
@@ -1121,6 +1190,21 @@ export function serializeEpsil(
         operator(callee) === 'Module' && nops(callee) === 1
           ? symbol(operand(callee, 1))
           : null;
+      // In a rule literal the qualified constructor occupies the arrow,
+      // between the operands. An explicit std::Rule precedes both.
+      if (
+        name === 'Rule' &&
+        nops(expr) === 3 &&
+        callee &&
+        typeof callee === 'object' &&
+        'sourceOffsets' in callee &&
+        typeof expr === 'object' &&
+        'sourceOffsets' in expr &&
+        callee.sourceOffsets &&
+        expr.sourceOffsets &&
+        callee.sourceOffsets[0] > expr.sourceOffsets[0]
+      )
+        return serializeOperator(['KeyValuePair', ...operands(expr).slice(1)])!;
       if (name === null && member === null)
         return serializeOperator(expr) ?? serializeGenericFunction(expr);
       return fmt.line(
@@ -1314,6 +1398,10 @@ export function serializeEpsil(
       const arg = operand(expr, 1);
       if (isNumberLiteral(arg))
         return fmt.text(negateNumberString(serializeNumber(arg, numberFormat)));
+      // The negation of a temperature reading on a scale with an offset is
+      // not the reading below zero `-5 degC`: it keeps its parentheses.
+      if (isOffsetReadingJson(arg))
+        return fmt.line('-(', serializeExpression(arg), ')');
       return serializeOperator(expr) ?? serializeGenericFunction(expr);
     },
 

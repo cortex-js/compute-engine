@@ -1,3 +1,4 @@
+import { pendingFormula } from './operand-evaluation.js';
 import type {
   Expression,
   FunctionInterface,
@@ -5,7 +6,7 @@ import type {
 } from '../global-types.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
 
-import { machineValue } from '../../math-json/utils.js';
+import { isOffsetReadingJson, machineValue } from '../../math-json/utils.js';
 import { isRational } from '../numerics/rationals.js';
 import { CHAINABLE_COMPARISONS } from '../latex-syntax/comparison-chain.js';
 import {
@@ -220,6 +221,12 @@ export type AsciiMathSerializer = (
 export type AsciiMathOptions = {
   /** Print dictionary and string literals for the Epsil reader. */
   epsilLiterals?: boolean;
+  /** Write a symbol that has no spelling in `symbols` or in the default
+   * tables as its name, without the quotes that the textual form puts
+   * around a name of more than one character (`zz`, not `"zz"`). For a
+   * text that is shown with the content of its strings, where the quotes
+   * would make the name read as a string. */
+  bareSymbols?: boolean;
   symbols: Record<string, string>;
   operators: Record<string, [string | ((expr: Expression) => string), number]>;
   functions: Record<
@@ -365,12 +372,24 @@ const OPERATORS: Record<
             // parentheses: `1 - (1 - t)`, not `1 - 1 - t`, which reads as
             // `-t`. A product (12) is not wrapped: `a - b * c`.
             const rhs = serialize(x.op1, 12);
+            // The negation of a temperature reading on a scale with an
+            // offset is not the reading below zero: `-(5 degC)`, and
+            // `20 degC - (-5 degC)`
+            if (isOffsetReadingJson(x.op1.json)) {
+              if (acc === '') return `-(${rhs})`;
+              if (rhs.startsWith('-')) return `${acc} - (${rhs})`;
+            }
             if (acc === '') return `-${rhs}`;
             if (rhs.startsWith('+')) return `${acc} - ${rhs.substring(1)}`;
             if (rhs.startsWith('-')) return `${acc} + ${rhs.substring(1)}`;
             return `${acc} - ${rhs}`;
           }
-          return joinAdd(acc, serialize(x, 10));
+          // A reading below zero after the first term keeps its sign:
+          // `20 degC + (-5 degC)`, as `20 degC - 5 degC` is a difference
+          const term = serialize(x, 10);
+          if (acc !== '' && term.startsWith('-') && isOffsetReadingJson(x.json))
+            return `${acc} + (${term})`;
+          return joinAdd(acc, term);
         }, '') ?? ''
       );
     },
@@ -384,6 +403,10 @@ const OPERATORS: Record<
       // i.e. -3^2 -> -(3^2)
       const op = expr.op1?.operator;
       if (op === 'Power' || op === 'Square') return `-(${base})`;
+      // The negation of a temperature reading on a scale with an offset is
+      // not the reading below zero `-5 degC`: `-(5 degC)`.
+      if (op === 'Quantity' && isOffsetReadingJson(expr.op1.json))
+        return `-(${base})`;
       return `-${base}`;
     },
     14,
@@ -666,6 +689,8 @@ const FUNCTIONS: Record<
   Integrate: (expr: Expression, serialize) => bigOp(expr, 'int', serialize),
   Limit: (expr_: Expression, serialize) => {
     const expr = expr_ as FnExpr;
+    if (!expr.isCanonical || pendingFormula(expr))
+      return `Limit(${expr.ops.map((op) => serialize(op)).join(', ')})`;
     const [fn, val] = expr.ops;
 
     if (isFunction(fn, 'Function')) {
@@ -1200,7 +1225,7 @@ function serializeSymbol(
     return FUNCTIONS[symbol];
 
   // Otherwise, quote the symbol if it's not a single character
-  return symbol.length === 1 ? symbol : `"${symbol}"`;
+  return symbol.length === 1 || options.bareSymbols ? symbol : `"${symbol}"`;
 }
 
 export function toAsciiMath(
@@ -1223,7 +1248,7 @@ export function toAsciiMath(
       !(options.symbols && Object.hasOwn(options.symbols, expr.symbol)) &&
       namesProgramDefinitionOfLibraryName(expr)
     )
-      return `"${expr.symbol}"`;
+      return options.bareSymbols ? expr.symbol : `"${expr.symbol}"`;
     return serializeSymbol(expr.symbol, options);
   }
 

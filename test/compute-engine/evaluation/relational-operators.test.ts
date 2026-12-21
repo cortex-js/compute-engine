@@ -1099,7 +1099,7 @@ describe('Same (Epsil `===`) — total structural identity', () => {
     expect(s(0.5, ['Divide', 1, 2])).toBe('True');
   });
 
-  test('structural, with no numeric evaluation', () => {
+  test('structural comparison preserves exact values', () => {
     expect(s(['Sqrt', 2], ['Sqrt', 2])).toBe('True');
     // The radical is NOT evaluated to a float.
     expect(s(['Sqrt', 2], 1.4142135623730951)).toBe('False');
@@ -1120,37 +1120,32 @@ describe('Same (Epsil `===`) — total structural identity', () => {
     expect(ce.box(['Equal', 'x', 'y']).evaluate().operator).toBe('Equal');
   });
 
-  test('operands are CANONICALIZED, not evaluated (and not held like `IsSame`)', () => {
+  test('Same compares evaluated operands and IsSame compares raw syntax', () => {
     // Canonicalization folds exact arithmetic, so `1 + 1` is the number `2`.
     expect(s(['Add', 1, 1], 2)).toBe('True');
     // `IsSame` is the raw/uncanonicalized counterpart.
     expect(ce.box(['IsSame', ['Add', 1, 1], 2]).evaluate().symbol).toBe(
       'False'
     );
-    // But nothing is EVALUATED: `sin(0)` and `3!` canonicalize to themselves,
-    // so they are structurally distinct from their values. (`Equal` — the
-    // arithmetic tier — answers `True` for both.)
-    expect(s(['Sin', 0], 0)).toBe('False');
+    // These calls need evaluation beyond canonicalization.
+    expect(s(['Sin', 0], 0)).toBe('True');
     expect(ce.box(['Equal', ['Sin', 0], 0]).evaluate().symbol).toBe('True');
-    expect(s(['Factorial', 3], 6)).toBe('False');
+    expect(s(['Factorial', 3], 6)).toBe('True');
   });
 
-  test('a symbol value is never dereferenced through a compound operand', () => {
-    // `Same` is strictly syntactic: with `x := 5`, the canonical form of
-    // `x + 1` is `x + 1`, not `6`.
+  test('a compound operand reads an assigned symbol', () => {
     const e = new ComputeEngine();
     e.assign('x', 5);
-    expect(e.box(['Same', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('False');
+    expect(e.box(['Same', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('True');
+    expect(e.box(['IsSame', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('False');
     expect(e.box(['Equal', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('True');
   });
 
-  test('a symbol value is never dereferenced at the TOP level either', () => {
-    // The headline example of the equality tiers: `isSame` sheds its
-    // value-following shortcut, so a symbol is never the same as its value —
-    // at any depth, in either direction, boxed or primitive.
+  test('Same reads a symbol while IsSame and .isSame() keep its identity', () => {
     const e = new ComputeEngine();
     e.assign('x', 5);
-    expect(e.box(['Same', 'x', 5]).evaluate().symbol).toBe('False');
+    expect(e.box(['Same', 'x', 5]).evaluate().symbol).toBe('True');
+    expect(e.box(['IsSame', 'x', 5]).evaluate().symbol).toBe('False');
     expect(e.box(['Equal', 'x', 5]).evaluate().symbol).toBe('True');
 
     const x = e.symbol('x');
@@ -1168,7 +1163,8 @@ describe('Same (Epsil `===`) — total structural identity', () => {
     e.assign('a', 5);
     e.assign('b', 5);
     expect(e.symbol('a').isSame(e.symbol('b'))).toBe(false);
-    expect(e.box(['Same', 'a', 'b']).evaluate().symbol).toBe('False');
+    expect(e.box(['Same', 'a', 'b']).evaluate().symbol).toBe('True');
+    expect(e.box(['IsSame', 'a', 'b']).evaluate().symbol).toBe('False');
     // ...and a symbol is always the same as itself (reflexivity).
     const a = e.symbol('a');
     expect(a.isSame(a)).toBe(true);

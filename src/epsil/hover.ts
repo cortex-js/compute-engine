@@ -1,3 +1,10 @@
+import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
+import { UNIT_ALIASES } from '../compute-engine/numerics/unit-aliases.js';
+import {
+  isSelectorSlot,
+  strideSlot,
+  isOrderingSlot,
+} from './selector-syntax.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
@@ -220,9 +227,60 @@ export function epsilHover(
   offset: number,
   options?: SourceOptions
 ): EpsilHover | null {
+  if (source.slice(Math.max(0, offset - 2), offset + 2).includes('by')) {
+    const tokens = codeTokens(source, 0, source.length);
+    const i = nameTokenAt(tokens, offset);
+    if (
+      i >= 0 &&
+      tokens[i].text === 'by' &&
+      tokens[i].precededByWhitespace &&
+      strideSlot(tokens, i)
+    )
+      return {
+        range: [tokens[i].start, tokens[i].end],
+        name: 'by',
+        kind: 'keyword',
+        detail: 'Span step (nonzero integer)',
+        description: [
+          'Walk to the inclusive endpoint. A negative step counts down.',
+        ],
+        reference: 'https://epsil.dev/reference/collections/#spans',
+      };
+  }
   const at = nameAt(ce, source, offset, options);
   if (at === undefined) return null;
   const { range, written, group, ast } = at;
+
+  if (
+    at.name === '_' &&
+    isOrderingSlot(
+      ast,
+      range[0],
+      (name, offset) =>
+        !isNameVisibleAt(at.groups, name, offset) &&
+        (name === 'By' || ce.lookupDefinition(name) === undefined)
+    )
+  )
+    return {
+      range,
+      name: '_',
+      kind: 'variable',
+      detail: 'Element of the collection for this sort key',
+      description: ['Each key is computed once per present element.'],
+      reference: 'https://epsil.dev/reference/collections/#by',
+    };
+
+  if (at.name === '_' && isSelectorSlot(ast, range[0]))
+    return {
+      range,
+      name: '_',
+      kind: 'variable',
+      detail: 'Element of the collection',
+      description: [
+        'The predicate runs on each element. A true result keeps that element.',
+      ],
+      reference: 'https://epsil.dev/reference/collections/#at',
+    };
 
   if (group?.kind === 'import') return importHover(ce, at, group, options);
 
@@ -260,6 +318,25 @@ export function epsilHover(
       ...docOf(description),
     };
   }
+
+  if (
+    group?.kind === 'free' &&
+    /(?:\|>|~>)\s*$/u.test(source.slice(0, range[0])) &&
+    !at.qualified &&
+    (getUnitDimension(at.name) || Object.hasOwn(UNIT_ALIASES, at.name)) &&
+    ce.lookupDefinition(at.name) === undefined &&
+    canonicalLibraryName(at.name) === undefined
+  )
+    return {
+      range,
+      name: written,
+      kind: 'library-constant',
+      detail: 'Unit conversion',
+      description: [
+        'Convert the piped quantity to this unit. The dimensions must agree.',
+      ],
+      reference: 'https://epsil.dev/operators/#pipe',
+    };
 
   if (group === undefined && !at.qualified)
     return isKeyword(at) ? { range, name: written, kind: 'keyword' } : null;
@@ -312,11 +389,15 @@ function nameAt(
 ): NameAt | undefined {
   offset = Math.max(0, Math.min(offset, source.length));
   const tokens = codeTokens(source, 0, source.length);
-  const index = nameTokenAt(tokens, offset);
+  const arrow = tokens.findIndex(
+    (t) =>
+      (t.text === '->' || t.text === '→') && t.start <= offset && offset < t.end
+  );
+  const index = arrow >= 0 ? arrow : nameTokenAt(tokens, offset);
   if (index < 0 || isUnitToken(source, tokens, index)) return undefined;
   const token = tokens[index];
   const verbatim = token.type === 'VERBATIM_SYMBOL';
-  const name = token.value ?? token.text;
+  const name = arrow >= 0 ? 'Rule' : (token.value ?? token.text);
   const text = source.slice(token.start, token.end);
 
   let ast: MathJsonExpression | null = null;
@@ -330,6 +411,10 @@ function nameAt(
   } catch {
     // A `#error` pragma throws: no tree, so no name of the source.
   }
+  // Only an arrow lowered to a qualified constructor carries a Module
+  // at this position. Pair arrows and type arrows have no library hover.
+  if (arrow >= 0 && !startsNode(ast, token.start, new Set(['Module'])))
+    return undefined;
   const members: ReadonlyMap<string, ProtocolFunctionMember> =
     ast === null ? new Map() : protocolFunctionMembers(ast);
   // The scope model of the library-name resolution pass: a variable that a
@@ -359,10 +444,11 @@ function nameAt(
           : text,
     verbatim,
     qualified:
-      scope?.type === 'OPERATOR' &&
-      scope.text === '::' &&
-      module?.type === 'SYMBOL' &&
-      module.text === 'std',
+      arrow >= 0 ||
+      (scope?.type === 'OPERATOR' &&
+        scope.text === '::' &&
+        module?.type === 'SYMBOL' &&
+        module.text === 'std'),
     source,
     ast,
     group,

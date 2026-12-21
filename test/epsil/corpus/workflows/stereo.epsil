@@ -1,0 +1,9 @@
+// Swap stereo channels and halve the gain on the louder input.
+// Play the frames backwards while keeping each pair together.
+let samples = [1, 10, 2, 20, 3, 30, 4, 40]
+let n = length(samples)
+let left = samples[1..n by 2]
+samples[1..n by 2] = samples[..2 by -2] |> _ / 2
+samples[2..n by 2] = left[..1 by -1]
+samples
+// ➔ [20, 4, 15, 3, 10, 2, 5, 1]

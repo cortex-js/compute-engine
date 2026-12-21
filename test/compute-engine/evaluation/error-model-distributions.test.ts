@@ -459,7 +459,7 @@ describe('Contract B — PDF and CDF carriers', () => {
     expect(e.box(['CDF', POISSON, 2.5]).evaluate().toString()).toBe('5 / e^2');
     expect(e.box(['CDF', BINOMIAL, 2.5]).evaluate().re).toBe(0.0546875);
     expect(e.box(['CDF', NORMAL, 'x']).evaluate().toString()).toBe(
-      '1/2 * (Erf(sqrt(2)/2 * x) + 1)'
+      '1/2 * Erfc(-sqrt(2)/2 * x)'
     );
   });
 

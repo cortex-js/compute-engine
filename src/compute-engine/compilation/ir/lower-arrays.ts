@@ -1,6 +1,7 @@
 /**
  * The lowering of the mutable arrays of the engine (`array<T>`, a
- * `BoxedArray`) on JavaScript, for arrays of machine cells
+ * `BoxedArray`) on JavaScript, for machine cells and boxed
+ * integer, number and boolean tables
  * (`docs/plans/2026-11-25-mutable-arrays-spec.md`, section 10).
  *
  * An array is a value of the lane `array` and the shape `[]`, whose IR type
@@ -25,6 +26,7 @@
  * of four channels (`arr.get4`). Every other use declines.
  */
 
+import { hasListingEffect } from '../../boxed-expression/listed-element.js';
 import type { Type } from '../../../common/type/types.js';
 import { recordKey, recordOfKey } from '../../scoped-registry.js';
 import {
@@ -49,6 +51,7 @@ import {
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
 import {
+  elementType,
   isRecord,
   isSubLane,
   sameArrayCells,
@@ -56,6 +59,8 @@ import {
   typeToString,
   type ArrayCells,
   type ArrayMaker,
+  type ObjectMaker,
+  type VariantListPlan,
   type ArrayUse,
   type FieldType,
   type IRType,
@@ -97,7 +102,7 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   const { storage, tuple } = arrayStorageKind(cell);
   const c = throughTransparentAliases(cell) ?? cell;
   if (storage === 'expression')
-    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as \`integer<0..255>\`, \`real\`, a tuple of four bytes, or \`color\`)`;
+    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), where this use requires machine cells (an integer type with a range such as \`integer<0..255>\`, \`real\`, a tuple of four bytes, or \`color\`)`;
   const lane = storage === 'float64' ? 'real' : 'integer';
   // The `color` cell: four bytes R, G, B, A, whose read is an sRGB colour
   // (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6).
@@ -208,7 +213,8 @@ export function callbackScan(
   user: (x: Fn) => { key: object; literal: Fn } | undefined,
   named: (
     x: Expression & { symbol: string }
-  ) => { key: object; literal: Fn } | undefined
+  ) => { key: object; literal: Fn } | undefined,
+  direct: WeakSet<Expression>
 ): { nodes: Set<Expression>; functions: Set<string> } {
   const nodes = new Set<Expression>();
   const functions = new Set<string>();
@@ -252,7 +258,12 @@ export function callbackScan(
         isSymbol(x.ops[0])
           ? x.ops[0].symbol
           : undefined;
-      walk(op, within, value !== undefined && !valueUse(root, value));
+      walk(
+        op,
+        within,
+        (k === 1 && direct.has(x)) ||
+          (value !== undefined && !valueUse(root, value))
+      );
     });
   };
   walk(root, false);
@@ -301,6 +312,10 @@ export function arrayLowering(
   const inputs = new Map<string, Binding>();
   const refs: Expression[] = [];
   const makers: ArrayMaker[] = [];
+  const objects: ObjectMaker[] = [];
+  const collectionRecords: IRType[] = [];
+  const variantLists: VariantListPlan[] = [];
+  const objectRefs: NonNullable<ArrayUse['objectRefs']>[number][] = [];
   /** The bindings of the names whose value is an array (`named()`): a read
    *  of one is its input, not an input of the program. */
   const bindings = new WeakSet<Binding>();
@@ -329,6 +344,18 @@ export function arrayLowering(
     used = true;
     return cells;
   };
+
+  // Boxed integer reads check the cell at each access. A name can hold
+  // another array on the next call, and a host can replace a cell.
+  const integerCells = (): ArrayCells => {
+    used = true;
+    return { cell: 'integer', type: 'integer', lane: 'integer' };
+  };
+
+  const namedCells = (e: Expression, t: Type): ArrayCells =>
+    javascript && arrayCellType(t) === 'integer'
+      ? integerCells()
+      : cellsOf(e, t)!;
 
   /** On GLSL, where an integer is exact within 2^24, integer cells whose
    *  declared range is wider decline. */
@@ -372,7 +399,7 @@ export function arrayLowering(
 
   const cellsOfValue = (e: Expression, a: V): ArrayCells => {
     const t = type(a);
-    if (t.lane !== 'array' || t.array === undefined)
+    if (t.lane !== 'array' || t.shape.length !== 0 || !t.array)
       decline(
         e,
         `a value of type \`${typeToString(t)}\` where an array is read`
@@ -436,6 +463,12 @@ export function arrayLowering(
         [0, 1, 2, 3].map((j) => colorByte(a, i, j))
       );
     }
+    if (cells.type === 'boolean')
+      return b.op('arr.get.bool', [a, i], scalarType('boolean'));
+    if (cells.type === 'number')
+      return b.op('arr.get.number', [a, i], scalarType('real'));
+    if (cells.type === 'integer')
+      return b.op('arr.get.boxed', [a, i], scalarType('integer'));
     if (cells.tuple === undefined)
       return b.op(
         (cells.lane === 'integer' ? 'arr.get.int' : 'arr.get') +
@@ -524,7 +557,6 @@ export function arrayLowering(
     site(e);
     const cells = cellsOfValue(e, a);
     const t = type(v);
-    stores = true;
     cellAccess = true;
     const mismatch = (): never => {
       const actual = typeToString(t, cx.tuples.get(v) ?? -1);
@@ -534,6 +566,21 @@ export function arrayLowering(
         typeMismatch(cells.cell, actual)
       );
     };
+    // BoxedArray._store reports the write itself. The other stores write
+    // the storage directly and report one state event for the unit.
+    if (cells.type === 'boolean') {
+      if (t.shape.length > 0 || t.lane !== 'boolean') mismatch();
+      return b.op('arr.set.bool', [a, i, v], scalarType('boolean'));
+    }
+    if (cells.type === 'number') {
+      if (t.shape.length > 0 || !isSubLane(t.lane, 'real')) mismatch();
+      return b.op('arr.set.number', [a, i, v], scalarType('real'));
+    }
+    if (cells.type === 'integer') {
+      if (t.shape.length > 0 || t.lane !== 'integer') mismatch();
+      return b.op('arr.set.boxed', [a, i, v], scalarType('integer'));
+    }
+    stores = true;
     // A `color` cell: the byte of each field `r`, `g`, `b` and of the
     // alpha (`colors.stored()`), stored through the clamped view of the
     // cells, as the interpreter stores the colour.
@@ -557,9 +604,12 @@ export function arrayLowering(
         !(t.lane === 'integer' || (t.lane === 'real' && cells.lane === 'real'))
       )
         mismatch();
+      // A store in integer cells tests that the value is finite: a typed
+      // array stores 0 for NaN, the value of a lost remainder (`safemod`).
+      // `dropCellChecks()` removes the test where the value is bounded.
       return b.op(
         (t.lane === 'integer' && cells.lane === 'integer'
-          ? 'arr.set.int'
+          ? 'arr.set.int.chk'
           : 'arr.set') + (type(i).lane === 'integer' ? '' : '.r'),
         [a, i, v],
         scalarType(cells.lane === 'integer' ? 'integer' : 'real')
@@ -588,8 +638,11 @@ export function arrayLowering(
           )
         : undefined;
     if (parts === undefined) mismatch();
+    // Each part is tested before the first byte is written (`icell`), so
+    // a part that is not finite leaves the cell as it was.
+    const tested = parts!.map((x) => b.op('icell', [x], scalarType('integer')));
     b.op('arr.touch', [a], scalarType('integer'));
-    parts!.forEach((x, j) =>
+    tested.forEach((x, j) =>
       b.op(
         type(i).lane === 'integer' ? 'arr.setbyte' : 'arr.setbyte.r',
         [a, i, b.constant(j, 'integer'), x],
@@ -599,17 +652,110 @@ export function arrayLowering(
     return v;
   };
 
+  const tables = new Set<V>();
+  let rowSource: Expression | undefined;
+
+  /** A finite comprehension of fresh arrays in a declaration. The
+   *  interpreter lists it at this statement (`listedAssignedValue`), even
+   *  if the local is never read. Each pass must allocate one row and have
+   *  no other effect. The outer list is immutable. */
+  const rowList = (e: Expression): V | undefined => {
+    if (!javascript || !isFunction(e, 'Comprehension') || e.nops !== 2)
+      return undefined;
+    const [body, clause] = e.ops;
+    if (
+      !isFunction(body, 'ArrayFrom') ||
+      !isString(body.ops[1]) ||
+      body.ops[1].string !== 'number' ||
+      !isFunction(clause, 'Element') ||
+      clause.nops !== 2 ||
+      !isSymbol(clause.ops[0]) ||
+      !isFunction(clause.ops[1], 'Range') ||
+      !cx.isLibrary(e) ||
+      !cx.isLibrary(body) ||
+      !cx.isLibrary(clause.ops[1]) ||
+      !e.isValid ||
+      e.type.type === 'error' ||
+      !hasListingEffect(e)
+    )
+      return undefined;
+    const before = b.effects;
+    // Enter the comprehension's lexical scope before lowering its body.
+    // A held Match case can refer to an index shadowing an outer name.
+    const outer = rowSource;
+    let v: V;
+    rowSource = e;
+    try {
+      v = cx.value(e)!;
+    } finally {
+      rowSource = outer;
+    }
+    const build = b.producers.get(v);
+    const row =
+      build?.k === 'region' && build.op === 'build'
+        ? b.defs.get(build.regions[0].yields[0])
+        : undefined;
+    if (
+      b.effects !== before + 1 ||
+      (row?.op !== 'arr.from.list' && row?.op !== 'arr.from.fill') ||
+      type(v).array?.type !== 'number'
+    )
+      decline(e, 'a comprehension of arrays with another effect');
+    tables.add(v);
+    return v;
+  };
+
+  const table = (x: Expression): V | undefined => {
+    if (!tables.size || !isSymbol(x)) return undefined;
+    const v = cx.bound(x.symbol);
+    return v !== undefined && tables.has(v) ? v : undefined;
+  };
+
+  const rowAt = (e: Fn): V | undefined => {
+    const v = table(e.ops[0]);
+    if (
+      v === undefined ||
+      !cx.isLibrary(e) ||
+      !e.isValid ||
+      e.type.type === 'error'
+    )
+      return undefined;
+    return b.op('at', [v, index(e, e.ops[1])], elementType(type(v)));
+  };
+
+  // A row read out of range can be Missing. Keep such a reference
+  // local to a cell access. In particular a discharge must not treat
+  // a row as an array that is always present.
+  const aliases = new Set<V>();
+  const row = (x: Expression): V | undefined => {
+    if (!tables.size) return undefined;
+    if (isFunction(x, 'At') && x.nops === 2) return rowAt(x);
+    const v = isSymbol(x) ? cx.bound(x.symbol) : undefined;
+    return v !== undefined && aliases.has(v) ? v : undefined;
+  };
+
   /** The base of the target `At(x, i)` of a store: the array that `x` is,
    *  or `undefined` when it is not one. */
   const base = (target: Expression): V | undefined => {
     if (!isFunction(target, 'At') || target.nops < 2) return undefined;
-    if (target.nops > 2) {
-      // `a[i][j] = v`: the base `a[i]` is a cell, never an array (a list
-      // of arrays declines).
-      return undefined;
-    }
-    const a = cx.value(target.ops[0])!;
+    // A cell store has a flat target At(m, i, j). Select the row
+    // before computing j and the value to store.
+    if (target.nops > 2) return target.nops === 3 ? rowAt(target) : undefined;
+    const a = row(target.ops[0]) ?? cx.value(target.ops[0])!;
     return type(a).lane === 'array' ? a : undefined;
+  };
+
+  /** The cell of the target `At(x, i)` of the store `e`, of an array `x`:
+   *  its base and its index evaluated, as the interpreter evaluates them
+   *  before the value, and the store of a value in it, whose value is the
+   *  value given; `undefined` when `x` is not an array. A parallel
+   *  assignment evaluates the place of each target before any value. */
+  const place = (e: Fn, target: Expression): ((v: V) => V) | undefined => {
+    const a = base(target);
+    if (a === undefined) return undefined;
+    readOnly(e, 'a store to a cell of an array');
+    const i = index(e, (target as Fn).ops.at(-1)!);
+    return (v) => put(e, a, i, v);
   };
 
   /** On GLSL, the decline of the name `name`, whose value is an array. */
@@ -622,7 +768,25 @@ export function arrayLowering(
   return {
     /** The program's arrays, or `undefined` when it touches none. */
     use: (): ArrayUse | undefined =>
-      used ? { names, refs, makers, stores, cellAccess } : undefined,
+      used
+        ? {
+            names,
+            refs,
+            makers,
+            stores,
+            cellAccess,
+            objects,
+            objectRefs,
+            variantLists,
+            collectionRecords,
+          }
+        : undefined,
+
+    site,
+    objects,
+    collectionRecords,
+    variantLists,
+    objectRefs,
 
     /** The binding of a name whose value is an array (`named()`). */
     isNamed: (x: Binding | undefined): boolean =>
@@ -631,8 +795,22 @@ export function arrayLowering(
     note: (x: Binding) => bindings.add(x),
 
     heldValue,
+    table,
+    buildingRows: (e: Fn) => e === rowSource,
+    localRows: (x: Expression): V | undefined => {
+      const v = row(x);
+      if (v === undefined) return rowList(x);
+      aliases.add(v);
+      return v;
+    },
+    rowAlias: (v: V) => aliases.has(v),
+    rowCell: (e: Fn): V | undefined => {
+      const v = row(e.ops[0]);
+      return v === undefined ? undefined : cell(e, v, index(e, e.ops[1]));
+    },
 
     cellsOf,
+    namedCells,
 
     /** The input of the entry that holds the array of the name `name` at
      *  each call (`ArrayUse.names`), read from the definition `definition`
@@ -646,7 +824,7 @@ export function arrayLowering(
       heldValue(e, name);
       const known = inputs.get(name);
       if (known !== undefined) return known.v;
-      const cells = cellsOf(e, value.type.type)!;
+      const cells = namedCells(e, value.type.type);
       const v = b.param(name, arrayType(cells));
       const binding: Binding = { v, role: 'index' };
       cx.frames[0].names.set(name, binding);
@@ -802,14 +980,9 @@ export function arrayLowering(
     /** `Assign(At(x, i), v)` of an array `x`: the store, its operands
      *  evaluated in the order of the interpreter (the base, the index, the
      *  value); `undefined` when `x` is not an array. */
-    store: (e: Fn): V | undefined => {
-      const target = e.ops[0];
-      const a = base(target);
-      if (a === undefined) return undefined;
-      readOnly(e, 'a store to a cell of an array');
-      const i = index(e, (target as Fn).ops[1]);
-      return put(e, a, i, cx.value(e.ops[1])!);
-    },
+    store: (e: Fn): V | undefined => place(e, e.ops[0])?.(cx.value(e.ops[1])!),
+
+    place,
 
     /** `AddTo(At(x, i), d)` of an array `x`: the base and the index, then
      *  the cell read, `d`, and the store of the sum, as the interpreter;
@@ -824,7 +997,7 @@ export function arrayLowering(
         decline(e, '`AddTo` of a tuple cell (a tuple is not a number)');
       if (cells.color === true)
         decline(e, '`AddTo` of a color cell (a colour is not a number)');
-      const i = index(e, (target as Fn).ops[1]);
+      const i = index(e, (target as Fn).ops.at(-1)!);
       const old = cell(e, a, i);
       const sum = cx.apply(e, 'Add', [old, cx.scalar(e.ops[1])]);
       return put(e, a, i, sum);
@@ -851,7 +1024,24 @@ export function arrayLowering(
      *  a list of numbers that the code holds, a `Repeat(v, n)` or an array. */
     from: (e: Fn, after?: () => void): V => {
       readOnly(e, 'ArrayFrom (a construction)');
-      const cells = cellsOf(e, e.type.type);
+      const boxed =
+        javascript &&
+        e.nops === 2 &&
+        isString(e.ops[1]) &&
+        (e.ops[1].string === 'integer' ||
+          e.ops[1].string === 'number' ||
+          e.ops[1].string === 'boolean') &&
+        arrayCellType(e.type.type) === e.ops[1].string
+          ? e.ops[1].string
+          : undefined;
+      const cells: ArrayCells | undefined =
+        boxed === undefined
+          ? cellsOf(e, e.type.type)
+          : {
+              cell: boxed,
+              type: boxed,
+              lane: boxed === 'number' ? 'real' : boxed,
+            };
       if (cells === undefined)
         decline(
           e,
@@ -871,20 +1061,42 @@ export function arrayLowering(
         cx.isLibrary(xs) &&
         cx.canReuseValue(xs.ops[0])
       ) {
-        const v = cx.value(xs.ops[0])!;
+        // As in repeatSource() in library/collections.ts, the count can
+        // change a local read by the fill. Empty tables skip the fill.
         const n = cx.scalar(xs.ops[1]);
+        const fill = xs.ops[0];
+        const v =
+          boxed === 'boolean' &&
+          !isSymbol(fill, 'True') &&
+          !isSymbol(fill, 'False')
+            ? cx.branch(
+                xs,
+                cx.apply(xs, 'GreaterEqual', [n, b.constant(1, 'integer')]),
+                () => cx.value(fill)!,
+                () => b.constant(false, 'boolean'),
+                true
+              )!
+            : cx.value(fill)!;
         const vt = type(v);
         const record =
           cells.tuple !== undefined &&
           isRecord(vt) &&
           vt.nominal === cells.tuple.tag;
-        if (!record && (vt.shape.length > 0 || !isSubLane(vt.lane, 'real')))
+        if (
+          !record &&
+          (vt.shape.length > 0 ||
+            !isSubLane(vt.lane, boxed ? cells.lane : 'real'))
+        )
           decline(
             e,
             `\`ArrayFrom\` of a \`Repeat\` of a value of type \`${typeToString(vt)}\` for an \`array<${cells.cell}>\``
           );
         const out = b.op(
-          record ? 'arr.from.fillrec' : 'arr.from.fill',
+          record
+            ? 'arr.from.fillrec'
+            : boxed === 'boolean'
+              ? 'arr.from.fillbool'
+              : 'arr.from.fill',
           [v, n, k()],
           t
         );
@@ -892,9 +1104,11 @@ export function arrayLowering(
         after?.();
         return out;
       }
+      if (boxed === 'boolean')
+        decline(e, 'a boolean array needs a repeated boolean');
       const x = cx.value(xs)!;
       const xt = type(x);
-      if (xt.lane === 'array') {
+      if (!boxed && xt.lane === 'array') {
         const out = b.op('arr.from.copy', [x, k()], t);
         makers.push({ call: e, source: 'copy' });
         after?.();
@@ -903,11 +1117,13 @@ export function arrayLowering(
       if (
         xt.shape.length !== 1 ||
         cx.tuples.has(x) ||
-        !isSubLane(xt.lane, 'real')
+        !isSubLane(xt.lane, boxed ? cells.lane : 'real')
       )
         decline(
           e,
-          `\`ArrayFrom\` of a source of type \`${typeToString(xt, cx.tuples.get(x) ?? -1)}\`, not a list of numbers, a \`Repeat\` or an array`
+          boxed === 'integer'
+            ? '`ArrayFrom` of integer cells needs a list of integers or a repeated integer'
+            : `\`ArrayFrom\` of a source of type \`${typeToString(xt, cx.tuples.get(x) ?? -1)}\`, not a list of numbers, a \`Repeat\` or an array`
         );
       const out = b.op('arr.from.list', [x, k()], t);
       makers.push({ call: e, source: 'list' });

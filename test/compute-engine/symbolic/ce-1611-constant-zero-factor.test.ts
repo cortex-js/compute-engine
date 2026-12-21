@@ -4,8 +4,9 @@ import type { MathJsonExpression } from '../../../src/math-json/types';
 //
 // CE-1611: with `z` a constant of value 0, an operand that holds `z` as a
 // factor (`-z`, `2z`, `z·x`, `z^n`, `z/x`, `√z`) is not known to be nonzero:
-// its value is 0, an infinity or NaN. The rules `0/a -> 0`, `a/a -> 1` and
-// `a^0 -> 1` do not apply to it. A sum that holds `z` and a product that
+// its value is 0, an infinity or NaN. The rules `0/a -> 0` and `a/a -> 1` do
+// not apply to it. `a^0 -> 1` applies when the value of `a` is 0 (`0^0` is 1,
+// CE-3146), and not when it may be an infinity (`(x/z)^0` is NaN). A sum that holds `z` and a product that
 // holds a constant with a nonzero value keep the rules.
 //
 
@@ -21,15 +22,21 @@ const evaluate = (x: MathJsonExpression) => ce.box(x).evaluate().json;
 const simplify = (x: MathJsonExpression) => ce.box(x).simplify().json;
 
 describe('CE-1611: a power 0 of an operand that holds a constant zero', () => {
-  test('the power is NaN', () => {
-    expect(json(['Power', ['Negate', 'z'], 0])).toEqual('NaN');
-    expect(json(['Power', ['Multiply', 'z', 'x'], 0])).toEqual('NaN');
-    expect(json(['Power', ['Divide', 'z', 'x'], 0])).toEqual('NaN');
+  test('the power is 1 for the value 0 and NaN for an infinity (CE-3146)', () => {
+    expect(json(['Power', ['Negate', 'z'], 0])).toEqual(1);
+    expect(json(['Power', ['Sqrt', 'z'], 0])).toEqual(1);
+    expect(simplify(['Power', ['Multiply', 2, 'z'], 0])).toEqual(1);
+    expect(ce.parse('(-z)^0').json).toEqual(1);
+    // `x` may be infinite: the power is kept, and its value is the generic 1
+    const zx: MathJsonExpression = ['Power', ['Multiply', 'z', 'x'], 0];
+    expect(json(zx)).toEqual(zx);
+    expect(evaluate(zx)).toEqual(1);
+    expect(simplify(zx)).toEqual(1);
+    const zOverX: MathJsonExpression = ['Power', ['Divide', 'z', 'x'], 0];
+    expect(json(zOverX)).toEqual(zOverX);
+    expect(evaluate(zOverX)).toEqual(1);
+    // `x/z` is `~oo`
     expect(json(['Power', ['Divide', 'x', 'z'], 0])).toEqual('NaN');
-    expect(json(['Power', ['Sqrt', 'z'], 0])).toEqual('NaN');
-    expect(simplify(['Power', ['Multiply', 'z', 'x'], 0])).toEqual('NaN');
-    expect(simplify(['Power', ['Multiply', 2, 'z'], 0])).toEqual('NaN');
-    expect(ce.parse('(-z)^0').json).toEqual('NaN');
   });
 
   test('a factor whose value may be zero keeps the power', () => {
@@ -44,12 +51,12 @@ describe('CE-1611: a power 0 of an operand that holds a constant zero', () => {
   test('a base that is a list is not the number NaN', () => {
     const x: MathJsonExpression = ['Power', ['Multiply', 'z', 'L'], 0];
     expect(json(x)).toEqual(['Power', ['Multiply', 'L', 'z'], 0]);
-    expect(evaluate(x)).toEqual(['List', 'NaN', 'NaN']);
+    expect(evaluate(x)).toEqual(['List', 1, 1]);
   });
 
   test('a root of index 0 is not read through', () => {
     expect(json(['Power', ['Root', 'z', 0], 0])).not.toEqual('NaN');
-    expect(json(['Power', ['Root', 'z', 3], 0])).toEqual('NaN');
+    expect(json(['Power', ['Root', 'z', 3], 0])).toEqual(1);
   });
 });
 
@@ -161,11 +168,16 @@ describe('CE-2130: a quotient by an operand that holds the number 0', () => {
     expect(ce.parse('\\frac{0}{0x}').evaluate().json).toEqual('NaN');
   });
 
-  test('its power 0 is NaN', () => {
-    expect(json(['Power', zx, 0])).toEqual('NaN');
-    expect(json(['Power', ['Negate', zn], 0])).toEqual('NaN');
-    expect(simplify(['Power', zx, 0])).toEqual('NaN');
-    expect(evaluate(['Expand', ['Power', zx, 0]])).toEqual('NaN');
+  test('its power 0 is kept, and its value is the generic 1 (CE-3146)', () => {
+    // `x` and `n` may make the operand infinite: the power is kept
+    expect(json(['Power', zx, 0])).toEqual(['Power', zx, 0]);
+    expect(json(['Power', ['Negate', zn], 0])).toEqual([
+      'Power',
+      ['Negate', zn],
+      0,
+    ]);
+    expect(evaluate(['Power', zx, 0])).toEqual(1);
+    expect(simplify(['Power', zx, 0])).toEqual(1);
     // A base that is a list is not the number NaN
     const zL: MathJsonExpression = ['Multiply', 0, 'L'];
     expect(json(['Power', zL, 0])).toEqual(['Power', zL, 0]);
@@ -184,10 +196,20 @@ describe('CE-2130: a quotient by an operand that holds the number 0', () => {
 
   test('the kept quotient of powers of 0 is NaN for each exponent', () => {
     ce.declare('n', 'integer');
-    for (const value of [2, 0, -1]) {
+    // `0^0/0^0` is `1/1` (CE-3146)
+    for (const [value, expected] of [
+      [2, 'NaN'],
+      [0, 1],
+      [-1, 'NaN'],
+    ] as const) {
       ce.assign('n', value);
-      expect(evaluate(['Divide', zn, zn])).toEqual('NaN');
+      expect(evaluate(['Divide', zn, zn])).toEqual(expected);
     }
+    // `(-(0^{-1}))^0` is `(~oo)^0`
+    ce.assign('n', -1);
+    expect(evaluate(['Power', ['Negate', zn], 0])).toEqual('NaN');
+    expect(evaluate(['Power', zn, 0])).toEqual('NaN');
+    expect(ce.box(['Power', ['Negate', zn], 0]).N().json).toEqual('NaN');
     ce.assign('n', 2);
     expect(evaluate(['Divide', 0, zn])).toEqual('NaN');
   });

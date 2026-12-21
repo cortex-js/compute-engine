@@ -320,9 +320,28 @@ calling `let f: () random scope -> unknown = …` adds only `random` when
 all writes are confined. A declaration of `any` stays `any`, but the walk
 still records actual random draws for seeded evaluation.
 
+A literal that a call applies only while the call runs counts as the code
+around it *(CE-3208)*: an operand of a pure operator of the standard
+library at a position that can invoke it and that the operator declares
+`keeps: false` (`Count`, `CountIf`, `Any`, `All` and `IndexWhere` at their
+predicate, as in `count(xs, l => go(l))`). A call of a local function in
+that literal runs only while the code around it runs. A mention of the name
+in the parameter list of the literal, or in a literal nested in it, still
+excludes the name, and the writes of the literal itself are still counted
+in the closure-capture set. A parameter or a `let` of the name in a body
+between the literal and the local function hides the local function. An
+operand of `map` or `filter` is not such a literal: their result is a lazy
+collection that keeps it. Neither is an operand of `ForAll` or `Limit`:
+staying unevaluated, with the literal, is their usual result. A call of the
+admitted operators that stays unevaluated (its collection has no value or
+is unbounded, a verdict of the predicate is undecided, a limit is reached)
+also keeps the literal, as `Hold(go(1))` keeps a call: both are read as
+calls during the application.
+
 The test uses spelling and is conservative. A mention of the name
 inside any other nested literal excludes it, so a helper that a lambda
-calls, or that an excluded helper calls, keeps the general rule. A
+calls (other than a lambda that `count`, `any` or a similar operator
+applies), or that an excluded helper calls, keeps the general rule. A
 recursive helper is accepted:
 
 ```epsil
@@ -351,11 +370,14 @@ count([1, -2, 3])
 ```
 
 `count` infers pure. When the body also returns `visit`, stores it in a list
-or calls it from a lambda, the general rule applies and `count` must declare
-`scope`.
+or calls it from a lambda that `map` applies, the general rule applies and
+`count` must declare `scope`.
 
 `Assume` is **never** confined. Destructuring and compound
-targets are judged per target symbol; a `Field` target
+targets are judged per target symbol; each cell or field in a
+destructuring target (`(a[1], p.x) := v`) has the labels of the single
+store to it, `state` for an array cell or an object field and a write of
+the name for a list element; a `Field` target
 (`Assign(Field(p, "name"), v)` — the property rebinding sugar
 `p.name = v`) is judged on its **base symbol** *(amendment 2026-08-15:
 the property SET on a tuple-backed nominal type returns a new value
@@ -586,6 +608,21 @@ invalidation, compile-time dependency tracking — already have
 per-expression, precise channels (generation guards;
 free-symbol/`symbolDeps` tracking); an arrow bit is per-function and
 lossy.
+
+### Effects of a deferred conditional
+
+[Symbolic conditionals](../ARCHITECTURE.md#symbolic-conditionals-and-effects)
+use `hasDeferredEffect()` at evaluation time. The runtime effect set settles
+pure arms and known impurities without `scope`. When confinement matters,
+the inference walk starts at the branch with no parameters. A write to a
+variable declared by the surrounding block therefore escapes, even if the
+block is about to return.
+
+In this walk an unresolved mathematical head contributes no known effect.
+Its arguments still contribute their effects. Quoted syntax contributes
+nothing until released. Ordinary signature inference keeps its conservative
+rules for unresolved calls and quotes. Neither the signature of a function
+nor the runtime effect set of a branch changes as a result of this check.
 
 ## Host capabilities — the `ce.effects` registry
 
@@ -1208,15 +1245,26 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
     time but the operator may evaluate it *under* itself; contribution
     `(effectsOf(aᵢ) − discharge(op, i))` — held evaluation happens under
     the operator, so the operator may discharge it.
-  - **Quote/store** (`Hold`): the operator **never** evaluates the
-    content; contribution **∅** — `effectsOf(Hold(Random())) = ∅`, and
-    `isPure` holds, matching `RANDOMNESS-MODEL.md` §2's inert-content
-    ruling. The effects resurface at forcing: `Release(h)` (or any
-    evaluation of the held content) is itself an application, and
-    `effectsOf` recurses into the content *there* — for a symbol-bound
-    held value, resolving through the binding like any callback. A
-    pleasant consequence: the pending-draw walk's Hold exception becomes
-    a *derived* fact of this classification rather than a special case.
+  - **Quote/store** (`Hold`) charges construction for active escape
+    arguments only. `Hold(Random())` is pure and `Hold(Evaluate(Random()))`
+    draws once. Splicing `ReleaseHold(h)` charges the cost of obtaining
+    `h`. The spliced code contributes effects when executed. The same
+    [quotation boundaries](OPERAND-EVALUATION-MODEL.md) govern `IsSame`,
+    canonical comparison, free reads and pending draws. Ordinary release
+    of a stored quotation follows its binding at runtime. A function
+    whose future binding is unknown retains unknown effects.
+  - **Symbolic calculus** counts active requests in the formula and
+    computed names of `D`, `Integrate`, `Limit`, `Series`, `JacobianMatrix`,
+    `Solve` and `NSolve`. A solver also reads a bare first name and the
+    domains of the unknowns. Counting a quoted call as a
+    draw would conflate inspecting syntax with running it. Orders,
+    integral bounds and numerical callbacks retain their value effects.
+  - **Replacement** charges `Rule` construction for the active escapes
+    in its pattern. A stored rule pays no further construction cost.
+    `ReplaceAll` also accounts for rule providers, possible predicate
+    calls, replacements and any target code that can survive matching.
+    A computed rule whose body is unknown requires conservative effects.
+    Free reads of the replacement exclude wildcards bound by the pattern.
 
 **Discharge** is declared on the operator definition per operand
 **position** (not only function parameters):

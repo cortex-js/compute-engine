@@ -45,7 +45,7 @@ function Graph(n: integer, directed: boolean, edges: list<Edge>) {
 
 /// An undirected, unweighted graph from a list of vertex pairs.
 function simpleGraph(n: integer, pairs: list) -> Graph {
-  Graph(n, false, listFrom([Edge(u, v, 1) for (u, v) in pairs]))
+  Graph(n, false, [Edge(u, v, 1) for (u, v) in pairs])
 }
 
 /// The generator of glibc's rand(): x -> (1103515245 x + 12345) mod 2^31,
@@ -68,11 +68,11 @@ function randomEdges(
   wmax: integer,
 ) -> list<Edge> {
   let r = lcg(seed, 3 * m)
-  listFrom([
+  [
     Edge(r[3k - 2] % n + 1, r[3k - 1] % n + 1, r[3k] % wmax + 1)
     for k in 1..m
     if r[3k - 2] % n != r[3k - 1] % n
-  ])
+  ]
 }
 
 /// Out-neighbours of each vertex as (vertex, weight) pairs. An undirected
@@ -86,12 +86,10 @@ function adjacency(g: Graph) -> list {
     if not g.directed { rows[e.v] = [...rows[e.v], (e.u, e.w)] }
   }
   // listFrom refuses an array of lists; the comprehension lists its cells.
-  listFrom([rows[k] for k in 1..g.n])
+  [rows[k] for k in 1..g.n]
 }
 
-function degrees(adj: list) -> list<integer> {
-  listFrom(map(nbrs => length(nbrs), adj))
-}
+function degrees(adj: list) -> list<integer> { map(nbrs => length(nbrs), adj) }
 
 // Zachary's karate club (NetworkX karate_club_graph, vertices shifted to 1..34).
 const karatePairs = [
@@ -188,18 +186,11 @@ function heapPop(h: MinHeap) -> tuple<number, integer> {
 // Heapsort as a check of the heap: the pops come out in order.
 let hs = minHeap(10)
 for x in [5, 3, 9, 1, 7, 1 / 2, 8, 2] { heapPush(hs, x, 0) }
-// workaround (CE-3190): a comprehension or map with side effects given to a
-// function stays lazy and its `==` stays undecided, so list it first.
-check("heap order", listFrom([heapPop(hs)[1] for _ in 1..8]), [
-  1 / 2,
-  1,
-  2,
-  3,
-  5,
-  7,
-  8,
-  9,
-])
+check(
+  "heap order",
+  [heapPop(hs)[1] for _ in 1..8],
+  [1 / 2, 1, 2, 3, 5, 7, 8, 9],
+)
 
 // ---------------------------------------------------------------------------
 // Traversals: breadth-first and depth-first search
@@ -375,7 +366,7 @@ let W = Graph(40, true, randomEdges(7, 40, 120, 20))
 let wAdj = adjacency(W)
 check("W edge count", length(W.edges), 116)
 let (wDist, wPrev) = dijkstra(wAdj, 1)
-let reached = filter(wDist, d => d < oo)
+let reached = wDist[_ < oo]
 // NetworkX single_source_dijkstra_path_length(W, 1).
 check("dijkstra reached", length(reached), 39)
 check("dijkstra total", sum(reached), 1909)
@@ -388,8 +379,8 @@ check(
 let lonely = indexOf(wDist, oo)
 check("dijkstra unreachable", shortestRoute(wAdj, 1, lonely), unreachable())
 // The hop count of BFS on the same digraph: NetworkX shortest_path_length.
-let wHops = filter(bfs(wAdj, 1)[1], h => h >= 0)
-check("W bfs hops", (sum(wHops), max(wHops)), (209, 11))
+let wHops = bfs(wAdj, 1)[1][_ >= 0]
+check("W bfs hops", wHops |> (sum, max), (209, 11))
 
 // Bellman-Ford agrees with Dijkstra on nonnegative weights.
 check("bellman-ford = dijkstra", bellmanFord(W, 1), distances(wDist))
@@ -569,12 +560,12 @@ function tarjanSCC(adj: list) -> list<list<integer>> {
 let S = Graph(30, true, randomEdges(3, 30, 40, 1))
 let sccs = tarjanSCC(adjacency(S))
 check("scc count", length(sccs), 16)
-check("scc sizes", sort(map(c => length(c), sccs)), [...repeat(1, 15), 15])
-check("scc largest", first(sort(sccs, (a, b) => length(a) > length(b))), [
+check("scc sizes", sccs |> map(length) |> sort, [...repeat(1, 15), 15])
+check("scc largest", sccs |> reverse(by(length)) |> first, [
   3, 4, 5, 7, 8, 10, 11, 13, 15, 16, 17, 23, 24, 25, 29,
 ])
 // W has one vertex that cannot be reached from the rest (NetworkX: sizes 1, 39).
-check("scc W", sort(map(c => length(c), tarjanSCC(wAdj))), [1, 39])
+check("scc W", tarjanSCC(wAdj) |> map(length) |> sort, [1, 39])
 // A DAG has only singleton components.
 check("scc of a DAG", length(tarjanSCC(adjacency(D12))), 12)
 
@@ -617,8 +608,8 @@ function union(ds: DisjointSets, a: integer, b: integer) -> boolean {
 function kruskal(g: Graph) -> list<Edge> {
   let ds = disjointSets(g.n)
   let byWeight = sort(g.edges, (a, b) => a.w < b.w)
-  // workaround (CE-3190): the filter has a side effect, so list it
-  listFrom(filter(byWeight, e => union(ds, e.u, e.v)))
+  // The filter has an effect, so list it here: a returned value stays lazy
+  filter(byWeight, e => union(ds, e.u, e.v))
 }
 
 function prim(g: Graph) -> number {
@@ -661,7 +652,11 @@ check("kruskal K5", (length(kruskal(K5)), prim(K5)), (4, 4))
 // Maximum flow (Edmonds-Karp) and minimum cut
 // ---------------------------------------------------------------------------
 
-type alias FlowResult = record{value: number, sourceSide: list<integer>, cut: number}
+type alias FlowResult = record{
+  value: number,
+  sourceSide: list<integer>,
+  cut: number
+}
 
 /// Edmonds-Karp on a residual capacity matrix (a list of arrays). Parallel
 /// arcs add their capacities.
@@ -706,7 +701,7 @@ function maxFlow(g: Graph, s: integer, t: integer) -> FlowResult {
     flow += b
   }
   // After the last search, the labelled vertices are the source side.
-  let side = listFrom(filter(1..n, v => parent[v] != 0))
+  let side = filter(1..n, v => parent[v] != 0)
   let cut = sum([e.w for e in g.edges if e.u in side and not (e.v in side)])
   {value: flow, sourceSide: side, cut}
 }
@@ -733,7 +728,7 @@ check("CLRS min cut", (fc.cut, fc.sourceSide), (23, [1, 2, 3, 5]))
 let fr = maxFlow(Graph(20, true, randomEdges(21, 20, 80, 15)), 1, 20)
 // NetworkX maximum_flow_value 5; minimum_cut source side: all but 14 and 20.
 check("random max flow = min cut", (fr.value, fr.cut), (5, 5))
-check("random cut side", fr.sourceSide, filter(1..20, v => v != 14 and v != 20))
+check("random cut side", fr.sourceSide, (1..20)[_ != 14 and _ != 20])
 
 // The same CLRS network with capacities given in mixed units of volume
 // flow: the values are those of figure 24.6, in litres per second.
@@ -779,9 +774,7 @@ function twoColouring(adj: list) {
 
 /// Kuhn's augmenting-path algorithm: the size of a maximum matching between
 /// the left vertices 1..nl and the right vertices 1..nr.
-// workaround: `count` is given a function literal that calls `tryAugment`, which
-// stores into the arrays of its host, so the host needs `scope`.
-function kuhnMatching(nl: integer, nr: integer, pairs: list) any -> integer {
+function kuhnMatching(nl: integer, nr: integer, pairs: list) -> integer {
   let right = [[v for (u, v) in pairs if u == l] for l in 1..nl]
   let matchOf = arrayFrom(repeat(0, nr), "integer<0..1000000>")
   let stamp = arrayFrom(repeat(0, nr), "integer<0..1000000>")
@@ -877,7 +870,7 @@ function cutStructure(adj: list) -> CutStructure {
       bridges,
       (a, b) => a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]),
     ),
-    articulation: listFrom(filter(1..n, v => cutVertex[v] == 1)),
+    articulation: filter(1..n, v => cutVertex[v] == 1),
   }
 }
 
@@ -971,11 +964,9 @@ check("petersen chromatic number", chromaticNumber(petersenAdj), 3)
 // Mathematics: an odd cycle needs 3 colours, K5 needs 5, the lollipop
 // (which holds K4) needs 4, a bipartite grid 2.
 let C7 = simpleGraph(7, [(i, i % 7 + 1) for i in 1..7])
-// workaround (CE-3144): called from a `map` function literal, the store
-// `colour[u] = -1` is refused ("Expected `integer<-1..1000000>`, got `-1`").
 check(
   "chromatic numbers",
-  [chromaticNumber(adjacency(g)) for g in [C7, K5, lolli, grid]],
+  map(g => chromaticNumber(adjacency(g)), [C7, K5, lolli, grid]),
   [3, 5, 4, 2],
 )
 

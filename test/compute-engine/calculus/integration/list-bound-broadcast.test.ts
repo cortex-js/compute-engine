@@ -336,7 +336,7 @@ describe('Tycho 325: the pieces of the fix', () => {
     const expected = 0.577 * Math.sqrt(Math.PI / 2);
     for (const latex of [
       '\\int_{-\\infty}^{0}\\exp(-\\frac{1}{2}\\frac{Z^2}{0.577^2})\\,\\mathrm{d}Z',
-      '\\int_{-\\infty}^{0}\\exp(-\\frac{1}{2}\\frac{Z^2}{s^2})\\,\\mathrm{d}Z',
+      '\\int_{-\\infty}^{0}\\exp(-\\frac{1}{2}\\frac{Z^2}{\\operatorname{Evaluate}(s)^2})\\,\\mathrm{d}Z',
     ]) {
       const v = ce.parse(latex).evaluate();
       expect(Math.abs(v.re - expected)).toBeLessThan(1e-12);

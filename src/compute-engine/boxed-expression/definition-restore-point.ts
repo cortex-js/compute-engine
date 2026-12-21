@@ -4,6 +4,8 @@ import type {
   BoxedValueDefinition,
 } from '../types-definitions.js';
 import type { Scope as KernelScope } from '../types-kernel-evaluation.js';
+import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
+import { noteScopeDeclaration } from '../scope-declaration-count.js';
 
 // No import of `types-engine.ts` or `global-types.ts`, also not of a type:
 // `types-engine.ts` imports `binding-unit.ts`, which imports this module.
@@ -127,6 +129,9 @@ export class DefinitionRestorePoint {
     this._restores.set(binding, () => {
       restoreTables();
       const current = record.value as BoxedValueDefinition | undefined;
+      // A tagged value bound to this record read its operator half for its
+      // data level (`tagConstructorEpoch()`).
+      if (record.operator !== operator) noteTagConstructorReplaced();
       if (value !== undefined) record.value = value;
       else delete record.value;
       if (operator !== undefined) record.operator = operator;
@@ -186,6 +191,10 @@ export class DefinitionRestorePoint {
       const current = valueOf(scope.bindings.get(name));
       if (binding === undefined) scope.bindings.delete(name);
       else scope.bindings.set(name, binding);
+      // A memo keyed on the declarations of the chain of `scope`
+      // (`scopeChainDeclarationCount()`) and computed with the binding of
+      // the computation is not served.
+      noteScopeDeclaration(scope);
       const value = valueOf(binding);
       if (current !== value && current !== undefined && 'value' in current)
         HOLDERS?.uncount(ce, scope, current as BoxedValueDefinition);

@@ -10,12 +10,16 @@
  * function it calls.
  */
 
+import { recordKey } from '../../scoped-registry.js';
 import {
   argsOf,
   heldCell,
   treeCell,
   fitsHeldCell,
   elementType,
+  dictionaryLane,
+  lookupVariant,
+  numericTable,
   elementIndex,
   isRecord,
   isSubLane,
@@ -78,7 +82,41 @@ export function passChecksOn(): boolean {
   return passChecks;
 }
 
+function objectListOwner(t: IRType): string | undefined {
+  const ref = t.proven;
+  if (
+    t.lane === 'boxedList' &&
+    typeof ref === 'object' &&
+    ref.kind === 'reference' &&
+    typeof ref.def === 'object' &&
+    ref.def.kind === 'object'
+  )
+    return recordKey(ref);
+  return undefined;
+}
+
+function sumListOwner(t: IRType): string | undefined {
+  const sum = t.proven;
+  return t.lane === 'boxedList' &&
+    typeof sum === 'object' &&
+    sum.kind === 'reference' &&
+    sum._sumVariants
+    ? recordKey(sum)
+    : undefined;
+}
+
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
+  const recordListLayout = (t: IRType) => {
+    const ref = t.proven;
+    if (
+      t.lane !== 'boxedList' ||
+      typeof ref !== 'object' ||
+      ref.kind !== 'reference'
+    )
+      return undefined;
+    const key = recordKey(ref);
+    return p.arrays?.collectionRecords?.find((r) => r.nominal === key);
+  };
   const defined = new Set<V>();
   const constants = new Map<V, number>();
   const strings = new Map<V, string>();
@@ -104,6 +142,27 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const fn = (name: string): IRFunction =>
     p.functions.find((f) => f.name === name) ?? fail(`no function ${name}`);
 
+  // A nested pattern can read the same immutable field twice, once
+  // in a guard and once in the body. Identify it by the path from the
+  // original subject. A short-circuit test yields false on failure, so
+  // its true branch inherits every test on the successful path.
+  const paths = new Map<V, string>();
+  const path = (v: V) => paths.get(v) ?? String(v);
+  type Fact = { subject: string; tag: string };
+  const tests = new Map<V, Fact[]>();
+  const falseValues = new Set<V>();
+  const directTests = new Set<V>();
+  const lengths = new Map<V, string>();
+  // Before hoisting, a conjunction is an if with a false alternative.
+  // After hoisting it can be a boolean and. Only success proves both.
+  const conjunction = (out: V, a: V, b: V) => {
+    const x = tests.get(a),
+      y = tests.get(b);
+    if (x && y) tests.set(out, [...new Set([...x, ...y])]);
+    else if (x || y) tests.set(out, (x ?? y)!);
+  };
+  const active: Fact[] = [];
+  const excluded: Fact[] = [];
   const region = (r: Region, visible: Set<V>) => {
     const scope = new Set(visible);
     const define = (v: V) => {
@@ -120,11 +179,22 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'record',
           'nothing',
           'array',
+          'object',
+          'stringList',
+          'boxedList',
+          'characterList',
+          'boxedDictionary',
           'held',
+          'variant',
           'sum',
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
+      if (
+        (t.lane === 'variant') !== !!t.variant ||
+        (t.variant && (!t.variant.tags.length || t.shape.length > 1))
+      )
+        fail('invalid declared sum');
       if (t.lane === 'held' && !heldCell(t)) fail(`v${v}: invalid folded type`);
       // A sum: two or more arms of different kinds, scalar or in a flat list.
       if ((t.lane === 'sum') !== (t.arms !== undefined))
@@ -140,8 +210,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         )
           fail(`v${v}: the sum ${typeToString(t)}`);
       }
-      // A list of records has rank 1 (README, "Records"); an array is not
-      // an element of a list.
+      // Lists of records and local lists of arrays have rank 1.
       if (t.lane === 'record' && t.shape.length > 1)
         fail(`v${v}: a list of lists of records`);
       // A space is of a colour; a colour whose head is not known
@@ -152,10 +221,17 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       )
         fail(`v${v}: a space of ${typeToString(t)}`);
       if (
-        (t.lane === 'array') !== (t.array !== undefined) ||
-        (t.lane === 'array' && t.shape.length > 0)
+        (t.lane === 'object') !== !!t.object ||
+        (t.object && t.shape.length > 0)
       )
-        fail(`v${v}: an array of no cells, or a list of arrays`);
+        fail(`v${v}: an object without a layout or a list of objects`);
+      if (
+        (t.lane === 'array') !== (t.array !== undefined) ||
+        (t.lane === 'array' &&
+          t.shape.length > 0 &&
+          (t.shape.length !== 1 || t.array?.type !== 'number'))
+      )
+        fail(`v${v}: an array of no cells, or an unsupported list of arrays`);
       for (const n of t.shape as readonly FieldLength[])
         if (
           typeof n === 'number'
@@ -188,7 +264,21 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       for (const v of argsOf(i))
         if (!scope.has(v)) fail(`${i.k}: v${v} is not defined before its use`);
       // The regions first: an `if` reads the constants of its arms.
-      for (const inner of regionsOf(i)) region(inner, scope);
+      if (i.k === 'if') {
+        const facts = tests.get(i.cond) ?? [];
+        active.push(...facts);
+        region(i.then, scope);
+        active.length -= facts.length;
+        // Failure of a conjunction does not exclude its first tag.
+        const single = facts.length === 1 && directTests.has(i.cond);
+        if (single) excluded.push(facts[0]);
+        region(i.else, scope);
+        if (single) excluded.pop();
+        i.outs.forEach((out, k) => {
+          if (falseValues.has(i.else.yields[k]))
+            conjunction(out, i.cond, i.then.yields[k]);
+        });
+      } else for (const inner of regionsOf(i)) region(inner, scope);
       instr(i);
       outsOf(i).forEach(define);
     }
@@ -225,10 +315,332 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         if (!ok && !text)
           fail(`const v${i.out}: ${String(value)} is not a ${typeToString(t)}`);
         if (typeof value === 'number') constants.set(i.out, value);
+        if (value === false) falseValues.add(i.out);
         if (text) strings.set(i.out, value);
         return;
       }
       case 'op': {
+        if (
+          i.op === 'and' &&
+          i.args.length === 2 &&
+          equal(type(i.out), scalarType('boolean'))
+        )
+          conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'integers.at' && type(i.args[0]).proven !== 'integer')
+          fail('invalid integer list access');
+        if (i.op === 'integers.box' || i.op === 'integers.append') {
+          const values = type(i.args.at(-1)!);
+          if (
+            values.lane !== 'integer' ||
+            values.shape.length !== 1 ||
+            values.mayMiss ||
+            values.opaque ||
+            type(i.out).lane !== 'boxedList' ||
+            type(i.out).shape.length ||
+            type(i.out).proven !== 'integer' ||
+            (i.op === 'integers.append' &&
+              (type(i.args[0]).lane !== 'boxedList' ||
+                type(i.args[0]).proven !== 'integer'))
+          )
+            fail('invalid integer list replacement');
+          return;
+        }
+        if (i.op === 'record.missing') {
+          const t = type(i.out);
+          if (
+            i.args.length ||
+            !isRecord(t) ||
+            !t.nominal ||
+            !t.mayMiss ||
+            !t.names ||
+            !t.fields?.some((f) => f.lane === 'string') ||
+            t.fields.some(
+              (f) =>
+                f.shape.length || (f.lane !== 'string' && f.lane !== 'integer')
+            )
+          )
+            fail('invalid missing record');
+          return;
+        }
+        if (i.op === 'dict.record' || i.op === 'dict.put') {
+          const [dict, key, tag, item] = i.args;
+          const source = type(dict);
+          const ref = source.proven;
+          const owner = strings.get(tag);
+          const layout = p.arrays?.collectionRecords?.find(
+            (r) => r.nominal === owner
+          );
+          if (
+            source.lane !== 'boxedDictionary' ||
+            typeof ref !== 'object' ||
+            ref.kind !== 'reference' ||
+            recordKey(ref) !== owner ||
+            !equal(type(key), scalarType('string')) ||
+            !layout ||
+            (i.op === 'dict.record'
+              ? !equal(type(i.out), layout)
+              : !isSubType(type(item), layout) ||
+                !equal(source, type(i.out)) ||
+                ref !== type(i.out).proven)
+          )
+            fail('invalid dictionary record');
+          return;
+        }
+        if (
+          i.op === 'dict.integer' ||
+          i.op === 'dict.replace' ||
+          i.op === 'dict.delete'
+        ) {
+          const ref = type(i.args[0]).proven;
+          if (
+            (i.op !== 'dict.delete' && ref !== 'integer') ||
+            (i.op !== 'dict.integer' && type(i.out).proven !== ref)
+          )
+            fail('inconsistent dictionary value type');
+        }
+        if (i.op === 'obj.emptyList' || i.op === 'obj.emptyDictionary') {
+          const t = type(i.out);
+          const ref = t.proven;
+          const tuple =
+            typeof ref === 'object' &&
+            ref.kind === 'reference' &&
+            typeof ref.def === 'object' &&
+            ref.def.kind === 'tuple';
+          if (
+            ref !== 'integer' &&
+            !tuple &&
+            !objectListOwner(t) &&
+            !sumListOwner(t)
+          )
+            fail('invalid empty collection element type');
+        }
+        if (i.op === 'obj.present') {
+          const out = type(i.out);
+          if (
+            !out.object ||
+            out.mayMiss ||
+            !equal(type(i.args[0]), scalarType('boolean')) ||
+            type(i.args[1]).object?.key !== out.object.key
+          )
+            fail('invalid present object');
+          return;
+        }
+        if (i.op === 'obj.take') {
+          const owner = objectListOwner(type(i.out));
+          if (
+            !owner ||
+            objectListOwner(type(i.args[0])) !== owner ||
+            !equal(type(i.args[1]), scalarType('integer'))
+          )
+            fail('invalid object list slice');
+          return;
+        }
+        if (i.op === 'obj.singleton') {
+          const owner = objectListOwner(type(i.out));
+          const item = type(i.args[0]);
+          if (!owner || item.object?.key !== owner || item.mayMiss)
+            fail('invalid singleton object list');
+          return;
+        }
+        if (i.op === 'obj.append') {
+          const owner = objectListOwner(type(i.args[0]));
+          const item = type(i.args[1]);
+          if (
+            !owner ||
+            item.object?.key !== owner ||
+            item.mayMiss ||
+            objectListOwner(type(i.out)) !== owner
+          )
+            fail('invalid object list append');
+          return;
+        }
+        if (i.op === 'records.element') {
+          const layout = recordListLayout(type(i.args[0]));
+          if (
+            !layout ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            layout.nominal !== strings.get(i.args[2]) ||
+            !equal(type(i.out), layout)
+          )
+            fail('invalid record list element');
+          return;
+        }
+        if (i.op === 'records.append') {
+          const source = type(i.args[0]);
+          const layout = recordListLayout(source);
+          if (
+            !layout ||
+            layout.nominal !== strings.get(i.args[2]) ||
+            !isSubType(type(i.args[1]), layout) ||
+            !equal(source, type(i.out)) ||
+            recordListLayout(type(i.out)) !== layout
+          )
+            fail('invalid record list append');
+          return;
+        }
+        if (i.op === 'variants.element') {
+          const owner = strings.get(i.args[2]);
+          const item = type(i.out);
+          if (
+            !owner ||
+            sumListOwner(type(i.args[0])) !== owner ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            item.variant?.owner !== owner ||
+            item.variant.args.length ||
+            item.shape.length ||
+            item.mayMiss
+          )
+            fail('invalid sum list element');
+          return;
+        }
+        if (i.op === 'variants.append') {
+          const source = type(i.args[0]);
+          const item = type(i.args[1]);
+          const owner = strings.get(i.args[2]);
+          if (
+            owner === undefined ||
+            sumListOwner(source) !== owner ||
+            sumListOwner(type(i.out)) !== owner ||
+            item.variant?.owner !== owner ||
+            item.shape.length ||
+            item.mayMiss ||
+            !p.arrays?.variantLists?.some((s) => s.owner === owner) ||
+            !equal(source, type(i.out))
+          )
+            fail('invalid sum list append');
+          return;
+        }
+        if (i.op === 'obj.child' || i.op === 'obj.store.child') {
+          const [parent, field, arg] = i.args;
+          const name = strings.get(field);
+          const child =
+            name === undefined
+              ? undefined
+              : type(parent).object?.children?.get(name);
+          const out = type(i.out);
+          if (
+            !child ||
+            out.object?.key !== recordKey(child) ||
+            out.mayMiss ||
+            (i.op === 'obj.child'
+              ? strings.get(arg) !== recordKey(child)
+              : type(arg).mayMiss || !equal(type(arg), out))
+          )
+            fail('invalid nested object field');
+          return;
+        }
+        if (i.op === 'obj.at') {
+          const list = type(i.args[0]);
+          const element = list.proven;
+          const out = type(i.out);
+          if (
+            list.lane !== 'boxedList' ||
+            typeof element !== 'object' ||
+            element.kind !== 'reference' ||
+            !equal(type(i.args[1]), scalarType('integer')) ||
+            strings.get(i.args[2]) !== recordKey(element) ||
+            out.object?.key !== recordKey(element) ||
+            !out.mayMiss
+          )
+            fail('invalid object list access');
+          return;
+        }
+        if (i.op === 'obj.ref') {
+          const ref = p.arrays?.objectRefs?.[constant(i.args[0]) ?? -1];
+          if (!ref || ref.layout !== type(i.out).object)
+            fail('invalid object reference');
+          return;
+        }
+        if (i.op === 'obj.new') {
+          const payload = type(i.args[0]);
+          const layout = type(i.out).object;
+          const call = p.arrays?.objects?.[constant(i.args[1]) ?? -1];
+          if (
+            !layout ||
+            call?.layout !== layout ||
+            !isRecord(payload) ||
+            payload.names ||
+            payload.fields?.length !== layout.fields.length ||
+            layout.fields.some((f, k) => {
+              const value = payload.fields![k];
+              if (!isSubType(value, f)) return true;
+              const child = layout.children?.get(layout.names[k]);
+              return child
+                ? value.mayMiss || value.object?.key !== recordKey(child)
+                : !!value.object;
+            })
+          )
+            fail('invalid object constructor');
+          return;
+        }
+        if (
+          i.op === 'obj.store.boxedList' ||
+          i.op === 'obj.store.stringList' ||
+          i.op === 'obj.stringList' ||
+          i.op === 'obj.boxedList' ||
+          i.op === 'obj.characterList' ||
+          i.op === 'obj.boxedDictionary' ||
+          i.op === 'obj.list' ||
+          i.op === 'obj.store.list' ||
+          i.op === 'obj.array' ||
+          i.op === 'obj.integer' ||
+          i.op === 'obj.real' ||
+          i.op === 'obj.store.boxedDictionary' ||
+          i.op === 'obj.store.array' ||
+          i.op === 'obj.store.real' ||
+          i.op === 'obj.store'
+        ) {
+          const layout = type(i.args[0]).object;
+          const key = strings.get(i.args[1]);
+          const field =
+            layout && key !== undefined
+              ? layout.fields[layout.names.indexOf(key)]
+              : undefined;
+          const store = i.op.startsWith('obj.store');
+          const lane =
+            i.op === 'obj.store' ? 'integer' : i.op.split('.').at(-1);
+          if (
+            !field ||
+            (lane === 'list'
+              ? field.lane !== 'real' || !field.shape.length
+              : field.lane !== lane || field.shape.length > 0) ||
+            (lane === 'boxedDictionary' &&
+              (field.proven !== type(i.out).proven ||
+                (store && field.proven !== type(i.args[2]).proven))) ||
+            (lane === 'boxedList' && field.proven !== type(i.out).proven) ||
+            (lane === 'boxedList' &&
+              store &&
+              (type(i.args[2]).proven !== field.proven ||
+                (field.proven !== 'integer' &&
+                  objectListOwner(field) === undefined &&
+                  sumListOwner(field) === undefined &&
+                  !recordListLayout(field)))) ||
+            !equal(field, type(i.out)) ||
+            (store && !isSubType(type(i.args[2]), field))
+          )
+            fail('invalid object field access');
+          return;
+        }
+        if (i.op === 'lookup.variant') {
+          const out = type(i.out);
+          const expected = lookupVariant(type(i.args[0]), out);
+          if (
+            i.args.length !== 2 ||
+            !equal(type(i.args[1]), scalarType('string')) ||
+            !expected ||
+            !equal(expected, out)
+          )
+            fail('invalid dictionary lookup of a variant');
+          return;
+        }
+        if (i.op === 'lookup.nested') {
+          if (!numericTable(type(i.args[0])))
+            fail('invalid nested numeric dictionary lookup');
+        } else if (i.op.startsWith('lookup.')) {
+          const lane = dictionaryLane(type(i.args[0]));
+          if (!lane || !isSubLane(lane, type(i.out).lane))
+            fail('dictionary fields do not fit the lookup result');
+        }
         // The field at a constant index of a record: the type of that
         // field. A field whose first-axis length is carried is read with
         // the length that a `field.len` of the same record and index gave
@@ -312,6 +724,84 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           });
           return;
         }
+        if (i.op === 'variant.common' || i.op === 'variant.commonLength') {
+          const [v, k] = i.args;
+          const proof = i.common;
+          const t = type(v);
+          if (
+            !proof ||
+            i.args.length !== 2 ||
+            strings.get(k) !== proof.key ||
+            !t.variant ||
+            t.mayMiss ||
+            t.shape.length ||
+            !isSubType(t, proof.receiver)
+          )
+            return fail('a field needs a common key on every possible variant');
+          const field = path(v) + JSON.stringify([proof.key]);
+          const out = type(i.out);
+          if (i.op === 'variant.commonLength') {
+            if (!proof.list || !equal(out, scalarType('integer')))
+              fail('a common length needs a list field');
+            lengths.set(i.out, field);
+          } else {
+            const n = out.shape[0];
+            if (
+              out.shape.length !== Number(proof.list) ||
+              (n !== undefined &&
+                (typeof n === 'number' || lengths.get(n.v) !== field)) ||
+              !equal({ ...out, shape: [] }, proof.cell)
+            )
+              fail('a common field needs its declared type and length');
+            if (out.variant) paths.set(i.out, field);
+          }
+          return;
+        }
+        if (i.op.startsWith('variant.') && i.op !== 'variant.absent') {
+          const [v, tagValue, key] = i.args;
+          const t = type(v);
+          const tag = strings.get(tagValue);
+          const subject = path(v);
+          if (!t.variant || t.shape.length || t.mayMiss || tag === undefined)
+            return fail(
+              'a variant operation needs one present subject and a tag'
+            );
+          if (i.args.length === 2) {
+            tests.set(i.out, [{ subject, tag }]);
+            directTests.add(i.out);
+          } else {
+            const proves = (f: Fact) => f.subject === subject && f.tag === tag;
+            if (
+              !active.some(proves) &&
+              t.variant.tags.some(
+                (other) =>
+                  other !== tag &&
+                  !excluded.some(
+                    (f) => f.subject === subject && f.tag === other
+                  )
+              )
+            )
+              fail('a variant field read outside its constructor branch');
+            if (i.args.length !== 3 || !strings.has(key))
+              fail('a variant field needs a constant key');
+            const field = subject + JSON.stringify([tag, strings.get(key)]);
+            const out = type(i.out);
+            if (i.op === 'variant.size' || i.op === 'variant.length') {
+              if (!equal(out, scalarType('integer')))
+                fail('invalid variant field length');
+              lengths.set(i.out, field);
+            } else {
+              const n = out.shape[0];
+              if (
+                n !== undefined &&
+                (typeof n === 'number' || lengths.get(n.v) !== field)
+              )
+                fail('a variant field needs its own length');
+              if (out.variant) paths.set(i.out, field);
+            }
+            return;
+          }
+        }
         if (i.op === 'tree.fold') {
           const cell = treeCell(type(i.out));
           const [v] = i.args;
@@ -355,17 +845,29 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // of a sum, or of a value of one arm (a pass can replace the sum
         // with the value of the arm taken); `sum.rest` gives a sum of
         // arms of its operand.
+        if (i.op === 'sum.rest' && type(i.args[0]).variant) {
+          const out = type(i.out);
+          if (
+            out.mayMiss ||
+            !isSubType(type(i.args[0]), { ...out, mayMiss: true })
+          )
+            fail('wrong type after discharging an absent variant');
+          return;
+        }
         if (i.op === 'sum.present') {
           const out = type(i.out);
           if (
             i.args.length !== 2 ||
-            (out.lane !== 'sum' && out.lane !== 'held') ||
+            (!out.variant &&
+              out.lane !== 'sum' &&
+              out.lane !== 'held' &&
+              !isRecord(out)) ||
             out.mayMiss ||
             out.shape.length !== 0 ||
             !equal(type(i.args[0]), scalarType('boolean')) ||
             !isSubType(type(i.args[1]), { ...out, mayMiss: true }, constant)
           )
-            fail('sum.present: expected a boolean and a scalar sum');
+            fail('sum.present: expected a boolean and a scalar value');
           return;
         }
         if (i.op.startsWith('sum.')) {
@@ -463,7 +965,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // A colour that can be of several spaces (`IRType.mixed`) is of
         // the type of its space.
         const { mixed: _, ...out } = type(i.out);
-        if (i.op === 'atu' && r.lane === 'held') {
+        if (i.op === 'atu' && (r.variant || r.lane === 'held')) {
           const n = type(i.args[0]).shape[0];
           const length = typeof n === 'number' ? n : constant(n.v);
           if (
@@ -496,6 +998,19 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       }
       case 'list': {
         const t = type(i.out);
+        if (t.variant && !t.shape.length) {
+          const layout = t.variant.layout;
+          if (
+            !layout ||
+            t.variant.tags.length !== 1 ||
+            layout.keys.length !== i.args.length ||
+            layout.operands.length !== i.args.length
+          )
+            fail('invalid variant construction');
+          return i.args.forEach((v, k) =>
+            sub(v, layout!.operands[k], 'variant field')
+          );
+        }
         // A record: one value per field, of the field's type.
         if (isRecord(t)) {
           if (t.fields?.length !== i.args.length)
@@ -525,7 +1040,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               fail('unproven element of a recursive list');
           });
         }
-        if (t.shape[0] !== i.args.length)
+        if (!same(t.shape.slice(0, 1), [i.args.length]))
           fail(`list v${i.out}: length ${JSON.stringify(t.shape[0])}`);
         return i.args.forEach((a) => sub(a, element, 'list'));
       }

@@ -163,10 +163,21 @@ describe('binderSitesOf from the Epsil entry', () => {
     return result;
   }
 
-  /** The value of the program `source`, on an engine of its own. */
-  function valueOf(source: string): string {
-    return executeEpsil(new ComputeEngine(), source).value.toString();
+  /** Evaluate the symbolic result separately so an outer binding is
+   * observable even when the limit leaves its name in the formula. */
+  function evaluatedValueOf(source: string): string {
+    return executeEpsil(new ComputeEngine(), source).value.evaluate().toString();
   }
+
+  test('a delayed limit displays the formula, variable and point before binding', () => {
+    const source =
+      'let g = (t, p) => if u > 0 { limit(evaluate(p)*x, x, t) } else { 0 }; g(2, 3)';
+    const engine = new ComputeEngine();
+    const { value } = executeEpsil(engine, source);
+    expect(value.toString()).toBe('If(0 < u, {Limit(Evaluate(3) * x, x, 2)}, {0})');
+    engine.assign('u', 1);
+    expect(value.evaluate().json).toBe(6);
+  });
 
   // With the declarations of the program, a `let` with a literal initializer
   // and a `const` at the top level give the variable that the engine
@@ -232,7 +243,7 @@ describe('binderSitesOf from the Epsil entry', () => {
     ],
   ])('in %j the limit binds %s', (source, name, value) => {
     expect(limitSitesOf(source)).toEqual([{ name, operands: [0] }]);
-    expect(valueOf(source)).toBe(value);
+    expect(evaluatedValueOf(source)).toBe(value);
   });
 
   test.each([
@@ -266,7 +277,7 @@ describe('binderSitesOf from the Epsil entry', () => {
     ['const h = 5\nfunction g() { limit(sin(h)/h, 0) }\ng()', '1/5 * sin(5)'],
   ])('in %j the limit binds no name', (source, value) => {
     expect(limitSitesOf(source)).toEqual([]);
-    expect(valueOf(source)).toBe(value);
+    expect(evaluatedValueOf(source)).toBe(value);
   });
 
   test('a rename of a local list renames its read in a limit', () => {
@@ -302,7 +313,7 @@ describe('binderSitesOf from the Epsil entry', () => {
       .map((group) => group.occurrences.map((occurrence) => occurrence.start));
     expect(starts).toEqual([at]);
     expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
-    expect(valueOf(source)).toBe('3');
+    expect(evaluatedValueOf(source)).toBe('3');
   });
 
   test('a rename of a `let` does not change the variable of a limit', () => {
@@ -363,14 +374,14 @@ describe('binderSitesOf from the Epsil entry', () => {
     // These values show that each choice depends on more than the
     // declaration: `a` is a list at the call, and `L` is a variable when
     // the body is boxed.
-    expect(valueOf('let a = 5\na = [1, 2]\nlimit(total(a) + h, 1)')).toBe(
+    expect(evaluatedValueOf('let a = 5\na = [1, 2]\nlimit(total(a) + h, 1)')).toBe(
       'h + total(1)'
     );
     expect(
-      valueOf('function f() {\n let L = [1, 2]\n limit(total(L), 1) }\nf()')
+      evaluatedValueOf('function f() {\n let L = [1, 2]\n limit(total(L), 1) }\nf()')
     ).toBe('total([1,2])');
     expect(
-      valueOf(
+      evaluatedValueOf(
         'let L: any = [1, 2]\nlet r = g()\nfunction g() { limit(total(L) + h, 1) }\nr'
       )
     ).toBe('h + total(1)');
@@ -381,13 +392,13 @@ describe('binderSitesOf from the Epsil entry', () => {
     const source =
       'const h = 5\nlet r = g()\nfunction g() { limit(sin(h)/h, 0) }\nr';
     expect(limitSitesOf(source)).toEqual([]);
-    expect(valueOf(source)).toBe('1/5 * sin(5)');
+    expect(evaluatedValueOf(source)).toBe('1/5 * sin(5)');
     // A nested `function f` in the body of `g` names the top-level `f`, as
     // the runner reads it: the runner prepares `f`, and the engine binds `a`.
     const nested =
       'const a = 5\nlet r = g()\nfunction g() { function f() { 1 }\n 2 }\nfunction f() { h + limit(sin(a)/a, 0) }\nf()';
     expect(limitSitesOf(nested)).toEqual([]);
-    expect(valueOf(nested)).toBe('h + 1/5 * sin(5)');
+    expect(evaluatedValueOf(nested)).toBe('h + 1/5 * sin(5)');
   });
 
   /** The sites of the last call of `source`, with the bindings of the

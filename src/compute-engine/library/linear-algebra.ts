@@ -111,6 +111,15 @@ import {
   singularValues,
   spectralNorm,
 } from '../numerics/linear-algebra.js';
+import {
+  choleskyDecomposition,
+  luDecomposition,
+  MAX_SINGULAR_VALUE_RANGE_EXPONENT,
+  nullSpaceBasis,
+  qrDecomposition,
+  rref,
+  squareSingularValueDecomposition,
+} from '../numerics/matrix-decompositions.js';
 import { matrixExponential } from '../numerics/matrix-exponential.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -118,8 +127,17 @@ import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { smallCount } from '../boxed-expression/collection-count.js';
 import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
+import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
 import { angularChainFactor } from '../symbolic/angular-unit.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import { cellProduct, holdsFewRadicals } from '../tensor/tensor-fields.js';
+import {
+  type RealRadical,
+  hasInexactRootProduct,
+  hasZeroDeterminant,
+  radicalDeterminant,
+  rationalDeterminant,
+} from '../numerics/radical-determinant.js';
 
 /**
  * A determinant computed with a float entry holds exact and float constants
@@ -818,21 +836,6 @@ function scaledMachineMatrix(
   }
   return { re, im, exponent, wideRange };
 }
-
-/**
- * The largest decimal exponent of the ratio of the largest to the smallest
- * nonzero entry magnitude of a matrix whose singular values are computed in
- * machine precision. The kernel (`singularValueDecomposition()`) scales the
- * matrix so that its largest entry is about 1, and does not form the Gram
- * matrix, so an entry of `10^-290` stays a normal float64 number (the
- * smallest one is about `2.2e-308`), with a margin for the products of the
- * rotations. A smaller entry becomes subnormal or 0 in the scaled matrix,
- * and the singular values that depend on it lose their precision or come
- * back as 0: the singular values of `[[1e200, 0], [0, 1e-200]]` were
- * `[1e200, 0]`. `SingularValues` and `SVD` decline a matrix with a wider
- * range, and the application stays unevaluated.
- */
-const MAX_SINGULAR_VALUE_RANGE_EXPONENT = 290;
 
 /**
  * The machine number `x` times `10^exponent`, as a number literal: a big
@@ -2707,6 +2710,159 @@ function matrixOperandShape(
   return { dims, tier };
 }
 
+/** The type of a list of lists of numbers: a matrix, or a ragged list. */
+const LIST_OF_NUMBER_LISTS: Type = {
+  kind: 'list',
+  elements: { kind: 'list', elements: 'number' },
+};
+
+/**
+ * The dimensions of an operand of a matrix product, and its cell tier when
+ * the cells are in one, or `undefined` when the operand is not provably a
+ * vector or a matrix of numbers.
+ *
+ * This reads the operand as `matrixOperandShape()` does, and also admits two
+ * operands that `matrixOperandShape()` refuses: cells of type `number`,
+ * which are in no tier (`tier` is then `undefined`), and a
+ * `list<list<number>>`, whose rows can have different lengths, so that
+ * `staticCollectionDims()` gives it no rank. Such an operand is read as a
+ * matrix of unknown extents: the product of a ragged list is an
+ * `incompatible-type` error, and the type of the product is the type of
+ * every value that the product has.
+ *
+ * The operand must be a list of numbers or a list of lists of numbers. A
+ * list of points (`list<tuple<integer, integer>>`) also has a rank and
+ * number cells, but `Dot` broadcasts over it, and its product with a vector
+ * or a matrix is not computed.
+ */
+function matrixProductOperand(
+  t: Type
+): { dims: number[]; tier?: MatrixCellTier } | undefined {
+  if (isSubtype(t, 'never')) return undefined;
+  if (!isSubtype(t, 'vector') && !isSubtype(t, LIST_OF_NUMBER_LISTS))
+    return undefined;
+  const dims =
+    staticCollectionDims(t) ??
+    (isSubtype(t, LIST_OF_NUMBER_LISTS) ? [-1, -1] : null);
+  if (dims === null || dims.length === 0) return undefined;
+  const cell = broadcastCellType(t);
+  if (isSubtype(cell, 'never') || !isSubtype(cell, 'number')) return undefined;
+  return { dims, tier: MATRIX_CELL_TIERS.find((t) => isSubtype(cell, t)) };
+}
+
+/**
+ * The type of the matrix product of two operands, from their static shapes,
+ * or `undefined` when an operand is not provably a vector or a matrix of
+ * numbers (`matrixProductOperand()`), or the inner extents are known and not
+ * equal.
+ *
+ * An m×n matrix times an n×p matrix is m×p, times a vector of n cells is a
+ * vector of m cells, and a vector of m cells times an m×n matrix is a vector
+ * of n cells (`matrixProductDims()`). The cells are sums of products of
+ * cells (`matrixResultCellType()`, `'ring'`), or `number` when the cells of
+ * an operand are in no tier. Two vectors of the same extent give a scalar of
+ * that cell type.
+ */
+function matrixProductType(
+  a: OperandDescriptor | undefined,
+  b: OperandDescriptor | undefined
+): Type | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  const A = matrixProductOperand(a.type);
+  const B = matrixProductOperand(b.type);
+  if (A === undefined || B === undefined) return undefined;
+  const cell =
+    A.tier === undefined || B.tier === undefined
+      ? 'number'
+      : matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring');
+  if (A.dims.length === 1 && B.dims.length === 1)
+    return commonExtent(A.dims[0], B.dims[0]) === undefined ? undefined : cell;
+  const dims = matrixProductDims(A.dims, B.dims);
+  return dims === undefined ? undefined : tensorType(cell, dims);
+}
+
+/**
+ * The type of a product of operands of unknown rank: the values that
+ * `Dot`, `MatrixMultiply` and `LinearSolve` give for numeric operands. It is
+ * the declared result of `MatrixMultiply`.
+ */
+const DOT_OF_UNKNOWN_RANK_TYPE: Type = parseType('matrix | vector | number');
+
+/** The type of a parameter of `Dot`. */
+const DOT_OPERAND_TYPE: Type = parseType(
+  'matrix | vector | tuple | list<tuple>'
+);
+
+/**
+ * Is `t` the type of an operand of `Dot` whose rank is not known: a type
+ * that can hold a vector or a matrix of numbers, and that is not a number
+ * and not a vector or a matrix that `matrixProductOperand()` reads?
+ *
+ * - The validation narrows an untyped symbol to the type of the parameter
+ *   that it fills, so the handler sees an untyped `S` of `Dot(S, n)` with
+ *   the parameter type of `Dot`, or with a wider type.
+ * - Otherwise each arm must be a number, `unknown`, `any`, or a list of such
+ *   values at any depth (`mayHoldNumericCells()`): an untyped parameter,
+ *   one declared `list`, the product of operands of unknown rank
+ *   (`list<list<number>> | list<number> | number` once a `let` widens it),
+ *   `broadcastable<number>`, or `list<list<any> | number>` (the difference
+ *   of a matrix and a matrix of products of untyped values).
+ *
+ * The product of such an operand is checked when the program runs. `value`
+ * is not of unknown rank: the parameters of `Dot` refuse it.
+ */
+function isUnknownRankType(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (isSubtype(DOT_OPERAND_TYPE, r)) return true;
+  if (r !== 'unknown' && r !== 'any' && isSubtype(r, 'number')) return false;
+  return mayHoldNumericCells(r) && matrixProductOperand(r) === undefined;
+}
+
+/**
+ * Can a value of type `t` be a number, or a list of any depth whose cells
+ * are numbers? `unknown` and `any` can. Each arm of a union must. A tensor
+ * of unknown rank (`dimensions` `null`) is not read.
+ *
+ * The walk stops with `false` below `MAX_NUMERIC_CELLS_DEPTH` levels: a
+ * recursive alias (`type alias tree = integer | list<tree>`) is unfolded
+ * again at each level, and would not end otherwise.
+ */
+function mayHoldNumericCells(t: Type, depth = 0): boolean {
+  if (depth > MAX_NUMERIC_CELLS_DEPTH) return false;
+  const r = resolveTypeAlias(t);
+  if (r === 'unknown' || r === 'any' || r === 'list') return true;
+  if (isSubtype(r, 'never')) return false;
+  if (isSubtype(r, 'number')) return true;
+  if (typeof r === 'string') return false;
+  if (r.kind === 'union')
+    return r.types.every((u) => mayHoldNumericCells(u, depth + 1));
+  if (r.kind === 'broadcastable')
+    return mayHoldNumericCells(r.elements, depth + 1);
+  return (
+    r.kind === 'list' &&
+    r.dimensions !== null &&
+    mayHoldNumericCells(r.elements, depth + 1)
+  );
+}
+
+/** The depth at which `mayHoldNumericCells()` stops. */
+const MAX_NUMERIC_CELLS_DEPTH = 16;
+
+/**
+ * Is `d` an operand that a tier of the type handler of `Dot` reads as
+ * numeric: a vector or a matrix of numbers, a numeric tuple, or a rank-free
+ * list of numbers? A tuple of numbers and lists of numbers (`(1, [3, 4])`)
+ * and a list of points are not: their product with a vector or a matrix
+ * stays an unevaluated `Dot`, so they keep the wide `value` (tier 6).
+ */
+function isNumericDotOperand(d: OperandDescriptor): boolean {
+  return (
+    matrixProductOperand(d.type) !== undefined ||
+    isNumericTupleOperand(d) ||
+    isRankFreeNumericListOperand(d)
+  );
+}
+
 /**
  * Is the operand a matrix literal whose cells are all exact rational number
  * literals (`[[1, 2], [3, 1/2]]`)? A float cell (`2.0`), a radical, a
@@ -3673,7 +3829,10 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: (ops, { engine: ce }) => {
+      evaluate: (
+        ops,
+        { engine: ce, numericApproximation, precision, expression }
+      ) => {
         // An absent cell of a matrix of numbers is `NaN` (`absentCellsAsNaN`):
         // the determinant of `[[2, Missing], [3, 4]]` is `NaN`, and its trace,
         // which reads the diagonal only, is 6.
@@ -3696,6 +3855,21 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           if (shape.length === 2 && shape[0] !== shape[1])
             return ce.error('expected-square-matrix', op1.toString());
 
+          // Under `N()`, the determinant of `MatrixPower(A, k)` with rounded
+          // cells is `det(A)ᵏ` (`matrixPowerDeterminant()`). It runs only
+          // when the power has a value, so that it never gives a value where
+          // the power has none (a singular `A` and a negative `k`).
+          if (numericApproximation && hasInexactLiteral(op1)) {
+            const power = matrixPowerDeterminant(
+              ce,
+              isFunction(expression) && expression.nops === 1
+                ? expression.op1
+                : undefined,
+              precision ?? ce.precision
+            );
+            if (power !== undefined) return power;
+          }
+
           // Symbolic Vandermonde matrices: return the closed-form difference
           // product ∏_{i<j}(nodeⱼ − nodeᵢ) directly. The general symbolic
           // determinant is an expanded sum (cofactor expansion, up to 6×6) or,
@@ -3708,12 +3882,95 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             if (vdm !== undefined) return vdm;
           }
 
+          // A matrix of exact real numbers with a square root. Under `N()`
+          // the operand has been rounded, so its exact cells are those of the
+          // exact value of the operand when that is cheap to get (a literal
+          // matrix, `Matrix(…)`, `Transpose(…)`, a symbol) and has no side
+          // effect.
+          let exactMatrix: Expression | undefined = op1;
+          if (numericApproximation) {
+            const source =
+              isFunction(expression) && expression.nops === 1
+                ? expression.op1
+                : undefined;
+            exactMatrix =
+              source !== undefined &&
+              (isSymbol(source) ||
+                (isFunction(source) &&
+                  ['List', 'Matrix', 'Transpose'].includes(source.operator))) &&
+              isTransitivelyPure(source)
+                ? source.evaluate()
+                : undefined;
+          }
+          const n = shape[0];
+          const radicals = radicalCells(ce, exactMatrix, n);
+          const digits =
+            (numericApproximation ? precision : undefined) ?? ce.precision;
+          // Under `N()`, the elimination of the rounded cells of a matrix of
+          // fractions gives a small number for a determinant of 0
+          // (`[[1/3, 2/7], [2/3, 4/7]]` gave −6.19·10⁻²²) and wrong last
+          // digits for an ill-conditioned matrix (the 4×4 Hilbert matrix).
+          // The exact determinant of the cells is rounded instead.
+          if (numericApproximation && radicals === undefined) {
+            const rationals = rationalCells(ce, exactMatrix, n);
+            if (rationals !== undefined) {
+              const [num, den] = rationalDeterminant(rationals, n);
+              return num === 0n ? ce.Zero : ce.number([num, den]).N();
+            }
+          }
+          // A determinant of 0 by the structure of the matrix. The exact
+          // elimination does not always collect its terms to 0: for an 8×8
+          // matrix of roots with a row that is √2 times another one, it gave a
+          // sum of 1710 terms after about 3 s.
+          if (radicals !== undefined && hasZeroDeterminant(radicals.cells, n))
+            return ce.Zero;
+          // When a term of the determinant is a product of two roots with no
+          // exact value, the elimination of `determinant()` rounds it at the
+          // working precision, the terms can cancel every digit, and the
+          // exact sums of the cofactor expansion grow: the 8×8 matrix of
+          // `√1009 … √1072` took about 25 s, for a determinant of about
+          // −5.37·10⁻¹¹⁹ that it gave as −4.3·10⁻¹².  With few radicands the
+          // exact elimination stays small, and can still give an exact value
+          // (`[[√1009, √2, 0], [0, √1009, 0], [0, 0, √1013]]` is `1009√1013`):
+          // it runs first, and the float term test below catches a rounding.
+          if (
+            radicals !== undefined &&
+            radicals.radicands > MAX_EXACT_FIRST_RADICANDS &&
+            hasInexactRootProduct(radicals.cells, n)
+          )
+            return radicalDeterminantValue(ce, radicals.cells, n, digits);
+
+          // Under `N()`, the elimination of the rounded cells loses the digits
+          // that the terms cancel, also when each product of roots is exact.
+          // A value that the error bound cannot show (a determinant of 0, or
+          // one on a tie of the last digit) is that of the exact elimination
+          // when it is exact and fast: with at most two radicands.
+          if (numericApproximation && radicals !== undefined) {
+            const value = radicalDeterminantValue(
+              ce,
+              radicals.cells,
+              n,
+              digits
+            );
+            if (value !== undefined || radicals.many) return value;
+            const exactTensor = packTensor(ce, exactMatrix!);
+            const exactDet = exactTensor?.determinant();
+            if (exactDet === undefined) return undefined;
+            if (exactTensor!.field.isZero(exactDet)) return ce.Zero;
+            const exact = exactTensor!.field.expression(exactDet);
+            return hasInexactLiteral(exact) ? undefined : exact.N();
+          }
+
           const det = op1Tensor.determinant();
           // `determinant()` returns a raw field value (e.g. a JS number for a
           // numeric matrix); box it so the operator yields a usable expression.
-          return det === undefined
-            ? undefined
-            : foldInexactTerms(op1Tensor.field.expression(det));
+          if (det === undefined) return undefined;
+          const result = foldInexactTerms(op1Tensor.field.expression(det));
+          // A product of three or more roots can have no exact value too
+          // (`√101·√103·√107`): the exact elimination then has a float term.
+          if (radicals?.many && hasInexactLiteral(result))
+            return radicalDeterminantValue(ce, radicals.cells, n, digits);
+          return result;
         }
 
         return undefined;
@@ -3756,7 +4013,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The square matrix; a matrix that is not square gives an error, and a singular matrix leaves the call unevaluated.',
+            'The square matrix; a matrix that is not square gives an error, and so does a singular matrix of real numbers. A singular matrix with a cell that is not a real number, or is an exact number that is not rational (a radical), leaves the call unevaluated.',
           sample: '[[1, 2], [3, 4]]',
         },
       ],
@@ -3771,7 +4028,10 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // this handler, `m^-1` (canonical form `Inverse(m)`) and `m^-2`
       // (canonical form `MatrixPower(m, -2)`) have the same element type.
       type: ([m], context) => squareMatrixPowerType(m, 'integer', context),
-      evaluate: ([matrix], { engine: ce, numericApproximation }) => {
+      evaluate: (
+        [matrix],
+        { engine: ce, numericApproximation, expression }
+      ) => {
         // An absent cell of a matrix of numbers is `NaN` (`absentCellsAsNaN`).
         const op1 = absentCellsAsNaN(ce, matrix);
 
@@ -3804,7 +4064,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             : tensorToRationalMatrix(op1, n, n);
           if (rationalMatrix) {
             const inverse = exactRationalInverse(rationalMatrix);
-            if (inverse === undefined) return undefined; // singular
+            if (inverse === undefined)
+              return ce.error('singular-matrix', op1.toString());
             // Build via `ce.expr(['List', …])` (not the raw tensor
             // `.expression`) so the result collapses to a `matrix<…>` type that
             // `Dot`/`MatrixMultiply` accept.
@@ -3824,7 +4085,13 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // `.expression` is typed `list<list<…>>`, which `Dot`/`MatrixMultiply`
           // reject).
           const inv = op1Tensor.inverse();
-          if (inv === undefined) return undefined;
+          if (inv === undefined)
+            return singularMatrixError(
+              ce,
+              op1,
+              expression,
+              numericApproximation
+            );
           const invExpr = inv.expression;
           return isFunction(invExpr)
             ? ce.function('List', invExpr.ops)
@@ -3929,11 +4196,14 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         'Return the solution x of the linear system A·x = b, of the shape of b.',
       keywords: ['linear system', 'solve'],
       complexity: 8300,
-      signature: '(matrix, matrix|vector) -> value',
+      // The solution has the shape of b. With operands of unknown rank (an
+      // untyped parameter), the `type` handler declines and the result is
+      // this declared type, which a parameter that expects a list accepts.
+      signature: '(matrix, matrix|vector) -> matrix|vector',
       parameters: [
         {
           description:
-            'The square matrix A of the coefficients; a singular matrix leaves the call unevaluated.',
+            'The square matrix A of the coefficients; a singular matrix of real numbers gives an error. A singular matrix with a cell that is not a real number, or is an exact number that is not rational (a radical), leaves the call unevaluated.',
           sample: '[[2, 1], [1, 3]]',
         },
         {
@@ -3948,7 +4218,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // (`matrixResultCellType()`, `'field'`). The handler declines when `A`
       // is not square or the extents of `A` and `b` are known and not
       // equal: the evaluate handler answers an error for them. A singular
-      // `A` stays unevaluated.
+      // `A` gives the `singular-matrix` error, or stays unevaluated
+      // (`singularMatrixError()`); the type describes the successes.
       type: ([a, b], context) => {
         const A = matrixOperandShape(a);
         const B = matrixOperandShape(b);
@@ -3966,7 +4237,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: ([a, b], { engine: ce, numericApproximation }) => {
+      evaluate: ([a, b], { engine: ce, numericApproximation, expression }) => {
         const A = a;
         const B = b;
 
@@ -3978,12 +4249,15 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
 
         // x = A⁻¹·b. `Inverse` honors the exactness contract (exact rational
         // for an exact matrix, numeric otherwise) and returns a `matrix<…>`
-        // typed result that feeds straight into `MatrixMultiply`. A singular
-        // A leaves `Inverse` symbolic, so the product stays inert.
+        // typed result that feeds straight into `MatrixMultiply`. With no
+        // inverse, the `singular-matrix` error is decided here, from the
+        // operand of `LinearSolve`: under `N()` the operand of `Inverse` is
+        // already rounded (`singularMatrixError()`).
         const inv = ce
           .function('Inverse', [A])
           .evaluate({ numericApproximation });
-        if (!isTensorValue(inv)) return undefined;
+        if (!isTensorValue(inv))
+          return singularMatrixError(ce, A, expression, numericApproximation);
         return ce
           .function('MatrixMultiply', [inv, B])
           .evaluate({ numericApproximation });
@@ -4301,7 +4575,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const matrix = tensorToNumericMatrix(op, rowCount, columnCount);
         if (!matrix) return undefined;
 
-        const basis = computeNullSpaceBasis(matrix);
+        const basis = nullSpaceBasis(matrix);
         return ce.expr([
           'List',
           ...basis.map((vector) =>
@@ -4442,33 +4716,11 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           sample: '[[5, 6], [7, 8]]',
         },
       ],
-      // An m×n matrix times an n×p matrix is m×p, times a vector of n cells
-      // is a vector of m cells, and a vector of m cells times an m×n matrix
-      // is a vector of n cells (`matrixProductDims()`). The cells are sums of
-      // products of cells (`matrixResultCellType()`, `'ring'`). Two vectors
-      // of the same extent give a scalar of that cell type. The handler
-      // declines for inner extents that are known and not equal.
       type: ([a, b], context) => {
-        const A = matrixOperandShape(a);
-        const B = matrixOperandShape(b);
-        if (A === undefined || B === undefined) return undefined;
-        if (A.dims.length === 1 && B.dims.length === 1) {
-          if (commonExtent(A.dims[0], B.dims[0]) === undefined)
-            return undefined;
-          return BoxedType.forResult(
-            matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring'),
-            context.engine._typeResolver
-          );
-        }
-        const dims = matrixProductDims(A.dims, B.dims);
-        if (dims === undefined) return undefined;
-        return BoxedType.forResult(
-          tensorType(
-            matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring'),
-            dims
-          ),
-          context.engine._typeResolver
-        );
+        const t = matrixProductType(a, b);
+        return t === undefined
+          ? undefined
+          : BoxedType.forResult(t, context.engine._typeResolver);
       },
       // Provable declines only (both operands must be tensor values); success
       // is not cheaply decidable — see `canEnumerateTensorOperands`.
@@ -4494,6 +4746,24 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const shapeA = A.shape;
         const shapeB = B.shape;
 
+        // The product of two cells. With many distinct square roots in the
+        // cells, two exact roots whose product has no exact value are
+        // multiplied as floats, as in the determinant: an exact product of
+        // the cells of a `MatrixPower` grew at each step
+        // (`holdsFewRadicals()`).
+        const exactProducts = holdsFewRadicals(
+          [aTensor, bTensor].flatMap((t) =>
+            t.dtype === 'expression' ? (t.data as Expression[]) : []
+          )
+        );
+        const times = (a: unknown, b: unknown): Expression =>
+          cellProduct(
+            ce,
+            tensorCellExpression(ce, a, aTensor.holdsFloat),
+            tensorCellExpression(ce, b, bTensor.holdsFloat),
+            exactProducts
+          );
+
         // Handle vector × vector (inner product / dot product)
         if (shapeA.length === 1 && shapeB.length === 1) {
           if (shapeA[0] !== shapeB[0])
@@ -4511,11 +4781,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           for (let i = 0; i < n; i++) {
             const aVal = aTensor.at(i + 1) ?? ce.Zero;
             const bVal = bTensor.at(i + 1) ?? ce.Zero;
-            terms.push(
-              tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-              )
-            );
+            terms.push(times(aVal, bVal));
           }
           return add(...terms).evaluate();
         }
@@ -4539,11 +4805,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             for (let k = 0; k < n; k++) {
               const aVal = aTensor.at(i + 1, k + 1) ?? ce.Zero;
               const bVal = bTensor.at(k + 1) ?? ce.Zero;
-              terms.push(
-                tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                  tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-                )
-              );
+              terms.push(times(aVal, bVal));
             }
             result.push(add(...terms).evaluate());
           }
@@ -4570,11 +4832,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             for (let k = 0; k < m; k++) {
               const aVal = aTensor.at(k + 1) ?? ce.Zero;
               const bVal = bTensor.at(k + 1, j + 1) ?? ce.Zero;
-              terms.push(
-                tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                  tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-                )
-              );
+              terms.push(times(aVal, bVal));
             }
             result.push(add(...terms).evaluate());
           }
@@ -4609,11 +4867,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
               for (let k = 0; k < n; k++) {
                 const aVal = aTensor.at(i + 1, k + 1) ?? ce.Zero;
                 const bVal = bTensor.at(k + 1, j + 1) ?? ce.Zero;
-                terms.push(
-                  tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                    tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-                  )
-                );
+                terms.push(times(aVal, bVal));
               }
               row.push(add(...terms).evaluate());
             }
@@ -4676,12 +4930,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // (`threadsConditionals`, see `types-definitions.ts`).
       threadsConditionals: true,
       // The result is a collection only for matrix-ish and point-list
-      // operands, and the static type stays the wide `value` for a matrix
-      // product — which the facet's type fallthrough misread as a definite
-      // `false` while `Dot(m1, m2)` evaluates to a matrix. Three-tier answer:
+      // operands, and the static type can be the wide `value` (tier 6 of
+      // the `type` handler) — which the facet's type fallthrough misread as
+      // a definite `false` while `Dot(m1, m2)` evaluates to a matrix.
+      // Four-case answer:
       //
       // - a SHARPENED scalar result (two provable rank-1 numeric operands —
       //   see the `type` handler) has nothing to walk, definite `false`;
+      // - a matrix product (tier 4 of the `type` handler, two operands that
+      //   `matrixProductOperand` reads) is computed by the tensor kernel, so
+      //   it answers from the operands, as `MatrixMultiply` does (never
+      //   `true`);
       // - a `broadcastable<number>` result — the point-list case, where the
       //   value is a number for a point and a list for a point list — cannot
       //   be decided from the type, so it declines to answer. Reading the
@@ -4693,10 +4952,12 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         if (!isFunction(expr)) return undefined;
         const t = expr.type.type;
         if (isSubtype(t, 'number')) return false;
+        if (expr.ops.every((op) => matrixProductOperand(op.type.type)))
+          return canEnumerateTensorOperands(expr);
         if (isNumberOrNumericCollection(t)) return undefined;
         return canEnumerateTensorOperands(expr);
       },
-      // The claim is made at one of three strengths, from the operand types
+      // The claim is made in one of six tiers, from the operand types
       // alone.
       //
       // 1. Two provable rank-1 NUMERIC operands reduce to the inner product,
@@ -4727,7 +4988,34 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       //    2026-09-22). Both element points must be provably numeric, so a
       //    list of string pairs keeps the wide `value`.
       //
-      // 4. Everything else keeps the wide `value`: a matrix product, a vector
+      // 4. A matrix against a matrix or a vector whose cells are numbers
+      //    (`matrixProductOperand`), also of unknown extents, such as a
+      //    `list<list<number>>`. The evaluate handler computes it as
+      //    `MatrixMultiply` does, so the claim is the one of
+      //    `MatrixMultiply` (`matrixProductType`): an m×n matrix by an n×p
+      //    matrix is an m×p matrix, by a vector of n cells a vector of m
+      //    cells. Typed `value`, `inverse(dot(a, b))` was refused before the
+      //    program ran.
+      //
+      // 5. An operand of unknown rank (`isUnknownRankType`: an untyped
+      //    parameter, a `list`), beside an operand of unknown rank or a
+      //    numeric operand of the other tiers (`isNumericDotOperand`), gives
+      //    `number | vector | matrix`: the values that a product of numeric
+      //    operands has. An arm of the union fits each parameter of `Dot`,
+      //    so `dot(dot(S, n), n)` with untyped `S` and `n` is accepted, and
+      //    the value is checked when the program runs. Typed `value`, it was
+      //    an `incompatible-type` error before the program ran. As for
+      //    `MatrixMultiply`, whose declared result is the same union, the
+      //    claim holds for operands that are vectors and matrices of
+      //    numbers. An operand of unknown rank can hold a value with no
+      //    product (a tuple of strings, a tuple with a list coordinate
+      //    beside a vector, a list of points beside a matrix), and the `Dot`
+      //    then stays unevaluated; a list of points with an absent
+      //    coordinate gives a list with `Missing`.
+      //    Such a value is refused when a later operation checks it.
+      //
+      // 6. Everything else keeps the wide `value`: a matrix product whose
+      //    inner extents are known and not equal, a vector
       //    paired with a broadcastable tuple, two tuples of different
       //    lengths, and above all a tuple with a component the engine cannot
       //    prove numeric. An undeclared symbol could be a string or a nested
@@ -4794,6 +5082,21 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             );
           }
         }
+        const product = matrixProductType(a, b);
+        if (product !== undefined)
+          return BoxedType.forResult(product, engine._typeResolver);
+        // An operand of unknown rank, beside an operand of unknown rank or a
+        // numeric operand (tier 5).
+        if (
+          [a, b].some((x) => isUnknownRankType(x.type)) &&
+          [a, b].every(
+            (x) => isUnknownRankType(x.type) || isNumericDotOperand(x)
+          )
+        )
+          return BoxedType.forResult(
+            DOT_OF_UNKNOWN_RANK_TYPE,
+            engine._typeResolver
+          );
         return BoxedType.forResult('value', engine._typeResolver);
       },
       // `Dot` is Mathematica's `.`: it reduces to the inner product for two
@@ -5128,7 +5431,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const matrix = tensorToNumericMatrix(op, rowCount, columnCount);
         if (matrix) {
           // Rank–nullity theorem: rank = (number of columns) − dim(kernel).
-          const nullity = computeNullSpaceBasis(matrix).length;
+          const nullity = nullSpaceBasis(matrix).length;
           return ce.number(columnCount - nullity);
         }
 
@@ -5447,7 +5750,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         },
         {
           description:
-            'The exponent: 0 gives the identity matrix, and a negative integer a power of the inverse.',
+            'The exponent: 0 gives the identity matrix, and a negative integer a power of the inverse, with the error of `Inverse` for a singular matrix.',
           sample: '10',
         },
       ],
@@ -5570,23 +5873,35 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           if (root === undefined) return undefined;
           if (p === 1) return numericApproximation ? root.N() : root;
           // (√A)^p reuses the integer branch (including the negative case).
-          return ce
+          const power = ce
             .function('MatrixPower', [root, ce.number(p)])
             .evaluate({ numericApproximation });
+          // A negative power of a singular root: the error names the
+          // operand as written, not its root.
+          if (isFunction(power, 'Error'))
+            return (
+              singularMatrixError(ce, A, expression, numericApproximation) ??
+              power
+            );
+          return power;
         }
 
         if (n === 0)
-          return ce.function('IdentityMatrix', [ce.number(size)]).evaluate();
+          return libraryFunction(ce, 'IdentityMatrix', [
+            ce.number(size),
+          ]).evaluate();
 
         // The positive power A^|n| by exponentiation by squaring: O(log |n|)
         // matrix products, each through `MatrixMultiply`, so the result
         // stays exact for symbolic and rational entries and the loop does
         // not scale with the operand VALUE. The exponent cap bounds the
         // growth of the exact entries (`[[2]]^n` has n·log₁₀2 digits); past
-        // it the power stays symbolic.
+        // it the power stays symbolic. The products and the inverse are those
+        // of the library, also where a program defines its own
+        // `MatrixMultiply` or `Inverse`.
         if (Math.abs(n) > MAX_MATRIX_POWER_EXPONENT) return undefined;
         const times = (x: Expression, y: Expression): Expression =>
-          ce.function('MatrixMultiply', [x, y]).evaluate();
+          libraryFunction(ce, 'MatrixMultiply', [x, y]).evaluate();
         // `n` is a nonzero integer here, so its lowest set bit assigns
         // `result` on the first pass through the loop.
         let result: Expression | undefined;
@@ -5603,11 +5918,20 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // signature rejects the inverse's `list<list<…>>` type) keeps this
         // exact and well-typed. Under `.N()` the inverse is computed as a
         // numeric approximation too: the product of integer entries is still
-        // exact, and an exact inverse of it has rational entries.
-        if (n < 0)
-          return ce
-            .function('Inverse', [result])
-            .evaluate({ numericApproximation });
+        // exact, and an exact inverse of it has rational entries. A^n is
+        // singular when A is, so with no inverse the `singular-matrix` error
+        // is decided from the operand of `MatrixPower`: under `N()` the
+        // operand of `Inverse` is already rounded (`singularMatrixError()`).
+        if (n < 0) {
+          const inverse = libraryFunction(ce, 'Inverse', [result]).evaluate({
+            numericApproximation,
+          });
+          if (isTensorValue(inverse)) return inverse;
+          return (
+            singularMatrixError(ce, A, expression, numericApproximation) ??
+            (isFunction(inverse, 'Inverse') ? inverse : undefined)
+          );
+        }
         return result;
       },
     }),
@@ -7656,54 +7980,7 @@ function computeLU(
   const A = tensorToNumericMatrix(M, n, n);
   if (!A) return undefined;
 
-  // Initialize L as identity, U as copy of A, P as identity permutation
-  const L: number[][] = Array(n)
-    .fill(null)
-    .map((_, i) =>
-      Array(n)
-        .fill(0)
-        .map((_, j) => (i === j ? 1 : 0))
-    );
-  const U: number[][] = A.map((row) => [...row]);
-  const perm: number[] = Array(n)
-    .fill(0)
-    .map((_, i) => i);
-
-  const eps = 1e-10;
-
-  // Gaussian elimination with partial pivoting
-  for (let k = 0; k < n - 1; k++) {
-    // Find pivot
-    let maxVal = Math.abs(U[k][k]);
-    let maxRow = k;
-    for (let i = k + 1; i < n; i++) {
-      if (Math.abs(U[i][k]) > maxVal) {
-        maxVal = Math.abs(U[i][k]);
-        maxRow = i;
-      }
-    }
-
-    if (maxVal < eps) continue; // Skip if column is zero
-
-    // Swap rows in U and L (for L, only the part that's been filled)
-    if (maxRow !== k) {
-      [U[k], U[maxRow]] = [U[maxRow], U[k]];
-      [perm[k], perm[maxRow]] = [perm[maxRow], perm[k]];
-      // Swap the L entries for columns 0 to k-1
-      for (let j = 0; j < k; j++) {
-        [L[k][j], L[maxRow][j]] = [L[maxRow][j], L[k][j]];
-      }
-    }
-
-    // Elimination
-    for (let i = k + 1; i < n; i++) {
-      const factor = U[i][k] / U[k][k];
-      L[i][k] = factor;
-      for (let j = k; j < n; j++) {
-        U[i][j] -= factor * U[k][j];
-      }
-    }
-  }
+  const { perm, L, U } = luDecomposition(A);
 
   // Build result matrices. This route is used under `.N()` or for a matrix
   // with a float entry, so the cells of L and U are floats
@@ -7750,85 +8027,7 @@ function computeQR(
   const A = tensorToNumericMatrix(M, m, n);
   if (!A) return undefined;
 
-  // Use Householder reflections for better numerical stability
-  const Q: number[][] = Array(m)
-    .fill(null)
-    .map((_, i) =>
-      Array(m)
-        .fill(0)
-        .map((_, j) => (i === j ? 1 : 0))
-    );
-  const R: number[][] = A.map((row) => [...row]);
-
-  const minMN = Math.min(m, n);
-
-  for (let k = 0; k < minMN; k++) {
-    // Compute the Householder vector for column k
-    let norm = 0;
-    for (let i = k; i < m; i++) {
-      norm += R[i][k] * R[i][k];
-    }
-    norm = Math.sqrt(norm);
-
-    if (norm < 1e-10) continue;
-
-    const sign = R[k][k] >= 0 ? 1 : -1;
-    const u0 = R[k][k] + sign * norm;
-
-    // Compute v = [u0, R[k+1][k], ..., R[m-1][k]] / u0
-    const v: number[] = Array(m).fill(0);
-    v[k] = 1;
-    for (let i = k + 1; i < m; i++) {
-      v[i] = R[i][k] / u0;
-    }
-
-    // beta = 2 / (v'v)
-    let vTv = 1;
-    for (let i = k + 1; i < m; i++) {
-      vTv += v[i] * v[i];
-    }
-    const beta = 2 / vTv;
-
-    // Apply H = I - beta * v * v' to R
-    for (let j = k; j < n; j++) {
-      let vTr = 0;
-      for (let i = k; i < m; i++) {
-        vTr += v[i] * R[i][j];
-      }
-      for (let i = k; i < m; i++) {
-        R[i][j] -= beta * v[i] * vTr;
-      }
-    }
-
-    // Apply H to Q (Q = Q * H)
-    for (let i = 0; i < m; i++) {
-      let qTv = 0;
-      for (let j = k; j < m; j++) {
-        qTv += Q[i][j] * v[j];
-      }
-      for (let j = k; j < m; j++) {
-        Q[i][j] -= beta * qTv * v[j];
-      }
-    }
-  }
-
-  // Clean up small values in R below diagonal
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < Math.min(i, n); j++) {
-      if (Math.abs(R[i][j]) < 1e-10) R[i][j] = 0;
-    }
-  }
-
-  // The Householder reflections can give a negative diagonal entry in R.
-  // The convention is a non-negative diagonal, the same as the exact route
-  // (`exactQR()`): when `R[j][j] < 0`, negate row j of R and column j of Q.
-  // The product QR does not change. A zero diagonal entry (a column that
-  // depends on the columns before it) is kept.
-  for (let j = 0; j < minMN; j++) {
-    if (R[j][j] >= 0) continue;
-    for (let c = 0; c < n; c++) R[j][c] = -R[j][c];
-    for (let i = 0; i < m; i++) Q[i][j] = -Q[i][j];
-  }
+  const { Q, R } = qrDecomposition(A);
 
   // Build result matrices. This route is used under `.N()` or for a matrix
   // with a float entry, so the cells are floats (`matrixRoutineNumber()`).
@@ -7862,48 +8061,8 @@ function computeCholesky(
   const A = tensorToNumericMatrix(M, n, n);
   if (!A) return undefined;
 
-  // The algorithm reads only the lower triangle, so a matrix that is not
-  // symmetric would give an L with L·Lᵀ ≠ A. A difference within the
-  // rounding error of the two entries is accepted.
-  for (let i = 0; i < n; i++)
-    for (let j = 0; j < i; j++) {
-      const scale = Math.max(1, Math.abs(A[i][j]), Math.abs(A[j][i]));
-      if (Math.abs(A[i][j] - A[j][i]) > 1e-10 * scale)
-        return ce.error('expected-symmetric-matrix', M.toString());
-    }
-
-  // Initialize L as zero matrix
-  const L: number[][] = Array(n)
-    .fill(null)
-    .map(() => Array(n).fill(0));
-
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j <= i; j++) {
-      let sum = 0;
-
-      if (j === i) {
-        // Diagonal element
-        for (let k = 0; k < j; k++) {
-          sum += L[j][k] * L[j][k];
-        }
-        const val = A[j][j] - sum;
-        if (val < 0) {
-          // Matrix is not positive definite
-          return ce.error('expected-positive-definite-matrix', M.toString());
-        }
-        L[j][j] = Math.sqrt(val);
-      } else {
-        // Off-diagonal element
-        for (let k = 0; k < j; k++) {
-          sum += L[i][k] * L[j][k];
-        }
-        if (Math.abs(L[j][j]) < 1e-10) {
-          return ce.error('expected-positive-definite-matrix', M.toString());
-        }
-        L[i][j] = (A[i][j] - sum) / L[j][j];
-      }
-    }
-  }
+  const L = choleskyDecomposition(A);
+  if (typeof L === 'string') return ce.error(L, M.toString());
 
   // Build result matrix. This route is used under `.N()` or for a matrix
   // with a float entry, so the cells are floats (`matrixRoutineNumber()`).
@@ -8170,54 +8329,9 @@ function computeSVD(
   const A = tensorToNumericMatrix(M, m, n);
   if (!A) return undefined;
 
-  let largest = 0;
-  let smallest = Infinity;
-  for (const row of A)
-    for (const x of row) {
-      largest = Math.max(largest, Math.abs(x));
-      if (x !== 0) smallest = Math.min(smallest, Math.abs(x));
-    }
-  // A matrix whose entry magnitudes span more than
-  // `10^MAX_SINGULAR_VALUE_RANGE_EXPONENT` is declined (see that constant).
-  if (
-    largest > 0 &&
-    Math.log10(largest) - Math.log10(smallest) >
-      MAX_SINGULAR_VALUE_RANGE_EXPONENT
-  )
-    return undefined;
-
-  const svd = singularValueDecomposition(
-    A,
-    A.map((row) => row.map(() => 0))
-  );
+  const svd = squareSingularValueDecomposition(A);
   if (!svd) return undefined;
-  const singularValues = svd.sigma;
-
-  // The kernel gives `min(m, n)` orthonormal columns for U and for V.
-  // Complete the one with fewer columns than rows to a square orthogonal
-  // matrix. The input is real, so the imaginary parts are 0.
-  const square = (re: number[][], im: number[][], size: number) => {
-    const qRe = re.map((row) => [
-      ...row,
-      ...new Array(size - row.length).fill(0),
-    ]);
-    const qIm = im.map((row) => [
-      ...row,
-      ...new Array(size - row.length).fill(0),
-    ]);
-    completeOrthonormalColumns(qRe, qIm);
-    return qRe;
-  };
-  const U = square(svd.uRe, svd.uIm, m);
-  const V = square(svd.vRe, svd.vIm, n);
-
-  // Build Σ matrix (m x n diagonal matrix)
-  const S: number[][] = Array(m)
-    .fill(null)
-    .map(() => Array(n).fill(0));
-  for (let i = 0; i < Math.min(m, n); i++) {
-    S[i][i] = singularValues[i];
-  }
+  const { U, S, V, sigma: singularValues } = svd;
 
   // Build result matrices: floats when the input has a float entry
   // (`matrixRoutineNumber()`)
@@ -8466,15 +8580,19 @@ function matrixSqrt2x2Exact(
 const MAX_EXACT_MATRIX_EXP_ORDER = 8;
 
 /** The product of two `n × n` matrices of expressions, each entry
- * evaluated. */
+ * evaluated. The cells are multiplied with `cellProduct()`. */
 function expressionMatrixProduct(
+  ce: ComputeEngine,
   x: Expression[][],
-  y: Expression[][]
+  y: Expression[][],
+  exactProducts: boolean
 ): Expression[][] {
   const n = x.length;
   return x.map((row) =>
     Array.from({ length: n }, (_, j) =>
-      addAll(row.map((v, k) => v.mul(y[k][j]))).evaluate()
+      addAll(
+        row.map((v, k) => cellProduct(ce, v, y[k][j], exactProducts))
+      ).evaluate()
     )
   );
 }
@@ -8509,6 +8627,8 @@ function nilpotentExp(
   );
   let power = N;
   let coefficient: Expression = ce.One;
+  // The cells of each power hold only the square roots of the cells of `N`
+  const exactProducts = holdsFewRadicals(N.flat());
   for (let k = 1; k <= n; k++) {
     if (power.every((row) => row.every(isExactZero)))
       return terms.map((row) =>
@@ -8528,7 +8648,7 @@ function nilpotentExp(
       for (let j = 0; j < n; j++)
         if (!isExactZero(power[i][j]))
           terms[i][j].push(coefficient.mul(power[i][j]));
-    power = expressionMatrixProduct(power, N);
+    power = expressionMatrixProduct(ce, power, N, exactProducts);
   }
   return undefined;
 }
@@ -9861,7 +9981,7 @@ function computeEigenvector2x2Symbolic(
 
 /**
  * Find a non-trivial solution to Ax = 0 (null space vector).
- * Delegates to computeNullSpaceBasis and returns the basis vector `index`
+ * Delegates to nullSpaceBasis and returns the basis vector `index`
  * (the first one when the basis has fewer vectors),
  * normalized to unit length.
  */
@@ -9870,7 +9990,7 @@ function solveNullSpace(
   n: number,
   index: number = 0
 ): number[] | undefined {
-  const basis = computeNullSpaceBasis(A);
+  const basis = nullSpaceBasis(A);
   if (basis.length === 0) {
     // Matrix has full rank, no null space (shouldn't happen for eigenvalue).
     // Return unit vector as fallback.
@@ -9931,8 +10051,149 @@ function asRealNumber(value: unknown): number | undefined {
 }
 
 /**
- * Convert a boxed vector/matrix tensor into a numeric matrix.
+ * The most distinct radicands of a matrix for which the determinant tries the
+ * exact elimination first, also when a product of two of its roots has no
+ * exact value (`Determinant` handler).
  */
+const MAX_EXACT_FIRST_RADICANDS = 4;
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact real number, a
+ * rational multiple of a square root (`radicalDeterminant()`), and one of
+ * them is irrational. `many` is true when the matrix holds more than two
+ * distinct radicands (`holdsFewRadicals()`): with at most two,
+ * `AbstractTensor.determinant()` keeps every product exact. `radicands` is the
+ * number of distinct radicands. `undefined` for any other matrix.
+ */
+function radicalCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): { cells: RealRadical[]; many: boolean; radicands: number } | undefined {
+  const exact = exactRealCells(ce, matrix, n);
+  if (exact === undefined) return undefined;
+  const { cells, data } = exact;
+  if (cells.every((x) => x.radical === 1n || x.num === 0n)) return undefined;
+  const radicands = new Set(
+    cells.filter((x) => x.num !== 0n && x.radical !== 1n).map((x) => x.radical)
+  ).size;
+  return { cells, many: !holdsFewRadicals(data), radicands };
+}
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact rational number and
+ * one of them is not an integer (`rationalDeterminant()`). `undefined` for
+ * any other matrix: the determinant of a matrix of integers under `N()` is
+ * already exact.
+ */
+function rationalCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): RealRadical[] | undefined {
+  const cells = exactRealCells(ce, matrix, n)?.cells;
+  if (cells === undefined) return undefined;
+  if (cells.some((x) => x.radical !== 1n && x.num !== 0n)) return undefined;
+  if (cells.every((x) => x.den === 1n)) return undefined;
+  return cells;
+}
+
+/**
+ * The cells of the n×n `matrix` when each one is an exact real number, a
+ * rational multiple of a square root, with the cells as expressions
+ * (`data`). `undefined` for any other matrix.
+ */
+function exactRealCells(
+  ce: ComputeEngine,
+  matrix: Expression | undefined,
+  n: number
+): { cells: RealRadical[]; data: Expression[] } | undefined {
+  if (matrix === undefined || !isTensorValue(matrix)) return undefined;
+  const shape = matrix.shape;
+  if (shape.length !== 2 || shape[0] !== n || shape[1] !== n) return undefined;
+  const tensor = packTensor(ce, matrix);
+  if (tensor?.dtype !== 'expression') return undefined;
+  const data = tensor.data as Expression[];
+  const cells: RealRadical[] = [];
+  for (const x of data) {
+    if (!isNumber(x) || x.isExact !== true) return undefined;
+    const v = x.numericValue;
+    if (typeof v === 'number') {
+      if (!Number.isSafeInteger(v)) return undefined;
+      cells.push({ num: BigInt(v), den: 1n, radical: 1n });
+    } else if (v instanceof ExactNumericValue && !v.isComplex) {
+      const [num, den] = v.rational;
+      cells.push({
+        num: BigInt(num),
+        den: BigInt(den),
+        radical: BigInt(v.radical),
+      });
+    } else return undefined;
+  }
+  return { cells, data };
+}
+
+/**
+ * Under `N()`, the determinant of `source` when it is `MatrixPower(A, k)`
+ * with an exact integer `k` and no side effect: `det(A)ᵏ`, with `det(A)`
+ * computed with `log₁₀|k| + 2` guard digits, because the power multiplies
+ * its relative error by `|k|`. `undefined` when `source` is not such a
+ * power, or when `det(A)` is not a finite number (or is 0 for a negative
+ * `k`): the caller then eliminates the cells of the power.
+ *
+ * The cells of the power of a matrix of roots of different radicands are
+ * sums of products of roots with no exact form, so they are rounded before
+ * the handler sees them, and their elimination lost every digit: the
+ * determinant of the 4th power of the 8×8 matrix of `√1009 … √1072` gave
+ * 1.36·10⁻²⁸² for about 8.29·10⁻⁴⁷⁴ (CE-3635).
+ */
+function matrixPowerDeterminant(
+  ce: ComputeEngine,
+  source: Expression | undefined,
+  digits: number
+): Expression | undefined {
+  if (
+    !isFunction(source, 'MatrixPower') ||
+    !isLibraryOperator(source) ||
+    source.nops !== 2
+  )
+    return undefined;
+  const [base, exponent] = [source.op1, source.op2];
+  if (
+    !isNumber(exponent) ||
+    exponent.isExact !== true ||
+    exponent.isInteger !== true
+  )
+    return undefined;
+  const k = exponent.re;
+  if (!Number.isSafeInteger(k) || !isTransitivelyPure(source)) return undefined;
+  const guard = String(Math.abs(k)).length + 2;
+  const det = libraryFunction(ce, 'N', [
+    libraryFunction(ce, 'Determinant', [base]),
+    ce.number(digits + guard),
+  ]).evaluate();
+  if (!isNumber(det) || det.isFinite !== true) return undefined;
+  if (k < 0 && det.is(0)) return undefined;
+  return det.pow(k).N();
+}
+
+/**
+ * The determinant of the n×n matrix of `cells` (`radicalCells()`) as a
+ * float of `digits` digits, or `undefined` when the error bound of
+ * `radicalDeterminant()` stays above the last digit.
+ */
+function radicalDeterminantValue(
+  ce: ComputeEngine,
+  cells: readonly RealRadical[],
+  n: number,
+  digits: number
+): Expression | undefined {
+  const det = radicalDeterminant(cells, n, digits);
+  if (det === undefined) return undefined;
+  if (det.isZero()) return ce.Zero;
+  return ce.number(ce._numericValue(det));
+}
+
 /**
  * If `tensor` is an n×n Vandermonde matrix, return its determinant in closed
  * form as the difference product ∏_{i<j}(nodeⱼ − nodeᵢ); otherwise return
@@ -10293,6 +10554,50 @@ function exactRationalInverse(matrix: BigRat[][]): BigRat[][] | undefined {
   return reduced.map((row) => row.slice(n).map((v) => [v[0], v[1]] as BigRat));
 }
 
+/**
+ * The `singular-matrix` error for `matrix`, the square operand of `Inverse`,
+ * `LinearSolve` or `MatrixPower` that has no inverse, or `undefined` when it
+ * is not known to be singular: the call then stays unevaluated.
+ *
+ * A matrix is singular here when the exact rationals of its cells (a float
+ * read by its decimal value, `decimalRationalMatrix()`) have no inverse. A
+ * cell that is not a real number, or is an exact number that is not
+ * rational (a radical), gives `undefined`: so does a matrix of floats that
+ * the numeric kernel finds singular, but that is regular as written.
+ *
+ * Under `N()` the operand has been rounded, and a regular matrix can round
+ * to a singular one (`[[1, 1], [1, 1 + 10^-30]]`): the test is then on the
+ * exact value of the first operand of `expression`, which is evaluated
+ * again only when that has no side effect, as in `PseudoInverse`.
+ */
+function singularMatrixError(
+  ce: ComputeEngine,
+  matrix: Expression,
+  expression: Expression | undefined,
+  numericApproximation: boolean | undefined
+): Expression | undefined {
+  let exact = matrix;
+  if (numericApproximation) {
+    if (
+      expression === undefined ||
+      !isFunction(expression) ||
+      expression.nops < 1 ||
+      !isTransitivelyPure(expression.op1)
+    )
+      return undefined;
+    exact = expression.op1.evaluate();
+  }
+  if (!isTensorValue(exact) || exact.shape.length !== 2) return undefined;
+  const [m, n] = exact.shape;
+  if (m !== n) return undefined;
+  const rational = decimalRationalMatrix(exact, n, n);
+  if (rational === undefined || exactRationalInverse(rational) !== undefined)
+    return undefined;
+  // The matrix that was tested: under `N()`, the rounded operand can be
+  // regular as written.
+  return ce.error('singular-matrix', exact.toString());
+}
+
 /** The product of two rational matrices whose inner extents are equal. */
 function rationalMatrixProduct(a: BigRat[][], b: BigRat[][]): BigRat[][] {
   return a.map((row) =>
@@ -10348,101 +10653,13 @@ function rankDeficientPseudoInverse(a: BigRat[][]): BigRat[][] | undefined {
 }
 
 /**
- * Compute RREF and return the pivot columns.
- */
-function rref(
-  matrix: number[][],
-  tolerance = 1e-10
-): {
-  matrix: number[][];
-  pivotCols: number[];
-} {
-  const rowCount = matrix.length;
-  const colCount = matrix[0]?.length ?? 0;
-  const out = matrix.map((row) => [...row]);
-  const pivotCols: number[] = [];
-
-  let pivotRow = 0;
-  for (let col = 0; col < colCount && pivotRow < rowCount; col++) {
-    let maxRow = pivotRow;
-    let maxVal = Math.abs(out[pivotRow][col] ?? 0);
-    for (let row = pivotRow + 1; row < rowCount; row++) {
-      const v = Math.abs(out[row][col] ?? 0);
-      if (v > maxVal) {
-        maxVal = v;
-        maxRow = row;
-      }
-    }
-    if (maxVal <= tolerance) continue;
-
-    if (maxRow !== pivotRow)
-      [out[pivotRow], out[maxRow]] = [out[maxRow], out[pivotRow]];
-
-    const pivot = out[pivotRow][col];
-    for (let j = col; j < colCount; j++) out[pivotRow][j] /= pivot;
-
-    for (let row = 0; row < rowCount; row++) {
-      if (row === pivotRow) continue;
-      const factor = out[row][col];
-      if (Math.abs(factor) <= tolerance) {
-        out[row][col] = 0;
-        continue;
-      }
-      for (let j = col; j < colCount; j++) {
-        out[row][j] -= factor * out[pivotRow][j];
-      }
-    }
-
-    pivotCols.push(col);
-    pivotRow++;
-  }
-
-  // Chop tiny values introduced by floating point noise.
-  for (let i = 0; i < rowCount; i++) {
-    for (let j = 0; j < colCount; j++) {
-      if (Math.abs(out[i][j]) <= tolerance) out[i][j] = 0;
-    }
-  }
-
-  return { matrix: out, pivotCols };
-}
-
-/**
- * Return a basis of the null space of A as row vectors.
- */
-function computeNullSpaceBasis(A: number[][]): number[][] {
-  const colCount = A[0]?.length ?? 0;
-  if (colCount === 0) return [];
-
-  const { matrix, pivotCols } = rref(A);
-  const pivotSet = new Set(pivotCols);
-  const freeCols: number[] = [];
-  for (let col = 0; col < colCount; col++) {
-    if (!pivotSet.has(col)) freeCols.push(col);
-  }
-  if (freeCols.length === 0) return [];
-
-  const basis: number[][] = [];
-  for (const freeCol of freeCols) {
-    const vector = Array(colCount).fill(0);
-    vector[freeCol] = 1;
-    for (let row = 0; row < pivotCols.length; row++) {
-      const pivotCol = pivotCols[row];
-      vector[pivotCol] = -matrix[row][freeCol];
-    }
-    basis.push(vector);
-  }
-  return basis;
-}
-
-/**
  * Return a basis of the null space of an exact rational matrix A as row
  * vectors, computed with exact rational (fraction) arithmetic.
  *
  * Each basis vector corresponds to a free column of the exact RREF: that free
  * variable is set to 1 and the pivot variables are back-substituted. This is
  * the same "free variable = 1" convention as the numeric
- * `computeNullSpaceBasis`, so the exact and float paths agree on the basis
+ * `nullSpaceBasis`, so the exact and float paths agree on the basis
  * (the exact path just returns exact rationals instead of floats).
  */
 function exactRationalNullSpaceBasis(matrix: BigRat[][]): BigRat[][] {

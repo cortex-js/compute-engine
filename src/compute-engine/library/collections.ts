@@ -1,7 +1,27 @@
+import {
+  PER_ELEMENT_SUPPLY,
+  BOOLEAN_PREDICATE,
+  selectorError,
+  isMultiPosition,
+  selectionWrite,
+  isBooleanMask,
+} from './selection-write.js';
+import {
+  runOperandSteps,
+  runOperandStepsAsync,
+  type OperandSteps,
+} from './operand-steps.js';
+import { isProvablyNonIntegerIndex, spanPositions } from './index-span.js';
 import { qualifiedProtocolKey } from '../protocol-member-index.js';
 import { cacheOff } from '../../common/cache-switches.js';
+import { tagConstructorEpoch } from '../boxed-expression/tag-constructor-epoch.js';
 import { registerProvedAbsentDomain } from '../boxed-expression/proved-absent-domain.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
+import { storedValue } from '../boxed-expression/stored-value-hook.js';
+import {
+  isExactNonInteger,
+  machineNumberOf,
+} from '../boxed-expression/machine-number.js';
 import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
@@ -51,6 +71,7 @@ import {
 } from '../effects-registry.js';
 import {
   elementMemoAt,
+  impureCompleteWalk,
   memoDepsStillValid,
   snapshotMemoDeps,
 } from '../boxed-expression/collection-element-memo.js';
@@ -88,6 +109,8 @@ import { computeBroadcastCell } from '../boxed-expression/broadcast-cell-widenin
 
 import {
   basicIndexedCollectionHandlers,
+  hasTailElement,
+  splicedTailElements,
   broadcastOverIndexedCollections,
   canEnumerateFiniteSource,
   canEnumerateOperand,
@@ -130,6 +153,7 @@ import {
   walkedElements,
   countBeforeListing,
   impureCountIsReadByWalk,
+  countWalkEvaluatesElements,
   listedByOneWalk,
   uncountedCollectionCount,
   isInfiniteListing,
@@ -146,11 +170,15 @@ import {
   pushDistinct,
   nanPoint,
   pointArity,
+  hasNoPositionsByValue,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
+  failedWalkErrorSince,
   incompleteWalkCount,
   noteIncompleteWalk,
+  noteUndecidedElement,
+  takeBackIncompleteWalks,
   unlessWalkMissedElements,
 } from '../boxed-expression/incomplete-walks.js';
 import { staticViewDiverges } from '../static-typing-view.js';
@@ -174,6 +202,7 @@ import {
 import {
   extractFiniteDomainWithReason,
   filterValuesWithCondition,
+  substituteElement,
 } from './logic-analysis.js';
 import {
   applicable,
@@ -204,9 +233,13 @@ import {
   SIGNED_INFINITY_TYPE,
   isValidType,
 } from '../../common/type/primitive.js';
-import { admissionOf } from '../boxed-expression/value-membership.js';
+import {
+  admissionOf,
+  valueHasType,
+} from '../boxed-expression/value-membership.js';
 import { DISPLAY_MATERIALIZATION } from '../boxed-expression/abstract-boxed-expression.js';
 import {
+  errorValue,
   failedCellError,
   firstFailedElementError,
   isInvalidNonCollection,
@@ -230,6 +263,7 @@ import {
 } from '../boxed-expression/element-steps.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
 import {
+  indexReadSlotsAdmitCollections,
   isIndexReadTuple,
   markIndexReadTuple,
 } from '../boxed-expression/index-read-tuple.js';
@@ -246,7 +280,10 @@ import {
   listTensorRank,
   makeRecordType,
 } from '../../common/type/types.js';
-import { typeToString } from '../../common/type/serialize.js';
+import {
+  typeToIdentityKey,
+  typeToString,
+} from '../../common/type/serialize.js';
 import {
   broadcastableIndexElementTypeOf,
   collectionElementType,
@@ -354,6 +391,7 @@ import {
   roundedToWorkingPrecision,
 } from '../boxed-expression/utils.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { callsUserFunction } from '../boxed-expression/opens-scope.js';
 import { runStepsSync, type Steps } from '../../common/cooperative-steps.js';
 import { _mapAutoCompileStats } from '../map-auto-compile-stats.js';
 import { flatten } from '../boxed-expression/flatten.js';
@@ -362,16 +400,22 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
+  collectionKindUnknown,
   hasConstantTimeCount,
+  hasListingEffect,
   holdsAsyncOnlyOperator,
   listedElement,
   listedLiteralElements,
   listingCountUpperBound,
   producesKeyed,
   producesSet,
+  symbolValue,
   type SnapshotBudget,
 } from '../boxed-expression/listed-element.js';
-import { machineListFrom } from '../boxed-expression/machine-broadcast.js';
+import {
+  machineListFrom,
+  machineListOfCopies,
+} from '../boxed-expression/machine-broadcast.js';
 import {
   inLazyViewContext,
   lazyViewActivationOf,
@@ -379,6 +423,7 @@ import {
 import {
   isAbsentSymbol,
   isAbsentValue,
+  isContinuationOperand,
   isDictionary,
   isFunction,
   isNaNPointValue,
@@ -394,7 +439,6 @@ import {
   isFreeCallHead,
   freeBinding,
 } from '../boxed-expression/type-guards.js';
-import { errorValue } from '../boxed-expression/error-value.js';
 import { BUILT_IN_FUNCTION_MEMBERS } from '../boxed-expression/definition-guards.js';
 import type { BoxedArray } from '../boxed-expression/boxed-array.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';
@@ -414,7 +458,7 @@ import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
-import { everyOperand, VALUE_ROLE } from './operand-roles.js';
+import { everyOperand, HELD_ROLE, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
 import { RING_CONSTANTS } from '../latex-syntax/utils.js';
 import {
@@ -432,7 +476,9 @@ import {
   describe as describeOperand,
   resolvesToSystemBinding,
   typeFact,
+  type DescriptorMemo,
 } from '../boxed-expression/operand-descriptor.js';
+import { setJoinedListTypeHook } from '../boxed-expression/joined-list-type-hook.js';
 import { deriveApplicationType } from '../boxed-expression/derive-application-type.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import {
@@ -533,6 +579,74 @@ function linspaceSample(
  */
 function repeatElement(value: Expression): Expression {
   return value.isPure ? value : value.evaluate();
+}
+
+/**
+ * The evaluated elements `elements` of a `Repeat`, with each finite lazy
+ * collection replaced by the list (or the set) of its elements, as a list
+ * literal does (`listedLiteralElements()`).
+ *
+ * An element whose walk misses elements stays a view, and an element that a
+ * `Filter` cannot decide is left out, so the answer is correct in both
+ * cases. The incomplete walks of the listing are taken back, because
+ * otherwise the evaluator would discard the result of the handler. The
+ * evaluation of a list literal takes them back too.
+ */
+function listedRepeatElements(
+  ce: ComputeEngine,
+  elements: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
+): ReadonlyArray<Expression> {
+  const walks = incompleteWalkCount();
+  const listed = listedLiteralElements(
+    ce,
+    elements,
+    numericApproximation ?? false
+  );
+  takeBackIncompleteWalks(walks);
+  return listed ?? elements;
+}
+
+/**
+ * The evaluated operands `ops` of a `Tuple`, with each finite lazy
+ * collection replaced by the list (or the set) of its elements, as a list
+ * literal does (`listedLiteralElements()`), or `undefined` when no operand
+ * is replaced.
+ *
+ * An operand whose walk misses elements stays a view, and an element that a
+ * `Filter` cannot decide is left out, as in a list literal (CE-3519). The
+ * incomplete walks of the listing are taken back, because otherwise the
+ * evaluator would discard the result of the handler. Unlike
+ * `listedRepeatElements()`, this keeps a walk that failed (a comprehension
+ * whose domain is an error value, `noteFailedWalk()`): the evaluator then
+ * gives its error as the value of the tuple, as it did before CE-3519.
+ */
+function listedTupleElements(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
+): Expression[] | undefined {
+  const walks = incompleteWalkCount();
+  const listed = listedLiteralElements(ce, ops, numericApproximation ?? false);
+  if (failedWalkErrorSince(walks) === undefined) takeBackIncompleteWalks(walks);
+  return listed;
+}
+
+/**
+ * The pure value `value` of a `Repeat`, evaluated and listed once for all the
+ * copies. The copies share that list, so it uses the budget of one element.
+ *
+ * A symbol is pure, but its value can be a view with an effect. Such a view is
+ * returned as it is, because each copy must be listed on its own.
+ */
+function repeatedValue(
+  ce: ComputeEngine,
+  value: Expression,
+  { numericApproximation }: Partial<EvaluateOptions>
+): Expression {
+  const element = value.evaluate({ numericApproximation });
+  if (hasLazyEffect(element)) return element;
+  return listedRepeatElements(ce, [element], numericApproximation)[0];
 }
 
 /**
@@ -652,6 +766,35 @@ export function joinCharacters(
 }
 
 /**
+ * Whether a join of the strings `ops` forms one character from the end of an
+ * operand and the start of the next: `"a"` and U+0301 "b" give two
+ * characters where the operands have three. The count of the join is then not
+ * the sum of the counts of its operands. An operand whose text is not known
+ * without an evaluation of a view (`Take(s, 2)`) is not examined.
+ */
+function joinGroupsCharacters(ops: ReadonlyArray<Expression>): boolean {
+  let before: string | undefined;
+  for (const op of ops) {
+    const value = isSymbol(op) ? op.value : eagerViewSource(op);
+    const text =
+      isString(value) || isCharacter(value) ? value.string : undefined;
+    if (text === '') continue;
+    if (before !== undefined && text !== undefined) {
+      // Below U+0300 only a carriage return and a line feed form one
+      // character together.
+      const last = before.charCodeAt(before.length - 1);
+      const first = text.charCodeAt(0);
+      if (last >= 0x300 || first >= 0x300 || (last === 13 && first === 10)) {
+        const count = (s: string) => smallCount(op.engine.string(s)) ?? 0;
+        if (count(before + text) !== count(before) + count(text)) return true;
+      }
+    }
+    before = text;
+  }
+  return false;
+}
+
+/**
  * The count of a view that reorders the elements of its source `src`
  * (`Reverse`, `RotateLeft`, `RotateRight`), with `reorder` the order that the
  * view gives to the characters of a string.
@@ -665,17 +808,19 @@ export function joinCharacters(
  * It does not return the count of the reordered string: the walk of the view
  * gives one element for each character of the source, and the evaluation of
  * the view (`evaluateStringPreservingCollection`) compares the two counts.
- * A source that can be a string but is not a string literal or a symbol that
- * holds one gives `undefined`.
+ * A source that can be a string but is not a string literal, a symbol that
+ * holds one or an eager application whose value is one
+ * ({@link eagerViewSource}) gives `undefined`. The count of a source that
+ * cannot be a string is read with {@link viewSourceCount}.
  */
 function countOfReorderedSource(
   src: Expression,
   reorder: (chars: string[]) => string[]
 ): number | bigint | undefined {
-  if (src.type.isDisjointFrom('string')) return src.count;
-  // The value of a symbol is read, but an application is not evaluated: a
-  // count is read without an evaluation (`RandomShuffle` would draw).
-  const value = isSymbol(src) ? src.value : undefined;
+  if (src.type.isDisjointFrom('string')) return viewSourceCount(src);
+  // The value of a symbol is read. An eager application (`Sort("cab")`) is
+  // evaluated when it is pure: `RandomShuffle` would draw.
+  const value = isSymbol(src) ? src.value : eagerViewSource(src);
   const text = isString(src) ? src : isString(value) ? value : undefined;
   if (text === undefined) return isTextAtom(src) ? undefined : src.count;
   // Printable ASCII, tab and line feed: each character is a character of its
@@ -1103,6 +1248,158 @@ const AT_SIGNATURE = parseType(
   '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown'
 );
 
+// The bases that `At` reads (the `value` parameter of `AT_SIGNATURE`).
+const AT_BASE_TYPE = parseType('dictionary | indexed_collection | tuple');
+
+// A selector at a later dimension cannot make a set indexable.
+const AT_SELECTION_SIGNATURE = parseType(
+  '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>|function|set|expression<By>)+) -> unknown'
+);
+
+const REVERSE_SEQUENCE =
+  '((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)';
+const REVERSE_SEQUENCE_SIGNATURE = parseType(REVERSE_SEQUENCE);
+const REVERSED_SEQUENCE_TYPE = parseType('list | string');
+const BY_TYPE = parseType('expression<By>');
+function isOrderingType(t: Type): boolean {
+  return typeof t === 'object' && isSubtype(t, BY_TYPE);
+}
+
+const SELECTION_SOURCE = parseType('indexed_collection | set');
+
+/** A predicate and a set both preserve the selected dimension. */
+export function isFilterSelectorType(t: Type): boolean {
+  if (typeof t === 'string') return t === 'function' || t === 'set';
+  if (t.kind === 'union') return t.types.every(isFilterSelectorType);
+  return isSubtype(t, 'function') || isSubtype(t, SET_SHAPE_TYPE);
+}
+
+function mayFilter(t: Type): boolean {
+  return typeof t === 'object' && t.kind === 'union'
+    ? t.types.some(isFilterSelectorType)
+    : isFilterSelectorType(t);
+}
+
+function projectionList(t: Type | undefined): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'list' &&
+    t.elements !== 'never' &&
+    isSubtype(t.elements, 'string')
+  );
+}
+
+/** A nonempty list of names is a projection. A plain empty list
+ * keeps its positional meaning. Never inspect a generator to decide. */
+function projectionKeys(index: Expression): string[] | undefined {
+  if (
+    !isFunction(index, 'List') ||
+    !index.nops ||
+    !index.ops.every((v) => isString(v) || isCharacter(v))
+  )
+    return undefined;
+  return index.ops.map((v) => v.string!);
+}
+
+function invalidProjection(index: Expression): Expression | undefined {
+  if (!isFunction(index, 'List')) return undefined;
+  const keys = new Set<string>();
+  let number = false;
+  for (const cell of index.ops) {
+    if (isNumber(cell)) number = true;
+    if (!isString(cell) && !isCharacter(cell)) continue;
+    if (keys.has(cell.string))
+      return index.engine.error([
+        'invalid-projection',
+        `The field "${cell.string}" occurs twice. List each field only once.`,
+      ]);
+    keys.add(cell.string);
+  }
+  if (number && keys.size)
+    return index.engine.error([
+      'invalid-projection',
+      'Use either field names or integer positions in a selector.',
+    ]);
+  return undefined;
+}
+
+function projectionType(
+  source: Type,
+  selector: OperandDescriptor
+): Type | undefined {
+  const names = selector.structureOf?.();
+  const literal =
+    names?.kind === 'list-literal' && names.elements.length > 0
+      ? names.elements.map(stringLiteralOf)
+      : undefined;
+  const many =
+    literal?.every((s) => s !== undefined) || projectionList(selector.type);
+  if (!many && !isSubtype(selector.type, 'string')) return undefined;
+  const rows = isSubtype(source, INDEXED_COLLECTION_SHAPE_TYPE);
+  const row = rows ? collectionElementType(source) : source;
+  if (
+    !row ||
+    row === 'never' ||
+    !isSubtype(row, DICTIONARY_SHAPE_TYPE) ||
+    (!rows && !many)
+  )
+    return undefined;
+  const field = (key: string | undefined): Type => {
+    if (typeof row === 'string') return 'any';
+    if (row.kind === 'record' && key !== undefined && hasRecordField(row, key))
+      return row.elements[key];
+    if (row.kind === 'record') {
+      const values = widen(...Object.values(row.elements)) as Type;
+      return key === undefined ? withMarker(values) : markerType(values);
+    }
+    if (row.kind === 'dictionary') return withMarker(row.values);
+    return 'any';
+  };
+  const projected: Type = !many
+    ? field(stringLiteralOf(selector))
+    : literal?.every((s) => s !== undefined)
+      ? {
+          kind: 'record',
+          elements: Object.fromEntries(literal.map((k) => [k, field(k)])),
+        }
+      : { kind: 'dictionary', values: field(undefined) };
+  return rows ? { kind: 'list', elements: projected } : projected;
+}
+
+/** A set arrives here as a value, once, before the predicate is built.
+ * Delegate traversal, effects and the kind of the result to Filter. */
+function filterSelection(
+  ce: ComputeEngine,
+  source: Expression,
+  selector: Expression
+): Expression {
+  if (
+    isDictionary(source) ||
+    source.type.matches('dictionary') ||
+    source.type.matches('tuple') ||
+    isArrayType(source.type.type)
+  )
+    return ce.typeError(SELECTION_SOURCE, source.type, source);
+  if (isFunction(selector, 'Function')) {
+    const shape = describeOperand(selector).structureOf?.();
+    const element = collectionElementType(source.type.type);
+    if (
+      shape?.kind === 'function-literal' &&
+      isIdentityLiteral(shape) &&
+      element &&
+      element !== 'never' &&
+      provablyDisjoint(element, 'boolean')
+    )
+      return ce.typeError(BOOLEAN_PREDICATE, selector.type, selector);
+  }
+  const predicate = isSubtype(selector.type.type, SET_SHAPE_TYPE)
+    ? libraryFunction<Expression>(ce, 'Function', [
+        libraryFunction<Expression>(ce, 'Element', [ce.symbol('_'), selector]),
+      ])
+    : selector;
+  return libraryFunction(ce, 'Filter', [source, predicate]);
+}
+
 // True when `expr`'s type is a *union* with at least one member compatible with
 // an indexable base — a broadcast-aware inference such as `integer |
 // vector<3>` (from `2·h(3,4)-1` with `h` a list-returning lambda), or a declared
@@ -1261,31 +1558,52 @@ function arrayAt(
 /**
  * True when no value of the type `t` is, or holds, an object or an array:
  * a machine cell, a number, a boolean, a string, and a list, a set, a tuple,
- * a record or a dictionary of such values. `ListFrom` of an array whose
- * cells can hold a reference is refused (`arrayOfReferencesError()`).
+ * a record or a dictionary of such values, and a named type whose
+ * definition is such a type (a variant of a sum type, `nullV` or
+ * `intV(v: integer)`). `ListFrom` of an array whose cells can hold a
+ * reference is refused (`arrayOfReferencesError()`).
+ *
+ * `seen` holds the named types already checked, by definition and type
+ * arguments: the result is the conjunction of a check of each type that
+ * `t` reaches, so a named type met again (a recursive sum type,
+ * `cons(h: integer, t: lst) | nil`) adds nothing.
  */
-function cellsHoldNoReference(t: Type, depth = 0): boolean {
+function cellsHoldNoReference(
+  t: Type,
+  depth = 0,
+  seen = new Map<Type, Set<string>>()
+): boolean {
   if (depth > 16) return false;
   if (arrayStorageKind(t).storage !== 'expression') return true;
   if (t === 'never' || t === 'nothing' || t === 'missing') return true;
   for (const leaf of ['number', 'boolean', 'string', 'character'] as const)
     if (isSubtype(t, leaf)) return true;
-  const r = resolveTypeReference(t) ?? t;
-  if (typeof r === 'string') return false;
-  switch (r.kind) {
+  if (typeof t === 'string') return false;
+  if (t.kind === 'reference') {
+    if (t.def === undefined) return false;
+    // The identity key, not the name: two scoped types of one name are two
+    // types (`P` and `P#2`).
+    const args = (t.args ?? []).map((a) => typeToIdentityKey(a)).join(',');
+    const checked = seen.get(t.def) ?? new Set<string>();
+    if (checked.has(args)) return true;
+    checked.add(args);
+    seen.set(t.def, checked);
+    const r = resolveTypeReference(t);
+    return r !== undefined && cellsHoldNoReference(r, depth + 1, seen);
+  }
+  const next = (e: Type) => cellsHoldNoReference(e, depth + 1, seen);
+  switch (t.kind) {
     case 'list':
     case 'set':
-      return cellsHoldNoReference(r.elements, depth + 1);
+      return next(t.elements);
     case 'tuple':
-      return r.elements.every((e) => cellsHoldNoReference(e.type, depth + 1));
+      return t.elements.every((e) => next(e.type));
     case 'record':
-      return Object.values(r.elements).every((e) =>
-        cellsHoldNoReference(e, depth + 1)
-      );
+      return Object.values(t.elements).every(next);
     case 'dictionary':
-      return cellsHoldNoReference(r.values, depth + 1);
+      return next(t.values);
     case 'union':
-      return r.types.every((e) => cellsHoldNoReference(e, depth + 1));
+      return t.types.every(next);
     default:
       return false;
   }
@@ -1364,7 +1682,7 @@ function arrayFromTypeOperand(
 
 /** The largest storage of one array that `ArrayFrom` allocates when the
  * host gives no allocation function (`ce.arrayAllocation`): 2 GiB. */
-const DEFAULT_MAX_ARRAY_BYTES = 2 ** 31;
+export const DEFAULT_MAX_ARRAY_BYTES = 2 ** 31;
 
 /**
  * The permission to allocate the storage of an array of `count` cells of
@@ -1428,11 +1746,80 @@ function bytesPerCell(t: Type): number {
 
 /** The error of an allocation that the host refused, or that JavaScript
  * could not make. */
-function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
+export function arrayAllocationRefused(
+  ce: ComputeEngine,
+  count: number
+): Expression {
   return ce.error([
     'array-allocation-refused',
     `the storage of an array of ${count} cells could not be allocated`,
   ]);
+}
+
+/** The single source of a set that can contribute at most one distinct
+ * element. Hold only a literal repeated value: a computed cell can be
+ * a restriction that the evaluator lifts out of the evaluated list. */
+function constantSetSource(x: Expression): x is Expression & FunctionInterface {
+  if (isRepeatToFill(x)) return isNumber(x.op1) || isString(x.op1);
+  return (
+    (isFunction(x, 'Zeros') || isFunction(x, 'Ones')) &&
+    x.nops === 1 &&
+    isLibraryOperator(x) &&
+    !hasAsyncOnlyApplication(x, true)
+  );
+}
+
+/** Is `x` a call `Repeat(v, n)` of the library that `ArrayFrom` or
+ * `SetFrom` can hold? A call that applies an operator with only an
+ * `evaluateAsync` handler, or that names one as a callback, is not held: the
+ * handler evaluates a held operand synchronously. */
+function isRepeatToFill(
+  x: Expression | undefined
+): x is Expression & FunctionInterface {
+  return (
+    x !== undefined &&
+    isFunction(x, 'Repeat') &&
+    x.nops === 2 &&
+    isLibraryOperator(x) &&
+    !hasAsyncOnlyApplication(x, true)
+  );
+}
+
+/**
+ * The source of `ArrayFrom(xs)` when `xs` is held (`isRepeatToFill()`):
+ * `Repeat(v, n)` with `v` and `n` evaluated, when the storage can be filled
+ * with `v`, and the value of the `Repeat` otherwise (a `v` that is not pure
+ * is evaluated for each element, a count that is not an integer is an
+ * error). Each operand is evaluated once, `n` first, as `Repeat` does.
+ */
+function repeatSource(
+  xs: Expression & FunctionInterface,
+  options: Partial<EvaluateOptions>
+): Expression {
+  // The operand of an `integer` parameter is evaluated exactly, also under
+  // `N()`.
+  const n = xs.op2.evaluate();
+  // `toInteger()` rounds: the count must be an integer before it is read.
+  const count = isNumber(n) && n.isInteger ? toInteger(n) : null;
+  if (!xs.op1.isPure || count === null || count < 1)
+    return withOperands(xs, [xs.op1, n]).evaluate(options);
+  const value = repeatedValue(xs.engine, xs.op1, options);
+  const repeat = withOperands(xs, [value, n]);
+  // One fill value cannot hold the elements of copies that differ.
+  return hasLazyEffect(value) ? repeat.evaluate(options) : repeat;
+}
+
+/** The application `x` over the operands `ops`, of the same definition, also
+ * where the program shadows the name of its operator. */
+function withOperands(
+  x: Expression & FunctionInterface,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  return (
+    x as unknown as {
+      _withSameBinding(ops: ReadonlyArray<Expression>): Expression;
+    }
+  )._withSameBinding(ops);
 }
 
 /**
@@ -1442,12 +1829,13 @@ function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
  *
  * With no type operand, the cell type comes from `staticType`, the static
  * type of the canonical source (`arrayFromCellType()`, as the `type` handler
- * gives it), and from the value only for bare `array`. A source that is
- * still `Repeat(v, n)` after its evaluation (`Repeat` stays unevaluated for
- * a count above `ce.maxCollectionSize`), with `v` pure and `n` a safe
- * integer of at least 1, fills the storage with `v` and builds no list.
+ * gives it), and from the value only for bare `array`. A source
+ * `Repeat(v, n)`, with `v` pure and `n` a safe integer of at least 1, fills
+ * the storage with `v` and builds no list. The interpreter
+ * (`repeatSource()`) and compiled code (`arrayMaker()` of `print-js.ts`)
+ * give it with `v` and `n` evaluated.
  */
-function evaluateArrayFrom(
+export function evaluateArrayFrom(
   ce: ComputeEngine,
   xs: Expression,
   typeOperand: Expression | undefined,
@@ -1469,8 +1857,12 @@ function evaluateArrayFrom(
     isFunction(xs, 'Repeat') && xs.nops === 2 && xs.op1.isPure
       ? { fill: xs.op1, count: toInteger(xs.op2) }
       : undefined;
+  // Each cell stores its value as a store to a cell does (`storedValue()`):
+  // an endless `filter` that reads `k` keeps the value that `k` holds now,
+  // so a later `k = 5` does not change the cell (CE-3485). A copied array
+  // holds values that its own stores made.
   if (fill !== undefined && fill.count !== null && fill.count >= 1) {
-    source = { fill: fill.fill, count: fill.count };
+    source = { fill: storedValue(ce, fill.fill), count: fill.count };
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
@@ -1497,7 +1889,7 @@ function evaluateArrayFrom(
     if (typeof known === 'number') checkAllocation(frame, known);
     const elements: Expression[] = [];
     for (const x of xs.each())
-      if ((elements.push(x) & 0x3ff) === 0)
+      if ((elements.push(storedValue(ce, x)) & 0x3ff) === 0)
         checkAllocation(frame, elements.length);
     source = { elements };
   }
@@ -1782,26 +2174,11 @@ function unindexedCollectionOperandError(
 }
 
 /**
- * Whether the operand `x` of a call is a collection without positions: a set
- * or a dictionary, written or held by a symbol of a wider declared type
- * (`collection<integer>`, `unknown`).
- *
- * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
- * as the list `L` and an indexed collection) is not such an operand. Its
- * value is a list when it is present.
- */
-function isUnindexedCollectionValue(x: Expression): boolean {
-  if (!x.isCollection || x.isIndexedCollection) return false;
-  const value = isSymbol(x) ? (x.value ?? x) : x;
-  return provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE);
-}
-
-/**
  * Whether the source of the unevaluated call `expr` (its first operand) is a
- * collection without positions (`isUnindexedCollectionValue`).
+ * collection without positions (`hasNoPositionsByValue()`).
  */
 function hasUnindexedSource(expr: Expression): boolean {
-  return isFunction(expr) && isUnindexedCollectionValue(expr.op1);
+  return isFunction(expr) && hasNoPositionsByValue(expr.op1);
 }
 
 /**
@@ -1819,11 +2196,11 @@ function elementCountOfIndexedSource(expr: Expression): number | undefined {
 
 /**
  * Whether one of the operands of the unevaluated call `expr` is a collection
- * without positions (`isUnindexedCollectionValue`). For `Zip`, whose every
+ * without positions (`hasNoPositionsByValue()`). For `Zip`, whose every
  * operand is a source read by position.
  */
 function hasUnindexedOperand(expr: Expression): boolean {
-  return isFunction(expr) && expr.ops.some(isUnindexedCollectionValue);
+  return isFunction(expr) && expr.ops.some((x) => hasNoPositionsByValue(x));
 }
 
 /**
@@ -2034,10 +2411,11 @@ const STRING_ARM_IN_UNION: Type = {
  * (`boxed-expression/boxed-function.ts`) builds a `Dictionary` for a view
  * whose `elttype` is an entry tuple. Without this handler, the view was
  * listed as a `Set` of entry tuples (`Set(("a", 1))`), which the type
- * `dictionary<integer>` does not hold. The answer is read from the static
- * type only, as an `elttype` handler must: a union type with a dictionary
- * arm is decided by the value of the source in `materialize()`
- * (`keyedByHeldSource`).
+ * `dictionary<integer>` does not hold. A view whose type leaves the kind
+ * open (`any`, `collection`) is keyed when its source holds a dictionary or
+ * a record now (`producesKeyed`), as the `elttype` handler of `Join` answers.
+ * A union type with a dictionary arm is decided by the value of the source
+ * in `materialize()` (`keyedByHeldSource`).
  */
 function keyedViewElementType(expr: Expression): Type | undefined {
   if (!isFunction(expr) || !producesKeyed(expr)) return undefined;
@@ -2558,20 +2936,67 @@ function holdsFunctionLiteralOperand(x: Expression): boolean {
 }
 
 /**
- * The error a Filter facet consumer throws when its predicate operand cannot
- * be applied at all. A predicate the COMPATIBILITY GATE already rejected at
- * canonicalization (Design E,
- * `docs/TYPE-SYSTEM.md`) arrives
- * here as an `Error` expression: its own diagnostic is the message — a
- * spell-check hint computed over the error payload is noise ("Unknown symbol
- * …" about the faulted lambda's parameter).
+ * The error that `operator` throws when its predicate operand cannot be
+ * applied at all. A predicate that the type check already rejected at
+ * canonicalization (`docs/TYPE-SYSTEM.md`) arrives here as an `Error`
+ * expression: its own diagnostic is the message, because a spell-check hint
+ * computed over the parts of the error is noise ("Unknown symbol …" about
+ * the parameter of the rejected function literal).
  */
-function invalidPredicateError(pred: Expression): Error {
+function invalidPredicateError(operator: string, pred: Expression): Error {
   if (!pred.isValid) {
     const diagnostic = pred.errors[0]?.toString() ?? pred.toString();
-    return new Error(`Invalid filter predicate: ${diagnostic}`);
+    return new Error(`Invalid \`${operator}\` predicate: ${diagnostic}`);
   }
-  return new Error(`Invalid filter predicate. ${spellCheckMessage(pred)}`);
+  return new Error(
+    `Invalid \`${operator}\` predicate. ${spellCheckMessage(pred)}`.trimEnd()
+  );
+}
+
+/**
+ * The error of `Count(xs, fn)` when the `Filter` that it makes rejected the
+ * type of `fn`, so that `fn` is applied to no element. `rejected` is the
+ * predicate operand of that `Filter`. The message gives the two result types
+ * when they are the reason; a function rejected for its parameter (a
+ * `string` parameter over a list of numbers) keeps the diagnostic of the type
+ * check.
+ */
+function countFunctionTypeError(fn: Expression, rejected: Expression): Error {
+  const result = functionResult(fn.type.type);
+  if (result === undefined || !provablyDisjoint(result, 'boolean'))
+    return invalidPredicateError('Count', rejected);
+  return new Error(
+    `The function of \`Count\` must give \`True\` or \`False\`: expected \`boolean\`, got \`${typeToString(result)}\`.`
+  );
+}
+
+/** The longest text of a value in the message of {@link countResultError}; a
+ * longer text is cut and ends with `…`. */
+const MAX_VALUE_TEXT_LENGTH = 80;
+
+/**
+ * The error of `Count(xs, fn)` when `fn` gives `result`, which is neither
+ * `True` nor `False`, for `element`. The spell-check hint follows when `fn`
+ * has a name with no definition.
+ */
+function countResultError(
+  fn: Expression,
+  element: Expression,
+  result: Expression
+): Error {
+  const text = (x: Expression): string => {
+    // `toString()` writes a symbol such as `Nothing` between double quotes,
+    // which reads as a string.
+    const s = isSymbol(x) ? x.symbol : x.toString();
+    return s.length > MAX_VALUE_TEXT_LENGTH
+      ? `${s.slice(0, MAX_VALUE_TEXT_LENGTH - 1)}…`
+      : s;
+  };
+  return new Error(
+    `The function of \`Count\` must give \`True\` or \`False\`, but it gave \`${text(
+      result
+    )}\` for \`${text(element)}\`. ${spellCheckMessage(fn)}`.trimEnd()
+  );
 }
 
 /**
@@ -2587,7 +3012,7 @@ function predicateResultError(operator: string, fn: Expression): Error {
   return new Error(
     `${operator} predicate must return "True" or "False". ${spellCheckMessage(
       fn
-    )}`
+    )}`.trimEnd()
   );
 }
 
@@ -2679,13 +3104,6 @@ function shorthandFunctionOperand(
 // callback-arity check (`callback-arity.ts`). Shared here so the wording is
 // identical across the family and a slot cannot silently drift from what its
 // `evaluate`/`collection` handlers actually apply.
-
-/** A per-ELEMENT callback: `Filter`, `Any`, `Map` over one source, … */
-const PER_ELEMENT_SUPPLY: CallbackSupply = {
-  count: 1,
-  describes: 'each element of the collection',
-  destructurable: true,
-};
 
 /** An ACCUMULATING callback: `Reduce`, `Fold`, `Scan`. */
 const ACCUMULATOR_SUPPLY: CallbackSupply = {
@@ -2794,6 +3212,10 @@ function callbackCompatibilityError(
   } else opType = widenUnannotatedLiteralParams(fn, fn.type.type);
   if (opType === undefined || typeof opType === 'string') return undefined;
   if (freeTypeVariables(opType).size > 0) return undefined;
+  // A parameter typed by its index reads only also takes a list
+  // (`indexReadSlotsAdmitCollections()`): `Map(f, [[1, 2], [3, 4]])` with
+  // `f(p) = p[1] + p[2]`.
+  opType = indexReadSlotsAdmitCollections(opType);
 
   const sources = arity.sources ?? (arity.source ? [arity.source] : []);
   if (sources.length === 0) return undefined;
@@ -4204,7 +4626,10 @@ function canonicalFunctionSlot(
   supply?: CallbackSupply | ReadonlyArray<CallbackSupply>
 ): Expression {
   const xs = flatten(ops);
-  const fn = shorthandFunctionOperand(xs[index]);
+  const fn =
+    xs[index] && isOrderingType(xs[index].type.type)
+      ? undefined
+      : shorthandFunctionOperand(xs[index]);
   const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
 
   // The declared signature, read from the definition rather than restated
@@ -4707,7 +5132,10 @@ function mapSource(xs: Expression): Expression {
  * The operand is evaluated only when all of these are true:
  * - its operator is a library operator, not a user function;
  * - it is pure, so the evaluation consumes no random draw;
- * - none of its own operands is an unevaluated function application.
+ * - none of its own operands is an unevaluated function application, other
+ *   than a string operator that meets these requirements too
+ *   (`Sort(Unique("cab"))`), or a list operator that meets them and calls no
+ *   user function at any depth (`Sort(Unique([3, 1, 2]))`).
  *
  * The last two requirements bound the cost. A recursive list builder
  * (`F(n) = Join([n], F(n + 1))`, or `Join([n], Sort(F(n + 1)))`) would
@@ -4715,12 +5143,35 @@ function mapSource(xs: Expression): Expression {
  * facet is read, which is exponential in the depth of the recursion.
  */
 function eagerViewSource(xs: Expression): Expression {
-  if (xs.isCollection || !isFunction(xs)) return xs;
-  const def = xs.operatorDefinition;
-  if (def === undefined || def.isUserFunctionDefinition) return xs;
-  if (!xs.isPure) return xs;
-  if (xs.ops.some((op) => isFunction(op) && !op.isCollection)) return xs;
+  if (xs.isCollection || !isEagerViewSource(xs)) return xs;
   return mapSource(xs);
+}
+
+/**
+ * Whether `eagerViewSource()` evaluates `xs`, which is not a collection.
+ *
+ * `accepted` holds the operands already accepted, and `read` the nodes
+ * already found to call no user function, so that an operand that several
+ * nodes share is read once.
+ */
+function isEagerViewSource(
+  xs: Expression,
+  accepted = new Set<Expression>(),
+  read = new Set<Expression>()
+): boolean {
+  if (!isFunction(xs)) return false;
+  const def = xs.operatorDefinition;
+  if (def === undefined || def.isUserFunctionDefinition) return false;
+  if (!xs.isPure) return false;
+  return xs.ops.every((op) => {
+    if (!isFunction(op) || op.isCollection || accepted.has(op)) return true;
+    const isList = op.type.matches('list<any>');
+    if (!isList && !op.type.matches('string')) return false;
+    if (isList && callsUserFunction(op, read)) return false;
+    if (!isEagerViewSource(op, accepted, read)) return false;
+    accepted.add(op);
+    return true;
+  });
 }
 
 /**
@@ -4739,16 +5190,22 @@ function eagerViewSource(xs: Expression): Expression {
  *   it is finite when every collection-typed operand is a finite collection
  *   (`Sort(xs)`, `Unique(Range(1, n))`, `Tally(Join(a, b))`), provided the
  *   operator is pure and none of its operands is an unevaluated function
- *   application (the requirements of {@link eagerViewSource});
+ *   application (the requirements of {@link eagerViewSource}). This rule is
+ *   read before the previous one when no operand is an unevaluated
+ *   application;
  * - an eager source with an operand that is a collection of unknown
  *   finiteness is of unknown finiteness, and is not evaluated;
+ * - an eager source with an operand that is an unevaluated list operator
+ *   (`Sort(Unique(xs))`) is not evaluated either: the rule on the operands
+ *   read the finiteness of that operator, and evaluating the source at each
+ *   level of a nested expression would make the query quadratic in its depth;
  * - otherwise the source is evaluated, see {@link eagerViewSource}.
  *
- * The rule before the last one keeps the cost of the query linear in the
- * size of a graph of shared operands. With `z` a `Zip(…, x·z′)` of a
- * symbol `A` that has no value, the finiteness of `Zip(z, x·z)` would
- * evaluate `x·z`, and with it each `Zip` below it once for every path to
- * it: 2^L evaluations for L levels. The rule gives no answer where the
+ * The rule on an operand of unknown finiteness keeps the cost of the query
+ * linear in the size of a graph of shared operands. With `z` a
+ * `Zip(…, x·z′)` of a symbol `A` that has no value, the finiteness of
+ * `Zip(z, x·z)` would evaluate `x·z`, and with it each `Zip` below it once
+ * for every path to it: 2^L evaluations for L levels. The rule gives no answer where the
  * evaluation could give one: when the operand is of unknown finiteness only
  * because the guards of {@link eagerViewSource} refused to evaluate its own
  * source, `Sort(Reverse(Sort(F(3))))`, with `F` a user function that returns
@@ -4757,10 +5214,23 @@ function eagerViewSource(xs: Expression): Expression {
 function finitenessOfSource(xs: Expression): boolean | undefined {
   const finite = xs.isFiniteCollection;
   if (finite !== undefined || xs.isCollection || !isFunction(xs)) return finite;
+  // The count of a source can be the count of a view in it, which evaluates
+  // the source of that view (`Sort(Most(Unique(ys)))`). So the operands answer
+  // first. An operand that is an unevaluated application is read after the
+  // count: the count answers at once for a nested `A + x·A`, whose shared
+  // operands would otherwise be read once for every path to them.
+  const operandsFirst = xs.ops.every(
+    (op) => !isFunction(op) || op.isCollection
+  );
+  if (operandsFirst && eagerOperandsAreFinite(xs)) return true;
   if (isFiniteCount(xs.count)) return true;
-  if (eagerOperandsAreFinite(xs)) return true;
+  if (!operandsFirst && eagerOperandsAreFinite(xs)) return true;
   if (
-    xs.ops.some((op) => op.isCollection && op.isFiniteCollection === undefined)
+    xs.ops.some((op) =>
+      op.isCollection
+        ? op.isFiniteCollection === undefined
+        : isFunction(op) && op.type.matches('list<any>')
+    )
   )
     return undefined;
   return eagerViewSource(xs).isFiniteCollection;
@@ -5199,6 +5669,44 @@ function countOfSource(xs: Expression): number | undefined {
   return smallCount(eagerViewSource(xs));
 }
 
+/**
+ * The count of the source `xs` of a view whose count follows the count of
+ * its source (`Reverse`, `RotateLeft`, `RotateRight`, `Rest`, `Most`,
+ * `Take`, `Drop`): the count of `xs`, or, when `xs` has none, the count of
+ * the value of an eager source ({@link eagerViewSource}), which can be a
+ * string (`Sort("cab")`). A `count` that is not a safe integer (a `bigint`)
+ * is returned as it is. A `Take` or a `Drop` with a negative count reads only
+ * the count of `xs` itself (`negativeCountWindow()`).
+ *
+ * The source of a view is not evaluated when the view is an operand of a
+ * lazy view: in `Map(f, Reverse(Characters("abc")))`, `Characters("abc")`
+ * has no collection handlers and no count. The walk of `Reverse` reads the
+ * evaluated source, but its count did not, so the `Map` had no count, and a
+ * `Reverse` of the `Map`, which needs the count of its source, stayed
+ * unevaluated: `Reverse(Map(f, Reverse(Characters("abc"))))`.
+ */
+function viewSourceCount(xs: Expression): number | bigint | undefined {
+  const count = xs.count;
+  if (count !== undefined) return count;
+  return smallCount(eagerViewSource(xs));
+}
+
+/**
+ * The emptiness of the source `xs` of a view that keeps the number of
+ * elements of its source (`Reverse`, `RotateLeft`, `RotateRight`): the
+ * emptiness of `xs`, or, when `xs` does not know it, whether its count
+ * ({@link viewSourceCount}) is 0. It agrees with the `count` handler: an
+ * unevaluated `Characters("")` has the count 0, and a `Map` over its
+ * `Reverse`, which is not materialized while its emptiness is not known,
+ * stayed unevaluated.
+ */
+function viewSourceIsEmpty(xs: Expression): boolean | undefined {
+  const empty = xs.isEmptyCollection;
+  if (empty !== undefined) return empty;
+  const count = viewSourceCount(xs);
+  return count === undefined ? undefined : count === 0;
+}
+
 // Rebuild the operand list with `first` in place of `op1`, dropping nothing
 // else. Used by the peek handlers after stripping a wrapper from op1.
 function withFirst(
@@ -5212,6 +5720,68 @@ function withFirst(
 // Shared instance of the basic handlers, used by the `Set` handlers to
 // delegate the literal (non-comprehension) cases.
 const SET_BASE_HANDLERS = basicIndexedCollectionHandlers();
+
+/**
+ * The set literal that the `Set` handlers read for `expr`: `expr` itself, or,
+ * for a literal with a `Tail` element (`Set(Tail(u))`), the set of its
+ * elements with the operands of `u` spliced (`splicedTailElements()`) and the
+ * repeated ones removed. Read as written, the literal had one element, the
+ * `Tail` call; read with the spliced operands of the basic handlers, it could
+ * repeat an element. Only the `Tail` elements are evaluated, so the other
+ * elements are read as in any other set literal, and an impure one does not
+ * run again at each read.
+ */
+function readableSetLiteral(expr: Expression): Expression {
+  // A comprehension (`Set(Tail(k), Element(k, S))`) substitutes its body
+  // before it evaluates it: its `Tail` is not an element.
+  if (
+    !hasTailElement(expr) ||
+    !isFunction(expr) ||
+    parseSetComprehension(expr.ops) !== null
+  )
+    return expr;
+  // In the canonical order, as `canonicalSet` stores the elements.
+  const set = distinctSetElements(splicedTailElements(expr));
+  return expr.engine._fn(
+    'Set',
+    isUnorderedSet('Set', set) ? sortSetElements(set) : set
+  );
+}
+
+/**
+ * The elements of a set literal, each one once (`isSameValue()`: two type
+ * values of one text that name other types are two elements). A `Nothing`
+ * element is an element as any other.
+ *
+ * Two `isSame` elements always have the same hash, so an element is compared
+ * only with the elements already kept that have its hash: the cost is linear
+ * in the number of elements when their hashes are distinct, where a
+ * comparison with every element kept was quadratic (20,000 elements took
+ * about 3 s). Two occurrences of a term with a known effect (`Random()`, a
+ * call of a function declared with the `random` effect) are two draws, not
+ * one value, so both are kept (`isMergeable()`): merging them would change
+ * how many times the program draws. Such an element is kept without entering
+ * the buckets, so a long run of the same draw does not make each later
+ * element scan a long bucket. `isMergeable()` answers at once for a pure
+ * element.
+ */
+function distinctSetElements(ops: ReadonlyArray<Expression>): Expression[] {
+  const set: Expression[] = [];
+  const kept = new Map<number, Expression[]>();
+  for (const op of ops) {
+    if (!isMergeable(op)) {
+      set.push(op);
+      continue;
+    }
+    const h = op.hash;
+    const bucket = kept.get(h);
+    if (bucket === undefined) kept.set(h, [op]);
+    else if (bucket.some((y) => isSameValue(y, op))) continue;
+    else bucket.push(op);
+    set.push(op);
+  }
+  return set;
+}
 
 // Build the result type of `Map`: a collection with the same shape and
 // indexed-ness as the `source` collection, but whose elements are the
@@ -7506,6 +8076,30 @@ function isRestParameterOperand(source: OperandStructure | undefined): boolean {
   );
 }
 
+/**
+ * Whether the operand of type `type` whose structure is `source` is a
+ * dictionary, or `Keys` or `Values` of one: a dictionary has finitely many
+ * entries, so `Count` and `Length` of it are `integer`. The type
+ * `list<string>` of `Keys(d)` does not say that the list is finite, so the
+ * head is read, as the library operator only: a user definition with one of
+ * these names can give any value. Neither test dispatches a collection
+ * handler.
+ */
+function isDictionaryOrItsKeysOrValues(
+  engine: TypeHandlerContext['engine'],
+  type: Type,
+  source: OperandStructure | undefined
+): boolean {
+  if (
+    source?.kind === 'application' &&
+    (source.head === 'Keys' || source.head === 'Values') &&
+    source.callee === undefined &&
+    resolvesToSystemBinding(engine, source.head)
+  )
+    return true;
+  return isSubtype(type, 'dictionary');
+}
+
 function parameterIndexReadType(
   xs: Expression,
   index: Expression,
@@ -7727,6 +8321,7 @@ function elementRequirementOfAt(
   const [xs, index] = ops;
   if (isRingConstant(xs)) return undefined;
   const indexType = index.type.type;
+  if (mayFilter(indexType)) return undefined;
   // The index kind selects the arm when it is provable: a numeric index or a
   // gather/mask reads an indexed collection, a string key reads a keyed one.
   // Otherwise (a symbolic index whose kind is still open) both arms are
@@ -8458,7 +9053,10 @@ function callbackResultTypeD(
  *   not be typed, `u ↦ Q` with `Q` undeclared), other than the identity
  *   `x ↦ x`, whose elements are the source's;
  * - it is a symbol declared with a signature whose result is `unknown`
- *   (`(unknown) -> unknown`).
+ *   (`(unknown) -> unknown`);
+ * - it is a parameter of a function literal, or a `let` local of a block,
+ *   whose type is `unknown` or `any`;
+ * - it is an application whose type is `unknown` or `any` (`fs[1]`).
  * The elements of the mapped collection are then not known, and they are
  * not the elements of the source: `Map(u ↦ Q, M)` over a `list<real>` was
  * typed `list<real>`. A symbol with no definition is not such a callback:
@@ -8475,7 +9073,13 @@ function callbackHasUnknownResult(
   const s = op.structureOf?.();
   if (s?.kind === 'function-literal')
     return functionResult(op.type) === 'unknown' && !isIdentityLiteral(s);
-  if (s?.kind !== 'symbol' || s.lookupByName === false) return false;
+  const isTop = (t: Type | undefined) => t === 'unknown' || t === 'any';
+  if (s?.kind === 'application') return isTop(op.type);
+  if (s?.kind !== 'symbol') return false;
+  // These facts come from the binding of the symbol itself, so they hold
+  // also where the name finds another binding (`lookupByName`).
+  if ((s.parameter === true || s.local === true) && isTop(op.type)) return true;
+  if (s.lookupByName === false) return false;
   const declared = engine.lookupDefinition(s.name)?.value?.type?.type;
   return (
     known(declared) ||
@@ -8576,20 +9180,121 @@ function mayBeEmptyCollection(t: Type, depth = 0): boolean {
   );
 }
 
-/** Whether a function literal is the identity of one parameter, `x ↦ x`
- * (its body possibly a one-statement `Block`). */
+/** Whether a function literal returns its only parameter unchanged, `x ↦ x`
+ * (see `returnedParameters`). */
 function isIdentityLiteral(
   st: OperandStructure & { kind: 'function-literal' }
 ): boolean {
-  if (st.parameters.length !== 1) return false;
-  let body: OperandStructure | undefined = st.body;
-  while (
-    body?.kind === 'application' &&
-    body.head === 'Block' &&
-    body.children.length === 1
-  )
-    body = body.children[0].structureOf?.();
-  return body?.kind === 'symbol' && body.name === st.parameters[0].name;
+  return st.parameters.length === 1 && returnedParameters(st) !== undefined;
+}
+
+/**
+ * The positions of the parameters that the function literal `st` can return,
+ * when each value it returns is one of its parameters, unchanged: `{1}` for
+ * `(a, b) ↦ b`, and `{0, 1}` for `(a, b) ↦ If(a > b, a, b)`. `undefined` for
+ * any other body.
+ *
+ * Only a one-statement `Block` and an `If` with both branches are read. A
+ * parameter that the body assigns, and a rest parameter, which holds a list
+ * of arguments, are not returned unchanged.
+ */
+function returnedParameters(
+  st: OperandStructure & { kind: 'function-literal' }
+): ReadonlySet<number> | undefined {
+  const positions = new Set<number>();
+  const visit = (s: OperandStructure | undefined): boolean => {
+    if (s?.kind === 'symbol') {
+      const i = st.parameters.findIndex((p) => p.name === s.name);
+      if (i < 0 || st.parameters[i].rest || s.assignedParameter || s.local)
+        return false;
+      positions.add(i);
+      return true;
+    }
+    if (s?.kind !== 'application' || s.callee !== undefined) return false;
+    if (s.head === 'Block')
+      return s.children.length === 1 && visit(s.children[0].structureOf?.());
+    if (s.head === 'If')
+      return (
+        s.children.length === 3 &&
+        s.children.slice(1).every((branch) => visit(branch.structureOf?.()))
+      );
+    return false;
+  };
+  return visit(st.body) ? positions : undefined;
+}
+
+/**
+ * The function literal that the callback `op` denotes: `op` itself, or the
+ * body of the user function that it names (`function last(a, b) { b }`).
+ * `undefined` for a variable that holds a function, whose value can change,
+ * and for a symbol that is not the binding its name finds.
+ */
+function callbackLiteral(
+  op: OperandDescriptor | undefined,
+  engine: PureEngineView
+): (OperandStructure & { kind: 'function-literal' }) | undefined {
+  let s = op?.structureOf?.();
+  if (s?.kind === 'symbol' && s.lookupByName !== false) {
+    const def = engine.lookupDefinition(s.name)?.operator as
+      { _lambdaLiteral?: Expression } | undefined;
+    if (def?._lambdaLiteral === undefined) return undefined;
+    s = describeOperand(def._lambdaLiteral).structureOf?.();
+  }
+  return s?.kind === 'function-literal' ? s : undefined;
+}
+
+/**
+ * The result type of `Scan(source, reducer, initial)` when the result type of
+ * the reducer is not known. `declared` is its result type: `unknown` or
+ * `any`, or `undefined` when the reducer is not known to be a function.
+ *
+ * - A reducer that returns one of its parameters (`returnedParameters`) gives
+ *   elements of the source, and the initial value when it returns the
+ *   accumulator.
+ * - Another function gives elements that are not known. They are not typed as
+ *   those of the source: `Scan(["a", "b"], (a, b) ↦ f(a, b), 0)` can hold
+ *   numbers.
+ * - A symbol with no definition, and an operator that refuses the elements,
+ *   keep the type of the source.
+ *
+ * The result over a string or a `range` never keeps that type, as for `Map`:
+ * a running minimum of `1..3` is `[1, 1, 1]`, which is not a span of indices.
+ */
+function scanTypeOfUnknownResult(
+  source: Type,
+  reducer: OperandDescriptor | undefined,
+  initial: OperandDescriptor | undefined,
+  declared: Type | undefined,
+  engine: PureEngineView
+): Type {
+  const isRebuilt = (arm: Type) => arm === 'string' || arm === 'range';
+  const literal = callbackLiteral(reducer, engine);
+  const returned = literal && returnedParameters(literal);
+  const seed = returned?.has(0) ? initial?.type : undefined;
+  if (returned !== undefined && seed !== 'unknown' && seed !== 'any')
+    return resultTypeByArm(source, (arm) => {
+      const element = collectionElementType(arm);
+      if (element === undefined) return orderedScanType(arm, undefined);
+      if (seed !== undefined && !isSubtype(seed, element))
+        return orderedScanType(arm, widen(element, seed));
+      return orderedScanType(arm, isRebuilt(arm) ? element : undefined);
+    });
+
+  if (declared !== undefined || callbackHasUnknownResult(reducer, engine))
+    return resultTypeByArm(source, (arm) =>
+      orderedScanType(
+        arm,
+        declared === 'any'
+          ? 'any'
+          : armMayHoldAbsentElement(arm)
+            ? MISSING_OR_UNKNOWN
+            : 'unknown'
+      )
+    );
+
+  return resultTypeByArm(source, (arm) =>
+    isRebuilt(arm) ? 'list' : orderedScanType(arm, undefined)
+  );
 }
 
 /**
@@ -9028,11 +9733,17 @@ function provablyNonEmptyCollection(coll: OperandDescriptor): boolean {
  * is (its collection handlers are what `isCollection` consulted). A symbol
  * whose HELD value is a provably infinite collection still qualifies,
  * through the `finiteCollection === false` arm, which reads that value.
+ *
+ * A dictionary has a finite number of entries, so an operand of a dictionary
+ * or record type contributes its entries: the computed entry `{[k]: 1}` is
+ * `DictionaryFrom(Join(ListFrom(DictionaryFrom([(k, 1)]))))`, whose inner
+ * `ListFrom` has the type `list<tuple<string, integer>>`, not `list`.
  */
 function unboundedCollectionOperand(d: OperandDescriptor): boolean {
   if (d.facts.finiteCollection === false) return true;
   return (
     d.facts.collection === true &&
+    !isSubtype(d.type, 'dictionary') &&
     d.facts.finiteCollection === undefined &&
     isApplicationOperand(d)
   );
@@ -9927,13 +10638,101 @@ function analyzeLevelD(
   memo: Map<OperandDescriptor, LevelShape | null>
 ): LevelShape | null {
   if (ops.length === 0) return { dims: [0], cells: [] };
+  return levelShapeOfFold(foldLevelD(undefined, ops, memo, false));
+}
 
-  const childShapes: LevelShape[] = [];
-  const cellTypes: Type[] = [];
-  const seenCells = new Set<Type>();
-  let failedCount = 0;
+/**
+ * The state of the walk of one level of a literal `List`, after some of its
+ * elements. The walk of the elements that follow continues from it
+ * (`foldLevelD()`), so a list made of the elements of another list and of
+ * some more elements (`[...xs, v]`) does not walk the first list again
+ * (`joinedListLiteralType()`). A state is never changed after it is made.
+ */
+type LevelFold = {
+  /** The number of elements. */
+  readonly count: number;
+  /** The number of elements whose type is exactly `error` (failed cells). */
+  readonly failed: number;
+  /** Whether an element, or an element of a nested list, blocks the shape
+   * claim. */
+  readonly blocked: boolean;
+  /** The distinct types of the cells (the elements that are not nested
+   * lists), in the order of their first occurrence. */
+  readonly cells: ReadonlyArray<Type>;
+  /** The number of nested lists. */
+  readonly children: number;
+  /** The dimensions of the first nested list, or `null` when a later one
+   * has other dimensions. */
+  readonly childDims: ReadonlyArray<number> | null | undefined;
+  /** The distinct cell types of the nested lists, in the order of their
+   * first occurrence. */
+  readonly childCells: ReadonlyArray<Type>;
+  /** The distinct stored types of the elements (`storedComponentTypeD()`),
+   * in the order of their first occurrence: the element type of a literal
+   * that claims no shape is their join (`literalElementType()`). Empty when
+   * the walk did not collect them. */
+  readonly components: ReadonlyArray<Type>;
+};
+
+const EMPTY_LEVEL_FOLD: LevelFold = {
+  count: 0,
+  failed: 0,
+  blocked: false,
+  cells: [],
+  children: 0,
+  childDims: undefined,
+  childCells: [],
+  components: [],
+};
+
+/** The types of `types` and those added later, each once, in the order of
+ * their first occurrence. `types` is not changed: the list is copied when
+ * the first new type is added. Types are compared by identity, as composite
+ * cell types are interned (`internType`). */
+function distinctTypes(types: ReadonlyArray<Type>): {
+  add: (t: Type) => void;
+  list: () => ReadonlyArray<Type>;
+} {
+  let list = types;
+  let seen: Set<Type> | undefined;
+  return {
+    add: (t) => {
+      seen ??= new Set(list);
+      if (seen.has(t)) return;
+      seen.add(t);
+      if (list === types) list = [...types];
+      (list as Type[]).push(t);
+    },
+    list: () => list,
+  };
+}
+
+/**
+ * Continue the walk `from` of one level of a literal `List` (start one when
+ * `from` is `undefined`) over the next elements `ops`.
+ *
+ * With `components`, the stored type of each element is collected too, and
+ * the walk visits every element. Without it, the walk stops at the first
+ * element that blocks the shape claim.
+ */
+function foldLevelD(
+  from: LevelFold | undefined,
+  ops: ReadonlyArray<OperandDescriptor>,
+  memo: Map<OperandDescriptor, LevelShape | null>,
+  components: boolean
+): LevelFold {
+  const start = from ?? EMPTY_LEVEL_FOLD;
+  let { failed, blocked, children, childDims } = start;
+  const cells = distinctTypes(start.cells);
+  const childCells = distinctTypes(start.childCells);
+  const stored = distinctTypes(start.components);
 
   for (const op of ops) {
+    if (components) stored.add(storedComponentTypeD(op));
+    if (blocked) {
+      if (!components) break;
+      continue;
+    }
     const structure = op.structureOf?.();
     if (structure?.kind === 'list-literal') {
       let sub = memo.get(op);
@@ -9941,44 +10740,57 @@ function analyzeLevelD(
         sub = analyzeLevelD(structure.elements, memo);
         memo.set(op, sub);
       }
-      if (sub === null) return null;
-      childShapes.push(sub);
+      if (sub === null) {
+        blocked = true;
+        continue;
+      }
+      children += 1;
+      if (childDims === undefined) childDims = sub.dims;
+      else if (
+        childDims !== null &&
+        (childDims.length !== sub.dims.length ||
+          childDims.some((d, k) => d !== sub.dims[k]))
+      )
+        childDims = null;
+      // Distinct cell types only: a shared child's cells are already
+      // collected once, and two children with the same tier need one
+      // spelling.
+      for (const c of sub.cells) childCells.add(c);
     } else if (op.type === 'error') {
-      failedCount += 1;
+      failed += 1;
     } else {
       const cell = classifyCellD(op);
-      if (cell === null) return null;
-      if (!seenCells.has(cell)) {
-        seenCells.add(cell);
-        cellTypes.push(cell);
-      }
+      if (cell === null) blocked = true;
+      else cells.add(cell);
     }
   }
 
-  if (failedCount === ops.length) return null;
-  if (childShapes.length > 0 && cellTypes.length > 0) return null;
-  if (childShapes.length === 0) return { dims: [ops.length], cells: cellTypes };
+  return {
+    count: start.count + ops.length,
+    failed,
+    blocked,
+    cells: cells.list(),
+    children,
+    childDims,
+    childCells: childCells.list(),
+    components: stored.list(),
+  };
+}
 
-  const firstDims = childShapes[0].dims;
-  for (let i = 1; i < childShapes.length; i++) {
-    const dims = childShapes[i].dims;
-    if (dims.length !== firstDims.length) return null;
-    for (let k = 0; k < dims.length; k++)
-      if (dims[k] !== firstDims[k]) return null;
-  }
-
-  // Distinct cell types only: a shared child's cells are already collected
-  // once, and two children with the same tier need one spelling.
-  const cells: Type[] = [];
-  const seen = new Set<Type>();
-  for (const cs of childShapes)
-    for (const c of cs.cells)
-      if (!seen.has(c)) {
-        seen.add(c);
-        cells.push(c);
-      }
-
-  return { dims: [ops.length, ...firstDims], cells };
+/** The analysis of a level (`analyzeLevelD()`) from the state of its walk
+ * after its last element. */
+function levelShapeOfFold(fold: LevelFold): LevelShape | null {
+  if (fold.count === 0) return { dims: [0], cells: [] };
+  if (fold.blocked) return null;
+  if (fold.failed === fold.count) return null;
+  if (fold.children > 0 && fold.cells.length > 0) return null;
+  if (fold.children === 0)
+    return { dims: [fold.count], cells: [...fold.cells] };
+  if (fold.childDims === null || fold.childDims === undefined) return null;
+  return {
+    dims: [fold.count, ...fold.childDims],
+    cells: [...fold.childCells],
+  };
 }
 
 /**
@@ -10104,7 +10916,15 @@ function shapedListTypeD(
   ops: ReadonlyArray<OperandDescriptor>,
   kinds?: KindTypeNames
 ): Type | null {
-  const analysis = analyzeLevelD(ops, new Map());
+  return levelShapeType(analyzeLevelD(ops, new Map()), kinds);
+}
+
+/** The type that the analysis of the first level of a literal `List` claims
+ * (`shapedListTypeD()`), `null` when it claims no shape. */
+function levelShapeType(
+  analysis: LevelShape | null,
+  kinds?: KindTypeNames
+): Type | null {
   if (analysis === null) return null;
 
   const { dims, cells } = analysis;
@@ -10115,6 +10935,113 @@ function shapedListTypeD(
 
   return cellListType(widenElementTypes(cells), dims, kinds);
 }
+
+/** The walk of the elements of a list that a spread literal made
+ * (`snapshotListJoin()`), by list. */
+type JoinedListWalk = {
+  /** The world version (`engine._worldVersion`) under which the walks below
+   * were made: the cell type of a number literal can depend on the
+   * configuration of the engine. */
+  epoch: number;
+  /** The `tagConstructorEpoch()` under which they were made: the type of a
+   * tagged value is read from the definition of its constructor. */
+  tagEpoch: number;
+  /** The walk of the first `prefixCount` elements, which are the elements
+   * of the first operand of the spread literal, when that walk is known. */
+  prefix: LevelFold | undefined;
+  prefixCount: number;
+  /** The walk of all the elements, once the type was computed. */
+  fold: LevelFold | undefined;
+};
+
+const JOINED_LIST_WALKS = new WeakMap<Expression, JoinedListWalk>();
+
+/** Record that the spread literal made `list`, and that its first elements
+ * are the elements of `first`, in the same order (`undefined`: no such
+ * operand). The walk of `first` is copied, not `first` itself, so `list`
+ * does not keep the lists it was made from. */
+function noteJoinedList(
+  ce: ComputeEngine,
+  list: Expression,
+  first: Expression | undefined
+): void {
+  const epoch = ce._worldVersion;
+  const tagEpoch = tagConstructorEpoch();
+  const known = first === undefined ? undefined : JOINED_LIST_WALKS.get(first);
+  const prefix =
+    known?.epoch === epoch && known.tagEpoch === tagEpoch
+      ? known.fold
+      : undefined;
+  JOINED_LIST_WALKS.set(list, {
+    epoch,
+    tagEpoch,
+    prefix,
+    prefixCount: prefix === undefined ? 0 : prefix.count,
+    fold: undefined,
+  });
+}
+
+/**
+ * The type of `list`, a `List` of data that a spread literal made
+ * (`[...xs, v]`), or `undefined` when the type handler of `List` must give
+ * it: `list` was not made by a spread literal, it is not data, or it holds a
+ * failed cell. Data is numbers, strings, booleans, records of data, tagged
+ * values of data, and the lists and tuples of such data (`_isValueData()`).
+ *
+ * It is the type that the type handler of `List` gives, from the same walk
+ * of the elements (`foldLevelD()`). The walk continues the walk of the list
+ * that gave the first elements, so the cost is in proportion to the number
+ * of elements added, where the handler describes every element again: a
+ * loop that appends with `out = [...out, v]` typed the whole list at each
+ * turn, and that was about a third of its time at 2,000 elements (CE-3494).
+ *
+ * The type of data depends on no symbol and no assumption, and on one kind
+ * of definition, the constructor of a tagged value, so a walk made earlier
+ * still holds under the same world version and the same
+ * `tagConstructorEpoch()`.
+ */
+function joinedListLiteralType(list: Expression): BoxedType | undefined {
+  const walk = JOINED_LIST_WALKS.get(list);
+  if (walk === undefined || !isFunction(list, 'List')) return undefined;
+  // A list of data is a canonical node bound to the library `List`.
+  if (!list.isValid || !list._isValueData()) {
+    JOINED_LIST_WALKS.delete(list);
+    return undefined;
+  }
+  const ce = list.engine;
+  const tagEpoch = tagConstructorEpoch();
+  if (walk.epoch !== ce._worldVersion || walk.tagEpoch !== tagEpoch) {
+    walk.epoch = ce._worldVersion;
+    walk.tagEpoch = tagEpoch;
+    walk.prefix = walk.fold = undefined;
+    walk.prefixCount = 0;
+  }
+  if (walk.fold === undefined) {
+    const ops = list.ops;
+    const added = ops.length - walk.prefixCount;
+    const memo: DescriptorMemo | undefined = added > 1 ? new Map() : undefined;
+    const next: OperandDescriptor[] = [];
+    for (let i = walk.prefixCount; i < ops.length; i++)
+      next.push(describeOperand(ops[i], undefined, memo));
+    walk.fold = foldLevelD(walk.prefix, next, new Map(), true);
+    walk.prefix = undefined;
+    walk.prefixCount = 0;
+  }
+  const fold = walk.fold;
+  // An invalid list is typed by `type()` in `boxed-function.ts`, which
+  // reads the tree again.
+  if (fold.failed > 0) return undefined;
+  return BoxedType.forResult(
+    levelShapeType(levelShapeOfFold(fold), kindTypeNames(ce)) ??
+      internType({
+        kind: 'list',
+        elements: literalElementType(fold.components),
+      }),
+    ce._typeResolver
+  );
+}
+
+setJoinedListTypeHook(joinedListLiteralType);
 
 /**
  * The type of a list of shape `dims` whose cells have the type `widened`:
@@ -10169,6 +11096,15 @@ export function cellListType(
 /** How many actual elements `absenceMarker()` probes when a collection's
  *  element type is statically indeterminate. */
 const MAX_ABSENCE_MARKER_PROBE = 10;
+
+/**
+ * What a walk that gave every element of a collection saw: the number of
+ * elements, and the first `MAX_ABSENCE_MARKER_PROBE` of them. The `At` read of
+ * a collection whose count is read by a walk and that is not pure (see its
+ * `evaluate` handler) gives it to `absenceMarker()`, because a count or a
+ * probe of the collection would apply its callbacks again.
+ */
+type WalkedElements = { count: number; first: Expression[] };
 
 /**
  * The field-bearing shape behind a `Field` operand's static type: a `record`,
@@ -11017,17 +11953,29 @@ export function storeObjectField(
   target: ObjectFieldTarget,
   value: Expression
 ): Expression {
-  const { base, name, declared } = target;
-  if (!value.isValid) return value;
-
-  // The declared field type is a contract the store must keep: a slot holds
-  // values of its declared type for the object's whole lifetime, which is what
-  // lets `p.age`'s static type be read off the layout at every use site.
-  if (!value.type.matches(declared))
-    return ce.typeError(declared, value.type, value);
-
-  base._store(name, value);
+  const refused = objectFieldRefusal(ce, target, value);
+  if (refused !== undefined) return refused;
+  target.base._store(target.name, value);
   return value;
+}
+
+/**
+ * The error that `storeObjectField()` gives for `value`, or `undefined` when
+ * it stores the value. Nothing is written.
+ *
+ * The declared field type is a contract the store must keep: a slot holds
+ * values of its declared type for the object's whole lifetime, which is what
+ * lets `p.age`'s static type be read off the layout at every use site.
+ */
+export function objectFieldRefusal(
+  ce: ComputeEngine,
+  { declared }: ObjectFieldTarget,
+  value: Expression
+): Expression | undefined {
+  if (!value.isValid) return value;
+  return valueHasType(value, declared)
+    ? undefined
+    : ce.typeError(declared, value.type, value);
 }
 
 /**
@@ -11246,54 +12194,6 @@ function declaresAnyElement(t: Type, depth = 0): boolean {
  * `Missing` otherwise (§3.C value-directed runtime marker).
  */
 /**
- * Is `index` a number that is provably NOT an integer — a non-integer
- * machine float or rational, or an exact constant (`5 + √17`, `π`, `3/2`)
- * whose numeric value is finite and stands clear of every integer?
- *
- * Such an index selects no element, so `At` answers the absence marker for
- * it, as it does for an out-of-range integer, instead of staying inert. An
- * inert `At` embeds its collection operand whole, and a helper whose body
- * reads `l[i + √Length(l)]` over a length that is not a perfect square then
- * produced elements that each held an inert read of the level below; four
- * levels of that never finished evaluating.
- *
- * Two readings. A number LITERAL decides exactly: a non-integer machine
- * float or rational is not an integer, however close to one. A symbolic
- * constant is decided from its numeric approximation with a margin, never a
- * bare float test: an exact constant that IS an integer
- * (`(1 + √5)/2 · (1 + √5)/2 − (1 + √5)/2` is 1) approximates to a value
- * within rounding of that integer, and stays inert here — the exact form
- * cannot say, so the read is left alone. The margin is the engine's
- * tolerance, relative to the value, so a coarser precision widens it.
- * Anything that is not a finite real number (a symbol, an expression with
- * unknowns, an infinity, a complex value) is not decided either.
- */
-function isProvablyNonIntegerIndex(index: Expression): boolean {
-  // A number literal knows exactly: a non-integer machine float or rational
-  // is not an integer, however close to one (`1.0000000001`, `10⁹ + 1/2`).
-  // The margin below is for an exact SYMBOLIC constant only.
-  if (isNumber(index)) {
-    if (index.isComplex || !Number.isFinite(index.re)) return false;
-    return !index.isInteger;
-  }
-  const own = index.re;
-  let value = Number.isFinite(own) ? own : NaN;
-  if (Number.isNaN(value)) {
-    // A symbolic constant: read its numeric approximation. An expression
-    // with unknowns cannot approximate to a number, so it is refused before
-    // the approximation is attempted (the same guard `operandNumericValue`
-    // applies, for the same reason: no discarded numeric work).
-    if (index.unknowns.length > 0) return false;
-    const approx = index.N();
-    if (!isNumber(approx) || approx.isComplex) return false;
-    value = approx.re;
-  }
-  if (!Number.isFinite(value) || Number.isInteger(value)) return false;
-  const margin = index.engine.tolerance * Math.max(1, Math.abs(value));
-  return Math.abs(value - Math.round(value)) > margin;
-}
-
-/**
  * True when a walk that met an inner collection that it cannot walk was
  * recorded after `walksBefore`, a value of `incompleteWalkCount()` read
  * before an `at()` read.
@@ -11459,7 +12359,8 @@ function elementAtLargePosition(
 function absenceMarker(
   ce: ComputeEngine,
   xs?: Expression,
-  readType?: Type
+  readType?: Type,
+  walked?: WalkedElements
 ): Expression {
   if (xs === undefined) return ce.Missing;
 
@@ -11490,16 +12391,18 @@ function absenceMarker(
 
   // Indeterminate element type: probe a bounded prefix of the actual
   // elements. Only for a small, finite collection — never materialize a
-  // large or unknown-length source just to pick a marker.
-  const count = xs.count;
+  // large or unknown-length source just to pick a marker. With `walked`, a
+  // walk that gave every element of `xs` (see `WalkedElements`), its count
+  // and its first elements are read in place of a new walk.
+  const count = walked !== undefined ? walked.count : xs.count;
   if (
-    isWalkableFiniteCollection(xs) &&
+    (walked !== undefined || isWalkableFiniteCollection(xs)) &&
     count !== undefined &&
     count <= MAX_SIZE_EAGER_COLLECTION
   ) {
     let sawNumber = false;
     let n = 0;
-    for (const el of xs.each()) {
+    for (const el of walked?.first ?? xs.each()) {
       if (++n > MAX_ABSENCE_MARKER_PROBE) break;
       // An absent cell is skipped, for the reason given above.
       if (isAbsentSymbol(el)) continue;
@@ -11617,11 +12520,13 @@ function chainAbsorbMarker(
         (r.kind === 'dictionary' || r.kind === 'record' || r.kind === 'tuple'))
     )
       peelIsImprecise = true;
-    const peeled = collectionElementType(t) ?? 'any';
-    t = isCollectionIndex(ops[i])
-      ? ({ kind: 'list', elements: peeled } as ListType)
-      : peeled;
+    t = collectionElementType(t) ?? 'any';
   }
+  // A collection index selects a list, and the indices after it read each
+  // selected element: the result is a list of the element read.
+  for (let i = ops.length - 1; i >= fromIndex; i--)
+    if (isCollectionIndex(ops[i]))
+      t = { kind: 'list', elements: t } as ListType;
   if (t === 'unknown' || t === 'any' || t === 'never' || peelIsImprecise) {
     if (readType !== undefined)
       return absentMarkerIsNumeric(readType, undefined)
@@ -11773,7 +12678,7 @@ function componentAt(
     // would read as "that position is empty".
     if (!xs.isIndexedCollection) {
       // A view such as Map(f, x) has no positions yet when x is unresolved.
-      if (!isUnindexedCollectionValue(xs)) return undefined;
+      if (!hasNoPositionsByValue(xs)) return undefined;
       return refusedOperandError(
         ce,
         operator,
@@ -13506,8 +14411,10 @@ function* joinAtSteps(
   });
   const single = (op: Expression): boolean =>
     isAtomicJoinOperand(op) || settled.has(op);
+  // The count of the `count` handler: an eager operand (`Sort("cab")`) has a
+  // count once it is evaluated (`countOfSource()`).
   const countOf = (op: Expression): number | undefined =>
-    single(op) ? 1 : smallCount(op);
+    single(op) ? 1 : countOfSource(op);
 
   // A set-kind result has to be indexed through the DEDUPLICATED
   // enumeration, and a keyed one through the MERGED entries, so that
@@ -13546,7 +14453,7 @@ function* joinAtSteps(
     // hold, so the element is in this part. `smallCount()` reads such a
     // count as not known, and `First(Join(Permutations(Range(1, 25)),
     // [1]))` was `Missing`.
-    const exact = single(op) ? 1 : op.count;
+    const exact = single(op) ? 1 : viewSourceCount(op);
     const count =
       typeof exact === 'bigint' ||
       (typeof exact === 'number' &&
@@ -13562,11 +14469,11 @@ function* joinAtSteps(
           ? op.at(index)
           : yield* atSteps(op, index, route);
       // An application with no collection handlers whose type is a list
-      // (a broadcast `L + P`, `PointList(A, B)`) is not an indexed
-      // collection before it is evaluated, but it reads its elements by
-      // position, without evaluation when it can (`at()` in
+      // (a broadcast `L + P`, `PointList(A, B)`) or a string (`Sort("cab")`)
+      // is not an indexed collection before it is evaluated, but it reads
+      // its elements by position, without evaluation when it can (`at()` in
       // `boxed-function.ts`).
-      if (op.type.matches('list<any>')) {
+      if (op.type.matches('list<any>') || op.type.matches('string')) {
         const element =
           route === undefined ? op.at(index) : yield* atSteps(op, index, route);
         if (element !== undefined) return element;
@@ -13706,6 +14613,8 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
       }
       total += count;
     }
+    if (expr.type.matches('string') && joinGroupsCharacters(expr.ops))
+      return undefined;
     // A set-kind result counts DISTINCT elements and a keyed one counts
     // distinct KEYS: the operands may repeat each other
     // (`Join(Set(1, 2), Set(2, 3))` concatenates 4 elements but IS a
@@ -13816,7 +14725,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     return producesSet(expr)
       ? deduplicatingIterator(
           concatenation,
-          expr.engine.iterationLimit,
+          expr.engine._walkIterationLimit(expr),
           expr.operator
         )
       : concatenation;
@@ -14053,12 +14962,39 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     eq: (a: Expression, b: Expression) => {
       // `b` may be an unevaluated set-valued expression (`Intersection(…)`,
       // `Union(…)`, a symbol assigned a set…): decline so `eq()` in
-      // compare.ts can evaluate both sides and re-consult. A value whose
-      // type cannot be a set is definitively unequal.
+      // compare.ts can evaluate both sides and re-consult. A lazy view over
+      // a source declared `collection` (`Filter(d, p)`, typed
+      // `collection<integer>`) is a set when the source holds a set
+      // (`producesSet()`), and it can become one when the source holds no
+      // value yet (`collectionKindUnknown()`). An invalid value (an `Error`,
+      // such as the read of an Epsil variable that has no value) declines, so
+      // that the comparison gives the error, as it does with a number or a
+      // list. A list that holds an error cell is not a set whatever the cell
+      // holds, so `Set(6) == [d]` stays `False` (`failedCellEquality()`,
+      // `relational-operator.ts`). Another value is definitively unequal.
       if (a.operator !== b.operator)
-        return b.type.matches('set<any>') ? undefined : false;
+        return !b.isValid ||
+          b.type.matches('set<any>') ||
+          producesSet(b) ||
+          collectionKindUnknown(b)
+          ? undefined
+          : false;
       if (!isFunction(a) || !isFunction(b)) return false;
-      if (a.nops !== b.nops) return false;
+      // Two sets with different trees are two values only when each element
+      // is a number or a string literal. A progression with an ellipsis is
+      // compared by its notation: `{1, 2, …, 5}` is not equal to `{1, 2, 3}`,
+      // nor to another notation of the same numbers. Another element
+      // (`cos(0)`, a symbol, a list) can have the value of an element with
+      // another tree, and two elements of one set can have one value: decline,
+      // and `eq()` in compare.ts compares the values of the elements.
+      const unmatched = (): false | undefined => {
+        const isLiteral = (x: Expression): boolean =>
+          isNumber(x) || isString(x) || isContinuationOperand(x);
+        return a.ops.every(isLiteral) && b.ops.every(isLiteral)
+          ? false
+          : undefined;
+      };
+      if (a.nops !== b.nops) return unmatched();
       // The elements are not indexed: each element of `a` must be the same
       // value as an element of `b` (`isSameValue()`: `isSame`, and two type
       // values of one text name the same types). Two `isSame` elements
@@ -14080,7 +15016,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       let undecided = false;
       for (const x of a.ops) {
         const y = byHash.get(x.hash)?.find((y) => isSameValue(x, y));
-        if (y === undefined) return false;
+        if (y === undefined) return unmatched();
         if (!isMergeable(x) || !isMergeable(y)) undecided = true;
       }
       return undecided ? undefined : true;
@@ -14093,16 +15029,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // A comprehension computes its elements on demand
       isLazy: (expr) =>
         isFunction(expr) && parseSetComprehension(expr.ops) !== null,
-      count: (expr) => {
-        if (!isFunction(expr)) return 0;
+      count: (written) => {
+        if (!isFunction(written)) return 0;
+        const expr = readableSetLiteral(written);
+        if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp === null) return expr.nops;
         // Cardinality of the comprehension: number of distinct substituted
         // bodies. Symbolic or infinite domains are not enumerable: undefined.
         return enumerateSetComprehension(comp)?.length;
       },
-      isEmpty: (expr) => {
-        if (!isFunction(expr)) return true;
+      isEmpty: (written) => {
+        if (!isFunction(written)) return true;
+        const expr = readableSetLiteral(written);
+        if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp === null) return expr.nops === 0;
         const elements = enumerateSetComprehension(comp);
@@ -14119,8 +15059,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (comp.domain?.isFiniteCollection === true) return true;
         return undefined;
       },
-      iterator: (expr) => {
-        if (!isFunction(expr)) return SET_BASE_HANDLERS.iterator(expr);
+      iterator: (written) => {
+        if (!isFunction(written)) return SET_BASE_HANDLERS.iterator(written);
+        const expr = readableSetLiteral(written);
+        if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp === null) return SET_BASE_HANDLERS.iterator(expr);
         const elements = enumerateSetComprehension(comp);
@@ -14139,7 +15081,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // only when every element is definitively different from `target`
       // (concrete values), `undefined` otherwise — e.g. a symbolic target
       // (`Element(ω, {-1, 1})`) is indeterminate, not refuted.
-      contains: (expr, target) => {
+      contains: (written, target) => {
+        if (!isFunction(written)) return undefined;
+        const expr = readableSetLiteral(written);
         if (!isFunction(expr)) return undefined;
         const comp = parseSetComprehension(expr.ops);
         if (comp !== null) return setComprehensionContains(comp, target);
@@ -14193,7 +15137,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // therefore follows `Count`'s one-operand rule: the exact `integer` for
     // the cases that are finite by construction and can be decided without
     // dispatching a collection handler — a literal `List`/`Set` node, a list
-    // type with declared DIMENSIONS, a tuple, a string, and a `Range` whose
+    // type with declared DIMENSIONS, a tuple, a string, a dictionary and
+    // `Keys` or `Values` of one, and a `Range` whose
     // bounds and step are finite number literals or are typed finite — and
     // `integer | +oo` otherwise. A
     // collection TYPE does not tell a finite value from an infinite one
@@ -14219,7 +15164,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           (source?.kind === 'application' && source.head === 'Set')
         )
           return BoxedType.forResult('integer', context.engine._typeResolver);
-        if (source?.kind === 'tuple' || isRestParameterOperand(source))
+        if (
+          source?.kind === 'tuple' ||
+          isRestParameterOperand(source) ||
+          isDictionaryOrItsKeysOrValues(context.engine, xs.type, source)
+        )
           return BoxedType.forResult('integer', context.engine._typeResolver);
         if (
           source?.kind === 'application' &&
@@ -14378,16 +15327,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     //
     // A tuple literal is a value, as a list literal is: each operand that
     // evaluates to a finite lazy collection is replaced by the list (or the
-    // set) of its elements (`listedLiteralElements`). The operands arrive
+    // set) of its elements (`listedTupleElements`). The operands arrive
     // evaluated, because `Tuple` is not `lazy`. When no operand is listed,
     // the handler declines and the tuple is built from its evaluated
     // operands.
     evaluate: (ops, { engine, numericApproximation }) => {
-      const listed = listedLiteralElements(
-        engine,
-        ops,
-        numericApproximation ?? false
-      );
+      const listed = listedTupleElements(engine, ops, numericApproximation);
       return listed === undefined ? undefined : tupleOf(engine, listed);
     },
     eq: defaultCollectionEq,
@@ -16037,6 +16982,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // The optional third operand is a level specification (Wolfram's
     // `Count[expr, pattern, levelspec]`), for the value form: see
     // `countAtLevels`.
+    // The predicate runs only while the count runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<any>, element: any?, levels: (integer<1..> | +oo | list<(integer<0..> | +oo)^1> | list<(integer<0..> | +oo)^2>)?) -> integer | infinity',
     parameters: {
@@ -16086,9 +17034,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // anything: a literal `List`/`Set` node holds exactly the operands it was
     // written with, a list type carrying declared DIMENSIONS
     // (`vector<integer^3>`, `matrix<real^(2x3)>`) fixes the element count in the
-    // type itself, and a rest parameter that the body does not assign holds
-    // the finite `List` of its arguments. All are finite, so they report the
-    // exact `integer`.
+    // type itself, a rest parameter that the body does not assign holds the
+    // finite `List` of its arguments, and a dictionary, with `Keys` and
+    // `Values` of it, has finitely many entries. All are finite, so they
+    // report the exact `integer`.
     //
     // The handler's `+oo` singleton does not survive as written: a handler
     // result is passed through `widenValueTypes()`
@@ -16116,7 +17065,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // A rest parameter holds the finite `List` of its arguments (D11 of
         // `docs/plans/2026-11-29-tuple-as-value.md`). The signature refuses a
         // tuple, so no tuple reaches this handler.
-        if (isRestParameterOperand(source))
+        if (
+          isRestParameterOperand(source) ||
+          isDictionaryOrItsKeysOrValues(context.engine, xs.type, source)
+        )
           return BoxedType.forResult('integer', context.engine._typeResolver);
         const t = xs.type;
         if (typeof t !== 'string' && t.kind === 'list' && t.dimensions)
@@ -16240,9 +17192,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // the elements that `Filter` emits instead: a failed cell that the
         // predicate selects (`[2, <error>]` for `u ↦ True`, or any failed
         // cell for `IsError`) is emitted as itself, and it is counted.
+        // A `Filter` that rejected the type of the function (its predicate
+        // operand is then an `Error`) is not a collection and has no
+        // finiteness of its own, so its source gives the finiteness. The walk
+        // reports the rejected function at the first element, and the count of
+        // an empty source is 0.
         if (
           isFunction(filtered, 'Filter') &&
-          filtered.isFiniteCollection === true &&
+          (filtered.isFiniteCollection === true ||
+            (filtered.op2.operator === 'Error' &&
+              // In a type computation, the count stays unevaluated (the
+              // `count` handler of `Filter`).
+              !predicateUnboundInView(filtered) &&
+              finitenessOfSource(filtered.op1) === true)) &&
           isEnumerableSource(filtered.op1)
         ) {
           const limit = engine.iterationLimit;
@@ -16256,7 +17218,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               const value = selectedElementValue(x);
               const applied = f([value]);
               if (applied === undefined)
-                throw invalidPredicateError(filtered.op2);
+                throw countFunctionTypeError(what, filtered.op2);
               const verdict = selectionVerdict(applied);
               if (verdict === 'True') {
                 sinceSelected = 0;
@@ -16270,7 +17232,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                   reportUndecidedVerdict('Count', value, applied);
                   return undefined;
                 }
-                throw predicateResultError('Filter', filtered.op2);
+                throw countResultError(filtered.op2, value, applied);
               }
               if (++sinceSelected > limit) return undefined;
             }
@@ -16410,6 +17372,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // The predicate runs only while the test runs: the result is a boolean
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T',
     parameters: {
@@ -16485,6 +17450,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // As for `Any` (CE-3208).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T',
     parameters: {
@@ -16999,7 +17966,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return isFunction(expr) && producesSet(expr)
           ? deduplicatingIterator(
               base,
-              expr.engine.iterationLimit,
+              expr.engine._walkIterationLimit(expr),
               expr.operator
             )
           : base;
@@ -17620,11 +18587,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // is refused.
     type: (ops, { engine }) => {
       const resultType = foldResultTypeD(ops[0], ops[1], ops[2], engine, true);
-      const known =
+      const result =
         resultType && resultType !== 'unknown' && resultType !== 'any'
-          ? resultType
-          : undefined;
-      const result = orderedScanType(ops[0].type, known);
+          ? orderedScanType(ops[0].type, resultType)
+          : scanTypeOfUnknownResult(
+              ops[0].type,
+              ops[1],
+              ops[2],
+              resultType,
+              engine
+            );
       return BoxedType.forResult(
         ops[1] !== undefined &&
           resultMayBeNothing(ops[1], engine, true, resultType)
@@ -18754,7 +19726,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return producesSet(expr)
           ? deduplicatingIterator(
               concatenation,
-              expr.engine.iterationLimit,
+              expr.engine._walkIterationLimit(expr),
               expr.operator
             )
           : concatenation;
@@ -18764,7 +19736,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         index: number | string
       ): undefined | Expression => {
         if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-        const count = smallCount(expr.op1);
+        // The count of the `count` handler.
+        const count = countOfSource(expr.op1);
         if (count === undefined) return undefined;
         // A set-kind result is indexed through the DEDUPLICATED enumeration
         // and a keyed one through the MERGED entries, so that `at`, `each` and
@@ -19040,6 +20013,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         }
         return ce.function('At', [base, field]).evaluate();
       }
+      // A lazy view that is a dictionary (`u.b` with `u := Filter(d, p)` and
+      // `d` holding a dictionary) is read as `u["b"]` is: `At` lists it.
+      if (base.isLazyCollection && producesKeyed(base))
+        return ce.function('At', [base, field]).evaluate();
 
       // A color: a built-in member, which stays unevaluated while the color
       // or one of its channels has no value. A built-in member is chosen
@@ -19236,12 +20213,44 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
   },
 
+  // A bracket before the last one in an assignment must select one
+  // position. Keep the check through evaluation for an untyped index.
+  _ScalarIndex: {
+    signature: '(integer) -> integer',
+    invokes: false,
+    canonical: ([raw], { engine: ce }) => {
+      if (!raw) return null;
+      const p = raw.canonical;
+      if (isSubtype(p.type.type, 'number')) return p;
+      if (isMultiPosition(p)) return ce.typeError('integer', p.type, p);
+      return ce._fn('_ScalarIndex', [p]);
+    },
+    evaluate: ([p], { engine: ce }) =>
+      isMultiPosition(p)
+        ? ce.error([
+            'selection-write',
+            'Only the final bracket can select multiple elements',
+          ])
+        : p,
+  },
+
+  // Private positional selector. At resolves the length separately for
+  // every selected row, after evaluating the written operands once.
+  _IndexSpan: {
+    signature: '(any, any, any) -> list<integer>',
+    invokes: false,
+  },
+
   At: {
     examples: ['[10, 20, 30][2]', '[10, 20, 30][-1]'],
     description: [
-      'Access an element of an indexed collection.',
+      'Read an element by index, select elements with a predicate or set, or sort with an ordering from `by`.',
+      'A list of distinct field names projects a dictionary. On a sequence of rows, a field name or projection applies to each row.',
+      'A unary boolean function keeps the elements for which it returns True. A set keeps its members in input order, including duplicates. Both use Filter on sequences, strings and sets. A tuple, dictionary or record accepts neither selector.',
+      'In brackets, `xs[2..]` reads a suffix and `xs[..1 by -1]` counts down from the end. A span retains out-of-range positions.',
+      'In Epsil, `xs[_ > 2]` tests each element. An explicit At call introduces no placeholder scope.',
       'If the index is negative, it is counted from the end.',
-      'Multiple indices can be provided to access nested collections (e.g., matrices).',
+      'Multiple indices can be provided to access nested collections (e.g., matrices): each index reads the value that the index before it selected. After a collection of indices, the next indices read each selected element, so `[[1, 2], [3, 4], [5, 6]][2..3, 1]` is the column `[3, 5]`.',
       'If the index is a finite collection of booleans, returns the elements where the mask is True (a mask is a filter over the positions up to the shorter of the mask and the collection; a `Missing` or `NaN` member keeps nothing).',
       'If the index is a finite collection of integers, returns the elements at those indices, preserving position: an out-of-range index yields the absence marker, it is not dropped.',
       'Out-of-band access (an out-of-range index, or a dictionary key that is not present) yields a POSITION-PRESERVING marker: `NaN` when the collection’s elements are numeric, `Missing` otherwise. It never yields `Nothing`, which would erase the position.',
@@ -19255,7 +20264,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // base` pins. A collection-typed declaration here would refuse the
     // deferred bases at the boxing validation seam.
     signature:
-      '(value: any, index: (number|string|character|boolean|indexed_collection<any>)+) -> unknown',
+      '(value: any, index: (number|string|character|boolean|indexed_collection<any>|function|set|expression<By>)+) -> unknown',
     // `At` accepts absence into any position (base or index) and absorbs it at
     // runtime (§3.A/§3.C): declared `handle`, stripping ALL positions. This
     // subsumes the P1 operator-local carve-out — the general `missingStrip`
@@ -19331,11 +20340,39 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           context.engine._typeResolver
         );
 
+      // The same variable can supply an integer or a set. No single
+      // result shape follows until the selector is known.
+      if (ops.length === 2) {
+        const projected = projectionType(ops[0].type, ops[1]);
+        if (projected)
+          return BoxedType.forResult(projected, context.engine._typeResolver);
+      }
+      const selecting = ops[1] && isFilterSelectorType(ops[1].type);
+      if (ops[1] && !selecting && mayFilter(ops[1].type))
+        return context.engine.type('unknown');
+      if (selecting && ops.length === 2) {
+        const source = ops[0].type;
+        if (
+          isSubtype(source, 'tuple') ||
+          isSubtype(source, DICTIONARY_SHAPE_TYPE) ||
+          isArrayType(source) ||
+          (context.engine.strict &&
+            provablyDisjoint(source, SET_SHAPE_TYPE) &&
+            atRefusesBase(ops[0], context.engine))
+        )
+          return context.engine.type('error');
+        return BoxedType.forResult(
+          filterResultType(source),
+          context.engine._typeResolver
+        );
+      }
+
       // A base that the canonical handler refuses (`atRefusesBase`). The
       // handler refuses it only when the engine is strict.
       if (
         ops.length >= 2 &&
         context.engine.strict &&
+        !(selecting && !provablyDisjoint(ops[0].type, SET_SHAPE_TYPE)) &&
         atRefusesBase(ops[0], context.engine)
       )
         return context.engine.type('error');
@@ -19684,29 +20721,61 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       }
 
       // CHAINED form `At(x, i₁, i₂, …)`: `evaluate` walks the indices, and each
-      // index applies to the value that the index before it selected, so the
-      // read is the nested read `At(At(x, i₁), i₂, …)`, and it has the type of
-      // the nested read. Each step uses the rule of a single index above: a
-      // slot of a tuple, a field of a record, a value of a dictionary, an
-      // element of a list, or a list for a gather. `At(t, 1, 2)` with
+      // scalar index applies to the value that the index before it selected,
+      // so up to the first collection index the read is the nested read
+      // `At(At(x, i₁), i₂, …)`, and it has the type of the nested read. Each
+      // step uses the rule of a single index above: a slot of a tuple, a
+      // field of a record, a value of a dictionary, an element of a list, or
+      // a list for a gather at the last index. `At(t, 1, 2)` with
       // `t: tuple<list<real>, real>` is `real`, and `At(L, 1, "a")` with
-      // `L: list<record{a: real}>` is `real`. The compiler reads a chained
-      // access as this nested access. When boxing the
-      // nested read writes a type on an inferred base, or refuses a marker as
-      // a base, the two types can differ; that nested read then declines.
-      let current: OperandDescriptor = ops[0];
-      for (let i = 1; i < ops.length; i++) {
-        const type = context.derive('At', [current, ops[i]]) ?? ('any' as Type);
-        // A step that is an error (an index into a scalar) ends the read: the
-        // next step would read a base of type `error` as an unknown value.
-        if (type === 'error') return context.engine.type('error');
-        const children = [current, ops[i]];
-        current = {
-          ...describeType(type, false),
-          structureOf: () => ({ kind: 'application', head: 'At', children }),
-        };
-      }
-      return BoxedType.forResult(current.type, context.engine._typeResolver);
+      // `L: list<record{a: real}>` is `real`.
+      // A collection index (a gather or a mask) that is not the last index
+      // selects a list, and the indices after it read EACH selected element:
+      // the read is a list of the read of an element. `At(L, [1, 2], 2)` with
+      // `L: list<tuple<integer, string>>` is a list of strings.
+      const chained = (
+        base: OperandDescriptor,
+        from: number
+      ): Type | 'error' => {
+        let current = base;
+        for (let i = from; i < ops.length; i++) {
+          const type =
+            context.derive('At', [current, ops[i]]) ?? ('any' as Type);
+          // A step that is an error (an index into a scalar) ends the read:
+          // the next step would read a base of type `error` as an unknown
+          // value.
+          if (type === 'error') return 'error';
+          // Only a read that gathers: the base is a list or an array (a
+          // dictionary or a record takes a key, and a key typed `string` is
+          // an indexed collection too), and the index is not a string.
+          if (
+            i + 1 < ops.length &&
+            (isOrderingType(ops[i].type) ||
+              isFilterSelectorType(ops[i].type) ||
+              (isGatherIndex(ops[i]) &&
+                !isSubtype(ops[i].type, 'string') &&
+                (isArrayType(current.type) ||
+                  isSubtype(current.type, INDEXED_COLLECTION_OR_TUPLE_TYPE))))
+          ) {
+            // The element of the selected list, read with the next indices.
+            const element = collectionElementType(type) ?? 'any';
+            const rest = chained(describeType(element, false), i + 1);
+            if (rest === 'error') return 'error';
+            if (isSubtype(type, SET_SHAPE_TYPE))
+              return { kind: 'set', elements: rest };
+            return { kind: 'list', elements: rest } as ListType;
+          }
+          const children = [current, ops[i]];
+          current = {
+            ...describeType(type, false),
+            structureOf: () => ({ kind: 'application', head: 'At', children }),
+          };
+        }
+        return current.type;
+      };
+      const result = chained(ops[0], 1);
+      if (result === 'error') return context.engine.type('error');
+      return BoxedType.forResult(result, context.engine._typeResolver);
     },
 
     // Custom canonical handler delegating operand validation to
@@ -19731,6 +20800,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (ops.length >= 2 && isRingConstant(ops[0]))
         return ce._fn('Adjoin', ops);
 
+      if (
+        ops.length >= 2 &&
+        isFunction(ops[1], '_IndexSpan') &&
+        isSubtype(ops[0].type.type, DICTIONARY_SHAPE_TYPE)
+      )
+        return ce.typeError('indexed_collection', ops[0].type, ops[0]);
+
       // A read of a key that the record type of the operand does not list
       // (`At(r, "zz")` with `r: record{a: integer}`): record types are
       // closed, so the read cannot select a value, as for `Field`.
@@ -19743,10 +20819,66 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `handle`/`missingStrip: 'all'`, so validation strips a `missing` arm
       // from every position (§3.B): a `Missing`/`T | missing` base or index is
       // admitted, its absence carried by the (absorbing) evaluate handler.
+      if (ops.length === 2 && isOrderingType(ops[1].type.type))
+        return sortBy(ce, ops[0], ops[1]);
+      if (
+        ops.length === 2 &&
+        ops[1].isValid &&
+        isFilterSelectorType(ops[1].type.type)
+      ) {
+        const source = ops[0].type.type;
+        // Filter accepts dictionaries, while selectors do not. Defer the
+        // choice when a parameter could still supply a dictionary. A call
+        // producing a predicate must run once before Filter sees its result.
+        if (
+          isSubtype(source, DICTIONARY_SHAPE_TYPE) ||
+          isSubtype(source, 'tuple') ||
+          isArrayType(source) ||
+          ((isSymbol(ops[1]) || isFunction(ops[1], 'Function')) &&
+            ops[1].type.matches('function') &&
+            isSubtype(source, SELECTION_SOURCE))
+        )
+          return filterSelection(ce, ops[0], ops[1]);
+      }
+
+      for (let i = 1; i < ops.length; i++) {
+        const index = ops[i];
+        const error = invalidProjection(index);
+        if (error) return error;
+        // Request the names once, before reading any row. ListFrom also
+        // awaits an asynchronous producer on the async evaluation route.
+        if (
+          !isNumber(index) &&
+          !isFunction(index, 'List') &&
+          !isFunction(index, 'ListFrom') &&
+          projectionList(index.type.type)
+        ) {
+          const normalized = [...ops];
+          normalized[i] = libraryFunction(ce, 'ListFrom', [index]);
+          return libraryFunction(ce, 'At', normalized);
+        }
+      }
+      // A deferred selector must still be a predicate, even when there
+      // are no rows. Check the element type in Filter once the row is known.
+      let selection = false;
+      for (let i = 1; i < ops.length; i++) {
+        const op = ops[i];
+        if (isNumber(op)) continue;
+        const type = op.type.type;
+        if (!mayFilter(type) && !isOrderingType(type)) continue;
+        selection = true;
+        if (!op.type.matches('function')) continue;
+        const error = selectorError(op);
+        if (error) {
+          const patched = [...ops];
+          patched[i] = error;
+          return ce._fn('At', patched);
+        }
+      }
       const adjusted = validateArguments(
         ce,
         ops,
-        AT_SIGNATURE,
+        selection ? AT_SELECTION_SIGNATURE : AT_SIGNATURE,
         false,
         false,
         () => true
@@ -19764,6 +20896,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (!adjusted && !refusesIndex) return ce._fn('At', ops);
 
       const patched = [...(adjusted ?? ops)];
+      // A set can be filtered but cannot be read by position.
+      if (
+        selection &&
+        mayFilter(ops[1].type.type) &&
+        isSubtype(ops[0].type.type, SET_SHAPE_TYPE)
+      )
+        patched[0] = ops[0];
       if (refusesIndex) {
         for (let i = 1; i < ops.length; i++) {
           if (patched[i].isValid && isInertOpaqueHead(ops[i]))
@@ -19834,8 +20973,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Chained `At(x, i₁, i₂, …)`: any absent intermediate (`Missing` OR
       // `NaN`, provenance irrelevant, I6) short-circuits the remaining steps;
       // the result is absence in the FINAL position's domain (§3.C).
-      let expr = ops[0];
-      let index = 1;
+      // A collection index (a gather or a mask) that is not the last index
+      // selects a list, and the indices after it read EACH selected element,
+      // as in numpy, Julia and Mathematica: `At([[1, 2], [3, 4], [5, 6]],
+      // [2, 3], 1)` is the column `[3, 5]`, not the first selected row.
       // The type of the read as written. It decides the marker of a read
       // outside a value that does not show the domain of its elements: with
       // `E: list<integer>` assigned `[]`, `At(E, 5)` is typed `integer | nan`
@@ -19845,15 +20986,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // read itself (an element read of a lazy list at each element of
       // another). The same holds for `declaredBase()`.
       let readTypeMemo: { type: Type | undefined } | undefined;
-      const readType = (): Type | undefined =>
+      const writtenReadType = (): Type | undefined =>
         (readTypeMemo ??= { type: expression?.type.type }).type;
       // The declared element type of the collection that the index at
       // position `step` reads: the type of the base as written, peeled
-      // through the indices before `step`, as `chainAbsorbMarker()` peels.
-      // A gather that is not the last index builds an intermediate list of
-      // these elements, and its markers must keep the declared domain: with
-      // `E: list<integer>` assigned `[]`, `At(E, [1], 1)` is `NaN`, as
-      // `At(At(E, [1]), 1)` is (user decision 2026-10-20).
+      // through the indices before `step`. An index before `step` that is a
+      // collection index reads each selected element with the next indices,
+      // so it peels one level, as a scalar index does. A gather that is not
+      // the last index makes markers for the elements that the next indices
+      // read, and these markers must keep the declared domain: with
+      // `M: list<list<integer>>` assigned `[]`, `At(M, [1, 2], 1)` is
+      // `[NaN, NaN]` (user decision 2026-10-20).
       let declaredBaseMemo: { type: Type | undefined } | undefined;
       const declaredBase = (): Type | undefined =>
         (declaredBaseMemo ??= {
@@ -19865,18 +21008,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         const base = declaredBase();
         if (base === undefined) return undefined;
         let t: Type = base;
-        for (let i = 1; i < step; i++) {
-          const peeled = collectionElementType(t) ?? 'any';
-          t = isCollectionIndex(ops[i])
-            ? ({ kind: 'list', elements: peeled } as ListType)
-            : peeled;
-        }
+        for (let i = 1; i < step; i++) t = collectionElementType(t) ?? 'any';
         return collectionElementType(t);
       };
       // The record type that the string key at position `step` reads, as
       // written: the type of the base, followed through the indices before
-      // `step`: a string key through a field of a record type, an integer
-      // through the elements of a list or a tuple. With
+      // `step`: a string key through a field of a record type, an integer or
+      // a collection index through the elements of a list or a tuple. With
       // `r: record{p: record{a: integer, b: string?}}`, the key `"b"` of
       // `At(r, "p", "b")` reads `record{a: integer, b: string?}`, and with
       // `L: list<record{a: integer, b: string?}>`, the key `"b"` of
@@ -19896,407 +21034,749 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 : undefined;
           else
             t =
-              isNumber(k) && !isCollectionIndex(k)
+              isNumber(k) || isCollectionIndex(k)
                 ? indexElementType(r)
                 : undefined;
         }
         return t;
       };
-      while (ops[index]) {
-        // Value-level absorption: an absent current value (an absent base, or
-        // an absent intermediate produced by a prior step) short-circuits the
-        // remaining indices into the final position's domain.
-        // An absent BASE (a restricted collection whose condition is false)
-        // has no type of its own left to peel: its value is the `Missing`
-        // symbol. The marker is then that of the application's codomain
-        // (`absentOperandMarker`): `NaN` for a numeric element, as when the
-        // restriction was lifted out before its condition was decided, the
-        // point of `NaN` coordinates for a point (`pointArity()`), and
-        // `Missing` otherwise (a row).
-        if (index === 1 && isAbsentSymbol(expr))
-          return absentOperandMarker(ce, expression);
-        // An absent INTERMEDIATE value (a row that is `Missing`) has no
-        // element type to peel, so the type of the read as written decides:
-        // with `M: list<list<integer> | missing>` assigned `[Missing]`,
-        // `At(M, 1, 1)` is `NaN`, as `First(First(M))` is (user decision
-        // 2026-10-20).
-        if (isAbsentValue(expr))
-          return chainAbsorbMarker(ce, expr.type.type, ops, index, readType());
-
-        // An INTERMEDIATE value that is a restriction whose condition is not
-        // decided yet — the row `[1, 2] {0 < t}` of `[[1, 2] {0 < t}, [3, 4]]`
-        // — has no elements of its own, and the dispatch below would read
-        // every position of it as absent. The remaining indices are applied
-        // to it as a new `At`, whose conditional-value lift moves the
-        // condition out: `At([[1, 2] {0 < t}, [3, 4]], 1, 2)` is `2 {0 < t}`.
-        // The base itself (`index === 1`) was already lifted before this
-        // handler ran (`threadsConditionals`), so a conditional base here
-        // is one the lift left in place, and is not applied again.
-        if (index > 1 && isConditionalValue(expr))
-          return ce.function('At', [expr, ...ops.slice(index)]).evaluate();
-
-        const opAtIndex = ops[index];
-
-        // An absent INDEX (`Missing`/`NaN`) is absorbing too (`At` strips its
-        // index position): the result is absence in the final domain.
-        // An infinite index (`+∞`,
-        // `-∞`, `~∞`) names no position either, as a non-integer index
-        // (`1.5`) does not.
-        if (
-          isAbsentValue(opAtIndex) ||
-          (isNumber(opAtIndex) && opAtIndex.isInfinity === true)
-        )
-          return chainAbsorbMarker(ce, expr.type.type, ops, index, readType());
-
-        // A string key, or a CHARACTER key read as its text: a character and
-        // the one-character string with the same content are the same value,
-        // so `d[c]` finds the entry `d["a"]` finds when `c` is the character
-        // `a`.
-        const key =
-          isString(opAtIndex) || isCharacter(opAtIndex)
-            ? opAtIndex.string
-            : undefined;
-
-        // An array: one index at each step (`arrayAt()`).
-        if (isMutableArray(expr)) {
-          const v =
-            key === undefined ? arrayAt(ce, expr, opAtIndex) : undefined;
-          if (v === undefined) return undefined;
-          expr = v;
-          index += 1;
-          continue;
-        }
-
-        // Dictionary key access: a `dictionary` is a keyed (not indexed)
-        // collection with no `collection.at` handler, so look the value up by
-        // its string key directly. Only string (or character) keys are
-        // supported; a missing key yields the absence marker, any other index
-        // leaves `At` unevaluated.
-        // A key that the value leaves out, at the last index, read through
-        // a record type that lists it (an optional field), reads as the
-        // absent value of the field type (`optionalFieldAbsenceMarker()`,
-        // `writtenRecordAt()`): with `r: record{a: integer, b: string?}` and
-        // `r = {a -> 1}`, `r["b"]` is `Missing`, not the `NaN` that the
-        // integer field `a` of the value would choose.
-        if (isDictionary(expr)) {
-          if (key === undefined) return undefined;
-          const v = expr.get(key);
-          if (v === undefined)
-            return index + 1 < ops.length
-              ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-              : (optionalFieldAbsenceMarker(ce, writtenRecordAt(index), key) ??
-                  absenceMarker(ce, expr, readType()));
-          expr = v;
-          index += 1;
-          continue;
-        }
-
-        // A negative index, a boolean mask and a gather with a negative entry
-        // need the count of the collection. A finite indexed collection with
-        // no count (`At(FlatMap([1, 2, 3], x ↦ [x, x]), -1)`) is listed once,
-        // and the list is read. An index that is a number or a `List` is
-        // tested before the count is read, because the test reads no lazy
-        // collection: the count of a lazy collection whose source is not pure
-        // evaluates that source, and the read of the element evaluates it
-        // again, so `[b for a in [1], b in (do { c = c + 1; [c] })][1]`
-        // would add 2 to `c`. Another index is tested after the count, because
-        // the test walks it, and the gather below walks it again.
-        const indexTestIsCheap =
-          isNumber(opAtIndex) || isFunction(opAtIndex, 'List');
-        // When the source of a comprehension is not pure, its count is not
-        // read at all (`countIsApartFromWalk()`): a read that needs it lists
-        // the comprehension by one walk, and reads the list. A gather of
-        // several positive positions reads its elements from one walk
-        // (`gathered`, below): one walk for each position could read two
-        // evaluations of the source. The entries of a collection index are
-        // read once (`indexEntries`), before the source is walked, and the
-        // count probe below is skipped.
-        let gathered: Map<number, Expression> | undefined;
-        let indexEntries: Expression[] | undefined;
-        const apart = key === undefined && countIsApartFromWalk(expr);
-        if (apart) {
-          if (
-            !isNumber(opAtIndex) &&
-            opAtIndex.isCollection &&
-            isWalkableFiniteCollection(opAtIndex)
-          )
-            indexEntries = Array.from(opAtIndex.each());
-          const needsCount =
-            indexEntries === undefined
-              ? indexNeedsCount(opAtIndex)
-              : indexEntries.some(
-                  (m) =>
-                    sym(m) === 'True' ||
-                    sym(m) === 'False' ||
-                    (isNumber(m) && m.re < 0)
-                );
-          if (needsCount) {
-            const listed = listImpureComprehension(expr);
-            if (listed === undefined) return undefined;
-            expr = ce._fn('List', listed);
-          } else if (indexEntries !== undefined && indexEntries.length > 1) {
-            const positions = new Set<number>();
-            for (const m of indexEntries) {
-              const k = m.re;
-              // An entry that is not a safe integer could be inside the
-              // comprehension past the walk: the read stays unevaluated.
-              if (Number.isInteger(k) && !Number.isSafeInteger(k))
-                return undefined;
-              if (Number.isInteger(k) && k > 0) positions.add(k);
-            }
-            gathered = impureComprehensionElementsAt(expr, positions);
-            if (gathered === undefined) return undefined;
-          }
-        }
-        if (
-          !apart &&
-          key === undefined &&
-          expr.isIndexedCollection === true &&
-          (indexTestIsCheap
-            ? indexNeedsCount(opAtIndex) && expr.count === undefined
-            : expr.count === undefined && indexNeedsCount(opAtIndex))
-        ) {
-          const listed = listFiniteUncountedCollection(expr);
-          if (listed !== undefined) expr = ce._fn('List', listed);
-        }
-
-        const def = expr.baseDefinition;
-        // A STRING implements element access on the boxed VALUE
-        // (`BoxedString.at`) rather than through an operator definition's
-        // `collection` handlers — a string literal has no operator definition
-        // to carry them — so there is nothing for the dispatch below to find.
-        // Fall back to the value's own accessor, which applies the same
-        // 1-based / negative-from-the-end convention every other indexed
-        // collection uses.
-        const at =
-          def?.collection?.at ??
-          (isString(expr)
-            ? (xs: Expression, i: number | string) =>
-                typeof i === 'number' ? xs.at(i) : undefined
-            : undefined);
-        if (!at) {
-          // The current value offers no element access. When at least one
-          // index has already been consumed and the value is PROVABLY not
-          // indexable — `At([10,20,30], 1, 2)`, whose first step yields the
-          // scalar `10` — the remaining indices can never be consumed. Report
-          // a dimension mismatch instead of silently returning the inert
-          // expression, which let a mis-parse flow on as a plausible value.
-          // A value that could still resolve to a collection at runtime (an
-          // unbound symbol, an `unknown`-typed intermediate) keeps `At`
-          // unevaluated, as before.
-          if (
-            index > 1 &&
-            !expr.type.couldMatch('indexed_collection') &&
-            !expr.type.couldMatch('dictionary')
-          )
-            return ce.error(
-              'incompatible-dimensions',
-              `${ops.length - 1} indices vs ${index - 1}-dimensional collection`
+      // The read of `expr` with the indices from position `index`. `readType`
+      // is the type, as written, of the value that this read gives: the
+      // type of the whole read, or the element type of it, once for each
+      // collection index before `index`.
+      const read = (
+        expr: Expression,
+        index: number,
+        readType: () => Type | undefined
+      ): Expression | undefined => {
+        // The read of each element that a collection index selected, with
+        // the indices from position `next`. The read stays unevaluated when
+        // the read of one element does, and an index that goes deeper than
+        // an element (`At([1, 2], [1, 2], 1)`) is the error of that element
+        // read.
+        const readEach = (
+          picked: ReadonlyArray<Expression>,
+          next: number
+        ): Expression | undefined => {
+          let elementTypeMemo: { type: Type | undefined } | undefined;
+          const elementReadType = (): Type | undefined => {
+            elementTypeMemo ??= { type: readType() };
+            const t = elementTypeMemo.type;
+            return t === undefined ? undefined : collectionElementType(t);
+          };
+          const cells: Expression[] = [];
+          const budget = { used: 0, max: ce.maxCollectionSize };
+          const filtersRows = ops
+            .slice(next)
+            .some((op) => isFilterSelectorType(op.type.type));
+          for (const p of picked) {
+            const v = read(p, next, elementReadType);
+            if (v === undefined || isFunction(v, 'Error')) return v;
+            cells.push(
+              v.isLazyCollection && filtersRows
+                ? listedElement(ce, v, budget, true, true)
+                : v
             );
-          return undefined;
-        }
+          }
+          return ce._fn('List', cells);
+        };
+        while (ops[index]) {
+          // Value-level absorption: an absent current value (an absent base, or
+          // an absent intermediate produced by a prior step) short-circuits the
+          // remaining indices into the final position's domain.
+          // An absent BASE (a restricted collection whose condition is false)
+          // has no type of its own left to peel: its value is the `Missing`
+          // symbol. The marker is then that of the application's codomain
+          // (`absentOperandMarker`): `NaN` for a numeric element, as when the
+          // restriction was lifted out before its condition was decided, the
+          // point of `NaN` coordinates for a point (`pointArity()`), and
+          // `Missing` otherwise (a row).
+          if (index === 1 && isAbsentSymbol(expr))
+            return absentOperandMarker(ce, expression);
+          // An absent INTERMEDIATE value (a row that is `Missing`) has no
+          // element type to peel, so the type of the read as written decides:
+          // with `M: list<list<integer> | missing>` assigned `[Missing]`,
+          // `At(M, 1, 1)` is `NaN`, as `First(First(M))` is (user decision
+          // 2026-10-20).
+          if (isAbsentValue(expr))
+            return chainAbsorbMarker(
+              ce,
+              expr.type.type,
+              ops,
+              index,
+              readType()
+            );
 
-        // Case A: string (or character) key, dictionary-style access.
-        if (key !== undefined) {
-          // A STRING is an INDEXED collection of its characters: it has no
-          // keys at all, so `At("abc", "b")` is not a lookup that missed, it
-          // is a lookup a string does not offer. The string fallback accessor
-          // installed above answers numeric indices only and returns
-          // `undefined` for a key, which the branch below would read as an
-          // absent key and answer with the absence marker. Decline the
-          // dispatch instead, leaving the expression unevaluated.
-          if (isString(expr)) return undefined;
-          const v = at(expr, key);
-          if (v === undefined)
-            return index + 1 < ops.length
-              ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-              : absenceMarker(ce, expr, readType());
-          expr = v;
-          index += 1;
-          continue;
-        }
+          // An INTERMEDIATE value that is a restriction whose condition is not
+          // decided yet — the row `[1, 2] {0 < t}` of `[[1, 2] {0 < t}, [3, 4]]`
+          // — has no elements of its own, and the dispatch below would read
+          // every position of it as absent. The remaining indices are applied
+          // to it as a new `At`, whose conditional-value lift moves the
+          // condition out: `At([[1, 2] {0 < t}, [3, 4]], 1, 2)` is `2 {0 < t}`.
+          // The base itself (`index === 1`) was already lifted before this
+          // handler ran (`threadsConditionals`), so a conditional base here
+          // is one the lift left in place, and is not applied again.
+          if (index > 1 && isConditionalValue(expr))
+            return ce.function('At', [expr, ...ops.slice(index)]).evaluate();
 
-        // Case B: finite collection index — boolean mask or integer list.
-        if (opAtIndex.isCollection && isWalkableFiniteCollection(opAtIndex)) {
-          const indices =
-            indexEntries ?? (Array.from(opAtIndex.each()) as Expression[]);
-          // A MASK: every member `True`, `False` or undefined (`Missing`,
-          // `NaN`), with at least one `True` or `False`. An undefined member
-          // keeps nothing. An EMPTY index list, and one of undefined members
-          // only, are a gather (the empty list; an absence marker per entry).
-          const boolean = (m: Expression) =>
-            sym(m) === 'True' || sym(m) === 'False';
-          const isMask =
-            indices.some(boolean) &&
-            indices.every((m) => boolean(m) || isAbsentValue(m));
+          let opAtIndex = ops[index];
+          if (isFunction(opAtIndex, '_IndexSpan')) {
+            if (
+              isDictionary(expr) ||
+              isSubtype(expr.type.type, DICTIONARY_SHAPE_TYPE)
+            )
+              return ce.typeError('indexed_collection', expr.type, expr);
+            // Read the count only for a decided span that needs it. A
+            // length probe can itself run an effectful filter predicate.
+            const positions = spanPositions(opAtIndex, () => {
+              const apart =
+                countIsApartFromWalk(expr) ||
+                (impureCountIsReadByWalk(expr) &&
+                  expr.isFiniteCollection === true);
+              if (!apart) {
+                const n = expr.count;
+                if (n !== undefined) return Number(n);
+              }
+              if (expr.isFiniteCollection === false) return Infinity;
+              const listed = apart
+                ? listImpureComprehension(expr)
+                : listFiniteUncountedCollection(expr);
+              if (listed === undefined) return undefined;
+              expr = ce._fn('List', listed);
+              return listed.length;
+            });
+            if (!Array.isArray(positions)) return positions;
+            opAtIndex = ce._fn(
+              'List',
+              positions.map((k) => ce.number(k))
+            );
+          }
 
-          const picked: Expression[] = [];
-          if (isMask) {
-            // A boolean MASK is a filter over the positions from 1 to the
-            // SHORTER of the mask and the collection: a shorter mask keeps
-            // nothing past its end, a longer one is read only as far as the
-            // collection goes. Stay symbolic if the source length is unknown.
-            const srcLen = expr.count;
-            if (srcLen === undefined) return undefined;
-            const n = srcLen < indices.length ? Number(srcLen) : indices.length;
-            for (let i = 0; i < n; i++) {
-              if (sym(indices[i]) !== 'True') continue;
-              const v = at(expr, i + 1);
-              if (v !== undefined) picked.push(v);
+          // An absent INDEX (`Missing`/`NaN`) is absorbing too (`At` strips its
+          // index position): the result is absence in the final domain.
+          // An infinite index (`+∞`,
+          // `-∞`, `~∞`) names no position either, as a non-integer index
+          // (`1.5`) does not.
+          if (
+            isAbsentValue(opAtIndex) ||
+            (isNumber(opAtIndex) && opAtIndex.isInfinity === true)
+          )
+            return chainAbsorbMarker(
+              ce,
+              expr.type.type,
+              ops,
+              index,
+              readType()
+            );
+
+          const ordering =
+            !isNumber(opAtIndex) && isOrderingType(opAtIndex.type.type);
+          if (
+            ordering ||
+            (!isNumber(opAtIndex) && isFilterSelectorType(opAtIndex.type.type))
+          ) {
+            if (
+              isSymbol(opAtIndex) &&
+              !opAtIndex.type.matches('function') &&
+              !isSubtype(opAtIndex.type.type, SET_SHAPE_TYPE)
+            )
+              return undefined;
+            if (
+              isSymbol(expr) &&
+              !expr.isCollection &&
+              !provablyDisjoint(expr.type.type, DICTIONARY_SHAPE_TYPE)
+            )
+              return undefined;
+            const filtered = ordering
+              ? sortBy(ce, expr, opAtIndex)
+              : filterSelection(ce, expr, opAtIndex);
+            if (!filtered.isValid) return filtered.errors[0] ?? filtered;
+            if (index + 1 === ops.length) return filtered.evaluate();
+            // A comma descends into every retained row. Keep the map
+            // lazy even for an unbounded source.
+            const body = libraryFunction<Expression>(ce, 'At', [
+              ce.symbol('_'),
+              ...ops.slice(index + 1),
+            ]);
+            const row = libraryFunction<Expression>(ce, 'Function', [body]);
+            return libraryFunction<Expression>(ce, 'Map', [
+              row,
+              filtered,
+            ]).evaluate();
+          }
+
+          // A string key, or a CHARACTER key read as its text: a character and
+          // the one-character string with the same content are the same value,
+          // so `d[c]` finds the entry `d["a"]` finds when `c` is the character
+          // `a`.
+          const key =
+            isString(opAtIndex) || isCharacter(opAtIndex)
+              ? opAtIndex.string
+              : undefined;
+
+          const invalid = invalidProjection(opAtIndex);
+          if (invalid) return invalid;
+          const emptyProjection =
+            isFunction(opAtIndex, 'List') &&
+            opAtIndex.nops === 0 &&
+            isFunction(expression) &&
+            projectionList(expression.ops[index]?.type.type);
+          const names = emptyProjection ? [] : projectionKeys(opAtIndex);
+          if (names && isDictionary(expr)) {
+            const source = expr;
+            expr = libraryFunction(
+              ce,
+              'Dictionary',
+              names.map((name) =>
+                ce._fn('Tuple', [
+                  ce.string(name),
+                  source.get(name) ??
+                    optionalFieldAbsenceMarker(
+                      ce,
+                      writtenRecordAt(index),
+                      name
+                    ) ??
+                    absenceMarker(ce, source),
+                ])
+              )
+            );
+            index++;
+            continue;
+          }
+          if (
+            (names || key !== undefined) &&
+            expr.isIndexedCollection &&
+            !isString(expr) &&
+            !isMutableArray(expr)
+          ) {
+            const element = collectionElementType(expr.type.type);
+            const row =
+              element === 'never' ? declaredElementType(index) : element;
+            if (
+              (row &&
+                row !== 'never' &&
+                isSubtype(row, DICTIONARY_SHAPE_TYPE)) ||
+              (isFunction(expr, 'List') &&
+                expr.nops &&
+                expr.ops.every(isDictionary))
+            ) {
+              const body = emptyProjection
+                ? libraryFunction<Expression>(ce, 'Dictionary', [])
+                : ce._fn('At', [ce.symbol('_'), ...ops.slice(index)]);
+              return libraryFunction<Expression>(ce, 'Map', [
+                libraryFunction<Expression>(
+                  ce,
+                  'Function',
+                  emptyProjection ? [body, ce.symbol('row')] : [body]
+                ),
+                expr,
+              ]).evaluate();
             }
-          } else {
-            // Integer-list pick (gather): select the element at each integer
-            // index. POSITION-PRESERVING — an out-of-range index contributes
-            // the absence marker, so the result has the same length as the
-            // index list (BREAKING — previously such entries were dropped).
-            // When the gather is the last index, the type of the read is a
-            // list, and its element type decides the marker of a value that
-            // does not show the domain of its elements (`absenceMarker()`).
-            // When more indices follow, the declared element type of the
-            // collection that the gather reads decides
-            // (`declaredElementType`).
-            let marker: Expression | undefined;
-            const lastReadType =
-              index + 1 === ops.length ? readType() : undefined;
-            const gatherReadType =
-              lastReadType !== undefined
-                ? collectionElementType(lastReadType)
-                : declaredElementType(index);
-            // A tuple is not a collection: its components are read by
-            // position, as for a scalar index (Case C).
-            const components = tupleComponents(expr);
-            for (const m of indices) {
-              // An absent entry (`NaN`, `Missing`)
-              // or an infinite entry names no position. It contributes the
-              // absence marker in its own slot, the hole a scalar index of
-              // the same kind gives, and the other entries are read as
-              // usual. Without this test such an entry left the whole gather
-              // unevaluated (Tycho ledger row 401).
-              if (isAbsentValue(m) || (isNumber(m) && m.isInfinity === true)) {
-                picked.push(
-                  (marker ??= absenceMarker(ce, expr, gatherReadType))
-                );
-                continue;
+          }
+
+          // An array: one index at each step (`arrayAt()`). A gather or a
+          // mask that is not the last index selects cells, and the next
+          // indices read each selected cell, as for a list (Case B).
+          if (isMutableArray(expr)) {
+            const v =
+              key === undefined ? arrayAt(ce, expr, opAtIndex) : undefined;
+            if (v === undefined) return undefined;
+            if (
+              index + 1 < ops.length &&
+              opAtIndex.isCollection &&
+              isFunction(v, 'List')
+            )
+              return readEach(v.ops, index + 1);
+            expr = v;
+            index += 1;
+            continue;
+          }
+
+          // Dictionary key access: a `dictionary` is a keyed (not indexed)
+          // collection with no `collection.at` handler, so look the value up by
+          // its string key directly. Only string (or character) keys are
+          // supported; a missing key yields the absence marker, any other index
+          // leaves `At` unevaluated.
+          // A key that the value leaves out, at the last index, read through
+          // a record type that lists it (an optional field), reads as the
+          // absent value of the field type (`optionalFieldAbsenceMarker()`,
+          // `writtenRecordAt()`): with `r: record{a: integer, b: string?}` and
+          // `r = {a -> 1}`, `r["b"]` is `Missing`, not the `NaN` that the
+          // integer field `a` of the value would choose.
+          if (isDictionary(expr)) {
+            if (key === undefined) return undefined;
+            const v = expr.get(key);
+            if (v === undefined)
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : (optionalFieldAbsenceMarker(
+                    ce,
+                    writtenRecordAt(index),
+                    key
+                  ) ?? absenceMarker(ce, expr, readType()));
+            expr = v;
+            index += 1;
+            continue;
+          }
+
+          // A `Map` or a `Filter` over a collection without positions has none
+          // either (`hasNoPositionsByValue()`), and its type (`collection<…>`)
+          // does not show it, so the boxing did not refuse it as it refuses a
+          // set. A read by position (an index, a gather, a mask, at any step
+          // of a chain) is the error that a set gives: with `c` holding
+          // `Set(3, 1, 5)`, `At(Map(x ↦ x, c), 1)` was `1`, an element of an
+          // order the user did not choose. An absent or infinite index and a
+          // filter selector were handled above: they read no position.
+          if (
+            key === undefined &&
+            isFunction(expr) &&
+            hasNoPositionsByValue(expr)
+          )
+            return ce.typeError(AT_BASE_TYPE, expr.type, expr);
+
+          // A negative index, a boolean mask and a gather with a negative entry
+          // need the count of the collection. A finite indexed collection with
+          // no count (`At(FlatMap([1, 2, 3], x ↦ [x, x]), -1)`) is listed once,
+          // and the list is read. An index that is a number or a `List` is
+          // tested before the count is read, because the test reads no lazy
+          // collection: the count of a lazy collection whose source is not pure
+          // evaluates that source, and the read of the element evaluates it
+          // again, so `[b for a in [1], b in (do { c = c + 1; [c] })][1]`
+          // would add 2 to `c`. Another index is tested after the count, because
+          // the test walks it, and the gather below walks it again.
+          const indexTestIsCheap =
+            isNumber(opAtIndex) || isFunction(opAtIndex, 'List');
+          // When the source of a comprehension is not pure, its count is not
+          // read at all (`countIsApartFromWalk()`): a read that needs it lists
+          // the comprehension by one walk, and reads the list. A gather of
+          // several positive positions reads its elements from one walk
+          // (`gathered`, below): one walk for each position could read two
+          // evaluations of the source. The entries of a collection index are
+          // read once (`indexEntries`), before the source is walked, and the
+          // count probe below is skipped. A collection whose count is read by
+          // a walk and that is not pure (`impureCountIsReadByWalk()`, a
+          // `Filter` over a `Map` whose callback changes a variable) is read
+          // the same way: its count is a walk that applies the callbacks, and
+          // each read by position walks it again, so
+          // `filter(map(bump, [1, 6, 12]), x => x > 0)[1..2]` applied `bump`
+          // to each element three times.
+          // The walk is read only when the count walk itself applies the
+          // callback that is not pure (`countWalkEvaluatesElements()`): the
+          // count of `map(bump, filter(xs, p))` applies only `p`, and its
+          // `at()` applies `bump` to the element it reads only.
+          // An instance that is finite and whose element memo can keep its
+          // walk (`elementMemoCanKeep()`) is read from the complete walk that
+          // the memo keeps, made by `impureCompleteWalk()` when the memo holds
+          // none: the memo keeps no partial walk of an impure instance, and
+          // the complete walk serves every later read and walk, so each read
+          // by position gives an element of the same draw set
+          // (`docs/RANDOMNESS-MODEL.md` §6). When no complete walk is kept
+          // (the memo refused it, which is recorded so that the next read
+          // does not walk to the end again, or the walk stopped at the
+          // iteration limit), the gather reads its elements from one walk to
+          // the largest position, where one `at()` for each position would
+          // walk again for each.
+          //
+          // A position that the walk does not give is outside the collection,
+          // and the walk then gave every element: `walked` keeps their count
+          // and the first of them for the absence marker (`absenceMarker()`),
+          // which would otherwise walk the collection again.
+          let gathered: Map<number, Expression> | undefined;
+          let walked: WalkedElements | undefined;
+          let indexEntries: Expression[] | undefined;
+          const apartComprehension =
+            key === undefined && countIsApartFromWalk(expr);
+          const walkCounts =
+            key === undefined &&
+            !apartComprehension &&
+            impureCountIsReadByWalk(expr) &&
+            countWalkEvaluatesElements(expr);
+          const gatherByOneWalk = (positions: ReadonlySet<number>) => {
+            if (!walkCounts)
+              return impureComprehensionElementsAt(expr, positions);
+            let last = 0;
+            for (const k of positions) if (k > last) last = k;
+            const kept = last > 0 ? impureCompleteWalk(expr) : null;
+            if (kept !== null) {
+              // A short walk of a source that cannot be enumerated now is
+              // not a listing, as in `impureComprehensionElementsAt()`.
+              if (kept.length < last && expr.isEnumerableCollection !== true)
+                return undefined;
+              const found = new Map<number, Expression>();
+              for (const k of positions)
+                if (k <= kept.length) found.set(k, kept[k - 1]);
+              if (kept.length < last)
+                walked = {
+                  count: kept.length,
+                  first: kept.slice(0, MAX_ABSENCE_MARKER_PROBE),
+                };
+              return found;
+            }
+            const seen: WalkedElements = { count: 0, first: [] };
+            const found = impureComprehensionElementsAt(
+              expr,
+              positions,
+              (x) => {
+                seen.count += 1;
+                if (seen.first.length < MAX_ABSENCE_MARKER_PROBE)
+                  seen.first.push(x);
               }
-              const k = m.re;
-              if (components !== undefined && Number.isInteger(k)) {
-                picked.push(
-                  components[k < 0 ? components.length + k : k - 1] ??
-                    (marker ??= absenceMarker(ce, expr, gatherReadType))
-                );
-                continue;
+            );
+            // The walk gave every element only when it ended before the
+            // largest position. A walk that stopped there, or that did not
+            // start (`[[0]]`), is not a listing.
+            if (seen.count < last) walked = seen;
+            return found;
+          };
+          const apart = apartComprehension || walkCounts;
+          if (apart) {
+            if (
+              !isNumber(opAtIndex) &&
+              opAtIndex.isCollection &&
+              isWalkableFiniteCollection(opAtIndex)
+            )
+              indexEntries = Array.from(opAtIndex.each());
+            // An entry that names no position (`0`, `NaN`, `2.5`) gives the
+            // absence marker, which can probe the elements: a finite
+            // collection whose count a walk reads is then listed once too.
+            const needsCount =
+              indexEntries === undefined
+                ? indexNeedsCount(opAtIndex)
+                : indexEntries.some(
+                    (m) =>
+                      sym(m) === 'True' ||
+                      sym(m) === 'False' ||
+                      (isNumber(m) && m.re < 0) ||
+                      (walkCounts &&
+                        expr.isFiniteCollection === true &&
+                        !(isNumber(m) && Number.isInteger(m.re) && m.re > 0))
+                  );
+            // A miss of `at()` in a collection whose count is read by a walk
+            // is proved only by its count (`isProvablyOutOfRange()`), a second
+            // walk. One position is read from one walk too
+            // (`impureComprehensionElementsAt()`), which gives the miss.
+            if (needsCount) {
+              // Such a collection is listed only when it is known to be
+              // finite: the walk of `filter(1..∞, keep)` would apply `keep`
+              // up to `maxCollectionSize` times and give no list.
+              if (walkCounts && expr.isFiniteCollection !== true)
+                return undefined;
+              const listed = listImpureComprehension(expr);
+              if (listed === undefined) return undefined;
+              // The library `List`, also where a user function shadows it.
+              expr = libraryFn(ce, 'List', listed);
+            } else if (
+              walkCounts &&
+              isNumber(opAtIndex) &&
+              Number.isSafeInteger(opAtIndex.re) &&
+              opAtIndex.re > 0
+            ) {
+              gathered = gatherByOneWalk(new Set([opAtIndex.re]));
+              if (gathered === undefined) return undefined;
+            } else if (
+              indexEntries !== undefined &&
+              (indexEntries.length > 1 ||
+                (walkCounts && indexEntries.length === 1))
+            ) {
+              const positions = new Set<number>();
+              for (const m of indexEntries) {
+                const k = m.re;
+                // An entry that is not a safe integer could be inside the
+                // comprehension past the walk: the read stays unevaluated.
+                if (Number.isInteger(k) && !Number.isSafeInteger(k))
+                  return undefined;
+                if (Number.isInteger(k) && k > 0) positions.add(k);
               }
-              // An entry that is not a safe integer is read exactly (see
-              // `elementAtLargePosition()`).
-              if (Number.isInteger(k) && !Number.isSafeInteger(k)) {
-                const large = elementAtLargePosition(expr, m);
-                if (large === 'outside') {
+              gathered = gatherByOneWalk(positions);
+              if (gathered === undefined) return undefined;
+            }
+          }
+          if (
+            !apart &&
+            key === undefined &&
+            expr.isIndexedCollection === true &&
+            (indexTestIsCheap
+              ? indexNeedsCount(opAtIndex) && expr.count === undefined
+              : expr.count === undefined && indexNeedsCount(opAtIndex))
+          ) {
+            const listed = listFiniteUncountedCollection(expr);
+            if (listed !== undefined) expr = libraryFn(ce, 'List', listed);
+          }
+
+          const def = expr.baseDefinition;
+          // A STRING implements element access on the boxed VALUE
+          // (`BoxedString.at`) rather than through an operator definition's
+          // `collection` handlers — a string literal has no operator definition
+          // to carry them — so there is nothing for the dispatch below to find.
+          // Fall back to the value's own accessor, which applies the same
+          // 1-based / negative-from-the-end convention every other indexed
+          // collection uses.
+          const at =
+            def?.collection?.at ??
+            (isString(expr)
+              ? (xs: Expression, i: number | string) =>
+                  typeof i === 'number' ? xs.at(i) : undefined
+              : undefined);
+          if (!at) {
+            // The current value offers no element access. When at least one
+            // index has already been consumed and the value is PROVABLY not
+            // indexable — `At([10,20,30], 1, 2)`, whose first step yields the
+            // scalar `10` — the remaining indices can never be consumed. Report
+            // a dimension mismatch instead of silently returning the inert
+            // expression, which let a mis-parse flow on as a plausible value.
+            // A value that could still resolve to a collection at runtime (an
+            // unbound symbol, an `unknown`-typed intermediate) keeps `At`
+            // unevaluated, as before.
+            if (
+              index > 1 &&
+              !expr.type.couldMatch('indexed_collection') &&
+              !expr.type.couldMatch('dictionary')
+            )
+              return ce.error(
+                'incompatible-dimensions',
+                `${ops.length - 1} indices vs ${index - 1}-dimensional collection`
+              );
+            return undefined;
+          }
+
+          // Case A: string (or character) key, dictionary-style access.
+          if (key !== undefined) {
+            // A STRING is an INDEXED collection of its characters: it has no
+            // keys at all, so `At("abc", "b")` is not a lookup that missed, it
+            // is a lookup a string does not offer. The string fallback accessor
+            // installed above answers numeric indices only and returns
+            // `undefined` for a key, which the branch below would read as an
+            // absent key and answer with the absence marker. Decline the
+            // dispatch instead, leaving the expression unevaluated.
+            if (isString(expr)) return undefined;
+            // A lazy view that is a dictionary (`producesKeyed()`: a
+            // `Filter` or a `Dedup` of a dictionary, a `Join` of
+            // dictionaries) has `at` handlers that read positions only, and
+            // a key read through them always missed: with `u :=
+            // Filter(d, e ↦ e[2] > 3)` and `d` holding `{a: 1, b: 6}`,
+            // `u["b"]` was `Missing`. The view is listed as the dictionary
+            // that it is, and the key is read there, by the dictionary branch
+            // above, with its absence marker.
+            if (expr.isLazyCollection && producesKeyed(expr)) {
+              const listed = libraryFn(ce, 'DictionaryFrom', [expr]).evaluate();
+              // An error of the listing (a predicate whose argument fails
+              // its declared type) is the value of the read, as it is the
+              // value of the view.
+              if (isFunction(listed, 'Error')) return listed;
+              if (!isDictionary(listed)) return undefined;
+              expr = listed;
+              continue;
+            }
+            const v = at(expr, key);
+            if (v === undefined)
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : absenceMarker(ce, expr, readType());
+            expr = v;
+            index += 1;
+            continue;
+          }
+
+          // Case B: finite collection index — boolean mask or integer list.
+          if (opAtIndex.isCollection && isWalkableFiniteCollection(opAtIndex)) {
+            const indices =
+              indexEntries ?? (Array.from(opAtIndex.each()) as Expression[]);
+            // A MASK: every member `True`, `False` or undefined (`Missing`,
+            // `NaN`), with at least one `True` or `False`. An undefined member
+            // keeps nothing. An EMPTY index list, and one of undefined members
+            // only, are a gather (the empty list; an absence marker per entry).
+            const isMask = isBooleanMask(indices);
+
+            const picked: Expression[] = [];
+            if (isMask) {
+              // A boolean MASK is a filter over the positions from 1 to the
+              // SHORTER of the mask and the collection: a shorter mask keeps
+              // nothing past its end, a longer one is read only as far as the
+              // collection goes. Stay symbolic if the source length is unknown.
+              const srcLen = expr.count;
+              if (srcLen === undefined) return undefined;
+              const n =
+                srcLen < indices.length ? Number(srcLen) : indices.length;
+              for (let i = 0; i < n; i++) {
+                if (sym(indices[i]) !== 'True') continue;
+                const v = at(expr, i + 1);
+                if (v !== undefined) picked.push(v);
+              }
+            } else {
+              // Integer-list pick (gather): select the element at each integer
+              // index. POSITION-PRESERVING — an out-of-range index contributes
+              // the absence marker, so the result has the same length as the
+              // index list (BREAKING — previously such entries were dropped).
+              // When the gather is the last index, the type of the read is a
+              // list, and its element type decides the marker of a value that
+              // does not show the domain of its elements (`absenceMarker()`).
+              // When more indices follow, the declared element type of the
+              // collection that the gather reads decides
+              // (`declaredElementType`).
+              let marker: Expression | undefined;
+              const lastReadType =
+                index + 1 === ops.length ? readType() : undefined;
+              const gatherReadType =
+                lastReadType !== undefined
+                  ? collectionElementType(lastReadType)
+                  : declaredElementType(index);
+              // A tuple is not a collection: its components are read by
+              // position, as for a scalar index (Case C).
+              const components = tupleComponents(expr);
+              for (const m of indices) {
+                // An absent entry (`NaN`, `Missing`)
+                // or an infinite entry names no position. It contributes the
+                // absence marker in its own slot, the hole a scalar index of
+                // the same kind gives, and the other entries are read as
+                // usual. Without this test such an entry left the whole gather
+                // unevaluated (Tycho ledger row 401).
+                if (
+                  isAbsentValue(m) ||
+                  (isNumber(m) && m.isInfinity === true)
+                ) {
                   picked.push(
                     (marker ??= absenceMarker(ce, expr, gatherReadType))
                   );
                   continue;
                 }
-                if (large !== undefined) {
-                  picked.push(large);
+                const k = m.re;
+                if (components !== undefined && Number.isInteger(k)) {
+                  picked.push(
+                    components[k < 0 ? components.length + k : k - 1] ??
+                      (marker ??= absenceMarker(ce, expr, gatherReadType))
+                  );
                   continue;
                 }
-              }
-              if (!Number.isInteger(k)) {
-                // An entry that is provably not an integer selects nothing:
-                // the marker, in place, like an out-of-range entry.
-                if (!isProvablyNonIntegerIndex(m)) return undefined;
-                picked.push(
-                  (marker ??= absenceMarker(ce, expr, gatherReadType))
-                );
-                continue;
-              }
-              // A position that the one walk of an impure comprehension did
-              // not give is outside it (`impureComprehensionElementsAt()`).
-              if (gathered !== undefined) {
-                picked.push(
-                  gathered.get(k) ??
+                // An entry that is not a safe integer is read exactly (see
+                // `elementAtLargePosition()`).
+                if (Number.isInteger(k) && !Number.isSafeInteger(k)) {
+                  const large = elementAtLargePosition(expr, m);
+                  if (large === 'outside') {
+                    picked.push(
+                      (marker ??= absenceMarker(ce, expr, gatherReadType))
+                    );
+                    continue;
+                  }
+                  if (large !== undefined) {
+                    picked.push(large);
+                    continue;
+                  }
+                }
+                if (!Number.isInteger(k)) {
+                  // An entry that is provably not an integer selects nothing:
+                  // the marker, in place, like an out-of-range entry.
+                  if (!isProvablyNonIntegerIndex(m)) return undefined;
+                  picked.push(
                     (marker ??= absenceMarker(ce, expr, gatherReadType))
+                  );
+                  continue;
+                }
+                // A position that the one walk of an impure comprehension did
+                // not give is outside it (`impureComprehensionElementsAt()`).
+                if (gathered !== undefined) {
+                  picked.push(
+                    gathered.get(k) ??
+                      (marker ??= absenceMarker(
+                        ce,
+                        expr,
+                        gatherReadType,
+                        walked
+                      ))
+                  );
+                  continue;
+                }
+                // Route through the dispatcher so negative indices normalize.
+                const walksBefore = incompleteWalkCount();
+                const v = expr.at(k);
+                // A miss at a position that is not provably outside the
+                // collection (its length is not known, or the read met an
+                // inner collection that it cannot walk) leaves the whole
+                // gather unevaluated, as a scalar index does below.
+                if (
+                  v === undefined &&
+                  (missIsNotAProof(walksBefore) ||
+                    !isProvablyOutOfRange(expr, k))
+                )
+                  return undefined;
+                picked.push(
+                  v ?? (marker ??= absenceMarker(ce, expr, gatherReadType))
                 );
-                continue;
               }
-              // Route through the dispatcher so negative indices normalize.
-              const walksBefore = incompleteWalkCount();
-              const v = expr.at(k);
-              // A miss at a position that is not provably outside the
-              // collection (its length is not known, or the read met an
-              // inner collection that it cannot walk) leaves the whole
-              // gather unevaluated, as a scalar index does below.
-              if (
-                v === undefined &&
-                (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, k))
-              )
-                return undefined;
-              picked.push(
-                v ?? (marker ??= absenceMarker(ce, expr, gatherReadType))
-              );
             }
+
+            if (index + 1 === ops.length) return ce._fn('List', picked);
+            return readEach(picked, index + 1);
           }
 
-          expr = ce._fn('List', picked);
-          index += 1;
-          continue;
-        }
-
-        // Case C: primitive integer index. Route through the dispatcher so
-        // negative indices normalize (count from the end). An out-of-range
-        // index yields the absence marker; if more indices remain it absorbs
-        // into the final domain (chained short-circuit).
-        const i = opAtIndex.re;
-        // A provably non-integer index (`2.5`, `3/2`, `5 + √17`) selects no
-        // element: out-of-band, so the marker, as for an out-of-range
-        // integer. An index the numeric reading cannot decide stays inert.
-        if (!Number.isInteger(i)) {
-          if (!isProvablyNonIntegerIndex(opAtIndex)) return undefined;
-          return index + 1 < ops.length
-            ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-            : absenceMarker(ce, expr, readType());
-        }
-        // An index that is not a safe integer is read exactly (see
-        // `elementAtLargePosition()`).
-        if (!Number.isSafeInteger(i)) {
-          const large = elementAtLargePosition(expr, opAtIndex);
-          if (large === 'outside')
+          // Case C: primitive integer index. Route through the dispatcher so
+          // negative indices normalize (count from the end). An out-of-range
+          // index yields the absence marker; if more indices remain it absorbs
+          // into the final domain (chained short-circuit).
+          const i = opAtIndex.re;
+          // A provably non-integer index (`2.5`, `3/2`, `5 + √17`) selects no
+          // element: out-of-band, so the marker, as for an out-of-range
+          // integer. An index the numeric reading cannot decide stays inert.
+          if (!Number.isInteger(i)) {
+            if (!isProvablyNonIntegerIndex(opAtIndex)) return undefined;
             return index + 1 < ops.length
               ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
               : absenceMarker(ce, expr, readType());
-          if (large !== undefined) {
-            expr = large;
+          }
+          // An index that is not a safe integer is read exactly (see
+          // `elementAtLargePosition()`).
+          if (!Number.isSafeInteger(i)) {
+            const large = elementAtLargePosition(expr, opAtIndex);
+            if (large === 'outside')
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : absenceMarker(ce, expr, readType());
+            if (large !== undefined) {
+              expr = large;
+              index += 1;
+              continue;
+            }
+          }
+          // A position read by the one walk of the `apart` test above: a miss
+          // is outside the collection.
+          if (gathered !== undefined) {
+            const found = gathered.get(i);
+            if (found === undefined)
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : absenceMarker(ce, expr, readType(), walked);
+            expr = found;
             index += 1;
             continue;
           }
+          const walksBefore = incompleteWalkCount();
+          // A tuple is not a collection: its components are read by position.
+          const components = tupleComponents(expr);
+          const v =
+            components === undefined
+              ? expr.at(i)
+              : components[i < 0 ? components.length + i : i - 1];
+          // A miss is out-of-band only when the index is provably outside the
+          // collection. When the length is not known — `At(Range(0, n), 1)`
+          // with `n` unassigned — the read is undecided and `At` stays
+          // unevaluated, as it does for a symbolic index. The read is undecided
+          // too when it met an inner collection that it cannot walk
+          // (`missIsNotAProof()`).
+          if (
+            v === undefined &&
+            components === undefined &&
+            (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, i))
+          )
+            return undefined;
+          if (v === undefined)
+            return index + 1 < ops.length
+              ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+              : absenceMarker(ce, expr, readType());
+          expr = v;
+          index += 1;
         }
-        const walksBefore = incompleteWalkCount();
-        // A tuple is not a collection: its components are read by position.
-        const components = tupleComponents(expr);
-        const v =
-          components === undefined
-            ? expr.at(i)
-            : components[i < 0 ? components.length + i : i - 1];
-        // A miss is out-of-band only when the index is provably outside the
-        // collection. When the length is not known — `At(Range(0, n), 1)`
-        // with `n` unassigned — the read is undecided and `At` stays
-        // unevaluated, as it does for a symbolic index. The read is undecided
-        // too when it met an inner collection that it cannot walk
-        // (`missIsNotAProof()`).
-        if (
-          v === undefined &&
-          components === undefined &&
-          (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, i))
-        )
-          return undefined;
-        if (v === undefined)
-          return index + 1 < ops.length
-            ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-            : absenceMarker(ce, expr, readType());
-        expr = v;
-        index += 1;
-      }
-      return expr;
+        return expr;
+      };
+      return read(ops[0], 1, writtenReadType);
     },
   },
 
@@ -20409,12 +21889,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // Iterate) — required for the generic materializer, which keeps the
         // lazy form when emptiness is indeterminate.
         if (xs.isEmptyCollection === false && n >= 1) return false;
+        // Before the count, which can evaluate an eager source.
+        if (n === 0) return true;
         // The count can be a `bigint` (a finite count that is not a safe
         // integer): it is only compared here, never used in arithmetic.
-        const count = xs.count;
-        if (count === undefined) return undefined;
+        const count = viewSourceCount(xs);
+        if (count === undefined) {
+          // A source with no count (`Filter(Range(1, ∞), IsPrime)`) is empty
+          // when a walk finds no first element (`walkedPrefixCount()`).
+          const first = walkedPrefixCount(xs, 1);
+          return first === undefined ? undefined : first === 0;
+        }
         if (!Number.isFinite(n)) return false;
-        return n === 0 || count === 0;
+        return count === 0;
       },
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
@@ -20433,13 +21920,15 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // the `Take` is finite whatever the source is — including a source
         // whose own length is unknown
         // (`Take(Filter(Range(1, ∞), IsPrime), 10)`). Finiteness and exact
-        // count are separate questions: `count` stays `undefined` there
-        // because the source may exhaust before `n` elements.
+        // count are separate questions: the source may exhaust before `n`
+        // elements, so the count is found by a walk (`walkedPrefixCount()`),
+        // and is not known when the source is not pure or the walk gives up.
         if (n !== undefined && Number.isFinite(n)) return true;
         // Otherwise (an infinite bound, or a missing one) the result is finite
         // when its own element count is known-finite. When the source's length
-        // is genuinely unknown, `takeCount` is `undefined` and the result's
-        // finiteness is unknown too: defer to the source.
+        // is unknown, `takeCount` is `undefined` (no walk finds the count of
+        // an infinite bound) and the result's finiteness is unknown too:
+        // defer to the source.
         const count = takeCount(expr);
         if (count !== undefined && Number.isFinite(count)) return true;
         return finitenessOfSource(expr.op1);
@@ -20540,7 +22029,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // elements to drop, so its count is not known, not infinite.
         if (dropped !== null && dropped !== undefined && dropped < 0)
           return negativeCountWindow(xs, dropped, 'Drop')?.length;
-        const count = xs.count;
+        const count = viewSourceCount(xs);
         if (count === undefined) return undefined;
         if (xs.isEmptyCollection) return 0;
         // A symbolic count is read BEFORE the infinite-source branch below:
@@ -20921,7 +22410,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         // A source count that is not a safe integer is a `bigint`: subtract
         // with `bigint` arithmetic (mixing a `bigint` and a `number` throws).
@@ -20931,7 +22420,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
         if (expr.op1.isEmptyCollection) return true;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         return count <= 1;
       },
@@ -21005,7 +22494,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         // A source count that is not a safe integer is a `bigint`: subtract
         // with `bigint` arithmetic (mixing a `bigint` and a `number` throws).
@@ -21018,7 +22507,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         return count <= 1;
       },
@@ -21189,10 +22678,51 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     }),
   },
 
+  By: {
+    description:
+      'Build a reusable ordering from keys, orderings or one two-argument comparison.',
+    examples: ['By(Length)'],
+    signature: '((function | expression<By>)+) -> expression<By>',
+    lazy: true,
+    canonical: (ops, { engine: ce }) => {
+      if (!ops.length) return ce._fn('By', checkArity(ce, ops, 1));
+      const args = ops.map((raw) => {
+        const op = raw.canonical;
+        if (isOrderingType(op.type.type)) return op;
+        const fn = shorthandFunctionOperand(op) ?? op;
+        return orderingPartError(fn, ops.length) ?? fn;
+      });
+      return ce._fn('By', args);
+    },
+    // Resolve providers now so rebinding a key name later cannot change
+    // the ordering. A function value retains its normal lexical closure.
+    evaluate: (ops, { engine: ce }) => {
+      const args: Expression[] = [];
+      for (const op of ops) {
+        const part = op.evaluate();
+        const error = orderingPartError(part, ops.length);
+        if (error) return error;
+        args.push(part);
+      }
+      return ce._fn('By', args);
+    },
+    evaluateAsync: async (ops, { engine: ce, ...options }) => {
+      const args: Expression[] = [];
+      for (const op of ops) {
+        const part = await op.evaluateAsync(options);
+        const error = orderingPartError(part, ops.length);
+        if (error) return error;
+        args.push(part);
+      }
+      return ce._fn('By', args);
+    },
+  },
+
   // APL: rotate ⌽
   Reverse: {
     examples: ['Reverse([1, 2, 3])'],
-    description: 'Reverse the order of the elements of an indexed collection.',
+    description:
+      'Reverse a sequence, or reverse an ordering while preserving ties and keeping absent values last.',
     complexity: 8200,
     // Per-kind result rule (`docs/STRING_ROADMAP.md`, "Signature refinement",
     // Phase 0b). A single `(T) -> T where T: indexed_collection` bound would
@@ -21230,16 +22760,45 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
-    signature:
-      '((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)',
+    missingBehavior: 'propagate',
+    missingStrip: [0],
+    signature: REVERSE_SEQUENCE + ' & ((O) -> O where O: expression<By>)',
+    canonical: (ops, { engine: ce }) => {
+      const args = flatten(ops);
+      if (args.length === 1 && isOrderingType(args[0].type.type))
+        return ce._fn('Reverse', args);
+      // Keep the sequence contract for ordinary calls. In particular,
+      // Reverse(x) still types an unannotated x as an indexed collection.
+      const adjusted = validateArguments(
+        ce,
+        args,
+        REVERSE_SEQUENCE_SIGNATURE,
+        false,
+        false,
+        () => true
+      );
+      return ce._fn('Reverse', adjusted ?? args);
+    },
+    type: ([source], { engine: ce }) => {
+      if (!source) return undefined;
+      if (isOrderingType(source.type))
+        return BoxedType.forResult(BY_TYPE, ce._typeResolver);
+      if (source.type === 'error')
+        return BoxedType.forResult('string', ce._typeResolver);
+      if (source.type === 'unknown' || source.type === 'any')
+        return BoxedType.forResult(REVERSED_SEQUENCE_TYPE, ce._typeResolver);
+      return undefined;
+    },
     parameters: [
       {
         description:
-          'The collection to reverse; a string gives the string of its characters in reverse order.',
+          'The ordering or sequence to reverse. A string gives its characters in reverse order.',
         sample: '[1, 2, 3]',
       },
     ],
     collection: refusingUnindexedSource({
+      isCollection: (expr) =>
+        isFunction(expr) && !isOrderingType(expr.op1.type.type),
       isEnumerable: enumerableFromSmallSource,
       isLazy: (_expr) => true,
       count: (expr) => {
@@ -21248,7 +22807,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
-        return expr.op1.isEmptyCollection;
+        return viewSourceIsEmpty(expr.op1);
       },
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
@@ -21634,6 +23193,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     ],
     description: [
       'Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.',
+      'On a list or matrix, a list of positions, a mask, a set or a predicate can select multiple elements. Supply a scalar or match the shape at every retained level. Repeated or absent destinations are errors.',
       'A negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.',
       'With more than one position, as `At` takes them, the last operand is the value, and each position selects one level of a nested collection (e.g., a matrix).',
       'On a dictionary or a record, `ReplaceAt(d, key, value)` returns a copy with the entry `key -> value`: the entry is added when `d` has no entry of the string `key`, and its value is replaced otherwise; `d` does not change.',
@@ -21682,7 +23242,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // (`ReplaceAt({a -> 1}, "a", "x")`). The `type` handler below gives the
     // precise type (`writeFieldType()`).
     signature:
-      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)',
+      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>) & ((xs: list<any>, index: list<any> | function | set, any+) -> list<any>) & ((xs: list<any>, index: integer, list<any> | function | set, any+) -> list<any>)',
     parameters: {
       xs: {
         description:
@@ -21716,6 +23276,34 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (written !== undefined)
           return BoxedType.forResult(written, ce._typeResolver);
       }
+      const retained = ops
+        .slice(1, -1)
+        .filter(
+          (p) =>
+            isFilterSelectorType(p.type) ||
+            (isSubtype(p.type, INDEXED_COLLECTION_SHAPE_TYPE) &&
+              !isSubtype(p.type, 'string'))
+        );
+      if (retained.length) {
+        if (provablyDisjoint(source, 'list'))
+          return BoxedType.forResult('error', ce._typeResolver);
+        // A shaped RHS supplies one level for each retained dimension.
+        // A scalar broadcasts unchanged. Join the leaf with the old element
+        // type exactly as for a scalar write along the same path.
+        let leaf = value;
+        for (let i = 0; i < retained.length; i++) {
+          if (
+            isSubtype(leaf, 'string') ||
+            !isSubtype(leaf, INDEXED_COLLECTION_SHAPE_TYPE)
+          )
+            break;
+          leaf = collectionElementType(leaf) ?? 'any';
+        }
+        return BoxedType.forResult(
+          replaceAtPathType(source, ops.length - 2, leaf),
+          ce._typeResolver
+        );
+      }
       if (
         ops
           .slice(1, -1)
@@ -21730,43 +23318,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           : replaceAtPathType(source, ops.length - 2, value);
       return result && BoxedType.forResult(result, ce._typeResolver);
     },
-    evaluate: (ops, { engine: ce }) => {
-      const [xs, idx, value] = ops;
-      // A dictionary or record value with one key takes the key route only;
-      // a key it cannot decide yet (a symbol) leaves the call unevaluated.
-      if (ops.length === 3 && isDictionary(xs))
-        return writeDictionaryKey(ce, xs, idx, value);
-      const refused = unindexedCollectionOperandError(ce, 'ReplaceAt', xs);
-      if (refused) return refused;
-      if (ops.length > 3) return evaluateReplaceAtPath(ce, ops);
-      if (!isWalkableFiniteCollection(xs)) return undefined;
-      // Small finite sources materialize eagerly; larger — or unknown-length —
-      // sources stay symbolic and are served lazily by the `collection`
-      // handlers below (Tycho item 52). A finite source with no count is
-      // listed first (`eagerElementsOf()`).
-      const all = eagerElementsOf(xs);
-      if (all === undefined) {
-        // A chain of writes over a long range is not listed: its writes go
-        // into one `Join` (`writesOverRangeAsJoin()`), and this write is a
-        // view over it.
-        const joined = writesOverRangeAsJoin(xs);
-        return joined && ce.function('ReplaceAt', [joined, idx, value]);
-      }
-      const index = toInteger(idx);
-      if (index === null) return undefined;
-      const n = all.length;
-      let i0: number;
-      if (index > 0) {
-        if (index > n) return undefined;
-        i0 = index - 1;
-      } else if (index < 0) {
-        if (index < -n) return undefined;
-        i0 = n + index;
-      } else return undefined;
-      const out = [...all];
-      out[i0] = value;
-      return ce.function('List', out);
-    },
+    evaluate: (ops, { engine }) => runOperandSteps(replaceAtSteps(engine, ops)),
+    evaluateAsync: (ops, options) =>
+      runOperandStepsAsync(replaceAtSteps(options.engine, ops), options),
     // The handlers read a view with one position. A form with more than one
     // position is not a view: its evaluation is the form with one position
     // over the source, with the rewritten element as the value
@@ -21909,7 +23463,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr) || integerParam(expr.op2) === null)
           return undefined;
-        return expr.op1.isEmptyCollection;
+        return viewSourceIsEmpty(expr.op1);
       },
       isFinite: (expr) => {
         if (!isFunction(expr) || integerParam(expr.op2) === null)
@@ -22331,6 +23885,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // An index is a position, so the collection must be indexed (see
     // `IndexOf`): with the wider `collection<T>` a set reached the handler and
     // answered `0` whatever the predicate.
+    // The predicate runs only while the search runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> integer where T',
     parameters: {
@@ -22464,6 +24021,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // with a number-only predicate — is now rejected at canonicalization),
     // `(T)` contextually types an inline literal there, and the `any` effect
     // slot keeps effectful predicates admitted. The result type is unchanged.
+    // The predicate runs only while the count runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T',
     parameters: {
@@ -22535,7 +24095,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   // Mathematica: `Ordering`
   Ordering: {
     examples: ['Ordering([30, 10, 20])'],
-    description: 'Return the indexes that would sort the collection.',
+    description:
+      'Return the one-based positions in sorted order. A reusable ordering from `by` preserves input order for ties.',
     complexity: 8200,
     // A restricted collection, `[1,2]{c}`, is ONE held restriction over the list
     // and is threaded whole (user decision 2026-09-25): the result is computed
@@ -22544,13 +24105,15 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    missingBehavior: 'propagate',
+    missingStrip: [0],
     signature:
-      '(xs: indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> number | boolean))?) -> list<integer> where T: any',
+      '((xs: indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> number | boolean))?) -> list<integer> where T: any) & ((xs: indexed_collection<T>, order: expression<By>) -> list<integer> where T: any)',
     parameters: {
       xs: { description: 'The collection to sort.', sample: '[30, 10, 20]' },
       order: {
         description:
-          'A key function of one element, or a comparison of two elements (true or a negative number when the first comes first); by default the elements in ascending order.',
+          'An ordering built with `by`, a key function of one element, or a comparison of two elements (true or a negative number when the first comes first). The default is ascending order.',
         sample: 'x => -x',
       },
     },
@@ -22575,7 +24138,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   Sort: {
     examples: ['Sort([3, 1, 2])', 'Sort(["pear", "fig", "apple"], Length)'],
     description:
-      'Return the elements of the collection sorted according to the given comparison function.',
+      'Sort the collection by a key, a comparison function or a reusable ordering from `by`.',
     complexity: 8200,
     // Apart from the string arm the result always rebuilds as a `List` (see
     // `evaluate`), so the result type is `list<T>`, not the source's (possibly
@@ -22599,8 +24162,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    missingBehavior: 'propagate',
+    missingStrip: [0],
     signature:
-      '((T, order: (((character) any -> unknown) | ((character, character) any -> number | boolean))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> number | boolean))?) -> list<T> where T: any)',
+      '((T, order: (((character) any -> unknown) | ((character, character) any -> number | boolean))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> number | boolean))?) -> list<T> where T: any) & ((T, order: expression<By>) -> T where T: string) & ((indexed_collection<T>, order: expression<By>) -> list<T> where T: any)',
+    // A string also fits the indexed character arm. A callback with
+    // unresolved parameter types must not make the result a list.
+    type: (ops, { engine: ce }) =>
+      sliceOfStringTypeD(ops)
+        ? BoxedType.forResult('string', ce._typeResolver)
+        : undefined,
     // By position: a name on the first slot would break the positional-only
     // case of `named-arguments.test.ts`, which is built on it.
     parameters: [
@@ -22611,7 +24182,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       {
         description:
-          'A key function of one element, whose values are sorted in ascending order, or a comparison of two elements that returns `True` or a negative number when the first goes first; by default, ascending order.',
+          'An ordering built with `by`, a key function of one element, or a comparison of two elements that returns `True` or a negative number when the first goes first. The default is ascending order, with tuples ordered by their first components that differ.',
         sample: 'x => -x',
       },
     ],
@@ -23504,8 +25075,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const xs = dedupSource(source, () =>
         source.evaluate({ numericApproximation })
       );
-      const failed = runWalk(dedupFailedCellWalk(xs), engine);
+      const listed = listedDedupSource(xs, numericApproximation === true);
+      const failed = runWalk(dedupFailedCellWalk(listed), engine);
       if (failed !== undefined) return failed;
+      if (listed !== xs) return engine._fn('Dedup', [listed]);
       // A symbol keeps its name, except under `.N()`, where the view reads
       // the numeric value of the symbol.
       return xs === source || (isSymbol(source) && !numericApproximation)
@@ -23519,8 +25092,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         : await source.evaluateAsync(awaitedOperandOptions(options));
       const xs = dedupSource(source, () => value);
       if (!holdsAsyncOnlyOperator(xs)) {
-        const failed = await runWalkAsync(dedupFailedCellWalk(xs), options);
+        const listed = listedDedupSource(
+          xs,
+          options.numericApproximation === true
+        );
+        const failed = await runWalkAsync(dedupFailedCellWalk(listed), options);
         if (failed !== undefined) return failed;
+        if (listed !== xs) return options.engine._fn('Dedup', [listed]);
       }
       return xs === source ||
         (isSymbol(source) && !options.numericApproximation)
@@ -23601,7 +25179,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // consumes it, and counting its productive pulls capped long
         // all-distinct sources that were never at risk.
         let sinceEmit = 0;
-        const limit = expr.engine.iterationLimit;
+        const limit = expr.engine._walkIterationLimit(expr);
         return {
           next: () => {
             while (true) {
@@ -24382,7 +25960,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const held = () =>
         pure
           ? engine._fn('Repeat', [
-              value.evaluate({ numericApproximation }),
+              repeatedValue(engine, value, { numericApproximation }),
               ...ops.slice(1),
             ])
           : undefined;
@@ -24419,12 +25997,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         const elements: Expression[] = [];
         for (let i = 0; i < n; i++)
           elements.push(value.evaluate({ numericApproximation }));
-        return engine._fn('List', elements);
+        // As in a list literal, the elements are listed after all of them
+        // were evaluated, and they share one budget.
+        return engine._fn(
+          'List',
+          listedRepeatElements(engine, elements, numericApproximation)
+        );
       }
       if (n === 0) return engine._fn('List', []);
-      return engine._fn(
-        'List',
-        Array(n).fill(value.evaluate({ numericApproximation }))
+      const element = repeatedValue(engine, value, { numericApproximation });
+      return (
+        machineListOfCopies(engine, element, n) ??
+        engine._fn(
+          'List',
+          hasLazyEffect(element)
+            ? listedRepeatElements(
+                engine,
+                Array(n).fill(element),
+                numericApproximation
+              )
+            : Array(n).fill(element)
+        )
       );
     },
     // A repeat count that is not a safe integer is read exactly, with
@@ -24728,7 +26321,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     description: [
       'Make a new mutable array from the elements of a finite collection, or from the cells of an array, in order.',
       'The second operand is a string that names the type of the cells, such as `"integer<0..255>"`. Without it, the cell type is the element type that a variable initialized with the collection takes (`number` for a list of numbers, `any` for an empty list), or the cell type of an array.',
-      'The cell type chooses the storage, and only an array of machine cells compiles: an integer type with two finite bounds within `-2147483648..2147483647` (`"integer<0..255>"`, `"integer<-1..1>"`), `"real"`, a tuple of four integers within `0..255`, and `"color"`. Every other cell type, `"integer"` with no bound included, holds one value for each cell, which the interpreter runs and compiled code declines. To keep whole numbers in machine cells, give their range: `"integer<-1..1>"` for steps of -1, 0 and 1.',
+      'Machine cells hold integers with two finite bounds within `-2147483648..2147483647` (`"integer<0..255>"`, `"integer<-1..1>"`), `"real"`, a tuple of four integers within `0..255`, or `"color"`. Other cell types store one expression per cell.',
+      'JavaScript compiles machine cells. It also accepts `"integer"` without bounds for a named array captured from the engine or a local array made from a list of integers or a repeated integer. Reading a symbolic integer cell throws. Arithmetic uses JavaScript numbers. For an array parameter, give a range such as `"integer<-1..1>"` for steps of -1, 0 and 1.',
       'Each evaluation makes a new array. A source whose length is not finite or not known leaves the expression unevaluated.',
     ],
     complexity: 8200,
@@ -24776,17 +26370,42 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       }
       return ce._fn('ArrayFrom', args);
     },
+    // A `Repeat(v, n)` is held, so that its value is not listed only to be
+    // copied into the cells. Any other source is a `value`. As for the
+    // function of `Iterate`, the role depends on the operand as written.
+    operands: (ops) => [
+      isRepeatToFill(ops[0]) ? { kind: 'held' } : { kind: 'value' },
+      { kind: 'value' },
+    ],
     // The cell type comes from the static type of the canonical source, the
     // type that the `type` handler reads.
-    evaluate: (ops, { engine: ce, expression }) =>
-      evaluateArrayFrom(
-        ce,
-        ops[0],
-        ops[1],
+    evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
+      const [xs, type] = ops;
+      const call =
         isFunction(expression) && expression.nops === ops.length
-          ? expression.op1.type.type
-          : ops[0].type.type
-      ),
+          ? expression
+          : undefined;
+      // An operand that was not held is a value, which can be a `Repeat` too
+      // (a symbol that holds a long one): it is not evaluated again.
+      const held = call === undefined || xs === call.op1;
+      const source =
+        held && isRepeatToFill(xs)
+          ? repeatSource(xs, { numericApproximation })
+          : xs;
+      // An error of the `Repeat` is an operand that is an error: the call over
+      // it gives that error, with its trace, as for any other source.
+      if (source !== xs && source.operator === 'Error' && call !== undefined)
+        return withOperands(call, [source, ...ops.slice(1)]).evaluate({
+          numericApproximation,
+        });
+      const staticType = (call?.op1 ?? xs).type.type;
+      const result = evaluateArrayFrom(ce, source, type, staticType);
+      // A call that stays unevaluated (a count with no value) keeps the
+      // evaluated source, as the call of any operator does.
+      if (result !== undefined || source === xs || call === undefined)
+        return result;
+      return withOperands(call, [source, ...ops.slice(1)]);
+    },
   },
 
   Swap: {
@@ -24856,7 +26475,61 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     // Provable declines only — see `ListFrom`.
     canEnumerate: canEnumerateCollectionOperands,
-    evaluate: (ops, { engine: ce }) => {
+    // With several sources the evaluator must still run their effects
+    // from left to right before walking any of them.
+    operands: (ops) =>
+      ops.length === 1 && constantSetSource(ops[0])
+        ? [HELD_ROLE]
+        : ops.map(() => VALUE_ROLE),
+    evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
+      if (ops.length === 1) {
+        const xs = ops[0];
+        if (
+          isFunction(expression) &&
+          expression.op1 === xs &&
+          constantSetSource(xs)
+        ) {
+          const repeat = xs.operator === 'Repeat';
+          const n = (repeat ? xs.op2 : xs.op1).evaluate();
+          const count = exactInteger(n);
+          if (count === null) {
+            // Keep the evaluated count even if the source is unresolved.
+            // Let its definition report errors with the usual trace.
+            const source = withOperands(
+              xs,
+              repeat ? [xs.op1, n] : [n]
+            ).evaluate({ numericApproximation });
+            // A negative integer beyond the safe range gives an empty list.
+            if (isFunction(source, 'List'))
+              return ce.function('Set', source.ops);
+            const call = withOperands(expression, [source]);
+            return source.operator === 'Error' || isAbsentSymbol(source)
+              ? call.evaluate({ numericApproximation })
+              : call;
+          }
+          if (count <= 0) return ce.function('Set', []);
+          const element = repeat
+            ? xs.op1.evaluate({ numericApproximation })
+            : xs.operator === 'Zeros'
+              ? ce.Zero
+              : ce.One;
+          return ce.function('Set', [element]);
+        }
+        // A list has already evaluated its elements in order. Reuse them
+        // directly, without the two temporary arrays of the generic walk.
+        if (isFunction(xs, 'List') && isLibraryOperator(xs))
+          return ce.function('Set', xs.ops);
+        // A long pure Repeat remains lazy after evaluation, including a
+        // Repeat obtained from a variable. Its cell is already a value.
+        if (
+          isFunction(xs, 'Repeat') &&
+          xs.nops === 2 &&
+          isLibraryOperator(xs) &&
+          xs.op1.isPure &&
+          (exactInteger(xs.op2) ?? 0) > 0
+        )
+          return ce.function('Set', [xs.op1]);
+      }
       const elements: Expression[] = [];
       for (const [i, xs] of ops.entries()) {
         // A tuple contributes its components, as in `ListFrom`
@@ -24989,13 +26662,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // `broadcast-lift-type.ts`).
     // The dictionary merge `{...d, "b" -> 2}` has the type of its segments
     // (`mergedDictionaryType`): a record type when it spreads a value of a
-    // declared record type and each segment has known fields, so that the
-    // copy matches the record argument of the constructor of the type
-    // (`Fig({...f, kind -> "x"})`, CE-1913), otherwise a dictionary of the
-    // join of the value types of the segments, so that the merge can be
-    // assigned to a local of a dictionary type (`d = {...d, "b" -> 2}`).
+    // record type or of a declared record type and each segment has known
+    // fields, so that the copy matches a record parameter (`f({...p, y ->
+    // 5})` for `p: pt`, CE-3086) and the record argument of the constructor
+    // of the type (`Fig({...f, kind -> "x"})`, CE-1913), otherwise a
+    // dictionary of the join of the value types of the segments, so that the
+    // merge can be assigned to a local of a dictionary type (`d = {...d, "b"
+    // -> 2}`).
     // A list literal of pairs is one segment:
-    // `DictionaryFrom([("a", 1)])` is a `dictionary<integer>`.
+    // `DictionaryFrom([("a", 1)])` is a `dictionary<integer>`. So is any
+    // other collection of pairs with a string or character key (a
+    // comprehension, a filtered list): `dictionary<V>` for
+    // `list<tuple<string, V>>` (`pairValueType`).
     type: ([xs], context) => {
       if (xs === undefined) return undefined;
       if (typeCouldHoldMissing(xs.type))
@@ -25086,20 +26764,24 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
  *   as the cell of a dictionary literal (`storedCellType` in
  *   `boxed-dictionary.ts`). A key that is not a string literal leaves the
  *   fields unknown.
+ * - Any other segment whose elements are pairs with a string or character
+ *   key (a comprehension `{k: v for …}`) has the value type of its pairs
+ *   (`pairValueType`), and leaves the fields unknown.
  *
- * A merge with a spread of a value of a declared record type, whose
- * segments all have known fields, gets the record type. A later field
- * replaces an earlier one, as the merge does. Record types are closed, so
- * the value has exactly these fields. An optional field of a later segment
- * does not replace a field of an earlier one: the value can hold either, so
- * the fields are unknown.
+ * A merge with a spread of a value of a record type or of a declared record
+ * type, whose segments all have known fields, gets the record type, so that
+ * the copy with one field changed, `{...p, y -> 5}`, is a value of the
+ * record type of `p` (CE-3086). A later field replaces an earlier one, as
+ * the merge does. Record types are closed, so the value has exactly these
+ * fields. An optional field of a later segment does not replace a field of
+ * an earlier one: the value can hold either, so the fields are unknown.
  *
  * Any other merge gets `dictionary<V>`, with `V` the join of the value types
- * of the segments, not a record type: a local made with a spread
- * (`let opts = {...defaults, b -> 2}`) can be given a copy with more keys
- * later, and a local of type `dictionary<V>` can be given a merge of itself
- * (`d = {...d, "b" -> 2}`). A value type that holds an open type variable
- * cannot be joined, and gives `undefined`.
+ * of the segments, not a record type: a local of type `dictionary<V>` can be
+ * given a merge of itself (`d = {...d, "b" -> 2}`), and a merge with a
+ * computed key (`{...p, [k] -> 5}`) can have a key that `p` does not have. A
+ * value type that holds an open type variable cannot be joined, and gives
+ * `undefined`.
  */
 function mergedDictionaryType(
   engine: TypeHandlerContext['engine'],
@@ -25117,7 +26799,7 @@ function mergedDictionaryType(
   const elements: Record<string, Type> = Object.create(null);
   const optional = new Set<string>();
   const values: Type[] = [];
-  let hasDeclaredRecord = false;
+  let hasRecordSpread = false;
   let fieldsKnown = true;
   for (const segment of segments) {
     const ss = segment.structureOf?.();
@@ -25147,13 +26829,16 @@ function mergedDictionaryType(
       ss.head !== 'ListFrom' ||
       !isLibrary(ss) ||
       ss.children.length !== 1
-    )
-      return undefined;
+    ) {
+      const value = pairValueType(segment.type);
+      if (value === undefined) return undefined;
+      values.push(value);
+      fieldsKnown = false;
+      continue;
+    }
     // A transparent alias of a declared record type is read through.
     // `resolveTypeAlias` stops on an alias cycle and returns the alias.
     const own = resolveTypeAlias(ss.children[0].type);
-    if (typeof own === 'object' && own.kind === 'reference' && !own.alias)
-      hasDeclaredRecord = true;
     const t = resolveTypeReference(own) ?? own;
     if (typeof t === 'object' && t.kind === 'dictionary') {
       values.push(t.values);
@@ -25161,6 +26846,7 @@ function mergedDictionaryType(
       continue;
     }
     if (typeof t !== 'object' || t.kind !== 'record') return undefined;
+    hasRecordSpread = true;
     for (const [key, fieldType] of Object.entries(t.elements)) {
       values.push(fieldType);
       const isOptional = t.optional?.includes(key) ?? false;
@@ -25170,8 +26856,7 @@ function mergedDictionaryType(
       else optional.delete(key);
     }
   }
-  if (hasDeclaredRecord && fieldsKnown)
-    return makeRecordType(elements, optional);
+  if (hasRecordSpread && fieldsKnown) return makeRecordType(elements, optional);
   if (values.some((v) => freeTypeVariables(v).size > 0)) return undefined;
   // A join of types derived from a value: an `unknown` value type (a
   // `dictionary<unknown>` operand) stays an arm, not a neutral element.
@@ -25179,6 +26864,28 @@ function mergedDictionaryType(
     kind: 'dictionary',
     values: values.length === 0 ? 'never' : joinUnresolvedArm(values),
   };
+}
+
+/**
+ * The value type of the dictionary that `DictionaryFrom` builds from a
+ * collection of type `t`, when each element of `t` is a pair whose key is a
+ * string or a character: `V` for `list<tuple<string, V>>`, with the literal
+ * tiers of `V` widened as in a dictionary literal. `undefined` for any other
+ * collection, whose elements can be refused when the dictionary is built.
+ *
+ * A comprehension `{"k{i}": [i, i + 1] for i in 1..3}` lowers to
+ * `DictionaryFrom` of a `list<tuple<string, list<integer>>>`, and its value is
+ * then a `dictionary<list<integer>>` that a parameter of this type accepts.
+ */
+function pairValueType(t: Type): Type | undefined {
+  const element = collectionElementType(t);
+  if (element === undefined) return undefined;
+  const pair = resolveTypeAlias(element);
+  if (typeof pair === 'string' || pair.kind !== 'tuple') return undefined;
+  if (pair.elements.length !== 2) return undefined;
+  const [key, value] = pair.elements;
+  if (!isSubtype(key.type, CHARACTER_OR_STRING_TYPE)) return undefined;
+  return widenValueTypes(value.type);
 }
 
 /**
@@ -25218,7 +26925,7 @@ function deleteFieldType(t: Type, key: string | undefined): Type | undefined {
  * key that is not there gives `xs`. A key that is not a string is an
  * `incompatible-type` error.
  */
-function deleteDictionaryKey(
+export function deleteDictionaryKey(
   ce: ComputeEngine,
   xs: Expression,
   key: Expression | undefined
@@ -25291,7 +26998,7 @@ function writeFieldType(
  * `xs` does not change. A key that is not a string is an `incompatible-type`
  * error.
  */
-function writeDictionaryKey(
+export function writeDictionaryKey(
   ce: ComputeEngine,
   xs: Expression,
   key: Expression | undefined,
@@ -27140,34 +28847,7 @@ function canonicalSet(
   // its syntactic operands (body + indexing set)
   if (parseSetComprehension(ops) !== null) return engine._fn('Set', [...ops]);
 
-  // Check that each element is only present once (`isSameValue()`: two type
-  // values of one text that name other types are two elements). (A
-  // `Nothing` element is an element as any other.) Two `isSame` elements
-  // always have the same hash, so an element is compared only with the
-  // elements already kept that have its hash: the cost is linear in the
-  // number of elements when their hashes are distinct, where a comparison
-  // with every element kept was quadratic (20,000 elements took about 3 s).
-  // Two occurrences of a term with a known effect (`Random()`, a call of a
-  // function declared with the `random` effect) are two draws, not one
-  // value, so both are kept (`isMergeable()`): merging them would change how
-  // many times the program draws. Such an element is kept without entering
-  // the buckets, so a long run of the same draw does not make each later
-  // element scan a long bucket. `isMergeable()` answers at once for a pure
-  // element.
-  const set: Expression[] = [];
-  const kept = new Map<number, Expression[]>();
-  for (const op of ops) {
-    if (!isMergeable(op)) {
-      set.push(op);
-      continue;
-    }
-    const h = op.hash;
-    const bucket = kept.get(h);
-    if (bucket === undefined) kept.set(h, [op]);
-    else if (bucket.some((y) => isSameValue(y, op))) continue;
-    else bucket.push(op);
-    set.push(op);
-  }
+  const set = distinctSetElements(ops);
 
   // The elements are stored in the canonical order, not in the written
   // order, so every operator that walks the set (`ListFrom`, `Reduce`,
@@ -27386,7 +29066,7 @@ function enumerateSetComprehension(
     // elements (`{k : k ∈ {x, 2}}` with `x := 5` produced `Set(x, 2)`).
     const x = isIdentity
       ? value.evaluate(options)
-      : body.subs({ [variable]: value }).evaluate(options);
+      : substituteElement(body, variable, value).evaluate(options);
     pushDistinct(elements, kept, x, isMergeable);
   }
   return elements;
@@ -27403,10 +29083,13 @@ type LiteralSetIndex = {
   numbers: Expression[];
   /** The number literals that are not exact (floats, `NaN`). */
   inexactNumbers: Expression[];
-  /** The elements that are not number literals. Whether one is numeric
-   * with no unknowns (`isClosedNumeric`) depends on the values of its
-   * symbols, which can change after the index is built, so it is decided
-   * at each query. */
+  /** The literal lists (`isLiteralList`), grouped by their length. */
+  lists: Map<number, Expression[]>;
+  /** The elements that are not number literals, strings, characters,
+   * boolean constants or literal lists. Whether one is numeric with no
+   * unknowns (`isClosedNumeric`) depends on the values of its symbols,
+   * which can change after the index is built, so it is decided at each
+   * query. */
   others: Expression[];
   /** True when an element is not a string. */
   hasNonString: boolean;
@@ -27426,15 +29109,9 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * answers as `literalSetContains`, in a time that does not grow with the
  * size of the set for most targets.
  *
- * `literalSetContains` answers `true` when an element is the same value as
- * the target (`isSameValue()`), when it is `isSame` the target and `isEqual`
- * says they are equal (two type values of one text), or when the element
- * and the target are numeric with no unknowns (`isClosedNumeric`) and
- * `isEqual` says they are equal. It answers `undefined` when no element
- * matches and some element is undecided: a pair of numbers, or an `isSame`
- * pair that is not `isSameValue()`, for which `isEqual` is undecided, or a
- * pair that is not two numbers or two strings. It answers `false`
- * otherwise.
+ * `literalSetContains` answers `true` when `literalValuesEqual` says that an
+ * element is equal to the target, `undefined` when no element is and the
+ * answer is undecided for some element, and `false` otherwise.
  *
  * Here, the `isSame` test reads only the elements that have the hash of the
  * target: two `isSame` expressions always have the same hash. The `isEqual`
@@ -27442,7 +29119,11 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * one case: for an exact number literal target, it reads only the inexact
  * number literals and the elements that are not literals. Two exact number
  * literals are compared exactly, without a tolerance, so they are equal
- * only when they are `isSame`, which the hash lookup has already tested.
+ * only when they are `isSame`, which the hash lookup has already tested. A
+ * number target is not compared with a string, a boolean constant or a
+ * list, and a list target is compared only with the lists of its length
+ * and with the elements whose domain is not known (`concreteDomain`), so a
+ * set of `n` lists of one length is still read element by element.
  */
 function indexedLiteralSetContains(
   expr: Expression,
@@ -27457,6 +29138,7 @@ function indexedLiteralSetContains(
       byHash: new Map(),
       numbers: [],
       inexactNumbers: [],
+      lists: new Map(),
       others: [],
       hasNonString: false,
     };
@@ -27467,7 +29149,17 @@ function indexedLiteralSetContains(
       if (isNumber(op)) {
         index.numbers.push(op);
         if (!op.isExact) index.inexactNumbers.push(op);
-      } else index.others.push(op);
+      } else if (isLiteralList(op)) {
+        const lists = index.lists.get(op.nops);
+        if (lists === undefined) index.lists.set(op.nops, [op]);
+        else lists.push(op);
+      } else if (
+        !isString(op) &&
+        !isCharacter(op) &&
+        !isSymbol(op, 'True') &&
+        !isSymbol(op, 'False')
+      )
+        index.others.push(op);
       if (!isString(op)) index.hasNonString = true;
     }
     LITERAL_SET_INDEX.set(expr, index);
@@ -27485,6 +29177,8 @@ function indexedLiteralSetContains(
       if (eq === true) return true;
       if (eq !== false) indeterminate = true;
     }
+    // A string, a boolean constant or a list is not a number: only the
+    // `others` can be equal to the target.
     for (const op of index.others) {
       if (!isClosedNumeric(op)) {
         indeterminate = true;
@@ -27497,10 +29191,31 @@ function indexedLiteralSetContains(
     return indeterminate ? undefined : false;
   }
 
-  // A string target is refuted by a string element that is not `isSame`,
-  // and undecided against any other element. Any other target is undecided
-  // against every element that is not `isSame`.
-  if (isString(target)) return index.hasNonString ? undefined : false;
+  if (isLiteralList(target)) {
+    // A number, a string or a boolean constant is not a list, and two lists
+    // of two lengths differ: only the lists of the length of the target and
+    // the `others` that are not closed numbers can be equal to the target.
+    let indeterminate = false;
+    for (const op of index.lists.get(target.nops) ?? []) {
+      const eq = literalValuesEqual(target, op);
+      if (eq === true) return true;
+      if (eq === undefined) indeterminate = true;
+    }
+    if (index.others.some((op) => !isClosedNumeric(op))) return undefined;
+    return indeterminate ? undefined : false;
+  }
+
+  // A string target is refuted by an element that is not `isSame`, when
+  // every element is a string.
+  if (isString(target) && !index.hasNonString) return false;
+  // Character/string equality can cross hash buckets.
+  if (
+    isCharacter(target) ||
+    isString(target) ||
+    isSymbol(target, 'True') ||
+    isSymbol(target, 'False')
+  )
+    return literalSetContains(expr.ops, target);
   return undefined;
 }
 
@@ -27596,9 +29311,11 @@ async function enumerateSetComprehensionAsync(
     // See the synchronous twin: an extracted value is a domain OPERAND.
     const value = await extracted.evaluateAsync(options);
     if (condition !== undefined) {
-      const verdict = await condition
-        .subs({ [variable]: value })
-        .evaluateAsync(options);
+      const verdict = await substituteElement(
+        condition,
+        variable,
+        value
+      ).evaluateAsync(options);
       // An absent verdict (`Missing`) reads as `False`, as on the
       // synchronous route (`filterValuesWithCondition()`).
       if (isSymbol(verdict, 'False') || isAbsentSymbol(verdict)) continue;
@@ -27606,7 +29323,7 @@ async function enumerateSetComprehensionAsync(
     }
     const x = isIdentity
       ? value
-      : await body.subs({ [variable]: value }).evaluateAsync(options);
+      : await substituteElement(body, variable, value).evaluateAsync(options);
     pushDistinct(elements, kept, x, isMergeable);
   }
   return elements;
@@ -27615,36 +29332,91 @@ async function enumerateSetComprehensionAsync(
 /**
  * Three-valued membership for a literal set: `true` when an element matches,
  * `false` only when every element is definitively different from `target`
- * (concrete values), `undefined` otherwise.
+ * (`literalValuesEqual`), `undefined` otherwise.
  */
 function literalSetContains(
   ops: ReadonlyArray<Expression>,
   target: Expression
 ): boolean | undefined {
   let indeterminate = false;
-  const targetClosed = isClosedNumeric(target);
   for (const op of ops) {
-    if (target.isSame(op)) {
-      if (isSameValue(target, op)) return true;
-      // Two trees of one text whose type values may name two types
-      // (`isSameValue()`): `==` decides them.
-      const eq = target.isEqual(op);
-      if (eq === true) return true;
-      if (eq !== false) indeterminate = true;
-      continue;
-    }
-    if (targetClosed && isClosedNumeric(op)) {
-      // Concrete numbers decide definitively: `ExponentialE` is not `3`
-      const eq = target.isEqual(op);
-      if (eq === true) return true;
-      if (eq !== false) indeterminate = true;
-    } else if (isString(target) && isString(op)) {
-      // Two distinct string literals (isSame was false): refuted
-    } else {
-      indeterminate = true;
-    }
+    const eq = literalValuesEqual(target, op);
+    if (eq === true) return true;
+    if (eq === undefined) indeterminate = true;
   }
   return indeterminate ? undefined : false;
+}
+
+/** True when `expr` is a call of the library `List` (`isLibraryOperator`),
+ * not of a user function named `List`. */
+function isLiteralList(
+  expr: Expression
+): expr is Expression & FunctionInterface {
+  return isFunction(expr, 'List') && isLibraryOperator(expr, 'List');
+}
+
+/**
+ * The domain of a concrete value, which `literalValuesEqual` decides by
+ * structure: a numeric expression with no unknowns (`isClosedNumeric`), a
+ * string or a character, one of the boolean constants, or a literal `List`.
+ * A `List` is a list whatever its elements are, so it is a concrete list
+ * even when an element has an unknown. `undefined` for any other expression
+ * (a symbol with no value, a tuple, a lazy list such as `Range`): its value
+ * is not read.
+ */
+function concreteDomain(
+  expr: Expression
+): 'number' | 'string' | 'boolean' | 'list' | undefined {
+  if (isString(expr) || isCharacter(expr)) return 'string';
+  if (isSymbol(expr, 'True') || isSymbol(expr, 'False')) return 'boolean';
+  if (isLiteralList(expr)) return 'list';
+  if (isClosedNumeric(expr)) return 'number';
+  return undefined;
+}
+
+/**
+ * The equality that a literal set uses for its membership: `true` when `a`
+ * and `b` are the same value (`isSameValue()`), or two concrete values that
+ * are equal (two numbers that `isEqual` says are equal, two strings of the
+ * same text, two lists of the same length whose elements are equal in
+ * order); `false` when they are concrete values of two domains
+ * (`concreteDomain`: `"b"` is not `1`, `[3, 4]` is not `3`) or two
+ * concrete values of one domain that differ (two lists of two lengths, or
+ * with a pair of elements that differ); `undefined` otherwise (`x` and `1`).
+ */
+function literalValuesEqual(a: Expression, b: Expression): boolean | undefined {
+  if (a.isSame(b)) {
+    if (isSameValue(a, b)) return true;
+    // Two trees of one text whose type values may name two types
+    // (`isSameValue()`): `==` decides them.
+    return a.isEqual(b);
+  }
+  const domain = concreteDomain(a);
+  if (domain === undefined) return undefined;
+  const other = concreteDomain(b);
+  if (other === undefined) return undefined;
+  if (domain !== other) return false;
+  if (domain === 'number') {
+    // Concrete numbers decide definitively: `ExponentialE` is not `3`
+    return a.isEqual(b);
+  }
+  if (domain === 'string')
+    return (
+      (isString(a) || isCharacter(a)) &&
+      (isString(b) || isCharacter(b)) &&
+      a.string === b.string
+    );
+  // The two distinct boolean constants: `isSame` has tested the same one.
+  if (domain === 'boolean') return false;
+  if (!isLiteralList(a) || !isLiteralList(b)) return undefined;
+  if (a.nops !== b.nops) return false;
+  let result: boolean | undefined = true;
+  for (let i = 0; i < a.nops; i++) {
+    const eq = literalValuesEqual(a.ops[i], b.ops[i]);
+    if (eq === false) return false;
+    if (eq === undefined) result = undefined;
+  }
+  return result;
 }
 
 /** The endpoints of an `Interval` expression as written, without their
@@ -27815,6 +29587,74 @@ function dedupSource(
 }
 
 /**
+ * The source `xs` of a `Dedup`, listed when it is a lazy collection with an
+ * effect (`hasListingEffect()`: its function assigns a variable outside
+ * itself, prints or draws a random number).
+ *
+ * The handler of `Dedup` walks its source to find a failed cell, and the
+ * view that it gives walks the source again at each read. Listed, the
+ * source runs its effects once for each element. `listedElement()` does not
+ * list a source with an effect whose length has no bound before the walk. A
+ * `FlatMap` is one: it is listed here when its own source is known to have at
+ * most `ce.maxCollectionSize` elements. That walk has no limit on its length,
+ * because a walk that stopped early would have run effects that the next walk
+ * runs again. Any other source that is not listed (no known end, no bound, as
+ * a `Map` over `Permutations`, too many elements) is returned as it is, and
+ * `dedupFailedCellWalk()` does not walk it.
+ *
+ * A symbol is read through its value: the host can assign a lazy collection
+ * with an effect to it (`ce.assign()` does not list it).
+ */
+function listedDedupSource(
+  xs: Expression,
+  numericApproximation: boolean
+): Expression {
+  if (!hasLazyEffect(xs)) return xs;
+  const ce = xs.engine;
+  const budget = { used: 0, max: ce.maxCollectionSize };
+  const view = symbolValue(xs);
+  let listed = listedElement(ce, view, budget, true, true);
+  if (
+    listed === view &&
+    isFunction(view, 'FlatMap') &&
+    view.isIndexedCollection &&
+    !holdsAsyncOnlyOperator(view) &&
+    (listingCountUpperBound(view.op1) ?? Infinity) <= ce.maxCollectionSize &&
+    isWalkableFiniteCollection(view)
+  ) {
+    const walk = new MeasuredWalk(() => view.each());
+    let elements: Expression[];
+    try {
+      elements = [...walk];
+    } catch (e) {
+      // A long run of elements that a `Filter` rejects decides nothing.
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      )
+        return xs;
+      throw e;
+    }
+    if (walk.complete)
+      listed = ce._fn(
+        'List',
+        listedLiteralElements(ce, elements, numericApproximation) ?? elements
+      );
+  }
+  if (listed === view) return xs;
+  return numericApproximation
+    ? listed.evaluate({ numericApproximation })
+    : listed;
+}
+
+/** Whether `xs`, or the value of the symbol `xs`, is a lazy collection that
+ * has an effect at each walk. */
+function hasLazyEffect(xs: Expression): boolean {
+  const view = symbolValue(xs);
+  return view.isLazyCollection === true && hasListingEffect(view);
+}
+
+/**
  * A walk that gives the error of a failed cell of the finite source `xs`
  * of a `Dedup` when deciding a duplicate needs its value, or `undefined`.
  *
@@ -27834,14 +29674,19 @@ function dedupSource(
  * a failed cell (`mayHoldFailedElement()`): a valid list literal or a
  * `Range` is not walked. An infinite source, or a walk past
  * `maxCollectionSize` elements or the iteration limit, decides nothing:
- * its view stays as it is. Driven by `runWalk()` or `runWalkAsync()`.
+ * its view stays as it is. A lazy source with an effect, which
+ * `listedDedupSource()` could not list, is not walked, because the walk
+ * would run the effects one more time: a failed cell stays an element of the
+ * view. Driven by `runWalk()` or `runWalkAsync()`.
  */
 function dedupFailedCellWalk(
   xs: Expression
 ): Generator<undefined, Expression | undefined> | undefined {
-  if (!mayHoldFailedElement(xs) || xs.isFiniteCollection !== true)
+  // The effect is tested first: the finiteness of a view can be found by a
+  // walk that calls its functions (a dependent comprehension).
+  if (!mayHoldFailedElement(xs) || hasLazyEffect(xs)) return undefined;
+  if (xs.isFiniteCollection !== true || !isEnumerableSource(xs))
     return undefined;
-  if (!isEnumerableSource(xs)) return undefined;
   const cap = xs.engine.maxCollectionSize;
   return (function* (): Generator<undefined, Expression | undefined> {
     let n = 0;
@@ -27906,7 +29751,7 @@ function uniqueUnderTest(
     for (const y of kept) {
       if (++steps > limit) return undefined;
       const applied = f([y, x]);
-      if (applied === undefined) throw invalidPredicateError(test);
+      if (applied === undefined) throw invalidPredicateError('Unique', test);
       const verdict = selectionVerdict(applied);
       if (verdict === 'True') {
         duplicate = true;
@@ -28718,8 +30563,9 @@ function mergeAdjacentListLiterals(
  * The `List` literal a `Join` of `List` literals stands for, or `undefined`
  * when the fold does not apply: some operand is not a `List` literal (a
  * symbol, a lazy view, a tuple, a set, a string), or the folded list would
- * exceed the engine's collection size cap (`ce.maxCollectionSize`), in which
- * case the lazy `Join` view is kept — a view costs nothing per element.
+ * exceed the cap of `joinedListCap()` (the engine's collection size cap,
+ * `ce.maxCollectionSize`, plus the longest `List` operand), in which case
+ * the lazy `Join` view is kept — a view costs nothing per element.
  *
  * The elements are the operands' elements, shared, in order. Only the
  * `List` head is inspected: a `List` literal is list-kind whatever its
@@ -28759,16 +30605,67 @@ function foldLiteralListJoin(
   // One `List` operand: the join IS that list, and nothing is copied, so the
   // size cap (which bounds the COPY) does not apply.
   if (ops.length === 1 && isFunction(ops[0], 'List')) return ops[0];
-  if (total > ce.maxCollectionSize) return undefined;
+  if (total > joinedListCap(ce, ops)) return undefined;
   const elements: Expression[] = [];
-  for (const op of ops) if (isLiteral(op)) elements.push(...op.ops);
+  // One element at a time: the cap admits a long operand, and a spread into
+  // `push()` passes each element as an argument, past the limit of the host.
+  for (const op of ops)
+    if (isLiteral(op)) for (const x of op.ops) elements.push(x);
   return ce._fn('List', elements);
+}
+
+/**
+ * The most elements that a join of the operands `ops` makes into a list:
+ * `ce.maxCollectionSize`, plus the elements of the longest operand that is a
+ * canonical `List` of the library. The elements of that operand are already
+ * in memory, so the list costs one copy of them and at most
+ * `ce.maxCollectionSize` other elements.
+ *
+ * Thus a loop that adds to a list (`out = [...out, v]`, `append(out, v)`)
+ * makes a list at each turn, also past the cap. With a cap on all the
+ * elements, the value of a turn past the cap was a lazy view whose first
+ * operand was the view of the turn before, and each turn read the whole
+ * chain (CE-3633). Only one operand is exempt: `xs = [...xs, ...xs]`
+ * doubles the length at each turn, and stays a view past the cap.
+ */
+function joinedListCap(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): number {
+  return ce.maxCollectionSize + exemptListOperand(ops).length;
+}
+
+/**
+ * The operand that `joinedListCap()` does not count: its index in `ops` and
+ * its number of elements. It is the first of the longest canonical `List`
+ * operands of the library; with none, the index is -1 and the length 0. An
+ * index, not the operand: in `[...xs, ...xs]` the two operands are one
+ * expression, and only one of them is exempt.
+ */
+function exemptListOperand(ops: ReadonlyArray<Expression>): {
+  index: number;
+  length: number;
+} {
+  let index = -1;
+  let length = 0;
+  ops.forEach((op, i) => {
+    if (
+      isFunction(op, 'List') &&
+      op.isCanonical &&
+      hasLibraryListElements(op) &&
+      (index < 0 || op.nops > length)
+    ) {
+      index = i;
+      length = op.nops;
+    }
+  });
+  return { index, length };
 }
 
 /**
  * The `List` literal an `Append` to a `List` literal stands for, or
  * `undefined` when the source is not a `List` literal or the result would
- * exceed the engine's collection size cap. See `foldLiteralListJoin`.
+ * exceed the cap of `joinedListCap()`. See `foldLiteralListJoin`.
  * Every appended value is one element, so the values are placed after the
  * source's elements as they are.
  */
@@ -28779,7 +30676,9 @@ function foldLiteralListAppend(
   const source = ops[0];
   if (ops.length < 2 || !isFunction(source, 'List') || !source.isCanonical)
     return undefined;
-  if (source.nops + ops.length - 1 > ce.maxCollectionSize) return undefined;
+  // Only the source is exempt from the cap: an appended list is one element.
+  if (source.nops + ops.length - 1 > joinedListCap(ce, [source]))
+    return undefined;
   return ce._fn('List', [...source.ops, ...ops.slice(1)]);
 }
 
@@ -28822,11 +30721,15 @@ function foldLiteralListAppend(
  *   does not answer a boolean): the failure is reported when the view is
  *   read, as before;
  *
- * and when the list would hold more than `ce.maxCollectionSize` elements,
- * the same bound as the fold of literal operands in `canonicalJoin`. This
- * bound is one budget for the whole snapshot: it counts the elements of the
- * list and the elements of each listed lazy element, at every depth. A list
- * of 10,000 ranges of 10,000 elements would otherwise hold 10^8 elements.
+ * and when the list would hold more elements than `joinedListCap()` allows
+ * (`ce.maxCollectionSize`, plus the longest `List` operand), the same bound
+ * as the fold of literal operands in `canonicalJoin`. This bound is one
+ * budget for the whole snapshot: it counts the elements of the list and the
+ * elements of each listed lazy element, at every depth. A list of 10,000
+ * ranges of 10,000 elements would otherwise hold 10^8 elements. The
+ * operand that `joinedListCap()` does not count is not charged to the
+ * budget (`exemptListOperand()`), so the budget is `ce.maxCollectionSize`
+ * for the other elements, and a walk that fails also stops there.
  *
  * The count of an operand is read before the walk only when it is cheap
  * (`hasConstantTimeCount`). The sum of these counts (an atomic or a scalar
@@ -28847,12 +30750,23 @@ function foldLiteralListAppend(
  *
  * Under a numeric approximation each element that an operand enumerates is
  * approximated too, as `List` approximates each of its elements.
+ *
+ * A join of lists of machine numbers is a list with a numeric store
+ * (`machineNumberJoin`).
  */
-function snapshotListJoin(
+export function snapshotListJoin(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   numericApproximation: boolean
 ): Expression | undefined {
+  if (!numericApproximation) {
+    const numbers = machineNumberJoin(ce, ops);
+    if (numbers !== undefined) return numbers;
+  }
+  // The operand that `joinedListCap()` does not count is not charged to the
+  // budget: its elements are copied, and the budget bounds the elements
+  // that the walk lists, also those of a walk that fails.
+  const exempt = exemptListOperand(ops).index;
   const budget: SnapshotBudget = { used: 0, max: ce.maxCollectionSize };
   const elements: Expression[] = [];
   let reserved: number | undefined;
@@ -28868,8 +30782,10 @@ function snapshotListJoin(
     let upperCount: number | undefined = 0;
     let impure = false;
     const bounds = new Map<Expression, number | undefined>();
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
       if (!op.isValid || mayBeAbsentCollectionOperand(op)) return undefined;
+      // A canonical `List` passes the checks below and runs no callback.
+      if (i === exempt) continue;
       if (isAtomicJoinOperand(op) || isProvablyScalarJoinOperand(op)) {
         knownCount += 1;
         if (upperCount !== undefined) upperCount += 1;
@@ -28910,9 +30826,10 @@ function snapshotListJoin(
       reserved = upperCount;
       budget.used += reserved;
     }
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
+      const charged = reserved === undefined && i !== exempt;
       if (isAtomicJoinOperand(op) || isProvablyScalarJoinOperand(op)) {
-        if (reserved === undefined) {
+        if (charged) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
         }
@@ -28925,8 +30842,19 @@ function snapshotListJoin(
       // within its budget (`listedLiteralElements`). Here it is kept as it
       // is. Only the elements that a spread operand enumerates are listed.
       const isListLiteral = isFunction(op, 'List') && op.isCanonical;
-      for (const x of op.each()) {
-        if (reserved === undefined) {
+      // The elements of a `List` literal are its operands: they are read
+      // from the array, not through its iterator, which costs more than the
+      // copy (CE-3494). A store is read through the iterator, which boxes
+      // each number without keeping it. A `List` of the host, with an
+      // iterator of its own, is read through that iterator.
+      const source =
+        isListLiteral &&
+        op._numericStore === undefined &&
+        hasLibraryListElements(op)
+          ? op.ops
+          : op.each();
+      for (const x of source) {
+        if (charged) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
         }
@@ -28952,7 +30880,103 @@ function snapshotListJoin(
     if (isDebugHookFailure(e)) throw e;
     return undefined;
   }
-  return ce._fn('List', elements);
+  const list = ce._fn('List', elements);
+  // The elements of a canonical `List` operand were copied as they are
+  // (above), so the walk of the first operand is the walk of the first
+  // elements of the result (`joinedListLiteralType()`).
+  const first = ops[0];
+  const copiedFirst =
+    !numericApproximation &&
+    first !== undefined &&
+    isFunction(first, 'List') &&
+    first.isCanonical
+      ? first
+      : undefined;
+  noteJoinedList(ce, list, copiedFirst);
+  // The same holds for the answers of `isValid` and `_isValueData()`, when
+  // the operands of the first operand are the elements that were copied.
+  if (
+    copiedFirst !== undefined &&
+    copiedFirst._numericStore === undefined &&
+    hasLibraryListElements(copiedFirst) &&
+    isFunction(list)
+  )
+    list._continueAnswersOf(copiedFirst);
+  return list;
+}
+
+/**
+ * Whether the elements of the `List` node `op` are its operands: its
+ * definition runs the code of the standard library (`_standardLibrary`),
+ * also for its collection handlers. A host can declare its own `List`, or
+ * extend the library's with an iterator of its own.
+ */
+function hasLibraryListElements(op: Expression): boolean {
+  return op.operatorDefinition?._standardLibrary === true;
+}
+
+/**
+ * The list a `ListJoin` gives when each operand is a `List` literal of
+ * machine numbers (`machineNumberOf`) or a machine number: a list with a
+ * numeric store (`ce._list()`), which holds the same elements. Else
+ * `undefined`, and `snapshotListJoin` takes its general route.
+ *
+ * A loop that appends with `out = [...out, v]` joins the list of the
+ * previous turn with one element at each turn. An ordinary `List` has its
+ * elements boxed, and each new one was read element by element again, by the
+ * copy and by every check of the store that follows (its type, its
+ * admission, the snapshot of the variables of the run): 2 s for 2,000 turns.
+ * A store answers these from its numbers (CE-3494).
+ *
+ * Not taken when an element is an exact number that a double does not hold
+ * with its exactness (`1/2`, `2^70`: `isExactNonInteger`), or when an
+ * exact integer and a float with an integer value are both elements: one
+ * `floats` flag cannot record both (`integerExactnessClass`).
+ */
+function machineNumberJoin(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  const parts: (readonly number[])[] = [];
+  let exactInteger = false;
+  let floatInteger = false;
+  let total = 0;
+  const cap = joinedListCap(ce, ops);
+  for (const op of ops) {
+    let values: readonly number[];
+    let floats: boolean;
+    if (isFunction(op, 'List') && op.isCanonical) {
+      // A `List` of the host can have elements other than its operands.
+      if (!hasLibraryListElements(op)) return undefined;
+      // `_machineFloats` is `undefined` when an element is not a machine
+      // number, is an exact non-integer, or when the two kinds of integer
+      // are mixed.
+      const array = op.array;
+      const kind = op._machineFloats;
+      if (array === undefined || kind === undefined) return undefined;
+      values = array;
+      floats = kind;
+    } else {
+      const x = machineNumberOf(op);
+      if (x === undefined || isExactNonInteger(op, x)) return undefined;
+      values = [x === 0 ? 0 : x];
+      floats = isNumber(op) && !op.isExact;
+    }
+    for (const v of values)
+      if (Number.isSafeInteger(v)) {
+        if (floats) floatInteger = true;
+        else exactInteger = true;
+      }
+    if (exactInteger && floatInteger) return undefined;
+    total += values.length;
+    if (total > cap) return undefined;
+    parts.push(values);
+  }
+  if (total === 0) return undefined;
+  const store = new Array<number>(total);
+  let i = 0;
+  for (const values of parts) for (const v of values) store[i++] = v;
+  return ce._list(store, floatInteger);
 }
 
 /**
@@ -29964,7 +31988,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
   // 1024 for a walk that rejects nothing.
   let sinceEmit = 0;
-  const limit = expr.engine.iterationLimit;
+  const limit = expr.engine._walkIterationLimit(expr);
   const reject = () => {
     if (++sinceEmit > limit)
       throw new CancellationError({
@@ -30003,7 +32027,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
         }
         let pred = f([value], route);
         if (isThenable(pred)) pred = (yield pred) as Expression | undefined;
-        if (!pred) throw invalidPredicateError(expr.op2);
+        if (!pred) throw invalidPredicateError('Filter', expr.op2);
         // A `Missing` answer is "not selected" (`selectionVerdict`).
         const verdict = selectionVerdict(pred);
         if (verdict === 'True') {
@@ -30027,14 +32051,15 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
           // An undecided verdict (`0 < z` for a `z` with no value, see
           // `isUndecidedVerdict`) neither selects nor rejects the
           // element. The walk misses it, and records that it missed an
-          // element (`noteIncompleteWalk()`), so that every reader of
+          // element (`noteUndecidedElement()`), so that every reader of
           // the walk (the evaluation of the `Filter`, its count, its
-          // first element) stays unevaluated. The pull counts toward
-          // the cap, as a rejection does.
+          // first element) stays unevaluated, other than a listing
+          // (`listedElement()`), which leaves the element out. The pull
+          // counts toward the cap, as a rejection does.
           if (!isUndecidedVerdict(pred))
             throw predicateResultError('Filter', expr.op2);
           reportUndecidedVerdict('Filter', value, pred);
-          noteIncompleteWalk();
+          noteUndecidedElement();
         }
         // REJECTED — the only pull that counts toward the cap.
         reject();
@@ -30077,7 +32102,7 @@ function* filterContainsSteps(
   const applied = yield* applyCallback(f, [target], route);
   // Mirror the iterator's verdicts on the predicate result, so a query
   // and a walk of the same `Filter` never disagree.
-  if (applied === undefined) throw invalidPredicateError(expr.op2);
+  if (applied === undefined) throw invalidPredicateError('Filter', expr.op2);
   // A `Missing` answer is "not selected" (`selectionVerdict`).
   const verdict = selectionVerdict(applied);
   if (verdict === 'True') return true;
@@ -30668,30 +32693,33 @@ function* sortedIndicesWalk(
   // Two constants whose order is not decided at a higher precision either
   // are a tie when they agree within the engine tolerance
   // (`tieWithinTolerance`, the last step of `exactOrder`); the sort is
-  // stable, so a tie keeps the order of the input.
+  // stable, so a tie keeps the order of the input. Two tuples are ordered by
+  // their components (`tupleOrder`). An element that has no order (a list,
+  // a boolean, a complex number: `unorderedValue`) gives an error, because
+  // no value of a symbol can order it.
   let undeterminedDefault = false;
+  // The first element that has no order (see `elementOrder`).
+  let unordered: Expression | undefined = undefined;
   const defaultCmp = (a: Expression, b: Expression) => {
-    // NaN sorts last (see `nanLastOrder`).
-    const nan = nanLastOrder(a, b);
-    if (nan !== undefined) return nan;
-    const exact = exactOrder(a, b, { tieWithinTolerance: true });
-    if (exact !== undefined) return exact;
-    // A tie is exact too: only two identical elements tie. `isEqual` alone
-    // would tie two different constants that agree within the engine
-    // tolerance. (`nanLastOrder` has already ordered a NaN beside a real
-    // number or another NaN; a NaN beside a symbol stays undetermined.)
-    if (a.isSame(b) && a.isEqual(b) === true) return 0;
-    undeterminedDefault = true;
+    const order = elementOrder(a, b);
+    if (typeof order === 'number') return order;
+    if (order === undefined) undeterminedDefault = true;
+    else unordered ??= order.unordered;
     return 0;
   };
 
+  if (fn && isOrderingType(fn.type.type))
+    return yield* orderedIndices(expr, indices, fn, route);
+
   const f = fn ? applicable(fn) : undefined;
 
-  // A unary function is used as a sort KEY: sort ascending by `f(x)` using
-  // `compareKeys`, which has the same exact ordering as `defaultCmp`.
+  // A unary function is used as a sort KEY: sort ascending by `f(x)` with
+  // the order of `defaultCmp` (`elementOrder`).
   // Compute each key once (decorate-sort-undecorate). A key that cannot be
   // computed or an undetermined key comparison makes the whole sort
-  // undetermined (inert), matching `MaxBy`/`MinBy`/`ArgMax`/`ArgMin`. A binary function
+  // undetermined (inert), matching `MaxBy`/`MinBy`/`ArgMax`/`ArgMin`; a key
+  // that has no order gives an error, where those stay unevaluated (see
+  // `compareKeys`). A binary function
   // is used as a comparator (historical behavior); a statically-unknown
   // arity (bare `function`) is also treated as a comparator, so nothing
   // existing changes meaning.
@@ -30721,23 +32749,23 @@ function* sortedIndicesWalk(
       const aAbsent = absent.has(i);
       const bAbsent = absent.has(j);
       if (aAbsent || bAbsent) return aAbsent && bAbsent ? 0 : aAbsent ? 1 : -1;
-      // A NaN key sorts last (see `nanLastOrder`). This is done here and not
-      // in `compareKeys`, which `MaxBy`/`MinBy`/`ArgMax`/`ArgMin` share: an
-      // extremum over a NaN key stays undetermined.
-      const a = keys.get(i)!;
-      const b = keys.get(j)!;
-      const c = nanLastOrder(a, b) ?? compareKeys(a, b);
-      if (c === undefined) {
-        undetermined = true;
-        return 0;
-      }
-      return c;
+      // A NaN key sorts last (see `nanLastOrder`). `elementOrder` does this,
+      // and `compareKeys`, which `MaxBy`/`MinBy`/`ArgMax`/`ArgMin` share,
+      // does not: an extremum over a NaN key stays undetermined.
+      const c = elementOrder(keys.get(i)!, keys.get(j)!);
+      if (typeof c === 'number') return c;
+      if (c === undefined) undetermined = true;
+      else unordered ??= c.unordered;
+      return 0;
     });
+    if (unordered !== undefined) return unorderedValueError(unordered);
     return undetermined ? undefined : indices;
   }
 
   // The first error that the comparator gives (see `errorValue()`).
   let comparatorError: Expression | undefined = undefined;
+  // Whether a comparison has a result that does not order the pair yet.
+  let undeterminedComparator = false;
   const cmpFn = f
     ? function* (a: Expression, b: Expression) {
         // NaN sorts last whatever the comparator: a comparator that computes
@@ -30762,7 +32790,19 @@ function* sortedIndicesWalk(
         // `Array.prototype.sort`: read as "greater" it would say each of
         // the two elements goes after the other.
         if (r?.isNaN === true) return 0;
-        return r?.isNegative ? -1 : r?.isSame(0) ? 0 : 1;
+        if (r?.isNegative === true) return -1;
+        if (r?.isPositive === true) return 1;
+        if (r?.isSame(0) === true) return 0;
+        // Any other result does not order the pair. Read as "greater", it
+        // gave the order of the input with no diagnostic. A result that a
+        // value of a symbol can decide (`a − b` with a symbolic element)
+        // makes the sort undetermined; a result that no value can decide
+        // (`(1, 2) < (1, 3)`, a string) is an error.
+        const err =
+          r === undefined ? undefined : comparatorResultError(a.engine, r);
+        if (err !== undefined) comparatorError ??= err;
+        else undeterminedComparator = true;
+        return 0;
       }
     : undefined;
 
@@ -30794,7 +32834,141 @@ function* sortedIndicesWalk(
   }
 
   if (comparatorError !== undefined) return comparatorError;
+  if (unordered !== undefined) return unorderedValueError(unordered);
+  if (undeterminedComparator) return undefined;
   return f === undefined && undeterminedDefault ? undefined : indices;
+}
+
+function orderingPartError(
+  fn: Expression,
+  count: number
+): Expression | undefined {
+  if (isFunction(fn, 'Error')) return fn;
+  if (isOrderingType(fn.type.type)) return undefined;
+  if (provablyDisjoint(fn.type.type, 'function') && !fn.type.isUnknown)
+    return fn.engine.typeError('function', fn.type, fn);
+  const arity = callbackArityError(
+    fn,
+    'By',
+    count === 1 ? SORT_SUPPLY : SORT_SUPPLY[0]
+  );
+  if (arity) return arity;
+  if (requiredArity(fn.type.type) === 2) {
+    const result = functionResult(fn.type.type);
+    if (result && provablyDisjoint(result, COMPARATOR_RESULT_TYPE))
+      return fn.engine.typeError(COMPARATOR_RESULT_TYPE, result, fn);
+  }
+  return undefined;
+}
+
+/** Brackets and pipe stages use the library sort even under a local sort binding. */
+export function sortBy(
+  ce: ComputeEngine,
+  xs: Expression,
+  order: Expression
+): Expression {
+  if (xs.type.matches('tuple') || xs.type.matches('set'))
+    return ce.typeError('indexed_collection', xs.type, xs);
+  return libraryFunction(ce, 'Sort', [xs, order]);
+}
+
+/** Flatten only for execution. Retain the written groups in the value. */
+function* orderedIndices(
+  xs: Expression,
+  indices: number[],
+  order: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, number[] | Expression | undefined, unknown> {
+  const parts: {
+    fn: NonNullable<ReturnType<typeof applicable>>;
+    reverse: boolean;
+    keys?: Expression[];
+  }[] = [];
+  let failure: Expression | undefined;
+  function add(node: Expression, reverse: boolean): boolean {
+    if (isFunction(node, 'Reverse')) return add(node.op1, !reverse);
+    if (isFunction(node, 'By'))
+      return node.nops > 0 && node.ops.every((op) => add(op, reverse));
+    if (!node.type.matches('function')) return false;
+    const fn = applicable(node);
+    if (!fn) return false;
+    const key = requiredArity(node.type.type) === 1;
+    if (!key) failure ??= comparatorParameterError(xs.engine, 'Sort', xs, node);
+    parts.push({ fn, reverse, keys: key ? [] : undefined });
+    return true;
+  }
+  if (!add(order, false)) return undefined;
+  if (failure) return failure;
+  for (const i of indices) {
+    const x = xs.at(i)!;
+    if (isAbsentSymbol(x)) continue;
+    for (const { keys, fn } of parts) {
+      if (!keys) continue;
+      const key = yield* applyCallback(fn, [x], route);
+      if (key === undefined) return undefined;
+      const error = errorValue(key);
+      if (error) return error;
+      keys[i] = key;
+    }
+  }
+  let undecided = false;
+  const sorted = yield* mergeSortWalk(indices, function* (i, j) {
+    if (failure || undecided) return 0;
+    const x = xs.at(i)!;
+    const y = xs.at(j)!;
+    if (isAbsentSymbol(x) || isAbsentSymbol(y))
+      return Number(isAbsentSymbol(x)) - Number(isAbsentSymbol(y));
+    for (const part of parts) {
+      const left = part.keys?.[i] ?? x;
+      const right = part.keys?.[j] ?? y;
+      // Reverse only present values, never the absence order. A NaN
+      // compares after even a text key, regardless of the direction.
+      const absent =
+        left.isNaN || right.isNaN
+          ? Number(left.isNaN === true) - Number(right.isNaN === true)
+          : nanLastOrder(left, right);
+      if (absent !== undefined) {
+        if (absent) return absent;
+        continue;
+      }
+      const a = part.reverse ? right : left;
+      const b = part.reverse ? left : right;
+      if (part.keys) {
+        const cmp = elementOrder(a, b);
+        if (cmp === undefined) {
+          undecided = true;
+          return 0;
+        }
+        if (typeof cmp !== 'number') {
+          failure = unorderedValueError(cmp.unordered);
+          return 0;
+        }
+        if (cmp) return cmp;
+        continue;
+      }
+      const r = yield* applyCallback(part.fn, [a, b], route);
+      failure = errorValue(r);
+      if (failure) return 0;
+      if (sym(r) === 'True') return -1;
+      if (sym(r) === 'False') {
+        if (part === parts[parts.length - 1]) return 1;
+        // False may mean either a tie or greater. Only a subsequent
+        // component needs to distinguish them.
+        const back = yield* applyCallback(part.fn, [b, a], route);
+        if (sym(back) === 'True') return 1;
+        if (sym(back) === 'False') continue;
+        failure =
+          errorValue(back) ?? (back && comparatorResultError(xs.engine, back));
+      } else if (r?.isNaN || r?.isSame(0)) continue;
+      else if (r?.isNegative) return -1;
+      else if (r?.isPositive) return 1;
+      else failure = r && comparatorResultError(xs.engine, r);
+      undecided = !failure;
+      return 0;
+    }
+    return i - j;
+  });
+  return failure ?? (undecided ? undefined : sorted);
 }
 
 /**
@@ -30860,22 +33034,162 @@ function nanLastOrder(a: Expression, b: Expression): -1 | 0 | 1 | undefined {
   return undefined;
 }
 
-/** Compare two (already evaluated) key values with the default element
- * ordering. Returns -1, 0, 1, or `undefined` when the order is undetermined
- * (symbolic keys). */
-function compareKeys(a: Expression, b: Expression): -1 | 0 | 1 | undefined {
+/**
+ * The default order of two (already evaluated) values: `-1`, `0` or `1`;
+ * `{ unordered }` when the pair has no order and no value of a symbol can
+ * give it one, with `unordered` the value that has no order
+ * (`unorderedValue`); or `undefined` when the order is undetermined
+ * (symbolic values, or a pair of values of different kinds, such as a number
+ * and a string).
+ */
+type ElementOrder = -1 | 0 | 1 | { unordered: Expression } | undefined;
+
+/**
+ * The default order of `Sort` and `Ordering`, for two elements or two keys
+ * (see `keyOrder`). NaN and an absent element sort last (`nanLastOrder`),
+ * also as a component of a tuple.
+ */
+function elementOrder(a: Expression, b: Expression): ElementOrder {
+  return nanLastOrder(a, b) ?? keyOrder(a, b, elementOrder);
+}
+
+/**
+ * The order of two values, with no rule for NaN (see `compareKeys`).
+ * Two tuples are ordered by their components, each pair with `component`
+ * (`tupleOrder`).
+ */
+function keyOrder(
+  a: Expression,
+  b: Expression,
+  component: (a: Expression, b: Expression) => ElementOrder = keyOrder
+): ElementOrder {
+  if (isFunction(a, 'Tuple') && isFunction(b, 'Tuple'))
+    return tupleOrder(a, b, component);
   // Two different numbers are ordered exactly, with no tolerance: see
   // `exactOrder`. Two constants whose order is not decided at a higher
-  // precision either are a tie within the engine tolerance, as in
-  // `defaultCmp`.
+  // precision either are a tie within the engine tolerance.
   const exact = exactOrder(a, b, { tieWithinTolerance: true });
   if (exact !== undefined) return exact;
-  // Only two identical keys tie. A pair that is neither ordered nor
-  // identical is undetermined, even when the two keys agree within the
+  // Only two identical values tie. A pair that is neither ordered nor
+  // identical is undetermined, even when the two values agree within the
   // engine tolerance. `isEqual` is asked of an identical pair only to keep
-  // `NaN ≠ NaN` (see `defaultCmp` in `sortedIndices`).
+  // `NaN ≠ NaN`.
   if (a.isSame(b) && a.isEqual(b) === true) return 0;
+  if (unorderedValue(a)) return { unordered: a };
+  if (unorderedValue(b)) return { unordered: b };
   return undefined;
+}
+
+/**
+ * The lexicographic order of two tuples, as in Python and Julia: the order
+ * of the first pair of components that are not a tie, or, when one tuple is
+ * the start of the other, the shorter one first. A pair of components that
+ * is undetermined or has no order decides the pair of tuples, because the
+ * components after it are read only after a tie.
+ */
+function tupleOrder(
+  a: Expression & FunctionInterface,
+  b: Expression & FunctionInterface,
+  component: (a: Expression, b: Expression) => ElementOrder
+): ElementOrder {
+  const n = Math.min(a.nops, b.nops);
+  for (let k = 0; k < n; k++) {
+    const c = component(a.ops[k], b.ops[k]);
+    if (c !== 0) return c;
+  }
+  return a.nops === b.nops ? 0 : a.nops < b.nops ? -1 : 1;
+}
+
+/**
+ * True when `x` is a value that the default order of `Sort` never orders,
+ * whatever the other value: a boolean, or a collection other than a string
+ * or a tuple (a list, a set, a record, a dictionary). A value with an
+ * unknown is not judged, because the type of the unknown can be a guess. A
+ * complex number is not included: it leaves the sort unevaluated, as it
+ * leaves `Max` and `ArgMax` unevaluated.
+ */
+function unorderedValue(x: Expression): boolean {
+  if (x.unknowns.length > 0) return false;
+  const s = sym(x);
+  if (s === 'True' || s === 'False') return true;
+  if (isString(x) || isFunction(x, 'Tuple')) return false;
+  return x.isCollection === true;
+}
+
+/** The `incompatible-type` error of the value `x`, which has no order
+ * (`unorderedValue`). */
+function unorderedValueError(x: Expression): Expression {
+  return x.engine.typeError(ORDERED_VALUE_TYPE, x.type, x);
+}
+
+/** The values that the default order of `Sort` orders, for its message. */
+const ORDERED_VALUE_TYPE: Type = {
+  kind: 'union',
+  types: ['real', 'string', 'tuple'],
+};
+
+/** The operands that `<` orders, for the message of a comparator. */
+const COMPARED_VALUE_TYPE: Type = { kind: 'union', types: ['real', 'string'] };
+
+/** The results of a comparator, for its message. */
+const COMPARATOR_RESULT_TYPE: Type = {
+  kind: 'union',
+  types: ['boolean', 'number'],
+};
+
+/**
+ * The error of a comparator result `r` that is neither a boolean nor a
+ * number with a sign, when no value of a symbol can make it one: a value of
+ * another type (a string, a list of booleans), or a comparison whose operand
+ * has no order (`(1, 2) < (1, 3)`: `<` does not order tuples). `undefined`
+ * when a value can still decide `r` (it holds an unknown, or an operator
+ * with only an `evaluateAsync` handler), or when the reason is not found.
+ */
+function comparatorResultError(
+  ce: ComputeEngine,
+  r: Expression
+): Expression | undefined {
+  if (r.unknowns.length > 0 || hasAsyncOnlyApplication(r)) return undefined;
+  const type = r.type;
+  if (type.isUnknown || type.type === 'any') return undefined;
+  if (!type.matches('boolean | number'))
+    return ce.typeError(COMPARATOR_RESULT_TYPE, type, r);
+  const operand = unorderedComparisonOperand(r);
+  if (operand === undefined) return undefined;
+  return ce.typeError(COMPARED_VALUE_TYPE, operand.type, operand);
+}
+
+/** The first operand of a call of `<`, `<=`, `>` or `>=` in `x` that has no
+ * order for these operators: a tuple, or a value with no order at all
+ * (`unorderedValue`). */
+function unorderedComparisonOperand(x: Expression): Expression | undefined {
+  if (!isFunction(x)) return undefined;
+  if (
+    isLibraryOperator(x, 'Less') ||
+    isLibraryOperator(x, 'LessEqual') ||
+    isLibraryOperator(x, 'Greater') ||
+    isLibraryOperator(x, 'GreaterEqual')
+  ) {
+    const operand = x.ops.find(
+      (op) => isFunction(op, 'Tuple') || unorderedValue(op)
+    );
+    if (operand !== undefined) return operand;
+  }
+  for (const op of x.ops) {
+    const operand = unorderedComparisonOperand(op);
+    if (operand !== undefined) return operand;
+  }
+  return undefined;
+}
+
+/** Compare two (already evaluated) key values with the default element
+ * ordering (`keyOrder`). Returns -1, 0, 1, or `undefined` when the order is
+ * undetermined (symbolic keys) or the keys have no order. The extremum
+ * operators (`MaxBy`, `MinBy`, `ArgMax`, `ArgMin`) stay unevaluated for keys
+ * with no order (a list key), where a sort gives an error. */
+function compareKeys(a: Expression, b: Expression): -1 | 0 | 1 | undefined {
+  const order = keyOrder(a, b);
+  return typeof order === 'number' ? order : undefined;
 }
 
 /**
@@ -31633,6 +33947,13 @@ function* orderingWalk(
   ce: ComputeEngine,
   route: CallbackRoute = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  // A reusable ordering requires a finite input. Preserve the prior
+  // symbolic result for plain calls without an ordering.
+  if (fn && isOrderingType(fn.type.type) && xs.isFiniteCollection === false)
+    return withErrorFrames(
+      ce.error(['out-of-range', 'a finite collection', xs.toString()]),
+      [{ operator: 'Ordering', index: 1 }]
+    );
   // Stay inert on non-finite or unknown-length input, aligning with Sort:
   // an empty List would falsely claim a complete ordering.
   if (xs.isFiniteCollection !== true) return undefined;
@@ -31661,14 +33982,19 @@ function* orderingWalk(
   const indices = yield* sortedIndicesWalk(source, fn, route);
   // `sortedIndices` returns `undefined` when the order cannot be decided —
   // a key that cannot be computed, or a pair of keys that compare neither
-  // equal nor less in either direction (a list key; a NaN key sorts
-  // last, see `nanLastOrder`). A
+  // equal nor less in either direction (a symbolic key; a NaN key sorts
+  // last, see `nanLastOrder`; a list key has no order and gives an error,
+  // see `elementOrder`). A
   // permutation of N elements has N entries, so a truncated or empty index
   // list would be a wrong count, not a decline. Stay unevaluated, the same
   // answer `Sort` gives for the same input. Fixed 2026-09-22.
   if (!indices) return undefined;
+  // Without a callback, the error is of an element with no order.
   if (!Array.isArray(indices))
-    return errorValue(indices, { operator: 'Ordering', index: 2 });
+    return errorValue(indices, {
+      operator: 'Ordering',
+      index: fn === undefined ? 1 : 2,
+    });
   return ce.function('List', indices);
 }
 
@@ -31681,6 +34007,13 @@ function* sortWalk(
   ce: ComputeEngine,
   route: CallbackRoute = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  // A reusable ordering requires a finite input. Preserve the prior
+  // symbolic result for plain calls without an ordering.
+  if (fn && isOrderingType(fn.type.type) && xs.isFiniteCollection === false)
+    return withErrorFrames(
+      ce.error(['out-of-range', 'a finite collection', xs.toString()]),
+      [{ operator: 'Sort', index: 1 }]
+    );
   // Eager collection results rebuild as `List`, never the source's head
   // (a `Range`/`Linspace` head would reinterpret the sorted elements as
   // lo/hi/step). Stay inert on non-finite or unknown-length input.
@@ -31712,8 +34045,12 @@ function* sortWalk(
   if (cmpError) return cmpError;
   const indices = yield* sortedIndicesWalk(source, fn, route);
   if (!indices) return undefined;
+  // Without a callback, the error is of an element with no order.
   if (!Array.isArray(indices))
-    return errorValue(indices, { operator: 'Sort', index: 2 });
+    return errorValue(indices, {
+      operator: 'Sort',
+      index: fn === undefined ? 1 : 2,
+    });
   const elements = indices.map((i) => source.at(i)!);
   // The string arm: a sorted string is a string. `Sort` is eager and has
   // no lazy collection handlers, so the join happens here rather than in
@@ -33071,7 +35408,9 @@ function* dropAtSteps(
   // not move the tail, so `xs.at(index)` is already correct — but reject
   // indices that would reach back into the dropped prefix.
   if (index < 0) {
-    const count = smallCount(xs);
+    // An eager source (`Divisors(12)`) has a count once it is evaluated
+    // (`countOfSource()`).
+    const count = countOfSource(xs);
     if (count !== undefined && -index > count - n) return undefined;
     return route === undefined
       ? xs.at(index)
@@ -33127,7 +35466,9 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
     countBeforeListing(op1) === undefined
   )
     return walkAfter(op1, 1);
-  const count = op1.count;
+  // The count of the `count` handler: an empty eager source
+  // (`Characters("")`) ends the walk with no missed element.
+  const count = viewSourceCount(op1);
   return (function* () {
     for (let index = 2; ; index++) {
       // Terminate at the end of a finite collection. `List.at()` returns an
@@ -33140,10 +35481,10 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
       if (value === undefined) {
         // A first read that finds nothing, in an eager source with no count
         // that is not evaluated yet and gives no first element either, is a
-        // read the source cannot answer (`Rest(Sort("cab"))`): the walk
-        // misses its elements (see `enumerableFromSmallSource()`). A lazy
-        // source (an operator with an `iterator` handler) answers its reads
-        // by position.
+        // read the source cannot answer (`Rest(Sort(s))` with no value for
+        // `s`): the walk misses its elements (see
+        // `enumerableFromSmallSource()`). A lazy source (an operator with an
+        // `iterator` handler) answers its reads by position.
         if (
           index === 2 &&
           count === undefined &&
@@ -33235,7 +35576,8 @@ function* mostAtSteps(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number') return undefined;
   if (!isFunction(expr)) return undefined;
-  const count = expr.op1.count;
+  // The count of the `count` handler (`viewSourceCount()`).
+  const count = viewSourceCount(expr.op1);
   // A source count that is not a safe integer is a `bigint`. A positive
   // index that is a safe integer is then always before the omitted last
   // element: it is less than 2^53, and the count of `Most` is at least 2^53.
@@ -33336,10 +35678,12 @@ function reverseCells(expr: Expression, route: CallbackRoute): ElementSteps {
       if (value === undefined) {
         // A first read that finds nothing, in a source with no count that is
         // not known to be empty, is a read the source cannot answer: the walk
-        // misses its elements (see `enumerableFromSmallSource()`).
+        // misses its elements (see `enumerableFromSmallSource()`). The count
+        // is the one of the `count` handler (`viewSourceCount()`), so an
+        // empty eager source (`Characters("")`) misses no element.
         if (
           index === -1 &&
-          op1.count === undefined &&
+          viewSourceCount(op1) === undefined &&
           op1.isEmptyCollection !== true
         )
           noteIncompleteWalk();
@@ -33415,7 +35759,8 @@ function* rotationAtSteps(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number') return undefined;
   if (!isFunction(expr)) return undefined;
-  const l = smallCount(expr.op1);
+  // The count of the walk (`rotationCells()`).
+  const l = countOfSource(expr.op1);
   if (l === undefined || l <= 0) return undefined;
   if (index < 1) index = l + 1 + index;
   if (index < 1 || index > l) return undefined;
@@ -33664,13 +36009,64 @@ function takeCount(expr: Expression): number | undefined {
   // The window reads the count of the source itself: a second read walks
   // a source whose count a walk reads again.
   if (n < 0) return negativeCountWindow(xs, n, 'Take')?.length;
-  const count = xs.count;
-  if (count === undefined) return undefined;
+  const count = viewSourceCount(xs);
+  if (count === undefined) return walkedPrefixCount(xs, n);
   if (!Number.isFinite(n)) return Infinity;
   // A source count that is not a safe integer (a `bigint`) is larger than
   // every safe integer `n`, so the first `n` elements are all present.
   if (typeof count === 'bigint') return n;
   return Math.min(count, n);
+}
+
+/**
+ * The number of the first `n` elements of `xs` (at most `n`), found by a walk
+ * that stops at the `n`-th element, for a `Take` whose source has no count:
+ * a `Filter` or a comprehension with a guard over an infinite domain
+ * (`Take(Filter(Range(1, ∞), IsPrime), 3)` has the count 3). Without it, the
+ * count of such a `Take` is not known, and a comparison (`= [2, 3, 5]`),
+ * `Count`, `Last` and `Reverse` stay unevaluated.
+ *
+ * The answer is `undefined` when `n` is not a finite integer or is larger
+ * than `engine.maxCollectionSize`, when `xs` is not transitively pure (each
+ * read of the count would apply its callbacks again) or cannot be enumerated,
+ * when the walk gives up (`iteration-limit-exceeded`: a `Filter` that rejects
+ * a long run of elements), and when the walk misses elements
+ * (`incomplete-walks.ts`). A walk that ends before `n` elements gives the
+ * count of `xs`: the elements of `xs` can be enumerated, so the walk gave
+ * every one.
+ *
+ * It is also `undefined` when `xs` can be a string (CE-3846). The walk of a
+ * reordered string yields the characters of its source in their new order,
+ * and the string that `xs` returns forms its characters again: a combining
+ * mark moved after a letter joins it. `Reverse` of U+0301 "ab" walks "b",
+ * "a" and the mark, and is "b" "á", so a `Take` of its first 2 elements
+ * counted from the walk dropped the mark. Without a count, the `Take`
+ * evaluates `xs` to its string first (`peekWrappers` in
+ * `order-wrappers.ts` has the same rule).
+ */
+function walkedPrefixCount(xs: Expression, n: number): number | undefined {
+  if (!Number.isInteger(n) || n > xs.engine.maxCollectionSize) return undefined;
+  if (n === 0) return 0;
+  if (!xs.type.isDisjointFrom('string')) return undefined;
+  if (xs.isEnumerableCollection !== true || !isTransitivelyPure(xs))
+    return undefined;
+  const before = incompleteWalkCount();
+  let found = 0;
+  try {
+    for (const _ of xs.each()) {
+      found += 1;
+      if (found >= n) break;
+    }
+  } catch (e) {
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return undefined;
+    throw e;
+  }
+  if (incompleteWalkCount() !== before) return undefined;
+  return found;
 }
 
 /**
@@ -33936,4 +36332,52 @@ function isEmptySource(x: Expression): boolean | undefined {
   // open.
   if (typeof n === 'bigint') return false;
   return typeof n === 'number' ? n === 0 : undefined;
+}
+
+/** ReplaceAt is eager. Only an invoked predicate can need an async step. */
+function* replaceAtSteps(
+  ce: ComputeEngine,
+  ops: readonly Expression[]
+): OperandSteps<Expression | undefined> {
+  const [xs, idx, value] = ops;
+  // A dictionary or record value with one key takes the key route only;
+  // a key it cannot decide yet (a symbol) leaves the call unevaluated.
+  if (ops.length === 3 && isDictionary(xs))
+    return writeDictionaryKey(ce, xs, idx, value);
+  const refused = unindexedCollectionOperandError(ce, 'ReplaceAt', xs);
+  if (refused) return refused;
+  if (ops.slice(1, -1).some(isMultiPosition))
+    return yield* selectionWrite(xs, ops.slice(1, -1), ops[ops.length - 1]);
+  // toInteger rounds a real. A scalar write requires an exact position,
+  // including a real argument that was unknown at canonicalization.
+  if (ops.slice(1, -1).some((p) => isNumber(p) && !Number.isSafeInteger(p.re)))
+    return undefined;
+  if (ops.length > 3) return evaluateReplaceAtPath(ce, ops);
+  if (!isWalkableFiniteCollection(xs)) return undefined;
+  // Small finite sources materialize eagerly; larger — or unknown-length —
+  // sources stay symbolic and are served lazily by the `collection`
+  // handlers below (Tycho item 52). A finite source with no count is
+  // listed first (`eagerElementsOf()`).
+  const all = eagerElementsOf(xs);
+  if (all === undefined) {
+    // A chain of writes over a long range is not listed: its writes go
+    // into one `Join` (`writesOverRangeAsJoin()`), and this write is a
+    // view over it.
+    const joined = writesOverRangeAsJoin(xs);
+    return joined && ce.function('ReplaceAt', [joined, idx, value]);
+  }
+  const index = toInteger(idx);
+  if (index === null) return undefined;
+  const n = all.length;
+  let i0: number;
+  if (index > 0) {
+    if (index > n) return undefined;
+    i0 = index - 1;
+  } else if (index < 0) {
+    if (index < -n) return undefined;
+    i0 = n + index;
+  } else return undefined;
+  const out = [...all];
+  out[i0] = value;
+  return ce.function('List', out);
 }

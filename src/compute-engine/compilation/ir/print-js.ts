@@ -22,19 +22,28 @@
 
 import type {
   ArrayInterface,
+  ObjectInterface,
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../../global-types.js';
+import { objectLayoutOfType } from '../../../common/type/subtype.js';
+import type { GridLoop } from '../broadcast.js';
 import { isCancellationError } from '../../interval/run-support.js';
 import type { CompiledColor } from '../types.js';
 import { interpretedColorValue } from '../compiler-tables.js';
 import {
   isFunction,
+  isCharacter,
+  isDictionary,
+  isMissingValue,
   isMutableArray,
+  isObject,
   isNumber,
   isString,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
+import { BIGINT_HELPERS, HELPER_FAILURES } from '../bigint-runtime.js';
+import { TEXT_HELPERS } from '../text-runtime.js';
 import {
   createSysRuntime,
   engineRuntimeSource,
@@ -47,12 +56,14 @@ import {
   entryOf,
   isRecord,
   loopPasses,
+  privateZeroFills,
   recursiveFunctions,
   regionsOf,
   useIndex,
   type ArrayMaker,
   type ArrayUse,
   type Assigned,
+  type Constant,
   type HostCall,
   type Instr,
   type FieldType,
@@ -62,9 +73,20 @@ import {
   type V,
 } from './ir.js';
 import { CompiledRecord } from './compiled-record.js';
+import { nextSerial } from '../../boxed-expression/boxed-object.js';
+import { noteObjectConstructed } from '../../boxed-expression/object-deps.js';
+import {
+  arrayAllocationRefused,
+  DEFAULT_MAX_ARRAY_BYTES,
+  deleteDictionaryKey,
+  evaluateArrayFrom,
+  snapshotListJoin,
+  writeDictionaryKey,
+} from '../../library/collections.js';
 import {
   keyName,
   liveRecordScope,
+  recordKey,
   recordOfKey,
   recordScope,
   type ScopedRecord,
@@ -89,11 +111,19 @@ import {
   LOGIC,
   expressionOf,
   printProgram,
+  spellingOf,
   type Printed,
   type RegionSpelling,
   type Syntax,
 } from './print.js';
-import { helperList, SUMS, TEXT, TEXT_REGIONS } from './print-js-text.js';
+import {
+  helperList,
+  SUMS,
+  TEXT,
+  TEXT_BIGINT,
+  TEXT_REGIONS,
+  TEXT_REGIONS_BIGINT,
+} from './print-js-text.js';
 import { arrayEntryCheck } from './lower-arrays.js';
 import { staleArrays } from '../../boxed-expression/boxed-array.js';
 
@@ -126,13 +156,6 @@ const NUMBERS: Ints = {
   toNumber: (n) => n,
   min: (a, b) => `Math.min(${a}, ${b})`,
   floor: (x) => `Math.floor(${x})`,
-};
-const BIGINTS: Ints = {
-  zero: '0n',
-  c: (x) => `${x}n`,
-  toNumber: (n) => `Number(${n})`,
-  min: (a, b) => `(${a} < ${b} ? ${a} : ${b})`,
-  floor: (x) => x,
 };
 
 /** The head of a loop of `n` passes of the index `i` from 0, run in blocks
@@ -185,27 +208,68 @@ const loopOpen =
           `  const ${k} = ${k}_lo + ${k}_i;`,
         ];
 
+/** The head of a counted loop of the bigint mode (`counters` of
+ *  `JS_BIGINT`): the count `${k}_c` of the passes is exact, and the guard
+ *  reads it; the passes are then counted with the number `${k}_i`, and the
+ *  printer declares the index `k`, `${k}_lo + BigInt(${k}_i)`, where the
+ *  body reads it. A loop bounded by a pass budget (`counted`) needs no
+ *  guard. */
+const bigintLoopOpen: Syntax['loopOpen'] = (
+  k,
+  lo,
+  hi,
+  _passes,
+  done,
+  window,
+  counted
+) =>
+  window === undefined
+    ? [
+        `const ${k}_lo = ${lo}, ${k}_c = ${hi} - ${k}_lo + 1n;`,
+        ...(counted
+          ? []
+          : [guard(`${k}_c - 1n`, 'a loop', done === undefined ? 32 : 53)]),
+        `const ${k}_n = Number(${k}_c);`,
+        blocks(NUMBERS, `${k}_i`, `${k}_n`, done),
+      ]
+    : [
+        `const ${k}_lo = ${lo}, ${k}_n = Number(${window[1]});`,
+        blocks(NUMBERS, `${k}_i`, `${k}_n`, undefined, `Number(${window[0]})`),
+      ];
+
 const number = (x: number) =>
   Object.is(x, -0) ? '(-0)' : x < 0 ? `(${x})` : String(x);
 
-/** The regions `build` and `filter` of the integers `z`, whose count of
- *  the list `out` is `count(out)`, and the row and record builds. A
- *  build fills an array of its length; a filter pushes. */
-const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
-  const toNumber = z.toNumber;
-  const open = (out: string, n: string, k: string, filter: boolean) => [
-    `const ${out}_n = ${n};`,
-    ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
-    `const ${out} = ${filter ? '[]' : `new Array(${toNumber(`${out}_n`)})`};`,
-    blocks(z, k, `${out}_n`),
-  ];
+/** The regions `build` and `filter`, whose count of the list `out` is
+ *  `count(out)`, and the row and record builds. A build fills an array of
+ *  its length; a filter pushes. The element index `k` is a number. With
+ *  `bigint`, the count of the elements is a `bigint`, which the guard
+ *  reads before it is converted, once. */
+const builds = (count: Wrap, bigint = false): Syntax['regions'] => {
+  const open = (out: string, n: string, k: string, filter: boolean) => {
+    const c = bigint ? `${out}_c` : `${out}_n`;
+    return [
+      `const ${out}_n = ${n};`,
+      ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
+      `const ${bigint ? `${c} = Number(${out}_n), ` : ''}${out} = ${filter ? '[]' : `new Array(${c})`};`,
+      blocks(NUMBERS, k, c),
+    ];
+  };
   const build: RegionSpelling = ({ outs: [out], args: [n], params: [k] }) => ({
     open: open(out, n, k, false),
-    close: ([y]) => [`  ${out}[${toNumber(k)}] = ${y};`, '}'],
+    close: ([y]) => [`  ${out}[${k}] = ${y};`, '}'],
   });
   return {
     build,
     'parallel.build': build,
+    'build.flat': ({ outs: [c, out], args: [n], params: [k] }) => ({
+      open: open(out, n, k, true),
+      close: ([row]) => [
+        `  for (const ${out}_item of ${row}) ${out}.push(${out}_item);`,
+        '}',
+        `const ${c} = ${count(out)};`,
+      ],
+    }),
     'filter': ({ outs: [c, out], args: [n], params: [k] }) => ({
       open: open(out, n, k, true),
       close: ([keep, y]) => [
@@ -213,12 +277,35 @@ const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
         '}',
         `const ${c} = ${count(out)};`,
       ],
+      kept: {
+        store: (y: string) => `${out}.push(${y});`,
+        close: ['}', `const ${c} = ${count(out)};`],
+      },
     }),
+    // A filter that stops at the first element that it does not keep: the
+    // loop of a loop with an exit (`blocks()`), on the flag `${out}_done`.
+    'filter.prefix': ({ outs: [c, out], args: [n], params: [k] }) => {
+      const m = bigint ? `${out}_c` : `${out}_n`;
+      return {
+        open: [
+          `const ${out}_n = ${n};`,
+          ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
+          `const ${bigint ? `${m} = Number(${out}_n), ` : ''}${out} = [];`,
+          `let ${out}_done = false;`,
+          blocks(NUMBERS, k, m, `${out}_done`),
+        ],
+        close: ([keep, y]) => [
+          `  if (${keep}) ${out}.push(${y}); else ${out}_done = true;`,
+          '}',
+          `const ${c} = ${count(out)};`,
+        ],
+      };
+    },
     // A list of lists of run-time length (the lane `rows`): an array whose
     // element `k` is the array of the row `k`.
     'rows.build': ({ outs: [out], args: [n], params: [k] }) => ({
       open: open(out, n, k, false),
-      close: ([y]) => [`  ${out}[${toNumber(k)}] = ${y};`, '}'],
+      close: ([y]) => [`  ${out}[${k}] = ${y};`, '}'],
     }),
     'rows.filter': ({ outs: [out], args: [n], params: [k] }) => ({
       open: open(out, n, k, true),
@@ -236,6 +323,16 @@ const OTHER_LANES = {
   'rbinomial': '_SYS.binomial($0, $1)',
   'rgcd': '_SYS.ir.gcd($0, $1)',
   'rlcm': '_SYS.ir.lcm($0, $1)',
+  'rbitand': '_SYS.ir.bitand($0, $1)',
+  'rbitor': '_SYS.ir.bitor($0, $1)',
+  'rbitxor': '_SYS.ir.bitxor($0, $1)',
+  'rbitnot': '_SYS.ir.bitnot($0)',
+  'rbitshiftleft': '_SYS.ir.bitshiftleft($0, $1)',
+  'rbitshiftright': '_SYS.ir.bitshiftright($0, $1)',
+  'rbitget': '_SYS.ir.bitget($0, $1)',
+  'rbitlength': '_SYS.ir.bitlength($0)',
+  'rbitrotateleft': '_SYS.ir.bitrotateleft($0, $1, $2)',
+  'rbitrotateright': '_SYS.ir.bitrotateright($0, $1, $2)',
 };
 
 /** `Flatten` of a value of the lane `rows` (`rows.flat`,
@@ -324,6 +421,8 @@ export const JS: Syntax = deepFreeze({
     ...calls('Math.', ['floor', 'ceil']),
     'round': { text: '_round($0)', helpers: ['_round'] },
     'mod': '_SYS.ir.mod($0, $1)',
+    'safemod': '_SYS.ir.safemod($0, $1)',
+    'saferemainder': '_SYS.ir.saferemainder($0, $1)',
     'max': 'Math.max($0, $1)',
     'min': 'Math.min($0, $1)',
     'emax': 'Math.max($0, $1)',
@@ -347,6 +446,7 @@ export const JS: Syntax = deepFreeze({
     'atrow': { text: '_atu($0, $1)', helpers: ['_atu'] },
     // A list local written in place (`operators.ts`).
     'copy': '$0.slice()',
+    'wixs': { text: '_wixs($0, $1)', helpers: ['_wix', '_wixs'] },
     'wix': { text: '_wix($0, $1)', helpers: ['_wix'] },
     'get': '$0[$1]',
     'set': '($0[$1] = $2)',
@@ -359,6 +459,74 @@ export const JS: Syntax = deepFreeze({
     // of the storage; at an index on the real lane (`.r`), one that is not
     // an integer names no cell or byte (`c.length + i` of a fraction can
     // round to an integer).
+    'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
+    'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
+    'obj.boxedList': '$0._field($1)',
+    'obj.child': '_SYS.arrays.checkedObject($0._field($1), $2)',
+    'obj.store.child': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.at': '_SYS.arrays.objectAt($0, $1, $2)',
+    'obj.length': 'Number($0.count)',
+    'obj.absent': '($0 === undefined)',
+    'obj.ref': '_SYS.arrays.objectRefs[$0]',
+    'obj.new': '_SYS.arrays.objects[$1]($0)',
+    'obj.characterList': '_SYS.arrays.characterList($0._field($1))',
+    'chars.length': '$0.length',
+    'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
+    'chars.at': '_SYS.arrays.characterAt($0, $1)',
+    'obj.stringList': '$0._field($1)',
+    'integers.at': '_SYS.arrays.integerAt($0, $1)',
+    'integers.box': '_SYS.arrays.integerList($0)',
+    'integers.append': '_SYS.arrays.integerList($1, $0)',
+    'obj.store.boxedList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.emptyList': '_SYS.arrays.objectList()',
+    'obj.emptyStrings': '_SYS.arrays.objectList()',
+    'obj.emptyDictionary': '_SYS.arrays.emptyDictionary()',
+    'obj.singleton': '_SYS.arrays.objectList($0)',
+    'obj.take': '_SYS.arrays.takeObjects($0, $1)',
+    'obj.append': '_SYS.arrays.appendObject($0, $1)',
+    'records.element': '_SYS.arrays.recordElement($0, $1, $2)',
+    'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
+    'strings.length': 'Number($0.count)',
+    'strings.element': '_SYS.arrays.stringElement($0, $1)',
+    'variants.element': '_SYS.arrays.variantElement($0, $1, $2)',
+    'variants.append': '_SYS.arrays.appendVariant($0, $1, $2)',
+    'strings.append': '_SYS.arrays.appendString($0, $1)',
+    'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.boxedDictionary': '$0._field($1)',
+    'dict.delete': '_SYS.arrays.editDictionary($0, $1, null)',
+    'dict.replace': '_SYS.arrays.editDictionary($0, $1, $2)',
+    'obj.store.boxedDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'record.missing': 'undefined',
+    'record.absent': '($0 === undefined)',
+    'dict.record': '_SYS.arrays.lookupRecord($0, $1, $2)',
+    'dict.put': '_SYS.arrays.editDictionary($0, $1, $3, $2)',
+    'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
+    'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.nested': {
+      text: '_lookup(_lookup($0, $1, {}), $2, NaN)',
+      helpers: ['_lookup'],
+    },
+    'lookup.variant': {
+      text: '_lookup($0, $1, undefined)',
+      helpers: ['_lookup'],
+    },
+    'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
+    'lookup.string': {
+      text: '_lookup($0, $1, undefined)',
+      helpers: ['_lookup'],
+    },
+    'obj.list': '_SYS.arrays.readListField($0, $1)',
+    'obj.store.list': '_SYS.arrays.storeListField($0, $1, $2)',
+    'obj.array': '$0._field($1)',
+    'obj.real': '_SYS.arrays.readRealField($0, $1)',
+    'obj.store.array': '_SYS.arrays.storeBoxedField($0, $1, $2)',
+    'obj.store.real': '_SYS.arrays.storeRealField($0, $1, $2)',
+    'obj.integer': '$0._field($1).re',
+    'obj.store': '_SYS.arrays.storeField($0, $1, $2)',
+    'arr.get.number': '_SYS.arrays.readNumber($0, $1)',
+    'arr.set.number': '_SYS.arrays.storeNumber($0, $1, $2)',
+    'arr.get.boxed': '_SYS.arrays.readInteger($0, $1)',
+    'arr.set.boxed': '_SYS.arrays.storeNumber($0, $1, $2)',
     'arr.get': '(+$0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1])',
     'arr.set':
       '($0._version++, $0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1] = $2)',
@@ -373,6 +541,16 @@ export const JS: Syntax = deepFreeze({
       '(+$0._cells[Number.isInteger($1) ? ($1 > 0 ? $1 - 1 : $0._cells.length + $1) : -1])',
     'arr.set.int.r':
       '($0._version++, $0._cells[Number.isInteger($1) ? ($1 > 0 ? $1 - 1 : $0._cells.length + $1) : -1] = $2)',
+    'arr.set.int.chk': {
+      text: '($0._version++, $0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1] = _icell($2))',
+      helpers: ['_icell'],
+    },
+    'arr.set.int.chk.r': {
+      text: '($0._version++, $0._cells[Number.isInteger($1) ? ($1 > 0 ? $1 - 1 : $0._cells.length + $1) : -1] = _icell($2))',
+      helpers: ['_icell'],
+    },
+    'icell': { text: '_icell($0)', helpers: ['_icell'] },
+    'icell.ok': '$0',
     'arr.byte': '(+$0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2])',
     'arr.byte.r':
       '(+$0._cells[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1])',
@@ -393,6 +571,7 @@ export const JS: Syntax = deepFreeze({
     'arr.setcb.r':
       '($0._clamped[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1] = $3)',
     'cbyte': 'Math.floor(255 * $0 + 0.5)',
+    'arr.stored': { text: '_stored($0)', helpers: ['_stored'] },
     'arr.touch': '($0._version++)',
     'arr.len': '$0._count',
     'arr.swap': { text: '_aswap($0, $1)', helpers: ['_aswap'] },
@@ -400,6 +579,7 @@ export const JS: Syntax = deepFreeze({
     'arr.from.list': '_SYS.arrays.make[$1]($0)',
     'arr.from.copy': '_SYS.arrays.make[$1]($0)',
     'arr.from.fill': '_SYS.arrays.make[$2]($0, $1)',
+    'arr.from.fillbool': '_SYS.arrays.make[$2]($0, $1)',
     'arr.from.fillrec': '_SYS.arrays.make[$2]($0, $1)',
     // A variable of the engine around a call of the host (`operators.ts`).
     'state.stage': '_SYS.state.stage($0, $1)',
@@ -423,6 +603,7 @@ export const JS: Syntax = deepFreeze({
         // `sum.present` shares `_present` because its first argument already
         // says whether the value is absent.
         'sum.present',
+        'obj.present',
         'present.int',
         'present',
         'cpresent',
@@ -430,6 +611,7 @@ export const JS: Syntax = deepFreeze({
         'text.present',
       ].map((op) => [op, { text: '_present($0, $1)', helpers: ['_present'] }])
     ),
+    'tuple.int': '$0',
     'count.int': { text: '_count($0)', helpers: ['_count'] },
     'listlen': { text: '_listlen($0)', helpers: ['_listlen'] },
     'count.round': 'Math.round($0)',
@@ -443,6 +625,7 @@ export const JS: Syntax = deepFreeze({
     'fromdigits': { text: '_fromdigits($0, $1)', helpers: ['_fromdigits'] },
     // The interpreter's statistics (`javascript-runtime.ts`).
     'mode': '_SYS.mode($0)',
+    'quantile': '_SYS.quantileOfSorted($0, $1)',
     'quartile1': '_SYS.quartile($0, 0)',
     'quartile3': '_SYS.quartile($0, 2)',
     'skewness': '_SYS.skewness($0)',
@@ -469,10 +652,14 @@ export const JS: Syntax = deepFreeze({
     'rows.width': '($0.length === 0 ? 0 : $0[0].length)',
     // The host's array of arrays, as it is.
     'rows.of': '$0',
+    'rows.record': '$0',
+    'span.count': { text: '_spanCount($0, $1, $2)', helpers: ['_spanCount'] },
     'rows.agree': { text: '_agree($0, $1)', helpers: ['_agree'] },
     'rows.square': { text: '_square($0, $1)', helpers: ['_square'] },
+    'range.first': { text: '_first($0, $1)', helpers: ['_first'] },
     'rows.order': { text: '_order($0, $1)', helpers: ['_order'] },
     'rows.get': '$0[$1][$2]',
+    'rows.get.pair': '$0[$1][$2]',
     'rows.get.int': '$0[$1][$2]',
     // The row at an index known at run time.
     'rows.row': { text: '_rowr($0, $1)', helpers: ['_rowr'] },
@@ -492,8 +679,26 @@ export const JS: Syntax = deepFreeze({
     'fft2.complex': '_SYS.complexFourier2($0, $1, $2)',
     'mpower': '_SYS.matrixPower($0, $1)',
     // Of a matrix of the lane `rows`, of the order `rows.order`.
+    'rows.product': { text: '_mmul($0, $1, $2, $3, $4)', helpers: ['_mmul'] },
     'rows.inverse': '_SYS.matrixInverse($0, $1)',
     'rows.power': '_SYS.matrixPower($0, $1, $2)',
+    'rows.adjugate': '_SYS.matrixAdjugate($0, $1)',
+    'rows.cholesky': '_SYS.matrixCholesky($0, $1)',
+    'rows.lu': '_SYS.matrixLU($0, $1)',
+    'rows.rowreduce': '_SYS.matrixRowReduce($0, $1)',
+    'rows.qr': '_SYS.matrixQR($0)',
+    'rows.svd': '_SYS.matrixSVD($0)',
+    'rows.singular': '_SYS.matrixSingularValues($0)',
+    'rows.fit': '_SYS.polynomialFit($0, $1, $2)',
+    'rows.edges': '_SYS.binEdges($0, $1)',
+    'rows.bins': '_SYS.binCounts($0, $1)',
+    'rows.slice': '$0.slice($1, $2)',
+    'rows.rank': '_SYS.matrixRank($0)',
+    'rows.norm': '_SYS.matrixNorm($0, $1)',
+    'rows.frobenius': '_SYS.matrixNorm($0, "Frobenius")',
+    'rows.symmetric': '_SYS.matrixIsSymmetric($0, $1)',
+    'rows.diagonal': '_SYS.matrixIsDiagonal($0, $1)',
+    'rows.extent': { text: '_extent($0)', helpers: ['_extent'] },
     'mrowreduce': '_SYS.matrixRowReduce($0, $1)',
     'binomial': '_SYS.binomial($0, $1)',
     // A count that is NaN (a bound with no value) is an empty list.
@@ -562,12 +767,14 @@ export const JS: Syntax = deepFreeze({
     ...SUMS,
   },
   regions: {
-    ...builds(NUMBERS, (out) => `${out}.length`),
+    ...builds((out) => `${out}.length`),
     ...TEXT_REGIONS,
     // The integer lists of CE-233 (`javascript-runtime.ts`).
     'int.digits': helperList('idigits'),
+    'int.digits.width': helperList('idigits'),
     'int.divisors': helperList('idivisors'),
     'int.primefactors': helperList('iprimefactors'),
+    'int.factors': helperList('ifactors'),
     'integrate': ({ outs: [out], args: [a, b], params: [t] }) => ({
       open: [`const ${out} = _SYS.irIntegrate((${t}) => {`],
       close: ([y]) => [`  return ${y};`, `}, ${a}, ${b});`],
@@ -665,6 +872,38 @@ export const JS: Syntax = deepFreeze({
     }),
   },
   helpers: {
+    // Each accumulator visits the inner index in order. Charge at most
+    // 1024 multiply-adds per tick and include both output dimensions.
+    _mmul: `function _mmul(a, b, m, k, n) {
+  const result = new Array(m);
+  for (let i = 0; i < m; i++) {
+    const r = a[i], out = result[i] = new Array(n);
+    let j = 0;
+    for (; j + 8 <= n; j += 8) {
+      let s0=0, s1=0, s2=0, s3=0, s4=0, s5=0, s6=0, s7=0;
+      for (let start = 0; start < k; start += 128) {
+        const end = Math.min(k, start + 128);
+        for (let t = start; t < end; t++) {
+          const x = r[t], y = b[t];
+          s0 += x*y[j];   s1 += x*y[j+1]; s2 += x*y[j+2]; s3 += x*y[j+3];
+          s4 += x*y[j+4]; s5 += x*y[j+5]; s6 += x*y[j+6]; s7 += x*y[j+7];
+        }
+        _SYS.tick(8 * (end - start));
+      }
+      out[j]=s0; out[j+1]=s1; out[j+2]=s2; out[j+3]=s3;
+      out[j+4]=s4; out[j+5]=s5; out[j+6]=s6; out[j+7]=s7;
+      _SYS.tick(8);
+    }
+    for (; j < n; j++) {
+      let sum = 0;
+      ${blocks(NUMBERS, 't', 'k')} sum += r[t] * b[t][j]; }
+      out[j] = sum;
+      _SYS.tick(1);
+    }
+    _SYS.tick(1);
+  }
+  return result;
+}`,
     _recordTags:
       'const _recordTags = new WeakMap(), _markRecord = (x, k) => { _recordTags.set(x, k); return x; };',
     _tupleTags:
@@ -685,6 +924,11 @@ export const JS: Syntax = deepFreeze({
     // The index from 0 of the write `ReplaceAt(L, i, v)` or `AddTo(At(L,
     // i), e)` in a list of `n` elements; the interpreter's value of an
     // index that is 0, not an integer or out of range is an error.
+    _wixs:
+      'const _wixs = (n, ix) => { const ks = Array.from(ix, i => _wix(n, i)); if (new Set(ks).size !== ks.length) throw new RangeError("duplicate selection position"); return ks; };',
+    // `_wixs` of the bigint mode, of `bigint` positions (`_SYS.bwix`).
+    _bwixs:
+      'const _bwixs = (n, ix) => { const ks = Array.from(ix, i => _SYS.bwix(n, i)); if (new Set(ks).size !== ks.length) throw new RangeError("duplicate selection position"); return ks; };',
     _wix: 'const _wix = (n, i) => { const k = i > 0 ? i - 1 : n + i; if (Number.isInteger(i) && i !== 0 && k >= 0 && k < n) return k; throw new Error(`out-of-range: the index ${i} of a list of ${n} elements`); };',
     // The index from 0 of the row `At(g, i)` of a list of rows whose
     // lengths can differ, -1 where `i` is out of range; the length of the
@@ -692,6 +936,8 @@ export const JS: Syntax = deepFreeze({
     _rowr:
       'const _rowr = (g, i) => { const k = i > 0 ? i - 1 : g.length + i; return Number.isInteger(i) && i !== 0 && k >= 0 && k < g.length ? k : -1; };',
     _lenr: 'const _lenr = (g, k, absent) => (k < 0 ? absent : g[k].length);',
+    _spanCount:
+      'const _spanCount = (n, step, limit) => { if (!step || !(n <= limit)) throw new RangeError("A span requires a nonzero step and at most " + limit + " positions"); return n; };',
     // Two lengths that an operation reads at each index (an element-wise
     // operation, a call mapped over lists, `Dot`, the inner lengths of
     // `MatrixMultiply`), and the two lengths of the matrix of `Trace`: the
@@ -699,6 +945,11 @@ export const JS: Syntax = deepFreeze({
     // `incompatible-dimensions` or `expected-square-matrix`.
     _agree:
       'const _agree = (a, b) => { if (a !== b) throw new RangeError(`incompatible-dimensions: lists of lengths ${a} and ${b}`); return 0; };',
+    // `_agree` of the bigint mode: its value 0 is added to a `bigint` length.
+    _bagree:
+      'const _bagree = (a, b) => { if (a !== b) throw new RangeError(`incompatible-dimensions: lists of lengths ${a} and ${b}`); return 0n; };',
+    _bsquare:
+      'const _bsquare = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: Trace of a matrix of ${a} rows and ${b} columns`); return 0n; };',
     _square:
       'const _square = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: Trace of a matrix of ${a} rows and ${b} columns`); return 0; };',
     // The order of the matrix of `Determinant`, `Inverse` and
@@ -708,6 +959,10 @@ export const JS: Syntax = deepFreeze({
       'const _nonempty = (n) => { if (n === 0) throw new RangeError("Transform requires nonempty input"); return n; };',
     _order:
       'const _order = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: a matrix of ${a} rows and ${b} columns`); return a; };',
+    _first:
+      'const _first = (a, z) => { if (!(a <= z)) throw new RangeError("incompatible-type: a sum of points over a range of no term is a number"); return a; };',
+    _extent:
+      'const _extent = (n) => { if (!(n >= 1)) throw new RangeError(`expected-positive-integer: a matrix of ${n} rows or columns`); return n; };',
     // `At(At(g, i), j)` of a list of rows whose lengths can differ: NaN
     // where `i` is out of range of `g` or `j` of its row.
     _atr: 'const _atr = (g, i, j) => { const k = i > 0 ? i - 1 : g.length + i; if (!(Number.isInteger(i) && i !== 0 && k >= 0 && k < g.length)) return NaN; const r = g[k]; const m = j > 0 ? j - 1 : r.length + j; return Number.isInteger(j) && j !== 0 && m >= 0 && m < r.length ? r[m] : NaN; };',
@@ -726,15 +981,29 @@ export const JS: Syntax = deepFreeze({
     // significant first; 0 of no digit.
     _fromdigits:
       'const _fromdigits = (l, b) => { let r = 0; for (const d of l) r = r * b + d; return r; };',
+    // Only own keys belong to a dictionary. An absent index must not
+    // select a field named "undefined".
+    _lookup:
+      'const _lookup = (d, k, missing) => k !== undefined && Object.hasOwn(d, k) ? d[k] : missing;',
     // `AssertPresent`: the interpreter's value is the error
     // `expected-present`.
     _present:
       "const _present = (m, x) => { if (m) throw new Error('expected-present: AssertPresent of an absent value'); return x; };",
+    // The value of a store in a channel of a `color` cell, whose typed array
+    // would store 0 for the NaN of a remainder whose dividend is lost.
+    _stored:
+      "const _stored = (x) => { if (x !== x) throw new Error('incompatible-type: NaN stored in a cell of integers'); return x; };",
     // A real count of `RotateLeft` or `RotateRight`: the interpreter's
     // value is the error `incompatible-type` where it is not an integer,
     // and unevaluated past the safe integers (`1e20`): both throw.
     _count:
       "const _count = (x) => { if (!Number.isSafeInteger(x)) throw new Error('incompatible-type: a count that is not an integer'); return x; };",
+    // The value of a store in integer cells: a typed array stores 0 for
+    // NaN and for ±∞. The code throws instead, as the store of NaN in an
+    // `array<integer>` does: NaN is the value of a remainder whose dividend
+    // the double lost (`safemod`), where the interpreter has the integer.
+    _icell:
+      "const _icell = (x) => { if (!Number.isFinite(x)) throw new Error('incompatible-type: a value that is not a finite integer in an integer cell'); return x; };",
     // The count of `Linspace` and its element `k` from 0 of `d + 1`, the
     // interpreter's `linspaceSample()` (`library/collections.ts`).
     _lincount:
@@ -761,6 +1030,17 @@ export const JS: Syntax = deepFreeze({
   // with none the array of its fields, and a list of records the array of
   // the records (README, "Records").
   list: (elements, t, tagTuple) => {
+    const layout = t.variant?.layout;
+    if (layout?.kind === 'nothing') return 'null';
+    if (layout?.kind === 'value') return elements[0];
+    if (layout?.kind === 'tagged') {
+      const fields = ['_tag: ' + JSON.stringify(t.variant!.tags[0])];
+      layout.keys.forEach((name, k) => {
+        const property = name === '__proto__' ? '["__proto__"]' : key(name);
+        fields.push(property + ': ' + elements[k]);
+      });
+      return '({ ' + fields.join(', ') + ' })';
+    }
     if (isRecord(t) && t.names !== undefined) {
       const record = `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`;
       return tagTuple
@@ -817,6 +1097,15 @@ export const JS: Syntax = deepFreeze({
         ? `${stack}.reverse();`
         : `${stack}.reverse().length = ${length};`,
   },
+  append: {
+    own: (list, seed) =>
+      seed === undefined
+        ? list
+        : `(${list} === ${seed}) ? ${list}.slice() : ${list}`,
+    guard: (size) => guard(size, 'a list'),
+    push: (list, items) => `${list}.push(${items.join(', ')});`,
+    open: (k, from, to) => blocks(NUMBERS, k, to, undefined, from),
+  },
   updateList: (list, length, body) => {
     const k = `${list}_j`;
     return [
@@ -835,30 +1124,55 @@ export const JS: Syntax = deepFreeze({
   retTuple: (values) => `return [${values.join(', ')}];`,
   record: recordResult,
   call: (fn, args) => `${fn}(${args.join(', ')})`,
-  fn: (name, params, _result, body) =>
-    [
-      `const ${name} = (${params.map((p) => p.name).join(', ')}) => {`,
-      ...body,
-      '};',
-    ].join('\n'),
+  fn: (name, params, _result, body, scratch) => {
+    const args = params.map((p) => p.name);
+    if (scratch) args.push('_scratch');
+    return [`const ${name} = (${args.join(', ')}) => {`, ...body, '};'].join(
+      '\n'
+    );
+  },
 });
 
+const bigint = (n: string): string => `BigInt(${n})`;
+
 /**
- * The syntax of `mode: 'bigint'`: every integer is a JavaScript `bigint`
- * (`5n`), also an index and a length, converted with `Number()` where
- * JavaScript reads a number (an element, the length of an array) and with
- * `BigInt()` where it gives one (an input, the length of a list). The
- * operations that it spells are exact on `bigint` values, with the helpers
- * of the mode (`bigint-runtime.ts`, members of `_SYS`); it spells no other,
- * so a program with another operation declines (`admits()`). A helper
- * throws a `NonFiniteValue` at a pole, and one catch around the entry
- * returns its number.
+ * The syntax of `mode: 'bigint'`: every integer value is a JavaScript
+ * `bigint` (`5n`), also an index and a length, converted with `Number()`
+ * where JavaScript reads a number (an element, the length of an array) and
+ * with `BigInt()` where it gives one (an input, the length of a list). A
+ * loop and a build count with a number (`counters`): a read of an element
+ * at a count reads it as a number, and the index is a `bigint` only where
+ * the body reads its value. The operations that it spells are exact on
+ * `bigint` values, with the helpers of the mode (`bigint-runtime.ts`,
+ * members of `_SYS`); it spells no other, so a program with another
+ * operation declines (`admits()`). A helper throws a `NonFiniteValue` at a
+ * pole, and one catch around the entry returns its number.
  */
 export const JS_BIGINT: Syntax = deepFreeze({
   ...JS,
+  // The lengths are `bigint` values; the loop of the elements added counts
+  // with a number, as a build does.
+  append: {
+    ...JS.append!,
+    open: (k, from, to) =>
+      blocks(NUMBERS, k, `Number(${to})`, undefined, `Number(${from})`),
+  },
   updateList: undefined,
   prefix: undefined,
-  shortLoop: undefined,
+  counters: {
+    regions: [
+      'build',
+      'parallel.build',
+      'build.flat',
+      'filter',
+      'filter.prefix',
+      'rows.build',
+      'rows.filter',
+    ],
+    value: (i: string, lo?: string) =>
+      lo === undefined ? `BigInt(${i})` : `${lo} + BigInt(${i})`,
+    ops: { elem: '$0[$1]' },
+  },
   ops: {
     'add.int': '($0 + $1)',
     'sub.int': '($0 - $1)',
@@ -867,6 +1181,8 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'abs.int': '_SYS.babs($0)',
     'mod.int': '_SYS.bfloorMod($0, $1)',
     'floordiv.int': '_SYS.bfloorDiv($0, $1)',
+    'exactdiv.int': '_SYS.bexactDiv($0, $1)',
+    'absent.int': '_SYS.babsent()',
     'max.int': '_SYS.bmax($0, $1)',
     'min.int': '_SYS.bmin($0, $1)',
     'emax.int': '_SYS.bmax($0, $1)',
@@ -879,6 +1195,48 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'lcm': '_SYS.blcm($0, $1)',
     'remainder.int': '_SYS.bremainder($0, $1)',
     'fibonacci.int': '_SYS.bfibonacci($0)',
+    'isprime': '_SYS.bisPrime($0)',
+    'iscomposite': '_SYS.bisComposite($0)',
+    'isodd': '(($0 & 1n) === 1n)',
+    'iseven': '(($0 & 1n) === 0n)',
+    'issquare': '_SYS.bisSquare($0)',
+    'istriangular': '_SYS.bisTriangular($0)',
+    'divides': '_SYS.bdivides($0, $1)',
+    'congruent': '_SYS.bcongruent($0, $1, $2)',
+    'integersqrt': '_SYS.bint.integersqrt($0)',
+    'totient': '_SYS.bint.totient($0)',
+    'moebiusmu': '_SYS.bint.moebiusmu($0)',
+    'primenu': '_SYS.bint.primenu($0)',
+    'primeomega': '_SYS.bint.primeomega($0)',
+    'sigma0': '_SYS.bint.sigma0($0)',
+    'sigma1': '_SYS.bint.sigma1($0)',
+    'nextprime': '_SYS.bint.nextprime($0)',
+    'nextprimek': '_SYS.bint.nextprimek($0, $1)',
+    'lucas': '_SYS.bint.lucas($0)',
+    'catalan': '_SYS.bint.catalan($0)',
+    'subfactorial': '_SYS.bint.subfactorial($0)',
+    'bell': '_SYS.bint.bell($0)',
+    'npartition': '_SYS.bint.npartition($0)',
+    'stirling': '_SYS.bint.stirling($0, $1)',
+    'eulerian': '_SYS.bint.eulerian($0, $1)',
+    'jacobi': '_SYS.bint.jacobi($0, $1)',
+    'digitsum': '_SYS.bint.digitsum($0, $1)',
+    'digitsum10': '_SYS.bint.digitsum10($0)',
+    'powermod': '_SYS.bint.powermod($0, $1, $2)',
+    'modularinverse': '_SYS.bint.modularinverse($0, $1)',
+    'fromdigits': '_SYS.bfromDigits($0, $1)',
+    // The `bigint` operators read their operands in two's complement, as
+    // the interpreter does.
+    'bitand': '($0 & $1)',
+    'bitor': '($0 | $1)',
+    'bitxor': '($0 ^ $1)',
+    'bitnot': '(~$0)',
+    'bitshiftleft': '_SYS.bshiftLeft($0, $1)',
+    'bitshiftright': '_SYS.bshiftRight($0, $1)',
+    'bitget': '_SYS.bbitGet($0, $1)',
+    'bitlength': '_SYS.bbitLength($0)',
+    'bitrotateleft': '_SYS.brotateLeft($0, $1, $2)',
+    'bitrotateright': '_SYS.brotateRight($0, $1, $2)',
     ...COMPARISONS,
     'eq': JS.ops.eq,
     'ne': JS.ops.ne,
@@ -887,12 +1245,63 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'elem': '$0[Number($1)]',
     'at': '_SYS.bat($0, $1)',
     'sort.int': '_SYS.bsort($0)',
+    'ordering': '_SYS.bordering($0)',
     'wix': '_SYS.bwix($0, $1)',
+    'wixs': { text: '_bwixs($0, $1)', helpers: ['_bwixs'] },
+    'rows.agree': { text: '_bagree($0, $1)', helpers: ['_bagree'] },
+    'rows.square': { text: '_bsquare($0, $1)', helpers: ['_bsquare'] },
+    // The matrices of integers (README, "Matrices"): the exact kernels of
+    // the mode, and the extent of `IdentityMatrix`, whose comparison reads
+    // a `bigint` as it is.
+    'matdet.int': '_SYS.bdet($0, $1)',
+    'matpow.int': '_SYS.bmatrixPower($0, $1)',
+    'rows.extent': JS.ops['rows.extent'],
+    // A list local written in place: the index of `get` and `set` is the
+    // position from 0 of `wix`, a `bigint`.
+    'copy': JS.ops.copy,
+    'get': '$0[Number($1)]',
+    'set': '($0[Number($1)] = $2)',
+    'getat': '_SYS.bat($0, $1)',
+    'getatu': '_SYS.bat($0, $1)',
     'rangecount': '_SYS.brangeCount($0, $1, $2)',
     'rangestep': '($1 >= $0 ? 1n : -1n)',
+    // A record (README, "Records"): the printer spells a field read with
+    // `field` of the syntax, at a constant index in range, which cannot
+    // throw (`bigintRows()`). A key that a dictionary of integers does not
+    // own is the pole `NaN`, where the double mode gives NaN.
+    'field': JS.ops.field,
+    'field.len': JS.ops['field.len'],
+    'nothing': JS.ops.nothing,
+    'lookup.integer': '_SYS.blookup($0, $1)',
+    'lookup.string': JS.ops['lookup.string'],
+    // The count of a span, checked against its list: the helper of
+    // JavaScript, whose comparisons read `bigint` operands as they are.
+    'span.count': JS.ops['span.count'],
+    // The length of a list that is not built (the pass `forward`).
+    'listlen': JS.ops.listlen,
+    // The string lane, with a `bigint` at each boundary with an integer.
+    ...TEXT_BIGINT,
+    'text.present': JS.ops['text.present'],
   },
-  regions: builds(BIGINTS, (out) => `BigInt(${out}.length)`),
-  loopOpen: loopOpen(BIGINTS),
+  regions: {
+    ...builds((out) => `BigInt(${out}.length)`, true),
+    ...TEXT_REGIONS_BIGINT,
+    'int.digits': helperList('blist.digits', bigint),
+    'int.digits.width': helperList('blist.digits', bigint),
+    'int.divisors': helperList('blist.divisors', bigint),
+    'int.primefactors': helperList('blist.primefactors', bigint),
+    'int.factors': helperList('blist.factors', bigint),
+    // The indices from 0 sorted by a comparison, as the region of
+    // JavaScript: each index is a `bigint`, and so is the comparison that
+    // the region yields, which `Array.prototype.sort` reads as a number.
+    'sortby': ({ outs: [out], args: [n], params: [i, j] }) => ({
+      open: [
+        `const ${out} = Array.from({ length: Number(${n}) }, (_, k) => BigInt(k)).sort((${i}, ${j}) => {`,
+      ],
+      close: ([y]) => [`  return Number(${y});`, '});'],
+    }),
+  },
+  loopOpen: bigintLoopOpen,
   constant: (l) =>
     l.lane !== 'integer'
       ? JS.constant(l)
@@ -913,6 +1322,151 @@ export const JS_BIGINT: Syntax = deepFreeze({
     '} catch (_e) { if (_e instanceof _SYS.NonFiniteValue) return _e.value; throw _e; }',
   ],
 });
+
+/**
+ * Where the spelling `s` of an operation of the bigint mode can throw:
+ * `false`, never; `true`, possibly; a number `k`, only where its operand `k`
+ * is 0. It throws where it calls a helper of `_SYS` that can throw
+ * (`HELPER_FAILURES` of `bigint-runtime.ts`; a number there names the
+ * position of the divisor among the operands of the helper, which must be
+ * an operand `$k` of the operation), calls another helper, or holds a
+ * JavaScript operator that throws on `bigint` values (`/`, `%` and `**` at
+ * a zero divisor or a negative exponent). An element read (`[`) gives
+ * `undefined` out of range, on which the next `bigint` operator throws: it
+ * can fail too. A helper of the string lane (`TEXT_HELPERS` of
+ * `text-runtime.ts`) throws where it throws in the other modes, which the
+ * effect of its row states, so it adds nothing; an operand of a helper can
+ * be `Number($k)` or `BigInt($k)`, which do not throw on an integer. Every
+ * other operator of the mode (`+`, `-`, `*`, a
+ * comparison, `&&`, `&`) cannot throw on `bigint` operands below the
+ * engine's BigInt size limit (V8: about 2^30 bits), past which every
+ * operation throws a `RangeError` (a known limitation of
+ * `docs/COMPILATION-MODEL.md`).
+ */
+function bigintFailure(s: {
+  text: string;
+  helpers: readonly string[];
+}): boolean | number {
+  if (s.helpers.length > 0 || /[[/%]|\*\*/.test(s.text)) return true;
+  let at: false | number = false;
+  for (const call of s.text.split('_SYS.').slice(1)) {
+    const m = /^(\w+)(?:\.\w+)?\(((?:[^()]|(?:Number|BigInt)\(\$\d\))*)\)/.exec(
+      call
+    );
+    const f =
+      m === null
+        ? true
+        : Object.hasOwn(TEXT_HELPERS, m[1])
+          ? false
+          : (HELPER_FAILURES as Record<string, boolean | number | undefined>)[
+              m[1]
+            ];
+    if (f === false) continue;
+    if (f === undefined || f === true || at !== false) return true;
+    const operand = /^\$(\d)$/.exec(m![2].split(',')[f]?.trim() ?? '');
+    if (operand === null) return true;
+    at = Number(operand[1]);
+  }
+  return at;
+}
+
+const BIGINT_ROWS = new WeakMap<
+  readonly OperatorRow[],
+  readonly OperatorRow[]
+>();
+
+/**
+ * The rows `rows` with the effects of their operations in the bigint mode,
+ * for the passes (README, "The `bigint` mode"): the effect of a row is the
+ * larger of its own and of each spelling of its operations in `JS_BIGINT`
+ * that can throw (`bigintFailure()`), `may-fail`. An operation that can
+ * throw only at a zero divisor is in `failsAtZero`: `pure` where its divisor
+ * is a constant other than 0 (`Mod(k, 3)`). In the other modes the same
+ * operations give `NaN` where they fail here, and are `pure`.
+ */
+export function bigintRows(
+  rows: readonly OperatorRow[]
+): readonly OperatorRow[] {
+  const known = BIGINT_ROWS.get(rows);
+  if (known !== undefined) return known;
+  const result = rows.map((row): OperatorRow => {
+    if (row.effect === 'effectful') return row;
+    let fails = false;
+    const atZero: Record<string, number> = {};
+    for (const [, , op] of row.signatures) {
+      const s = spellingOf(JS_BIGINT, op);
+      // A field read is printed by `field` of the syntax at a constant
+      // index of the record's type (`verify()`), not by its spelling.
+      if (s === undefined || op === 'field' || op === 'field.len') continue;
+      const f = bigintFailure(s);
+      if (f === false) continue;
+      fails = true;
+      if (typeof f === 'number' && row.effect === 'pure') atZero[op] = f;
+    }
+    if (!fails || row.effect === 'may-fail') return row;
+    return {
+      ...row,
+      effect: 'may-fail',
+      ...(Object.keys(atZero).length > 0 ? { failsAtZero: atZero } : {}),
+    };
+  });
+  BIGINT_ROWS.set(rows, result);
+  return result;
+}
+
+/** The function of the spelling of each operation that `bigintFold()`
+ *  computes, by its name. */
+const BIGINT_FOLDS = new Map<
+  string,
+  ((...args: unknown[]) => unknown) | null
+>();
+
+/**
+ * The value of the operation `op` of the bigint mode on the constants
+ * `args`, computed exactly by its spelling in `JS_BIGINT` and the helpers of
+ * the mode, never by a double: an integer (a `number` where it is a safe
+ * integer, else a `bigint`) or a boolean. `undefined` where the spelling
+ * reads an element or calls a helper of the code, where an operand is not an
+ * integer or a boolean, or where the spelling throws: such an operation is
+ * not folded, and throws where the program evaluates it.
+ */
+export function bigintFold(
+  op: string,
+  args: readonly Constant[]
+): number | bigint | boolean | undefined {
+  let f = BIGINT_FOLDS.get(op);
+  if (f === undefined) {
+    const s = spellingOf(JS_BIGINT, op);
+    f =
+      s === undefined || s.helpers.length > 0 || s.text.includes('[')
+        ? null
+        : (new Function(
+            '_SYS',
+            '$',
+            `return ${s.text.replace(/\$(\d)/g, '$[$1]')};`
+          ).bind(undefined, BIGINT_HELPERS) as (...a: unknown[]) => unknown);
+    BIGINT_FOLDS.set(op, f);
+  }
+  if (f === null) return undefined;
+  const operands: (bigint | boolean)[] = [];
+  for (const a of args) {
+    if (typeof a === 'number' && Number.isSafeInteger(a))
+      operands.push(BigInt(a));
+    else if (typeof a === 'bigint' || typeof a === 'boolean') operands.push(a);
+    else return undefined;
+  }
+  let value: unknown;
+  try {
+    value = f(operands);
+  } catch {
+    return undefined;
+  }
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'bigint') return undefined;
+  return value >= -Number.MAX_SAFE_INTEGER && value <= Number.MAX_SAFE_INTEGER
+    ? Number(value)
+    : value;
+}
 
 export type JavaScriptResult = {
   /** The value of a call: an expression of the inputs object `_`, or for
@@ -954,7 +1508,8 @@ export function runtimeOf(
   assigns?: readonly Assigned[],
   pending?: ReturnType<typeof assignmentState>,
   sync?: ArraySync,
-  record?: RecordPlan
+  record?: RecordPlan,
+  privateFills?: ReadonlySet<number>
 ): SysHelpers {
   if (ce === undefined) {
     if (hosts !== undefined)
@@ -967,6 +1522,58 @@ export function runtimeOf(
   const recorded = record === undefined ? undefined : recordRuntime(ce, record);
   if (recorded !== undefined)
     Object.defineProperty(sys, 'slots', { value: recorded.slots });
+  // CE-3606: a constructor can admit an incompatible reference through
+  // a list. Never allow writes through another scoped type's layout.
+  const checkedObject = (x: Expression | undefined, key: string) => {
+    if (isObject(x)) {
+      const t = x.type.type;
+      if (
+        typeof t === 'object' &&
+        t.kind === 'reference' &&
+        recordKey(t) === key
+      )
+        return x;
+    }
+    throw new TypeError('Expected an object of type ' + keyName(key) + '.');
+  };
+  const appendList = (prefix: Expression, extra: Expression) => {
+    const parts = [prefix, extra];
+    return snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts);
+  };
+  const collectionRecords = new Map<string, FieldType>();
+  for (const t of arrays?.collectionRecords ?? []) {
+    pinNominals(ce, t);
+    collectionRecords.set(t.nominal!, t);
+  }
+  const readRecord = (x: Expression | undefined, owner: string) => {
+    if (x === undefined || isMissingValue(x)) return undefined;
+    const t = collectionRecords.get(owner)!;
+    const ref = x.type.type;
+    if (
+      !isFunction(x) ||
+      typeof ref !== 'object' ||
+      ref.kind !== 'reference' ||
+      recordKey(ref) !== owner ||
+      x.operator !== keyName(owner) ||
+      x.nops !== t.fields!.length
+    )
+      throw new TypeError('Expected a value of ' + keyName(owner));
+    return Object.fromEntries(
+      x.ops.map((op, i) => {
+        const lane = t.fields![i].lane;
+        const name = t.names![i];
+        if (lane === 'string' && isString(op)) return [name, op.string];
+        if (lane === 'integer' && isNumber(op) && op.isInteger)
+          return [name, op.re];
+        throw new TypeError('Expected ' + lane + ' in ' + name);
+      })
+    );
+  };
+  const boxRecord = (owner: string, value: unknown) => {
+    const item = boxValue(ce, collectionRecords.get(owner)!, undefined, value);
+    if (!item.isValid) throw new TypeError('Invalid record entry.');
+    return item;
+  };
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -1008,11 +1615,246 @@ export function runtimeOf(
     Object.defineProperty(sys, 'arrays', {
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
+        objectRefs: Object.freeze(arrays.objectRefs?.map((r) => r.value) ?? []),
+        objects: Object.freeze(
+          arrays.objects?.map(
+            ({ name, pinned, layout }) =>
+              (values: (Expression | number)[]) => {
+                const slots = new Map<string, Expression>();
+                layout.names.forEach((field, k) => {
+                  const x = values[k];
+                  if (
+                    typeof x === 'number' &&
+                    !Number.isFinite(x) &&
+                    objectLayoutOfType(pinned.type)?.elements[field] !==
+                      'number'
+                  )
+                    throw new TypeError('Expected a finite real.');
+                  slots.set(field, typeof x === 'number' ? ce.number(x) : x);
+                });
+                return ce._object(name, slots, undefined, pinned);
+              }
+          ) ?? []
+        ),
+        checkedObject,
+        objectAt(xs: Expression, i: number, key: string) {
+          const x = xs.at(i);
+          return x === undefined || isMissingValue(x)
+            ? undefined
+            : checkedObject(x, key);
+        },
+        characterList(x: Expression) {
+          if (!isFunction(x, 'List')) throw new TypeError('Expected a list.');
+          return x.ops;
+        },
+        characterSlice(xs: readonly Expression[], indexes: readonly number[]) {
+          return indexes.map((i) => {
+            const x = this.characterAt(xs, i);
+            if (x === undefined) throw new RangeError('Missing character.');
+            return x;
+          });
+        },
+        characterAt(xs: readonly Expression[], i: number) {
+          const x = xs[i < 0 ? xs.length + i : i - 1];
+          if (x === undefined) return undefined;
+          if (!isCharacter(x)) throw new TypeError('Expected a character.');
+          return x.string;
+        },
+        lookupRecord(d: Expression, key: string, owner: string) {
+          if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
+          const x = d.get(key);
+          return readRecord(x, owner);
+        },
+        recordElement(xs: Expression, k: number, owner: string) {
+          return readRecord(xs.at(k + 1), owner);
+        },
+        lookupInteger(d: Expression, key: string) {
+          if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');
+          const x = d.get(key);
+          if (x === undefined) return NaN;
+          if (!isNumber(x) || !x.isInteger)
+            throw new TypeError('Expected an integer.');
+          return x.re;
+        },
+        integerAt(xs: Expression, i: number) {
+          const x = xs.at(i);
+          if (x === undefined || isMissingValue(x)) return NaN;
+          if (!isNumber(x) || !x.isInteger)
+            throw new TypeError('Expected an integer.');
+          return x.re;
+        },
+        integerList(values: ArrayLike<number>, prefix?: Expression) {
+          const items = Array.from(values, (n) => {
+            if (!Number.isInteger(n))
+              throw new TypeError('Expected an integer.');
+            return ce.number(n);
+          });
+          const extra = ce.function('List', items);
+          return prefix === undefined ? extra : appendList(prefix, extra);
+        },
+        objectList(...items: Expression[]) {
+          return ce.function('List', items);
+        },
+        emptyDictionary() {
+          return ce.function('Dictionary', []);
+        },
+        takeObjects(xs: Expression, n: number) {
+          return ce.function('Take', [xs, ce.number(n)]);
+        },
+        appendObject(xs: Expression, item: Expression) {
+          return appendList(xs, ce.function('List', [item]));
+        },
+        appendRecord(xs: Expression, value: unknown, owner: string) {
+          const item = boxRecord(owner, value);
+          return appendList(xs, ce.function('List', [item]));
+        },
+        ...variantLists(ce, arrays.variantLists, appendList),
+        stringElement(xs: Expression, k: number) {
+          const x = xs.at(k + 1);
+          if (!x || isMissingValue(x)) return undefined;
+          if (!isString(x)) throw new TypeError('Expected a string.');
+          return x.string;
+        },
+        appendString(xs: Expression, item: string) {
+          if (typeof item !== 'string')
+            throw new TypeError('Expected a string.');
+          const extra = ce.function('List', [ce.string(item)]);
+          return appendList(xs, extra);
+        },
+        editDictionary(
+          d: Expression,
+          key: string,
+          value: unknown,
+          owner?: string
+        ) {
+          if (!isDictionary(d) || typeof key !== 'string')
+            throw new TypeError('Expected a dictionary and string key.');
+          let item: Expression | undefined;
+          if (owner !== undefined) {
+            item = boxRecord(owner, value);
+          } else if (value !== null) {
+            if (typeof value !== 'number' || !Number.isInteger(value))
+              throw new TypeError('Expected an integer.');
+            item = ce.number(value);
+          }
+          const k = ce.string(key);
+          const result =
+            item === undefined
+              ? deleteDictionaryKey(ce, d, k)
+              : writeDictionaryKey(ce, d, k, item);
+          // An invalid key must not replace the field with an error.
+          if (!result || !isDictionary(result))
+            throw new TypeError(result?.toString() ?? 'Expected a dictionary.');
+          return result;
+        },
+        readListField(o: ObjectInterface, name: string) {
+          // A new snapshot at every read. Another alias may replace the
+          // field before the next read, including within this call.
+          const read = (x: Expression | undefined): number | unknown[] => {
+            if (isFunction(x, 'List')) return x.ops.map(read);
+            // Exact constants such as Pi can still be boxed as symbols.
+            const n = isNumber(x) ? x : x?.N();
+            if (!isNumber(n) || n.isComplex)
+              throw new TypeError('Expected a real numeric field.');
+            return n.re;
+          };
+          return read(o._field(name));
+        },
+        storeListField(o: ObjectInterface, name: string, x: unknown) {
+          const box = (v: unknown): Expression => {
+            if (typeof v === 'number' && Number.isFinite(v))
+              return ce.number(v);
+            if (Array.isArray(v) || ArrayBuffer.isView(v))
+              return ce.function(
+                'List',
+                Array.from(v as ArrayLike<unknown>, box)
+              );
+            throw new TypeError('Expected a finite real.');
+          };
+          // Finish boxing every row before publishing the new field.
+          o._store(name, box(x));
+          return x;
+        },
+        readRealField(o: ObjectInterface, name: string) {
+          const x = o._field(name);
+          if (!isNumber(x) || x.isComplex)
+            throw new TypeError('Expected a real numeric field.');
+          return x.re;
+        },
+        storeBoxedField(o: ObjectInterface, name: string, x: Expression) {
+          o._store(name, x);
+          return x;
+        },
+        storeRealField(o: ObjectInterface, name: string, x: number) {
+          // Only number admits infinities and NaN.
+          if (!Number.isFinite(x) && o._fieldType(name) !== 'number')
+            throw new TypeError('Expected a finite real.');
+          o._store(name, ce.number(x));
+          return x;
+        },
+        storeField(o: ObjectInterface, name: string, x: number) {
+          // An out-of-range integer array read can produce NaN.
+          if (!Number.isInteger(x)) throw new TypeError('Expected an integer.');
+          o._store(name, ce.number(x));
+          return x;
+        },
+        // A host that kept the array at creation can replace a cell with
+        // an unevaluated expression. Only concrete values can be read.
+        readBoolean(a: ArrayInterface, i: number) {
+          const x = a._read(i);
+          if (isSymbol(x, 'True')) return true;
+          if (isSymbol(x, 'False')) return false;
+          if (isSymbol(x, 'Missing')) return undefined;
+          throw new TypeError('Expected a boolean cell.');
+        },
+        storeBoolean(a: ArrayInterface, i: number, x: boolean) {
+          if (typeof x !== 'boolean')
+            throw new TypeError('Expected a boolean.');
+          const error = a._store(i, x ? ce.True : ce.False);
+          if (error !== undefined) throw new Error(error.toString());
+          return x;
+        },
+        readNumber(a: ArrayInterface, i: number) {
+          // A host hook can replace a cell even in a freshly made array.
+          const x = a._read(i);
+          if (!isNumber(x) || x.isComplex)
+            throw new TypeError('Expected a real numeric cell.');
+          return x.re;
+        },
+        readInteger(a: ArrayInterface, i: number) {
+          const x = a._read(i);
+          if (!isNumber(x))
+            throw new TypeError('Expected a numeric integer cell.');
+          return x.re;
+        },
+        storeNumber(a: ArrayInterface, i: number, x: number) {
+          const error = a._store(i, ce.number(x));
+          if (error !== undefined) throw new Error(error.toString());
+          return x;
+        },
         make: Object.freeze(
-          arrays.makers.map((m) => {
+          arrays.makers.map((m, k) => {
             const make = arrayMaker(ce, m);
+            const type = isFunction(m.call) ? m.call.ops[1] : undefined;
+            const local =
+              privateFills?.has(k) && isString(type) && type.string === 'real';
             return (...args: unknown[]) => {
               before?.();
+              if (local) {
+                const cells = privateRealCells(
+                  ce,
+                  args[0],
+                  args[1],
+                  args[2] === true,
+                  args[3] as Scratch | undefined
+                );
+                if (cells !== undefined) {
+                  // No host can retain or mark this array stale. Other
+                  // arrays still synchronize at the usual boundary.
+                  sync?.after();
+                  return cells;
+                }
+              }
               const a = make(...args);
               // The allocation function and `ce.arrayCreated` of the host
               // ran: the new array and the arrays of the code, as after a
@@ -1337,43 +2179,96 @@ export function arrayNote(ce: ComputeEngine): () => void {
   };
 }
 
+type Scratch = { cells?: Float64Array };
+
+/**
+ * A private array needs only the fields read by arr.get, arr.set and
+ * arr.len. Keep the engine's construction order and object tracking. Hooks
+ * can change between calls, and a budget also covers asynchronous runs.
+ */
+function privateRealCells(
+  ce: ComputeEngine,
+  fill: unknown,
+  n: unknown,
+  output: boolean,
+  scratch?: Scratch
+) {
+  if (
+    ce.arrayAllocation !== undefined ||
+    ce.arrayCreated !== undefined ||
+    ce._deadlineFrame !== undefined ||
+    ce._allocationFrame !== undefined ||
+    !Object.is(fill, 0) ||
+    typeof n !== 'number' ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > DEFAULT_MAX_ARRAY_BYTES / Float64Array.BYTES_PER_ELEMENT
+  )
+    return undefined;
+  let cells: Float64Array | number[];
+  try {
+    // scanOutput proves both the seed and every later write before
+    // ListFrom. With hooks or a budget the boxed path still copies.
+    if (output) cells = new Array<number>(n);
+    // Keep the logical construction even on a hit. Only the backing
+    // store survives, and only until this invocation leaves the loop.
+    else if (scratch?.cells?.length === n) cells = scratch.cells;
+    else {
+      cells = new Float64Array(n);
+      if (scratch) scratch.cells = cells;
+    }
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    throw arrayConstructionError(arrayAllocationRefused(ce, n));
+  }
+  nextSerial(ce);
+  noteObjectConstructed(ce);
+  return { _cells: cells, _count: n, _version: 0 };
+}
+
+function arrayConstructionError(r: Expression | undefined): Error {
+  return new Error(
+    `\`ArrayFrom\` of compiled code gives ${r?.toString() ?? 'no value'}, not an array`
+  );
+}
+
 /** The construction `m` (`ArrayFrom(xs, type)` of the program) of the
- *  engine: the call of the program over the engine's value of the source
- *  that the code gives (a `List` of its numbers, `Repeat(v, n)`, or the
- *  array), evaluated as the interpreter evaluates it, so that the
- *  allocation function and `ce.arrayCreated` of the host see it and the
- *  array has the cell type of the operand. An error of the engine
- *  (`array-allocation-refused`, `incompatible-type`) throws. */
+ *  engine: the construction of the interpreter (`evaluateArrayFrom()`)
+ *  over the engine's value of the source that the code gives (a `List` of
+ *  its numbers, `Repeat(v, n)`, or the array), so that the allocation
+ *  function and `ce.arrayCreated` of the host see it and the array has the
+ *  cell type of the operand. The source is a value, so it is not evaluated
+ *  again: `Repeat(v, n)` then fills the storage with `v`, as the interpreter
+ *  does for a count above `ce.maxCollectionSize`, and makes no list of `n`
+ *  elements (CE-3228). An error of the engine (`array-allocation-refused`,
+ *  `incompatible-type`) throws. */
 function arrayMaker(
   ce: ComputeEngine,
   m: ArrayMaker
 ): (...args: unknown[]) => Expression {
-  const call = m.call as unknown as {
-    _withSameBinding(ops: ReadonlyArray<Expression>): Expression;
-    ops: ReadonlyArray<Expression>;
-  };
-  const type = call.ops.slice(1, 2);
+  const call = m.call as Expression & { ops: ReadonlyArray<Expression> };
+  const type = call.ops[1];
+  const staticType = call.ops[0].type.type;
   if (m.value !== undefined) pinNominals(ce, m.value);
+  // The operands are canonical values: `_fn()` makes the source with no
+  // canonicalization, which took most of the time of a small construction.
   return (x, n) => {
+    if (m.value?.lane === 'boolean' && typeof x !== 'boolean')
+      throw new TypeError('Expected a boolean fill value.');
     const source =
       m.source === 'copy'
         ? (x as Expression)
         : m.source === 'fill'
-          ? ce.function('Repeat', [
-              m.value!.lane === 'record'
-                ? boxValue(ce, m.value!, undefined, x)
-                : ce.number(x as number),
+          ? ce._fn('Repeat', [
+              boxValue(ce, m.value!, undefined, x),
               ce.number(n as number),
             ])
-          : ce.function(
+          : ce._fn(
               'List',
               Array.from(x as ArrayLike<number>, (y) => ce.number(y))
             );
-    const r = call._withSameBinding([source, ...type]).evaluate();
-    if (!isMutableArray(r))
-      throw new Error(
-        `\`ArrayFrom\` of compiled code gives ${r.toString()}, not an array`
-      );
+    const r = evaluateArrayFrom(ce, source, type, staticType);
+    if (r === undefined || !isMutableArray(r)) throw arrayConstructionError(r);
     return r;
   };
 }
@@ -1487,6 +2382,95 @@ function applyConstructor(
   return ce._inScope(scope as typeof ce.context.lexicalScope, () =>
     ce.function(name, ops)
   );
+}
+
+/** Restore the constructor in its declaring scope. Tagged and erased
+ *  representations use the same layout as the JavaScript printer. */
+function variantLists(
+  ce: ComputeEngine,
+  plans: ArrayUse['variantLists'],
+  append: (xs: Expression, extra: Expression) => Expression
+) {
+  type Boxer = (item: unknown) => Expression;
+  const readers = new Map<string, (x: Expression) => unknown>();
+  const families = new Map<string, Map<string, Boxer>>();
+  for (const { owner, constructors } of plans ?? []) {
+    const cases = new Map<string, Boxer>();
+    families.set(owner, cases);
+    for (const { record, layout, key } of constructors) {
+      const pinned = { record, scope: liveRecordScope(record) };
+      readers.set(recordKey(record), (x) => {
+        if (!isFunction(x) || x.nops !== layout.operands.length)
+          throw new TypeError('Invalid variant payload');
+        if (layout.kind === 'nothing') return null;
+        const values = x.ops.map((v, k) => {
+          if (layout.operands[k].shape.length)
+            return Array.from(
+              { length: Number(v.count) },
+              (_, i) => v.at(i + 1)!.re
+            );
+          if (isNumber(v)) return v.re;
+          if (isString(v)) return v.string;
+          if (isSymbol(v, 'True')) return true;
+          if (isSymbol(v, 'False')) return false;
+          throw new TypeError('Invalid variant payload');
+        });
+        if (layout.kind === 'value') return values[0];
+        if (layout.kind === 'tuple') return values;
+        return {
+          _tag: key,
+          ...Object.fromEntries(
+            layout.keys.map((name, k) => [name, values[k]])
+          ),
+        };
+      });
+      cases.set(key, (x) => {
+        const ops = layout.operands.map((t, k) => {
+          const field = layout.kind === 'tagged' ? layout.keys[k] : k;
+          const v =
+            layout.kind === 'value' ? x : (x as Record<string, unknown>)[field];
+          if (t.lane === 'integer') {
+            const valid = t.shape.length
+              ? (v as number[]).every(Number.isInteger)
+              : Number.isInteger(v);
+            if (!valid) throw new TypeError('Expected an integer.');
+          }
+          return boxValue(ce, t, undefined, v);
+        });
+        return applyConstructor(ce, recordKey(record), ops, pinned);
+      });
+    }
+  }
+  const appendVariant = (xs: Expression, item: unknown, owner: string) => {
+    let key: string;
+    if (item === null) key = 'null';
+    else if (Array.isArray(item) || ArrayBuffer.isView(item)) key = 'array';
+    else if (typeof item === 'object') key = (item as { _tag: string })._tag;
+    else key = typeof item;
+    const box = families.get(owner)?.get(key);
+    if (!box)
+      throw new TypeError('Expected a constructor of ' + keyName(owner));
+    const value = box(item);
+    if (!value.isValid) throw new TypeError('Invalid variant payload');
+    return append(xs, ce.function('List', [value]));
+  };
+  return {
+    appendVariant,
+    variantElement(xs: Expression, k: number, owner: string) {
+      const x = xs.at(k + 1);
+      const ref = x?.type.type;
+      if (
+        x &&
+        typeof ref === 'object' &&
+        ref.kind === 'reference' &&
+        ref._sumOf === owner
+      ) {
+        const read = readers.get(recordKey(ref));
+        if (read) return read(x);
+      }
+      throw new TypeError('Expected a constructor of ' + keyName(owner));
+    },
+  };
 }
 
 function boxValue(
@@ -1782,6 +2766,12 @@ function onceLists(
   const once = new Set<V>();
   /** The colours of constant parts. */
   const colors = new Set<V>();
+  // A list instruction can build a scalar record or variant, including
+  // a shared nullary leaf. Move it with its parent even at rank zero.
+  const composites = new Set<V>();
+  const moveChild = (a: V) => {
+    if (composites.has(a) || p.types[a].shape.length > 0) once.add(a);
+  };
   const known = (a: V) => size.has(a) || once.has(a);
   const walk = (r: Region): void =>
     r.body.forEach((i) => {
@@ -1820,23 +2810,120 @@ function onceLists(
         i.args.every(known)
       ) {
         once.add(i.out);
-        i.args.forEach((a) => p.types[a].shape.length > 0 && once.add(a));
+        i.args.forEach(moveChild);
       }
       if (i.k !== 'list' || !i.args.every((a) => size.has(a))) return;
       size.set(
         i.out,
         i.args.reduce((n, a) => n + size.get(a)!, 0)
       );
+      composites.add(i.out);
       lists.push(i);
     });
   p.functions.forEach((f) => walk(f.body));
   for (const i of lists.reverse())
     if (once.has(i.out) || size.get(i.out)! >= 16) {
       once.add(i.out);
-      i.args.forEach((a) => p.types[a].shape.length > 0 && once.add(a));
+      i.args.forEach(moveChild);
     }
   colors.forEach((c) => once.add(c));
   return once;
+}
+
+/** Print a Cartesian product of two independent numeric expressions.
+ *  Only straight-line arithmetic and unary Math calls can move. In
+ *  particular, never evaluate an arm, a draw or a host call early. */
+export function axisGrid(p: Program) {
+  const { body: r, paramNames, tuple, partOf, lengthOf } = entryOf(p);
+  if (tuple || paramNames.length !== 2 || partOf || lengthOf.some(Boolean))
+    return undefined;
+  const cache = new Map<string, GridLoop | undefined>();
+  return (x: string, y: string): GridLoop | undefined => {
+    if (!paramNames.includes(x) || !paramNames.includes(y)) return undefined;
+    if (!cache.has(x)) cache.set(x, printGrid(p, r, paramNames.indexOf(x)));
+    return cache.get(x);
+  };
+}
+
+function printGrid(
+  p: Program,
+  r: Region,
+  column: number
+): GridLoop | undefined {
+  const [result] = r.yields;
+  const real = (v: V) => {
+    const t = p.types[v];
+    return t.shape.length === 0 && (t.lane === 'real' || t.lane === 'integer');
+  };
+  if (r.yields.length !== 1 || !r.params.every(real)) return undefined;
+  // Bits 1 and 2 mark dependence on the column and row respectively.
+  const deps = new Map<V, number>([
+    [r.params[column], 1],
+    [r.params[1 - column], 2],
+  ]);
+  const lines: string[][] = [[], [], [], []];
+  let costly = false;
+  const columns = new Set<V>();
+  for (const i of r.body) {
+    if (i.k === 'const' && typeof i.value.value === 'number') {
+      deps.set(i.out, 0);
+      lines[0].push(`const v${i.out} = ${JS.constant(i.value)};`);
+      continue;
+    }
+    if (i.k !== 'op' || !real(i.out)) return undefined;
+    const text = spellingOf(JS, i.op)?.text;
+    if (!text || i.args.length !== (text.includes('$1') ? 2 : 1))
+      return undefined;
+    const d = i.args.reduce((bits, v) => bits | deps.get(v)!, 0);
+    if (/^Math\.[a-z]+\(\$0\)$/.test(text)) {
+      if (d === 1 || d === 2) costly = true;
+    } else if (!Object.values(ARITHMETIC).includes(text)) return undefined;
+    deps.set(i.out, d);
+    const expr = text.replace(/\$(\d)/g, (_, k) => {
+      const v = i.args[Number(k)];
+      if (d !== 3 || deps.get(v) !== 1) return `v${v}`;
+      if (v === r.params[column]) return 'x[j]';
+      // Keep at most one column of scratch storage.
+      columns.add(v);
+      return 'values[j]';
+    });
+    lines[d].push(`const v${i.out} = ${expr};`);
+  }
+  if (!costly || columns.size > 1 || deps.get(result) !== 3) return undefined;
+  // Source contains only numeric literals, SSA indices and the printer's
+  // own spellings. Input names never enter the generated text.
+  const [saved] = columns;
+  const prepare =
+    saved === undefined
+      ? ''
+      : `
+    const values = new Float64Array(x.length);
+    for (let j = 0; j < x.length; j++) {
+      const v${r.params[column]} = x[j];
+      ${lines[1].join(' ')}
+      values[j] = v${saved};
+    }`;
+  try {
+    return new Function(
+      'x',
+      'y',
+      'out',
+      `"use strict";
+      ${lines[0].join(' ')}
+      ${prepare}
+      let k = 0;
+      for (let i = 0; i < y.length; i++) {
+        const v${r.params[1 - column]} = y[i];
+        ${lines[2].join(' ')}
+        for (let j = 0; j < x.length; j++) {
+          ${lines[3].join(' ')}
+          out[k++] = v${result};
+        }
+      }`
+    ) as GridLoop;
+  } catch {
+    return undefined; // The host can disable dynamic code after compilation.
+  }
 }
 
 /** The pool loops of a program, as the printer reads them (the `Outline`
@@ -1876,6 +2963,30 @@ export function printJavaScript(
   // Not under an `entry` wrapper (the bigint mode): a value computed once
   // is outside its catch of a pole.
   const once = onceLists(p, rows, syntax.entry === undefined);
+  const privateFills = p.arrays?.makers.length
+    ? privateZeroFills(p)
+    : undefined;
+  if (privateFills?.size)
+    syntax = {
+      ...syntax,
+      cells: {
+        sites: privateFills,
+        reserve: (name, count) =>
+          `const ${name} = [${Array(count).fill('{ cells: undefined }').join(', ')}];`,
+        make: (fill, count, site, slot) =>
+          slot === undefined
+            ? `_SYS.arrays.make[${site}](${fill}, ${count}, true)`
+            : `_SYS.arrays.make[${site}](${fill}, ${count}, false, _scratch?.[${slot}])`,
+        number: (value) => `(+(${value}))`,
+        finish: (array) =>
+          `if (!('_store' in ${array})) return ${array}._cells;`,
+        // A hook or budget gives a BoxedArray, which always has _store.
+        guard: (array, previous) =>
+          `const ${previous}_boxed = '_store' in ${array};`,
+        read: (previous, fallback) =>
+          `(${previous}_boxed ? ${fallback} : (+${previous}))`,
+      },
+    };
   const printed = printProgram(
     p,
     budget === undefined
@@ -1963,7 +3074,8 @@ export function printJavaScript(
         p.assigns,
         pending,
         sync,
-        p.record
+        p.record,
+        privateFills
       );
       const raw = (
         literal

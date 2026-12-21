@@ -5,7 +5,7 @@ import type { Expression } from '../../../../src/compute-engine';
 // a `List`, `Set` or `Tuple` of equations (or an `And` of them). A list item
 // that is a plain expression `e` is read as the equation `e = 0`, as it is
 // when it is the only equation. A collection of any other form (a `Range`, a
-// `Linspace`, a `Map`, a symbol that holds a list) is not an equation, and
+// `Linspace`, a `Map`, a symbol that holds a range) is not an equation, and
 // `Solve` reports an `incompatible-type` error on it. Before, the solver read
 // such a collection as an equation and returned `[]` ("no solution").
 
@@ -94,12 +94,20 @@ describe('SOLVE: A COMPUTED COLLECTION IS AN INCOMPATIBLE-TYPE ERROR', () => {
     );
   });
 
+  // A symbol that holds a list of equations is that list (CE-3164).
   test('a symbol that holds a list', () => {
     const engine = new ComputeEngine();
     engine.assign('L', engine.box(['List', ['Subtract', 'x', 1]]));
     const r = engine.box(['Solve', 'L', 'x']).evaluate();
+    expect(r.toString()).toBe(`[1]`);
+  });
+
+  test('a symbol that holds a range', () => {
+    const engine = new ComputeEngine();
+    engine.assign('R', engine.box(['Range', 1, 3]));
+    const r = engine.box(['Solve', 'R', 'x']).evaluate();
     expect(r.toString()).toBe(
-      `Error(ErrorCode("incompatible-type", "boolean | number", "vector<1>"), L)`
+      `Error(ErrorCode("incompatible-type", "boolean | number", "range"), Range(1, 3))`
     );
   });
 

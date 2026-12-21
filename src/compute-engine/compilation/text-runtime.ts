@@ -10,8 +10,8 @@
  * (`text.in`), a literal by the engine, a result here. So the helpers read
  * their operands as they are, except the elements of an input list of
  * strings, which the entry passes as the host gave them: each read of an
- * element (`tel`, `tat`), `tjoinl` and `tord` condition them (CE-1556,
- * CE-1574).
+ * element (`tel`, `tat`), `tjoinl`, `tindex` and `tord` condition them
+ * (CE-1556, CE-1574).
  *
  * An operand that the interpreter answers with an error value (a negative
  * or too large count, an empty pad or target) throws a `RangeError` that
@@ -25,6 +25,15 @@ import { SMALL_INTEGER } from '../numerics/numeric.js';
 /** `s` as the engine stores a string (the `BoxedString` constructor). */
 function condition(s: string): string {
   return toWellFormedString(s.normalize());
+}
+
+/** An in-range element can be a missing dictionary lookup. */
+function textElement(
+  l: readonly (string | undefined)[],
+  k: number
+): string | undefined {
+  const x = l[k];
+  return x === undefined ? x : condition(x);
 }
 
 /** The Unicode White_Space set of `Trim` (`UNICODE_WHITESPACE_CHARACTER` of
@@ -207,6 +216,12 @@ export const TEXT_HELPERS = {
   /** The order of two strings: by UTF-16 code units, the interpreter's `<`
    *  of two strings (`cmp()` of `boxed-expression/compare.ts`; CE-1574). */
   cmpu: (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0),
+  /** First one-based match, or zero. Condition only the prefix read. */
+  tindex: (l: readonly string[], needle: string): number => {
+    for (let i = 0; i < l.length; i++)
+      if (textElement(l, i) === needle) return i + 1;
+    return 0;
+  },
   /** `Sort` of a list of strings, or of characters (`points`): the indices
    *  from 0 of the elements, each conditioned, in the order of `cmpu`, or of
    *  `cmpc`; stable, as the interpreter's sort (CE-1574). */
@@ -252,6 +267,18 @@ export const TEXT_HELPERS = {
       throw new RangeError('`IntegerString`: a base from 2 to 36');
     return n.toString(base);
   },
+  /** `IntegerString(n, base, length)`: the digits of `|n|`, padded on the
+   *  left with zeros or cut to the last `length`. A length that is not an
+   *  integer from 0 to 1,000,000, for which the interpreter leaves the call
+   *  unevaluated, throws. */
+  tintstrw: (n: number, base: number, length: number): string => {
+    if (!Number.isInteger(length) || length < 0 || length > 1_000_000)
+      throw new RangeError('`IntegerString`: a length from 0 to 1,000,000');
+    const digits = TEXT_HELPERS.tintstr(Math.abs(n), base);
+    return digits.length >= length
+      ? digits.slice(digits.length - length)
+      : digits.padStart(length, '0');
+  },
   /** `NumberFrom(s)`: the double of the decimal numeral `s`, or of one of
    *  `oo`, `+oo`, `-oo`, `NaN`, `Indeterminate`, with Unicode White_Space
    *  around it. Other text is an error value of the interpreter. */
@@ -291,19 +318,26 @@ export const TEXT_HELPERS = {
    *  so its elements are conditioned here and not at the entry. */
   tjoinl: (l: readonly string[], sep: string): string =>
     condition(l.map(condition).join(sep)),
+  /** Join selected positions without building an intermediate text list. */
+  tjoinAt: (l: readonly string[], indexes: ArrayLike<number>): string => {
+    let result = '';
+    for (let k = 0; k < indexes.length; k++) {
+      const x = TEXT_HELPERS.tat(l, indexes[k]);
+      if (x === undefined) throw new RangeError('Missing text element.');
+      result += x;
+    }
+    return condition(result);
+  },
   /** The element of a list of strings at `k` from 0 (`text.elem`, in range
    *  where the lowering puts it), conditioned (CE-1556). */
-  tel: (l: readonly string[], k: number): string | undefined => {
-    const x = l[k];
-    return x === undefined ? x : condition(x);
-  },
+  tel: textElement,
   /** `At(l, i)` of a list of strings: from 1, from the end when negative,
    *  conditioned; `undefined` for an index that is 0, not an integer or out
    *  of range (the interpreter's `Missing`). */
-  tat: (l: readonly string[], i: number): string | undefined => {
+  tat: (l: readonly (string | undefined)[], i: number): string | undefined => {
     const k = i > 0 ? i - 1 : l.length + i;
     return Number.isInteger(i) && i !== 0 && k >= 0 && k < l.length
-      ? condition(l[k])
+      ? textElement(l, k)
       : undefined;
   },
 };

@@ -77,12 +77,14 @@ import {
   widen,
 } from '../common/type/subtype.js';
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
-import { referenceKey } from '../common/type/reference.js';
+import { applyTypeReference, referenceKey } from '../common/type/reference.js';
 import { variantOfSum } from './sum-representation.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   conditionalTargetBindings,
   conditionalTargetInstance,
+  conditionalTargetMayApply,
+  targetMayFit,
   widestConditionalTarget,
 } from '../common/type/conditional-conformance.js';
 import {
@@ -142,6 +144,12 @@ import {
 import { deferredLibraryEntry } from './boxed-expression/boxed-operator-definition.js';
 import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation-memo.js';
 import { setProtocolMemberEffectsHook } from './boxed-expression/protocol-member-effects-hook.js';
+import {
+  beginEffectsDerivation,
+  endEffectsDerivation,
+  notePartialEffects,
+  type EffectsDerivation,
+} from './boxed-expression/effects-derivations.js';
 import {
   functionLiteralReturnMarker,
   markConformanceImplementation,
@@ -1265,6 +1273,120 @@ function parseConditionalTarget(
 }
 
 /**
+ * The declared type with type parameters that `targetSource` names, by its
+ * name (`Bag`) or applied to names (`Bag<T>`), with the written names, or
+ * `undefined`.
+ */
+function genericTargetRecord(
+  ce: IComputeEngine,
+  targetSource: string
+): { name: string; record: TypeReference; args?: string[] } | undefined {
+  const parts = /^\s*([^\s<>]+)\s*(?:<([^<>]*)>)?\s*$/.exec(targetSource);
+  if (parts === null) return undefined;
+  const record = lookupRecord(ce._typeRegistry, parts[1], ce);
+  if (record?.typeParams === undefined || record.typeParams.length === 0)
+    return undefined;
+  const args = parts[2]?.split(',').map((s) => s.trim());
+  if (args?.some((a) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(a))) return undefined;
+  return { name: parts[1], record, args };
+}
+
+/**
+ * The conditional target of a conformance with no `where` clause whose
+ * target is a declared nominal type with type parameters, written by its
+ * name (`Bag`) or with the names of its declared parameters (`Bag<T>` for
+ * `type Bag<inout T> = …`): every `Bag<…>` conforms. `undefined` for every
+ * other target.
+ *
+ * The head and the clause are built from the declaration, so that a bound
+ * keeps the type it names in the declaration, also where another type of
+ * the same name is visible. A clause variable shadows a type of the same
+ * name, so `Bag<T>` has this reading also when a type `T` is declared.
+ * Other argument names (`Bag<U>`) are not read this way, so that a
+ * misspelled type name stays an error.
+ */
+function implicitConditionalTarget(
+  ce: IComputeEngine,
+  targetSource: string
+): { head: Type; params: TypeParameter[] } | undefined {
+  const generic = genericTargetRecord(ce, targetSource);
+  if (generic === undefined) return undefined;
+  const { record, args } = generic;
+  if (record.alias === true || record._sumVariants !== undefined)
+    return undefined;
+  const declared = record.typeParams!;
+  if (
+    args !== undefined &&
+    args.join(', ') !== declared.map((p) => p.name).join(', ')
+  )
+    return undefined;
+  const params: TypeParameter[] = declared.map((p) => {
+    const param: TypeParameter = { name: p.name };
+    if (p.kind !== undefined) param.kind = p.kind;
+    if (p.bound !== undefined) param.bound = p.bound;
+    if (p.protocols !== undefined) param.protocols = p.protocols;
+    return param;
+  });
+  const head = applyTypeReference(
+    record,
+    params.map((p) =>
+      p.kind === 'value'
+        ? { kind: 'variable', name: p.name, value: true }
+        : { kind: 'variable', name: p.name }
+    )
+  );
+  return { head, params };
+}
+
+/**
+ * Why a conformance target that names a generic sum or a generic
+ * `type alias` (`tree`, `tree<T>`) cannot conform, or `null`.
+ *
+ * A variant of a generic sum is declared with only the parameters of its own
+ * payload, so the conformance is written for each variant.
+ */
+function genericTargetProblem(
+  ce: IComputeEngine,
+  targetSource: string
+): string | null {
+  const generic = genericTargetRecord(ce, targetSource);
+  if (generic === undefined) return null;
+  const { name, record } = generic;
+  if (record._sumVariants !== undefined) {
+    const variants = record._sumVariants.map((v) =>
+      v.typeParams.length > 0 ? `${v.name}<${v.typeParams.join(', ')}>` : v.name
+    );
+    return `the sum type \`${name}\` has type parameters, so each of its variants must be declared to conform on its own: \`${variants.join('`, `')}\``;
+  }
+  if (record.alias === true)
+    return `\`${name}\` is a structural type (\`type alias\`), and a structural type cannot conform to a protocol. Declare a nominal type (\`type ${name}<…> = …\`) instead`;
+  return null;
+}
+
+/** The message of a conformance target that does not parse as a type.
+ * `route` says how the variables of a conditional target are bound: by an
+ * Epsil `where` clause, or by the `where` option of the host call. */
+function unknownTargetMessage(
+  targetSource: string,
+  route: 'statement' | 'host'
+): string {
+  // `list<T>`: the author meant every `list<…>`.
+  const parts = /^\s*([^\s<>]+)\s*<([^<>]*)>\s*$/.exec(targetSource);
+  const args = parts?.[2].split(',').map((s) => s.trim());
+  if (
+    parts === null ||
+    args === undefined ||
+    !args.every((a) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(a))
+  )
+    return `the type \`${targetSource}\` is unknown`;
+  const binding =
+    route === 'statement'
+      ? `with a \`where\` clause: \`type ${targetSource} is … where ${args.join(', ')}\``
+      : `with the \`where\` option: \`{ where: "${args.join(', ')}" }\``;
+  return `the type \`${targetSource}\` is unknown. To make every \`${parts[1]}<…>\` conform, bind its variables ${binding}`;
+}
+
+/**
  * The ground target a conformance edge stands for at a receiver of type
  * `receiver`, or `null` when the edge does not apply to it.
  *
@@ -1299,15 +1421,23 @@ function edgeComparisonTarget(edge: ConformanceRecord): Type {
 }
 
 /** Does the edge apply to `receiver`, or to some subtype of it? Used only by
- * static advisory
- * verdicts, never to select an implementation. */
+ * static advisory verdicts, never to select an implementation. The
+ * `where T is P` check asks the same question through
+ * `TypeResolver.mayConform`, and the two must agree. */
 function edgeCouldApply(
   ce: ProtocolReadView,
   edge: ConformanceRecord,
   receiver: Type
 ): boolean {
   if (edgeTargetAt(ce, edge, receiver) !== null) return true;
-  return isSubtype(edgeComparisonTarget(edge), receiver);
+  if (edge.where === undefined) return targetMayFit(edge.target, receiver);
+  return conditionalTargetMayApply(
+    edge.target,
+    edge.where,
+    receiver,
+    conformsToOracle(ce),
+    (type, protocol) => ce._typeResolver.mayConform?.(type, protocol) ?? false
+  );
 }
 
 //
@@ -2211,13 +2341,22 @@ export function declareConformance(
     target = conditional.head;
     params = conditional.params;
   } else {
-    try {
-      target = parseType(targetSource, ce._typeResolver);
-    } catch {
-      return ce.error([
-        'protocol-target-unknown',
-        `the type \`${targetSource}\` is unknown`,
-      ]);
+    const implicit = implicitConditionalTarget(ce, targetSource);
+    if (implicit !== undefined) {
+      target = implicit.head;
+      params = implicit.params;
+    } else {
+      try {
+        target = parseType(targetSource, ce._typeResolver);
+      } catch {
+        const generic = genericTargetProblem(ce, targetSource);
+        if (generic !== null)
+          return ce.error(['protocol-conformance-target-invalid', generic]);
+        return ce.error([
+          'protocol-target-unknown',
+          unknownTargetMessage(targetSource, 'statement'),
+        ]);
+      }
     }
   }
 
@@ -2602,8 +2741,8 @@ function implCoversRequirements(
 // accessor is a host callback, and the compile planner refuses host
 // candidates (`compilation/protocol-dispatch.ts`), so a compiled qualified
 // read or write on a field-backed type declines and the expression stays
-// interpreted. Until objects themselves compile, there is no field load or
-// store representation for the planner to emit.
+// interpreted. The JavaScript operations for direct local field accesses
+// do not invoke protocol callbacks.
 //
 
 /** An accessor the engine synthesized for a field-backed property, as opposed
@@ -2719,8 +2858,7 @@ function fieldSatisfiesRequirement(
  * that cannot be answered has always stayed symbolic, while a write that
  * cannot be performed must not report success.
  *
- * As a host callback, it is refused by the compile planner, so the compiled
- * tier declines until object field loads have a compiled representation.
+ * The compile planner refuses this host callback.
  */
 function fieldGetter(name: string): FieldBackedImplementation {
   return {
@@ -2762,8 +2900,7 @@ function fieldGetter(name: string): FieldBackedImplementation {
  * by construction — this is the only check an invoker that reaches this
  * callback directly passes through.
  *
- * Like the getter, this is a host callback, so the compile planner refuses it
- * until object field stores have a compiled representation.
+ * Like the getter, this is a host callback, so the compile planner refuses it.
  */
 function fieldSetter(
   ce: IComputeEngine,
@@ -4676,12 +4813,21 @@ export function declareProtocolImplementationImpl(
     target = conditional.head;
     params = conditional.params;
   } else {
-    try {
-      target = parseType(targetSource, ce._typeResolver);
-    } catch {
-      throw Error(
-        `protocol-target-unknown: the type \`${targetSource}\` is unknown`
-      );
+    const implicit = implicitConditionalTarget(ce, targetSource);
+    if (implicit !== undefined) {
+      target = implicit.head;
+      params = implicit.params;
+    } else {
+      try {
+        target = parseType(targetSource, ce._typeResolver);
+      } catch {
+        const generic = genericTargetProblem(ce, targetSource);
+        if (generic !== null)
+          throw Error(`protocol-conformance-target-invalid: ${generic}`);
+        throw Error(
+          `protocol-target-unknown: ${unknownTargetMessage(targetSource, 'host')}`
+        );
+      }
     }
   }
   const problem = conformanceTargetProblem(
@@ -5298,10 +5444,12 @@ const QUALIFIED_MEMBER_EFFECTS = new WeakMap<
   >
 >();
 
-/** The `(record, member)` pairs whose effects are being computed. */
+/** The `(record, member)` pairs whose effects are being computed, each with
+ * the start of its computation (`startEffectsComputation()`). */
 const qualifiedMemberEffectsInFlight: {
   record: ProtocolRecord;
   member: string;
+  start: number;
 }[] = [];
 
 /**
@@ -5316,7 +5464,9 @@ const qualifiedMemberEffectsInFlight: {
  * the member again through the same protocol) contributes nothing, as the
  * in-flight case of `makeDispatcherDeriver` does. A result computed while
  * another pair or a dispatcher derivation is in flight (either can give a
- * partial set), or while a result may be discarded, is not kept.
+ * partial set), that read the partial answer of an older computation in
+ * progress (`EffectsDerivation.cut`), or while a result may be discarded, is
+ * not kept.
  */
 function qualifiedMemberEffects(
   ce: IComputeEngine,
@@ -5325,12 +5475,13 @@ function qualifiedMemberEffects(
 ): EffectSet | undefined {
   const record = qualifiedProtocolRecord(ce, protocol, member);
   if (record === undefined) return undefined;
-  if (
-    qualifiedMemberEffectsInFlight.some(
-      (x) => x.record === record && x.member === member
-    )
-  )
+  const inFlight = qualifiedMemberEffectsInFlight.find(
+    (x) => x.record === record && x.member === member
+  );
+  if (inFlight !== undefined) {
+    notePartialEffects(inFlight.start);
     return undefined;
+  }
   let perRecord = QUALIFIED_MEMBER_EFFECTS.get(record);
   if (perRecord === undefined) {
     perRecord = new Map();
@@ -5349,14 +5500,19 @@ function qualifiedMemberEffects(
     cached.scope?.deref() === scope
   )
     return cached.value;
-  qualifiedMemberEffectsInFlight.push({ record, member });
+  // Learns whether the value read the partial answer of an older
+  // computation.
+  const frame = beginEffectsDerivation(false);
+  qualifiedMemberEffectsInFlight.push({ record, member, start: frame.start });
   let value: EffectSet | undefined;
   try {
     value = recordMemberEffects(ce, record, member);
   } finally {
     qualifiedMemberEffectsInFlight.pop();
+    endEffectsDerivation(frame);
   }
   if (
+    frame.cut === undefined &&
     qualifiedMemberEffectsInFlight.length === 0 &&
     dispatcherDerivationsInFlight === 0 &&
     !ce._resultMayBeDiscarded()
@@ -5408,7 +5564,8 @@ setProtocolMemberEffectsHook((ce, protocol, member, scope) => {
  * static check, or the trial of an overload arm) the closure computes but
  * does NOT stamp: a memo stamped then would keep serving a union derived
  * from a discarded world afterwards. The first read afterwards recomputes.
- * (Same rule as `_BoxedOperatorDefinition._makeLiteralEffectsDeriver`.)
+ * Nor does it stamp a union that read the partial answer of a computation
+ * that started before it (`notePartialEffects()`, `effects-derivations.ts`).
  */
 function makeDispatcherDeriver(
   ce: IComputeEngine,
@@ -5427,9 +5584,13 @@ function makeDispatcherDeriver(
    * edges for one of the protocols. */
   let stampedScope: WeakRef<object> | undefined;
   let memo: EffectSet | undefined = undefined;
-  let inFlight = false;
+  /** The derivation in progress, if any. */
+  let inFlight: EffectsDerivation | undefined = undefined;
   return (): EffectSet | undefined => {
-    if (inFlight) return memo;
+    if (inFlight !== undefined) {
+      notePartialEffects(inFlight);
+      return memo;
+    }
     const records = protocolsWithMember(ce, member);
     const name = twin();
     const twinDef = name === undefined ? undefined : ce.lookupDefinition(name);
@@ -5446,16 +5607,19 @@ function makeDispatcherDeriver(
       stampedScope?.deref() === scope
     )
       return memo;
-    inFlight = true;
+    const derivation = beginEffectsDerivation();
+    inFlight = derivation;
     dispatcherDerivationsInFlight += 1;
     try {
       memo = derivedDispatcherEffects(ce, member, name);
       // A union that read a qualified call whose effects were in flight
-      // (`qualifiedMemberEffects()`) saw a partial set: it is returned, and
-      // computed again at the next read.
+      // (`qualifiedMemberEffects()`), or the partial set of a derivation
+      // that started before this one (`notePartialEffects()`), saw a partial
+      // set: it is returned, and computed again at the next read.
       if (
         !ce._resultMayBeDiscarded() &&
-        qualifiedMemberEffectsInFlight.length === 0
+        qualifiedMemberEffectsInFlight.length === 0 &&
+        derivation.cut === undefined
       ) {
         stampedConformance = ce._conformanceVersion;
         stampedCallable = ce._callableVersion;
@@ -5463,10 +5627,15 @@ function makeDispatcherDeriver(
         stampedTwin = twinDef;
         if (stampedScope?.deref() !== scope)
           stampedScope = scope === undefined ? undefined : new WeakRef(scope);
+      } else {
+        // `memo` holds the new union: the stamps of the previous one must
+        // not serve it, in this scope or in another.
+        stampedConformance = -1;
       }
       return memo;
     } finally {
-      inFlight = false;
+      inFlight = undefined;
+      endEffectsDerivation(derivation);
       dispatcherDerivationsInFlight -= 1;
     }
   };

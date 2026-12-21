@@ -328,6 +328,26 @@ export function isHostFunctionDefinition(
 }
 
 /**
+ * Whether `def` is a function of the program: a function made from a
+ * function literal (an Epsil `function f(x) { … }`, `_isLambda`) or a
+ * function of several clauses (`_isMultiClause`). The interpreter lists
+ * each argument of such a function that is a finite lazy collection with
+ * an effect (`listedHostArguments()` of `listed-element.ts`, CE-3190).
+ */
+export function isProgramFunctionDefinition(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  const d = def as
+    | { lazy?: boolean; _isLambda?: boolean; _isMultiClause?: boolean }
+    | undefined;
+  return (
+    d !== undefined &&
+    d.lazy !== true &&
+    (d._isLambda === true || d._isMultiClause === true)
+  );
+}
+
+/**
  * The nominal type that the operator definition `def` constructs, when `def`
  * is a user constructor function (a function that has the name of a nominal
  * type, installed by `installConstructorFunction()` in
@@ -346,6 +366,41 @@ export function constructorFunctionType(
     | undefined;
   if (d?._mintedTypeConstructor !== 'constructor') return undefined;
   return d._constructorFunction?.type;
+}
+
+/**
+ * Whether the operator definition `def` is the constructor that a type
+ * declaration minted for a nominal type and that has no `evaluate` handler
+ * (`mintTypeConstructor()` in `type-constructors.ts`). An application of
+ * such a constructor is an inert tagged value: its evaluation evaluates the
+ * operands and builds the same application again. The constructor of an
+ * object type is minted with an `evaluate` handler, which builds an object,
+ * and a user constructor function has a marker of its own.
+ */
+export function isInertTagConstructor(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  const d = def as { _mintedTypeConstructor?: string } | undefined;
+  return (
+    d?._mintedTypeConstructor === 'nominal' &&
+    def!.evaluate === undefined &&
+    def!.evaluateAsync === undefined
+  );
+}
+
+/**
+ * Whether an application of the operator definition `def` can be a tagged
+ * value of a nominal type: `def` is the constructor that the type declaration
+ * minted (`isInertTagConstructor()`), or a user constructor function. The
+ * operands of a tagged value are the parts of a value, as those of a `Tuple`
+ * literal are.
+ */
+export function isTagConstructor(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  return (
+    isInertTagConstructor(def) || constructorFunctionType(def) !== undefined
+  );
 }
 
 /**

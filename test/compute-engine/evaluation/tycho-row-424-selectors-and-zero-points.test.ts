@@ -353,10 +353,12 @@ describe('the derivative of an element selector is the selector of the derivativ
         .toString();
     expect(zero(['First', ['List', 1, 2]])).toBe('0');
     expect(zero(['Take', ['List', 1, 2, 3], 2])).toBe('[0,0]');
-    expect(zero(['Last', 'P'])).toBe('(0, 0)');
+    expect(zero(['Last', ['Evaluate', 'P']])).toBe('(0, 0)');
     // The index is constant between its jumps: the zero point while it is
     // in range, an absent point (as `At(P, 4)` is) past the end of `P`.
-    const d = ce.box(['D', ['At', 'P', ['Ceil', 'u']], 'u']).evaluate();
+    const d = ce
+      .box(['D', ['At', ['Evaluate', 'P'], ['Ceil', 'u']], 'u'])
+      .evaluate();
     expect(d.subs({ u: 1.5 }).N().toString()).toBe('(0, 0)');
     expect(d.subs({ u: 3.5 }).N().toString()).toBe(
       ce.box(['At', 'P', 4]).N().toString()
@@ -379,7 +381,7 @@ describe('the derivative of an element selector is the selector of the derivativ
     // `At` of a dictionary with a constant key read the dictionary as a
     // constant (its `has()` tests a key, not a symbol) and gave `0`, where
     // the value is `u²`. The rules of a selection decline, and the
-    // derivative is the derivative of the entry (CE-2386). `Record` is not
+    // entry can be requested explicitly (CE-2386). `Record` is not
     // an operator, so a read of it has no entry: the derivative declines.
     const ce = engine();
     const dict = [
@@ -394,9 +396,14 @@ describe('the derivative of an element selector is the selector of the derivativ
     ];
     const d = (container: unknown, key: string) =>
       ce.box(['D', ['At', container, { str: key }], 'u'] as never).evaluate();
-    expect(d(dict, 'b').json).toEqual(['Multiply', 2, 'u']);
+    expect(d(dict, 'b').operator).toBe('D');
+    const read = (key: string) =>
+      ce.box(['D', ['Evaluate', ['At', dict, { str: key }]], 'u'] as never)
+        .evaluate().json;
+    expect(read('b')).toEqual(['Multiply', 2, 'u']);
     // A key that the dictionary does not have
     expect(d(dict, 'c').operator).toBe('D');
+    expect(read('c')).toBe('NaN');
     expect(d(record, 'b').operator).toBe('D');
     // A constant dictionary
     expect(
@@ -484,22 +491,23 @@ describe('the derivative of an element selector is the selector of the derivativ
         .subs({ u: a })
         .N()
         .toString();
+    const pm = ['Evaluate', 'PM'];
     // Selected: absent, as the value is
     for (const expr of [
-      ['Last', 'PM'],
-      ['At', 'PM', 2],
+      ['Last', pm],
+      ['At', pm, 2],
     ]) {
       expect(at(expr, 0.5)).toBe('"Missing"');
       expect(value(expr, 0.5)).toBe('"Missing"');
     }
-    expect(at(['At', 'PM', ['Ceil', 'u']], 1.5)).toBe('"Missing"');
+    expect(at(['At', pm, ['Ceil', 'u']], 1.5)).toBe('"Missing"');
     // Not selected: the zero point
-    expect(at(['First', 'PM'], 0.5)).toBe('(0, 0)');
-    expect(at(['Take', 'PM', 1], 0.5)).toBe('[(0, 0)]');
-    expect(at(['At', 'PM', ['Ceil', 'u']], 0.5)).toBe('(0, 0)');
+    expect(at(['First', pm], 0.5)).toBe('(0, 0)');
+    expect(at(['Take', pm, 1], 0.5)).toBe('[(0, 0)]');
+    expect(at(['At', pm, ['Ceil', 'u']], 0.5)).toBe('(0, 0)');
     // Each coordinate: an absent point has absent coordinates, and the
     // absent value of a coordinate, a number, is `NaN`
-    expect(at(['PointX', 'PM'], 0.5)).toBe('[0,NaN]');
+    expect(at(['PointX', pm], 0.5)).toBe('[0,NaN]');
   });
 
   test('a container that can be a list or a dictionary is read by position', () => {
@@ -513,10 +521,11 @@ describe('the derivative of an element selector is the selector of the derivativ
         .box(['D', expr, 'u'] as never)
         .evaluate()
         .toString();
-    expect(d(['First', 'C'])).toBe('0');
-    expect(d(['Last', 'C'])).toBe('0');
-    expect(d(['Take', 'C', 1])).toBe('[0]');
-    expect(d(['At', 'C', 1])).toBe('0');
+    const container = ['Evaluate', 'C'];
+    expect(d(['First', container])).toBe('0');
+    expect(d(['Last', container])).toBe('0');
+    expect(d(['Take', container, 1])).toBe('[0]');
+    expect(d(['At', container, 1])).toBe('0');
   });
 
   test('a constant element that can be absent: the zero of its value', () => {
@@ -669,7 +678,7 @@ describe('a constant point element has the zero point as its derivative', () => 
     // An element read from a list of points, typed `missing | tuple`
     expect(
       ce
-        .box(['D', ['List', 'u', ['At', 'P', 3]], 'u'])
+        .box(['D', ['List', 'u', ['At', ['Evaluate', 'P'], 3]], 'u'])
         .evaluate()
         .toString()
     ).toBe('[1,(0, 0)]');

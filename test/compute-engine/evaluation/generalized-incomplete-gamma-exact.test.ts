@@ -32,6 +32,13 @@ describe('the generalized incomplete gamma function at exact operands', () => {
     expect(v.N().re).toBeCloseTo(2 / Math.E - 4 / Math.E ** 3, 14);
   });
 
+  test('GammaRegularized(1/2, 1, 4) = erfc(1) - erfc(2) (CE-3029)', () => {
+    const v = ce.expr(['GammaRegularized', R(1, 2), 1, 4]).evaluate();
+    expect(v.toString()).toBe('-Erfc(2) + Erfc(1)');
+    // mpmath: gammainc(0.5, 1, 4, regularized=True)
+    expect(v.N().re).toBeCloseTo(0.152621472069238, 14);
+  });
+
   test('a lower endpoint of 0 is the lower incomplete gamma', () => {
     expect(ce.expr(['Gamma', 2, 0, 1]).evaluate().toString()).toBe('1 - 2 / e');
     expect(

@@ -11,13 +11,16 @@
  * order is not settled decline.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { readFileSync } from 'node:fs';
+import { executeEpsil, parseEpsil, resolveLibraryNames } from '../../../../src/epsil.js';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+  isString,
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 type Point = Record<string, number | number[] | number[][]>;
@@ -60,6 +63,7 @@ function failure(f: () => unknown): string | undefined {
 /** The interpreter's value: a list is an array, a boolean a boolean. */
 function read(e: Expression): unknown {
   if (isNumber(e)) return e.re;
+  if (isString(e)) return e.string;
   if (e.symbol === 'True' || e.symbol === 'False') return e.symbol === 'True';
   if (isFunction(e, 'List') || isFunction(e, 'Tuple')) return e.ops.map(read);
   // A lazy collection (a `Map`, a `Filter`).
@@ -167,6 +171,48 @@ describe('IR: Pipe', () => {
     expect(js(['Pipe', 'x', 'Sin'], { to: 'interval-js' }).success).toBe(true);
   });
 
+  test('literal branches receive the whole list in order, including repeats', () => {
+    check(['Pipe', 'L', ['Tuple', 'Length', 'Sum', 'Mean', 'Min', 'Max', 'Sum']]);
+    check(['Pipe', 'I', ['Tuple', 'Length', 'Sum', 'First', 'Last']], POINTS.slice(2));
+    const stats = js([
+      'Pipe',
+      'L',
+      ['Dictionary', ['KeyValuePair', "'total'", 'Sum'], ['KeyValuePair', "'high'", 'Max']],
+    ]);
+    expect(stats.run!({ L: [-3, 2, 5] })).toEqual({ total: 4, high: 5 });
+    expect(stats.run!({ L: [] })).toEqual({ total: 0, high: NaN });
+  });
+
+  test.each(['interval-js', 'glsl'])('tuple reductions on %s use the ordinary calls', (to) => {
+    const piped = js(['Pipe', 'L3', ['Tuple', 'Sum', 'Max']], { to });
+    const calls = js(['Tuple', ['Sum', 'L3'], ['Max', 'L3']], { to });
+    expect(piped.code).toBe(calls.code);
+  });
+
+  test('declines a shadowed branch, a computed branch and an effectful source', () => {
+    const local = new ComputeEngine();
+    local.declare('L', 'list<real>');
+    local.pushScope();
+    local.declare('Sum', {
+      signature: '(list<real>) -> integer',
+      evaluate: () => local.number(42),
+    });
+    const expr = local.box(['Pipe', 'L', ['Tuple', 'Sum', 'Length']]);
+    expect(failure(() => compile(expr, IR))).toMatch(/pipe branch/);
+    expect(failure(() => js(['Pipe', 'L', ['Tuple', 'Sum', 'f']]))).toMatch(/pipe branch/);
+    expect(failure(() => js(['Pipe', ['List', ['Random']], ['Tuple', 'Sum', 'Max']]))).toMatch(/pure flat list/);
+  });
+
+  test('a tuple containing Missing must not become an absent point', () => {
+    const xs = ['Filter', 'L', lambda(['Greater', 't', 10], 't')];
+    for (const other of ['Last', 'Min']) {
+      const expr = ['IsMissing', ['Pipe', xs, ['Tuple', 'First', other]]];
+      expect(interpreted(expr, { L: [2, 4, -1] })).toBe(false);
+      expect(failure(() => js(expr))).toMatch(/needs `Length`/);
+    }
+    check(['IsMissing', ['Pipe', xs, ['Tuple', 'First', 'Length', 'Last']]]);
+  });
+
   // prettier-ignore
   test.each([
     ['a stage that is not applicable here (a free slot in a call)', ['Pipe', 'L', ['Map', ['Multiply', '_', 2]]], /`Pipe` of a stage that is not/],
@@ -240,6 +286,99 @@ describe('IR: Any, All, Contains and IndexOf', () => {
     ['IndexOf in a literal list', ['IndexOf', ['List', 1, 2, 'x', 2], 2]],
   ])('%s', (_, json) => {
     check(json);
+  });
+
+  test('IndexOf in a mutable integer alphabet returns zero for a miss', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const { diagnostics } = executeEpsil(engine, `
+function positions(xs: list<integer>) -> list<integer> {
+  let alphabet = listFrom(0..2)
+  let out: list<integer> = []
+  for x in xs {
+    let i = indexOf(alphabet, x)
+    out = [...out, i]
+    alphabet = [x, ...alphabet]
+  }
+  out
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.expr(['positions', ['List', 2, 2, 0, 7]]);
+    expect(read(call.evaluate())).toEqual([3, 1, 3, 0]);
+    expect(compile(call, IR).run!()).toEqual([3, 1, 3, 0]);
+  });
+
+  test('Monkey resolves builtin names from the captured string list', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const source = readFileSync(
+      'test/epsil/applications/monkey-interpreter.epsil',
+      'utf8'
+    );
+    const { diagnostics } = executeEpsil(
+      engine,
+      source.slice(0, source.indexOf('function compileSource')) + `
+        function builtinPosition(name: string) {
+          let k: integer = indexOf(builtinNames, name)
+          if k == 0 { -1 } else { sym(name, "BUILTIN", k - 1).index }
+        }
+      `
+    );
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    for (const [key, index] of [['len', 0], ['push', 4], ['other', -1]] as const) {
+      const call = engine.function('builtinPosition', [engine.string(key)]);
+      expect(call.evaluate().re).toBe(index);
+      expect(compile(call, { ...IR, constantFold: false }).run!()).toBe(index);
+    }
+  });
+
+  test('a string search with an effect declines without executing it', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const { value, diagnostics } = executeEpsil(engine, `
+      type Counter = object{n: integer}
+      function pick(c: Counter) { c.n = c.n + 1; "x" }
+      function findName(c: Counter) { indexOf(["x", pick(c)], "x") }
+      Counter(n: 0)
+    `);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.function('findName', [value]);
+    expect(() => compile(call, { ...IR, constantFold: false }))
+      .toThrow(/string search with an effect/);
+    expect(value.toString()).toBe('Counter(n: 0)');
+  });
+
+  test('knnPredict breaks distance ties by row and vote ties by class', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const source = readFileSync(
+      'test/epsil/applications/machine-learning.epsil',
+      'utf8'
+    );
+    const { diagnostics } = executeEpsil(
+      engine,
+      source.slice(source.indexOf('sqDist(p:'), source.indexOf('check("k-NN'))
+    );
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    engine.declare('K', 'integer');
+    const call = engine.box([
+      'knnPredict',
+      ['List', ['List', -2], ['List', 1], ['List', 2], ['List', -1]],
+      ['List', 2, 3, 1, 1],
+      ['List', 0],
+      'K',
+    ]);
+    const result = compile(call, { fallback: false });
+    // Rows 2 and 4 are equally close. With both, classes 3 and 1 tie.
+    for (const [K, expected] of [[1, 3], [2, 1]]) {
+      expect(call.subs({ K }).evaluate().re).toBe(expected);
+      expect(result.run!({ K })).toBe(expected);
+    }
+  });
+
+  test('IndexOf of an integer extremum handles empty lists and ties', () => {
+    for (const op of ['Min', 'Max'])
+      check(['IndexOf', 'I', [op, 'I']], [{ I: [] }, { I: [2, 1, 1, 2] }]);
   });
 
   test('-0 and 0 are the same element, as for the interpreter', () => {
@@ -416,6 +555,7 @@ describe('the forms the interpreter reads another way decline', () => {
     for (const json of [
       ['Contains', ['List', ['Rational', 1, 3], 2], 'x'],
       ['IndexOf', 'L', ['Rational', 1, 3]],
+      ['IndexOf', 'I', ['Max', ['List', ['Rational', 1, 3]]]],
       ['Contains', 'L', 'Pi'],
       ['Contains', ['Range', 0, 1, 0.1], 'x'],
       ['Contains', ['Map', ['Function', ['Divide', 't', 3], 't'], 'I'], 'x'],
@@ -443,5 +583,120 @@ describe('the forms the interpreter reads another way decline', () => {
     const r = js(['KroneckerDelta', ['Divide', 'x', 'x'], ['Divide', 'x', 'x']]);
     expect(r.run({ x: 0 })).toBe(1);
     expect(r.run({ x: 2 })).toBe(1);
+  });
+});
+
+describe('Epsil membership, lookup and projections on JavaScript', () => {
+  function program(source: string) {
+    const engine = new ComputeEngine();
+    engine.declare('keys', 'list<string>');
+    engine.declare('key', 'string');
+    engine.declare('xs', 'list<real>');
+    engine.declare('x', 'real');
+    return engine.box(resolveLibraryNames(parseEpsil(source)[0], source, engine));
+  }
+
+  const workflow = (name: string) =>
+    readFileSync('test/epsil/corpus/workflows/' + name + '.epsil', 'utf8');
+
+  test.each([
+    ['ticket-sales', [4, 39]],
+    ['qualifying', ['Li', 'Bo', 'Ana']],
+  ] as const)('runs the complete %s workflow', (name, expected) => {
+    const expr = program(workflow(name));
+    const result = compile(expr, IR);
+    expect(read(expr.evaluate({ materialization: true }))).toEqual(expected);
+    expect(result.run!({})).toEqual(expected);
+  });
+
+  test('a short prefix cannot yield a partial column', () => {
+    const expr = program(workflow('qualifying').replace('..3', '..6'));
+    const result = compile(expr, IR);
+    expect(expr.evaluate().symbol).toBe('Missing');
+    expect(() => result.run!({})).toThrow(/span/);
+    expect(() => compile(program('isMissing([{a:1}][..2]["a"])'), IR)).toThrow();
+  });
+
+  test('set filters retain order and repeats, including normalized text', () => {
+    for (const source of ['keys[set("é","pear")]', 'keys |> set("é","pear")']) {
+      const result = compile(program(source), IR);
+      expect(result.run!({ keys: ['pear', 'Pear', 'e\u0301', 'pear'] }))
+        .toEqual(['pear', 'é', 'pear']);
+      expect(result.run!({ keys: [] })).toEqual([]);
+    }
+  });
+
+  test('a set filter, price lookup and sum share one traversal', () => {
+    const expr = program('keys[set("é","pear")] |> { "é": 3, pear: 2 } |> sum');
+    const result = compile(expr, IR);
+    expect(result.run!({ keys: ['pear', 'e\u0301', 'refund', 'pear'] })).toBe(7);
+    expect(result.run!({ keys: [] })).toBe(0);
+    expect(result.code).not.toContain('.push(');
+    expect(result.code.match(/_SYS\.tel\(/g)).toHaveLength(1);
+  });
+
+  test('uses literals behind locals and computes prices and fields', () => {
+    const filtered = compile(program('let a = [3,4,3]\na |> set(3,5)'), IR);
+    expect(filtered.run!({})).toEqual([3, 3]);
+    const scalar = compile(program('let n = 3\nn |> set(3,5)'), IR);
+    expect(scalar.run!({})).toBe(true);
+    const price = compile(program('keys |> {pear:x^2}'), IR);
+    expect(price.run!({ keys: ['pear', 'pear'], x: 3 })).toEqual([9, 9]);
+    const record = compile(program('let p = {age:x, score:3}\np[["score","age"]]'), IR);
+    expect(record.run!({ x: 7 })).toEqual({ score: 3, age: 7 });
+  });
+
+  test('dictionary lookup treats a string as one key and checks own keys', () => {
+    const prices = '{pear:2, apple:3}';
+    const one = compile(program('key |> ' + prices), IR);
+    expect(one.run!({ key: 'pear' })).toBe(2);
+    expect(one.run!({ key: 'constructor' })).toBeNaN();
+    expect(compile(program('"unknown" |> ' + prices), IR).run!({})).toBeNaN();
+    const many = compile(program('keys |> ' + prices), IR);
+    expect(many.run!({ keys: ['apple', 'pear', 'none', 'apple'] }))
+      .toEqual([3, 2, NaN, 3]);
+    expect(many.run!({ keys: [] })).toEqual([]);
+    expect(compile(program('keys |> {a:"one"}'), IR).run!({ keys: ['a', 'b'] }))
+      .toEqual(['one', undefined]);
+    expect(compile(program('[1,2] |> {lo:min,hi:max}'), IR).run!({}))
+      .toEqual({ lo: 1, hi: 2 });
+  });
+
+  test('projects each row in requested field order', () => {
+    const rows = '[{name:"Ada",age:36},{name:"Grace",age:85}]';
+    const run = (s: string) => compile(program(s), IR).run!({});
+    expect(run(rows + '["age"]')).toEqual([36, 85]);
+    const result = run(rows + '[["age","name"]]') as object[];
+    expect(result).toEqual([{ age: 36, name: 'Ada' }, { age: 85, name: 'Grace' }]);
+    expect(result.map(Object.keys)).toEqual([['age', 'name'], ['age', 'name']]);
+    expect(run('{a:1,b:2}[["b","c"]]')).toEqual({ b: 2, c: NaN });
+    expect(() => run(rows + '[["name","name"]]')).toThrow();
+  });
+
+  test.each([
+    ['xs[set(1,3)]', [3, 1, 3]],
+    ['xs |> set()', []],
+    ['xs |> interval(open(0),3)', [3, 1, 3]],
+    ['xs[interval(0,open(3))]', [0, 1]],
+    ['xs[interval(3,0)]', []],
+  ] as const)('%s filters numeric inputs', (source, expected) => {
+    const result = compile(program(source), IR);
+    expect(result.run!({ xs: [3, -1, 0, 1, 3, 4] })).toEqual(expected);
+  });
+
+  test('numeric topics produce booleans', () => {
+    const set = compile(program('x |> set(1,3)'), IR);
+    expect(set.run!({ x: 1 })).toBe(true);
+    expect(set.run!({ x: 1 + Number.EPSILON })).toBe(false);
+    expect(compile(program('x |> interval(1,3)'), IR).run!({ x: 3 })).toBe(true);
+  });
+
+  test.each([
+    '[1/3][set(0.3333333333333333)]',
+    '[0.3333333333333333][interval(1/3,1)]',
+    '[0.1+0.2][set(0.3)]',
+    '"cat" |> set("c","cat")',
+  ])('declines %s where simple membership would be wrong', (source) => {
+    expect(() => compile(program(source), IR)).toThrow(/membership/);
   });
 });

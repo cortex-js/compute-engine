@@ -1,3 +1,4 @@
+import type { Type } from '../../common/type/types.js';
 import type {
   Expression,
   EvaluateOptions,
@@ -27,6 +28,7 @@ import {
   wildcardName,
   wildcardType,
 } from './pattern-utils.js';
+import { isInertTagConstructor } from './definition-guards.js';
 import { errorOpsWithoutTrace, withErrorFrames } from './error-value.js';
 import { matchCaseNarrowing, withNarrowing } from './type-test-narrowing.js';
 import {
@@ -87,7 +89,15 @@ import {
  *   equality (`isEqual` for numbers) — see `leafEquals`.
  * - **Tier 2 — fixed-shape destructuring.** `List`/`Tuple` patterns whose
  *   elements are bindings, `_`, literals, pins, or nested fixed shapes, with at
- *   most one `___rest`. Compiled into a flat positional extraction plan.
+ *   most one `___rest`. Compiled into a flat positional extraction plan. A
+ *   constructor pattern (`node(k, _, _)`, `leaf()`: an application of a name
+ *   that the standard library does not define, with no rest) is a fixed shape
+ *   too. It is read in place when the subject is a tagged value of a nominal
+ *   type (`isInertTagConstructor()`), whose operands are positional; when the
+ *   subject is another application of the same name, the generic matcher
+ *   decides the case. The generic matcher reads the structural form of the
+ *   subject, which is a copy of the whole tree of a tagged value that was
+ *   just built (CE-3134).
  * - **Tier 3 — general.** Everything else falls back to the generic matcher —
  *   the semantic reference implementation. Tiers 0–2 are observationally
  *   identical to it (property-tested).
@@ -123,10 +133,11 @@ export type ElementPlan =
   | { kind: 'shape'; node: ShapeNode }; // nested fixed shape
 
 /** A tier-2 sequence shape (`List`/`Tuple`): fixed prefix, optional single rest,
- * fixed suffix. */
+ * fixed suffix. A constructor pattern has another operator, no rest and no
+ * suffix. */
 export interface SeqShapeNode {
   kind: 'seq';
-  operator: string; // 'List' | 'Tuple'
+  operator: string; // 'List' | 'Tuple' | the name of a constructor
   prefix: ElementPlan[];
   rest: { key: string | null } | undefined; // `___name` (key) / `___` (null)
   suffix: ElementPlan[];
@@ -167,7 +178,8 @@ export interface CompiledCase {
   tests?: LeafTest[];
   // Tier 2: extraction shape.
   shape?: ShapeNode;
-  // Tier 3: raw pattern(s), pins resolved per evaluation.
+  // Tier 3: raw pattern(s), pins resolved per evaluation. Tier 2: the raw
+  // pattern, for a subject that a constructor shape cannot decide.
   rawPatterns?: Expression[];
 }
 
@@ -488,13 +500,15 @@ export function evaluateMatchReference(
 export function buildCaseClosure(
   ce: ComputeEngine,
   operand: Expression,
-  names: ReadonlyArray<string>
+  names: ReadonlyArray<string>,
+  inferredParamTypes?: ReadonlyMap<string, Type>
 ): Expression | undefined {
   return markCaseClosure(
-    canonicalFunctionLiteralArguments(ce, [
-      operand,
-      ...names.map((n) => ce.symbol(n, { canonical: false })),
-    ])
+    canonicalFunctionLiteralArguments(
+      ce,
+      [operand, ...names.map((n) => ce.symbol(n, { canonical: false }))],
+      { inferredParamTypes }
+    )
   );
 }
 
@@ -571,7 +585,13 @@ function matchCompiled(
     }
     case 2: {
       const sub: Substitution = {};
-      return matchShape(ce, cc.shape!, subject, sub) ? sub : null;
+      const state: ShapeState = { undecided: false };
+      if (matchShape(ce, cc.shape!, subject, sub, state)) return sub;
+      // A constructor shape met an application of its name that is not a
+      // tagged value: the generic matcher decides.
+      return state.undecided
+        ? matchPattern(ce, subject, cc.rawPatterns![0])
+        : null;
     }
     default: {
       // Tier 3: the range-aware, dict-aware matcher (which resolves pins per
@@ -601,16 +621,37 @@ function dispatchIndex(
   return undefined;
 }
 
-/** Match a fixed shape — a `List`/`Tuple` sequence positionally, or a
- * `Dictionary` by key (open match). */
+/** The state of one `matchShape()` call. `undecided` is set when a
+ * constructor shape meets an application of its name that is not a tagged
+ * value of a nominal type: the shape then answers no match, and the caller
+ * gives the case to the generic matcher, which reads such an application by
+ * the flags of its operator (an operator that commutes matches its operands
+ * in any order). */
+type ShapeState = { undecided: boolean };
+
+/** Match a fixed shape — a `List`/`Tuple` sequence or a constructor pattern
+ * positionally, or a `Dictionary` by key (open match). */
 function matchShape(
   ce: ComputeEngine,
   node: ShapeNode,
   subject: Expression,
-  sub: Substitution
+  sub: Substitution,
+  state: ShapeState
 ): boolean {
-  if (node.kind === 'dict') return matchDictShape(ce, node, subject, sub);
+  if (node.kind === 'dict')
+    return matchDictShape(ce, node, subject, sub, state);
   if (!isFunction(subject)) return false;
+
+  // A constructor shape: the generic matcher matches no other operator
+  // (`classifyShape()` leaves out the names whose patterns it reads in
+  // another form).
+  if (node.operator !== 'List' && node.operator !== 'Tuple') {
+    if (subject.operator !== node.operator) return false;
+    if (!isInertTagConstructor(subject.operatorDefinition)) {
+      state.undecided = true;
+      return false;
+    }
+  }
 
   // The elements a `List` shape is matched against: the operands of a
   // `List`, or — for a lazy list value (`lazyListLength`) — the collection
@@ -636,11 +677,13 @@ function matchShape(
 
   const element = (i: number): Expression => at(i) ?? ce.Nothing;
   for (let i = 0; i < node.prefix.length; i++)
-    if (!matchElement(ce, node.prefix[i], element(i), sub)) return false;
+    if (!matchElement(ce, node.prefix[i], element(i), sub, state)) return false;
 
   const sLen = node.suffix.length;
   for (let j = 0; j < sLen; j++)
-    if (!matchElement(ce, node.suffix[j], element(length - sLen + j), sub))
+    if (
+      !matchElement(ce, node.suffix[j], element(length - sLen + j), sub, state)
+    )
       return false;
 
   if (node.rest !== undefined && node.rest.key !== null) {
@@ -670,13 +713,14 @@ function matchDictShape(
   ce: ComputeEngine,
   node: DictShapeNode,
   subject: Expression,
-  sub: Substitution
+  sub: Substitution,
+  state: ShapeState
 ): boolean {
   if (!isDictionary(subject)) return false;
   for (const { key, value } of node.entries) {
     const v = subject.get(key);
     if (v === undefined) return false; // missing key → fall through
-    if (!matchElement(ce, value, v, sub)) return false;
+    if (!matchElement(ce, value, v, sub, state)) return false;
   }
   return true;
 }
@@ -685,7 +729,8 @@ function matchElement(
   ce: ComputeEngine,
   el: ElementPlan,
   op: Expression,
-  sub: Substitution
+  sub: Substitution,
+  state: ShapeState
 ): boolean {
   switch (el.kind) {
     case 'ignore':
@@ -698,7 +743,7 @@ function matchElement(
     case 'pin':
       return op.match(resolvePin(el.expr)) !== null;
     case 'shape':
-      return matchShape(ce, el.node, op, sub);
+      return matchShape(ce, el.node, op, sub, state);
   }
 }
 
@@ -909,7 +954,7 @@ function buildMatchPlan(
     }
     const shape = classifyShape(patternRaw);
     if (shape !== undefined && !hasRepeatedKeys(shape)) {
-      compiled.push({ ...base, tier: 2, shape });
+      compiled.push({ ...base, tier: 2, shape, rawPatterns: [patternRaw] });
       continue;
     }
     compiled.push({ ...base, tier: 3, rawPatterns: [patternRaw] });
@@ -1048,14 +1093,16 @@ function hashableSubjectKey(subject: Expression): string | undefined {
   return integerKey(subject);
 }
 
-/** Classify a `List`/`Tuple`/`Dictionary` pattern as a fixed shape, or
- * `undefined` if any element is not shape-compatible (operator patterns, `__`
- * sequences, more than one `___rest`, or — for dictionaries — a non-literal key
- * or a value that is not itself a fixed shape). */
+/** Classify a `List`/`Tuple`/`Dictionary` pattern or a constructor pattern
+ * as a fixed shape, or `undefined` if any element is not shape-compatible
+ * (operator patterns, `__` sequences, more than one `___rest`, a rest in a
+ * constructor pattern, or — for dictionaries — a non-literal key or a value
+ * that is not itself a fixed shape). */
 function classifyShape(p: Expression): ShapeNode | undefined {
   if (!isFunction(p)) return undefined;
   if (p.operator === 'Dictionary') return classifyDictShape(p);
-  if (p.operator !== 'List' && p.operator !== 'Tuple') return undefined;
+  if (p.operator !== 'List' && p.operator !== 'Tuple')
+    return classifyConstructorShape(p);
 
   const prefix: ElementPlan[] = [];
   const suffix: ElementPlan[] = [];
@@ -1084,6 +1131,37 @@ function classifyShape(p: Expression): ShapeNode | undefined {
   }
 
   return { kind: 'seq', operator: p.operator, prefix, rest, suffix };
+}
+
+/**
+ * Classify a constructor pattern (`node(k, _, _)`, `leaf()`) as a fixed
+ * shape: every operand is a binding, `_`, a literal, a pin or a nested fixed
+ * shape. `undefined` for a wildcard head (`_f(x)`), a rest or a sequence
+ * wildcard, and a name that the standard library defines as an operator: the
+ * generic matcher reads some of these in another form (`Divide(_a, _b)`
+ * matches the number `3/2`), and `Error`, `Range`, `Pin` and `Alternatives`
+ * have rules of their own in a pattern. A shape is read in place only for a
+ * tagged value of a nominal type (`matchShape()`).
+ */
+function classifyConstructorShape(p: Expression): ShapeNode | undefined {
+  if (!isFunction(p)) return undefined;
+  const name = p.operator;
+  if (name.startsWith('_') || isLibraryOperatorName(p.engine, name))
+    return undefined;
+  const prefix: ElementPlan[] = [];
+  for (const el of p.ops) {
+    const ep = isWildcard(el) ? classifyValueElement(el) : classifyElement(el);
+    if (ep === undefined) return undefined;
+    prefix.push(ep);
+  }
+  return { kind: 'seq', operator: name, prefix, rest: undefined, suffix: [] };
+}
+
+/** Does the system scope, where the standard library is installed, define
+ * `name` as an operator? */
+function isLibraryOperatorName(ce: ComputeEngine, name: string): boolean {
+  const binding = ce._evalContextStack[0]?.lexicalScope.bindings.get(name);
+  return binding !== undefined && 'operator' in binding;
 }
 
 /** Classify a `Dictionary` pattern as a fixed dict shape, or `undefined` if a
@@ -1303,9 +1381,11 @@ function matchPattern(
   // fails the case.
   if (hasLazyListAt(subject, raw)) {
     const shape = classifyShape(raw);
+    const state: ShapeState = { undecided: false };
     if (shape !== undefined && !hasRepeatedKeys(shape)) {
       const shaped: Substitution = {};
-      return matchShape(ce, shape, subject, shaped) ? shaped : null;
+      if (matchShape(ce, shape, subject, shaped, state)) return shaped;
+      if (!state.undecided) return null;
     }
     const viewed = lazyListView(ce, subject, raw);
     if (viewed === null) return null;
@@ -1313,6 +1393,19 @@ function matchPattern(
   }
 
   const pattern = resolvePins(ce, raw);
+  // A single wildcard (`_`, `_x`) takes a subject that is its own value (a
+  // list of numbers, a tagged value of a nominal type: `_isValueData()`) as
+  // it is, where the generic matcher captures its structural form, an equal
+  // copy. Such a value holds no symbol other than `True` and `False`, so no
+  // wildcard either, and the copy of the whole tree of a tagged value that
+  // was just built cost time in proportion to its size (CE-3134).
+  if (
+    isSymbol(pattern) &&
+    wildcardType(pattern) === 'Wildcard' &&
+    isFunction(subject) &&
+    subject._isValueData()
+  )
+    return pattern.symbol === '_' ? {} : { [pattern.symbol]: subject };
   if (!patternHasDict(pattern))
     return subject.match(pattern) as Substitution | null;
   const sub: Substitution = {};

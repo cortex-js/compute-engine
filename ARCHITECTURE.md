@@ -427,7 +427,7 @@ part (`∞ + i`) types `infinity`. Every spelling of the same value — the
 finiteness promise; NaN answers `false` to it.
 
 Two non-finite results are kept apart. A pole is `~oo` (`5/0`, `Gamma(0)`). A
-form with no value (`0/0`, `0·∞`, `∞ − ∞`, `0^0`, `Mod(5, 0)`) and a
+form with no value (`0/0`, `0·∞`, `∞ − ∞`, `∞^0`, `Mod(5, 0)`) and a
 floating-point failure (`0.0/0.0`) are `NaN`, on the exact route, under `.N()`
 and in every compiled target. `Indeterminate` is an input spelling of `NaN`
 only (user decision of 2026-11-02, `docs/ERROR-MODEL.md`, "One static error,
@@ -492,19 +492,38 @@ the operation with human-readable labels (a ~250-entry registry in
 (`symbolic/explain-derivative.ts`) self-registers via `_setExplainDDriver`,
 keeping `boxed-expression/` free of an upward import into `symbolic/`.
 
+### When an operand is evaluated
+
+**The operator declares what each operand means and when it runs.** A caller
+can tell from the contract whether the operator expects a value, an
+expression, a name, a pattern, a unit specification or a computation to
+run later. Do not infer intent from a variable's current binding, the
+shape of a subexpression or the contents of a replacement rule.
+
+Canonicalizing an expression, binding its names and evaluating it are
+separate operations. A held expression can have a canonical form. A binder
+can evaluate a body with its variable shielded. A conditional can demand
+one branch and leave the other untouched.
+
+The [operand evaluation model](docs/OPERAND-EVALUATION-MODEL.md) records
+the design decision, the meaning of explicit evaluation and quotation,
+and the differences still to migrate. Apply it when adding or reviewing
+operators. A simpler, predictable contract can justify a breaking change.
+Record the old behavior and the migration when implementing one.
+
 ### Bound variables, free symbols, and assigned values
 
 _(Convention ratified 2026-07-24. It governs every operator, including future
 ones — check new binder operators against it.)_
 
-One rule governs how an assigned symbol value interacts with every operation:
+Once an operand is evaluated, one rule governs how it reads assigned values:
 
 > **A bound variable is a pure symbol: its declared type and in-scope
 > assumptions apply, its assigned value never does. A free symbol's value always
 > applies under evaluation — in every operator uniformly.**
 
-There is no taxonomy of "symbolic" vs "value-considering" operators. What varies
-is whether an operator **binds** a variable:
+The operand contract determines whether evaluation takes place. During
+evaluation, what matters is whether the operator **binds** a variable:
 
 - **Binder operators** — `D`/`Derivative`, `Integrate`, `Limit`, `Sum`,
   `Product`, `Solve`, `Function` (lambda parameters), comprehension/table
@@ -515,12 +534,17 @@ is whether an operator **binds** a variable:
   That variable is shielded from
   any same-named global assignment for the whole operation, **including in the
   result**: with `x := 5`, `D(x², x)` is `2x` and `Integrate(x², x)` is `x³/3`,
-  both left in terms of the still-symbolic `x`. Any _other_ symbol in the
-  operand is free and resolves normally: with `a := 3` as well, `D(a·x², x)` is
-  `6x`.
-- **Non-binder operators** — `Together`, `Expand`, `Factor`, `Simplify`,
-  arithmetic, everything else — bind nothing, so all their symbols are free and
-  all values apply: `Together(1/x + a/x²)` with those assignments is `8/25`.
+  both left in terms of the still-symbolic `x`. Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` also
+  keep free names literal. With `a := 3`, `D(a·x², x)` gives `2a·x`.
+  Write `D(Evaluate(a)·x², x)` for `6x`. The request runs in the caller
+  before binding. `ReleaseHold` splices a held formula at the same stage.
+- **Equation solvers** read a bare first name once, so a variable can
+  supply an equation or a system. `Solve` and `NSolve` keep compound inputs
+  literal and prepare explicit requests before choosing unknowns. With
+  `x := 5`, `Solve(x, x)` gives `[]` and `Solve(x + 0, x)` gives `[0]`.
+- **Non-binder operators** such as `Together`, `Expand`, `Factor` and
+  `Simplify` introduce no bindings. Free names in operands they evaluate
+  read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.
 - **`HoldValues`** is not an exception but the rule made available à la carte:
   it is itself a binder, binding the assigned free symbols of its body (all of
   them, or a listed subset via a second operand) — the analogue of Mathematica's
@@ -534,7 +558,7 @@ Two footnotes:
   surface) is value-blind wholesale — as if the expression were wrapped in
   `HoldValues`. That is its documented contract (see
   [`docs/SIMPLIFY.md`](./docs/SIMPLIFY.md)); the `Simplify` _operator_ evaluates
-  its argument like any operator.
+  its argument.
 - Shielding is implemented by shadow-declaring the bound variable valueless
   (keeping its type; assumptions survive) in a temporary scope — use the shared
   `withValueShield` helper (`boxed-expression/utils.ts`), do not invent
@@ -544,6 +568,28 @@ Implementation status: the convention is enforced across the binder operators
 (`D`, `Integrate`, `Limit`, `Solve` — positional and bundled — and
 `JacobianMatrix`), and `HoldValues` is implemented. The complete binding and
 scope contract is in [`docs/SCOPING-MODEL.md`](./docs/SCOPING-MODEL.md).
+
+### Symbolic conditionals and effects
+
+A symbolic conditional represents a value. Algebra can duplicate it, combine
+two occurrences or discard it. Those operations must never schedule a write,
+repeat an output or change the number of random draws.
+
+Evaluate the guard first. A decided `If` or `Which` runs just the selected arm,
+which may have effects. When a scalar guard remains undecided, check the
+work that would be deferred, including later reachable guards of `Which`.
+A known impure effect gives an `incompatible-type` error at the guard
+(expected `boolean`) before any branch runs. This applies equally to a
+stored value, an operand and a function result. Epsil also requires a
+decision for a discarded `if` statement.
+
+Use the [type system's effects](docs/EFFECTS-MODEL.md) and its confinement
+inference (`hasDeferredEffect()`). The branch is the boundary. It may update
+a temporary it declares, even in a loop. A parameter or local of the
+enclosing function is outside that boundary. An unresolved mathematical
+head alone may stay symbolic, but cannot hide a known effect in its arguments.
+Producing a function or quoting code with `Hold` does not run its body.
+Use an explicit function to delay a computation that has effects.
 
 ## Type system
 
@@ -1329,6 +1375,13 @@ value.
 There are four ways to check if expressions are equal, each with different
 semantics:
 
+- **Structural comparison operands.** MathJSON `Same` (Epsil `===`) compares
+  evaluated values. `IsSame` compares the supplied expressions before
+  canonicalization. Only `Same` compares names inside library `Hold`
+  quotations by spelling, even in a list of quotations. This prevents a
+  binding attached during boxing from distinguishing otherwise identical
+  quoted syntax. The quotation heads still have to agree. The host method
+  `.isSame()` retains binding identity throughout the tree for internal keys.
 - **`.isSame(v)`** — Fast exact structural/symbolic check. No evaluation, no
   tolerance. Accepts primitives (`number`, `bigint`, `boolean`, `string`) and
   `Expression`. **Strictly syntactic, everywhere**: a symbol's assigned value is
@@ -1376,7 +1429,12 @@ semantics:
   (user decisions 2026-09-30 and 2026-11-20, CE-1603): two exact numbers are
   compared exactly (`1/3` vs `3333333333333/10^13` is not equal), and a float
   is compared with the other value at the working precision (see "Comparison
-  tolerance" above). `.is()` keeps the tolerance.
+  tolerance" above). An operand whose `.N()` value is the estimate of a
+  quadrature (`∫₀^∞ e^{-3t} dt`) is compared by its exact evaluation, or by the
+  estimate when the integral has no closed form. The uncertainty of the
+  estimate takes no part, as in the operators: two such integrals with one
+  value can have estimates that differ in the last digit, and they are then
+  not equal. `.is()` keeps the tolerance.
 
 - **`.isIdenticallyEqual(v)`** — Full identity in all free variables (the
   `IdenticallyEqual` / `\equiv` tier). Everything `.isEqual()` does, plus the
@@ -1460,17 +1518,24 @@ collection contracts. In particular:
   because of this.
 - A recursive user function that is called again, inside its own evaluation,
   with an argument that contains a free symbol, and whose value there contains
-  a free symbol too, is not unrolled: `R(3, y)` stays `R(3, y)`. The evaluated
-  arguments are kept (`R(3, Sin(0), y)` becomes `R(3, 0, y)`). A recursion
-  that passes a free symbol on but whose values hold none gives its value
-  (`h(n, s) = if n = 0 then 1 else h(n - 1, s)`: `h(1, p)` is `1`); a
-  recursive call with a free symbol that reaches the recursion limit declines
-  too, also when the limit is reached by other work in its body. In a mutual
-  recursion, the outermost application of the cycle declines. A recursion that
-  declines has run its bodies down to the level that declines, with their
-  effects (`print`, an assignment to an outer variable). Numeric arguments are
-  not affected and use the application memo. (`SymbolicRecursion` and
-  `guardSymbolicRecursion` in `function-utils.ts`.)
+  a free symbol too and is not one of the arguments of that inner call or a
+  part of one, is not unrolled: with
+  `R(n, y) = if n = 0 then y else y + R(n - 1, y)`, `R(3, y)` stays `R(3, y)`.
+  The evaluated arguments are kept (`R(3, Sin(0) + y)` becomes `R(3, y)`). A
+  recursion that passes a free symbol on but whose values hold none gives its
+  value (`h(n, s) = if n = 0 then 1 else h(n - 1, s)`: `h(1, p)` is `1`), and so
+  does one whose value at each inner call is an argument of that call or a part
+  of one (`j(n, F) = if n = 0 then F else j(n - 1, F)`: `j(2, x^3)` is `x^3`),
+  because such a value does not grow from level to level. An argument of a `hold`
+  parameter is compared as written, so with `hold j`, `j(2, x + x)` stays as
+  written: its value `2x` is not a part of `x + x`. A recursive call with a free
+  symbol that reaches the recursion limit declines too, also when the limit is
+  reached by other work in its body. In a mutual recursion, the
+  outermost application of the cycle declines. A recursion that declines has run
+  its bodies down to the level that declines, with their effects (`print`, an
+  assignment to an outer variable). Numeric arguments are not affected and use
+  the application memo. (`SymbolicRecursion` and `guardSymbolicRecursion` in
+  `function-utils.ts`.)
 - A host `evaluate` or `evaluateAsync` handler must not evaluate an expression
   that contains the call it evaluates. The engine does not detect this, and the
   result is not specified. Under `evaluateAsync()` the outer promise never

@@ -9,8 +9,20 @@ import {
   centeredDiffHigherOrderVector,
   isBeyondSafeInteger,
 } from '../numerics/numeric.js';
+import { modularInverse } from '../numerics/numeric-bigint.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
 import { negativePolygamma } from '../numerics/negative-polygamma.js';
+import {
+  betaDensity,
+  binomialMass,
+  chiSquareCumulative,
+  chiSquareDensity,
+  fRatioDensity,
+  gammaCumulative,
+  gammaDensity,
+  negativeBinomialMass,
+  poissonMass,
+} from '../numerics/densities.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { apca } from '@arnog/colors';
 import {
@@ -70,7 +82,11 @@ import {
   sinIntegral,
   cosIntegral,
   expIntegralEi,
+  expIntegralE,
   logIntegral,
+  sinhIntegral,
+  coshIntegral,
+  pochhammer,
   erfi,
   agm,
   ellipticK,
@@ -106,12 +122,16 @@ import {
   tailReachesInfinity,
 } from '../numerics/divergent-tail.js';
 import { rangeCount } from '../numerics/range-count.js';
+import { MAX_FIT_DEGREE, polynomialFit } from '../numerics/polynomial-fit.js';
 import {
   correlation,
+  countInBins,
   covariance,
+  equalBinEdges,
   kurtosis,
   mode,
   populationCovariance,
+  quantileOfSorted,
   quartiles,
   skewness,
 } from '../numerics/statistics.js';
@@ -178,13 +198,21 @@ import {
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import { CapabilityDeniedError } from '../effects-registry.js';
-import { BIGINT_HELPERS } from './bigint-runtime.js';
+import {
+  BIGINT_HELPERS,
+  bbitLength,
+  INTEGER_FUNCTIONS,
+  INTEGER_LISTS,
+  NonFiniteValue,
+} from './bigint-runtime.js';
+import { rotateBits } from '../numerics/bigint.js';
 import { MATRIX_HELPERS } from './matrix-runtime.js';
 import { TEXT_HELPERS } from './text-runtime.js';
 import {
   broadcastNumbers,
   broadcastNumbersSlice,
   type BroadcastBatchBody,
+  type BroadcastFrame,
   type BroadcastSlice,
 } from './broadcast.js';
 import type {
@@ -774,6 +802,12 @@ export const SYS_HELPERS = {
   idigits: integerDigits,
   idivisors: (n: number): number[] => divisorsOf('Divisors', n, false),
   iprimefactors: (n: number): number[] => divisorsOf('PrimeFactors', n, true),
+  // The pairs of `FactorInteger`.
+  ifactors: (n: number): number[][] => {
+    if (!Number.isInteger(integerOperand('FactorInteger', n)))
+      throw new RangeError(`\`FactorInteger\`: ${String(n)} is not an integer`);
+    return INTEGER_LISTS.factors(BigInt(n)).map((pair) => pair.map(Number));
+  },
   cdivedge: (ar: number, ai: number, br: number, bi: number): ComplexResult => {
     if (ar !== ar || ai !== ai || br !== br || bi !== bi)
       return { re: NaN, im: NaN };
@@ -1118,6 +1152,49 @@ export const SYS_HELPERS = {
   covariance,
   populationCovariance,
   correlation,
+  quantileOfSorted,
+  // `LinearRegression`, `PolynomialFit`, `BinCounts` and `Histogram`, whose
+  // values are one row each. They throw where the interpreter's value is an
+  // error or the call unevaluated.
+  polynomialFit: (
+    xs: readonly number[],
+    ys: readonly number[],
+    degree: number
+  ): number[][] => {
+    if (xs.length !== ys.length)
+      throw new RangeError(
+        `A fit of lists of two lengths: ${xs.length} and ${ys.length}`
+      );
+    if (!(degree >= 0 && degree <= MAX_FIT_DEGREE && degree < xs.length))
+      throw new RangeError(
+        `A fit of the degree ${degree} of ${xs.length} points`
+      );
+    const c = polynomialFit(xs, ys, degree);
+    if (c === undefined)
+      throw new RangeError(
+        `A fit of the degree ${degree} of points with too few distinct abscissas`
+      );
+    return [c];
+  },
+  binEdges: (data: readonly number[], count: number): number[][] => {
+    if (data.length === 0 || !(count >= 1))
+      throw new RangeError(`${count} bins of ${data.length} numbers`);
+    return [equalBinEdges(data, count)];
+  },
+  binCounts: (
+    data: readonly number[],
+    edges: readonly number[]
+  ): number[][] => {
+    const finite = (l: readonly number[]) => l.every((x) => Number.isFinite(x));
+    if (
+      data.length === 0 ||
+      edges.length < 2 ||
+      !finite(data) ||
+      !finite(edges)
+    )
+      throw new RangeError('Bins of no number, or of one that is not finite');
+    return [countInBins(data, edges)];
+  },
   // `Chunk(l, k)` and `Partition(l, n)` of a list of numbers or booleans
   // whose rows can have different lengths, as the interpreter's (`Chunk`,
   // `partitionWalk()` of `library/collections.ts`): `k` rows of
@@ -1224,10 +1301,12 @@ export const SYS_HELPERS = {
     im: Math.atan2(z.im, z.re) / Math.LN10,
   }),
   // A ZERO base is answered here, as the interpreter answers it: `0` for an
-  // exponent with a positive real part, the unsigned pole `~oo` for a
-  // negative real exponent (`0⁻²`), and `NaN` otherwise (`0⁰`, `0ⁱ`,
-  // `0⁻¹⁺ⁱ`). The complex library answers `−∞` for `0⁻²`, `−∞·i` for `0⁻¹`,
-  // `NaN` for `0^(−1/2)` and `1` for `0⁰`.
+  // exponent with a positive real part, `1` for the exponent 0 (`0⁰`,
+  // CE-3146), the unsigned pole `~oo` for a negative real exponent (`0⁻²`),
+  // and `NaN` otherwise (`0ⁱ`, `0⁻¹⁺ⁱ`). The complex library answers `−∞`
+  // for `0⁻²`, `−∞·i` for `0⁻¹` and `NaN` for `0^(−1/2)`. A base with an
+  // infinite or NaN part to the power 0 is `NaN`, as in the interpreter
+  // (`∞⁰`); the complex library answers `1`.
   //
   // A NEGATIVE real base with a real exponent that is not an integer has
   // the real root the interpreter answers when the exponent is a rational
@@ -1243,9 +1322,17 @@ export const SYS_HELPERS = {
       typeof w === 'number' ? new Complex(w, 0) : new Complex(w.re, w.im);
     if (zz.re === 0 && zz.im === 0) {
       if (ww.re > 0) return { re: 0, im: 0 };
+      // `0^0` is `1`.
+      if (ww.re === 0 && ww.im === 0) return { re: 1, im: 0 };
       if (ww.re < 0 && ww.im === 0) return complexPole();
       return { re: NaN, im: NaN };
     }
+    if (
+      ww.re === 0 &&
+      ww.im === 0 &&
+      !(Number.isFinite(zz.re) && Number.isFinite(zz.im))
+    )
+      return { re: NaN, im: NaN };
     if (zz.im === 0 && ww.im === 0) {
       const r = negativeBaseRealPow(zz.re, null, ww.re);
       if (r !== undefined) return { re: r, im: 0 };
@@ -1607,9 +1694,9 @@ export function makeRandomHelpers(source: RuntimeSource): RandomSysHelpers {
 }
 
 /** The modulo of the interpreter: the sign of the divisor (`Mod(-7, 3)` is
- *  2). Exact for integers below 2^53: `%` is exact in IEEE 754. There is no
- *  guard: for an operand of 2^53 or more the value is the remainder of the
- *  double, unspecified (`Mod(25!, 7)` is 0, the remainder of the double 6). */
+ *  2). Exact for integers below 2^53: `%` is exact in IEEE 754. For an
+ *  operand of 2^53 or more the value is the remainder of the double:
+ *  `safeMod()` is the modulo of a dividend that can be such an integer. */
 export function floorMod(a: number, b: number): number {
   // The fractional part, `Mod(x, 1)`: the same double as the remainder
   // below (`x - floor(x)` is the rounding of `r + 1` for a negative `x`),
@@ -1619,14 +1706,31 @@ export function floorMod(a: number, b: number): number {
   return r !== 0 && r < 0 !== b < 0 ? r + b : r;
 }
 
+/** The integer dividend `a` is beyond the safe integers: the double is the
+ *  rounding of an integer whose remainder by `b` can be another number. By
+ *  1, the remainder of both is 0. */
+const lostDividend = (a: number, b: number): boolean =>
+  Math.abs(a) > Number.MAX_SAFE_INTEGER && b !== 1;
+
+/** `floorMod()` of an integer dividend: NaN beyond the safe integers
+ *  (`Mod(25!, 7)` is 0, and the remainder of the double is 6). */
+export function safeMod(a: number, b: number): number {
+  return lostDividend(a, b) ? NaN : floorMod(a, b);
+}
+
+/** `ieeeRemainder()` of an integer dividend: NaN beyond the safe integers. */
+export function safeRemainder(a: number, b: number): number {
+  return lostDividend(a, b) ? NaN : ieeeRemainder(a, b);
+}
+
 /** The largest exponent that `pow` computes by multiplications. */
 export const MAX_PRODUCT_EXPONENT = 16;
 
 /**
  * The real power of the profile `ir` (`_SYS.ir.pow`, and the fold): an
  * integer exponent 1 to 16 by multiplications from the left (exact on
- * integers in range); the exponent 0 gives 1 for a finite base other than
- * 0, and NaN for 0, NaN and an infinity (the interpreter's values); a
+ * integers in range); the exponent 0 gives 1 for a finite base, 0
+ * included, and NaN for NaN and an infinity (the interpreter's values); a
  * negative base with a non-integer exponent gives the interpreter's real
  * root when the exponent is `p/q` with an odd `q`
  * (`negativeBaseRealPow()`, the rule of `Power` on machine numbers, read to
@@ -1639,7 +1743,7 @@ export function realPow(a: number, b: number): number {
     for (let i = 1; i < b; i++) r *= a;
     return r;
   }
-  if (b === 0) return a !== 0 && Number.isFinite(a) ? 1 : NaN;
+  if (b === 0) return Number.isFinite(a) ? 1 : NaN;
   // A half-integer exponent is `p/2`: no real value, without the search
   // for the terms of the exponent (`x^1.5` of a negative `x` in a loop).
   if (a < 0 && !Number.isInteger(b))
@@ -1647,6 +1751,90 @@ export function realPow(a: number, b: number): number {
       ? NaN
       : (negativeBaseRealPow(a, undefined, b) ?? NaN);
   return Math.pow(a, b);
+}
+
+/**
+ * The bitwise operation `big` of the integers `a` and `b` (`BitAnd`,
+ * `BitOr`, `BitXor`), read in two's complement as the interpreter reads
+ * them: the native 32-bit operator `small` when both fit in 32 bits
+ * (signed, or both unsigned), else
+ * the `bigint` operator, exact for every integer that a double holds. NaN
+ * when an operand is not an integer (NaN or ±∞ after a pole).
+ */
+function bitwise(
+  a: number,
+  b: number,
+  small: (a: number, b: number) => number,
+  big: (a: bigint, b: bigint) => bigint
+): number {
+  if ((a | 0) === a && (b | 0) === b) return small(a, b);
+  // Two unsigned 32-bit operands (a checksum, `0xFFFFFFFF`): the same 32
+  // bits, and a result that is not negative.
+  if (a >>> 0 === a && b >>> 0 === b) return small(a, b) >>> 0;
+  if (!Number.isInteger(a) || !Number.isInteger(b)) return NaN;
+  return Number(big(BigInt(a), BigInt(b)));
+}
+
+/**
+ * `BitShiftLeft(a, k)`: `⌊a · 2^k⌋`, a shift to the right for `k < 0`,
+ * rounded toward -∞ as the interpreter's. A division of an integer by a
+ * power of two below 2^1024 is exact, and past it the result is 0 or -1.
+ * A shift to the left past the doubles is ±∞.
+ */
+function bitShiftLeft(a: number, k: number): number {
+  if (!Number.isInteger(a) || !Number.isInteger(k)) return NaN;
+  if (a === 0) return 0;
+  if (k >= 0) return a * 2 ** k;
+  if (k < -1023) return a < 0 ? -1 : 0;
+  return Math.floor(a / 2 ** -k);
+}
+
+/**
+ * `BitRotateLeft(a, k, width)`: the `width` bits of `a` modulo `2^width`
+ * rotated `k` places to the left, as the interpreter's (`rotateBits`). A
+ * word of 32 bits or less takes the native operators: `a & mask` reads the
+ * low bits of every integer that a double holds. A wider word takes the
+ * `bigint` operators, and a result past 2^53 is rounded to a double. NaN
+ * when an operand is not an integer, for a `width` that is not positive (an
+ * error of the interpreter), and above `MAX_SHIFT_BITS` (an unevaluated
+ * form of the interpreter).
+ */
+function bitRotate(a: number, k: number, width: number): number {
+  if (
+    !Number.isInteger(a) ||
+    !Number.isInteger(k) ||
+    !Number.isInteger(width) ||
+    width <= 0
+  )
+    return NaN;
+  if (width <= 32) {
+    const mask = 2 ** width - 1;
+    const x = (a & mask) >>> 0;
+    const r = ((k % width) + width) % width;
+    if (r === 0) return x;
+    return (((x << r) | (x >>> (width - r))) & mask) >>> 0;
+  }
+  const result = rotateBits(BigInt(a), BigInt(k), BigInt(width));
+  return result === undefined ? NaN : Number(result);
+}
+
+/** The function `name` of `INTEGER_FUNCTIONS` on doubles: the exact value
+ *  for integers of the safe range, rounded to a double. NaN for an operand
+ *  that is not an integer and where the interpreter has no value. */
+function exactly(
+  operator: string,
+  name: keyof typeof INTEGER_FUNCTIONS,
+  ...args: number[]
+): number {
+  for (const x of args) integerOperand(operator, x);
+  if (!args.every(Number.isInteger)) return NaN;
+  const f = INTEGER_FUNCTIONS[name] as (...args: bigint[]) => bigint;
+  try {
+    return Number(f(...args.map(BigInt)));
+  } catch (e) {
+    if (e instanceof NonFiniteValue) return e.value;
+    throw e;
+  }
 }
 
 /**
@@ -1675,6 +1863,12 @@ export const REAL_FUNCTIONS = Object.freeze({
   gamma: (x: number): number =>
     Number.isInteger(x) && x <= 0 ? Infinity : gamma(x),
   gammaln: (x: number): number => lnAbsGamma(x),
+  // `LogGamma(x)`, the continuous branch of ln Γ: `ln Γ(x)` for `x > 0`, +∞
+  // at a pole of Γ, and NaN for another negative `x`, where its imaginary
+  // part is `π⌊x⌋`.
+  loggamma: (x: number): number =>
+    x > 0 ? lnAbsGamma(x) : Number.isInteger(x) ? Infinity : NaN,
+  pochhammer: (a: number, k: number): number => pochhammer(a, k),
   factorial: (x: number): number =>
     Number.isInteger(x) ? (x < 0 ? Infinity : factorial(x)) : gamma(x + 1),
   factorial2: (x: number): number =>
@@ -1699,6 +1893,50 @@ export const REAL_FUNCTIONS = Object.freeze({
   // that are not integers (`realGcd`, `realLcm`).
   gcd: (a: number, b: number): number => gcd(a, b),
   lcm: (a: number, b: number): number => lcm(a, b),
+  // `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft` and
+  // `BitShiftRight` of integers; NaN for a real that is not an integer.
+  bitand: (a: number, b: number): number =>
+    bitwise(
+      a,
+      b,
+      (x, y) => x & y,
+      (x, y) => x & y
+    ),
+  bitor: (a: number, b: number): number =>
+    bitwise(
+      a,
+      b,
+      (x, y) => x | y,
+      (x, y) => x | y
+    ),
+  bitxor: (a: number, b: number): number =>
+    bitwise(
+      a,
+      b,
+      (x, y) => x ^ y,
+      (x, y) => x ^ y
+    ),
+  bitnot: (a: number): number => (Number.isInteger(a) ? -a - 1 : NaN),
+  bitshiftleft: (a: number, k: number): number => bitShiftLeft(a, k),
+  bitshiftright: (a: number, k: number): number => bitShiftLeft(a, -k),
+  // `BitGet(a, k)`: 0 or 1; NaN for a negative `k`, an error of the
+  // interpreter. `⌊a / 2^k⌋` is exact, so its parity is the bit.
+  bitget: (a: number, k: number): number => {
+    if (!(k >= 0)) return NaN;
+    const r = bitShiftLeft(a, -k);
+    return r - 2 * Math.floor(r / 2);
+  },
+  // `BitLength(a)`: the number of bits of `a`, or of `~a` when `a` is
+  // negative; exact for every integer that a double holds.
+  bitlength: (a: number): number => {
+    if ((a | 0) === a) return 32 - Math.clz32(a < 0 ? ~a : a);
+    if (!Number.isInteger(a)) return NaN;
+    return Number(bbitLength(BigInt(a)));
+  },
+  bitrotateleft: (a: number, k: number, width: number): number =>
+    bitRotate(a, k, width),
+  bitrotateright: (a: number, k: number, width: number): number =>
+    bitRotate(a, -k, width),
   // The library's special functions and steps, by the kernels of the
   // interpreter. Where the interpreter's value of real operands is not real
   // (`CosIntegral(-1)`, `EllipticK(2)`), NaN.
@@ -1716,6 +1954,20 @@ export const REAL_FUNCTIONS = Object.freeze({
   betareg: (x: number, a: number, b: number): number =>
     betaRegularized(x, a, b),
   gammareg: (a: number, z: number): number => gammaQ(a, z),
+  // The `PDF` of a distribution whose closed form leaves the doubles: the
+  // point, then the parameters of the constructor. 0 off the support, NaN
+  // for a parameter outside the domain.
+  poissonmass: poissonMass,
+  binomialmass: binomialMass,
+  nbinomialmass: negativeBinomialMass,
+  chisquaredensity: chiSquareDensity,
+  gammadensity: gammaDensity,
+  betadensity: betaDensity,
+  fratiodensity: fRatioDensity,
+  // The `CDF` of a distribution whose closed form cancels in a lower tail,
+  // with the same operands.
+  chisquarecdf: chiSquareCumulative,
+  gammacdf: gammaCumulative,
   // A pole is +∞ (the interpreter's `~oo`).
   digamma: (x: number): number => SYS_HELPERS.digamma(x),
   trigamma: (x: number): number => SYS_HELPERS.trigamma(x),
@@ -1738,6 +1990,11 @@ export const REAL_FUNCTIONS = Object.freeze({
   cosint: (x: number): number => (x < 0 ? NaN : cosIntegral(x)),
   expint: (x: number): number => expIntegralEi(x),
   logint: (x: number): number => logIntegral(x),
+  sinhint: (x: number): number => sinhIntegral(x),
+  // `Chi(x)` of a negative `x` is `Chi(-x) + iπ`, as `Ci`.
+  coshint: (x: number): number => (x < 0 ? NaN : coshIntegral(x)),
+  // `ExpIntegralE(n, x)` of a real order; NaN for `x < 0`.
+  expinte: (n: number, x: number): number => expIntegralE(n, x),
   agm: realAgm,
   // `AGM(x)` is `AGM(1, x)`.
   agm1: (x: number): number => realAgm(1, x),
@@ -1838,9 +2095,74 @@ export const REAL_FUNCTIONS = Object.freeze({
     Number.isInteger(integerOperand('IsOdd', n)) && Math.abs(n % 2) === 1,
   iseven: (n: number): boolean =>
     Number.isInteger(integerOperand('IsEven', n)) && n % 2 === 0,
+  // `IsComposite`, `IsSquare`, `IsTriangular` and `Divides`, with the same
+  // check. The first three are false for a number that is not an integer.
+  iscomposite: (n: number): boolean =>
+    Number.isInteger(integerOperand('IsComposite', n)) &&
+    n > 3 &&
+    !isPrimeNumber(n),
+  // The root is squared: near 2^53, the root of `k² − 1` rounds to `k`.
+  issquare: (n: number): boolean => {
+    const k = Math.round(Math.sqrt(integerOperand('IsSquare', n)));
+    return k * k === n;
+  },
+  // k(k + 1) = 2n with k < √(2n) < k + 1.
+  istriangular: (n: number): boolean => {
+    const k = Math.floor(Math.sqrt(2 * integerOperand('IsTriangular', n)));
+    return n >= 1 && k * (k + 1) === 2 * n;
+  },
+  // 0 divides only 0.
+  divides: (a: number, b: number): boolean => {
+    const x = integerOperand('Divides', a);
+    const y = integerOperand('Divides', b);
+    return x === 0 ? y === 0 : y % x === 0;
+  },
+  // `Congruent(a, b, m)`. The interpreter leaves the call unevaluated for a
+  // modulus of 0 and for an operand that is not an integer; a boolean has no
+  // such value, so it throws.
+  congruent: (a: number, b: number, m: number): boolean => {
+    const [x, y, n] = [a, b, m].map((v) => integerOperand('Congruent', v));
+    if (n === 0 || ![x, y, n].every(Number.isInteger))
+      throw new RangeError(
+        '`Congruent` requires integers and a modulus other than 0'
+      );
+    // The difference of the remainders, below 2|n| in magnitude.
+    return ((x % n) - (y % n)) % n === 0;
+  },
+  integersqrt: (n: number): number => exactly('IntegerSqrt', 'integersqrt', n),
+  sigma1: (n: number): number => exactly('Sigma1', 'sigma1', n),
+  // The primes after a real follow its floor, and those before it its
+  // ceiling.
+  nextprime: (n: number): number =>
+    exactly('NextPrime', 'nextprime', Math.floor(n)),
+  nextprimek: (n: number, k: number): number =>
+    exactly('NextPrime', 'nextprimek', k < 0 ? Math.ceil(n) : Math.floor(n), k),
+  lucas: (n: number): number => exactly('LucasL', 'lucas', n),
+  catalan: (n: number): number => exactly('CatalanNumber', 'catalan', n),
+  subfactorial: (n: number): number =>
+    exactly('Subfactorial', 'subfactorial', n),
+  bell: (n: number): number => exactly('BellNumber', 'bell', n),
+  npartition: (n: number): number => exactly('NPartition', 'npartition', n),
+  stirling: (n: number, m: number): number =>
+    exactly('Stirling', 'stirling', n, m),
+  eulerian: (n: number, m: number): number =>
+    exactly('Eulerian', 'eulerian', n, m),
+  jacobi: (n: number, m: number): number =>
+    exactly('JacobiSymbol', 'jacobi', n, m),
   // `DigitSum(n)` and `DigitSum(n, base)` (`digitSum()`).
   digitsum: (n: number, base: number): number => digitSum(n, base),
   digitsum10: (n: number): number => digitSum(n, 10),
+  // Throw on a missing inverse. A NaN coefficient can keep polynomial
+  // division from reducing the degree of the remainder.
+  modularinverse: (a: number, m: number): number => {
+    const x = integerOperand('ModularInverse', a);
+    const n = integerOperand('ModularInverse', m);
+    if (!Number.isInteger(x) || !Number.isInteger(n))
+      throw new RangeError('`ModularInverse` requires integer operands');
+    const inv = modularInverse(BigInt(x), BigInt(n));
+    if (inv === null) throw new RangeError(`No inverse of ${x} modulo ${n}`);
+    return Number(inv);
+  },
   // `PowerMod(a, b, m)` of integers, in [0, m), computed on `bigint`
   // values: NaN for a modulus below 1, and for a negative `b` when `a` has
   // no inverse modulo `m`, where the interpreter leaves the call
@@ -1852,8 +2174,8 @@ export const REAL_FUNCTIONS = Object.freeze({
     let base = ((BigInt(x) % mod) + mod) % mod;
     let e = BigInt(k);
     if (e < 0n) {
-      const inv = bigintModularInverse(base, mod);
-      if (inv === undefined) return NaN;
+      const inv = modularInverse(base, mod);
+      if (inv === null) return NaN;
       base = inv;
       e = -e;
     }
@@ -1882,25 +2204,11 @@ function digitSum(n: number, base: number): number {
   return s;
 }
 
-/** The inverse of `a` modulo `m > 0`, in [0, m), or `undefined` when `a`
- *  and `m` are not coprime. */
-function bigintModularInverse(a: bigint, m: bigint): bigint | undefined {
-  let [r0, r1] = [a, m];
-  let [s0, s1] = [1n, 0n];
-  while (r1 !== 0n) {
-    const q = r0 / r1;
-    [r0, r1] = [r1, r0 - q * r1];
-    [s0, s1] = [s1, s0 - q * s1];
-  }
-  if (r0 !== 1n) return m === 1n ? 0n : undefined;
-  return ((s0 % m) + m) % m;
-}
-
 /** The digits of the integer `|n|` in `base`, most significant first, as
  *  `IntegerDigits(n, base)` (CE-233): `[0]` for 0. A base that is not an
  *  integer of at least 2, and an `n` that is not an integer, throw: the
  *  interpreter leaves the call unevaluated. */
-function integerDigits(n: number, base: number): number[] {
+function integerDigits(n: number, base: number, width?: number): number[] {
   const b = integerOperand('IntegerDigits', base);
   let m = Math.abs(integerOperand('IntegerDigits', n));
   if (!Number.isInteger(b) || b < 2 || !Number.isInteger(m))
@@ -1912,6 +2220,14 @@ function integerDigits(n: number, base: number): number[] {
     digits.push(m % b);
     m = Math.floor(m / b);
   } while (m > 0);
+  if (width !== undefined) {
+    // The interpreter limits both enumeration and padding to a million digits.
+    if (!Number.isInteger(width) || width < 0 || width > 1_000_000)
+      throw new RangeError(`Invalid IntegerDigits length ${width}`);
+    const count = digits.length;
+    digits.length = width;
+    if (width > count) digits.fill(0, count);
+  }
   return digits.reverse();
 }
 
@@ -2351,6 +2667,10 @@ export const COMPLEX_FUNCTIONS = Object.freeze({
   // formula) elsewhere.
   cgamma: (z: Cx): Cx =>
     continuedKernel([z], REAL_FUNCTIONS.gamma, (z) => complexGamma(z)),
+  // `LogGamma(z)` of a complex: the real kernel for `z > 0` and at a pole
+  // (+∞), the interpreter's continuous branch elsewhere.
+  cloggamma: (z: Cx): Cx =>
+    continuedKernel([z], REAL_FUNCTIONS.loggamma, logGammaComplex),
   // `Gamma(s, z)`: complex for `z < 0` unless `s` is a positive integer
   // (`Γ(0, −1)` is `−1.895 − πi`).
   cgammaupper: (s: Cx, z: Cx): Cx =>
@@ -2428,6 +2748,8 @@ export const IR_FUNCTIONS = Object.freeze({
   ...COMPLEX_FUNCTIONS,
   pow: realPow,
   mod: floorMod,
+  safemod: safeMod,
+  saferemainder: safeRemainder,
   // The result convention in a field of a record that the entry returns as
   // an object (`normalizeRunResult` does not walk an object).
   normalize: normalizeRunResult,
@@ -3359,6 +3681,10 @@ export function createSysRuntime(
             setReconstructionDigits(previous);
           }
         };
+        const finish =
+          stored.entryPlan?.variants === 'result'
+            ? (x: unknown) => x
+            : normalizeRunResult;
         if (stored.calling === 'lambda') {
           const fn = withDigits(
             () =>
@@ -3373,7 +3699,7 @@ export function createSysRuntime(
             const checked = plan ? checkEntry(plan, args) : args;
             const previous = setReconstructionDigits(digits);
             try {
-              return normalizeRunResult(fn(...checked));
+              return finish(fn(...checked));
             } finally {
               setReconstructionDigits(previous);
             }
@@ -3397,7 +3723,7 @@ export function createSysRuntime(
           const checked = plan ? checkEntry(plan, args) : args;
           const previous = setReconstructionDigits(digits);
           try {
-            return normalizeRunResult(fn(...checked));
+            return finish(fn(...checked));
           } finally {
             setReconstructionDigits(previous);
           }
@@ -3436,38 +3762,7 @@ export function createSysRuntime(
       },
     },
     loadBroadcastSlice: {
-      value: (
-        stored: StoredJavaScript
-      ): ((
-        inputs: BroadcastInputs,
-        options: BroadcastOptions | undefined,
-        out: Float64Array,
-        slice: BroadcastSlice
-      ) => number) => {
-        const { fn, plan, digits, outputs, batch } = storedExpressionRunner(
-          sys,
-          stored
-        );
-        // One function for every slice (see `loadBroadcast`).
-        const call = (vars: Record<string, unknown>): unknown => fn(vars);
-        return (inputs, options, out, slice) => {
-          const previous = setReconstructionDigits(digits);
-          try {
-            return broadcastNumbersSlice(
-              call,
-              plan,
-              inputs,
-              options,
-              out,
-              slice,
-              outputs,
-              batch
-            );
-          } finally {
-            setReconstructionDigits(previous);
-          }
-        };
-      },
+      value: (stored: StoredJavaScript) => loadJavaScriptSlice(sys, stored),
     },
     loadBroadcastAsync: {
       value: (
@@ -3664,6 +3959,8 @@ function storedExpressionRunner(
   // function, before it gives any task to a worker.
   if (stored.mode === 'bigint') throw bigintBroadcastError();
   if (stored.strings === true) throw stringBroadcastError();
+  if (stored.entryPlan?.variants)
+    throw new TypeError('A declared sum has no numeric batch representation');
   if (stored.rows === true) throw rowsBroadcastError();
   if (stored.calling === 'lambda')
     throw new Error(
@@ -3792,4 +4089,37 @@ export function twoStageRunner(
     `${hoisted}return function (${params.join(', ')}) { ${perCallCode} };`
   ) as (sys: SysHelpers) => (...args: unknown[]) => unknown;
   return stage(sys);
+}
+
+/** The worker can attach its own preparation table. Loading the public
+ * stored result alone always uses the ordinary scalar body. */
+export function loadJavaScriptSlice(
+  sys: SysHelpers,
+  stored: StoredJavaScript,
+  frame?: BroadcastFrame
+): ReturnType<JavaScriptRuntime['loadBroadcastSlice']> {
+  const { fn, plan, digits, outputs, batch } = storedExpressionRunner(
+    sys,
+    stored
+  );
+  // One function for every slice (see `loadBroadcast`).
+  const call = (vars: Record<string, unknown>): unknown => fn(vars);
+  return (inputs, options, out, slice) => {
+    const previous = setReconstructionDigits(digits);
+    try {
+      return broadcastNumbersSlice(
+        call,
+        plan,
+        inputs,
+        options,
+        out,
+        slice,
+        outputs,
+        batch,
+        frame
+      );
+    } finally {
+      setReconstructionDigits(previous);
+    }
+  };
 }

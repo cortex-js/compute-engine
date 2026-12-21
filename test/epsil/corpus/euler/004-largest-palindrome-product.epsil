@@ -1,5 +1,5 @@
 // Project Euler 4: the largest palindrome that is a product of two 3-digit
 // numbers. The search is cut to factors from 900 to keep the test fast.
 isPalindrome(n) = integerDigits(n) == reverse(integerDigits(n))
-max(filter([a * b for a in 900..999, b in a..999], isPalindrome))
+[a * b for a in 900..999, b in a..999] |> isPalindrome |> max
 // ➔ 906609

@@ -11,7 +11,6 @@ import {
   containsContinuationOperand,
 } from './type-guards.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
-import { isLibraryOperator } from '../library-shadowing.js';
 import { CancellationError } from '../../common/interruptible.js';
 
 /** Apply the function `f` to each operand of the expression `expr`,
@@ -19,15 +18,13 @@ import { CancellationError } from '../../common/interruptible.js';
  *
  * Account for `Hold`, `ReleaseHold`, `Sequence`, `Symbol` and `Nothing`.
  *
- * The operands of a lazy operator are returned as they are, except a forced
- * operand of `IsSame` (`ReleaseHold(x)` or `Evaluate(x)`, see
- * `hasForcedOperand()`), which is replaced by `f` of its canonical form.
+ * A lazy operator receives its operands as written. Quotation constructors
+ * prepare escapes in their own handlers.
  *
  * If `f` returns `null`, the element is not added to the result
  *
  * The second argument of `f` is the position of the operand in `expr.ops`,
- * the operands as written before any flattening. An operand unwrapped from
- * `ReleaseHold` has the position of the `ReleaseHold` wrapper. An operand
+ * the operands as written before any flattening. An operand
  * lifted out of a nested application of an associative operator, or out of
  * a `Sequence`, has the position `-1`: it does not occupy a position of
  * `expr.ops` by itself. The operand objects cannot give the position (with
@@ -58,18 +55,7 @@ export function holdMap(
   //
   // Apply the hold as necessary
   //
-  if (def.lazy) {
-    if (!hasForcedOperand(expr, xs)) return xs;
-    const forced: Expression[] = [];
-    for (const [k, x] of xs.entries()) {
-      if (!isForcedOperand(x)) forced.push(x);
-      else {
-        const y = f(x.canonical, positions?.[k] ?? k);
-        if (y !== null) forced.push(y);
-      }
-    }
-    return forced;
-  }
+  if (def.lazy) return xs;
 
   // An operand whose role is not `value` (the `operands` handler of the
   // definition: a `statement`) is handed over as it is, as a `Hold` operand
@@ -77,15 +63,12 @@ export function holdMap(
   const roles = def.operandRoles(expr.ops);
   const result: Expression[] = [];
   for (const [k, x] of xs.entries()) {
-    const h = x.operator;
     const position = positions?.[k] ?? k;
-    if (h === 'Hold' || !isValueRole(roles, position)) result.push(x);
+    if (!isValueRole(roles, position)) result.push(x);
     else {
-      const op = h === 'ReleaseHold' && isFunction(x) ? x.op1 : x;
-      if (op) {
-        const y = f(op, position);
-        if (y !== null) result.push(y);
-      }
+      // ReleaseHold must itself run to remove one layer from a held value.
+      const y = f(x, position);
+      if (y !== null) result.push(y);
     }
   }
   return def?.associative && !hasContinuation
@@ -104,16 +87,11 @@ export function holdMap(
  * `CancellationError` whose `cause` is the reason of the signal. A
  * `Tuple` or another operator that is not lazy with many slow operands
  * then lets a timer run, and an abort that a timer makes is seen within a
- * slice.
- *
- * `inContext` runs a function in the evaluation context of the caller
- * (`engine.withEvaluationContext()`). The walk recognizes and canonicalizes
- * a forced operand of `IsSame` in it. */
+ * slice. */
 export async function holdMapAsync(
   expr: Expression,
   f: (x: Expression, index: number) => Promise<Expression | null>,
-  signal?: AbortSignal,
-  inContext: <T>(fn: () => T) => T = (fn) => fn()
+  signal?: AbortSignal
 ): Promise<ReadonlyArray<Expression>> {
   if (!isFunction(expr)) return [];
 
@@ -134,22 +112,7 @@ export async function holdMapAsync(
   //
   // Apply the hold as necessary
   //
-  // A forced operand is recognized and canonicalized in the evaluation
-  // context (`inContext`): after an `await`, the context of the evaluation is
-  // no longer installed, and a raw operand would be bound in another scope.
-  if (def.lazy) {
-    if (!inContext(() => hasForcedOperand(expr, xs))) return xs;
-    const forced: Expression[] = [];
-    for (const [k, x] of xs.entries()) {
-      const op = inContext(() => (isForcedOperand(x) ? x.canonical : null));
-      if (op === null) forced.push(x);
-      else {
-        const y = await f(op, positions?.[k] ?? k);
-        if (y !== null) forced.push(y);
-      }
-    }
-    return forced;
-  }
+  if (def.lazy) return xs;
 
   // An operand whose role is not `value` is handed over as it is (see
   // `holdMap`).
@@ -157,15 +120,12 @@ export async function holdMapAsync(
   const result: Expression[] = [];
   const pacer = new EventLoopPacer();
   for (const [k, x] of xs.entries()) {
-    const h = x.operator;
     const position = positions?.[k] ?? k;
-    if (h === 'Hold' || !isValueRole(roles, position)) result.push(x);
+    if (!isValueRole(roles, position)) result.push(x);
     else {
-      const op = h === 'ReleaseHold' && isFunction(x) ? x.op1 : x;
-      if (op) {
-        const y = await f(op, position);
-        if (y !== null) result.push(y);
-      }
+      // ReleaseHold must itself run to remove one layer from a held value.
+      const y = await f(x, position);
+      if (y !== null) result.push(y);
     }
     if (pacer.due) {
       await pacer.pace();
@@ -176,37 +136,6 @@ export async function holdMapAsync(
   return def?.associative && !hasContinuation
     ? flattenOperands(result, expr)
     : result;
-}
-
-/** Whether `x`, an operand of an operator that forces its operands
- * (`hasForcedOperand()`), is forced: its operator is `ReleaseHold` or
- * `Evaluate`. A forced operand is evaluated in the current scope before the
- * handler runs, and the handler gets its value (`IsSame(Evaluate(a), 0)`
- * compares the value of `a`). Only an operand itself is forced, not an
- * expression nested in it. */
-function isForcedOperand(x: Expression): boolean {
-  const h = x.operator;
-  return (
-    (h === 'ReleaseHold' || h === 'Evaluate') &&
-    isFunction(x) &&
-    isLibraryOperator(x, h)
-  );
-}
-
-/** Whether an operand of the lazy application `expr`, whose operands after
- * flattening are `xs`, is forced (`isForcedOperand()`).
- *
- * Only `IsSame` forces its operands: it holds them to compare them as
- * written, and never evaluates them itself. Another lazy operator holds an
- * operand to evaluate it later, under a context that it sets up first (the
- * scope of a `Block` with the statements before the operand, the index of a
- * `Sum`, the seed of `WithRandomSeed`), so a `ReleaseHold` or an `Evaluate`
- * operand there is evaluated by the operator, in that context. */
-function hasForcedOperand(
-  expr: Expression,
-  xs: ReadonlyArray<Expression>
-): boolean {
-  return isLibraryOperator(expr, 'IsSame') && xs.some(isForcedOperand);
 }
 
 /** Whether the operand at `position` of `expr.ops` is evaluated before the

@@ -20,13 +20,17 @@
 let passed = 0
 let failures = []
 function check(name: string, actual, expected) scope console {
-  if isTrue(actual == expected) { passed = passed + 1 } else {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
     failures = [...failures, name]
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
-  if isTrue(abs(N(actual) - N(expected)) <= tol) { passed = passed + 1 } else {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
     failures = [...failures, name]
     print("FAIL {name}:", actual, "expected", expected)
   }
@@ -55,18 +59,27 @@ function isEmpty(c: T) -> boolean where T is Sized { size(c) == 0 }
 /// A total order: compare gives a negative, zero or positive integer.
 protocol Ordered { function compare(self: Self, other: Self) -> integer }
 
-// workaround (CE-3142): conformed for `number`, not `integer`: a key computed
-// as `lcg(...) % 500` is typed `number`, and the `where T is Ordered` check
-// reads the static type.
-type number is Ordered { function compare(self, other: number) -> integer { sign(self - other) } }
+// workaround: conformed for `number`, not `integer`. Compiled code proves
+// only `number` for the keys of the tree and of the sorted map, so with an
+// `integer` implementation the functions that compare keys (`insert`,
+// `contains`, `lowerBound`, …) would not compile.
+type number is Ordered {
+  function compare(self, other: number) -> integer { sign(self - other) }
+}
 type string is Ordered {
-  function compare(self, other: string) -> integer { stringCompare(self, other) }
+  function compare(self, other: string) -> integer {
+    stringCompare(self, other)
+  }
 }
 
 /// A semantic version, ordered by major, then minor, then patch.
 type Version = tuple<major: integer, minor: integer, patch: integer> is Ordered {
   function compare(self: Version, other: Version) -> integer {
-    let d = [self.major - other.major, self.minor - other.minor, self.patch - other.patch]
+    let d = [
+      self.major - other.major,
+      self.minor - other.minor,
+      self.patch - other.patch,
+    ]
     first(filter(d, x => x != 0), 0)
   }
 }
@@ -76,18 +89,28 @@ type Version = tuple<major: integer, minor: integer, patch: integer> is Ordered 
 protocol Hashable { function hash(self: Self) -> integer }
 
 type string is Hashable {
-  function hash(self) -> integer { fold((h, b) => (31h + b) % 2^32, 0, utf8(self)) }
+  function hash(self) -> integer {
+    fold((h, b) => (31h + b) % 2^32, 0, utf8(self))
+  }
 }
 type integer is Hashable { function hash(self) -> integer { self % 2^32 } }
 
 /// A second, independent hash for double hashing (base 131).
-function hash2(s: string) -> integer { fold((h, b) => (131h + b) % 2^32, 0, utf8(s)) }
+function hash2(s: string) -> integer {
+  fold((h, b) => (131h + b) % 2^32, 0, utf8(s))
+}
 
 // Java: "hello".hashCode() is 99162322; Python gives 792145550 for base 131.
 check("string hash", hash("hello"), 99162322)
 check("second hash", hash2("hello"), 792145550)
-check("version order", sort([Version(1, 10, 0), Version(1, 2, 3), Version(0, 9, 9)],
-  (a, b) => compare(a, b) < 0), [Version(0, 9, 9), Version(1, 2, 3), Version(1, 10, 0)])
+check(
+  "version order",
+  sort(
+    [Version(1, 10, 0), Version(1, 2, 3), Version(0, 9, 9)],
+    (a, b) => compare(a, b) < 0,
+  ),
+  [Version(0, 9, 9), Version(1, 2, 3), Version(1, 10, 0)],
+)
 
 // ---------------------------------------------------------------------------
 // Binary heap (array-backed, a min-heap of numbers)
@@ -105,10 +128,7 @@ function siftUp(h: BinaryHeap, i: integer) {
   let j = i
   while j > 1 and h.cells[j] < h.cells[floor(j / 2)] {
     let p = floor(j / 2)
-    // workaround (CE-3140): `(h.cells[j], h.cells[p]) := (…)` asks for the scope effect.
-    let t = h.cells[j]
-    h.cells[j] = h.cells[p]
-    h.cells[p] = t
+    (h.cells[j], h.cells[p]) := (h.cells[p], h.cells[j])
     j = p
   }
 }
@@ -120,11 +140,11 @@ function siftDown(h: BinaryHeap, i: integer) {
     let c = 2j
     if c < h.n and h.cells[c + 1] < h.cells[c] { c = c + 1 }
     if c <= h.n and h.cells[c] < h.cells[j] {
-      let t = h.cells[j]
-      h.cells[j] = h.cells[c]
-      h.cells[c] = t
+      (h.cells[j], h.cells[c]) := (h.cells[c], h.cells[j])
       j = c
-    } else { moving = false }
+    } else {
+      moving = false
+    }
   }
 }
 
@@ -154,17 +174,23 @@ let hp = binaryHeap(60)
 for x in heapData { heapPush(hp, x) }
 check("heap size", hp.size(), 60)
 // Python: sorted(data)[:10], with data = [x % 1000 for x in lcg(42, 60)].
-// workaround (CE-3190): a comprehension with side effects given to a function
-// stays lazy (and `==` with a list is false), so list it first.
-check("heap pops", listFrom([heapPop(hp) for _ in 1..10]), [10, 33, 59, 65, 71, 71, 81, 83, 87, 93])
+check(
+  "heap pops",
+  [heapPop(hp) for _ in 1..10],
+  [10, 33, 59, 65, 71, 71, 81, 83, 87, 93],
+)
 check("heap after pops", size(hp), 50)
 let hf = heapify(heapData)
-let drained = listFrom([heapPop(hf) for _ in 1..60])
-check("heapify drains sorted", (drained == sort(heapData), sum(drained)), (true, 28074))
+let drained = [heapPop(hf) for _ in 1..60]
+check(
+  "heapify drains sorted",
+  (drained == sort(heapData), sum(drained)),
+  (true, 28074),
+)
 // Exact keys keep their order: 1/3 < 0.34 < 1/2.
 let hq = binaryHeap(4)
-for x in [1/2, 0.34, 1/3] { heapPush(hq, x) }
-check("heap exact keys", listFrom([heapPop(hq) for _ in 1..3]), [1/3, 0.34, 1/2])
+for x in [1 / 2, 0.34, 1 / 3] { heapPush(hq, x) }
+check("heap exact keys", [heapPop(hq) for _ in 1..3], [1 / 3, 0.34, 1 / 2])
 check("heap empty", isEmpty(hq), true)
 
 // ---------------------------------------------------------------------------
@@ -173,12 +199,18 @@ check("heap empty", isEmpty(hq), true)
 
 type alias Index = integer<1..1000000>
 
-type UnionFind = object{parent: array<Index>, weight: array<Index>, sets: integer} is Sized {
-  function size(self: UnionFind) -> integer { self.sets }
-}
+type UnionFind = object{
+  parent: array<Index>,
+  weight: array<Index>,
+  sets: integer
+} is Sized { function size(self: UnionFind) -> integer { self.sets } }
 
 function unionFind(n: integer) -> UnionFind {
-  UnionFind(parent: arrayFrom(1..n, "Index"), weight: arrayFrom(repeat(1, n), "Index"), sets: n)
+  UnionFind(
+    parent: arrayFrom(1..n, "Index"),
+    weight: arrayFrom(repeat(1, n), "Index"),
+    sets: n,
+  )
 }
 
 function find(uf: UnionFind, x: integer) -> integer {
@@ -200,7 +232,9 @@ function unite(uf: UnionFind, a: integer, b: integer) {
   }
 }
 
-function connected(uf: UnionFind, a: integer, b: integer) -> boolean { find(uf, a) == find(uf, b) }
+function connected(uf: UnionFind, a: integer, b: integer) -> boolean {
+  find(uf, a) == find(uf, b)
+}
 
 let ufr = lcg(8, 60)
 let uf = unionFind(50)
@@ -209,7 +243,11 @@ for k in 1..30 { unite(uf, ufr[2k - 1] % 50 + 1, ufr[2k] % 50 + 1) }
 // largest of 12 vertices, the one of vertex 1 of 4.
 check("union-find sets", size(uf), 21)
 check("union-find largest", max([uf.weight[find(uf, v)] for v in 1..50]), 12)
-check("union-find queries", (connected(uf, 1, 2), connected(uf, 3, 7), uf.weight[find(uf, 1)]), (false, false, 4))
+check(
+  "union-find queries",
+  (connected(uf, 1, 2), connected(uf, 3, 7), uf.weight[find(uf, 1)]),
+  (false, false, 4),
+)
 
 // ---------------------------------------------------------------------------
 // AVL tree: an immutable, generic sum type
@@ -217,14 +255,34 @@ check("union-find queries", (connected(uf, 1, 2), connected(uf, 3, 7), uf.weight
 
 type avl<T> = leaf | node(key: T, left: avl<T>, right: avl<T>, h: integer)
 
-function height(t) -> integer { match t { leaf() => 0; node(_, _, _, h) => h } }
+function height(t) -> integer {
+  match t {
+    leaf() => 0
+    node(_, _, _, h) => h
+  }
+}
 
 function mk(k, l, r) { node(k, l, r, 1 + max(height(l), height(r))) }
 
-function rotateRight(t) { match t { node(k, node(lk, ll, lr, _), r, _) => mk(lk, ll, mk(k, lr, r)); _ => t } }
-function rotateLeft(t) { match t { node(k, l, node(rk, rl, rr, _), _) => mk(rk, mk(k, l, rl), rr); _ => t } }
+function rotateRight(t) {
+  match t {
+    node(k, node(lk, ll, lr, _), r, _) => mk(lk, ll, mk(k, lr, r))
+    _ => t
+  }
+}
+function rotateLeft(t) {
+  match t {
+    node(k, l, node(rk, rl, rr, _), _) => mk(rk, mk(k, l, rl), rr)
+    _ => t
+  }
+}
 
-function balanceOf(t) -> integer { match t { leaf() => 0; node(_, l, r, _) => height(l) - height(r) } }
+function balanceOf(t) -> integer {
+  match t {
+    leaf() => 0
+    node(_, l, r, _) => height(l) - height(r)
+  }
+}
 
 /// Restore the AVL condition at the root after one insertion or deletion
 /// below it (the four rotation cases of Adelson-Velsky and Landis).
@@ -241,29 +299,43 @@ function rebalance(t) {
 function insert(t: avl<T>, x: T) -> avl<T> where T is Ordered {
   match t {
     leaf() => node(x, leaf(), leaf(), 1)
-    node(k, l, r, h) => do {
+    node(k, l, r, h) => {
       let c = compare(x, k)
-      if c < 0 { rebalance(mk(k, insert(l, x), r)) }
-      else if c > 0 { rebalance(mk(k, l, insert(r, x))) }
-      else { t }
+      if c < 0 {
+        rebalance(mk(k, insert(l, x), r))
+      } else if c > 0 {
+        rebalance(mk(k, l, insert(r, x)))
+      } else {
+        t
+      }
     }
   }
 }
 
-function minKey(t) { match t { node(k, leaf(), _, _) => k; node(_, l, _, _) => minKey(l) } }
+function minKey(t) {
+  match t {
+    node(k, leaf(), _, _) => k
+    node(_, l, _, _) => minKey(l)
+  }
+}
 
 function remove(t: avl<T>, x: T) -> avl<T> where T is Ordered {
   match t {
     leaf() => t
-    node(k, l, r, _) => do {
+    node(k, l, r, _) => {
       let c = compare(x, k)
-      if c < 0 { rebalance(mk(k, remove(l, x), r)) }
-      else if c > 0 { rebalance(mk(k, l, remove(r, x))) }
-      else {
+      if c < 0 {
+        rebalance(mk(k, remove(l, x), r))
+      } else if c > 0 {
+        rebalance(mk(k, l, remove(r, x)))
+      } else {
         match (l, r) {
           (leaf(), _) => r
           (_, leaf()) => l
-          _ => do { let s = minKey(r); rebalance(mk(s, l, remove(r, s))) }
+          _ => {
+            let s = minKey(r)
+            rebalance(mk(s, l, remove(r, s)))
+          }
         }
       }
     }
@@ -273,49 +345,72 @@ function remove(t: avl<T>, x: T) -> avl<T> where T is Ordered {
 function contains(t: avl<T>, x: T) -> boolean where T is Ordered {
   match t {
     leaf() => false
-    node(k, l, r, _) => do {
+    node(k, l, r, _) => {
       let c = compare(x, k)
       true if c == 0 else (contains(l, x) if c < 0 else contains(r, x))
     }
   }
 }
 
-function inorder(t) -> list { match t { leaf() => []; node(k, l, r, _) => [...inorder(l), k, ...inorder(r)] } }
+function inorder(t) -> list {
+  match t {
+    leaf() => []
+    node(k, l, r, _) => [...inorder(l), k, ...inorder(r)]
+  }
+}
 
 /// The AVL invariant at every node, and heights that are consistent.
 function isAVL(t) -> boolean {
   match t {
     leaf() => true
-    node(_, l, r, h) => abs(height(l) - height(r)) <= 1 and h == 1 + max(height(l), height(r)) and
-      isAVL(l) and isAVL(r)
+    node(_, l, r, h) => abs(height(l) - height(r)) <= 1 and
+      h == 1 + max(height(l), height(r)) and
+      isAVL(l) and
+      isAVL(r)
   }
 }
 
 let avlKeys = lcg(5, 100) % 500
-// performance: matching a sum-type value costs time in proportion to the
-// size of the whole value, so the tree holds only the first 15 keys.
-let treeKeys = take(avlKeys, 15)
-let tree = fold((t, k) => insert(t, k), leaf(), treeKeys)
+let tree = fold((t, k) => insert(t, k), leaf(), avlKeys)
 let ordered = inorder(tree)
-// Python: sorted(set(keys[:15])): 15 keys, sum 3357, from 60 to 464.
-check("avl in-order", (length(ordered), sum(ordered), first(ordered), last(ordered)), (15, 3357, 60, 464))
-check("avl sorted", ordered == sort(treeKeys), true)
+// Python: sorted(set(keys)): 90 keys, sum 22601, from 11 to 498.
+check(
+  "avl in-order",
+  ordered |> (length, sum, first, last),
+  (90, 22601, 11, 498),
+)
+check("avl sorted", all([ordered[i] < ordered[i + 1] for i in 1..89]), true)
 check("avl invariant", isAVL(tree), true)
-// Height bounds for n = 15 keys: at least ceil(log2(n + 1)) = 4, at most
-// 1.4405 log2(n + 2) - 0.3277 = 5.56 (Knuth, TAOCP 6.2.3).
-check("avl height", 4 <= height(tree) <= 5, true)
-check("avl lookup", (contains(tree, 237), contains(tree, 239)), (true, false))
-let pruned = fold((t, k) => remove(t, k), tree, take(treeKeys, 5))
-// Python: sorted(set(keys[:15]) - set(keys[:5])): 10 keys, sum 2059.
-check("avl delete", (length(inorder(pruned)), sum(inorder(pruned)), isAVL(pruned)), (10, 2059, true))
+// Height bounds for n = 90 keys: at least ceil(log2(n + 1)) = 7, at most
+// 1.4405 log2(n + 2) - 0.3277 = 9.07 (Knuth, TAOCP 6.2.3).
+check("avl height", 7 <= height(tree) <= 9, true)
+check("avl lookup", (contains(tree, 237), contains(tree, 200)), (true, false))
+let pruned = fold((t, k) => remove(t, k), tree, avlKeys[..5])
+// Python: sorted(set(keys) - set(keys[:5])): 85 keys, sum 21303.
+check(
+  "avl delete",
+  (length(inorder(pruned)), sum(inorder(pruned)), isAVL(pruned)),
+  (85, 21303, true),
+)
 // Sorted insertion is the worst case of a plain BST; the AVL tree of 1..15
 // is the perfect tree of height 4.
-check("avl sorted input", height(fold((t, k) => insert(t, k), leaf(), 1..15)), 4)
+check(
+  "avl sorted input",
+  height(fold((t, k) => insert(t, k), leaf(), 1..15)),
+  4,
+)
 // The same code orders strings and versions through the Ordered protocol.
 let words = ["pear", "fig", "apple", "kiwi", "fig", "date"]
-check("avl strings", inorder(fold((t, w) => insert(t, w), leaf(), words)), ["apple", "date", "fig", "kiwi", "pear"])
-let releases = [Version(2, 0, 0), Version(1, 4, 2), Version(1, 10, 0), Version(1, 4, 10)]
-check("avl versions", last(inorder(fold((t, v) => insert(t, v), leaf(), releases))), Version(2, 0, 0))
+check("avl strings", inorder(fold((t, w) => insert(t, w), leaf(), words)), [
+  "apple", "date", "fig", "kiwi", "pear",
+])
+let releases =
+  [Version(2, 0, 0), Version(1, 4, 2), Version(1, 10, 0), Version(1, 4, 10)]
+check(
+  "avl versions",
+  last(inorder(fold((t, v) => insert(t, v), leaf(), releases))),
+  Version(2, 0, 0),
+)
 
 // ---------------------------------------------------------------------------
 // Ordered map on a sorted list (binary search, no tree)
@@ -338,8 +433,10 @@ function put(m: SortedMap, k, v) -> SortedMap {
   if i <= length(m.keys) and compare(m.keys[i], k) == 0 {
     {keys: m.keys, vals: replaceAt(m.vals, i, v)}
   } else {
-    {keys: [...take(m.keys, i - 1), k, ...drop(m.keys, i - 1)],
-      vals: [...take(m.vals, i - 1), v, ...drop(m.vals, i - 1)]}
+    {
+      keys: [...take(m.keys, i - 1), k, ...drop(m.keys, i - 1)],
+      vals: [...take(m.vals, i - 1), v, ...drop(m.vals, i - 1)],
+    }
   }
 }
 
@@ -351,38 +448,63 @@ function lookup(m: SortedMap, k) {
 /// The largest key <= x and the smallest key >= x, or missing.
 function floorKey(m: SortedMap, x) {
   let i = lowerBound(m.keys, x)
-  if i <= length(m.keys) and compare(m.keys[i], x) == 0 { x } else { m.keys[i - 1] if i > 1 else missing }
+  if i <= length(m.keys) and compare(m.keys[i], x) == 0 {
+    x
+  } else {
+    m.keys[i - 1] if i > 1 else missing
+  }
 }
 function ceilingKey(m: SortedMap, x) { m.keys[lowerBound(m.keys, x)] }
 
 /// The number of keys in lo..hi.
 function countBetween(m: SortedMap, lo, hi) -> integer {
   let j = lowerBound(m.keys, hi)
-  let upper = j + 1 if j <= length(m.keys) and compare(m.keys[j], hi) == 0 else j
+  let upper =
+    j + 1 if j <= length(m.keys) and compare(m.keys[j], hi) == 0 else j
   upper - lowerBound(m.keys, lo)
 }
 
 let sm = fold((m, k) => put(m, k, 2k), {keys: [], vals: []}, avlKeys)
 // Python on sorted(set(keys)) (90 keys, sum 22601), with bisect: floor 242, ceiling 252, rank 48, and
 // 20 keys in 100..200.
-check("sorted map keys", (length(sm.keys), sum(sm.keys), sm.keys == sort(sm.keys)), (90, 22601, true))
-check("sorted map floor/ceiling", (floorKey(sm, 250), ceilingKey(sm, 250)), (242, 252))
+check(
+  "sorted map keys",
+  (length(sm.keys), sum(sm.keys), sm.keys == sort(sm.keys)),
+  (90, 22601, true),
+)
+check(
+  "sorted map floor/ceiling",
+  (floorKey(sm, 250), ceilingKey(sm, 250)),
+  (242, 252),
+)
 check("sorted map rank", lowerBound(sm.keys, 250) - 1, 48)
 check("sorted map range count", countBetween(sm, 100, 200), 20)
-check("sorted map lookup", (lookup(sm, 242), isMissing(lookup(sm, 250))), (484, true))
-check("sorted map past the end", (isMissing(ceilingKey(sm, 499)), isMissing(floorKey(sm, 5))), (true, true))
+check(
+  "sorted map lookup",
+  (lookup(sm, 242), isMissing(lookup(sm, 250))),
+  (484, true),
+)
+check(
+  "sorted map past the end",
+  (isMissing(ceilingKey(sm, 499)), isMissing(floorKey(sm, 5))),
+  (true, true),
+)
 
 // ---------------------------------------------------------------------------
 // Trie (prefix tree) on one dictionary of edges "node:char" -> child
 // ---------------------------------------------------------------------------
 
-type Trie = object{edges: dictionary<integer>, terminal: list<boolean>, below: list<integer>} is Sized {
-  function size(self: Trie) -> integer { self.below[1] }
-}
+type Trie = object{
+  edges: dictionary<integer>,
+  terminal: list<boolean>,
+  below: list<integer>
+} is Sized { function size(self: Trie) -> integer { self.below[1] } }
 
 function trie() -> Trie { Trie(edges: {}, terminal: [false], below: [0]) }
 
-function child(t: Trie, node: integer, c) -> integer { t.edges["{node}:{c}"] ?? 0 }
+function child(t: Trie, node: integer, c) -> integer {
+  t.edges["{node}:{c}"] ?? 0
+}
 
 function addWord(t: Trie, w: string) {
   let path = [1]
@@ -400,9 +522,8 @@ function addWord(t: Trie, w: string) {
   if not t.terminal[last(path)] {
     t.terminal = replaceAt(t.terminal, last(path), true)
     // Each node on the path has one more word below it.
-    // workaround: a comprehension stored in a field stays lazy and reads the
-    // field it replaces (each read runs it again), so list it.
-    t.below = listFrom([t.below[i] + 1 if i in path else t.below[i] for i in 1..length(t.below)])
+    t.below =
+      [t.below[i] + 1 if i in path else t.below[i] for i in 1..length(t.below)]
   }
 }
 
@@ -421,7 +542,11 @@ function countPrefix(t: Trie, p: string) -> integer {
 function wordsWithPrefix(t: Trie, p: string) -> list<string> {
   function collect(u: integer, sofar: string) -> list<string> {
     let here = [sofar] if t.terminal[u] else []
-    let kids = [c for c in characters("abcdefghijklmnopqrstuvwxyz") if child(t, u, c) != 0]
+    let kids = [
+      c
+      for c in characters("abcdefghijklmnopqrstuvwxyz")
+      if child(t, u, c) != 0
+    ]
     [...here, ...[w for c in kids, w in collect(child(t, u, c), "{sofar}{c}")]]
   }
   let start = walk(t, p)
@@ -434,34 +559,55 @@ function longestCommonPrefix(t: Trie, p: string) -> string {
   let s = p
   let going = u != 0
   while going {
-    let kids = [c for c in characters("abcdefghijklmnopqrstuvwxyz") if child(t, u, c) != 0]
+    let kids = [
+      c
+      for c in characters("abcdefghijklmnopqrstuvwxyz")
+      if child(t, u, c) != 0
+    ]
     if length(kids) == 1 and not t.terminal[u] {
       s = "{s}{kids[1]}"
       u = child(t, u, kids[1])
-    } else { going = false }
+    } else {
+      going = false
+    }
   }
   s
 }
 
-let vocabulary = stringSplit("the then there these theme thermal they them this that than thanks thank throw through thorough though tree trie try trip tripod trick a an and ant anthem")
+let vocabulary = stringSplit(
+  "the then there these theme thermal they them this that than thanks thank throw through thorough though tree trie try trip tripod trick a an and ant anthem"
+)
 let tr = trie()
 for w in vocabulary { addWord(tr, w) }
-addWord(tr, "the")    // a duplicate changes nothing
+addWord(tr, "the") // a duplicate changes nothing
 // Python: sum(w.startswith(p) for w in words) for each prefix.
 check("trie size", size(tr), 28)
-check("trie prefix counts", map(p => countPrefix(tr, p), ["th", "the", "thr", "tri", "an", "z", ""]),
-  [17, 8, 2, 4, 4, 0, 28])
-check("trie words", take(wordsWithPrefix(tr, "the"), 5), ["the", "them", "theme", "then", "there"])
-check("trie words tri", wordsWithPrefix(tr, "tri"), ["trick", "trie", "trip", "tripod"])
+check(
+  "trie prefix counts",
+  map(p => countPrefix(tr, p), ["th", "the", "thr", "tri", "an", "z", ""]),
+  [17, 8, 2, 4, 4, 0, 28],
+)
+check("trie words", wordsWithPrefix(tr, "the")[..5], [
+  "the", "them", "theme", "then", "there",
+])
+check("trie words tri", wordsWithPrefix(tr, "tri"), [
+  "trick", "trie", "trip", "tripod",
+])
 function isWord(t: Trie, w: string) -> boolean {
   let u = walk(t, w)
   u != 0 and t.terminal[u]
 }
-check("trie membership", map(w => isWord(tr, w), ["thank", "than", "th", "thanksgiving", ""]),
-  [true, true, false, false, false])
+check(
+  "trie membership",
+  map(w => isWord(tr, w), ["thank", "than", "th", "thanksgiving", ""]),
+  [true, true, false, false, false],
+)
 // Python os.path.commonprefix of the words that start with each prefix.
-check("trie common prefix", map(p => longestCommonPrefix(tr, p), ["thr", "thou", "anth", "tr"]),
-  ["thro", "though", "anthem", "tr"])
+check(
+  "trie common prefix",
+  map(p => longestCommonPrefix(tr, p), ["thr", "thou", "anth", "tr"]),
+  ["thro", "though", "anthem", "tr"],
+)
 
 // ---------------------------------------------------------------------------
 // Deque on a ring buffer that doubles when full
@@ -471,10 +617,14 @@ type Deque = object{ring: array<number>, front: integer, n: integer} is Sized {
   function size(self: Deque) -> integer { self.n }
 }
 
-function deque() -> Deque { Deque(ring: arrayFrom(repeat(0, 4), "number"), front: 1, n: 0) }
+function deque() -> Deque {
+  Deque(ring: arrayFrom(repeat(0, 4), "number"), front: 1, n: 0)
+}
 
 /// The ring position of the i-th element (from 1).
-function slot(d: Deque, i: integer) -> integer { (d.front + i - 2) % length(d.ring) + 1 }
+function slot(d: Deque, i: integer) -> integer {
+  (d.front + i - 2) % length(d.ring) + 1
+}
 
 function grow(d: Deque) {
   let cells = [d.ring[slot(d, i)] for i in 1..d.n]
@@ -528,28 +678,43 @@ let dq = deque()
 for x in 1..5 { pushBack(dq, x) }
 for x in 6..8 { pushFront(dq, x) }
 // The order is 8 7 6 1 2 3 4 5 (the ring grew from 4 to 8 cells).
-check("deque order", [popFront(dq), popBack(dq), popFront(dq), popBack(dq)], [8, 5, 7, 4])
+check(
+  "deque order",
+  [popFront(dq), popBack(dq), popFront(dq), popBack(dq)],
+  [8, 5, 7, 4],
+)
 check("deque size", (size(dq), length(dq.ring)), (4, 8))
 let swData = lcg(3, 80) % 100
 let swm = windowMax(swData, 5)
 // Python: [max(a[i:i+5]) for i in range(76)]: sum 6313, starting 65, 96, 96.
-check("window max", (length(swm), sum(swm), take(swm, 3)), (76, 6313, [65, 96, 96]))
+check("window max", (length(swm), sum(swm), swm[..3]), (76, 6313, [65, 96, 96]))
 
 // ---------------------------------------------------------------------------
 // LRU cache: a dictionary to slots, and a doubly linked list over arrays
 // ---------------------------------------------------------------------------
 
-type LRUCache = object{capacity: integer, slotOf: dictionary<integer>, keyAt: array<integer>,
-  valueAt: array<number>, prev: array<integer>, next: array<integer>, n: integer} is Sized {
-  function size(self: LRUCache) -> integer { self.n }
-}
+type LRUCache = object{
+  capacity: integer,
+  slotOf: dictionary<integer>,
+  keyAt: array<integer>,
+  valueAt: array<number>,
+  prev: array<integer>,
+  next: array<integer>,
+  n: integer
+} is Sized { function size(self: LRUCache) -> integer { self.n } }
 
 // Slot 1 is the sentinel: next[1] is the most recent entry, prev[1] the least.
 function lruCache(capacity: integer) -> LRUCache {
   let c = capacity + 1
-  LRUCache(capacity: capacity, slotOf: {}, keyAt: arrayFrom(repeat(0, c), "integer"),
-    valueAt: arrayFrom(repeat(0, c), "number"), prev: arrayFrom(repeat(1, c), "integer"),
-    next: arrayFrom(repeat(1, c), "integer"), n: 0)
+  LRUCache(
+    capacity: capacity,
+    slotOf: {},
+    keyAt: arrayFrom(repeat(0, c), "integer"),
+    valueAt: arrayFrom(repeat(0, c), "number"),
+    prev: arrayFrom(repeat(1, c), "integer"),
+    next: arrayFrom(repeat(1, c), "integer"),
+    n: 0,
+  )
 }
 
 function unlink(c: LRUCache, s: integer) {
@@ -567,7 +732,9 @@ function linkFront(c: LRUCache, s: integer) {
 /// The value of the key, or -1 (LeetCode 146), marking it most recent.
 function get(c: LRUCache, k: integer) -> number {
   let s = c.slotOf["{k}"]
-  if isMissing(s) { -1 } else {
+  if isMissing(s) {
+    -1
+  } else {
     unlink(c, s)
     linkFront(c, s)
     c.valueAt[s]
@@ -588,7 +755,9 @@ function set(c: LRUCache, k: integer, v: number) {
     }
     c.keyAt[s] = k
     c.slotOf = replaceAt(c.slotOf, "{k}", s)
-  } else { unlink(c, s) }
+  } else {
+    unlink(c, s)
+  }
   c.valueAt[s] = v
   linkFront(c, s)
 }
@@ -612,7 +781,11 @@ let r1 = get(lc, 1)
 set(lc, 3, 3)
 let r2 = get(lc, 2)
 set(lc, 4, 4)
-check("LRU example", [r1, r2, get(lc, 1), get(lc, 3), get(lc, 4)], [1, -1, -1, 3, 4])
+check(
+  "LRU example",
+  [r1, r2, get(lc, 1), get(lc, 3), get(lc, 4)],
+  [1, -1, -1, 3, 4],
+)
 // 150 random operations on 20 keys, capacity 8, against Python's
 // OrderedDict with move_to_end and popitem(last=False).
 let ops = lcg(77, 300)
@@ -620,8 +793,13 @@ let lr = lruCache(8)
 let (hits, misses) = (0, 0)
 for i in 1..150 {
   let key = ops[2i - 1] % 20
-  if ops[2i] % 3 == 0 { set(lr, key, i) }
-  else if get(lr, key) == -1 { misses += 1 } else { hits += 1 }
+  if ops[2i] % 3 == 0 {
+    set(lr, key, i)
+  } else if get(lr, key) == -1 {
+    misses += 1
+  } else {
+    hits += 1
+  }
 }
 check("LRU hits/misses", (hits, misses), (46, 57))
 check("LRU order", lruOrder(lr), [7, 15, 11, 4, 2, 8, 18, 14])
@@ -673,7 +851,9 @@ function segmentTree(xs: list<number>) -> SegmentTree {
   let n = length(xs)
   let st = SegmentTree(n: n, node: arrayFrom(repeat(oo, 2n), "number"))
   for i in 1..n { st.node[n + i - 1] = xs[i] }
-  for i in Range(n - 1, 1, -1) { st.node[i] = min(st.node[2i], st.node[2i + 1]) }
+  for i in Range(n - 1, 1, -1) {
+    st.node[i] = min(st.node[2i], st.node[2i + 1])
+  }
   st
 }
 
@@ -690,8 +870,14 @@ function setValue(st: SegmentTree, i: integer, x: number) {
 function rangeMin(st: SegmentTree, lo: integer, hi: integer) -> number {
   let (l, r, m) = (st.n + lo - 1, st.n + hi, oo)
   while l < r {
-    if l % 2 == 1 { m = min(m, st.node[l]); l += 1 }
-    if r % 2 == 1 { r -= 1; m = min(m, st.node[r]) }
+    if l % 2 == 1 {
+      m = min(m, st.node[l])
+      l += 1
+    }
+    if r % 2 == 1 {
+      r -= 1
+      m = min(m, st.node[r])
+    }
     (l, r) := (floor(l / 2), floor(r / 2))
   }
   m
@@ -708,22 +894,36 @@ for (i, d) in updates {
   setValue(st, i, current[i])
 }
 // numpy.cumsum of the updated values: 223, 756, 1615; sum(w[16:40]) is 619.
-check("fenwick prefix sums", map(i => prefixSum(fw, i), [10, 32, 64]), [223, 756, 1615])
+check("fenwick prefix sums", map(i => prefixSum(fw, i), [10, 32, 64]), [
+  223, 756, 1615,
+])
 check("fenwick range", prefixSum(fw, 40) - prefixSum(fw, 16), 619)
 // Python min over the updated values: 0, 2 and 0.
-check("segment tree minima", (rangeMin(st, 1, 64), rangeMin(st, 5, 20), rangeMin(st, 33, 64)), (0, 2, 0))
+check(
+  "segment tree minima",
+  (rangeMin(st, 1, 64), rangeMin(st, 5, 20), rangeMin(st, 33, 64)),
+  (0, 2, 0),
+)
 // Exhaustive agreement with a direct minimum over every range of 1..16.
-check("segment tree exhaustive",
-  all([rangeMin(st, a, b) == min(listFrom(current)[a..b]) for a in 1..16, b in a..16]), true)
+check(
+  "segment tree exhaustive",
+  all([
+    rangeMin(st, a, b) == min(listFrom(current)[a..b])
+    for a in 1..16, b in a..16
+  ]),
+  true,
+)
 check("lowest set bits", map(lowBit, [1, 6, 8, 12, 40]), [1, 2, 8, 4, 8])
 
 // ---------------------------------------------------------------------------
 // Bloom filter with double hashing
 // ---------------------------------------------------------------------------
 
-type BloomFilter = object{bits: array<integer<0..1>>, k: integer, added: integer} is Sized {
-  function size(self: BloomFilter) -> integer { self.added }
-}
+type BloomFilter = object{
+  bits: array<integer<0..1>>,
+  k: integer,
+  added: integer
+} is Sized { function size(self: BloomFilter) -> integer { self.added } }
 
 function bloom(m: integer, k: integer) -> BloomFilter {
   BloomFilter(bits: arrayFrom(repeat(0, m), "integer<0..1>"), k: k, added: 0)
@@ -742,7 +942,9 @@ function add(b: BloomFilter, s: string) {
   b.added = b.added + 1
 }
 
-function mightContain(b: BloomFilter, s: string) -> boolean { all([b.bits[j] == 1 for j in probes(b, s)]) }
+function mightContain(b: BloomFilter, s: string) -> boolean {
+  all([b.bits[j] == 1 for j in probes(b, s)])
+}
 
 let bf = bloom(512, 4)
 let members = ["w{i}" for i in 1..60]
@@ -751,10 +953,19 @@ let strangers = ["x{i}" for i in 1..200]
 let falsePositives = count(strangers, s => mightContain(bf, s))
 // Python with the same two hashes: 191 bits set, 5 false positives in 200.
 check("bloom bits", sum(listFrom(bf.bits)), 191)
-check("bloom no false negative", all(map(s => mightContain(bf, s), members)), true)
+check(
+  "bloom no false negative",
+  all(map(s => mightContain(bf, s), members)),
+  true,
+)
 check("bloom false positives", falsePositives, 5)
 // Theory: (1 - e^(-k n / m))^k = 0.019610531505254308 (Python math.exp).
-checkNear("bloom theoretical rate", (1 - exp(-4 * 60 / 512))^4, 0.019610531505254308, 1e-12)
+checkNear(
+  "bloom theoretical rate",
+  (1 - exp(-4 * 60 / 512))^4,
+  0.019610531505254308,
+  1e-12,
+)
 // The observed fraction of set bits estimates the same rate as (bits/m)^k.
 checkNear("bloom rate estimate", (191 / 512)^4, falsePositives / 200, 0.01)
 
@@ -762,15 +973,12 @@ checkNear("bloom rate estimate", (191 / 512)^4, falsePositives / 200, 0.01)
 // Hash map with separate chaining, generic over Hashable keys
 // ---------------------------------------------------------------------------
 
-// workaround (CE-3138): a generic object type (`HashMap<inout K, inout V>`) cannot
-// conform to a protocol ("the type `HashMap` is unknown"), so the buckets
-// hold plain pairs and the keys are generic only through `Hashable`.
-type HashMap = object{buckets: list<list>, n: integer} is Sized {
-  function size(self: Self) -> integer { self.n }
-}
+type HashMap<inout K, inout V> = object{
+  buckets: list<list<tuple<K, V>>>,
+  n: integer
+} is Sized { function size(self: Self) -> integer { self.n } }
 
-// workaround (CE-3136): `for _ in` in the body makes the static result `function`.
-function hashMap() { HashMap(buckets: listFrom([[] for i in 1..8]), n: 0) }
+function hashMap() { HashMap(buckets: [[] for _ in 1..8], n: 0) }
 
 function bucketOf(m, k) -> integer { hash(k) % length(m.buckets) + 1 }
 
@@ -782,12 +990,12 @@ function hmGet(m, k, default) {
 function hmPut(m, k, v) {
   let b = bucketOf(m, k)
   let chain = m.buckets[b]
-  let i = indexOf(map(p => p[1], chain), k)   // 0 when absent
+  let i = indexOf(map(p => p[1], chain), k) // 0 when absent
   if i == 0 {
     m.buckets = replaceAt(m.buckets, b, [...chain, (k, v)])
     m.n = m.n + 1
     // Keep the load factor at most 3/4: double and rehash.
-    if m.n > 3/4 * length(m.buckets) {
+    if m.n > 3 / 4 * length(m.buckets) {
       let pairs = [p for c in m.buckets, p in c]
       let fresh = [[] for i in 1..2 * length(m.buckets)]
       m.buckets = listFrom(fresh)
@@ -804,35 +1012,70 @@ function hmPut(m, k, v) {
 function hmRemove(m, k) {
   let b = bucketOf(m, k)
   let before = length(m.buckets[b])
-  m.buckets = replaceAt(m.buckets, b, listFrom(filter(m.buckets[b], p => p[1] != k)))
+  m.buckets = replaceAt(m.buckets, b, filter(m.buckets[b], p => p[1] != k))
   m.n = m.n - (before - length(m.buckets[b]))
 }
 
-let text = "it was the best of times it was the worst of times it was the age of wisdom it was the age of foolishness it was the epoch of belief it was the epoch of incredulity it was the season of light it was the season of darkness it was the spring of hope it was the winter of despair"
+let text =
+  "it was the best of times it was the worst of times it was the age of wisdom it was the age of foolishness it was the epoch of belief it was the epoch of incredulity it was the season of light it was the season of darkness it was the spring of hope it was the winter of despair"
 let freq = hashMap()
 for w in stringSplit(text) { hmPut(freq, w, hmGet(freq, w, 0) + 1) }
 // Python Counter: 20 distinct words; it, was, the, of 10 times each.
 check("hash map size", size(freq), 20)
-check("hash map counts", map(w => hmGet(freq, w, 0), ["it", "was", "the", "of", "age", "despair", "pizza"]),
-  [10, 10, 10, 10, 2, 1, 0])
+check(
+  "hash map counts",
+  map(w => hmGet(freq, w, 0), [
+    "it", "was", "the", "of", "age", "despair", "pizza",
+  ]),
+  [10, 10, 10, 10, 2, 1, 0],
+)
 // Python, same hash and resize rule: 32 buckets, longest chain 2, 16 empty.
 let chainLengths = map(c => length(c), freq.buckets)
-check("hash map buckets", (length(freq.buckets), max(chainLengths), count(chainLengths, l => l == 0)), (32, 2, 16))
+check(
+  "hash map buckets",
+  (length(freq.buckets), max(chainLengths), count(chainLengths, l => l == 0)),
+  (32, 2, 16),
+)
 hmRemove(freq, "it")
 hmRemove(freq, "nothing")
-check("hash map remove", (size(freq), hmGet(freq, "it", 0), hmGet(freq, "was", 0)), (19, 0, 10))
+check(
+  "hash map remove",
+  (size(freq), hmGet(freq, "it", 0), hmGet(freq, "was", 0)),
+  (19, 0, 10),
+)
 // Integer keys hash to themselves: the squares mod 8 sort into buckets.
 let sq = hashMap()
 for i in 1..6 { hmPut(sq, i, i^2) }
-check("hash map integer keys", (hmGet(sq, 5, 0), sum(map(i => hmGet(sq, i, 0), 1..6))), (25, 91))
+check(
+  "hash map integer keys",
+  (hmGet(sq, 5, 0), sum(map(i => hmGet(sq, i, 0), 1..6))),
+  (25, 91),
+)
 
 // ---------------------------------------------------------------------------
 // Every container answers the same protocol
 // ---------------------------------------------------------------------------
 
-check("sized everywhere", [size(hp), size(uf), size(tr), size(dq), size(lr), size(fw), size(st), size(bf), size(freq)],
-  [50, 21, 28, 4, 8, 64, 64, 60, 19])
-check("isEmpty generic", (isEmpty(binaryHeap(3)), isEmpty(tr), isEmpty(deque())), (true, false, true))
+check(
+  "sized everywhere",
+  [
+    size(hp),
+    size(uf),
+    size(tr),
+    size(dq),
+    size(lr),
+    size(fw),
+    size(st),
+    size(bf),
+    size(freq),
+  ],
+  [50, 21, 28, 4, 8, 64, 64, 60, 19],
+)
+check(
+  "isEmpty generic",
+  (isEmpty(binaryHeap(3)), isEmpty(tr), isEmpty(deque())),
+  (true, false, true),
+)
 
 "{passed} passed, {length(failures)} failed"
 // ➔ "56 passed, 0 failed"

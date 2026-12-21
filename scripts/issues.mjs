@@ -91,6 +91,22 @@ const PROBABILITIES = ['high', 'medium', 'low'];
 const WITNESSES = ['corpus', 'plausible', 'crafted'];
 const SOURCES = ['tycho', 'github', 'agent', 'user'];
 const SIZES = ['S', 'M', 'L'];
+/** The part of the engine an issue concerns, so that related issues go in one batch. */
+const AREAS = [
+  'checks',
+  'result-types',
+  'redeclaration',
+  'shadowing',
+  'collections',
+  'linear-algebra',
+  'numerics',
+  'solve-simplify',
+  'symbolic',
+  'documents-compilation',
+  'nesting',
+  'latex',
+  'epsil-tools',
+];
 const REQUIRED = [
   'id',
   'state',
@@ -105,6 +121,7 @@ const REQUIRED = [
 const DATE_FIELDS = ['opened', 'started', 'updated', 'confirmed', 'reviewed'];
 const KNOWN = [
   ...REQUIRED,
+  'area',
   'flags',
   'witness',
   'source-ref',
@@ -128,6 +145,7 @@ const ENUMS = {
   witness: WITNESSES,
   source: SOURCES,
   size: SIZES,
+  area: AREAS,
 };
 
 /** The priority table: impact, then probability high, medium, low. */
@@ -467,6 +485,7 @@ export function checkFile(name) {
       );
   } else if (f.source && !f.witness)
     errors.push('a Compute Engine issue names its witness');
+  if (!f.area) warnings.push('no `area`: the lists cannot group the issue');
   const first = firstBodyLine(parsed.body);
   if (!first)
     errors.push(
@@ -602,13 +621,13 @@ function uncommittedNewIds() {
 // Lists
 
 const HEADER =
-  '| id | P | state | size | source | flags | opened | what the user sees |\n| --- | --- | --- | --- | --- | --- | --- | --- |';
+  '| id | P | state | size | area | source | flags | opened | what the user sees |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |';
 
 function row(i, extra = '', withAsk = false) {
   const f = i.fields;
   const flags = (f.flags ?? []).join(',');
   const ask = withAsk ? ` ${f.ask ?? '(no ask line)'} |` : '';
-  return `| ${f.id} | ${f.priority} | ${f.state} | ${f.size} | ${f.source}${f['source-ref'] ? ` (${f['source-ref']})` : ''} | ${flags} | ${f.opened} | ${i.title}${extra ? ` **${extra}**` : ''} |${ask}`;
+  return `| ${f.id} | ${f.priority} | ${f.state} | ${f.size} | ${f.area ?? ''} | ${f.source}${f['source-ref'] ? ` (${f['source-ref']})` : ''} | ${flags} | ${f.opened} | ${i.title}${extra ? ` **${extra}**` : ''} |${ask}`;
 }
 
 function printList(title, items, withAsk = false) {
@@ -1429,6 +1448,7 @@ source:                     # ${SOURCES.join(' | ')}
 source-ref:
 instrument:                 # a Tycho issue: the script in Tycho's scripts/repros/
 size:                       # S | M | L
+area:                       # ${AREAS.join(' | ')}
 release:
 opened: ${TODAY}
 ---

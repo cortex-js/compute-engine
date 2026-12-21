@@ -4,8 +4,11 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
   OperandDescriptor,
+  OperatorDefinition,
   SymbolDefinitions,
 } from '../global-types.js';
+import { rotateBits, shiftBits } from '../numerics/bigint.js';
+import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
@@ -27,6 +30,40 @@ import {
   chineseRemainder,
   modularInverse,
 } from '../numerics/numeric-bigint.js';
+import {
+  MAX_EXACT_RESULT_DIGITS,
+  MAX_DIGIT_ITERATION_DIGITS,
+  MAX_VALUE_SCALED_ITERATIONS,
+  approximateDigitCount,
+  bigintDigitsLSB,
+  catalanNumber,
+  digitSum,
+  digitsOf,
+  distinctPrimes,
+  eulerPhi,
+  eulerianNumber,
+  exactRecurrenceTooLarge,
+  factorization,
+  log10Factorial,
+  lucasNumber,
+  moebius,
+  partitionCount,
+  positiveDivisors,
+  powerMod,
+  primeAfter,
+  sigma0,
+  sigma1,
+  stirlingSecondKind,
+  triangleWalkStates,
+  valueScaledStep,
+  withinDivisorScanBudget,
+} from '../numerics/integer-functions.js';
+import {
+  isCenteredSquareBigint,
+  isOctahedralBigint,
+  isSquareBigint,
+  isTriangularBigint,
+} from '../numerics/figurate-numbers.js';
 import { bigPrimeFactors, isPrimeBigint, modPow } from '../numerics/primes.js';
 import { jacobiSymbol } from '../numerics/factoring-arithmetic.js';
 import {
@@ -87,114 +124,6 @@ import {
   checkDeadline,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
-
-/**
- * Iteration budget for the number-theory loops whose length scales with the
- * *value* of their operand rather than its size (`PrimePi`, which has no
- * closed form to fall back on, and `PrimitiveRoot`'s search loop, bounded by
- * the smallest primitive root — small in practice but unbounded worst-case;
- * the divisor/totient functions are computed from the prime factorization
- * instead, in ~O(√n)).
- *
- * Without it such a loop is bounded only by the evaluation deadline, so a
- * call made with no deadline armed runs unbounded. This is deliberately a
- * dedicated constant and NOT `engine.iterationLimit`: that cap defaults to
- * 1024 and governs collection/iterator length, a different budget entirely
- * (mirrors the dedicated-epsilon convention in `GCD`/`LCM` on reals).
- *
- * 10⁷ keeps `PrimePi(10⁷)` (~1s) working while bounding the no-deadline case.
- */
-const MAX_VALUE_SCALED_ITERATIONS = 1e7;
-
-/**
- * The step backstop of a loop whose length scales with an operand VALUE.
- * Call it once per iteration with the running step count: every 1024 steps
- * it polls the deadline, and past `MAX_VALUE_SCALED_ITERATIONS` it throws
- * `iteration-limit-exceeded` — the same answer `NextPrime` and `PrimePi`
- * give inline. Without it such a loop is bounded only by the deadline, and a
- * call made with no deadline armed (the compile-time constant fold, a plain
- * `evaluate()`) runs unbounded.
- */
-function valueScaledStep(
-  head: string,
-  steps: number,
-  deadline: number | DeadlineFrame | undefined
-): void {
-  if ((steps & 0x3ff) !== 0) return;
-  checkDeadline(deadline);
-  if (steps > MAX_VALUE_SCALED_ITERATIONS)
-    throw new CancellationError({
-      message: `${head}: exceeded ${MAX_VALUE_SCALED_ITERATIONS} iterations`,
-      cause: 'iteration-limit-exceeded',
-    });
-}
-
-/**
- * Above this much estimated work — recurrence states times result digits —
- * an exact recurrence value (`Eulerian`, `Stirling`, `StirlingS1`,
- * `NPartition`, `BernoulliB`) stays symbolic. Each state is one big-integer
- * operation on a value of up to the result's size, so the product is the
- * running time; a step cap alone is not enough, because the work per step
- * grows with the operands (`Stirling(4000, 2000)` is a few million steps on
- * integers of ten thousand digits). Measured: `BernoulliB(800)` is 6·10⁸
- * digit-steps in 0.28 s and `Stirling(1000, 500)` is 7·10⁸ in 0.04 s, so
- * 10⁹ digit-steps is under a second. A dedicated per-file constant, as for
- * `MAX_VALUE_SCALED_ITERATIONS`.
- */
-const MAX_EXACT_RECURRENCE_WORK = 1e9;
-
-/** An upper bound on the decimal digits of `n!` (Stirling's formula). */
-function log10Factorial(n: number): number {
-  if (n < 2) return 1;
-  return n * Math.log10(n / Math.E) + 0.5 * Math.log10(2 * Math.PI * n) + 1;
-}
-
-/** Does a recurrence over `states` states, each on an integer of at most
- * `digits` decimal digits, exceed `MAX_EXACT_RECURRENCE_WORK`? A non-finite
- * count — an operand too large for a `number` — is too large. */
-function exactRecurrenceTooLarge(states: number, digits: number): boolean {
-  if (!Number.isFinite(states) || !Number.isFinite(digits)) return true;
-  return states * Math.max(digits, 1) > MAX_EXACT_RECURRENCE_WORK;
-}
-
-/**
- * The number of states a one-row-at-a-time walk over a triangle visits: row
- * `r` has `min(r, m)` cells, so the total over `n` rows is the full
- * triangle up to row `m` plus a band of width `m` below it.
- */
-function triangleWalkStates(n: number, m: number): number {
-  if (m >= n) return (n * (n + 1)) / 2;
-  return (m * (m + 1)) / 2 + (n - m) * m;
-}
-
-/**
- * Above this many decimal digits, an exact sequence value (`LucasL`,
- * `CatalanNumber`) is impractical to materialize — the loop's bigint
- * operands grow with every iteration, so a STEP cap cannot bound the work.
- * Stay symbolic above it instead. Mirrors `MAX_EXACT_COMBINATORICS_DIGITS`
- * in `library/combinatorics.ts` (same value, same convention — dedicated
- * per-file constants, as for `MAX_VALUE_SCALED_ITERATIONS` above).
- */
-const MAX_EXACT_RESULT_DIGITS = 1_000_000;
-
-/** log10(φ): L(n), like F(n), has ≈ n·log10(φ) decimal digits. */
-const LOG10_GOLDEN_RATIO = Math.log10((1 + Math.sqrt(5)) / 2);
-
-/** log10(4): the Catalan number C(n) ~ 4^n/n^{3/2} has ≈ n·log10(4) digits. */
-const LOG10_4 = Math.log10(4);
-
-/**
- * Above this many digits (in the target base), materializing or iterating an
- * integer's digit representation (`IntegerDigits`, `DigitCount`, `DigitSum`)
- * is impractical — stay symbolic instead (mirrors `MAX_EXACT_POW_DIGITS` in
- * `boxed-expression/arithmetic-power.ts` and
- * `MAX_EXACT_COMBINATORICS_DIGITS` in `library/combinatorics.ts`). See
- * WP-2.18 / P0-19 residual: `DigitSum(2^1000000)` (a real 301,030-digit
- * bigint, itself under the exact-power guard) used to hang because the
- * naive repeated mod/divide loop is O(digits²) — quadratic enough to turn
- * that into a 30s+ hang.
- */
-const MAX_DIGIT_ITERATION_DIGITS = 1_000_000;
 
 /** The most digits `FromDigits` combines when the base or a digit is not an integer. */
 const MAX_FROM_DIGITS_TERMS = 10_000;
@@ -433,19 +362,6 @@ function nonzeroIntegerGround(g: Expression): boolean {
 }
 
 /**
- * Is the divisor scan of `m` (O(√m) steps, `divisorsAscending`) within
- * `MAX_VALUE_SCALED_ITERATIONS`? Decided from the cheap bit length: √m fits
- * the budget when m has at most twice the budget's bits (10⁷ ≈ 2²³·², so
- * m < 2⁴⁸ passes and m ≥ 2⁵² does not; the band between is admitted, which
- * costs at most 2⁶ times the budget in the worst case before the backstop).
- */
-function withinDivisorScanBudget(m: bigint): boolean {
-  return (
-    approximateBitLength(m) <= 2 * Math.log2(MAX_VALUE_SCALED_ITERATIONS) + 4
-  );
-}
-
-/**
  * The `Divisors` ground predicate, for its `canEnumerate` promise: `true`
  * for a nonzero integer whose divisor scan is within the step budget (the
  * evaluate handler's cheap route), `false` for zero (infinitely many
@@ -459,109 +375,6 @@ function divisorScanGround(g: Expression): boolean | undefined {
   const k = toBigint(g);
   if (k === null || k === 0n) return false;
   return withinDivisorScanBudget(k < 0n ? -k : k) ? true : undefined;
-}
-
-/**
- * Cheap (O(digits), not O(digits²)) approximate bit length of a bigint's
- * magnitude, via its hex string: each hex digit is a fixed-width
- * reinterpretation of the underlying binary limbs (no arithmetic, unlike
- * base-10 conversion), so this stays linear even for huge inputs.
- */
-function approximateBitLength(m: bigint): number {
-  if (m === 0n) return 0;
-  const h = (m < 0n ? -m : m).toString(16);
-  return h.length * 4;
-}
-
-/**
- * Approximate digit count of `m`'s magnitude in the given `base`, derived
- * from the cheap bit-length estimate above. Used as a pre-check — before
- * materializing a digit array or summing digits — so a pathologically large
- * input stays symbolic rather than grinding through an O(digits) (or worse)
- * loop.
- */
-function approximateDigitCount(m: bigint, base: bigint): number {
-  const bits = approximateBitLength(m);
-  if (bits === 0) return 1;
-  return Math.ceil((bits * Math.LN2) / Math.log(Number(base))) + 1;
-}
-
-/** Decimal value of a base-36 digit character ('0'-'9', 'a'-'z'). */
-function charToDigit(code: number): bigint {
-  return BigInt(code <= 57 ? code - 48 : code - 87);
-}
-
-/**
- * Decompose `|m|` into digits in the given `base`, least-significant first.
- *
- * For base 2..36 this delegates to bigint's native `toString(base)` — a
- * linear-time, digit-by-digit reinterpretation of the binary representation
- * — instead of the naive repeated-mod-and-divide loop, which is O(digits²):
- * quadratic enough to turn a several-hundred-thousand-digit input into a
- * many-second hang (WP-2.18). For base > 36 (not supported by `toString`),
- * falls back to the mod/divide loop, guarded by `checkDeadline`.
- */
-function bigintDigitsLSB(
-  m: bigint,
-  base: bigint,
-  deadline: number | undefined
-): bigint[] {
-  if (m === 0n) return [0n];
-  if (base <= 36n) {
-    const s = m.toString(Number(base));
-    const digits = new Array<bigint>(s.length);
-    for (let i = 0; i < s.length; i++) {
-      if ((i & 0xffff) === 0) checkDeadline(deadline);
-      digits[s.length - 1 - i] = charToDigit(s.charCodeAt(i));
-    }
-    return digits;
-  }
-  const digits: bigint[] = [];
-  let x = m;
-  // Unlike the base<=36 loop above, each step here is a bigint mod/div
-  // against an arbitrary (possibly itself huge) `base` — its cost is not a
-  // fixed small constant, so check the deadline every iteration rather than
-  // amortizing over a stride.
-  while (x > 0n) {
-    checkDeadline(deadline);
-    digits.push(x % base);
-    x /= base;
-  }
-  return digits;
-}
-
-/**
- * Sum of the digits of `|m|` in the given base, in a single O(digits) pass
- * (via native `toString(base)` for base 2..36, else a `checkDeadline`-
- * guarded mod/divide loop for larger bases) — see `bigintDigitsLSB` for the
- * same base-36 cutoff rationale. Avoids materializing an intermediate digit
- * array since `DigitSum` only needs the running total.
- */
-function bigintDigitSum(
-  m: bigint,
-  base: bigint,
-  deadline: number | undefined
-): bigint {
-  if (m === 0n) return 0n;
-  if (base <= 36n) {
-    const s = m.toString(Number(base));
-    let sum = 0n;
-    for (let i = 0; i < s.length; i++) {
-      if ((i & 0xffff) === 0) checkDeadline(deadline);
-      sum += charToDigit(s.charCodeAt(i));
-    }
-    return sum;
-  }
-  let sum = 0n;
-  let x = m;
-  // Same rationale as bigintDigitsLSB's fallback loop: check every
-  // iteration since `base` (and thus the per-step cost) is unbounded here.
-  while (x > 0n) {
-    checkDeadline(deadline);
-    sum += x % base;
-    x /= base;
-  }
-  return sum;
 }
 
 /** The operand types of `PowerMod` and `PowerModList`: base, exponent, modulus, or a list of each. */
@@ -595,6 +408,90 @@ function baseResidue(a: Expression, m: bigint): bigint | null {
   return (p * inverse) % m;
 }
 
+/** The values of operands that are all integers, or `undefined`.
+ *  `toBigint` alone rounds a non-integer (`2.5` to `3`). */
+function integerOperands(ops: ReadonlyArray<Expression>): bigint[] | undefined {
+  const values: bigint[] = [];
+  for (const op of ops) {
+    const v = op.isInteger === true ? toBigint(op) : null;
+    if (v === null) return undefined;
+    values.push(v);
+  }
+  return values;
+}
+
+/** The definition of the bitwise operation `op` of two or more integers. */
+function bitwiseFold(
+  name: 'BitAnd' | 'BitOr' | 'BitXor',
+  op: (a: bigint, b: bigint) => bigint,
+  description: string,
+  example: string
+): OperatorDefinition {
+  return {
+    description,
+    keywords: ['bitwise', 'binary'],
+    signature: '(broadcastable<integer>, broadcastable<integer>+) -> integer',
+    parameters: [
+      {
+        description:
+          'An integer; a negative one is read in two’s complement, with infinitely many leading 1 bits.',
+        sample: '12',
+      },
+      {
+        description: `A further integer, combined with the result of the integers before it by \`${name}\`.`,
+        sample: '10',
+      },
+    ],
+    examples: [example],
+    evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+      const values = integerOperands(ops);
+      if (values === undefined) return undefined;
+      return ce.number(values.reduce(op));
+    }),
+  };
+}
+
+/** The definition of `BitRotateLeft` (`direction` 1n) or `BitRotateRight`
+ *  (`direction` -1n). */
+function bitRotation(
+  direction: 1n | -1n,
+  description: string,
+  examples: string[]
+): OperatorDefinition {
+  return {
+    description,
+    keywords: ['bitwise', 'binary', 'rotate', 'circular shift'],
+    signature:
+      '(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>',
+    parameters: {
+      n: {
+        description:
+          'The integer whose bits are rotated, read modulo `2^width`: a negative one is read in two’s complement.',
+        sample: '1',
+      },
+      k: {
+        description:
+          'The number of places, read modulo `width`; a negative number rotates the other way.',
+        sample: '1',
+      },
+      width: {
+        description: 'The number of bits of the word: a positive integer.',
+        sample: '8',
+      },
+    },
+    examples,
+    evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+      const values = integerOperands(ops);
+      if (values === undefined) return undefined;
+      const [n, k, width] = values;
+      if (width <= 0n)
+        return ce.error('expected-positive-integer', ops[2].toString());
+      const result = rotateBits(n, direction * k, width);
+      return result === undefined ? undefined : ce.number(result);
+    }),
+  };
+}
+
 /**
  * A `PowerMod` or `PowerModList` call with a list among its evaluated
  * operands, threaded over them: the lists must have one length, a scalar
@@ -626,7 +523,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
   {
     FactorInteger: {
       description:
-        'Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative.',
+        'Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative. The integers 0, 1 and -1 have no prime factor, and give the one tuple `[0, 1]`, `[1, 1]` and `[-1, 1]` (the convention of Mathematica), so a tuple can hold a value that is not a prime: a product over the tuples, such as a multiplicative function, must skip the tuples whose first element is less than 2.',
       signature: '(broadcastable<rational>) -> list<tuple<integer, integer>>',
       parameters: [
         {
@@ -638,6 +535,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       examples: [
         'FactorInteger(360)  // [(2, 3), (3, 2), (5, 1)]',
         'FactorInteger(12/35)  // [(2, 2), (3, 1), (5, -1), (7, -1)]',
+        'FactorInteger(1)  // [(1, 1)]',
       ],
       // Complete precondition: any integer (0 and ±1 have defined
       // degenerate factorizations) — see `canEnumerate` (types-definitions.ts).
@@ -674,33 +572,10 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         const k = toBigint(n);
         if (k === null) return undefined;
 
-        // Match Mathematica's conventions for the degenerate inputs:
-        //   FactorInteger(0)  -> [(0, 1)]
-        //   FactorInteger(1)  -> [(1, 1)]
-        //   FactorInteger(-1) -> [(-1, 1)]
-        if (k === 0n) return ce.function('List', [tuple(0n, 1)]);
-        if (k === 1n) return ce.function('List', [tuple(1n, 1)]);
-
-        const result: Expression[] = [];
-        let m = k;
-        if (m < 0n) {
-          result.push(tuple(-1n, 1));
-          m = -m;
-        }
-
-        // `m` is now >= 1; when it is 1 (i.e. k === -1) there are no prime
-        // factors and only the leading `[-1, 1]` tuple remains.
-        if (m > 1n) {
-          const factors = bigPrimeFactors(m, ce._deadlineFrame);
-          // Sort by ascending prime so the result is canonical regardless of
-          // the order in which the factors were discovered.
-          const primes = [...factors.keys()].sort((a, b) =>
-            a < b ? -1 : a > b ? 1 : 0
-          );
-          for (const p of primes) result.push(tuple(p, factors.get(p)!));
-        }
-
-        return ce.function('List', result);
+        return ce.function(
+          'List',
+          factorization(k, ce._deadlineFrame).map(([p, e]) => tuple(p, e))
+        );
       }),
     },
 
@@ -796,40 +671,12 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
-        // 0 has infinitely many divisors; leave it unevaluated.
-        const m = k < 0n ? -k : k;
-        if (m === 0n) return undefined;
-        // Within budget, the O(√n) scan is cheapest.
-        if (withinDivisorScanBudget(m))
-          return ce.function(
-            'List',
-            divisorsAscending(m, ce._deadlineFrame).map((d) => ce.number(d))
-          );
-        // Past it, build the divisors from the factorization. A factorization
-        // that runs out of budget leaves the call unevaluated — after the
-        // full Pollard rho budget (about 10⁷ iterations, the same cost as
-        // `FactorInteger` of the operand), where the scan-budget check
-        // alone used to decline at once. So does a divisor count past the
-        // step budget.
-        try {
-          const factors = bigPrimeFactors(m, ce._deadlineFrame);
-          const divisors = divisorsFromFactorization(
-            factors,
-            ce._deadlineFrame
-          );
-          if (divisors === undefined) return undefined;
-          return ce.function(
-            'List',
-            divisors.map((d) => ce.number(d))
-          );
-        } catch (e) {
-          if (
-            e instanceof CancellationError &&
-            e.cause === 'iteration-limit-exceeded'
-          )
-            return undefined;
-          throw e;
-        }
+        const divisors = positiveDivisors(k, ce._deadlineFrame);
+        if (divisors === undefined) return undefined;
+        return ce.function(
+          'List',
+          divisors.map((d) => ce.number(d))
+        );
       }),
     },
 
@@ -909,38 +756,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
               : null;
         if (start === null || start === undefined) return undefined;
 
-        let p = start;
-        let steps = 0;
-        // Backstop, as in `NthPrime`: the scan scales with `k` (and with the
-        // prime gaps it crosses), so without a budget a no-deadline route
-        // runs unbounded (see MAX_VALUE_SCALED_ITERATIONS).
-        const step = () => {
-          if ((++steps & 0x3ff) === 0) {
-            checkDeadline(ce._deadlineFrame);
-            if (steps > MAX_VALUE_SCALED_ITERATIONS)
-              throw new CancellationError({
-                message: `NextPrime: exceeded ${MAX_VALUE_SCALED_ITERATIONS} iterations`,
-                cause: 'iteration-limit-exceeded',
-              });
-          }
-        };
-        if (k > 0n) {
-          for (let i = 0n; i < k; i++) {
-            do {
-              p += 1n;
-              step();
-            } while (!isPrimeBigint(p));
-          }
-        } else {
-          for (let i = 0n; i > k; i--) {
-            do {
-              p -= 1n;
-              step();
-              if (p < 2n) return undefined; // no prime below 2
-            } while (!isPrimeBigint(p));
-          }
-        }
-        return ce.number(p);
+        const p = primeAfter(start, k, ce._deadlineFrame);
+        return p === undefined ? undefined : ce.number(p);
       }),
     },
 
@@ -963,15 +780,10 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           : undefined,
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
-        if (k === null) return undefined;
-        const m = k < 0n ? -k : k;
-        if (m === 0n) return undefined; // 0 has no well-defined factorization
-        const primes = [...bigPrimeFactors(m, ce._deadlineFrame).keys()]
-          .filter((p) => p !== 1n)
-          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        if (k === null || k === 0n) return undefined; // 0 has no factorization
         return ce.function(
           'List',
-          primes.map((p) => ce.number(p))
+          distinctPrimes(k, ce._deadlineFrame).map((p) => ce.number(p))
         );
       }),
     },
@@ -1038,12 +850,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
-        const m = k < 0n ? -k : k;
-        if (m === 0n) return undefined;
-        if (m === 1n) return ce.number(1);
-        const factors = bigPrimeFactors(m, ce._deadlineFrame);
-        for (const e of factors.values()) if (e > 1) return ce.number(0);
-        return ce.number(factors.size % 2 === 0 ? 1 : -1);
+        const value = moebius(k, ce._deadlineFrame);
+        return value === undefined ? undefined : ce.number(value);
       }),
     },
 
@@ -1191,14 +999,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (m <= 0n) return undefined; // modulus must be positive
         const a = baseResidue(aOp, m);
         if (a === null) return undefined;
-        if (m === 1n) return result(0);
-        if (b >= 0n) return result(modPow(a, b, m));
-        // Negative exponent: invert `a` modulo `m`, then raise to `-b`.
-        const base = ((a % m) + m) % m;
-        const [g, s] = extGcd(base, m);
-        if (g !== 1n) return undefined; // inverse does not exist
-        const inv = ((s % m) + m) % m;
-        return result(modPow(inv, -b, m));
+        const value = powerMod(a, b, m);
+        return value === undefined ? undefined : result(value);
       },
     },
 
@@ -1481,23 +1283,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
-        const neg = k < 0n;
-        const kk = neg ? -k : k;
-        // L(n) has ~n·log10(φ) digits, like F(n): for huge n the loop below
-        // would grind out an unusable number — stay symbolic instead
-        // (mirrors `Fibonacci` in `library/combinatorics.ts`; a step counter
-        // cannot bound this loop, since the bigint operands themselves grow
-        // with every iteration).
-        if (Number(kk) * LOG10_GOLDEN_RATIO > MAX_EXACT_RESULT_DIGITS)
-          return undefined;
-        let a = 2n;
-        let b = 1n;
-        let steps = 0;
-        for (let i = 0n; i < kk; i++) {
-          if ((++steps & 0xfff) === 0) checkDeadline(ce._deadlineFrame);
-          [a, b] = [b, a + b];
-        }
-        return ce.number(neg && kk % 2n === 1n ? -a : a);
+        const value = lucasNumber(k, ce._deadlineFrame);
+        return value === undefined ? undefined : ce.number(value);
       }),
     },
 
@@ -1562,20 +1349,9 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           // as `C(0)`.
           if (n.isInteger !== true) return undefined;
           const k = toBigint(n);
-          if (k === null || k < 0n) return undefined;
-          // C(n) ~ 4^n / n^{3/2}, so the result has ~n·log10(4) digits: for
-          // huge n the loop below would grind out an unusable number — stay
-          // symbolic instead (the `Fibonacci`/`LucasL` digit-cap convention; a
-          // step counter cannot bound a loop whose bigint operands grow with
-          // every iteration).
-          if (Number(k) * LOG10_4 > MAX_EXACT_RESULT_DIGITS) return undefined;
-          let c = 1n;
-          let steps = 0;
-          for (let i = 0n; i < k; i++) {
-            if ((++steps & 0xfff) === 0) checkDeadline(ce._deadlineFrame);
-            c = (c * 2n * (2n * i + 1n)) / (i + 2n);
-          }
-          return ce.number(c);
+          if (k === null) return undefined;
+          const value = catalanNumber(k, ce._deadlineFrame);
+          return value === undefined ? undefined : ce.number(value);
         }
       ),
     },
@@ -1776,6 +1552,163 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
+    BitAnd: bitwiseFold(
+      'BitAnd',
+      (a, b) => a & b,
+      'Return the bitwise AND of two or more integers: a bit of the result is 1 when that bit is 1 in every integer. A negative integer is read in two’s complement.',
+      'BitAnd(12, 10)  // 8'
+    ),
+
+    BitOr: bitwiseFold(
+      'BitOr',
+      (a, b) => a | b,
+      'Return the bitwise OR of two or more integers: a bit of the result is 1 when that bit is 1 in at least one integer. A negative integer is read in two’s complement.',
+      'BitOr(12, 10)  // 14'
+    ),
+
+    BitXor: bitwiseFold(
+      'BitXor',
+      (a, b) => a ^ b,
+      'Return the bitwise exclusive OR of two or more integers: a bit of the result is 1 when that bit is 1 in an odd number of the integers. A negative integer is read in two’s complement.',
+      'BitXor(12, 10)  // 6'
+    ),
+
+    BitNot: {
+      description:
+        'Return the bitwise NOT of an integer `n`: each bit of its two’s complement is inverted, which gives `-n - 1`.',
+      keywords: ['bitwise', 'binary', 'complement'],
+      signature: '(broadcastable<integer>) -> integer',
+      parameters: [
+        {
+          description: 'The integer whose bits are inverted.',
+          sample: '12',
+        },
+      ],
+      examples: ['BitNot(12)  // -13'],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        return ce.number(~values[0]);
+      }),
+    },
+
+    BitShiftLeft: {
+      description:
+        'Return the integer `n` shifted `k` bits to the left: `n · 2^k`. A negative `k` shifts to the right, as `BitShiftRight(n, -k)`.',
+      keywords: ['bitwise', 'binary', 'shift'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer',
+      parameters: {
+        n: { description: 'The integer to shift.', sample: '3' },
+        k: {
+          description:
+            'The number of bits; a negative number shifts to the right.',
+          sample: '4',
+        },
+      },
+      examples: ['BitShiftLeft(3, 4)  // 48'],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const result = shiftBits(values[0], values[1]);
+        return result === undefined ? undefined : ce.number(result);
+      }),
+    },
+
+    BitShiftRight: {
+      description:
+        'Return the integer `n` shifted `k` bits to the right: `n / 2^k` rounded toward negative infinity, so that a negative `n` stays negative (`BitShiftRight(-5, 1)` is -3). A negative `k` shifts to the left, as `BitShiftLeft(n, -k)`.',
+      keywords: ['bitwise', 'binary', 'shift'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer',
+      parameters: {
+        n: { description: 'The integer to shift.', sample: '48' },
+        k: {
+          description:
+            'The number of bits; a negative number shifts to the left.',
+          sample: '4',
+        },
+      },
+      examples: ['BitShiftRight(48, 4)  // 3', 'BitShiftRight(-5, 1)  // -3'],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const result = shiftBits(values[0], -values[1]);
+        return result === undefined ? undefined : ce.number(result);
+      }),
+    },
+
+    BitGet: {
+      description:
+        'Return the bit `k` of the integer `n`, 0 or 1: the coefficient of `2^k` in the binary form of `n`. The index `k` starts at 0, the least significant bit, because it is the exponent of the power of two; an index of a list starts at 1. A negative `n` is read in two’s complement, with infinitely many leading 1 bits. A negative `k` is an error.',
+      keywords: ['bitwise', 'binary', 'bit', 'digit'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer<0..1>',
+      parameters: {
+        n: {
+          description:
+            'The integer whose bit is read; a negative one is read in two’s complement.',
+          sample: '10',
+        },
+        k: {
+          description:
+            'The index of the bit: 0 for the least significant bit. It must not be negative.',
+          sample: '1',
+        },
+      },
+      examples: [
+        'BitGet(10, 1)  // 1',
+        'BitGet(10, 0)  // 0',
+        'BitGet(-1, 100)  // 1',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const [n, k] = values;
+        if (k < 0n)
+          return ce.error('expected-non-negative-integer', ops[1].toString());
+        return ce.number((n >> k) & 1n);
+      }),
+    },
+
+    BitLength: {
+      description:
+        'Return the number of bits of the integer `n`: the smallest `b ≥ 0` with `n < 2^b`, so 0 for 0. A negative `n` gives `BitLength(BitNot(n))`, the number of bits of its two’s complement without the sign bit: `BitLength(-8)` is 3.',
+      keywords: ['bitwise', 'binary', 'bit', 'length', 'digit'],
+      signature: '(broadcastable<integer>) -> integer<0..>',
+      parameters: [
+        {
+          description:
+            'The integer whose bits are counted; a negative one is read in two’s complement.',
+          sample: '255',
+        },
+      ],
+      examples: [
+        'BitLength(255)  // 8',
+        'BitLength(256)  // 9',
+        'BitLength(0)  // 0',
+        'BitLength(-8)  // 3',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const n = values[0];
+        return ce.number(bitLength(n < 0n ? ~n : n));
+      }),
+    },
+
+    BitRotateLeft: bitRotation(
+      1n,
+      'Return the `width` bits of the integer `n` rotated `k` places to the left: a bit that leaves the word on the left enters it on the right. `n` is read modulo `2^width`, so a negative `n` is read in two’s complement, and the result is in `0..2^width - 1`. `k` is read modulo `width`; a negative `k` rotates to the right, as `BitRotateRight(n, -k, width)`. A `width` that is not positive is an error.',
+      ['BitRotateLeft(1, 1, 8)  // 2', 'BitRotateLeft(128, 1, 8)  // 1']
+    ),
+
+    BitRotateRight: bitRotation(
+      -1n,
+      'Return the `width` bits of the integer `n` rotated `k` places to the right: a bit that leaves the word on the right enters it on the left. `n` is read modulo `2^width`, so a negative `n` is read in two’s complement, and the result is in `0..2^width - 1`. `k` is read modulo `width`; a negative `k` rotates to the left, as `BitRotateLeft(n, -k, width)`. A `width` that is not positive is an error.',
+      ['BitRotateRight(1, 1, 8)  // 128', 'BitRotateRight(-1, 3, 8)  // 255']
+    ),
+
     IntegerDigits: {
       description:
         'Return the digits of `n` in the given `base` (default 10), most-significant first. The sign of `n` is ignored. With a third argument `length`, the result is zero-padded on the left (or truncated to its least-significant digits) to that length.',
@@ -1835,29 +1768,11 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           const k = toBigint(nOp);
           if (k === null) return undefined;
           const base = baseOp === undefined ? 10n : toBigint(baseOp);
-          if (base === null || base < 2n) return undefined;
-
-          const m = k < 0n ? -k : k;
-          // Pre-check: stay symbolic rather than materialize a pathologically
-          // large digit list (see MAX_DIGIT_ITERATION_DIGITS).
-          if (approximateDigitCount(m, base) > MAX_DIGIT_ITERATION_DIGITS)
-            return undefined;
-          let digits = bigintDigitsLSB(m, base, ce._deadline).reverse();
-
-          if (lenOp !== undefined) {
-            const len = toBigint(lenOp);
-            if (len === null || len < 0n || len > MAX_DIGIT_ITERATION_DIGITS)
-              return undefined;
-            const L = Number(len);
-            if (digits.length > L) digits.splice(0, digits.length - L);
-            // A spread into `unshift()` passes each zero as an argument and
-            // overflows the stack past about 100,000 of them.
-            else
-              digits = [
-                ...Array<bigint>(L - digits.length).fill(0n),
-                ...digits,
-              ];
-          }
+          if (base === null) return undefined;
+          const length = lenOp === undefined ? undefined : toBigint(lenOp);
+          if (length === null) return undefined;
+          const digits = digitsOf(k, base, length, ce._deadline);
+          if (digits === undefined) return undefined;
           return ce.function(
             'List',
             digits.map((d) => ce.number(d))
@@ -2234,33 +2149,25 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           if (k === null) return undefined;
           const base = baseOp === undefined ? 10n : toBigint(baseOp);
           if (base === null || base < 2n) return undefined;
-          const m = k < 0n ? -k : k;
-          // Pre-check: stay symbolic rather than iterate a pathologically
-          // large number of digits (see MAX_DIGIT_ITERATION_DIGITS). Below
-          // the threshold, `bigintDigitSum` is a single O(digits) pass (not
-          // the O(digits²) naive mod/divide loop this used to be).
-          if (approximateDigitCount(m, base) > MAX_DIGIT_ITERATION_DIGITS)
-            return undefined;
-          if (kOp !== undefined) {
-            const count = toBigint(kOp);
-            if (count === null) return undefined;
-            const digits = bigintDigitsLSB(m, base, ce._deadline).reverse();
-            const taken =
-              count >= 0n
-                ? digits.slice(
-                    0,
-                    count > BigInt(digits.length)
-                      ? digits.length
-                      : Number(count)
-                  )
-                : digits.slice(
-                    -count > BigInt(digits.length)
-                      ? 0
-                      : digits.length + Number(count)
-                  );
-            return ce.number(taken.reduce((sum, d) => sum + d, 0n));
+          if (kOp === undefined) {
+            const sum = digitSum(k, base, ce._deadline);
+            return sum === undefined ? undefined : ce.number(sum);
           }
-          return ce.number(bigintDigitSum(m, base, ce._deadline));
+          const count = toBigint(kOp);
+          const digits = digitsOf(k, base, undefined, ce._deadline);
+          if (count === null || digits === undefined) return undefined;
+          const taken =
+            count >= 0n
+              ? digits.slice(
+                  0,
+                  count > BigInt(digits.length) ? digits.length : Number(count)
+                )
+              : digits.slice(
+                  -count > BigInt(digits.length)
+                    ? 0
+                    : digits.length + Number(count)
+                );
+          return ce.number(taken.reduce((sum, d) => sum + d, 0n));
         }
       ),
     },
@@ -2815,46 +2722,9 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: floatResultIfFloatOperand(([n, m], { engine: ce }) => {
         const nn = toBigint(n);
         const mm = toBigint(m);
-        if (nn === null || mm === null || nn < 0n || mm < 0n) return undefined;
-        // Outside the triangle the value is 0, as for `Binomial`: no
-        // permutation of n ≥ 1 elements has n or more ascents. The one
-        // permutation of 0 elements has 0 ascents, so A(0, 0) = 1.
-        if (nn === 0n) return ce.number(mm === 0n ? 1 : 0);
-        if (mm >= nn) return ce.number(0);
-        // Bottom-up over the rows of the Euler triangle, keeping only the
-        // last row: A(r, j) = (j+1)·A(r−1, j) + (r−j)·A(r−1, j−1), with
-        // A(r, 0) = 1 and A(r, j) = 0 for j ≥ r. The bare recurrence
-        // revisits each (r, j) exponentially many times and recurses `n`
-        // deep; this walk is O(n·m) steps on integers of at most log₁₀(n!)
-        // digits, and the work estimate keeps a call too large to
-        // materialize symbolic.
-        // A(n, 0) = 1 for every n ≥ 1: a constant, answered before the
-        // work estimate so that a large `n` does not hide it.
-        if (mm === 0n) return ce.number(1);
-        const N = Number(nn);
-        const M = Number(mm);
-        if (
-          exactRecurrenceTooLarge(
-            triangleWalkStates(N - 1, M),
-            log10Factorial(N)
-          )
-        )
-          return undefined;
-        let prev: bigint[] = [1n]; // row 1
-        let steps = 0;
-        for (let r = 2; r <= N; r++) {
-          const width = Math.min(r - 1, M);
-          const cur: bigint[] = new Array(width + 1);
-          cur[0] = 1n;
-          for (let j = 1; j <= width; j++) {
-            valueScaledStep('Eulerian', ++steps, ce._deadlineFrame);
-            const above = prev[j] ?? 0n;
-            const left = prev[j - 1] ?? 0n;
-            cur[j] = BigInt(j + 1) * above + BigInt(r - j) * left;
-          }
-          prev = cur;
-        }
-        return ce.number(prev[M] ?? 0n);
+        if (nn === null || mm === null) return undefined;
+        const value = eulerianNumber(nn, mm, ce._deadlineFrame);
+        return value === undefined ? undefined : ce.number(value);
       }),
     },
 
@@ -2878,47 +2748,9 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: floatResultIfFloatOperand(([n, m], { engine: ce }) => {
         const nn = toBigint(n);
         const mm = toBigint(m);
-        if (nn === null || mm === null || nn < 0n || mm < 0n) return undefined;
-        // Outside the triangle the value is 0, as for `Binomial`: n elements
-        // cannot be split into more than n non-empty subsets.
-        if (mm > nn) return ce.number(0);
-        // Bottom-up over the rows of the triangle, keeping only the last
-        // row: S(r, j) = j·S(r−1, j) + S(r−1, j−1), with S(0, 0) = 1 and
-        // S(r, 0) = S(0, j) = 0 otherwise. The bare recurrence revisits each
-        // (r, j) exponentially many times and recurses `n` deep; this walk is
-        // O(n·m) steps on integers of at most n·log₁₀(m) digits
-        // (S(n, m) ≤ mⁿ), and the work estimate keeps a call too large to
-        // materialize symbolic.
-        // The constant columns, answered before the work estimate so that a
-        // large `n` does not hide them: S(0, 0) = 1, S(n, 0) = 0 for n ≥ 1,
-        // and S(n, 1) = S(n, n) = 1.
-        if (nn === 0n) return ce.number(1);
-        if (mm === 0n) return ce.number(0);
-        if (mm === 1n || mm === nn) return ce.number(1);
-        const N = Number(nn);
-        const M = Number(mm);
-        if (
-          exactRecurrenceTooLarge(
-            triangleWalkStates(N, M),
-            N * Math.log10(Math.max(M, 2))
-          )
-        )
-          return undefined;
-        let prev: bigint[] = [1n]; // row 0
-        let steps = 0;
-        for (let r = 1; r <= N; r++) {
-          const width = Math.min(r, M);
-          const cur: bigint[] = new Array(width + 1);
-          cur[0] = 0n;
-          for (let j = 1; j <= width; j++) {
-            valueScaledStep('Stirling', ++steps, ce._deadlineFrame);
-            const above = prev[j] ?? 0n;
-            const left = prev[j - 1] ?? 0n;
-            cur[j] = BigInt(j) * above + left;
-          }
-          prev = cur;
-        }
-        return ce.number(prev[M] ?? 0n);
+        if (nn === null || mm === null) return undefined;
+        const value = stirlingSecondKind(nn, mm, ce._deadlineFrame);
+        return value === undefined ? undefined : ce.number(value);
       }),
     },
 
@@ -3019,44 +2851,12 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       ],
       examples: ['NPartition(5)  // 7', 'NPartition(10)  // 42'],
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
-        // `toBigint` rounds a non-integer, so the integrality test comes
-        // first: without it a non-integer that reaches the handler would get
-        // the value of the nearest integer (−0.5 would give p(0) = 1).
+        // `toBigint` rounds a non-integer, so the integrality test comes first.
         if (n.isInteger !== true) return undefined;
-        const nn = toBigint(n);
-        if (nn === null) return undefined;
-        // p(n) = 0 for n < 0: no partition sums to a negative integer. This
-        // is the convention of the pentagonal recurrence below, of the Fungrim
-        // identity `NPartition(−n) = 0` the engine loads, and of
-        // Mathematica's `PartitionsP`.
-        if (nn < 0n) return ce.number(0);
-        // Euler's pentagonal recurrence, bottom-up:
-        // p(m) = Σ_{k≥1} (−1)^{k+1} (p(m − k(3k−1)/2) + p(m − k(3k+1)/2)),
-        // with p(0) = 1 and p(j) = 0 for j < 0. The memoized recursion
-        // recursed `n` deep; this walk is O(n√n) steps on integers of about
-        // π√(2n/3)/ln 10 digits (the Hardy–Ramanujan size of p(n)), and the
-        // work estimate keeps a call too large to materialize symbolic.
-        const N = Number(nn);
-        const digits = (Math.PI * Math.sqrt((2 * N) / 3)) / Math.LN10 + 1;
-        if (exactRecurrenceTooLarge(N * (2 * Math.sqrt(N) + 2), digits))
-          return undefined;
-        const P: bigint[] = new Array(N + 1);
-        P[0] = 1n;
-        let steps = 0;
-        for (let m = 1; m <= N; m++) {
-          let total = 0n;
-          for (let k = 1; ; k++) {
-            valueScaledStep('NPartition', ++steps, ce._deadlineFrame);
-            const pent1 = (k * (3 * k - 1)) / 2;
-            const pent2 = (k * (3 * k + 1)) / 2;
-            if (pent1 > m) break;
-            const sign = k % 2 === 0 ? -1n : 1n;
-            total += sign * P[m - pent1];
-            if (pent2 <= m) total += sign * P[m - pent2];
-          }
-          P[m] = total;
-        }
-        return ce.number(P[N]);
+        const k = toBigint(n);
+        if (k === null) return undefined;
+        const value = partitionCount(k, ce._deadlineFrame);
+        return value === undefined ? undefined : ce.number(value);
       }),
     },
 
@@ -3147,12 +2947,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 1n) return ce.False;
-        const D = 8n * k + 1n;
-        const sqrt = BigInt(ce.bignum(D).sqrt(ce.precision).toFixed(0));
-        return ce.symbol(
-          sqrt * sqrt === D && (sqrt - 1n) % 2n === 0n ? 'True' : 'False'
-        );
+        return k !== null && isTriangularBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3174,9 +2969,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 0n) return ce.False;
-        const sqrt = BigInt(ce.bignum(k).sqrt(ce.precision).toFixed(0));
-        return ce.symbol(sqrt * sqrt === k ? 'True' : 'False');
+        return k !== null && isSquareBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3197,23 +2990,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 1n) return ce.False;
-        // The m-th octahedral number is O(m) = m(2m² + 1)/3, i.e.
-        // 2m³ + m = 3n. The previous code tested a perfect square of 3n+1,
-        // which is unrelated. Estimate m via a cube root, then verify
-        // exactly over a small neighborhood (guards against rounding).
-        const target = 3n * k; // = 2m³ + m
-        const est = BigInt(
-          ce
-            .bignum(target / 2n)
-            .cbrt(ce.precision)
-            .toFixed(0)
-        );
-        for (let m = est - 2n; m <= est + 2n; m++) {
-          if (m < 1n) continue;
-          if (2n * m * m * m + m === target) return ce.True;
-        }
-        return ce.False;
+        return k !== null && isOctahedralBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3236,13 +3013,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 1n) return ce.False;
-        // k = t² + (t + 1)² = 2t(t + 1) + 1, so 2k − 1 = (2t + 1)²: k is a
-        // centered square number exactly when 2k − 1 is a perfect square
-        // (an odd square, since 2k − 1 is odd).
-        const m = 2n * k - 1n;
-        const r = bigintSqrt(m);
-        return r * r === m ? ce.True : ce.False;
+        return k !== null && isCenteredSquareBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3313,20 +3084,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
   },
 ];
 
-/** Integer (floor) square root of `n ≥ 0` via Newton's method on bigints. */
-function bigintSqrt(n: bigint): bigint {
-  if (n < 2n) return n;
-  // Start from a value guaranteed to be ≥ √n (half the bit length, rounded up).
-  let x = 1n << ((BigInt(n.toString(2).length) + 1n) / 2n);
-  for (;;) {
-    const y = (x + n / x) >> 1n;
-    if (y >= x) break;
-    x = y;
-  }
-  while (x * x > n) x -= 1n;
-  return x;
-}
-
 /** Floor of the integer `b`-th root of `n ≥ 0`. */
 function iroot(n: bigint, b: number): bigint {
   if (n < 2n) return n;
@@ -3386,104 +3143,6 @@ function randomBigintBelow(n: bigint, draw: () => number): bigint {
     r &= (1n << BigInt(bits)) - 1n;
   } while (r >= n);
   return r;
-}
-
-/**
- * The sorted ascending list of positive divisors of `m ≥ 1`. Divisor pairs
- * `(i, m/i)` are collected by trial division up to √m: the small divisors come
- * out ascending and the large ones descending, so reversing the latter yields
- * a single ascending list.
- */
-function divisorsAscending(
-  m: bigint,
-  deadline: number | DeadlineFrame | undefined
-): bigint[] {
-  const small: bigint[] = [];
-  const large: bigint[] = [];
-  let steps = 0;
-  // O(√m) in the operand VALUE: bounded by the step budget, not only by the
-  // deadline, so a call with no deadline armed cannot run unbounded.
-  for (let i = 1n; i * i <= m; i++) {
-    valueScaledStep('Divisors', ++steps, deadline);
-    if (m % i === 0n) {
-      small.push(i);
-      const j = m / i;
-      if (j !== i) large.push(j);
-    }
-  }
-  large.reverse();
-  return [...small, ...large];
-}
-
-/**
- * Sorted divisors of `m ≥ 1` from its prime factorization: cost is the
- * divisor count, not `√m`. The count, ∏ (eᵢ+1), is known before anything is
- * built; past `MAX_VALUE_SCALED_ITERATIONS` the result is `undefined` (the
- * call stays unevaluated) rather than a list of millions of bigints that
- * the step backstop would reject only once it is built.
- */
-function divisorsFromFactorization(
-  factors: Map<bigint, number>,
-  deadline: number | DeadlineFrame | undefined
-): bigint[] | undefined {
-  let count = 1;
-  for (const e of factors.values()) {
-    count *= e + 1;
-    if (count > MAX_VALUE_SCALED_ITERATIONS) return undefined;
-  }
-  let divisors = [1n];
-  let steps = 0;
-  for (const [p, e] of factors) {
-    const next: bigint[] = [];
-    let power = 1n;
-    for (let i = 0; i <= e; i++) {
-      for (const d of divisors) {
-        valueScaledStep('Divisors', ++steps, deadline);
-        next.push(d * power);
-      }
-      power *= p;
-    }
-    divisors = next;
-  }
-  divisors.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return divisors;
-}
-
-/**
- * Number of positive divisors σ₀(n) = ∏ (aᵢ+1) over n = ∏ pᵢ^aᵢ (`n ≥ 1`).
- *
- * The `n <= 1n` guard is load-bearing: `bigPrimeFactors(1n)` reports `{1: 1}`
- * (its `n <= 3` fast path returns the operand as its own factor), which would
- * otherwise yield 2.
- */
-function sigma0(n: bigint, deadline?: number | DeadlineFrame): bigint {
-  if (n <= 1n) return 1n;
-  let result = 1n;
-  for (const e of bigPrimeFactors(n, deadline).values())
-    result *= BigInt(e + 1);
-  return result;
-}
-
-/**
- * Sum of positive divisors σ₁(n) = ∏ (pᵢ^(aᵢ+1) − 1)/(pᵢ − 1) (`n ≥ 1`).
- * Each factor is the exact geometric sum 1 + p + … + p^a, so the division is
- * always exact. See `sigma0` for the `n <= 1n` guard.
- */
-function sigma1(n: bigint, deadline?: number | DeadlineFrame): bigint {
-  if (n <= 1n) return 1n;
-  let result = 1n;
-  for (const [p, e] of bigPrimeFactors(n, deadline))
-    result *= (p ** BigInt(e + 1) - 1n) / (p - 1n);
-  return result;
-}
-
-/** Euler's totient φ(n) computed from the prime factorization (`n ≥ 1`). */
-function eulerPhi(n: bigint, deadline?: number | DeadlineFrame): bigint {
-  if (n <= 1n) return 1n;
-  let result = n;
-  for (const p of bigPrimeFactors(n, deadline).keys())
-    result = (result / p) * (p - 1n);
-  return result;
 }
 
 /** Carmichael's reduced totient λ(n) from the prime factorization (`n ≥ 1`). */

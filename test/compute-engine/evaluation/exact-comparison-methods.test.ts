@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import type { Expression } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
 // Two EXACT numbers (integers, rationals, rationals times the square root of
@@ -130,5 +131,490 @@ describe('EXACT COMPARISON METHODS', () => {
 
   test('a constant that is not an exact number keeps the tolerance', () => {
     expect(ce.box('Pi').isEqual(ce.parse('3.14159265358979323846'))).toBe(true);
+  });
+});
+
+describe('CE-3225: an integral is compared by its exact value', () => {
+  // Each case has its own engine: the first integral computed numerically
+  // makes the first measurement of the engine, and the answer must not
+  // depend on it.
+  const integral = '\\int_0^\\infty e^{-3t}\\,dt';
+
+  test('the integral of e^{-3t} is equal to 1/3', () => {
+    const ce = new ComputeEngine();
+    const I = ce.parse('\\int_0^\\infty e^{-3t}\\,dt');
+    expect(I.evaluate().json).toEqual(['Rational', 1, 3]);
+    expect(I.isEqual(ce.parse('\\frac13'))).toBe(true);
+    expect(ce.parse('\\frac13').isEqual(I)).toBe(true);
+    expect(I.N().operator).toBe('Measurement');
+    expect(I.isEqual(ce.parse('\\frac13'))).toBe(true);
+  });
+
+  test.each([
+    [integral, '\\frac13'],
+    [`1+${integral}`, '\\frac43'],
+    ['\\int_1^2 \\frac1t\\,dt', '\\ln 2'],
+    ['\\int_0^\\infty e^{-t^2}\\,dt', '\\frac{\\sqrt\\pi}{2}'],
+    ['\\int_0^1 e^t\\,dt', 'e-1'],
+  ])('%s is equal to %s in each comparison method', (a, b) => {
+    const compare = (f: (x: Expression, y: Expression) => unknown) => {
+      const ce = new ComputeEngine();
+      return f(ce.parse(a), ce.parse(b));
+    };
+    expect(compare((x, y) => x.isEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isIdenticallyEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isLessEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isGreaterEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isLess(y))).toBe(false);
+    expect(compare((x, y) => x.isGreater(y))).toBe(false);
+  });
+
+  test('an integral is not equal to a near value', () => {
+    const ce = new ComputeEngine();
+    const I = ce.parse(integral);
+    const near = ce.box(['Rational', 3333333333333333, 10000000000000000]);
+    expect(I.isEqual(near)).toBe(false);
+    expect(I.isGreater(near)).toBe(true);
+  });
+
+  test('an integral in a symbol, in a function body and in a tuple', () => {
+    const ce = new ComputeEngine();
+    const third = ce.box(['Rational', 1, 3]);
+    ce.assign('c', ce.parse(integral));
+    expect(ce.box('c').isEqual(third)).toBe(true);
+
+    const ce2 = new ComputeEngine();
+    ce2.assign('f', ce2.parse('k \\mapsto \\int_0^\\infty e^{-kt}\\,dt'));
+    expect(ce2.box(['f', 3]).isEqual(ce2.box(['Rational', 1, 3]))).toBe(true);
+
+    const ce3 = new ComputeEngine();
+    const pair = ce3.box(['Tuple', ce3.parse(integral), 1]);
+    const value = ce3.box(['Tuple', ['Rational', 1, 3], 1]);
+    expect(pair.isEqual(value)).toBe(true);
+    // The exact value of `3y` is 1; its numeric value is 0.999…
+    ce3.assign('y', ce3.box(['Rational', 1, 3]));
+    const withSymbol = ce3.box([
+      'Tuple',
+      ce3.parse(integral),
+      ['Multiply', 3, 'y'],
+    ]);
+    expect(withSymbol.isEqual(value)).toBe(true);
+  });
+
+  test('an integral with no closed form is compared by its estimate', () => {
+    const ce = new ComputeEngine();
+    const I = ce.parse('\\int_0^1 \\sin(\\sin t)\\,dt');
+    expect(I.isEqual(ce.parse('\\int_0^1 \\sin(\\sin u)\\,du'))).toBe(true);
+    expect(I.isEqual(1)).toBe(false);
+    expect(I.isLess(1)).toBe(true);
+    expect(I.isGreater(0)).toBe(true);
+    expect(I.isLess(ce.PositiveInfinity)).toBe(true);
+    const pair = ce.box(['Tuple', I, ce.parse(integral)]);
+    expect(pair.isEqual(ce.box(['Tuple', I, ['Rational', 1, 3]]))).toBe(true);
+    expect(pair.isEqual(ce.box(['Tuple', 1, ['Rational', 1, 3]]))).toBe(false);
+  });
+
+  test('calls of a function whose integral has no closed form', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('k \\mapsto \\int_0^1 \\sin(\\sin(k t))\\,dt'));
+    const f3 = ce.box(['f', 3]);
+    expect(f3.isEqual(ce.box(['f', 3]))).toBe(true);
+    expect(f3.isEqual(ce.box(['f', 7]))).toBe(false);
+    expect(f3.isEqual(1)).toBe(false);
+    expect(f3.isEqual(ce.parse('\\int_0^1 \\sin(\\sin(3t))\\,dt'))).toBe(true);
+    expect(f3.isGreater(ce.box(['f', 7]))).toBe(true);
+    expect(f3.isLess(1)).toBe(true);
+    // The estimate is a float: no tolerance (`f(3)` is 0.59216553450279…)
+    const near = ce.box(['Rational', 592165534503, 10 ** 12]);
+    expect(f3.isEqual(near)).toBe(false);
+    expect(f3.isLess(near)).toBe(true);
+    expect(ce.box(['f', ['Rational', 1, 10 ** 12]]).isEqual(0)).toBe(false);
+    // A tuple with a `NaN` component is not equal to itself
+    ce.assign('n', ce.NaN);
+    const withNaN = ce.box(['Tuple', ['Tuple', ce.parse(integral), 'n'], 1]);
+    expect(withNaN.isEqual(withNaN)).toBe(false);
+  });
+
+  test('an impure operand with no order is not evaluated again', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.number({ re: 1, im: 1 });
+      },
+    });
+    const tick = ce.box(['tick']);
+    tick.N();
+    const callsOfN = calls;
+    calls = 0;
+    expect(tick.isLess(3)).toBeUndefined();
+    // One `.N()` of the operand, and one of its difference with 3
+    expect(calls).toBeLessThanOrEqual(2 * callsOfN);
+  });
+});
+
+describe('CE-3413: two values that rounding separates are compared exactly', () => {
+  const engineWithThird = () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', ce.box(['Rational', 1, 3]));
+    return ce;
+  };
+
+  test('the witness: a finite sum and its exact value', () => {
+    const ce = new ComputeEngine();
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    const v = ce.parse('\\frac{1-3^{-40}}{2}');
+    expect(S.isEqual(v)).toBe(true);
+    expect(S.isLess(v)).toBe(false);
+  });
+
+  const If3y: MathJsonExpression = ['If', 'True', ['Multiply', 3, 'y'], 0];
+  const EQUAL: [string, string | MathJsonExpression, string][] = [
+    ['a sum', '\\sum_{n=1}^{40} 3^{-n}', '\\frac{1-3^{-40}}{2}'],
+    ['a sum of large terms', '\\sum_{n=1}^{80} 3^n', '\\frac{3^{81}-3}{2}'],
+    ['a product', '\\prod_{n=2}^{40}(1-\\frac1n)', '\\frac1{40}'],
+    ['a sum of symbols', '\\sum_{n=1}^{3} y', '1'],
+    ['an exact constant times a symbol', 'y\\ln 6', '\\frac{\\ln 6}{3}'],
+    ['a conditional', If3y, '1'],
+  ];
+  test.each(EQUAL)('%s, in each comparison method', (_name, x, y) => {
+    for (const precision of [15, 21, 50]) {
+      const ce = engineWithThird();
+      ce.precision = precision;
+      const a = typeof x === 'string' ? ce.parse(x) : ce.box(x);
+      const b = ce.parse(y);
+      for (const [p, q] of [
+        [a, b],
+        [b, a],
+      ]) {
+        expect(p.isEqual(q)).toBe(true);
+        expect(p.isIdenticallyEqual(q)).toBe(true);
+        expect(p.isLess(q)).toBe(false);
+        expect(p.isGreater(q)).toBe(false);
+        expect(p.isLessEqual(q)).toBe(true);
+        expect(p.isGreaterEqual(q)).toBe(true);
+      }
+    }
+  });
+
+  test('a complex value', () => {
+    const ce = engineWithThird();
+    const z = ce.parse('y(3+3i)');
+    expect(z.isEqual(ce.parse('1+i'))).toBe(true);
+    expect(ce.parse('1+i').isEqual(z)).toBe(true);
+    expect(z.isEqual(ce.parse('1+2i'))).toBe(false);
+    expect(z.isEqual(ce.parse('1+i+10^{-15}i'))).toBe(false);
+    expect(z.isEqual(ce.parse('1+i+10^{-30}'))).toBe(false);
+    expect(z.isLessEqual(ce.parse('1+i+10^{-30}'))).toBeUndefined();
+  });
+
+  test('a constant with no error bound is not compared within the tolerance', () => {
+    const ce = engineWithThird();
+    const W: MathJsonExpression = ['LambertW', 1];
+    const a = ce.box(['Multiply', 'y', W]);
+    const third = ce.box(['Divide', W, 3]);
+    const near = ce.box(['Add', ['Divide', W, 3], ['Power', 10, -15]]);
+    expect(a.isEqual(third)).toBe(true);
+    expect(a.isLess(third)).toBe(false);
+    expect(a.isEqual(near)).toBe(false);
+    expect(a.isLess(near)).toBe(true);
+  });
+
+  test('a function that makes such a comparison, inside another one', () => {
+    const ce = new ComputeEngine();
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    const v = ce.parse('\\frac{1-3^{-40}}{2}');
+    ce.declare('one', {
+      signature: '(integer) -> number',
+      evaluate: (_ops, { engine }) => engine.number(S.isEqual(v) ? 1 : 0),
+    });
+    const T = ce.parse('\\sum_{n=1}^{3} \\mathrm{one}(n)');
+    expect(T.isEqual(3)).toBe(true);
+    expect(T.isLess(3)).toBe(false);
+  });
+
+  test('a function that compares the call that it evaluates', () => {
+    const ce = new ComputeEngine();
+    let depth = 0;
+    let deepest = 0;
+    const T = () => ce.parse('\\sum_{n=1}^{3} \\mathrm{self}(n)');
+    ce.declare('self', {
+      signature: '(integer) -> number',
+      evaluate: (_ops, { numericApproximation, engine }) => {
+        depth += 1;
+        deepest = Math.max(deepest, depth);
+        if (depth > 50) throw new Error('recursion with no end');
+        if (!numericApproximation) T().isEqual(1);
+        depth -= 1;
+        return engine.box(['Rational', 1, 3]);
+      },
+    });
+    expect(T().isEqual(1)).toBe(true);
+    expect(deepest).toBeLessThan(10);
+  });
+
+  test('two different values closer than the rounding', () => {
+    const ce = engineWithThird();
+    for (const [x, y] of [
+      ['\\sum_{n=1}^{40} 3^{-n}', '\\frac{1-3^{-40}}{2}+10^{-30}'],
+      ['y\\ln 6', '\\frac{\\ln 6}{3}+10^{-30}'],
+    ]) {
+      const a = ce.parse(x);
+      const b = ce.parse(y);
+      expect(a.isEqual(b)).toBe(false);
+      expect(a.isLess(b)).toBe(true);
+      expect(b.isGreater(a)).toBe(true);
+      expect(a.isGreaterEqual(b)).toBe(false);
+    }
+  });
+
+  test('a sum in a tuple, in a list and in a set', () => {
+    const ce = new ComputeEngine();
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    const v = ce.parse('\\frac{1-3^{-40}}{2}');
+    const near = ce.parse('\\frac{1-3^{-40}}{2}+10^{-30}');
+    for (const head of ['Tuple', 'List', 'Set']) {
+      const a = ce.box([head, S, 2]);
+      expect(a.isEqual(ce.box([head, v, 2]))).toBe(true);
+      expect(ce.box([head, v, 2]).isEqual(a)).toBe(true);
+      expect(a.isEqual(ce.box([head, near, 2]))).toBe(false);
+    }
+  });
+
+  test('the difference of a sum and its exact value is 0', () => {
+    const ce = new ComputeEngine();
+    const d = ce.parse('\\sum_{n=1}^{40} 3^{-n} - \\frac{1-3^{-40}}{2}');
+    expect(d.isEqual(0)).toBe(true);
+    expect(d.isLess(0)).toBe(false);
+  });
+
+  test('a value outside the sum for the name of its index', () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', 0.5);
+    const S = ce.parse('\\sum_{n=1}^{40} 3^{-n}');
+    expect(S.isEqual(ce.parse('\\frac{1-3^{-40}}{2}'))).toBe(true);
+  });
+
+  test('only two close values are evaluated exactly', () => {
+    const ce = new ComputeEngine();
+    let exactCalls = 0;
+    ce.declare('third', {
+      signature: '(integer) -> number',
+      evaluate: (_ops, { numericApproximation, engine }) => {
+        if (!numericApproximation) exactCalls += 1;
+        const value = engine.box(['Rational', 1, 3]);
+        return numericApproximation ? value.N() : value;
+      },
+    });
+    const S = ce.parse('\\sum_{n=1}^{3} \\mathrm{third}(n)');
+    exactCalls = 0;
+    expect(S.isEqual(2)).toBe(false);
+    expect(S.isLess(2)).toBe(true);
+    expect(S.isLess(S)).toBe(false);
+    expect(exactCalls).toBe(0);
+    expect(S.isEqual(1)).toBe(true);
+    expect(exactCalls).toBeGreaterThan(0);
+  });
+});
+
+describe('CE-3421: two points are compared by their exact coordinates', () => {
+  const threeY: MathJsonExpression = ['Multiply', 3, 'y'];
+  const engineWithThird = () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', ce.box(['Rational', 1, 3]));
+    return ce;
+  };
+
+  test('a coordinate computed from a fraction', () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', ce.box(['Rational', 1, 3]));
+    const p = ce.box(['Tuple', ['Multiply', 3, 'y'], 2]);
+    expect(p.isEqual(ce.box(['Tuple', 1, 2]))).toBe(true);
+    expect(ce.box(['Multiply', 3, 'y']).isEqual(1)).toBe(true);
+
+    expect(ce.box(['Tuple', 1, 2]).isEqual(p)).toBe(true);
+    expect(p.isIdenticallyEqual(ce.box(['Tuple', 1, 2]))).toBe(true);
+    expect(p.isEqual(ce.box(['Tuple', 1, 3]))).toBe(false);
+    // A later value of `y`
+    ce.assign('y', 2);
+    expect(p.isEqual(ce.box(['Tuple', 1, 2]))).toBe(false);
+    expect(p.isEqual(ce.box(['Tuple', 6, 2]))).toBe(true);
+  });
+
+  const EQUAL: [string, MathJsonExpression, MathJsonExpression][] = [
+    [
+      'a nested point',
+      ['Tuple', ['Tuple', threeY, 2], 5],
+      ['Tuple', ['Tuple', 1, 2], 5],
+    ],
+    ['a scaled point', ['Multiply', 'y', ['Tuple', 3, 6]], ['Tuple', 1, 2]],
+    [
+      'an element of a list of points',
+      ['At', ['List', ['Tuple', threeY, 2]], 1],
+      ['Tuple', 1, 2],
+    ],
+    [
+      'a list in a tuple',
+      ['Tuple', ['List', threeY, 2], 5],
+      ['Tuple', ['List', 1, 2], 5],
+    ],
+    [
+      'a quantity in a tuple',
+      ['Tuple', ['Multiply', 'y', ['Quantity', 3, 'm']], 2],
+      ['Tuple', ['Quantity', 1, 'm'], 2],
+    ],
+    [
+      'an element of a list of points with a quantity',
+      [
+        'At',
+        ['List', ['Tuple', ['Multiply', 'y', ['Quantity', 3, 'm']], 2]],
+        1,
+      ],
+      ['Tuple', ['Quantity', 1, 'm'], 2],
+    ],
+    [
+      'two forms of an exact constant',
+      ['Tuple', ['Ln', 6], 2],
+      ['Tuple', ['Add', ['Ln', 2], ['Ln', 3]], 2],
+    ],
+    [
+      'a scaled point with an exact constant',
+      ['Multiply', 'y', ['Tuple', ['Ln', 6], 6]],
+      ['Tuple', ['Multiply', 'y', ['Ln', 6]], 2],
+    ],
+    [
+      'an exact constant times a symbol',
+      ['Tuple', ['Multiply', 'y', ['Ln', 6]], 2],
+      ['Tuple', ['Divide', ['Ln', 6], 3], 2],
+    ],
+    [
+      'a complex coordinate',
+      ['Tuple', ['Multiply', 'y', ['Complex', 3, 3]], 2],
+      ['Tuple', ['Complex', 1, 1], 2],
+    ],
+    [
+      'a dictionary in a tuple',
+      ['Tuple', ['Dictionary', ['KeyValuePair', "'a'", threeY]], 2],
+      ['Tuple', ['Dictionary', ['KeyValuePair', "'a'", 1]], 2],
+    ],
+  ];
+  test.each(EQUAL)('%s', (_name, a, b) => {
+    const ce = engineWithThird();
+    expect(ce.box(a).isEqual(ce.box(b))).toBe(true);
+    expect(ce.box(b).isEqual(ce.box(a))).toBe(true);
+  });
+
+  test('a symbol that holds a point', () => {
+    const ce = engineWithThird();
+    ce.assign('p', ce.box(['Tuple', threeY, 2]));
+    expect(ce.box('p').isEqual(ce.box(['Tuple', 1, 2]))).toBe(true);
+    expect(ce.box('p').isEqual(ce.box(['Tuple', 1, 3]))).toBe(false);
+  });
+
+  test('exact coordinates are compared with no tolerance', () => {
+    const ce = new ComputeEngine();
+    const near = ce.box(['Tuple', ['Add', 1, ['Power', 10, -40]], 2]);
+    expect(near.isEqual(ce.box(['Tuple', 1, 2]))).toBe(false);
+  });
+
+  test('a float in the body of a function is compared with no tolerance', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('t \\mapsto 0.5t'));
+    ce.assign('h', ce.parse('t \\mapsto 0.5t + 0.0000000000001'));
+    const p = ce.box(['Tuple', ['h', 3], 2]);
+    expect(p.isEqual(ce.box(['Tuple', ['f', 3], 2]))).toBe(false);
+    expect(p.isEqual(ce.box(['Tuple', ['Rational', 3, 2], 2]))).toBe(false);
+    expect(p.isEqual(ce.box(['Tuple', ['h', 3], 2]))).toBe(true);
+  });
+
+  // CE-3483
+  test('two calls of functions with a float in their body', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('t \\mapsto 0.5t'));
+    ce.assign('h', ce.parse('t \\mapsto 0.5t + 0.0000000000001'));
+    expect(ce.box(['h', 3]).isEqual(ce.box(['f', 3]))).toBe(false);
+    expect(ce.box(['h', 3]).isEqual(1.5)).toBe(false);
+    expect(ce.box(['h', 3]).isEqual(ce.box(['h', 3]))).toBe(true);
+    expect(ce.box(['h', 3]).isGreater(ce.box(['f', 3]))).toBe(true);
+    expect(ce.box(['f', 3]).isLess(ce.box(['h', 3]))).toBe(true);
+    expect(
+      ce.box(['Add', ['h', 3], 1]).isEqual(ce.box(['Add', ['f', 3], 1]))
+    ).toBe(false);
+    expect(ce.box(['Equal', ['h', 3], ['f', 3]]).evaluate().symbol).toBe(
+      'False'
+    );
+    // A symbol whose value is such a call
+    ce.declare('c', { value: ce.box(['h', 3]) });
+    ce.declare('d', { value: ce.box(['f', 3]) });
+    expect(ce.box('c').isEqual(ce.box('d'))).toBe(false);
+    // A constant whose value is such a call, inside an expression
+    ce.declare('cc', { value: ce.box(['h', 3]), isConstant: true });
+    ce.declare('dc', { value: ce.box(['f', 3]), isConstant: true });
+    expect(ce.box(['Add', 'cc', 1]).isEqual(ce.box(['Add', 'dc', 1]))).toBe(
+      false
+    );
+    expect(
+      ce.box(['Multiply', 2, 'cc']).isEqual(ce.box(['Multiply', 2, 'dc']))
+    ).toBe(false);
+  });
+
+  test('a call of a host operator is compared by the value it gives', () => {
+    const ce = new ComputeEngine();
+    ce.declare('F', {
+      signature: '(integer) -> real',
+      evaluate: ([x]) => ce.number(Math.sqrt(x.re)),
+    });
+    ce.declare('G', {
+      signature: '(integer) -> real',
+      evaluate: ([x]) => ce.box(['Sqrt', x]),
+    });
+    // F gives a float: its square is not exactly 2
+    expect(ce.box(['Power', ['F', 2], 2]).isEqual(2)).toBe(false);
+    // G gives an exact value
+    expect(ce.box(['G', 2]).isEqual(ce.box(['Sqrt', 2]))).toBe(true);
+    expect(ce.box(['Power', ['G', 2], 2]).isEqual(2)).toBe(true);
+  });
+
+  test('a call of a function with an exact body keeps its exact value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('t \\mapsto \\frac{t}{2}'));
+    ce.assign('s', ce.parse('t \\mapsto \\sqrt{t}^2'));
+    expect(ce.box(['g', 3]).isEqual(ce.box(['Rational', 3, 2]))).toBe(true);
+    expect(ce.box(['s', 3]).isEqual(3)).toBe(true);
+    expect(ce.box(['s', 3]).isLessEqual(3)).toBe(true);
+    expect(ce.box(['s', 3]).isGreaterEqual(3)).toBe(true);
+    // A symbol whose value is such a call, in a collection under `.N()`
+    ce.assign('k', ce.parse('t \\mapsto \\frac{t}{3}'));
+    ce.declare('e', { value: ce.box(['k', 1]) });
+    const lists = ce.box([
+      'Equal',
+      ['List', ['Multiply', 3, 'e']],
+      ['List', 1],
+    ]);
+    expect(lists.N().symbol).toBe('True');
+    expect(lists.evaluate().symbol).toBe('True');
+  });
+
+  test('a function whose value is a point with an integral', () => {
+    const ce = engineWithThird();
+    ce.assign(
+      'g',
+      ce.parse('k \\mapsto (\\int_0^1 \\sin(\\sin(k t))\\,dt, 3y)')
+    );
+    const g3 = ce.box(['g', 3]);
+    expect(g3.isEqual(ce.box(['g', 3]))).toBe(true);
+    expect(g3.isEqual(ce.box(['g', 7]))).toBe(false);
+  });
+
+  test('a NaN or random coordinate is not equal to itself', () => {
+    const ce = engineWithThird();
+    ce.assign('n', ce.NaN);
+    for (const x of ['n', ['Random']] as MathJsonExpression[]) {
+      const p = ce.box(['Tuple', x, threeY]);
+      expect(p.isEqual(p)).toBe(false);
+    }
   });
 });

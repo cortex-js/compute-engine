@@ -51,7 +51,7 @@ describe('CE-2518: the signature note of an error that another check made', () =
         'function foo(x: string, n: integer) -> string { x }\nfoo("a", "b")'
       )
     ).toEqual([
-      '`foo` has signature `(x: string, n: integer) -> string`; argument 2 is `n: integer`',
+      '`foo` has signature `(x: string, n: integer) -> string`; parameter 2 is `n: integer`',
       '`foo` is defined here',
     ]);
   });
@@ -74,7 +74,7 @@ describe('CE-2518: the signature note of an error that another check made', () =
         enclosingFrame: frame,
       }).map((n) => n.message)
     ).toEqual([
-      '`KeyValuePair` has signature `(key: string, value: T) -> tuple<string, T> where T`; argument 1 is `key: string`',
+      '`KeyValuePair` has signature `(key: string, value: T) -> tuple<string, T> where T`; parameter 1 is `key: string`',
     ]);
   });
 });

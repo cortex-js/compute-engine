@@ -785,30 +785,21 @@ the `javascript` target computes integer values as JavaScript `bigint` values
 (`docs/COMPILATION-MODEL.md`, "Compile modes"; spec
 `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`). The sub-items below are
 the shapes that the mode declines (the expression then runs on the interpreter),
-with a priority by how often each occurs (AGENTS.md: a decline is a defect).
-Example: with `n: integer`, `DigitSum(n)` declines with the diagnostic code
-`bigint-lane`. The reply to GitHub issue #503 is deferred by the user.
+with a priority by how often each occurs. Example: with `n: integer`,
+`NthPrime(n)` declines. The reply to GitHub issue #503 is deferred by the user.
 **Witness:** corpus; Declines of the `bigint` mode, named for GitHub #503; check
 that #503 needs these shapes, else drop as declines.
 
-- **CE-715.2** (medium) A rational `Range`/`Sum`/`Product` bound
-  (`Sum(i, i = 1..n/2)` is `3` at `n = 5`).
-- **CE-715.3** (high) Integer-typed heads not on the allow-list (`DigitSum`,
-  `IntegerDigits`, `IndexOf`), boolean heads other than the comparisons and
-  `IsPrime` (`IsEven`), and every string head, `String` included: the
-  interpreter prints `String(n^2)` at `n = 10^15` as `"1e+30"`, and the
-  JavaScript `String` of a `bigint` prints all the digits, so `String` needs a
-  helper that prints as the interpreter does.
+- **CE-715.3** (high) Integer-typed heads that the mode does not spell
+  (`NthPrime`).
 - **CE-715.4** (low) A binding typed `integer | infinity` as a lane input.
 - **CE-715.5** (medium) A `bigint` output form for `broadcast()`,
   `broadcastAsync()` and the stored batch loaders.
-- **CE-715.8** (medium) Control and comparison shapes that the lane analysis
-  declines in the first version (user decision 2026-10-31): `Piecewise` (its
-  engine type is not a number type, so its branches need their own refined
-  type), a chained comparison (`a < n < b`), a `Block` with more than one
-  statement, an `If` with no else branch, and a `Which` with no final `True`
-  clause. With `n: integer`, `Piecewise(…)` over integer branches runs on the
-  interpreter in the mode today.
+- **CE-715.8** (medium) `Piecewise`, which the lane analysis declines in the
+  first version (user decision 2026-10-31): its engine type is not a number
+  type, so its branches need their own refined type. With `n: integer`,
+  `Piecewise(…)` over integer branches runs on the interpreter in the mode
+  today.
 
 ### CE-218. Compiled absence checks need a representation of `Nothing` distinct from `Missing`
 
@@ -1142,6 +1133,27 @@ Measure: the four programs of the table compile on the JavaScript target with
 the interpreter's values; the number of lines removed from the compilation
 directory; the corpus declines before and after (not measured when this entry
 was written), and 0 changed values.
+
+### CE-3498. Comprehensions of several generators that depend on each other
+
+**Status:** waits for user (design); capability, M. **Witness:** corpus; 6
+functions of the Epsil application programs, 0.2% of the interpreter time
+(`npx tsx benchmarks/epsil-applications.mts --no-timing`, at
+`ef76bd3f54ee880008ec11e2fc9712f9c02bdbe4`).
+
+These decline on every target: a range or a list that reads an earlier index
+(`[i * j for i in 1..n, j in i + 1..n]`; `sparse-matrices/toCOO` and `kron`,
+`number-theory/reducedForms`), a condition after a generator that is not the
+last one, and a pattern in one of several generators
+(`for (v, d) in pairs, i in 1..n`; `sparse-matrices/diags`).
+
+One loop over the number of rows times the longest range gives the right values,
+and was rejected: `[1 for i in 1..n, j in 1..floor(n / i)]` then runs `n^2`
+passes for about `n * ln(n)` elements, and throws at `n = 70000`.
+
+The design to write: a build that appends from nested loops, an operation that
+the IR does not have. The rows of `FlatMap` are the nearest one, but they hold
+real numbers and integers only, and most of the corpus cases make tuples.
 
 ## LaTeX parsing and serialization
 

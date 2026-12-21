@@ -31,6 +31,11 @@
 
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import {
+  motionInputs,
+  type Instr,
+  type Program,
+} from '../../../../src/compute-engine/compilation/ir/ir';
 import type { Expression } from '../../../../src/compute-engine/global-types';
 
 const ce = new ComputeEngine();
@@ -496,6 +501,47 @@ describe('Tycho item 248 — the histogram row witnesses', () => {
         }
         expect(y).toBeCloseTo((100 * c) / P_0.length - 1.5, 9);
       }
+    }
+  });
+});
+
+describe('inputs that constrain loop motion', () => {
+  test('a result length is a dependency, without changing the call arguments', () => {
+    const p: Program = {
+      entry: 'main',
+      functions: [],
+      types: [
+        { lane: 'real', shape: [] },
+        { lane: 'integer', shape: [] },
+        { lane: 'real', shape: [2, { v: 1 }] },
+      ],
+    };
+    const call: Instr = { k: 'call', fn: 'f', args: [0], outs: [1, 2] };
+    expect(motionInputs(p, call)).toEqual([0, 1]);
+    expect(call.args).toEqual([0]);
+  });
+
+  test('a worker window and the carry returned by an empty body are reads', () => {
+    const p: Program = {
+      entry: 'main',
+      functions: [],
+      types: Array(8).fill({ lane: 'integer', shape: [] }),
+    };
+    const loop: Instr = {
+      k: 'loop', lo: 0, hi: 1, init: [2], window: [3, 4], outs: [7],
+      body: { params: [5, 6], body: [], yields: [6] },
+    };
+    expect(motionInputs(p, loop)).toEqual([0, 1, 2, 3, 4, 6]);
+  });
+
+  test('an arm can capture the loop index by yield or through a child operation', () => {
+    for (const term of ['j', ['Multiply', 'j', 'v']]) {
+      const { run } = js(ce.box([
+        'Sum', ['If', ['Greater', 'v', 0], term, 0], ['Limits', 'j', 1, 'm'],
+      ] as never));
+      expect(run({ v: 2, m: 100 })).toBe(term === 'j' ? 5050 : 10100);
+      expect(run({ v: -2, m: 100 })).toBe(0);
+      expect(run({ v: 2, m: 0 })).toBe(0);
     }
   });
 });

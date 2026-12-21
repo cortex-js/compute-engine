@@ -140,6 +140,15 @@ import {
   clamp as _clamp,
 } from './comparison.js';
 import {
+  poissonMass as _poissonMass,
+  binomialMass as _binomialMass,
+  negativeBinomialMass as _negativeBinomialMass,
+  chiSquareDensity as _chiSquareDensity,
+  gammaDensity as _gammaDensity,
+  betaDensity as _betaDensity,
+  fRatioDensity as _fRatioDensity,
+} from './densities.js';
+import {
   at as _at,
   points as _points,
   rangeCountOf as _rangeCountOf,
@@ -284,6 +293,16 @@ export {
 // count of a `Range`
 export { at, points, rangeCountOf } from './collections.js';
 
+export {
+  poissonMass,
+  binomialMass,
+  negativeBinomialMass,
+  chiSquareDensity,
+  gammaDensity,
+  betaDensity,
+  fRatioDensity,
+} from './densities.js';
+
 // The version of the interval library that compiled `interval-js` code calls
 // as `_IA` (`common/runtime-versions.ts`).
 export { INTERVAL_RUNTIME_VERSION } from '../../common/runtime-versions.js';
@@ -371,6 +390,15 @@ export const IntervalArithmetic = {
   lambertw: _lambertw,
   exp2: _exp2,
   hypot: _hypot,
+
+  // Densities and masses of distributions
+  poissonMass: _poissonMass,
+  binomialMass: _binomialMass,
+  negativeBinomialMass: _negativeBinomialMass,
+  chiSquareDensity: _chiSquareDensity,
+  gammaDensity: _gammaDensity,
+  betaDensity: _betaDensity,
+  fRatioDensity: _fRatioDensity,
 
   // Collection access
   at: _at,

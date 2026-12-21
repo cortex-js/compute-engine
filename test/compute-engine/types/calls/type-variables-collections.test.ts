@@ -65,7 +65,7 @@ describe('TYPE VARIABLES / collections — declared signatures', () => {
     // operand (which refutes no arm) does not win it — see the unknown/any
     // deltas test below.
     expect(sig(ce, 'Reverse')).toBe(
-      '((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)'
+      '((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any) & ((O) -> O where O: expression<By>)'
     );
   });
 
@@ -101,7 +101,7 @@ describe('TYPE VARIABLES / collections — declared signatures', () => {
       '(xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any'
     );
     expect(sig(ce, 'ReplaceAt')).toBe(
-      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)'
+      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>) & ((xs: list<any>, index: function | list<any> | set, any+) -> list<any>) & ((xs: list<any>, index: integer, function | list<any> | set, any+) -> list<any>)'
     );
     // The `order`/`key` slots stay the PRIMITIVE `function`, not an arrow: a
     // function-typed SYMBOL operand must still be admitted there. `Sort` and
@@ -113,7 +113,7 @@ describe('TYPE VARIABLES / collections — declared signatures', () => {
     // union (the comparator arm grounded to `(any, any)` — at most one union
     // arm may carry a type variable).
     expect(sig(ce, 'Sort')).toBe(
-      '((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any)'
+      '((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any) & ((T, order: expression<By>) -> T where T: string) & ((indexed_collection<T>, order: expression<By>) -> list<T> where T: any)'
     );
     expect(sig(ce, 'Unique')).toBe(
       '((xs: T) -> T where T: string) & ((xs: T, test: (character, character) any -> boolean) -> T where T: string) & ((xs: collection<T>) -> list<T> where T: any) & ((xs: collection<T>, test: (T, T) any -> boolean) -> list<T> where T: any)'

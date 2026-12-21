@@ -20,6 +20,7 @@ import { typeToDedupKey, typeToString } from './serialize.js';
 import {
   broadcastCollectionArm,
   cannotHoldAList,
+  isRank1Tensor,
   isSubtype,
   joinUnresolvedArm,
   listElementType,
@@ -407,6 +408,47 @@ export function isGroupedTypeText(text: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * The type that the value of the operand of a `Typed` ascription must have,
+ * or `undefined` when the value is not judged.
+ *
+ * `text` is the type text of the ascription and `ascribed` its parsed type.
+ * An ungrouped signature text that states effects or a `where` clause
+ * (`(k: unknown) scope -> integer`) is the literal's own full signature
+ * (`docs/EFFECTS-MODEL.md`, "Encoding rulings"), whether the Epsil parser
+ * built it for a function that states an effect or a type parameter or the
+ * author wrote it: the value of the body is judged against the result of
+ * that signature. A result of `unknown` (no `->` was written) or one that
+ * names a type variable, known only at a call, is not judged. An ungrouped
+ * signature text with neither (`-> (number) -> number`) is not judged: its
+ * reading is ambiguous, because `functionLiteralDeclaredSignature` reads it
+ * as the literal's signature and a program can use it for a returned
+ * closure. A type with a free type variable, and an ungrouped text whose
+ * type is an alias of a signature, are not judged either. Any other
+ * ascription judges the value against its own type.
+ */
+export function ascribedValueType(
+  text: string,
+  ascribed: Type
+): Type | undefined {
+  if (freeTypeVariables(ascribed).size > 0) return undefined;
+  if (isGroupedTypeText(text)) return ascribed;
+  if (
+    typeof ascribed === 'object' &&
+    ascribed.kind === 'signature' &&
+    (ascribed.effects !== undefined || (ascribed.typeParams?.length ?? 0) > 0)
+  ) {
+    const result = ascribed.result;
+    if (result === 'unknown' || freeTypeVariables(result).size > 0)
+      return undefined;
+    return result;
+  }
+  const resolved = resolveTypeAlias(ascribed);
+  if (typeof resolved === 'object' && resolved.kind === 'signature')
+    return undefined;
+  return ascribed;
 }
 
 /**
@@ -1450,6 +1492,40 @@ export function resolveTypeAlias(t: Readonly<Type>): Type {
 }
 
 /**
+ * The members of a union type, with those of a member that is a union or an
+ * alias of a union, or the type itself when it is not a union. The members
+ * are not resolved. A member that is an alias already being unfolded adds no
+ * value to the union, so it is left out: with `a = real | b` and `b = string |
+ * a`, the members of `a` are `real` and `string`.
+ */
+export function unionMembers(
+  type: Type,
+  unfolding: ReadonlyArray<TypeReference> = []
+): Type[] {
+  const isAlias =
+    typeof type === 'object' &&
+    type.kind === 'reference' &&
+    type.alias === true;
+  if (isAlias && unfolding.includes(declarationOf(type))) return [];
+  const t = resolveTypeAlias(type);
+  if (typeof t === 'string' || t.kind !== 'union') return [type];
+  const path = isAlias ? [...unfolding, declarationOf(type)] : unfolding;
+  return t.types.flatMap((member) => unionMembers(member, path));
+}
+
+/** Whether `t` is a nominal type: a reference to a type definition that is
+ * not an alias. An alias is not resolved here (see {@link resolveTypeAlias}),
+ * and a reference with no definition yet is not a nominal type. */
+export function isNominalType(t: Readonly<Type>): t is TypeReference {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'reference' &&
+    !t.alias &&
+    t.def !== undefined
+  );
+}
+
+/**
  * The top type (`unknown`, `any` or `value`) of a union whose other branches
  * are only the absence markers `missing` and `nothing` or collections, or
  * `undefined` for any other type. A transparent alias is unfolded, the union
@@ -1492,28 +1568,49 @@ export function topTypeBesideAbsence(
  * `any` when `g` is declared `(unknown) -> list`), and holds `[1, 2]` at
  * `x = [1, 2]`.
  *
- * A local typed `unknown` alone is not one: it has no value yet, and the
+ * `settled` is true when the statement that gives the local its value has
+ * fixed its type (`_fixedInitializationType`). No use infers the type of such
+ * a local, so a local typed `unknown` can hold any value: with
+ * `let t = f(x)`, where `f(x)` is typed `unknown`, `t` can hold `[1, 2, 3]`.
+ * A local typed `unknown` that is not settled has no value yet, and the
  * arithmetic around it infers its type, as for a free variable.
  */
-export function blockLocalTypeMayHoldList(t: Readonly<Type>): boolean {
+export function blockLocalTypeMayHoldList(
+  t: Readonly<Type>,
+  settled: boolean
+): boolean {
   const r = resolveTypeAlias(t);
-  return r === 'any' || r === 'value' || topTypeBesideAbsence(r) !== undefined;
+  return (
+    r === 'any' ||
+    r === 'value' ||
+    (settled && r === 'unknown') ||
+    topTypeBesideAbsence(r) !== undefined
+  );
 }
 
 /**
  * The descriptor twin of `isTopTypedBlockLocal` (`collection-utils.ts`):
  * whether the structure node of an operand of type `t` is a local that can
  * hold a list that its type does not show. This is a `Block` local
- * (`local`) whose type `blockLocalTypeMayHoldList()` accepts, or a parameter
+ * (`local`) or iteration variable (`settledLocal`) whose type
+ * `blockLocalTypeMayHoldList()` accepts, or a parameter
  * that the body of its function literal assigns (`assignedParameter`), of
  * type `unknown`.
  */
 export function localStructureMayHoldList(
-  node: { kind: string; local?: boolean; assignedParameter?: true } | undefined,
+  node:
+    | {
+        kind: string;
+        local?: boolean;
+        settledLocal?: true;
+        assignedParameter?: true;
+      }
+    | undefined,
   t: Readonly<Type>
 ): boolean {
   if (node?.kind !== 'symbol') return false;
-  if (node.local === true) return blockLocalTypeMayHoldList(t);
+  if (node.local === true || node.settledLocal)
+    return blockLocalTypeMayHoldList(t, node.settledLocal === true);
   return node.assignedParameter === true && resolveTypeAlias(t) === 'unknown';
 }
 
@@ -3717,9 +3814,9 @@ function unknownSlotsFitCollection(
  * A field of a wider type (`record{x: real}` at `record{x: integer}`) does
  * not defer, unlike a tuple slot of a wider type. The type of a dictionary
  * value gives the type of each field value, not the value: `{x: 1.5}` is a
- * `record{x: real}`. A tuple value is checked component by component
- * (`pointComponentRefuted`, `validate.ts`), but a dictionary value is not,
- * so such a deferral would admit `{x: 1.5}` and apply the body to it.
+ * `record{x: real}`, so such a deferral would admit `{x: 1.5}`. The check of
+ * the arguments of a function that checks the fields when it is called reads
+ * the fields (`dictionaryFieldsCouldFit()`, `validate.ts`).
  */
 function unknownFieldsFitRecord(
   t: Readonly<RecordType>,
@@ -3973,16 +4070,20 @@ function overlapsDeferred(
           abstractCollectionDims(param) !== null)));
   if (!isCollectionLike) return false;
 
-  // Element refutation at an abstract collection parameter of rank 1
-  // (`collection<number>`, `abstractCollectionDims`). Its elements are
+  // Element refutation at a parameter of rank 1: an abstract collection
+  // (`collection<number>`, `abstractCollectionDims`) or a tensor of rank 1
+  // (`vector<unknown>`, whose cells are its elements). Its elements are
   // not lists, so an operand whose immediate elements must be lists
-  // (`list<list<number>>`, rows of unknown length) is refused, as is one
-  // whose elements cannot be of the element type (`set<boolean>` at
+  // (`list<list<number>>`, rows of unknown length, or
+  // `list<vector<integer^2>>`, a matrix) is refused, as is one whose
+  // elements cannot be of the element type (`set<boolean>` at
   // `collection<number>`). The leaf refutation below reads the innermost
-  // cells, so it compares `number` with `number` for nested rows. An
+  // cells, so it compares `number` with `number` for nested rows, and
+  // `integer` with `unknown` for a list of vectors at `vector<unknown>`. An
   // element type that is not known yet (`unknown`, `any`) is deferred.
-  if (abstractCollectionDims(param) !== null) {
-    const paramElement = immediateElementType(param);
+  const rank1Tensor = isRank1Tensor(param) ? param : undefined;
+  if (rank1Tensor !== undefined || abstractCollectionDims(param) !== null) {
+    const paramElement = rank1Tensor?.elements ?? immediateElementType(param);
     const opElement = immediateElementType(t);
     if (
       paramElement !== undefined &&

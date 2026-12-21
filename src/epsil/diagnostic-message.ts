@@ -158,12 +158,16 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
         args[3] === undefined || args[3] === '0'
           ? ''
           : ` (and for ${args[3]} other element${args[3] === '1' ? '' : 's'})`;
+      if (args[0] === 'Comprehension')
+        return `The \`if\` test of a comprehension is neither true nor false for the element \`${args[1]}\`${others}: it gives \`${args[2]}\`, so the element is not in the list. Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`false\` when \`p\` is not \`true\``;
       const effect =
         args[0] === 'filter'
           ? 'is not kept (or the result stays unevaluated)'
           : 'is not counted, and the count stays unevaluated';
       return `The test of \`${args[0]}\` is neither true nor false for the element \`${args[1]}\`${others}: it gives \`${args[2]}\`, so the element ${effect}. Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`false\` when \`p\` is not \`true\``;
     }
+    case 'undecided-condition':
+      return `\`${args[0]}\` is not a function of the library or of the program: when the condition calls it, the condition is neither true nor false and stays unevaluated${args[1] ? `. Did you mean \`${args[1]}\`?` : ''}`;
     case 'zero-index':
       return `Indexing is 1-based: \`xs[1]\` is the first element (the index \`0\` gives \`NaN\`)`;
     case 'pattern-binding-expected':
@@ -182,6 +186,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The \`match\` on a \`${args[0]}\` value has no case for ${args[1]}. Add a case for each, or a final \`_\` case`;
     case 'equation-not-assignment':
       return `\`${args[0]}\` is an equation here, not an assignment, and nothing reads its value. Write \`do { ${args[0]} }\` to assign, or \`==\` to compare. A function that changes a variable outside itself also needs the \`scope\` effect`;
+    case 'same-of-variable':
+      return `\`${args[1]}\` compares the name as written. Use \`===\` to compare the values structurally`;
+    case 'pipe-into-variable':
+      return `\`${args[1]}\` is the expression of \`${args[0]}\` here, not the variable. To use the piped value as the expression, write \`${args[0]}(_, ${args[1]})\``;
     case 'unused-variable':
       return `\`${args[0]}\` is never read. Remove the declaration, or start the name with \`_\``;
     case 'overwritten-before-read':
@@ -196,6 +204,14 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `A \`${args[0]}\` value compared with a plain tuple gives \`${args[1]}\`. To compare the fields, write a \`${args[0]}\` value on both sides`;
     case 'range-pattern-empty':
       return `The range pattern \`${args[0]}..${args[1]}\` is empty: its first bound is greater than its second, so this case never matches`;
+    case 'infinite-span':
+      return 'This span needs a finite length. Use `drop` or write an explicit positive end';
+    case 'span-in-expression':
+      return 'Write a span directly inside brackets, as in `xs[2..6 by 2]`. For a range value, write `Range(2, 6, 2)`';
+    case 'invalid-span':
+      return args[0] === 'step'
+        ? 'A span step must be a nonzero integer'
+        : 'A span bound must be an integer';
     case 'range-empty':
       return `The range \`${args[0]}..${args[1]}\` is empty: a range written with \`..\` counts up. To count down, write \`Range(${args[0]}, ${args[1]}, -1)\``;
     case 'floor-division-comment':
@@ -246,12 +262,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`${args[0]}\` is turned off here: it reads information about this computer`;
     case 'closing-bracket-expected':
       return `Expected closing bracket \`${args[0]}\``;
-    case 'string-literal-closing-delimiter-expected': {
-      // The lexer names an extended string by its opening delimiter (`##"`);
-      // the closing one is its reverse (`"##`) (CE-1659).
-      const closing = [...String(args[0])].reverse().join('');
-      return `Expected closing string delimiter \`${closing}\``;
-    }
+    case 'string-literal-closing-delimiter-expected':
+      return `Expected closing string delimiter \`${args[0]}\``;
     case 'match-case-separator':
       return `The cases of a \`match\` are separated by a newline or \`;\`, not by a comma`;
     case 'if-let-equal-expected':
@@ -264,6 +276,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The pattern \`${args[0]}\` matches every value, so this \`while let\` ends only on a \`break\` in its body. Write \`while true\`, with a \`let\` in the body`;
     case 'conditional-if-line-start':
       return `An \`if\` at the start of a line begins a new statement. For a conditional expression, \`a if c else b\`, keep \`if\` on the line of the value before it`;
+    case 'unmatched-pipe-rule':
+      return `This rule cannot match \`${args[0]}\` in the input. To write a function, use \`=>\``;
     case 'mapsto-arrow-expected':
       // With arguments, the static checker found a rule (`x -> x^2`) passed
       // at a function parameter of a call: the callee and the 1-based
@@ -331,6 +345,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return 'Invalid type annotation';
     case 'assignment-to-library-function':
       return `\`${args[0]}\` is a function of the library, so \`${args[0]}(…) = …\` cannot define it. To define a function of this name, write \`function ${args[0]}(…) { … }\``;
+    case 'selection-write':
+      return String(args[0]);
     case 'assignment-to-list-element':
       return `This element cannot be assigned: a string key is one of several positions. Assign with one key, or with positions that are all numbers`;
     case 'asymmetric-operator-whitespace':

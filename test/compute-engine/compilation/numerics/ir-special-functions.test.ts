@@ -116,6 +116,17 @@ const CASES: [name: string, json: Json, points: Point[], tolerance?: number][] =
   ['CosIntegral', ['CosIntegral', 'x'], xs(REALS)],
   ['ExpIntegralEi', ['ExpIntegralEi', 'x'], xs(REALS)],
   ['LogIntegral', ['LogIntegral', 'x'], xs([-1, 0, 1e-8, 0.001, 0.1, 0.5, 0.9, 1, 1.1, 2, 2.5, 10, 100, 700])],
+  // Complex at a negative real that is not a pole of Γ: NaN.
+  ['LogGamma', ['LogGamma', 'x'], xs([...REALS, 171.5, 1e6, 1e15])],
+  ['SinhIntegral', ['SinhIntegral', 'x'], xs([...REALS, 100, -700, 1000])],
+  // Complex at a negative real: NaN.
+  ['CoshIntegral', ['CoshIntegral', 'x'], xs([...REALS, 100, 700, 1000])],
+  // `x` is the order. At 0: a pole at an integer order up to 1, no value at
+  // a fractional order below 1 (NaN).
+  ['ExpIntegralE', ['ExpIntegralE', 'x', 'y'], grid('x', [-10.5, -3, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 39.5], 'y', [0, 1e-8, 0.1, 0.9, 1, 1.5, 30.5])],
+  ['ExpIntegralE of an integer order', ['ExpIntegralE', 'n', 'x'], grid('n', [-2, 0, 1, 2, 3, 20], 'x', [0, 0.3, 1, 2.5, 30.5])],
+  // Complex at a negative argument of a positive integer order: NaN.
+  ['ExpIntegralE of a negative argument', ['ExpIntegralE', 'n', 'x'], grid('n', [1, 2, 5], 'x', [-0.1, -1.5, -30])],
   ['AGM of one operand', ['AGM', 'x'], xs([-2, 0, 0.5, 1, 2, 10])],
   ['AGM', ['AGM', 'x', 'y'], grid('x', [1, 2, 0.5, 0, -1, 10], 'y', [1, 2, 10, 0, -3])],
   ['EllipticK', ['EllipticK', 'x'], xs(PARAMETER)],
@@ -151,6 +162,11 @@ const CASES: [name: string, json: Json, points: Point[], tolerance?: number][] =
   ['SphericalHarmonicY, imaginary part', ['Imaginary', ['SphericalHarmonicY', 'n', 'm', 'x', 'y']], [1, 2, 5].flatMap((n) => grid('m', [-3, -1, 0, 1, 2], 'y', [0, 0.3, -2.5]).map((p) => ({ n, x: 0.7, ...p })))],
   ['Fibonacci', ['Fibonacci', 'n'], [0, 1, 2, 5, 10, 20, 50, 78, 79, 100, 500, 1000, 1476, 1477, -1, -2, -7, -80].map((n) => ({ n })), 1e-14],
   ['IsPrime', ['IsPrime', 'n'], [0, 1, 2, 3, 4, 97, 91, -7, 1e15 + 37, 2 ** 53 + 2].map((n) => ({ n }))],
+  // `y` up to 20 in size at an integer is the product, as the interpreter's;
+  // 21 and 25 are the Γ ratio, which is 0 at a pole `x`, a pole where
+  // `x + y` is one, and NaN (unevaluated) at both.
+  ['Pochhammer', ['Pochhammer', 'x', 'y'], grid('x', [-30.25, -30, -3, -2.5, 0, 0.5, 2.5, 3, 60.5], 'y', [-21, -20, -3, -2.5, 0, 0.25, 0.5, 2, 2.5, 20, 21, 25])],
+  ['Pochhammer of integers', ['Pochhammer', 'n', 'm'], grid('n', [-3, 0, 1, 3, 7], 'm', [-4, -1, 0, 1, 3, 12, 25])],
   ['Binomial of reals', ['Binomial', 'x', 'y'], grid('x', [5, 10, 7, 6, 20, 2.5, -3, 0.5, -2.5], 'y', [2, 3, 0, 6, 10, 1.5, -1, -2])],
   ['GCD of reals', ['GCD', 'x', 'y'], grid('x', [12, 7, 100, 9, 7.5, -12, 0.5, 2.5], 'y', [8, 3, 36, 81, 2, 0, 1.25])],
   ['LCM of integers', ['LCM', 'n', 'm'], grid('n', [12, 7, 4, -12, 0], 'm', [8, 3, 6, -4])],
@@ -207,6 +223,8 @@ describe('a form the kernels do not cover declines', () => {
     ['HurwitzZeta of three operands', ['HurwitzZeta', 'x', 'y', 'n'], {}],
     // Complex values of real operands with no complex kernel.
     ['CosIntegral, complex mode', ['CosIntegral', 'x'], { mode: 'complex' }],
+    ['CoshIntegral, complex mode', ['CoshIntegral', 'x'], { mode: 'complex' }],
+    ['ExpIntegralE, complex mode', ['ExpIntegralE', 2, 'x'], { mode: 'complex' }],
     ['BesselY, complex mode', ['BesselY', 1, 'x'], { mode: 'complex' }],
     ['AGM, complex mode', ['AGM', 'x', 'y'], { mode: 'complex' }],
     ['EllipticF, complex mode', ['EllipticF', 'x', 'y'], { mode: 'complex' }],
@@ -234,6 +252,8 @@ describe('the complex mode gives the interpreter complex value', () => {
     ['LerchPhi', ['LerchPhi', 'x', 2, 1], [0.5, 2]],
     ['PolyLog', ['PolyLog', 2, 'x'], [0.5, 2, 3]],
     ['LambertW', ['LambertW', 'x'], [1, -0.5, -2]],
+    // The continuous branch: the imaginary part is `π⌊x⌋` below 0.
+    ['LogGamma', ['LogGamma', 'x'], [3.5, -0.5, -2.5, -7.25]],
   ])('%s', (_, json, values) => {
     const f = run(json, { mode: 'complex' });
     for (const x of values) {
@@ -245,5 +265,23 @@ describe('the complex mode gives the interpreter complex value', () => {
       expect(Math.abs(got.re - want.re)).toBeLessThan(1e-12);
       expect(Math.abs(got.im - want.im)).toBeLessThan(1e-12);
     }
+  });
+
+  test('LogGamma of a complex operand, in every mode', () => {
+    const engine = new ComputeEngine();
+    engine.declare('w', 'complex');
+    const r = compile(engine.box(['LogGamma', 'w']), { fallback: false });
+    expect(r.code).toBe('_SYS.ir.cloggamma(_.w)');
+    const f = r.run as unknown as (p: object) => { re: number; im: number };
+    // prettier-ignore
+    for (const [re, im] of [[-2.5, 1.5], [3, -40], [0.25, 1e-3], [-30.5, 0.125]]) {
+      const want = engine.box(['LogGamma', ['Complex', re, im]]).N();
+      const got = f({ w: { re, im } });
+      expect(Math.abs(got.re - want.re)).toBeLessThan(1e-12);
+      expect(Math.abs(got.im - want.im)).toBeLessThan(1e-12);
+    }
+    // On the real axis: the real value, and +∞ at a pole of Γ.
+    expect(f({ w: { re: 3, im: 0 } })).toBeCloseTo(Math.LN2, 14);
+    expect(f({ w: { re: -2, im: 0 } })).toBe(Infinity);
   });
 });

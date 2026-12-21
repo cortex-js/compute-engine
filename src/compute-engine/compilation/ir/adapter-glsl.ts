@@ -48,6 +48,7 @@ import {
  *  on GLSL; `declined` when given, `optionDecline()`). */
 const IR_GLSL_OPTIONS = {
   ...IR_OPTIONS,
+  frameInputs: 'no-op',
   entryChecks: 'no-op',
   varsObjectRefs: 'no-op',
   storage: 'mapped',

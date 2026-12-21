@@ -122,6 +122,7 @@ const fill =
 export const JS_INTERVAL: Syntax = Object.freeze({
   returnEntryCall: true,
   ...JS,
+  append: undefined,
   updateList: undefined,
   prefix: undefined,
   shortLoop: undefined,
@@ -142,6 +143,15 @@ export const JS_INTERVAL: Syntax = Object.freeze({
     'neg': '_IA.negate($0)',
     'fresnels': '_IA.fresnelS($0)',
     'fresnelc': '_IA.fresnelC($0)',
+    // The `PDF` of a distribution whose kernel is in `numerics/densities.ts`
+    // (`interval/densities.ts`): the point, then the parameters.
+    'poissonmass': '_IA.poissonMass($0, $1)',
+    'binomialmass': '_IA.binomialMass($0, $1, $2)',
+    'nbinomialmass': '_IA.negativeBinomialMass($0, $1, $2)',
+    'chisquaredensity': '_IA.chiSquareDensity($0, $1)',
+    'gammadensity': '_IA.gammaDensity($0, $1, $2)',
+    'betadensity': '_IA.betaDensity($0, $1, $2)',
+    'fratiodensity': '_IA.fRatioDensity($0, $1, $2)',
     'negdiv': '_IA.negDiv($0, $1)',
     'pow': '_IA.powReal($0, $1)',
     // The exponent is a constant point: its double.

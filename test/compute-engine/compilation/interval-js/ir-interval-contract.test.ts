@@ -2080,9 +2080,9 @@ describe('the interval mode: three spellings', () => {
   });
 });
 
-describe('the interval mode: zero to the power zero (CE-1372)', () => {
-  // `0^0` has no value, as in the interpreter, and a box that is that point is `empty`.
-  // A box that holds the point and others keeps its enclosure.
+describe('the interval mode: zero to the power zero (CE-3146)', () => {
+  // `0^0` is 1, as in the interpreter. The point base 0 with an exponent box
+  // `[0, d]` is a jump at the exponent 0.
   const run = (json: unknown, b: Record<string, unknown>) =>
     (
       compile(ce.box(json as never), {
@@ -2093,29 +2093,37 @@ describe('the interval mode: zero to the power zero (CE-1372)', () => {
     ).run(b);
   const point = (v: number) => ({ lo: v, hi: v });
 
-  test('y^x at (0, 0) is empty, a wider box keeps its enclosure', () => {
+  test('y^x at (0, 0) is 1, a wider exponent box is a jump', () => {
     expect(run(['Power', 'y', 'x'], { x: point(0), y: point(0) })).toEqual({
-      kind: 'empty',
+      kind: 'interval',
+      value: { lo: 1, hi: 1 },
     });
     expect(
       run(['Power', 'y', 'x'], { x: { lo: 0, hi: 1 }, y: point(0) })
-    ).toEqual({ kind: 'interval', value: { lo: 0, hi: 1 } });
+    ).toEqual({ kind: 'singular', at: 0, atOperand: 1, value: { lo: 0, hi: 1 } });
   });
 
-  test('a comparison on 0^0 is not decided true', () => {
+  test('a comparison on 0^0 is decided as the interpreter decides it', () => {
     const less = [
       'Less',
       0,
       ['Add', ['Multiply', 'y', ['Power', 'y', ['Floor', 'x']]], 1],
     ];
-    expect(run(less, { x: point(0.5), y: point(0) })).toBe('false');
+    expect(run(less, { x: point(0.5), y: point(0) })).toBe('true');
   });
 
-  test('a written-out sum of x^k from k = 0 has no value at x = 0', () => {
-    // The interpreter gives NaN there: its term x^0 is 0^0.
+  test('a written-out sum of x^k from k = 0 is 1 at x = 0, with no mark', () => {
+    // The interpreter gives 1 there: its term x^0 is 0^0 = 1.
     const sum = ['Sum', ['Power', 'x', 'k'], ['Limits', 'k', 0, 3]];
-    expect(ce.box(sum as never).subs({ x: 0 }).N().isNaN).toBe(true);
-    expect(run(sum, { x: point(0) })).toEqual({ kind: 'empty' });
+    expect(ce.box(sum as never).subs({ x: 0 }).N().re).toBe(1);
+    expect(run(sum, { x: point(0) })).toEqual({
+      kind: 'interval',
+      value: { lo: 1, hi: 1 },
+    });
+    expect(run(sum, { x: { lo: 0, hi: 0.5 } })).toEqual({
+      kind: 'interval',
+      value: { lo: 1, hi: 1.875 },
+    });
     expect(run(sum, { x: { lo: -1, hi: 1 } })).toEqual({
       kind: 'interval',
       value: { lo: -1, hi: 4 },

@@ -1,3 +1,12 @@
+import {
+  formulaEvaluation,
+  prepareQuotation,
+} from '../boxed-expression/prepare-quotation.js';
+import type { EvaluateHandlerOptions } from '../types-definitions.js';
+import {
+  hasQuotationRequests,
+  pendingFormula,
+} from '../boxed-expression/quotation.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
@@ -8,6 +17,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
   OperandDescriptor,
+  OperandStructure,
   PureEngineView,
   Scope,
   SymbolDefinitions,
@@ -19,7 +29,6 @@ import {
   functionResult,
   isPointElementType,
   stripMissingFromType,
-  stripNumericRanges,
 } from '../../common/type/utils.js';
 import {
   cannotHoldAList,
@@ -37,7 +46,6 @@ import {
   rebindEscaping,
   rebindEscapingCurrentScope,
   liftIntegrand,
-  defaultImplicitVariable,
   implicitVariableCandidates,
   hasSymbolicTranscendental,
   resolveToList,
@@ -48,13 +56,15 @@ import {
   namesReadByCalledFunctions,
   valueDefinitionOfOccurrence,
   withValueShield,
+  shieldedNumericValues,
   isOperatorDef,
   isValueDef,
   awaitedOperandOptions,
   reduceParseHeads,
-  reduceKeyedRead,
   reduceHostCalls,
   callsImpureHostOperator,
+  holdsComputedName,
+  formulaSymbols,
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
@@ -71,14 +81,21 @@ import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterName,
   functionLiteralParameterNames,
+  isFunctionLiteralParameter,
 } from '../boxed-expression/function-literal.js';
 import {
   broadcastableParamSlots,
   type BroadcastSlotPlan,
 } from '../boxed-expression/boxed-function.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
+import { isPureComputedEffects } from '../../common/type/effects.js';
+import {
+  hasDefinedEffect,
+  latentEffectsOf,
+} from '../boxed-expression/effects-of.js';
 import {
   indefiniteIntegralVariables,
+  pointVariableNames,
   recordScalarBinderParameters,
 } from '../boxed-expression/binding-sites.js';
 import {
@@ -89,6 +106,7 @@ import {
 } from './operand-roles.js';
 import { continuousDistributionClosedForms } from './distributions.js';
 import {
+  implicitVariableCandidatesAsWritten,
   isFunctionSymbolName,
   loneSymbolFormula,
 } from '../boxed-expression/implicit-variable-rule.js';
@@ -98,6 +116,7 @@ import {
   isRestriction,
 } from '../boxed-expression/conditional-value.js';
 import {
+  binderBindingOf,
   boundVariableBindings,
   boundVariableNames,
   boundVariableNamesInOperand,
@@ -133,9 +152,9 @@ import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
-  inlineCallParameters,
   isApplicableDef,
   renameBinderCapturingValues,
+  withWrittenScope,
   valueBinderNames,
 } from '../function-utils.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
@@ -173,6 +192,7 @@ import {
 import {
   derivative,
   differentiate,
+  withScalarVariables,
   derivativeKeyUseCount,
   isDifferentiating,
   isEngineAuthoredDefinition,
@@ -181,6 +201,8 @@ import {
   memoizedDerivativeResult,
   memoizedPartialDerivative,
   substituteParameters,
+  constantSymbolDerivativeType,
+  stripNumericRangesThroughAliases,
 } from '../symbolic/derivative.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
@@ -289,6 +311,15 @@ import {
   canonicalLimitsSequence,
   canonicalWithEscapingReturn,
 } from './utils.js';
+import {
+  asWrittenList,
+  listElements,
+  listLengthError,
+  readsGlobalList,
+  readsParameterList,
+  rebuildWithBinding,
+  withParameterLists,
+} from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
 import {
@@ -306,6 +337,9 @@ import {
 /** `list<any>`, parsed once when the module loads, so the list tests below
  * do not parse the string on each call. */
 const LIST_OF_ANY_TYPE = parseType('list<any>');
+const LIST_OF_LISTS_TYPE = parseType('list<list<any>>');
+const LIST_OF_LISTS_OF_LISTS_TYPE = parseType('list<list<list<any>>>');
+const EMPTY_LIST_TYPE = parseType('list<never>');
 const DERIVATIVE_ORDER = parseType('integer<0..>');
 
 /**
@@ -384,42 +418,337 @@ function rebindEscapingBinderResult(
       ? result
       : rebindEscapingCurrentScope(ce, result);
   if (variables.length === 0) return rebound;
-  let closedValues = true;
+  // At a point, fold all coordinates together so lists broadcast once.
+  // Only the running function's parameters can supply coordinates. The
+  // parameter of a literal that is not called, such as the integrand of an
+  // enclosing `Integrate`, has no value: the formula stays in terms of the
+  // coefficients, and the enclosing binder puts their values in.
+  const point = variables.some((name) => {
+    const def = binderBindingOf(
+      ce,
+      name,
+      expression?.localScope?.parent ?? undefined
+    );
+    return isFunctionLiteralParameter(def) && def?.value !== undefined;
+  });
+  let safeToFold = true;
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
-    if (shadowed?.has(s.symbol) || !variables.includes(s.symbol)) return s;
+    if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
+      return s;
     const value = parameterActivationValue(ce, s);
     if (value === undefined) return s;
-    if (value.freeVariables.length > 0) closedValues = false;
+    if (
+      value.freeVariables.some(
+        (name) =>
+          !point ||
+          binderBindingOf(ce, name, expression?.localScope?.parent) !==
+            undefined
+      )
+    )
+      safeToFold = false;
     return value;
   });
   // The result was folded before the values were put in it: `2x` at `3.5`
   // is `2 · 3.5`. It is folded again, with the numeric request of the
-  // handler, when each value has no free variable.
-  // A value with a free variable is not evaluated here, in the call frame:
-  // its `x` would be read as the parameter `x`.
+  // handler, when no free name can be captured by the call frame.
+  // A point can include a symbolic coordinate and still broadcast.
   // A series keeps its `BigO` remainder through this fold:
   // `Series(sin x, x, 0, 3)` at `0.5` is `0.479… + BigO(0.03125)`.
-  return inlined !== rebound && closedValues
+  return inlined !== rebound && safeToFold
     ? inlined.evaluate({ numericApproximation })
     : inlined;
 }
 
 /**
- * The value of an `Integrate` node, `expression`, re-bound on the way out of
- * its frame (`rebindEscapingBinderResult`, with the variables of its
- * indefinite limits).
+ * The evaluation `evaluate` of a calculus operator, with the variable of the
+ * formula renamed when a function that the formula calls through a parameter
+ * holds a free symbol of that name. That symbol is the one of the caller:
+ * with `f(g) = integrate(max(g(x), sin(x*w)), (x, 0, 1))`, the integrand of
+ * `f(t => t + x)` is `max(x_1 + x, sin(x_1*w))`, in the variable `x_1`.
  *
- * The evaluate handler of `Integrate` calls it on every value that can hold
- * an occurrence of an integration variable. Such a value can come from
- * another `Integrate` that the handler makes and evaluates while its own
- * frame is on top (the integrand with the values of the parameters of a
- * call, or with inlined user functions). The scope
- * of that integral is a child of the scope of this one, so its value is
- * re-bound to the variable of THIS integral, which is discarded when the
- * handler returns: the value must be re-bound once more. With
- * `g(f) := ∫ f dx`, the `x` of the value `x²/2` of `g(x)` was not the
- * global `x`.
+ * The value of a `D`, a `Series` or an indefinite integral is a function of
+ * its variable, so it gets the written name back.
+ *
+ * The body of a function called by its own name is read by name instead
+ * (`docs/SCOPING-MODEL.md`): with `g := a ↦ a·x²`, `D(g(2), x)` is `4x`.
  */
+function apartFromCallees(
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
+): NonNullable<EvaluateHandlerOptions['inherited']> {
+  return (ops, options) => {
+    const { engine: ce, expression, numericApproximation } = options;
+    const renamed = expression && renamedApartFromCallees(ce, expression, ops);
+    if (!expression || !renamed) return evaluate(ops, options);
+    const value = renamed.evaluate({ numericApproximation });
+    const written = [...(pointVariableNames(expression) ?? [])];
+    const fresh = [...(pointVariableNames(renamed) ?? [])];
+    const back: Record<string, Expression> = {};
+    written.forEach((name, i) => {
+      if (fresh[i] !== undefined && fresh[i] !== name)
+        back[fresh[i]] = ce.symbol(name);
+    });
+    if (Object.keys(back).length === 0) return value;
+    return rebindEscapingBinderResult(
+      ce,
+      value.subs(back),
+      written,
+      numericApproximation,
+      expression
+    );
+  };
+}
+
+/** `formulaEvaluation()` for an operator that binds the variable of its
+ * formula (`apartFromCallees()`). */
+function calculusEvaluation(
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
+  ...rest: [
+    bounds?: Parameters<typeof formulaEvaluation>[1],
+    policy?: Parameters<typeof formulaEvaluation>[2],
+  ]
+) {
+  return formulaEvaluation(apartFromCallees(evaluate), ...rest);
+}
+
+/** The calculus node `expression` on the operands `ops` with its variable
+ * renamed, or `undefined` when no function that a parameter holds has a free
+ * symbol of that name (`apartFromCallees()`). */
+function renamedApartFromCallees(
+  ce: ComputeEngine,
+  expression: Expression,
+  ops: readonly Expression[]
+): Expression | undefined {
+  const apart = (node: Expression) =>
+    renameBinderCapturingValues(
+      node,
+      undefined,
+      () => undefined,
+      (app) => functionParameterValue(ce, app),
+      node.operator === 'Integrate'
+    );
+  // The function literal of a limit binds its variable.
+  if (expression.operator === 'Limit') {
+    const formula = ops[0] && apart(ops[0]);
+    return formula && ce._fn('Limit', [formula, ...ops.slice(1)]);
+  }
+  return apart(
+    ce._fn(expression.operator, [...ops], { scope: expression.localScope })
+  );
+}
+
+/** The point and order are values in the caller. Read them in order
+ * before the symbolic pass hides the assignments of the coefficients. */
+function* prepareSeriesInputs(
+  ops: readonly Expression[]
+): Generator<Expression, readonly Expression[], Expression> {
+  const [body, variable, point, order] = ops;
+  if (!point || !order) return ops;
+  const at = isNumber(point) ? point : yield point;
+  const n = isNumber(order) ? order : yield order;
+  return [body, variable, at, n];
+}
+
+/** Prepare inputs that the symbolic reductions and quadrature can revisit. */
+function* prepareIntegralInputs(
+  ops: readonly Expression[]
+): Generator<Expression, readonly Expression[] | Expression, Expression> {
+  let prepared: Expression[] | undefined;
+  // A derivative that still awaits a formula can give a list even though
+  // its result type is scalar until the requests are resolved. When it is
+  // the whole integrand, resolve it once before selecting a route.
+  const f = ops[0];
+  if (isFunction(f, 'Function')) {
+    const statement = f.op1;
+    const body =
+      isFunction(statement, 'Block') && statement.nops === 1
+        ? statement.op1
+        : statement;
+    if (isFunction(body, 'D') && pendingFormula(body)) {
+      const value = yield body;
+      if (value !== body) {
+        prepared = [...ops];
+        prepared[0] = f.engine.function('Function', [value, ...f.ops.slice(1)]);
+      }
+    }
+  }
+  // Give the reductions each effectful bound once in source order.
+  // An unresolved mathematical function can remain part of the bound.
+  for (let i = 1; i < ops.length; i++) {
+    const limit = ops[i];
+    if (!isFunction(limit, 'Limits')) continue;
+    let parts: Expression[] | undefined;
+    for (let j = 1; j < limit.nops; j++) {
+      const bound = limit.ops[j];
+      if (!hasDefinedEffect(bound)) continue;
+      (parts ??= [...limit.ops])[j] = yield bound.canonical;
+    }
+    if (parts) (prepared ??= [...ops])[i] = limit.engine._fn('Limits', parts);
+  }
+  return prepared ?? ops;
+}
+
+/** A coefficient in the formula is syntax even if it has a value. A bound
+ * can read that same name in the caller, as in Integrate(a*x, (x,0,a)).
+ * Read such bounds before hiding assignments for the symbolic pass.
+ * Definite quadrature samples a numerical callback in its own context.
+ *
+ * The values of the parameters of the running function call are put in the
+ * result of `integrate` after the assignments are visible again, so that the
+ * variable and the coefficients go into the closed form together: with `x`
+ * at `[1, 2]` and `p` at `[10, 100]`, `1/3·p·x^3` is `[10/3, 800/3]`. While
+ * `p` is hidden, only the list of `x` is put in, and the call then puts the
+ * whole list of `p` in each element. */
+function withSymbolicIntegrand(
+  ops: readonly Expression[],
+  numeric: boolean | undefined,
+  expression: Expression | undefined,
+  integrate: (prepared: readonly Expression[]) => Expression | undefined
+): Expression | undefined {
+  const body = ops[0];
+  if (!body) return undefined;
+  const ce = body.engine;
+  const limits = ops.slice(1);
+  const run = (
+    prepared: readonly Expression[],
+    hidden?: Iterable<string>
+  ): Expression | undefined => {
+    // The re-binding builds the nodes of the result again, which reads the
+    // value of a constant. It is done while the values are hidden, so that a
+    // constant with a value function is not computed for an integral outside
+    // a call. Applying the closed form at a point reads such a constant.
+    const value = hidden
+      ? withValueShield(
+          ce,
+          hidden,
+          () => {
+            const result = integrate(prepared);
+            return result && expression?.localScope
+              ? rebindEscapingCurrentScope(ce, result)
+              : result;
+          },
+          'formula'
+        )
+      : integrate(prepared);
+    return value && rebindIntegralResult(ce, value, expression, numeric);
+  };
+  if (
+    numeric &&
+    limits.some(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        sym(l.op2) !== 'Nothing' &&
+        sym(l.op3) !== 'Nothing'
+    )
+  )
+    return run(ops);
+  // Algebraic reductions may duplicate a call or remove it entirely.
+  // A known effect must be requested explicitly during preparation.
+  const formula = isFunction(body, 'Function') ? body.op1 : body;
+  if (!severalStatementsBody(body) && hasDefinedEffect(formula)) {
+    // A local assignment contributes no effect once blockValue proves it
+    // reducible. The top-level block has its own reduction below.
+    const reduced = new Map<Expression, boolean>();
+    for (const block of formula.getSubexpressions('Block')) {
+      if (!isFunction(block) || block.nops === 1) continue;
+      const value = blockValue(body.engine, block);
+      if (value) reduced.set(block, hasDefinedEffect(value));
+    }
+    if (hasDefinedEffect(formula, reduced)) return undefined;
+  }
+  const system = ce.contextStack[0]?.lexicalScope;
+  const names = new Set(
+    formulaSymbols(body).filter((name) => {
+      const def = ce.lookupDefinition(name);
+      return (
+        isValueDef(def) &&
+        def !== system?.bindings.get(name) &&
+        (def.value.isConstant || def.value.value != null)
+      );
+    })
+  );
+  if (names.size === 0) return run(ops);
+  // The coefficients that hold a list are put in a definite integral here:
+  // each element of a list bound takes one element of each of them.
+  const readsLists =
+    limits.some((l) => isFunction(l, 'Limits') && sym(l.op2) !== 'Nothing') &&
+    readsParameterList(ce, formula);
+  let count: number | undefined;
+  const prepared = limits.map((l) => {
+    if (!isFunction(l, 'Limits')) return l;
+    const bounds = l.ops.slice(1).map((b) => {
+      if (!readsLists)
+        return b.symbols.some((name) => names.has(name)) ? b.evaluate() : b;
+      if (sym(b) === 'Nothing') return b;
+      const value = asWrittenList(ce, b.evaluate());
+      if (isFunction(value, 'List')) count ??= value.nops;
+      return value;
+    });
+    return bounds.every((b, i) => b === l.ops[i + 1])
+      ? l
+      : ce.function('Limits', [l.op1, ...bounds]);
+  });
+  const compute = () => run([body, ...prepared], names);
+  if (!readsLists) return compute();
+  const options = {
+    numericApproximation: numeric,
+    scope: expression?.localScope,
+  };
+  const total = count;
+  if (total === undefined) {
+    const value = compute();
+    return (
+      value && (withParameterLists(ce, value, undefined, options) ?? value)
+    );
+  }
+  const whole = ce.function('Integrate', [body, ...prepared]);
+  const error = listLengthError(ce, whole, total);
+  if (error) return error;
+  if (total === 0)
+    return withParameterLists(ce, whole, 0, options) ?? compute();
+  // The closed form over a longer list is a lazy collection, in which the
+  // elements cannot be paired, so a long list is integrated by slices.
+  const values: Expression[] = [];
+  for (let start = 0; start < total; start += MAX_SIZE_EAGER_COLLECTION) {
+    const length = Math.min(MAX_SIZE_EAGER_COLLECTION, total - start);
+    const limits = prepared.map((l) =>
+      isFunction(l, 'Limits')
+        ? ce.function('Limits', [
+            l.op1,
+            ...l.ops
+              .slice(1)
+              .map((b) =>
+                isFunction(b, 'List') && b.nops === total && length < total
+                  ? ce.function('List', b.ops.slice(start, start + length))
+                  : b
+              ),
+          ])
+        : l
+    );
+    // With no closed form, the value is a list of unevaluated integrals.
+    const result =
+      run([body, ...limits], names) ??
+      ce.function('Integrate', [body, ...limits]);
+    const paired = isFunction(result, 'Error')
+      ? undefined
+      : withParameterLists(ce, result, total, {
+          ...options,
+          slice: { start, length },
+        });
+    // Two list bounds of different lengths, or a name that would be captured.
+    if (paired === undefined) return compute();
+    if (!isFunction(paired, 'List')) return paired;
+    values.push(...paired.ops);
+  }
+  return ce.function('List', values);
+}
+
+/** Move an antiderivative out of its binder, applying it to the
+ * coordinates of a surrounding point application, if any.
+ *
+ * An antiderivative is an open expression in the integration variable, which
+ * the `Integrate` node binds in its own scope. Without the re-binding, the
+ * result refers to a binding that ends with the evaluation, and it is not
+ * equal to the same expression written in the enclosing scope. */
 function rebindIntegralResult(
   ce: ComputeEngine,
   value: Expression,
@@ -436,55 +765,9 @@ function rebindIntegralResult(
 }
 
 /**
- * The names of the parameters of the running function call that `operand`
- * reads, whose value holds a symbol with the name of one of `variables` but
- * does not vary with that variable (`parameterValueVariesWith`). Call it
- * inside the evaluation of the binder (`D`, `Integrate`) whose variables
- * these are.
- *
- * In `(x, y) ↦ D(x·y, x)` applied at `(3, x)`, the value of `y` is the `x`
- * of the caller. Read during the differentiation, it was folded with the
- * variable `x` of the `D`: the product rule gave `x + 3`, and
- * `(x, a) ↦ ∫ a·x dx` at `(x + 1, x)` gave `x³/2`. The binder shields these
- * parameters, so that they are opaque symbols while it works (`D(x·y, x)`
- * is `y`), and the call puts their values in its result after.
- */
-function independentParameterNames(
-  ce: ComputeEngine,
-  operand: Expression,
-  variables: readonly string[]
-): string[] {
-  if (variables.length === 0) return [];
-  const names = new Set<string>();
-  rewriteWithBinders(operand, (s, shadowed) => {
-    const name = s.symbol;
-    if (shadowed?.has(name) || variables.includes(name) || names.has(name))
-      return s;
-    const v = parameterActivationValue(ce, s);
-    if (
-      v !== undefined &&
-      variables.some((n) => v.has(n)) &&
-      !variables.some((n) => parameterValueVariesWith(ce, v, n))
-    )
-      names.add(name);
-    return s;
-  });
-  return [...names];
-}
-
-/**
- * The value of `s`, a free symbol in the operand of `D`, `Integrate`,
- * `Limit` or `Series`, when that value is a formula in one of `variables`:
- * with `G := sin(x)`, `D(G, x)` differentiates `sin(x)`, and an occurrence
- * of the variable's name in the value denotes the variable. A symbol in the
- * value is read in the same way, so with `H := G + 1`, `D(H, x)` is
- * `cos(x)`. Otherwise `undefined`: for a constant (`Pi`), a symbol with no
- * value, a value that does not mention a variable (`a := 3`, which the
- * evaluation of the result reads) and a value that is a function literal.
- *
- * A parameter of the running call is read when its value varies with a
- * variable (`parameterValueVariesWith`): in `g(f) = D(f, x)`, the call
- * `g(x^2)` gives `f` the value `x^2` (CE-157).
+ * Read a stored formula for a numerical callback. With `G := sin(x)`,
+ * `NLimit(G, 0)` uses `sin(x)`. A running parameter can supply a formula
+ * too. Symbolic calculus uses explicit requests.
  *
  * The iteration binders (`Sum`, `Product`, the comprehensions) do not read
  * a value in this way: their index does not capture the free names of a
@@ -498,11 +781,10 @@ function independentParameterNames(
 function formulaValueOf(
   ce: ComputeEngine,
   s: Expression & { symbol: string },
-  variables: readonly string[],
-  read: FormulaRead = { visiting: new Map(), cycleAt: Infinity }
+  read: FormulaRead
 ): Expression | undefined {
   const name = s.symbol;
-  if (variables.length === 0 || variables.includes(name)) return undefined;
+  if (name === read.variable) return undefined;
   const reached = read.visiting.get(name);
   if (reached !== undefined) {
     read.cycleAt = Math.min(read.cycleAt, reached);
@@ -510,7 +792,7 @@ function formulaValueOf(
   }
   const param = parameterActivationValue(ce, s);
   if (param !== undefined)
-    return variables.some((n) => parameterValueVariesWith(ce, param, n))
+    return parameterValueVariesWith(ce, param, read.variable)
       ? param
       : undefined;
   // A bare-symbol integrand is held unbound. It is bound only when its name
@@ -524,17 +806,16 @@ function formulaValueOf(
   const depth = read.visiting.size;
   read.visiting.set(name, depth);
   try {
-    const result = withFormulaValues(ce, value, variables, read);
+    const result = withFormulaValues(ce, value, read);
     // The value reached this symbol, or a symbol whose value is being read
     // inside this one: this symbol is part of the cycle.
     if (read.cycleAt <= depth) {
       if (read.cycleAt === depth) read.cycleAt = Infinity;
       return undefined;
     }
-    // A value that calls a function whose body reads a variable is a formula
-    // too: with `g := a ↦ a·x²` and `G := g(2)`, `∫_0^1 G dx` is `2/3`.
-    const called = namesReadByCalledFunctions(result);
-    return variables.some((n) => result.has(n) || called.has(n))
+    // A called function can read the callback variable indirectly.
+    return result.has(read.variable) ||
+      namesReadByCalledFunctions(result).has(read.variable)
       ? result
       : undefined;
   } finally {
@@ -545,13 +826,48 @@ function formulaValueOf(
 /** The symbols whose values `formulaValueOf` is reading, each with its depth
  * in the read, and the smallest depth that a value reached again
  * (`Infinity` when none did). */
-type FormulaRead = { visiting: Map<string, number>; cycleAt: number };
+type FormulaRead = {
+  variable: string;
+  visiting: Map<string, number>;
+  cycleAt: number;
+};
+
+/** Only numerical callbacks read stored formulas. The capture check and
+ * the subsequent rewrite must see the same value for each occurrence. */
+function withFormulaValues(
+  ce: ComputeEngine,
+  expr: Expression,
+  read: FormulaRead
+): Expression {
+  const values = new Map<Expression, Expression | undefined>();
+  return rewriteFormula(expr, (s) => {
+    if (!values.has(s)) values.set(s, formulaValueOf(ce, s, read));
+    return values.get(s);
+  });
+}
+
+/** Symbolic calculus resolves a callable parameter only in call position.
+ * Integration also reduces literal applications before retrying the integral. */
+function withParameterCalls(
+  ce: ComputeEngine,
+  expr: Expression,
+  replaced: Set<string>,
+  evaluate = false
+): Expression {
+  return rewriteFormula(
+    expr,
+    () => undefined,
+    (app, args, shadowed) => {
+      const call = callOfFunctionParameter(ce, app, args, shadowed, replaced);
+      if (!evaluate) return call;
+      return call?.evaluate() ?? appliedFunctionLiteral(ce, app, args);
+    },
+    (app) => functionParameterValue(ce, app)
+  );
+}
 
 /**
- * The operators whose variable is a variable of the formula that a symbol
- * of their operand holds (`docs/SCOPING-MODEL.md`, "The variable of a
- * formula"). A name of the formula that one of them binds denotes its
- * variable, so `withFormulaValues` does not rename it.
+ * Calculus binders that keep their variable names during capture avoidance.
  */
 const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
   'D',
@@ -564,24 +880,9 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * `expr` with each free symbol whose value is a formula in one of
- * `variables` replaced by that value (`formulaValueOf`). `visitApplication`
- * is the hook of `rewriteWithBinders` for the calls of `expr`, and
- * `callValueAt` gives the function value that it applies in place of the
- * operator of a call (`functionParameterValue`), which the rename below
- * reads as it reads the value of a symbol.
- *
- * A binder of `expr` other than a calculus operator (`FORMULA_OPERATORS`)
- * does not capture a free name of a value: the index of a `Sum`, the
- * parameter of a `Function` literal of a call and the local of a `Block`
- * that has the name are renamed first (`renameBinderCapturingValues`). With
- * `G := sin(x)`, the integrand `Sum(G, Limits(x, 1, 3))` of an integral
- * over `x` becomes `Sum(sin(x), Limits(x_1, 1, 3))`, which is `3sin(x)`;
- * without the rename it was `sin(1) + sin(2) + sin(3)`. A calculus operator
- * and its `Function` literal keep their names, and so does `expr` when it
- * is the literal of the operator that reads it: in
- * `Integrate(x · NIntegrate(x ↦ G, 0, 1), Limits(x, 0, 1))` the `x` of `G`
- * is the parameter of the inner literal.
+ * Avoid capture when inserting stored formulas or applying closures.
+ * With `G := sin(x)`, a sum over x in a numerical callback becomes
+ * `Sum(sin(x), Limits(x_1, 1, 3))`. The callback keeps its parameter x.
  *
  * A literal that is the first operand of a calculus operator keeps its
  * names (`addFormulaLiterals`). The walk rewrites a node once for each set
@@ -593,11 +894,9 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
  * the call is renamed. The literals are read before the walk, because the
  * hook `visitApplication` of the walk can evaluate a call.
  */
-function withFormulaValues(
-  ce: ComputeEngine,
+function rewriteFormula(
   expr: Expression,
-  variables: readonly string[],
-  read: FormulaRead = { visiting: new Map(), cycleAt: Infinity },
+  valueAt: (s: Expression & { symbol: string }) => Expression | undefined,
   visitApplication?: (
     app: Expression,
     ops: ReadonlyArray<Expression>,
@@ -605,13 +904,6 @@ function withFormulaValues(
   ) => Expression | undefined,
   callValueAt?: (app: Expression) => Expression | undefined
 ): Expression {
-  // The value of each occurrence is read once: the rename reads it before
-  // the rewrite does.
-  const values = new Map<Expression, Expression | undefined>();
-  const valueAt = (s: Expression & { symbol: string }) => {
-    if (!values.has(s)) values.set(s, formulaValueOf(ce, s, variables, read));
-    return values.get(s);
-  };
   // The literals of the calculus operators of `root` and of the renamed
   // binders.
   let literals = new Set<Expression>();
@@ -738,26 +1030,41 @@ function isFormulaOperator(
 }
 
 /**
- * `f`, the function literal of `Limit`, `NLimit`, `ND` or `NIntegrate`,
- * with each free symbol of its body whose value is a formula in its
- * parameter replaced by that value (`withFormulaValues`): with
- * `G := sin(x)`, `x ↦ G` becomes `x ↦ sin(x)`, whose `x` is the parameter.
- * `f` itself when it is not a literal of one parameter, or when its body
- * reads no such symbol.
- *
- * The body is read lifted out of the `Block` of the literal
- * (`liftIntegrand`): the scope of that `Block` binds the names of the body,
- * which would hide them from the read.
+ * Read a stored formula once at evaluation. With G := sin(x), both G
+ * and `x => G` supply `x => sin(x)`. Lift the body out of its Block so its
+ * local bindings do not hide names during the read.
  */
-function literalWithFormulaValues(
+function numericalCallback(
   ce: ComputeEngine,
-  f: Expression
-): Expression {
+  f: Expression,
+  operator: 'ND' | 'NIntegrate' | 'NLimit'
+): Expression | undefined {
+  if (isSymbol(f)) {
+    const value = loneSymbolFormula(ce, f.symbol);
+    // ND promises a scalar for a stored formula, even though an explicit
+    // function can return a point or a list.
+    if (
+      value !== undefined &&
+      operator === 'ND' &&
+      !isSymbol(value) &&
+      derivativeValueShape(value.type.type) !== 'scalar'
+    )
+      return undefined;
+    const literal =
+      value === undefined ? undefined : loneFormulaLiteral(ce, value);
+    if (literal) f = literal;
+    else if (operator === 'NIntegrate')
+      f = constantLiteralOfNumberSymbol(ce, f) ?? f;
+  }
   if (!isFunction(f, 'Function') || f.nops !== 2) return f;
   const varName = sym(f.op2);
   if (varName === undefined) return f;
   const lifted = liftIntegrand(f);
-  const body = withFormulaValues(ce, lifted, [varName]);
+  const body = withFormulaValues(ce, lifted, {
+    variable: varName,
+    visiting: new Map(),
+    cycleAt: Infinity,
+  });
   return body === lifted ? f : ce.function('Function', [body, f.op2]);
 }
 
@@ -828,75 +1135,6 @@ function appliedFunctionLiteral(
     return undefined;
   const value = ce.function('Apply', ops).evaluate();
   return value.operator === 'Apply' ? undefined : value;
-}
-
-/**
- * In D(D(y*t^3), t), the inner D may use t when the other candidates
- * hold numbers. An explicit variable or the usual choice of x has already
- * given the inner D its second operand. Read the coefficients at evaluation
- * time, in their own bindings, since the caller may shadow them.
- */
-function canInheritVariable(
-  ce: ComputeEngine,
-  formula: Expression,
-  variable: string
-): boolean {
-  const names = new Set([...formula.unknowns, ...formula.references]);
-  names.delete(variable);
-  return withOperandBindings(ce, formula, names, () => {
-    const candidates = implicitVariableCandidates(formula);
-    return (
-      candidates.includes(variable) &&
-      candidates.every((name) => {
-        if (name === variable) return true;
-        const def = ce.lookupDefinition(name);
-        return isValueDef(def) && isNumber(def.value.storedValue);
-      })
-    );
-  });
-}
-
-/**
- * A polynomial already bound to the outer differentiation variable can
- * use that binding for the inner derivative too. Other operations can
- * leave a symbolic derivative that needs its own scope. For example,
- * sharing the binding in D(D(y*Abs(t)), t) gave zero even at the cusp.
- */
-function canReuseDerivativeBinding(
-  formula: Expression,
-  variable: Expression & { symbol: string },
-  outer: Scope | undefined
-): boolean {
-  const binding = outer?.bindings.get(variable.symbol);
-  if (!isValueDef(binding) || binding.value !== variable.valueDefinition)
-    return false;
-
-  const seen = new Set<Expression>();
-  const polynomial = (e: Expression): boolean => {
-    if (seen.has(e)) return true;
-    if (isNumber(e)) return e.isFinite === true;
-    if (isSymbol(e)) {
-      if (e.symbol === variable.symbol)
-        return e.valueDefinition === binding.value;
-      const value = e.valueDefinition?.storedValue;
-      return isNumber(value) && value.isFinite === true;
-    }
-    if (!isFunction(e) || !e.isCanonical || !isLibraryOperator(e)) return false;
-    seen.add(e);
-    if (e.operator === 'Add' || e.operator === 'Multiply')
-      return e.ops.every(polynomial);
-    if (e.operator !== 'Power' || e.nops !== 2) return false;
-    const exponent = e.op2;
-    return (
-      isNumber(exponent) &&
-      exponent.isInteger === true &&
-      exponent.im === 0 &&
-      Number.isSafeInteger(exponent.re) &&
-      exponent.re >= 0 &&
-      polynomial(e.op1)
-    );
-  };
-  return polynomial(formula);
 }
 
 /**
@@ -1224,11 +1462,6 @@ function guardRealPart(p: Expression, ce: ComputeEngine): Expression {
   return ce.function('Real', [p]);
 }
 
-/** Integrands that `Integrate` is evaluating after it replaced the parameters
- * of the running function call by their values (see the `Integrate`
- * evaluate handler). */
-const substitutedIntegrands: Expression[] = [];
-
 /**
  * Whether the convergence guards require an expression to be both positive
  * and negative. Each guard is a comparison of an expression with 0
@@ -1433,6 +1666,136 @@ function improperEndpointValue(
   if (fLower === undefined) return undefined;
   const result = fUpper.sub(fLower).evaluate({ numericApproximation });
   return result.isNaN === true ? undefined : result;
+}
+
+/**
+ * The rates `c` of an expression that is a sum of terms `P(x)·e^{c·x + d}`,
+ * where `x` is `variable`, `P` is a polynomial in `x` and `c`, `d` are free
+ * of `x`, written with any nesting of sums, negations, products and
+ * quotients by a factor free of `x`: `(−e^{−st}/s − e^{−st})/s`. Returns
+ * `undefined` when `expr` is not of this form, or has a term with no
+ * exponential factor (a term free of `x` included).
+ */
+function polyExpRates(
+  expr: Expression,
+  variable: string
+): Expression[] | undefined {
+  if (isFunction(expr, 'Negate')) return polyExpRates(expr.op1, variable);
+  if (isFunction(expr, 'Divide')) {
+    if (expr.op2.has(variable)) return undefined;
+    return polyExpRates(expr.op1, variable);
+  }
+  if (isFunction(expr, 'Add') || isFunction(expr, 'Subtract')) {
+    const rates: Expression[] = [];
+    for (const op of expr.ops) {
+      const r = polyExpRates(op, variable);
+      if (r === undefined) return undefined;
+      rates.push(...r);
+    }
+    return rates;
+  }
+  if (isFunction(expr, 'Multiply')) {
+    let rates: Expression[] | undefined;
+    for (const f of expr.ops) {
+      if (polynomialDegree(f, variable) >= 0) continue;
+      if (rates !== undefined) return undefined;
+      rates = polyExpRates(f, variable);
+      if (rates === undefined) return undefined;
+    }
+    return rates;
+  }
+  if (
+    (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE')) ||
+    isFunction(expr, 'Exp')
+  ) {
+    const q = expr.operator === 'Exp' ? expr.op1 : expr.op2;
+    if (polynomialDegree(q, variable) !== 1) return undefined;
+    const coefs = getPolynomialCoefficients(q, variable);
+    if (!coefs || coefs.length !== 2) return undefined;
+    return [coefs[1].evaluate()];
+  }
+  return undefined;
+}
+
+/**
+ * The definite value `F(upper) − F(lower)` of an antiderivative `F` that
+ * is a sum of terms free of `variable` and terms `P(x)·e^{c·x + d}`
+ * (`polyExpRates`), when at least one bound is a signed real infinity.
+ *
+ * At `+∞`, such a term tends to `0` when `Re(c) < 0`, whatever the degree of
+ * `P`, and at `−∞` when `Re(c) > 0`: the value at the infinite bound is the
+ * sum of the terms free of `x`, under the conjunction of these guards. The
+ * substitution of the bound cannot give this value when `c` is symbolic:
+ * the antiderivative `−t·e^{−st}/s − e^{−st}/s²` of `t·e^{−st}` gives
+ * `−∞·e^{(−∞)·s}/s`, and the leak `e^{(−∞)·s}` is `0` for `s > 0`
+ * (`resolveEndpointLeaks`), which leaves `∞·0`. A finite bound is
+ * substituted, and must give a value that holds no infinity.
+ *
+ * Returns `undefined` when `F` is not of this form, when a bound is not a
+ * signed real number or infinity, or when the guards contradict each other
+ * (`∫_{−∞}^{∞} e^{−sx} dx`).
+ */
+function polyExpEndpointValue(
+  antideriv: Expression,
+  variable: string,
+  lower: Expression,
+  upper: Expression,
+  ce: ComputeEngine,
+  numericApproximation: boolean
+): { value: Expression; guard: Expression } | undefined {
+  if (lower.isInfinity !== true && upper.isInfinity !== true) return undefined;
+  // Each term converges when `Re(d) > 0` for its `d` in `decays`.
+  const decays: Expression[] = [];
+  const endpoint = (bound: Expression): Expression | undefined => {
+    if (bound.isInfinity !== true) {
+      const v = antideriv
+        .subs({ [variable]: bound })
+        .evaluate({ numericApproximation });
+      if (!v.isValid || v.isNaN === true || holdsInfinity(v)) return undefined;
+      return v;
+    }
+    const side =
+      bound.isPositive === true ? 1 : bound.isNegative === true ? -1 : 0;
+    if (side === 0) return undefined;
+    const terms = isFunction(antideriv, 'Add') ? antideriv.ops : [antideriv];
+    const constants: Expression[] = [];
+    let decaying = 0;
+    for (const term of terms) {
+      if (!term.has(variable)) {
+        constants.push(term);
+        continue;
+      }
+      const rates = polyExpRates(term, variable);
+      if (rates === undefined) return undefined;
+      decaying += 1;
+      for (const rate of rates) {
+        // `Re(c) < 0` is written `Re(−c) > 0`, the form of the guard of the
+        // leak `e^{(−∞)·s}` (`classifyExpEndpointLeak`): `0 < s`.
+        const decay = side > 0 ? rate.neg() : rate;
+        if (!decays.some((d) => d.isSame(decay))) decays.push(decay);
+      }
+    }
+    if (decaying === 0) return undefined;
+    return ce.function('Add', constants).evaluate({ numericApproximation });
+  };
+  const fUpper = endpoint(upper);
+  if (fUpper === undefined) return undefined;
+  const fLower = endpoint(lower);
+  if (fLower === undefined) return undefined;
+  // `Re(d) > 0` and `Re(e) > 0` hold for no value of the parameters when
+  // `e` is a negative multiple of `d` (`d = s`, `e = −2s`).
+  const opposite = (d: Expression, e: Expression): boolean => {
+    const q = e.div(d).evaluate();
+    return isNumber(q) && q.isNegative === true;
+  };
+  if (decays.some((d) => decays.some((e) => opposite(d, e)))) return undefined;
+  const value = fUpper.sub(fLower).evaluate({ numericApproximation });
+  if (value.isNaN === true || holdsInfinity(value)) return undefined;
+  const guards = decays.map((d) =>
+    ce.function('Greater', [guardRealPart(d, ce), ce.Zero])
+  );
+  const guard = guards.length === 1 ? guards[0] : ce.function('And', guards);
+  return { value, guard };
 }
 
 /** An `Abs(u)` or `Sign(u)` subexpression of an integrand whose argument is
@@ -4036,6 +4399,56 @@ function listIntegrandShape(
 }
 
 /**
+ * The variable that the limit at index `i` of `Integrate(integrand,
+ * ...limits)` binds: the name that the limit gives, or, for a limit that
+ * names no variable, the one that `implicitIntegrationVariable()` gives it.
+ * `undefined` when the limit binds no name.
+ */
+function limitVariable(
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  i: number
+): string | undefined {
+  const l = limits[i];
+  if (!isFunction(l)) return undefined;
+  const v = sym(l.op1);
+  if (v !== 'Nothing') return v;
+  return implicitIntegrationVariable(integrand, limits, i) ?? undefined;
+}
+
+/**
+ * The variables of the limits before the limit at index `k` that name no
+ * variable (`limitVariable()`), and that the bound `b` of limit `k` reads.
+ * The scope of `Integrate` does not bind them, so such a symbol of `b` has
+ * the binding of the enclosing scope: its value there must be hidden while
+ * `b` is evaluated. Only the free symbols of `b` itself count: a function
+ * that `b` calls, and a binder of `b` with the same name (`Function(…, x)`),
+ * read another variable.
+ */
+function implicitVariablesRead(
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  k: number,
+  b: Expression
+): string[] {
+  const candidates: string[] = [];
+  for (let j = 0; j < k; j++) {
+    const l = limits[j];
+    if (!isFunction(l) || sym(l.op1) !== 'Nothing') continue;
+    const v = limitVariable(integrand, limits, j);
+    if (v && !candidates.includes(v)) candidates.push(v);
+  }
+  if (!candidates.some((v) => b.symbols.includes(v))) return [];
+  const result = new Set<string>();
+  rewriteWithBinders(b, (s, shadowed) => {
+    if (candidates.includes(s.symbol) && !shadowed?.has(s.symbol))
+      result.add(s.symbol);
+    return s;
+  });
+  return [...result];
+}
+
+/**
  * An integral whose integrand is a LIST (`∫_0^1 [x, 2x] dx`, or the outer
  * integral of `∫_0^1 ∫_0^{G} x·y dx dy` with `G = [1, 2, 3]`, whose integrand
  * is an integral with a list bound) is one integral per element of the list:
@@ -4066,7 +4479,9 @@ function integrateListIntegrand(
 ): Expression | undefined {
   // The integrand is a `List` value, or, for a function literal, its body
   // is typed as a list. Checking the type first means that an integrand that
-  // is not a list is not evaluated here. The result type can also be a union
+  // is not typed as a list is evaluated here only when its body reads a
+  // parameter of the running call that holds a list and has no effect (see
+  // below). The result type can also be a union
   // of a list and scalars or absence markers (`listIntegrandShape()`): a
   // restriction `If(c, e)` of a list `e` is typed `list<number>`,
   // and `Which(c, [y, 2y], True, 0)` is typed `integer | vector<2>`. Both
@@ -4081,20 +4496,36 @@ function integrateListIntegrand(
     // parameter that receives it whole (`f(x, E)` with `f := (t, a) ↦ t^2 +
     // a`) is typed `any` when the walk of its body gives no type. Its value
     // decides, as for a union.
+    // A body that reads a parameter of the running call that holds a list
+    // can be a list too, whatever its type: the type of the body was
+    // computed when the function was defined, and a parameter `p` read as
+    // `p·t` was then typed `number`. With `F := (x, p) ↦ ∫₀ˣ p·t dt + p`,
+    // `F(1, [10, 100])` reads `p` as `[10, 100]`. The body is evaluated to
+    // find out, and its value is not used when it is not a list
+    // (`Length(p)·t`), so a body with an effect (`p·t + Random()`) is not
+    // evaluated for it.
     const result = functionResult(integrand.type.type);
-    if (result !== 'any' && listIntegrandShape(result) === undefined)
+    if (
+      result !== 'any' &&
+      listIntegrandShape(result) === undefined &&
+      !(
+        readsParameterList(ce, integrand.op1) &&
+        isTransitivelyPure(integrand.op1)
+      )
+    )
       return undefined;
   } else return undefined;
 
   // The integration variables are bound by `Integrate`: a same-named global
   // assignment (`x := 5`) must not substitute into the integrand or into a
-  // bound that refers to an outer integration variable.
+  // bound that refers to an outer integration variable. A limit that names
+  // no variable binds the variable that `implicitIntegrationVariable()`
+  // gives it.
   const names: string[] = [];
-  for (const l of limits)
-    if (isFunction(l)) {
-      const v = sym(l.op1);
-      if (v && v !== 'Nothing') names.push(v);
-    }
+  for (const i of limits.keys()) {
+    const v = limitVariable(integrand, limits, i);
+    if (v) names.push(v);
+  }
   // Every name a parameter binds: an annotated parameter, a parameter with
   // a default value and a destructuring pattern are read through their
   // wrappers.
@@ -4118,7 +4549,25 @@ function integrateListIntegrand(
       // integral with a free outer integration variable has no numeric
       // value, but its exact value can be a list of expressions in that
       // variable.
-      value ??= liftIntegrand(integrand).evaluate();
+      if (!value) {
+        const lifted = liftIntegrand(integrand);
+        // The exact pass on an inner integral treats names as syntax.
+        // Give it the numerical callback's list inputs so it can split
+        // them before the outer variable has a sample value.
+        const operand =
+          numericApproximation && lifted.has('Integrate')
+            ? rewriteWithBinders(
+                lifted,
+                (s, shadowed) => {
+                  if (shadowed?.has(s.symbol)) return s;
+                  const list = s.value;
+                  return list && isFunction(list, 'List') ? list : s;
+                },
+                new Set(names)
+              )
+            : lifted;
+        value = operand.evaluate();
+      }
       value = distributeRestriction(ce, value);
       if (isFunction(value, 'Tuple'))
         return integrateTupleIntegrand(ce, value, limits, numericApproximation);
@@ -4135,7 +4584,9 @@ function integrateListIntegrand(
         continue;
       }
       const values = [l.op2, l.op3].map((b) =>
-        sym(b) === 'Nothing' ? b : numericApproximation ? b.N() : b.evaluate()
+        sym(b) === 'Nothing'
+          ? b
+          : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
       );
       for (const b of values) {
         if (!isFunction(b, 'List') || b.nops === count) continue;
@@ -4156,6 +4607,153 @@ function integrateListIntegrand(
     });
     return ce.function('List', results);
   });
+}
+
+/** Whether `b` is a non-empty list whose elements are all lists. */
+function isListOfLists(ce: ComputeEngine, b: Expression): boolean {
+  const list = asWrittenList(ce, b);
+  return (
+    isFunction(list, 'List') &&
+    list.nops > 0 &&
+    list.ops.every((row) => isFunction(asWrittenList(ce, row), 'List'))
+  );
+}
+
+/**
+ * The integral of a scalar integrand with a bound whose value is a list of
+ * lists (a matrix): one integral for each row of the bound, so that each
+ * number of the bound gives one integral, at the same position.
+ * `∫₀^{[[1,2],[3,4]]} t dt` is `[[1/2, 2], [9/2, 8]]`. Without this, the
+ * exact route put the whole matrix in the antiderivative `t²/2`, where the
+ * power of a square matrix is the matrix power.
+ *
+ * Each bound is evaluated once. The rows are paired with the elements of
+ * the other list bounds, as list bounds are paired, and their numbers must
+ * agree, or the value is the `incompatible-dimensions` error. Each row then
+ * goes through the route of a list bound, or through this function again
+ * when it is a list of lists too.
+ *
+ * Return `undefined` when no bound is typed as a list of lists or is a
+ * symbol whose value is one. When no bound value is a list of lists, the
+ * integral is evaluated with the values of its bounds, or, when no bound
+ * changed (a symbol declared `matrix` with no value), stays unevaluated
+ * (`null`).
+ */
+function integrateNestedListBound(
+  ce: ComputeEngine,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): Expression | null | undefined {
+  // A bound typed as a list of lists, or a symbol whose value is one (a
+  // symbol declared `any` holding a matrix is typed `any`). The empty list
+  // is typed `list<never>`, a subtype of every list type: it stays a list
+  // bound.
+  const isNested = (b: Expression) =>
+    sym(b) !== 'Nothing' &&
+    ((isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
+      !isSubtype(b.type.type, EMPTY_LIST_TYPE)) ||
+      (isSymbol(b) && b.value !== undefined && isListOfLists(ce, b.value)));
+  if (
+    !limits.some(
+      (l) => isFunction(l, 'Limits') && (isNested(l.op2) || isNested(l.op3))
+    )
+  )
+    return undefined;
+
+  // A bound of a limit can read the variables of the limits before it (the
+  // first limit is the outermost integral): a same-named global assignment
+  // (`x := 5`) must not substitute into `Limits(y, 0, x)` after
+  // `Limits(x, …)`. Each bound is evaluated with the values of those
+  // variables hidden, and only those: a bound of the first limit reads the
+  // enclosing scope, where `x` can hold a matrix (`Limits(x, 0, x)`). A
+  // limit that names no variable binds the variable that
+  // `implicitIntegrationVariable()` gives it, as in the scalar route.
+  const outer: string[] = [];
+  const bounds: (Expression[] | undefined)[] = [];
+  for (const [i, l] of limits.entries()) {
+    if (!isFunction(l, 'Limits')) {
+      bounds.push(undefined);
+    } else {
+      const hidden = [...outer];
+      bounds.push(
+        withValueShield(ce, hidden, () =>
+          [l.op2, l.op3].map((b) =>
+            sym(b) === 'Nothing'
+              ? b
+              : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
+          )
+        )
+      );
+    }
+    const v = limitVariable(integrand, limits, i);
+    if (v) outer.push(v);
+  }
+
+  // The integrals below are evaluated with the values of every integration
+  // variable hidden, and of each parameter of a function-literal integrand,
+  // as in `integrateListIntegrand()`: their bounds are values now, and a
+  // bound that reads an outer variable keeps it.
+  if (isFunction(integrand, 'Function'))
+    for (const p of integrand.ops.slice(1))
+      outer.push(...functionLiteralParameterNames(p));
+  return withValueShield(ce, outer, () =>
+    integrateRows(ce, integrand, limits, bounds, numericApproximation)
+  );
+}
+
+/** The integrals of `integrateNestedListBound()` with the values `bounds`
+ * of the bounds of `limits`: one for each row of a bound that is a list of
+ * lists. */
+function integrateRows(
+  ce: ComputeEngine,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  bounds: ReadonlyArray<Expression[] | undefined>,
+  numericApproximation: boolean
+): Expression | null {
+  const values = bounds.flatMap((b) => b ?? []);
+  if (!values.some((b) => isListOfLists(ce, b))) {
+    // No bound value is a list of lists (a symbol declared `matrix` with
+    // no value): the integral goes on with the values of its bounds, so
+    // that each bound is evaluated once. When no bound changed, it stays
+    // unevaluated.
+    const original = limits.flatMap((l) =>
+      isFunction(l, 'Limits') ? [l.op2, l.op3] : []
+    );
+    if (values.every((b, i) => b.isSame(original[i]))) return null;
+    const evaluated = limits.map((l, k) => {
+      const b = bounds[k];
+      return isFunction(l, 'Limits') && b !== undefined
+        ? ce.function('Limits', [l.op1, ...b])
+        : l;
+    });
+    const integral = ce.function('Integrate', [integrand, ...evaluated]);
+    return numericApproximation ? integral.N() : integral.evaluate();
+  }
+
+  let count: number | undefined;
+  for (const b of values) {
+    if (!isFunction(b, 'List')) continue;
+    if (count !== undefined && count !== b.nops)
+      return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
+    count = b.nops;
+  }
+
+  const results: Expression[] = [];
+  for (let i = 0; i < count!; i++) {
+    const rowLimits = limits.map((l, k) => {
+      const b = bounds[k];
+      if (!isFunction(l, 'Limits') || b === undefined) return l;
+      const [lo, hi] = b.map((x) =>
+        isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
+      );
+      return ce.function('Limits', [l.op1, lo, hi]);
+    });
+    const integral = ce.function('Integrate', [integrand, ...rowLimits]);
+    results.push(numericApproximation ? integral.N() : integral.evaluate());
+  }
+  return ce.function('List', results);
 }
 
 /**
@@ -4627,28 +5225,6 @@ function buildThreadedElement(
 }
 
 /**
- * The node `e` over the operands `ops`, bound to the definition of the
- * operator of `e` (`withCallableBinding()`), with the scope of `e`, in the
- * form of `e`. A rebuild through `ce.function()` alone would look the
- * operator up in the current scope, which can declare another function with
- * that name.
- */
-function rebuildWithBinding(
-  ce: ComputeEngine,
-  e: Expression,
-  ops: ReadonlyArray<Expression>
-): Expression {
-  const form = e.isCanonical
-    ? 'canonical'
-    : e.isStructural
-      ? 'structural'
-      : 'raw';
-  return withCallableBinding(e, () =>
-    ce.function(e.operator, ops, { form, scope: e.localScope })
-  );
-}
-
-/**
  * An evaluated integrand that is a restriction of a list by a condition on
  * the integration variable, `If(c, [e1, e2])`, is the list
  * `[If(c, e1), If(c, e2)]`: at each point the two forms have the same
@@ -4810,7 +5386,9 @@ function integrateTupleIntegrand(
       continue;
     }
     const values = [l.op2, l.op3].map((b) =>
-      sym(b) === 'Nothing' ? b : numericApproximation ? b.N() : b.evaluate()
+      sym(b) === 'Nothing'
+        ? b
+        : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
     );
     for (const b of values) {
       if (!isFunction(b, 'List')) continue;
@@ -4828,16 +5406,32 @@ function integrateTupleIntegrand(
     limits.map((l, k) => {
       const b = bounds[k];
       if (!isFunction(l, 'Limits') || b === undefined) return l;
-      const [lo, hi] = b.map((x) => (isFunction(x, 'List') ? x.ops[i] : x));
+      const [lo, hi] = b.map((x) =>
+        isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
+      );
       return ce.function('Limits', [l.op1, lo, hi]);
     });
 
   if (count === undefined)
     return ce.function('Tuple', value.ops.map(integrate(limitsAt(0))));
 
+  // A bound that is a list of lists (a matrix): its element `i` is a list
+  // too, and the integral of the whole tuple up to it is a list of tuples,
+  // one for each number of the bound.
   const results: Expression[] = [];
-  for (let i = 0; i < count; i++)
-    results.push(ce.function('Tuple', value.ops.map(integrate(limitsAt(i)))));
+  for (let i = 0; i < count; i++) {
+    const at = limitsAt(i);
+    const nested = at.some(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        (isFunction(l.op2, 'List') || isFunction(l.op3, 'List'))
+    );
+    results.push(
+      nested
+        ? integrate(at)(value)
+        : ce.function('Tuple', value.ops.map(integrate(at)))
+    );
+  }
   return ce.function('List', results);
 }
 
@@ -6440,7 +7034,7 @@ function foldDerivativeResult(f: Expression): Expression {
         )
       );
   }
-  return hasSymbolicTranscendental(f) ? f : f.evaluate();
+  return hasSymbolicTranscendental(f) || !f.isPure ? f : f.evaluate();
 }
 
 /**
@@ -6953,27 +7547,6 @@ export function derivativeValueShape(
 }
 
 /**
- * The list of variables that the held operand `op` holds, when `op` is a
- * parameter of a running call or a variable with a value (a `let` of Epsil)
- * and that value is a list of symbols: with `vs = [u, v]`,
- * `JacobianMatrix(f, vs)` differentiates with respect to `u` and `v`.
- * `undefined` otherwise, so a symbol with no value, or one that holds a
- * single symbol, stays the variable itself: a list is never a variable.
- */
-function heldVariableList(
-  ce: ComputeEngine,
-  op: Expression
-): Expression | undefined {
-  if (!isSymbol(op)) return undefined;
-  let value = inlineCallParameters(ce, op);
-  if (isSymbol(value) && value.valueDefinition?.holdUntil === 'evaluate')
-    value = value.value ?? value;
-  return isFunction(value, 'List') && value.ops.every((x) => isSymbol(x))
-    ? value
-    : undefined;
-}
-
-/**
  * Whether `o` is the order pair of a higher-order `D`: Mathematica's
  * `{x, n}` (a `Set`), or the same pair written as a list, `[x, n]`, which is
  * a variable and a number and so cannot be a list of variables.
@@ -7157,16 +7730,20 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
  * `canonicalFunctionLiteral()`. When the body has no candidate, the result
  * is that of `canonicalFunctionLiteral()`. A `Function` literal and a body
  * with anonymous slots (`_`) keep that result too, because they name their
- * own parameters. A bare symbol keeps it: it names a function
- * (`Limit(Sin, 0)`), or it holds a formula, which the evaluate handler reads
- * (`loneFormulaLiteral()`), so that a value assigned after boxing is read
- * too. A parenthesized sequence of several expressions
+ * own parameters. A bare function name keeps its callable meaning.
+ * For Limit a lone scalar can be the variable itself. Numerical callbacks
+ * may read a stored formula at evaluation (`numericalCallback()`).
+ * A parenthesized sequence of several expressions
  * (`(a; b)`, which becomes a `Block`) also keeps it.
  */
 function canonicalImplicitLimitFunction(
   ce: ComputeEngine,
-  f: Expression | undefined
+  f: Expression | undefined,
+  asWritten = false
 ): Expression | undefined {
+  const candidatesOf = asWritten
+    ? implicitVariableCandidatesAsWritten
+    : implicitVariableCandidates;
   // A parenthesized operand is the expression it holds. A sequence of one
   // expression is that expression.
   while (isFunction(f, 'Delimiter')) {
@@ -7181,6 +7758,14 @@ function canonicalImplicitLimitFunction(
   // The variable of the limit is a bound variable, also when the operand is
   // the literal `Function(body, x)` that the parser makes from
   // `\lim_{x \to a}`: `x(1+a)` in the body is a product.
+  if (asWritten && isSymbol(f) && !limitOperandNamesFunction(ce, f)) {
+    const [name] = candidatesOf(f.canonical);
+    if (name)
+      return (
+        canonicalFunctionLiteralArguments(ce, [f, f], { liftedBody: true }) ??
+        undefined
+      );
+  }
   const fn = canonicalFunctionLiteral(f, { liftedBody: true });
   if (
     f === undefined ||
@@ -7199,7 +7784,7 @@ function canonicalImplicitLimitFunction(
   // keeps that result.
   if (!isFunction(fn, 'Function')) {
     if (fn === undefined || !fn.canonical.type.isUnknown) return fn;
-    const candidates = implicitVariableCandidates(fn);
+    const candidates = candidatesOf(fn);
     return (
       canonicalFunctionLiteralArguments(
         ce,
@@ -7215,7 +7800,7 @@ function canonicalImplicitLimitFunction(
 
   // The candidates: the unknowns of the body, and the user symbols that the
   // body reads and that have a value (`implicitVariableCandidates`).
-  const candidates = implicitVariableCandidates(fn.op1);
+  const candidates = candidatesOf(fn.op1);
   if (candidates.length === 0)
     return (
       canonicalFunctionLiteralArguments(ce, [f], { liftedBody: true }) ?? fn
@@ -7236,24 +7821,102 @@ function canonicalImplicitLimitFunction(
 }
 
 /**
- * The function literal of the formula that the lone symbol `f` holds, when
- * `f` is the first operand of the implicit form of `Limit`, `NLimit`, `ND`
- * or `NIntegrate` (`loneSymbolFormula()`): with `G := sin(x)`, `Limit(G, 0)`
- * is the limit of `x ↦ sin(x)`. The variable is chosen from the symbols of
- * the value, as for a formula written in place
- * (`canonicalImplicitLimitFunction()`). `undefined` when `f` is not a symbol
- * that holds a formula.
- *
- * The value is read at evaluation, not at boxing, so the order of boxing and
- * assignment does not change the result.
+ * The canonical first operand of `NIntegrate`, `NLimit` and `ND`. An
+ * operand that holds a request (`Evaluate(F)`, `ReleaseHold(h)`) and is not
+ * a function literal has no variable yet: the request gives the formula at
+ * evaluation (`preparedNumericalOperand()`), and the variable is chosen from
+ * that formula. A symbol in a request stands for its value: `F` in
+ * `Evaluate(F)` is not the variable, and with `F := exp(-t)` the integrand
+ * of `NIntegrate(Evaluate(F), 0, 1)` is `exp(-t)`, in `t`. Any other operand
+ * is read as the implicit form of `Limit`
+ * (`canonicalImplicitLimitFunction()`).
+ */
+function canonicalNumericalOperand(
+  ce: ComputeEngine,
+  f: Expression | undefined
+): Expression | undefined {
+  if (f !== undefined && !isFunction(f, 'Function') && hasQuotationRequests(f))
+    return f.canonical;
+  return canonicalImplicitLimitFunction(ce, f);
+}
+
+/**
+ * Whether the operand described by `d` holds a request (`Evaluate(V)`,
+ * `ReleaseHold(h)`) outside a function literal: the type handler of `ND`
+ * reads it, because such an operand gives its formula only at evaluation
+ * (`canonicalNumericalOperand()`).
+ */
+function descriptorHoldsRequest(d: OperandDescriptor): boolean {
+  const structure = d.structureOf?.();
+  if (structure?.kind === 'list-literal' || structure?.kind === 'tuple')
+    return structure.elements.some(descriptorHoldsRequest);
+  if (structure?.kind !== 'application') return false;
+  if (structure.head === 'Evaluate' || structure.head === 'ReleaseHold')
+    return true;
+  return structure.children.some(descriptorHoldsRequest);
+}
+
+/**
+ * The first operand `input` of `NIntegrate`, `NLimit` or `ND` with its
+ * requests resolved (`canonicalNumericalOperand()`): each request is
+ * replaced by its value, and the variable is chosen from the result as for
+ * a formula written in place. A value that is a symbol, is not a constant
+ * (`Pi`) and does not name a function is its own variable (`P := t` gives
+ * `t ↦ t`), as for a stored formula (`loneFormulaLiteral()`). An operand
+ * with no request is returned as is. The error of a request is the result.
+ */
+function preparedNumericalOperand(
+  ce: ComputeEngine,
+  input: Expression,
+  options: EvaluateHandlerOptions
+): Expression {
+  if (isFunction(input, 'Function') || !hasQuotationRequests(input))
+    return input;
+  const prepared = prepareQuotation(input, options);
+  if ('error' in prepared) return prepared.error;
+  const value = prepared.value.canonical;
+  if (
+    isSymbol(value) &&
+    !value.isConstant &&
+    !limitOperandNamesFunction(ce, value)
+  )
+    return loneFormulaLiteral(ce, value) ?? value;
+  return canonicalImplicitLimitFunction(ce, value) ?? value;
+}
+
+/**
+ * The evaluation `evaluate` of `NIntegrate`, `NLimit` or `ND`, on the
+ * operands with the requests of the first one resolved
+ * (`preparedNumericalOperand()`). When `evaluate` gives no value (a bound
+ * or a point that is not a number), the call stays unevaluated on the
+ * resolved operand, so that a later evaluation does not run the requests
+ * again.
+ */
+function numericalEvaluation(
+  operator: 'ND' | 'NIntegrate' | 'NLimit',
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
+): NonNullable<EvaluateHandlerOptions['inherited']> {
+  return (ops, options) => {
+    const [operand, ...rest] = ops;
+    if (operand === undefined) return evaluate(ops, options);
+    const { engine } = options;
+    const input = preparedNumericalOperand(engine, operand, options);
+    if (input === operand) return evaluate(ops, options);
+    if (isFunction(input, 'Error')) return input;
+    return (
+      evaluate([input, ...rest], options) ??
+      engine._fn(operator, [input, ...rest])
+    );
+  };
+}
+
+/**
+ * Infer the parameter of a stored formula as for a formula written in place.
  */
 function loneFormulaLiteral(
   ce: ComputeEngine,
-  f: Expression
+  value: Expression
 ): Expression | undefined {
-  if (!isSymbol(f)) return undefined;
-  const value = loneSymbolFormula(ce, f.symbol);
-  if (value === undefined) return undefined;
   // A formula that is a symbol (`G := x`) is its own variable:
   // `canonicalImplicitLimitFunction()` keeps a bare symbol as the name of a
   // function, so the literal `x ↦ x` is made here.
@@ -7308,7 +7971,7 @@ function implicitLiteralParameters(
     (l) => isFunction(l, 'Limits') && sym(l.op1) === 'Nothing'
   ).length;
   if (count === 0) return undefined;
-  const chosen = implicitVariableCandidates(fn.op1).slice(0, count);
+  const chosen = implicitVariableCandidatesAsWritten(fn.op1).slice(0, count);
   if (
     chosen.length === params.length &&
     chosen.every((v, i) => v === params[i])
@@ -7719,6 +8382,12 @@ volumes
         // `D(f, {x, n})` also uses, the node stays inert.
         if (orders.reduce((sum, n) => sum + n, 0) > MAX_DERIVATIVE_ORDER)
           return undefined;
+        // The rules would read a name that the function computes as a
+        // constant (`holdsComputedName()`). The node stays, on the values of
+        // its operands, so that no order is evaluated again. An order of 0
+        // differentiates nothing: the function is its own value.
+        if (orders.some((n) => n > 0) && holdsComputedName(op))
+          return ce._fn('Derivative', [op, ...orderValues]);
 
         // The number of orders must agree with the number of parameters of
         // the function: the parameters of the function literal that `op` is,
@@ -8118,7 +8787,7 @@ volumes
 
     D: {
       description:
-        'Symbolic partial derivative with respect to one or more variables.',
+        'Differentiate the written formula with respect to one or more variables. Use Evaluate to insert a value or ReleaseHold to splice a formula.',
       keywords: [
         'differentiate',
         'differentiation',
@@ -8136,11 +8805,30 @@ volumes
       signature: '(expression, variables:symbol*) -> expression',
       type: ([body], { engine }) => {
         if (!body) return undefined;
+        // The canonical form makes a symbol body a function literal of the
+        // variables (`D(q, u)` is `D(Function(Block(q), u), u)`). The type of
+        // the derivative of such a symbol follows the zero that its
+        // evaluation builds (`constantSymbolDerivativeType()`): a point for a
+        // point, `number` for a list of numbers, whose zero is the scalar `0`.
+        // Any other function literal is differentiated through its body, and
+        // the derivative has the shape of its result. Without this, the
+        // fallback below gave a point `q` the type `number`, while its value
+        // is `(0, 0, 0)` (CE-3848).
+        const literal = body.structureOf?.();
+        let bodyType = body.type;
+        if (literal?.kind === 'function-literal') {
+          const result = functionResult(body.type) ?? body.type;
+          bodyType = isSymbolBody(literal.body)
+            ? constantSymbolDerivativeType(result)
+            : result;
+        }
         // The derivative of a numeric expression is numeric — preserve the
         // numeric tier (e.g. `number` for `D(Sin(x),x)`), without the range
         // of the body: `Abs(x)` is `real<0..>`, and its derivative is `-1`
-        // for a negative `x`.
-        const t = stripNumericRanges(body.type);
+        // for a negative `x`. The ranges inside an alias are removed too: a
+        // point of an alias type `tuple<real<1..>, real<1..>>` has the
+        // derivative `(0, 0)`.
+        const t = stripNumericRangesThroughAliases(bodyType);
         if (isSubtype(t, 'number'))
           return BoxedType.forResult(t, engine._typeResolver);
         // A numeric TUPLE or COLLECTION body differentiates component-wise and
@@ -8222,7 +8910,10 @@ volumes
             }
             expanded.push(o);
           }
-          if (expanded.length === 1) return ops[0].canonical;
+          // If every order is zero, retain one pair until evaluation.
+          // Returning the body here would run it as ordinary code.
+          if (expanded.length === 1)
+            return ce._fn('D', [ops[0].canonical, ops[1]], { scope });
           ops = expanded;
         }
 
@@ -8293,7 +8984,15 @@ volumes
           (operand.canonical.operatorDefinition !== undefined ||
             isFunctionSymbolName(ce, operand.symbol));
         if (ops.length === 1 && !isFunctionSymbol) {
-          const v = defaultImplicitVariable(ops[0].canonical);
+          const candidates = implicitVariableCandidatesAsWritten(
+            ops[0].canonical
+          );
+          const v =
+            candidates.length === 1
+              ? candidates[0]
+              : candidates.includes('x')
+                ? 'x'
+                : undefined;
           if (v !== undefined) ops = [ops[0], ce.symbol(v)];
         }
 
@@ -8337,198 +9036,162 @@ volumes
 
         return ce._fn('D', [f, ...ops!.slice(1)], { scope });
       },
-      evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
-        // Guard against a malformed `D` with no operand (see the canonical
-        // handler above): there is nothing to differentiate, so leave it
-        // unevaluated rather than crashing on `ops[0].canonical`.
-        if (!ops[0]) return undefined;
+      ...calculusEvaluation(
+        (ops, { engine: ce, expression, numericApproximation }) => {
+          // Guard against a malformed `D` with no operand (see the canonical
+          // handler above): there is nothing to differentiate, so leave it
+          // unevaluated rather than crashing on `ops[0].canonical`.
+          if (!ops[0]) return undefined;
+          if (
+            ops.length === 2 &&
+            isOrderSpec(ops[1]) &&
+            ops[1].nops === 2 &&
+            isSymbol(ops[1].op1) &&
+            ops[1].op2.canonical.isSame(0)
+          )
+            return ops[0];
 
-        // A call whose head was declared as a data symbol after the call was
-        // boxed: the derivative is the `expected-function` error that the
-        // same expression boxed after the declaration gives, not
-        // `Apply(Derivative(g, 1), x)` (`dataSymbolCallError()`).
-        const refused = dataSymbolCallError(ce, expression);
-        if (refused !== undefined) return refused;
+          // A call whose head was declared as a data symbol after the call was
+          // boxed: the derivative is the `expected-function` error that the
+          // same expression boxed after the declaration gives, not
+          // `Apply(Derivative(g, 1), x)` (`dataSymbolCallError()`).
+          const refused = dataSymbolCallError(ce, expression);
+          if (refused !== undefined) return refused;
 
-        // A function that holds a residue class is not differentiated: a
-        // class is not a real number, and the rules of differentiation do
-        // not apply to it. The derivative stays unevaluated.
-        // The checks read the parsed expression of a `Parse` operand. The
-        // operand is parsed again inside the value shield below, so that its
-        // symbols are bound where a differentiation variable has no value.
-        const operand = reduceParseHeads(ops[0].canonical);
-        if (holdsKindValue(operand)) return undefined;
+          // A function that holds a residue class is not differentiated: a
+          // class is not a real number, and the rules of differentiation do
+          // not apply to it. The derivative stays unevaluated.
+          const operand = reduceParseHeads(ops[0].canonical);
+          if (holdsKindValue(operand)) return undefined;
 
-        // A call of a host function declared with an effect stays as it is,
-        // and so does the derivative (`callsImpureHostOperator()`). The
-        // values of the differentiation variables are not read.
-        const variableNames = new Set(ops.slice(1).flatMap((p) => p.symbols));
-        if (callsImpureHostOperator(operand, variableNames)) return undefined;
+          // A formula is syntax. Never sample a random coefficient or run an
+          // effectful call while deriving or folding a symbolic answer.
+          const body = isFunction(operand, 'Function') ? operand.op1 : operand;
+          const names = formulaSymbols(body);
+          if (callsImpureHostOperator(operand, new Set(names)))
+            return undefined;
 
-        // The differentiation variable(s) are bound by `D`: a same-named global
-        // assignment (`x := 5`) must not substitute into the result. Shield
-        // them across the whole evaluation — the final `.evaluate()` of the
-        // symbolic derivative would otherwise resolve the variable's value
-        // (`D(x², x)` → `2x`, then `10`). Other free symbols still resolve
-        // normally: with `a := 3`, `D(a·x², x)` → `6x`.
-        const diffVars: string[] = [];
-        for (const p of ops.slice(1)) {
-          const n = sym(p);
-          if (n) diffVars.push(n);
-        }
+          const diffVars: string[] = [];
+          for (const p of ops.slice(1)) {
+            const n = sym(p);
+            if (n) diffVars.push(n);
+          }
 
-        // A derivative is not worked out again while nothing it depends on
-        // changed (see `withDerivativeMemo`): a derivative with no closed
-        // form is its own node, and a closed form is the recorded one,
-        // re-bound below as a new result is.
-        const recorded = recordedDerivative(
-          expression,
-          numericApproximation === true
-        );
-        // A handler called with no `expression` has no record: `recorded`
-        // is then `undefined`, and so is `expression`.
-        if (recorded !== undefined && recorded === expression) return recorded;
+          // A derivative is not worked out again while nothing it depends on
+          // changed (see `withDerivativeMemo`): a derivative with no closed
+          // form is its own node, and a closed form is the recorded one,
+          // re-bound below as a new result is.
+          const recorded = recordedDerivative(
+            expression,
+            numericApproximation === true
+          );
+          // A handler called with no `expression` has no record: `recorded`
+          // is then `undefined`, and so is `expression`.
+          if (recorded !== undefined && recorded === expression)
+            return recorded;
 
-        const result =
-          recorded ??
-          withDerivativeMemo(expression, numericApproximation === true, () => {
-            // A parameter of the running call whose value does not vary
-            // with a differentiation variable but holds a symbol with its
-            // name is shielded too: its value is put in by the call, after
-            // the derivative (`independentParameterNames`).
-            const independent = independentParameterNames(
-              ce,
-              isFunction(operand, 'Function') ? operand.op1 : operand,
-              diffVars
-            );
-            // The derivative of the operand `f0`; `undefined`, or a `D`
-            // node, when it has none.
-            const derive = (f0: Expression): Expression | undefined => {
-              let f: Expression | undefined = f0;
+          const calculate = () =>
+            withDerivativeMemo(
+              expression,
+              numericApproximation === true,
+              () => {
+                // The derivative of the operand `f0`; `undefined`, or a `D`
+                // node, when it has none.
+                const derive = (f0: Expression): Expression | undefined => {
+                  let f: Expression | undefined = f0;
 
-              // Unwrap Function literals to get the body for differentiation.
-              // For non-Function expressions (e.g., ['f', 'x']), do NOT call
-              // .evaluate() before differentiating — that would prematurely
-              // substitute variable values (e.g., x=5) and lose structural info.
-              if (isFunction(f, 'Function')) {
-                f = f.op1;
-              }
-
-              if (
-                isFunction(f, 'D') &&
-                f.nops === 1 &&
-                ops.length === 2 &&
-                isSymbol(ops[1]) &&
-                isLibraryOperator(f) &&
-                canInheritVariable(ce, f.op1, ops[1].symbol)
-              ) {
-                const scope = f.localScope;
-                const args = [f.op1, ops[1]];
-                f =
-                  scope !== undefined &&
-                  scope.parent === expression?.localScope &&
-                  !scope.bindings.has(ops[1].symbol) &&
-                  canReuseDerivativeBinding(f.op1, ops[1], scope.parent)
-                    ? ce._fn('D', args, { scope })
-                    : ce.function('D', args, { scope });
-              }
-
-              // A parameter of the running function call that holds an
-              // expression of a differentiation variable is not constant in
-              // that variable: in `g(f) = D(f, x)`, the call `g(x^2)` gives
-              // `f` the value `x^2`, which `differentiate()` would not see
-              // through the bare symbol and would take as 0 (CE-157).
-              // A call of a parameter that holds a function is a call of
-              // its value (`callOfFunctionParameter`). A symbol that holds a
-              // formula in a differentiation variable is read the same way:
-              // with `G := sin(x)`, `D(G, x)` is `cos(x)`
-              // (`withFormulaValues`).
-              const replaced = new Set<string>();
-              f = withFormulaValues(
-                ce,
-                f,
-                diffVars,
-                undefined,
-                (app, appOps, shadowed) =>
-                  callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
-                (app) => functionParameterValue(ce, app)
-              );
-
-              // The derivative rules follow ordinary calls. A stored
-              // formula, protocol member or point variable in a called
-              // body needs the same expansion and capture test as a limit.
-              const expanded = expandFormulaCalls(f, diffVars, true);
-              if (expanded === null) return undefined;
-              f = expanded ?? f;
-
-              // A density or a distribution function of a continuous
-              // distribution is differentiated in its closed form:
-              // `D(CDF(NormalDistribution(0, 1), x), x)` is the density.
-              f = continuousDistributionClosedForms(f, diffVars);
-
-              return withOperandBindings(ce, f, replaced, () => {
-                const params = ops.slice(1);
-                if (params.length === 0) f = undefined;
-                for (const param of params) {
-                  const paramSym = sym(param);
-                  if (!paramSym) {
-                    f = undefined;
-                    break;
+                  // Unwrap Function literals to get the body for differentiation.
+                  // For non-Function expressions (e.g., ['f', 'x']), do NOT call
+                  // .evaluate() before differentiating — that would prematurely
+                  // substitute variable values (e.g., x=5) and lose structural info.
+                  if (isFunction(f, 'Function')) {
+                    f = f.op1;
                   }
-                  f = differentiate(f!, paramSym, 0, undefined, true);
-                  if (f === undefined) break;
-                }
-                f = f?.canonical;
-                // Avoid recursive evaluation
-                if (f?.operator === 'D') return f;
-                // Avoid evaluating symbolic derivative applications like Digamma'(x)
-                // which would incorrectly evaluate to 0
-                if (
-                  f?.operator === 'Apply' &&
-                  isFunction(f) &&
-                  f.op1?.operator === 'Derivative'
-                )
-                  return f;
-                // Fold the raw rule output: a plain `evaluate()`, except that a
-                // result carrying symbolic transcendentals (like `ln(2)`) is
-                // returned as it stands to preserve the symbolic form, and a
-                // piecewise result is folded arm by arm.
-                return f === undefined ? undefined : foldDerivativeResult(f);
-              });
-            };
-            return withValueShield(ce, [...diffVars, ...independent], () => {
-              // `D(Parse("y^2"), y)` differentiates the parsed expression.
-              const parsed = reduceParseHeads(ops[0].canonical);
-              // The rules have no derivative of a read of a dictionary entry
-              // whose value depends on a variable (`D(d.value, x)`,
-              // `D(sin(d.value), x)`): it is the derivative of the entry
-              // (`reduceKeyedRead()`). A read by position keeps the rules of
-              // the derivative.
-              const entry = reduceKeyedRead(parsed);
-              return (
-                (entry === parsed ? undefined : derive(entry)) ?? derive(parsed)
-              );
-            });
-          });
-        // The memo recorded the decline: the node is its value.
-        if (result === expression) return result;
 
-        // A derivative is an OPEN expression in the differentiation variable,
-        // which this node now binds in its own scope (the `bound` role of
-        // operands 1..n).
-        // Without this, `d/dx sin(x)` leaves the frame still referencing the
-        // dying binding and compares unequal to a separately parsed `-sin(x)` —
-        // the repair `Series` (stage 1) and `Integrate` (stage 5) both needed.
-        return result === undefined
-          ? undefined
-          : rebindEscapingBinderResult(
-              ce,
-              result,
-              diffVars,
-              numericApproximation,
-              expression
+                  // A function in call position still denotes its callable.
+                  // A free symbol in the formula denotes the written variable.
+                  const replaced = new Set<string>();
+                  f = withParameterCalls(ce, f, replaced);
+                  // The derivative rules follow ordinary calls. A stored
+                  // formula, protocol member or point variable in a called
+                  // body needs the same expansion and capture test as a limit.
+                  const expanded = expandFormulaCalls(f, diffVars, true);
+                  if (expanded === null) return undefined;
+                  f = expanded ?? f;
+
+                  // A density or a distribution function of a continuous
+                  // distribution is differentiated in its closed form:
+                  // `D(CDF(NormalDistribution(0, 1), x), x)` is the density.
+                  f = continuousDistributionClosedForms(f, diffVars);
+
+                  const params = ops.slice(1).map((param) => sym(param));
+                  if (params.length === 0 || params.some((p) => !p))
+                    return undefined;
+                  // A variable is a number, also when its uses gave it a
+                  // `broadcastable<…>` type (`withScalarVariables()`).
+                  const differentiateOver = (
+                    body: Expression,
+                    variables: readonly string[]
+                  ): Expression | undefined => {
+                    let f: Expression | undefined = body;
+                    for (const variable of variables) {
+                      f = differentiate(f, variable, 0, undefined, true);
+                      if (f === undefined) break;
+                    }
+                    f = f?.canonical;
+                    // Avoid recursive evaluation
+                    if (f?.operator === 'D') return f;
+                    // Avoid evaluating symbolic derivative applications like Digamma'(x)
+                    // which would incorrectly evaluate to 0
+                    if (
+                      f?.operator === 'Apply' &&
+                      isFunction(f) &&
+                      f.op1?.operator === 'Derivative'
+                    )
+                      return f;
+                    // Fold the raw rule output: a plain `evaluate()`, except that a
+                    // result carrying symbolic transcendentals (like `ln(2)`) is
+                    // returned as it stands to preserve the symbolic form, and a
+                    // piecewise result is folded arm by arm.
+                    return f === undefined
+                      ? undefined
+                      : foldDerivativeResult(f);
+                  };
+                  return withOperandBindings(ce, f, replaced, () =>
+                    withScalarVariables(
+                      f,
+                      params as string[],
+                      differentiateOver
+                    )
+                  );
+                };
+                return derive(operand);
+              }
             );
-      },
+          // The memo's purity check must see the same values as the formula.
+          const result =
+            recorded ??
+            withValueShield(ce, [...diffVars, ...names], calculate, 'formula');
+          // The memo recorded the decline: the node is its value.
+          if (result === expression) return result;
+
+          // A derivative is an OPEN expression in the differentiation variable,
+          // which this node now binds in its own scope (the `bound` role of
+          // operands 1..n).
+          // Without this, `d/dx sin(x)` leaves the frame still referencing the
+          // dying binding and compares unequal to a separately parsed `-sin(x)` —
+          // the repair `Series` (stage 1) and `Integrate` (stage 5) both needed.
+          return result === undefined
+            ? undefined
+            : rebindEscapingBinderResult(
+                ce,
+                result,
+                diffVars,
+                numericApproximation,
+                expression
+              );
+        }
+      ),
     },
 
     // Evaluate a numerical approximation of a derivative at point x
@@ -8560,6 +9223,14 @@ volumes
       // a list for a list-valued one. `number` when the literal's result
       // type says nothing, the overwhelmingly common case.
       type: ([fn], { engine }) => {
+        // A request (`Evaluate(V)`) gives its formula at evaluation
+        // (`canonicalNumericalOperand()`): its value can be a scalar, a point
+        // or a list.
+        if (fn !== undefined && descriptorHoldsRequest(fn))
+          return BoxedType.forResult(
+            engine.type('number | tuple | list<number>'),
+            engine._typeResolver
+          );
         const informative = (t: Type | undefined): Type | undefined =>
           t === undefined || t === 'any' || t === 'unknown' ? undefined : t;
         // The declared signature first; then, as the `Derivative` type
@@ -8583,12 +9254,12 @@ volumes
         if (returnError) return returnError;
         // The variable is not written: it is chosen as for the implicit form
         // of `Limit`, from the symbols of the body with or without a value.
-        const fn = canonicalImplicitLimitFunction(engine, ops[0]);
+        const fn = canonicalNumericalOperand(engine, ops[0]);
         if (!fn) return null;
         const x = checkOperandType(engine, ops[1]?.canonical, 'number');
         return engine._fn('ND', [fn, x]);
       },
-      evaluate: ([body, x], { engine }) => {
+      evaluate: numericalEvaluation('ND', ([input, x], { engine }) => {
         // The same stencil as `Apply(Derivative(f), x).N()` and as the
         // compiled `_SYS.nd`, component by component for a point- or
         // list-valued function (`stencilDerivativeAt`).
@@ -8604,27 +9275,8 @@ volumes
         // unevaluated: the stencil would run its effect at every sample. So
         // does an operator that takes no number (`Length`): its compiled
         // call throws for a number argument.
-        // A symbol that holds a formula in the variable is read: with
-        // `G := sin(x)`, `ND(x ↦ G, 1)` is `cos(1)`
-        // (`literalWithFormulaValues`). A lone symbol that holds a formula is
-        // read as its value: with `G := sin(x)`, `ND(G, 1)` is `cos(1)`
-        // (`loneFormulaLiteral`). Only a formula whose type is a number, or a
-        // bare variable (`G := x`), is read: the type of `ND(G, 1)` is
-        // `number`, so a point or a list (`G := (cos(t), sin(t))`) stays
-        // unevaluated.
-        if (isSymbol(body)) {
-          const value = loneSymbolFormula(engine, body.symbol);
-          if (
-            value !== undefined &&
-            !isSymbol(value) &&
-            derivativeValueShape(value.type.type) !== 'scalar'
-          )
-            return undefined;
-        }
-        body = literalWithFormulaValues(
-          engine,
-          loneFormulaLiteral(engine, body) ?? body
-        );
+        const body = numericalCallback(engine, input, 'ND');
+        if (!body) return undefined;
         const lit = resolveDerivativeFunctionLiteral(body);
         if (lit !== undefined)
           return stencilDerivativeAt(engine, lit, xValue, 1);
@@ -8643,7 +9295,7 @@ volumes
             return undefined;
           throw e;
         }
-      },
+      }),
     },
 
     JacobianMatrix: {
@@ -8654,6 +9306,10 @@ volumes
         'gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
         '`variables` is a list of symbols and may be omitted, in which case the',
         'free variables of `fs` are used, in lexicographic order.',
+        'Formulas and variable names are literal. Use `Evaluate(fs)` for a',
+        'stored system or `ReleaseHold(h)` to splice a held formula.',
+        'Use `Evaluate(vs)` for a stored list of columns or `[x, Evaluate(v)]`',
+        'for a computed column.',
       ],
       examples: [
         'JacobianMatrix([x^2 * y, x + z], [x, y, z])',
@@ -8684,23 +9340,10 @@ volumes
       // gradient vector. Reported from the operand's *shape*, which is
       // available before evaluation; the element type is left to the value.
       //
-      // "System or gradient?" is a question about what the operand DENOTES,
-      // not about its syntax: a user function `F` that returns a list is a
-      // system, so `Determinant(JacobianMatrix(F(x, y, z)))` must type-check.
-      // The expressions-shape handler answered it by canonicalizing the
-      // operand and reducing it to a `List`, which a type derivation may not
-      // do — canonicalizing writes engine state. The two channels below
-      // answer the same question without it: a literal list, or a function
-      // literal whose body is one, is a system by STRUCTURE; otherwise the
-      // type of what the operand denotes decides — a list makes it a system,
-      // a scalar number the gradient case. What neither decides is
-      // `matrix | vector`, the union of the two results that the evaluate
-      // handler can give: a function that is not defined yet can still be
-      // defined as a system before the evaluation, so
-      // `Determinant(JacobianMatrix(G, [x, y]))` is valid and the
-      // determinant checks the value when it is evaluated. The type `value`
-      // would make it an error, since `Determinant` refuses a `value`
-      // operand at its `matrix` parameter.
+      // A list literal or a list-returning call supplies rows. A named
+      // function supplies its body. A data name is a scalar formula even
+      // when its stored value is a list. Keep both shapes possible until
+      // an unknown function or an explicit request is resolved.
       type: ([fs], context) => {
         if (!fs) return undefined;
         const structure = fs.structureOf?.();
@@ -8710,6 +9353,16 @@ volumes
             structure.body.kind === 'list-literal')
         )
           return BoxedType.forResult('matrix', context.engine._typeResolver);
+        // Pending requests run in the caller. Looking up their arguments
+        // here could read a global instead of a parameter of the same name.
+        if (
+          structure?.kind === 'application' &&
+          (structure.head === 'Evaluate' || structure.head === 'ReleaseHold')
+        )
+          return BoxedType.forResult(
+            'matrix | vector',
+            context.engine._typeResolver
+          );
         const denoted = heldDenotedType(context, fs);
         if (isSubtype(denoted, JACOBIAN_LIST_SHAPE_TYPE))
           return BoxedType.forResult('matrix', context.engine._typeResolver);
@@ -8727,17 +9380,21 @@ volumes
       // with the name of a global was typed as the global. The variables
       // stay held. A lazy operator whose handler returns `null` is inert, so
       // the handler checks the number of operands and returns the call.
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         if (ops.length === 0)
           return ce._fn('JacobianMatrix', checkArity(ce, ops, 1));
         if (ops.length > 2)
           return ce._fn('JacobianMatrix', checkArity(ce, ops, 2));
         const fs = bindHeldNames(ce, ops[0]);
-        if (fs === undefined) return ce._fn('JacobianMatrix', ops);
-        return ce._fn('JacobianMatrix', [fs, ...ops.slice(1)]);
+        if (fs === undefined)
+          return withWrittenScope(ce._fn('JacobianMatrix', ops), scope);
+        return withWrittenScope(
+          ce._fn('JacobianMatrix', [fs, ...ops.slice(1)]),
+          scope
+        );
       },
 
-      evaluate: (ops, { engine: ce }) => {
+      ...formulaEvaluation((ops, { engine: ce }) => {
         let target = ops[0]?.canonical;
         if (target === undefined || !target.isValid) return undefined;
 
@@ -8762,18 +9419,9 @@ volumes
           }
         }
 
-        // "System or gradient?" must be decided on what the operand *denotes*,
-        // not on its syntax. `JacobianMatrix(F(x,y,z), …)` for a user-defined
-        // `F` returning a list is a system; a purely syntactic `List` check
-        // took the gradient path and produced the TRANSPOSE — invisible to a
-        // determinant test, since det A = det Aᵀ. A `let`-bound list went
-        // inert for the same reason.
-        if (!isFunction(target, 'List')) {
-          // Resolve to a `List` WITHOUT substituting scalar values — the
-          // differentiation variables must survive (see `resolveToList`). A
-          // syntactic `List` check alone typed `JacobianMatrix(F(x,y,z), …)`
-          // for a list-returning `F` as the TRANSPOSE — invisible to a
-          // determinant test, since det A = det Aᵀ.
+        // Inline a call that returns a system before choosing the row
+        // orientation. A literal data name never supplies a stored list.
+        if (isFunction(target) && target.operator !== 'List') {
           const reduced = resolveToList(target);
           if (isFunction(reduced, 'List')) target = reduced;
         }
@@ -8784,21 +9432,30 @@ volumes
         let fs = isFunction(target, 'List') ? [...target.ops] : [target];
         if (fs.length === 0) return undefined;
 
-        // Runtime gate (the static type cannot refute these): every entry must
-        // be a scalar expression, not a nested collection.
-        if (fs.some((f) => !f.isValid || f.isCollection === true))
-          return undefined;
+        // D constructs a fresh quotation for each cell. Decline a row
+        // with escape syntax inserted by a splice so it cannot run again.
+        for (const f of fs) {
+          if (
+            !f.isValid ||
+            (!isSymbol(f) && f.isCollection === true) ||
+            hasQuotationRequests(f) ||
+            callsImpureHostOperator(f, new Set(formulaSymbols(f)))
+          )
+            return undefined;
+        }
 
         // Variables: the explicit list; else a bare function's parameters (in
         // declared order); else the free variables of `fs`, lexicographically.
         let names: string[];
-        const varsOp = ops[1]?.canonical;
+        const varsOp = ops[1];
         if (varsOp !== undefined) {
-          const held = heldVariableList(ce, varsOp) ?? varsOp;
-          const items = isFunction(held, 'List') ? held.ops : [held];
-          const syms = items.map((v) => sym(v));
-          if (syms.some((n) => n === undefined)) return undefined;
-          names = syms as string[];
+          const items = isFunction(varsOp, 'List') ? varsOp.ops : [varsOp];
+          names = [];
+          for (const item of items) {
+            const name = sym(item.canonical);
+            if (name === undefined) return undefined;
+            names.push(name);
+          }
           // Rename a bare function's parameters to the given variables.
           if (paramDefault) {
             if (paramDefault.length !== names.length) return undefined;
@@ -8826,31 +9483,20 @@ volumes
         } else if (paramDefault) {
           names = paramDefault;
         } else {
-          const free = new Set<string>();
-          for (const f of fs) for (const n of f.unknowns) free.add(n);
-          // Lexicographic, so the column order is predictable and stable.
-          names = [...free].sort();
+          names = implicitVariableCandidatesAsWritten(...fs);
         }
         if (names.length === 0) return undefined;
 
-        // A differentiation variable that ALSO carries a global value (`x := 5`
-        // then differentiate w.r.t. `x`) is a bound variable: evaluating
-        // `D(x²y, x)` must differentiate, not substitute `5`. Shield the
-        // differentiation variables' values for the whole computation (the
-        // shared binder helper), leaving the result symbolic in them.
+        // D owns the symbolic value shield for each prepared row.
         const row = (f: Expression): Expression[] =>
           names.map((n) => ce.function('D', [f, ce.symbol(n)]).evaluate());
 
-        return withValueShield(ce, names, () => {
-          // Gradient: a flat vector, directly usable as one. A system: a
-          // matrix, which `Determinant` accepts when it is square.
-          if (!isSystem) return ce.function('List', row(fs[0]));
-          return ce.function(
-            'List',
-            fs.map((f) => ce.function('List', row(f)))
-          );
-        });
-      },
+        if (!isSystem) return ce.function('List', row(fs[0]));
+        return ce.function(
+          'List',
+          fs.map((f) => ce.function('List', row(f)))
+        );
+      }),
     },
 
     CircularIntegrate: {
@@ -9057,7 +9703,11 @@ volumes
     },
 
     Integrate: {
-      description: 'Symbolic integral with optional bounds.',
+      description: [
+        'Integrate the written formula with respect to the named variable.',
+        'Use Evaluate to insert a value or ReleaseHold to splice a formula.',
+        'The optional bounds supply values in their enclosing scopes.',
+      ],
       keywords: [
         'antiderivative',
         'primitive',
@@ -9155,26 +9805,44 @@ volumes
               ...(shape.scalar ? ['number' as Type] : []),
             ]
           : [integralTypeOf(integrandType)];
-        const hasListBound = ops.slice(1).some((op) => {
+        const boundTypes = ops.slice(1).flatMap((op) => {
           const limit = op.structureOf?.();
-          return (
-            limit?.kind === 'application' &&
-            limit.head === 'Limits' &&
-            limit.children
-              .slice(1)
-              .some((bound) => isSubtype(bound.type, LIST_OF_ANY_TYPE))
-          );
+          return limit?.kind === 'application' && limit.head === 'Limits'
+            ? limit.children.slice(1).map((bound) => bound.type)
+            : [];
         });
+        const hasListBound = boundTypes.some((t) =>
+          isSubtype(t, LIST_OF_ANY_TYPE)
+        );
+        // A bound that is a list of lists (a matrix) gives one integral for
+        // each of its numbers (`integrateNestedListBound`): a list of lists
+        // of integrals. A deeper nesting is typed as a list of any.
+        // The empty list, typed `list<never>`, is a subtype of every list
+        // type: it is a list bound.
+        const nonEmpty = boundTypes.filter(
+          (t) => !isSubtype(t, EMPTY_LIST_TYPE)
+        );
+        const nestedBound = nonEmpty.some((t) =>
+          isSubtype(t, LIST_OF_LISTS_TYPE)
+        );
+        const perBound = (elements: Type): Type =>
+          !hasListBound
+            ? elements
+            : !nestedBound
+              ? { kind: 'list', elements }
+              : nonEmpty.some((t) => isSubtype(t, LIST_OF_LISTS_OF_LISTS_TYPE))
+                ? 'list'
+                : { kind: 'list', elements: { kind: 'list', elements } };
         // A tuple integrand with a list bound is one tuple per element of
         // the bound (`integrateTupleIntegrand`). A list integrand pairs its
-        // elements with the elements of the bound and keeps its own type.
+        // elements with the elements of the bound and keeps its own type,
+        // unless the bound is a list of lists: each element of the
+        // integrand is then integrated up to a list.
         const results = listTypes.map((listType): Type => {
           if (typeof listType === 'object' && listType.kind === 'tuple')
-            return hasListBound
-              ? { kind: 'list', elements: listType }
-              : listType;
-          if (listType !== 'number') return listType;
-          return hasListBound ? { kind: 'list', elements: 'number' } : 'number';
+            return perBound(listType);
+          if (listType !== 'number') return nestedBound ? 'list' : listType;
+          return perBound('number');
         });
         return BoxedType.forResult(
           results.length === 1 ? results[0] : widen(...results),
@@ -9236,13 +9904,7 @@ volumes
         )
           integrand = integrand.canonical;
 
-        // A bare-symbol integrand stays bare, and the integration reads it as
-        // a value (a constant integrand), or, when it holds a formula and no
-        // limit names a variable, as that formula (`loneSymbolFormula()`, in
-        // the evaluate handler). A bare `N` or `D` is then a
-        // variable, not the library operator. Any other bare symbol is left
-        // as it is (`devolveValueElements` canonicalizes only a name that
-        // resolves to the library operator).
+        // In a formula a bare N or D can denote the integration variable.
         if (isSymbol(integrand))
           integrand = devolveValueElements(ce, [integrand])[0];
 
@@ -9278,1131 +9940,1587 @@ volumes
         return ce._fn('Integrate', [f, ...limits]);
       },
 
-      evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
-        // An integrand that calls a host function declared with an effect
-        // stays unevaluated, under `evaluate()` and `N()` alike
-        // (`callsImpureHostOperator()`). The values of the integration
-        // variables are not read.
-        const integrationNames = new Set(
-          ops
-            .slice(1)
-            .flatMap((l) => (isFunction(l, 'Limits') ? l.op1 : l).symbols)
-        );
-        if (
-          ops[0] !== undefined &&
-          callsImpureHostOperator(ops[0].canonical, integrationNames)
-        )
-          return undefined;
-
-        // A lone symbol that holds a formula, with no limit that names a
-        // variable, is read as its value (`loneSymbolFormula()`): with
-        // `G := sin(x)`, `\int_0^1 G` is the integral of `sin(x)` over
-        // [0, 1], whose variable is chosen from the symbols of the value as
-        // for a formula written in place. It is not `∫₀¹ G dG`. The value is
-        // read here, not at boxing, so the order of boxing and assignment
-        // does not change the result.
-        if (
-          isSymbol(ops[0]) &&
-          ops
-            .slice(1)
-            .every((l) => isFunction(l, 'Limits') && sym(l.op1) === 'Nothing')
-        ) {
-          const value = loneSymbolFormula(ce, ops[0].symbol);
-          if (value !== undefined) {
-            const integral = ce.function('Integrate', [value, ...ops.slice(1)]);
-            const result = numericApproximation
-              ? integral.N()
-              : integral.evaluate();
-            return isFunction(result, 'Integrate') ? undefined : result;
-          }
-        }
-
-        // A limit with only one bound (`\int^2 f\,dy`, `\int_0 f\,dy`,
-        // `Limits(y, Nothing, 2)`): the integral is neither indefinite nor
-        // definite, and no default is chosen for the missing bound. The
-        // integral stays unevaluated, under `evaluate()` and `N()` alike.
-        // Without this, the symbolic route read the antiderivative at the
-        // missing bound as 1 (`\int^2 y^2\,dy` was 7/3).
-        for (const l of ops.slice(1)) {
-          if (!isFunction(l, 'Limits')) continue;
-          if ((sym(l.op2) === 'Nothing') !== (sym(l.op3) === 'Nothing'))
-            return undefined;
-        }
-
-        // A limit that names no variable takes it from the parameters of the
-        // integrand (`implicitIntegrationVariable`). The integral stays
-        // unevaluated, under `evaluate()` and `N()` alike, when that
-        // variable cannot be read (a destructuring parameter, a bare-symbol
-        // integrand whose value is a function), and for an indefinite limit
-        // with no variable for an integrand with no parameter
-        // (`Integrate(2, Nothing)`): its antiderivative was taken with
-        // respect to the symbol `Nothing`.
-        for (const [i, l] of ops.slice(1).entries()) {
-          if (!isFunction(l, 'Limits') || sym(l.op1) !== 'Nothing') continue;
-          const implicit = implicitIntegrationVariable(ops[0], ops.slice(1), i);
-          if (implicit === null) return undefined;
-          if (
-            implicit === undefined &&
-            sym(l.op2) === 'Nothing' &&
-            sym(l.op3) === 'Nothing'
-          )
-            return undefined;
-        }
-
-        // The integrand lifted out of its function literal
-        // (`liftIntegrand()`), computed once. The lift rebuilds the body in
-        // canonical form, and several tests below read it. Each of them runs
-        // in the scope of this call, where the lift gives the same
-        // expression every time. Inside the value shield (`withValueShield`)
-        // the names bind to other definitions, so the code there lifts the
-        // integrand again and does not read this value.
-        let liftedIntegrand: Expression | undefined;
-        const liftedHere = (): Expression =>
-          (liftedIntegrand ??= liftIntegrand(ops[0]));
-
-        // A block of several statements that only assigns local variables
-        // before its value (`Block(c := 2, c·x)`) has the integral of that
-        // value, under `evaluate()` and `N()` alike. Any other block
-        // declines below.
-        const statements = severalStatementsBody(ops[0]);
-        if (statements !== undefined) {
-          const value = blockIntegrandValue(ops[0], statements, ops.slice(1));
-          if (value !== undefined)
-            return rebindIntegralResult(
-              ce,
-              ce
-                .function('Integrate', [value, ...ops.slice(1)])
-                .evaluate({ numericApproximation }),
-              expression,
-              numericApproximation
-            );
-        }
-
-        // A bare-symbol integrand that is the variable of a limit that names
-        // no variable (`x` in `\int_0^1 x`): the integral is the one with the
-        // variable named, `\int_0^1 x\,dx`. That form binds `x` in the scope
-        // of the integral. Without it, the evaluation made the held symbol
-        // canonical, which declared `x` in the enclosing scope.
-        if (isSymbol(ops[0])) {
-          const name = ops[0].symbol;
-          const limits = ops.slice(1);
-          const named = limits.map((l, i) =>
-            isFunction(l, 'Limits') &&
-            sym(l.op1) === 'Nothing' &&
-            implicitIntegrationVariable(ops[0], limits, i) === name
-              ? ce.function('Limits', [ops[0], l.op2, l.op3], { form: 'raw' })
-              : l
-          );
-          if (named.some((l, i) => l !== limits[i]))
-            return rebindIntegralResult(
-              ce,
-              ce
-                .function('Integrate', [ops[0], ...named])
-                .evaluate({ numericApproximation }),
-              expression,
-              numericApproximation
-            );
-        }
-
-        // A parameter of the running function call that holds an expression
-        // of an integration variable is not constant in that variable: in
-        // `g(f) = ∫ f dx`, the call `g(x^2)` gives `f` the value `x^2`, which
-        // the integration would take for a constant (`x·x^2`) through the bare
-        // symbol. Integrate the integrand with the value in its place
-        // (CE-157). A symbol that holds a formula in an integration variable
-        // is read the same way: with `G := sin(x)`, `∫ G dx` is `-cos(x)`
-        // (`formulaValueOf`).
-        //
-        // The variable of a limit that names none is a parameter of the
-        // integrand (`implicitIntegrationVariable`), and a formula in it is
-        // read too: with `G := sin(x)`, `\int_0^1 G + x` has the parameter
-        // `x` and is `3/2 − cos(1)`. The integral with the values in place
-        // names that variable in its limit: its canonical form would choose
-        // the variable again from the symbols of the new integrand, which
-        // can be another symbol than the parameter.
-        {
-          const limits = ops.slice(1).map((l, i) => {
-            if (!isFunction(l, 'Limits') || sym(l.op1) !== 'Nothing') return l;
-            const implicit = implicitIntegrationVariable(
-              ops[0],
-              ops.slice(1),
-              i
-            );
-            return typeof implicit === 'string'
-              ? ce.function(
-                  'Limits',
-                  [ce.symbol(implicit, { canonical: false }), l.op2, l.op3],
-                  { form: 'raw' }
-                )
-              : l;
-          });
-          const names = limits.flatMap((l) => {
-            const v = isFunction(l) ? sym(l.op1) : undefined;
-            return v !== undefined && v !== 'Nothing' ? [v] : [];
-          });
-          const lifted = liftedHere();
-          // The integrand that a substitution produced and that is being
-          // integrated now takes no second substitution: a value can mention
-          // a symbol with the name of a parameter (`g(f + x)` gives `f` the
-          // value `f + x`), and substituting that symbol again would
-          // replace it by its value without end.
-          const substituted = substitutedIntegrands.some((e) =>
-            e.isSame(lifted)
-          );
-          // A call of a parameter that holds a function is a call of its
-          // value (`callOfFunctionParameter`). The integration has no rule
-          // for an application of a function literal, so the application
-          // is evaluated: `Apply(t ↦ t^2, x)` is `x^2`. An application of a
-          // literal written in the integrand is evaluated too: the integral
-          // of `Apply(t ↦ t^2, x)` stayed unevaluated.
-          const replaced = new Set<string>();
-          const withValues = substituted
-            ? lifted
-            : withFormulaValues(
-                ce,
-                lifted,
-                names,
-                undefined,
-                (app, appOps, shadowed) =>
-                  callOfFunctionParameter(
-                    ce,
-                    app,
-                    appOps,
-                    shadowed,
-                    replaced
-                  )?.evaluate() ?? appliedFunctionLiteral(ce, app, appOps),
-                (app) => functionParameterValue(ce, app)
-              );
-          if (withValues !== lifted) {
-            substitutedIntegrands.push(withValues);
-            try {
-              return rebindIntegralResult(
-                ce,
-                withOperandBindings(ce, withValues, replaced, () =>
-                  ce
-                    .function('Integrate', [withValues, ...limits])
-                    .evaluate({ numericApproximation })
-                ),
-                expression,
-                numericApproximation
-              );
-            } finally {
-              substitutedIntegrands.pop();
-            }
-          }
-        }
-
-        // A density or a distribution function of a continuous distribution
-        // is integrated in its closed form:
-        // `∫_{−∞}^{+∞} PDF(NormalDistribution(0, 1), x) dx` is `1`
-        // (`continuousDistributionClosedForms`). When the integral of the
-        // closed form does not evaluate, the integral keeps the integrand as
-        // written, and the routes below try it. This needs bounds with no
-        // effect, since the routes below evaluate them again: with a bound
-        // such as `Random()`, the result stands as it is, and an integral
-        // that does not evaluate shows the closed form.
-        {
-          const lifted = liftedHere();
-          const names = ops.slice(1).flatMap((l) => {
-            const v = isFunction(l) ? sym(l.op1) : undefined;
-            return v !== undefined && v !== 'Nothing' ? [v] : [];
-          });
-          const closed = continuousDistributionClosedForms(lifted, names);
-          if (closed !== lifted) {
-            const value = ce
-              .function('Integrate', [closed, ...ops.slice(1)])
-              .evaluate({ numericApproximation });
-            if (
-              value.operator !== 'Integrate' ||
-              ops.slice(1).some((l) => l.isPure !== true)
-            )
-              return rebindIntegralResult(
-                ce,
-                value,
-                expression,
-                numericApproximation
-              );
-          }
-        }
-
-        // The body of a user function called in the integrand is read by
-        // name: a free symbol of the body with the name of an integration
-        // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
-        // of a formula"). The integral of the integrand with the bodies
-        // inlined is computed instead, and its canonical form binds these
-        // symbols to the variables, as for the value of a symbol. With
-        // `g := a ↦ a·x²`, `∫₀¹ g(2) dx` is `2/3`. A call that is not inlined
-        // (a body of several statements, a recursive function) is opaque, and
-        // the integrator would take it for a constant: when its body can read
-        // a variable, the integral stays unevaluated, under `evaluate()` and
-        // `N()` alike (`inlineCallsReadingNames()`). The variables are those
-        // of the limits and the parameters of the integrand; with neither
-        // (`\int_0^1 g(2)`), the canonical form of the integral with the
-        // bodies inlined chooses the variable from its symbols
-        // (`formulaVariableNames()`).
-        {
-          const lifted = liftedHere();
-          const names = formulaVariableNames(
-            ops[0],
-            lifted,
-            ops.slice(1).flatMap((l) => {
-              const v = isFunction(l) ? sym(l.op1) : undefined;
-              return v !== undefined && v !== 'Nothing' ? [v] : [];
-            })
-          );
-          const inlined = expandFormulaCalls(lifted, names);
-          if (inlined === null || holdsLiteralReadingTwice(lifted, names))
-            return undefined;
-          if (
-            inlined !== undefined &&
-            numericApproximation &&
-            readsNamesOfTwoBindings(inlined, names)
-          )
-            return undefined;
-          if (inlined !== undefined) {
-            const value = ce
-              .function('Integrate', [inlined, ...ops.slice(1)])
-              .evaluate({ numericApproximation });
-            if (isFunction(value, 'Integrate')) return undefined;
-            return rebindIntegralResult(
-              ce,
-              value,
-              expression,
-              numericApproximation
-            );
-          }
-        }
-
-        // An integrand that is the `NaN` literal: the
-        // integral has no value, on the exact and the numeric route alike,
-        // with or without bounds. `Integrate` is lazy, so the NaN-policy
-        // step of evaluation does not run for it. The answer is `NaN`.
-        // A held integrand can be the raw symbol `NaN`: `.canonical` makes
-        // it the number literal (and does not substitute assigned values).
-        // The body of a function literal can be a `Block` of one expression.
-        let body = (isFunction(ops[0], 'Function') ? ops[0].op1 : ops[0])
-          .canonical;
-        while (isFunction(body, 'Block') && body.nops === 1) body = body.op1;
-        // An integrand that holds a residue class is not integrated: a class
-        // is not a real number, and the bounds are real numbers, not
-        // elements of its ring (`1/2` is not the class `2⁻¹`). The integral
-        // stays unevaluated, under `evaluate()` and `N()` alike.
-        if (holdsKindValue(body)) return undefined;
-        if (isNumber(body) && body.isNaN === true) {
-          // A list bound gives one integral per element (see the `type`
-          // handler), so the answer is a list of the same length, and two
-          // list bounds of different lengths are an error, as for any other
-          // integrand. The value of each bound is computed once.
-          const hasListBound = ops
-            .slice(1)
-            .some(
-              (l) =>
-                isFunction(l, 'Limits') &&
-                (isSubtype(l.op2.type.type, 'list<any>') ||
-                  isSubtype(l.op3.type.type, 'list<any>'))
-            );
-          if (!hasListBound) return ce.NaN;
-          const limitValues = ops
-            .slice(1)
-            .map((l) =>
-              isFunction(l, 'Limits')
-                ? [l.op2, l.op3].map((b) =>
-                    numericApproximation ? b.N() : b.evaluate()
-                  )
-                : []
-            );
-          // The lengths are compared in the order of the numeric route
-          // below (the last limit first, the lower bound before the upper),
-          // so that the error names them in the same order.
-          let count: number | undefined;
-          for (const bounds of [...limitValues].reverse()) {
-            for (const b of bounds) {
-              if (!isFunction(b, 'List')) continue;
-              if (count !== undefined && count !== b.nops)
-                return ce.error(
-                  'incompatible-dimensions',
-                  `${count} vs ${b.nops}`
-                );
-              count = b.nops;
-            }
-          }
-          // A bound typed as a list whose value is not a list: no answer.
-          if (count === undefined) return undefined;
-          const results: Expression[] = [];
-          for (let i = 0; i < count; i++) {
-            results.push(ce.NaN);
-          }
-          return ce.function('List', results);
-        }
-
-        // A list-valued integrand: one integral per element.
-        const perElement = integrateListIntegrand(
-          ce,
-          ops[0],
-          ops.slice(1),
-          numericApproximation ?? false
-        );
-        if (perElement !== undefined)
-          return rebindIntegralResult(
-            ce,
-            perElement,
+      ...calculusEvaluation(
+        (args, { engine: ce, numericApproximation, expression }) =>
+          withSymbolicIntegrand(
+            args,
+            numericApproximation,
             expression,
-            numericApproximation
-          );
+            function integrate(
+              ops: readonly Expression[]
+            ): Expression | undefined {
+              // An integrand that calls a host function declared with an effect
+              // stays unevaluated, under `evaluate()` and `N()` alike
+              // (`callsImpureHostOperator()`). The values of the integration
+              // variables are not read.
+              const integrationNames = new Set(
+                ops
+                  .slice(1)
+                  .flatMap((l) => (isFunction(l, 'Limits') ? l.op1 : l).symbols)
+              );
+              if (
+                ops[0] !== undefined &&
+                callsImpureHostOperator(ops[0].canonical, integrationNames)
+              )
+                return undefined;
 
-        // The integration variable(s) are bound by `Integrate`: a same-named
-        // global assignment (`x := 5`) must not substitute into the
-        // antiderivative computation or its result. Shield them for the whole
-        // symbolic pass so `∫ x² dx` stays `x³/3` (not `125/3`) and
-        // `∫₀¹ x² dx` is `1/3` (not `0`). The names come from the limits and,
-        // as a fallback, the integrand function-literal's parameters.
-        //
-        // The numeric route below needs the same shield. Outside a call, a
-        // function literal's parameter reads the value of a same-named
-        // assigned symbol, so compiling `x ↦ |x| cos x` with `x := 5` saw a
-        // positive `x`, dropped the `Abs`, and `∫_{−π}^{π} |x| cos x dx`
-        // numericized to `0` instead of `−4`.
-        // A limit that names no variable binds the variable that
-        // `implicitIntegrationVariable` gives it, and a typed parameter
-        // (`Typed(x, 'real')`) binds its name.
-        const intVarNames: string[] = [];
-        for (const [i, l] of ops.slice(1).entries())
-          if (isFunction(l)) {
-            const v = sym(l.op1);
-            if (v && v !== 'Nothing') intVarNames.push(v);
-            if (v === 'Nothing') {
-              const implicit = implicitIntegrationVariable(
+              // A limit with only one bound (`\int^2 f\,dy`, `\int_0 f\,dy`,
+              // `Limits(y, Nothing, 2)`): the integral is neither indefinite nor
+              // definite, and no default is chosen for the missing bound. The
+              // integral stays unevaluated, under `evaluate()` and `N()` alike.
+              // Without this, the symbolic route read the antiderivative at the
+              // missing bound as 1 (`\int^2 y^2\,dy` was 7/3).
+              for (const l of ops.slice(1)) {
+                if (!isFunction(l, 'Limits')) continue;
+                if ((sym(l.op2) === 'Nothing') !== (sym(l.op3) === 'Nothing'))
+                  return undefined;
+              }
+
+              // A limit that names no variable takes it from the parameters of the
+              // integrand (`implicitIntegrationVariable`). The integral stays
+              // unevaluated, under `evaluate()` and `N()` alike, when that
+              // variable cannot be read (a destructuring parameter, a bare-symbol
+              // integrand whose value is a function), and for an indefinite limit
+              // with no variable for an integrand with no parameter
+              // (`Integrate(2, Nothing)`): its antiderivative was taken with
+              // respect to the symbol `Nothing`.
+              for (const [i, l] of ops.slice(1).entries()) {
+                if (!isFunction(l, 'Limits') || sym(l.op1) !== 'Nothing')
+                  continue;
+                const implicit = implicitIntegrationVariable(
+                  ops[0],
+                  ops.slice(1),
+                  i
+                );
+                if (implicit === null) return undefined;
+                if (
+                  implicit === undefined &&
+                  sym(l.op2) === 'Nothing' &&
+                  sym(l.op3) === 'Nothing'
+                )
+                  return undefined;
+              }
+
+              // The integrand lifted out of its function literal
+              // (`liftIntegrand()`), computed once. The lift rebuilds the body in
+              // canonical form, and several tests below read it. Each of them runs
+              // in the scope of this call, where the lift gives the same
+              // expression every time. Inside the value shield (`withValueShield`)
+              // the names bind to other definitions, so the code there lifts the
+              // integrand again and does not read this value.
+              let liftedIntegrand: Expression | undefined;
+              const liftedHere = (): Expression =>
+                (liftedIntegrand ??= liftIntegrand(ops[0]));
+
+              // A block of several statements that only assigns local variables
+              // before its value (`Block(c := 2, c·x)`) has the integral of that
+              // value, under `evaluate()` and `N()` alike. Any other block
+              // declines below.
+              const statements = severalStatementsBody(ops[0]);
+              if (statements !== undefined) {
+                const value = blockIntegrandValue(
+                  ops[0],
+                  statements,
+                  ops.slice(1)
+                );
+                if (value !== undefined)
+                  return ce
+                    .function('Integrate', [value, ...ops.slice(1)])
+                    .evaluate({ numericApproximation });
+              }
+
+              // A bare-symbol integrand that is the variable of a limit that names
+              // no variable (`x` in `\int_0^1 x`): the integral is the one with the
+              // variable named, `\int_0^1 x\,dx`. That form binds `x` in the scope
+              // of the integral. Without it, the evaluation made the held symbol
+              // canonical, which declared `x` in the enclosing scope.
+              if (isSymbol(ops[0])) {
+                const name = ops[0].symbol;
+                const limits = ops.slice(1);
+                const named = limits.map((l, i) =>
+                  isFunction(l, 'Limits') &&
+                  sym(l.op1) === 'Nothing' &&
+                  implicitIntegrationVariable(ops[0], limits, i) === name
+                    ? ce.function('Limits', [ops[0], l.op2, l.op3], {
+                        form: 'raw',
+                      })
+                    : l
+                );
+                if (named.some((l, i) => l !== limits[i]))
+                  return ce
+                    .function('Integrate', [ops[0], ...named])
+                    .evaluate({ numericApproximation });
+              }
+
+              // An explicit application supplies a function to call, even if the
+              // callee is a parameter. Other names in the formula stay literal.
+              {
+                const lifted = liftedHere();
+                const replaced = new Set<string>();
+                const applied = withParameterCalls(ce, lifted, replaced, true);
+                if (applied !== lifted)
+                  return withOperandBindings(ce, applied, replaced, () =>
+                    ce
+                      .function('Integrate', [applied, ...ops.slice(1)])
+                      .evaluate({ numericApproximation })
+                  );
+              }
+
+              // A density or a distribution function of a continuous distribution
+              // is integrated in its closed form:
+              // `∫_{−∞}^{+∞} PDF(NormalDistribution(0, 1), x) dx` is `1`
+              // (`continuousDistributionClosedForms`). When the integral of the
+              // closed form does not evaluate, the integral keeps the integrand as
+              // written, and the routes below try it. This needs bounds with no
+              // effect, since the routes below evaluate them again: with a bound
+              // such as `Random()`, the result stands as it is, and an integral
+              // that does not evaluate shows the closed form.
+              {
+                const lifted = liftedHere();
+                const names = ops.slice(1).flatMap((l) => {
+                  const v = isFunction(l) ? sym(l.op1) : undefined;
+                  return v !== undefined && v !== 'Nothing' ? [v] : [];
+                });
+                const closed = continuousDistributionClosedForms(lifted, names);
+                if (closed !== lifted) {
+                  const value = ce
+                    .function('Integrate', [closed, ...ops.slice(1)])
+                    .evaluate({ numericApproximation });
+                  if (
+                    value.operator !== 'Integrate' ||
+                    ops.slice(1).some((l) => l.isPure !== true)
+                  )
+                    return value;
+                }
+              }
+
+              // The body of a user function called in the integrand is read by
+              // name: a free symbol of the body with the name of an integration
+              // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
+              // of a formula"). The integral of the integrand with the bodies
+              // inlined is computed instead, and its canonical form binds these
+              // symbols to the variables, as for the value of a symbol. With
+              // `g := a ↦ a·x²`, `∫₀¹ g(2) dx` is `2/3`. A call that is not inlined
+              // (a body of several statements, a recursive function) is opaque, and
+              // the integrator would take it for a constant: when its body can read
+              // a variable, the integral stays unevaluated, under `evaluate()` and
+              // `N()` alike (`inlineCallsReadingNames()`). The variables are those
+              // of the limits and the parameters of the integrand; with neither
+              // (`\int_0^1 g(2)`), the canonical form of the integral with the
+              // bodies inlined chooses the variable from its symbols
+              // (`formulaVariableNames()`).
+              {
+                const lifted = liftedHere();
+                const names = formulaVariableNames(
+                  ops[0],
+                  lifted,
+                  ops.slice(1).flatMap((l) => {
+                    const v = isFunction(l) ? sym(l.op1) : undefined;
+                    return v !== undefined && v !== 'Nothing' ? [v] : [];
+                  })
+                );
+                const inlined = expandFormulaCalls(lifted, names);
+                if (inlined === null || holdsLiteralReadingTwice(lifted, names))
+                  return undefined;
+                if (
+                  inlined !== undefined &&
+                  numericApproximation &&
+                  readsNamesOfTwoBindings(inlined, names)
+                )
+                  return undefined;
+                if (inlined !== undefined) {
+                  // Use the original formula's shield. A free name introduced by
+                  // an inlined function still reads the function's own binding.
+                  const expanded = ce.function('Integrate', [
+                    inlined,
+                    ...ops.slice(1),
+                  ]);
+                  // Quadrature uses the expanded call itself for exact probes.
+                  const value =
+                    !numericApproximation && isFunction(expanded, 'Integrate')
+                      ? integrate(expanded.ops)
+                      : expanded.evaluate({ numericApproximation });
+                  return value && isFunction(value, 'Integrate')
+                    ? undefined
+                    : value;
+                }
+              }
+
+              // An integrand that is the `NaN` literal: the
+              // integral has no value, on the exact and the numeric route alike,
+              // with or without bounds. `Integrate` is lazy, so the NaN-policy
+              // step of evaluation does not run for it. The answer is `NaN`.
+              // A held integrand can be the raw symbol `NaN`: `.canonical` makes
+              // it the number literal (and does not substitute assigned values).
+              // The body of a function literal can be a `Block` of one expression.
+              let body = (isFunction(ops[0], 'Function') ? ops[0].op1 : ops[0])
+                .canonical;
+              while (isFunction(body, 'Block') && body.nops === 1)
+                body = body.op1;
+              // An integrand that holds a residue class is not integrated: a class
+              // is not a real number, and the bounds are real numbers, not
+              // elements of its ring (`1/2` is not the class `2⁻¹`). The integral
+              // stays unevaluated, under `evaluate()` and `N()` alike.
+              if (holdsKindValue(body)) return undefined;
+              if (isNumber(body) && body.isNaN === true) {
+                // A bound that is a list of lists (a matrix) gives one `NaN`
+                // for each of its numbers, at the same position: each row
+                // goes through the list bound below, which checks the
+                // lengths at each level.
+                const perRow = integrateNestedListBound(
+                  ce,
+                  ops[0],
+                  ops.slice(1),
+                  numericApproximation ?? false
+                );
+                if (perRow !== undefined) return perRow ?? undefined;
+                // A list bound gives one integral per element (see the `type`
+                // handler), so the answer is a list of the same length, and two
+                // list bounds of different lengths are an error, as for any other
+                // integrand. The value of each bound is computed once.
+                const hasListBound = ops
+                  .slice(1)
+                  .some(
+                    (l) =>
+                      isFunction(l, 'Limits') &&
+                      (isSubtype(l.op2.type.type, 'list<any>') ||
+                        isSubtype(l.op3.type.type, 'list<any>'))
+                  );
+                if (!hasListBound) return ce.NaN;
+                const limitValues = ops
+                  .slice(1)
+                  .map((l) =>
+                    isFunction(l, 'Limits')
+                      ? [l.op2, l.op3].map((b) =>
+                          numericApproximation ? b.N() : b.evaluate()
+                        )
+                      : []
+                  );
+                // The lengths are compared in the order of the numeric route
+                // below (the last limit first, the lower bound before the upper),
+                // so that the error names them in the same order.
+                let count: number | undefined;
+                for (const bounds of [...limitValues].reverse()) {
+                  for (const b of bounds) {
+                    if (!isFunction(b, 'List')) continue;
+                    if (count !== undefined && count !== b.nops)
+                      return ce.error(
+                        'incompatible-dimensions',
+                        `${count} vs ${b.nops}`
+                      );
+                    count = b.nops;
+                  }
+                }
+                // A bound typed as a list whose value is not a list: no answer.
+                if (count === undefined) return undefined;
+                const results: Expression[] = [];
+                for (let i = 0; i < count; i++) {
+                  results.push(ce.NaN);
+                }
+                return ce.function('List', results);
+              }
+
+              // A list-valued integrand: one integral per element.
+              const perElement = integrateListIntegrand(
+                ce,
                 ops[0],
                 ops.slice(1),
-                i
+                numericApproximation ?? false
               );
-              if (implicit) intVarNames.push(implicit);
-            }
-          }
-        if (isFunction(ops[0]))
-          for (const p of ops[0].ops.slice(1)) {
-            const n = functionLiteralParameterName(p);
-            if (n) intVarNames.push(n);
-          }
+              if (perElement !== undefined) return perElement;
 
-        // Over structurally equal bounds (`∫_a^a`, `∫_1^1`) the integral is
-        // zero. This is decided before the numeric route too, which cannot
-        // evaluate a symbolic bound and would keep the integral unevaluated.
-        // Only the structural test is used here: deciding the sign of
-        // `hi − lo` would evaluate each bound once more, and a bound with an
-        // effect (`∫_0^{Random()}`) must be evaluated exactly once, by the
-        // route that consumes it. The symbolic route below still decides a
-        // zero difference for bounds that are equal in value but not in form.
-        for (const l of ops.slice(1)) {
-          if (!isFunction(l, 'Limits')) continue;
-          const [lo, hi] = [l.op2, l.op3];
-          if (sym(lo) === 'Nothing' || sym(hi) === 'Nothing') continue;
-          if (lo.isSame(hi)) return ce.Zero;
-        }
+              // A bound that is a matrix: one integral for each number of it.
+              const perRow = integrateNestedListBound(
+                ce,
+                ops[0],
+                ops.slice(1),
+                numericApproximation ?? false
+              );
+              if (perRow !== undefined) return perRow ?? undefined;
 
-        // A call of a user function that has the name of a library function
-        // (`Sin := t ↦ t + 1`): the residue method and the symbolic route
-        // below select a function by its name and would integrate the
-        // library function. Under `evaluate()`, the integral of the body of
-        // the user function is computed instead. When the body cannot
-        // replace the call (a name that a local scope of the integrand
-        // shadows, a user function that is not a function literal), the
-        // integral stays unevaluated. The numeric route compiles the user
-        // function and is correct, so under `N()` only the residue method is
-        // not used.
-        const shadowedCalls = shadowedCallsIn(ce, ops[0].canonical);
-        if (shadowedCalls !== 'none' && !numericApproximation) {
-          const inlined =
-            shadowedCalls === 'call'
-              ? inlineShadowedCalls(
+              // The integration variable(s) are bound by `Integrate`: a same-named
+              // global assignment (`x := 5`) must not substitute into the
+              // antiderivative computation or its result. Shield them for the whole
+              // symbolic pass so `∫ x² dx` stays `x³/3` (not `125/3`) and
+              // `∫₀¹ x² dx` is `1/3` (not `0`). The names come from the limits and,
+              // as a fallback, the integrand function-literal's parameters.
+              //
+              // The numeric route below needs the same shield. Outside a call, a
+              // function literal's parameter reads the value of a same-named
+              // assigned symbol, so compiling `x ↦ |x| cos x` with `x := 5` saw a
+              // positive `x`, dropped the `Abs`, and `∫_{−π}^{π} |x| cos x dx`
+              // numericized to `0` instead of `−4`.
+              // A limit that names no variable binds the variable that
+              // `implicitIntegrationVariable` gives it, and a typed parameter
+              // (`Typed(x, 'real')`) binds its name.
+              const intVarNames: string[] = [];
+              for (const i of ops.slice(1).keys()) {
+                const v = limitVariable(ops[0], ops.slice(1), i);
+                if (v) intVarNames.push(v);
+              }
+              if (isFunction(ops[0]))
+                for (const p of ops[0].ops.slice(1)) {
+                  const n = functionLiteralParameterName(p);
+                  if (n) intVarNames.push(n);
+                }
+
+              // Over structurally equal bounds (`∫_a^a`, `∫_1^1`) the integral is
+              // zero. This is decided before the numeric route too, which cannot
+              // evaluate a symbolic bound and would keep the integral unevaluated.
+              // Only the structural test is used here: deciding the sign of
+              // `hi − lo` would evaluate each bound once more, and a bound with an
+              // effect (`∫_0^{Random()}`) must be evaluated exactly once, by the
+              // route that consumes it. The symbolic route below still decides a
+              // zero difference for bounds that are equal in value but not in form.
+              for (const l of ops.slice(1)) {
+                if (!isFunction(l, 'Limits')) continue;
+                const [lo, hi] = [l.op2, l.op3];
+                if (sym(lo) === 'Nothing' || sym(hi) === 'Nothing') continue;
+                if (lo.isSame(hi)) return ce.Zero;
+              }
+
+              // A call of a user function that has the name of a library function
+              // (`Sin := t ↦ t + 1`): the residue method and the symbolic route
+              // below select a function by its name and would integrate the
+              // library function. Under `evaluate()`, the integral of the body of
+              // the user function is computed instead. When the body cannot
+              // replace the call (a name that a local scope of the integrand
+              // shadows, a user function that is not a function literal), the
+              // integral stays unevaluated. The numeric route compiles the user
+              // function and is correct, so under `N()` only the residue method is
+              // not used.
+              const shadowedCalls = shadowedCallsIn(ce, ops[0].canonical);
+              if (shadowedCalls !== 'none' && !numericApproximation) {
+                const inlined =
+                  shadowedCalls === 'call'
+                    ? inlineShadowedCalls(
+                        ce,
+                        liftIntegrand(ops[0].canonical),
+                        intVarNames
+                      )
+                    : undefined;
+                if (inlined === undefined) return undefined;
+                return ce
+                  .function('Integrate', [inlined, ...ops.slice(1)])
+                  .evaluate();
+              }
+
+              // `Boole(condition)` times a polynomial over a box: the region is
+              // reduced to iterated bounds and integrated in closed form
+              // (`integrateBooleRegion`). A region outside that class declines, and
+              // the routes below go on as for any other integrand.
+              if (shadowedCalls === 'none' && statements === undefined) {
+                const region = integrateBooleRegion(
                   ce,
-                  liftIntegrand(ops[0].canonical),
-                  intVarNames
-                )
-              : undefined;
-          if (inlined === undefined) return undefined;
-          return rebindIntegralResult(
-            ce,
-            ce.function('Integrate', [inlined, ...ops.slice(1)]).evaluate(),
-            expression,
-            numericApproximation
-          );
-        }
+                  ops[0],
+                  ops.slice(1),
+                  numericApproximation
+                );
+                if (region !== undefined) return region;
+              }
 
-        // `Boole(condition)` times a polynomial over a box: the region is
-        // reduced to iterated bounds and integrated in closed form
-        // (`integrateBooleRegion`). A region outside that class declines, and
-        // the routes below go on as for any other integrand.
-        if (shadowedCalls === 'none' && statements === undefined) {
-          const region = integrateBooleRegion(
-            ce,
-            ops[0],
-            ops.slice(1),
-            numericApproximation
-          );
-          if (region !== undefined)
-            return rebindIntegralResult(
-              ce,
-              region,
-              expression,
-              numericApproximation
-            );
-        }
+              // Use the exact residue result for both `evaluate()` and `.N()`, after
+              // the real-line driver has verified the closing arc and all poles.
+              if (
+                shadowedCalls === 'none' &&
+                statements === undefined &&
+                ops.length === 2 &&
+                isFunction(ops[1], 'Limits')
+              ) {
+                const [x, lo, hi] = ops[1].ops;
+                const variable = sym(x);
+                if (
+                  variable &&
+                  lo?.isInfinity === true &&
+                  hi?.isInfinity === true &&
+                  ((lo.sgn === 'negative' && hi.sgn === 'positive') ||
+                    (lo.sgn === 'positive' && hi.sgn === 'negative'))
+                ) {
+                  const r = ce.contourIntegrate(liftedHere(), variable, {
+                    kind: 'real-line',
+                  });
+                  // A pole on the real axis: the integral is +∞ or −∞ when the
+                  // integrand keeps one sign next to every such pole, and has no
+                  // value when it changes sign. When neither could be decided, the
+                  // other methods below are tried.
+                  const divergent =
+                    r.status === 'pole-on-contour'
+                      ? divergentIntegralValue(
+                          ce,
+                          r.divergence,
+                          lo.sgn === 'negative'
+                        )
+                      : undefined;
+                  if (divergent)
+                    return numericApproximation ? divergent.N() : divergent;
+                  if (r.value) {
+                    const value =
+                      lo.sgn === 'negative' ? r.value : r.value.neg();
+                    return numericApproximation ? value.N() : value;
+                  }
+                }
+                // An indefinite integral has the bounds `Nothing`, for which the
+                // residue method has no answer (it applies over `[0, ∞)`, `[0, π]`
+                // and `[0, 2π]`): it is not called, and the integrand is not lifted
+                // for it.
+                if (
+                  variable &&
+                  lo &&
+                  hi &&
+                  sym(lo) !== 'Nothing' &&
+                  sym(hi) !== 'Nothing'
+                ) {
+                  const value = definiteIntegralByResidues(
+                    liftedHere(),
+                    variable,
+                    lo,
+                    hi
+                  );
+                  if (value) return numericApproximation ? value.N() : value;
+                }
+              }
 
-        // Use the exact residue result for both `evaluate()` and `.N()`, after
-        // the real-line driver has verified the closing arc and all poles.
-        if (
-          shadowedCalls === 'none' &&
-          statements === undefined &&
-          ops.length === 2 &&
-          isFunction(ops[1], 'Limits')
-        ) {
-          const [x, lo, hi] = ops[1].ops;
-          const variable = sym(x);
-          if (
-            variable &&
-            lo?.isInfinity === true &&
-            hi?.isInfinity === true &&
-            ((lo.sgn === 'negative' && hi.sgn === 'positive') ||
-              (lo.sgn === 'positive' && hi.sgn === 'negative'))
-          ) {
-            const r = ce.contourIntegrate(liftedHere(), variable, {
-              kind: 'real-line',
-            });
-            // A pole on the real axis: the integral is +∞ or −∞ when the
-            // integrand keeps one sign next to every such pole, and has no
-            // value when it changes sign. When neither could be decided, the
-            // other methods below are tried.
-            const divergent =
-              r.status === 'pole-on-contour'
-                ? divergentIntegralValue(
-                    ce,
-                    r.divergence,
-                    lo.sgn === 'negative'
+              // An indefinite integral has no interval for quadrature. Compute
+              // its antiderivative even under a numeric request.
+              const indefinite =
+                ops.length > 1 &&
+                ops
+                  .slice(1)
+                  .every(
+                    (l) =>
+                      isFunction(l, 'Limits') &&
+                      sym(l.op2) === 'Nothing' &&
+                      sym(l.op3) === 'Nothing'
+                  );
+              // A block that the reduction at the start of this handler did not
+              // reduce has no closed form here: its statements can branch, or change
+              // a variable outside the block. Only the quadrature, which runs the
+              // block at each sample, gives its integral. With no variable at all
+              // (`Integrate(Function(Block(1, 2)), Limits(Nothing, 0, 2))`), the
+              // integrand is a constant and the route below applies it.
+              if (
+                statements !== undefined &&
+                intVarNames.length > 0 &&
+                (!numericApproximation || indefinite)
+              )
+                return undefined;
+              // A call whose head was defined as a data symbol after the call was
+              // boxed (`g(x)`, then `ce.declare('g', 'real')`) is an error once the
+              // integrand is boxed again, as `liftIntegrand` does. The samples of the
+              // numeric route below are errors, which are not numbers, so it would
+              // keep the integral unevaluated, while `evaluate()` reports the error.
+              // `N()` reports that error too. The exact value decides, because an
+              // invalid integrand can still have a value: the call in
+              // `If(x > 2, g(x), x^x)` is not reached over `[0, 1]`, and the numeric
+              // route below integrates the other branch.
+              if (
+                numericApproximation &&
+                !indefinite &&
+                !liftedHere().isValid
+              ) {
+                const exact = expression?.evaluate();
+                if (isFunction(exact, 'Error')) return exact;
+              }
+
+              if (numericApproximation && !indefinite) {
+                // If a numeric approximation is requested, equivalent to NIntegrate
+                let f = ops[0];
+
+                // A free symbol in the integrand — a parameter with no value, e.g.
+                // `a` in `∫₀¹ a·sin(x) dx` or an unassigned slider in `∫ n(x,q) dx`
+                // — leaves nothing to integrate numerically, so stay symbolic. Not
+                // merely a quality guard: without it the integrand is handed to
+                // `implicitCompile`, whose generated body reads the free symbol from
+                // a scope slot that the numeric caller never supplies, and the raw
+                // `ReferenceError: _ is not defined` escapes out of generated code
+                // to the caller of `.N()`.
+                const boundVars = new Set<string>();
+                for (const [k, l] of ops.slice(1).entries()) {
+                  const v = isFunction(l) ? sym(l.op1) : undefined;
+                  if (v) boundVars.add(v);
+                  // A limit that names no variable binds the symbol of a
+                  // bare-symbol integrand (`\int_0^1 x`).
+                  const implicit =
+                    v === 'Nothing'
+                      ? implicitIntegrationVariable(f, ops.slice(1), k)
+                      : undefined;
+                  if (implicit) boundVars.add(implicit);
+                }
+                // `unknowns` is a SURFACE property: for `∫ n(x) dx` where
+                // `n = x ↦ q + x`, it reports nothing, because `q` lives in `n`'s
+                // body. Look through user-defined operator heads (Tycho item 131 —
+                // the shape that actually reached the `ReferenceError` the comment
+                // above describes, since the surface guard never fired on it).
+                // `boundVars` is passed IN rather than used to filter the result: it
+                // binds the surface only, so a callee's capture that happens to share
+                // an integration variable's name is not mistaken for it.
+                // A free symbol can be the variable of a held operator whose value
+                // does not read it: in `∫₀¹ D(y·z², y) dz`, `y` is free (the
+                // derivative is taken at `y`), but the value of the `D` is `z²`.
+                // The scalar route evaluates such an operator before it integrates
+                // (`evaluateInnerIntegrals`), so `.evaluate()` gives 1/3. Evaluate
+                // it here too, under the same shield of the integration variables,
+                // and integrate the value when it has no free symbol left. When a
+                // free symbol is left, stay symbolic as above. An integrand with
+                // no free symbol is integrated as it is, so this changes nothing
+                // for it. The integrand is a `Function` literal of the variables:
+                // its body is lifted out (`liftIntegrand`) and evaluated, and the
+                // value replaces the literal. The quadrature below wraps a bare
+                // integrand in a literal of the variables of the limits, so the
+                // value replaces the literal only when its parameters are these
+                // variables, in the order of the limits. A literal with other
+                // parameters, or a limit that names no variable, stays symbolic.
+                // The inner operators are evaluated only when the evaluation can
+                // remove every free symbol: the integrand is transitively pure (an
+                // effect in the value of a symbol counts), and no free
+                // symbol is outside the operators that `evaluateInnerIntegrals`
+                // replaces (`withoutEvaluatedFirst`). In
+                // `∫₀¹ a·(Σ_{k=1}^{3} k·z) dz` the free `a` stays, so the sum is
+                // not evaluated for a value that is then discarded; in
+                // `∫₀¹ (a + Σ Random()) dz` no effect runs. The inner integrals
+                // are evaluated knowing the ranges of this integral and of the
+                // enclosing ones, as on the exact route below.
+                if (transitiveUnknowns(f, boundVars).length > 0) {
+                  const limitVars = ops
+                    .slice(1)
+                    .map((l) => (isFunction(l) ? sym(l.op1) : undefined));
+                  const params = isFunction(f, 'Function')
+                    ? f.ops.slice(1).map((p) => functionLiteralParameterName(p))
+                    : limitVars;
+                  const lifted = liftedHere();
+                  if (
+                    (isFunction(f, 'Function') && lifted === f) ||
+                    params.length !== limitVars.length ||
+                    params.some(
+                      (p, k) =>
+                        p === undefined || p === 'Nothing' || p !== limitVars[k]
+                    )
                   )
-                : undefined;
-            if (divergent)
-              return numericApproximation ? divergent.N() : divergent;
-            if (r.value) {
-              const value = lo.sgn === 'negative' ? r.value : r.value.neg();
-              return numericApproximation ? value.N() : value;
-            }
-          }
-          // An indefinite integral has the bounds `Nothing`, for which the
-          // residue method has no answer (it applies over `[0, ∞)`, `[0, π]`
-          // and `[0, 2π]`): it is not called, and the integrand is not lifted
-          // for it.
-          if (
-            variable &&
-            lo &&
-            hi &&
-            sym(lo) !== 'Nothing' &&
-            sym(hi) !== 'Nothing'
-          ) {
-            const value = definiteIntegralByResidues(
-              liftedHere(),
-              variable,
-              lo,
-              hi
-            );
-            if (value) return numericApproximation ? value.N() : value;
-          }
-        }
+                    return undefined;
+                  if (
+                    !isTransitivelyPure(lifted) ||
+                    transitiveUnknowns(withoutEvaluatedFirst(lifted), boundVars)
+                      .length > 0
+                  )
+                    return undefined;
+                  const ranges = [
+                    ...outerRanges(ops.slice(1)),
+                    ...enclosingRanges(ce),
+                  ];
+                  const variables = [
+                    ...boundVars,
+                    ...ranges.map((r) => r.name),
+                  ];
+                  const g = withValueShield(ce, intVarNames, () =>
+                    withEnclosingRanges(ce, ranges, () =>
+                      evaluateInnerIntegrals(lifted, variables)
+                    )
+                  );
+                  if (
+                    g === lifted ||
+                    transitiveUnknowns(g, boundVars).length > 0
+                  )
+                    return undefined;
+                  f = g;
+                }
 
-        // An indefinite integral (every limit has no bounds) has no numeric
-        // value to compute by quadrature: the numeric route below read the
-        // `Nothing` bounds as `NaN` and kept the integral unevaluated, so
-        // `Apply(x ↦ ∫sin(x) dx, 1).N()` was `∫sin(x) dx` while `.evaluate()`
-        // gave `−cos(1)`. Its antiderivative is computed exactly, by the
-        // symbolic route below, and the numeric request applies to the
-        // result (`rebindEscapingBinderResult()`, which puts the values of
-        // the parameters of a running call in place of the variable).
-        const indefinite =
-          ops.length > 1 &&
-          ops
-            .slice(1)
-            .every(
-              (l) =>
-                isFunction(l, 'Limits') &&
-                sym(l.op2) === 'Nothing' &&
-                sym(l.op3) === 'Nothing'
-            );
-        // A block that the reduction at the start of this handler did not
-        // reduce has no closed form here: its statements can branch, or change
-        // a variable outside the block. Only the quadrature, which runs the
-        // block at each sample, gives its integral. With no variable at all
-        // (`Integrate(Function(Block(1, 2)), Limits(Nothing, 0, 2))`), the
-        // integrand is a constant and the route below applies it.
-        if (
-          statements !== undefined &&
-          intVarNames.length > 0 &&
-          (!numericApproximation || indefinite)
-        )
-          return undefined;
-        // A call whose head was defined as a data symbol after the call was
-        // boxed (`g(x)`, then `ce.declare('g', 'real')`) is an error once the
-        // integrand is boxed again, as `liftIntegrand` does. The samples of the
-        // numeric route below are errors, which are not numbers, so it would
-        // keep the integral unevaluated, while `evaluate()` reports the error.
-        // `N()` reports that error too. The exact value decides, because an
-        // invalid integrand can still have a value: the call in
-        // `If(x > 2, g(x), x^x)` is not reached over `[0, 1]`, and the numeric
-        // route below integrates the other branch.
-        if (numericApproximation && !indefinite && !liftedHere().isValid) {
-          const exact = expression?.evaluate();
-          if (isFunction(exact, 'Error')) return exact;
-        }
+                // A LIST bound (`∫_{-∞}^{G} f(Z) dZ` with `G = [-1, 0, 1]`): one
+                // integral per element. This covers a single limit and several
+                // limits: with several limits, element `i` gives the complete
+                // multiple integral in which each list bound is replaced by its
+                // element `i`. When more than one bound is a list, the lists are
+                // paired element by element, and they must have the same length;
+                // if they do not, the answer is the `incompatible-dimensions` error,
+                // as under `evaluate()`. Without this the bound's `.re`
+                // read `NaN` and the integral stayed inert under `.N()`, while the
+                // symbolic path (through `EvaluateAt`) already answered a list. The
+                // `type` handler above reports `list<number>` for the same shapes.
+                // A bound can read the variable of a limit before it (the
+                // first limit is the outermost integral). The scope of
+                // `Integrate` binds a variable that a limit names, but not
+                // the one of a limit that names no variable: there, a global
+                // `x := 5` would replace the bound `x` of `Limits(y, 0, x)`.
+                // The value of such a variable is hidden while the bound is
+                // evaluated (`implicitVariablesRead()`).
+                const limitValues: Expression[][] = [];
+                let count: number | undefined;
+                for (const [k, l] of ops.slice(1).entries()) {
+                  if (!isFunction(l, 'Limits')) {
+                    limitValues.push([]);
+                    continue;
+                  }
+                  limitValues.push(
+                    [l.op2, l.op3].map((b) =>
+                      withValueShield(
+                        ce,
+                        implicitVariablesRead(ops[0], ops.slice(1), k, b),
+                        () => asWrittenList(ce, b.N())
+                      )
+                    )
+                  );
+                }
+                // A bound that is not a real number (`Limits(t, i, 0)`): the
+                // quadrature runs over a real interval and would read the real
+                // part of the bound only (`∫_i^0 t dt` was 0). The closed form of
+                // the exact route gives the value; without one, the integral
+                // stays unevaluated.
+                if (
+                  limitValues.some((bounds) =>
+                    bounds.some((b) => isNumber(b) && b.im !== 0)
+                  )
+                ) {
+                  const exact = expression?.evaluate();
+                  return exact === undefined || exact.has('Integrate')
+                    ? undefined
+                    : exact.N();
+                }
+                // The lengths are compared in the order the symbolic route reads
+                // the bounds (the last limit first, the lower bound before the
+                // upper), so that both routes name the lengths in one order in
+                // the `incompatible-dimensions` error.
+                for (const bounds of [...limitValues].reverse()) {
+                  for (const b of bounds) {
+                    if (!isFunction(b, 'List')) continue;
+                    if (count !== undefined && count !== b.nops)
+                      return ce.error(
+                        'incompatible-dimensions',
+                        `${count} vs ${b.nops}`
+                      );
+                    count = b.nops;
+                  }
+                }
+                if (count !== undefined) {
+                  // A parameter of the running call that holds a list is
+                  // paired with the list of the bound.
+                  if (
+                    readsParameterList(
+                      ce,
+                      isFunction(f, 'Function') ? f.op1 : f
+                    )
+                  ) {
+                    const integralOver = (values: Expression[][]) =>
+                      ce.function('Integrate', [
+                        f,
+                        ...ops
+                          .slice(1)
+                          .map((l, k) =>
+                            isFunction(l, 'Limits')
+                              ? ce.function('Limits', [l.op1, ...values[k]])
+                              : l
+                          ),
+                      ]);
+                    const error = listLengthError(
+                      ce,
+                      integralOver(limitValues),
+                      count
+                    );
+                    if (error) return error;
+                    // One integral for each element of the bounds, and for
+                    // each entry of a row when a bound is a matrix.
+                    const integrals = (values: Expression[][]): Expression => {
+                      const lists = values
+                        .flat()
+                        .filter((b) => isFunction(b, 'List'));
+                      const size = lists[0]?.nops;
+                      if (
+                        size === undefined ||
+                        lists.some((b) => b.nops !== size)
+                      )
+                        return integralOver(values);
+                      return ce.function(
+                        'List',
+                        Array.from({ length: size }, (_, i) =>
+                          integrals(
+                            values.map((bounds) =>
+                              bounds.map((b) =>
+                                isFunction(b, 'List') ? b.ops[i] : b
+                              )
+                            )
+                          )
+                        )
+                      );
+                    };
+                    const paired = withParameterLists(
+                      ce,
+                      integrals(limitValues),
+                      count,
+                      { scope: expression?.localScope, compute: (e) => e.N() }
+                    );
+                    if (paired !== undefined) return paired;
+                  }
+                  const results: Expression[] = [];
+                  for (let i = 0; i < count; i++) {
+                    const limits = ops.slice(1).map((l, k) => {
+                      if (!isFunction(l, 'Limits')) return l;
+                      const [lo, hi] = limitValues[k].map((b) =>
+                        isFunction(b, 'List') ? b.ops[i] : b
+                      );
+                      return ce.function('Limits', [l.op1, lo, hi]);
+                    });
+                    results.push(ce.function('Integrate', [f, ...limits]).N());
+                  }
+                  return ce.function('List', results);
+                }
 
-        if (numericApproximation && !indefinite) {
-          // If a numeric approximation is requested, equivalent to NIntegrate
-          let f = ops[0];
+                // Multiple limits (`Integrate(f, Limits(x,…), Limits(y,…))`):
+                // iterated quadrature over every limit. The single-limit path below
+                // reads only `ops[1]` and would silently drop the other dimensions.
+                // The bound values computed above are passed on, so that a bound
+                // is not evaluated a second time.
+                if (ops.length > 2)
+                  return withValueShield(ce, intVarNames, () =>
+                    nIntegrateMultiple(ce, f, ops.slice(1), limitValues)
+                  );
 
-          // A free symbol in the integrand — a parameter with no value, e.g.
-          // `a` in `∫₀¹ a·sin(x) dx` or an unassigned slider in `∫ n(x,q) dx`
-          // — leaves nothing to integrate numerically, so stay symbolic. Not
-          // merely a quality guard: without it the integrand is handed to
-          // `implicitCompile`, whose generated body reads the free symbol from
-          // a scope slot that the numeric caller never supplies, and the raw
-          // `ReferenceError: _ is not defined` escapes out of generated code
-          // to the caller of `.N()`.
-          const boundVars = new Set<string>();
-          for (const [k, l] of ops.slice(1).entries()) {
-            const v = isFunction(l) ? sym(l.op1) : undefined;
-            if (v) boundVars.add(v);
-            // A limit that names no variable binds the symbol of a
-            // bare-symbol integrand (`\int_0^1 x`).
-            const implicit =
-              v === 'Nothing'
-                ? implicitIntegrationVariable(f, ops.slice(1), k)
-                : undefined;
-            if (implicit) boundVars.add(implicit);
-          }
-          // `unknowns` is a SURFACE property: for `∫ n(x) dx` where
-          // `n = x ↦ q + x`, it reports nothing, because `q` lives in `n`'s
-          // body. Look through user-defined operator heads (Tycho item 131 —
-          // the shape that actually reached the `ReferenceError` the comment
-          // above describes, since the surface guard never fired on it).
-          // `boundVars` is passed IN rather than used to filter the result: it
-          // binds the surface only, so a callee's capture that happens to share
-          // an integration variable's name is not mistaken for it.
-          // A free symbol can be the variable of a held operator whose value
-          // does not read it: in `∫₀¹ D(y·z², y) dz`, `y` is free (the
-          // derivative is taken at `y`), but the value of the `D` is `z²`.
-          // The scalar route evaluates such an operator before it integrates
-          // (`evaluateInnerIntegrals`), so `.evaluate()` gives 1/3. Evaluate
-          // it here too, under the same shield of the integration variables,
-          // and integrate the value when it has no free symbol left. When a
-          // free symbol is left, stay symbolic as above. An integrand with
-          // no free symbol is integrated as it is, so this changes nothing
-          // for it. The integrand is a `Function` literal of the variables:
-          // its body is lifted out (`liftIntegrand`) and evaluated, and the
-          // value replaces the literal. The quadrature below wraps a bare
-          // integrand in a literal of the variables of the limits, so the
-          // value replaces the literal only when its parameters are these
-          // variables, in the order of the limits. A literal with other
-          // parameters, or a limit that names no variable, stays symbolic.
-          // The inner operators are evaluated only when the evaluation can
-          // remove every free symbol: the integrand is transitively pure (an
-          // effect in the value of a symbol counts), and no free
-          // symbol is outside the operators that `evaluateInnerIntegrals`
-          // replaces (`withoutEvaluatedFirst`). In
-          // `∫₀¹ a·(Σ_{k=1}^{3} k·z) dz` the free `a` stays, so the sum is
-          // not evaluated for a value that is then discarded; in
-          // `∫₀¹ (a + Σ Random()) dz` no effect runs. The inner integrals
-          // are evaluated knowing the ranges of this integral and of the
-          // enclosing ones, as on the exact route below.
-          if (transitiveUnknowns(f, boundVars).length > 0) {
-            const limitVars = ops
-              .slice(1)
-              .map((l) => (isFunction(l) ? sym(l.op1) : undefined));
-            const params = isFunction(f, 'Function')
-              ? f.ops.slice(1).map((p) => functionLiteralParameterName(p))
-              : limitVars;
-            const lifted = liftedHere();
-            if (
-              (isFunction(f, 'Function') && lifted === f) ||
-              params.length !== limitVars.length ||
-              params.some(
-                (p, k) =>
-                  p === undefined || p === 'Nothing' || p !== limitVars[k]
-              )
-            )
-              return undefined;
-            if (
-              !isTransitivelyPure(lifted) ||
-              transitiveUnknowns(withoutEvaluatedFirst(lifted), boundVars)
-                .length > 0
-            )
-              return undefined;
-            const ranges = [
-              ...outerRanges(ops.slice(1)),
-              ...enclosingRanges(ce),
-            ];
-            const variables = [...boundVars, ...ranges.map((r) => r.name)];
-            const g = withValueShield(ce, intVarNames, () =>
-              withEnclosingRanges(ce, ranges, () =>
-                evaluateInnerIntegrals(lifted, variables)
-              )
-            );
-            if (g === lifted || transitiveUnknowns(g, boundVars).length > 0)
-              return undefined;
-            f = g;
-          }
+                const firstLimit = ops[1];
+                if (!isFunction(firstLimit) || limitValues[0].length !== 2)
+                  return undefined;
 
-          // A LIST bound (`∫_{-∞}^{G} f(Z) dZ` with `G = [-1, 0, 1]`): one
-          // integral per element. This covers a single limit and several
-          // limits: with several limits, element `i` gives the complete
-          // multiple integral in which each list bound is replaced by its
-          // element `i`. When more than one bound is a list, the lists are
-          // paired element by element, and they must have the same length;
-          // if they do not, the answer is the `incompatible-dimensions` error,
-          // as under `evaluate()`. Without this the bound's `.re`
-          // read `NaN` and the integral stayed inert under `.N()`, while the
-          // symbolic path (through `EvaluateAt`) already answered a list. The
-          // `type` handler above reports `list<number>` for the same shapes.
-          const limitValues: Expression[][] = [];
-          let count: number | undefined;
-          for (const l of ops.slice(1)) {
-            if (!isFunction(l, 'Limits')) {
-              limitValues.push([]);
-              continue;
-            }
-            limitValues.push([l.op2.N(), l.op3.N()]);
-          }
-          // A bound that is not a real number (`Limits(t, i, 0)`): the
-          // quadrature runs over a real interval and would read the real
-          // part of the bound only (`∫_i^0 t dt` was 0). The closed form of
-          // the exact route gives the value; without one, the integral
-          // stays unevaluated.
-          if (
-            limitValues.some((bounds) =>
-              bounds.some((b) => isNumber(b) && b.im !== 0)
-            )
-          ) {
-            const exact = expression?.evaluate();
-            return exact === undefined || exact.has('Integrate')
-              ? undefined
-              : exact.N();
-          }
-          // The lengths are compared in the order the symbolic route reads
-          // the bounds (the last limit first, the lower bound before the
-          // upper), so that both routes name the lengths in one order in
-          // the `incompatible-dimensions` error.
-          for (const bounds of [...limitValues].reverse()) {
-            for (const b of bounds) {
-              if (!isFunction(b, 'List')) continue;
-              if (count !== undefined && count !== b.nops)
-                return ce.error(
-                  'incompatible-dimensions',
-                  `${count} vs ${b.nops}`
+                const [lowerValue, upperValue] = limitValues[0];
+                const [lower, upper] = [lowerValue.re, upperValue.re];
+                if (isNaN(lower) || isNaN(upper)) return undefined;
+
+                // Get the integration variable from the limits. A limit that names
+                // no variable reads it from the parameters of the integrand, as
+                // the exact route does (`implicitIntegrationVariable`). When the
+                // integrand has no parameter for it, the integrand is a constant
+                // (see below), so `∫₀¹ 2` is `2` here too. The cases that
+                // `implicitIntegrationVariable` declines were refused at the start
+                // of the evaluation.
+                let variable = sym(firstLimit.op1) ?? 'x';
+                if (variable === 'Nothing') {
+                  const implicit = implicitIntegrationVariable(
+                    f,
+                    ops.slice(1),
+                    0
+                  );
+                  // A constant integrand: its integral is
+                  // `integrand·(upper − lower)`, as on the exact route, with no
+                  // quadrature (`constantIntegral`). Quadrature gave this value
+                  // only when it recognized the constant tail of an infinite
+                  // interval.
+                  if (implicit === undefined)
+                    return constantIntegral(
+                      ce,
+                      liftIntegrand(f),
+                      lowerValue,
+                      upperValue,
+                      true
+                    );
+                  variable = implicit ?? variable;
+                }
+
+                // Compile the integrand as a function.
+                // If it's already a Function expression, compile directly.
+                // Otherwise wrap it in a Function to compile correctly for numerical eval.
+                // This converts e.g. 'x' to ['Function', 'x', 'x'] -> (x) => x
+                const fnExpr =
+                  f.operator === 'Function'
+                    ? f
+                    : ce.expr(['Function', f, variable]);
+
+                // A user-supplied `Function` literal may declare parameters the
+                // single limit does not supply — `Integrate(Function(x+q, x, q),
+                // Limits(x,0,1))`. Those are FORMAL parameters, so `f.unknowns` is
+                // empty and the free-symbol guard above passes; the literal then
+                // compiles two-arity, is invoked unary, and quadrature reads `NaN`.
+                // Mirror the parameter/variable agreement check `nIntegrateMultiple`
+                // already performs, and stay symbolic instead.
+                // A literal with no parameter is a constant function, and is
+                // integrated as one when its body does not read a symbol with the
+                // name of the variable. With `x := 4`, the literal `() ↦ √x` with
+                // the limit `Limits(x, 0, 1)` reads `x`, which the limit binds:
+                // the exact route integrates it with respect to `x`, so it is not
+                // integrated as a constant here.
+                if (isFunction(fnExpr, 'Function')) {
+                  const params = fnExpr.ops
+                    .slice(1)
+                    .map((p) => functionLiteralParameterName(p));
+                  const constant =
+                    params.length === 0 &&
+                    !fnExpr.op1.symbols.includes(variable);
+                  if (
+                    !constant &&
+                    (params.length !== 1 || params[0] !== variable)
+                  )
+                    return undefined;
+                }
+
+                // A pole strictly inside the bounds: the integral diverges, and no
+                // quadrature can say otherwise — the adaptive Gauss–Kronrod below
+                // would report a finite `Measurement` with a confident error bar
+                // (`∫₀² sec t dt` → `8.316585 ± 0.000016`), since its error estimate
+                // is blind to a singularity it happens to straddle. Answer what the
+                // integral actually is: `+∞`/`−∞` when the integrand keeps one sign
+                // across every pole, `NaN` when it changes sign (no value, not even
+                // an infinite one). Placed AFTER the parameter-agreement guard above,
+                // so the body examined binds nothing but the integration variable
+                // (a spare formal parameter could otherwise read a same-named
+                // global). The iterated form runs the same check per dimension in
+                // `nIntegrateMultiple`. The values of the other assigned symbols are
+                // substituted first: the compiled integrand reads them, so the check
+                // must examine the same function (see `withAssignedValues`).
+                const pole = withValueShield(ce, intVarNames, () =>
+                  interiorPoleVerdict(
+                    withAssignedValues(
+                      ce,
+                      isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
+                      [variable]
+                    ),
+                    variable,
+                    lower,
+                    upper,
+                    ce
+                  )
                 );
-              count = b.nops;
-            }
-          }
-          if (count !== undefined) {
-            const results: Expression[] = [];
-            for (let i = 0; i < count; i++) {
-              const limits = ops.slice(1).map((l, k) => {
-                if (!isFunction(l, 'Limits')) return l;
-                const [lo, hi] = limitValues[k].map((b) =>
-                  isFunction(b, 'List') ? b.ops[i] : b
-                );
-                return ce.function('Limits', [l.op1, lo, hi]);
-              });
-              results.push(ce.function('Integrate', [f, ...limits]).N());
-            }
-            return ce.function('List', results);
-          }
+                if (pole !== undefined) return poleVerdictValue(ce, pole);
 
-          // Multiple limits (`Integrate(f, Limits(x,…), Limits(y,…))`):
-          // iterated quadrature over every limit. The single-limit path below
-          // reads only `ops[1]` and would silently drop the other dimensions.
-          // The bound values computed above are passed on, so that a bound
-          // is not evaluated a second time.
-          if (ops.length > 2)
-            return withValueShield(ce, intVarNames, () =>
-              nIntegrateMultiple(ce, f, ops.slice(1), limitValues)
-            );
-
-          const firstLimit = ops[1];
-          if (!isFunction(firstLimit) || limitValues[0].length !== 2)
-            return undefined;
-
-          const [lowerValue, upperValue] = limitValues[0];
-          const [lower, upper] = [lowerValue.re, upperValue.re];
-          if (isNaN(lower) || isNaN(upper)) return undefined;
-
-          // Get the integration variable from the limits. A limit that names
-          // no variable reads it from the parameters of the integrand, as
-          // the exact route does (`implicitIntegrationVariable`). When the
-          // integrand has no parameter for it, the integrand is a constant
-          // (see below), so `∫₀¹ 2` is `2` here too. The cases that
-          // `implicitIntegrationVariable` declines were refused at the start
-          // of the evaluation.
-          let variable = sym(firstLimit.op1) ?? 'x';
-          if (variable === 'Nothing') {
-            const implicit = implicitIntegrationVariable(f, ops.slice(1), 0);
-            // A constant integrand: its integral is
-            // `integrand·(upper − lower)`, as on the exact route, with no
-            // quadrature (`constantIntegral`). Quadrature gave this value
-            // only when it recognized the constant tail of an infinite
-            // interval.
-            if (implicit === undefined)
-              return constantIntegral(
-                ce,
-                liftIntegrand(f),
-                lowerValue,
-                upperValue,
-                true
-              );
-            variable = implicit ?? variable;
-          }
-
-          // Compile the integrand as a function.
-          // If it's already a Function expression, compile directly.
-          // Otherwise wrap it in a Function to compile correctly for numerical eval.
-          // This converts e.g. 'x' to ['Function', 'x', 'x'] -> (x) => x
-          const fnExpr =
-            f.operator === 'Function' ? f : ce.expr(['Function', f, variable]);
-
-          // A user-supplied `Function` literal may declare parameters the
-          // single limit does not supply — `Integrate(Function(x+q, x, q),
-          // Limits(x,0,1))`. Those are FORMAL parameters, so `f.unknowns` is
-          // empty and the free-symbol guard above passes; the literal then
-          // compiles two-arity, is invoked unary, and quadrature reads `NaN`.
-          // Mirror the parameter/variable agreement check `nIntegrateMultiple`
-          // already performs, and stay symbolic instead.
-          // A literal with no parameter is a constant function, and is
-          // integrated as one when its body does not read a symbol with the
-          // name of the variable. With `x := 4`, the literal `() ↦ √x` with
-          // the limit `Limits(x, 0, 1)` reads `x`, which the limit binds:
-          // the exact route integrates it with respect to `x`, so it is not
-          // integrated as a constant here.
-          if (isFunction(fnExpr, 'Function')) {
-            const params = fnExpr.ops
-              .slice(1)
-              .map((p) => functionLiteralParameterName(p));
-            const constant =
-              params.length === 0 && !fnExpr.op1.symbols.includes(variable);
-            if (!constant && (params.length !== 1 || params[0] !== variable))
-              return undefined;
-          }
-
-          // A pole strictly inside the bounds: the integral diverges, and no
-          // quadrature can say otherwise — the adaptive Gauss–Kronrod below
-          // would report a finite `Measurement` with a confident error bar
-          // (`∫₀² sec t dt` → `8.316585 ± 0.000016`), since its error estimate
-          // is blind to a singularity it happens to straddle. Answer what the
-          // integral actually is: `+∞`/`−∞` when the integrand keeps one sign
-          // across every pole, `NaN` when it changes sign (no value, not even
-          // an infinite one). Placed AFTER the parameter-agreement guard above,
-          // so the body examined binds nothing but the integration variable
-          // (a spare formal parameter could otherwise read a same-named
-          // global). The iterated form runs the same check per dimension in
-          // `nIntegrateMultiple`. The values of the other assigned symbols are
-          // substituted first: the compiled integrand reads them, so the check
-          // must examine the same function (see `withAssignedValues`).
-          const pole = withValueShield(ce, intVarNames, () =>
-            interiorPoleVerdict(
-              withAssignedValues(
-                ce,
-                isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
-                [variable]
-              ),
-              variable,
-              lower,
-              upper,
-              ce
-            )
-          );
-          if (pole !== undefined) return poleVerdictValue(ce, pole);
-
-          // An integrand that does not depend on the variable and whose value
-          // is infinite — typically the inner integral of a nested integral
-          // that diverges (`∫₀² ∫₀² (y − 1)⁻² dy dx`, whose inner integral
-          // is `+∞`) — gives that infinity, negated for reversed bounds.
-          // Quadrature cannot answer it: every sample is infinite and the
-          // weighted sum is `NaN`. The integrand is evaluated here only when
-          // it is pure, so that an effect (`Random()`) is not run once more.
-          const infinite = infiniteConstantIntegral(
-            ce,
-            isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
-            variable,
-            Math.sign(upper - lower)
-          );
-          if (infinite !== undefined) return infinite;
-
-          // A nested double integral whose integrand is singular at one
-          // point of the box, `∫₀¹ ∫₀¹ ((x − a)² + (y − b)²)^(−1/2) dy dx`.
-          const aroundPoint = nestedSingularPointIntegral(
-            ce,
-            fnExpr,
-            variable,
-            lower,
-            upper
-          );
-          if (aroundPoint !== undefined) return aroundPoint;
-
-          const shield = <T>(run: () => T): T =>
-            withValueShield(ce, intVarNames, run);
-          const { integrand, compiled } = integrandPartsOf(ce, fnExpr, shield);
-          const halves = endpointHalves(
-            ce,
-            fnExpr,
-            {
-              lowerBound: firstLimit.op2,
-              upperBound: firstLimit.op3,
-              lower,
-              upper,
-            },
-            { compiled },
-            shield
-          );
-          const trigProduct = trigProductParts(ce, fnExpr, shield);
-
-          // ONE sub-stream for both passes: the imaginary pass continues where
-          // the real pass stopped. Re-deriving the stream per pass would give
-          // both passes the same draws, while `measurementFromParts` combines
-          // their errors as independent (see `nIntegrateMultiple`, which
-          // shares its stream across levels for the same reason).
-          const draw = ce._substream(mixTags(f.hash, firstLimit.hash));
-
-          const nested = {
-            holdsIntegral: fnExpr.has(['Integrate', 'NIntegrate']),
-          };
-          // Integrate ONE real-valued part of the integrand over the interval.
-          const integrateReal = (part: 're' | 'im') =>
-            integrateRealPart(ce, integrand[part], lower, upper, {
-              compiled,
-              uncached: integrand.uncached,
-              // An effect of the integrand must not run a second time at a
-              // point (see `withLogSpaceFallback`).
-              replayed: isTransitivelyPure(fnExpr)
-                ? integrand.replayed
-                : undefined,
-              draw,
-              nested,
-              halves: () => halves(part),
-              trigProduct: () => trigProduct(part),
-            });
-
-          const re = integrateReal('re');
-          // A real integrand that diverges on an infinite tail with one sign
-          // (`∫₀^∞ x dx`, `∫₀^∞ eˣ dx`) is `+∞` or `−∞`, as on the exact route.
-          if (re.infinite !== undefined && !integrand.sawImaginary())
-            return re.infinite > 0 ? ce.PositiveInfinity : ce.NegativeInfinity;
-          // The quadrature found a divergence, which has no sign. A pole AT
-          // a bound (`∫₀¹ t⁻² dt`) gives the sign: the integral diverges with
-          // the sign of the integrand next to that bound, inside the
-          // interval, as on the exact route (see `endpointPoleVerdict`). Not
-          // when the quadrature could not tell a divergence from a
-          // convergence (`undecided`): the convergent
-          // `∫₀^½ dt/(t·(−ln t)^1.001) = 1000.37` also has a pole at 0 by
-          // that test, and it was `+∞`.
-          if (re.divergent && re.undecided !== true) {
-            const endpoint = withValueShield(ce, intVarNames, () =>
-              endpointPoleVerdict(
-                withAssignedValues(
+                // An integrand that does not depend on the variable and whose value
+                // is infinite — typically the inner integral of a nested integral
+                // that diverges (`∫₀² ∫₀² (y − 1)⁻² dy dx`, whose inner integral
+                // is `+∞`) — gives that infinity, negated for reversed bounds.
+                // Quadrature cannot answer it: every sample is infinite and the
+                // weighted sum is `NaN`. The integrand is evaluated here only when
+                // it is pure, so that an effect (`Random()`) is not run once more.
+                const infinite = infiniteConstantIntegral(
                   ce,
                   isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
-                  [variable]
-                ),
-                variable,
-                lower,
-                upper,
-                ce
-              )
-            );
-            if (endpoint !== undefined) return poleVerdictValue(ce, endpoint);
-          }
-          // A divergence or an overflow with no sign: the exact route decides
-          // it when it can (`exactDivergenceValue`), as compiled code does
-          // with the closed form: `∫₀^∞ (x − 1) dx` is `+∞`. The bounds are
-          // passed as values, so that they are not evaluated again.
-          if ((re.divergent || re.overflow) && !integrand.sawImaginary()) {
-            const exact = exactDivergenceValue(
-              ce,
-              fnExpr,
-              lowerValue,
-              upperValue
-            );
-            if (exact !== undefined) return exact;
-          }
-          // A divergence that only the halves of the interval found, and
-          // that nothing above confirmed: the result without the halves
-          // (`unconfirmed`, see `integrateRealPart`).
-          const value = re.unconfirmed ?? re;
-          // No sample was a number: nothing was integrated. Stay symbolic
-          // (the closed form, when there is one, is then still reachable),
-          // unless every sample was the undefined value: the integral is
-          // then `NaN` (`sawOnlyUndefinedValues`).
-          if (Number.isNaN(value.estimate) && !integrand.sawNumeric())
-            return integrand.sawOnlyUndefinedValues() ? ce.NaN : undefined;
-          if (!integrand.sawImaginary()) return measurementFromParts(ce, value);
-          const im = integrateReal('im');
-          return measurementFromParts(ce, value, im.unconfirmed ?? im);
-        }
-
-        // A bound can read a symbol that has the name of an integration
-        // variable but another binding: the upper bound of `∫₀ᵏ k dk` is the
-        // `k` of the enclosing scope, since the bounds of a limit are
-        // outside the scope of its variable. The shield below hides the
-        // value of every symbol with the name of a variable, so with
-        // `k := 2` the bound read no value and the integral was `k²/2`
-        // instead of `2`. Such a bound is evaluated here, before the shield.
-        // A bound that reads a variable of this integral (the bound `x` of
-        // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not.
-        const ownBindings =
-          expression !== undefined
-            ? boundVariableBindings(expression)
-            : undefined;
-        const readsOuterNamesake = (b: Expression): boolean =>
-          b.symbols.some((name) => intVarNames.includes(name)) &&
-          rewriteWithBinders(b, (s, shadowed) => {
-            if (!intVarNames.includes(s.symbol) || shadowed?.has(s.symbol))
-              return s;
-            const def = s.valueDefinition;
-            if (
-              def === undefined ||
-              sameBindingDef(def, ownBindings?.get(s.symbol) ?? undefined)
-            )
-              return s;
-            return ce.Nothing;
-          }) !== b;
-        const limitsSequence = ops.slice(1).map((l) => {
-          if (!isFunction(l, 'Limits') || ownBindings === undefined) return l;
-          const bounds = l.ops
-            .slice(1)
-            .map((b) => (readsOuterNamesake(b) ? b.evaluate() : b));
-          return bounds.every((b, i) => b === l.ops[i + 1])
-            ? l
-            : ce.function('Limits', [l.op1, ...bounds]);
-        });
-
-        // Indefinite integral?
-        if (limitsSequence.length === 0) {
-          return undefined;
-        }
-
-        // A parameter of the running call whose value does not vary with an
-        // integration variable but holds a symbol with its name is shielded
-        // too: its value is put in by the call, after the integration
-        // (`independentParameterNames`).
-        const shielded = [
-          ...intVarNames,
-          ...independentParameterNames(ce, liftedHere(), intVarNames),
-        ];
-        const result = withValueShield(ce, shielded, () => {
-          let expr = ops[0];
-          const argNames = isFunction(expr)
-            ? expr.ops.slice(1).map((x) => sym(x))
-            : [];
-
-          let isIndefinite = true;
-          for (let i = limitsSequence.length - 1; i >= 0; i--) {
-            // An inner integral with a list bound gives a LIST integrand for
-            // the remaining (outer) limits: one integral per element, paired
-            // with the elements of an outer list bound.
-            if (isFunction(expr, 'List')) {
-              const remaining = limitsSequence.slice(0, i + 1);
-              return (
-                integrateListIntegrand(ce, expr, remaining, false) ??
-                ce.function('Integrate', [expr, ...remaining])
-              );
-            }
-            if (!isFunction(limitsSequence[i])) continue;
-            const limitFn = limitsSequence[i] as Expression &
-              import('../global-types.js').FunctionInterface;
-            const [varExpr, lower, upper] = limitFn.ops;
-            let variable = sym(varExpr);
-
-            // A limit that names no variable reads it from the parameters of
-            // the integrand (`implicitIntegrationVariable`). When the
-            // integrand has no parameter for it, `variable` stays `Nothing`
-            // and the integrand is a constant (see below). The cases that
-            // `implicitIntegrationVariable` declines (`null`) were refused at
-            // the start of the evaluation.
-            if (variable === 'Nothing')
-              variable =
-                implicitIntegrationVariable(ops[0], limitsSequence, i) ??
-                variable;
-            // Default variable name if missing
-            if (!variable && i < argNames.length) variable = argNames[i];
-            if (!variable) variable = 'x';
-
-            // Consult the opt-in provider before the built-in antiderivative.
-            // Bounded definite reductions follow unusable primitive results.
-            let antideriv: Expression | null = null;
-            let providerEndpoint: Expression | undefined;
-            let pole: ReturnType<typeof interiorPoleVerdict>;
-            // Work on the LIFTED integrand: both paths below unwrap the
-            // `Function`/`Block` scaffolding anyway, and lifting it here
-            // re-binds its symbols to the caller's, so they agree with the
-            // occurrences these paths mint themselves (`liftIntegrand`).
-            // The integrand of an iterated integral written as nested
-            // integrals (`\int\int |x-y|\,dx\,dy` on the parse route) is,
-            // or contains, an unevaluated inner `Integrate`
-            // (`∫_0^1 x ∫_{−1}^{1} |x| dx dx`). Evaluate each inner integral
-            // first, so that the split at the kinks and the antiderivative
-            // below see its closed form (see `evaluateInnerIntegrals`).
-            // The inner integrals are evaluated knowing the range of this
-            // integral and of the enclosing ones (see `enclosingRangesOf`).
-            const isDefinite =
-              sym(lower) !== 'Nothing' && sym(upper) !== 'Nothing';
-            const ranges = [
-              ...outerRanges(limitsSequence.slice(0, i)),
-              ...enclosingRanges(ce),
-            ];
-            const integrand = withEnclosingRanges(
-              ce,
-              isDefinite
-                ? [{ name: variable, lower, upper }, ...ranges]
-                : ranges,
-              () =>
-                evaluateInnerIntegrals(liftIntegrand(expr), [
                   variable,
-                  ...intVarNames,
-                  ...ranges.map((r) => r.name),
-                ])
-            );
-            // A definite integral whose integrand has `Abs(u)` or `Sign(u)`
-            // with `u` linear in the variable is integrated piece by piece
-            // between the points where `u` changes sign. The whole-interval
-            // antiderivative can have a jump at those points, and the
-            // fundamental theorem of calculus would add the jump to the
-            // result (see `integrateAcrossKinks`).
-            // Over proven-equal bounds (`∫_1^1`, `∫_a^a`) the integral is
-            // zero. This is decided first: the split below declines an empty
-            // interval, and the whole-interval antiderivative can have a
-            // `Sign(u)` term, which leaves the integral unevaluated.
-            if (
-              isDefinite &&
-              (lower.isSame(upper) ||
-                decidedSign(ce.function('Subtract', [upper, lower])) === 0)
-            ) {
-              isIndefinite = false;
-              expr = ce.Zero;
-              continue;
-            }
-            // An infinite constant integrand — typically the value of a
-            // divergent inner integral (`∫₀² ∫₀² (y − 1)⁻² dy dx`) — over an
-            // interval of nonzero length is that infinity, negated for
-            // reversed bounds. The antiderivative `+∞·x` cannot be
-            // differenced at the bounds (`+∞·2 − +∞·0` has no value), so
-            // this is decided before it. A held integrand can be the raw
-            // symbol `PositiveInfinity`: `.canonical` makes it the number.
-            const infinite = isDefinite ? integrand.canonical : undefined;
-            if (isNumber(infinite) && infinite.isInfinity === true) {
-              const orientation = decidedSign(
-                ce.function('Subtract', [upper, lower])
-              );
-              isIndefinite = false;
-              expr =
-                orientation === 1
-                  ? infinite
-                  : orientation === -1
-                    ? infinite.neg()
-                    : ce.function('Integrate', [
+                  Math.sign(upper - lower)
+                );
+                if (infinite !== undefined) return infinite;
+
+                // A nested double integral whose integrand is singular at one
+                // point of the box, `∫₀¹ ∫₀¹ ((x − a)² + (y − b)²)^(−1/2) dy dx`.
+                const aroundPoint = nestedSingularPointIntegral(
+                  ce,
+                  fnExpr,
+                  variable,
+                  lower,
+                  upper
+                );
+                if (aroundPoint !== undefined) return aroundPoint;
+
+                const shield = <T>(run: () => T): T =>
+                  withValueShield(ce, intVarNames, run);
+                const { integrand, compiled } = integrandPartsOf(
+                  ce,
+                  fnExpr,
+                  shield
+                );
+                const halves = endpointHalves(
+                  ce,
+                  fnExpr,
+                  {
+                    lowerBound: firstLimit.op2,
+                    upperBound: firstLimit.op3,
+                    lower,
+                    upper,
+                  },
+                  { compiled },
+                  shield
+                );
+                const trigProduct = trigProductParts(ce, fnExpr, shield);
+
+                // ONE sub-stream for both passes: the imaginary pass continues where
+                // the real pass stopped. Re-deriving the stream per pass would give
+                // both passes the same draws, while `measurementFromParts` combines
+                // their errors as independent (see `nIntegrateMultiple`, which
+                // shares its stream across levels for the same reason).
+                const draw = ce._substream(mixTags(f.hash, firstLimit.hash));
+
+                const nested = {
+                  holdsIntegral: fnExpr.has(['Integrate', 'NIntegrate']),
+                };
+                // Integrate ONE real-valued part of the integrand over the interval.
+                const integrateReal = (part: 're' | 'im') =>
+                  integrateRealPart(ce, integrand[part], lower, upper, {
+                    compiled,
+                    uncached: integrand.uncached,
+                    // An effect of the integrand must not run a second time at a
+                    // point (see `withLogSpaceFallback`).
+                    replayed: isTransitivelyPure(fnExpr)
+                      ? integrand.replayed
+                      : undefined,
+                    draw,
+                    nested,
+                    halves: () => halves(part),
+                    trigProduct: () => trigProduct(part),
+                  });
+
+                const re = integrateReal('re');
+                // A real integrand that diverges on an infinite tail with one sign
+                // (`∫₀^∞ x dx`, `∫₀^∞ eˣ dx`) is `+∞` or `−∞`, as on the exact route.
+                if (re.infinite !== undefined && !integrand.sawImaginary())
+                  return re.infinite > 0
+                    ? ce.PositiveInfinity
+                    : ce.NegativeInfinity;
+                // The quadrature found a divergence, which has no sign. A pole AT
+                // a bound (`∫₀¹ t⁻² dt`) gives the sign: the integral diverges with
+                // the sign of the integrand next to that bound, inside the
+                // interval, as on the exact route (see `endpointPoleVerdict`). Not
+                // when the quadrature could not tell a divergence from a
+                // convergence (`undecided`): the convergent
+                // `∫₀^½ dt/(t·(−ln t)^1.001) = 1000.37` also has a pole at 0 by
+                // that test, and it was `+∞`.
+                if (re.divergent && re.undecided !== true) {
+                  const endpoint = withValueShield(ce, intVarNames, () =>
+                    endpointPoleVerdict(
+                      withAssignedValues(
+                        ce,
+                        isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
+                        [variable]
+                      ),
+                      variable,
+                      lower,
+                      upper,
+                      ce
+                    )
+                  );
+                  if (endpoint !== undefined)
+                    return poleVerdictValue(ce, endpoint);
+                }
+                // A divergence or an overflow with no sign: the exact route decides
+                // it when it can (`exactDivergenceValue`), as compiled code does
+                // with the closed form: `∫₀^∞ (x − 1) dx` is `+∞`. The bounds are
+                // passed as values, so that they are not evaluated again.
+                if (
+                  (re.divergent || re.overflow) &&
+                  !integrand.sawImaginary()
+                ) {
+                  const exact = exactDivergenceValue(
+                    ce,
+                    fnExpr,
+                    lowerValue,
+                    upperValue
+                  );
+                  if (exact !== undefined) return exact;
+                }
+                // A divergence that only the halves of the interval found, and
+                // that nothing above confirmed: the result without the halves
+                // (`unconfirmed`, see `integrateRealPart`).
+                const value = re.unconfirmed ?? re;
+                // No sample was a number: nothing was integrated. Stay symbolic
+                // (the closed form, when there is one, is then still reachable),
+                // unless every sample was the undefined value: the integral is
+                // then `NaN` (`sawOnlyUndefinedValues`).
+                if (Number.isNaN(value.estimate) && !integrand.sawNumeric())
+                  return integrand.sawOnlyUndefinedValues()
+                    ? ce.NaN
+                    : undefined;
+                if (!integrand.sawImaginary())
+                  return measurementFromParts(ce, value);
+                const im = integrateReal('im');
+                return measurementFromParts(ce, value, im.unconfirmed ?? im);
+              }
+
+              // A bound can read a symbol that has the name of an integration
+              // variable but another binding: the upper bound of `∫₀ᵏ k dk` is the
+              // `k` of the enclosing scope, since the bounds of a limit are
+              // outside the scope of its variable. The shield below hides the
+              // value of every symbol with the name of a variable, so with
+              // `k := 2` the bound read no value and the integral was `k²/2`
+              // instead of `2`. Such a bound is evaluated here, before the shield.
+              // A bound that reads a variable of this integral (the bound `x` of
+              // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not. Nor
+              // is a bound that reads the variable of an outer limit that
+              // names no variable (the bound `x` of `Limits(y, 0, x)` after
+              // `Limits(Nothing, 0, 1)` with the integrand `(x, y) ↦ 1`): the
+              // scope of `Integrate` does not bind that variable, so the
+              // symbol has the binding of the enclosing scope, and its value
+              // stays hidden when another symbol of the bound makes it
+              // evaluated (`implicitVariablesRead()`).
+              const ownBindings =
+                expression !== undefined
+                  ? boundVariableBindings(expression)
+                  : undefined;
+              const readsOuterNamesake = (
+                b: Expression,
+                implicitOuter: ReadonlyArray<string>
+              ): boolean =>
+                b.symbols.some((name) => intVarNames.includes(name)) &&
+                rewriteWithBinders(b, (s, shadowed) => {
+                  if (
+                    !intVarNames.includes(s.symbol) ||
+                    implicitOuter.includes(s.symbol) ||
+                    shadowed?.has(s.symbol)
+                  )
+                    return s;
+                  const def = s.valueDefinition;
+                  if (
+                    def === undefined ||
+                    sameBindingDef(def, ownBindings?.get(s.symbol) ?? undefined)
+                  )
+                    return s;
+                  return ce.Nothing;
+                }) !== b;
+              const limitsSequence = ops.slice(1).map((l, k) => {
+                if (!isFunction(l, 'Limits') || ownBindings === undefined)
+                  return l;
+                const bounds = l.ops.slice(1).map((b) => {
+                  const implicitOuter = implicitVariablesRead(
+                    ops[0],
+                    ops.slice(1),
+                    k,
+                    b
+                  );
+                  return readsOuterNamesake(b, implicitOuter)
+                    ? withValueShield(ce, implicitOuter, () => b.evaluate())
+                    : b;
+                });
+                return bounds.every((b, i) => b === l.ops[i + 1])
+                  ? l
+                  : ce.function('Limits', [l.op1, ...bounds]);
+              });
+
+              // Indefinite integral?
+              if (limitsSequence.length === 0) {
+                return undefined;
+              }
+
+              return withValueShield(ce, intVarNames, () => {
+                let expr = ops[0];
+                const argNames = isFunction(expr)
+                  ? expr.ops.slice(1).map((x) => sym(x))
+                  : [];
+
+                let isIndefinite = true;
+                for (let i = limitsSequence.length - 1; i >= 0; i--) {
+                  // An inner integral with a list bound gives a LIST integrand for
+                  // the remaining (outer) limits: one integral per element, paired
+                  // with the elements of an outer list bound.
+                  if (isFunction(expr, 'List')) {
+                    const remaining = limitsSequence.slice(0, i + 1);
+                    return (
+                      integrateListIntegrand(ce, expr, remaining, false) ??
+                      ce.function('Integrate', [expr, ...remaining])
+                    );
+                  }
+                  if (!isFunction(limitsSequence[i])) continue;
+                  const limitFn = limitsSequence[i] as Expression &
+                    import('../global-types.js').FunctionInterface;
+                  const [varExpr, lower, upper] = limitFn.ops;
+                  let variable = sym(varExpr);
+
+                  // A limit that names no variable reads it from the parameters of
+                  // the integrand (`implicitIntegrationVariable`). When the
+                  // integrand has no parameter for it, `variable` stays `Nothing`
+                  // and the integrand is a constant (see below). The cases that
+                  // `implicitIntegrationVariable` declines (`null`) were refused at
+                  // the start of the evaluation.
+                  if (variable === 'Nothing')
+                    variable =
+                      implicitIntegrationVariable(ops[0], limitsSequence, i) ??
+                      variable;
+                  // Default variable name if missing
+                  if (!variable && i < argNames.length) variable = argNames[i];
+                  if (!variable) variable = 'x';
+
+                  // Consult the opt-in provider before the built-in antiderivative.
+                  // Bounded definite reductions follow unusable primitive results.
+                  let antideriv: Expression | null = null;
+                  let providerEndpoint: Expression | undefined;
+                  let pole: ReturnType<typeof interiorPoleVerdict>;
+                  // Work on the LIFTED integrand: both paths below unwrap the
+                  // `Function`/`Block` scaffolding anyway, and lifting it here
+                  // re-binds its symbols to the caller's, so they agree with the
+                  // occurrences these paths mint themselves (`liftIntegrand`).
+                  // The integrand of an iterated integral written as nested
+                  // integrals (`\int\int |x-y|\,dx\,dy` on the parse route) is,
+                  // or contains, an unevaluated inner `Integrate`
+                  // (`∫_0^1 x ∫_{−1}^{1} |x| dx dx`). Evaluate each inner integral
+                  // first, so that the split at the kinks and the antiderivative
+                  // below see its closed form (see `evaluateInnerIntegrals`).
+                  // The inner integrals are evaluated knowing the range of this
+                  // integral and of the enclosing ones (see `enclosingRangesOf`).
+                  const isDefinite =
+                    sym(lower) !== 'Nothing' && sym(upper) !== 'Nothing';
+                  const ranges = [
+                    ...outerRanges(limitsSequence.slice(0, i)),
+                    ...enclosingRanges(ce),
+                  ];
+                  const integrand = withEnclosingRanges(
+                    ce,
+                    isDefinite
+                      ? [{ name: variable, lower, upper }, ...ranges]
+                      : ranges,
+                    () =>
+                      evaluateInnerIntegrals(liftIntegrand(expr), [
+                        variable,
+                        ...intVarNames,
+                        ...ranges.map((r) => r.name),
+                      ])
+                  );
+                  // A definite integral whose integrand has `Abs(u)` or `Sign(u)`
+                  // with `u` linear in the variable is integrated piece by piece
+                  // between the points where `u` changes sign. The whole-interval
+                  // antiderivative can have a jump at those points, and the
+                  // fundamental theorem of calculus would add the jump to the
+                  // result (see `integrateAcrossKinks`).
+                  // Over proven-equal bounds (`∫_1^1`, `∫_a^a`) the integral is
+                  // zero. This is decided first: the split below declines an empty
+                  // interval, and the whole-interval antiderivative can have a
+                  // `Sign(u)` term, which leaves the integral unevaluated.
+                  if (
+                    isDefinite &&
+                    (lower.isSame(upper) ||
+                      decidedSign(ce.function('Subtract', [upper, lower])) ===
+                        0)
+                  ) {
+                    isIndefinite = false;
+                    expr = ce.Zero;
+                    continue;
+                  }
+                  // An infinite constant integrand — typically the value of a
+                  // divergent inner integral (`∫₀² ∫₀² (y − 1)⁻² dy dx`) — over an
+                  // interval of nonzero length is that infinity, negated for
+                  // reversed bounds. The antiderivative `+∞·x` cannot be
+                  // differenced at the bounds (`+∞·2 − +∞·0` has no value), so
+                  // this is decided before it. A held integrand can be the raw
+                  // symbol `PositiveInfinity`: `.canonical` makes it the number.
+                  const infinite = isDefinite ? integrand.canonical : undefined;
+                  if (isNumber(infinite) && infinite.isInfinity === true) {
+                    const orientation = decidedSign(
+                      ce.function('Subtract', [upper, lower])
+                    );
+                    isIndefinite = false;
+                    expr =
+                      orientation === 1
+                        ? infinite
+                        : orientation === -1
+                          ? infinite.neg()
+                          : ce.function('Integrate', [
+                              expr,
+                              ce.function('Limits', [
+                                ce.symbol(variable),
+                                lower,
+                                upper,
+                              ]),
+                            ]);
+                    continue;
+                  }
+                  // A limit that names no variable, for an integrand with no
+                  // parameter for it: the integrand does not depend on the
+                  // variable, and the integral is `integrand·(upper − lower)`.
+                  // Without this, the integrand was integrated with respect to the
+                  // symbol `Nothing`, and `\int_0^1 2` was `0`. See
+                  // `constantIntegral` for the zero, `NaN` and equal-bound cases.
+                  if (variable === 'Nothing' && isDefinite) {
+                    isIndefinite = false;
+                    expr =
+                      constantIntegral(
+                        ce,
+                        integrand,
+                        lower,
+                        upper,
+                        numericApproximation ?? false
+                      ) ??
+                      ce.function('Integrate', [
+                        expr,
+                        ce.function('Limits', [ce.Nothing, lower, upper]),
+                      ]);
+                    continue;
+                  }
+                  // Read before the antiderivative search: see the arm below that
+                  // keeps a definite integral inert when the count changes.
+                  const unstableBefore = unstableClosedForms.count;
+                  // Expensive exact reductions are fallbacks, not a new default path.
+                  // Check the original integrand before accepting a transformed answer.
+                  const definiteFallback = (): Expression | undefined => {
+                    if (
+                      isElementaryIntegrationFunction(
+                        integrand,
+                        variable,
+                        false
+                      )
+                    )
+                      return undefined;
+                    // The symmetry reductions of `integrateDefiniteElementary` come
+                    // first: they are cheap and give the simplest form. The
+                    // composition search after them evaluates a nested integral,
+                    // which a registered provider (Rubi) can answer in a form with
+                    // complex terms that cancel: with Rubi loaded,
+                    // `∫₁²⁰¹¹ √x/(√(2012−x)+√x) dx` was
+                    // `1005 − 1006 artanh(√2011/2011) − 503 ln 1005 +
+                    // 503 ln(−1005) + 1006 artanh(√2011)`, where the reflection
+                    // identity gives `1005`.
+                    const candidate =
+                      integrateDefiniteElementary(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      logarithmicParameterDifference(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateReciprocalRational(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateComposition(
+                        integrand,
+                        variable,
+                        (body, name, bounds) =>
+                          ce
+                            .function('Integrate', [
+                              body,
+                              ce.function('Limits', [
+                                ce.symbol(name),
+                                ...bounds!,
+                              ]),
+                            ])
+                            .evaluate(),
+                        [lower, upper]
+                      ) ??
+                      integrateBySubstitution(
+                        integrand,
+                        variable,
+                        lower,
+                        upper,
+                        [
+                          generalizedBeta,
+                          betaLogMoment,
+                          logarithmicParameter,
+                          logarithmicSeriesMoment,
+                          integratedPowerSeries,
+                          telescopingProduct,
+                          infiniteTelescopingProduct,
+                        ]
+                      )?.value ??
+                      integrateBetaMoment(integrand, variable, lower, upper) ??
+                      integrateTrigPolynomial(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateRationalTrig(integrand, variable, lower, upper)
+                        ?.value ??
+                      integrateDiscreteMoments(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateDiscreteAlgebra(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateDiscreteReciprocal(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateWeightedDiscrete(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateDefiniteSeries(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integratePolynomialSeries(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateProductDerivative(
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      integrateBoseMoment(integrand, variable, lower, upper);
+                    if (candidate === undefined) return undefined;
+                    const original = withAssignedValues(ce, integrand, [
+                      variable,
+                    ]);
+                    const verdict =
+                      interiorPoleVerdict(
+                        original,
+                        variable,
+                        lower,
+                        upper,
+                        ce
+                      ) ??
+                      constantFactorPoleVerdict(
+                        ce,
+                        original,
+                        variable,
+                        lower,
+                        upper
+                      );
+                    if (verdict) {
+                      if (verdict.sign === 'mixed') return ce.NaN;
+                      if (verdict.sign === 'positive')
+                        return ce.PositiveInfinity;
+                      if (verdict.sign === 'negative')
+                        return ce.NegativeInfinity;
+                      return undefined;
+                    }
+                    // Each reduction proves its parameter and interval conditions.
+                    // The speculative symbolic-pole scan used for generic primitives
+                    // cannot override those proofs: it treats a bound product index
+                    // as a free parameter, e.g. k>=1 in (1+x/(k+1))/(1+x/k).
+                    return candidate;
+                  };
+                  if (isDefinite) {
+                    // Splitting discontinuities precedes endpoint subtraction: a local
+                    // primitive can jump at a kink or a symbolic-exponent zero.
+                    const split =
+                      (hasLargeIntegrationPower(integrand, variable)
+                        ? generalizedBeta(integrand, variable, lower, upper)
+                            ?.value
+                        : undefined) ??
+                      (hasHighDegreeReciprocalDenominator(integrand, variable)
+                        ? integrateReciprocalRational(
+                            integrand,
+                            variable,
+                            lower,
+                            upper
+                          )
+                        : undefined) ??
+                      integratePiecewise(
+                        ce,
+                        integrand,
+                        variable,
+                        lower,
+                        upper
+                      ) ??
+                      (!polygammaDomainKnown(integrand, variable, lower, upper)
+                        ? 'inert'
+                        : undefined) ??
+                      integrateAcrossKinks(
+                        ce,
+                        integrand,
+                        variable,
+                        lower,
+                        upper,
+                        numericApproximation ?? false
+                      ) ??
+                      integrateAtSymbolicExponentZeros(
+                        ce,
+                        integrand,
+                        variable,
+                        lower,
+                        upper,
+                        numericApproximation ?? false
+                      );
+                    if (split !== undefined) {
+                      isIndefinite = false;
+                      expr =
+                        split === 'inert'
+                          ? (definiteFallback() ??
+                            ce.function('Integrate', [
+                              expr,
+                              ce.function('Limits', [
+                                ce.symbol(variable),
+                                lower,
+                                upper,
+                              ]),
+                            ]))
+                          : split;
+                      continue;
+                    }
+                  }
+                  if (ce._integrationProvider) {
+                    try {
+                      // The provider's rules are the radian ones, as the built-in
+                      // antiderivative's are: in another angular unit it runs on
+                      // the integrand rewritten to the radian convention
+                      // (`withRadianConvention`).
+                      const provider = ce._integrationProvider;
+                      antideriv = withRadianConvention(
+                        integrand,
+                        variable,
+                        (f) => provider(f, variable)
+                      );
+                    } catch (e) {
+                      // A cancellation (deadline/interrupt) thrown inside the provider
+                      // must propagate — swallowing it would turn a timeout into a
+                      // silent fall-through to the built-in antiderivative.
+                      // The name is checked instead of `instanceof`: a provider from
+                      // a plugin bundle (the Rubi integration rules) throws its own
+                      // copy of the `CancellationError` class.
+                      if (e instanceof Error && e.name === 'CancellationError')
+                        throw e;
+                      antideriv = null;
+                    }
+                  }
+                  // A closed provider primitive need not have usable endpoint values
+                  // (or may contain a variable Sign). Prefer a closed built-in
+                  // alternative in that case; it still passes all pole, branch and
+                  // endpoint checks below. Do not temporarily unregister the provider:
+                  // nested evaluations must retain their engine configuration.
+                  if (
+                    antideriv &&
+                    !antideriv.has('Integrate') &&
+                    antideriv.isPure &&
+                    isDefinite &&
+                    integrand.isPure &&
+                    lower.isPure &&
+                    upper.isPure
+                  ) {
+                    const candidate = ce
+                      .expr([
+                        'EvaluateAt',
+                        ['Function', antideriv, variable],
+                        lower,
+                        upper,
+                      ])
+                      .evaluate({ numericApproximation });
+                    providerEndpoint = candidate;
+                    const lostExactness =
+                      !numericApproximation &&
+                      exactExpression(integrand) &&
+                      exactExpression(lower) &&
+                      exactExpression(upper) &&
+                      !exactExpression(candidate);
+                    // A provider endpoint difference with an imaginary part, for an
+                    // integrand proven real on the interval, is not the value (see
+                    // the refusal after the endpoint evaluation below): try the
+                    // built-in primitive first, which may give the real value.
+                    const nonReal = () =>
+                      hasImaginaryPart(candidate) &&
+                      provenRealOnInterval(
+                        withAssignedValues(ce, integrand, [variable]),
+                        variable,
+                        lower,
+                        upper
+                      );
+                    if (
+                      lostExactness ||
+                      hasVariableSign(antideriv, variable) ||
+                      !candidate.isValid ||
+                      candidate.isNaN === true ||
+                      candidate.isInfinity === true ||
+                      candidate.has(['EvaluateAt', 'Limit', 'Integrate']) ||
+                      nonReal()
+                    ) {
+                      const alternative = antiderivative(integrand, variable);
+                      if (
+                        alternative.isValid &&
+                        alternative.isNaN !== true &&
+                        !alternative.has('Integrate') &&
+                        !hasVariableSign(alternative, variable) &&
+                        (!lostExactness || exactExpression(alternative))
+                      ) {
+                        antideriv = alternative;
+                        providerEndpoint = undefined;
+                      }
+                    } else if (hasNonRealTerms(candidate)) {
+                      // A real value written with terms that are not real, whose
+                      // imaginary parts cancel: with Rubi loaded,
+                      // `∫₂^∞ 1/(x²−1) dx` was `iπ/2 + artanh(2)`, which is
+                      // `ln(3)/2`. Use the built-in primitive when its value at the
+                      // bounds is the same number with real terms only.
+                      const alternative = antiderivative(integrand, variable);
+                      let value =
+                        alternative.isValid &&
+                        !alternative.has('Integrate') &&
+                        !hasVariableSign(alternative, variable)
+                          ? ce
+                              .expr([
+                                'EvaluateAt',
+                                ['Function', alternative, variable],
+                                lower,
+                                upper,
+                              ])
+                              .evaluate({ numericApproximation })
+                          : undefined;
+                      // An indeterminate form at an infinite bound (`∞ − ∞`) is
+                      // resolved as a limit, as the endpoint evaluation below does.
+                      if (value?.isNaN === true)
+                        value = improperEndpointValue(
+                          alternative,
+                          variable,
+                          lower,
+                          upper,
+                          ce,
+                          numericApproximation ?? false
+                        );
+                      if (
+                        value !== undefined &&
+                        value.isValid &&
+                        value.isNaN !== true &&
+                        value.isFinite === true &&
+                        !value.has(['EvaluateAt', 'Limit', 'Integrate']) &&
+                        !hasImaginaryPart(value) &&
+                        !hasNonRealTerms(value) &&
+                        exactExpression(value) === exactExpression(candidate) &&
+                        sameNumericValue(value, candidate)
+                      ) {
+                        antideriv = alternative;
+                        providerEndpoint = value;
+                      }
+                    }
+                  }
+                  if (!antideriv || antideriv.has('Integrate'))
+                    antideriv = antiderivative(integrand, variable);
+
+                  // An antiderivative with a `Sign(u)` term that jumps at a point
+                  // whose position relative to the bounds is not known (the split
+                  // of `integrateAcrossKinks` declined) is replaced by one that is
+                  // continuous there (see `continuousAcrossSigns`).
+                  let continuous: Expression | undefined;
+                  if (
+                    isDefinite &&
+                    !antideriv.has('Integrate') &&
+                    hasVariableSign(antideriv, variable)
+                  ) {
+                    continuous = continuousAcrossSigns(ce, antideriv, variable);
+                    if (continuous !== undefined) {
+                      antideriv = continuous;
+                      providerEndpoint = undefined;
+                    }
+                  }
+
+                  if (sym(lower) === 'Nothing' && sym(upper) === 'Nothing') {
+                    // Indefinite integral: keep the antiderivative, whether it was
+                    // resolved (a closed form) or left inert (an `Integrate` node, or
+                    // an `Add` such as `5x + Integrate(g, x)` when only some terms
+                    // integrate).
+                    expr = antideriv;
+                  } else if (
+                    antideriv.has('Integrate') ||
+                    (continuous === undefined &&
+                      hasVariableSign(antideriv, variable))
+                  ) {
+                    // The antiderivative could NOT be fully found — the result is
+                    // either an inert `Integrate` (e.g. an unknown integrand, or
+                    // `√(1−x²)/(1+x²)`) or an `Add` that still contains one (e.g.
+                    // `∫ (g(x) + 5) dx → 5x + Integrate(g, x)`). Keep the definite
+                    // integral inert; do NOT wrap it in `EvaluateAt`. Beta-reducing
+                    // the integrand at the bounds would capture the integration
+                    // variable and silently collapse the integral to a wrong finite
+                    // value (∫₋₁¹ √(1−x²)/(1+x²) dx → 0, the `+5` case → 10, etc.).
+                    // The `.N()` path (NIntegrate quadrature) still gives the value.
+                    // See CORRECTNESS_FINDINGS P0-1.
+                    //
+                    // The same applies when the antiderivative has a `Sign(u)` term
+                    // with `u` depending on the variable that the integral could
+                    // not be split at and `continuousAcrossSigns` could not make
+                    // continuous (`u` is not linear in the variable). That term
+                    // jumps where `u` changes sign, and if that point is between
+                    // the bounds, `F(b) − F(a)` includes the jump and is wrong.
+                    isIndefinite = false;
+                    expr =
+                      definiteFallback() ??
+                      ce.function('Integrate', [
                         expr,
                         ce.function('Limits', [
                           ce.symbol(variable),
@@ -10410,402 +11528,334 @@ volumes
                           upper,
                         ]),
                       ]);
-              continue;
-            }
-            // A limit that names no variable, for an integrand with no
-            // parameter for it: the integrand does not depend on the
-            // variable, and the integral is `integrand·(upper − lower)`.
-            // Without this, the integrand was integrated with respect to the
-            // symbol `Nothing`, and `\int_0^1 2` was `0`. See
-            // `constantIntegral` for the zero, `NaN` and equal-bound cases.
-            if (variable === 'Nothing' && isDefinite) {
-              isIndefinite = false;
-              expr =
-                constantIntegral(
-                  ce,
-                  integrand,
-                  lower,
-                  upper,
-                  numericApproximation ?? false
-                ) ??
-                ce.function('Integrate', [
-                  expr,
-                  ce.function('Limits', [ce.Nothing, lower, upper]),
-                ]);
-              continue;
-            }
-            // Read before the antiderivative search: see the arm below that
-            // keeps a definite integral inert when the count changes.
-            const unstableBefore = unstableClosedForms.count;
-            // Expensive exact reductions are fallbacks, not a new default path.
-            // Check the original integrand before accepting a transformed answer.
-            const definiteFallback = (): Expression | undefined => {
-              if (isElementaryIntegrationFunction(integrand, variable, false))
-                return undefined;
-              // The symmetry reductions of `integrateDefiniteElementary` come
-              // first: they are cheap and give the simplest form. The
-              // composition search after them evaluates a nested integral,
-              // which a registered provider (Rubi) can answer in a form with
-              // complex terms that cancel: with Rubi loaded,
-              // `∫₁²⁰¹¹ √x/(√(2012−x)+√x) dx` was
-              // `1005 − 1006 artanh(√2011/2011) − 503 ln 1005 +
-              // 503 ln(−1005) + 1006 artanh(√2011)`, where the reflection
-              // identity gives `1005`.
-              const candidate =
-                integrateDefiniteElementary(
-                  integrand,
-                  variable,
-                  lower,
-                  upper
-                ) ??
-                logarithmicParameterDifference(
-                  integrand,
-                  variable,
-                  lower,
-                  upper
-                ) ??
-                integrateReciprocalRational(
-                  integrand,
-                  variable,
-                  lower,
-                  upper
-                ) ??
-                integrateComposition(
-                  integrand,
-                  variable,
-                  (body, name, bounds) =>
-                    ce
-                      .function('Integrate', [
-                        body,
-                        ce.function('Limits', [ce.symbol(name), ...bounds!]),
-                      ])
-                      .evaluate(),
-                  [lower, upper]
-                ) ??
-                integrateBySubstitution(integrand, variable, lower, upper, [
-                  generalizedBeta,
-                  betaLogMoment,
-                  logarithmicParameter,
-                  logarithmicSeriesMoment,
-                  integratedPowerSeries,
-                  telescopingProduct,
-                  infiniteTelescopingProduct,
-                ])?.value ??
-                integrateBetaMoment(integrand, variable, lower, upper) ??
-                integrateTrigPolynomial(integrand, variable, lower, upper) ??
-                integrateRationalTrig(integrand, variable, lower, upper)
-                  ?.value ??
-                integrateDiscreteMoments(integrand, variable, lower, upper) ??
-                integrateDiscreteAlgebra(integrand, variable, lower, upper) ??
-                integrateDiscreteReciprocal(
-                  integrand,
-                  variable,
-                  lower,
-                  upper
-                ) ??
-                integrateWeightedDiscrete(integrand, variable, lower, upper) ??
-                integrateDefiniteSeries(integrand, variable, lower, upper) ??
-                integratePolynomialSeries(integrand, variable, lower, upper) ??
-                integrateProductDerivative(integrand, variable, lower, upper) ??
-                integrateBoseMoment(integrand, variable, lower, upper);
-              if (candidate === undefined) return undefined;
-              const original = withAssignedValues(ce, integrand, [variable]);
-              const verdict =
-                interiorPoleVerdict(original, variable, lower, upper, ce) ??
-                constantFactorPoleVerdict(ce, original, variable, lower, upper);
-              if (verdict) {
-                if (verdict.sign === 'mixed') return ce.NaN;
-                if (verdict.sign === 'positive') return ce.PositiveInfinity;
-                if (verdict.sign === 'negative') return ce.NegativeInfinity;
-                return undefined;
-              }
-              // Each reduction proves its parameter and interval conditions.
-              // The speculative symbolic-pole scan used for generic primitives
-              // cannot override those proofs: it treats a bound product index
-              // as a free parameter, e.g. k>=1 in (1+x/(k+1))/(1+x/k).
-              return candidate;
-            };
-            if (isDefinite) {
-              // Splitting discontinuities precedes endpoint subtraction: a local
-              // primitive can jump at a kink or a symbolic-exponent zero.
-              const split =
-                (hasLargeIntegrationPower(integrand, variable)
-                  ? generalizedBeta(integrand, variable, lower, upper)?.value
-                  : undefined) ??
-                (hasHighDegreeReciprocalDenominator(integrand, variable)
-                  ? integrateReciprocalRational(
-                      integrand,
+                  } else if (
+                    (pole =
+                      interiorPoleVerdict(
+                        // The bounds are differenced with the values of the
+                        // assigned symbols, so the check must see those values
+                        // too: with `q := 1`, `∫₀² (y − q)⁻² dy` has its pole at
+                        // `y = 1`.
+                        withAssignedValues(ce, integrand, [variable]),
+                        variable,
+                        lower,
+                        upper,
+                        ce
+                      ) ??
+                      // A free symbol in a constant factor (`1/(a·t)`): see
+                      // `constantFactorPoleVerdict`.
+                      constantFactorPoleVerdict(
+                        ce,
+                        withAssignedValues(ce, integrand, [variable]),
+                        variable,
+                        lower,
+                        upper
+                      ))
+                  ) {
+                    // The integrand is unbounded at a point STRICTLY INSIDE the
+                    // bounds, so the fundamental theorem of calculus does not apply
+                    // and the integral diverges. Differencing the antiderivative
+                    // anyway would report a finite value for a divergent integral
+                    // (∫₋₁¹ dt/t → 0, ∫₋₁¹ dt/t² → −2). When the integrand keeps one
+                    // sign on both sides of every pole the integral diverges to that
+                    // infinity (∫₋₁¹ dt/t² → +∞, as ∫₀¹ dt/t → +∞ already does).
+                    // When it changes sign (`mixed`) the integral has no value, not
+                    // even an infinite one: `NaN`. When the direction of the
+                    // divergence is not established (`unknown`) the integral stays
+                    // inert, as the "antiderivative not fully found" arm above
+                    // does. `interiorPoleVerdict` only answers for a proven pole,
+                    // so a correct closed form is never lost this way.
+                    isIndefinite = false;
+                    expr =
+                      pole.sign === 'positive'
+                        ? ce.PositiveInfinity
+                        : pole.sign === 'negative'
+                          ? ce.NegativeInfinity
+                          : pole.sign === 'mixed'
+                            ? ce.NaN
+                            : ce.function('Integrate', [
+                                expr,
+                                ce.function('Limits', [
+                                  ce.symbol(variable),
+                                  lower,
+                                  upper,
+                                ]),
+                              ]);
+                  } else if (
+                    symbolicPoleMayBeInside(
+                      withAssignedValues(ce, integrand, [variable]),
                       variable,
                       lower,
-                      upper
+                      upper,
+                      ce,
+                      ranges
                     )
-                  : undefined) ??
-                integratePiecewise(ce, integrand, variable, lower, upper) ??
-                (!polygammaDomainKnown(integrand, variable, lower, upper)
-                  ? 'inert'
-                  : undefined) ??
-                integrateAcrossKinks(
-                  ce,
-                  integrand,
-                  variable,
-                  lower,
-                  upper,
-                  numericApproximation ?? false
-                ) ??
-                integrateAtSymbolicExponentZeros(
-                  ce,
-                  integrand,
-                  variable,
-                  lower,
-                  upper,
-                  numericApproximation ?? false
-                );
-              if (split !== undefined) {
-                isIndefinite = false;
-                expr =
-                  split === 'inert'
-                    ? (definiteFallback() ??
-                      ce.function('Integrate', [
-                        expr,
-                        ce.function('Limits', [
-                          ce.symbol(variable),
+                  ) {
+                    // The integrand may have a pole between the bounds, at a point
+                    // whose position depends on a symbol with no value: `(y − a)⁻²`
+                    // over `[0, 4]` has its pole inside for `0 ≤ a ≤ 4`, where the
+                    // integral is `+∞`, but the antiderivative difference
+                    // `−1/a − 1/(4 − a)` is finite. The integral stays
+                    // unevaluated, unless the declared type of the symbol or an
+                    // assumption proves the pole outside the bounds (`a > 4`). The
+                    // integration variable of an enclosing integral is examined
+                    // over its range: the inner integral of
+                    // `∫₀¹⁰ ∫₃⁴ (y − x)⁻² dx dy` stays unevaluated (the pole `x = y`
+                    // is in `[3, 4]` for some `y`), so the outer one does too, while
+                    // `∫₅¹⁰ ∫₃⁴ (y − x)⁻² dx dy` is evaluated.
+                    isIndefinite = false;
+                    expr = ce.function('Integrate', [
+                      expr,
+                      ce.function('Limits', [
+                        ce.symbol(variable),
+                        lower,
+                        upper,
+                      ]),
+                    ]);
+                  } else if (
+                    unstableClosedForms.count !== unstableBefore &&
+                    ![lower, upper].every(
+                      (bound) =>
+                        (isNumber(bound) && bound.isSame(0)) ||
+                        bound.isInfinity === true
+                    )
+                  ) {
+                    // The closed form of a polynomial of degree above 8 times exp,
+                    // sin or cos (`unstableClosedForms`) is exact, but its terms at
+                    // a bound other than 0 or ±∞ reach about `n!/|a|ⁿ⁺¹` and cancel
+                    // under `.N()`: `∫₀²⁰ x¹⁰⁰·e⁻ˣ dx` gave 0 for about 6.43e120
+                    // (CE-1311). Keep the integral inert, as before the closed form
+                    // existed; `.N()` takes the quadrature. The count also changes
+                    // when a closed form is computed and then not kept (a provider
+                    // alternative, an attempt inside `antiderivative()`): the
+                    // integral is then inert too, which gives no wrong value. The
+                    // pole arms above come first: they do not use the closed form.
+                    isIndefinite = false;
+                    expr = ce.function('Integrate', [
+                      expr,
+                      ce.function('Limits', [
+                        ce.symbol(variable),
+                        lower,
+                        upper,
+                      ]),
+                    ]);
+                  } else {
+                    // The antiderivative was found in closed form. Apply the bounds
+                    // via `EvaluateAt`, which also supports symbolic bounds
+                    // (∫₀^a x dx → a²/2; see commit 9b818ec8).
+                    isIndefinite = false;
+                    const F = ce.expr(['Function', antideriv, variable]);
+                    const at = ce.expr(['EvaluateAt', F, lower, upper]);
+                    // Resolve any parameter-dependent endpoint indeterminate left by
+                    // FTC at a limit-point bound (0, ±∞): emit a convergence-guarded
+                    // restriction, or keep the integral inert (fail closed) rather than leak
+                    // an indeterminate form (`0^…`, `∞^…`).
+                    let raw =
+                      providerEndpoint ?? at.evaluate({ numericApproximation });
+                    // An antiderivative with no value at a bound can evaluate to
+                    // an error rather than `NaN` (`cos(1/t)` at `0` is `cos(~∞)`,
+                    // an incompatible-type error): it is no value either, and is
+                    // read as `NaN` so that the integral stays unevaluated below
+                    // instead of returning the error.
+                    if (!raw.isValid) raw = ce.NaN;
+                    // FTC at an infinite bound can leave a `poly(var)·e^{−c·var}`-type
+                    // `∞·0` product that naive substitution collapses to NaN, and so
+                    // can a finite bound (`t·ln t − t` at `0`). Re-resolve each such
+                    // endpoint as a genuine limit of the antiderivative (see
+                    // `improperEndpointValue`).
+                    let viaLimit: Expression | undefined;
+                    if (raw.isNaN === true) {
+                      viaLimit = improperEndpointValue(
+                        antideriv,
+                        variable,
+                        lower,
+                        upper,
+                        ce,
+                        numericApproximation ?? false
+                      );
+                      if (viaLimit !== undefined) raw = viaLimit;
+                    }
+                    // A pole AT a finite bound: the antiderivative is not finite
+                    // there (`−1/t` at `0` gives `~∞`), so the difference has no
+                    // sign. The integral is the one-sided limit from inside the
+                    // interval, which diverges with the sign of the integrand next
+                    // to the bound (`∫₀¹ t⁻² dt` is `+∞`). Poles at both bounds with
+                    // different signs give an integral with no value, `NaN`, as
+                    // for an interior pole that changes sign. The check runs only when the antiderivative difference is not finite:
+                    // it alone cannot tell an integrable singularity of order
+                    // close to 1 (`t^(−0.95)`) from a pole (see
+                    // `endpointPoleVerdict`).
+                    let noValue: Expression | undefined;
+                    if (raw.isNaN === true || raw.isInfinity === true) {
+                      const integrandValue = withAssignedValues(ce, integrand, [
+                        variable,
+                      ]);
+                      const endpoint =
+                        endpointPoleVerdict(
+                          integrandValue,
+                          variable,
                           lower,
                           upper,
-                        ]),
-                      ]))
-                    : split;
-                continue;
-              }
-            }
-            if (ce._integrationProvider) {
-              try {
-                // The provider's rules are the radian ones, as the built-in
-                // antiderivative's are: in another angular unit it runs on
-                // the integrand rewritten to the radian convention
-                // (`withRadianConvention`).
-                const provider = ce._integrationProvider;
-                antideriv = withRadianConvention(integrand, variable, (f) =>
-                  provider(f, variable)
-                );
-              } catch (e) {
-                // A cancellation (deadline/interrupt) thrown inside the provider
-                // must propagate — swallowing it would turn a timeout into a
-                // silent fall-through to the built-in antiderivative.
-                // The name is checked instead of `instanceof`: a provider from
-                // a plugin bundle (the Rubi integration rules) throws its own
-                // copy of the `CancellationError` class.
-                if (e instanceof Error && e.name === 'CancellationError')
-                  throw e;
-                antideriv = null;
-              }
-            }
-            // A closed provider primitive need not have usable endpoint values
-            // (or may contain a variable Sign). Prefer a closed built-in
-            // alternative in that case; it still passes all pole, branch and
-            // endpoint checks below. Do not temporarily unregister the provider:
-            // nested evaluations must retain their engine configuration.
-            if (
-              antideriv &&
-              !antideriv.has('Integrate') &&
-              antideriv.isPure &&
-              isDefinite &&
-              integrand.isPure &&
-              lower.isPure &&
-              upper.isPure
-            ) {
-              const candidate = ce
-                .expr([
-                  'EvaluateAt',
-                  ['Function', antideriv, variable],
-                  lower,
-                  upper,
-                ])
-                .evaluate({ numericApproximation });
-              providerEndpoint = candidate;
-              const lostExactness =
-                !numericApproximation &&
-                exactExpression(integrand) &&
-                exactExpression(lower) &&
-                exactExpression(upper) &&
-                !exactExpression(candidate);
-              // A provider endpoint difference with an imaginary part, for an
-              // integrand proven real on the interval, is not the value (see
-              // the refusal after the endpoint evaluation below): try the
-              // built-in primitive first, which may give the real value.
-              const nonReal = () =>
-                hasImaginaryPart(candidate) &&
-                provenRealOnInterval(
-                  withAssignedValues(ce, integrand, [variable]),
-                  variable,
-                  lower,
-                  upper
-                );
-              if (
-                lostExactness ||
-                hasVariableSign(antideriv, variable) ||
-                !candidate.isValid ||
-                candidate.isNaN === true ||
-                candidate.isInfinity === true ||
-                candidate.has(['EvaluateAt', 'Limit', 'Integrate']) ||
-                nonReal()
-              ) {
-                const alternative = antiderivative(integrand, variable);
-                if (
-                  alternative.isValid &&
-                  alternative.isNaN !== true &&
-                  !alternative.has('Integrate') &&
-                  !hasVariableSign(alternative, variable) &&
-                  (!lostExactness || exactExpression(alternative))
-                ) {
-                  antideriv = alternative;
-                  providerEndpoint = undefined;
-                }
-              } else if (hasNonRealTerms(candidate)) {
-                // A real value written with terms that are not real, whose
-                // imaginary parts cancel: with Rubi loaded,
-                // `∫₂^∞ 1/(x²−1) dx` was `iπ/2 + artanh(2)`, which is
-                // `ln(3)/2`. Use the built-in primitive when its value at the
-                // bounds is the same number with real terms only.
-                const alternative = antiderivative(integrand, variable);
-                let value =
-                  alternative.isValid &&
-                  !alternative.has('Integrate') &&
-                  !hasVariableSign(alternative, variable)
-                    ? ce
-                        .expr([
-                          'EvaluateAt',
-                          ['Function', alternative, variable],
+                          ce
+                        ) ??
+                        halfLinePoleVerdict(
+                          ce,
+                          integrandValue,
+                          antideriv,
+                          variable,
+                          lower,
+                          upper
+                        );
+                      if (endpoint?.sign === 'mixed') noValue = ce.NaN;
+                      else if (endpoint !== undefined)
+                        raw = poleVerdictValue(ce, endpoint);
+                      // A complex infinity (`~∞`) is not the value of the integral
+                      // of a real integrand over a real interval: that integral is
+                      // a real number, `+∞`, `−∞`, or has no value. Without a
+                      // verdict, the integral stays unevaluated (`NaN` makes it
+                      // inert below).
+                      else if (
+                        raw.isSame(ce.ComplexInfinity) &&
+                        isRealOnInterval(
+                          integrandValue,
+                          variable,
                           lower,
                           upper,
-                        ])
-                        .evaluate({ numericApproximation })
-                    : undefined;
-                // An indeterminate form at an infinite bound (`∞ − ∞`) is
-                // resolved as a limit, as the endpoint evaluation below does.
-                if (value?.isNaN === true)
-                  value = improperEndpointValue(
-                    alternative,
-                    variable,
-                    lower,
-                    upper,
-                    ce,
-                    numericApproximation ?? false
-                  );
-                if (
-                  value !== undefined &&
-                  value.isValid &&
-                  value.isNaN !== true &&
-                  value.isFinite === true &&
-                  !value.has(['EvaluateAt', 'Limit', 'Integrate']) &&
-                  !hasImaginaryPart(value) &&
-                  !hasNonRealTerms(value) &&
-                  exactExpression(value) === exactExpression(candidate) &&
-                  sameNumericValue(value, candidate)
-                ) {
-                  antideriv = alternative;
-                  providerEndpoint = value;
-                }
-              }
-            }
-            if (!antideriv || antideriv.has('Integrate'))
-              antideriv = antiderivative(integrand, variable);
-
-            // An antiderivative with a `Sign(u)` term that jumps at a point
-            // whose position relative to the bounds is not known (the split
-            // of `integrateAcrossKinks` declined) is replaced by one that is
-            // continuous there (see `continuousAcrossSigns`).
-            let continuous: Expression | undefined;
-            if (
-              isDefinite &&
-              !antideriv.has('Integrate') &&
-              hasVariableSign(antideriv, variable)
-            ) {
-              continuous = continuousAcrossSigns(ce, antideriv, variable);
-              if (continuous !== undefined) {
-                antideriv = continuous;
-                providerEndpoint = undefined;
-              }
-            }
-
-            if (sym(lower) === 'Nothing' && sym(upper) === 'Nothing') {
-              // Indefinite integral: keep the antiderivative, whether it was
-              // resolved (a closed form) or left inert (an `Integrate` node, or
-              // an `Add` such as `5x + Integrate(g, x)` when only some terms
-              // integrate).
-              expr = antideriv;
-            } else if (
-              antideriv.has('Integrate') ||
-              (continuous === undefined && hasVariableSign(antideriv, variable))
-            ) {
-              // The antiderivative could NOT be fully found — the result is
-              // either an inert `Integrate` (e.g. an unknown integrand, or
-              // `√(1−x²)/(1+x²)`) or an `Add` that still contains one (e.g.
-              // `∫ (g(x) + 5) dx → 5x + Integrate(g, x)`). Keep the definite
-              // integral inert; do NOT wrap it in `EvaluateAt`. Beta-reducing
-              // the integrand at the bounds would capture the integration
-              // variable and silently collapse the integral to a wrong finite
-              // value (∫₋₁¹ √(1−x²)/(1+x²) dx → 0, the `+5` case → 10, etc.).
-              // The `.N()` path (NIntegrate quadrature) still gives the value.
-              // See CORRECTNESS_FINDINGS P0-1.
-              //
-              // The same applies when the antiderivative has a `Sign(u)` term
-              // with `u` depending on the variable that the integral could
-              // not be split at and `continuousAcrossSigns` could not make
-              // continuous (`u` is not linear in the variable). That term
-              // jumps where `u` changes sign, and if that point is between
-              // the bounds, `F(b) − F(a)` includes the jump and is wrong.
-              isIndefinite = false;
-              expr =
-                definiteFallback() ??
-                ce.function('Integrate', [
-                  expr,
-                  ce.function('Limits', [ce.symbol(variable), lower, upper]),
-                ]);
-            } else if (
-              (pole =
-                interiorPoleVerdict(
-                  // The bounds are differenced with the values of the
-                  // assigned symbols, so the check must see those values
-                  // too: with `q := 1`, `∫₀² (y − q)⁻² dy` has its pole at
-                  // `y = 1`.
-                  withAssignedValues(ce, integrand, [variable]),
-                  variable,
-                  lower,
-                  upper,
-                  ce
-                ) ??
-                // A free symbol in a constant factor (`1/(a·t)`): see
-                // `constantFactorPoleVerdict`.
-                constantFactorPoleVerdict(
-                  ce,
-                  withAssignedValues(ce, integrand, [variable]),
-                  variable,
-                  lower,
-                  upper
-                ))
-            ) {
-              // The integrand is unbounded at a point STRICTLY INSIDE the
-              // bounds, so the fundamental theorem of calculus does not apply
-              // and the integral diverges. Differencing the antiderivative
-              // anyway would report a finite value for a divergent integral
-              // (∫₋₁¹ dt/t → 0, ∫₋₁¹ dt/t² → −2). When the integrand keeps one
-              // sign on both sides of every pole the integral diverges to that
-              // infinity (∫₋₁¹ dt/t² → +∞, as ∫₀¹ dt/t → +∞ already does).
-              // When it changes sign (`mixed`) the integral has no value, not
-              // even an infinite one: `NaN`. When the direction of the
-              // divergence is not established (`unknown`) the integral stays
-              // inert, as the "antiderivative not fully found" arm above
-              // does. `interiorPoleVerdict` only answers for a proven pole,
-              // so a correct closed form is never lost this way.
-              isIndefinite = false;
-              expr =
-                pole.sign === 'positive'
-                  ? ce.PositiveInfinity
-                  : pole.sign === 'negative'
-                    ? ce.NegativeInfinity
-                    : pole.sign === 'mixed'
-                      ? ce.NaN
-                      : ce.function('Integrate', [
+                          ce
+                        )
+                      )
+                        raw = ce.NaN;
+                    }
+                    // The integral of an integrand that is real on a real interval
+                    // is real. An antiderivative that is singular, or crosses a
+                    // branch cut, inside the interval can give a difference of
+                    // endpoint values with an imaginary part. With Rubi loaded,
+                    // `∫₁²⁰¹¹ √x/(√(2012−x)+√x) dx` gave
+                    // `1005 − 503 ln(−1005) + 503 ln(1005)`, which is
+                    // `1005 − 1580.2i`: the primitive's `ln(x − 1006)` and `artanh`
+                    // terms are singular at `x = 1006`. Such a value is refused, as
+                    // `NaN`: a bounded definite reduction (`definiteFallback`) can
+                    // still give the value, and otherwise the integral stays
+                    // unevaluated. A value is refused only when the integrand is
+                    // proven real on the interval (`provenRealOnInterval`), so a
+                    // correct complex value (`∫₋₁³ √x dx`) is kept.
+                    if (
+                      noValue === undefined &&
+                      raw.isNaN !== true &&
+                      hasImaginaryPart(raw) &&
+                      provenRealOnInterval(
+                        withAssignedValues(ce, integrand, [variable]),
+                        variable,
+                        lower,
+                        upper
+                      )
+                    )
+                      raw = ce.NaN;
+                    // A NaN result is an unresolved indeterminate, not a leak-free
+                    // value — fail closed (inert) rather than leak the NaN.
+                    let resolved =
+                      raw.isNaN === true ? null : resolveEndpointLeaks(raw, ce);
+                    // A resolved leak can leave an `∞·0` product, which evaluates
+                    // to `NaN`: `−∞·e^{(−∞)·s}/s` for `∫₀^∞ t·e^{−st} dt`. The
+                    // limit of a polynomial times an exponential is then taken
+                    // term by term (`polyExpEndpointValue`).
+                    let resolvedValue =
+                      resolved === null || isSymbol(resolved.guard, 'True')
+                        ? undefined
+                        : resolved.value.evaluate({ numericApproximation });
+                    if (
+                      noValue === undefined &&
+                      (resolved === null || resolvedValue?.isNaN === true)
+                    ) {
+                      const viaTerms = polyExpEndpointValue(
+                        antideriv,
+                        variable,
+                        lower,
+                        upper,
+                        ce,
+                        numericApproximation ?? false
+                      );
+                      if (viaTerms !== undefined) {
+                        resolved = viaTerms;
+                        raw = viaTerms.value;
+                        resolvedValue = viaTerms.value;
+                      } else if (resolvedValue?.isNaN === true) {
+                        // Still `NaN`: no value, as an unresolvable leak is. The
+                        // bounded definite reduction can still give the value.
+                        resolved = null;
+                        resolvedValue = undefined;
+                      }
+                    }
+                    const lostExactness =
+                      !numericApproximation &&
+                      exactExpression(integrand) &&
+                      exactExpression(lower) &&
+                      exactExpression(upper) &&
+                      !exactExpression(raw);
+                    const fallback =
+                      noValue === undefined &&
+                      (resolved === null ||
+                        raw.has(['Integrate', 'Limit', 'EvaluateAt']) ||
+                        lostExactness)
+                        ? definiteFallback()
+                        : undefined;
+                    if (noValue !== undefined) expr = noValue;
+                    else if (fallback !== undefined) expr = fallback;
+                    else if (
+                      resolved !== null &&
+                      isSymbol(resolved.guard, 'True')
+                    ) {
+                      // Leak-free: keep the original evaluation path's RESULT. `raw`
+                      // IS `at.evaluate({numericApproximation})`, so returning it is
+                      // value-identical to re-evaluating `at` — but skips a second
+                      // full FTC endpoint pass (measured ~35–40% of the whole
+                      // definite-Gaussian evaluation; the tail's `expr.evaluate()`
+                      // on an already-evaluated value is an idempotent cheap walk).
+                      // When a limit re-resolved an improper endpoint, `raw` holds
+                      // that limit value already (and `at` itself would still
+                      // collapse to NaN), so `raw` covers both cases.
+                      //
+                      // A closed form from the power rule with a symbolic exponent
+                      // is the value only when the exponent is not `−1`
+                      // (`∫₁² t^(−n) dt` is `ln 2` at `n = 1`): the condition is
+                      // carried as a guard (see `powerRuleParameterGuard`). When
+                      // the exponent IS `−1` (an assumption `n = 1`), the closed
+                      // form is not the value and the integral stays unevaluated.
+                      const parameterGuard = powerRuleParameterGuard(
+                        ce,
+                        integrand,
+                        variable
+                      );
+                      expr =
+                        parameterGuard === undefined
+                          ? raw
+                          : (conditionalValue(ce, raw, parameterGuard) ??
+                            ce.function('Integrate', [
+                              expr,
+                              ce.function('Limits', [
+                                ce.symbol(variable),
+                                lower,
+                                upper,
+                              ]),
+                            ]));
+                    } else {
+                      // The resolved value is `raw` with each leak replaced by its
+                      // limit, which can leave like terms uncollected
+                      // (`½√(π/a) + ½√(π/a)` for `∫_{−∞}^{∞} e^{−az²} dz`): evaluate
+                      // it once more before it is wrapped.
+                      const guarded =
+                        resolved === null
+                          ? null
+                          : conditionalValue(
+                              ce,
+                              resolvedValue ??
+                                resolved.value.evaluate({
+                                  numericApproximation,
+                                }),
+                              resolved.guard
+                            );
+                      expr =
+                        guarded ??
+                        ce.function('Integrate', [
                           expr,
                           ce.function('Limits', [
                             ce.symbol(variable),
@@ -10813,263 +11863,25 @@ volumes
                             upper,
                           ]),
                         ]);
-            } else if (
-              symbolicPoleMayBeInside(
-                withAssignedValues(ce, integrand, [variable]),
-                variable,
-                lower,
-                upper,
-                ce,
-                ranges
-              )
-            ) {
-              // The integrand may have a pole between the bounds, at a point
-              // whose position depends on a symbol with no value: `(y − a)⁻²`
-              // over `[0, 4]` has its pole inside for `0 ≤ a ≤ 4`, where the
-              // integral is `+∞`, but the antiderivative difference
-              // `−1/a − 1/(4 − a)` is finite. The integral stays
-              // unevaluated, unless the declared type of the symbol or an
-              // assumption proves the pole outside the bounds (`a > 4`). The
-              // integration variable of an enclosing integral is examined
-              // over its range: the inner integral of
-              // `∫₀¹⁰ ∫₃⁴ (y − x)⁻² dx dy` stays unevaluated (the pole `x = y`
-              // is in `[3, 4]` for some `y`), so the outer one does too, while
-              // `∫₅¹⁰ ∫₃⁴ (y − x)⁻² dx dy` is evaluated.
-              isIndefinite = false;
-              expr = ce.function('Integrate', [
-                expr,
-                ce.function('Limits', [ce.symbol(variable), lower, upper]),
-              ]);
-            } else if (
-              unstableClosedForms.count !== unstableBefore &&
-              ![lower, upper].every(
-                (bound) =>
-                  (isNumber(bound) && bound.isSame(0)) ||
-                  bound.isInfinity === true
-              )
-            ) {
-              // The closed form of a polynomial of degree above 8 times exp,
-              // sin or cos (`unstableClosedForms`) is exact, but its terms at
-              // a bound other than 0 or ±∞ reach about `n!/|a|ⁿ⁺¹` and cancel
-              // under `.N()`: `∫₀²⁰ x¹⁰⁰·e⁻ˣ dx` gave 0 for about 6.43e120
-              // (CE-1311). Keep the integral inert, as before the closed form
-              // existed; `.N()` takes the quadrature. The count also changes
-              // when a closed form is computed and then not kept (a provider
-              // alternative, an attempt inside `antiderivative()`): the
-              // integral is then inert too, which gives no wrong value. The
-              // pole arms above come first: they do not use the closed form.
-              isIndefinite = false;
-              expr = ce.function('Integrate', [
-                expr,
-                ce.function('Limits', [ce.symbol(variable), lower, upper]),
-              ]);
-            } else {
-              // The antiderivative was found in closed form. Apply the bounds
-              // via `EvaluateAt`, which also supports symbolic bounds
-              // (∫₀^a x dx → a²/2; see commit 9b818ec8).
-              isIndefinite = false;
-              const F = ce.expr(['Function', antideriv, variable]);
-              const at = ce.expr(['EvaluateAt', F, lower, upper]);
-              // Resolve any parameter-dependent endpoint indeterminate left by
-              // FTC at a limit-point bound (0, ±∞): emit a convergence-guarded
-              // restriction, or keep the integral inert (fail closed) rather than leak
-              // an indeterminate form (`0^…`, `∞^…`).
-              let raw =
-                providerEndpoint ?? at.evaluate({ numericApproximation });
-              // An antiderivative with no value at a bound can evaluate to
-              // an error rather than `NaN` (`cos(1/t)` at `0` is `cos(~∞)`,
-              // an incompatible-type error): it is no value either, and is
-              // read as `NaN` so that the integral stays unevaluated below
-              // instead of returning the error.
-              if (!raw.isValid) raw = ce.NaN;
-              // FTC at an infinite bound can leave a `poly(var)·e^{−c·var}`-type
-              // `∞·0` product that naive substitution collapses to NaN, and so
-              // can a finite bound (`t·ln t − t` at `0`). Re-resolve each such
-              // endpoint as a genuine limit of the antiderivative (see
-              // `improperEndpointValue`).
-              let viaLimit: Expression | undefined;
-              if (raw.isNaN === true) {
-                viaLimit = improperEndpointValue(
-                  antideriv,
-                  variable,
-                  lower,
-                  upper,
-                  ce,
-                  numericApproximation ?? false
-                );
-                if (viaLimit !== undefined) raw = viaLimit;
-              }
-              // A pole AT a finite bound: the antiderivative is not finite
-              // there (`−1/t` at `0` gives `~∞`), so the difference has no
-              // sign. The integral is the one-sided limit from inside the
-              // interval, which diverges with the sign of the integrand next
-              // to the bound (`∫₀¹ t⁻² dt` is `+∞`). Poles at both bounds with
-              // different signs give an integral with no value, `NaN`, as
-              // for an interior pole that changes sign. The check runs only when the antiderivative difference is not finite:
-              // it alone cannot tell an integrable singularity of order
-              // close to 1 (`t^(−0.95)`) from a pole (see
-              // `endpointPoleVerdict`).
-              let noValue: Expression | undefined;
-              if (raw.isNaN === true || raw.isInfinity === true) {
-                const integrandValue = withAssignedValues(ce, integrand, [
-                  variable,
-                ]);
-                const endpoint =
-                  endpointPoleVerdict(
-                    integrandValue,
-                    variable,
-                    lower,
-                    upper,
-                    ce
-                  ) ??
-                  halfLinePoleVerdict(
-                    ce,
-                    integrandValue,
-                    antideriv,
-                    variable,
-                    lower,
-                    upper
-                  );
-                if (endpoint?.sign === 'mixed') noValue = ce.NaN;
-                else if (endpoint !== undefined)
-                  raw = poleVerdictValue(ce, endpoint);
-                // A complex infinity (`~∞`) is not the value of the integral
-                // of a real integrand over a real interval: that integral is
-                // a real number, `+∞`, `−∞`, or has no value. Without a
-                // verdict, the integral stays unevaluated (`NaN` makes it
-                // inert below).
-                else if (
-                  raw.isSame(ce.ComplexInfinity) &&
-                  isRealOnInterval(integrandValue, variable, lower, upper, ce)
-                )
-                  raw = ce.NaN;
-              }
-              // The integral of an integrand that is real on a real interval
-              // is real. An antiderivative that is singular, or crosses a
-              // branch cut, inside the interval can give a difference of
-              // endpoint values with an imaginary part. With Rubi loaded,
-              // `∫₁²⁰¹¹ √x/(√(2012−x)+√x) dx` gave
-              // `1005 − 503 ln(−1005) + 503 ln(1005)`, which is
-              // `1005 − 1580.2i`: the primitive's `ln(x − 1006)` and `artanh`
-              // terms are singular at `x = 1006`. Such a value is refused, as
-              // `NaN`: a bounded definite reduction (`definiteFallback`) can
-              // still give the value, and otherwise the integral stays
-              // unevaluated. A value is refused only when the integrand is
-              // proven real on the interval (`provenRealOnInterval`), so a
-              // correct complex value (`∫₋₁³ √x dx`) is kept.
-              if (
-                noValue === undefined &&
-                raw.isNaN !== true &&
-                hasImaginaryPart(raw) &&
-                provenRealOnInterval(
-                  withAssignedValues(ce, integrand, [variable]),
-                  variable,
-                  lower,
-                  upper
-                )
-              )
-                raw = ce.NaN;
-              // A NaN result is an unresolved indeterminate, not a leak-free
-              // value — fail closed (inert) rather than leak the NaN.
-              const resolved =
-                raw.isNaN === true ? null : resolveEndpointLeaks(raw, ce);
-              const lostExactness =
-                !numericApproximation &&
-                exactExpression(integrand) &&
-                exactExpression(lower) &&
-                exactExpression(upper) &&
-                !exactExpression(raw);
-              const fallback =
-                noValue === undefined &&
-                (resolved === null ||
-                  raw.has(['Integrate', 'Limit', 'EvaluateAt']) ||
-                  lostExactness)
-                  ? definiteFallback()
-                  : undefined;
-              if (noValue !== undefined) expr = noValue;
-              else if (fallback !== undefined) expr = fallback;
-              else if (resolved !== null && isSymbol(resolved.guard, 'True')) {
-                // Leak-free: keep the original evaluation path's RESULT. `raw`
-                // IS `at.evaluate({numericApproximation})`, so returning it is
-                // value-identical to re-evaluating `at` — but skips a second
-                // full FTC endpoint pass (measured ~35–40% of the whole
-                // definite-Gaussian evaluation; the tail's `expr.evaluate()`
-                // on an already-evaluated value is an idempotent cheap walk).
-                // When a limit re-resolved an improper endpoint, `raw` holds
-                // that limit value already (and `at` itself would still
-                // collapse to NaN), so `raw` covers both cases.
-                //
-                // A closed form from the power rule with a symbolic exponent
-                // is the value only when the exponent is not `−1`
-                // (`∫₁² t^(−n) dt` is `ln 2` at `n = 1`): the condition is
-                // carried as a guard (see `powerRuleParameterGuard`). When
-                // the exponent IS `−1` (an assumption `n = 1`), the closed
-                // form is not the value and the integral stays unevaluated.
-                const parameterGuard = powerRuleParameterGuard(
-                  ce,
-                  integrand,
-                  variable
-                );
-                expr =
-                  parameterGuard === undefined
-                    ? raw
-                    : (conditionalValue(ce, raw, parameterGuard) ??
-                      ce.function('Integrate', [
-                        expr,
-                        ce.function('Limits', [
-                          ce.symbol(variable),
-                          lower,
-                          upper,
-                        ]),
-                      ]));
-              } else {
-                // The resolved value is `raw` with each leak replaced by its
-                // limit, which can leave like terms uncollected
-                // (`½√(π/a) + ½√(π/a)` for `∫_{−∞}^{∞} e^{−az²} dz`): evaluate
-                // it once more before it is wrapped.
-                const guarded =
-                  resolved === null
-                    ? null
-                    : conditionalValue(
-                        ce,
-                        resolved.value.evaluate({ numericApproximation }),
-                        resolved.guard
-                      );
-                expr =
-                  guarded ??
-                  ce.function('Integrate', [
-                    expr,
-                    ce.function('Limits', [ce.symbol(variable), lower, upper]),
-                  ]);
-              }
+                    }
+                  }
+                }
+                if (expr.operator !== 'Integrate') {
+                  // For indefinite integrals with symbolic transcendental constants
+                  // (like ln(2)), don't call evaluate/simplify as it would convert
+                  // them to numeric values. Otherwise, simplify for cleaner output.
+                  if (isIndefinite) {
+                    if (hasSymbolicTranscendental(expr)) return expr;
+                    return simplifyIndefiniteResult(ce, expr);
+                  }
+                  return expr.evaluate({ numericApproximation });
+                }
+                return expr;
+              });
             }
-          }
-          if (expr.operator !== 'Integrate') {
-            // For indefinite integrals with symbolic transcendental constants
-            // (like ln(2)), don't call evaluate/simplify as it would convert
-            // them to numeric values. Otherwise, simplify for cleaner output.
-            if (isIndefinite) {
-              if (hasSymbolicTranscendental(expr)) return expr;
-              return simplifyIndefiniteResult(ce, expr);
-            }
-            return expr.evaluate({ numericApproximation });
-          }
-          return expr;
-        });
-
-        // An INDEFINITE integral's result is an OPEN expression in the
-        // integration variable, which this node now binds in its own scope
-        // (the `clause` role of operands 1..n). Without this the antiderivative
-        // leaves the frame still referencing the dying binding and compares
-        // unequal to the same expression written in the ambient scope — the
-        // repair `Series` needed for exactly the same reason (stage 1).
-        return rebindIntegralResult(
-          ce,
-          result,
-          expression,
-          numericApproximation
-        );
-      },
+          ),
+        prepareIntegralInputs
+      ),
     },
 
     NIntegrate: {
@@ -11111,7 +11923,7 @@ volumes
         const [body, lower, upper] = ops;
         // The variable is not written: it is chosen as for the implicit form
         // of `Limit`, from the symbols of the body with or without a value.
-        const fn = canonicalImplicitLimitFunction(engine, body);
+        const fn = canonicalNumericalOperand(engine, body);
         if (!fn) return null;
         // The two bounds are numbers. A `Tuple` of bounds
         // (`NIntegrate(f, (0, 2))`) or a missing bound is an error operand,
@@ -11123,7 +11935,8 @@ volumes
           checkOperandType(engine, upper, 'number'),
         ]);
       },
-      evaluate: ([f, a, b], { engine, expression }) => {
+      evaluate: numericalEvaluation('NIntegrate', ([input, a, b], options) => {
+        const { engine, expression } = options;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the integral is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -11131,19 +11944,11 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
-        // A symbol that holds a formula in the variable is read: with
-        // `G := sin(x)`, `NIntegrate(x ↦ G, 0, 1)` is `1 − cos(1)`
-        // (`literalWithFormulaValues`). A lone symbol that holds a formula is
-        // read as its value: `NIntegrate(G, 0, 1)` is `1 − cos(1)` too
-        // (`loneFormulaLiteral`). A lone symbol that holds a number is the
-        // body of a constant function: with `c := 5`, `NIntegrate(c, 0, 2)`
-        // is 10 (`constantLiteralOfNumberSymbol`).
-        f = literalWithFormulaValues(
-          engine,
-          loneFormulaLiteral(engine, f) ??
-            constantLiteralOfNumberSymbol(engine, f) ??
-            f
-        );
+        // A name that the function computes is not known to be its variable
+        // (`holdsComputedName()`).
+        if (holdsComputedName(input)) return undefined;
+        const f = numericalCallback(engine, input, 'NIntegrate');
+        if (!f) return undefined;
 
         // Uses compiled JS functions (machine arithmetic). The bounds are
         // evaluated once: their values are passed on to the exact route below
@@ -11243,7 +12048,7 @@ volumes
             im: (im.unconfirmed ?? im).estimate + 0,
           })
         );
-      },
+      }),
     },
 
     DSolve: {
@@ -11531,12 +12336,19 @@ volumes
         'that the expression f reads from outside: not a constant, a library',
         'name, a function, or a symbol bound inside f such as the index of a',
         'Sum. A symbol with an assigned value is a candidate too, so an',
-        'assignment does not change the variable. A bare symbol f names a',
-        'function: Limit(Sin, a) is the limit of sin(t) as t approaches a.',
-        'A bare symbol f that holds a formula is read as that formula, and',
-        'the variable is chosen from it: with G := sin(x), Limit(G, 0) is 0.',
+        'assignment does not change the variable. A function name such as',
+        'Sin still denotes its function. Other names in the formula are literal.',
+        'Use Evaluate to insert a value or ReleaseHold to splice a held formula.',
+        'When the limit has no closed form in these names, and each of them',
+        'that has a value has a number as its value, the limit is computed',
+        'with these values.',
+        'The point and direction are values in the enclosing scope.',
         'The variable is bound: it never takes the value assigned to a',
         'symbol of the same name.',
+        'The limit does not use the value 1 of 0^0: in a limit, 0^0 is an',
+        'indeterminate form. The limit of x^x as x approaches 0 from above',
+        'is 1, and the limit of 0^x is 0. A limit that does not exist is NaN',
+        'under N().',
       ],
       examples: [
         'Limit(Sqrt(x), 3)',
@@ -11613,9 +12425,7 @@ volumes
           isSymbol(x) &&
           !isFunction(f, 'Function')
         ) {
-          // The expression need not contain the variable by syntax: with
-          // `G := sin(x)`, `Limit(G + 0, x, 0)` is the limit as x → 0, and
-          // the evaluate handler reads the value of `G` (`formulaValueOf`).
+          // The explicit variable can be absent from a literal formula.
           // A bare symbol that names a function (`Limit(Sin, a, 1)`) keeps
           // the implicit form: its variable is the parameter of the function,
           // so the symbol in second position is the point. A symbol that
@@ -11648,118 +12458,239 @@ volumes
             ]);
           }
         }
-        const fn = canonicalImplicitLimitFunction(engine, f);
+        const fn = canonicalImplicitLimitFunction(engine, f, true);
         if (!fn || !x) return null;
         recordScalarBinderParameters(fn, f);
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: ([f, x, dir], { engine, expression, numericApproximation }) => {
-        // A call whose head was declared as a data symbol after the call was
-        // boxed: the limit is the `expected-function` error that the same
-        // expression boxed after the declaration gives, not `NaN`
-        // (`dataSymbolCallError()`).
-        const refused = dataSymbolCallError(engine, expression);
-        if (refused !== undefined) return refused;
+      ...calculusEvaluation(
+        (ops, { engine, expression, numericApproximation }) => {
+          const [operand, x, dir] = ops;
+          if (!operand || !x) return undefined;
+          // A call whose head was declared as a data symbol after the call was
+          // boxed: the limit is the `expected-function` error that the same
+          // expression boxed after the declaration gives, not `NaN`
+          // (`dataSymbolCallError()`).
+          const refused = dataSymbolCallError(engine, expression);
+          if (refused !== undefined) return refused;
 
-        // A symbol that holds a formula in the limit variable is read: with
-        // `G := sin(x)`, `lim_{x→0} G` is `0` (`literalWithFormulaValues`).
-        // A lone symbol that holds a formula is read as its value, with the
-        // variable chosen from the symbols of the value: `Limit(G, 0)` is `0`
-        // too (`loneFormulaLiteral`).
-        f = literalWithFormulaValues(
-          engine,
-          loneFormulaLiteral(engine, f) ?? f
-        );
-
-        // A function that calls a host function declared with an effect
-        // stays as it is, and so does the limit, on the symbolic and the
-        // numeric route alike (`callsImpureHostOperator()`).
-        if (callsImpureHostOperator(f)) return undefined;
-
-        // The body of a user function called in the body of the limit is
-        // read by name: a free symbol of the body with the name of the limit
-        // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
-        // of a formula"). The limit of the body with the calls inlined is
-        // computed instead, and the function literal built on it binds these
-        // symbols to the variable, as for the value of a symbol. With
-        // `g := a ↦ a·x²`, `lim_{x→3} g(2)` is `18`. A call that is not
-        // inlined is opaque, and the limit would take it for a constant: when
-        // its body can read the variable, the limit stays unevaluated, on
-        // the symbolic and the numeric route alike
-        // (`inlineCallsReadingNames()`).
-        if (isFunction(f, 'Function') && f.nops <= 2) {
-          const body = liftIntegrand(f);
-          const names = formulaVariableNames(f, body, []);
-          // A body of several statements is not lifted out of its literal,
-          // and is not inlined: the limit stays unevaluated when a function
-          // that it calls reads the variable.
-          if (body === f) {
-            const read = namesReadByCalledFunctions(f.op1);
-            if (names.some((name) => read.has(name))) return undefined;
-          }
-          const inlined =
-            body === f ? undefined : expandFormulaCalls(body, names);
-          if (inlined === null || holdsLiteralReadingTwice(body, names))
-            return undefined;
+          const formula = isFunction(operand, 'Function')
+            ? operand.op1
+            : operand;
+          // The arrow accounts for local assignments discharged by a block.
+          // Inspecting the body alone would reject a pure local computation.
           if (
-            inlined !== undefined &&
-            numericApproximation &&
-            readsNamesOfTwoBindings(inlined, names)
+            !isPureComputedEffects(latentEffectsOf(operand)) &&
+            (isSymbol(operand) || hasDefinedEffect(formula))
           )
             return undefined;
-          if (inlined !== undefined) {
-            // With no variable (`Limit(g(2), 1)`), the canonical form of the
-            // limit chooses it from the symbols of the inlined body.
-            const fn =
-              f.nops === 2
-                ? engine.function('Function', [inlined, f.op2])
-                : inlined;
-            const limit = engine.function(
-              'Limit',
-              dir !== undefined ? [fn, x, dir] : [fn, x]
-            );
-            const value = numericApproximation ? limit.N() : limit.evaluate();
-            return isFunction(value, 'Limit') ? undefined : value;
-          }
-        }
-
-        // Symbolic path first: it produces an exact closed form (`sin x/x → 1`,
-        // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
-        // `evaluate()`. It returns `undefined` when it can't determine the
-        // limit, so the numeric machinery below still covers everything it did.
-        // Only a `Function` literal has a body and a variable: an operand that
-        // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
-        // has neither, and takes the numeric route.
-        if (isFunction(f, 'Function')) {
-          const varName = sym(f.op2);
-          if (varName) {
-            // The sign of the direction is read, as on the numeric path: a
-            // direction of -2 is the limit from below.
-            const direction =
-              dir && !Number.isNaN(dir.re) ? Math.sign(dir.re) : undefined;
-            const symbolic = symbolicLimit(
-              f.op1,
-              varName,
+          const namesToKeep = isSymbol(operand) ? [] : formulaSymbols(formula);
+          const variable = isFunction(operand, 'Function')
+            ? functionLiteralParameterName(operand.op2)
+            : undefined;
+          // The coefficients of the formula are symbols in the closed form, so
+          // their values are hidden. When there is no closed form in the
+          // symbols and each hidden coefficient has a number as its value,
+          // the limit is computed again with the values in place, on the
+          // symbolic and the numeric route: with `G(x) := lim_{t→∞} t/(t+x)`,
+          // `G(2)` is 1.
+          const values = shieldedNumericValues(
+            engine,
+            namesToKeep.filter((name) => name !== variable),
+            'formula'
+          );
+          const limitAt = (x: Expression): Expression | undefined => {
+            if (values === undefined)
+              return limitOf(operand, x, numericApproximation);
+            const closedForm = limitOf(operand, x, false);
+            if (closedForm !== undefined) return closedForm;
+            return limitOf(
+              operand.subs(Object.fromEntries(values)),
               x,
-              direction,
-              engine
+              numericApproximation
             );
-            if (symbolic !== undefined)
-              return numericApproximation ? symbolic.N() : symbolic;
-          }
-        }
+          };
+          const limitOf = (
+            operand: Expression,
+            x: Expression,
+            numericRoute: boolean | undefined
+          ): Expression | undefined =>
+            withValueShield(
+              engine,
+              namesToKeep,
+              () => {
+                let f = operand;
+                // A function that calls a host function declared with an effect
+                // stays as it is, and so does the limit, on the symbolic and the
+                // numeric route alike (`callsImpureHostOperator()`).
+                if (callsImpureHostOperator(f, new Set(namesToKeep)))
+                  return undefined;
 
-        // Numeric fallback: compiled JS functions (machine arithmetic).
-        // The iteration budget keeps a single sample on the extrapolation
-        // ladder interruptible: an unbudgeted compiled Sum/Product with a
-        // variable-dependent bound runs an arbitrarily long loop that no
-        // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
-        if (numericApproximation) {
-          return numericLimitValue(engine, f, x, dir, true);
-        }
-        return undefined;
-      },
+                // The body of a user function called in the body of the limit is
+                // read by name: a free symbol of the body with the name of the limit
+                // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
+                // of a formula"). The limit of the body with the calls inlined is
+                // computed instead, and the function literal built on it binds these
+                // symbols to the variable, as for the value of a symbol. With
+                // `g := a ↦ a·x²`, `lim_{x→3} g(2)` is `18`. A call that is not
+                // inlined is opaque, and the limit would take it for a constant: when
+                // its body can read the variable, the limit stays unevaluated, on
+                // the symbolic and the numeric route alike
+                // (`inlineCallsReadingNames()`).
+                if (isFunction(f, 'Function') && f.nops <= 2) {
+                  const body = liftIntegrand(f);
+                  const names = formulaVariableNames(f, body, []);
+                  // A body of several statements is not lifted out of its literal,
+                  // and is not inlined: the limit stays unevaluated when a function
+                  // that it calls reads the variable.
+                  if (body === f) {
+                    const read = namesReadByCalledFunctions(f.op1);
+                    if (names.some((name) => read.has(name))) return undefined;
+                  }
+                  const inlined =
+                    body === f ? undefined : expandFormulaCalls(body, names);
+                  if (inlined === null || holdsLiteralReadingTwice(body, names))
+                    return undefined;
+                  if (
+                    inlined !== undefined &&
+                    numericApproximation &&
+                    readsNamesOfTwoBindings(inlined, names)
+                  )
+                    return undefined;
+                  if (inlined !== undefined) {
+                    // With no variable (`Limit(g(2), 1)`), the canonical form of the
+                    // limit chooses it from the symbols of the inlined body.
+                    const fn =
+                      f.nops === 2
+                        ? engine.function('Function', [inlined, f.op2])
+                        : inlined;
+                    const limit = engine.function(
+                      'Limit',
+                      dir !== undefined ? [fn, x, dir] : [fn, x]
+                    );
+                    // Keep the original shield. Free names brought in by a call
+                    // still read their closure when the limit is taken.
+                    if (!isFunction(limit, 'Limit')) return undefined;
+                    f = limit.op1;
+                  }
+                }
+
+                // Symbolic path first: it produces an exact closed form (`sin x/x → 1`,
+                // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
+                // `evaluate()`. It returns `undefined` when it can't determine the
+                // limit, so the numeric machinery below still covers everything it did.
+                // Only a `Function` literal has a body and a variable: an operand that
+                // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
+                // has neither, and takes the numeric route.
+                if (isFunction(f, 'Function')) {
+                  const varName = sym(f.op2);
+                  if (varName) {
+                    // The sign of the direction is read, as on the numeric path: a
+                    // direction of -2 is the limit from below.
+                    const direction =
+                      dir && !Number.isNaN(dir.re)
+                        ? Math.sign(dir.re)
+                        : undefined;
+                    const symbolic = symbolicLimit(
+                      f.op1,
+                      varName,
+                      x,
+                      direction,
+                      engine
+                    );
+                    if (symbolic !== undefined)
+                      return numericApproximation ? symbolic.N() : symbolic;
+                  }
+                }
+
+                // Numeric fallback: compiled JS functions (machine arithmetic).
+                // The iteration budget keeps a single sample on the extrapolation
+                // ladder interruptible: an unbudgeted compiled Sum/Product with a
+                // variable-dependent bound runs an arbitrarily long loop that no
+                // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
+                if (numericRoute) {
+                  return numericLimitValue(engine, f, x, dir, true);
+                }
+                return undefined;
+              },
+              'formula'
+            );
+
+          const readsLists = readsParameterList(engine, formula);
+          const pair = (value: Expression, count?: number) =>
+            withParameterLists(engine, value, count, {
+              numericApproximation,
+              scope: expression?.localScope,
+            }) ?? value;
+
+          // At a list of points, the value is one limit for each point. The
+          // whole list in place of the variable would give `NaN` for the
+          // limit of `sin(x)/x` at the element 0 of `[0, 1]`.
+          const points = listElements(x);
+          if (points && variable && formula.has(variable)) {
+            const error = readsLists
+              ? listLengthError(engine, operand, points.length)
+              : undefined;
+            if (error) return error;
+            // With no parameter list, the limit at the whole list is faster.
+            // Only its elements that have a finite value are kept: an
+            // expression can hide a division by zero, as `(p^0 - 1)/0`.
+            const whole = readsLists ? undefined : limitAt(x);
+            // The product with a list that a global symbol holds pairs the
+            // elements.
+            if (!readsLists && readsGlobalList(engine, formula)) return whole;
+            const elements = listElements(whole);
+            const known =
+              elements?.length === points.length ? elements : undefined;
+            // A formula whose value is a list keeps its form, and so does one
+            // whose value is a tuple when there is no list to pair. At a row
+            // of a matrix of points, the value is a row.
+            const keepsForm = (v: Expression | undefined, i: number) =>
+              (isFunction(v, 'List') &&
+                listElements(points[i]) === undefined) ||
+              (!readsLists && isFunction(v, 'Tuple'));
+            const limits: (Expression | undefined)[] = [];
+            for (const [i, point] of points.entries()) {
+              const v = known?.[i];
+              const n = v?.N();
+              limits.push(
+                n && isNumber(n) && n.isFinite === true ? v : limitAt(point)
+              );
+              if (keepsForm(limits[i], i)) break;
+            }
+            if (
+              limits.length === points.length &&
+              !limits.some(keepsForm) &&
+              (readsLists ||
+                whole !== undefined ||
+                limits.some((v) => v !== undefined))
+            ) {
+              const list = engine.function(
+                'List',
+                limits.map(
+                  (v, i) =>
+                    v ??
+                    engine._fn(
+                      'Limit',
+                      dir ? [operand, points[i], dir] : [operand, points[i]]
+                    )
+                )
+              );
+              return readsLists ? pair(list, points.length) : list;
+            }
+            if (whole !== undefined) return whole;
+          }
+          const value = limitAt(x);
+          return value && readsLists ? pair(value) : value;
+        },
+        function* (ops) {
+          const [f, point, direction] = ops;
+          if (!point) return ops;
+          return [f, yield point, ...(direction ? [yield direction] : [])];
+        },
+        { exactInputs: true }
+      ),
     },
     Residue: {
       description:
@@ -11785,6 +12716,9 @@ volumes
       evaluate: ([f, x, a], { engine, numericApproximation }) => {
         const varName = sym(x);
         if (!varName) return undefined;
+        // A name that the formula computes is not known to be the variable
+        // (`holdsComputedName()`).
+        if (holdsComputedName(f, new Set([varName]))) return undefined;
         const r = residue(f, varName, a, engine);
         if (r === undefined) return undefined;
         return numericApproximation ? r.N() : r;
@@ -11828,12 +12762,13 @@ volumes
         const returnError = canonicalWithEscapingReturn(engine, 'NLimit', ops);
         if (returnError) return returnError;
         const [f, x, dir] = ops;
-        const fn = canonicalImplicitLimitFunction(engine, f);
+        const fn = canonicalNumericalOperand(engine, f);
         if (!fn || !x) return null;
         if (dir === undefined) return engine._fn('NLimit', [fn, x.canonical]);
         return engine._fn('NLimit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: ([f, x, dir], { engine, expression }) => {
+      evaluate: numericalEvaluation('NLimit', ([f, x, dir], options) => {
+        const { engine, expression } = options;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the limit is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -11841,18 +12776,13 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
-        // Uses compiled JS functions (machine arithmetic). Budgeted for the
-        // same reason as Limit's numeric fallback above. A symbol that holds
-        // a formula in the variable is read, as for `Limit`
-        // (`literalWithFormulaValues`), and so is a lone symbol that holds a
-        // formula (`loneFormulaLiteral`).
-        return numericLimitValue(
-          engine,
-          literalWithFormulaValues(engine, loneFormulaLiteral(engine, f) ?? f),
-          x,
-          dir
-        );
-      },
+        // A name that the function computes is not known to be its variable
+        // (`holdsComputedName()`).
+        if (holdsComputedName(f)) return undefined;
+        const callback = numericalCallback(engine, f, 'NLimit');
+        if (!callback) return undefined;
+        return numericLimitValue(engine, callback, x, dir);
+      }),
     },
   },
 
@@ -11895,7 +12825,11 @@ volumes
       signature:
         '(expression, variable:symbol?, point:value?, order:number?) -> number',
       parameters: [
-        { description: 'The expression to expand.', sample: 'sin(x)' },
+        {
+          description:
+            'The expression as written. Use Evaluate to insert a value or ReleaseHold to splice held syntax.',
+          sample: 'sin(x)',
+        },
         {
           description:
             'The variable of the expansion; by default, the single symbol of the expression, or `x` among several; with several symbols and no `x`, the call stays unevaluated.',
@@ -11911,7 +12845,7 @@ volumes
           sample: '3',
         },
       ],
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         const f = ops[0]?.canonical;
         if (!f) return null;
         const x = ops[1];
@@ -11920,13 +12854,16 @@ volumes
         // to `x` when there are several and one of them is `x`. A symbol
         // with an assigned value is a candidate too, so the variable does
         // not depend on whether the value was assigned before or after
-        // boxing (`defaultImplicitVariable`). The expression is then boxed
-        // again with the variable written, so that the framework binds the
-        // variable in the scope of this node and the body reads the bound
-        // variable, not the assigned value. The result is the same as the
-        // form with the variable written.
+        // boxing. Box again with the variable written so the framework
+        // binds that name in the formula.
         if (x === undefined) {
-          const v = defaultImplicitVariable(f);
+          const names = implicitVariableCandidatesAsWritten(f);
+          const v =
+            names.length === 1
+              ? names[0]
+              : names.includes('x')
+                ? 'x'
+                : undefined;
           if (v === undefined) return null;
           return ce.function('Series', [
             ops[0],
@@ -11934,65 +12871,106 @@ volumes
           ]);
         }
         if (!x || !isSymbol(x)) return null;
-        const x0 = ops[2] ? ops[2].canonical : ce.Zero;
-        const n = ops[3] ? ops[3].canonical : ce.number(5);
+        // Only the formula is in the scope of the expansion variable.
+        const [x0, n] = ce._inScope(scope?.parent ?? undefined, () => [
+          ops[2]?.canonical ?? ce.Zero,
+          ops[3]?.canonical ?? ce.number(5),
+        ]);
         return ce._fn('Series', [f, x, x0, n]);
       },
-      evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
-        const [f, xSym, x0, nExpr] = ops;
-        const x = sym(xSym);
-        if (!x || !x0) return undefined;
-        let n = Math.floor(nExpr?.N().re ?? 5);
-        if (!Number.isFinite(n)) n = 5;
-        // A call of a parameter that holds a function is a call of its
-        // value (`callOfFunctionParameter`). A symbol that holds a formula
-        // in the expansion variable is read: with `G := sin(x)`,
-        // `Series(G, x)` expands `sin(x)` (`withFormulaValues`). A call of a
-        // host operator stands for its value (`reduceHostCalls()`), computed
-        // while the variable keeps no value: with `x := 5`, the handler of
-        // `Out(2)` would evaluate `3x² − 2x − 4` to `61`.
-        const replaced = new Set<string>();
-        const operand = withFormulaValues(
-          ce,
-          withValueShield(ce, [x], () => reduceHostCalls(f)),
-          [x],
-          undefined,
-          (app, appOps, shadowed) =>
-            callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
-          (app) => functionParameterValue(ce, app)
-        );
-        // Inject the limit resolver: series.ts cannot import symbolicLimit
-        // (limit.ts imports its laurentData — the 7c pole wiring), so the
-        // ±∞ coefficient limits are resolved through this parameter.
-        // A call of `operand` bound to a definition that the current scope
-        // hides is computed with that definition (`hiddenCallNames`). When
-        // the name has occurrences of more than one definition, no single
-        // binding serves them all: the series stays unevaluated.
-        const hidden = hiddenCallNames(ce, operand, [x]);
-        const result = withOperandBindings(
-          ce,
-          operand,
-          new Set([...replaced, ...hidden.keys()]),
-          () => {
-            for (const [name, def] of hidden)
-              if (definitionOf(ce.lookupDefinition(name)) !== definitionOf(def))
-                return undefined;
-            return computeSeries(operand, x, x0, n, ce, symbolicLimit);
+      ...calculusEvaluation(
+        (ops, { engine: ce, expression, numericApproximation }) => {
+          const [f, xSym, x0, nExpr] = ops;
+          const x = sym(xSym);
+          if (!x || !x0) return undefined;
+          // An effectful request can decline. Keep its unevaluated result
+          // out of the coefficient calculations, which revisit the point.
+          if (
+            !f ||
+            hasDefinedEffect(f) ||
+            hasDefinedEffect(x0) ||
+            (nExpr && hasDefinedEffect(nExpr))
+          )
+            return undefined;
+          let n = Math.floor(nExpr?.N().re ?? 5);
+          if (!Number.isFinite(n)) n = 5;
+          const expansionAt = (x0: Expression): Expression | undefined =>
+            withValueShield(
+              ce,
+              [x, ...formulaSymbols(f)],
+              () => {
+                // A call of a function parameter applies its value. A symbol in
+                // the formula keeps its name, including inside a coefficient.
+                const replaced = new Set<string>();
+                const operand = withParameterCalls(
+                  ce,
+                  reduceHostCalls(f),
+                  replaced
+                );
+                // Inject the limit resolver: series.ts cannot import symbolicLimit
+                // (limit.ts imports its laurentData — the 7c pole wiring), so the
+                // ±∞ coefficient limits are resolved through this parameter.
+                // A call of `operand` bound to a definition that the current scope
+                // hides is computed with that definition (`hiddenCallNames`). When
+                // the name has occurrences of more than one definition, no single
+                // binding serves them all: the series stays unevaluated.
+                const hidden = hiddenCallNames(ce, operand, [x]);
+                const result = withOperandBindings(
+                  ce,
+                  operand,
+                  new Set([...replaced, ...hidden.keys()]),
+                  () => {
+                    for (const [name, def] of hidden)
+                      if (
+                        definitionOf(ce.lookupDefinition(name)) !==
+                        definitionOf(def)
+                      )
+                        return undefined;
+                    const series = computeSeries(
+                      operand,
+                      x,
+                      x0,
+                      n,
+                      ce,
+                      symbolicLimit
+                    );
+                    return numericApproximation ? series?.N() : series;
+                  }
+                );
+                if (!result) return undefined;
+                // Rebind the expansion variable before the caller's values
+                // become visible to type checks while rebuilding the result.
+                return rebindEscapingBinderResult(
+                  ce,
+                  result,
+                  [x],
+                  numericApproximation,
+                  expression
+                );
+              },
+              'formula'
+            );
+          // A parameter of the running call that holds a list is paired with
+          // a list of points: one expansion for each point.
+          const points = listElements(x0);
+          if (points && readsParameterList(ce, f.canonical)) {
+            const error = listLengthError(ce, f.canonical, points.length);
+            if (error) return error;
+            const expansions = points.map((point) => expansionAt(point));
+            if (expansions.every((e) => e !== undefined)) {
+              const paired = withParameterLists(
+                ce,
+                ce.function('List', expansions),
+                points.length,
+                { numericApproximation, scope: expression?.localScope }
+              );
+              if (paired !== undefined) return paired;
+            }
           }
-        );
-        // No result: leave `Series(...)` unevaluated (deferred singular case).
-        if (!result) return undefined;
-        // The expansion is an OPEN expression in the expansion variable, which
-        // this node binds in its own scope: re-bind it so the result denotes
-        // the ambient variable rather than a binding of the frame being popped.
-        return rebindEscapingBinderResult(
-          ce,
-          numericApproximation ? result.N() : result,
-          [x],
-          numericApproximation,
-          expression
-        );
-      },
+          return expansionAt(x0);
+        },
+        prepareSeriesInputs
+      ),
     },
 
     //
@@ -12218,4 +13196,19 @@ function readsNamesOfTwoBindings(
     return s;
   });
   return mixed;
+}
+
+/** Whether the body of a function literal, as a type handler sees it, is a
+ * symbol, alone or as the one statement of a `Block`: the form that the
+ * canonical handler of `D` gives a symbol (`D(q, u)` is
+ * `D(Function(Block(q), u), u)`). */
+function isSymbolBody(body: OperandStructure): boolean {
+  if (body.kind === 'symbol') return true;
+  if (
+    body.kind !== 'application' ||
+    body.head !== 'Block' ||
+    body.children.length !== 1
+  )
+    return false;
+  return body.children[0].structureOf?.()?.kind === 'symbol';
 }

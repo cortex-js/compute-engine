@@ -1,7 +1,10 @@
+import { isSolverHead, preserveConstruction } from './quotation.js';
+import { readingNames } from './computed-name.js';
+import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
-import { valueIsHidden } from './hidden-values.js';
+import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
 import { provedAbsentDomainOf } from './proved-absent-domain.js';
@@ -36,6 +39,7 @@ import {
   inSerializationScope,
   isLibraryCall,
   isLibraryOperator,
+  callsLibraryReplacement,
   libraryFn,
   libraryFunction,
   markLibraryCall,
@@ -136,6 +140,7 @@ import {
   type DescriptorMemo,
   guardedTypeHandlerCall,
 } from './operand-descriptor.js';
+import { joinedListType } from './joined-list-type-hook.js';
 import { constantFieldLiteral } from './constant-field.js';
 import {
   actualOfDescriptor,
@@ -167,6 +172,7 @@ import {
   holdsIntegerValuedFloat,
   isAbstractCollectionTypeOf,
   isKindOpenOperandType,
+  sourceValueDecidesKind,
   skipBroadcastForVectorOpsOnViews,
   type BroadcastOperandView,
   broadcastableOf,
@@ -191,11 +197,19 @@ import {
   evaluatedSetLiteralAsync,
   listedBroadcastCells,
   listedHostArguments,
+  listingDepth,
+  listedLiteralElements,
   mayBeSetComprehension,
   producesKeyed,
   producesSet,
 } from './listed-element.js';
-import { isHostFunctionDefinition } from './definition-guards.js';
+import {
+  isHostFunctionDefinition,
+  isInertTagConstructor,
+  isProgramFunctionDefinition,
+  isTagConstructor,
+} from './definition-guards.js';
+import { tagConstructorEpoch } from './tag-constructor-epoch.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   broadcastLengthMismatch,
@@ -238,6 +252,7 @@ import {
   zipBroadcast,
   zipParticipates,
   isUnindexedCollectionOperand,
+  hasNoPositionsByValue,
   isCardinalityOperand,
   appliesToListCoordinateTuple,
   addsPointToNumberCollection,
@@ -307,6 +322,7 @@ import {
   isExpression,
   isNumber,
   isFunction,
+  isMutableArray,
   isDictionary,
   isString,
   isCharacter,
@@ -324,6 +340,7 @@ import {
   freeBinding,
   hasInferredType,
   isAbsentValue,
+  isDeclaredUnknownSymbol,
   isExpectedFunctionError,
 } from './type-guards.js';
 import {
@@ -334,7 +351,7 @@ import {
   selectsElementWise,
   TWO_VALUED_OPERATORS,
 } from './conditional-value.js';
-import { isTransitivelyPure } from './transitive-purity.js';
+import { isTransitivelyPure, readsComputedName } from './transitive-purity.js';
 import { realExponentValue } from './imaginary-part.js';
 import {
   scopeForRebuild,
@@ -352,7 +369,10 @@ import {
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
-import { statementDeclaredNames } from './tuple-pattern.js';
+import {
+  statementDeclaredNames,
+  tuplePatternCellRoots,
+} from './tuple-pattern.js';
 import {
   armHasValueParam,
   exceedsSurplusArity,
@@ -362,7 +382,14 @@ import {
   resolveOverload,
   triStateSelect,
 } from './overload.js';
-import { candidateShape, isMatrixProductOfValues } from './tensor-view.js';
+import { typeMayHoldMatrix } from './matrix-operand.js';
+import {
+  candidateShape,
+  isCollectionOfNumericRows,
+  isMatrixProductOfValues,
+  lazyMatrixAsList,
+  listOfLazyRowsRank,
+} from './tensor-view.js';
 import {
   actualOfOperand,
   instantiatedResultType,
@@ -372,12 +399,14 @@ import {
   type ArmInferenceContext,
   type SolveActual,
 } from './generic-instantiation.js';
-import type {
-  EffectLabel,
-  EffectSet,
-  FunctionSignature,
+import {
+  type EffectLabel,
+  type EffectSet,
+  type FunctionSignature,
+  type RecordType,
+  Type,
+  hasRecordField,
 } from '../../common/type/types.js';
-import { Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { parseType } from '../../common/type/parse.js';
 import { typeToString } from '../../common/type/serialize.js';
@@ -517,6 +546,7 @@ import {
   digest128,
   hashCode,
   hasVolatileDigest,
+  holdsComputedName,
   markVolatileDigest,
   isOperatorDef,
   isValueDef,
@@ -580,6 +610,7 @@ import {
   objectDepsValid,
   objectReadCount,
   engineHasObjects,
+  stampObjectDepsAtEnd,
   type ObjectDeps,
 } from './object-deps.js';
 import {
@@ -624,7 +655,9 @@ import {
 } from './subs-capture-mode.js';
 import {
   eachInLazyViewContext,
+  hasLazyViewRecord,
   inLazyViewContext,
+  isLazyCallbackView,
   lazyViewContextStack,
   noteLazyViewCanonicalized,
   noteNodeScope,
@@ -675,6 +708,7 @@ import {
   isFunctionLiteralParameter,
   isRestParameter,
   isScalarType,
+  literalRestrictionLifts,
   optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
@@ -1208,6 +1242,10 @@ const UNBOUNDED_ELEMENT_MEMO = new WeakMap<
   { generation: number; holds: boolean }
 >();
 
+/** The `_valueDataReads()` of a node of data with no name below it, such
+ * as a tagged value whose operands are numbers. */
+const NO_DATA_READS: ReadonlyArray<Expression> = Object.freeze([]);
+
 /** Whether a node of `expr`, at any depth, is a lazy view with an element
  * memo that is not a finite collection. A lazy view without an element memo
  * (`Rest`, `Drop`, `Zip`, `Take`, `Cycle`) reads the elements of its
@@ -1306,6 +1344,15 @@ export class BoxedFunction
 
   /** The same levels for `_isValueData()`, computed with `_literalData`. */
   private _valueData: 0 | 1 | 2 | undefined;
+
+  /** Computed with `_valueData`: see `_valueDataReads()`. `null` when the
+   * node holds a dictionary. */
+  private _dataReads: ReadonlyArray<Expression> | null | undefined;
+
+  /** When the levels above read the definition of a tag constructor (this
+   * node or an operand is a tagged value of a nominal type): the
+   * `tagConstructorEpoch()` they were computed at. Else `undefined`. */
+  private _dataEpoch: number | undefined;
 
   /** The boxed operands. A store-backed list boxes them here, once, on the
    * first read; every other node has them from construction. */
@@ -2691,22 +2738,12 @@ export class BoxedFunction
       )
         return true;
       const nextSig: FunctionSignature = {
-        kind: 'signature',
-        args: oldSig.args,
-        optArgs: oldSig.optArgs,
-        variadicArg: oldSig.variadicArg,
-        variadicMin: oldSig.variadicMin,
+        ...oldSig,
         result:
           inferenceMode === 'narrow'
             ? narrow(oldSig.result, t)
             : widen(oldSig.result, t),
       };
-      // The effect specifier and the `where` clause are the arrow's two
-      // adjunct fields, neither re-derivable from the result-type inference:
-      // carry BOTH across the rebuild.
-      if (oldSig.effects !== undefined) nextSig.effects = oldSig.effects;
-      if (oldSig.typeParams !== undefined)
-        nextSig.typeParams = oldSig.typeParams;
       const next = new BoxedType(nextSig, this.engine._typeResolver);
       def._setSignature(() => next);
     }
@@ -2950,9 +2987,9 @@ export class BoxedFunction
    * (`docs/EFFECTS-MODEL.md`, "Runtime counterpart"). No longer independently
    * computed — the projection is strictly more precise than the old
    * `def.pure && every operand pure` rule: it resolves a symbol operand through
-   * its binding (so `Map(randomF, xs)` is impure), and it stops at the two
-   * boundaries where nothing is evaluated — a quote position (`Hold`) and a
-   * `Function` literal, whose effects live on its own arrow. */
+   * its binding (so `Map(randomF, xs)` is impure), reads only active escapes
+   * during quotation construction, and stops at a `Function` literal,
+   * whose effects live on its own arrow. */
   get isPure(): boolean {
     return isPureComputedEffects(this._effectsOf());
   }
@@ -3300,9 +3337,9 @@ export class BoxedFunction
         // as the library call: a rebuild by name would bind it to the user
         // definition. `ce._libraryCall()` canonicalizes the operands in the
         // current scope, so a call of the user function in an operand keeps
-        // its binding. Every other node is rebuilt by its name in the
-        // current scope, also when it is bound to the library definition
-        // (`docs/SCOPING-MODEL.md`).
+        // its binding. Every other structural node keeps its binding too (at
+        // the end of this function); a raw node is rebuilt by its name in
+        // the current scope (`docs/SCOPING-MODEL.md`).
         //
         // A raw call that the substitution at a point made from a bound call
         // (`keptBindingOf()`) is bound to the definition of that call when
@@ -3345,8 +3382,34 @@ export class BoxedFunction
           const call = this.engine._libraryCall(this._operator, ops, options);
           if (call !== undefined) return call;
         }
-        return this.engine.function(this._operator, ops, options);
+        // A structural call keeps the definition it is bound to, as its
+        // structural form does (`_withLibraryBinding()`): with a user
+        // `Multiply` declared after `2yz` is parsed, `s.structural.evaluate()`
+        // and `s.evaluate()` both read the library `Multiply`. The binding is
+        // tested before the build (`withCallableBinding()`), not after it as
+        // in `_withLibraryBinding()`: a canonical handler can return another
+        // node (`Sqrt(4)` is `2`). A raw call has no binding (`_def` is
+        // `null`) and is bound by its name: a raw operand call of the same
+        // name is made canonical before, in the current scope, which a
+        // borrowed binding would otherwise replace. The operands of a lazy or
+        // a scoped operator are left to its own canonical handler.
+        if (!def) return this.engine.function(this._operator, ops, options);
+        const opDef = this.operatorDefinition;
+        const callOps =
+          opDef?.lazy || opDef?.scoped
+            ? ops
+            : ops.map((x) =>
+                isFunction(x, this._operator) &&
+                !x.isCanonical &&
+                !x.isStructural
+                  ? x.canonical
+                  : x
+              );
+        return withCallableBinding(this, () =>
+          this.engine.function(this._operator, callOps, options)
+        );
       });
+      preserveConstruction(this, result);
       memo.set(this, { scope, result });
       return result;
     } finally {
@@ -3417,6 +3480,7 @@ export class BoxedFunction
         // canonical form is bound to the library definition again.
         if (structural !== this && isLibraryCall(this))
           markLibraryCall(structural);
+        preserveConstruction(this, structural);
         // The structural form of a call bound to an operator of a file
         // module keeps that binding: its canonical form is bound to it again
         // where the current scope gives the name another definition
@@ -3673,7 +3737,9 @@ export class BoxedFunction
   }
 
   toNumericValue(): [NumericValue, Expression] {
-    console.assert(this.isCanonical || this.isStructural);
+    // An invalid tree is not canonical (`.canonical` returns it as it is),
+    // and `Expand` and `Factor` read it.
+    console.assert(this.isCanonical || this.isStructural || !this.isValid);
 
     const ce = this.engine;
 
@@ -3979,6 +4045,7 @@ export class BoxedFunction
       const result = this._withParseScope(() =>
         this._subsInParseScope(sub, options)
       );
+      preserveConstruction(this, result);
       const entries = _transientSubs!.get(this);
       const entry = {
         sub,
@@ -4320,7 +4387,11 @@ export class BoxedFunction
     let ops =
       binderView === undefined ||
       !binderView.names.some((n) => Object.hasOwn(sub, n))
-        ? this._ops.map((x, i) => subsAt(x, i === 0 ? targetSub : sub))
+        ? this._ops.map((x, i) =>
+            isLiteralUnitOperand(this, i, x)
+              ? x
+              : subsAt(x, i === 0 ? targetSub : sub)
+          )
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
             const outer = binderView.outerPaths
@@ -4940,7 +5011,8 @@ export class BoxedFunction
       return [num.abs(), denom.abs()];
     }
 
-    if (operator === 'Multiply')
+    // A call of a user function `Multiply` is not a product
+    if (operator === 'Multiply' && !callsLibraryReplacement(this, 'Multiply'))
       return new Product(this.engine, this.ops!).asNumeratorDenominator();
 
     if (operator === 'Add') {
@@ -5157,7 +5229,21 @@ export class BoxedFunction
     if (e === 0) return this.engine.NaN;
     if (e === 1) return this;
     if (e === -1) return this.inv();
-    if (e === 2) return this.engine.function('Sqrt', [this]);
+    if (e === 2)
+      return libraryFunction<Expression>(this.engine, 'Sqrt', [this]);
+
+    // The rewrites below select the node by its operator name. A call bound
+    // to a user definition of a library name (a user function `Power`) is a
+    // value: its root is not taken apart. A negative index is still the
+    // reciprocal of a root (#13).
+    if (shadowsLibraryOperator(this)) {
+      if (e !== undefined && e < 0 && Number.isInteger(e))
+        return libraryFn(this.engine, 'Divide', [
+          this.engine.One,
+          this.root(-e),
+        ]);
+      return libraryFn(this.engine, 'Root', [this, this.engine.expr(exp)]);
+    }
 
     // The rewrites below keep the value of the root only for some operands.
     // An odd integer index of a real radicand is the real root (`Root(-8, 3)`
@@ -5223,6 +5309,7 @@ export class BoxedFunction
     // most one factor can be negative
     if (
       this.operator === 'Multiply' &&
+      !callsLibraryReplacement(this, 'Multiply') &&
       (indexIsOdd ||
         this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
     ) {
@@ -5260,7 +5347,7 @@ export class BoxedFunction
     if (e !== undefined && e < 0 && Number.isInteger(e))
       return libraryFn(this.engine, 'Divide', [this.engine.One, this.root(-e)]);
 
-    return this.engine._fn('Root', [this, this.engine.expr(exp)]);
+    return libraryFn(this.engine, 'Root', [this, this.engine.expr(exp)]);
   }
 
   sqrt(): Expression {
@@ -5684,10 +5771,14 @@ export class BoxedFunction
       // The `List` type handler receives operand DESCRIPTORS, which the
       // framework builds from boxed operands, so a store-backed list is typed
       // here, from its numbers, before the handler would box them.
+      // A list of written-out data that a spread literal made from another
+      // list (`[...xs, v]`) is typed from the walk of that list and the
+      // elements added (`joinedListType()`).
       const derived =
         this._numericStore !== undefined
           ? numericStoreType(this._numericStore)
-          : type(this);
+          : ((this._operator === 'List' ? joinedListType(this) : undefined) ??
+            type(this));
       const t = derived instanceof BoxedType ? derived.type : derived;
       const stored = isInternedType(t) ? t : internType(boundTypeSize(t));
       return derived instanceof BoxedType && stored === t
@@ -6073,7 +6164,10 @@ export class BoxedFunction
             ? delegateEvaluation(engine, () => canonical.evaluate(options))
             : // An application of a host operator that does not state its
               // purity is never kept (`_isUncachedHostOperator`).
+              // A value shield changes which assignments can be read
+              // without advancing the version used by the per-node memo.
               !uncachedHost &&
+                hiddenValuesKey() === undefined &&
                 (this._isMemoizableLazyCollection(options, true) ||
                   this._isMemoizableInertEvaluation(options))
               ? this._memoizedLazyCollectionValue(options, takeProbeGuard())
@@ -6235,6 +6329,7 @@ export class BoxedFunction
     // The node has the binding of this node, so it is a library call when
     // this node is one (`isLibraryCall()`).
     if (isLibraryCall(this)) markLibraryCall(result);
+    preserveConstruction(this, result);
     if (sameOps) result._parseScope = this._parseScope;
     return result;
   }
@@ -6311,7 +6406,7 @@ export class BoxedFunction
    *
    * The walk uses a stack of nodes, not recursion: the hash is read at the
    * start of the evaluation of each canonical node, also of a node that does
-   * not evaluate its operands (`Hold`), and a held expression can be deeper
+   * not evaluate its operands as values (`Hold`). A quotation can be deeper
    * than the call stack.
    */
   private _sharedStructureHash(): number {
@@ -6568,6 +6663,17 @@ export class BoxedFunction
    * the new node starts with empty caches, so its type, 7 to 10 ms more for
    * that list, is computed again as well.
    *
+   * A valid application of the constructor of a nominal type
+   * (`isInertTagConstructor()`: `node(1, leaf(), leaf())`) whose operands
+   * are such elements or such applications is its own value too
+   * (`_isValueData()`), but not written-out data: its head is a user name,
+   * which a walk of the names an expression reads must see. Its evaluation
+   * evaluates the operands and builds the same application again. A tree of
+   * such values was built again at each read of the symbol that held it, so
+   * a `match` on a binary tree of 255 keys took about 5 ms (CE-3134). The
+   * level of a node is made from the levels of its operands, so a new node
+   * over old subtrees reads only its own operands.
+   *
    * The answer is computed once per node, in one walk of the elements: a
    * node's definition is bound when it is made canonical, and whether `N()`
    * of a number literal is that literal does not depend on the precision of
@@ -6578,7 +6684,7 @@ export class BoxedFunction
     // A list that holds its numbers unboxed is data under every option, and
     // the walk would read its operands, which boxes every number.
     if (this._numericStore !== undefined) return true;
-    const needed = dataLevelNeeded(this._operator, options);
+    const needed = dataLevelNeeded(options);
     if (needed === 0) return false;
     this._computeDataLevels();
     return this._literalData! >= needed;
@@ -6586,10 +6692,13 @@ export class BoxedFunction
 
   /**
    * Is this node written-out data (`_isLiteralData()`), or such data in which
-   * some elements are the library constants `True` and `False`? Such a node
-   * also evaluates to itself and has no effect, but it holds symbols, so a
-   * walk that collects symbols must not skip it: use `_isLiteralData()` for
-   * that.
+   * some elements are the library constants `True` and `False`, a dictionary
+   * whose values are such data (`DictionaryInterface._valueDataLevel()`), or
+   * a tagged value of a nominal type whose operands are such values? Such a
+   * node also evaluates to itself and has no effect, but it holds symbols,
+   * user heads or dictionaries, so a walk that collects names, or that
+   * knows only lists and tuples, must not skip it: use `_isLiteralData()`
+   * for that.
    *
    * A list of booleans was not data, so the effects of the list were
    * computed again, with a visit of each element, at each turn of a loop
@@ -6597,41 +6706,94 @@ export class BoxedFunction
    * `l[j]` from a list of 16,000 booleans took 1.5 s, against 0.09 s for a
    * list of numbers (CE-1369).
    */
-  private _isValueData(options?: Partial<EvaluateOptions>): boolean {
+  _isValueData(options?: Partial<EvaluateOptions>): boolean {
     if (this._numericStore !== undefined) return true;
-    const needed = dataLevelNeeded(this._operator, options);
+    const needed = dataLevelNeeded(options);
     if (needed === 0) return false;
     this._computeDataLevels();
     return this._valueData! >= needed;
   }
 
   /** Compute `_literalData` and `_valueData` once, in one walk of the
-   * elements. */
+   * elements. Levels that read the definition of a tag constructor, in this
+   * node or below it, are computed again when such a definition was
+   * replaced (`tagConstructorEpoch()`). */
   private _computeDataLevels(): void {
-    if (this._literalData !== undefined) return;
+    if (
+      this._literalData !== undefined &&
+      (this._dataEpoch === undefined ||
+        this._dataEpoch === tagConstructorEpoch())
+    )
+      return;
+    let level: 0 | 1 | 2;
+    // `value` is the level of `_valueData`, never lower than `level`.
+    let value: 0 | 1 | 2;
+    let tagged = false;
     if (
       this._operator !== 'List' &&
       this._operator !== 'Tuple' &&
       this._operator !== 'Error'
     ) {
-      this._literalData = this._valueData = 0;
-      return;
+      // A tagged value of a nominal type (`isInertTagConstructor()`). It is
+      // not data when an operand is a failed cell: the evaluation of an
+      // application with an `Error` operand does not build the application
+      // again.
+      const def = this._def;
+      if (
+        !this.isCanonical ||
+        !def ||
+        !isOperatorDef(def) ||
+        !isInertTagConstructor(def.operator) ||
+        !this.isValid
+      ) {
+        this._literalData = this._valueData = 0;
+        this._dataReads = undefined;
+        // The definition can become a tag constructor again (a constructor
+        // that `loosenMintedConstructor()` loosened, then restored).
+        this._dataEpoch =
+          def && isOperatorDef(def) ? tagConstructorEpoch() : undefined;
+        return;
+      }
+      // Its own value, but not written-out data: its head is a user name,
+      // which the walks that skip written-out data must still see (the
+      // `references` of an expression, the dependencies of a memo).
+      level = 0;
+      value = 2;
+      tagged = true;
+    } else {
+      // The node must be bound to the LIBRARY's `List` or `Tuple`. A host
+      // can declare an operator of its own under either name, with an
+      // `evaluate` handler that answers something else, and that handler
+      // must run.
+      level = this.isCanonical && this._isBoundToLibraryDefinition() ? 2 : 0;
+      value = level;
     }
-    // The node must be bound to the LIBRARY's `List` or `Tuple`. A host can
-    // declare an operator of its own under either name, with an `evaluate`
-    // handler that answers something else, and that handler must run.
-    let level = (
-      this.isCanonical && this._isBoundToLibraryDefinition() ? 2 : 0
-    ) as 0 | 1 | 2;
     if (this._operator === 'Error') {
       if (level !== 0 && !holdsOnlyData(this)) level = 0;
       this._literalData = this._valueData = level;
+      this._dataReads = undefined;
+      this._dataEpoch = undefined;
       return;
     }
-    // `value` is the level of `_valueData`, never lower than `level`.
-    let value: 0 | 1 | 2 = level;
+    this._foldDataLevels(0, level, value, tagged, undefined);
+  }
+
+  /** Set the data levels of this node (`_computeDataLevels()`) from the
+   * state of the walk of its operands before `start` and the walk of the
+   * other operands. `reads` are the nodes below that hold a name
+   * (`_valueDataReads()`), `null` after a dictionary, or `undefined` while
+   * there are none: the array is changed. */
+  private _foldDataLevels(
+    start: number,
+    level: 0 | 1 | 2,
+    value: 0 | 1 | 2,
+    tagged: boolean,
+    reads: Expression[] | null | undefined
+  ): void {
     const ce = this.engine;
-    for (const op of this._ops) {
+    const ops = this._ops;
+    for (let i = start; i < ops.length; i++) {
+      const op = ops[i];
       if (value === 0) break;
       if (isNumber(op)) {
         // `value` is never lower than `level`: when it is below 2, `N()`
@@ -6648,17 +6810,134 @@ export class BoxedFunction
         // declares a symbol of the same name: a symbol boxed in that scope
         // is another object. Each evaluates to itself under every option.
         level = 0;
+        if (reads !== null) reads = BoxedFunction._addDataRead(reads, op);
       } else if (op instanceof BoxedFunction) {
         // A list that holds its numbers unboxed is its own value under
         // every option, and asking it would box them.
         if (op._numericStore !== undefined) continue;
         op._computeDataLevels();
+        if (op._dataEpoch !== undefined) tagged = true;
         level = Math.min(level, op._literalData!) as 0 | 1 | 2;
         value = Math.min(value, op._valueData!) as 0 | 1 | 2;
+        if (reads !== null && op._literalData === 0 && op._valueData! > 0) {
+          if (op._operator !== 'List' && op._operator !== 'Tuple')
+            reads = BoxedFunction._addDataRead(reads, op);
+          const below = op._dataReads;
+          if (below === null) reads = null;
+          else if (below !== undefined)
+            for (const read of below)
+              reads = BoxedFunction._addDataRead(reads, read);
+        }
+      } else if (isDictionary(op)) {
+        // A dictionary of data is its own value, but not written-out data:
+        // the walks that skip written-out data do not know a dictionary.
+        // One of its values can be a tagged value.
+        level = 0;
+        value = Math.min(value, op._valueDataLevel()) as 0 | 1 | 2;
+        tagged = true;
+        reads = null;
       } else level = value = 0;
     }
     this._literalData = level;
     this._valueData = value;
+    // `null` (a dictionary) is kept: the walks must read the operands then.
+    this._dataReads =
+      value === 0 || level !== 0
+        ? undefined
+        : reads === undefined
+          ? NO_DATA_READS
+          : reads;
+    this._dataEpoch = tagged ? tagConstructorEpoch() : undefined;
+  }
+
+  /**
+   * For a node that is its own value (`_isValueData()`) and not written-out
+   * data: the nodes below it that hold a name, one for each distinct name.
+   * These are the constants `True` and `False`, and one tagged value for
+   * each tag constructor (same head, same definition), at any depth: the
+   * operands of each tagged value are data too, so the head is the only
+   * name it adds. `undefined` when the node is not such data, or when it
+   * holds a dictionary, whose values the caller must read itself.
+   *
+   * A walk that collects the names an expression reads (the dependencies of
+   * a memo) visits these nodes in place of the operands, so its time does
+   * not grow with the length of a list of data. A loop that grows a list of
+   * tagged values by one element per turn (`out = [...out, v]` in Epsil)
+   * walks the list at each turn (CE-3494).
+   */
+  _valueDataReads(): ReadonlyArray<Expression> | undefined {
+    if (this._numericStore !== undefined) return undefined;
+    this._computeDataLevels();
+    return this._dataReads ?? undefined;
+  }
+
+  /** Add `read` to `reads` (a new array when `reads` is `undefined`) unless
+   * a node with the same name is already there: the same object, or a tagged
+   * value with the same head and the same definition. */
+  private static _addDataRead(
+    reads: Expression[] | undefined,
+    read: Expression
+  ): Expression[] {
+    if (reads === undefined) return [read];
+    for (const other of reads) {
+      if (other === read) return reads;
+      if (
+        other instanceof BoxedFunction &&
+        read instanceof BoxedFunction &&
+        other._operator === read._operator &&
+        other._def === read._def
+      )
+        return reads;
+    }
+    reads.push(read);
+    return reads;
+  }
+
+  /**
+   * Give this new `List`, whose first operands are the operands of the
+   * `List` `prefix` in the same order, the answers of `isValid` and of the
+   * data levels (`_isValueData()`) that `prefix` has already computed: each
+   * is read from the answer of `prefix` and from the other operands only. A
+   * loop that appends with `out = [...out, v]` makes such a list at each
+   * turn, and asks both of each one.
+   */
+  _continueAnswersOf(prefix: Expression): void {
+    if (
+      this._operator !== 'List' ||
+      !(prefix instanceof BoxedFunction) ||
+      prefix._operator !== 'List' ||
+      prefix._numericStore !== undefined ||
+      this._numericStore !== undefined
+    )
+      return;
+    const ops = this._ops;
+    const start = prefix._ops.length;
+    if (start > ops.length) return;
+    if (prefix._isValid === true && this._isValid === undefined) {
+      let valid = true;
+      for (let i = start; i < ops.length; i++)
+        if (!ops[i].isValid) {
+          valid = false;
+          break;
+        }
+      if (valid) this._isValid = true;
+    }
+    if (
+      this._literalData !== undefined ||
+      prefix._literalData === undefined ||
+      (prefix._dataEpoch !== undefined &&
+        prefix._dataEpoch !== tagConstructorEpoch())
+    )
+      return;
+    const own = this.isCanonical && this._isBoundToLibraryDefinition() ? 2 : 0;
+    const reads = prefix._dataReads;
+    this._foldDataLevels(
+      start,
+      Math.min(own, prefix._literalData) as 0 | 1 | 2,
+      Math.min(own, prefix._valueData!) as 0 | 1 | 2,
+      prefix._dataEpoch !== undefined,
+      reads === null ? null : reads?.slice()
+    );
   }
 
   /**
@@ -7090,6 +7369,8 @@ export class BoxedFunction
         if (value !== undefined && !isTransitivelyPure(value, seen, knownPure))
           return false;
       } else if (isDictionary(e)) stack.push(...e.values);
+      // The value that a `Symbol` call reads is not known before its name.
+      else if (readsComputedName(e)) return false;
       else if (
         isFunction(e) &&
         e._numericStore === undefined &&
@@ -7495,6 +7776,7 @@ export class BoxedFunction
       // never kept (`_isUncachedHostOperator`).
       memoizable =
         !this._isUncachedHostOperator(true) &&
+        hiddenValuesKey() === undefined &&
         this._isMemoizableLazyCollection(options, true);
       // Begun before the finiteness read of the eligibility test, when the
       // test reads it: see `_isMemoizableLazyCollection`.
@@ -8098,8 +8380,14 @@ export class BoxedFunction
     // decide the kind either: a static type does not read the value of a
     // variable, so `Map(f, fs)` with `fs` an untyped variable that holds a
     // list is typed `unknown`, and it materializes as the list.
+    //
+    // Neither does a type with a scalar arm, which a kind-preserving operator
+    // repeats from its source: `Filter(u, p)` with `u: number | list<number>`
+    // has the type of `u`, and it is a list when `u` holds one.
     return (
-      isKindOpenOperandType(this.type.type) &&
+      (isKindOpenOperandType(this.type.type) ||
+        (isCollectionSourceOperator(this._operator) &&
+          !this.type.matches(COLLECTION_SHAPE_TYPE))) &&
       abstractSourcesHoldIndexedValues(this)
     );
   }
@@ -8280,7 +8568,13 @@ export class BoxedFunction
       target.staticView !== staticView ||
       !memoDepsStillValid(this, target.deps)
     ) {
-      const deps = snapshotMemoDeps(this);
+      // The count of a `Filter` runs its predicate on each element, so the
+      // forms that its element memo accepts in a callback are accepted here.
+      const view = isLazyCallbackView(this);
+      const deps = snapshotMemoDeps(this, {
+        dictionaryValues: view,
+        rawStatements: view,
+      });
       if (deps === undefined) {
         // Ineligible (a dependency no version tracks): never stored.
         if (CACHE_STATS) recordCache('collectionFacet', 'declineStore');
@@ -8289,6 +8583,9 @@ export class BoxedFunction
       target = { worldVersion: world, factsHidden, staticView, deps };
       this._facetMemo = target;
     }
+    // The types that a `Match` case of the computation wrote: see
+    // `recordingStream()`, `collection-element-memo.ts`.
+    stampObjectDepsAtEnd(objectDeps);
     // The (facet → T) pairing is maintained by the three call sites (`count`
     // is the only `number`-valued facet), which the keyed slot type cannot
     // express generically — hence the `unknown` hop.
@@ -9506,8 +9803,12 @@ export class BoxedFunction
     // paying an evaluation for a `dictionary`/`record`-typed application
     // would buy a guaranteed `undefined`, violating the "a non-indexable
     // application must not pay an evaluation" gate above. A point is read
-    // by position too (its components), though no function maps over it.
-    if (!typeCouldBePositional(this.type.type)) return undefined;
+    // by position too (its components), though no function maps over it. So
+    // is a string (its characters): `each()` walks `Sort("cab")` through its
+    // evaluation, and a view that reads its source by position
+    // (`Reverse(Sort("cab"))`) must find the same characters.
+    if (!typeCouldBePositional(this.type.type) && !this.type.matches('string'))
+      return undefined;
     // Draw-free rather than pure (item-169 ruling, 2026-08-12): a BROADCAST
     // whose impurity is confined to scalar (lifted) operands evaluates to a
     // structural distribute with the impure calls left unevaluated —
@@ -9642,7 +9943,19 @@ export class BoxedFunction
       }
       // Exact evaluation deliberately: only the tuple STRUCTURE is needed
       // here; a `numericApproximation` option applies to the rebuilt call.
-      const v = x.op1.canonical.evaluate();
+      // A spread of the variables of a solver or of `JacobianMatrix` holds
+      // names: its `Symbol` calls give their symbols, not their values
+      // (`readingNames()`), as the other variables of the formula do.
+      // The elements of a lazy list are computed when they are read, so they
+      // are read under `readingNames()` too.
+      const operand = x.op1.canonical;
+      const read: <T>(f: () => T) => T =
+        i > 0 &&
+        (isSolverHead(this._operator) || this._operator === 'JacobianMatrix') &&
+        holdsComputedName(operand)
+          ? (f) => readingNames(this.engine, f)
+          : (f) => f();
+      const v = read(() => operand.evaluate());
       if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
         spliced.push(...v.ops);
       else if (isWalkableFiniteCollection(v) && v.type.matches('list')) {
@@ -9651,7 +9964,9 @@ export class BoxedFunction
         // does. A collection that is infinite or unknown (a symbol with no
         // value), or whose elements cannot be read (`Linspace(a, 1, 3)`),
         // keeps the call symbolic below.
-        for (const el of v.each()) spliced.push(el);
+        read(() => {
+          for (const el of v.each()) spliced.push(el);
+        });
       } else if (isNumber(v) || isString(v))
         return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
       else if (!v.isValid && this._absorbsEvaluatedOperandError()) {
@@ -9662,7 +9977,12 @@ export class BoxedFunction
         const err = errorValue(v, { operator: this._operator, index: i + 1 });
         if (err !== undefined) return err;
         return this;
-      } else return this;
+      } else if (isDefiniteNonSequence(v))
+        // A value with no free variable whose type cannot hold a tuple or a
+        // list (a set, a dictionary, a boolean, `Pi`) never splices, also
+        // after a later assignment: an error, as for a number.
+        return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
+      else return this;
     }
     return spliced;
   }
@@ -10546,7 +10866,13 @@ export class BoxedFunction
       // 1c/ A restricted collection with a scalar condition is selected
       // whole, so an operator that maps over its operands lifts the guard
       // instead of zipping the restricted cells (`liftWholeRestrictions`).
-      if (def._mapsEveryOperand || isUserFunctionDef(def)) {
+      // An application of a function literal lifts at its `broadcastable<T>`
+      // parameters (`isLiteralApplication`).
+      if (
+        def._mapsEveryOperand ||
+        isUserFunctionDef(def) ||
+        isLiteralApplication(this, def)
+      ) {
         const lifted = liftWholeRestrictions(
           this,
           def,
@@ -10925,6 +11251,12 @@ export class BoxedFunction
       // `evaluate` handler too (`Dedup`): the handler declines for the
       // preview, and the materialization of its result evaluated the operand.
       if (previewHoldsEagerOperand(this, options)) return this;
+      // A positional view (`Take`, `Reverse`, `Zip`) whose source has no
+      // positions by its value (`positionalViewSourceError()`) is an error.
+      const refused = this._mayRefuseUnindexedSource()
+        ? positionalViewSourceError(this, def)
+        : undefined;
+      if (refused !== undefined) return refused;
       // A view over a symbol of a type wider than `string` that holds a
       // string (`heldWiderStringSource()`) is not materialized here: the
       // walk of the view over the symbol gives the characters as a list.
@@ -11563,12 +11895,24 @@ export class BoxedFunction
         );
         if (unindexed !== undefined) return unindexed;
       }
+      // A tagged value of a nominal type is a value, as a tuple literal is:
+      // each finite lazy operand is listed (CE-3178). Otherwise the elements
+      // are computed again at each read, with the values that their variables
+      // have then.
+      if (isTagConstructor(def))
+        tail =
+          listedLiteralElements(this.engine, tail, numericApproximation) ??
+          tail;
       // A function of the host receives the `List` of each argument that is
       // a finite lazy indexed collection, as compiled code passes it
-      // (`listedHostArguments()`, CE-1807).
+      // (`listedHostArguments()`, CE-1807). A function of the program
+      // receives the `List` of each argument that has an effect, so that the
+      // effect happens once, at the call (CE-3190).
       const hostOperands = isHostFunctionDefinition(def)
         ? listedHostArguments(this.engine, tail, numericApproximation)
-        : tail;
+        : isProgramFunctionDefinition(def)
+          ? listedHostArguments(this.engine, tail, numericApproximation, true)
+          : tail;
       if (
         this.engine.strict &&
         def.lazy !== true &&
@@ -11735,12 +12079,13 @@ export class BoxedFunction
       // instance with an empty memo, so each evaluation of a symbol that
       // holds a `Map` with a random body gave a view that drew again:
       // `(v[2], v[2], v)` gave three different second elements (CE-1125).
-      // A PURE view keeps the re-box: its elements do not depend on the
-      // instance, and the re-canonicalization folds an application that was
-      // built without its canonical handler. The conditional-value lift
-      // builds `Join([1, 2], [3])` with `_fn()` inside `If(c, …)`, and only
-      // the re-box makes it the list `[1, 2, 3]` that the canonical form of
-      // `Join([1, 2], [3])` is.
+      // A PURE view is also THIS instance when an evaluation made it
+      // (`_keepsInstance()`). Otherwise it keeps the re-box: its elements do
+      // not depend on the instance, and the re-canonicalization folds an
+      // application that was built without its canonical handler. The
+      // conditional-value lift builds `Join([1, 2], [3])` with `_fn()` inside
+      // `If(c, …)`, and only the re-box makes it the list `[1, 2, 3]` that
+      // the canonical form of `Join([1, 2], [3])` is.
       //
       // All other operators must keep re-boxing: the re-canonicalization of
       // the tail is essential both for non-scoped operators (e.g. the
@@ -11759,7 +12104,7 @@ export class BoxedFunction
       // the first `GF8` when it is evaluated in that scope.
       const result =
         evalResult ??
-        ((isScoped || (def.collection?.elementMemo === true && !this.isPure)) &&
+        ((isScoped || this._keepsInstance(def)) &&
         def.evaluate === undefined &&
         this.isCanonical &&
         tail.every((x, i) => x === this._ops[i])
@@ -11799,6 +12144,31 @@ export class BoxedFunction
         return applyPoleOverride(this.engine, this._operator, tail, result);
       return result;
     };
+  }
+
+  /**
+   * Whether an evaluation of this lazy view whose operands did not change
+   * gives this node, and not a new one: the element memo is kept per
+   * instance (`collection-element-memo.ts`), so a new node computes its
+   * elements again.
+   *
+   * - An impure view: one instance has one set of random draws.
+   * - A finite view with a callback (`Map`, `Filter`) that has an activation
+   *   record: an evaluation made it, so it is a value, such as the argument
+   *   of a call, and not a node of the text of a function that each call
+   *   evaluates for itself. An evaluation of it is the same collection
+   *   (`recordLazyViewContext()`). An infinite one gets a new node: its
+   *   element memo grows with the deepest read, so it must not live as long as
+   *   the value (`_isMemoizableLazyCollection()`).
+   */
+  private _keepsInstance(def: BoxedOperatorDefinition): boolean {
+    if (def.collection?.elementMemo !== true) return false;
+    if (!this.isPure) return true;
+    return (
+      def.collection.callsCallbackOnRead === true &&
+      hasLazyViewRecord(this) &&
+      this.isFiniteCollection === true
+    );
   }
 
   /** `sourceValues` holds the values of eager operands that the finiteness
@@ -11955,7 +12325,10 @@ export class BoxedFunction
       // in the block, where `n` is `2`, into the one cell `n + 1`, and
       // evaluate that cell the same way, with no end.
       const lifting =
-        !afterLift && (def._mapsEveryOperand || isUserFunctionDef(def))
+        !afterLift &&
+        (def._mapsEveryOperand ||
+          isUserFunctionDef(def) ||
+          isLiteralApplication(this, def))
           ? liftWholeRestrictionsAsync(
               this,
               def,
@@ -12366,6 +12739,12 @@ export class BoxedFunction
       // `evaluate` handler too (`Dedup`): the handler declines for the
       // preview, and the materialization of its result evaluated the operand.
       if (previewHoldsEagerOperand(this, options)) return this;
+      // As on the sync route: a positional view refuses a source without
+      // positions (`positionalViewSourceError()`).
+      const refusedAsync = this._mayRefuseUnindexedSource()
+        ? positionalViewSourceError(this, def)
+        : undefined;
+      if (refusedAsync !== undefined) return refusedAsync;
       // A view over a symbol that holds a string is not materialized here,
       // as on the synchronous route (`readsWiderStringSource()`).
       if (
@@ -12485,8 +12864,7 @@ export class BoxedFunction
             });
           return value;
         },
-        options?.signal,
-        (fn) => this.engine.withEvaluationContext(options, fn)
+        options?.signal
       );
       if (divisionSources !== undefined)
         tail = this.engine.withEvaluationContext(options, () =>
@@ -12994,12 +13372,25 @@ export class BoxedFunction
         }
         if (listed !== undefined) tail = listed;
       }
+      // Each finite lazy operand of a tagged value is listed, as on the
+      // synchronous route. This step runs after an `await`, so the context of
+      // this evaluation is put in place.
+      if (isTagConstructor(def)) {
+        const operands = tail;
+        tail =
+          this.engine.withEvaluationContext(options, () =>
+            listedLiteralElements(this.engine, operands, numericApproximation)
+          ) ?? operands;
+      }
       // A function of the host receives the `List` of each argument that is
       // a finite lazy indexed collection, as on the synchronous route; so
-      // does one that has only an `evaluateAsync` handler.
+      // does one that has only an `evaluateAsync` handler. A function of the
+      // program receives the `List` of each argument that has an effect.
       const hostOperands = isHostFunctionDefinition(def, true)
         ? listedHostArguments(this.engine, tail, numericApproximation)
-        : tail;
+        : isProgramFunctionDefinition(def)
+          ? listedHostArguments(this.engine, tail, numericApproximation, true)
+          : tail;
       if (
         this.engine.strict &&
         def.lazy !== true &&
@@ -13406,8 +13797,7 @@ export class BoxedFunction
       const result = inContext(
         () =>
           value ??
-          ((isScoped ||
-            (def.collection?.elementMemo === true && !this.isPure)) &&
+          ((isScoped || this._keepsInstance(def)) &&
           def.evaluate === undefined &&
           def.evaluateAsync === undefined &&
           this.isCanonical &&
@@ -14150,7 +14540,7 @@ function finishMatrixPower(
 ): Expression {
   if (evaluate === true) return result.evaluate(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return result.engine._fn('Power', [
+  return libraryFn(result.engine, 'Power', [
     result.op1.evaluate(operandOptions(options)),
     result.op2,
   ]);
@@ -14163,7 +14553,7 @@ async function finishMatrixPowerAsync(
 ): Promise<Expression> {
   if (evaluate === true) return result.evaluateAsync(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return result.engine._fn('Power', [
+  return libraryFn(result.engine, 'Power', [
     await result.op1.evaluateAsync(operandOptions(options)),
     result.op2,
   ]);
@@ -14203,16 +14593,35 @@ function matrixPowerExponentKind(
 }
 
 /** True when `squareMatrixPower()` reads the base `base` through its value:
- * a symbol, or a function expression other than a `List` whose type is a
- * matrix. */
+ * a symbol, a function expression other than a `List` whose type is a matrix
+ * (`mayBeMatrixByType()`), or a `List` literal with a row to evaluate
+ * (`hasRowToEvaluate()`). */
 function readsMatrixPowerBase(base: Expression): boolean {
+  if (isFunction(base, 'List')) return hasRowToEvaluate(base);
+  return isSymbol(base) || (isFunction(base) && mayBeMatrixByType(base.type));
+}
+
+/** Whether the `List` literal `base` can be a matrix that only the value of a
+ * row tells: a row is a call (`[M[2], M[1]]`, `[f(1), 2 * r]`), so the type
+ * of the list has no extents, and the row is not yet a finite collection. */
+function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
+  if (!base.ops.some((row) => isFunction(row) && row.operator !== 'List'))
+    return false;
+  const shape = matrixShapeOf(base.type);
   return (
-    isSymbol(base) ||
-    (isFunction(base) &&
-      base.operator !== 'List' &&
-      base.type.type !== 'never' &&
-      base.type.matches('matrix'))
+    shape !== 'square' &&
+    shape !== 'non-square' &&
+    listOfLazyRowsRank(base) === undefined &&
+    typeMayHoldMatrix(base)
   );
+}
+
+/** Whether the type `t` is a matrix, or a collection of rows of numbers that
+ * are not typed as lists (`list<range>`). `never` matches every type, and is
+ * neither. */
+function mayBeMatrixByType(t: BoxedType): boolean {
+  if (t.type === 'never') return false;
+  return t.matches('matrix') || isCollectionOfNumericRows(t.type);
 }
 
 /** True when `squareMatrixPower(ce, ops, …, written)` evaluates the base
@@ -14226,8 +14635,7 @@ function matrixPowerReadsBaseValue(
     ops.length === 2 &&
     matrixPowerExponentKind(ops[1], written) !== undefined &&
     readsMatrixPowerBase(ops[0]) &&
-    ops[0].type.type !== 'never' &&
-    ops[0].type.matches('matrix')
+    (isFunction(ops[0], 'List') || mayBeMatrixByType(ops[0].type))
   );
 }
 
@@ -14312,12 +14720,28 @@ function squareMatrixPower(
   const value = readsMatrixPowerBase(base)
     ? (baseValue ?? base.evaluate(operandOptions(options)))
     : base;
-  if (!isFunction(value, 'List')) return undefined;
+  // The broadcast applies. The rows of a `List` literal that were evaluated
+  // here are not evaluated again: the broadcast reads their values.
+  const elementWise = (): MatrixPowerResult | undefined =>
+    isFunction(base, 'List') && value !== base && !value.isSame(base)
+      ? { result: libraryFn(ce, 'Power', [value, exponent]), evaluate: true }
+      : undefined;
   // The shape is read before the exponent: a base that is not a matrix (a
   // vector) has no matrix power, whatever the exponent. The type of a
-  // `List` value has both extents, so the shape is known.
-  const shape = matrixShapeOf(value.type);
-  if (shape !== 'square' && shape !== 'non-square') return undefined;
+  // `List` value whose rows are lists has both extents, so the shape is
+  // known. A value with a lazy row (`[1..2, 3..4]`, `[reverse(r), s]`) is
+  // the matrix of the same rows written as lists, as in a product
+  // (`mulTensors()`), and the type of that matrix has both extents.
+  let matrix = value;
+  let shape = isFunction(value, 'List') ? matrixShapeOf(value.type) : 'none';
+  if (shape !== 'square' && shape !== 'non-square') {
+    const rows = lazyMatrixAsList(value);
+    if (rows !== undefined) {
+      matrix = rows;
+      shape = matrixShapeOf(rows.type);
+    }
+    if (shape !== 'square' && shape !== 'non-square') return elementWise();
+  }
   if (!literal) {
     // Neither an integer nor a non-integer: the power stays as it is.
     // The broadcast does not evaluate a `List` base that supplies the
@@ -14326,24 +14750,25 @@ function squareMatrixPower(
     // asynchronous path.
     if (!integer)
       return {
-        result: ce._fn('Power', [value, exponent]),
+        result: libraryFn(ce, 'Power', [value, exponent]),
         evaluate: value === base ? 'base' : false,
       };
     if (shape === 'square')
       return {
-        result: ce.function('MatrixPower', [value, exponent]),
+        result: ce.function('MatrixPower', [matrix, exponent]),
         evaluate: true,
       };
     return {
-      result: ce.error('expected-square-matrix', value.toString()),
+      result: ce.error('expected-square-matrix', matrix.toString()),
       evaluate: false,
     };
   }
   // The written exponent decides, not its value: see `isSquareMatrixPower`.
-  if (!isMatrixPowerExponent(written ?? exponent, exponent)) return undefined;
+  if (!isMatrixPowerExponent(written ?? exponent, exponent))
+    return elementWise();
   if (shape === 'square')
     return {
-      result: ce.function('MatrixPower', [value, exponent]),
+      result: ce.function('MatrixPower', [matrix, exponent]),
       evaluate: true,
     };
   // `B^2` parsed after `B` holds a matrix that is not square is
@@ -14352,10 +14777,10 @@ function squareMatrixPower(
   // exponent 1 keeps the broadcast, which gives the matrix itself.
   if (exponent.re !== 1)
     return {
-      result: ce.error('expected-square-matrix', value.toString()),
+      result: ce.error('expected-square-matrix', matrix.toString()),
       evaluate: false,
     };
-  return undefined;
+  return elementWise();
 }
 
 /**
@@ -14669,7 +15094,8 @@ function withEvaluatedRestriction(
  * condition, lifted or not: a condition with an effect (a random draw) that
  * is a guard at one position and a selection at another has one value.
  *
- * `readName` evaluates a name whose value is a restriction (`namedOperand`).
+ * `readName` evaluates a name whose value is a restriction (`namedOperand`),
+ * or the stored restriction of a name that its read kept (`keepsName`).
  * That read evaluates the condition and then the collection of the name, so
  * it comes after the conditions written in place: when one of those guards
  * is `False`, the call is `Missing` and no name is read. A name is read
@@ -14711,22 +15137,37 @@ function liftWholeRestrictions(
     if (inPlace.guards.some((k) => isSymbol(values[k], 'False')))
       return expr.engine.Missing;
   }
-  const reads = new Map<Expression, Expression>();
-  for (const { name, value } of names)
-    reads.set(
-      name,
-      readOfSameName(reads, name) ?? namedOperand(name, value, readName(name))
-    );
+  const lifts = liftedOperands(expr, def);
+  const nameReads = new Map<Expression, Expression>();
+  const storedReads = new Map<Expression, Expression>();
+  const reads = new Map<number, Expression>();
+  for (const { name, index, stored, value } of names) {
+    let read = readOfSameName(nameReads, name);
+    if (read === undefined) {
+      read = namedOperand(name, value, readName(name));
+      nameReads.set(name, read);
+    }
+    if (keepsName(name, read) && lifts(index)) {
+      let storedRead = readOfSameName(storedReads, name);
+      if (storedRead === undefined) {
+        storedRead = namedOperand(name, value, readName(stored));
+        storedReads.set(name, storedRead);
+      }
+      read = storedRead;
+    }
+    reads.set(index, read);
+  }
   const plan = wholeRestrictionPlan(expr, def, reads);
   if (plan === undefined) return undefined;
   return applyWholeRestrictionPlan(expr, plan, plan.conditions.map(condition));
 }
 
 /**
- * The read in `reads` of an operand that is the same name as `name` with
- * the same binding (`isSame`), `undefined` when there is none. Two operands
- * with one spelling can have two bindings (a name and a name that shadows
- * it, each boxed in its scope), and each binding has its own value.
+ * The read in `reads`, keyed by name, of an operand that is the same name
+ * as `name` with the same binding (`isSame`), `undefined` when there is
+ * none. Two operands with one spelling can have two bindings (a name and a
+ * name that shadows it, each boxed in its scope), and each binding has its
+ * own value.
  */
 function readOfSameName(
   reads: ReadonlyMap<Expression, Expression>,
@@ -14737,7 +15178,7 @@ function readOfSameName(
 }
 
 /** The reads of a call with no operand that is a restricted name. */
-const NO_READS: ReadonlyMap<Expression, Expression> = new Map();
+const NO_READS: ReadonlyMap<number, Expression> = new Map();
 
 /**
  * `evaluate` with one evaluation for each distinct condition (`isSame`):
@@ -14805,19 +15246,32 @@ function liftWholeRestrictionsAsync(
   // synchronous part.
   const condition = onceForEachCondition(evaluateCondition);
   const inPlace = wholeRestrictionPlan(expr, def, NO_READS);
+  const lifts = liftedOperands(expr, def);
   return (async () => {
     if (inPlace !== undefined) {
       const values = await valuesOf(inPlace.conditions, condition);
       if (inPlace.guards.some((k) => isSymbol(values[k], 'False')))
         return expr.engine.Missing;
     }
-    const reads = new Map<Expression, Expression>();
-    for (const { name, value } of names)
-      reads.set(
-        name,
-        readOfSameName(reads, name) ??
-          namedOperand(name, value, await readName(name))
-      );
+    const nameReads = new Map<Expression, Expression>();
+    const storedReads = new Map<Expression, Expression>();
+    const reads = new Map<number, Expression>();
+    for (const { name, index, stored, value } of names) {
+      let read = readOfSameName(nameReads, name);
+      if (read === undefined) {
+        read = namedOperand(name, value, await readName(name));
+        nameReads.set(name, read);
+      }
+      if (keepsName(name, read) && lifts(index)) {
+        let storedRead = readOfSameName(storedReads, name);
+        if (storedRead === undefined) {
+          storedRead = namedOperand(name, value, await readName(stored));
+          storedReads.set(name, storedRead);
+        }
+        read = storedRead;
+      }
+      reads.set(index, read);
+    }
     const plan = wholeRestrictionPlan(expr, def, reads);
     if (plan === undefined) return undefined;
     return applyWholeRestrictionPlan(
@@ -14846,14 +15300,16 @@ const PLANNED_RESTRICTION_CALLS = new WeakSet<Expression>();
  * collection with a condition of type `boolean`.
  *
  * An operand that is a name whose value is a restriction is replaced by its
- * read in `reads` (`restrictedNames`, `namedOperand`): with
- * `L := If(c, [1, 2, 3])`, `2L` is `If(c, 2[1, 2, 3])`, as
- * `2 If(c, [1, 2, 3])` is.
+ * read in `reads`, by its operand position (`restrictedNames`,
+ * `namedOperand`): with `L := If(c, [1, 2, 3])`, `2L` is
+ * `If(c, 2[1, 2, 3])`, as `2 If(c, [1, 2, 3])` is. The key is the position,
+ * not the operand: one boxed name can be the operand at two positions, and
+ * each position can read it in its own way (`keepsName`).
  */
 function wholeRestrictionPlan(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
-  reads: ReadonlyMap<Expression, Expression>
+  reads: ReadonlyMap<number, Expression>
 ):
   | {
       ops: ReadonlyArray<Expression>;
@@ -14869,8 +15325,8 @@ function wholeRestrictionPlan(
     }
   | undefined {
   // Most calls have no restriction operand: exit before any allocation.
-  const isCandidate = (op: Expression): boolean =>
-    reads.has(op) || (isFunction(op, 'If') && op.nops === 2);
+  const isCandidate = (op: Expression, i: number): boolean =>
+    reads.has(i) || (isFunction(op, 'If') && op.nops === 2);
   if (!expr.ops.some(isCandidate)) return undefined;
   const guards: number[] = [];
   const conditions: Expression[] = [];
@@ -14884,17 +15340,13 @@ function wholeRestrictionPlan(
     condition: number;
     value: Expression;
   }[] = [];
-  // A partial application does not map: its residual holds a list at a
-  // `broadcastable<T>` parameter whole, with its restriction.
-  const literal = lambdaLiteralOf(def);
-  const partial =
-    literal !== undefined && isPartialLambdaCall(literal, expr.ops);
+  const lifts = liftedOperands(expr, def);
   // True when the read of a name replaced the name (`namedOperand`): the
   // call is then rebuilt with the read, which is not read again.
   let readNames = false;
   const ops = expr.ops.map((op, i) => {
-    if (!isCandidate(op)) return op;
-    const restriction = reads.get(op) ?? op;
+    if (!isCandidate(op, i)) return op;
+    const restriction = reads.get(i) ?? op;
     if (restriction !== op) readNames = true;
     const parts = restrictionParts(restriction);
     if (
@@ -14903,7 +15355,7 @@ function wholeRestrictionPlan(
       !parts.condition.type.matches('boolean')
     )
       return restriction;
-    if (!liftsRestrictionAt(def, i, !partial)) {
+    if (!lifts(i)) {
       if (isUserFunctionDef(def))
         selections.push({
           index: i,
@@ -14924,26 +15376,163 @@ function wholeRestrictionPlan(
 
 /**
  * The operands of `expr` that are a name whose stored value is a
- * restriction `If(c, v)` and that present as a collection, each with the
- * collection `v` (`value`). A test with no
+ * restriction `If(c, v)` and that present as a collection, each with that
+ * restriction (`stored`) and the collection `v` (`value`). A test with no
  * evaluation: the stored value is read without its value provider (a call
  * to the host), and only for a name that presents as a collection. A name
  * that is the operand twice (`g(L, L)`) is listed twice, because each
  * operand is an expression of its own; the caller reads the name once.
  */
-function restrictedNames(
-  expr: BoxedFunction
-): { name: Expression; value: Expression }[] {
-  const result: { name: Expression; value: Expression }[] = [];
-  for (const op of expr.ops) {
-    if (!isSymbol(op)) continue;
+function restrictedNames(expr: BoxedFunction): {
+  name: Expression;
+  index: number;
+  stored: Expression;
+  value: Expression;
+}[] {
+  const result: {
+    name: Expression;
+    index: number;
+    stored: Expression;
+    value: Expression;
+  }[] = [];
+  expr.ops.forEach((op, index) => {
+    if (!isSymbol(op)) return;
     // Test the stored value first: `isCollection` of a name reads its
     // value, which calls its value provider.
     const stored = op._valueWithoutProvider;
-    if (!isFunction(stored, 'If') || stored.nops !== 2) continue;
-    if (op.isCollection === true) result.push({ name: op, value: stored.op2 });
-  }
+    if (!isFunction(stored, 'If') || stored.nops !== 2) return;
+    if (op.isCollection === true)
+      result.push({ name: op, index, stored, value: stored.op2 });
+  });
   return result;
+}
+
+/**
+ * The test of `liftsRestrictionAt` for the operand positions of `expr`, a
+ * call of `def`. A partial application does not map: its residual holds a
+ * list at a `broadcastable<T>` parameter whole, with its restriction.
+ *
+ * For an application of a function literal (`isLiteralApplication`), the
+ * positions of the arguments that the literal lifts
+ * (`literalRestrictionLifts`), shifted by one for the callee.
+ */
+function liftedOperands(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): (i: number) => boolean {
+  if (isLiteralApplication(expr, def)) {
+    // An argument that its canonical form made an error (an argument that
+    // does not match an annotated parameter) is the value of the
+    // application: it is not held under a restriction, where it would
+    // become `Missing` when the condition is false.
+    const sig = expr.ops[0].type.type;
+    const lifts =
+      isPartialLiteralApplication(sig, expr.nops - 1) ||
+      expr.ops.some((x) => isFunction(x, 'Error'))
+        ? undefined
+        : literalRestrictionLifts(sig);
+    return (i) => i > 0 && lifts !== undefined && lifts(i - 1);
+  }
+  const literal = lambdaLiteralOf(def);
+  const partial =
+    literal !== undefined && isPartialLambdaCall(literal, expr.ops);
+  return (i) => liftsRestrictionAt(def, i, !partial);
+}
+
+/**
+ * True when `expr`, a call of `def`, is the library `Apply` of a function
+ * literal written as its callee (`Apply(⟨literal⟩, …args)`, also the
+ * canonical form of a literal applied directly). Its restrictions are
+ * lifted from the written arguments (`liftWholeRestrictions`), as for the
+ * call of a name that holds the literal: the handler of `Apply` receives the
+ * evaluated arguments, where a restriction whose condition is false is
+ * already `Missing`, and a broadcast then pairs that scalar with each
+ * element of another list.
+ */
+function isLiteralApplication(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): boolean {
+  // A host definition that replaces `Apply` can discharge an absent
+  // argument itself: only the library `Apply` is lifted.
+  return (
+    expr.operator === 'Apply' &&
+    !isUserFunctionDef(def) &&
+    isFunction(expr.ops[0], 'Function') &&
+    isLibraryOperator(expr, 'Apply')
+  );
+}
+
+/**
+ * True when `read`, the evaluation of the name `name`, is that name with
+ * the same binding: its `holdUntil` kept the name (`holdUntil: 'N'`, also
+ * under `.N()` when the read is exact).
+ *
+ * The broadcast maps over the cells of a held name all the same, so at a
+ * position where the restriction is lifted (`liftedOperands`), the lift
+ * then reads the stored restriction of the name (`namedOperand`):
+ * otherwise `2H`, with `H` declared `holdUntil: 'N'` and holding
+ * `If(c, [1, 2, 3])`, is `[NaN, NaN, NaN]` when `c` is false, where
+ * `2 If(c, [1, 2, 3])` is `Missing`. The call of a name that holds a
+ * function literal does the same at a `broadcastable<T>` parameter
+ * (`heldRestrictedNames`). At a position that takes its argument whole (an
+ * untyped parameter of a user function), the operand stays the held name:
+ * `u(H)` with `u := x -> x` is `H` under `evaluate()`.
+ */
+function keepsName(name: Expression, read: Expression): boolean {
+  return isSymbol(read) && read.isSame(name);
+}
+
+/**
+ * The operands of a call of a function literal, `written`, whose read
+ * (`reads`, the evaluated operands) kept a name that holds a restriction
+ * `If(c, v)` and presents as a collection (`keepsName`, `restrictedNames`),
+ * at a parameter that maps (`broadcastableParamSlots` of `gateType`, the
+ * signature that decides the map; `undefined` for a partial application,
+ * which maps nothing). Each with the stored restriction, which the caller
+ * evaluates in place of the name, so that `broadcastRestrictionLift` lifts
+ * it: with `w := (y: broadcastable<real>) ↦ y` held by a value definition,
+ * `w(H)` is then `Missing` when `c` is false, not `[NaN, NaN, NaN]`.
+ */
+function heldRestrictedNames(
+  written: ReadonlyArray<Expression>,
+  reads: ReadonlyArray<Expression>,
+  gateType: Type | undefined
+): { index: number; stored: Expression }[] {
+  const slots =
+    gateType === undefined ? undefined : broadcastableParamSlots(gateType);
+  if (slots === undefined) return [];
+  const result: { index: number; stored: Expression }[] = [];
+  written.forEach((op, index) => {
+    if (!isSymbol(op) || !keepsName(op, reads[index])) return;
+    if (!slots.at(index).mappable) return;
+    const stored = op._valueWithoutProvider;
+    if (!isFunction(stored, 'If') || stored.nops !== 2) return;
+    if (op.isCollection === true) result.push({ index, stored });
+  });
+  return result;
+}
+
+/**
+ * The type that decides which parameters of a call of the function literal
+ * `value`, held by `def`, with `nops` arguments, map over a collection: the
+ * declared signature of the name when there is one, otherwise the type of
+ * the literal. `undefined` for a partial application, which maps nothing.
+ */
+function literalBroadcastGateType(
+  def: BoxedValueDefinition,
+  value: Expression,
+  nops: number
+): Type | undefined {
+  if (
+    isFunction(value, 'Function') &&
+    isPartialLiteralApplication(value.type.type, nops)
+  )
+    return undefined;
+  const declaredType = def.type?.type;
+  return typeof declaredType === 'object' && declaredType.kind === 'signature'
+    ? declaredType
+    : value.type.type;
 }
 
 /**
@@ -14958,15 +15547,18 @@ function restrictedNames(
  * `2 If(c, [1, 2, 3])` gives `Missing`.
  *
  * The name is read by its own evaluation, not through its
- * stored value: the read keeps the name when its `holdUntil` does not allow
- * the substitution, and tests a value that its declared type admitted on
- * overlap only. The read is exact: the call applies the numeric request,
- * so that an operator such as `Floor` reads its exact operand. A read that
- * holds the restriction (its condition is not decided) is that
- * restriction. A read that is `Missing` is the restriction with a false
- * condition, `If(False, v)`. Any other read (the collection, an error, the
- * name itself) is the operand as it is: the call does not read the name
- * again, so an effect of its value runs once.
+ * stored value: the read tests a value that its declared type admitted on
+ * overlap only. When the read keeps the name (`keepsName`: its `holdUntil`
+ * does not allow the substitution) at a position that is lifted, the
+ * caller reads the stored restriction in its place, with the same options,
+ * because the broadcast maps over the cells of the held name all the
+ * same; it reads it once for each name. The read is exact:
+ * the call applies the numeric request, so that an operator such as
+ * `Floor` reads its exact operand. A read that holds the restriction (its
+ * condition is not decided) is that restriction. A read that is `Missing`
+ * is the restriction with a false condition, `If(False, v)`. Any other
+ * read (the collection, an error) is the operand as it is: the call does
+ * not read the name again, so an effect of its value runs once.
  */
 function namedOperand(
   name: Expression,
@@ -15326,7 +15918,7 @@ function collectionKindDecided(x: Expression, depth: number): boolean {
   if (!isFunction(x)) return false;
   let found = false;
   for (const op of collectionSourceOperands(x)) {
-    if (!isKindOpenOperandType(op.type.type)) continue;
+    if (!sourceValueDecidesKind(op)) continue;
     if (!collectionKindDecided(op, depth + 1)) return false;
     found = true;
   }
@@ -15524,7 +16116,10 @@ function* threadConditionalOperands(
  * out, and only the operator knows whether it maps over the cells.
  */
 function regroupRestrictedCells(ce: ComputeEngine, x: Expression): Expression {
-  if (!isFunction(x, 'List') || x.nops === 0) return x;
+  // A list with a numeric store holds no restricted cell, and a read of its
+  // operands would box each number.
+  if (!isFunction(x, 'List') || x.nops === 0 || x._numericStore !== undefined)
+    return x;
   let guard: Expression | undefined;
   const bodies: Expression[] = [];
   for (const op of x.ops) {
@@ -16556,13 +17151,27 @@ function lambdaBroadcastType(
   // are not derived from the body either: with
   // `f: (x: broadcastable<value>) -> tuple<value, value>`, the same `u` gives
   // `list<tuple<value, value>> | tuple<value, value>`.
+  //
+  // At a slot whose element type cannot hold a list, the same typing runs
+  // when an arm that the call binds whole is a collection that the slot
+  // takes as one value (`wholeCollectionArmAt`): with
+  // `f: (x: broadcastable<T>) -> tuple<T, T> where T: set<integer>` and
+  // `u: list<set<integer>> | set<integer>`, `f(u)` is
+  // `list<tuple<set<integer>, set<integer>>> |
+  // tuple<set<integer>, set<integer>>`. Typed once for the whole union, the
+  // answer was the list, which the value for a set, one pair, is not.
   if (operandTypes === undefined && armResult !== undefined) {
     const byArms = operandArmsCallType(
-      ops.map((x, i) =>
-        mappable(i) && slotMapsOneRank(slots, i)
-          ? definiteOperandArms(x.type)
-          : undefined
-      ),
+      ops.map((x, i) => {
+        if (!mappable(i)) return undefined;
+        if (slotMapsOneRank(slots, i)) return definiteOperandArms(x.type);
+        const elements = slots.at(i).elements;
+        if (elements === undefined) return undefined;
+        const arms = definiteOperandArms(x.type);
+        return arms?.some((arm) => wholeCollectionArmAt(arm, elements))
+          ? arms
+          : undefined;
+      }),
       (arms) => {
         const result = armResult(arms.map((arm) => arm?.type));
         return (
@@ -17732,6 +18341,22 @@ function definiteOperandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
 }
 
 /**
+ * Whether `arm`, an arm of the type of an operand (`operandArms`), is an arm
+ * that the call binds whole, whose values are collections (a set, a
+ * dictionary) that a slot declared `broadcastable<T>` takes as one `T`:
+ * `set<integer>` at `T = set<integer>`. A scalar arm is not one: the typing
+ * of a scalar-or-list union (`loneUnionBroadcastResultType`) keeps it.
+ */
+function wholeCollectionArmAt(arm: OperandArm, elements: Type): boolean {
+  return (
+    !arm.mapped &&
+    arm.type !== 'never' &&
+    isSubtype(arm.type, COLLECTION_SHAPE_TYPE) &&
+    isSubtype(arm.type, elements)
+  );
+}
+
+/**
  * The facts that the broadcast typing reads (`LambdaCallOperand`) about an
  * operand whose value is a value of the arm `arm` of its type
  * (`operandArms`). The call maps a value of a mapped arm. It does not map a
@@ -18057,22 +18682,35 @@ function listRank(t: Type): number {
   return (t.dimensions?.length ?? 1) + listRank(t.elements);
 }
 
-/** The data level (`BoxedFunction._literalData`) that a node with this
- * operator must have to be its own value under these options: `1` under
- * `evaluate()`, `2` under a numeric approximation, `0` when the node cannot
- * be data (another operator, or an option other than
- * `numericApproximation`, which takes the general route). */
+/** The data level (`BoxedFunction._literalData`) that a node must have to
+ * be its own value under these options: `1` under `evaluate()`, `2` under a
+ * numeric approximation, `0` when no node can be data (an option that can
+ * change the value, which takes the general route). A node that is not data
+ * has the level `0` (`_computeDataLevels()`).
+ *
+ * A handler receives its options with the context of the call (`engine`,
+ * `expression`, `precision`, `effects` and `materialization`, built in the
+ * evaluation of a function node), and a handler that evaluates an operand
+ * often gives it these options: `Match` evaluates its subject so. They do
+ * not change the value of data, so they are not refused, except a
+ * `materialization` that is set. */
 function dataLevelNeeded(
-  operator: string,
   options: Partial<EvaluateOptions> | undefined
 ): 0 | 1 | 2 {
-  if (operator !== 'List' && operator !== 'Tuple' && operator !== 'Error')
-    return 0;
   let numeric = false;
   if (options !== undefined)
     for (const k in options) {
-      if (k !== 'numericApproximation') return 0;
-      numeric = options.numericApproximation === true;
+      if (k === 'numericApproximation')
+        numeric = options.numericApproximation === true;
+      else if (k === 'materialization') {
+        if ((options.materialization ?? false) !== false) return 0;
+      } else if (
+        k !== 'engine' &&
+        k !== 'expression' &&
+        k !== 'precision' &&
+        k !== 'effects'
+      )
+        return 0;
     }
   return numeric ? 2 : 1;
 }
@@ -18688,7 +19326,23 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         if (stripped === 'never') return undefined;
         return stripped;
       };
-      handlerOperandType = strippedFor;
+      // A symbol declared `unknown` can hold `NaN`, but its occurrence reads
+      // the meet of `unknown` and the parameter type (`real` for `Mod`),
+      // which has no `nan` arm. In a `propagate` slot its descriptor gets
+      // the arm, so that a handler does not claim a NaN-free result
+      // (`Mod(v, 3)` is `nan | real`, CE-2453).
+      const descriptorTypeFor = (i: number): Type | undefined => {
+        const t = strippedFor(i);
+        const x = expr.ops[i];
+        if (
+          !isDeclaredUnknownSymbol(x) ||
+          !(def instanceof _BoxedOperatorDefinition) ||
+          def.resolvedNanBehaviorAt(i, resolvedOf()) !== 'propagate'
+        )
+          return t;
+        return widenWithNan(t ?? x.type.type);
+      };
+      handlerOperandType = descriptorTypeFor;
       // One descriptor memo for the whole application: a node shared
       // between two operands is described once (see `DescriptorMemo`).
       // Allocated only when two operands could share a node.
@@ -18704,7 +19358,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           i === 0 && expr.operator === 'Apply'
             ? (constantFieldLiteral(x) ?? x)
             : x,
-          strippedFor(i),
+          descriptorTypeFor(i),
           walk
         )
       );
@@ -18744,10 +19398,14 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // would build its literal type — which a container handler (`Tuple`,
       // `List`) deliberately never asks for — so literal operands are
       // skipped here.
-      // Coalesce derives reachability itself: a failing fallback need not
-      // be evaluated, so it cannot erase every earlier successful result.
+      // A selecting operator (`selectsOperands`: `If`, `Which`, `And`,
+      // `Or`, `Coalesce`, …) is exempt: an operand of type `never`
+      // (`RuntimeError("e")`) is a failure on one path, and another operand
+      // can still give the value. `If(c, RuntimeError("e"), 2)` has the type
+      // of its other arm, `integer`, and `And(RuntimeError("e"), False)` is
+      // `False`. A failing fallback of `Coalesce` need not be evaluated.
       if (
-        !(expr.operator === 'Coalesce' && def.selectsOperands) &&
+        !def.selectsOperands &&
         descriptors.some((d, i) => !isNumber(expr.ops[i]) && d.type === 'never')
       )
         calculatedType = BoxedType.forResult(
@@ -18781,7 +19439,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         // immutable result types, along with their lazily computed facts.
       }
     } else if (
-      !(expr.operator === 'Coalesce' && def.selectsOperands) &&
+      !def.selectsOperands &&
       expr.ops.some((x) => x.type.type === 'never')
     ) {
       // The same rule both handler shapes apply above, for a head with NO
@@ -19501,7 +20159,10 @@ function declaredScalarConformance(
   declared: Type,
   broadcastable: boolean | ((index: number) => boolean),
   ops: ReadonlyArray<Expression>,
-  operator: string
+  operator: string,
+  /** Check the entries of the dictionaries too: the application of the
+   * literal does not, when its parameters have no annotation. */
+  checksDictionaryEntries = false
 ): Expression | undefined {
   if (typeof declared === 'string' || declared.kind !== 'signature')
     return undefined;
@@ -19557,9 +20218,11 @@ function declaredScalarConformance(
     // The point of `NaN` coordinates (the value of a false restriction of a
     // point, of a read past the end of a list of points) is accepted at a
     // point parameter, as the application of the literal accepts it at its
-    // annotation (`acceptsAbsentOrNaNValueAt`). A parameter declared
-    // `tuple<…>` is exempt from this check; one declared
-    // `broadcastable<tuple<…>>` is not, and refused that point.
+    // annotation (`acceptsAbsentOrNaNValueAt`), also at a parameter declared
+    // `broadcastable<tuple<…>>`. A parameter declared `tuple<…>` is exempt
+    // from this check, or, with `checksDictionaryEntries`, checked only by
+    // the kind and the shape of its value (`RuntimeCheckParam.shape`), where
+    // the point is accepted too.
     (op, i) => {
       const p = paramAt(i);
       return (
@@ -19567,7 +20230,8 @@ function declaredScalarConformance(
         !isSubtype(p, 'number') &&
         acceptsAbsentOrNaNValueAt(op, p)
       );
-    }
+    },
+    checksDictionaryEntries ? 'accept-nan' : undefined
   );
 }
 
@@ -19990,6 +20654,18 @@ function declaredArgumentUndecidedAt(
   // A parameter that holds only collection kinds is checked too: the call
   // of a user function checks its value (`list<real>` refuses `3`).
   if (p === undefined || unwitnessedParam(p)) return false;
+  // A dictionary whose type does not fit is admitted when its fields can
+  // (`dictionaryFieldsCouldFit()`, `validate.ts`). It waits while a field
+  // has no value: with `h(p: record{a: integer})` and `y` declared `number`
+  // with no value, `h({a: y})` stays, as `h1(y)` does for `h1(k: integer)`.
+  // A field declared `unknown` stands for a real number, as above. Only a
+  // field with no value can make the call wait, and only when its own type
+  // does not fit the field of the parameter: `h({a: NaN, b: y})` with `y`
+  // declared `real` is applied at `record{a: integer, b: real}`.
+  if (isDictionary(op)) {
+    const waits = dictionaryWaitsAt(op, p);
+    if (waits !== undefined) return waits;
+  }
   if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
     return false;
   const type = op.type.type;
@@ -20015,6 +20691,46 @@ function declaredArgumentUndecidedAt(
   if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
   if (!fits) return true;
   return inferred && (isSymbol(op) || isSubtype(type, 'number'));
+}
+
+/**
+ * Whether the call waits for the dictionary argument `d` at the parameter
+ * type `p` (`declaredArgumentUndecidedAt()`), or `undefined` when `p` has
+ * no record arm. The call waits when the type of `d` does not fit `p` and
+ * no record arm of `p` holds each field: a field holds when it reads no
+ * symbol with no value (its value is checked when the call runs), when its
+ * type fits the field of the arm, or when it is a dictionary for which a
+ * record field does not wait. `depth` limits the walk through a record type
+ * that names itself.
+ */
+function dictionaryWaitsAt(
+  d: Expression,
+  p: Type,
+  depth = 0
+): boolean | undefined {
+  if (!isDictionary(d)) return undefined;
+  const records = unionArms(p).filter(
+    (a): a is RecordType => typeof a === 'object' && a.kind === 'record'
+  );
+  if (records.length === 0 || depth > 8) return undefined;
+  if (isSubtype(unknownComponentsAsReal(d.type.type), p)) return false;
+  const holds = (x: Expression, t: Type): boolean =>
+    !hasNoValue(x) ||
+    isSubtype(unknownComponentsAsReal(x.type.type), t) ||
+    (isDictionary(x) && dictionaryWaitsAt(x, t, depth + 1) === false);
+  return !records.some((arm) =>
+    d.keys.every(
+      (key) => hasRecordField(arm, key) && holds(d.get(key)!, arm.elements[key])
+    )
+  );
+}
+
+/** Whether the field value `x`, at any depth, reads a symbol with no value
+ * (`unknowns`). A function, a set, `Missing` and `NaN` are values: no later
+ * assignment decides them. */
+function hasNoValue(x: Expression): boolean {
+  // `unknowns` lists the absent markers too.
+  return x.unknowns.some((name) => name !== 'Missing' && name !== 'Nothing');
 }
 
 /** The type `t` with each component of a tuple, each element of a list and
@@ -20140,6 +20856,21 @@ async function applyFunctionLiteralAsync(
     ops = [];
     for (const x of expr.ops)
       ops.push(await x.evaluateAsync(operandOptions(carried)));
+    // As on the synchronous route (`applyFunctionLiteralWith`): a held name
+    // at a parameter that maps is read through its stored restriction.
+    const storedReads = new Map<Expression, Expression>();
+    for (const { index, stored } of heldRestrictedNames(
+      expr.ops,
+      ops,
+      literalBroadcastGateType(def, value, ops.length)
+    )) {
+      let read = storedReads.get(stored);
+      if (read === undefined) {
+        read = await stored.evaluateAsync(operandOptions(carried));
+        storedReads.set(stored, read);
+      }
+      ops[index] = read;
+    }
   }
   const result = !capturedCheckApplies(def, value)
     ? await runWithEvaluationEffects(
@@ -20494,7 +21225,12 @@ function applyFunctionLiteralWith(
     // is the callback of `Map`. (CE-108.1)
     if (isFunction(value, 'Error')) return value;
     if (!value.isValid) return expr;
-    return expr.engine.typeError('function', value.type, value.toString());
+    // Formatting a lazy callee can call it again (CE-3507).
+    return expr.engine.typeError(
+      'function',
+      value.type,
+      value.isLazyCollection ? expr.operator : value.toString()
+    );
   }
 
   // The variable holds the name of an operator (`g := Floor`, or a lazy
@@ -20620,13 +21356,25 @@ function applyFunctionLiteralWith(
   const partial =
     isFunction(value, 'Function') &&
     isPartialLiteralApplication(value.type.type, ops.length);
-  const broadcastGateType = partial
-    ? undefined
-    : typeof declaredType === 'object' && declaredType.kind === 'signature'
-      ? def.inferredType
-        ? declaredType
-        : declaredType
-      : value.type.type;
+  const broadcastGateType = literalBroadcastGateType(def, value, ops.length);
+  // A held name at a parameter that maps is read through its stored
+  // restriction (`heldRestrictedNames`). The asynchronous route did this
+  // when it evaluated the operands (`applyFunctionLiteralAsync`).
+  if (evaluatedOps === undefined) {
+    const storedReads = new Map<Expression, Expression>();
+    for (const { index, stored } of heldRestrictedNames(
+      expr.ops,
+      ops,
+      broadcastGateType
+    )) {
+      let read = storedReads.get(stored);
+      if (read === undefined) {
+        read = stored.evaluate(operandOptions(options));
+        storedReads.set(stored, read);
+      }
+      ops[index] = read;
+    }
+  }
   // A restriction over a list at a `broadcastable<T>` parameter selects the
   // list whole (`broadcastRestrictionLift`), as on the call of a name that
   // holds an operator definition (`liftWholeRestrictions`): `h(If(c, L))` is
@@ -20796,9 +21544,16 @@ function applyFunctionLiteralWith(
       recordsWrittenArguments(expr.engine, options?.numericApproximation)
         ? exactArgumentSources(expr.engine, expr.ops)
         : undefined;
+    // An argument that is a finite lazy collection with an effect is
+    // listed, as for a function of the program (CE-3190).
     return apply(
       value,
-      ops,
+      listedHostArguments(
+        expr.engine,
+        ops,
+        options?.numericApproximation === true,
+        true
+      ),
       awaitBody
         ? { ...options, awaitStatements: true, arityFrame, exactSources }
         : { ...options, arityFrame, exactSources },
@@ -24054,9 +24809,10 @@ function zipLiftingUnindexed(
 }
 
 /**
- * True when `expr`, an eager producer whose evaluation declined, has an
+ * True when `expr`, an application whose evaluation declined, has an
  * element at `position` (1-based, from either end) by the count that its
- * `elementCount` handler states.
+ * `elementCount` handler states, or else by the count of its static shape
+ * (below).
  *
  * `Sort([3, x, 1])` has 3 elements, but it cannot order `x`, so its
  * evaluation stays unevaluated and has no element to give. A read or a walk
@@ -24066,15 +24822,26 @@ function zipLiftingUnindexed(
  * (`Reverse`, `Most`, `Take`) walked no element, and
  * `Reverse(Sort([3, x, 1])) + 1` was `[]`.
  *
- * Only an `elementCount` handler is read. The count of an arithmetic
- * broadcast comes from its operands (`2P` for a point `P` with no value has
- * the count 2) and does not tell that elements were missed.
+ * An operator with no `elementCount` handler and with a result type that
+ * names a length is read by the count of its static shape (`staticShape`).
+ * `LinearSolve([[1, √2], [√2, 2]], [1, 1])` has the type `vector<2>`, but
+ * the matrix is singular and has a radical cell, so the call stays
+ * unevaluated. Without this, the list literal
+ * `[1, ...linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1])]` was listed as
+ * `[1]`.
+ *
+ * The count of an arithmetic broadcast comes from its operands (`2P` for a
+ * point `P` with no value has the count 2) and does not tell that elements
+ * were missed, so it is not read.
  */
 function declinedWithElements(expr: BoxedFunction, position: number): boolean {
   if (position < 1) return false;
-  if (expr.operatorDefinition?.elementCount === undefined) return false;
+  const def = expr.operatorDefinition;
+  if (def === undefined) return false;
   // A count that is not a safe integer is a `bigint`, and finite.
-  const count = expr.count;
+  let count: number | bigint | undefined;
+  if (def.elementCount !== undefined) count = expr.count;
+  else if (def._mapsEveryOperand !== true) count = expr.staticShape?.count;
   if (typeof count === 'bigint') return BigInt(position) <= count;
   return count !== undefined && Number.isFinite(count) && position <= count;
 }
@@ -24116,6 +24883,75 @@ function zipRows(
  * `_refusedUnindexedSourceError()`).
  */
 const COLLECTION_LITERAL_HEADS = new Set(['List', 'Set', 'Tuple']);
+
+/**
+ * The `incompatible-type` error of a positional view with no `evaluate`
+ * handler (`Take`, `Drop`, `Rest`, `Most`, `Slice`, `Reverse`, the
+ * rotations, `Zip`) whose source has no positions by its value
+ * (`hasNoPositionsByValue()`), with the frame of the view, or `undefined`.
+ *
+ * The source is an operand at a slot that an arm of the signature declares
+ * `indexed_collection` (`collectionSourceSlot()`) and that no arm admits a
+ * set or a dictionary at (`Join` admits one). The boxing refuses a source
+ * whose type has no positions (`Take(d, 1)` with `d` a dictionary), and the
+ * boxing after the evaluation of the operands refuses a symbol whose value
+ * is a set. But a `Map` or a `Filter` over such a source stays a lazy view
+ * when it is evaluated as an operand, and its type (`collection<…>`) does
+ * not show that it has no positions. The view then read its elements by
+ * position, found none, and gave an empty list: `Take(Map(f, d), 1)` was
+ * `[]`.
+ */
+function positionalViewSourceError(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): Expression | undefined {
+  if (def.evaluate !== undefined || def.collection === undefined)
+    return undefined;
+  const signature = def.signature.type;
+  const arms =
+    typeof signature !== 'string' && signature.kind === 'intersection'
+      ? signature.types
+      : [signature];
+  // Whether no arm admits a set or a dictionary at position `i`: a string
+  // arm does not (`Take`), and neither does a list arm or the arm of an
+  // ordering `expression<By>` (`Reverse`), but the arm
+  // `(collection<any> | tuple)*` of `Join` does.
+  const refusesUnordered = (i: number) =>
+    arms.every((arm) => {
+      const grounded = readTypeVariablesAsBounds(arm);
+      if (typeof grounded === 'string' || grounded.kind !== 'signature')
+        return false;
+      const slot = signatureSlotType(grounded, i);
+      return (
+        slot === undefined ||
+        (typeof slot !== 'string' && slot.kind === 'expression') ||
+        (provablyDisjoint(slot, 'set') && provablyDisjoint(slot, 'dictionary'))
+      );
+    });
+  const ops = expr.ops;
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    if (!hasNoPositionsByValue(op)) continue;
+    // A source whose value has a type without positions (a set held by a
+    // symbol) is refused by the boxing after the evaluation of the
+    // operands, with the value as the operand of the error.
+    const value = isSymbol(op) ? (op.value ?? op) : op;
+    if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
+      continue;
+    if (
+      !arms.some(
+        (arm) => collectionSourceSlot(arm, i) === 'indexed_collection'
+      ) ||
+      !refusesUnordered(i)
+    )
+      continue;
+    const error = expr.engine.typeError('indexed_collection', op.type, op);
+    return (
+      errorValue(error, { operator: expr.operator, index: i + 1 }) ?? error
+    );
+  }
+  return undefined;
+}
 
 /**
  * The `incompatible-type` error for an operand that is a collection with no
@@ -24253,13 +25089,16 @@ function genericRuntimeConformance(
     // (`absentAtNumericParameter()`).
     const declared = def._validationSignature ?? def.signature.type;
     if (absentAtNumericParameter(declared, ops)) return ce.Missing;
+    // The literal checks only the parameters it annotates, so a record
+    // parameter that only the declared signature states is checked here.
     return declaredScalarConformance(
       ce,
       def,
       declared,
       def._mapsEveryOperand === true,
       ops,
-      def.name
+      def.name,
+      true
     );
   }
   return runtimeConformanceError(
@@ -24273,7 +25112,13 @@ function genericRuntimeConformance(
     (i) => def.resolvedNanBehaviorAt(i),
     // The error names the call that refused the value: `Ln(w)` with
     // `w = "s"` gives the frame `Ln` argument 1, as `Ln("s")` does.
-    def.name
+    def.name,
+    undefined,
+    // The constructor of an object type or of a type alias, and a function of
+    // the host, take the value as it is. An operator of the standard library
+    // checks its collections itself, and a constructor function of the
+    // program checks its payload.
+    def._standardLibrary || isTagConstructor(def) ? undefined : 'check'
   );
 }
 
@@ -24392,12 +25237,12 @@ function evaluateStringPreservingCollection(
       ? expr.isEnumerableCollection === true
       : count !== undefined && Number.isFinite(count));
   // An enumerable or finite operand is walkable only when it states its
-  // count too. A finite view with no count over an eager source that is not
-  // evaluated yet (`Take(Sort("cab"), 2)`) reads no element of that source
-  // by position, and its walk can end at once without noting a missed
-  // element. A view with no count over a string whose characters are
-  // grouped again (`Take(Reverse(U+0301 "ab"), 2)`) walks the characters of
-  // its source, where its value is read from the value of the source.
+  // count too. A finite view with no count over an eager source that draws
+  // (`Take(RandomShuffle("cab"), 2)`) reads no element of that source by
+  // position, and its walk can end at once without noting a missed element.
+  // A view with no count over a string whose characters are grouped again
+  // (`Take(Reverse(U+0301 "ab"), 2)`) walks the characters of its source,
+  // where its value is read from the value of the source.
   const isWalkableNow = (op: Expression) =>
     isString(op) ||
     ((op.isEnumerableCollection === true || op.isFiniteCollection === true) &&
@@ -24442,13 +25287,13 @@ function evaluateStringPreservingCollection(
     return undefined;
 
   // A walk that misses elements declines: the view reads a source that is
-  // not a string value yet (`Reverse(Sort("cab"))`, `Take(Unique("cab"), 2)`),
-  // whose eager operator answers no element read before it is evaluated, so
-  // the joined characters would be `""`. The walk says so
-  // (`noteIncompleteWalk()`), or it gives fewer elements than the count of
-  // the node. The walk gives the characters before they are joined, one per
-  // element of the count. The evaluation then evaluates the operands and
-  // joins the view over their values (step 3).
+  // not a string value yet and whose eager operator answers no element read
+  // before it is evaluated (an operator that draws, such as `RandomShuffle`,
+  // see `_materializedAt()`), so the joined characters would be `""`. The
+  // walk says so (`noteIncompleteWalk()`), or it gives fewer elements than
+  // the count of the node. The walk gives the characters before they are
+  // joined, one per element of the count. The evaluation then evaluates the
+  // operands and joins the view over their values (step 3).
   const parts = unlessWalkMissedElements(() => {
     const parts: string[] = [];
     for (const c of expr.each()) {
@@ -25003,6 +25848,10 @@ function isHeldSourceOfView(
 ): boolean {
   if (!isHeldEagerSource(op)) return false;
   if (isTypedAsCollection(op)) return true;
+  // Reverse also accepts an ordering. Only its collection overload is
+  // a view, so it still needs to settle a held source such as u + v.
+  if (view.operator === 'Reverse' && index === 0)
+    return !op.type.matches('expression<By>');
   const def = view.operatorDefinition;
   if (def === undefined) return false;
   // Any other lazy view (`Rest`, `Take`, `Reverse`, `Join`, `Sort`, ...):
@@ -25955,14 +26804,16 @@ function materializeLazyResult(
 ): Expression {
   if ((options?.materialization ?? false) === false) return result;
   const failure: WalkFailure = {};
-  return unlessWalkFailed(
-    result,
-    runMaterialization(
-      lazyResultSteps(result, options, elementsMaterialized),
-      options,
+  return boundedWhenPreview(result, options, () =>
+    unlessWalkFailed(
+      result,
+      runMaterialization(
+        lazyResultSteps(result, options, elementsMaterialized),
+        nestedMaterialization(result, options),
+        failure
+      ),
       failure
-    ),
-    failure
+    )
   );
 }
 
@@ -25978,13 +26829,17 @@ function materializeLazyResultAsync(
   const failure: WalkFailure = {};
   return runMaterializationAsync(
     result.engine,
-    lazyResultSteps(
+    boundedStepsWhenPreview(
       result,
       options,
-      elementsMaterialized,
-      asyncWalkRoute(options)
+      lazyResultSteps(
+        result,
+        options,
+        elementsMaterialized,
+        asyncWalkRoute(options)
+      )
     ),
-    options,
+    nestedMaterialization(result, options),
     failure
   ).then((value) => unlessWalkFailed(result, value, failure));
 }
@@ -26123,7 +26978,13 @@ function* finalResultSteps(
   // `viewOverListedSource()`) is the result.
   const listed = value.isLazyCollection
     ? value
-    : yield* finalResultSteps(value, options, route, seen, done);
+    : yield* finalResultSteps(
+        value,
+        nestedMaterialization(result, options),
+        route,
+        seen,
+        done
+      );
   done.set(result, listed);
   return listed;
 }
@@ -26510,15 +27371,84 @@ function materialize(
   options?: Partial<EvaluateOptions>
 ): Expression {
   const failure: WalkFailure = {};
-  return unlessWalkFailed(
-    expr,
-    runMaterialization(
-      materializationSteps(expr, def, options),
-      options,
+  return boundedWhenPreview(expr, options, () =>
+    unlessWalkFailed(
+      expr,
+      runMaterialization(
+        materializationSteps(expr, def, options),
+        nestedMaterialization(expr, options),
+        failure
+      ),
       failure
-    ),
-    failure
+    )
   );
+}
+
+/**
+ * `fn()`, the materialization of the lazy collection `expr` that `options`
+ * ask for, run in `_withBoundedWalk()` when it can read a walk that does not
+ * end. A materialization reads a few elements (the display preview, a number
+ * or a `[head, tail]` pair), or every element of a finite collection
+ * (`true`), and the walk to find them can be endless:
+ * `Filter(PositiveIntegers, x ↦ x < 5)` has 4 elements, and the preview
+ * looks for a fifth one. An Epsil program removes the iteration limit of its
+ * engine, so its preview of that `Filter` did not end (CE-3796). The bound
+ * applies only to the walks of views that are not provably finite
+ * (`_walkIterationLimit()`): the walk of `Filter(Range(1, 5000), x ↦ x >
+ * 4000)` ends, and its preview shows `4001` and the next elements. No
+ * facet of `expr` is read before the bound applies, since a facet can walk
+ * too (the emptiness of the domain of `[p for p in Filter(1..oo, x ↦ x <
+ * 0)]`). With an iteration limit, `_withBoundedWalk()` changes nothing.
+ */
+function boundedWhenPreview(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined,
+  fn: () => Expression
+): Expression {
+  if (!previewNeedsBound(expr, options)) return fn();
+  return expr.engine._withBoundedWalk(fn);
+}
+
+/** Whether `options` ask for a materialization of `expr`, a lazy
+ * collection, on an engine with no iteration limit
+ * (`boundedWhenPreview()`). */
+function previewNeedsBound(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  const option = options?.materialization;
+  if (option === undefined || option === false) return false;
+  if (expr.engine.iterationLimit !== Number.POSITIVE_INFINITY) return false;
+  return expr.isLazyCollection;
+}
+
+/**
+ * The asynchronous twin of `boundedWhenPreview()`: `steps`, with each of
+ * its synchronous steps run with the bound. The bound is not kept across an
+ * `await`, where another evaluation on the same engine can run: that
+ * evaluation must not read it.
+ */
+function boundedStepsWhenPreview<R>(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined,
+  steps: MaterializationSteps<R>
+): MaterializationSteps<R> {
+  if (!previewNeedsBound(expr, options)) return steps;
+  const ce = expr.engine;
+  return (function* () {
+    let step = ce._withBoundedWalk(() => steps.next());
+    while (!step.done) {
+      let received: Expression;
+      try {
+        received = (yield step.value) as Expression;
+      } catch (e) {
+        step = ce._withBoundedWalk(() => steps.throw(e));
+        continue;
+      }
+      step = ce._withBoundedWalk(() => steps.next(received));
+    }
+    return step.value;
+  })();
 }
 
 /**
@@ -27679,8 +28609,12 @@ function materializeAsync(
   const failure: WalkFailure = {};
   return runMaterializationAsync(
     expr.engine,
-    materializationSteps(expr, def, options, asyncWalkRoute(options)),
-    options,
+    boundedStepsWhenPreview(
+      expr,
+      options,
+      materializationSteps(expr, def, options, asyncWalkRoute(options))
+    ),
+    nestedMaterialization(expr, options),
     failure
   ).then((value) => unlessWalkFailed(expr, value, failure));
 }
@@ -27705,6 +28639,23 @@ type MaterializationSteps<R = Expression> = Generator<
  * result when there is nothing to lift. */
 type ConditionalThreadingSteps = MaterializationSteps<Expression | undefined>;
 
+/** Options for evaluating the elements. Siblings share the same depth.
+ * Separate evaluations, including ones suspended at an await, keep their
+ * own depth. */
+function nestedMaterialization(
+  view: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): Partial<EvaluateOptions> {
+  if (!view.isLazyCollection) return options ?? {};
+  return {
+    ...options,
+    _materializationDepth: listingDepth(
+      view,
+      options?._materializationDepth ?? 0
+    ),
+  };
+}
+
 /** Run the steps of a materialization, and evaluate each element that they
  * yield with `evaluate(options)`. */
 function runMaterialization<R>(
@@ -27717,8 +28668,10 @@ function runMaterialization<R>(
     let value: Expression;
     try {
       // The synchronous route reads no asynchronous walk, so a step is
-      // always an element.
-      value = (step.value as Expression).evaluate(options);
+      // always an element. The bound of a preview (`boundedWhenPreview()`)
+      // is for its walk, not for the evaluation of an element.
+      const element = step.value as Expression;
+      value = element.engine._withoutWalkBound(() => element.evaluate(options));
     } catch (e) {
       step = measureWalkFailure(failure, () => steps.throw(e));
       continue;
@@ -28275,6 +29228,11 @@ function* materializationLoop(
             e.value.type,
             e.value
           );
+        // The bound of a preview on an engine with no iteration limit
+        // (`boundedWhenPreview()`) stopped the walk: the engine itself would
+        // walk on, so the preview is the view as written.
+        // `filter(positiveIntegers, x => x < 5)` in Epsil.
+        if (expr.engine._boundsWalk) return expr;
         xs.push(expr.engine.symbol('ContinuationPlaceholder'));
       } finally {
         walk.close();
@@ -28385,8 +29343,9 @@ function* materializationLoop(
  * `Dedup(v)`, with `v: tuple<integer, missing> | dictionary<integer>`
  * holding a dictionary, select entries of that dictionary, and their value
  * is a dictionary of the kept entries, as the dictionary arm of their type
- * says. Their `elttype` handler reads the static type only, which states no
- * entry type for the union, so without this test the entries were listed
+ * says. Their `elttype` handler (`producesKeyed`) reads the value of the
+ * source only for a type that leaves the kind open, and a union with a keyed
+ * arm does not, so without this test the entries were listed
  * as a `Set` of tuples, which the type does not hold. A view whose static
  * type is keyed as a whole is decided by its `elttype` handler.
  */
@@ -28443,9 +29402,10 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 /**
  * Whether the SOURCES of `expr` hold indexed collection values now. A source
  * is an operand whose own static type is an abstract collection
- * (`isAbstractCollectionType`), or a type that says nothing (`unknown`,
- * `any`, `value`, see `isKindOpenOperandType`): those operands are what left
- * the kind of the node undecided. An operand with a concrete type does not
+ * (`isAbstractCollectionType`), a type that says nothing (`unknown`, `any`,
+ * `value`), or a type with a scalar arm (`number | list<number>`), see
+ * `sourceValueDecidesKind`: those operands are what left the kind of the
+ * node undecided. An operand with a concrete type does not
  * decide anything here, because the node's static type already accounts for
  * it.
  *
@@ -28463,7 +29423,7 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 function abstractSourcesHoldIndexedValues(expr: BoxedFunction): boolean {
   let found = false;
   for (const op of collectionSourceOperands(expr)) {
-    if (!isKindOpenOperandType(op.type.type)) continue;
+    if (!sourceValueDecidesKind(op)) continue;
     if (op.isIndexedCollection !== true) return false;
     found = true;
   }
@@ -29057,9 +30017,11 @@ function withoutNames(
 /**
  * The substitution for the target of the `Assign` node `expr`: `sub` without
  * the entries of the names that the target writes (`statementDeclaredNames()`)
- * whose replacement is not a name, or is the name of a constant (`Pi`). A
- * wildcard name (`_x`) keeps its entry. Returns `sub` itself when no entry is
- * removed.
+ * whose replacement is not a name, or is the name of a constant (`Pi`). The
+ * name of the list in a cell of a destructuring target, `l` in `(l[1], y) :=
+ * v`, is one of them, unless the replacement is an array, whose cell the
+ * statement writes. A wildcard name (`_x`) keeps its entry. Returns `sub`
+ * itself when no entry is removed.
  */
 function assignTargetSubstitution(
   expr: Expression,
@@ -29071,13 +30033,17 @@ function assignTargetSubstitution(
     const def = ce.lookupDefinition(x.symbol);
     return !(isValueDef(def) && def.value.isConstant);
   };
-  const kept = statementDeclaredNames(expr).filter(
-    (n) =>
-      !n.startsWith('_') &&
-      Object.hasOwn(sub, n) &&
-      sub[n] !== undefined &&
-      !isWritableName(ce.expr(sub[n]!, { form: 'raw' }))
-  );
+  const isKept = (n: string, mayBeArray: boolean): boolean => {
+    if (n.startsWith('_') || !Object.hasOwn(sub, n) || sub[n] === undefined)
+      return false;
+    const replacement = ce.expr(sub[n]!, { form: 'raw' });
+    if (mayBeArray && isMutableArray(replacement)) return false;
+    return !isWritableName(replacement);
+  };
+  const target = isFunction(expr) ? expr.ops[0] : undefined;
+  const kept = statementDeclaredNames(expr).filter((n) => isKept(n, false));
+  if (target !== undefined && isFunction(target, 'Tuple'))
+    kept.push(...tuplePatternCellRoots(target).filter((n) => isKept(n, true)));
   return withoutNames(sub, kept);
 }
 
@@ -29271,6 +30237,38 @@ async function evaluateAsyncOverListedFlatMaps(
   return answer ?? sliceFailure;
 }
 
+/** True when the evaluated spread argument `v` is a value that can never
+ * splice into a call: valid, of a type that holds no tuple and no list (a
+ * set, a dictionary, a boolean, a number), and either a `Set`, a
+ * `Dictionary` or a `Function` literal, whose operator fixes its kind, or
+ * free of free variables (`isConstant`). An expression with a free variable
+ * (`x + 1`) can still become a list when `x` gets a value, so it is not
+ * definite. `Nothing` and `Missing` (type `nothing`) are left out: they are
+ * absences, not values of another kind. */
+function isDefiniteNonSequence(v: Expression): boolean {
+  if (!v.isValid) return false;
+  const op = v.operator;
+  if (op !== 'Set' && op !== 'Dictionary' && op !== 'Function' && !v.isConstant)
+    return false;
+  const t = v.type;
+  if (t.isUnknown || t.matches('nothing')) return false;
+  return t.isDisjointFrom('tuple | list');
+}
+
+/** The target of the assignment that `op` is the error of, when `op` is the
+ * error `assignment-to-undeclared-variable`, else `undefined`. */
+function undeclaredAssignmentName(op: Expression): string | undefined {
+  if (!isFunction(op, 'Error')) return undefined;
+  const code = op.op1;
+  if (
+    !isFunction(code, 'ErrorCode') ||
+    !isString(code.op1) ||
+    code.op1.string !== 'assignment-to-undeclared-variable'
+  )
+    return undefined;
+  return isString(code.op2) ? code.op2.string : undefined;
+}
+
 /**
  * `ops`, the operands of an expression whose operator binds to the
  * definition `def`, where each operand that is an `Assign`, an `AddTo` (the
@@ -29287,20 +30285,6 @@ async function evaluateAsyncOverListedFlatMaps(
  * operator), where an assignment is an error. The same array when no
  * operand is replaced.
  */
-/** The target of the assignment that `op` is the error of, when `op` is the
- * error `assignment-to-undeclared-variable`, else `undefined`. */
-function undeclaredAssignmentName(op: Expression): string | undefined {
-  if (!isFunction(op, 'Error')) return undefined;
-  const code = op.op1;
-  if (
-    !isFunction(code, 'ErrorCode') ||
-    !isString(code.op1) ||
-    code.op1.string !== 'assignment-to-undeclared-variable'
-  )
-    return undefined;
-  return isString(code.op2) ? code.op2.string : undefined;
-}
-
 function withoutStatementOperands(
   ce: ComputeEngine,
   def: BoxedDefinition | undefined | null,
@@ -29310,6 +30294,9 @@ function withoutStatementOperands(
   // The roles are read only when an operand is an assignment.
   let roles: ReadonlyArray<string> | undefined | null = null;
   ops.forEach((op, i) => {
+    // Only an application is an assignment or its error. The operator of a
+    // number is computed from its value, at each read.
+    if (!isFunction(op)) return;
     const head = op.operator;
     // An assignment to a name that no scope declares is canonicalized to
     // that error (`assignment-to-undeclared-variable`): at a value position,
@@ -29340,7 +30327,7 @@ function withoutStatementOperands(
     if (role === 'statement' || role === 'opaque') return;
     // The target of an `AddTo` can also be an element, `At(L, i…)`: the
     // name is then that of the list.
-    let target = isFunction(op) ? op.ops[0] : undefined;
+    let target: Expression | undefined = op.ops[0];
     if (head === 'AddTo' && isFunction(target, 'At')) target = target.op1;
     const name = undeclared ?? (isSymbol(target) ? target.symbol : undefined);
     result ??= [...ops];

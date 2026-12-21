@@ -1,4 +1,8 @@
 import {
+  computedSymbol,
+  isForcedOperand,
+} from '../boxed-expression/operand-evaluation.js';
+import {
   collectLikeTerms,
   factorExpression,
   factorPolynomial,
@@ -6,6 +10,8 @@ import {
   partialFraction,
 } from '../boxed-expression/factor.js';
 import { distribute } from '../symbolic/distribute.js';
+import { isWalkableFiniteCollection } from '../collection-utils.js';
+import { unlessWalkMissedElements } from '../boxed-expression/incomplete-walks.js';
 import { checkArity, checkType } from '../boxed-expression/validate.js';
 import {
   factorNumberFieldExpression,
@@ -103,7 +109,11 @@ function polynomialOperands(
   | { targets: Expression[]; variable: string }
   | { refused: Expression }
   | undefined {
-  const { resolved, reduced } = resolvePolynomialOperands(varExpr, ops);
+  const { resolved, reduced, refused } = resolvePolynomialOperands(
+    varExpr,
+    ops
+  );
+  if (refused) return { refused };
   // When the resolution reduced nothing (a variable that is not a symbol),
   // the operands are not reduced for this test either: the call stays
   // unevaluated, and no producer in an operand runs.
@@ -142,7 +152,12 @@ function resolvePolynomialOperands(
 ): {
   resolved?: { targets: Expression[]; variable: string };
   reduced?: Expression[];
+  refused?: Expression;
 } {
+  if (varExpr && isForcedOperand(varExpr)) {
+    varExpr = computedSymbol(varExpr);
+    if (!isSymbol(varExpr)) return { refused: varExpr };
+  }
   const canonical = ops.map((op) => op.canonical);
   let variable: string | undefined;
   let targets: Expression[] | undefined;
@@ -191,6 +206,39 @@ function storedValueVariable(ops: Expression[]): string | undefined {
   if (names.size === 1) return names.values().next().value;
   if (names.has('x')) return 'x';
   return undefined;
+}
+
+/**
+ * The held coefficient operand `op` of `Polynomial(coefficients, variable)`,
+ * read: `operand` is the operand as read, and `coeffs` its elements, or
+ * `undefined` when it is not a finite collection whose elements are all
+ * known.
+ *
+ * `Polynomial` holds its operands only to keep `variable` symbolic, so the
+ * operand is read as `Expand` reads its operand
+ * (`reduceTransformerOperand()`): a variable that holds the list
+ * (`let c = [1, 2, 3]`) stands for its value. Any other call is evaluated,
+ * as the operand of an operator that does not hold it is:
+ * `Polynomial(CoefficientList(p, x), t)` and `Polynomial(Reverse(c), x)`.
+ * `variable` keeps no value meanwhile (`withValueShield()`). A walk that
+ * misses an element (a `Filter` whose test is not decided for one element)
+ * gives no coefficients (`unlessWalkMissedElements()`).
+ */
+function coefficientsOperand(
+  op: Expression,
+  variable: string
+): { operand: Expression; coeffs?: ReadonlyArray<Expression> } {
+  const reduced = reduceTransformerOperand(op.canonical, new Set([variable]));
+  if (isFunction(reduced, 'List'))
+    return { operand: reduced, coeffs: reduced.ops };
+  if (!isFunction(reduced)) return { operand: reduced };
+  return withValueShield(reduced.engine, [variable], () => {
+    const value = reduced.evaluate();
+    if (isFunction(value, 'List')) return { operand: value, coeffs: value.ops };
+    if (!isWalkableFiniteCollection(value)) return { operand: value };
+    const coeffs = unlessWalkMissedElements(() => [...value.each()]);
+    return { operand: value, coeffs };
+  });
 }
 
 /**
@@ -284,7 +332,12 @@ function evaluatePartialFraction(
   varExpr: Expression | undefined
 ): Expression | undefined {
   if (!expr) return undefined;
-  const { resolved, reduced } = resolvePolynomialOperands(varExpr, [expr]);
+  const {
+    resolved,
+    reduced,
+    refused: error,
+  } = resolvePolynomialOperands(varExpr, [expr]);
+  if (error) return error;
   const target = reduced?.[0] ?? reduceTransformerOperand(expr.canonical);
   const refused = absentTransformerOperandError(operator, 1, target);
   if (refused) return refused;
@@ -445,11 +498,14 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([x, varExpr, generator], { expression }) => {
         if (!x) return x;
 
+        // Explicit-field factoring reads the original exact expression.
+        if (generator && expression && isFunction(expression))
+          [x, varExpr, generator] = expression.ops;
+        if (varExpr && isForcedOperand(varExpr)) {
+          varExpr = computedSymbol(varExpr);
+          if (!isSymbol(varExpr)) return varExpr;
+        }
         if (generator) {
-          // Explicit-field factoring reads the original exact expression,
-          // not numeric approximations supplied by an enclosing N().
-          if (expression && isFunction(expression))
-            [x, varExpr, generator] = expression.ops;
           // A request that cannot be answered stays unevaluated. Its operands
           // are held, so on the parse route they still carry parse sugar
           // (`InvisibleOperator`, `Delimiter`): return their canonical forms.
@@ -917,9 +973,12 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(expr: value, variable: symbol?) -> value',
       evaluate: ([expr, varExpr]) => {
         if (!expr) return undefined;
-        const { resolved, reduced } = resolvePolynomialOperands(varExpr, [
-          expr,
-        ]);
+        const {
+          resolved,
+          reduced,
+          refused: error,
+        } = resolvePolynomialOperands(varExpr, [expr]);
+        if (error) return error;
         // With no variable argument and no single unknown to cancel in
         // (`Cancel((a+b)(c+d) + (a+b)(c+d))`), there is no common factor to
         // look for, but the like terms of the operand are still collected,
@@ -1132,14 +1191,24 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(coefficients: list<value>, variable: symbol) -> value',
       evaluate: ([coeffList, varExpr]) => {
         if (!coeffList || !varExpr) return undefined;
+        if (isForcedOperand(varExpr)) {
+          varExpr = computedSymbol(varExpr);
+          if (!isSymbol(varExpr)) return varExpr;
+        }
         const variable = sym(varExpr.canonical);
         if (!variable) return undefined;
 
-        const canonical = coeffList.canonical;
-        if (!isFunction(canonical, 'List')) return undefined;
-
-        const coeffs = canonical.ops;
-        if (coeffs.length === 0) return undefined;
+        const held = coeffList.canonical;
+        const { operand, coeffs } = coefficientsOperand(held, variable);
+        // A call that stays unevaluated keeps the operand as it was read, so
+        // that the evaluation of a call in it is not lost (and not repeated).
+        if (coeffs === undefined || coeffs.length === 0)
+          return operand === held
+            ? undefined
+            : coeffList.engine.function('Polynomial', [
+                operand,
+                varExpr.canonical,
+              ]);
 
         // Input is descending order, fromCoefficients expects ascending
         const ascending = [...coeffs].reverse();

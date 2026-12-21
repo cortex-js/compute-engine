@@ -118,8 +118,8 @@ head(x^2)
 // ➔ [1, x]
 ```
 
-`Hold` keeps an expression in its written form: the expression is not
-evaluated until `ReleaseHold` removes the `Hold`.
+`Hold` quotes the written expression. Ordinary calls inside it stay
+unevaluated until you release the quotation.
 
 ```epsil
 Hold(1 + 2)
@@ -129,6 +129,41 @@ Hold(1 + 2)
 ```epsil
 ReleaseHold(Hold(1 + 2))
 // ➔ 3
+```
+
+Inside `Hold` and the two operands of `isSame`, use `evaluate(e)` to insert
+the value of `e`. Use `ReleaseHold(p)` to splice the contents of a quotation
+without running them. If `p` has no wrapper, its value goes in unchanged.
+
+```epsil
+let p = Hold(1 + 2)
+(Hold(evaluate(p)), Hold(ReleaseHold(p)), Hold(evaluate(ReleaseHold(p))))
+// ➔ (Hold(Hold(1 + 2)), Hold(1 + 2), Hold(3))
+```
+
+```epsil
+let y = a
+let z = Hold(x + ReleaseHold(y))
+y = 4
+z
+// ➔ Hold(x + a)
+```
+
+Escapes run once each, from left to right, when the quotation is built.
+The surrounding syntax does not run. Even a term multiplied by zero can
+contain an active escape. A nested `Hold` protects its own escapes until
+that quotation is constructed. Inserted syntax is left alone for this pass.
+
+Assignment and function return keep written names intact. Use `evaluate`
+to capture a value now. When you release the quotation, the remaining
+names resolve in the scope where you release it.
+
+```epsil
+function f(v) { Hold([v, evaluate(v)]) }
+let p = f(3)
+let v = 7
+ReleaseHold(p)
+// ➔ [7, 3]
 ```
 
 A function declared with `hold` receives each argument as it is written, not
@@ -145,24 +180,31 @@ f(a + 1)
 
 The `==` operator compares **values**. It approximates an exact value when
 the other operand is a float, and it uses no tolerance: `1e-12 == 0` is
-`false`. The `===` operator compares the expressions as they are
-**written** (after canonicalization). It never evaluates and never reads the
-value of a declared or assigned name.
+`false`. The `===` operator evaluates its operands and compares the
+structure of the resulting values. Use `isSame` to compare the expressions
+as written.
 
 ```epsil
-(sin(pi) == 0, sin(pi) === 0, 1e-12 == 0, 1e-12 > 0)
-// ➔ (true, false, false, true)
+(sin(pi) == 0, sin(pi) === 0, isSame(sin(pi), 0), 1e-12 == 0, 1e-12 > 0)
+// ➔ (true, true, false, false, true)
 ```
 
 ```epsil
 let x = 5
 (x == 5, x === 5)
+// ➔ (true, true)
+```
+
+To compare canonical expressions without reading the value of `x`,
+canonicalize the contents of a quotation and compare the held results.
+
+```epsil
+let x = 3
+(canonicalForm(Hold(x + 0)) === Hold(x), canonicalForm(Hold(x + 0)) === Hold(3))
 // ➔ (true, false)
 ```
 
-A parameter of a function, and the variable of a `for` loop or of a
-comprehension, is replaced by its argument before the comparison, so `===`
-can be used in a predicate:
+The same value comparison works in a predicate.
 
 ```epsil
 filter([1, 2, 3], e => e === 2)

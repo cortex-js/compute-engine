@@ -228,17 +228,15 @@ describe('a nested conversion is CORRECT, not declined', () => {
   });
 });
 
-describe('the interpreter fallback answers the same color object', () => {
-  // `PartitionsP` evaluates in the interpreter and has no JavaScript
-  // lowering, so a color built from it declines and runs through the
-  // fallback. Before the fallback could serialize a color it answered a
-  // scalar `NaN` for every such expression, because `.re` of a color head is
-  // `NaN`.
-  const DECLINING = ['Rgb', ['Divide', ['PartitionsP', 10], 100], 0, 0];
+// An unregistered target keeps these tests on the interpreter path even
+// as the JavaScript compiler gains support for more operators.
+const FORCE_FALLBACK = { ...NO_FOLD, to: 'no-such-target' };
+const RGB = ['Rgb', 0.42, 0, 0];
 
+describe('the interpreter fallback answers the same color object', () => {
   test('a declined color expression runs to the interpreter color', () => {
     const ce = new ComputeEngine();
-    const compiled: any = compile(ce.box(DECLINING), NO_FOLD as any);
+    const compiled: any = compile(ce.box(RGB), FORCE_FALLBACK);
     expect(compiled.success).toBe(false);
     expect(compiled.run()).toEqual({
       space: 'rgb',
@@ -252,8 +250,8 @@ describe('the interpreter fallback answers the same color object', () => {
   test('a declined LIST of colors runs to an array of color objects', () => {
     const ce = new ComputeEngine();
     const compiled: any = compile(
-      ce.box(['List', DECLINING, ['Hsv', 200, 0.5, 0.5]]),
-      NO_FOLD as any
+      ce.box(['List', RGB, ['Hsv', 200, 0.5, 0.5]]),
+      FORCE_FALLBACK
     );
     expect(compiled.success).toBe(false);
     const actual = compiled.run();
@@ -265,26 +263,16 @@ describe('the interpreter fallback answers the same color object', () => {
 
   test('the fallback normalizes alpha the way the compiled route does', () => {
     const ce = new ComputeEngine();
-    const withAlpha: any = compile(
-      ce.box(['Rgb', ['Divide', ['PartitionsP', 10], 100], 0, 0, 0.5]),
-      NO_FOLD as any
-    );
+    const withAlpha: any = compile(ce.box([...RGB, 0.5]), FORCE_FALLBACK);
     expect(withAlpha.success).toBe(false);
     expect(withAlpha.run().alpha).toBeCloseTo(0.5, 9);
-    const opaque: any = compile(
-      ce.box(['Rgb', ['Divide', ['PartitionsP', 10], 100], 0, 0, 1]),
-      NO_FOLD as any
-    );
+    const opaque: any = compile(ce.box([...RGB, 1]), FORCE_FALLBACK);
+    expect(opaque.success).toBe(false);
     expect(opaque.run().alpha).toBeUndefined();
   });
 });
 
 describe('the interpreter fallback CONSUMES a color object', () => {
-  // `PartitionsP` evaluates in the interpreter and has no JavaScript
-  // lowering, so an expression using it declines and runs through the
-  // fallback.
-  const DECLINING_CHANNEL = ['Divide', ['PartitionsP', 10], 100];
-
   test('a color from one runner is a `vars` value for a declining one', () => {
     const ce = new ComputeEngine();
     const produced = runColor(ce, ['AsRgb', ['Hsv', 200, 0.5, 0.5]]);
@@ -292,17 +280,12 @@ describe('the interpreter fallback CONSUMES a color object', () => {
 
     const ce2 = new ComputeEngine();
     ce2.declare('c', 'color');
-    const expr = ['ColorMix', 'c', ['Rgb', DECLINING_CHANNEL, 0, 0], 0.5];
-    const compiled: any = compile(ce2.box(expr), NO_FOLD as any);
+    const expr = ['ColorMix', 'c', RGB, 0.5];
+    const compiled: any = compile(ce2.box(expr), FORCE_FALLBACK);
     expect(compiled.success).toBe(false);
     // The interpreter's value for the same mix, with the color written out.
     const interpreted = ce2
-      .box([
-        'ColorMix',
-        ['Hsv', 200, 0.5, 0.5],
-        ['Rgb', DECLINING_CHANNEL, 0, 0],
-        0.5,
-      ])
+      .box(['ColorMix', ['Hsv', 200, 0.5, 0.5], RGB, 0.5])
       .evaluate();
     const actual = compiled.run({ c: produced });
     expect(actual.space).toBe('oklch');
@@ -316,20 +299,12 @@ describe('the interpreter fallback CONSUMES a color object', () => {
     const ce = new ComputeEngine();
     ce.declare('w', 'list<color>');
     const one = runColor(ce, ['Hsv', 200, 0.5, 0.5]);
-    const expr = [
-      'ColorDelta',
-      ['At', 'w', 1],
-      ['Rgb', DECLINING_CHANNEL, 0, 0],
-    ];
-    const compiled: any = compile(ce.box(expr), NO_FOLD as any);
+    const expr = ['ColorDelta', ['At', 'w', 1], RGB];
+    const compiled: any = compile(ce.box(expr), FORCE_FALLBACK);
     expect(compiled.success).toBe(false);
     expect(compiled.run({ w: [one, one] })).toBeCloseTo(
       ce
-        .box([
-          'ColorDelta',
-          ['Hsv', 200, 0.5, 0.5],
-          ['Rgb', DECLINING_CHANNEL, 0, 0],
-        ])
+        .box(['ColorDelta', ['Hsv', 200, 0.5, 0.5], RGB])
         .evaluate().re,
       6
     );

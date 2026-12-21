@@ -26,6 +26,12 @@
  * outside it: those memos are not covered by the rule above, and a widened
  * component type would survive the window.
  *
+ * A check that decides a VALUE against a type that the program names (a type
+ * test `x is integer<0..9>`, the store of a value in an array cell) reads the
+ * literal type with `matchesForValueCheck()`: the tier is not a member of a type
+ * narrower than the tier (`integer<0..9>`, `real<0..1>`), so the check would
+ * refuse a value that the type holds.
+ *
  * Types that a type HANDLER sees are also deliberately outside the window.
  * Handlers consume literal operand types on purpose — that is how a result
  * type gets its range or its sign — so widening them would change the types
@@ -101,4 +107,25 @@ export function withoutBroadcastCellWidening<T>(
   } finally {
     if (saved !== undefined) depths.set(engine, saved);
   }
+}
+
+/**
+ * Whether the type of `x` matches `t`, with the literal type of `x`, also
+ * while the window is open: the check whose answer decides a value, such as
+ * a type test or the store of a value in a typed array cell. The tier of a
+ * number literal is not a subtype of a narrower type that holds the literal
+ * (`integer` and `integer<-1..9>` for `-1`). The tier holds the literal
+ * type, so a match of the tier is a match, and the literal type is read only
+ * when the tier does not match.
+ */
+export function matchesForValueCheck<
+  M,
+  T extends {
+    readonly engine: object;
+    readonly type: { matches(t: M): boolean };
+  },
+>(x: T, t: M): boolean {
+  if (x.type.matches(t)) return true;
+  if (!inBroadcastCell(x.engine)) return false;
+  return withoutBroadcastCellWidening(x.engine, () => x.type.matches(t));
 }

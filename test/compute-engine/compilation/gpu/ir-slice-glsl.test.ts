@@ -19,25 +19,25 @@ import {
   compileSlice,
   Decline,
   OPERATORS,
-} from '../../../../src/compute-engine/compilation/ir';
+} from '../../../../src/compute-engine/compilation/ir/index.js';
 import {
   JS,
   JS_BIGINT,
-} from '../../../../src/compute-engine/compilation/ir/print-js';
-import { GLSL } from '../../../../src/compute-engine/compilation/ir/print-glsl';
-import { spellingOf } from '../../../../src/compute-engine/compilation/ir/print';
+} from '../../../../src/compute-engine/compilation/ir/print-js.js';
+import { GLSL } from '../../../../src/compute-engine/compilation/ir/print-glsl.js';
+import { spellingOf } from '../../../../src/compute-engine/compilation/ir/print.js';
 import {
   COLOR_SPACES,
   COMPLEX_FUNCTIONS,
   REAL_FUNCTIONS,
-} from '../../../../src/compute-engine/compilation/ir/operators';
+} from '../../../../src/compute-engine/compilation/ir/operators.js';
 import {
   interpret,
   makeEngine,
   pointsFor,
   PROGRAMS,
   type Point,
-} from '../../ir-slice-oracle';
+} from '../../ir-slice-oracle.js';
 
 const ce = makeEngine();
 
@@ -67,11 +67,26 @@ describe('IR slice: GLSL text', () => {
       // The store and the read of a slot of the record of compiled code
       // around a call of the host (CE-1988).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('slots.')),
-      'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int',
+      'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int', 'tuple.int',
+      'obj.new', 'obj.ref', 'obj.array', 'obj.integer', 'obj.real', 'obj.store', 'obj.store.real',
+      'obj.emptyList', 'obj.emptyStrings', 'obj.emptyDictionary', 'obj.singleton',
+      'obj.present', 'obj.take',
+      'obj.append', 'records.element', 'records.append',
+      'strings.length', 'strings.element', 'variants.element', 'variants.append',
+      'integers.at', 'integers.box', 'integers.append', 'obj.store.boxedList',
+      'obj.child', 'obj.store.child',
+      'obj.boxedList', 'obj.at', 'obj.length', 'obj.absent',
+      'obj.store.array', 'obj.list', 'obj.store.list',
+      'obj.stringList', 'strings.append', 'obj.store.stringList',
+      'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
+      'record.missing', 'record.absent', 'dict.record', 'dict.put',
+      'obj.boxedDictionary', 'dict.integer',
+      'dict.replace', 'dict.delete', 'obj.store.boxedDictionary',
+      'lookup.integer', 'lookup.real', 'lookup.string', 'lookup.nested', 'lookup.variant',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',
       'count.round', 'linspace.count', 'linspace',
-      'copy', 'copy.int', 'copy.bool', 'wix', 'get', 'set', 'set.bool', 'getat', 'getatu',
+      'copy', 'copy.int', 'copy.bool', 'wix', 'wixs', 'get', 'set', 'set.bool', 'getat', 'getatu',
       'mdet', 'minverse', 'mpower', 'mrowreduce',
       // The matrix exponential and the discrete Fourier transforms, and the
       // run-time checks of their dimensions.
@@ -82,14 +97,28 @@ describe('IR slice: GLSL text', () => {
       // The element of an input or a parameter of the rows lane (CE-1607).
       'rows.at', 'rows.at.int',
       // The same input read row by row (#638).
-      'rows.count', 'rows.len', 'rows.get', 'rows.get.int',
+      'rows.count', 'rows.len', 'rows.get', 'rows.get.int', 'rows.get.pair',
       // The length of the rows of a matrix input, and the run-time checks
       // of two lengths of the matrix operators.
-      'rows.width', 'rows.agree', 'rows.square',
+      'span.count', 'rows.width', 'rows.agree', 'rows.square',
       // A matrix input of the entry, a list of rank 2, read as its rows.
       'rows.of',
+      // A positional list of numeric rows read from a record (CE-3248).
+      'rows.record',
       // The order of a matrix of run-time size, and the kernels of one.
-      'rows.order', 'rows.inverse', 'rows.power',
+      'rows.order', 'rows.product', 'rows.inverse', 'rows.power',
+      'rows.adjugate', 'rows.cholesky', 'rows.lu', 'rows.qr', 'rows.svd',
+      'rows.singular', 'rows.slice', 'rows.rank', 'rows.norm',
+      'rows.frobenius', 'rows.rowreduce', 'rows.symmetric', 'rows.diagonal',
+      // The checked first index of a sum of points.
+      'range.first',
+      // The exact functions of integers.
+      'integersqrt', 'sigma1', 'nextprime', 'nextprimek', 'lucas', 'catalan',
+      'subfactorial', 'bell', 'npartition', 'stirling', 'eulerian', 'jacobi',
+      // The kernels of the operators of a data set.
+      'quantile', 'rows.fit', 'rows.edges', 'rows.bins',
+      // An extent of a constant matrix, checked at run time.
+      'rows.extent',
       // The rows of two values of the lane, in order (CE-1736).
       'rows.join',
       // A row of it at an index known at run time.
@@ -104,6 +133,9 @@ describe('IR slice: GLSL text', () => {
       // A value of a type known only when the code runs (CE-2563): its
       // test and the value of an arm.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('sum.')),
+      // A value of a declared sum type, which only JavaScript compiles
+      // (CE-3236): the tests of its constructor and the reads of its fields.
+      ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('variant.')),
       // A folded recursive value and the length of its children.
       'tree.fold', 'tree.length',
       // The level of a channel of a colour stored in an array<color>, which
@@ -113,21 +145,42 @@ describe('IR slice: GLSL text', () => {
       // JavaScript only; GLSL reads a cell and the count of an input.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('arr.') &&
         !['arr.get', 'arr.get.int', 'arr.get.r', 'arr.get.int.r', 'arr.len', 'arr.get4', 'arr.getcolor'].includes(op)),
+      // The test of a byte of a tuple cell, before its store (CE-3500).
+      'icell', 'icell.ok',
+      // The bitwise operators of a real operand (CE-3102); those of an
+      // integer are functions of `REAL_FUNCTIONS`, below.
+      'rbitand', 'rbitor', 'rbitxor', 'rbitnot', 'rbitshiftleft', 'rbitshiftright', 'rbitget', 'rbitlength',
+      'rbitrotateleft', 'rbitrotateright',
+      // `Mod` and `Remainder` with a check of an integer dividend (CE-3234).
+      'safemod', 'safemod.int', 'saferemainder', 'saferemainder.int',
       // The string lane (CE-1530), and `ColorToString` (CE-1548).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('text.') || op.startsWith('colortostring.')),
       ...Object.keys(REAL_FUNCTIONS).filter((f) => !['fract', 'atan2', 'root', 'coth', 'gcd', 'fresnelc', 'fresnels', 'sinc', 'chop',
-        'acot', 'asec', 'acsc', 'hav', 'acoth', 'asech', 'acsch', 'erf', 'erfc', 'gamma', 'gammaln', 'factorial',
+        'acot', 'asec', 'acsc', 'hav', 'acoth', 'asech', 'acsch', 'erf', 'erfc', 'gamma', 'gammaln', 'loggamma',
+        'pochhammer', 'factorial',
         'factorial2', 'zeta', 'lcm', 'heaviside', 'remainder', 'smoothstep', 'invhav', 'erfinv', 'beta', 'digamma',
         'trigamma', 'besselj', 'polygamma', 'hurwitzzeta', 'zetagen', 'lerchphi', 'polylog', 'harmonic',
-        'harmonic2', 'lambertw', 'chebyshevt', 'chebyshevu', 'legendrep', 'hermiteh', 'laguerrel', 'alegendrep'].includes(f)),
+        'harmonic2', 'lambertw', 'chebyshevt', 'chebyshevu', 'legendrep', 'hermiteh', 'laguerrel', 'alegendrep',
+        'poissonmass', 'binomialmass', 'nbinomialmass', 'chisquaredensity', 'gammadensity', 'betadensity',
+        'fratiodensity'].includes(f)),
       ...Object.keys(COMPLEX_FUNCTIONS).filter((f) => !['cplx', 'cadd', 'csub', 'cneg', 'cmul', 'cdiv',
         'cpow', 'cexp', 'cln', 'csqrt', 'csin', 'ccos', 'ctan', 'ccot', 'csinh', 'ccosh', 'ctanh', 'cre', 'cim',
         'cconj', 'cabs', 'carg', 'ceq', 'cne', 'mandelbrot', 'julia', 'csec', 'ccsc', 'csech', 'ccsch', 'ccoth',
         'casin', 'cacos', 'catan', 'casinh', 'cacosh', 'catanh', 'cacsc', 'casec', 'casech', 'cacoth', 'clog10',
         'croot', 'csign', 'cgamma', 'czeta', 'churwitzzeta', 'cpolygamma', 'clerchphi', 'cpolylog', 'czetagen',
         'cdigamma', 'sphharmy'].includes(f))]);
-    // The floor division of integers, which only the bigint mode makes.
-    const bigintOnly = new Set<string>(['floordiv.int']);
+    // The floor division, the checked exact division and the absent value
+    // of integers, and the exact integer of a numeral, which only the bigint
+    // mode makes.
+    const bigintOnly = new Set<string>([
+      'floordiv.int',
+      'exactdiv.int',
+      'absent.int',
+      'text.numfrom.int',
+      'text.numfromb.int',
+      'matdet.int',
+      'matpow.int',
+    ]);
     // The read of a tuple cell of an array as one texel of four channels,
     // and of a colour cell (CE-1952).
     const glslOnly = new Set<string>(['arr.get4', 'arr.getcolor']);

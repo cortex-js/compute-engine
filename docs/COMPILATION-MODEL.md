@@ -13,7 +13,17 @@ when it compiles. A difference that this list does not name is a defect.
 
 - The precision of the target: `f32` arithmetic on `glsl`, a
   different order of summation, a different library routine for `Sin`,
-  `Exp` or `Gamma`.
+  `Exp` or `Gamma`. Rounding can change the outcome of an exact zero
+  test and even the shape of a result (CE-3254). In polynomial division
+  the exact coefficients 8/9 and −8/9 cancel, but their computed sum
+  can be nonzero. Use the interpreter for exact polynomial GCDs.
+  The same applies to exact Runge–Kutta order tests (CE-3252).
+  The RK4 weights sum to 1 exactly. A double dot product with a vector
+  of ones can leave a residual of −1.1102230246251565e−16 after
+  subtracting 1. Testing that residual for equality to zero can give
+  order 0 in place of 4. An observed order is a quotient of two errors
+  near the rounding of a double: for Dormand–Prince compiled code gives
+  4.79005 and the interpreter 4.79000.
 - A value where the interpreter stops at `ce.iterationLimit`. With no
   `iterationBudget`, a compiled `Loop` counts no passes and gives its value
   where the interpreter throws `iteration-limit-exceeded` (see "A limit on
@@ -62,7 +72,8 @@ when it compiles. A difference that this list does not name is a defect.
   `False`), `Coalesce(1/x, 0)` there is `entire` (the interpreter gives
   `~oo`), `IsMissing(At(L, k) + 1)` out of range is `'true'`. An enclosure
   of NaN is absent (`IsMissing(∞ - ∞)` is `True`), and `entire` can be. In
-  `mode: 'bigint'` they decline. A discharge declines when
+  `mode: 'bigint'` they decline on a number, whose absent value is a pole
+  there, and compile on a string as on `javascript`. A discharge declines when
   its operand is computed on the real lane and its static type admits a
   complex value: `Coalesce(Sqrt(x), 0)` with `x: real` declines, because
   the `NaN` of `Sqrt(-4)` there (the caveat "`NaN` for a complex value on
@@ -91,9 +102,13 @@ when it compiles. A difference that this list does not name is a defect.
   (`IsMissing(P[i])`, `Length(P[i])`, `P[i] + P[j]`, `(P[i], 1)`). A colour read out
   of range refuses after the passes, so `IsMissing` of a colour declines,
   while `Coalesce` and `AssertPresent` keep the colour as their value. A
-  string read out of range (`At` of a list of strings) is `undefined` on
-  `javascript`, its test; it is read only by a discharge or as the result,
-  and any other read of it refuses after the passes (CE-1556). A point (a
+  string read out of range is `undefined` on `javascript`. A discharge
+  or the result can read it. Equality and inequality can also use a
+  character read from a string or its grapheme clusters. A compiled
+  helper can take that read when it uses the parameter only for direct
+  text equality or inequality, including inside a loop. The result of
+  a comparison involving an absent character is unspecified. Other
+  uses of a possibly absent string decline after the passes (CE-1556). A point (a
   tuple of numbers, `tuple<real,
   real>` included) is tested at a discharge with the point
   test, which also reads the point of `NaN` coordinates as absent: no point
@@ -157,13 +172,16 @@ when it compiles. A difference that this list does not name is a defect.
   input left out, or for an error that the static type does not show.
   "Shapes are settled at compile time" (R5) and "Fail closed" below list
   these cases.
-- A store to a cell of a mutable array that the interpreter refuses
+- A store to a machine cell of a mutable array that the interpreter refuses
   ("Arrays" below). A store at an index that is 0, not an integer or out of
   range writes nothing, where the interpreter gives `out-of-range`. A store
   of a value outside the cell type writes what JavaScript writes in the
   typed array (a `Uint8Array` cell keeps the low 8 bits of 300), where the
   interpreter gives `incompatible-type`. Both are errors that the static
-  type does not show, and the code makes no test for them.
+  type does not show, and the code makes no test for them. One store has a
+  test, because the interpreter has a value there: the store of a remainder
+  whose dividend is lost ("Integer operations beyond the safe integer
+  range").
 
 **Not allowed.** For a program with inputs of their declared types, a finite
 number that differs from the interpreter's by more than the precision of the
@@ -194,6 +212,29 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
+- `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
+  size limit (V8: about 2^30 bits). Every operation there throws a
+  `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to
+  throw: one that a pass computes before its guard, or out of a loop that
+  runs no pass, throws where the code with no pass gives a value. With
+  `If(m > 0, n * n, 0)` at `m = 0` and an `n` of more than 2^29 bits, the
+  product that `hoist` computes before the test throws; the interpreter
+  gives `0`. Not run: it follows from the size limit of the engine.
+- `javascript`, `bigint` mode (crafted): `MatrixPower(m, p)` by a negative
+  `p` known at run time throws a `RangeError`, also where the inverse is a
+  matrix of integers: at `m = [[1, 1], [1, 0]]` and `p = −1` the interpreter
+  gives `[[0, 1], [1, −1]]`. A power with an entry past 1,000,000 digits
+  throws too (`MatrixPower([[10^6]], p)` at `p = 200000`); the interpreter
+  computes it.
+- `javascript` (crafted): a float literal and an integer literal of the same
+  value of 2^53 or more in one function are one constant, an integer. With
+  `function f(n: integer) { let a = 1.0e17; let b = 100000000000000000; a = a * n; b = b + n; (a % 7, b) }`,
+  the first element of `f(1)` is `NaN`; the interpreter gives `5`.
+- `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
+  infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
+  interpreter gives `NaN`.
 - `glsl` (crafted): an array input of more than 16,777,216 cells. The index
   is a float, exact only to that count: with `A: array<integer<0..255>>` of
   16,777,218 cells, `At(A, i)` at `i = 16777217` reads the cell 16,777,216;
@@ -206,11 +247,44 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `function f(t: real) -> real<0..5> { t + 1 }`, `f(x + 7)` at `x = 3` gives
   `11`; the interpreter gives the error `incompatible-type`.
 
-- `plausible?` — `javascript`, `x: real`: the CDF of a gamma or chi-square
-  distribution at a symbolic point compiles as `1 - GammaRegularized(α, x/θ)`,
-  which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
-  `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
-  the lower-tail kernel. CE-1590.
+- `javascript` (crafted), `n: integer`, `x: real`: `ExpIntegralE(n, x)` gives
+  `NaN` for every `x < 0`, also at an order `n <= 0`, where the value is
+  real: `ExpIntegralE(0, x)` at `x = -1` gives `NaN`; the interpreter gives
+  `-2.71828...` (`e^(-x)/x`).
+- `javascript` and `glsl` (crafted), `x: real`: `Pochhammer(x, k)` of a `k`
+  that is not an integer, or is past 20 in size, where `x + k` is next to a
+  non-positive integer. The sum `x + k` is rounded to a double, and its
+  distance to the pole of Γ loses digits: `Pochhammer(x, -25)` at
+  `x = 10^-8` gives `-6.446949996974386e-26` on `javascript`; the interpreter
+  gives `-6.446950530397405e-26`.
+- `glsl` (crafted), `x: real`: `Pochhammer(x, k)` where `x` or `x + k` is 33
+  or more in size is the exponential of a difference of two logarithms of Γ,
+  each a float, so its relative error is about 1e-7 times the larger
+  logarithm: `Pochhammer(x, 1/2)` at `x = 1000` gives `31.6144`; the
+  interpreter and the `javascript` target give `31.6188`.
+- `javascript` and `glsl` (crafted), `x: real`: the CDF of an exponential
+  distribution compiles as `1 - e^(-λx)` and that of a geometric one as
+  `1 - (1 - p)^(k + 1)`, which cancel next to 0:
+  `CDF(ExponentialDistribution(1), x)` at `x = 10^-10` gives
+  `1.000000082740371e-10`; the interpreter gives `9.9999999995e-11`.
+- `javascript` (crafted), `a: real`, `b: real`, `x: real`: the `PDF` of a
+  gamma or an F distribution is `NaN` where the quotient of the point and a
+  parameter is outside the doubles: `PDF(GammaDistribution(a, b), x)` at
+  `a = 0.5`, `b = 10^200`, `x = 10^-200` gives `NaN`; the interpreter gives
+  `0.5641895835477563`. So is the `CDF` of a gamma distribution there, where
+  the interpreter gives `1.1283791670955126e-200`.
+- `glsl` (crafted), `a: real`, `b: real`, `x: real`: the same `PDF` is `NaN`
+  where the quotient of the point and the scale is below the smallest normal
+  float: `PDF(GammaDistribution(a, b), x)` at `a = 0.5`, `b = 10^30`,
+  `x = 10^-10` gives `NaN`; the `javascript` target gives
+  `5.641895835477569e-11`.
+- `plausible?` — `javascript`, `n: integer`: a local declared with a union
+  that has a bounded arm keeps a written value outside the bound.
+  `Apply(Function(Block(Declare(u, 'integer<0..5> | string', 3), Assign(u, Max(4, n) + 3), u), n), 3)`
+  gives `7`; the interpreter gives `incompatible-type`. A written local of a
+  union keeps its sum type and its writes are checked by lane, not by range,
+  and the static proof of the records, lists and sums branch of `statement()`
+  (`src/compute-engine/compilation/ir/lower.ts`) does not widen the type.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -291,6 +365,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   of the length of `Sum(M + A)`, the list of the sums of the columns, which
   reads the row length only: `Length(Sum(M + A))` gives `2` at an `M` of
   three rows and an `A` of two, of two columns each.
+- `javascript` (crafted), `M: matrix<real>`: the inverse of a singular
+  matrix is a matrix of NaN of the order of `M`, so a reader of its lengths
+  only gets a finite value: `Length(Inverse(M))` gives `2`,
+  `Shape(Inverse(M))` gives `[2, 2]`, and `Length(LinearSolve(M, [1, 1]))`
+  gives `2` at `M = [[1, 2], [2, 4]]`, where the interpreter gives
+  `singular-matrix`.
 - `javascript` (crafted), `A, B: matrix<real>`, `x: real`: the comparison of
   the row lengths of two matrices under an operation on their elements
   reads the row lengths of the inputs, also where a `Filter` kept no row of
@@ -323,11 +403,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   quotient: at `x = 49` it gives `0`, where the interpreter gives `1` (the
   canonical form divides by 49 and gives `1`). `interval-js` gives a
   `singular` enclosure that holds the value.
-- `javascript` and `glsl` (crafted): `z^m` with `z` and `m` two constants
-  of value 0 (`ce.declare('z', { value: 0, isConstant: true })`) gives the
-  complex `NaN` (`{ re: NaN, im: NaN }`, a `vec2` on GLSL), where the
-  interpreter gives the real `NaN`; `x + z^m` is then a complex value. The
-  power `z^0` is `NaN` in the canonical form and compiles to the real `NaN`.
 
 - `javascript` and `interval-js` (crafted): an input declared again in a
   nested scope. With `x: real`, `k(v) := v + x`, then in a pushed scope
@@ -343,11 +418,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `(t: real) => h(sqrt(t))` at `t = -4` gives `2`; the interpreter gives an
   `incompatible-type` error. A protocol member declines the same argument.
   CE-2104.
-- `plausible?` — `javascript` and `interval-js`, `x: real`,
-  `y: real`: `D(x^y, x)` at `x = 0`, `y = 1`. The interpreter gives `1`. The
-  compiled derivative is the general form `y·x^(y - 1)`, whose factor is
-  `0^0` there: `javascript` gives `NaN` and `interval-js` gives `empty` at
-  the point box (a box that holds other points is not affected).
 - `interval-js` (crafted): `y^x` over `y = [-1, 0]`,
   `x = [-1.5, -0.5]` gives the interval `[-∞, +∞]` with no mark, where the
   base 0 is a pole (`0^-1` is `~oo` in the interpreter). The enclosure holds
@@ -521,6 +591,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `Add(x, k(1))` gives 21 at x = 10, where the interpreter gives `x + 11`
   (and `Add(x, Sum(k(1), Limits(x, 1, 3)))` 43, where it gives `3x + 13`).
   Without `inputs`, the compilation declines.
+- `plausible?` — `javascript`, `s: array<real>`, `a: array<integer<0..255>>`,
+  `n: integer`: the `NaN` of a remainder whose dividend is past 2^53 is not
+  followed through a cell of an array, a field of an object or a function
+  of the host. `do { s[1] = (1103515245 * n) % 256; a[1] = floor(s[1]); a[1] }`
+  at `n = 900000001` stores and gives 0; the interpreter gives 109.
 - `plausible?` — `javascript`, `s: integer`, `r` a recursive function of
   depth `i` (`r(i) := Which(i <= 0, 0, True, r(i - 1) + s)`): a
   `Comprehension` computes every element, where the interpreter computes
@@ -580,7 +655,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   at `D = [1, 2, 3]` gives `[3, 0.4613875814927787]`; the interpreter gives
   `(3, 0.9834569781146947)`. Its `Map` is a lazy view and `Length` draws
   nothing, where the compiled `Map` builds every element. The result carries
-  the warning `seeded-draw-order`. A `Comprehension` with an effect declines.
+  the warning `seeded-draw-order`. An inline comprehension of draws declines.
 - `javascript` (crafted: the host changes a setting after the compilation),
   `hostSum` a function of the host: the code passes `hostSum(1..6)` a `List`
   when `ce.maxCollectionSize` was at least 6 at the compilation; the
@@ -623,13 +698,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ce.maxCollectionSize` elements (10,000 by default), passes the record
   with the `List` of the kept elements; the interpreter keeps the `Filter`
   in the field `xs` ("Functions of the host").
-- `plausible?` — `javascript`, `t: real`, `show` a function of the host,
-  `function pts(points: list<tuple<real, real>>) { reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], []) }`:
-  `show(pts(P))`, where `P` has more than 5,000 points, so that the list has
-  more than `ce.maxCollectionSize` elements (10,000 by default), passes the
-  `List` of the elements; the interpreter passes the last join as a
-  `ListJoin`, a lazy collection of the same elements. In `pts` the length of
-  `points` is known at run time only (CE-2086, "Functions of the host").
 - `javascript` (crafted), `D: list<real>`: the root `Tuple` is
   recognised by node identity, so one node `t = Tuple(D, a)`, made with
   `ce.function()`, that is both the root result and an operand in the block
@@ -744,12 +812,15 @@ interpreter's value. A line is removed when the case declines or is fixed.
   are positive; otherwise it divides Γ values, which overflow single
   precision: `Beta(-0.5, 35.2)` is `-Infinity` and `Beta(-0.5, 40)` is
   `NaN`, where the interpreter gives `-20.8068` and `-22.2090`.
-- `javascript` (crafted: a predicate that fails after the element that
-  decides), `L`, `M: list<real>`: `Any`, `All`, `Contains` and `IndexOf`
-  test every element, where the interpreter stops at the first element that
-  decides: `Any(L, a ↦ AssertPresent(At(M, a)) > 0)` at `L = [1, 5]`,
-  `M = [1]` throws `expected-present`; the interpreter gives `True`. A
-  predicate or a list with an effect declines.
+- `javascript` (crafted: an element of a list read twice that fails after
+  the element that decides), `L`, `M: list<real>`: `TakeWhile` of numbers
+  or booleans reads its list once and stops at the first element that fails
+  its predicate, as the interpreter does, but `TakeWhile` of other elements
+  (points, strings, lists) reads its list twice, so a `Map` whose callback
+  can fail is made first:
+  `TakeWhile(Map(a ↦ Tuple(AssertPresent(At(M, a)), 1), L), b ↦ First(b) < 1)`
+  at `L = [1, 2, 5]`, `M = [0, 3]` throws `expected-present`; the
+  interpreter gives `[(0, 1)]`.
 - `javascript` (crafted: compiled code run inside a random frame of the
   interpreter): a compiled `parallel for` (whose program has no draw)
   consumes no draw index of the frame, where the interpreted loop consumes
@@ -763,7 +834,15 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `A = [[1e11, 1], [1, 0]]` gives `[[1, 0], [0, 0]]`: the second pivot,
   `-1e-11`, is under the tolerance `1e-10` of the numeric row reduction.
   The interpreter reduces an exact matrix in rationals and gives
-  `[[1, 0], [0, 1]]`.
+  `[[1, 0], [0, 1]]`. For the same reason `MatrixRank(A)` gives 1, where the
+  interpreter gives 2.
+- `javascript` (crafted), `A: matrix<real>`: `LUDecomposition(A)` at
+  `A = [[3, 1, 3], [-1, 1, 2], [-2, -2, -4]]` exchanges the last two rows, as
+  the interpreter's `.N()` does: the two candidates for the second pivot are
+  equal in rationals and differ by rounding in doubles. `evaluate()` exchanges
+  no row. Both triples satisfy `P·A = L·U`. `QRDecomposition` of a matrix
+  whose rank is below its number of rows differs from `evaluate()` in the same
+  way.
 - `javascript` (crafted), `H: matrix<real^11x11>`: `Inverse(H)` of the
   Hilbert matrix of order 11 (`H[i][j] = 1/(i + j - 1)`) gives a matrix of
   NaN: its elimination in doubles is not told apart from that of a
@@ -794,7 +873,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ToUpperCase(Coalesce(At(L, i), ""))`, inside the function for a call.
   CE-1556.
 - `javascript` (plausible), `s: string`, `L: list<string>`: `Max(L)`
-  declines; so do `Contains(L, "x")`, `IndexOf(L, "x")` and `Find` of a
+  declines; so do `Contains(L, "x")` and `Find` of a
   list of strings, and `Reduce` or `Fold` of `String` over `Characters(s)`
   (the reductions read real numbers only). `Sort(L)`, `Unique(L)` and
   `Less(s, "b")` compile (CE-1574); an order of a character and a string
@@ -808,11 +887,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
   element-wise operation on a list of strings), while `Equal(["a", s], "a")`
   compiles through the passes and declines with `constantFold: false`.
 - `javascript` (crafted), `L: list<string>`, `b: boolean`: a list of strings
-  in an `If`, a `Loop` or a user function that is not inlined declines
-  outside the conditional choices described under "A value of a type known
-  only when the code runs"
-  (`If(b, L, ["x"])`), and so do a list of lists of strings (`Chunk(L, 2)`)
-  and an input list of strings returned as the result (`L`).
+  built inside a function can pass through a branch, loop or helper
+  result. Forwarding an input list or a record field directly can expose
+  unnormalized host text and declines (`If(b, L, ["x"])`, `L`). A list of
+  lists of strings (`Chunk(L, 2)`) also declines.
 - `javascript` (crafted), `f: string`: `ColorToString(c, f)` of a format that
   is not a string literal declines, as the other colour operators read a
   space, a gamut or a palette as a literal.
@@ -1533,7 +1611,7 @@ P3; `compilation/ir/README.md`, "User functions"):
   even when the formal types of `P` leave the element type unsettled.
 
 No test of a shape runs in these calls. An input that the host declares
-with a union of shapes declines (R4): an input declared
+with an ordinary union of shapes declines (R4): an input declared
 `real | tuple<real, real>` or `real | list<real>` declines with
 `outside-profile`. A parameter of a user function declared with a union
 (`real | dictionary`), or `broadcastable<A | B>`, takes the type of the
@@ -1609,7 +1687,12 @@ or a list declines where an operator reads it with no test:
   terms are added element by element and the sum compiles
   (`compilation/ir/README.md`, "Lists", CE-1470); so are terms that are
   tuples or lists of tuples (`Sum(P_k·k, k, 1, 4)` with
-  `P: list<tuple<real, real>>`, CE-1568);
+  `P: list<tuple<real, real>>`, CE-1568). In a function, a declaration settles
+  the shape (CE-3202). Declare `f(n) = Sum((j, 2j), j, 1, n)` as
+  `(integer) -> tuple<number, number>`: `f(2)` is `[3, 6]` on JavaScript, and
+  `f(0)` throws, where the interpreter gives an `incompatible-type` error. Or
+  declare the parameter `n: integer<1..>`: the range then has a term. With the
+  result `number | tuple<number, number>` and `n: integer`, `f(n)` declines;
 - a fold of a list of points of unknown length (`Sum(L)` with
   `L: list<tuple<real, real>>` gives 0 when empty and a point otherwise).
   On JavaScript a positive stated length such as `list<tuple<real, real>^3>`
@@ -1627,6 +1710,64 @@ or a list declines where an operator reads it with no test:
 `Max` or `Min` of one operand typed as a list compiles:
 `Min(P·(1 − v) + Q·v)` with `P, Q: list<real>` gives `1` at `P = [1, 2]`,
 `Q = [3, 0]`, `v = 0.5`.
+
+On JavaScript, a nonrecursive function with a stated integer result can
+return `Max` or `Min` of one flat list with integer elements. The result
+uses the real lane because the empty list gives `NaN`. For instance,
+`nodeCount` in `circuits-and-control.epsil` takes the maximum of the
+flattened pairs of integer endpoints. The result alone gives a caller
+no proof of a present integer.
+
+On JavaScript outside bigint mode, a literal set in brackets or as a
+pipe stage filters a flat list of strings or real numbers in input order.
+A numeric pipe topic gives a boolean. An interval can have open or closed
+finite numeric endpoints. Set size is bounded by `SCALARIZE_LIMIT`.
+Numeric membership requires proof that the input and the literals
+compare as machine numbers. For example, `[1/3][set(0.3333333333333333)]`
+declines because rounding would keep an element the interpreter drops.
+Filtering the characters of a scalar string also stays with the interpreter.
+
+A literal field name selects a column of like dictionaries. A nonempty
+literal list of distinct field names projects one dictionary or every
+row, in selector order. A full span or an in-bounds prefix of these rows
+can compile. A prefix that needs a bounds check compiles only for a
+final column projection. A short input throws there because the
+interpreter gives `Missing` for the entire projection. An enclosing
+discharge must be able to observe that absence and therefore declines.
+
+A bracket span on a flat list of real numbers or integers has a list
+result even when its length depends on the input. JavaScript resolves
+signed integer endpoints and a nonzero integer step once. The count
+is checked against the compilation engine's `maxCollectionSize` before
+the walk, including when a reduction consumes it. Static violations
+decline and a dynamic violation throws. Out-of-range positions give
+`NaN`. A complete unstepped range still gathers its literal indices.
+For example, `xs[2..-1]` is empty and `xs[2..-1 by 1]` reads a suffix.
+
+A full row span and a scalar numeric index project one column of a
+numeric matrix or list of numeric tuples. JavaScript also accepts rows
+of unequal length, resolving negative column indices per row. A partial
+row span with a column index and a lazy source with observable effects
+decline. For span assignments see “List updates” below. The interval and shader targets require a
+static walk and their usual supported shapes. For example, with
+`vec: list<real^3>`, both accept `vec[..2]` and `vec[..1 by -1]`.
+
+JavaScript can sort by a literal `By` with up to 64 pure real or
+integer keys, including a key read from a tuple or a record. The
+result has the input element shape. `Ordering` with the same keys
+gives one-based indices. Nested `Reverse` changes the direction of
+each affected key. Equal keys keep their input order, including ties
+between NaN keys. `Missing` elements come after all keyed elements.
+When a program spells `Missing`, a literal numeric list can establish
+the absent positions. An unresolved alias or computed list can decline.
+
+A local such as `let rank = by(abs(_))` can be reused when its
+functions are closed, the binding stays unchanged and all reads use
+the ordering in a sort or permutation. A single key followed by
+`first` can use a scan. An empty input gives the ordinary absent first
+element. When every key is NaN, the earliest element wins.
+Two-argument comparators inside `By`, keys with effects, nonnumeric
+keys, shaders, interval and bigint modes decline.
 
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
@@ -1679,6 +1820,10 @@ gives `4` at `t = 1`. These rules apply:
   holds as an annotation of the parameter. A union that the engine infers
   for a parameter of no stated type (`L` in `(L, n: integer) ↦ Mean(L) + n`)
   types the body only (P1), and the parameter is one of no stated type.
+  On JavaScript this includes a parameter beside an annotated one.
+  In `scale(p: poly, c) = trim(p * c)` the inferred `poly | value`
+  leaves the shape of `c` open. A numeric scalar and a whole list at
+  different calls get distinct copies. An annotation on `c` still applies.
 - The static type of the argument must prove the union, as the interpreter
   checks the argument at the call. `sqrt(t - 5)`, of type `complex`, at
   `v: real | string` declines ("an argument of `inner` of type `complex` for
@@ -1705,6 +1850,14 @@ gives `4` at `t = 1`. These rules apply:
   collection arm of `indexed_collection<number> | tuple` but proves no
   narrower numeric subtype. A host compile handler sees `list<number>` for
   the parameter through `context.typeOf` in that copy (CE-2756).
+- A host compile handler sees, through `context.typeOf`, the type that the
+  argument proves in that copy, also for a node that reads the parameter
+  (CE-3238). With `f := (n: real | list<real>) ↦ Which(n < 3, …)` and
+  `x: real`, `n` is `real` for `f(x)`, `integer` for `f(2)` and `list<number>`
+  for `f([x, 1])`, and `n < 3` is `boolean`, `boolean` and `list<boolean>`. When
+  `f` has no stated result type and the handler gives an expression for the
+  value of the body of the copy, the type of that expression is the result of
+  that copy.
 - A union of scalar types with `nothing`, a string, a colour or a boolean
   (`fill: string | nothing`; CE-1949, "Declared record types") keeps its
   static type in its body: that type proves the type of a field that the
@@ -2054,6 +2207,14 @@ can be wider than the value: with `a, b: real`, a body that gives `[a, b]` or
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
 this choice, and `Join` can concatenate lists with compatible elements.
+The replacement list of such a `ReplaceAt` is a list literal or a list of no
+element: with `L = [1, 2, 3]`, `ReplaceAt(L, 2, [])` gives `[1, [], 3]` (#638).
+A replacement list of a run-time length (`Range(1, n)`) declines ("a
+replacement of unknown representation"). `Join` takes each element of a list
+literal of elements of two types as an element of the result:
+`Join([1, []], Range(1, n))` gives `[1, [], 1, 2]` at `n = 2` (#638). Such a
+literal nested in another (`[1, [2, []]]`) still declines ("arms of two
+types").
 An empty-seed fold that appends one such conditional per step compiles
 when the item is pure and independent of the accumulator. Building a
 deeper tree from the previous element still declines.
@@ -2109,7 +2270,108 @@ A result of such a type is not a number of a batch: `broadcast()` refuses
 it as it refuses a string result, and `runAsync()` runs it in the calling
 thread.
 
+### Constant lists and matrices
+
+JavaScript compiles `Zeros(d1, …)`, `Ones(d1, …)`, `Fill(v, d1, …)`,
+`IdentityMatrix(n)`, `ZeroMatrix(m, n)` and `OnesMatrix(m, n)` (`n` is `m` when
+it is left out) to a loop for each axis. Each extent has the integer lane and
+is evaluated once, and so is the value of `Fill`: `Fill(Random(), 3, 4)` is one
+draw. An extent of 0 or less is an empty axis for the first three
+(`Zeros(2, 0)` is `[[], []]`). For the other three it is an error of the
+interpreter: a constant one declines, and one known at run time throws
+`RangeError: expected-positive-integer: a matrix of 0 rows or columns`. The
+ordinary list size limit applies. These decline: an extent that is known only
+to be real, three axes or more unless each extent is a constant, two axes of
+a run-time length whose elements are booleans, points or lists, the interval
+mode, and the shaders. The `bigint` mode compiles them with `bigint`
+elements, except where the rows have a run-time length (`IdentityMatrix(n)`,
+`Zeros(2, n)`), a list of lists of run-time length, which the mode declines
+("The `bigint` mode", "Matrices").
+
+### Bounded row indices
+
+On default JavaScript, a numeric matrix with a known row count can
+supply a row inside a loop or comprehension over `1..n` when the
+positive integer end is known and fits the matrix. A forward scan
+starting at 1 can also prove its final index. With three rows, after
+`while k < 2 and k < n { k = k + 1 }` both `A[k]` and `A[k+1]` are
+in range if `k` started at 1. The test must bound every increment.
+Replacing `and` with `or` loses that proof.
+
+### Distinct numbers and strings
+
+Default JavaScript can bind a local set once if every use lists its
+elements with `ListFrom` or performs a supported membership test.
+Reassigning the set, indexing it or passing it to another function
+declines. An integer membership test can use a set of bounded integer
+array cells collected by a comprehension. `SetFrom` enumerates the cells
+before a later store. A lazy comprehension on its own has no such
+guarantee.
+
+The interpreter can evaluate the bounds of a range repeatedly when
+enumerating a comprehension. A clause source with writes or without a
+purity proof declines, including a call to a helper that builds a local
+array. To compute such a bound once, bind the result before the
+comprehension and use the name in the range.
+
+For a `list<string>`, the compiler normalizes each element, orders the
+strings by descending UTF-16 code units and removes adjacent duplicates.
+An outer `Sort` gives ascending order. A local list made from such a set
+can grow by joining lists of strings. A pure two-argument comparator
+can sort strings. In a comprehension, a count of one can prove the
+first filtered string is present. Both calls must use the same list
+name, parameter and pure predicate.
+
+`SetFrom(L)` can also be a program result (an array for the host) or
+the argument of `ListFrom`. It takes one source. For a
+literal list of finite real numbers, the engine determines equality and
+order before conversion to JavaScript. Even when two values round to the
+same number, both positions survive if the engine considers them distinct.
+A pure real `Repeat(v, n)`, `Zeros(n)` or `Ones(n)` with an integer count
+builds zero or one element. A repeated draw still runs once per copy.
+
+An integer list input compiles in canonical order. For a real list input
+use `Sort(ListFrom(SetFrom(xs)))`. A numeric sort puts the values in a
+single order, whereas a set groups them by kind. A column read from a
+list of real lists also works. The compiler follows reads through function
+calls and declines if rounding could change the number of distinct values.
+For example, `[0.1 + 0.2, 0.3]` can give two distinct machine numbers
+where the interpreter has one. A matrix as the source, multiple sources
+and other targets decline.
+
+### Lists of numeric tuples
+
+On JavaScript, a local declaration such as
+`let pairs = [(random(), random()) for k in 1..n]` draws twice per
+iteration at the declaration, even if the list is never read (CE-3190).
+The local must stay unchanged after the declaration. The range must
+have no effects and the comprehension must have no guard. An inline
+comprehension of draws can be lazy and still declines. Seeded code
+retains the `seeded-draw-order` warning.
+
+JavaScript follows transparent aliases of a list and its tuple element for
+a local written whole and for a function result. The list has a variable
+outer length and a fixed tuple width. An initializer can also establish
+that layout. See [List updates](#list-updates) for indexed replacement.
+
+In default JavaScript, an inferred local can also hold a list of
+tuples whose components are all numeric vectors of one fixed width.
+An inferred result with unknown tuple components can return this list.
+For example, the Kepler trajectory contains pairs of position and
+momentum vectors. Each write must preserve the tuple arity and vector
+width. Replacing the list with an empty list declines.
+
+In a loop carrying such a list, other numeric lists that start at the
+vector width must retain that width on the next iteration. An unrelated
+list growing from the same width can therefore cause a decline.
+
 ## Fail closed
+
+Lowering declines `D`, `Integrate`, `Limit` and `Series` with pending formula requests,
+including those inside another closed form. Evaluating the request while
+lowering could run user code too early. A quoted body with known effects
+also declines because a numerical kernel could run a call that symbolic
+evaluation preserves.
 
 Compilation is an optional acceleration route. A target emits code only when
 it can give the interpreter's value within the caveats above, with the
@@ -2192,7 +2454,13 @@ that a sub-expression had no finite value, and it need not equal the value
 of `evaluate()`: with `n: integer`, `n! > 5` at `n = −1` gives `Infinity`,
 and the interpreter gives `False`. A `bigint` cannot hold a non-finite
 value, and the one catch that returns the `number` skips every operator
-between the pole and the result. See "Compile modes", "The `bigint` mode".
+between the pole and the result. In the same mode, a quotient or a power
+whose value the code needs as an integer and that is not one (`n/2` at an odd
+`n`, `2^m` at `m < 0`) throws a `RangeError` at run time, where the
+interpreter gives the rational: the code gives no value there, never another
+value. A quotient under `Floor`, `Ceil`, `Round` or `Truncate`, or in a
+comparison with a constant, is computed exactly and does not throw. See
+"Compile modes", "The `bigint` mode".
 
 **An input with no type declines.** The compiled code reads each input (a
 free symbol of the code, as `freeSymbols` lists it) in one shape, and the
@@ -2478,8 +2746,9 @@ compiles in mode `strict` (the local is a real, NaN for `x > 0`), and
 declines with `lane-mismatch` in mode `complex`, where `√(-x)` is complex.
 
 **`Nothing` in a value position declines.** `Nothing` is the value of an
-empty block or of a statement with no value, and the compiled result has no
-form for it. So these decline on every
+empty block or of a statement with no value. A direct JavaScript procedure
+call on a live object can report completion with `NaN` (see below).
+That exception does not give a value to a block or loop. These decline on every
 target where their value is used (the root, the last statement of a block
 whose value is used, the body of a function, an operand): an empty block, a
 block whose last statement is a declaration with no value
@@ -2502,6 +2771,14 @@ the interpreter does for this block. No compiled form gives `Nothing` when
 no value is found: the initial value of the local (here `0`) takes its
 place, and `r ≔ Nothing` declines. A loop in a case of a `Match` whose value
 is used is checked in the same way.
+
+On JavaScript a call used as a statement can discard the inferred result of
+a user function, including a recursive one. For example, a tree visitor can
+end a `Match` case with a loop over children and another with a call that
+emits a leaf and returns its position. The caller can then read the object
+the visitor changed. A call that uses the visitor's result still needs a
+compiled value on every reachable path. The statement form does not relax
+declared result types, map a call over a list or change the iteration budget.
 
 **A possible `Nothing` element declines.** The interpreter keeps `Nothing`
 as an element where it appears (`[1, Block()]` is `[1, Nothing]`), and
@@ -2576,15 +2853,31 @@ decline. `NaN` remains reserved for the
 genuinely indeterminate (`0/0`, `0 · ∞`) and for NaN propagation under
 Contract B's `propagate` policy.
 
-For a form with no value (`0/0`, `0 · ∞`, `0^0`, `Mod(x, 0)`) the
+For a form with no value (`0/0`, `0 · ∞`, `∞^0`, `Mod(x, 0)`) the
 interpreter answers `NaN` on the exact route, with a float operand and
 under `.N()`, and every compiled target answers the IEEE `NaN`: `NaN` in
-JavaScript and `uintBitsToFloat(0x7fc00000u)` in GLSL. On `interval-js`, `0^0` and `0/0`
-at a box that is that one point are `empty` (`y^x` and `x/y` at
+JavaScript and `uintBitsToFloat(0x7fc00000u)` in GLSL. On `interval-js`, `0/0`
+at a box that is that one point is `empty` (`x/y` at
 `x = y = [0, 0]`), and a comparison with an `empty` operand is `'false'`,
 except `NotEqual`, which is `'true'`; `Mod(x, 0)` is `singular`. A box that
-holds such a point and others encloses the values at its other points
-(`y^x` at `x = [0, 0]`, `y = [0, 1]` is `[1, 1]`). The input
+holds such a point and others encloses the values at its other points.
+
+`0^0` is `1` on every target, as in the interpreter (`docs/ERROR-MODEL.md`,
+"Zero to the power zero"): `javascript` and `bigint` give `1`, GLSL gives
+`1.0` (also in `_gpu_ir_pow_nonnegative` and the complex power, where the
+builtin `pow` is undefined at `0^0`). On `interval-js`, `x^0` with the
+exponent the point 0 is `[1, 1]` for every base box, the point `[0, 0]`
+included, with no mark: `x^0` is continuous, and `Σ_{k=0}^{n} x^k` has no
+break at `x = 0`. The point base `[0, 0]` with an exponent box `[0, d]`,
+`d > 0` (`0^x` over `x = [0, 1]`, a slider at 0 in `T^x`) is a `singular`
+jump with the enclosure `[0, 1]` and `at: 0` in the coordinate of the
+exponent (`atOperand: 1`); an exponent that is itself a jump (`0^{⌊x⌋}`)
+keeps its own location. A base box that holds 0 and other points with an
+exponent box that holds 0 and positive values (`x^y` over
+`[0, 2] × [0, 1]`) gets the enclosure only (`[0, 2]`), with no mark: the
+kernel cannot tell `x^y`, which jumps at the origin, from `x^x` or
+`(x² + y²)^{xy}`, which are continuous there, and a mark on those would
+stay at every subdivision of a box that touches 0. The input
 spelling `Indeterminate` is `NaN` (user decision of 2026-11-02,
 `docs/ERROR-MODEL.md`, "One static error, one dynamic non-value per
 domain").
@@ -2687,7 +2980,8 @@ input (`G: tuple<integer, list<list<integer>>>`, `At(G, 2)`) and a typed
 parameter of `Apply` (`Apply((m: list<list<integer>>) ↦ Length(m), L)`), whose
 argument can also be a list of rank 2 (`[[1, 2], [3, 4]]`, read as its rows;
 #638). It
-is read in five ways: the element `g[i][j]` (`At(At(g, i), j)`), which is
+is read in five ways: the element `g[i][j]` or `g[i, j]` with scalar numeric
+indices (`At(At(g, i), j)` or `At(g, i, j)`), which is
 `NaN` where an index is out of range of the list or of its row; row by row,
 by a reader of a list that reads each row where it reads it (`Map` whose value
 for a row is not a list, `Length`, `Count`, `IsEmpty`, `IndexWhere`, `Fold`,
@@ -2748,6 +3042,30 @@ of numbers of its element type decline; after the write the name holds that
 list of rank 2, which a second call `step(g)` takes as its rows, so
 `g = step(g); g = step(g)` compiles (#638).
 
+On JavaScript, a nonempty literal of numeric rows can also supply the
+element type at a whole binding to `list` or to an unannotated parameter
+when the body maps over the rows or indexes them with a variable
+(CE-3268). A copy or a constant projection can instead keep each row's
+fixed length. For example, `function sums(a) { map(p => sum(p), a) }`
+accepts `sums([[1,2],[3]])`. The compiler distinguishes integer and real
+rows across calls. It does not infer a common width from ragged rows
+or a numeric cell type from a list of pairs. A flat numeric list passed
+whole to an untyped parameter can also initialize a local that is
+reassigned as a list, as in the state vector of an ODE step.
+
+In default JavaScript mode, a `List` literal supplied to a parameter
+declared `list` can also provide rows of integer pairs. At least one
+row must establish the pair layout. Other rows can be empty. The
+compiler uses the tuple mark and the width of every nonempty row.
+Two-element lists in place of pairs, mixed widths and real weights
+do not qualify. The parameter declaration alone proves no such layout.
+
+A function can iterate over the rows or read a row at a variable index.
+For example, the graph application uses `for (v, _) in adj[u]` to read
+each neighbour of vertex `u`. An empty row has length zero. The length
+of an absent row is `NaN`. Returning a dynamically selected row still
+declines. Numeric matrix operations do not acquire a pair cell type.
+
 A list of lists of real or integer numbers that the program makes, whose
 rows have a run-time length, is such a value too, on `javascript` outside the
 bigint and interval modes (CE-1736, #638): a `Map` or a `Comprehension` whose
@@ -2771,7 +3089,10 @@ them of a run-time length, is such a list (with `P: list<integer>` at
 `[[5, 6], [2]]`; a literal whose rows all have constant lengths compiles as
 before), and so are `Join`, `ListJoin` and `Append` of such lists and rows
 (at `g = [[1, 2, 3], [4]]` and `n = 2`, `Append(g, Range(1, n))` gives
-`[[1, 2, 3], [4], [1, 2]]`) and a `Fold` from `List()` whose step gives one:
+`[[1, 2, 3], [4], [1, 2]]`; a literal operand of `Join` whose lists have
+constant lengths, equal, different or zero, gives its lists as rows:
+`Join(g, [[]])` gives `[[1, 2, 3], [4], []]`, #638) and a `Fold` from `List()`
+whose step gives one:
 `Fold((a, i) ↦ Join(a, [Range(1, i)]), [], Range(1, n))` at `n = 3` gives
 `[[1], [1, 2], [1, 2, 3]]`. A `Loop`, a `Reduce`
 and a `Fold` carry such a list, and a local that holds one can be written
@@ -2779,6 +3100,17 @@ again: at `g = [[1, 2, 3], [4]]`, `let t = g` followed by three passes of
 `t = step(t)` gives `[[4, 5, 6], [7]]`, and `Fold((a, i) ↦ step(a), g,
 Range(1, 2))` gives `[[3, 4, 5], [6]]`. A write or a step that gives reals
 where the list held integers gives reals, as the interpreter's.
+
+JavaScript can also use this representation for a numeric table stored
+in a record (CE-3248). For a field declared as nested numeric lists the
+compiler checks the individual row layouts. A positional list of flat
+numeric lists then supplies the same arrays, without copying or assuming
+a common width. A single empty row passed to a nested list parameter
+is one row (CE-3262). A local rebuilt by whole writes can start with
+a rectangular numeric literal such as `[[x]]` and grow longer rows,
+or start with `let a:list<list<real>> = []` or its integer counterpart
+(CE-3244, CE-3246). The integer declaration rejects a real row. A bare
+`[]` still starts a flat integer list.
 
 A matrix operator reads a list of lists of run-time length only when its
 rows have one length: a `Map` (or a `Filter` of one) whose row length does
@@ -2793,6 +3125,19 @@ and a value with rows of different lengths is outside the type (R5; the
 engine refuses one as the value of such a variable, and the interpreter gives
 `incompatible-type` for one at such a parameter, so a call whose argument is
 a `list<list<real>>` input or a value whose rows can differ declines there).
+On JavaScript a named function with a `list<list<real>>` or
+`list<list<integer>>` parameter can use the argument's matrix shape.
+The compiler must prove that the argument has at least one row and
+that all rows have one length. For example, with
+`function mv(a: list<list<real>>) { matrixMultiply(a, [1,2]) }`,
+`mv([[1,2],[3,4]])` gives `[5,11]`. The proof belongs to that call.
+`mv([[1],[2,3]])` still declines, as does a call on an input known
+only as `list<list<real>>`. An empty outer list has rank one. A
+recursive function, including one that calls itself through another
+function, keeps the general list binding because the next call may
+drop or exchange rows. Declare a matrix parameter when
+every recursive call supplies a matrix.
+
 A nonrecursive JavaScript call preserves a uniform width proved by its
 body, even for a result declared `list<list<integer>>`. For example,
 `map(i => 1..n, 1..n)` has this proof and `map(i => 1..i, 1..n)` lacks it.
@@ -2810,6 +3155,19 @@ the interval and the bigint modes decline such an input. With
 `[[1, 4], [2, 5], [3, 6]]`, `MatrixMultiply(M, Transpose(M))` gives
 `[[14, 32], [32, 77]]`, `Map(r ↦ Sum(r), M)` gives `[6, 15]` and
 `Length(M)` gives 2.
+
+On JavaScript, `Dot` of two real matrices or of a real matrix and a
+real vector in either order uses the same product and inner dimension
+check as `MatrixMultiply`. With the same `M`, `Dot(M, [[1], [0], [2]])`
+gives `[[7], [16]]`, `Dot(M, [1, 0, 2])` gives `[7, 16]` and
+`Dot([1, -2], M)` gives `[-7, -8, -9]`. Lists of points still pair
+their elements. A matrix paired with a tuple declines.
+
+`At(M, i, j)` reads one cell of a real matrix with two scalar numeric
+indices. The row and column count from 1 or from the end when negative.
+`At(M, -1, 2)` gives 5. Zero, a noninteger or an index outside either
+axis gives `NaN`. A collection index in a two-index read still declines.
+
 `Transpose`, `ConjugateTranspose`, `MatrixMultiply`, `Trace`, `Rank` and
 `Shape` then compile: `Shape(M)` gives `(2, 3)` (`run()` returns `[2, 3]`)
 and `Rank(M)` gives 2, also for a list of rank 2 whose number of rows is
@@ -2847,9 +3205,45 @@ result is read (`Length(Inverse(M))`, `Shape(MatrixPower(M, 2))`). At `M = [[1, 
 `[1, 5]`, and `Determinant(M)` and `Length(Inverse(M))` throw
 `RangeError: expected-square-matrix: a matrix of 2 rows and 3 columns`.
 `Inverse` of a singular matrix is a matrix of NaN, as for a matrix of
-stated order. `RowReduce` and `Reshape` of such a list of
-rank 2 decline; its transpose compiles (with `P: list<list<real^2>>` at
+stated order, where the interpreter gives the `singular-matrix` error. `Reshape` of such a list of
+rank 2 declines; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
+On JavaScript, these compile for a matrix of reals of a stated or of a run-time
+size, with the kernels of the interpreter's numeric evaluation
+(`numerics/matrix-decompositions.ts`), so the value is that of `.N()` up to
+rounding:
+`RowReduce`, `MatrixRank`, `SingularValues`, `AdjugateMatrix`,
+`CholeskyDecomposition`, `LUDecomposition`, `QRDecomposition`, `SVD`, and `Norm`
+of the orders 1, 2, `Infinity` and `"Frobenius"` (the default). At
+`M = [[4, 2], [2, 5]]`, `CholeskyDecomposition(M)` gives `[[2, 0], [1, 2]]` and
+`Norm(M)` gives 7. `AdjugateMatrix`, `CholeskyDecomposition` and
+`LUDecomposition` check the order as `Determinant` does.
+`CholeskyDecomposition` throws `RangeError: expected-symmetric-matrix` or
+`RangeError: expected-positive-definite-matrix` where the interpreter gives
+that error, where an element of the result is read: `Length` and `Shape` of it
+read the order only and do not throw. `IsSquareMatrix`, `IsSymmetric` and `IsDiagonal` compare the
+entries exactly, and are `False` for a number, a list and a matrix of no row.
+`HadamardProduct` multiplies two lists or two matrices element by element, and
+compares their lengths as `L + M` does.
+
+The value of `LUDecomposition`, `QRDecomposition` and `SVD` is a tuple of
+matrices. It compiles as the value of the program, at a constant index
+(`At(SVD(M), 2)`), and as the value of a pattern
+(`let (q, r) = qrDecomposition(a)`). A variable or the result of a function
+that holds the whole tuple declines where the size of the matrix is known only
+at run time (`let d = svd(a); d[2]`): write the pattern. `Eigenvalues`,
+`Eigenvectors` and `Eigen` decline: whether the eigenvalues are real is known
+only at run time, and their order in the interpreter's list differs between a
+matrix of exact numbers and a matrix of doubles. `PseudoInverse`, `Kernel`
+and `CharacteristicPolynomial` decline too.
+
+On JavaScript, `LinearSolve(A, b)` uses the same inverse and product as
+the interpreter, in machine arithmetic. Both operands are evaluated once
+before inversion. The coefficient matrix must have a uniform row width.
+The real vector or matrix on the right determines the rank of the result.
+The inverse checks squareness and the product checks the inner lengths
+when the dimensions are unknown. A singular pivot gives NaN entries.
+
 A `list<list<…>>` input, a value after
 an `If` or a `Coalesce`, a value that a loop carries, a call with no proof of uniform width, a
 join and a literal decline, since their rows can have different lengths:
@@ -2858,7 +3252,8 @@ with `g: list<list<integer>>`, `Transpose(g)` and
 `outside-profile`, so the interpreter evaluates them.
 Two flat lists that an operation reads at each index, whose lengths the
 compiler does not prove equal (one value, or equal constants), are compared
-the same way on `javascript` (not in the bigint and interval modes): an
+the same way on `javascript` (not in the interval mode; in the bigint mode
+the check is `_bagree`, with the same `RangeError`): an
 element-wise operation (`L + M`, `L < M`, `Arctan2(L, M)`, `L + [1, 2, 3]`),
 `Dot(L, M)`, and a user function mapped over two lists at its
 `broadcastable<real>` parameters (`h(L, M)`). The comparison runs once, before the loops of the operation,
@@ -2898,7 +3293,7 @@ program makes whose rows have one length (a `Transpose`, a product, an
 `A + B` gives `[[1, 3], [4, 4]]`, `2A + 1` gives `[[3, 5], [7, 9]]` and
 `Transpose(A) + B` gives `[[1, 4], [3, 4]]`. The result is a matrix of
 run-time size, which the readers of the rows and the matrix operators read
-(`Determinant(A + B)` gives -8; `RowReduce` declines). Two matrices whose
+(`Determinant(A + B)` gives -8). Two matrices whose
 sizes the compiler does not prove equal are compared as two flat lists are,
 the number of rows and the length of the rows, once, before the loops. At
 `B = [[1, 2, 3]]`, `A + B` throws
@@ -2997,20 +3392,73 @@ interpreter keeps exact values. A float result where the interpreter answers
 an exact number is expected, and a sum that overflows the double range is
 `Infinity`. The text that `String` gives of an integer is the text of the
 double (CE-2080): `"\(n^5 + 1)"` at `n = 100000` is `"1e+25"`, where the
-interpreter writes every digit (`"10000000000000000000000001"`). `String` of a number that is not an
+interpreter writes every digit (`"10000000000000000000000001"`); the `bigint`
+mode writes the interpreter's text ("The `bigint` mode"). `String` of a number that is not an
 integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
+
+JavaScript can format an integer captured by a constructor pattern
+and the elements of a captured `list<integer>`. In a program without
+entry parameters or host calls, it can also format a captured
+`number` when every construction of that field supplies an integer
+literal. A second call with a fraction rules out this proof, even if
+the first call has already been lowered.
+
+JavaScript recognizes the integer digit in `String(Floor(m / 2^k) % 2)`
+for integer `m` and `k` even when the remainder has type `real | nan`.
+A right shift preserves the sign for large positions where the power of
+two would overflow. Any negative position gives an even quotient and
+therefore the digit zero. Other computed operands of type `real | nan`
+still need a proof that they can be formatted.
+
+JavaScript also accepts the whole part and remainder in a helper
+that sets `cents = round(abs(x) * 100)` and formats
+`floor(cents / 100)` and `Mod(cents, 100)`. Every call sharing the
+body must supply a real number literal whose scaled magnitude gives
+the same integer below 2^52 in both the engine and JavaScript.
+For example, 38.25 gives 3825 cents. The double product at 1.005
+falls below the tie, so the call declines. A real input declaration
+alone cannot prove the product.
 
 An operation that reads every digit of its operand is different. A double
 beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
 that produced it: `2^60 + 1` is held as `2^60`. The remainder or the common
 divisor of that double is a different number, not a less precise one:
 `Mod(2^60 + 1, 10)` on the double is `6`, and the interpreter answers `7`.
-The compiled code has no guard for such an operand in `Mod` and
-`Remainder`: their value for an integer of 2^53 or more is the value of the
-double, an unspecified value. `Mod(n!, 7)` at `n = 25` gives `6`, where the
-interpreter gives `0`. On the JavaScript target, `GCD` and `LCM` of two
+On the JavaScript target, `Mod` and `Remainder` give `NaN` for a dividend of
+magnitude 2^53 or more whose static type is an integer (or an integer or an
+infinity, the type of `n!`), or that the program computes from integers only
+(a local, whose static type is `number`, or the result of a recursive
+function): `Mod(n!, 7)` at `n = 25` is `NaN`, where the interpreter gives
+`0`. In a local, a float literal of 2^53 or more (`1.5e20`) is not an
+integer; one below it with a whole value (`1.0`) is, so `1.0` doubled 70
+times has the remainder `NaN`. The static type of a whole float literal is an
+integer, so `(1.0e17 * n) % 7` is `NaN` too, also where the double is exact.
+A comparison with `NaN` is false, so a test of the remainder takes its other
+arm with no sign of the loss: `If(Mod(n·n, 2) = 0, 1, 2)` at
+`n = 1000000002` is `2`, where the interpreter gives `1`. The generator
+`x = (1103515245 * x + 12345) % 2147483648` is `NaN` from the first product
+past 2^53 on. The code does not test whether the double is exact, so
+`Mod(2^p, 7)` of `p: integer<0..>` is `NaN` at `p = 80` too. The remainder by
+1 is `0`. The comparison costs about 0.6 ns, and it is left out where the
+static type or the program bounds the dividend: an input
+`n: integer<0..1000>`, the index of a loop, a length, `Min(Max(n, 0), 63)`, a
+product of the index and a constant. Only the dividend is tested: the double
+of `n·n − n·n + k` can be small and have lost digits, an unspecified value.
+Any other dividend is the double that the code computed
+(`Mod(x, 7)` of a real `x`, `Mod(2^n, 7)` of an integer `n`, whose power is a
+rational at `n < 0`). An array of integers holds no `NaN`: the store
+`a[i] = (1812433253 * a[i - 1]) % 4294967296` of a lost dividend throws
+`incompatible-type`, in an `array<integer>` and in machine cells of a ranged
+integer (`integer<0..32767>`, a byte of a tuple cell), whose typed array would
+store `0`. A channel of a `color` cell is tested only when its value is
+computed from such a remainder, which the code follows through arithmetic,
+locals, branches, loops, calls of user functions and lists. The bytes of one
+cell are tested before the first one is written, so a store that throws leaves
+the cell as it was. On GLSL and on the interval target there is no test:
+the value is the remainder of the float or of the double, an unspecified
+value. On the JavaScript target, `GCD` and `LCM` of two
 integers, one of them of magnitude 2^53 or more, give `NaN`; an operand
 that is not an integer keeps the tolerant float GCD (`GCD(1e30, 0.5)` is
 `0.5`). The runtime calls `realGcd` and `realLcm` (`numerics/numeric.ts`),
@@ -3021,28 +3469,80 @@ at `n = 25` is `NaN` where the interpreter gives `7`. The interval target
 calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
+`BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
+`BitGet`, `BitLength`, `BitRotateLeft` and `BitRotateRight` on the
+JavaScript target compute on the integer that
+the double holds, in two's complement, with no guard either: an operand of 32
+bits takes the native operator, a larger one the `bigint` operator, so
+`BitAnd(2^40 + 7, 6)` is `6`, not cut to 32 bits; a result past 2^53 is
+rounded to a double, and a shift to the left past the doubles is `±∞`. A
+real operand (a local of no stated type that a loop writes) that is not an
+integer gives `NaN`. `BitGet(n, k)` is the parity of `⌊n / 2^k⌋`, which is
+exact for every integer that a double holds; a negative index, an error of
+the interpreter, gives `NaN`, and throws a `RangeError` in the `bigint` mode.
+`BitLength` is exact for every integer that a double holds: it counts the
+bits of the double's integer, not of a logarithm. `BitRotateLeft` and
+`BitRotateRight` read the low `width` bits of the double's integer, with the
+native operators for a `width` of 32 or less and the `bigint` operators
+above it; a `width` that is not positive, an error of the interpreter, gives
+`NaN`, and throws a `RangeError` in the `bigint` mode.
 
-`IsPrime`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`, `Sigma0`,
-`Divisors` and `PrimeFactors` read the factors of their operand, and
-`IsOdd`, `IsEven`, `DigitSum`, `IntegerDigits`, `IntegerString` and
+`IsPrime`, `IsComposite`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`,
+`Sigma0`, `Divisors` and `PrimeFactors` read the factors of their operand, and
+`IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`, `Divides`, `Congruent`,
+`DigitSum`, `IntegerDigits`, `IntegerString` and
 `PowerMod` read its digits, so they throw a `RangeError` for an operand
 beyond that range instead of answering for the double: compiled
 `IntegerDigits(2^1000)` throws, where the interpreter lists the 302 digits
-(CE-233). `PowerMod` computes on `bigint` values, so only its operands, not
-its intermediate products, must be safe integers. `PrimePi` and
+(CE-233). JavaScript accepts a third operand of `IntegerDigits`, a
+width from 0 through 1,000,000 (CE-3258). The result contains the
+least significant digits of the absolute value, padded on the left
+with zeros. An invalid literal width declines and an invalid computed
+width throws. The third operand of `IntegerString` follows the same rules
+(CE-3398): `IntegerString(-5, 2, 4)` is `"0101"`. `PowerMod` and
+`ModularInverse` compute on `bigint` values.
+Only the operands must be safe integers. `ModularInverse` accepts a
+coefficient on the real lane and checks its value. The residue follows
+the sign of the modulus. A fractional literal or a literal zero modulus
+declines. A computed operand outside the domain or a pair with no
+inverse throws a `RangeError`. A `NaN` coefficient could keep polynomial
+division from reducing the degree of the remainder. `PrimePi` and
 `NthPrime` throw past 20,000,768, where the interpreter gives an error (it
 scans at most 10⁷ odd numbers, checked every 1,024). Where the interpreter
 leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`,
 `PowerMod(2, -1, 4)`), the compiled value is `NaN`; `Divisors(0)` and
-`PrimeFactors(0)`, whose value would be a list, throw. The `bigint` mode does not spell these operators.
+`PrimeFactors(0)`, whose value would be a list, throw, and so does
+`Congruent(a, b, 0)`, whose value would be a boolean.
+
+`IntegerSqrt`, `Sigma1`, `NextPrime`, `LucasL`, `CatalanNumber`,
+`Subfactorial`, `BellNumber`, `NPartition`, `Stirling`, `Eulerian`,
+`JacobiSymbol` and `FactorInteger` compute on `bigint` values for operands of
+the safe range, and give the nearest double of the exact value: compiled
+`BellNumber(60)` is `9.769393074670076e+59`. They are `NaN` where the
+interpreter leaves the call unevaluated (`BellNumber(-1)`, or a result of more
+than a million digits). `BellNumber(n, x)`, `CatalanNumber` of a real and
+`FactorInteger` of a rational decline.
+
+The `bigint` mode computes the operators of this section, but `PrimePi`,
+`NthPrime` and `IntegerString`, with no limit of range. A call with no value is
+`NaN` there, also for a list: `Divisors(0)`, `ModularInverse(2, 4)`.
+
+In default JavaScript mode, `FromDigits` has an integer result when the
+list elements and the base have the integer lane. The default base is
+10. A helper with an untyped parameter can retain the integer lane of
+a whole list even when its static element type is broader. A real base
+or real digits keep the result on the real lane. The computation uses
+JavaScript numbers and has their usual precision limits.
 
 The `bigint` mode of the JavaScript target (`compile(expr, { mode:
 'bigint' })`, "Compile modes") is exact beyond this range. It computes every
 integer value of an integer-typed expression as a `bigint`, so `Mod(n, 10)`
 at `n = 2^60 + 1` gives `7n`, and `Mod`, `Remainder`, `GCD` and `LCM` do not
-throw. It has a size limit: `Power`, `Factorial`, `Factorial2`, `Binomial`
-and `Fibonacci` throw a `RangeError` when their result would have more than
-1,000,000 decimal digits, where the interpreter leaves the expression
+throw. It has a size limit: `Power`, `Factorial`, `Factorial2`, `Binomial`,
+`Fibonacci`, `BitShiftLeft` and `BitShiftRight` throw a `RangeError` when
+their result would have more than
+1,000,000 decimal digits, and `BitRotateLeft` and `BitRotateRight` when
+their word would, where the interpreter leaves the expression
 unevaluated. Both mean that there is no value, but the host receives a
 different answer from each.
 
@@ -3197,13 +3697,20 @@ options `target`, `functions`, `operators`, `imports`, `preamble`,
 `profile: 'ir'` and `callerLocals` are accepted and have no effect. An operator's
 `compile` handler returns an `Expression`, which is lowered in place of the
 node, or `undefined` to defer; a handler that returns code text declines.
+The result of a function with no stated result type is the type of the
+expression that a handler gives for the value of its body, not the type
+that the engine gave the body before the rewrite, and `context.typeOf` of a
+call of the function gives that type (CE-3046). With a `Which` handler that
+rewrites the arm `-1` to `[-1, -1]`, `C(u, 4)` and `C(u, 4)[1]` of
+`C := (a: real, b: real) ↦ Which(b < a, [a, b], True, -1)` compile; a
+result type stated with the body (`integer | list<real>`) is checked as it is
+written, and the call declines.
 
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in
 `value`); an input of type `number` is a `real`, or a `complex` in
-`mode: 'complex'`. There is no guard for an integer of 2^53 or more: `Mod`
-of such an operand is the remainder of the double, an unspecified value
-("Integer operations beyond the safe integer range"). The code reads the
+`mode: 'complex'`. On JavaScript, `Mod` of an integer of 2^53 or more is
+`NaN` ("Integer operations beyond the safe integer range"). The code reads the
 runtime `_SYS`, and the result has the fields of stored code
 (`runtimeVersion`, `preambleOnce`, `entryPlan`):
 `createJavaScriptRuntime().load()` and a worker of the kernel pool load it,
@@ -3267,9 +3774,9 @@ The result of an expression has `broadcast()`, `broadcastAsync()`,
 is the value of `run()` at that cell, a batch has no batch body, and
 `runAsync()` runs `run()` (no loop goes to the pool). With `mode: 'bigint'` it computes every integer as a `bigint`, with the
 helpers, the inputs, the results and the pole of "The `bigint` mode"; a
-program with a real or complex value anywhere (`n/2`, `Floor(n/m)`,
-`n < 7/2`, a real input), and the option `vars`, decline with
-`outside-profile`, not `bigint-lane`. A colour result (`Rgb`, `Hsl`, `Hsv`,
+program with a real or complex value anywhere (`n + x` of a real input `x`,
+`Sqrt(n)`) declines with `bigint-lane`, and the option `vars` with
+`outside-profile`. A colour result (`Rgb`, `Hsl`, `Hsv`,
 `Oklab`, `Oklch` of three or four operands, the five `As*` conversions,
 `ColorMix`, …) is a `CompiledColor` object in the space of the
 interpreter's value, and a colour input is such an object of any space
@@ -3278,6 +3785,22 @@ interpreter's value, and a colour input is such an object of any space
 in a format that is absent or a string literal, is the interpreter's string;
 a list of colours as an input, `ColorToString` of a colour that can be of
 several spaces or of a colour input, and `ColorFromColorspace` decline.
+
+**Frame inputs.** `frameInputs` is an optional array of names. In strict
+JavaScript, `broadcast()` and `broadcastAsync()` may share pure
+numeric work across a batch. The compiler ignores hints outside the entry
+parameters, including unused names and names read only through `vars`.
+Every remaining name must have a scalar number in the validated layout.
+A grid index is varying even though the host gives its length as a number.
+Missing parameter values, varying hinted inputs, unsupported shapes
+and modes, and nested batches all retain ordinary evaluation. A prepared
+call keeps the same iteration budget per cell. A new batch always reads the current numbers.
+An empty hint permits tables indexed only by a bounded loop variable.
+The compiler may decline the optimization without declining compilation.
+Each async slice prepares its own values, whether on the calling thread
+or a worker. A smaller `chunk` can repeat more preparation. No table stays
+active across a yield. The hint leaves `run()`, stored and reloaded code,
+GLSL and interval results unchanged. See the IR README, “Batch preparation”.
 
 With `to: 'glsl'` the compiler takes a scalar
 or a list result of stated length (a point `vec2(cos(t), sin(t))`; a list of
@@ -3357,6 +3880,110 @@ with the message of the error. Its answer depends only on the expression,
 the options and the declarations that the expression reaches (the types of
 its free symbols, the definitions of the functions it calls), so a host can
 keep it until one of those declarations changes.
+
+### `PDF` and `CDF` of a distribution
+
+`PDF(dist, x)` and `CDF(dist, x)` compile to the closed form that the
+interpreter gives for the application at compile time, or to a call of a
+kernel of the runtime: with `m`, `s` and `x` declared `real`,
+`PDF(NormalDistribution(m, s), x)` is the code of
+`e^(-(x - m)^2 / (2 s^2)) / (s sqrt(2 pi))`. The distribution is a
+constructor written as the first operand, or a symbol that holds one, whose
+value is read at compile time as the value of any other symbol is. The
+parameters and the point are numbers or expressions of the inputs. A
+distribution in any other place declines (`Mean(NormalDistribution(m, s))`,
+a distribution as the result).
+
+| Distribution                                                          | `PDF`               | `CDF`    |
+| --------------------------------------------------------------------- | ------------------- | -------- |
+| `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | closed form         | closed form |
+| `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `FRatio`           | kernel              | closed form |
+| `ChiSquare`, `Gamma`                                                  | kernel              | kernel, `javascript` |
+| `Hypergeometric`                                                      | declines            | declines |
+
+The closed form of the `PDF` of the seven distributions of the second and
+third rows multiplies and divides factors that leave the doubles where the value does
+not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and
+`λ^k` is then above the largest double. Their `PDF` is a call of a kernel
+of the runtime (`numerics/densities.ts`, the saddle-point form of Loader),
+which the interpreter's `PDF` calls too at `precision: 'machine'`:
+`PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The
+kernel is within a few ulps of the value next to the mode. In a tail its
+error is about `1e-16` times the larger term of the deviance
+`x ln(x/m) + m - x`, which grows with the parameters: at most `3.5e-13` on
+the points of `test/compute-engine/numerics/densities.test.ts`, and
+`1.6e-12` for `PDF(ChiSquareDistribution(34347), 28084)`, whose value is
+`6.1e-145`. With parameters above about `10^7` the rounding of the centre
+`m` (`n p`, `x/θ`) adds an error of about `1e-16 |x - m|`, also next to the
+mode: `PDF(BinomialDistribution(33333333333333, 0.3), 10000021166010)` is
+`1.9096047077e-21`, and the value is `1.9096046999e-21`. It gives 0 off
+the support, as the interpreter does. The
+`CDF` of a normal distribution is written with `Erfc`, which keeps the
+digits of the lower tail.
+
+The closed form of the `CDF` of a gamma or a chi-square distribution,
+`1 - GammaRegularized(α, x/θ)`, has no digit left where the value is below
+`2^-53`. That `CDF` is a call of a kernel too, the lower regularized
+incomplete gamma function that the interpreter computes at a literal point:
+`CDF(GammaDistribution(a, b), x)` is `_SYS.ir.gammacdf(_.x, _.a, _.b)`, and
+at `a = 2`, `b = 1`, `x = 10^-10` it gives `4.9999999996666536e-21`.
+
+Each closed form compiles on the targets that have its operators: all of
+them on `javascript`; on `glsl` and `interval-js` those of elementary
+functions and `Erfc` (the `PDF` and `CDF` of the normal, uniform,
+exponential and geometric distributions), and on `glsl` the `PDF` of the
+Student t distribution. A `CDF` that is a regularized incomplete gamma or
+beta function declines there, and so does a `CDF` that is a kernel.
+
+A `PDF` that is a kernel compiles on `glsl` and on `interval-js` too, and
+declines in the `bigint` mode.
+
+On `glsl` the kernels are ports of the saddle-point form to single floats
+(`print-glsl.ts`): `PDF(PoissonDistribution(a), k)` is
+`_gpu_ir_poissonmass(k, a)`. The error is a few times `6e-8` times the size
+of the logarithm of the value plus the condition of the value in its
+operands: within `4e-6` at small parameters and within `1e-4` at parameters
+of a few thousand on the points of
+`test/compute-engine/compilation/gpu/ir-glsl-special.test.ts` (measured in
+SwiftShader). A value below the smallest normal float, about `1.2e-38`, is
+0.
+
+On `interval-js` each kernel is a function of the interval library
+(`interval/densities.ts`): `PDF(PoissonDistribution(a), k)` is
+`_IA.poissonMass(_.k, _.a)`. The result holds the value of the double
+kernel at every point of the box, widened by a bound of the error of that
+kernel that is measured, not proven. At a box that is a point the relative
+width is about `3e-12` at parameters of `1000`, and `4e-7` at parameters
+of `10^13`. With a box in the point alone, or in one parameter
+alone, the bounds are the extreme values over the box: the densities are
+unimodal or monotone in the point, and the largest value in a parameter is
+at a known point or is bounded by tangents of the logarithm of the density.
+With boxes in the point and in a parameter, the upper bound is the
+logarithm of the density computed in intervals, which is wide at large
+parameters: for `PDF(GammaDistribution(a, 1), x)` with `a` in
+`[199.9, 200.1]` and `x` in `[198.9, 199.1]` the result is
+`[0.0283, 0.0995]`. A mass over a box that holds an integer and other
+points is `singular` with a value whose lower bound is 0, as a jump is. A
+box that reaches a pole of the density (a gamma distribution of shape below
+1 at 0) is `singular` with no value. A box of a parameter that is outside
+the domain is `empty`; one that is partly outside it gives a `partial`
+result, or a `singular` one where the result is a jump or a pole.
+
+Compiled code does not give the interpreter's error for a parameter outside
+the domain of its distribution (`s <= 0`, a probability outside `[0, 1]`),
+which the static type does not show: the value is not specified. A closed
+form does not test its parameters: `PDF(NormalDistribution(m, s), x)` at
+`s = -1` gives the negative of the density at `s = 1`. A kernel gives
+`NaN`. A literal parameter outside the domain is an error of the canonical
+form, and the compilation declines. An application that compiles to a
+closed form declines with a draw as an operand: the closed form reads the
+point more than once. A call of a kernel reads its operands once, the
+parameters and then the point, as the interpreter does. An application
+declines when a name that it reads holds a draw (`a` with the value
+`1 + Random()`, or a symbol that holds `GammaDistribution(1 + Random(), 1)`):
+the value of the name is read when the code is compiled. The angular unit
+does not matter: the angles are in the operands, which are compiled as
+anywhere else.
 
 ### Interval results
 
@@ -3660,9 +4287,8 @@ The remaining quiet-machine performance measurement is tracked in
 ### The `bigint` mode
 
 **What it is for.** In the other modes every number is a double, so an
-integer past `2^53 − 1` is rounded: `Mod` and `Remainder` of such an
-operand give the value of the double, and `GCD` and `LCM` give `NaN`
-("Integer operations beyond the safe integer range"). The `bigint` mode
+integer past `2^53 − 1` is rounded: `Mod`, `Remainder`, `GCD` and `LCM` of
+such an operand give `NaN` ("Integer operations beyond the safe integer range"). The `bigint` mode
 computes every integer value as a JavaScript `bigint`, so a counting
 function (a binomial sum, a ballot number, the unranking of a Dyck path) is
 exact at any size. With
@@ -3681,26 +4307,188 @@ boolean or an element, and a printer that spells each operation exactly on
 `bigint` values (`compilation/ir/README.md`, "The `bigint` mode", which
 lists the operations).
 
-**Which nodes compile.** Every value is an integer or a boolean. The
-arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
-`Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
-nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`),
-the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `If` with
-an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
-integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
-`Reduce`, `ReplaceAt`, `Loop` and user functions with integer parameters
-compile. A loop counts with a `bigint` index, so `Sum(Mod(k, 7), k = 1..n)`
-is exact at any `n`. `Floor`, `Ceil`, `Round` and `Truncate` of a product
-of integers and rational constants compile to an exact division of integers:
-`Floor(n/2)`, `Ceil((n + 1)/3)`, `Round(3n/4)` (with the default
-`roundingTies`). `Floor(n/m)` of two integers is the floor division
-`⌊n/m⌋`, and each of the four of an integer is that integer. The quotient
+**Which nodes compile.** Every value is an integer, a boolean or a text
+(below). The
+arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Divide`,
+`Abs`, `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` of any integer
+exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
+`BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
+`BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight`),
+`IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
+`Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
+`PrimeOmega`, `Sigma0`, `Sigma1`, `NextPrime`, `FactorInteger`,
+`PrimeFactors`, `Divisors`, `LucasL`, `CatalanNumber`, `Subfactorial`,
+`BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`,
+`PowerMod`, `ModularInverse`, `DigitSum`, `IntegerDigits`, `FromDigits`,
+the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `Xor`,
+`Equivalent`, `Nand`, `Nor`, `Implies`, `If`, `Which`, `Block`, `Sum` and
+`Product`, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
+`Reduce`, `Differences`, `ReplaceAt`, `Unique`, `Contains`, `IndexOf`,
+`Element`, `StartsWith`, `EndsWith`, `ContainsSequence`, `Max` and `Min` of
+a list, `Find`, `Loop` and user functions with integer parameters compile.
+A list local that its block writes compiles as in the default JavaScript
+mode ("List updates"): in place (`xs[i] = v`, `xs[i] += v`, a selection),
+where an index 0 or out of range throws `out-of-range`, and whole
+(`xs = [...xs, v]`), where an append in a loop adds to one array.
+Two lists of lengths known at run time only (`L + M`, `Dot(L, M)`) are
+compared once, before the loops, as in the default JavaScript mode: with
+`L, M: list<integer>`, `L + M` at `L = [1, 2]`, `M = [10, 20, 30]` throws
+`RangeError: incompatible-dimensions: lists of lengths 2 and 3`, where the
+interpreter gives `incompatible-dimensions`.
+The absent value of a number, where the interpreter gives `NaN` or
+`Missing` (an `If` with no else at a false condition, a `Which` with no
+`True` clause where no condition holds, `Max` and `Min` of an empty list, a
+`Find` with no match), is the pole `NaN` (`_SYS.babsent()`), and the result
+is that `number`; `IsMissing`, `Coalesce` and `AssertPresent` of a number,
+which read the absent value, decline. A root tuple of integers, booleans and
+texts is an array of them (`(a, a^2 == 9)`). A loop and a build count their
+passes with a JavaScript number (a loop has at most 2^32 passes, 2^53 with an
+exit), and the index is the `bigint` of the first index plus the count, so
+`Sum(Mod(k, 7), k = 1..n)` is exact at any `n`; a read of an element at a
+count reads the number. A power by a literal exponent from 2 to 8 is a
+product (`n^2` is `n * n`); another exponent calls `_SYS.bpow`, whose value at a
+negative exponent is `±1` for a base `±1`, the pole `Infinity` for the base
+`0`, and a `RangeError` for any other base (below). `(-1)^j` of any integer
+`j` is `1 − 2·Mod(j, 2)`.
+
+A quotient of integers is one checked exact division (`_SYS.bexactDiv`),
+whose value that is not an integer throws a `RangeError` (below). The
+quotients and the rational constants of a sum, a difference, a negation, a
+product or a quotient are taken together over one common denominator, so the
+check is on the whole value: `n(n + 1)/2`, whose canonical form is
+`Multiply(1/2, n, n + 1)`, is `bexactDiv(n * (n + 1), 2)`;
+`(n^2 + n)/2` is an integer at an odd `n` although `n^2/2` is not; and
+`n/m + k/j` is `bexactDiv(n·j + k·m, m·j)`, `1` at `n = k = 1`,
+`m = j = 2`. A divisor 0 is the pole of the division (`n/0` gives
+`Infinity`, `0/0` gives `NaN`). Another node between the quotients ends the
+common denominator: in `Max(n/2, m)`, `n/2` is checked alone. A power by
+a literal exponent from 2 to 8 of a quotient is the quotient of the powers:
+`(n/2)^2 + n/4` is `bexactDiv(n * n + n, 4)`, `3n` at `n = 3`, and
+`(n/2)^2` throws there, where the interpreter gives `9/4`; `4(n/2)^2` is
+`n * n`, with no division.
+
+`Floor`, `Ceil`, `Round` and `Truncate` of such a quotient are the
+rounded division of integers, with no check: `Floor(n/2)`,
+`Ceil((n + 1)/3)`, `Round(3n/4)` (with the default `roundingTies`, ties
+away from zero: `Round(−5/2)` is `−3`), `Ceil(n/m)`, `Truncate(n/m)`, and
+each of the four of an integer is that integer. The quotient
 `(a − Mod(a, c))/c` of integers `a` and `c` with no effect is the floor
 division `⌊a/c⌋`, also of a constant `c` and of a sum `a`
-(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`, `(n − 1 − Mod(n − 1, 2))/2`);
-another quotient declines.
+(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`, `(n − 1 − Mod(n − 1, 2))/2`).
+`Floor`, `Ceil`, `Round` and `Truncate` of `Sqrt(t)` of an integer `t` are
+computed from the integer square root `s` of `t`: `Floor` and `Truncate`
+are `s`, `Ceil` adds 1 when `s² < t`, and `Round` when `s² + s < t`. At
+`t < 0` they give the pole `NaN`, where the interpreter leaves the
+expression unevaluated. A comparison with a quotient by a constant compares
+integers: `n < 7/2` is `2n < 7`, and `n = 1/2` is `2n = 1`, `false` at
+every `n`. A comparison of quotients by values known at run time divides
+nothing: `a/c < b/d` is `(a·d − b·c)·s < 0`, where `s` is the sign of the
+product of the divisors known at run time, computed as the floor division
+`⌊D/|D|⌋` of that product `D`, so that a divisor 0 is the pole of that
+division: `n/m < 3` at `m = 0` gives `NaN`, whatever `n`, where the
+interpreter gives `False`.
+`n/m < 3` is `false` at `n = 7`, `m = 2`, and the middle operand of a chain
+(`1 < n/m < 3`) is computed once. A bound of a `Sum` or a `Product` that is
+a quotient is its floor, as the interpreter reads it: `Sum(i, i = 1..n/2)`
+at `n = 5` gives 3 (the `bigint` `3n`). Of a `Range` of an integer start
+and an integer step (a literal, or none), an end that is not an integer is
+its floor for a positive step and its ceiling for a negative one; with no
+step, its floor where that is not below the start, else its ceiling:
+`Range(1, n/2)` at `n = 7` is `[1n, 2n, 3n]`, as the interpreter's.
 
-**What declines.** A node off the integer lane declines with the code
+**Text.** A text is a JavaScript string and a list of texts an array of
+strings, as on `javascript`, and each text operator that compiles there,
+except `ColorToString`, compiles in the mode: `Length`, `At` and the reads of a
+list of strings, `Characters`, `StringSplit`, `StringJoin`, `ToUpperCase`,
+`Trim`, `StringReplace`, `PadStart`, `StringRepeat`, `StartsWith`,
+`StringCompare`, the comparisons of texts, `Sort` and `Unique` of a list of
+strings, `String`, `IntegerString`, `NumberFrom` and `UnicodeScalars`. Where a
+text meets an integer, the integer is a `bigint`, with `s: string` and
+`n: integer`:
+
+- An integer that a text operator gives is a `bigint`: `Length(s)`,
+  `StringCompare(s, t)`, a code point of `UnicodeScalars(s)`, and
+  `NumberFrom(s)` of an integer numeral, exactly:
+  `NumberFrom("123456789012345678901234567890")` is
+  `123456789012345678901234567890n`, and `NumberFrom("12e3")` is `12000n`.
+  `NumberFrom` of a numeral with a decimal point or a negative exponent
+  (`"1.5"`, `"1e-2"`), which the interpreter reads as a decimal, throws a
+  `RangeError`; `"oo"` and `"NaN"` are the poles `Infinity` and `NaN`.
+- An integer that a text operator reads (an index of `At`, the count of
+  `StringRepeat`, the width of `PadStart`, a base) is read at any size:
+  `At(s, 10^20)` is `undefined`, the interpreter's `Missing`, and
+  `StringRepeat(s, 10^20)` throws a `RangeError` where the interpreter gives
+  an error.
+- `String` of an integer writes the interpreter's text, which writes an
+  integer beyond `2^53 − 1` with more than five trailing zeros with an
+  exponent: at `n = 10^15`, `String(n^2)` is `"1e+30"`,
+  `String(1000003 n)` is `"1000003e+15"`, and `String(n^2 + 1)` writes its
+  31 digits. `IntegerString(n, base)` writes every digit
+  (`IntegerString(n^2)` is a 1 and 30 zeros). `String(n/2)` is the text of
+  the integer, and throws the `RangeError` of the quotient at an odd `n`,
+  where the interpreter writes `"5/2"`.
+
+The text operators that decline on `javascript` decline in the mode, and so
+do a colour (`ColorToString`) and `String` of a `real` input.
+
+**Records and dictionaries.** A record and a dictionary are the object of
+their fields (an array for a record with no names), as on `javascript`
+("Records", "Dictionary literals"), and a field that holds an integer holds
+a `bigint`: `{a: 2^70, b: 3}` gives `{ a: 1180591620717411303424n, b: 3n }`.
+A field read, a value of a nominal tuple type of integers or of a declared
+record type, a record that a user function makes or reads, a list of records
+(a filter on a field, a sort by the keys of `By` or by a comparator, the
+projection `xs["v"]`, a reduction over a field), `Keys`, `DictionaryFrom`
+and a dictionary of pipe branches (`xs |> {count: length, total: sum}`)
+compile. A key known only at run time reads a dictionary of integers with
+`_SYS.blookup`: with `d = {a: 1, b: 2}`, `["a", "c"] |> d` gives the pole
+`NaN`, where the interpreter gives `[1, NaN]`. A dictionary of strings gives
+the absent string `undefined` for a key it does not hold, as on `javascript`.
+A field that holds a real
+(`{a: 1.5}`) declines, and so does a record of a type that declares a real
+field (`P(2, 3)` of `type P = tuple<x: real, y: real>`), as a real does.
+
+**Matrices.** A matrix of integers of a stated size (a literal, a
+constructor of constant extents, an operation on the elements of one, an
+input of a type of stated dimensions as `matrix<integer^(3x3)>`) is an array
+of arrays of `bigint`, and each matrix operation that the default JavaScript
+mode writes as builds and sums compiles: `MatrixMultiply`, `Transpose`,
+`Trace`, `Diagonal`, `Flatten`, `Reshape`, `Shape`, `Rank`, the operations
+on the elements (`a + b`, `3a`), `IdentityMatrix`, `ZeroMatrix`,
+`OnesMatrix`, `Zeros`, `Ones` and `Fill`. The element `a[i, j]` (and
+`a[i][j]`) is read at any integer index, also one known at run time, from the
+end when negative; an index out of range is the pole `NaN`, as the
+interpreter's `NaN`. The row `a[i]` at an index that can be out of range, for
+which the interpreter gives `Missing`, compiles only as the whole program, where
+it is the pole `NaN`; elsewhere (`IsMissing(a[i])`, `Length(a[i])`,
+`Coalesce(a[i], [0, 0])`) it declines, as in the default mode, and so does a
+part of such a row other than one element (`a[i][[1, 2]]`).
+`Determinant` is exact (the fraction-free
+elimination of Bareiss, `_SYS.bdet`), and so is `MatrixPower(m, p)` by an
+integer `p ≥ 0` (`_SYS.bmatrixPower`, by squaring; `p = 0` is the
+identity). With `q = [[1, 1], [1, 0]]`, `MatrixPower(q, 90)[1, 2]` gives
+`2880067194370816120n`, `F(90)`, where the default mode gives the double
+`2880067194370816000`, and `Determinant([[n, 1], [2, n]])` at `n = 2^70`
+gives `1393796574908163946345982392040522594123774n`.
+
+The interpreter's value of `MatrixPower` by a negative exponent is the
+inverse of a power, whose entries are rationals unless the determinant is
+`±1`, and the mode computes no inverse: a negative literal exponent
+declines, and one known at run time throws a `RangeError`, also where the
+interpreter's value is a matrix of integers (`MatrixPower(q, p)` at
+`p = −1` throws, and the interpreter gives `[[0, 1], [1, −1]]`). An
+exponent past 1,000,000, where the interpreter keeps the power, is the pole
+`NaN`, and an entry of more than 1,000,000 decimal digits in a product that
+the power computes throws a `RangeError` (the size limit, below). These
+decline: `Inverse` and `LinearSolve`, `Norm`, the numeric kernels
+(`RowReduce`, `MatrixRank`, `AdjugateMatrix`, the decompositions),
+`HadamardProduct` of two matrices, a matrix that is not square under
+`Determinant` and `MatrixPower`, a real entry, and a matrix whose rows have a
+length known at run time only (`IdentityMatrix(n)`, an input of type
+`matrix<integer>`), as every list of lists of run-time length does in the
+mode.
+
+**What declines.** A real or a complex node declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
 `'outside-profile'`. The expression then runs on the interpreter, as every
 decline does. Examples, with `n`, `m: integer` and `x: real`:
@@ -3708,17 +4496,66 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | Expression                                    | Reason of the decline                                         |
 | --------------------------------------------- | ------------------------------------------------------------- |
 | `n + x`, `n + 10π`                            | a real value                                                  |
-| `n/3`, `n < 7/2`, `Sum(i, i = 1..n/2)`        | a rational constant has no `bigint` value                     |
-| `Ceil(n/m)`, `Round(n/m)`, `Truncate(n/m)`    | a quotient of two integers is not an integer (`Floor(n/m)` compiles) |
-| `Floor(Sqrt(n))`                              | `Sqrt` of an integer is not an integer                        |
-| `n^m`, `2^m`                                  | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`; `(-1)^m` compiles) |
+| `1/2`, `If(n > 0, 1/2, n)`                    | a rational constant has no `bigint` value                     |
+| `n + 1/3`                                     | a sum that is not an integer at any `n` (`(3n + 1)/3`)        |
+| `Sqrt(n)`                                     | a square root other than under a rounding                     |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
-| `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
-| `IsPrime(n)`, `DigitSum(n)`, `String(n)`      | an operator that the mode does not spell                      |
+| `h(x: real) = x + 1`, `h(x: number) = x + 1` | a declared real or number type keeps its lane                 |
+| `NthPrime(n)`                                 | an operator that the mode does not spell                      |
 
-`Floor`, `Ceil`, `Round` and `Truncate`, `Max` and `Min` of a list, a
-`Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
+A `Sum` or a `Product` with an `iterationBudget`, a draw, an integral and
 the option `vars` decline too.
+
+**A value of no declared type is an integer.** A name, a parameter of a
+user function and the result of a user function whose type neither the
+program nor the host declares are integers in the mode, whatever reads them
+(`n > 5`, `Max(n, m)`, `GCD(n, m)`, a bound of a `Sum`, an arm of an `If`,
+an element of a `List`, `Abs(n)`, a bare `n`): the type that the engine
+infers (`unknown`, `real` for `n` of `n + 1`, `number` for `x` of
+`f(x) = x / 2`, `complex | infinity` for `n` of `Abs(n)`) is a number type
+or no type, and the default type of the mode is `integer`. A use that makes
+the name another kind keeps that kind: `p` and `q` of `And(p, q)` are
+booleans, and `L` of `Length(L)`, which has no settled shape, declines as in
+the other modes. A list of numbers of no declared type is a list of
+integers; a parameter of no
+declared type also takes the shape of its argument, as in the other modes
+(`h(x) = 2x` maps over `h([1, 2])`). So `isLeap(y) = y % 4 == 0 and (y % 100
+!= 0 or y % 400 == 0)`, `f(n) = n * (n + 1) / 2` and the recursive
+`fact(n) = 1 if n <= 1 else n * fact(n - 1)` compile, and the free name `n`
+of `n * (n + 1) / 2` is an integer input (`BigInt(_.n)`), which
+`freeSymbolTypes` reports as `integer`, `provenance: 'inferred'`. A use that
+is not an integer still declines (`h(x) = sqrt(x)`, `x + 1.5`), and a body
+of a recursive function that is not an integer declines (`half(n) = 0 if n
+== 0 else half(n - 1) + 1/2`). A parameter declared a list whose elements
+have no declared type (`bubbleSort(xs: list)`) is a list of integers. A type
+that the program declares keeps its lane (`xs: list<number>` declines):
+`real`, `number`, `rational` and `complex` decline, and a boolean is a
+boolean. The other modes do not change: there, a name of no type
+(`unknown`) is refused, and one whose uses make it a number is a real.
+
+**A value that is not an integer throws.** Where the code needs the value
+of a quotient or of a power as an integer, and that value is a number but not
+an integer, the interpreter gives that rational, and the compiled code throws
+a `RangeError` that names the operation and its operands: it gives no value
+there, never another value. A quotient (`_SYS.bexactDiv`) and a power by a
+negative exponent (`_SYS.bpow`) are the operations that check. A quotient
+that the code does not need as an integer has no check: under `Floor`,
+`Ceil`, `Round` or `Truncate`, in a comparison with a constant, and as a
+bound of a `Sum` or a `Product` (above). With `n`, `m: integer`:
+
+| Expression       | Inputs          | `evaluate()` | Compiled                                                            |
+| ---------------- | --------------- | ------------ | ------------------------------------------------------------------- |
+| `n(n + 1)/2`     | `n = 5`         | `15`         | `15n`                                                               |
+| `n/2 + 1/2`      | `n = 4`         | `5/2`        | `RangeError: The quotient 5/2 is not an integer (the bigint mode)` |
+| `n/m`            | `n = 7`, `m = 0` | `~oo`        | `Infinity` (the pole)                                               |
+| `2^m`            | `m = −1`        | `1/2`        | `RangeError: The power 2^-1 is not an integer`                      |
+| `(-1)^m`         | `m = −3`        | `−1`         | `-1n`                                                               |
+| `Floor(n/m)`     | `n = 7`, `m = 2` | `3`          | `3n` (no check)                                                     |
+
+A host that needs the value at such an input evaluates the expression with
+the interpreter, as for a pole. A function declared `-> integer` whose body
+divides (`function half(n: integer) -> integer { n / 2 }`) throws at an odd
+`n`, where the interpreter gives an `incompatible-type` error.
 
 **Inputs.** An integer input takes a `bigint`, or a `number` that is a safe
 integer. The emitted code converts a `number` with `BigInt()` at each read,
@@ -3728,7 +4565,7 @@ input: `"n" was compiled in mode 'bigint' as an integer, and received the
 number 1.5. Pass a bigint, or a number that is a safe integer.` With the
 checks off, a `number` that is not an integer throws the `RangeError` of
 `BigInt()`, and another value outside the type gives an unspecified result.
-A `list<integer>` input is an array of `bigint`. With the entry checks on,
+An input of no declared type is an integer input (above). A `list<integer>` input is an array of `bigint`. With the entry checks on,
 its `number` cells are converted in a copy, and a cell that is not an
 integer throws a `TypeError` that names the cell; with the checks off, the
 host must give `bigint` cells.
@@ -3761,20 +4598,29 @@ the interpreter.
 
 **The size limit.** `Power`, `Factorial`, `Binomial` and `Fibonacci`
 estimate the number of decimal digits of their result before they compute
-it. Past 1,000,000 digits, the limit of the interpreter, they throw a
+it, and `MatrixPower` measures each product that it computes. Past
+1,000,000 digits, the limit of the interpreter, they throw a
 `RangeError` that names the operation: `Fibonacci(n)` at `n = 10^9` throws
 "Fibonacci(1000000000): the result has about 208987640 decimal digits, more
 than the limit of 1000000 of the bigint mode". The interpreter leaves such
 an expression unevaluated. Both mean "no value", but the host receives a
 `RangeError` from the compiled code and an unevaluated expression from the
-interpreter. The loops and the `*` operator have no limit:
+interpreter. The interpreter's `MatrixPower` has no such limit (only its
+exponent cap of 1,000,000): there the code gives no value where the
+interpreter computes one, `MatrixPower([[10^6]], p)` at `p = 200000` (a
+"Known limitations" line). The loops, the `*` operator and a power by a
+literal exponent from 2 to 8, which is a product, have no limit:
 `Product(k, k = 1..n)` computes `n!` with no limit. A host that compiles
 expressions it does not trust limits its inputs.
 
 **Constant folding.** A closed node on the lane is the exact value of
 `evaluate()`: `Mod(2^60 + 1, 10)` compiles to `7n`, and no rounding occurs.
 A closed node whose value is not an integer (`(−1)!`, `Mod(5, 0)`) is
-lowered as written, so its helper throws the pole where it is evaluated.
+lowered as written, so its helper throws the pole where it is evaluated. The
+optimization passes fold exactly too, with the helpers of the mode, and leave
+an operation that would throw where the program evaluates it; no pass
+evaluates an operation that can throw before its guard, in a loop that runs no
+pass, or before another operation that can throw.
 
 **The batch runners refuse the mode.** `broadcast()` and `broadcastAsync()`
 call the code for each element and write `Float64Array` outputs, which
@@ -3783,7 +4629,7 @@ message starts `Code compiled in mode 'bigint' cannot be broadcast`. The
 code that `load()` rebuilds gives the same values as `run()`, because the
 conversion of the inputs and the catch are in the emitted code.
 
-Design and the deferred shapes (ROADMAP CE-715.2 to
+Design and the deferred shapes (ROADMAP CE-715.3 to
 CE-715.8): `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`.
 
 ## User functions and dispatch
@@ -3801,6 +4647,14 @@ the JavaScript target, with no depth guard: a runaway recursion throws a
 without a guard. The shader targets cannot recurse, so a recursive function
 declines there ("a recursive function (…) on glsl").
 
+A recursive function whose signature gives a list of no stated length
+(`(number) -> list<tuple<number, number>>`) takes the constant length of its
+body, when all its arms have that length: with
+`p(n) := Which(n = 0, [(1, 2), (3, 4)], True, [p(n - 1)[2], p(n - 1)[1]])`,
+`p(3)` is `[(3, 4), (1, 2)]` (CE-3054). A body that is always the empty list
+declines, and so does a program with more than 16 such functions: state the
+length in the result type (`list<real^2>`) there.
+
 A declared result type that states no element types (`-> tuple`,
 `-> collection`) gives the compiled function no shape. When the static type of
 the body is narrower, the compiled function has the type of the body, as with
@@ -3809,21 +4663,68 @@ point of two reals. A declared result that states a numeric type (`-> real`,
 `-> list<real>`, `-> tuple<real, real>`) or names a type (`-> Point`) keeps
 its type with two exceptions.
 
-On JavaScript, after checking a plain `-> real` declaration, the compiler
-keeps a scalar integer proved by the lowered body of a nonrecursive
-function. An integer parameter can therefore accept the result of
+JavaScript also follows transparent aliases of numeric tuples for named
+function parameters and positional function inputs. The tuple mark, width
+and numeric lane come from the declaration. A call must prove them, so a
+real coordinate cannot stand in for a declared integer. The host passes a
+positional tuple as one array of the declared length and element types.
+A free name of such an alias supplied through `vars` still declines.
+
+On JavaScript, a transparent alias of a list, tuple or record gives
+the same outer layout as its definition (CE-3240). This applies both
+to a written result and to an inferred result that retains the name
+of a parameter type. With `type alias poly = list<number>`, both
+`function pass(p: poly) -> poly { p }` and `function pass(p: poly) { p }`
+return a list. The same applies when the body narrows an open result
+such as `-> collection` to `poly`, or when a result of type `list<poly>`
+contains rows with different lengths. At a vector parameter an alias
+such as `type alias vec3 = list<real>` can keep the length proved by the
+argument, so `cross(r,v)` can use two vectors of length three.
+The body must still satisfy the declared result. Nominal
+types and recursive tree aliases keep their identities.
+
+On JavaScript the compiler keeps a scalar integer proved by the lowered
+body of a nonrecursive function with an inferred result or a checked
+plain `-> real` declaration. For example, `degree(p: list<number>) =
+length(p) - 1` gives an integer, so the difference of two degrees can
+supply an integer shift. Both arms of a conditional must prove the
+integer when the choice is only known at run time. An integer parameter
+can therefore accept the result of
 `function next(n: integer) -> real { n + 1 }`. The public signature stays
 the same. A complex declaration still selects complex arithmetic, so
 `sqrt` of a declared complex result of −1 gives i. An open result such
 as `-> any` can also carry a numeric matrix of fixed width or a flat list
 of strings. A declared `list<string>` still requires string elements.
 
+A destructuring declaration such as `let (u,v) = (x,y)` can bind
+lists that the block replaces whole (CE-3242). A simultaneous write
+such as `(u,v) := (v,u)` reads all the sources before it changes either
+binding. Computed list replacements in simultaneous assignments still
+decline, including the polynomial remainder in `pgcd` (CE-3254).
+
+For a JavaScript local without a type annotation the compiler tries the
+integer lane when the initializer is an integer. A loop carries that
+lane from the first test through the last pass only if every write
+preserves it. This includes both branches, simultaneous assignments and
+`+=`. A real write restarts lowering with that binding on the real lane,
+including earlier uses. Each name in a destructuring declaration can
+widen separately. If the widening budget runs out, the compiler retries
+without these scalar trials. For example, `let x = 0` followed by
+`while x < n { x = x + 1 }` can return an integer. In the default JavaScript
+mode, the test in `while x % 2 == 0 { x = x / 2 }` proves that the
+quotient is an integer. The proof applies to the tested value only.
+An unguarded division can widen the local even on a call with no passes.
+
 The `bigint` mode computes no real value. There a
 declared `-> real` (or `-> complex`) over a body of a numeric type states no
 lane, and the body decides (a constrained type such as `-> real<0..5>` keeps
 its declaration), so
 `function f(t: integer) -> real { t + 1 }` returns a `bigint`, as with no
-declared result (CE-2726).
+declared result (CE-2726). A result that the engine infers as a number
+wider than `integer` over a body on the integer lane is an integer too:
+`triangle(n: integer) = n * (n + 1) / 2`, whose inferred result is
+`rational`, returns `500000007500000028n` at `n = 1000000007` (a recursive
+function keeps the inferred result, and declines).
 
 On JavaScript a list bound whole to a collection parameter can also
 settle an inferred collection result (CE-3026). For example, with
@@ -3846,7 +4747,11 @@ reads as a collection has a collection type: in `s ↦ Length(s)`, `s` is a
 type `string`, a literal, the text operators: "The string lane" of
 `src/compute-engine/compilation/ir/README.md`) and a list of strings (a
 literal, `Characters(s)`, a list operation or an input, read by `StringJoin`,
-an element read, `Sort` or as the result), but no collection read of a string, so `g(t)` with
+an element read, `Sort` or as the result). On a string, `At(s, i)`
+reads one grapheme cluster, counting from 1 or from the end for
+negative indices. The result can participate in equality and
+inequality comparisons. To test absence use `IsMissing`.
+A general collection parameter still cannot take a string, so `g(t)` with
 `g := s ↦ Length(s)` and `t: string`,
 and `g("abc")`, decline (`outside-profile`) and run on the interpreter;
 `Length(t)` compiles. Every other target declines a string.
@@ -3863,6 +4768,137 @@ by its name to `Map` compiles (`Map(Sin, L)`). A derivative callee,
 `Apply(Derivative(f, n), x)` (the parse of `f'(x)`), compiles when `f` is a
 defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
+
+On JavaScript, a user function can call a parameter directly when the
+argument identifies a function literal, a user function or a library
+function. For example, `function invoke(f, x) { f(x) }` accepts
+`invoke(t => t*t, 3)`, `invoke(h, 3)` for a function `h` of the program, and
+`invoke(sin, 3)`, also when the call is in a user function. A call through the
+parameter of a function given by its name is a call of that function: its
+signature and its default values are those of a direct call. It can read a
+variable of the program that the compiled program does not assign. A function
+that reads or writes an assigned variable declines at such a call. A literal can read its parameters, system
+definitions and the numeric constants described below, and can call user
+functions. A literal with an explicit result annotation declines.
+Arguments are evaluated once, in order, even unused ones. Passing
+a callback through another such parameter preserves its identity. Calls
+with different callbacks specialize separately. A callback chosen at run
+time, or a variable holding a function, declines.
+
+The receiving parameter can have a function type, and a literal can annotate
+its parameters (CE-3496). In `function slope(g: (real) -> real, x: real)`, the
+call `g(x)` needs an argument that is a `real`. Where both the parameter and
+the literal state a type, the narrower one applies. A call whose argument is
+not proved to have that type declines, because the interpreter gives an
+`incompatible-type` error: `(integer) -> real` called at 2.5. A number type of
+the result is not checked, as in the interpreter. An argument that is not a
+known function declines.
+
+A callback written as a literal can also read the locals and the parameters
+of the code around it, its captures (CE-3496). In
+`function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the call passes
+`c` to the copy of `bisect` made for this literal, as an argument after its
+own. The code holds no function value. A capture has any type that a
+parameter of no stated type takes. It is read after every argument of the call
+is evaluated, so `invoke(t => t + d, do { d = 10; c })` reads the new `d`. Two
+calls with one literal whose captures have the same types call the same copy;
+each other literal makes a copy of the function that receives it. A name is the
+one of the place where the literal is written, also where the function that
+receives it has a local of that name. These decline:
+
+- a callback that assigns a capture, or a program that writes in place a list
+  that a callback reads (`xs[1] = 5`, with `t => t + xs[1]`);
+- a callback that reads a variable of the program that is not a constant;
+- a recursive function that passes itself a callback that holds the one it
+  received (`w(t => f(t) + n, n - 1)` in `w(f, n)`): each level would be
+  another function.
+
+For a single list of real or integer elements, `Map` can use such a
+parameter as a pure unary callback. The list expression sees the
+caller's bindings. Each callback sees its own argument and its defining
+scope. An impure body or an unknown callback still declines.
+
+A local function of a block follows the same rule (CE-3496): `let f = x => …`,
+or a `function f(x) { … }` inside a function, that no other statement writes.
+It can be called, given to a user function, given to `map`, and called by
+another local function. Each call reads the captures at that call, so in
+`let d = 1; let f = t => t + d; d = 5; f(1)` the value is 6. A name is the one
+of the block that declares the function: in
+`let size = t; let f = x => size * x; [f(size) for size in 1..3]`, the body
+reads the `size` of the block and the argument reads the index. These decline:
+
+- a local function that calls itself, or that assigns a name of the code
+  around it;
+- one declared with a type, a result annotation or a default value;
+- one read as a value (`let g = f`), or given to a function of the host;
+- one that reads a list that the block writes in place, or a variable of the
+  program that is not a constant.
+
+When a function joins comprehensions that call local helpers, the
+inferred result can be `list<unknown>`. JavaScript can return numeric
+rows if lowering proves their element types. This does not prove that
+the rows have equal lengths, as a matrix operation may require.
+
+JavaScript also accepts an already constructed nominal record passed
+to a user function, alone or in a list. A field of the type `function`, or of
+a signature type, can hold a pure function literal with no result annotation.
+It may read its parameters, system definitions
+and the same stored numeric constants as a callback passed directly.
+Each function field must be called directly at its stated arity.
+For example, `function sample(m: model, x) { m.force(x) }` can use a
+record with `force` equal to `q => -2*q`. The caller evaluates the
+arguments once in order. Its locals cannot shadow the callback's bindings.
+A record input supplied at run time and a read of
+the function as a value still decline. This case gives no JavaScript
+representation to a function that leaves the compiled call.
+
+A program can also make such a record with a constructor function, as
+in `function channel(g: (real) -> real, k: integer) { {g, k} }`. The record
+can be held in a local, given to and returned by a user function,
+and put in a list. In a list written as a literal, such as
+`[channel(x => x + 1, 1), channel(x => x^2, 2)]`, each record can hold another
+function: the code stores the index of the function, and a call
+(`map(c => c.g(u), channels)`, `channels[j].g(u)`) is a branch on that index.
+The arguments are evaluated once. These decline:
+
+- a function that reads a name of the code around it, that calls a user
+  function, or that binds a name other than its parameters
+  (`x => { let t = 2 * x; t * t }`, `x => sum(map(i => i * x, 1..3))`), and
+  one given by its name (`channel(sin, 1)`);
+- a function field read other than as the head of a call, two such records
+  compared, and one given to a function of the host or returned to the host;
+- functions whose results have two shapes, or that take another number of
+  arguments than the call gives;
+- more than 16 different functions in one field of a list, because each call
+  holds the body of every one, and calls in the arguments of other ones
+  (`c.g(c.g(x))`) with more than 256 branches in all;
+- two lists of different functions in the arms of a conditional.
+
+A list that a variable of the program holds is read when the code is compiled,
+as any list that the program does not assign (`symbolDeps` names the variable).
+
+With an index out of range (`channels[3].g(u)` of two records), the operand is
+absent and the value is unspecified: it can be the one of the last function.
+
+A callback may read a finite real number stored in a constant such as
+`const gain = 2` in `invoke(x => gain * x, 3)`. The lexical occurrence
+and the scope of compilation must name the same definition. A constant
+local to a call, a host input or reference, a symbolic expression and a
+mutable binding decline. The callback identity is part of the receiving
+function's specialization. The callback body is keyed by its literal,
+so calling through the same parameter with another callback preserves
+the second callback's bindings. `symbolDeps` records the actual named
+callback and the values embedded in the code. The formal parameter
+alone contributes no dependency.
+
+When a local initialized by such a call is replaced whole, the static
+list type of the callback body can supply the missing proof at
+the formal parameter. For a call through a record field, mapping over
+a vector or ending in an element-wise operation can also prove that
+the result is a list. For example, a derivative `fy = f(t, y)` can be
+replaced by another vector. The local still checks the rank, element
+lane and tuple positions of every write. A range or tuple does not
+establish a list merely by having the same storage.
 
 On JavaScript, a function value given to a function of the host compiles
 (CE-1911): a name bound to a function (`inc = (i: integer) => i + 1`), a user
@@ -3885,8 +4921,8 @@ conformance) declines. A function that reads a parameter or a local of the
 compiled code (`box.apply((i) => i + t)` in `(t: integer) => …`) declines,
 unless the host declares the position
 `keeps: false` (below). A function that reads an input of the compilation (a
-name with no value) declines, and so does any other use of the parameter
-that holds a function value (`f(3)`, `f + 1`).
+name with no value) declines, and so does arithmetic on a parameter
+that holds a function value (`f + 1`).
 
 A function literal that reads a parameter or a local of the compiled code
 compiles on plain JavaScript when each position of the host that it reaches
@@ -3955,8 +4991,8 @@ points, and the type otherwise.
 Every other function value declines, with a reason that names the form:
 
 - a partial application or a curried call: `Apply(Apply(f, 1), u)`;
-- a function value passed as an argument to a user function that calls it or
-  computes with it (`h(x ↦ x + u)`), or held in a block local
+- a function value outside the cases above, such as a callback that reads
+  a free input (`h(x ↦ x + u)`), or one held in a block local
   (`Declare(h, "function", t ↦ 2t)`);
 - a parameter of the root declared with a function type
   (`(h: (real) -> real) ↦ Map(h, [1, 2])`);
@@ -4217,7 +5253,14 @@ and so do GLSL and `interval-js`. A `[]` in one arm of a conditional whose other
 arm is a list of lists of numbers (`if n < 0 { [] } else { [[1], [2]] }`, an
 input of type `list<list<integer>>`, or a `Map` whose rows are lists) is a list
 of no row on `javascript` (CE-2569). A literal whose rows have different
-lengths (`[[1, 2], [3]]`) in the other arm still declines. The value is read as
+lengths (`[[1, 2], [3]]`) in the other arm still declines. A literal of flat
+lists of numbers in one arm, of one length or of different lengths
+(`[[1, 2], [3, 4]]`, `[[], []]`, `[[1], [2, 3]]`), where the other arm is a
+list of lists of run-time length (an input of type `list<list<integer>>`, a
+`Map` whose rows are lists), gives its lists as the rows (#638): with
+`m: list<list<integer>>` at `m = [[5], [6, 7]]`,
+`If(n < 1, [[1, 2], [3, 4]], m)` gives `[[1, 2], [3, 4]]` at `n = 0` and
+`[[5], [6, 7]]` at `n = 2`. The value is read as
 a list of lists of run-time length, so an operation on it as a matrix
 (`If(…) + 1`) declines. A function
 whose body is such a conditional, with a literal of rows of one length in the
@@ -4332,7 +5375,11 @@ compiled once for each list of argument types. `listFrom(args)`,
 `length(args)`, `length(listFrom(args))` (CE-1971) and `args[k]` of a
 constant `k` read it; another reader
 declines, and so does a rest parameter beside other parameters. A function of
-result `nothing` is read only where a function of the host of that result is.
+result `nothing` normally has the same restrictions as a host function
+of that result. JavaScript also accepts a user procedure as the entire
+expression when an operand is a live engine object. The call runs for
+its effects and returns `NaN`, as for a function literal ending in the
+same call. An enclosing expression that reads the value still declines.
 A function of the host takes a list, a tuple or a record ("Records" below:
 one of a named tuple type, the arguments of a rest parameter, or a `Tuple` or
 `List` literal of several types), and receives the engine's value, as the
@@ -4374,10 +5421,10 @@ a step that joins the accumulator, at most once, with `List` literals
 (`reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], [])`), a step
 that is such a join of literals only, or a step whose value is a `List` or a
 `Tuple` literal of scalars. A named function as the reducer declines there. The interpreter lists the
-join when it has at most `ce.maxCollectionSize` elements: of a list and an
-initial value of lengths known when the code is compiled, a fold whose
-value can be longer declines; of a run-time length, the fold is taken ("Known
-limitations"). `draw(1..3)` declines: the interpreter passes
+join when it adds at most `ce.maxCollectionSize` elements to its longest
+`List` operand (CE-3633). The accumulator is a `List` at each step, so a
+fold whose step adds at most that many elements is taken, whatever the
+length of the list; a step that adds more declines. `draw(1..3)` declines: the interpreter passes
 `List(Range(1, 3, 1))` to `figureDraw`, a range in the list of the arguments
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
 decline, lists of a run-time length.
@@ -4460,9 +5507,15 @@ any other read declines, also a return of the field or a call of the host
 with it ("a read of the field fillPaint of Figure, of a union type"). The
 record itself is returned and given to the host as any record. A colour
 that can be of several spaces, a list of colours, or a record at such a field
-keeps the shape of today. `interval-js` and the `bigint` mode
-decline a record (user decision), and so does GLSL, but for a vector ("On
-GLSL" below).
+keeps the shape of today. `interval-js` declines a record (user
+decision), and so does GLSL, but for a vector ("On GLSL" below). The
+`bigint` mode compiles records, whose integer fields are `bigint` values
+("The `bigint` mode").
+
+When the static type of a constructor argument leaves its shape open,
+lowering can prove the field declaration from the shape of the argument,
+as for a local. A numeric lane alone cannot prove a scalar shape. A point
+returned from a function declared to return `number` also declines.
 
 A list field whose length is not a constant has a carried length (approved
 by the user on 2026-11-27, plan
@@ -4523,7 +5576,18 @@ write copies (`out.kind` above) keeps its value at compile time, so a
   real at the parameter `n: integer`;
 - a held list that the declared list type does not admit, and a `Length`
   of a list of several lanes (`length(geom)` of `geom` given `[t, 2, "a"]`);
-- a recursive function whose parameter or result is a record.
+- a recursive function with a record parameter or a record result whose
+  layout is unknown at the recursive call. Default JavaScript permits a
+  direct self-call with scalar parameters that passes a dictionary
+  parameter unchanged in the same position.
+
+In default JavaScript, a function can declare a result such as
+`Entry | missing` and return a named tuple in one arm of an `if`
+and `missing` in the other. The compiler knows the layout before
+a recursive call. As for a dictionary entry, the tuple must be
+non-generic with named string or integer fields, including at least
+one string. A hit returns an object with the field names. A miss
+returns `undefined`. Use `isMissing`, `??` or `?!` before reading a field.
 
 A dictionary literal is a record of its keys, and a key of the value
 `Nothing` is a field that is `null`: `{a -> t, alpha -> nothing}` gives
@@ -4543,7 +5607,18 @@ with `At` (also at a run-time index), a loop over it (a `Comprehension`, a
 `Map`, a `Filter`), `Length`, the list operations that move elements
 (`First`, `Last`, `Take`, `Drop`, `Rest`, `Reverse`, `Join`), a parameter
 of no stated type or of type `any` (bound whole), the result of a user
-function or of the entry, and a field of a record (`{a -> figs(n)}`). A call `area(figs)` of
+function or of the entry, and a field of a record (`{a -> figs(n)}`).
+
+A parameter declared `list<P>` also binds the list whole when the lowered
+elements carry the identity of that same named tuple or record declaration.
+This rule covers a single list axis without a declared length and a
+non-generic declaration. The static argument type must also agree when
+known. A host input declared `list<P>` still declines. For a parameter
+declared simply `list` that receives numeric tuples, JavaScript specializes
+the body by tuple width and numeric lane. Destructuring integer pairs
+therefore preserves both integer endpoints.
+
+A call `area(figs)` of
 `function area(f: broadcastable<Fig>)` maps over the list, as the
 interpreter does. At `function area(f: Fig)` the parameter is strict (P2 of
 the parameter-binding model): the interpreter's value is
@@ -4560,13 +5635,16 @@ These decline:
 - `IsMissing`, `Coalesce` and `AssertPresent` of a record in a program that
   reads an element of a list of records at an index that can be out of
   range (`isMissing(figs(n)[i])`): out of range the interpreter's value is
-  `Missing`, and compiled code does not read a record as absent. The value
-  of such an element that no discharge reads is unspecified;
+  `Missing`, and compiled code does not recognize that list element as
+  absent. A direct dictionary lookup has its own absence marker and can
+  still be tested in such a program. An optional tuple can also be
+  tested when every unchecked read is of a different named record type.
+  The value of an element that no discharge reads is unspecified;
 - a list of lists of records (`[figs(k) for k in 1..n]`), and a list of
   records given to a function of the host other than a literal list (the interpreter can hold
   a comprehension as a lazy collection; `draw([P(1, t), P(2, t)])` gives the
   host the `List` of the records);
-- every other operator on a list of records (`Sort`, `Max`, arithmetic);
+- a sort of records without a supported key, `Max` and arithmetic on records;
 - a field of rank 2 or more whose inner length is a run-time value, also in
   a tagged dictionary, which the return-only tagged result of CE-1904
   admitted; no test and no handler of Tycho used one.
@@ -4714,6 +5792,7 @@ declare a local of each element (`let a: real = fig.matrix[1]`).
 
 On JavaScript a structural tuple or record parameter can bind a positional
 tuple or dictionary when the argument's static type proves the declaration.
+A transparent alias of the record uses the same check (CE-3232).
 For example, `function read(r: record{a: integer}) { r.a }` accepts
 `read({a:n})` for integer `n`. The compiler specializes the function for
 the actual field order. An argument typed `any` cannot establish that
@@ -4728,15 +5807,27 @@ the integer type when all elements are proven integers. The first
 coordinate of `(n,n+0.5)` alone does not establish that proof. A caller
 that needs an integer result from this read can still decline.
 
-**Protocol methods.** A method of a protocol called on a record
-(`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`) is dispatched when the code
-is compiled, from the nominal type `T` of the record: it compiles when exactly
-one conformance overlaps `T`, holds `T`, has no condition and is implemented
-in Epsil, so the interpreter selects it for every value of `T`; a parameter
-that the call leaves out takes the default of the requirement (a constant
-default is in `symbolDeps`; a symbol default with no value declines), and a
-body that does not prove the result that the implementation declares
-declines. An argument at a parameter declared `integer` must be proven an
+**Protocol methods.** JavaScript can dispatch a method at compile time
+on a named record (`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`), a
+string, a boolean or a number. The receiver type `T` must overlap exactly
+one implementation, which must cover all of `T`, have no condition and
+be written in Epsil. A record keeps its nominal identity. A numeric lane
+proves only `number` for dispatch. An integer proof or the static type
+can narrow it to `integer` or `real`. For example, a `number` and a
+`string` implementation of `compare` let a numeric list element select
+the former. Adding an `integer` implementation makes a `real` receiver
+decline because some inputs select that implementation.
+
+For a function with one protocol-bound type parameter shared by a
+declared sum and a key (`avl<T>`, `T`), a call can settle the type
+parameter to `integer`, `real`, `boolean` or `string`. The same substitution
+applies to the recursive result. Each call in the compilation must fit
+the same instantiated signature. An open key type still declines.
+
+A parameter that the call leaves out takes the default of the requirement
+when present. A constant default is in `symbolDeps`. A symbol default
+with no value declines, as does a body that fails to prove its declared
+result. An argument at a parameter declared `integer` must be proven an
 integer: by its static type, or as a parameter of no stated type given a
 proven integer, an integer constant, or a sum, difference, product, negation
 or absolute value of such values (`x + 1`; CE-2050). `x / 2` and
@@ -4752,7 +5843,7 @@ parameter `real` compile as they do for `t: real`, and so does
 `(u: real) => turn(u)` with `let turn = (t) => s.rot(t / 100)`; `sqrt(t)`
 declines, of type `complex`. Two protocols that implement
 the member for `T`, a conditional conformance, an implementation of the host,
-a first operand that is not a record, and a record of no named type decline.
+and records with no nominal type or with type parameters decline.
 
 **Tests decided from types.** A function is compiled once for each type of
 its arguments, so inside one copy a parameter of no stated type, of type
@@ -4783,6 +5874,18 @@ dictionaries of them, the dictionary (`N(options, 15)` of
 `{bounds -> ((0, 0), (t, 1)), grid -> true}`; CE-1970). A condition made only of such tests
 lowers only the arm taken (the second exception to the comparison of the
 arms of a conditional, under "Fail closed").
+
+**Numeric approximation.** The static type of `h * f(h)` can include
+numbers, lists and tuples. For `N(h * f(h), d)`, JavaScript can use the
+argument and callback at the call site to prove a real scalar or a list
+or tuple of reals. The proof uses the same value the code returns, so
+the product runs once. A union that still has an unknown layout declines.
+
+**Precision arguments.** On JavaScript, `N(x, d)` can use an integer
+parameter when every call to that specialization supplies a literal integer
+of at least 15 for `d`. The code keeps the actual argument for other uses
+of `d`. A smaller or unknown precision declines, including on a recursive
+call. A precision of 40 still gives a machine approximation.
 
 **String constants.** On JavaScript, a program that declines where a string
 of a known value was (a literal, a protocol default, a parameter given such a
@@ -4826,6 +5929,69 @@ so a chain of equality comparisons with a list still declines. A scalar
 condition can select between flat boolean masks of different lengths,
 including an empty mask. The selected length travels with the mask.
 
+On JavaScript, a conditional or a pattern match can select between
+lists of numeric points of different counts. Both arms must agree on
+the number of coordinates. The result carries the selected count,
+including through a recursive call.
+
+In a function that returns a numeric point or an explicit `Missing`,
+JavaScript can represent the missing arm of an `If` by a point of
+NaNs when no reader can observe its width or test for absence. This
+uses the same check as a partial `Which`. A list of NaNs would be
+present, so this rule does not extend to a list or `Missing`.
+
+On JavaScript, a pure two-argument comparator can sort a list of
+numeric tuples. It receives the two tuples, so it can order distances
+by the first coordinate and break ties with the second. A scalar
+`NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
+comparator.
+
+In default JavaScript, `Element(s, L)` and `Contains(L, s)` compare
+a character or string with whole elements of a flat list of characters
+or strings. A string used as the collection supplies grapheme clusters.
+For example, `"ab" in "ab"` is false and `"ab" in ["ab"]` is true.
+A character and a string with the same normalized text match, including
+when the needle has type `character | string`. A search can read a
+literal character and a flat literal list of text, including a list held
+by a constant such as Monkey's `letters`. The compiler preserves each
+element boundary. A character selected from `Characters(s)` can serve
+as the needle or be converted with `String`, including in interpolation.
+An absent character renders as `"missing"`.
+
+Default JavaScript also joins a range of positions in a flat text list
+directly. Monkey uses `stringJoin(cs[i..j - 1])` for the word starting at
+`i` and ending just before `j`. Negative positions count from the end.
+An empty range returns the empty string. A missing position throws.
+
+In JavaScript, including bigint mode, `IndexOf(L, s)` accepts a flat
+list of strings or characters and a text needle. It reads the list in
+order, normalizes each element as the interpreter does and stops at
+the first match.
+The result is its one-based position or zero. An empty list literal
+also gives zero. Effectful searches, nested string lists and a string
+needle from a possibly out-of-range read of a general string list without
+a discharge decline.
+
+For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
+a local numeric list has integer elements from the compiled list.
+A search value can also be the minimum or maximum of an integer list.
+For example, `indexOf(votes, max(votes))` finds the first class tied
+for the most votes. A search that would equate an exact fraction with
+its rounded approximation still declines.
+
+In default JavaScript, `IndexOf(xs, t)` can also search through two
+function parameters supplied as a literal numeric list and a literal
+number. Each number must compare equal to its conversion to a JavaScript
+number. Each call that shares the function body must supply such literals.
+A recursive call before the search can prevent the proof. A declaration
+such as `list<real>` alone leaves the precision unknown. This extension
+does not apply to `Contains` or `Element`.
+
+The compiler also checks literals in direct searches and in mapped
+rows. For example, a search with folding disabled for 0.54 in a list containing
+0.54000000000000000001 must decline if the interpreter distinguishes
+them. The same issue arises for integers beyond the safe integer range.
+
 A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
 code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,
 `Last` and the member reads read a component, an element-wise function maps
@@ -4845,7 +6011,8 @@ code need not cap its iterations: "Hosts that care about this can run in a
 worker to avoid blocking the main thread" (user ruling of 2026-11-16, which
 replaces the truncation of the user decision of 2026-07-31).
 
-A restriction `value\{conditions\}` (`If(conditions, value)`) whose
+A restriction `value\{conditions\}` (`If(conditions, value)`, or
+`Which(conditions, value)`, the form that the LaTeX `\{c: value\}` gives) whose
 condition is a scalar compiles: its value is `NaN` where the condition is
 false (`x\{y > 0\}` at `y = -1`). The value of a restriction of a flat list
 of numbers or of a list of points (`(x·L)\{x > 0\}` with `L: list<real>`)
@@ -4854,7 +6021,9 @@ where no operator can tell that list from an absent one: as the result of
 the program; as the list that `At`, `First` or `Last` reads
 (`At((x·L)\{x > 0\}, 1)` is `NaN`, the absent element; an `At` with a list
 or a `Range` as index gives a list of `NaN`, which must be read in one of
-these ways too); as an operand of
+these ways too); as the argument of `PointX`, `PointY` or `PointZ` when the
+coordinate result is read in one of these ways (a point gives `NaN`, a list
+of points gives a list of `NaN`); as an operand of
 `Max`, `Min`, or of a `Sum` or a `Product` with no index (`NaN` where the
 interpreter gives `Missing`); and as an operand of arithmetic whose own value
 is read in one of these ways (`2·(x·L)\{x > 0\}` as the result,
@@ -4870,8 +6039,23 @@ where each occurrence of the name in the program is in one of these places
 (`At(C, 1)` is `NaN` at `x = 7`); it declines when the program also reads the
 name in another way (`At(C, 1) + Length(C)`), and when the value of another
 name or the body of a user function that the program reaches has the name
-(`M` with the value `At(C, 1)`, `g(t) ≔ t + At(C, 1)`). A length that the
-restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A restriction whose condition is a list (an
+(`M` with the value `At(C, 1)`, `g(t) ≔ t + At(C, 1)`). The closed form of a
+derivative has the places of the derivative that it replaces, and the body of
+a function literal applied to arguments that it is not mapped over has the
+places of the `Apply`: with `f(u) = (u·L)\{u > 0\}`, `D(f(x), x)`, `f'(x)`
+and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. On JavaScript,
+`If(c, L + K)` and `Which(c, L + K)` with a scalar condition and two real
+input lists use an input length for the list of `NaN`. Only the selected
+sum checks that the lengths agree. The input length also suffices for
+`Which(c, Range(1, n) * L)` and `Which(c, L * Range(1, n))`. The range
+`Range(1, Length(L), 1)` has exactly the input length, even for an empty
+list. Omitting the step would count down from 1 to 0 in that case.
+A length that the restricted value makes itself
+(`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
+restriction of one point gives the point of `NaN`; written as an `If`, the
+interpreter gives that point too, and written as a `Which`
+(`\{x < 0: (x, 1)\}`), it gives `Missing`, so the point of `NaN` is then read
+only in the places above (`First` of it is `NaN`, `Length` of it declines). A restriction whose condition is a list (an
 element-wise selection, `x\{L > 0\}` with `L: list<real>`) selects position
 by position, as the interpreter (`docs/BROADCAST-MODEL.md`); a restricted
 list is read to the shorter of the condition and the list.
@@ -4899,6 +6083,21 @@ an operand that is a constant infinity or NaN") and an `Iterate`, also under
 `Take` or `TakeWhile` (`compilation/ir/README.md`, "Lists", lists the list
 operators that compile).
 
+On JavaScript a comprehension can bind the two coordinates of a
+numeric point of known length two (CE-3250). With a filter the compiler
+requires integer coordinates. In particular the guarded comprehension
+over real residuals in `algebraicOrder` still declines (CE-3252).
+A `Match` can bind a number or unpack a tuple before testing a pure
+boolean guard (CE-3260). A failed guard continues to the next case.
+A later guard runs only if the earlier cases fail. A case that covers
+every remaining value is still required. An unguarded name covers
+every remaining real scalar and binds the subject, including when the
+subject is a computation.
+
+JavaScript also compiles `xs |> map(x => x+1, _)` as the direct call
+with the topic in the second slot (CE-3256). The callback is a unary
+literal without another placeholder.
+
 A `Pipe` compiles as the call that the interpreter evaluates. With a stage
 that is a function, the static types select that call: the call of the
 function with the piped value, a `Map` or a `Filter`. The interpreter reads the
@@ -4908,6 +6107,21 @@ does not test the shape of a value at run time, so that compilation declines:
 numbers (the stage filters) or lists (`k > 2` is then a list, and the stage
 maps). The host declares the type of the elements (`list<real>`), or the
 program writes `Filter(L, f)`.
+
+A literal tuple of branches such as `xs |> (sum, max)` can compile on
+all three targets where the corresponding tuple of calls compiles.
+JavaScript, the `bigint` mode included, also accepts a literal dictionary
+such as `xs |> {count: length, total: sum}`. Each branch receives the same
+whole list. The compiler lowers the input once and preserves the order
+of the fields. This case requires a flat real or integer list with no
+observable effects and branches named by the library's `Sum`, `Min`,
+`Max`, `Mean`, `Length`, `First` or `Last`. A tuple with `First` or `Last`
+must also include `Length`. Otherwise the tuple of two `Missing` values
+from an empty list could appear to be an absent point. The usual target limits on
+shapes apply. In the `bigint` mode `First` and `Last` of an empty list
+are the pole `NaN`, and a `Mean` that is not an integer throws a
+`RangeError`. Shadowed names, computed branches and stored branch
+containers decline.
 
 A symbol declared `any` or `value` can hold a number or a list, and compiled
 code does not test the shape of a value at run time. The JavaScript
@@ -4995,19 +6209,57 @@ the filtered list still requires a run-time length and declines.
 
 Where one reader
 reads it, a view whose callback has no effect and cannot fail builds no array:
-`First`, `Last` and `At` of a `Map` of reals apply the callback to that element
-of the source, with the range check of `At` and NaN out of range
-(`first(map(x => x * 2, L))`); `Sum`, `Product`, `Min`, `Max`, `Mean`,
-`Reduce` and `All` of a `Map` apply it in their loop; `Length`, `Sum`,
-`Product`, `Mean`, `Max`, `Min`, `Reduce` and `All` of a `Filter` run one loop
-over the source; and `First` of a
-`Filter`, `Find` and `Any` stop at the first element kept. The values are the
-same. A view whose length is a count known only at run time
+`First`, `Last` and `At` of a `Range`, a `Map`, a `Drop` or a `Reverse` of
+numbers compute that one element, with the range check of `At` and NaN out of
+range (`first(map(x => x * 2, L))`, `(1..n)[k]`); `Sum`, `Product`, `Min`,
+`Max`, `Mean`, `Reduce` and `All` of a `Map` apply it in their loop; `Length`,
+`Sum`, `Product`, `Mean`, `Max`, `Min` and `Reduce` of a `Filter` run one loop
+over the source; `First` of a `Filter`, `Find` and `Any` stop at the first
+element kept, `Last` of a `Filter` at the last one, from the end, `All` at
+the first element that fails, and the element of another position of a `Filter`
+(`filter(L, p)[k]`, of a constant or an integer `k`) at the `k`-th element kept,
+from the end for a negative `k`. The values are the same. A predicate or a
+callback that can fail and has no effect (a call of a recursive function) is run
+the same way, in the same order up to the element that decides:
+`find(1..100, n => fib(n) > 1000)` runs the predicate at 17 elements, and
+`find(map(fib, 1..100), x => x > 1000)` calls `fib` at 17 elements, as the
+interpreter does. A read of
+one element (`First`, `Last`, `At`) of a `Map` whose callback can fail runs the
+callback at that element: `map(fib, 1..n)[k]` calls `fib` once. `TakeWhile` of
+numbers or booleans
+reads its list once and stops at the first element that fails its predicate, so
+a `Map` that it reads is not made, and `Length` or a reducer of it is, as of a
+`Filter`, one loop, which stops there:
+`sum(takeWhile(map(fib, 1..100), x => x < 1000))` calls `fib` at 17 elements
+and makes no list. A view whose length is a count known only at run time
 (`Map(f, Range(1, n))`, `Tabulate(f, n)`, `Repeat(x, n)`, a `Filter` of
 `Range(1, n)`) is read the same way, and where the code reads the count, it
 refuses a count of 2^32 or more where the list was, with the `RangeError` of
 the list: `Sum(Map(f, Range(1, n)))` and the gather `Sum(At(L, Range(a, b)))`
-are one loop. Outside the direct reads above, a view keeps its array where
+are one loop.
+On JavaScript, outside the bigint mode (CE-3498), a `Map` of a `Filter`, such as
+`[x * x for x in xs if x > 0]`, fills one list in one loop. A callback that
+holds a loop is applied where its value is read: `sum(map(row => sum(row), A))`
+builds no list, and `trace(dot(A, B))`, `diagonal(dot(A, B))` and
+`dot(A, B)[i][j]` compute only the elements of the product that they read.
+An element-wise operation on a row, or in the second operand of `Dot`, is
+computed at the element read: `[sum(row^2) for row in A]` builds only its
+result, and `dot(xs - 1, 2 * ys)` builds no list.
+A slice whose elements are read one by one is no copy:
+`drop(xs, 1) - take(xs, n - 1)` builds only its result.
+Two reductions of one list run one loop, `max(xs) - min(xs)` too.
+A comprehension of several generators can have a condition after the last
+one (`[i * j for i in 1..n, j in 1..n if i < j]`). On JavaScript outside
+the interval mode, the `bigint` mode included, the final generator can instead use a range that
+reads earlier indices. For example, `[i*j for i in 1..3, j in i+1..3]` gives
+`[2, 3, 6]` (`[2n, 3n, 6n]` in the `bigint` mode). It can also read the
+corresponding row in `i in 1..length(A), (v, _) in A[i]`. The outer range proves
+the row
+exists. A generator can bind a pair of integers to two distinct names.
+An unused second field in the last generator can be written `_`.
+A condition before the last generator, other dependent sources and
+effects in the comprehension still decline.
+Outside the direct reads above, a view keeps its array where
 its callback has an effect or can fail, at another reader
 (`Sum` of a `Reverse`), and for `At` of a `Map` of integers or booleans
 (`compilation/ir/README.md`, "Lists").
@@ -5028,9 +6280,10 @@ appropriate expression-instance boundary.
 ### List updates
 
 On `javascript` a block local whose value is a list of reals, integers or
-booleans of rank 1 can be written with `L = ReplaceAt(L, i, v)` and
-`L[i] += e` (`AddTo(At(L, i), e)`). The code writes the element of the
-array in place, with these rules:
+booleans of rank 1 can be written with `L[i] = v`, `L = ReplaceAt(L, i, v)`
+or `L[i] += e` (`AddTo(At(L, i), e)`). When the type of the parameter in
+`let L = c` is open, the call can supply the proof that `c` is a list.
+The code writes the element of the array in place, with these rules:
 
 - The local owns its array: the declaration copies its value, so an input
   (`let L = H`) or a constant (`let L = C`) is not changed.
@@ -5043,6 +6296,10 @@ array in place, with these rules:
   declines, since the function could run after a later write. A copy has an
   effect, so an operation that declines an operand with an effect
   (`reverse(L)`) declines on such a read.
+- In `sum([2 * L[j] for j in 1..i - 1])` the sum consumes the comprehension
+  before the next write. Each term can read one numeric element of the
+  local as its only effect. The same comprehension stored for later still
+  declines because the interpreter can read the elements after a write.
 - The element type is the declared type of the local (`let L: list<real> =
   …`) or the type of its value. A real written to a list of integers of no
   declared type (`let L = [0 for k in 1..n]`, then `L[k] = 0.5`) puts the
@@ -5051,13 +6308,32 @@ array in place, with these rules:
   another lane declines: a real for a declared `list<integer>` (the
   interpreter gives an `incompatible-type` error), a complex number or a
   boolean for a list of integers.
-- A list of tuples (of points) written in place declines (one written
-  whole compiles, below).
+- A list of numeric tuples uses the copying update below for an indexed
+  replacement. In-place arithmetic updates of a tuple still decline.
 - A negative index counts from the end, as in the interpreter. An index out
   of range, 0 or not an integer throws `out-of-range` at run time, where the
   interpreter gives an error; a constant index out of a stated length
   declines.
 - `L[i] += e` evaluates `i` once, before `e`.
+
+On JavaScript outside the interval mode, a materialized flat
+numeric list local also accepts a list of positions, a span, a boolean
+mask or a pure predicate as its selector. Use `listFrom` if the compiler
+cannot establish that the initializer is materialized. A scalar fills the
+selection. A flat replacement must have exactly as many elements as the
+selection, including zero. A mask stops at the shorter length. The code
+checks bounds and uniqueness after resolving negative positions, evaluates
+the replacement once and checks its length before the first store.
+Invalid constant positions in a fixed list can decline at compile time.
+A failed run-time check throws. A gather on the same local reads a snapshot,
+so `ys[[1,2]] = ys[[2,1]]` swaps the original values. The `bigint` mode
+checks the lengths too.
+
+A parallel loop can add or subtract at positional selections of an outer
+numeric list. Positions must be distinct within an update. Across passes
+they may overlap. The usual worker eligibility rules apply. A predicate
+would read the accumulator and declines. Set selectors, matrix writes
+and standalone multi-position `ReplaceAt` calls still use the interpreter.
 
 `ReplaceAt(L, i, v)` used as a value, not as the right side of a write of
 `L` (`let M = replaceAt(H, 1, 5)`), is a copy of the list with the element
@@ -5077,17 +6353,80 @@ points of reals or integers, whose length can change at each write
 `L = f(L)`). A list of a run-time length is one shape whatever its length
 ("Shapes are settled at compile time"), so the length can differ between
 the passes of a loop and between the arms of an `if`. Each write gives a new
-value and no array is changed, so any read of `L` is allowed. The type is
+value and no read can see an array change, so any read of `L` is allowed. The type is
 the declared one or that of the value (a declared empty list `[]` is the
 empty list of that type, and `let L = []` of no stated type an empty list of
-integers, CE-1918); a written value of another rank, another length
+integers by default, CE-1918); a written value of another rank, another length
 of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
 
-Every other write to a list local declines: a local with both a whole write
-and a write in place (`L = [...L, 2]` and `L[1] = 5`), a tuple (a point)
-written whole, a write in a
+On JavaScript outside bigint and interval modes, appending a numeric
+tuple literal to an untyped empty list can establish the width of its
+points. For example, `let ps = []` followed by `ps = [...ps, (k, k/2)]`
+in a loop produces pairs even when the loop runs only once. Every write
+must fit that width. A later triple or a flat list of numbers declines.
+
+In the same modes, an `If` or `Match` can return a tuple of numbers and
+points with integral fields in one arm and real fields in another.
+For example, `((1, 2), 0.5) if n == 1 else ((n/2, 3), 4)` has a point
+and a number in both arms. The positions of the points and their widths
+must agree.
+
+A counted loop that appends strings can instead give `let lines = []`
+its element type. In the text application, `lines = [...lines, current]`
+appends a string. The loop carries the list and its length. The final
+conditional can return either `[...lines, current]` or `lines`. Every
+write must join the local or lists of strings. A character in place of
+a string can change sort order and still declines. Returning a raw
+input list through a branch still declines.
+
+In default JavaScript, a local initialized with `[]` can use a declaration
+such as `let out: list<lzToken> = []` to set the element type before a
+loop. For a non-generic sum, different branches can append different
+constructors of that sum. The compiler also accepts named tuples with
+string and integer fields, at least one of them a string. Each whole
+write must prove the same declared type. A different nominal type with
+the same fields declines, as does a literal list containing a variant
+read at a possibly out-of-range index.
+
+A counted loop can give an unannotated `[]` a record layout on
+JavaScript. In `amortize`, each installment is a dictionary literal
+with numeric fields. The field names, order and integer or real lanes
+must agree on every write. A conditional append can leave the list
+empty. In `cyclotomic`, each pair holds an integer divisor and a list
+of real coefficients. The coefficient lists can differ in length.
+Each write must append a tuple literal. Replacing the pair with a
+two-element list declines.
+
+On JavaScript outside bigint and interval modes, `ReplaceAt` also copies
+a list of numeric tuples. The replacement must be a tuple of the same
+width. Its coordinates and the original coordinates must fit a common
+numeric lane. A local of this shape can mix a write such as
+`out[-1] = (i, j, v)` with `out = [...out, (i, j, v)]`. The indexed write
+evaluates the index once before the replacement and builds a new list,
+so a previous read still gives the old value. A write back to a declared
+integer tuple list must still fit the integer lane.
+
+A loop that appends to such a list (`for k in 1..n { out = [...out, k * k] }`)
+adds the elements to one array, so its time grows with the length. This
+includes an append under a condition, in a nested loop or in a `while`, and
+several appends in one pass. The loop copies the list at each append, and its
+time grows with the square of the length, when the old list can still be seen
+after the append, or when a pass can end with another list: `let o = out` read
+after the append, `best = out` in the loop, `out = []` in the loop, two lists
+exchanged, or `out` given to a function that returns a list. The value is the
+same in both cases.
+
+JavaScript also accepts whole assignments to a local initialized
+with a numeric tuple and no type annotation. In `let best = (0, 0)`,
+a loop can update `best` with a new pair. Every write must supply the
+same number of coordinates. A real coordinate can widen the local.
+A list in place of the pair, a tuple of a different length and whole
+writes to an explicitly declared tuple still decline.
+
+Every other write to a list local declines: a flat list with both a whole write
+and a write in place (`L = [...L, 2]` and `L[1] = 5`), a write in a
 `Sum` or a `Product` body to a list local declared outside it, and
 `xs = Append(xs, v)` (the operator `Append` is not compiled). GLSL and the
 interval mode decline a list local that its block writes.
@@ -5098,12 +6437,26 @@ On JavaScript a dictionary literal is a record (`compilation/ir/README.md`,
 "Records"): its values are the fields and its keys the field names.
 `d.a` and `d["a"]` read the field `a`. `Length(d)` gives the number of
 keys and `Keys(d)` their list in dictionary order. Both evaluate the
-dictionary once. A missing key, an index that is not a constant key
-(`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
+dictionary once. A run-time string key can select a field of a nonempty
+dictionary literal whose values are all strings or all machine integers
+and reals. Only own keys count. An absent key gives `undefined` for strings
+or `NaN` for numbers, including for an absent constant string key.
+Default JavaScript also compiles two computed string keys in `d[r][c]`
+when each row is a nonempty numeric dictionary. Rows can have different
+keys. A miss at either level gives `NaN`.
+A computed key can select a tagged value from a dictionary of constructors
+of one non-generic sum type. A miss gives `undefined`. In a constructor
+case guarded by `not isMissing(s[n])`, the body can use the entry as a
+present value if the dictionary and the bound key are unchanged. An empty
+dictionary with a known sum value type always misses.
+
+A pipe into a dictionary of strings or numbers looks up one string or maps the lookup
+over a list of strings. A dictionary of functions follows the branch
+rules instead. A numeric index (`d[1]`), arithmetic and `Map` decline. A `for k in keys(d)` is a pass
 per key, in the order of the keys, with `k` that key, so `d[k]` reads its
 field (Tycho's `figureStyled`, CE-1920). `{->}` has no pass. With a
 `break` or a `continue` in the body, or in a `parallel for`, the loop
-uses the ordinary list of strings and a run-time key cannot select a field.
+uses the ordinary list of strings and the run-time key rule above.
 A number read from a dictionary in this way, given to a
 parameter of type `any`, keeps its lane, as a boolean does, so `v is real`,
 `v is string` and `v is boolean` are decided; `v is integer` of a real declines. A string in a list literal
@@ -5116,9 +6469,9 @@ as a lazy collection (`{p -> Range(1, 3)}`, `{p -> [t, 1] + 1}`) declines, as
 it does in a tuple given to a function of the host. A parameter of no stated
 type, of type `any` or of a `dictionary` type holds a dictionary literal, also
 the default of an optional parameter
-(`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL, the interval mode
-and the `bigint` mode decline a dictionary literal ("records compile on
-javascript only").
+(`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL and the
+interval mode decline a dictionary literal ("records compile on javascript
+only"); the `bigint` mode compiles it ("The `bigint` mode").
 
 `DictionaryFrom` of a list of pairs whose keys are strings known when the
 code is emitted is the dictionary of these keys (CE-1925): array index keys come
@@ -5370,20 +6723,378 @@ lattice.
 
 ## Sums and objects
 
+**Declared sums on JavaScript (CE-3236).** A sum declared with `type` and
+`|` has a closed set of constructors. Each declaration has one layout,
+including for a call that only constructs one variant. The same layout
+applies to host inputs, locals, function arguments, list elements, record
+fields and results of `run()` and `load()`.
+
+- When all payloads have distinct, known JavaScript representations, a
+  fieldless variant is `null`, a unary positional constructor is its operand
+  and a tuple payload is an array in declaration order. A single named
+  field is a tuple. A list also occupies the array representation.
+- Otherwise every constructor yields an object with the constructor name
+  in `_tag` and one own property per field. For `type shape = circle(r: real)
+  | square(s: real)`, `circle(2)` gives `{ _tag: "circle", r: 2 }`. A fieldless
+  variant has only `_tag`. Positional fields and a field named `_tag` get
+  `_0`, `_1`, … by position, prepending underscores until the name is free.
+  Reserve every ordinary named field before assigning positional names.
+  A variant used as the payload of another sum requires a tag on the outer
+  sum because its raw definition alone cannot prove its representation.
+
+The host supplies immutable, finite values of the declared type. Shared
+children are allowed. No entry check walks a tree. A change to a declaration
+can change the representation, so rebuild saved inputs and compiled code
+together. A declared sum at the boundary disables numeric batches and
+implicit compilation. GLSL, interval JavaScript and bigint mode decline it.
+
+A named field can be read outside a pattern if the compiler proves
+that every possible constructor declares the field, uses the same
+JavaScript key and gives a compatible result type. The proof uses the
+constructor set at the read. For example, `link(a: integer, b: integer)`
+and `ground(a: integer)` share `a`. A read of `b` needs a narrower set.
+A tagged field can have different positions when the keys agree. An
+erased tuple uses its zero-based index. Generated positional keys and
+the constructor tag do not give a value additional Epsil fields.
+Scalar integer and real fields can join as real. Flat lists must agree
+on the representation of their elements. The receiver must be present
+and is evaluated once. No run-time tag test is added.
+
+JavaScript can also match constructors inside a written tuple of
+present sum values or nominal tuples. For example, given
+`type slot = vacant | full(value: integer)`, the cases `(vacant(), _)`,
+`(_, vacant())` and `(full(u), full(v))` cover every pair. The first
+failure rules out `vacant` on the left and the second rules it out on
+the right. A guard or a second constructor test prevents that inference.
+A list with the same fields does not establish a tuple. A nominal tuple
+pattern binds names by field position and can ignore fields with `_`.
+
+A constructor pattern tests the tag or the erased representation. A nested
+pattern tests children only after matching their parent. A pure boolean
+guard runs with the captured fields in scope. If any test fails, matching
+continues at the next case. A wildcard, binding or exhaustive unconditional
+coverage must close the match. Repeated captures and unsupported tests
+decline. A field needs a settled type to be constructed or extracted.
+Supported fields include real, integer, boolean, string, declared sums and
+flat lists of these. A scalar string captured by a constructor pattern
+supports `Length`, `At`, `StartsWith` and `EndsWith` even when the symbol's
+provisional type still allows a collection.
+
+A recursive printer can use `stringJoin(map(show, args), ", ")` when
+lowering the map proves a flat list of strings. A tagged constructor
+can hold a list of strings built by the program. A list of strings
+projected from a tagged value follows the input rules. A join conditions
+each element, while returning the raw list directly declines.
+
+JavaScript can compare a value of a non-generic tagged sum with a
+constructor whose only argument is an empty list, as in `e == block([])`.
+It checks the tag before reading the length. A different constructor
+with an empty list compares unequal. This does not establish equality
+of two arbitrary values of the sum.
+
+A real value can initialize a `number` field, but projecting an arbitrary
+`number` field as a real declines because the host could supply a complex
+number. A pattern in a program with
+no entry parameters and no host calls can read a scalar `number` field
+as real. Each constructor in that program already checks that its
+operand fits the real lane. Generic applications require
+supported concrete scalar arguments. A result combining a declared sum
+with complex values that require normalization declines.
+
 The private tuple identity used within a compiled program does not extend
-to host inputs. An input whose type is a union of shapes declines (`real | string`: `outside-profile`; R4). A
+to host inputs. An input whose type is an ordinary union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
-each call settles its type (R4). Mutable
-boxed objects do not cross into compiled code: a field read and a field
-store of an object decline. A mutable array does on JavaScript, and an
-array input is read on GLSL ("Arrays" below).
+each call settles its type (R4).
+
+## Local mutable objects
+
+Default JavaScript can construct a named, non-generic object within
+a run and pass it to compiled helpers. For example, a priority queue
+can keep its size in an `integer` field and its keys and vertices in
+`array<number>` and `array<integer>` fields. Each constructor call
+creates a fresh engine object. A local alias and a helper argument
+refer to the same object. A field assignment evaluates the receiver
+once before evaluating the new value.
+
+A constructor can initialize a child field with a present object of
+the same scoped type. It stores the reference, so two fields can share
+one child. Replacing one field leaves the other pointing to the original.
+For example, Monkey can construct its compiler with `syms: newSymTab([])`
+and compile a parsed tree into instructions in the same call.
+
+A closed call can also supply an existing engine object directly as
+an operand. The compiled call keeps the reference and its scoped type
+for its lifetime. Each read sees the current field, including an array
+that the interpreter replaced between runs. Two arguments can refer to
+the same object. Passing an object through a free name or as a parameter
+of the entry function still declines.
+
+Both forms support `integer`, `real`, `number`, `array<integer>`
+or `array<number>`. An integer field requires proof of an integer at
+construction and on each write. The two other scalar fields use the real
+lane, including when initialized with an integer. A read of either
+requires a numeric literal with zero imaginary part and throws a
+`TypeError` for a symbolic or complex value. Initializing or updating
+a `real` field with a non-finite value throws before changing the object.
+A `number` field admits infinities and `NaN`.
+
+On a live object, a field declared as a named, non-generic object
+provides the same reference to a local or helper. Each read follows
+the current reference. The runtime checks the child's scoped type before
+exposing its fields, since a constructor can admit an incompatible
+reference through a list (CE-3606). A mismatch throws a `TypeError`.
+An assignment statement may replace the child with a present object
+of the same declared type. A saved alias still points to the old child.
+A possibly absent reference, such as an unchecked list lookup, cannot
+replace the child. An explicit presence assertion such as
+`c.syms = c.syms.outer[1]?!` throws before the write on a miss.
+Returning the child from the entry still declines.
+
+On a live object, JavaScript can read the length of a `list<integer>` or
+a list of named, non-generic objects with no stated length. A scalar integer
+index into the latter returns the original object for field access and
+helper calls. The list is read before the index, once per access. Negative
+indexes count from the end. `IsMissing` recognizes an out-of-range index
+and a stored absence marker. Before exposing a mutable reference the runtime
+checks the selected object's scoped type because a constructor can admit
+an incompatible element (CE-3606). A mismatch throws a `TypeError` before
+a write can reach the wrong object. Returning the object or list from the
+entry still declines.
+
+A statement can append one present object to a list field, as in
+`c.scopes = [...c.scopes, newScope()]`. Both lists and the object must
+have the same scoped element type. The append captures the source list
+before evaluating the element and stores a new list. The old list keeps
+its length and both lists share the original objects. A statement can
+also store `take(c.scopes, n)` in a matching object list field. The
+integer count selects a prefix or, for negative counts, a suffix.
+Other replacements of object lists still decline.
+
+A JavaScript helper parameter declared as an unsized list of a named,
+non-generic object accepts an empty list, a singleton of a present
+object, a matching list field or another such parameter. The helper can
+read the length, index the list and pass it to a constructor. For
+example, `newSymTab([c.syms])` stores a reference to the current table
+in the new table's `outer` field. A literal with several objects and a
+list returned to the host, even inside a tuple, still decline.
+
+An object constructor accepts these same object lists. It also accepts
+`[]` for unsized lists of integers, strings, supported named tuples or declared
+sums and `{}` for dictionaries of integers or supported named tuples.
+
+For an unsized list of named tuples, JavaScript accepts length and a
+single append in statement position, as in `t.free = [...t.free, original]`.
+The source and destination must declare the same non-generic tuple with
+named string and integer fields, including at least one string. The new
+value must prove that tuple type and be present. A possibly missing lookup
+needs a discharge such as `?!`. The append reads the prefix before the
+element and preserves earlier references to the list. Indexing the tuple
+list and returning it to the host still decline.
+
+A local of inferred type that is never reassigned can save a named
+tuple list field. A `for` loop can read the saved list or the field
+directly. The loop captures the list once and reads one tuple per pass
+in list order. In Monkey, `let free = c.syms.free` keeps the captured
+symbols while `leaveScope(c)` restores the parent. The following loop
+`for f in free { loadSymbol(c, f) }` writes to the parent scope. A local
+initialized from an integer list field such as `let ins = c.scopes[-1].ins`
+gets a numeric snapshot that a compiled helper can return.
+
+For an unsized list of a named, non-generic declared sum, JavaScript
+can read the length and append one value in a statement such as
+`c.consts = [...c.consts, o]`. Both lists and the value must use the
+same scoped sum. The append captures the source list before evaluating
+the new element, restores its constructor in the declaring scope and
+uses the interpreter's snapshot budget for the join.
+
+An append requires a program without entry parameters or host calls.
+A helper parameter can name the whole sum, so the compiler checks every
+constructor of that sum built in the program. Unused alternatives impose
+no payload requirements. A constructor can be fieldless or carry
+integers, reals, booleans, strings or flat integer lists. A nested sum
+payload such as `branch(leaf(1), leaf(2))` declines. Indexing the list
+of sums and returning it directly still decline.
+
+A named tuple constructor can copy a field of an object into an unsized
+list field of the same type for integers, strings and non-generic declared
+sums. Each argument captures its list before the next argument runs.
+For sums the program must also have no external object references, entry
+parameters or host calls. This makes every element traceable to an append
+with a known constructor layout. Monkey uses
+`bytecode(c.scopes[1].ins, c.consts, c.errors)` to return all three lists
+from a fresh compiler.
+
+For an unsized `list<integer>` field, JavaScript accepts a replacement in
+statement position from another such field or from an expression that
+compiles to a flat integer list, including `[]`. In
+`s.ins = [...s.ins, ...make(op, operands)]` it captures the previous list
+before calling `make`. The two-part join keeps the existing elements boxed.
+A non-integer or non-finite machine value in the new elements throws
+before the store. Earlier snapshots keep their contents.
+
+An integer list field supports a scalar integer index, a flat list of
+integer positions, bracket spans, `Take`, `Drop`, `Rest`, `Most` and
+`Reverse`. The read captures the field before evaluating the index or
+bounds. Negative scalar indexes count from the end. Zero, out-of-range
+positions and absent cells give `NaN` for the missing-value operations.
+Slices read the selected cells through the engine list, including when
+a previous interpreter call left a view in the field. A bracket span
+consumed directly by `Sum` uses one loop. Returning the field itself to
+the host still declines.
+
+A direct object argument can also hold real vectors and matrices with
+fixed positive dimensions, such as `list<real^2>` and `matrix<real^(2x2)>`.
+Each read takes a numeric snapshot of the current list. Exact constants
+are approximated and an element without a real numeric value throws a
+`TypeError`. A whole-field replacement needs a proven list of the declared
+shape with integer or real elements. The store boxes a new list and rejects
+non-finite elements before updating the object. Earlier snapshots keep
+their values. A field declared `list<real>` or `list<list<real>>` still
+declines on access because its initial contents cannot prove its future
+dimensions. These list fields still decline in a compiled constructor.
+
+A direct object argument can have additional fields. The compiler
+declines if the call accesses an unsupported field. A constructor
+still needs proof for every field. A named function can receive a
+boxed character at an unannotated parameter used only in string
+interpolation, binary equality or inequality against text, or keys of
+supported dictionary fields. Passing the character
+on to a host function still declines to preserve its type.
+A string or character key can read a direct argument's
+`dictionary<integer>` field. The dictionary is read
+before the key, once per access. A missing key yields `NaN` for
+`IsMissing` and `Coalesce`. A present value must be a boxed integer
+or the read throws a `TypeError`. JavaScript reads integers as doubles,
+so values outside the safe integer range may be rounded. Interpolating an
+integer into a key uses the same text as `String` of the double,
+including any rounding or exponential notation. The lookup can use a
+string that a call proves for an unannotated parameter in an interpolation.
+An assignment statement can replace an integer dictionary field with
+`ReplaceAt` or `DeleteAt` of an integer dictionary field. It evaluates the
+receiver and source first, then the string key and any integer value.
+The engine builds the copy before the store. Aliases of the object see
+the new field and aliases of the original dictionary keep its entries.
+Deleting an absent key leaves the dictionary unchanged. An invalid
+replacement such as an empty key throws before the store. Returning a
+dictionary or assigning a dictionary directly still declines.
+
+A dictionary field can also hold a named, non-generic tuple with
+named fields of type `string` or `integer` and at least one string.
+For Monkey's `store: dictionary<sym>`, a lookup such as `t.store[name]`
+returns the symbol or JavaScript `undefined` for a missing entry.
+`IsMissing`, `Coalesce` and `AssertPresent` recognize that marker.
+The read checks the constructor's scoped identity and each field.
+`ReplaceAt` and `DeleteAt` follow the same copy and evaluation order
+as integer dictionaries. Both dictionaries must have the same value
+type. The compiler uses the declaration even for an empty table.
+`dictionary<any>` and all-numeric tuple entries still decline.
+
+A statement can append one string to a `list<string>` field of a direct
+argument with `t.errors = [...t.errors, msg]`. It reads the list before
+evaluating the message. The interpreter's snapshot budget applies to
+the join. `Length` counts the strings in the current field. A named tuple
+can capture the field as described above. Returning the field directly
+still declines.
+
+Both a string append and a dictionary update accept a string field bound
+by a constructor pattern or a scalar interpolation such as
+`"unknown operator {op}"`. A character alone cannot supply the string
+for either store.
+
+A direct argument's `list<character>` field supports `Length`, an integer
+index and `StringJoin` of a range of integer indexes. The field must hold
+a concrete `List` and each cell read must be a character. Other values
+throw a `TypeError`. A single missing cell gives `undefined`. A join
+that needs a missing cell throws before any subsequent store.
+A character read can reach the result, a missing test or text equality
+or inequality through a conditional or helper return. Passing it to
+a host function, returning the list and writing the field decline.
+
+Array cells can change through the shared array reference.
+An assignment statement can replace an `array<number>` field with
+a fresh `ArrayFrom` of a numeric list. An alias of the original array
+still refers to that array. Assigning another object's array directly,
+using a computed property, passing a host object or returning the
+object from the entry function declines.
+
+A ring buffer can copy its cells before replacing the field. A local
+comprehension with one unguarded range can read a boxed numeric cell
+at each position if the next statement consumes that local as the
+source of the replacement or as the first operand of a `ListJoin`
+that supplies it. The other operands must be safe to evaluate without
+changing the source. A straight-line index helper can read fields and
+array lengths. A write in the helper, an intervening statement or a
+later use of the local prevents this optimization.
+Objects in containers, callbacks and parallel loops also decline.
+Other targets still decline object construction and mutation.
+
+A helper can return a numeric point such as a heap entry. When binding
+`let (key, vertex) = heapPop(h)`, JavaScript can recover an integer
+vertex if that component was an integer before the point widened to
+real. An annotation alone cannot prove this. A tuple of two lists
+such as `(dist, prev)` can also be unpacked when its origin and arity
+are known. Each list keeps its own length.
 
 ## Arrays
 
 A mutable array (`array<T>`, `docs/plans/2026-11-25-mutable-arrays-spec.md`)
 whose cells are machine cells compiles on `javascript`, in the default mode.
 Machine cells are a bounded integer type (`integer<0..255>`), `real`, a
-tuple of four bytes, and `color`; an array of any other cell type declines.
+tuple of four bytes, and `color`.
+
+JavaScript also compiles `ArrayFrom(xs, "integer")` when `xs` is an
+integer list or a repeated integer. The engine keeps one expression per
+cell. Counts can exceed 32 bits and arithmetic has JavaScript number
+precision. A compiled function can also capture an `array<integer>`
+by name from the engine. It reads the current binding on each call.
+The read checks only the cell it accesses. Reading a symbolic integer
+throws a `TypeError`, whether the cell was symbolic before compilation
+or changed later. An `array<integer>` parameter still declines. A rejected store throws. The engine
+reports each effective change as it does in the interpreter.
+
+For a local `arrayFrom(xs, "number")`, default JavaScript accepts a
+list or repeat of real scalars, including integers and infinities.
+The graph algorithms use `arrayFrom(repeat(oo, n), "number")` for
+distances to vertices not yet reached. The array keeps expression
+cells. Arithmetic and copies have JavaScript number precision. Each
+read requires a numeric literal with zero imaginary part
+and throws a `TypeError` on a symbolic or complex cell. Stores use the
+engine's checks and version tracking. A complex value or a list as a
+single cell declines, as do captures and parameters of type `array<number>`.
+
+A local comprehension over a single finite range can allocate a fresh
+`array<number>` per row. The outer list stays fixed. A local row alias
+refers to the same cells as the table, so a write through either name
+is visible through the other. Reading or returning a row as an independent
+value declines. To return the contents, map `ListFrom` over the table.
+
+A block-local function with no parameters can supply the test of the
+immediately following while loop. It must have that single use and
+capture a local array. It can read numeric locals and change array cells,
+but it cannot rebind a capture. The test runs again after each iteration,
+including the final test that exits the loop. The breadth-first search in
+`maxFlow` uses this form.
+
+In default JavaScript mode, `arrayFrom(repeat(false, n), "boolean")`
+builds a local table of expression cells. The count runs before the
+repeated value, as in a plain `Repeat`. The fill must be a pure scalar
+boolean. An empty table skips it. Reading an absent cell gives
+`undefined` for `Missing`, reading a symbolic boolean throws, and the
+engine checks each store. A named capture or parameter of type
+`array<boolean>` still declines.
+
+A single-clause comprehension can filter on one read of that fresh
+table, as in `[k for k in 2..n if not isComposite[k]]`. The compiler
+checks the enclosing loop and all callers for effects that could change
+the table before the interpreter consumes the list. A later store, even
+through an alias, or a later allocation that could run a host hook
+prevents this optimization. The body still has to be free of effects.
+
+The precision caveat applies even to a copy between cells. With
+`a = arrayFrom([9007199254740993, 0], "integer")`, compiled
+`a[2] = a[1]` leaves the source exact and writes `9007199254740992`
+to the destination. The interpreter copies the exact value. Use the
+interpreter to preserve integers outside the safe range.
 
 ```js
 executeEpsil(ce, `let screen = arrayFrom(repeat(0, 64000), "integer<0..255>")
@@ -5397,7 +7108,7 @@ result.run(1);             // writes the cells of the engine's array
 ```
 
 **One storage.** The cells exist once: the interpreter, the code and the
-host read and write the same typed array. `run()` copies no cell. The code
+host share the same array. For machine cells this is a typed array. `run()` copies no cell. The code
 reads the storage and the count from the array at each use, so an exchange
 of two storages (`Swap`, the host's `swapCells()`) between two uses is seen.
 
@@ -5467,8 +7178,13 @@ another thread or a timer, is unspecified.
 - A parameter declared `array<T>` of a user function called by its name, a
   field of a record, a block local, and the two arms of an `If` of one cell
   type. An array is one shape whatever its length.
-- `ArrayFrom(xs, type)` calls the engine to make the array. The allocation
-  and creation hooks see earlier writes. The compiled function reloads its
+- `ArrayFrom(xs, type)` calls the engine to make the array. For
+  `ArrayFrom(Repeat(0, n), "real")` with a positive integer count within
+  the default allocation limit, JavaScript can allocate fresh zeroed storage
+  directly when every use is a cell read, cell store or length. This requires
+  that no allocation or creation hook, deadline frame or allocation budget
+  is active when the array is made. The allocation and creation hooks see
+  earlier writes. The compiled function reloads its
   array bindings afterward. An expression entry that allocates an array
   and also reads a mutable array binding declines. A root function literal
   can carry the binding across the allocation. The restrictions for host
@@ -5482,7 +7198,13 @@ range, a list of indexes or a list of booleans (cells of one number), and an
 array, or a record or a list literal that holds one, as an argument of a
 function of the host, which receives the engine's value. A tuple cell is read
 as a record of its type (`px[i].g` is one read of a byte) and written from a
-tuple that the code builds, with no allocation.
+tuple that the code builds, with no allocation. A destructuring assignment
+whose targets are cells or fields, `(a[i], a[j]) := (a[j], a[i])`, compiles
+on JavaScript as the interpreter runs it: the array (or the list, or the
+object) and the index of each target from left to right, then the values,
+then the stores from left to right. Each target is a local, an element of a
+list local written in place, a cell of an array or a numeric field of an
+object; another target, a selection or a nested pattern declines.
 
 **A `color` cell** (`array<color>`) is four bytes R, G, B, A of sRGB, the
 storage of a tuple cell of four bytes
@@ -5528,15 +7250,24 @@ executeEpsil(ce, 'let dim = (i: integer) => do { let c = px[i]; px[i] = rgb(0.5 
 compile(ce.box('dim').evaluate()).run(1);   // the bytes are 128, 64, 0, 255
 ```
 
-**The values.**
+**The values for machine cells.**
 
 - A read gives the interpreter's value for every index: from 1, from the
   end when negative, `NaN` for an index that is 0, not an integer or out of
   range. The code makes no range test: a read outside the cells of a typed
   array is `undefined`, which it converts to a number.
-- A store maps a negative index from the end and makes no other test (see
+- A store maps a negative index from the end and makes no range test (see
   "Caveats of compiled code"). An index on the real lane is tested for an
   integer, since `n + i` can round to one.
+- A store in integer cells, or in a byte of a tuple cell, throws
+  `incompatible-type` for a value that is `NaN` or `±∞`, where a typed array
+  would store `0`: the `NaN` of a remainder whose dividend the double lost
+  (`floor(x / 65536)` after `x = (1103515245 * x + 12345) % 2147483648`), or
+  of a read out of range (`a[i] = b[i]`). The test is left out where the
+  code proves the value finite: a constant, the index of a loop, a length, a
+  parameter of the root function literal of an integer type, an input of a
+  declared real type, and sums, products, extrema, roundings, quotients and
+  remainders by a constant of such values whose range is finite.
 - A value of another lane declines with `lane-mismatch`: a real for integer
   cells, a boolean or a complex number. A parameter with no type is a real,
   so a helper that stores its parameter in integer cells declares it
@@ -5555,7 +7286,7 @@ last statement of an arm of an `if` that is
 (`do { if t > 1 { for … } }`, `do { if t > 1 { screen[1] = t } }`): `run()`
 gives `NaN` there too, also when no arm is taken.
 
-**These decline:** an array of expression cells, and a value typed bare
+**These decline:** other arrays of expression cells, and a value typed bare
 `array`; an array as the result of the code, alone or in a record or a
 list; a host call whose result is an array; a read or a store in the body
 of a function literal that is an operand or a value

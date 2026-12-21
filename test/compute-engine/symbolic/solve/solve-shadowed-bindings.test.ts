@@ -215,13 +215,13 @@ describe('CE-1784: solve in a scope with a user function of a library name', () 
       ce.declare('Pi', { value: 3 });
       expect(jsonOf(ce.expr(['Equal', 'x', 'Pi']).solve('x'))).toEqual([3]);
       expect(
-        ce.box(['Solve', ['Equal', 'x', 'Pi'], 'x']).evaluate().json
+        ce.box(['Solve', ['Equal', 'x', ['Evaluate', 'Pi']], 'x']).evaluate().json
       ).toEqual(['List', 3]);
       // The root 3 is not in [0, 2]
       expect(
         ce
           .function('Solve', [
-            ce.expr(['Equal', 'x', 'Pi']),
+            ce.expr(['Equal', 'x', ['Evaluate', 'Pi']]),
             ce.expr(['Element', 'x', ['Interval', 0, 2]]),
           ])
           .evaluate().json

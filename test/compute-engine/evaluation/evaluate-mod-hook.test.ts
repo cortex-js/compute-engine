@@ -268,23 +268,38 @@ describe('evaluateMod: calls the hook does not take', () => {
 });
 
 describe('evaluateMod: a zero exponent', () => {
-  test('0^0 of assigned variables stays NaN through the Power hook', () => {
+  test('0^0 of assigned variables is 1 through the Power hook (CE-3146)', () => {
     const ce5 = new ComputeEngine();
     ce5.assign('a', 0);
     ce5.assign('k', 0);
-    expect(ce5.box(['Power', 'a', 'k']).evaluate().toString()).toBe('NaN');
+    ce5.assign('b', 10);
+    expect(ce5.box(['Power', 'a', 'k']).evaluate().toString()).toBe('1');
     expect(
       ce5
         .box(['Mod', ['Power', 'a', 'k'], 5])
         .evaluate()
         .toString()
-    ).toBe('NaN');
+    ).toBe('1');
     expect(
       ce5
         .box(['Mod', ['Add', ['Power', 'a', 'k'], 1], 5])
         .evaluate()
         .toString()
-    ).toBe('NaN');
+    ).toBe('2');
+    // A base that is a multiple of the modulus: its residue is 0, and the
+    // power is still 1
+    expect(
+      ce5
+        .box(['Mod', ['Power', 'b', 'k'], 5])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    expect(
+      ce5
+        .box(['Mod', ['Power', 'b', 'k'], 1])
+        .evaluate()
+        .toString()
+    ).toBe('0');
   });
 });
 

@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
 
 //
 // Compiling protocol dispatch to JavaScript —
@@ -8,22 +8,17 @@ import { compile } from '../../../../src/compute-engine/compilation/compile-expr
 // `docs/TYPE_SYSTEM_ROADMAP.md` Appendix A, "Static resolution and compiled
 // code".
 //
-// Two tiers: a STATICALLY RESOLVED call compiles to a direct call of the
-// winning implementation (no guards in the emitted code); a DYNAMIC call
-// reifies the receiver's runtime representation into a guard chain,
-// most-specific-first, throwing `protocol-implementation-missing` on
-// fall-through (the multi-clause `no-matching-clause` convention — the
-// interpreter's error VALUE has no compiled analog). Anything unprovable
-// declines (fail closed, D6). GPU/interval targets keep failing
-// closed.
-//
+// Only a statically resolved call compiles. No run-time dispatch is emitted.
 // Protocols are engine-global, so every block uses a fresh engine.
 //
 
-/** Run an Epsil program on a fresh engine. */
-function engineFor(source: string): ComputeEngine {
+/** Run an Epsil program on a fresh engine. A diagnostic whose message
+ * matches `expected` is allowed: a static diagnostic does not stop the run. */
+function engineFor(source: string, expected?: RegExp): ComputeEngine {
   const ce = new ComputeEngine();
-  const diags = executeEpsil(ce, source).diagnostics;
+  const diags = executeEpsil(ce, source).diagnostics.filter(
+    (d) => !expected?.test(JSON.stringify(d.message))
+  );
   if (diags.length > 0)
     throw new Error(`fixture failed: ${JSON.stringify(diags[0].message)}`);
   return ce;
@@ -33,7 +28,157 @@ const DESCRIBABLE = `protocol Describable {
   function describe(self: Self) -> string
 }`;
 
-describe('tier A: static resolution', () => {
+describe('C043: static dispatch on JavaScript primitives', () => {
+  const ordered = `
+    protocol Ordered { function compare(self: Self, other: Self) -> integer }
+    type number is Ordered {
+      function compare(self, other: number) -> integer { sign(self - other) }
+    }
+    type string is Ordered {
+      function compare(self, other: string) -> integer { stringCompare(self, other) }
+    }
+    type list<T> is Ordered where T is Ordered {
+      function compare(self: list<T>, other: list<T>) -> integer { compare(self[1], other[1]) }
+    }
+  `;
+  const js = (ce: ComputeEngine, source: string, symbolDeps = new Set<string>()) =>
+    compile(executeEpsil(ce, source).value!, {
+      to: 'javascript', fallback: false, symbolDeps,
+    }).run!;
+
+  test('one helper selects different implementations for numbers and strings', () => {
+    const ce = engineFor(ordered + `
+      function order(a, b) { compare(a, b) }
+    `);
+    const f = js(ce, '(x: real, s: string) => order(x, 2) + 10 * order(s, "b")');
+    expect(f(1.5, 'c')).toBe(9);
+    expect(f(3, 'a')).toBe(-9);
+    expect(f(2, 'b')).toBe(0);
+    expect(() => js(ce, '() => compare([1], [2])')).toThrow(/Could not compile/);
+  });
+
+  test('the list element and the loop result of lowerBound', () => {
+    const ce = engineFor(ordered + `
+      function lowerBound(keys: list, x) -> integer {
+        let (lo, hi) = (1, length(keys) + 1)
+        while lo < hi {
+          let mid = floor((lo + hi) / 2)
+          if compare(keys[mid], x) < 0 { lo = mid + 1 } else { hi = mid }
+        }
+        lo
+      }
+    `);
+    const f = js(ce, '(x: real) => lowerBound([1, 3, 3, 7], x)');
+    for (const x of [0, 3, 4.5, 9])
+      expect(f(x)).toBe(ce.box(['lowerBound', ['List', 1, 3, 3, 7], x]).evaluate().re);
+  });
+
+  test('a real input can select the more specific integer implementation', () => {
+    const ce = engineFor(`${DESCRIBABLE}
+      type number is Describable { function describe(self: Self) -> string { "number" } }
+      type integer is Describable { function describe(self: Self) -> string { "integer" } }
+    `);
+    expect(ce.box(['describe', 1]).evaluate().string).toBe('integer');
+    expect(ce.box(['describe', 1.5]).evaluate().string).toBe('number');
+    expect(() => js(ce, '(x: real) => describe(x)')).toThrow(/2 implementations/);
+  });
+
+  test('a partial conformance cannot cover the real input or an integer lane alone', () => {
+    const ce = engineFor(`${DESCRIBABLE}
+      type integer is Describable { function describe(self: Self) -> string { "integer" } }
+    `);
+    expect(js(ce, '(x: integer) => describe(x)')(1)).toBe('integer');
+    expect(() => js(ce, '(x: real) => describe(x)')).toThrow(/some values only/);
+    expect(() => js(ce, '(x: real) => describe(floor(ln(x)))')).toThrow(/Could not compile/);
+  });
+
+  test('implementation results and requirement arguments still need proof', () => {
+    // The static check reports the body `n + 1` (CE-3527); the program
+    // still runs, and the compilation declines the call.
+    const ce = engineFor(
+      `
+      protocol Checked { function accepts(self: Self, n: integer) -> boolean }
+      type string is Checked {
+        function accepts(self: Self, n: integer) -> boolean { n + 1 }
+      }
+    `,
+      /static-type-error.*`n \+ 1`.*declared result type `boolean`/
+    );
+    expect(() => js(ce, '(x: real) => accepts("a", x)')).toThrow(/integer/);
+    expect(() => js(ce, '() => accepts("a", 1)')).toThrow(/body of .accepts.*boolean/);
+  });
+
+  test('evaluates the receiver once before the other arguments', () => {
+    const ce = engineFor(`
+      protocol Pairing { function pairWith(self: Self, n: Self) -> number }
+      type number is Pairing {
+        function pairWith(self: Self, n: number) -> number { 10*self + n }
+      }
+      function go(x: number) -> number {
+        let a = x
+        pairWith(do { a = a + 1; a }, do { a = a + 1; a })
+      }
+    `);
+    const f = js(ce, '(x: number) => go(x)');
+    expect(ce.box(['go', 1]).evaluate().re).toBe(23);
+    expect(f(1)).toBe(23);
+  });
+
+  test('a default reads the protocol scope and remains a dependency', () => {
+    const ce = engineFor(`
+      const base = 7
+      protocol Score { function score(self: Self, n: integer = base) -> integer }
+      type boolean is Score {
+        function score(self: Self, n: integer) -> integer { if self { n } else { -n } }
+      }
+    `);
+    const deps = new Set<string>();
+    const f = js(ce, '(base: boolean) => score(base)', deps);
+    expect(deps.has('base')).toBe(true);
+    expect(f(false)).toBe(-7);
+    expect(f(true)).toBe(7);
+  });
+
+  test('a sum with a string payload keeps its nominal identity', () => {
+    const ce = engineFor(`${DESCRIBABLE}
+      type wrapper = boxed(string) | empty
+      type boxed is Describable { function describe(self: Self) -> string { "boxed" } }
+      type string is Describable { function describe(self: Self) -> string { "plain" } }
+    `);
+    expect(js(ce, '(s: string) => describe(s)')('a')).toBe('plain');
+    expect(() => js(ce, '(s: string) => describe(boxed(s))')).toThrow(/Could not compile/);
+  });
+
+  test('a protocol bound fixes the key and recursive sum result together', () => {
+    const ce = engineFor(ordered + `
+      type tree<T> = leaf | node(key: T, left: tree<T>, right: tree<T>)
+      function insert(t: tree<T>, x: T) -> tree<T> where T is Ordered {
+        match t {
+          leaf() => node(x, leaf(), leaf())
+          node(k, l, r) => node(k, insert(l, x), r) if compare(x, k) < 0 else t
+        }
+      }
+      function contains(t: tree<T>, x: T) -> boolean where T is Ordered {
+        match t {
+          leaf() => false
+          node(k, l, r) => compare(x, k) == 0 or contains(l, x)
+        }
+      }
+    `);
+    const f = js(ce, '(x: integer) => insert(node(3, leaf(), leaf()), x)');
+    expect(f(1)).toEqual([3, [1, null, null], null]);
+    expect(f(4)).toEqual([3, null, null]);
+    const g = js(ce, '(s: string) => contains(node("a", leaf(), leaf()), s)');
+    expect(g('a')).toBe(true);
+    expect(g('b')).toBe(false);
+    // The first instantiation cannot be reused for a different key type.
+    expect(() => js(ce,
+      '() => contains(leaf(), 1) or contains(leaf(), "a")'
+    )).toThrow(/Could not compile/);
+  });
+});
+
+describe('static resolution', () => {
 
   test('a host (JS-callback) implementation declines', () => {
     const ce = new ComputeEngine();
@@ -56,13 +201,11 @@ describe('tier A: static resolution', () => {
   });
 });
 
-describe('tier B: reified dynamic dispatch', () => {
+describe('unresolved dispatch', () => {
 
   test('an erased sum variant colliding with a primitive target declines', () => {
-    // A single POSITIONAL payload erases to the bare type: `boxed("a")` IS
-    // the JS string at runtime — indistinguishable from a `string`
-    // conformance target. The interpreter separates them nominally; the
-    // compiled guard chain cannot, so the call declines.
+    // Without a receiver type the compiler cannot distinguish a nominal
+    // wrapper from its payload by the JavaScript representation.
     const ce = engineFor(`${DESCRIBABLE}
 type wrapper = boxed(string) | empty
 type boxed is Describable {
@@ -110,12 +253,9 @@ type string is Describable`
 
 describe('properties', () => {
 
-  // A SETTABLE property, and therefore — by the same gate — an OBJECT
-  // receiver. Objects have no compiled representation yet (Phase 4 of
-  // `docs/TYPE-SYSTEM.md`), so every
-  // compiled SET below declines. The SET lowering in `base-compiler.ts` is
-  // reachable again once objects compile; the interpreted behaviour it
-  // mirrors is pinned in `protocol-properties.test.ts`.
+  // A computed property on an object with a string field is outside the
+  // local JavaScript object profile. The interpreter behaviour is pinned
+  // in `protocol-properties.test.ts`.
   const CELL = `protocol Renameable {
   readwrite name: string
 }
@@ -128,7 +268,7 @@ type Cell is Renameable {
   }
 }`;
 
-  test('a property SET declines: its receiver is an object, which has no compiled form yet', () => {
+  test('a computed property SET on Cell declines', () => {
     // The interpreter performs the write (`protocol-properties.test.ts`); the
     // compiled tier fails closed, which is the D6 posture for a receiver whose
     // representation it cannot emit.
@@ -160,8 +300,7 @@ function relabel(v: string) -> Cell {
   });
 
   test('a property SET fails closed, not silently', () => {
-    // A property store writes a mutable object, and objects have no compiled
-    // representation yet, so there is nothing to lower to. Before this tier the
+    // Only a direct store to a supported field compiles. Previously the
     // compiler emitted the silent no-op `_ = v`, leaving the target at its old
     // value behind `success: true`.
     //
@@ -259,5 +398,27 @@ function retag(p: Person, v: string) -> Person {
     // Whatever the ordinary route decides, the protocol tier must not have
     // emitted a getter helper.
     expect(result.code ?? '').not.toContain('__get__');
+  });
+});
+
+describe('CE-3054: a recursive implementation of a list of a constant length', () => {
+  const program = (result: string) => `
+    protocol Sw { function sw(self: Self) -> ${result} }
+    type number is Sw {
+      function sw(self: Self) -> ${result} {
+        if self <= 0 { [1, 2] } else { [sw(self - 1)[2], sw(self - 1)[1]] }
+      }
+    }
+  `;
+
+  test.each(['list<number>', 'list<number^2>'])('the result %s', (result) => {
+    const ce = engineFor(program(result));
+    const f = compile(executeEpsil(ce, '(x: real) => sw(x)').value!, {
+      to: 'javascript',
+      fallback: false,
+    }).run!;
+    expect(f(3)).toEqual([2, 1]);
+    expect(f(4)).toEqual([1, 2]);
+    expect(ce.box(['sw', 3]).evaluate().toString()).toBe('[2,1]');
   });
 });

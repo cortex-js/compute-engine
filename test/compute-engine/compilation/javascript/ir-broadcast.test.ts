@@ -328,6 +328,57 @@ describe('broadcastAsync() of the profile ir with a pool', () => {
     expect(Array.from(res.out)).toEqual(Array.from(r.broadcast!(inputs)));
   }, 30_000);
 
+  test('a worker refreshes once per task and rechecks columns (CE-3492)', async () => {
+    // Count in the actual worker. Output parity alone also passes if the
+    // worker ignores the optional preparation program on its load message.
+    const calls = new Int32Array(new SharedArrayBuffer(4));
+    const bootstrap = `
+      import { workerData } from 'node:worker_threads';
+      const sin = Math.sin;
+      Math.sin = x => { Atomics.add(workerData, 0, 1); return sin(x); };
+      await import(${JSON.stringify(WORKER_URL.href)});
+    `;
+    const loads: boolean[] = [];
+    const counted = createKernelPool({
+      size: 1,
+      create: () => {
+        const w = new Worker(new URL('data:text/javascript,' + encodeURIComponent(bootstrap)), {
+          execArgv: ['--import', 'tsx'],
+          workerData: calls,
+        });
+        return {
+          postMessage: (m: unknown, transfer?: ArrayBuffer[]) => {
+            const msg = m as { type: string; frame?: unknown };
+            if (msg.type === 'load') loads.push(!!msg.frame);
+            w.postMessage(m, transfer ?? []);
+          },
+          terminate: () => w.terminate(),
+          on: (event, handler) => w.on(event as 'message', handler),
+        };
+      },
+    });
+    const ce = makeEngine();
+    ce.workers = counted;
+    try {
+      const r = compile(box(['Add', 'x', ['Sin', 't']], ce), {
+        frameInputs: ['t'], fallback: false,
+      });
+      await counted.prewarm();
+      for (const t of [big, 0.25, big, 1.5]) {
+        const before = Atomics.load(calls, 0);
+        const result = await r.broadcastAsync!({ x: big, t }, { chunk: 25000 });
+        expect(result.route).toBe('pool');
+        expect(result.done).toBe(big.length);
+        expect(Atomics.load(calls, 0) - before).toBe(t === big ? big.length : 4);
+        expect(result.out).toEqual(big.map((x, i) =>
+          x + Math.sin(typeof t === 'number' ? t : t[i])));
+      }
+      expect(loads).toEqual([false, true]);
+    } finally {
+      counted.dispose();
+    }
+  }, 30000);
+
   test('a result with a draw stays on the calling thread', async () => {
     const r = compile(box(['Add', 'x', ['Random']], engine), {
       profile: 'ir',
@@ -385,4 +436,244 @@ describe('broadcastAsync() of the profile ir with a pool', () => {
       true
     );
   }, 30_000);
+});
+
+test('a Cartesian grid evaluates each axis once per coordinate', () => {
+  const r = ir(['Multiply', ['Sin', 'x'], ['Cos', 'y']]);
+  const grid = { layout: 'grid' } as const;
+  const sin = Math.sin;
+  const cos = Math.cos;
+  let s = 0;
+  let c = 0;
+  try {
+    Math.sin = (x) => { s++; return sin(x); };
+    Math.cos = (x) => { c++; return cos(x); };
+    const out = new Float64Array(xs.length * ys.length);
+    out.set(ys);
+    const y = out.subarray(0, ys.length);
+    expect(r.broadcast!({ x: xs, y }, { ...grid, out })).toBe(out);
+    expect([s, c]).toEqual([xs.length, ys.length]);
+    expect(Array.from(out)).toEqual(
+      Array.from(ys).flatMap((b) => Array.from(xs, (a) => sin(a) * cos(b)))
+    );
+    expect(Array.from(r.broadcast!({ y: ys, x: xs }, grid))).toEqual(
+      Array.from(xs).flatMap((a) => Array.from(ys, (b) => sin(a) * cos(b)))
+    );
+    expect(r.broadcast!({ x: xs, y: new Float64Array() }, grid)).toHaveLength(0);
+    expect([s, c]).toEqual([2 * xs.length, 2 * ys.length]);
+    expect(Array.from(r.broadcast!({ x: xs, y: xs }))).toEqual(
+      Array.from(xs, (a) => sin(a) * cos(a))
+    );
+  } finally {
+    Math.sin = sin;
+    Math.cos = cos;
+  }
+});
+
+test('a conditional grid does not speculate an unused axis expression', () => {
+  const r = ir(['If', ['Less', 'x', 0], ['Exp', 'y'], 0]);
+  const exp = Math.exp;
+  try {
+    Math.exp = () => { throw new Error('unused branch'); };
+    expect(Array.from(r.broadcast!({ x: xs.slice(1), y: ys }, { layout: 'grid' })))
+      .toEqual([0, 0, 0, 0, 0, 0]);
+  } finally {
+    Math.exp = exp;
+  }
+});
+
+describe('frameInputs on JavaScript batches', () => {
+  const wave = ['Add', 'x', ['Sin', 't']];
+  const sin = Math.sin;
+  function countSin(run: () => void): number {
+    let calls = 0;
+    try {
+      Math.sin = t => { calls++; return sin(t); };
+      run();
+      return calls;
+    } finally {
+      Math.sin = sin;
+    }
+  }
+
+  test('refresh once per batch, preserve scalar and stored code', () => {
+    const normal = ir(wave);
+    const names = ['t'];
+    const r = compile(box(wave), { frameInputs: names, fallback: false });
+    names.length = 0;
+    expect(r.code).toBe(normal.code);
+    expect(r.preamble).toBe(normal.preamble);
+    const inputs = { x: xs, t: 0.5 };
+    expect(countSin(() => {
+      for (const t of [0.5, 2, -0]) {
+        inputs.t = t;
+        expect(r.broadcast!(inputs)).toEqual(xs.map(x => x + sin(t)));
+      }
+      expect(r.broadcast!({ x: new Float64Array(), t: 1 })).toHaveLength(0);
+    })).toBe(3);
+    expect(countSin(() => { normal.broadcast!(inputs); })).toBe(xs.length);
+    expect(r.run!({ x: 2, t: 3 })).toBe(2 + sin(3));
+  });
+
+  test('unused inputs and vars do not suppress preparation (CE-3490)', () => {
+    const r = ir(['Add', ['Sin', 't'], ['Multiply', 'x', 'k']], {
+      inputs: { x: 'real', t: 'real', b: 'real' },
+      vars: { k: '_.k' },
+      frameInputs: ['b', 't', 'k'],
+    });
+    for (const k of [2, 3]) {
+      expect(countSin(() => {
+        expect(r.broadcast!({ x: xs, t: 0.5, k })).toEqual(
+          xs.map(x => sin(0.5) + x * k)
+        );
+      })).toBe(1);
+    }
+  });
+
+  test('overlapping inline calls refresh each slice after yielding (CE-3492)', async () => {
+    const r = ir(wave, { frameInputs: ['t'] });
+    let calls = 0;
+    try {
+      Math.sin = t => { calls++; return sin(t); };
+      const rows = await Promise.all([1, 2].map(t =>
+        r.broadcastAsync!({ x: xs, t }, { chunk: 2 })));
+      expect(calls).toBe(4);
+      for (const [i, row] of rows.entries()) {
+        expect(row.route).toBe('calling-thread');
+        expect(row.done).toBe(xs.length);
+        expect(row.out).toEqual(xs.map(x => x + sin(i + 1)));
+      }
+      const controller = new AbortController();
+      const pending = r.broadcastAsync!({ x: xs, t: 3 }, { signal: controller.signal });
+      controller.abort();
+      expect((await pending).done).toBe(0);
+      expect(calls).toBe(4);
+      expect((await r.broadcastAsync!({ x: xs, t: 4 },
+        { layout: 'grid', indexes: ['t'] })).out)
+        .toEqual(r.broadcast!({ x: xs, t: 4 }, { layout: 'grid', indexes: ['t'] }));
+      expect(calls).toBe(36);
+    } finally {
+      Math.sin = sin;
+    }
+  });
+
+  test('a column or index overrides the hint, including after a prepared batch', () => {
+    const r = ir(wave, { frameInputs: ['t'] });
+    r.broadcast!({ x: xs, t: 1 });
+    expect(r.broadcast!({ x: xs, t: xs })).toEqual(xs.map(x => x + sin(x)));
+    expect(r.broadcast!({ x: 1, t: 4 }, { layout:'grid', indexes:['t'] }))
+      .toEqual(xs.map((_, k) => 1 + sin(k)));
+    const out = xs.slice();
+    expect(r.broadcast!({ x: out, t: 0.25 }, { out })).toBe(out);
+    expect(out).toEqual(xs.map(x => x + sin(0.25)));
+  });
+
+  test('a prepared value used only as a nested arm result remains live', () => {
+    const column = new Float64Array([-1.5, 0, 0.25, 0.5, 2]);
+    const expr = ['If', ['Greater', 'x', 0],
+      ['If', ['Less', 'x', 1], ['Sin', 't'], 'x'], 0];
+    const plain = ir(expr);
+    const prepared = ir(expr, { frameInputs: ['t'] });
+    for (const t of [-0, 0.5]) {
+      const expected = new Float64Array([0, 0, sin(t), sin(t), 2]);
+      const check = (r: JsResult) =>
+        expect(r.broadcast!({ x: column, t })).toEqual(expected);
+      expect(countSin(() => check(plain))).toBe(2);
+      expect(countSin(() => check(prepared))).toBe(1);
+    }
+  });
+
+  test('a reduction keeps its order and tabulates only the index and frame terms', () => {
+    const sum = ['Sum', ['Multiply', ['Sin', ['Multiply', 't', 'k']],
+      ['Cos', ['Multiply', 'k', 'x']]], ['Limits', 'k', 1, 300]];
+    const a = ir(sum);
+    const b = ir(sum, { frameInputs: ['t'] });
+    for (const t of [0.4, -0.5]) {
+      const expected = a.broadcast!({ x: xs, t });
+      expect(countSin(() => {
+        expect(b.broadcast!({ x: xs, t })).toEqual(expected);
+      })).toBe(300);
+    }
+  });
+
+  test('index-only preparation handles negative lower bounds', () => {
+    const sum = ['Sum', ['Multiply', ['Sin', 'k'], ['Cos', ['Multiply', 'k', 'x']]],
+      ['Limits', 'k', -5, 300]];
+    const expected = ir(sum).broadcast!({ x: xs });
+    for (const frameInputs of [[], ['unused']]) {
+      const r = ir(sum, { frameInputs });
+      expect(countSin(() => {
+        expect(r.broadcast!({ x: xs })).toEqual(expected);
+      })).toBe(306);
+    }
+  });
+
+  test('arbitrary host code disables preparation and stays guarded', () => {
+    const r = ir(['If', ['Less', 'x', 0], ['Add', 'y', ['Sin', 't']], 0],
+      { vars: { y:'Math.cos(_.x)' }, frameInputs:['t'] });
+    const cos = Math.cos;
+    let reads = 0;
+    try {
+      Math.cos = x => { reads++; return cos(x); };
+      expect(r.broadcast!({ x: xs, t: 1 }))
+        .toEqual(Float64Array.of(cos(xs[0]) + sin(1), 0, 0, 0));
+      expect(countSin(() => {
+        expect(r.broadcast!({ x: xs.slice(1), t: 1 })).toEqual(new Float64Array(3));
+      })).toBe(0);
+      expect(reads).toBe(1);
+    } finally {
+      Math.cos = cos;
+    }
+  });
+
+  test('a nested broadcast cannot replace the active table', () => {
+    const r = ir(['Add', ['Sin', 't'], ['Cos', 'x']], { frameInputs:['t'] });
+    const cos = Math.cos;
+    let nested: Float64Array | undefined;
+    try {
+      Math.cos = x => {
+        Math.cos = cos;
+        nested = r.broadcast!({ x: xs, t: 2 });
+        return cos(x);
+      };
+      expect(r.broadcast!({ x: xs, t: 1 })).toEqual(xs.map(x => sin(1) + cos(x)));
+      expect(nested).toEqual(xs.map(x => sin(2) + cos(x)));
+    } finally {
+      Math.cos = cos;
+    }
+  });
+
+  test('an unavailable clone falls back without retrying the build', () => {
+    const r = ir(wave, { frameInputs: ['t'] });
+    const clone = globalThis.structuredClone;
+    let attempts = 0;
+    try {
+      globalThis.structuredClone = () => {
+        attempts++;
+        const e = new Error('cannot clone');
+        e.name = 'DataCloneError';
+        throw e;
+      };
+      for (const t of [1, 2])
+        expect(r.broadcast!({ x: xs, t })).toEqual(xs.map(x => x + sin(t)));
+      expect(attempts).toBe(1);
+    } finally {
+      globalThis.structuredClone = clone;
+    }
+  });
+
+  test('reject malformed hints and preserve the budgeted path', () => {
+    expect(() => ir(wave, { frameInputs: 't' })).toThrow(/frameInputs/);
+    const r = ir(['Block',
+      ['Declare', 's', { dict: { value: 0 } }],
+      ['Loop', ['Assign', 's', ['Add', 's', 'x']], ['Element', 'k', ['Range', 1, 'n']]],
+      ['Add', 's', ['Sin', 't']],
+    ], { frameInputs: ['t'], iterationBudget: 10 });
+    expect(countSin(() => {
+      const inputs = { x: 2, n: Float64Array.of(5, 20, 10, 3), t: 0.5 };
+      expect(Array.from(r.broadcast!(inputs))).toEqual([
+        10 + sin(0.5), NaN, 20 + sin(0.5), 6 + sin(0.5),
+      ]);
+    })).toBe(1);
+  });
 });

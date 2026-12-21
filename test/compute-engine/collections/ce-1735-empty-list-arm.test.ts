@@ -124,3 +124,91 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
     ).toThrow(/an empty list/);
   });
 });
+
+// A list literal of elements of two types (`List(1, List())`) is a record
+// of its elements. Joined to a list of run-time length, its elements are
+// spliced in, and the result is a list of integers and lists (#638).
+describe('#638: lists that hold lists, with another list of run-time length', () => {
+  // The interpreter's value as nested arrays.
+  const plain = (json: unknown): unknown =>
+    Array.isArray(json) && json[0] === 'List' ? json.slice(1).map(plain) : json;
+  const evaluated = (json: unknown, n: number) =>
+    plain(
+      ce
+        .box(['ListFrom', json] as never)
+        .subs({ n })
+        .evaluate().json
+    );
+
+  const joins: [string, unknown][] = [
+    [
+      'Join(List(1, List()), Range(1, n))',
+      ['Join', ['List', 1, ['List']], RANGE],
+    ],
+    [
+      'Join(Range(1, n), List(1, List()))',
+      ['Join', RANGE, ['List', 1, ['List']]],
+    ],
+    [
+      'Join(List(1, List(2)), Range(1, n), List(List()))',
+      ['Join', ['List', 1, ['List', 2]], RANGE, ['List', ['List']]],
+    ],
+  ];
+  for (const [name, json] of joins)
+    test(`${name} is the interpreted list`, () => {
+      const f = compile(ce.box(json as never), strict);
+      expect(f.success).toBe(true);
+      for (const n of [0, 1, 3])
+        expect(f.run!({ n })).toEqual(evaluated(json, n));
+    });
+
+  // Beside a parameter of rows, a literal of flat lists of numbers is of
+  // rows, whatever the lengths of its lists: as an arm of an `If` and as an
+  // operand of `Join`.
+  const withRows = (body: unknown) => [
+    'Apply',
+    ['Function', body, ['Typed', 'm', "'list<list<integer>>'"]],
+    ['List', ['List', 1], ['List', 2, 3]],
+  ];
+  const small = ['Less', 'n', 1];
+  const beside: [string, unknown][] = [
+    [
+      'If(n < 1, List(List(), List()), m)',
+      ['If', small, ['List', ['List'], ['List']], 'm'],
+    ],
+    [
+      'If(n < 1, List(List(1, 2), List(3, 4)), m)',
+      ['If', small, ['List', ['List', 1, 2], ['List', 3, 4]], 'm'],
+    ],
+    [
+      'If(n < 1, m, List(List(n, 2)))',
+      ['If', small, 'm', ['List', ['List', 'n', 2]]],
+    ],
+    ['Join(m, List(List()))', ['Join', 'm', ['List', ['List']]]],
+    [
+      'Join(List(List(1), List(2, n)), m)',
+      ['Join', ['List', ['List', 1], ['List', 2, 'n']], 'm'],
+    ],
+    [
+      'Join(m, List(List(), List()), m)',
+      ['Join', 'm', ['List', ['List'], ['List']], 'm'],
+    ],
+  ];
+  test.each(beside)('%s is the interpreted list', (_, body) => {
+    const json = withRows(body);
+    const f = compile(ce.box(json as never), strict);
+    expect(f.success).toBe(true);
+    for (const n of [0, 2]) expect(f.run!({ n })).toEqual(evaluated(json, n));
+  });
+
+  // A literal that is not of flat lists of numbers is not of rows.
+  test.each([
+    ['a number and a list', ['List', 1, ['List']]],
+    ['a list of strings', ['List', ['List', "'a'"], ['List']]],
+    ['a point', ['List', ['Tuple', 1, 2]]],
+  ])('Join of rows and a literal of %s declines', (_, literal) => {
+    expect(() =>
+      compile(ce.box(withRows(['Join', 'm', literal]) as never), strict)
+    ).toThrow(/not a list of lists of numbers/);
+  });
+});

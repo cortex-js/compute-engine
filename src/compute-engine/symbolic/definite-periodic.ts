@@ -37,8 +37,8 @@ export function integrateWeightedDiscrete(
     return undefined;
   const ce = f.engine,
     op = definiteArithmetic(ce);
-  // In polynomial identities the zeroth monomial is 1, including at zero;
-  // CE's general-purpose 0^0 is deliberately indeterminate.
+  // The zeroth monomial is 1. It is written out: the power of a base whose
+  // finiteness is not known keeps its form (`∞^0` is `NaN`).
   const monomial = (v: Expression, n: number) =>
     n === 0 ? ce.One : op('Power', v, n);
   const factors = isFunction(f, 'Multiply')

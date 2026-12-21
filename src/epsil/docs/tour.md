@@ -149,7 +149,7 @@ endpoints. Use a pipeline when data goes through several transformations:
 // ➔ 220
 ```
 
-Pipelines read from input to result, rather than inside out. A stage can also
+[Pipelines](/epsil/pipelines/) read from input to result, rather than inside out. A stage can also
 be a call, such as `filter(n => n % 2 == 0)` or `take(_, 3)`: the `_` marks
 the argument position filled by the piped value.
 

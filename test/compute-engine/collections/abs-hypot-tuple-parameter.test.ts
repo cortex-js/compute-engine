@@ -154,7 +154,9 @@ describe('ABS AND HYPOT: types derived from operand types', () => {
       ['list<tuple<real, real>> | tuple<real, real>'],
       'list<real<0..> | signed_infinity> | real<0..> | signed_infinity',
     ],
-    ['Hypot', ['indexed_collection<number>', 'real'], 'list<number> | number'],
+    // An indexed collection never holds a point, so the result has no
+    // scalar arm (CE-3051).
+    ['Hypot', ['indexed_collection<number>', 'real'], 'list<number>'],
   ])('%s(%j) is typed %s', (op, types, expected) => {
     expect(derived(op, types)).toBe(expected);
   });
@@ -201,7 +203,7 @@ describe('ABS AND HYPOT: a tuple arm beside other types is not a norm', () => {
     [
       'Abs',
       'indexed_collection<number>',
-      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
+      'list<nan | real<0..> | signed_infinity>',
     ],
   ])('%s(u) with u: %s is typed %s', (op, decl, expected) => {
     const ce2 = new ComputeEngine();

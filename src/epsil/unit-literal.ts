@@ -29,21 +29,14 @@ export function unitEnd(
     !unitName(first.text)
   )
     return i;
+  return unitFactorsEnd(tokens, i + 1);
+}
 
-  i++;
+/** The last token of the unit whose first name is `tokens[i]`: its integer
+ * power and the factors written tight after it (`m/s^2`, `J/(mol*K)`). */
+export function unitFactorsEnd(tokens: readonly Token[], i: number): number {
   for (;;) {
-    const power = tokens[i + 1];
-    if (power?.start !== tokens[i].end) return i;
-    if (power.type === 'SUPERSCRIPT' && /^-?\d+$/.test(power.value ?? '')) i++;
-    else if (
-      power.type === 'OPERATOR' &&
-      /^(?:\^|\*\*)-?$/.test(power.text) &&
-      tokens[i + 2]?.type === 'NUMBER' &&
-      tokens[i + 2].start === power.end &&
-      /^\d[\d_]*$/.test(tokens[i + 2].text)
-    )
-      i += 2;
-
+    i = integerPowerEnd(tokens, i);
     const op = tokens[i + 1];
     const factor = tokens[i + 2];
     // A parenthesized denominator of unit names, written tight
@@ -62,6 +55,25 @@ export function unitEnd(
       return i;
     i += 2;
   }
+}
+
+/** The index of the last token of the integer power written tight after the
+ * unit name `tokens[i]` (`m²`, `m^2`, `m**-2`), or `i` when there is none. The
+ * sign of the power is a token of its own. */
+function integerPowerEnd(tokens: readonly Token[], i: number): number {
+  const power = tokens[i + 1];
+  if (power?.start !== tokens[i].end) return i;
+  if (power.type === 'SUPERSCRIPT')
+    return /^-?\d+$/.test(power.value ?? '') ? i + 1 : i;
+  if (power.type !== 'OPERATOR' || !/^(?:\^|\*\*)$/.test(power.text)) return i;
+  let last = i + 2;
+  if (tokens[last]?.text === '-' && tokens[last].start === power.end) last++;
+  const digits = tokens[last];
+  return digits?.type === 'NUMBER' &&
+    digits.start === tokens[last - 1].end &&
+    /^\d[\d_]*$/.test(digits.text)
+    ? last
+    : i;
 }
 
 /** The index of the `)` that closes a tight group of unit names joined by
@@ -83,19 +95,7 @@ function groupedUnitEnd(
     )
       return undefined;
     i++;
-    const power = tokens[i + 1];
-    if (power?.start === tokens[i].end) {
-      if (power.type === 'SUPERSCRIPT' && /^-?\d+$/.test(power.value ?? ''))
-        i++;
-      else if (
-        power.type === 'OPERATOR' &&
-        /^(?:\^|\*\*)-?$/.test(power.text) &&
-        tokens[i + 2]?.type === 'NUMBER' &&
-        tokens[i + 2].start === power.end &&
-        /^\d[\d_]*$/.test(tokens[i + 2].text)
-      )
-        i += 2;
-    }
+    i = integerPowerEnd(tokens, i);
     const next = tokens[i + 1];
     if (next?.start !== tokens[i].end) return undefined;
     if (next.type === 'CLOSE_PAREN') return i + 1;

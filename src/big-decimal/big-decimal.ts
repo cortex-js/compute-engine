@@ -942,36 +942,7 @@ export class BigDecimal {
     direction: RoundDir,
     prec: number = BigDecimal.precision
   ): BigDecimal {
-    if (this.significand === 0n)
-      return this.exponent !== this.exponent ? this : BigDecimal.ZERO; // NaN | 0
-    if (!Number.isFinite(this.exponent))
-      return this.significand > 0n
-        ? BigDecimal.POSITIVE_INFINITY
-        : BigDecimal.NAN;
-    if (this.significand < 0n) return BigDecimal.NAN;
-
-    const guard = 4;
-    const sig = this.significand;
-    const exp = this.exponent;
-    const decExp = exp + this._digitCount() - 1; // ⌊log10 v⌋
-    const halfExp = Math.floor(decExp / 2);
-    // Scale v to an integer V = sig·10^(exp+2·shift) whose floor sqrt carries
-    // ~prec+guard significant digits; sqrt(v) = isqrt(V)·10^(−shift).
-    let shift = prec + guard - halfExp;
-    if (exp + 2 * shift < 0) shift = Math.ceil(-exp / 2) + 1; // keep V integral
-    const vexp = exp + 2 * shift;
-    const V = vexp >= 0 ? sig * pow10(vexp) : sig / pow10(-vexp);
-    const r = bigintSqrt(V);
-    const inexact = r * r !== V;
-    // sqrt ≥ 0: 'ceiling' rounds the magnitude up, 'floor' down.
-    const [m, e] = roundMagnitudeToward(
-      r,
-      inexact,
-      -shift,
-      prec,
-      direction === 'ceiling'
-    );
-    return fromRaw(m, e);
+    return decimalSqrt(this, prec, direction);
   }
 
   /**
@@ -1915,6 +1886,43 @@ function positivePowerToward(
   return result;
 }
 
+/** Shared decimal square root. The ordinary sqrt rounds halfway cases up. */
+export function decimalSqrt(
+  value: BigDecimal,
+  prec: number,
+  rounding: RoundDir | 'nearest'
+): BigDecimal {
+  const { significand, exponent } = value;
+  if (significand < 0n || value.isNaN()) return BigDecimal.NAN;
+  if (significand === 0n) return BigDecimal.ZERO;
+  if (!Number.isFinite(exponent)) return BigDecimal.POSITIVE_INFINITY;
+
+  // Split off the even exponent first. The scale depends only on the
+  // number of digits and parity, even at the safe-integer exponent limits.
+  const half = Math.floor(exponent / 2);
+  const parity = exponent - 2 * half;
+  const offset = Math.ceil((value._digitCount() + parity) / 2) - prec;
+  const scale = parity - 2 * offset;
+  const resultExponent = half + offset;
+  if (scale >= 0)
+    return fromRaw(
+      bigintSqrt(significand * pow10(scale), rounding),
+      resultExponent
+    );
+
+  // For R = significand / 10^(-scale), floor(sqrt(R)) ignores the
+  // fractional part of R. For nearest, retain one more binary digit of
+  // the root so floor(2 sqrt(R)) distinguishes even an exact half.
+  const divisor = pow10(-scale);
+  if (rounding === 'nearest') {
+    const twice = bigintSqrt((significand << 2n) / divisor);
+    return fromRaw((twice + 1n) >> 1n, resultExponent);
+  }
+  // A normalized significand has no trailing zero, so R is nonintegral.
+  const lower = bigintSqrt(significand / divisor);
+  return fromRaw(rounding === 'ceiling' ? lower + 1n : lower, resultExponent);
+}
+
 /** Round the square root or reciprocal square root of a positive decimal. */
 function roundedPowerRoot(
   coefficient: bigint,
@@ -1953,7 +1961,7 @@ function roundedPowerRoot(
  * Round a magnitude `mant · 10^exp` (mant ≥ 0) to `prec` significant digits.
  * `inexact` flags a nonzero discarded tail below mant's last digit. `up` rounds
  * the magnitude away from zero (otherwise toward zero / truncate). Returns the
- * rounded [mantissa, exponent]. Used by the directed-rounding div/sqrt.
+ * rounded [mantissa, exponent]. Used by directed division.
  */
 function roundMagnitudeToward(
   mant: bigint,

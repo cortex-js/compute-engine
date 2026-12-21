@@ -12,14 +12,16 @@ describe('an integral in an undecided branch of a call', () => {
   test.each([
     ['t', 't^2, t', '2', '8/3'],
     ['t', 't^2, t', 'x', '1/3 * x^3'],
-    ['t, s', 's * t^2, t', '2, 5', '40/3'],
-    // The free t in the argument must stay free when the integrand and
-    // the differential acquire a fresh name.
-    ['t, s', 's * t^2, t', '2, t', '8/3 * t'],
+    ['t, s', 'evaluate(s) * t^2, t', '2, 5', '40/3'],
+    ['t, s', 'evaluate(s) * t^2, t', '2, x', '8/3 * x'],
+    // The caller's free t enters the formula and binds to the differential.
+    ['t, s', 'evaluate(s) * t^2, t', '2, t', '4'],
     ['t', 'z^2, z', '2', '1/3 * z^3'],
     ['t', 't^2, (t, 0, 1)', '2', '1/3'],
     ['t', 'z^2, (z, 0, t)', '2', '8/3'],
-    ['s', 's * t^2, (t, 0, 1)', 't', '1/3 * t'],
+    ['s', 'evaluate(s) * t^2, (t, 0, 1)', 'x', '1/3 * x'],
+    // Here the caller's t is unassigned. The inserted t is bound by the integral.
+    ['s', 'evaluate(s) * t^2, (t, 0, 1)', 't', '1/4'],
   ])('(%s) => integrate(%s) at %s', (params, integral, args, expected) => {
     const { ce, value } = run(
       `let g = (${params}) => if u > 0 { integrate(${integral}) } else { 0 }; g(${args})`

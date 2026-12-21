@@ -29,11 +29,22 @@
  * read, because one batch session cannot conflict with another, and the runner
  * does not know the areas of the other sessions.
  *
+ * The nightly run. No session, of an item or of the full suite, starts while
+ * a run of `scripts/ci-nightly.sh` holds the box lock (an owner whose name
+ * ends with `nightly-<pid>`, as that script names it), also with
+ * `--one-at-a-time`, because its Jest workers and a new session together can
+ * exhaust the memory of the box, and Claude Code then stops the runner. The
+ * runner asks `box-lock.mjs status --snapshot` before each start, and again
+ * once a minute while it waits. A session that already runs goes on: the
+ * runner cannot pause it. A run that only waits for the lock holds nothing.
+ *
  * The areas of an item are the work areas of §9 (compilation, evaluation,
  * library, latex, epsil, types) of every source file that the issue body
  * names: a path such as `latex-syntax/dictionary/foo.ts`, or a bare file name
  * such as `arithmetic-mul-div.ts`, looked up in `src/` (it gives the area of
- * every file with that name). An issue that names no source file of an area
+ * every file with that name). A directory of `src/` that §9 does not list
+ * (`document-preparation`, `polynomial`) is an area of its own, named by the
+ * directory. An issue that names no source file of an area
  * is `unassigned`: its session can change any file, so it starts only when no
  * batch session runs, and no other session starts while it runs. The queue
  * order still decides, but an `unassigned` item can wait until the items
@@ -89,7 +100,9 @@
  * Status, for the Progress tab of the issue web app (`scripts/issues-ui.mjs`):
  * one JSON file per batch in `~/.local/state/compute-engine-batch/`, named by
  * the start time and the process id, and written again each time an item
- * starts or ends. It holds the process id, the output directory, the time the
+ * starts or ends and once a minute, because the process id alone does not
+ * show that the batch runs: the system gives the id of an ended process to a
+ * new one. It holds the process id, the output directory, the time the
  * batch ended (null while it runs) and, for each item, its priority from the
  * queue file, its state (`waiting`,
  * `running` or `ended`), its start and end times and the `Result:` line of its
@@ -184,7 +197,8 @@ const statusDir = join(homedir(), '.local', 'state', 'compute-engine-batch');
 const STOP_FILE = 'stop';
 
 // --stop: write the stop file of each batch that runs (a status file with no
-// end time whose process is alive), then exit.
+// end time, whose process is alive and that was written in the last five
+// minutes: a running batch writes it once a minute), then exit.
 if (values.stop) {
   let names = [];
   try {
@@ -195,6 +209,7 @@ if (values.stop) {
     try {
       const b = JSON.parse(readFileSync(join(statusDir, n), 'utf8'));
       if (b.finished) continue;
+      if (Date.now() - Date.parse(b.updated) > 5 * 60_000) continue;
       process.kill(b.pid, 0); // throws when the process is gone
       writeFileSync(join(b.out, STOP_FILE), new Date().toISOString() + '\n');
       const now = b.items.filter((x) => x.state === 'running');
@@ -259,6 +274,15 @@ const oneAtATime = values['one-at-a-time'];
 const concurrency = Number(values.concurrency);
 const timeoutMs = Number(values['timeout-min']) * 60_000;
 const queueFile = JSON.parse(readFileSync(values.queue, 'utf8'));
+// The six work areas of docs/COMPUTE-ENGINE-BOX-SPECIFICS.md §9.
+const TABLE_AREAS = [
+  'compilation',
+  'evaluation',
+  'library',
+  'latex',
+  'epsil',
+  'types',
+];
 /**
  * The work area of a source path (relative to the repo), from the table of
  * docs/COMPUTE-ENGINE-BOX-SPECIFICS.md §9, or undefined for a path outside
@@ -287,8 +311,24 @@ function areaOfPath(path) {
   return undefined;
 }
 
-// The areas of each bare file name of `src/`: the area of every file with that
-// name, so that a name shared by files in two areas counts for both.
+/**
+ * The work area of a tracked file of `src/`: its area in the table of §9, or,
+ * for a file in a directory that the table does not list, the name of that
+ * directory below `src/compute-engine/` or below `src/`
+ * (`document-preparation`, `polynomial`, `cli`). Such a directory is an area
+ * of its own: no session of one of the six areas changes it most. A file
+ * directly in `src/` that the table does not list is in no area.
+ */
+function areaOfFile(file) {
+  return (
+    areaOfPath(file) ?? /^src\/(?:compute-engine\/)?([^/]+)\//.exec(file)?.[1]
+  );
+}
+
+// The area of each tracked file of `src/` that has one, and the areas of each
+// bare file name: the area of every file with that name, so that a name shared
+// by files in two areas counts for both.
+const areaOfTracked = new Map();
 const areasOfBasename = new Map();
 for (const file of execFileSync('git', ['ls-files', 'src'], {
   cwd: repo,
@@ -296,8 +336,9 @@ for (const file of execFileSync('git', ['ls-files', 'src'], {
 })
   .trim()
   .split('\n')) {
-  const area = areaOfPath(file);
+  const area = areaOfFile(file);
   if (!area) continue;
+  areaOfTracked.set(file, area);
   const name = basename(file);
   if (!areasOfBasename.has(name)) areasOfBasename.set(name, new Set());
   areasOfBasename.get(name).add(area);
@@ -305,24 +346,45 @@ for (const file of execFileSync('git', ['ls-files', 'src'], {
 
 /**
  * The work areas of one `.ts` reference in an issue body (empty when it is in
- * no area). A reference with directories is decided by its directories alone:
- * from its first `src/` when it has one, else as a path below
- * `src/compute-engine/` or below `src/`. A test path (`test/...`) is in no
- * area. A bare file name gives the area of every file of `src/` with that
- * name.
+ * no area). A reference with directories is decided by its directories: from
+ * its first `src/` when it has one, else as a path below `src/compute-engine/`
+ * or below `src/`, else as the end of the path of a tracked file
+ * (`ir/lower.ts` is `src/compute-engine/compilation/ir/lower.ts`), which gives
+ * the area of every file that ends so. A test path (`test/...`, `tests/...`)
+ * is in no area. A bare file name gives the area of every file of `src/` with
+ * that name. When files of the six areas of §9 and files of other directories
+ * match one reference, the six areas alone count: `collections.ts` is the
+ * file of `library/`, not the one of `interval/`.
  */
 function areasOfReference(reference, name) {
-  if (!reference.includes('/')) return [...(areasOfBasename.get(name) ?? [])];
+  if (!reference.includes('/'))
+    return tableAreasFirst(areasOfBasename.get(name) ?? []);
   const path = reference.replace(/^(\.{1,2}\/)+/, '');
   const src = path.indexOf('src/');
+  if (src >= 0) {
+    const file = path.slice(src);
+    const area = areaOfTracked.get(file) ?? areaOfPath(file);
+    return area ? [area] : [];
+  }
+  if (/^tests?\//.test(path)) return [];
   const area =
-    src >= 0
-      ? areaOfPath(path.slice(src))
-      : /^test\//.test(path)
-        ? undefined
-        : (areaOfPath(`src/compute-engine/${path}`) ??
-          areaOfPath(`src/${path}`));
-  return area ? [area] : [];
+    areaOfTracked.get(`src/compute-engine/${path}`) ??
+    areaOfTracked.get(`src/${path}`) ??
+    areaOfPath(`src/compute-engine/${path}`) ??
+    areaOfPath(`src/${path}`);
+  if (area) return [area];
+  const areas = new Set();
+  for (const [file, a] of areaOfTracked)
+    if (file.endsWith(`/${path}`)) areas.add(a);
+  return tableAreasFirst(areas);
+}
+
+/** The areas of `areas` that are in the table of §9, or all of them when none
+ *  is. */
+function tableAreasFirst(areas) {
+  const all = [...areas];
+  const listed = all.filter((a) => TABLE_AREAS.includes(a));
+  return listed.length > 0 ? listed : all;
 }
 
 /**
@@ -811,6 +873,53 @@ function launchSuite() {
 }
 
 let waitingNoted = '';
+
+const boxLock = join(homedir(), '.claude', 'scripts', 'box-lock.mjs');
+
+/**
+ * The owner name of the run of `scripts/ci-nightly.sh` that holds the box
+ * lock, or undefined when no such run holds it. That script takes the lock as
+ * `ce-nightly-<pid>`, or as `<session name>:nightly-<pid>` when a Claude
+ * session started it. `--snapshot` reads the lock and changes nothing. When
+ * the lock cannot be read, the answer is undefined: the batch goes on.
+ */
+function nightlyRun() {
+  let status;
+  try {
+    status = execFileSync(process.execPath, [boxLock, 'status', '--snapshot'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 30_000,
+    });
+  } catch {
+    return undefined;
+  }
+  return nightlyHolder(status);
+}
+
+/** The nightly owner in the output of `box-lock.mjs status`, or undefined. */
+function nightlyHolder(status) {
+  return /^box-lock: HELD by (.*?\bnightly-\d+)(?= \(| — |$)/m.exec(
+    status
+  )?.[1];
+}
+
+/**
+ * True while a nightly run holds the box lock (see the header). It writes the
+ * reason to the log and to the status file once.
+ */
+function heldForNightly() {
+  const owner = nightlyRun();
+  if (owner === undefined) return false;
+  const note = `waiting: the nightly run holds the box lock (${owner})`;
+  if (note !== waitingNoted) log((waitingNoted = note));
+  if (note !== waitingNote) {
+    waitingNote = note;
+    writeStatus();
+  }
+  return true;
+}
+
 function schedule() {
   if (!stopRequested && existsSync(stopFile)) {
     stopRequested = true;
@@ -858,6 +967,7 @@ function schedule() {
     (sinceSuite.length >= suiteEvery || pending.length === 0)
   ) {
     if (running.size === 0) {
+      if (heldForNightly()) return;
       waitingNote = '';
       launchSuite();
     } else {
@@ -873,11 +983,13 @@ function schedule() {
   if (oneAtATime) {
     // The queue order decides; areas and other sessions are not read.
     if (pending.length > 0 && running.size === 0) {
+      if (heldForNightly()) return;
       waitingNote = '';
       launchItem(pending.shift());
     }
   }
   while (!oneAtATime && pending.length > 0) {
+    if (heldForNightly()) return;
     const others = otherSessions();
     if (running.size + others.length >= concurrency) {
       const note = `waiting: ${running.size} batch sessions, other sessions in this repo: ${others.join(', ') || 'none'}`;
@@ -941,8 +1053,13 @@ function schedule() {
   }
 }
 
-// Other sessions can end at any time: look again every minute.
-setInterval(schedule, 60_000);
+// Other sessions can end at any time: look again every minute. The status
+// file is written each time too (see the header); `schedule()` exits the
+// process when the batch ends, so this never replaces the end time.
+setInterval(() => {
+  schedule();
+  writeStatus();
+}, 60_000);
 writeFileSync(
   join(values.out, 'summary.md'),
   `# Batch of ${new Date().toISOString()}\n\n`

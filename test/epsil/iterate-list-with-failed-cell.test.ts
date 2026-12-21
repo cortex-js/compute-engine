@@ -416,7 +416,7 @@ describe('EPSIL A MAP OR FILTER VIEW OVER A LITERAL WITH A FAILED CELL', () => {
     ]);
   });
 
-  test('a cell with an effect is not evaluated by the check', () => {
+  test('a cell with an effect runs once, when the view is assigned', () => {
     const ce = new ComputeEngine();
     const printed: string[] = [];
     ce.effects = {
@@ -432,10 +432,12 @@ describe('EPSIL A MAP OR FILTER VIEW OVER A LITERAL WITH A FAILED CELL', () => {
       G +
         'function h(x) { print("ran"); 1/x }\nlet ys = map((u) => u, [1, h("a"), 3])\n1'
     );
-    expect(printed).toEqual([]);
-    // Only the `let xs` statement of the prefix.
-    expect(result.diagnostics.length).toBe(1);
-    // A read of the view runs the effect.
+    // The assignment lists a view that has an effect (CE-3190).
+    expect(printed).toEqual(['ran']);
+    // The `let xs` statement of the prefix, and the failed cell of `ys`, which
+    // the assignment computes.
+    expect(result.diagnostics.length).toBe(2);
+    // A read of the view does not run the effect again.
     executeEpsil(ce, 'for y in ys { 0 }\n1');
     expect(printed).toEqual(['ran']);
   });

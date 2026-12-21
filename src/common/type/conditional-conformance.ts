@@ -14,7 +14,9 @@ import {
   isSubtype,
   listElementType,
   listShapeKey,
+  provablyDisjoint,
 } from './subtype.js';
+import { resolveTypeAlias, stripNumericRanges } from './utils.js';
 import {
   freeTypeVariables,
   isDecidedConstraintType,
@@ -318,6 +320,92 @@ export function conditionalTargetBindings(
   }
 
   return bindings;
+}
+
+/**
+ * Does the conformance target `target`, or a part of it, fit in `type`?
+ * `integer` fits in `number`, and the integers that are not negative fit in
+ * `real<0..>` (the type of `abs(x)`), where `integer<0..>` conforms by
+ * inheritance. A numeric range is the only partial overlap that counts:
+ * `list<string>` and `list<number>` share only the empty list. The answer is
+ * `true` when the two are not proved disjoint (`integer` in `real<0.2..0.8>`).
+ */
+export function targetMayFit(target: Type, type: Type): boolean {
+  if (isSubtype(target, type)) return true;
+  const tier = stripNumericRanges(resolveTypeAlias(type));
+  return (
+    tier !== type && isSubtype(target, tier) && !provablyDisjoint(target, type)
+  );
+}
+
+/**
+ * Does the conditional target `head … where params` apply to some subtype of
+ * `subject`? With `list<T> … where T is Ordered` and a conformance of
+ * `integer`, it does for `list<number>`, because `list<integer>` conforms.
+ *
+ * An argument that meets the clause only through a subtype must stand at a
+ * covariant position of the head: `array<T>` does not apply to a subtype of
+ * `array<number>`, because `array<integer>` is not one.
+ *
+ * `mayConform` answers the same question for the `is` entries of the clause
+ * (`TypeResolver.mayConform`). Used only to admit a call that its values
+ * decide when it runs, never to select an implementation.
+ */
+export function conditionalTargetMayApply(
+  head: Type,
+  params: readonly TypeParameter[],
+  subject: Type,
+  conformsTo: ConformanceOracle,
+  mayConform: ConformanceOracle
+): boolean {
+  // A subject that contains the whole family (`collection` for `list<T>`).
+  if (isSubtype(widestConditionalTarget(head, params), subject)) return true;
+
+  const variables = new Set(params.map((p) => p.name));
+  const bindings: Record<string, Type> = Object.create(null);
+  if (!matchHead(head, subject, variables, bindings)) {
+    // A wider collection family: `list<T>` at `collection<number>`, where
+    // `list<number>` is a subtype of the subject.
+    const family = resolveTypeAlias(subject);
+    if (
+      typeof family !== 'object' ||
+      (family.kind !== 'collection' && family.kind !== 'indexed_collection') ||
+      params.some((p) => p.kind === 'value')
+    )
+      return false;
+    for (const p of params) bindings[p.name] = family.elements;
+    if (!isSubtype(substituteTypeVariables(head, bindings), subject))
+      return false;
+  }
+
+  // The bindings with `never` for each argument that only a subtype of it
+  // meets the clause: the head with them is a subtype of the head with
+  // `bindings` exactly when those arguments stand at covariant positions.
+  const narrowed: Record<string, Type> = Object.assign(
+    Object.create(null),
+    bindings
+  );
+  let narrows = false;
+  for (const p of params) {
+    const solved = bindings[p.name];
+    if (solved === undefined) return false;
+    if (!isDecidedConstraintType(solved)) continue;
+    const protocols = p.protocols ?? [];
+    const inBound = p.bound === undefined || isSubtype(solved, p.bound);
+    if (inBound && protocols.every((name) => conformsTo(solved, name)))
+      continue;
+    if (!inBound && !targetMayFit(p.bound!, solved)) return false;
+    if (!protocols.every((name) => mayConform(solved, name))) return false;
+    narrowed[p.name] = 'never';
+    narrows = true;
+  }
+  return (
+    !narrows ||
+    isSubtype(
+      substituteTypeVariables(head, narrowed),
+      substituteTypeVariables(head, bindings)
+    )
+  );
 }
 
 /**

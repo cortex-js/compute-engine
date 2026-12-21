@@ -77,9 +77,7 @@ const raw = [
   [6.5, 3.0, 5.8, 2.2], [7.6, 3.0, 6.6, 2.1], [4.9, 2.5, 4.5, 1.7],
   [7.3, 2.9, 6.3, 1.8], [6.7, 2.5, 5.8, 1.8], [7.2, 3.6, 6.1, 2.5],
 ]
-// workaround (CE-3178): a `const` holding a comprehension or a map is
-// re-evaluated at each read
-let iris: list<flower> =
+const iris: list<flower> =
   [{x: raw[i], kind: classes[ceil(i / 10)]} for i in 1..30]
 
 /// Column j of a list of rows
@@ -119,11 +117,11 @@ check("argmax petal length", (longest.x[3], longest.kind), (6.6, virginica()))
 // ---------------------------------------------------------------------------
 
 // Every fifth flower is held out: 6 test rows, 24 training rows
-let testIdx = filter(1..30, i => i % 5 == 0)
-let trainIdx = filter(1..30, i => i % 5 != 0)
-let Xtr = [iris[i].x for i in trainIdx]
+let testIdx = (1..30)[_ % 5 == 0]
+let trainIdx = (1..30)[_ % 5 != 0]
+let Xtr = iris[trainIdx]["x"]
 let ytr = [classIndex(iris[i].kind) for i in trainIdx]
-let Xte = [iris[i].x for i in testIdx]
+let Xte = iris[testIdx]["x"]
 let yte = [classIndex(iris[i].kind) for i in testIdx]
 
 /// A fitted scaler is a closure over the training means and deviations
@@ -197,8 +195,8 @@ checkNear(
 /// MinMaxScaler: each column mapped onto [0, 1] by the training range. The
 /// arithmetic stays exact, so the scaled flower is a vector of rationals.
 function minMaxScaler(rows: list<list<real>>) {
-  let lo = listFrom([min(column(rows, j)) for j in 1..4])
-  let hi = listFrom([max(column(rows, j)) for j in 1..4])
+  let lo = [min(column(rows, j)) for j in 1..4]
+  let hi = [max(column(rows, j)) for j in 1..4]
   (row: list<real>) => (row - lo) / (hi - lo)
 }
 
@@ -215,7 +213,7 @@ function kneighbors(
 }
 
 let mm = minMaxScaler(Xtr)
-let Mtr = listFrom(map(mm, Xtr))
+let Mtr = map(mm, Xtr)
 // numpy: lo = Xtr.min(0), hi = Xtr.max(0); (q - lo) / (hi - lo)
 check("min-max scaled flower is exact", mm([6.0, 2.9, 4.9, 1.6]), [
   1 / 2,
@@ -241,7 +239,11 @@ check(
 
 /// The model: per-class means and variances (ddof = 0) with sklearn's
 /// var_smoothing of 1e-9 times the largest feature variance
-type alias gnbModel = record{theta: list<list<real>>, sigma2: list<list<real>>, prior: list<real>}
+type alias gnbModel = record{
+  theta: list<list<real>>,
+  sigma2: list<list<real>>,
+  prior: list<real>
+}
 
 function fitGnb(X: list<list<real>>, labels: list<integer>) -> gnbModel {
   let smoothing = 1e-9 * max(colStds(X)^2)
@@ -254,9 +256,7 @@ function fitGnb(X: list<list<real>>, labels: list<integer>) -> gnbModel {
 }
 
 /// Joint log-likelihood log P(c) + sum_j log N(x_j | theta_cj, sigma2_cj)
-// workaround (CE-3194): a `gnbModel` parameter refuses the value of a function
-// declared `-> gnbModel`, since the inferred `prior` has `nan` in its type
-function jointLogLikelihood(m, x: list<real>) -> list<real> {
+function jointLogLikelihood(m: gnbModel, x: list<real>) -> list<real> {
   [
     N(
       ln(m.prior[c])
@@ -267,7 +267,7 @@ function jointLogLikelihood(m, x: list<real>) -> list<real> {
   ]
 }
 
-function gnbPredict(m, x: list<real>) -> integer {
+function gnbPredict(m: gnbModel, x: list<real>) -> integer {
   let j = jointLogLikelihood(m, x)
   indexOf(j, max(j))
 }
@@ -353,7 +353,7 @@ checkVec(
 // ---------------------------------------------------------------------------
 
 type tree = leaf(label: integer, size: integer)
-| split(feature: integer, threshold: real, left: tree, right: tree)
+  | split(feature: integer, threshold: real, left: tree, right: tree)
 
 function gini(labels: list<integer>) -> real {
   if length(labels) == 0 {
@@ -479,10 +479,10 @@ function kmeans(Z: list<list<real>>, init: list<list<real>>) {
       },
       Z,
     )
-    let next = listFrom([
+    let next = [
       colMeans([Z[i] for i in 1..length(Z) if labels[i] == k])
       for k in 1..length(centres)
-    ])
+    ]
     moved = next != centres
     centres = next
     rounds = rounds + 1
@@ -491,7 +491,7 @@ function kmeans(Z: list<list<real>>, init: list<list<real>>) {
   {centres, labels, inertia, rounds}
 }
 
-let Xall = map(f => f.x, iris)
+let Xall = iris["x"]
 let Zall = map(standardScaler(Xall), Xall)
 let km = kmeans(Zall, [Zall[1], Zall[11], Zall[21]])
 // numpy: Lloyd from rows 0, 10, 20; it stops after 6 assignment rounds
@@ -585,14 +585,20 @@ checkNear(
 // ---------------------------------------------------------------------------
 
 /// 2-2-1 sigmoid network, squared error, full-batch backpropagation
-type Net = object{W1: list<list<real>>, b1: list<real>, W2: list<real>, b2: real}
+type Net = object{
+  W1: matrix<real^(2x2)>,
+  b1: list<real^2>,
+  W2: list<real^2>,
+  b2: real
+}
 
 const xorX = [[0, 0], [0, 1], [1, 0], [1, 1]]
 const xorT = [0, 1, 1, 0]
 
 /// The hidden activations (4 x 2) and the outputs (4) for the four inputs
 function forward(net: Net) {
-  let H = N(sigmoid(matrixMultiply(xorX, net.W1) + [net.b1 for i in 1..4]))
+  let Z = matrixMultiply(xorX, net.W1) + repeat(net.b1, 4)
+  let H = N(map(row => sigmoid(row), Z))
   (H, N(sigmoid(matrixMultiply(H, net.W2) + net.b2)))
 }
 
@@ -600,11 +606,12 @@ function forward(net: Net) {
 function train(net: Net, rate: real) {
   let (H, O) = forward(net)
   let dO = (O - xorT) * O * (1 - O)
-  let dH = [dO[i] * net.W2 * H[i] * (1 - H[i]) for i in 1..4]
+  let w = net.W2
+  let dH = map((d, h) => d * w * h * (1 - h), dO, H)
   net.W2 = net.W2 - rate * matrixMultiply(transpose(H), dO)
   net.b2 = net.b2 - rate * sum(dO)
   net.W1 = net.W1 - rate * matrixMultiply(transpose(xorX), dH)
-  net.b1 = net.b1 - rate * colMeans(dH) * 4
+  net.b1 = net.b1 - rate * map(row => sum(row), transpose(dH))
 }
 
 let net =

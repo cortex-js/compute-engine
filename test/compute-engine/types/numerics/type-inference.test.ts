@@ -491,3 +491,69 @@ describe('INFERENCE ON OPERATOR-BOUND SYMBOLS (definition corruption guard)', ()
     );
   });
 });
+
+// CE-3503: a symbol that no inference reached (with `add()`, `subs()` or
+// `ReleaseHold`) is typed `unknown`, and can hold any number. The join of the
+// operand types is neutral in `unknown`, and typed `x + 1` as `integer`.
+describe('A SUM WITH A SYMBOL OF UNKNOWN TYPE', () => {
+  it('add() (CE-3503 witness)', () => {
+    const engine = new ComputeEngine();
+    const e = engine.symbol('x').add(1);
+    expect(e.isInteger).toBeUndefined();
+    expect(String(e.type)).toBe('number');
+    expect(
+      engine.function('Element', [e, 'Integers']).evaluate().toString()
+    ).toBe('Element(x + 1, "Integers")');
+  });
+
+  it('subs() (CE-3503)', () => {
+    const engine = new ComputeEngine();
+    const e = engine.parse('a+1').subs({ a: engine.symbol('x') });
+    expect(e.isInteger).toBeUndefined();
+    expect(String(e.type)).toBe('number');
+  });
+
+  it('ReleaseHold (CE-3503)', () => {
+    const engine = new ComputeEngine();
+    const e = engine.box(['Add', ['ReleaseHold', ['Hold', 'x']], 1]).evaluate();
+    expect(e.isInteger).toBeUndefined();
+    expect(String(e.type)).toBe('number');
+  });
+
+  it('the other routes give the same type (CE-3503)', () => {
+    const engine = new ComputeEngine();
+    const x = engine.symbol('x');
+    expect(String(engine.parse('x+1').type)).toBe('number');
+    expect(String(x.sub(engine.number(2)).type)).toBe('number');
+    expect(String(x.add(engine.number(1.5)).type)).toBe('number');
+    expect(String(x.add(engine.symbol('y')).type)).toBe('number');
+  });
+
+  it('a declared symbol keeps its type (CE-3503)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('n', 'integer');
+    expect(String(engine.symbol('n').add(1).type)).toBe('integer');
+    engine.declare('r', 'real');
+    expect(String(engine.symbol('r').add(1).type)).toBe('real');
+  });
+
+  it('an element of a list of unknown type is not read as a number', () => {
+    // Only a symbol typed `unknown` is read as `number`. On the derivation
+    // route, `a[1]` of a `list<unknown>` may be a list:
+    // `d([[1, 2], [3, 4]])` is `[4, 6]`.
+    const engine = new ComputeEngine();
+    engine.parse('d(a) := a[1] + a[2]').evaluate();
+    const f = engine.parse('x \\mapsto d([x, x])');
+    expect(f.type.toString()).toBe('(x: unknown) -> any');
+  });
+
+  it('an element of a list of unknown type beside an integer term is not an integer', () => {
+    // The join is neutral in `unknown`: `a[1] + 1` must not be typed
+    // `integer`, since `d([0.5, 0.5])` is 1.5.
+    const engine = new ComputeEngine();
+    engine.parse('d(a) := a[1] + 1').evaluate();
+    const f = engine.parse('x \\mapsto d([x, x])');
+    expect(f.type.toString()).not.toMatch(/integer/);
+    expect(f.type.toString()).toBe('(x: unknown) -> any');
+  });
+});

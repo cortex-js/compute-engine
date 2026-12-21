@@ -21,6 +21,7 @@ import {
   factsAreAbout,
   isExactRealLiteral,
   mergeTightestBounds,
+  readsRecordedParameter,
   relationFromChains,
 } from './constraint-subject.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
@@ -32,6 +33,7 @@ import {
   isCharacter,
   isDictionary,
   isObjectOrArray,
+  isContinuationOperand,
   isUnorderedSet,
   integerRangeElements,
   isFreeName,
@@ -56,14 +58,17 @@ import {
 } from './stochastic-equal.js';
 import {
   isComparableKindValue,
+  isKindValue,
   isKindValuePair,
   kindCompare,
   kindEqual,
   orderAnswer,
 } from './kind-compare.js';
 import { engineHasKindValues } from './value-kinds.js';
+import { isTransitivelyPure } from './transitive-purity.js';
 import { isMergeable } from './effects-of.js';
-import { sameBoundTypeTexts } from './same-value.js';
+import { isSameValue, sameBoundTypeTexts } from './same-value.js';
+import { collectionKindUnknown, producesSet } from './listed-element.js';
 import {
   activationRecordOf,
   functionValueTemplateOf,
@@ -440,11 +445,19 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
  * names:
  *
  * - `false`: the binding of each symbol and of each call head (`isSame`);
+ * - `'value'`: as for `false`, except inside a library quotation;
  * - `'heads'`: the binding of each call head only; symbols are compared by
  *   name (`sameNamesAndCallHeads()`);
  * - `true`: no binding (`sameSyntactic()`).
  */
-type SameMode = boolean | 'heads';
+type SameMode = boolean | 'heads' | 'value';
+
+/** Compare evaluated values, including quotations nested in collections.
+ * Keep binding-sensitive host identity for internal keys and deduplication. */
+export function sameValue(a: Expression, b: Expression): boolean {
+  if (!isFunction(a)) return a.isSame(b);
+  return same(a, b, undefined, undefined, 'value');
+}
 
 /**
  * Do the heads of `a` and `b` allow them to be the same integer sequence,
@@ -630,11 +643,22 @@ export function same(
       if (known !== undefined) return known;
     }
     if (syntactic !== true && !sameCallHead(a, b, boundA, boundB)) return false;
+    // A quotation compares the syntax it contains. MathJSON can bind the
+    // leaves of Hold while a computed quotation carries raw leaves. Compare
+    // both by name, keeping the binding check on Hold itself above.
+    if (
+      syntactic === 'value' &&
+      a.operator === 'Hold' &&
+      a.nops === 1 &&
+      isLibraryOperator(a) &&
+      isLibraryOperator(b)
+    )
+      return sameSyntactic(a.op1, b.op1);
     // Two function values of one literal are the same only when they read
     // the same activation records (`sameActivationRecords()`). The modes
     // that compare symbols by name do not compare them.
     if (
-      syntactic === false &&
+      (syntactic === false || syntactic === 'value') &&
       a.operator === 'Function' &&
       !sameActivationRecords(a, b)
     )
@@ -721,7 +745,13 @@ export function same(
   if (isSymbol(a) || isSymbol(b)) {
     if (!isSymbol(a) || !isSymbol(b)) return false;
     if (a.symbol !== b.symbol) return false;
-    return sameBinding(a, b, boundA, boundB, syntactic !== false);
+    return sameBinding(
+      a,
+      b,
+      boundA,
+      boundB,
+      syntactic === true || syntactic === 'heads'
+    );
   }
 
   // (No tensor special case: tensor values are canonical `List` function
@@ -1159,8 +1189,7 @@ function eqImpl(
   // sum of classes, a symbol whose value is a kind value) is evaluated
   // first, and the pair is tested again after that. An engine that has made
   // no kind value skips the dispatch (`engineHasKindValues()`).
-  const hasKindValues = engineHasKindValues(a.engine);
-  if (hasKindValues) {
+  if (engineHasKindValues(a.engine)) {
     const boxedB =
       typeof inputB === 'number' ? a.engine.number(inputB) : inputB;
     if (isKindValuePair(a, boxedB)) {
@@ -1172,11 +1201,18 @@ function eqImpl(
   // We want to give a chance to the eq handler of the functions first.
   // The tier is passed to the handler: a handler that does prover-tier work
   // (e.g. relation equivalence) declines when `prover` is false.
-  if (a.operatorDefinition?.eq) {
+  // A handler compares a call of its operator. A symbol that names the
+  // operator (`Hold`) has the same definition, but it is not a call, so the
+  // handler is not asked: the symbol branch below decides `Hold = Hold`.
+  if (isFunction(a) && a.operatorDefinition?.eq) {
     const cmp = a.operatorDefinition.eq(a, a.engine.expr(inputB), prover);
     if (cmp !== undefined) return cmp;
   }
-  if (typeof inputB !== 'number' && inputB.operatorDefinition?.eq) {
+  if (
+    typeof inputB !== 'number' &&
+    isFunction(inputB) &&
+    inputB.operatorDefinition?.eq
+  ) {
     const cmp = inputB.operatorDefinition.eq(inputB, a, prover);
     if (cmp !== undefined) return cmp;
   }
@@ -1193,16 +1229,21 @@ function eqImpl(
   // With no tolerance, an expression over symbols with exact values is
   // compared by its exact value (`exactValueOfExpression()`).
   if (!withinTolerance) a = exactValueOfExpression(a) ?? a;
-  // The operands before `.N()`, for the assumptions database below.
-  const aExact = a;
-  a = valueForEquality(a);
+  // `aWritten` and `bWritten` are the operands for the assumptions database
+  // below. `aExact` and `bExact` are the operands before `.N()`, with an
+  // integral replaced by its exact value (`operandForComparison()`).
+  const aWritten = a;
+  const { exact: aExact, value: aValue } = operandForComparison(a);
+  a = aValue;
   let b: Expression;
+  let bWritten: Expression;
   let bExact: Expression;
-  if (typeof inputB === 'number') b = bExact = a.engine.expr(inputB);
+  if (typeof inputB === 'number') b = bExact = bWritten = a.engine.expr(inputB);
   else {
     bExact = inputB.isCanonical ? inputB : inputB.canonical;
     if (!withinTolerance) bExact = exactValueOfExpression(bExact) ?? bExact;
-    b = valueForEquality(bExact);
+    bWritten = bExact;
+    ({ exact: bExact, value: b } = operandForComparison(bExact));
   }
 
   //
@@ -1230,8 +1271,9 @@ function eqImpl(
   // `.N()` are the written operands: a hook reads the exact value of an
   // operand through them (`exact()`), so that `Quantity(1/2, rad)` is not
   // equal to `n` when the value of `n` is `1/2 − 10⁻³⁰`, although the two
-  // floats are equal.
-  if (hasKindValues) {
+  // floats are equal. The gate is read again: the evaluation of the operands
+  // can make the first kind value of the engine.
+  if (engineHasKindValues(a.engine)) {
     const evaluatedKindAnswer = kindEqual(a, b, {
       prover,
       written: [aExact, bExact],
@@ -1257,10 +1299,14 @@ function eqImpl(
   // to both be function expressions.
   //
   if (isFunction(a) || isFunction(b)) {
-    // If the function has a special handler for equality, use it
-    let cmp = a.operatorDefinition?.eq?.(a, b, prover);
+    // If the function has a special handler for equality, use it. Only the
+    // handler of a call is asked: a symbol that names an operator is not a
+    // call of it.
+    let cmp = isFunction(a)
+      ? a.operatorDefinition?.eq?.(a, b, prover)
+      : undefined;
     if (cmp !== undefined) return cmp;
-    cmp = b.operatorDefinition?.eq?.(b, a, prover);
+    cmp = isFunction(b) ? b.operatorDefinition?.eq?.(b, a, prover) : undefined;
     if (cmp !== undefined) return cmp;
 
     // If the expressions are structurally identical, they are equal — EXCEPT
@@ -1321,9 +1367,16 @@ function eqImpl(
     // decline and the numeric-difference logic below cannot decide.
     // Ordered comparison when both are indexed; membership otherwise.
     if (a.isCollection && b.isCollection) {
-      // A set never equals a sequence, whatever the elements
-      if (a.type.matches('set<any>') !== b.type.matches('set<any>'))
-        return false;
+      // A set never equals a sequence, whatever the elements. The kind is
+      // read with `producesSet()`: a lazy view over a source declared
+      // `collection` (`Filter(d, p)`, typed `collection<integer>`) is a set
+      // when the source holds a set. When the source holds no value yet, the
+      // kind is not known (`collectionKindUnknown()`): the source can later
+      // hold a set, so the comparison is undecided.
+      if (producesSet(a) !== producesSet(b))
+        return collectionKindUnknown(a) || collectionKindUnknown(b)
+          ? undefined
+          : false;
       // A STRING never equals a collection of another kind, whatever the
       // characters. A string is an indexed collection of its grapheme
       // clusters, so without this the element walk below compared `"ab"` with
@@ -1334,6 +1387,11 @@ function eqImpl(
       // ones are caught by `isSame` above, and differing ones have differing
       // characters.
       if (isString(a) !== isString(b)) return false;
+      // Two set literals: the number of their elements does not decide, since
+      // two elements with different trees can have one value (`{x, 1}` is
+      // `{1}` when `x` is 1).
+      if (isSetLiteral(a) && isSetLiteral(b))
+        return eqSetLiterals(a, b, prover, withinTolerance);
       const ca = a.count;
       const cb = b.count;
       if (ca === undefined || cb === undefined) return undefined;
@@ -1475,11 +1533,18 @@ function eqImpl(
   // that is we want 0.9 and 9/10 to be considered equal
   //
   if (isNumber(a) && isNumber(b)) {
-    if (a.isFinite && b.isFinite)
+    if (a.isFinite && b.isFinite) {
+      // Two values that rounding can separate, or make equal, are compared by
+      // their exact values
+      const order = withinTolerance
+        ? undefined
+        : exactOrderOfNearPair(aExact, bExact, a, b);
+      if (order !== undefined) return order === 0;
       return (
         equalValues(a, b, aExact, bExact, withinTolerance) &&
         !exactValuesDiffer(aExact, bExact)
       );
+    }
     if (a.isNaN || b.isNaN) return false;
     if (a.isInfinity && b.isInfinity && a.sgn === b.sgn) return true;
     return false;
@@ -1507,8 +1572,8 @@ function eqImpl(
   // before `.N()` are looked up first. The operands after `.N()` are looked
   // up too, for a fact that was stated with a float.
   //
-  const pairs: [Expression, Expression][] = [[aExact, bExact]];
-  if (a !== aExact || b !== bExact) pairs.push([a, b]);
+  const pairs: [Expression, Expression][] = [[aWritten, bWritten]];
+  if (a !== aWritten || b !== bWritten) pairs.push([a, b]);
   for (const [x, y] of pairs)
     if (ce.ask(ce.expr(['Equal', x, y])).length > 0) return true;
   for (const [x, y] of pairs)
@@ -1739,6 +1804,13 @@ export function cmp(
     tolerance ??
     (isExactOperand(a) && isExactOperand(b) ? a.engine.tolerance : 0);
   const c = cmpWithTolerance(a, b, within, strict);
+  if (c === undefined && !strict) {
+    // The `.N()` value of an integral is a measurement, which the rules
+    // above do not order: its exact value or its estimate is compared.
+    const x = withoutQuadrature(a);
+    const y = typeof b === 'number' ? b : withoutQuadrature(b);
+    return x === a && y === b ? undefined : cmp(x, y, tolerance);
+  }
   // Two exact numbers are compared exactly, with no tolerance: `1/3` is
   // greater than `3333333333333/10¹³`, as the operator `Greater` says.
   // Outside of the tolerance the values decide the order correctly, so only
@@ -2056,7 +2128,7 @@ function cmpWithTolerance(
     // If the function has a special handler for equality, use it. Only a
     // definite `true` means equal; `false` (definitely not equal) and
     // `undefined` (unknown) fall through to the numeric comparison below.
-    const cmp = a.operatorDefinition?.eq?.(a, b);
+    const cmp = isFunction(a) ? a.operatorDefinition?.eq?.(a, b) : undefined;
     if (cmp === true) return '=';
 
     // Against a zero, the sign of `a` is read first, as for the operands in
@@ -3153,6 +3225,14 @@ function orderByValue(
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
   if (aN.isNaN === true || bN.isNaN === true) return undefined;
+  // Two values that rounding can separate, or make equal, are ordered by
+  // their exact values, as in `eq()`. Only `cmp()` with no tolerance argument
+  // gives a `tolerance` of 0 without `strict`.
+  if (!strict && tolerance === 0) {
+    const order = exactOrderOfNearPair(a, b, aN, bN);
+    if (order === 'unordered') return undefined;
+    if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
+  }
   if (aN.isComplex || bN.isComplex) {
     // With no tolerance, a computed zero can be the rounding of a value that
     // is not zero, so only an EXACT zero difference is a tie.
@@ -4007,16 +4087,46 @@ function containsNaNLeaf(expr: Expression): boolean {
  * (`π`), a symbol whose value is an exact number literal, or an exact
  * constant expression (`√2 + 1`, `isExactConstantExpression()`). A float
  * literal, a symbol whose value is a float, and an expression that is not a
- * pure constant (`f(2)`, `x + 1`) are not: their values are compared with no
- * tolerance (`cmp()`, `eq()`).
+ * pure constant (`x + 1`) are not: their values are compared with no
+ * tolerance (`cmp()`, `eq()`). Nor is a call of an operator that a standard
+ * library did not define (`h(3)` with `h := t ↦ 0.5t`): its operands do not
+ * show the numbers of its body or of its handler.
  */
 function isExactOperand(x: number | Expression): boolean {
   if (typeof x === 'number') return Number.isInteger(x);
   if (isNumber(x)) return x.isExact;
-  if (isSymbol(x)) return isExactSymbol(x);
+  if (isSymbol(x)) return isExactSymbol(x) && callsOnlyLibraryOperators(x);
   // A constant declared with a float value (`g := 9.81`) makes `g + 1` a
   // float.
-  return isExactConstantExpression(x) && hasOnlyExactValues(x);
+  return (
+    isExactConstantExpression(x) &&
+    hasOnlyExactValues(x) &&
+    callsOnlyLibraryOperators(x)
+  );
+}
+
+/**
+ * True when the operator of each function expression in `x`, and in the
+ * values of its symbols followed to any depth, has a definition that a
+ * standard library made (`_standardLibrary`). A symbol whose value is `h(3)`,
+ * also inside `c + 1`, gives `false`. `seen` holds the values that the walk
+ * read.
+ */
+function callsOnlyLibraryOperators(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isSymbol(x)) {
+    const v = x.value;
+    if (v === undefined || isNumber(v) || seen.has(v)) return true;
+    seen.add(v);
+    return callsOnlyLibraryOperators(v, seen);
+  }
+  if (!isFunction(x)) return true;
+  const def = x.operatorDefinition as
+    { _standardLibrary?: boolean } | undefined;
+  if (def?._standardLibrary !== true) return false;
+  return x.ops.every((op) => callsOnlyLibraryOperators(op, seen));
 }
 
 /**
@@ -4035,6 +4145,133 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
   return exactRealValueOf(x);
 }
 
+/**
+ * The order of the exact values of `a` and `b`, when their numeric values `x`
+ * and `y` (from `.N()`) are too close to decide the comparison: they agree
+ * within the engine tolerance (`agreeWithinTolerance()`). `'unordered'` for
+ * two different values of which one is complex. `undefined` when the numeric
+ * values are not close, when an operand has no exact value, when no exact
+ * order is known, and when the caller compares the two operands exactly
+ * already (`isExactOperand()`).
+ *
+ * The terms of `∑_{n=1}^{40} 3^{-n}` are rounded one by one under `.N()`, so
+ * its last digit is not the one of `(1 − 3^{-40})/2`, which is its exact
+ * value. An exact value is an exact number, real or complex, or an exact
+ * constant expression (`y·ln 6` with `y := 1/3` is `ln(6)/3`). The result
+ * never comes from the tolerance: two constants that `exactConstantOrder()`
+ * does not order (`LambertW(1)/3` and `LambertW(1)/3 + 10⁻¹⁵`) give
+ * `undefined`, and the caller compares their values at the working precision.
+ *
+ * An exact evaluation can cost much more than a numeric one
+ * (`∑_{n=1}^{10000} 1/n`), so it is done only for such a pair, and not for
+ * two operands that are the same expression. A comparison of the same pair
+ * made during that evaluation gives `undefined`: this stops a recursion with
+ * no end. Another pair compared during it is not affected.
+ */
+function exactOrderOfNearPair(
+  a: Expression,
+  b: Expression,
+  x: Expression,
+  y: Expression
+): -1 | 0 | 1 | 'unordered' | undefined {
+  if (isNumber(a) && isNumber(b)) return undefined;
+  if (!isNumber(x) || !isNumber(y) || !agreeWithinTolerance(x, y))
+    return undefined;
+  if (isExactOperand(a) && isExactOperand(b)) return undefined;
+  if (!hasNoInexactLeaf(a) || !hasNoInexactLeaf(b)) return undefined;
+  if (a.isSame(b)) return undefined;
+  if (
+    activeNearPairs.some(
+      ([c, d]) => (a.isSame(c) && b.isSame(d)) || (a.isSame(d) && b.isSame(c))
+    )
+  )
+    return undefined;
+  activeNearPairs.push([a, b]);
+  try {
+    const u = exactFormOfOperand(a);
+    if (u === undefined) return undefined;
+    const v = exactFormOfOperand(b);
+    if (v === undefined) return undefined;
+    if (u.isSame(v)) return 0;
+    if (isNumber(u) && isNumber(v))
+      return exactCompareNumbers(u, v) ?? 'unordered';
+    return exactConstantOrder(u, v);
+  } finally {
+    activeNearPairs.pop();
+  }
+}
+
+/** The pairs that `exactOrderOfNearPair()` is evaluating exactly. */
+const activeNearPairs: [Expression, Expression][] = [];
+
+/** The exact value of `x` as a finite exact number or an exact constant
+ *  expression, or `undefined`: see `exactOrderOfNearPair()`. */
+function exactFormOfOperand(x: Expression): Expression | undefined {
+  const exactNumberOrNone = (v: Expression) =>
+    isNumber(v) && v.isExact && v.isFinite === true ? v : undefined;
+  if (isNumber(x)) return exactNumberOrNone(x);
+  if (!isTransitivelyPure(x)) return undefined;
+  // A parameter bound to the float of its argument: an evaluation of `x`
+  // reads that float.
+  if (readsRecordedParameter(x)) return exactRealValueOf(x);
+  const value = x.evaluate();
+  if (isNumber(value)) return exactNumberOrNone(value);
+  return isExactConstantExpression(value) && hasOnlyExactValues(value)
+    ? value
+    : undefined;
+}
+
+/**
+ * True when the finite numbers `x` and `y` agree within the engine
+ * tolerance, part by part, relative to the largest part when it is above 1.
+ *
+ * Below 1, the tolerance is absolute: the terms of a sum can cancel, and the
+ * rounding error of its value is then relative to the terms, not to the
+ * value (`∑_{n=1}^{40} 3^{-n} − (1 − 3^{-40})/2` is `−10⁻²¹`, and its exact
+ * value is 0). The cost is that two values below the tolerance are always
+ * evaluated exactly.
+ */
+function agreeWithinTolerance(x: Expression, y: Expression): boolean {
+  let scale = BigDecimal.ONE;
+  const differences: BigDecimal[] = [];
+  for (const part of ['re', 'im'] as const) {
+    const u = valueAtWorkingPrecision(x, part);
+    const v = valueAtWorkingPrecision(y, part);
+    if (u === undefined || v === undefined) return false;
+    if (u.abs().gt(scale)) scale = u.abs();
+    if (v.abs().gt(scale)) scale = v.abs();
+    differences.push(u.sub(v).abs());
+  }
+  const limit = scale.mul(x.engine._bignumTolerance);
+  return differences.every((d) => d.lte(limit));
+}
+
+/**
+ * True when no number that `x` shows is a float: in its literals and in the
+ * values of its symbols, followed to any depth. A bound name (the index of a
+ * sum, the parameter of a function literal) has no value of its own. The body
+ * of a function that `x` calls is not read. `seen` holds the values that the
+ * walk read.
+ */
+function hasNoInexactLeaf(
+  x: Expression,
+  bound?: BinderMap,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isNumber(x)) return x.isExact;
+  if (isSymbol(x)) {
+    if (isBoundHere(bound?.get(x.symbol), x.valueDefinition)) return true;
+    if (isExactSymbol(x)) return true;
+    const value = x.value;
+    if (value === undefined || seen.has(value)) return true;
+    seen.add(value);
+    return hasNoInexactLeaf(value, undefined, seen);
+  }
+  if (!isFunction(x)) return true;
+  const inner = extendBinders(bound, boundVariableBindings(x));
+  return x.ops.every((op) => hasNoInexactLeaf(op, inner, seen));
+}
+
 /** True when every number literal of `x` is exact and every symbol of `x`
  *  has an exact value (`isExactSymbol()`). */
 function hasOnlyExactValues(x: Expression): boolean {
@@ -4050,7 +4287,10 @@ function hasOnlyExactValues(x: Expression): boolean {
  * or a symbol whose value is an exact number or an exact constant
  * expression. A constant declared with a float value (`g := 9.81`) is not.
  * The definition of a function expression of `isExactOperand()` is the
- * same, see `hasOnlyExactValues()`.
+ * same, see `hasOnlyExactValues()`. `isExactOperand()` also requires that the
+ * value of the symbol calls only library operators
+ * (`callsOnlyLibraryOperators()`); a caller that evaluates the value exactly,
+ * body of a user function included, does not need that test.
  */
 export function isExactSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;
@@ -4130,24 +4370,322 @@ function equalValues(
 }
 
 /**
- * The value of the canonical operand `x` that `eq()` compares: `x` itself
- * when it has unknowns, its exact evaluation when it is a pure collection
- * of exact values (`[1, 2, 3]/3` is `[1/3, 2/3, 1]`: under `.N()` its last
- * element is `0.999…`, and the elements are compared with no tolerance),
- * and `x.N()` otherwise.
+ * The value of the canonical operand `x` that `eq()` compares: its exact
+ * evaluation when it is a pure set that evaluates to a set literal (a set
+ * literal with unknowns is not evaluated), `x` itself when it has unknowns,
+ * its exact evaluation when it is a pure indexed collection, and `x.N()`
+ * otherwise.
+ *
+ * The evaluated collection gives evaluated elements, and the element walk
+ * of `eqImpl()` compares them one by one, each by `eq()`. So a collection
+ * is not given to `.N()` whole: `[1, 2, 3]/3` is
+ * `[1/3, 2/3, 1]`, but under `.N()` its last element is `0.999…`; and the
+ * elements of `Map(k ↦ ∫₀^∞ e^{-kt} dt, [2, 3])` are `1/2` and `1/3`, but
+ * under `.N()` they are the values of a numeric quadrature, and the
+ * elements are compared with no tolerance. An integral that is not in an
+ * indexed collection: see `operandForComparison()`.
  */
 function valueForEquality(x: Expression): Expression {
-  if (x.unknowns.length > 0) return x;
+  // The elements of two set literals are compared one by one too
+  // (`eqSetLiterals()`), also when they have unknowns: `Union({x}, {1})` is
+  // `{x, 1}`, whose number of elements depends on `x`. Another set (an
+  // interval) keeps its `.N()` value.
+  const hasUnknowns = x.unknowns.length > 0;
+  if (
+    (isFunction(x) || isSymbol(x)) &&
+    !(hasUnknowns && isSetLiteral(x)) &&
+    x.type.matches('set<any>') &&
+    x.isPure === true
+  ) {
+    const value = x.evaluate();
+    if (isSetLiteral(value)) return value;
+  }
+  if (hasUnknowns) return x;
   // `isCollection` is false for `Multiply(1/3, [1, 2, 3])`: its type is
   // read instead.
   if (
     isFunction(x) &&
     x.type.matches('indexed_collection<any>') &&
-    x.isPure === true &&
-    hasOnlyExactValues(x)
+    x.isPure === true
   )
     return x.evaluate();
   return x.N();
+}
+
+/** True when `x` is a set written as its elements: not a comprehension, and
+ *  not a progression with an ellipsis (see `isUnorderedSet()`, which is
+ *  false for a set of fewer than two elements). */
+function isSetLiteral(
+  x: Expression
+): x is Expression & { readonly ops: ReadonlyArray<Expression> } {
+  if (!isFunction(x, 'Set')) return false;
+  if (x.nops === 0) return true;
+  if (x.nops === 1) return !isContinuationOperand(x.op1);
+  return isUnorderedSet('Set', x.ops);
+}
+
+/**
+ * Whether two set literals have the same elements: `true` when the value of
+ * each element of one is the value of an element of the other, `false` when
+ * an element is known to differ from every element of the other set, and
+ * `undefined` otherwise (`{x, 1}` and `{2, 1}`).
+ *
+ * An element is compared first with the elements of the other set that have
+ * its hash (`isSameValue()`, as the `eq` handler of `Set` does), and then,
+ * when none is the same, with the others. Two literals (numbers or strings)
+ * that are not the same are two values, so they are not compared again, also
+ * with `withinTolerance`. `NaN` is the same element as `NaN`, in a set, as
+ * it is for the `eq` handler.
+ *
+ * An element that is not pure is not evaluated here, since each pair would
+ * evaluate it again: its pairs are undecided.
+ */
+function eqSetLiterals(
+  a: { readonly ops: ReadonlyArray<Expression> },
+  b: { readonly ops: ReadonlyArray<Expression> },
+  prover: boolean,
+  withinTolerance: boolean
+): boolean | undefined {
+  const isLiteral = (x: Expression): boolean => isNumber(x) || isString(x);
+  // Two draws with one tree are two values (`isMergeable()`)
+  let hasDraw = false;
+  /** The elements of `xs` that are not the same as an element of `ys`. */
+  const notIn = (
+    xs: ReadonlyArray<Expression>,
+    ys: ReadonlyArray<Expression>
+  ): Expression[] => {
+    const byHash = new Map<number, Expression[]>();
+    for (const y of ys) {
+      const bucket = byHash.get(y.hash);
+      if (bucket === undefined) byHash.set(y.hash, [y]);
+      else bucket.push(y);
+    }
+    return xs.filter((x) => {
+      const same = byHash.get(x.hash)?.find((y) => isSameValue(x, y));
+      if (same === undefined) return true;
+      if (!isMergeable(x) || !isMergeable(same)) hasDraw = true;
+      return false;
+    });
+  };
+  const onlyInA = notIn(a.ops, b.ops);
+  const onlyInB = notIn(b.ops, a.ops);
+
+  // A literal of one set that is not in the other must be the value of an
+  // element that is not a literal, and an element has one value: `{x, 1}` and
+  // `{x, 2}` are not equal, since `x` is not both 1 and 2. A draw can have a
+  // different value in each set, so the count does not apply to it.
+  if (!hasDraw) {
+    const literals = [...onlyInA, ...onlyInB].filter(isLiteral).length;
+    const others = [...a.ops, ...onlyInB].filter((x) => !isLiteral(x)).length;
+    if (literals > others) return false;
+  }
+
+  // Once a pair is undecided, only an element that differs from every
+  // element of the other set changes the answer, so the comparison of each
+  // later element stops at its first undecided pair.
+  let undecided = hasDraw;
+  for (const [xs, ys] of [
+    [onlyInA, b.ops],
+    [onlyInB, a.ops],
+  ]) {
+    const nonLiterals = ys.filter((y) => !isLiteral(y));
+    for (const x of xs) {
+      let found: boolean | undefined = false;
+      for (const y of isLiteral(x) ? nonLiterals : ys) {
+        const cmp =
+          x.isPure === true && y.isPure === true
+            ? eqImpl(x, y, prover, withinTolerance)
+            : undefined;
+        if (cmp === false) continue;
+        found = cmp;
+        if (cmp === true || undecided) break;
+      }
+      if (found === false) return false;
+      if (found === undefined) undecided = true;
+    }
+  }
+  return undecided ? undefined : true;
+}
+
+/**
+ * The canonical operand `x` of a comparison, as the expression to compare
+ * (`exact`) and its value (`value`, see `valueForEquality()`).
+ *
+ * Under `.N()`, a definite integral is computed by a quadrature, and its
+ * value is an estimate with an uncertainty, a `Measurement`:
+ * `∫₀^∞ e^{-3t} dt` is `0.33333333333333337 ± 3·10⁻¹⁶`. A comparison has no
+ * tolerance, so this estimate is not equal to `1/3`. When `.N()` gives such
+ * an estimate, `x` is evaluated, and the comparison uses its exact value,
+ * `1/3`.
+ *
+ * The evaluated form is used only when it is made of numbers and constants
+ * (`isGroundValue()`). An integral with no closed form stays an integral, and
+ * in the evaluation of a call `f(3)` that integral can name the parameter of
+ * `f` without its argument. The estimate without its uncertainty, a float, is
+ * then both `exact` and `value`, since a comparison of measurements reads only
+ * their nominals: with `f(3)` as `exact`, which holds no float, the
+ * comparison would use the engine tolerance.
+ *
+ * The value of a tuple is the tuple of the operands that its components give
+ * (`comparedComponent()`), which `eqImpl()` compares one by one: under `.N()`,
+ * the tuple `(3y, 2)` with `y := 1/3` is `(0.999…, 2)`. Another
+ * expression whose value is a tuple (`y·(3, 6)`) is evaluated first, and a
+ * component whose evaluated form is not made of numbers and constants keeps
+ * its `.N()` value, for the reason given above.
+ *
+ * The result of `.N()` is tested, not the operator of `x`: the integral can
+ * be in the value of a symbol or in the body of a function that `x` calls.
+ * A measurement that remains after the evaluation was written by the user,
+ * and `x` is then compared by the rules of the value kinds. An operand that
+ * is not pure is not evaluated a second time.
+ */
+function operandForComparison(x: Expression): {
+  exact: Expression;
+  value: Expression;
+} {
+  const ce = x.engine;
+  // A symbol that holds a tuple is read, not evaluated: the exact evaluation
+  // of a component such as `∑ 1/n` can be much slower than its `.N()`.
+  const tuple = isSymbol(x) ? (x.value ?? x) : x;
+  if (isLibraryTuple(tuple) && x.unknowns.length === 0 && isTransitivelyPure(x))
+    return {
+      exact: x,
+      value: ce._fn('Tuple', tuple.ops.map(comparedComponent)),
+    };
+
+  const value = valueForEquality(x);
+  if (value === x) return { exact: x, value };
+  const isTupleValue = isLibraryTuple(value);
+  if (!isTupleValue && !holdsMeasurement(value)) return { exact: x, value };
+  if (!isTransitivelyPure(x)) return { exact: x, value };
+
+  const exact = x.evaluate();
+  if (isTupleValue) {
+    if (!isLibraryTuple(exact) || exact.nops !== value.nops)
+      return { exact: x, value };
+    const components = exact.ops.map((component, i) =>
+      isGroundComponent(component) ? comparedComponent(component) : value.ops[i]
+    );
+    return { exact: x, value: ce._fn('Tuple', components) };
+  }
+  if (holdsMeasurement(exact)) return { exact: x, value };
+  if (isGroundValue(exact)) {
+    const exactValue = valueForEquality(exact);
+    if (!holdsMeasurement(exactValue)) return { exact, value: exactValue };
+  }
+  if (!isFunction(value) || !isMeasurementValue(value))
+    return { exact: x, value };
+  return { exact: value.op1, value: value.op1 };
+}
+
+/** True when `x` is a call of the library operator `Tuple`. */
+function isLibraryTuple(x: Expression): x is Expression & {
+  readonly ops: ReadonlyArray<Expression>;
+  readonly nops: number;
+} {
+  return isFunction(x, 'Tuple') && isLibraryOperator(x, 'Tuple');
+}
+
+/**
+ * The component `x` of a tuple, as the expression that `eqImpl()` compares:
+ *
+ * - its exact value when it has one: with `y := 1/3`, `3y` is `1`, not
+ *   `0.999…`;
+ * - its evaluated form when that is an exact constant: `y·ln 6` is `ln(6)/3`,
+ *   which `eqImpl()` compares by enclosures. The evaluated form is tested,
+ *   not only `x`: a call `f(3)` does not show a float in the body of `f`;
+ * - `x` itself when it shows no float and has a bound name or a condition (a
+ *   finite sum): `eqImpl()` evaluates it exactly only when its value is close
+ *   to the other one (`exactOrderOfNearPair()`);
+ * - its evaluated form when its value is of another kind (a quantity), and
+ *   `x` itself for a dictionary, which compares its own entries;
+ * - otherwise its value, as `operandForComparison()` gives it: a float, a
+ *   tuple or a collection.
+ *
+ * A value that holds a `NaN` is always given as that value, since
+ * `eqImpl()` looks for a `NaN` literal in two identical tuples.
+ */
+function comparedComponent(x: Expression): Expression {
+  if (isNumber(x) || isString(x)) return x;
+  const exactComponent = exactValueOfExpression(x);
+  if (exactComponent !== undefined) return exactComponent;
+  const { exact, value } = operandForComparison(x);
+  if (exact !== x) return exact;
+  if (value === x || containsNaNLeaf(value) || !isTransitivelyPure(x))
+    return value;
+  if (isNumber(value)) {
+    if (!hasOnlyExactValues(x)) return hasNoInexactLeaf(x) ? x : value;
+    const evaluated = x.evaluate();
+    const isExact = isNumber(evaluated)
+      ? evaluated.isExact
+      : isExactConstantExpression(evaluated);
+    return isExact ? evaluated : value;
+  }
+  if (isDictionary(value)) return x;
+  if (
+    isLibraryTuple(value) ||
+    value.type.matches('indexed_collection<any>') ||
+    value.type.matches('set<any>')
+  )
+    return value;
+  const evaluated = x.evaluate();
+  return isGroundComponent(evaluated) ? evaluated : value;
+}
+
+/** True when `x` is a ground value (`isGroundValue()`), or a value of a kind
+ *  with a ground first operand: the unit of a quantity is a symbol that is not
+ *  a constant, so only the magnitude is tested. */
+function isGroundComponent(x: Expression): boolean {
+  if (isGroundValue(x)) return true;
+  return (
+    isFunction(x) &&
+    isKindValue(x) &&
+    x.unknowns.length === 0 &&
+    isGroundValue(x.op1)
+  );
+}
+
+/** True when `x` is made only of number and string literals, constants, and
+ *  operators applied to them: it has no bound name, and no name whose value
+ *  can change. */
+function isGroundValue(x: Expression): boolean {
+  if (isNumber(x) || isString(x)) return true;
+  if (isSymbol(x)) return x.isConstant === true;
+  return isFunction(x) && x.ops.every(isGroundValue);
+}
+
+/** True when `x` is a value of the library operator `Measurement`. */
+function isMeasurementValue(x: Expression): boolean {
+  return isFunction(x, 'Measurement') && isLibraryOperator(x, 'Measurement');
+}
+
+/** True when `x` is a measurement or has one among its operands, at any
+ *  depth. The value of a symbol is not read. */
+function holdsMeasurement(x: Expression): boolean {
+  if (!isFunction(x) || !engineHasKindValues(x.engine, 'measurement'))
+    return false;
+  return isMeasurementValue(x) || x.ops.some(holdsMeasurement);
+}
+
+/**
+ * The operand `x` of `cmp()` as a number or an exact constant expression,
+ * when its `.N()` value is the estimate of a quadrature
+ * (`operandForComparison()`), and `x` itself otherwise. An operand that is
+ * not pure is not evaluated again.
+ */
+function withoutQuadrature(x: Expression): Expression {
+  if (!isFunction(x) && !isSymbol(x)) return x;
+  const canonical = x.isCanonical ? x : x.canonical;
+  if (canonical.unknowns.length > 0) return x;
+  if (!isTransitivelyPure(canonical)) return x;
+  const { exact, value } = operandForComparison(canonical);
+  // A call `f(3)` is itself an exact constant expression
+  if (
+    exact !== canonical &&
+    (isNumber(exact) || isExactConstantExpression(exact))
+  )
+    return exact;
+  return isNumber(value) ? value : x;
 }
 
 /**

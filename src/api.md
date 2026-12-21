@@ -864,6 +864,11 @@ that binds them (`'where T is Comparable'`; the `where` word may be
 omitted). A malformed clause, or a head variable the clause does not bind,
 throws.
 
+Without `options.where`, a declared type with type parameters, given by
+its name (`'Bag'`) or with the names of its declared parameters
+(`'Bag<T>'`), makes every application of the type conform
+(`Bag<integer>`, `Bag<string>`, …).
+
 ####### type
 
 `string`
@@ -1793,6 +1798,8 @@ typeError(expectedType, actualType, where?): Expression
 ```ts
 hold(expr): Expression
 ```
+
+Load syntax as quotation data without activating escape nodes.
 
 ####### expr
 
@@ -3589,9 +3596,72 @@ _isLiteralData(): boolean
 
 Internal. Is this node written-out DATA: a canonical `List` or `Tuple`
 bound to the standard library whose every element is a number literal,
-a failed cell, or such a `List` or `Tuple` in turn? A failed cell is an
-`Error` node with no symbol in it, and is data too. Such a node holds no
-symbol and evaluates to itself. The answer is computed once per node.
+a string literal, a failed cell, or such a `List` or `Tuple` in turn? A
+failed cell is an `Error` node with no symbol in it, and is data too.
+Such a node holds no symbol and evaluates to itself. The answer is
+computed once per node.
+
+</MemberCard>
+
+<MemberCard>
+
+##### FunctionInterface.\_isValueData() {#_isvaluedata}
+
+```ts
+_isValueData(options?): boolean
+```
+
+Internal. Does this node evaluate to itself, with no effect: written-out
+data (`_isLiteralData()`), such data with the constants `True` and
+`False` or dictionaries of such data among its elements, or a tagged
+value of a nominal type whose operands are such values
+(`node(1, leaf(), leaf())`)? Such a node holds no symbol other than
+`True` and `False`, but it can hold user names as heads. With `options`,
+the answer is for an evaluation with these options: under a numeric
+approximation, a list that holds an exact number that is not a machine
+number is not its own value.
+
+####### options?
+
+`Partial`\<`EvaluateOptions`\>
+
+</MemberCard>
+
+<MemberCard>
+
+##### FunctionInterface.\_valueDataReads() {#_valuedatareads}
+
+```ts
+_valueDataReads(): readonly Expression[] | undefined
+```
+
+Internal. For a node that is its own value (`_isValueData()`) and not
+written-out data: the nodes below it that hold a name, one for each
+distinct name. These are the constants `True` and `False`, and one tagged
+value for each tag constructor (same head, same definition), at any
+depth. A walk that collects the names an expression reads visits these
+nodes in place of the operands. `undefined` when the node is not such
+data, or when it holds a dictionary: walk the operands then. Computed
+once per node, with `_isValueData()`.
+
+</MemberCard>
+
+<MemberCard>
+
+##### FunctionInterface.\_continueAnswersOf() {#_continueanswersof}
+
+```ts
+_continueAnswersOf(prefix): void
+```
+
+Internal. For a new `List` whose first operands are the operands of the
+`List` `prefix`, in the same order: take the answers of `isValid` and of
+`_isValueData()` that `prefix` has already computed, and read only the
+other operands. Does nothing in any other case.
+
+####### prefix
+
+[`Expression`](#expression-5)
 
 </MemberCard>
 
@@ -4614,10 +4684,9 @@ can only be guessed.
 **`expression.ops[i]` is NOT in general the provenance of `ops[i]`.** The
 evaluated operands come from `holdMap`, which reindexes them: it FLATTENS
 an associative operator (`f(a, f(b, c))` arrives as three operands, one
-more than the node has), it UNWRAPS `ReleaseHold` (so `expression.ops[i]`
-is the wrapper, not what was evaluated), and it DROPS an operand whose
+more than the node has), and it DROPS an operand whose
 evaluation yields nothing. The correspondence holds only for a
-non-associative operator with no `ReleaseHold` and no dropped operand — so
+non-associative operator with no dropped operand — so
 a handler that indexes into `expression.ops` must treat
 `expression.ops.length !== ops.length` as "no provenance" and fall back to
 what it can compute from the evaluated operands alone.
@@ -5227,7 +5296,9 @@ type OperandStructure =
   system: boolean;
   inferred: boolean;
   local: boolean;
+  settledLocal: true;
   assignedParameter: true;
+  parameter: true;
   restParameter: true;
   free: true;
   captured: true;
@@ -5288,7 +5359,9 @@ holding an expression.
   `system`: `boolean`;
   `inferred`: `boolean`;
   `local`: `boolean`;
+  `settledLocal`: `true`;
   `assignedParameter`: `true`;
+  `parameter`: `true`;
   `restParameter`: `true`;
   `free`: `true`;
   `captured`: `true`;
@@ -5342,6 +5415,16 @@ for the statement that gives it a value. Such a local is not a
 generic value, its type is simply not known yet: the handlers that
 ask whether an operand may hold a list read it.
 
+#### OperandStructure.settledLocal?
+
+```ts
+settledLocal?: true;
+```
+
+Present beside `local` when initialization has fixed its type,
+or alone for an iteration variable of unknown element type.
+A use cannot infer a scalar type for either binding.
+
 #### OperandStructure.assignedParameter?
 
 ```ts
@@ -5353,6 +5436,17 @@ literal, with no type annotation, that the body of the literal
 assigns. Its type is `unknown`, and the assignment can give it a
 list: the handlers that ask whether an operand may hold a list read
 it as they read `local`.
+
+#### OperandStructure.parameter?
+
+```ts
+parameter?: true;
+```
+
+Present (`true`) when the symbol is a parameter of a function
+literal. A parameter of type `unknown` or `any` is declared, but the
+type of its value is not known: the type handler of `Map` reads this
+to tell such a callback from an undeclared symbol.
 
 #### OperandStructure.restParameter?
 
@@ -15010,6 +15104,11 @@ that binds them (`'where T is Comparable'`; the `where` word may be
 omitted). A malformed clause, or a head variable the clause does not bind,
 throws.
 
+Without `options.where`, a declared type with type parameters, given by
+its name (`'Bag'`) or with the names of its declared parameters
+(`'Bag<T>'`), makes every application of the type conform
+(`Bag<integer>`, `Bag<string>`, …).
+
 ####### type
 
 `string`
@@ -15939,6 +16038,8 @@ typeError(expectedType, actualType, where?): Expression
 ```ts
 hold(expr): Expression
 ```
+
+Load syntax as quotation data without activating escape nodes.
 
 ####### expr
 
@@ -18413,7 +18514,9 @@ readonly freeVariables: readonly string[];
 
 The free variables of the expression: symbols that are not constants,
 not operators, not bound to a value, and not locally scoped (e.g.,
-summation/product index variables are excluded).
+summation/product index variables are excluded). In a quotation,
+only active escape arguments contribute reads. Use `symbols` to inspect
+the entire tree.
 
 This is an alias for [unknowns](#unknowns).
 
@@ -18879,7 +18982,10 @@ Replace all the FREE occurrences of the symbols in the expression as
 indicated.
 
 The occurrences replaced are exactly those that `freeVariables` reports
-as free, except the target of an `Assign` (see below). A name bound by
+as free, with two exceptions. An assignment target is protected (see
+below). Explicit substitution also edits names inside quoted syntax,
+where only active escape arguments contribute to free variables.
+A name bound by
 a binder is not replaced where the binder binds it: the index of a
 `Sum`, `Product` or `Comprehension`, the parameter of a `Function`
 literal, the variable of a definite `Integrate`, a local of
@@ -20523,6 +20629,10 @@ expand-and-simplify proof. A `true` obtained from sampling alone is
 therefore a very strong indication, but not a formal proof
 ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
 makes a complete decision procedure impossible).
+
+Two expressions that differ only at isolated points where one of them is
+not defined or has a pole are identical: `(x²−1)/(x−1)` and `x+1`, or
+`x/(x+1) + 1/(x+1)` and `1`.
 
 When each free variable is known to be non-negative, by an assumption
 (`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the
@@ -23977,6 +24087,7 @@ type TypeResolver = {
   forward: (name) => TypeReference | undefined;
   resolve: (name) => TypeReference | undefined;
   conformsTo: (type, protocol) => boolean;
+  mayConform: (type, protocol) => boolean;
   protocolKey: (name) => string | undefined;
 };
 ```

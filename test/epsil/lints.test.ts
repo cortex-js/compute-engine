@@ -30,6 +30,10 @@ describe('floor-division comment lint', () => {
     expect(parseCodes('let q = 7 // 2')).toContain('floor-division-comment');
     expect(parseCodes('7//2')).toContain('floor-division-comment');
     expect(parseCodes('a + b // (2 + 1)')).toContain('floor-division-comment');
+    // A line that ends with CRLF.
+    expect(parseCodes('let q = 7 // 2\r\nq')).toContain(
+      'floor-division-comment'
+    );
   });
 
   test('stays quiet for ordinary comments', () => {
@@ -39,6 +43,14 @@ describe('floor-division comment lint', () => {
     expect(parseCodes('let q = 3 /// 2')).toEqual([]);
     expect(parseCodes('Floor(7 / 2) // ok')).toEqual([]);
     expect(parseCodes('Sum(1..10) // ➔ 55')).toEqual([]);
+  });
+
+  test('stays quiet for a comment that gives a range', () => {
+    expect(parseCodes('let x = 5 - 3   // 0..25\nx')).toEqual([]);
+    expect(parseCodes('let x = 5 - 3 // 1 .. 3')).toEqual([]);
+    expect(parseCodes('let x = 5 - 3 // (0..25)')).toEqual([]);
+    // A decimal divisor still warns.
+    expect(parseCodes('let q = 7 // 2.5')).toContain('floor-division-comment');
   });
 
   test('the parse itself is unchanged (7 // 2 is still 7)', () => {
@@ -147,9 +159,7 @@ describe('positional `=`', () => {
   test('`(a, b) = (b, a)` is diagnosed — the swap would not happen', () => {
     // A parenthesized left side is not a binding target, so this compares two
     // tuples and throws the result away.
-    expect(parseCodes('(a, b) = (b, a)')).toContain(
-      'destructuring-bare-equal'
-    );
+    expect(parseCodes('(a, b) = (b, a)')).toContain('destructuring-bare-equal');
     // …but the explicit spellings are not: one destructures, one compares.
     expect(parseCodes('(a, b) := (b, a)')).toEqual([]);
     expect(parseCodes('(a, b) == (b, a)')).toEqual([]);

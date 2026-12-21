@@ -358,38 +358,14 @@ scoped to the sum instead of N free-floating global names (builtin-name
 collision hazard); one-edit variant addition. Cosmetic-adjacent —
 motivated by multi-variant recursive sums, not by `maybe`.
 
-## 3. Compiling sums: amend D11 (blocks on sum adoption)
+## 3. Compiling sums
 
-**Status: IMPLEMENTED** for sugar-declared sums (§2.3) on the **JavaScript**
-target — `docs/plans/2026-08-12-sum-type-sugar-and-compilation.md` Part B,
-`test/compute-engine/sum-compile.test.ts`. The reframing below is the shipped
-rule. Fail-closed scope, all deliberate in v1: hand-assembled unions of
-nominals (no sum identity to key a policy on) keep erased constructors and a
-`match` that fails closed; the GPU / interval targets decline both
-constructor patterns and tagged emissions; and a compiled unit whose *result*
-type is a tagged sum declines rather than leak `{_tag}` objects across the
-engine⇄compiled boundary (sum-typed *parameters* are supported — an in-unit
-recursive `ev(n: node)` needs them).
-
-D11's erasure argument is a **product-type** argument: the tag decides
-nothing at runtime once the checker discharges opacity. **For sums the tag
-is runtime data** — `match` branches on it. When sums are adopted:
-
-- Reify tags in compiled code (`{tag, payload}` / `['some', x]`); lower
-  `match` to a switch on the tag.
-- Keep erasure as an *optimization* where variants are runtime-disjoint
-  anyway (dispatch on `typeof`); niche optimizations later, if ever.
-- Interpreter and serialization need nothing — boxed values already carry
-  their type and round-trip; compilation is the only tier where the tag
-  currently dies.
-
-Suggested reframing: **"the tag is erased iff it is statically
-discharged"** — one criterion covering products (erase) and sums (reify).
-
-Protocol dispatch is this criterion's second consumer (Appendix A,
-"Dispatching"): a dynamically dispatched protocol call needs the receiver's
-tag at runtime exactly as `match` needs a sum's; a statically resolved call
-discharges it and erases.
+A product can erase its nominal tag when all consumers know its type.
+A declared sum needs a discriminant wherever `match` can distinguish
+constructors. [Sums and objects](COMPILATION-MODEL.md#sums-and-objects)
+specifies the JavaScript representation, including the inputs and results
+of `run()`. The tests are in
+`test/compute-engine/compilation/values/sum-compile.test.ts`.
 
 ## 4. Protocols and conformance
 
@@ -2010,7 +1986,10 @@ Grammar and attachment:
   all variables, the solved binding is substituted and the conformance
   registry is consulted. An unsatisfied constraint emits
   `protocol-constraint-unsatisfied`, naming the protocol and the solved
-  type. No *implementation* is chosen at solve time — calls in the body
+  type. A solved type that does not conform but has a subtype that does
+  (`number` when `integer` conforms) is admitted: the dispatch on the
+  values decides at run time. In an overload set, an arm that needs no such
+  admission is preferred. No *implementation* is chosen at solve time — calls in the body
   dispatch dynamically (see "Dispatching").
 
 ```epsil
@@ -4071,7 +4050,7 @@ proposed by Appendix B and are not implemented.
 | `protocol-signature-mismatch` | implementation signature not a subtype of the requirement |
 | `protocol-property-readonly-set` | `set` handler provided for a `readonly` property, or a write through the read-only protocol view (a stored field that satisfies the requirement can still be written directly — see the `readonly` entry in `ROADMAP.md`) |
 | `protocol-conditional-member-effects` | an effect specifier on a member of a CONDITIONAL conformance; refused at the declaration, since a conditional `Self` is a head pattern and a specifier has to be recorded against a concrete receiver |
-| `protocol-constraint-unsatisfied` | solved type variable fails an `is` constraint |
+| `protocol-constraint-unsatisfied` | solved type variable fails an `is` constraint, and no subtype of it conforms |
 | `protocol-in-type-position` | protocol name used where a type is expected |
 | `protocol-call-ambiguous` | bare call resolves to several applicable protocols |
 | `protocol-property-ambiguous` | property name resolves to several protocols |

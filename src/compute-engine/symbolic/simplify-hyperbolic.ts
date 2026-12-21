@@ -32,15 +32,15 @@ const HYPERBOLIC_FUNCS = new Set([
 ]);
 
 // Odd hyperbolic functions: f(-x) = -f(x)
-const ODD_HYPERBOLIC = new Set(['Sinh', 'Tanh', 'Coth', 'Csch']);
+export const ODD_HYPERBOLIC = new Set(['Sinh', 'Tanh', 'Coth', 'Csch']);
 
 // Even hyperbolic functions: f(-x) = f(x)
-const EVEN_HYPERBOLIC = new Set(['Cosh', 'Sech']);
+export const EVEN_HYPERBOLIC = new Set(['Cosh', 'Sech']);
 
 // Odd inverse hyperbolic functions: f(-x) = -f(x). This is true on the
 // principal branches for every complex x, also on the branch cuts of Artanh,
 // Arcoth and Arcsch.
-const ODD_INVERSE_HYPERBOLIC = new Set([
+export const ODD_INVERSE_HYPERBOLIC = new Set([
   'Arsinh',
   'Artanh',
   'Arcoth',
@@ -150,7 +150,8 @@ export function simplifyHyperbolic(x: Expression): RuleStep | undefined {
 
     // Odd/even function properties with negation: f(-x) = -f(x) for an odd
     // function, f(-x) = f(x) for an even function. The argument is
-    // `Negate(x)` or a finite negative constant (`negatedArgument()`).
+    // `Negate(x)`, a finite negative constant, or an argument written with a
+    // minus sign in front, such as `−2x` (`negatedArgument()`).
     const negated = negatedArgument(arg);
     if (negated) {
       if (ODD_HYPERBOLIC.has(op)) return oddEvenStep(op, negated, true, ce);

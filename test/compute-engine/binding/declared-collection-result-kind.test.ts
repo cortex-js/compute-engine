@@ -216,6 +216,46 @@ describe('LaTeX route over a symbol declared collection<number> holding a list',
   }
 });
 
+// CE-3348: a type with a scalar arm leaves the kind open too.
+describe('A source whose type has a scalar arm, holding a list, gives a list', () => {
+  const XS: MathJson = ['List', 0, 1, 1];
+  const list = (...xs: number[]) => ['List', ...xs];
+  const rows: [string, MathJson, MathJson][] = [
+    ['Map', ['Map', DOUBLE, 'u'], list(0, 2, 2)],
+    [
+      'Filter',
+      ['Filter', 'u', ['Function', ['Greater', 'x', 0], 'x']],
+      list(1, 1),
+    ],
+    ['Dedup', ['Dedup', 'u'], list(0, 1)],
+    ['a broadcast over a Map', ['Add', ['Map', DOUBLE, 'u'], 1], list(1, 3, 3)],
+  ];
+  for (const decl of [
+    'number | list<number>',
+    'broadcastable<number>',
+    'number | list<number | list<any>>',
+    'number | collection<number>',
+  ])
+    test.each(rows)(`u: ${decl}, %s`, (_, expr, expected) => {
+      const engine = new ComputeEngine();
+      engine.declare('u', decl);
+      engine.assign('u', engine.box(XS));
+      expect(engine.box(expr).evaluate({ materialization: true }).json).toEqual(
+        expected
+      );
+    });
+
+  test('a set held by the source stays a set', () => {
+    const engine = new ComputeEngine();
+    engine.declare('u', 'number | collection<number>');
+    engine.assign('u', engine.box(['Set', 3, 1]));
+    for (const expr of [rows[0][1], rows[1][1]])
+      expect(
+        engine.box(expr).evaluate({ materialization: true }).operator
+      ).toBe('Set');
+  });
+});
+
 describe('Only the abstract sources decide the kind of a lazy node', () => {
   const double = ['Function', ['Multiply', 2, 'x'], 'x'];
 
@@ -246,13 +286,16 @@ describe('Only the abstract sources decide the kind of a lazy node', () => {
     engine.declare('P', 'collection<number>');
     engine.assign('P', engine.box(['List', 3, 1, 1]));
     const node = ['Map', double, 'P'];
-    expect(
-      engine.box(node).evaluate({ materialization: true }).json
-    ).toEqual(['List', 6, 2, 2]);
+    expect(engine.box(node).evaluate({ materialization: true }).json).toEqual([
+      'List',
+      6,
+      2,
+      2,
+    ]);
     engine.assign('P', engine.box(['Set', 3, 1]));
-    expect(
-      engine.box(node).evaluate({ materialization: true }).operator
-    ).toBe('Set');
+    expect(engine.box(node).evaluate({ materialization: true }).operator).toBe(
+      'Set'
+    );
   });
 
   test('Sort over a source that holds a set is the type error of the literal', () => {

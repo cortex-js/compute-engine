@@ -520,8 +520,8 @@ describe('distribution operators', () => {
     test('exact args stay symbolic', () => {
       // `Q(n, z)` for a positive integer n and a real z is the exact finite
       // sum `e^{−z}·Σ_{k<n} z^k/k!`, so the exactness contract asks for it on
-      // the evaluate path — `Q(3, 10) = 61·e^{−10}`. (The generic case, a
-      // non-integer first operand, still has no closed form.)
+      // the evaluate path — `Q(3, 10) = 61·e^{−10}`. (A non-integer first
+      // operand other than 1/2 stays a call.)
       expect(ev(['GammaRegularized', 3, 10])).toBe('61 / e^(10)');
       expect(ev(['GammaRegularized', ['Rational', 5, 2], 10])).toBe(
         'GammaRegularized(5/2, 10)'
@@ -534,6 +534,51 @@ describe('distribution operators', () => {
       expect(
         ev(['BetaRegularized', ['Rational', 3, 10], ['Rational', 5, 2], 3])
       ).toBe('BetaRegularized(3/10, 5/2, 3)');
+    });
+
+    test('Q(1/2, z) is erfc(√z) at an exact z (CE-3029)', () => {
+      const half = ['Rational', 1, 2];
+      expect(ev(['GammaRegularized', half, 2])).toBe('Erfc(sqrt(2))');
+      expect(ev(['GammaRegularized', half, 4])).toBe('Erfc(2)');
+      expect(ev(['GammaRegularized', half, 0])).toBe('1');
+      // mpmath: gammainc(0.5, 2, regularized=True)
+      const value = 0.0455002638963584144;
+      const q = ce.box(['GammaRegularized', half, 2]);
+      expect(q.evaluate().N().re).toBeCloseTo(value, 15);
+      expect(q.N().re).toBeCloseTo(value, 15);
+      // A float operand gives a float, and a symbol keeps the call.
+      expect(ce.box(['GammaRegularized', 0.5, 2]).evaluate().re).toBeCloseTo(
+        value,
+        15
+      );
+      expect(ev(['GammaRegularized', half, 'z'])).toBe(
+        'GammaRegularized(1/2, z)'
+      );
+    });
+
+    test('Q(1/2, z) at z < 0 is complex, on every route (CE-3029)', () => {
+      // mpmath: gammainc(0.5, z, regularized=True)
+      const half = ['Rational', 1, 2];
+      const exact = ce.box(['GammaRegularized', half, -2]);
+      for (const v of [
+        exact.evaluate().N(),
+        exact.N(),
+        ce.box(['GammaRegularized', 0.5, -2]).evaluate(),
+      ]) {
+        expect(v.re).toBeCloseTo(1, 14);
+        expect(v.im).toBeCloseTo(-3.77312251159902, 13);
+      }
+      const between = ce.box(['GammaRegularized', half, -1, 1]).N();
+      expect(between.re).toBeCloseTo(0.842700792949715, 14);
+      expect(between.im).toBeCloseTo(-1.6504257587975429, 14);
+    });
+
+    test('a user definition of Erfc keeps the call unevaluated (CE-3029)', () => {
+      const e = new ComputeEngine();
+      e.assign('Erfc', e.box(['Function', 42, 'x']));
+      const half = ['Rational', 1, 2] as const;
+      for (const head of ['GammaRegularized', 'Gamma'])
+        expect(e.box([head, half, 2]).evaluate().operator).toBe(head);
     });
 
     test('inexact args numericize on the evaluate path', () => {
@@ -747,12 +792,17 @@ describe('distribution operators', () => {
       );
     });
 
-    test('a distribution held by a symbol is read from its value', () => {
+    test('a named distribution can be read explicitly', () => {
       const ce2 = new ComputeEngine();
       ce2.assign('d', ce2.box(normal));
       const ev2 = (e: any) => ce2.box(e).evaluate().toString();
-      expect(ev2(['Integrate', ['PDF', 'd', 'x'], realLine])).toBe('1');
-      expect(ev2(['D', ['CDF', 'd', 'x'], 'x'])).toBe(ev2(['PDF', 'd', 'x']));
+      const distribution = ['Evaluate', 'd'];
+      expect(ev2(['Integrate', ['PDF', distribution, 'x'], realLine])).toBe(
+        '1'
+      );
+      expect(ev2(['D', ['CDF', distribution, 'x'], 'x'])).toBe(
+        ev2(['PDF', 'd', 'x'])
+      );
     });
 
     test('an integral of a closed form that does not evaluate keeps its integrand', () => {
@@ -790,6 +840,57 @@ describe('distribution operators', () => {
         0.8413447460685429,
         12
       );
+    });
+
+    test('CE-3394: the CDF of a normal distribution keeps the digits of the lower tail', () => {
+      // References: `(1 + Erf(z/√2)) / 2` at a precision of 200 digits.
+      const ce = new ComputeEngine();
+      const a = ce.box(['CDF', ['NormalDistribution', ['Rational', 5, 2], ['Rational', 1, 2]], -3]).N();
+      expect(a.re).toBe(1.9106595744986757e-28);
+      const b = ce.box(['CDF', ['NormalDistribution', 0, ['Rational', 1, 2]], -3]).N();
+      expect(b.re).toBe(9.86587645037698e-10);
+      const c = ce.box(['CDF', ['NormalDistribution', 0, 1], -11.5]).N();
+      expect(c.re).toBe(6.595771446113675e-31);
+      // The upper tail is next to 1.
+      expect(ce.box(['CDF', ['NormalDistribution', 0, 1], 11.5]).N().re).toBe(1);
+    });
+
+    test('CE-3394: the CDF of a normal distribution at machine precision', () => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const cdf = (x: number) =>
+        ce.box(['CDF', ['NormalDistribution', 0, 1], x]).N().re;
+      expect(relErr(cdf(-11.5), 6.595771446113675e-31)).toBeLessThan(1e-13);
+      expect(relErr(cdf(-6), 9.86587645037698e-10)).toBeLessThan(1e-13);
+    });
+
+    test('CE-3394: the symmetry of a normal distribution simplifies', () => {
+      const cdf = (x: any) => ['CDF', ['NormalDistribution', 'mu', 'sigma'], x];
+      const simplified = (e: any) =>
+        ce.box(e).evaluate().simplify().toString();
+      const above = cdf(['Add', 'mu', 't']);
+      const below = cdf(['Subtract', 'mu', 't']);
+      expect(simplified(['Add', above, below])).toBe('1');
+      // P(μ − σ < X ≤ μ + σ)
+      expect(
+        simplified([
+          'Subtract',
+          cdf(['Add', 'mu', 'sigma']),
+          cdf(['Subtract', 'mu', 'sigma']),
+        ])
+      ).toBe('Erf(sqrt(2)/2)');
+      const standard = ['NormalDistribution', 0, 1];
+      expect(
+        simplified([
+          'Subtract',
+          [
+            'Integrate',
+            ['PDF', standard, 'x'],
+            ['Limits', 'x', 'NegativeInfinity', 'a'],
+          ],
+          ['CDF', standard, 'a'],
+        ])
+      ).toBe('0');
     });
 
     test('Binomial PMF at exact rationals is an exact rational', () => {
@@ -1243,6 +1344,62 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
       }
   });
 
+  test('at machine precision, a density where a factor of its closed form is not a double', () => {
+    // `λ^k`, `k!`, `C(n, k)`, `Γ(α)` and `B(a, b)` are outside the doubles
+    // at these parameters; the closed form gave 0, an infinity or NaN. The
+    // value is that of the double kernel (`numerics/densities.ts`), within
+    // a few ulps of the value at the default precision.
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    const cases: [unknown, number][] = [
+      [['PDF', ['PoissonDistribution', 1000], 1000], 0.012614611348721499],
+      [['PDF', ['PoissonDistribution', 200], 200], 0.02819772768592082],
+      [
+        ['PDF', ['BinomialDistribution', 2000, ['Rational', 1, 2]], 1000],
+        0.01783901114585432,
+      ],
+      [
+        [
+          'PDF',
+          ['NegativeBinomialDistribution', 600, ['Rational', 1, 2]],
+          600,
+        ],
+        0.011514072634301341,
+      ],
+      [['PDF', ['ChiSquareDistribution', 400], 400], 0.014098863842960411],
+      [['PDF', ['GammaDistribution', 200, 1], 200], 0.02819772768592082],
+      [
+        ['PDF', ['BetaDistribution', 600, 600], ['Rational', 1, 2]],
+        27.63377432232322,
+      ],
+      [['PDF', ['FRatioDistribution', 2000, 2000], 1], 8.91950557292716],
+    ];
+    for (const [json, value] of cases) {
+      const got = machine.box(json as never).N().re;
+      expect([json, Math.abs(got - value) < 1e-14 * value]).toEqual([
+        json,
+        true,
+      ]);
+      // The value at the default precision, of the closed form.
+      expect(Math.abs(ce.box(json as never).N().re - value)).toBeLessThan(
+        1e-14 * value
+      );
+    }
+    // Off the support, and an exact result, are not the kernel's.
+    expect(
+      machine.box(['PDF', ['PoissonDistribution', 1000], 2.5]).N().json
+    ).toBe(0);
+    expect(
+      machine.box(['PDF', ['GammaDistribution', 200, 1], 0]).N().json
+    ).toBe(0);
+    expect(
+      machine
+        .box(['PDF', ['PoissonDistribution', 2], 3])
+        .evaluate()
+        .toString()
+    ).toBe('4 / (3e^2)');
+  });
+
   test('a density is 0 off its support, also at its end points', () => {
     expect(ev(['PDF', ['GammaDistribution', 1, 2], 0])).toBe('0');
     expect(ev(['PDF', ['ChiSquareDistribution', 3], -1])).toBe('0');
@@ -1341,7 +1498,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     expect(ev(['PDF', ['GeometricDistribution', 1], 0])).toBe('1');
     expect(ev(['Quantile', ['GeometricDistribution', 1], 0.7])).toBe('0');
     expect(ev(['PDF', ['GeometricDistribution', 'p'], 'k'])).toBe(
-      'Which(floor(k) == k && 0 <= k, Which(k == 0, p, "True", p * (1 - p)^k), "True", 0)'
+      'Which(floor(k) == k && 0 <= k, p * (1 - p)^k, "True", 0)'
     );
   });
 

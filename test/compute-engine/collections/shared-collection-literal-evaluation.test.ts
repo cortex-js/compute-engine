@@ -81,12 +81,11 @@ describe('a shared operand of a collection literal is evaluated once', () => {
 });
 
 describe('the entry of a tuple does not serve a read after a write', () => {
-  // The assignment of `t` stores the variables that the collection reads
-  // with their values at that statement, but a variable that holds a
-  // function is stored as that function, a closure that reads the later
-  // values of its own variables (`src/epsil/docs/evaluation.md`). So the
-  // view `map(f, …)` reads the current value of `d`, and the second read
-  // must give the new elements, not the entry of the first read.
+  // The assignment of `t` saves the values of the variables that the
+  // collection reads, but it does not look inside a function defined with
+  // `function` or `f(x) = …` (`src/epsil/docs/evaluation.md`). So the view
+  // `map(f, …)` reads the current value of `d`, and the second read must
+  // give the new elements, not the entry of the first read.
   test('the same stored tuple read before and after a write of its input', () => {
     const ce = new ComputeEngine();
     expect(
@@ -94,9 +93,9 @@ describe('the entry of a tuple does not serve a read after a write', () => {
         ce,
         [
           'let d = 3',
-          'let f = x => x + d',
+          'f(x) = x + d',
           'let t = Tuple(map(f, Range(1, Infinity)), d)',
-          'let before = take(t[1], 2)',
+          'let before = listFrom(take(t[1], 2))',
           'd = 5',
           '[before, take(t[1], 2), t[2]]',
         ].join('\n')
@@ -104,22 +103,26 @@ describe('the entry of a tuple does not serve a read after a write', () => {
     ).toBe('[[4,5],[6,7],3]');
   });
 
-  // With an inline function too: the function keeps the activation it was
-  // made in and reads `d` when an element is computed.
-  test('a stored tuple whose inline function reads a variable reads it when an element is computed', () => {
+  // An inline function, and a function that a `let` names, are saved with
+  // the value of `d` at the assignment (CE-3184).
+  test.each([
+    ['an inline function', 'x => x + d'],
+    ['a variable that holds a function', 'f'],
+  ])('a stored tuple with %s', (_, callback) => {
     const ce = new ComputeEngine();
     expect(
       run(
         ce,
         [
           'let d = 3',
-          'let t = Tuple(map(x => x + d, Range(1, Infinity)), d)',
+          'let f = x => x + d',
+          `let t = Tuple(map(${callback}, Range(1, Infinity)), d)`,
           'let before = take(t[1], 2)',
           'd = 5',
           '[before, take(t[1], 2), t[2]]',
         ].join('\n')
       )
-    ).toBe('[[4,5],[6,7],3]');
+    ).toBe('[[4,5],[4,5],3]');
   });
 
   test('the same tuple node evaluated before and after a write', () => {

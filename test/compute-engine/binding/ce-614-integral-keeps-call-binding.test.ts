@@ -256,7 +256,7 @@ describe('CE-614: an integral keeps the binding of the function it calls', () =>
     // only by the integral bound again in that scope (`ce.rebind()`).
     const ce = new ComputeEngine();
     ce.assign('a', 2);
-    const I = ce.parse('\\int_0^1 a x\\,dx');
+    const I = ce.parse('\\int_0^1 \\operatorname{Evaluate}(a) x\\,dx');
     expect(I.evaluate().json).toEqual(1);
     ce.pushScope();
     ce.declare('a', 'real');

@@ -104,7 +104,7 @@ describe('CE-1558: the predicate form with no value stays unevaluated', () => {
   test('a string source gives groups of strings', () => {
     const isDigit: MathJsonExpression = [
       'Function',
-      ['IsSame', 'c', "'1'"],
+      ['Same', 'c', "'1'"],
       'c',
     ];
     expect(

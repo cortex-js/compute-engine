@@ -4,7 +4,8 @@
  * of the function whose body has the call (CE-1502): the body reads the
  * binding of its own scope, the input, and the call passes the input, not
  * the local or the parameter (README of `src/compute-engine/compilation/ir/`,
- * "User functions"). A local function whose body reads the index declines.
+ * "User functions"). A local function reads the index or the parameter of the
+ * code around it.
  *
  * Each value is checked against the interpreter, which reads the inputs as
  * the values assigned to `x` and `y` in a separate engine (`subs()` does
@@ -86,20 +87,6 @@ function run(json: Json, to: 'javascript' | 'interval-js'): number {
   return v.value.lo;
 }
 
-/** The message of the decline of `json` on `to`. */
-function declined(json: Json, to = 'javascript'): string {
-  try {
-    compile(engine().box(json as never), {
-      to,
-      fallback: false,
-      inputs: { x: 'real', y: 'real' },
-    } as never);
-  } catch (e) {
-    return (e as Error).message;
-  }
-  return 'compiled';
-}
-
 const SUM = (body: Json) => ['Sum', body, ['Limits', 'x', 1, 3]];
 
 describe('a call that reads an input under a local of its name', () => {
@@ -131,7 +118,7 @@ describe('a call that reads an input under a local of its name', () => {
     expect(r.code).toMatch(/\(1\.0 \+ x\)/);
   });
 
-  test('declined: a local function whose body reads the index', () => {
+  test('a local function whose body reads the index', () => {
     // The body of `q` reads the index of the `Sum`, not the input.
     const json = SUM([
       'Block',
@@ -139,10 +126,7 @@ describe('a call that reads an input under a local of its name', () => {
       ['q', 1],
     ]);
     expect(interpret(json)).toBe(9);
-    // It declines before the scope check, as a local definition.
-    expect(declined(json)).toMatch(
-      /a function definition that is not the binding of its calls/
-    );
+    expect(run(json, 'javascript')).toBe(9);
   });
 });
 
@@ -178,9 +162,9 @@ describe('a call that reads an input under a parameter of its name', () => {
     expect(r.code).toMatch(/\bx\b/);
   });
 
-  test('declined: a local function whose body reads the parameter', () => {
+  test('a local function whose body reads the parameter', () => {
     // The body of `p` reads the parameter `x` of `q`, not the input.
     expect(interpret(['q', 2])).toBe(2);
-    expect(declined(['q', 2])).not.toBe('compiled');
+    expect(run(['q', 2], 'javascript')).toBe(2);
   });
 });

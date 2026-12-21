@@ -1,6 +1,7 @@
 import type { Expression } from '../global-types.js';
 import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
 import { reduceTransformerHead } from '../boxed-expression/utils.js';
+import { libraryFunction } from '../library-shadowing.js';
 
 /**
  * Operators whose argument is an angle, interpreted in the engine's
@@ -94,11 +95,11 @@ export function containsDerivativeHead(expr: Expression): boolean {
 export function angularChainFactor(ce: Expression['engine']): Expression {
   switch (ce.angularUnit) {
     case 'deg':
-      return ce.function('Divide', [ce.Pi, ce.number(180)]);
+      return libraryFunction(ce, 'Divide', [ce.Pi, ce.number(180)]);
     case 'grad':
-      return ce.function('Divide', [ce.Pi, ce.number(200)]);
+      return libraryFunction(ce, 'Divide', [ce.Pi, ce.number(200)]);
     case 'turn':
-      return ce.function('Multiply', [ce.number(2), ce.Pi]);
+      return libraryFunction(ce, 'Multiply', [ce.number(2), ce.Pi]);
     default:
       return ce.One; // 'rad'
   }

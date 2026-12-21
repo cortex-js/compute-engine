@@ -81,8 +81,8 @@ that operand. A call bound to the library keeps its binding (see "Callable
 resolution"), and in a scope that shadows `f` it is written
 `["Apply", ["Module", f], …]`, which boxes again to the same call. The
 canonical form of its structural form is the library call again, also in
-such a scope (`isLibraryCall()`, `library-shadowing.ts`); the canonical form
-of every other structural call binds its name in the current scope (see
+such a scope (`isLibraryCall()`, `library-shadowing.ts`). The canonical form
+of every other structural call keeps the binding of the call too (see
 "Callable resolution"). A
 `Declare`, an `Assign` or a `DefineFunction` of `Module` defines nothing and
 evaluates to the `module-binding` error, and a block does not hoist such a
@@ -287,12 +287,16 @@ gives the value it holds at the assignment, so `xs = filter(xs, c => c > 2)`
 filters the collection that `xs` held before. Each iteration of a loop has
 its own activation, so with
 `for d in [3, 6] { if d == 3 { h = map(x => x + d, R) } }`, `h` reads
-`d = 3`. With `let d = 3`, `let t = map(x => x + d, 1..oo)` and `d = 5`,
-`take(t, 2)` gives `[6, 7]`. A program that needs the elements at a
-statement lists them there: `listFrom(take(map(x => x + d, 1..oo), 2))` is
-`[4, 5]` after `d = 5`. A finite lazy collection that reads a variable is
-listed when it is assigned (`listedAssignedValue()`, `library/core.ts`):
-with `let k = 3`, `let t = map(x => x + k, 1..4)` and `k = 10`, `t` is
+`d = 3`. An assignment saves with the collection the values of the variables
+that its callback reads (`viewOverSavedValues()`, `function-utils.ts`): with
+`let d = 3`, `let t = map(x => x + d, 1..oo)` and `d = 5`, `take(t, 2)` gives
+`[4, 5]`. A variable that the assignment itself gives its first value has no
+value to save: in `let v = map(x => x + v, 1..oo)`, the callback gets a symbol
+`v` that never has a value, so `v[1]` is the error
+`read-before-initialization`, as over `1..3`. A finite lazy collection that reads a variable is listed when it is
+assigned (`listedAssignedValue()`, `library/core.ts`), unless its source has
+more than `ce.maxCollectionSize` elements and the saved values decide every
+element: with `let k = 3`, `let t = map(x => x + k, 1..4)` and `k = 10`, `t` is
 `[4, 5, 6, 7]`.
 
 A call created before its function is defined is a forward reference. Its
@@ -382,11 +386,17 @@ rebuild uses `withCallableBinding()` (`boxed-expression/binders.ts`), which
 pushes a temporary scope only when the binding of the call differs from the
 current definition of its name. A name that the rebuild declares
 automatically goes to the enclosing scope, not to the temporary scope. The
-canonical form (`.canonical`) of a raw or a structural call still binds its
-name in the current scope. So a raw result (`subs(…, {canonical: false})`) or
-a structural result of these operations reads the inner function when it is
-made canonical or evaluated: in the example above,
-`e.subs({a: k}, {canonical: false}).canonical.evaluate()` is 101. The
+canonical form (`.canonical`) of a raw call still binds its name in the
+current scope. So a raw result (`subs(…, {canonical: false})`) of these
+operations reads the inner function when it is made canonical or evaluated:
+in the example above, `e.subs({a: k}, {canonical: false}).canonical.evaluate()`
+is 101. A structural call is bound, and its canonical form keeps that binding
+(`withCallableBinding()` in the getter `canonical`, `boxed-function.ts`):
+`e.structural.canonical` is the call `h(a) + 1` of the outer `h`, and its
+value is `a·x + 1`. With a user `Multiply` declared after `2yz` is parsed,
+`s.structural.evaluate()` is `2y·z`, as `s.evaluate()` is. A raw operand call
+of the same name in a structural call still reads its name in the current
+scope. The
 substitution of the variable of `D`, `Series` or an indefinite `Integrate`
 (`EvaluateAt(Function(D(f, x), x), p)`) boxes the node again from a raw form
 as the body of the literal; each call of that raw form keeps the definition of
@@ -471,78 +481,87 @@ the evaluation in progress: two big operators that use the same index name
 can be evaluated at once (the asynchronous lane suspends one mid-loop), and
 each reads its own iteration.
 
-The variable of a formula is the exception to this rule. `D`, `Integrate`,
-`Limit` and `Series` work on a formula, and their variable is a variable of
-that formula, not an iteration index. Before they work, they read the value of
-each free symbol of their operand that holds a formula in their variable, and
-an occurrence of the variable's name in that value denotes the variable
-(`formulaValueOf()`, `library/calculus.ts`). With `G := sin(x)`, `D(G, x)` is
-`cos(x)`, `D(2G, x)` is `2cos(x)`, `∫ G dx` is `-cos(x)` and
-`lim_{x→0} G` is `0`; with `H := y·sin(x)`, `D(H, y)` is `sin(x)`. `ND`,
-`NIntegrate` and `NLimit` read the body of their function literal in the same
-way: `ND(x ↦ G, 1)` is `cos(1)` and `NIntegrate(x ↦ G, 0, 1)` is `1 − cos(1)`
-(`literalWithFormulaValues()`). A bare symbol that holds a formula, as the
-operand of an implicit form (no variable written), is read as its value at
-evaluation, and the variable is chosen from the symbols of the value with the
-rule of the implicit form: `ND(G, 1)` is `cos(1)`, `∫_0^1 G` is `1 − cos(1)`
-and `Limit(G, 0)` is `0` (`loneSymbolFormula()`,
-`boxed-expression/implicit-variable-rule.ts`). A symbol that holds a formula
-is not a candidate for the variable of an implicit form; the candidates of
-its formula are (`implicitVariableCandidates()`): the variable of `ND(2G, 1)`
-and of `∫_0^1 G + x` is `x`, so they are `2cos(1)` and `3/2 − cos(1)`. A
-name of the formula that a definite integral, `Limit`, `NIntegrate`, `ND`
-or `NLimit` binds around every occurrence of the symbol is not a candidate
-of an enclosing implicit form: in `\int_0^1\int_0^1 G y` the inner integral
-binds the `x` of `G`, so the variable of the outer integral is `y`, and the
-value is `1/2 − cos(1)/2`. `D`, `Series` and an indefinite integral do not
-remove the name, because their value is a function of their variable, and
-`Sum` and the other iteration binders do not bind it. The
-formula is known only when the symbol holds it: an implicit form that is
-boxed before `G := sin(x)` and is not a bare symbol keeps the variable `G`.
-A bare symbol that names a
-function (`Sin`, `g(t) := t^2`), and one whose value has no candidate for the
-variable (`c := 5`), keep their reading. A symbol in
-such a value is read in the same way (`K := G + 1`, `D(K, x)` is `cos(x)`). A
-constant, a value that does not mention the variable (`a := 3`, which the
-evaluation of the result reads), a value that is a function literal and a
-value that reaches its own symbol again (`P := Q + x` with `Q := P`) are not
-read; a value that only holds such a symbol is (`K := sin(x) + P`, `D(K, x)`
-is `cos(x)`). A parameter of the running call whose value varies with the variable is
-read too: with `g(f) := D(f, x)`, `g(x^2)` is `2x`
-(`parameterValueVariesWith()`, `boxed-expression/binders.ts`). `Sum`,
-`Product`, the comprehensions and the other iteration binders keep the rule
-above: with `G := sin(x)`, `Σ_{x=1}^{3} G` is `3sin(x)`. They keep it in the
-operand of a calculus operator too, and so do the parameter of a function
-literal of a call and a local of a `Block`: `∫_0^1 Σ_{x=1}^{3} G dx` is
-`3(1 − cos(1))`, and `D(Σ_{x=1}^{n} G·x, x)` is `Σ_{x_1=1}^{n} x_1·cos(x)`.
-The calculus operator renames such a binder to a fresh name before it puts
-the formula below it (`withFormulaValues()`, `library/calculus.ts`). A
-calculus operator in the operand keeps its variable, which is the variable
-of the formula: `∫_0^1 x·(∫_0^1 G dx) dx` is `(1 − cos(1))/2`. A held binder
-(an operand of `Hold`) is not renamed.
+Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` take the formula as written. With
+`G := sin(x)`, `D(G, x)` gives `0` and `Integrate(G, x)` gives `G·x`.
+To work on the stored value, write `D(Evaluate(G), x)` or
+`Integrate(Evaluate(G), x)`. The same rule applies to a coefficient,
+a function parameter and a symbol inside a larger formula. The operator
+can use types, assumptions and the definitions of functions called in
+the formula. It does not chase assignments to find more variables.
 
-`Solve` and `NSolve` with no unknown written choose the unknown from the
-unknowns of the equation and from the symbols with no value of the formulas
-that its symbols hold (`implicitSolveUnknown()`,
-`boxed-expression/solve-domain.ts`): the single such name; else `x` when it is
-one of them; else the single unknown written in the equation. With
-`p := 3x² − 2x − 4`, `Solve(p)` is `Solve(p, x)`, its value is the two roots
-of the formula, and `Solve(p + y)` is solved for `x`. With `G := sin(t)`,
-`Solve(G = y)` is solved for `y`. A symbol with a value that is not a formula
-(`a := 3`) is not an unknown: the unknown of `Solve(a·y = 1)` is `y`. When the
-symbol gets its formula after the canonical form is made (a local of an Epsil
-program, `let p = 3x^2 - 2x - 4` then `solve(p)`), the unknown chosen then is
-the symbol itself; at evaluation, an unknown chosen this way that holds a
-formula is chosen again from the formula (`unknownAtEvaluation()`), and is the
-error `missing` when no name can be chosen. A written unknown is never
-changed: `Solve(p, p)` is `[0]`. Limitations: the canonical form shows the
-chosen unknown, and only the expression that `canonicalSolve()` made chooses
-it again, so a copy boxed from its MathJSON (`Solve(p, p)` when `p` had no
-value at boxing) reads it as written. An equation whose names, at boxing, are
-several without `x` (`solve(p == y)` with an Epsil local `p`) has the
-unknown `missing`, also once `p` holds a formula (CE-2796). A parameter of a
-function literal is not read through the argument of a call, as for the
-implicit forms above: in `(t) ↦ Solve(t)`, the unknown is `t`.
+The caller supplies the values of explicit requests, in source order,
+before the operator binds the prepared formula. `ReleaseHold` splices
+syntax. With `h := Hold(x²)` and `x := 5`, `D(ReleaseHold(h), x)` is
+`2x`. An inserted name belongs to its nearest binder, so a sum over `x`
+inside the derivative binds an inserted `x`. Evaluate the whole sum
+first to use the sum's value instead. A nested quotation owns its own
+requests. Orders, bounds, point applications and numerical callbacks
+are value computations. Applying the result at a point or evaluating
+it later can therefore read assignments.
+
+A formula that stays symbolic takes the values of the parameters, the
+locals and the index of the scope it leaves (`bindsWrittenVariable()`,
+`boxed-expression/quotation.ts`): these names have no meaning outside it.
+The replacement renames the variable of the formula when a value holds
+its name. With `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(x)` is
+the integral of `max(x, sin(x_1*w))` over `x_1`. An assignment stores the
+values in the same way: after `k = 3; r = integrate(max(k, sin(x*w)), (x, 0,
+1)); k = 5`, `r` holds 3. An assignment in a loop stores the value of the loop
+variable.
+
+The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
+variable of a formula that still has a request to run have no scope that binds
+them. `closeFormula()` (`function-utils.ts`) applies the same rule to these
+formulas: the variables shadow the replacement, and one that is a name of a
+value is renamed. With `f(a) = solve(cos(x) == a*x, x)`, `f(x)` is
+`Solve(cos(x_1) = x*x_1, x_1)`. Such a formula is held as written, so the node
+keeps an empty scope whose parent is the scope where it was written
+(`withWrittenScope()`), and its names are resolved there: an `a` that denotes a
+global is not replaced by the parameter `a` of a caller. The names stay when the
+variable is not known, as in `D(a*x, evaluate(v))` with `v` not replaced by a
+symbol. A call is kept unevaluated when the variable must be renamed and
+cannot be (a `JacobianMatrix`, a variable that a request supplies, or a request
+that can supply a part of the formula in that variable). In a domain
+`Element(x, S, x > a)`, the condition is a part of the formula and the
+collection `S` is a value in the caller.
+
+With `G := sin(x)`, `Limit(G, x, 0)` and `Series(G, x, 0, 3)` both
+give `G`. `Limit(Evaluate(G), x, 0)` gives `0`. The limit point,
+direction, series point and order read the enclosing scope even when
+they have the same name as the variable. A symbolic result can be
+evaluated again outside the operation. While assignments are hidden,
+the per-node evaluation cache must neither read nor store a result.
+
+`ND`, `NIntegrate` and `NLimit` retain their numerical callback lookup.
+A variable in a stored formula denotes the callback variable. With the
+same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. In [calculus.ts](../src/compute-engine/library/calculus.ts),
+`numericalCallback()` resolves a lone symbol at evaluation and infers
+the parameter from its stored formula. For a unary callback,
+`withFormulaValues()` follows formulas that depend on that parameter.
+It stops at a cycle. In symbolic calculus a function parameter used as a
+callee can supply a closure, while a symbol in the formula stays literal.
+A free name of that closure is the one of the caller: with
+`f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in `f(t => t + x)` is not the
+variable, and the derivative is `x + 2x` (`apartFromCallees()`).
+Both paths use `rewriteFormula()` to avoid capturing free names under
+intervening binders.
+Iteration keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
+`3sin(x)`.
+
+For `Solve` and `NSolve`, a bare first name supplies its value once in
+the caller. This applies equally to a parameter, a local and a global.
+A compound input is a literal equation or system. Only explicit requests
+read names inside it. With `x := 5`, `Solve(x, x)` solves the constant
+equation and gives `[]`. Both `Solve(x + 0, x)` and
+`Solve(ReleaseHold(Hold(x)), x)` give `[0]`. The written root determines
+the rule before simplification. A name inserted by a splice stays literal.
+
+When the unknown is omitted, choose the single candidate of the prepared
+equation, or `x` among several candidates. With `p := x^2 - 4`, `Solve(p)`
+chooses `x` and `Solve(p + 1)` chooses `p`. The bare call keeps its one
+operand until evaluation, so boxing it before assignment and copying it
+through MathJSON preserve the request. A bundled system can also supply
+its unknowns through `Element` constraints.
 
 The body of a called user function is read in the same way by `D`,
 `Integrate`, `Limit`, `Solve`, `NSolve` and the `solve()` method of an
@@ -578,10 +597,10 @@ an alias (`let f = g`) is read as a call of `g` by these operators and by
 `D`, `Expand` and the polynomial operators: `D(f(2), x)` is `4x`. The value
 of the alias is read through the binding of `g` where the alias was
 assigned: in a function with a parameter `g`, `f(2)` is still a call of the
-global `g`. `D`, `Integrate` and `Limit` also read a symbol whose value calls
-a function (`G := g(2)`) as a formula. `Solve`, `NSolve` and the `solve()`
-method read the value of such a symbol and inline its calls in the same way:
-`Solve(G + x = 3, x)` is `[1, −3/2]`. The `solve()` method reads the value of
+global `g`. With `G := g(2)`, use `Evaluate(G)` to insert the stored
+value into a symbolic derivative, integral, limit, series or compound
+equation. `Solve(Evaluate(G) + x = 3, x)` is `[1, -3/2]`.
+The `solve()` method reads the value of
 a symbol only when the value reads an unknown, as a symbol or through a
 called body. A symbol operand is
 read as a function through its own binding: the index of
@@ -710,7 +729,7 @@ The governing value rule is:
 
 > A bound variable is a pure symbol. Its type and in-scope assumptions apply,
 > but an assigned value of the same name does not. Free symbols resolve their
-> values normally.
+> values in value positions. In a quoted formula they remain literal.
 
 Some forms do not write their variable: `Limit(expr, point)`,
 `NLimit(expr, point)`, `NIntegrate(expr, a, b)`, `ND(expr, point)`,
@@ -762,19 +781,13 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
   candidates and one of them is `x`. With several candidates and no `x`, there
   is no variable at boxing time.
 
-  When evaluating `D(D(expr), t)`, an inner derivative still missing its
-  variable takes `t` if the outer derivative has exactly one variable,
-  `t` is a candidate of `expr`, and every other candidate holds a number.
-  With `y = 3`, `D(D(y*t^3), t)` gives `18t`. With `y` free it stays
-  unevaluated. This rule applies only to a direct inner derivative.
-  An explicit variable and the usual choice of `x` take precedence.
-  The rule does not change the boxed expression, so a later assignment
-  can change the result.
+  An ambiguous inner derivative stays ambiguous. With `y = 3`,
+  `D(D(y*t^3), t)` stays unevaluated. Use `D(D(y*t^3, t), t)` for
+  `6t·y` or `D(D(Evaluate(y)*t^3), t)` for `18t`.
 
-The default rule uses `implicitVariableCandidates()` and
-`defaultImplicitVariable()` in `src/compute-engine/boxed-expression/utils.ts`.
-The nested derivative check is `canInheritVariable()` in
-`src/compute-engine/library/calculus.ts`.
+Symbolic `D`, `Integrate`, `Limit` and `Series` use `implicitVariableCandidatesAsWritten()`
+on the prepared operand. Other forms use `implicitVariableCandidates()`
+and `defaultImplicitVariable()`.
 
 A form that writes its variable binds it also when the node is not canonical.
 A `Limit` that is a raw or structural node, or held content, writes its
@@ -805,8 +818,9 @@ as written, the first candidate of `f` in sorted order is bound in `f` only,
 and the point and the bounds read the enclosing symbol of that name
 (`implicitFormulaVariables()` in `binding-sites.ts`): `Limit(sin(y)/y, 0)`
 with `y` replaced by 3 stays the limit `1`. A formula that is a function
-literal, a lone symbol or a formula with an anonymous slot (`_`) binds no
-symbol here. As for `Integrate`, the candidates are read from the formula as
+literal or a formula with an anonymous slot (`_`) binds no
+symbol here. A bare nonconstant scalar name in `Limit` can itself be
+the variable. Numerical callbacks can read its stored formula instead. As for `Integrate`, the candidates are read from the formula as
 written, and the canonical form reads them from the canonical formula: the two
 differ when canonicalization removes a candidate (`0·x + y`).
 
@@ -951,6 +965,14 @@ replaying that object does not rebind its initializer to a later declaration.
 Fresh Program boxing uses the current caller bindings. This captures binding
 identity, not an immutable value snapshot. These rules do not change host
 `ce.assign()` or promise snapshots of earlier caller scopes.
+
+When a later Program replaces a variable, a function whose result follows
+its literal derives that result again. Its unannotated locals take their
+contracts from their canonical initializers in declaration order, with
+the same widening as at definition. This keeps the literal and its original
+constant captures. In `function g() { let x = x + 1; x }` the initializer
+reads the outer variable even after a later declaration replaces it.
+An invalid use of a changed local keeps the previous local contracts.
 
 Checking uses the canonical bindings and types. Its separate diagnostic flow
 can retain a reaching literal or function value at a particular use without
@@ -1124,8 +1146,24 @@ A function value keeps the activation it was made in. With
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
 
-A held argument is made canonical in the scope of the caller, and each local
-of the caller in it that the callee cannot reach is replaced by its value
+### Quotation storage
+
+Assignment and scope exit leave constructed syntax alone. With a parameter
+`v` bound to 3, `Hold(v)` records the name and `Hold(Evaluate(v))` records
+3. Release resolves the name in the consuming scope. A function value
+inserted by an escape retains its lexical environment. A host can still
+inspect the bindings of boxed source before construction.
+
+A deferred quotation keeps only the reads its active escapes will need.
+The same [quotation boundaries](OPERAND-EVALUATION-MODEL.md) apply when
+closing over a parameter, an iterator or a block local. A stored `Rule`
+keeps its prepared pattern. Its replacement and predicate can still close
+over locals, with named wildcards reserved for the match.
+
+### Held arguments
+
+The caller canonicalizes a held argument in its own scope. Each read of a
+caller local that the callee cannot reach is replaced by its value
 (`heldArgumentValue()`, `inlineFrameLocals()`, `function-utils.ts`). The held
 operands of a call of another hold function in the argument (`id(id(p·x))`)
 are made canonical in the same scope first, at every depth, except a `bind`
@@ -1133,7 +1171,9 @@ operand (`bindHeldOperands()`): their locals have their bindings and are
 replaced too, so the nested call gives the value of the same call alone. An
 operand that a lazy operator of the library keeps as written
 (`Expand(p·x)`) has no binding: a local of the caller in it is the error
-`held-argument-reads-caller-local` (`heldUnreadCallerLocal()`).
+`held-argument-reads-caller-local` (`heldUnreadCallerLocal()`). For a
+quotation, bind only active escape arguments in the caller. Binding does
+not execute an escape if the callee never demands the quotation.
 
 `Block` is sequential: later statements observe earlier declarations and
 assignments. A consumer translating a simultaneous assignment must snapshot
@@ -1203,12 +1243,34 @@ the substitution of the index values into an element of a comprehension
 (the inner comprehension of `[[r * c for c in keep] for r in keep]`, which
 reads the local `keep` of the call that returns it). A held
 collection that a call returns without evaluating it takes the activation
-of the call (`adoptHeldLazyViews`, `function-utils.ts`).
+of the call (`adoptHeldLazyViews`, `function-utils.ts`), except in an operand
+of a node that binds a name (a comprehension, a `Sum`, a loop). Such a
+collection keeps no activation and is read in the context of its reader: the
+node reads it under the activation of the node itself (its own record, or the
+activation of the call when it is held), and reads its body in its own scope,
+where the name has a value. In
+`[Mean(Map(r ↦ r, Filter(t, f ↦ f = c))) for c in …]` that a call returns,
+the `Filter` reads `c`. A stack of `Map` views is fused into one loop
+(`lowerMapSpine`, `library/map-lowering.ts`) only down to a level that keeps
+another activation than the drained map: that level is read through its own
+handlers, in its activation. The frame of each call of a fused callback has
+the parent that a general call has (`definingActivation()`,
+`boxed-expression/ambient-chain.ts`): when the scope that the callback is
+written in has no activation on the links (the frame of the outer names of a
+`let`, the scope of a comprehension), it is a copy of that scope on the
+activation of the nearest enclosing scope that has one.
 
 An assignment that stores a lazy collection replaces each operand that is a
 variable with the value it holds then (`withOperandValues`,
 `library/core.ts`): `xs = filter(xs, p)` filters the collection that `xs`
-held before the statement.
+held before the statement. Each variable that a callback reads is replaced in
+the same way (`viewOverSavedValues()`, `function-utils.ts`), read in the
+activation of the collection that reads it. A collection that then reads no
+name of its activation does not keep it. Not replaced: the variables of a
+collection with an effect, other than a random draw, and what a function
+defined by a `function` statement reads. A function value that is inserted has
+its own variables replaced, read in the scope of its body. An object and an
+array are inserted as references.
 
 ## Temporary names
 
@@ -1230,14 +1292,21 @@ enforce it.
   `ce.temporaryName()` when the caller does not pass it in `avoid`: after a
   pop of the scope that declared `s_tmp1`, the next call gives `s_tmp1`
   again, and an expression that holds both reads them as one name.
-- (crafted, CE-1114) In a scope where the user defines a function with the
-  name of a library function, a derivative or an integral of ANOTHER library
-  function can contain the user's function: the rules of `D` and `Integrate`
-  build their results by name in the current scope. With a user
-  `Sqrt := y ↦ y + 100`, `D(Arcsin(x), x)` is `1/(101 − x²)`. A rule applied to
-  a call whose own name is shadowed is blocked (`libraryRuleBlocked()`,
-  `library-shadowing.ts`); a rule result that names another shadowed function
-  is not.
+- (crafted, CE-1114, CE-3663) In a scope where the user defines a function
+  with the name of a library function, an integral, a limit, a series or a
+  simplification of ANOTHER library function can contain the user's
+  function: these rules build their results by name in the current scope.
+  With a user `Add := (a, b) ↦ a b`, `∫ sin(x)² dx` is
+  `x/2 − sin(2·Add(x, 0))/4`, where `Add(x, 0)` calls the user function and
+  is `0`. The rules of `D` build their results with
+  `libraryFunction()`, `libraryFn()` and `libraryExpr()`
+  (`library-shadowing.ts`), as does the `derivative` handler of `Arctan2`,
+  so the derivative of another library function uses the library
+  operators. The derivative of a call whose own name is shadowed stays
+  unevaluated (`libraryRuleBlocked()`): with a user `Add`, `D(x^3 + x, x)`
+  of a sum made before the definition stays `D(x^3 + x, x)`. Some rules
+  rebuild the operator of that call by name (the inert partial
+  `Apply(Derivative(Zeta, 1), x)`, the recurrence of the Bessel functions).
 - (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
   `evaluate` handler, is bound by name in the scope current when it is built,
   not to the binding of the call ("Callable resolution" above holds for the

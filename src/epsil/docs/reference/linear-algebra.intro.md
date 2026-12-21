@@ -22,13 +22,12 @@ determinant([1..2, 3..4])
 // ➔ -2
 ```
 
-The operator `*` chooses from the type of its operands, and a list of ranges is
-not typed as a matrix, so `*` multiplies element by element. Use
-`matrixMultiply` for the matrix product:
+The operator `*` also reads such a list as a matrix, and gives the matrix
+product, as `matrixMultiply` does:
 
 ```epsil
 [1..2, 3..4] * [1..2, 3..4]
-// ➔ [[1,4],[9,16]]
+// ➔ [[7,10],[15,22]]
 ```
 
 Matrices are stored in **row-major** order: the first element of the outer
@@ -222,6 +221,13 @@ power of `0` gives the identity matrix and a negative power uses the inverse.
 // ➔ [[-2,1],[3/2,-1/2]]
 ```
 
+The rows can be ranges or calls:
+
+```epsil
+[1..2, 3..4] ^ 2
+// ➔ [[7,10],[15,22]]
+```
+
 ## Exact and numeric results
 
 When all the elements are exact (integers and rationals), `determinant`,
@@ -269,10 +275,18 @@ L * U
 // ➔ [[4,3],[2,1]]
 ```
 
-An operation that has no result for its argument stays unevaluated. For
+An operation that has no result for its argument gives an error. For
 example, a singular matrix has no inverse:
 
 ```epsil
 inverse([[1, 2], [2, 4]])
-// ➔ Inverse([[1,2],[2,4]])
+// ➔ Error("singular-matrix", "[[1,2],[2,4]]")
+```
+
+An operation that cannot decide its result stays unevaluated. This matrix
+is singular too, but its radical cells keep the engine from telling:
+
+```epsil
+inverse([[1, sqrt(2)], [sqrt(2), 2]])
+// ➔ Inverse([[1,sqrt(2)],[sqrt(2),2]])
 ```

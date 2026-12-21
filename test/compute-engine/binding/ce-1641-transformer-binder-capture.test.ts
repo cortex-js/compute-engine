@@ -124,9 +124,9 @@ describe('CE-1641: a stored value is not captured by the local of a block in the
 });
 
 describe('CE-1641: the unknown of Solve is still protected', () => {
-  test('Solve(s = 2, w) with s := x + w', () => {
+  test('Solve(Evaluate(s) = 2, w) with s := x + w', () => {
     expect(
-      run(['Assign', 's', ['Add', 'x', 'w']], ['Solve', ['Equal', 's', 2], 'w'])
+      run(['Assign', 's', ['Add', 'x', 'w']], ['Solve', ['Equal', ['Evaluate', 's'], 2], 'w'])
     ).toEqual(['List', ['Add', ['Negate', 'x'], 2]]);
   });
 
@@ -135,8 +135,9 @@ describe('CE-1641: the unknown of Solve is still protected', () => {
     expect(
       run(
         ['Assign', 's', ['Sum', ['Multiply', 'w', 'k'], ['Limits', 'k', 1, 3]]],
+        ['Assign', 'h', ['Hold', ['Evaluate', 's']]],
         ['Assign', 'w', 9],
-        ['Solve', ['Equal', 's', 12], 'w']
+        ['Solve', ['Equal', ['ReleaseHold', 'h'], 12], 'w']
       )
     ).toEqual(['List', 2]);
   });

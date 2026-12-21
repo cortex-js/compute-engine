@@ -3,14 +3,14 @@
  * `compilation/ir/README.md`, "Records"): its values are the fields, its
  * keys the field names, and a read of a key (`d.k`, `d["k"]`) is the field
  * of that name. A function of the host receives the dictionary that the
- * interpreter passes. Every other target declines, and so does a read that
- * is not of a key that the literal has.
+ * interpreter passes. JavaScript can also use a run-time string key if
+ * the fields have a common scalar representation.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { isDictionary } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { isDictionary } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 import type { Expression } from '../../../../src/compute-engine/global-types';
 
 type Target = 'javascript' | 'glsl' | 'interval-js';
@@ -225,16 +225,8 @@ describe('a dictionary declines', () => {
     ).toThrow(/an `If` with no else of a list arm/);
   });
 
-  test('the bigint mode', () => {
-    const { ce } = engine('let d = {w: 2}; d.w');
-    expect(() =>
-      compile(ce.box(['f', 't']) as any, {
-        to: 'javascript',
-        mode: 'bigint',
-        fallback: false,
-      } as any)
-    ).toThrow(/records compile on javascript only/);
-  });
+  // The bigint mode compiles a dictionary of integers:
+  // `ir-bigint-records.test.ts`.
 
   test('two arms of two sets of keys', () =>
     expectDeclines(
@@ -249,4 +241,83 @@ describe('a dictionary declines', () => {
       to
     )
   );
+});
+
+describe('string keys computed at run time', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const program = executeEpsil(ce, `
+    function weight(k: string) { let d = {a: 0, b: 2.5}; d[k] }
+    function digit(k: string) -> integer { let d = {I: 1, V: 5}; d[k] ?? -1 }
+    function absent(k: string) { let d = {a: "", b: "two"}; isMissing(d[k]) }
+    function readAt(k: string, i: integer) {
+      let d = {a: "yes"}
+      isMissing([d[k], "no"][i])
+    }
+    function mappedAt(k: string, i: integer) {
+      let d = {a: "yes"}
+      isMissing(map(s => d[s], [k, "a"])[i])
+    }
+    function readKey(k: string) {
+      let d = {constructor: "own", toString: "yes", z: ""}
+      d[k]
+    }
+    function mixed(k: string) { let d = {a: 1, b: "two"}; d[k] }
+    function lists(k: string) { let d = {a: [1], b: [2, 3]}; d[k] }
+    function complement(s: string) {
+      let d = {A: "T", T: "A", G: "C", C: "G"}
+      stringJoin(reverse(map(c => d[c], characters(s))))
+    }
+  `);
+  const literal = (name: string) =>
+    ce.box(['Function', [name, 'arg'], ['Typed', 'arg', "'string'"]]);
+
+  beforeAll(() => {
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  });
+
+  test.each([false, true])('own keys and absence, folding %s', (constantFold) => {
+    const fn = (name: string) =>
+      compile(literal(name), { fallback: false, constantFold }).run!;
+    const read = fn('readKey');
+    const weight = fn('weight');
+    const digit = fn('digit');
+    const absent = fn('absent');
+    expect(read('constructor')).toBe('own');
+    expect(read('toString')).toBe('yes');
+    expect(read('z')).toBe('');
+    expect(weight('a')).toBe(0);
+    expect(weight('b')).toBe(2.5);
+    expect(digit('V')).toBe(5);
+    expect(absent('a')).toBe(false);
+    for (const k of ['noKey', 'valueOf', '__proto__', 'hasOwnProperty']) {
+      expect(read(k)).toBeUndefined();
+      expect(weight(k)).toBeNaN();
+      expect(digit(k)).toBe(-1);
+      expect(absent(k)).toBe(true);
+    }
+    for (const name of ['readAt', 'mappedAt']) {
+      const f = ce.box([
+        'Function', [name, 'key', 'idx'],
+        ['Typed', 'key', "'string'"], ['Typed', 'idx', "'integer'"],
+      ]);
+      const run = compile(f, { fallback: false, constantFold }).run!;
+      for (const k of ['unknown', 'a'])
+        for (const i of [1, -2, 2, 3]) {
+          const ref = ce.function(name, [ce.string(k), ce.number(i)]).evaluate();
+          expect(run(k, i)).toBe(ref.symbol === 'True');
+        }
+    }
+    const complement = fn('complement');
+    for (const s of ['AGTC', 'T', 'ACCGTT']) {
+      const call = ce.function('complement', [ce.string(s)]);
+      expect(complement(s)).toBe(call.evaluate().string);
+    }
+  });
+
+  test.each(['mixed', 'lists'])('declines %s', (name) => {
+    expect(() => compile(literal(name), { fallback: false })).toThrow(
+      /dictionary at an index/
+    );
+  });
 });

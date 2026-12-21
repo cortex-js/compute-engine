@@ -117,8 +117,9 @@ frame: a lazy view whose lambda draws at materialization (the §6 ruling — the
 escape stays a live-draw escape, whether the view is the result itself or a
 cell of a returned list, tuple or dictionary; a view that BINDS its own
 variables, such as a `Comprehension`, counts here too — its body is the
-lambda, spelled without a `Function` node), and `Hold` content (inert until
-`Release`, under whatever frame is active then). A lazy view beneath a
+lambda, spelled without a `Function` node), and quoted code inside `Hold`
+(inert until release, under whatever frame is active then). Active escape
+arguments draw in the frame that constructs the quotation. A lazy view beneath a
 **surviving eager consumer** (`ListFrom(Map(x ↦ Random(), range))` whose
 length has not resolved) is the opposite case: the materialization was asked
 for *inside* the frame, so its draws are owed and the frame is kept.
@@ -485,6 +486,11 @@ active *then*.**
 actually produced. A view created inside a frame but materialized after the
 frame has exited draws from whatever frame is active at that later moment. This
 is dynamic scoping applied consistently, not a defect.
+
+An assignment statement (`Assign`, `Declare` with a value, an Epsil `let`
+or `=`) and a call of a function of the program are materializations: a
+finite view whose body has an effect (a draw among them) is listed there,
+so it draws once, at the statement or the call (CE-3190).
 
 A caller who wants framed values therefore **materializes inside the frame**:
 

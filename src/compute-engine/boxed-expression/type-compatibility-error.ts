@@ -70,7 +70,7 @@ export class TypeCompatibilityError extends Error {
  * With `g(t) := 2a(t)` defined first, `a(t)` is read as a product; the
  * definition `a(x, y) := x + y` rebuilds the body of `g`, where `a(t)` is now
  * a partial application (a function), so `2a(t)` is a type error. The
- * dependent keeps its previous definition (`repairWave`, `function-utils.ts`).
+ * dependent keeps its previous definition (`repairWave`, `provisional-repair.ts`).
  *
  * The host routes (`ce.assign`, `ce.declare`) let this throw. The
  * `DefineFunction` and `Assign` operator routes answer with `errorValue`, the
@@ -466,6 +466,12 @@ function refusedInLiteral(
   declared: Readonly<Type>,
   walk: FailedElementWalk
 ): Expression | undefined {
+  // A valid list or tuple of numbers, strings, booleans, records and tagged
+  // values of such data (`_isValueData()`, decided once per node) holds no
+  // failed element: it holds no `Error` node, no symbol that could hold one
+  // and no restriction. The test comes first: `array` reads the value of
+  // every number of a list that has no store.
+  if (isFunction(held) && held.isValid && held._isValueData()) return undefined;
   // A list of machine numbers (a store of `ce.list()`, or a `List` whose
   // elements are all machine numbers) holds no failed element, whatever the
   // declared type: `array` answers a store without boxing its elements.

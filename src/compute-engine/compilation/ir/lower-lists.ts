@@ -6,13 +6,15 @@
  * counted loops, and `Map`, `Filter` and `Comprehension` as builds.
  */
 
+import { hasListingEffect } from '../../boxed-expression/listed-element.js';
 import {
+  isAbsentSymbol,
   isFunction,
   isNumber,
   isString,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
-import { isSubtype } from '../../../common/type/subtype.js';
+import { asNumericRange, isSubtype } from '../../../common/type/subtype.js';
 import type { Expression } from '../../global-types.js';
 import {
   collectionElementType,
@@ -39,6 +41,7 @@ import {
   type IRType,
   type Lane,
   type Length,
+  type Program,
   type Region,
   type V,
 } from './ir.js';
@@ -58,12 +61,14 @@ import {
   fullyListed,
   listedOf,
   typeMismatch,
-  WidenList,
+  LowerAgain,
   type Expected,
   type Binding,
+  type Frame,
   type Fn,
   type Lowering,
   type Source,
+  localCallSource,
   userBinding,
 } from './lower-context.js';
 import { SCALARIZE_LIMIT } from './passes.js';
@@ -71,7 +76,7 @@ import { shaderBounds } from './shader-bounds.js';
 import { emptyBigOpValue } from '../../symbolic/big-op-identity.js';
 import { MAX_CHUNK_COUNT } from '../../numerics/value-scaled-caps.js';
 import { brangeCount } from '../bigint-runtime.js';
-import { textOrder } from './lower-strings.js';
+import { isText, textClusters, textOrder } from './lower-strings.js';
 
 /** The rows of a list of lists whose rows can have different lengths
  *  (`chunks()`): `source()` reads them one by one, `rows()` makes the value
@@ -206,7 +211,7 @@ const ARITY: Readonly<Record<string, readonly number[]>> = Object.freeze({
   PopulationCovariance: [2],
   Correlation: [2],
   Sort: [1, 2],
-  Ordering: [1],
+  Ordering: [1, 2],
   Unique: [1],
   Any: [1, 2],
   All: [1, 2],
@@ -315,10 +320,22 @@ const SLICES = new Set(['Drop', 'Take', 'Rest', 'Most', 'Reverse']);
 const CHUNK_ROWS =
   'the rows of a `Chunk` or a `Partition` read as a list (the result of the program only)';
 
-export function listLowering(cx: Lowering, sums: boolean) {
+export function listLowering(
+  cx: Lowering,
+  sums: boolean,
+  matrixProduct?: (e: Fn, a: V, c: V) => V
+) {
   const { b, type } = cx;
   const op = (name: string) => rowOfOp(cx.rows, name)!.row;
   const integer = (n: number) => b.constant(n, 'integer');
+  /** `⌊a/d⌋` of integers: the floor division of the bigint mode, which has
+   *  no real lane for the quotient. */
+  const floorDiv = (e: Fn, a: V, d: V): V =>
+    !cx.bigint
+      ? cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [a, d])])
+      : cx.constant(d) === 1
+        ? a
+        : cx.apply(e, op('floordiv.int'), [a, d]);
   const boundsOf = shaderBounds(
     cx.constant,
     (v) => b.defs.get(v),
@@ -327,6 +344,17 @@ export function listLowering(cx: Lowering, sums: boolean) {
   // The bodies written out in the program: the elements of the builds on
   // GLSL (`over()`) and the terms of the sums (`writtenOut()`).
   let unrolled = 0;
+  /** Bind the actual range value alongside the zero-based offset of
+   *  this pass. A range ending at zero can descend, so its first value
+   *  alone does not establish a positive index. */
+  const bindIndex = (frame: Frame, name: string, s: Source, k: V, x: V) => {
+    frame.names.set(name, { v: x, role: 'index' });
+    if (s.unitEnd === undefined) return;
+    const last = cx.constant(s.unitEnd);
+    if (last !== undefined && Number.isSafeInteger(last) && last > 0)
+      frame.range = { index: x, offset: k, last };
+  };
+
   /** `f()` in a loop frame where `name` is the index `k`. */
   const indexed = <T>(name: string, k: V, f: () => T): T =>
     cx.withFrame(true, (frame) => {
@@ -390,9 +418,12 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return cx.region('build', [length], [k], () => [f(k)], site)[0];
   };
 
-  /** JavaScript outside the interval and the bigint modes: the target
-   *  where two lengths are compared at run time (`agree()`). */
-  const checks = cx.runtimeLengths && !cx.interval && !cx.bigint;
+  /** JavaScript, also in the bigint mode: the target where two lengths are
+   *  compared at run time (`agree()`). */
+  const agreements = cx.runtimeLengths && !cx.interval;
+  /** JavaScript outside the interval and the bigint modes: the paths below
+   *  that read numbers as doubles, or that the bigint mode does not spell. */
+  const checks = agreements && !cx.bigint;
   /** The checks that `agree()` made: the lengths that each one proves
    *  equal (`members`), while the region where it is made is open. */
   const agreed: {
@@ -431,7 +462,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
       (cx.constant(x) !== undefined && cx.constant(x) === cx.constant(y))
     )
       return { base: x };
-    if (!checks) return undefined;
+    if (!agreements) return undefined;
     const open = agreed.filter((a) => b.isOpen(a.region));
     const known = open.find(
       (a) => a.check === check && a.members.has(x) && a.members.has(y)
@@ -544,6 +575,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
       const l = r ?? cx.value(e, true, expected)!;
       if (cx.tuples.get(l) === 0 && !tuple)
         decline(e, 'a tuple where a list is read');
+      const pairs = pairRows(e, l);
+      if (pairs) return pairs.source();
       if (type(l).shape.length > 0) return listSource(l);
       // Splicing a folded child could append one leaf or spread a list.
       // Only the outer stack has a known list shape.
@@ -554,10 +587,45 @@ export function listLowering(cx: Lowering, sums: boolean) {
     }
     if (e.nops < 2 || e.nops > 3)
       decline(e, `a \`Range\` of ${e.nops} operands`);
+    // The bigint mode has no real lane. Of an integer start and an integer
+    // step, the elements are integers, and an upper bound that is not one
+    // is its floor for a positive step and its ceiling for a negative one
+    // (`Range(1, n/2)` at `n = 7` is `[1, 2, 3]`); with no step, the
+    // floor where it is not below the start, else the ceiling.
+    const operand = (x: Expression, i: number, start?: V): V => {
+      if (
+        !cx.bigint ||
+        i !== 1 ||
+        !isFunction(x) ||
+        x.isInteger === true ||
+        x.isPure === false
+      )
+        return cx.scalar(x);
+      const step = e.ops[2];
+      const sign =
+        step === undefined
+          ? 0
+          : isNumber(step) && step.isInteger === true && step.re !== 0
+            ? Math.sign(step.re)
+            : undefined;
+      if (sign === undefined) return cx.scalar(x);
+      const rounded = (h: string) => cx.scalar(x.engine._fn(h, [x]));
+      if (sign !== 0) return rounded(sign > 0 ? 'Floor' : 'Ceil');
+      const f = rounded('Floor');
+      return cx.branch(
+        e,
+        cx.apply(e, 'LessEqual', [start!, f]),
+        () => f,
+        () => rounded('Ceil'),
+        true
+      )!;
+    };
     // Real operands: the elements are the reals `lo + k·step`, as the
     // interpreter's (`Range(0.5, 3.7)` is `[0.5, 1.5, 2.5, 3.5]`).
-    const [lo, hi, given] = e.ops.map((x) => {
-      const v = cx.scalar(x);
+    const operands: V[] = [];
+    const [lo, hi, given] = e.ops.map((x, i) => {
+      const v = operand(x, i, operands[0]);
+      operands.push(v);
       if (type(v).lane !== 'integer' && type(v).lane !== 'real')
         decline(x, 'a `Range` of an operand that is not a real number');
       const c = cx.constant(v);
@@ -584,17 +652,29 @@ export function listLowering(cx: Lowering, sums: boolean) {
       (ints
         ? integer(z >= a ? 1 : -1)
         : cx.apply(e, op('rangestep'), [lo, hi]));
-    const length = ints
-      ? integer(
-          Number(brangeCount(BigInt(a), BigInt(z), BigInt(cx.constant(step)!)))
-        )
-      : cx.apply(e, op('rangecount'), [lo, hi, step]);
+    // Range(1, Length(L), 1) also has the right length for an empty L.
+    // An omitted step would count down from 1 to 0 in that case.
+    const indices =
+      checks &&
+      cx.inputLengths.has(hi) &&
+      cx.constant(lo) === 1 &&
+      given !== undefined &&
+      cx.constant(given) === 1;
+    const length = indices
+      ? hi
+      : ints
+        ? integer(
+            Number(
+              brangeCount(BigInt(a), BigInt(z), BigInt(cx.constant(step)!))
+            )
+          )
+        : cx.apply(e, op('rangecount'), [lo, hi, step]);
     const at = (k: V) =>
       cx.apply(e, 'Add', [lo, cx.apply(e, 'Multiply', [k, step])]);
     const unitFromOne =
       cx.constant(lo) === 1 &&
       (given === undefined || cx.constant(given) === 1);
-    return { length, at, unitFromOne };
+    return { length, at, unitEnd: unitFromOne ? hi : undefined };
   }
 
   /** A shader reduction can consume a scalar comprehension of a small
@@ -915,7 +995,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
     // the other (`normalizeIndexingSet()`): `Sum(k, Limits(k, 0.5, 3.7))`
     // is 6.
     const [lo, hi] = [limits.ops[1], limits.ops[2]].map((x) => {
-      const v = cx.scalar(x);
+      // The bigint mode has no real lane: a bound that is not an integer is
+      // its `Floor` (`Floor(n/2)` is the floor division `⌊n/2⌋`).
+      const v = cx.scalar(
+        cx.bigint && x.isInteger !== true ? x.engine._fn('Floor', [x]) : x
+      );
       // The interpreter leaves a sum over an impure bound unevaluated.
       if (x.isPure === false) decline(x, 'a bound that is not pure');
       // The interpreter sums a window of an infinite range; NaN is 1.
@@ -939,21 +1023,39 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const written = writtenOut(e, r, init, lo, hi, term, false, listTerm);
     if (written !== undefined) return written;
     const run = () => {
-      const v = accumulate(e, r, init, lo, hi, term, listTerm);
+      // A sum that is the value of a function of a declared point result:
+      // over a range of no term the call is an error, so the first index
+      // throws there, before the loop.
+      const [a, z] = [cx.constant(lo), cx.constant(hi)];
+      // The least value of the upper bound that a type states
+      // (`integer<1..>`): the declared type of a parameter, or its static
+      // type.
+      const least =
+        cx.leastValues.get(hi) ??
+        asNumericRange(limits.ops[2].type.type)?.lower;
+      const held =
+        a !== undefined &&
+        (z !== undefined
+          ? a <= z
+          : (a <= 0 && cx.nonnegative(hi)) ||
+            (least !== undefined && a <= Math.floor(least)));
+      const checked = !held && cx.pointResults.has(e);
+      const first = checked
+        ? b.op('range.first', [lo, hi], scalarType('integer'))
+        : lo;
+      const v = accumulate(e, r, init, first, hi, term, listTerm);
       const n = type(v).shape[0];
       // Over a range with no term, the interpreter's value is a list of the
       // identity only when the static type of the sum states its length
       // (`emptyBigOpValue()`), and the identity (a number) otherwise. A
       // range from a constant at most 0 to a value proved `>= 0` (a
-      // `Length`) holds a term.
-      const [a, z] = [cx.constant(lo), cx.constant(hi)];
+      // `Length`) holds a term, and so does one to a value whose type has a
+      // lower bound at least the constant.
       const empty = emptyBigOpValue(e, e.operator as 'Sum' | 'Product');
-      const held =
-        a !== undefined &&
-        (z !== undefined ? a <= z : a <= 0 && cx.nonnegative(hi));
       if (
         n !== undefined &&
         !held &&
+        !checked &&
         !(isFunction(empty, 'List') && empty.nops === n)
       )
         decline(
@@ -1210,6 +1312,19 @@ export function listLowering(cx: Lowering, sums: boolean) {
     )!;
   };
 
+  // Only the immediate operand is consumed before the next statement.
+  // Lower through value() so the source retains its lexical scope.
+  let consumer: Fn | undefined;
+  const consume = <T>(e: Fn, lower: () => T): T => {
+    const outer = consumer;
+    consumer = e;
+    try {
+      return lower();
+    } finally {
+      consumer = outer;
+    }
+  };
+
   /** A reduction head (`Sum`, `Max`, …) of lists and scalars. */
   const reduction = (e: Fn, r: OperatorRow): V => {
     const red = REDUCTIONS.get(e.operator)!;
@@ -1252,12 +1367,20 @@ export function listLowering(cx: Lowering, sums: boolean) {
         ? gridOf(l)
         : undefined;
     if (sole?.matrix !== undefined) return columns(e, r, sole.matrix);
+    const operand = (x: Expression) =>
+      boundedComprehension(x) ?? source(x, true);
     const items =
       sole !== undefined
         ? [sole.source]
-        : (literal ?? e.ops).map(
-            (x) => boundedComprehension(x) ?? source(x, true)
-          );
+        : e.operator === 'Sum' && e.nops === 1 && isFunction(l, 'Comprehension')
+          ? [consume(e, () => operand(l))]
+          : (literal ?? e.ops).map(operand);
+    return reduceItems(e, r, items);
+  };
+
+  // A pipe with several reductions supplies the same lowered source to each.
+  const reduceItems = (e: Fn, r: OperatorRow, items: (Source | V)[]): V => {
+    const red = REDUCTIONS.get(e.operator)!;
     if (!red.indexed && items.every((x) => typeof x === 'number')) {
       // `Max(x)` of one real is `x`; of a boolean or a complex number the
       // interpreter leaves it unevaluated (a decline of `apply()`).
@@ -1265,13 +1388,53 @@ export function listLowering(cx: Lowering, sums: boolean) {
       if (one === 'real' || one === 'integer') return items[0] as V;
       return cx.apply(e, r, items as V[]);
     }
+    // The bigint mode has no real lane for the identity `∓∞` of `Max` and
+    // `Min`: of integers, the fold starts from a scalar operand, or from
+    // the first element of the one list, whose absent value, at no
+    // element, is the pole NaN (`absent.int`), the interpreter's NaN.
+    if (
+      cx.bigint &&
+      (e.operator === 'Max' || e.operator === 'Min') &&
+      items.every((x) => {
+        const v = typeof x === 'number' ? x : elementOf(x);
+        return type(v).lane === 'integer' && type(v).shape.length === 0;
+      })
+    ) {
+      const scalar = items.find((x): x is V => typeof x === 'number');
+      if (scalar !== undefined) return reduce(e, r, items, scalar);
+      if (items.length === 1) {
+        const s = items[0] as Source;
+        const start = cx.branch(
+          e,
+          cx.apply(e, 'Equal', [s.length, integer(0)]),
+          () => cx.apply(e, op('absent.int'), []),
+          () => s.at(integer(0)),
+          true
+        )!;
+        return reduce(e, r, items, start);
+      }
+    }
     const lane = Number.isFinite(red.identity) ? 'integer' : 'real';
     const init = b.constant(red.identity, lane);
     // A `Sum` of doubles written out starts from 0, as its loop: `0 + -0`
     // is `0` (`Sum(L)` of `L = [-0, -0]`). The interval mode starts from
     // the first element.
     const identity = cx.interval || e.operator !== 'Sum';
-    return reduce(e, r, items, init, red.empty, identity);
+    const result = reduce(e, r, items, init, red.empty, identity);
+    // Min/Max return NaN for an empty list. Even with integer elements
+    // the result needs the real lane to preserve that marker at a call.
+    const item = items[0];
+    if (
+      (e.operator === 'Max' || e.operator === 'Min') &&
+      items.length === 1 &&
+      typeof item !== 'number' &&
+      item.list !== undefined &&
+      type(item.list).shape.length === 1 &&
+      type(item.list).lane === 'integer' &&
+      !b.constants.has(result)
+    )
+      cx.integerExtrema.add(result);
+    return result;
   };
 
   /** A `Map` (or, with `filter`, a `Filter`) of the function literal `f`
@@ -1387,7 +1550,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
     if (
       !checks ||
       Number.isFinite(cx.budget) ||
-      !s.unitFromOne ||
+      s.unitEnd === undefined ||
       !isFunction(e, 'Comprehension') ||
       !isFunction(sum, 'Sum') ||
       sum.nops !== 2 ||
@@ -1444,13 +1607,14 @@ export function listLowering(cx: Lowering, sums: boolean) {
 
   /** A build (with `filter`, a filter) over `s` of `body`, which reads the
    *  element as `name`, or of `body(x, k)` for the element `x` at the index
-   *  `k`. */
+   *  `k`. The filter `'prefix'` stops at the first element that it does not
+   *  keep (`filter.prefix`, `TakeWhile`). */
   const over = (
     e: Fn,
     s: Source,
     name: string,
     body: Expression | ((x: V, k: V) => V),
-    filter: boolean,
+    filter: boolean | 'prefix',
     site: Expression
   ): V => {
     const element = (x: V, k: V) =>
@@ -1474,8 +1638,12 @@ export function listLowering(cx: Lowering, sums: boolean) {
       const write = () => {
         const effects = b.effects;
         const elements = Array.from({ length: n }, (_, j) => {
-          const x = s.at(integer(j));
-          return indexed(name, x, () => element(x, integer(j)));
+          const k = integer(j);
+          const x = s.at(k);
+          return cx.withFrame(true, (frame) => {
+            bindIndex(frame, name, s, k, x);
+            return element(x, k);
+          });
         });
         return b.effects === effects || !short
           ? cx.list(e, elements)
@@ -1506,9 +1674,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const outs = cx.region(
       () =>
         rows === undefined
-          ? filter
-            ? 'filter'
-            : 'build'
+          ? filter === 'prefix'
+            ? 'filter.prefix'
+            : filter
+              ? 'filter'
+              : 'build'
           : filter
             ? 'rows.filter'
             : 'rows.build',
@@ -1518,7 +1688,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
         cx.withFrame(true, (frame) => {
           const x = s.at(k);
           column = x;
-          frame.names.set(name, { v: x, role: 'index' });
+          bindIndex(frame, name, s, k, x);
           const v = element(x, k);
           if (!filter) {
             if (runTimeRow(v)) {
@@ -1660,7 +1830,10 @@ export function listLowering(cx: Lowering, sums: boolean) {
       return typeof n === 'number' ? n : cx.constant(n.v);
     });
     if (lengths.every((n) => n !== undefined)) {
-      if (!rowsArguments.has(e) || lengths.every((n) => n === lengths[0]))
+      if (
+        !rowsArguments.has(e) ||
+        (lengths[0] !== 0 && lengths.every((n) => n === lengths[0]))
+      )
         return undefined;
     }
     return rowsList(e, elements);
@@ -1710,6 +1883,32 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return out;
   };
 
+  /** The lists of the `List` literal `v` of flat lists of reals or integers
+   *  that is a record of them (rows of different constant lengths, or of no
+   *  element: `[[1], [2, 3]]`, `[[]]`); `undefined` for another value. */
+  const literalRows = (v: V): readonly V[] | undefined => {
+    const elements =
+      type(v).lane === 'record' && !cx.tuples.has(v)
+        ? cx.knownElements.get(v)
+        : undefined;
+    return elements?.every(
+      (m) =>
+        type(m).shape.length === 1 &&
+        !cx.tuples.has(m) &&
+        (type(m).lane === 'integer' || type(m).lane === 'real')
+    )
+      ? elements
+      : undefined;
+  };
+
+  /** The value `v` beside a value of the lane `rows` (an arm of a
+   *  conditional, an operand of `Join`; #638): `asRows()` of it, or the
+   *  lists of such a literal as rows; `undefined` for another value. */
+  const besideRows = (e: Fn, v: V): V | undefined => {
+    const rows = literalRows(v);
+    return rows === undefined ? asRows(e, v) : rowsList(e, [...rows]);
+  };
+
   /** The value `v` at a parameter of a matrix type of no stated dimensions
    *  (`isFreeMatrix()` of `lower-functions.ts`), whose rows must have one
    *  length: a value of the lane `rows` with that fact (`rowWidths`) is
@@ -1744,28 +1943,46 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return out;
   };
 
-  /** `Join` or `ListJoin` of lists of lists, one of them of the lane
-   *  `rows` (CE-1736): the rows of the operands in order; a list of rank 2
-   *  is its rows, and an operand of another shape declines. `undefined`
-   *  when no operand is of the lane, or no operand is a list of lists of
-   *  numbers by its engine type: the operands are lowered in an attempt
-   *  (`cx.attempt()`), which is then discarded, so that the other paths
-   *  lower each operand once. */
+  /** Join numeric rows in order when an operand uses the rows lane
+   *  (CE-1736) or a local helper produces a table. Try lowering the
+   *  operands whole. Discard the attempt if they need the ordinary
+   *  flat join so that each operand is evaluated only once. */
   const rowsJoin = (e: Fn): V | undefined => {
     if (!cx.runtimeLengths || cx.interval || cx.bigint || e.nops === 0)
       return undefined;
-    if (!e.ops.some((x) => x.type.matches('list<list<number>>')))
-      return undefined;
+    // A callback result can leave the engine's element type unknown.
+    // A loop-carried table already proves the rows representation.
+    const table = (x: Expression) => {
+      const v = isSymbol(x) ? cx.bound(x.symbol) : undefined;
+      return (
+        (v !== undefined && cx.rowsElements.has(v)) ||
+        // A nested comprehension can produce numeric rows even when
+        // the element type of a local helper in its body is unknown.
+        (isFunction(x, 'Comprehension') &&
+          isFunction(x.op1, 'Comprehension')) ||
+        x.type.matches('list<list<number>>')
+      );
+    };
+    const local = e.ops.some(localCallSource);
+    if (!local && !e.ops.some(table)) return undefined;
     // The operand that is not a list of lists of numbers, and the reason.
     let refused: [Expression, string] | undefined;
     const v = cx.attempt(
       () => {
         const vs = e.ops.map((x) => cx.wholeRows(x));
-        if (!vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)))
+        // Two helpers can produce rows of different fixed widths. Keep
+        // whole rows instead of joining their lengths inside a branch.
+        if (
+          !vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)) &&
+          !(
+            local &&
+            vs.every((v) => type(v).shape.length === 2 && !cx.tuples.has(v))
+          )
+        )
           return undefined;
         const rows: V[] = [];
         for (const [i, v] of vs.entries()) {
-          const x = asRows(e, v);
+          const x = besideRows(e, v);
           if (x === undefined) {
             refused = [
               e.ops[i],
@@ -1786,11 +2003,231 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return v;
   };
 
+  // A lazy guard may read a freshly filled table if nothing can change
+  // it before the result is consumed. Check the callers too once all
+  // functions exist. Keep the read effectful for every optimization.
+  const guards = new Map<Instr, Expression>();
+  const checkGuards = (p: Program, effectful: (i: Instr) => boolean): void => {
+    if (guards.size === 0) return;
+    // Group effects by outer instruction. A later pass of the same loop
+    // can write even when the store precedes the read in the loop body.
+    const callers = new Map<string, Instr[]>();
+    const owner = new Map<Instr, string>();
+    const final = new Set<Instr>();
+    for (const f of p.functions) {
+      let last: Instr[] = [];
+      const collect = (i: Instr, group: Instr[]) => {
+        if (i.k === 'call') {
+          if (!callers.has(i.fn)) callers.set(i.fn, []);
+          callers.get(i.fn)!.push(i);
+        }
+        // A snapshot reads the length and the cells of each row. Keep
+        // these together and require the whole build to be terminal.
+        if (i.k === 'region' && guards.has(i)) {
+          group.push(i);
+          owner.set(i, f.name);
+          return;
+        }
+        if (i.k === 'call' || effectful(i)) {
+          group.push(i);
+          owner.set(i, f.name);
+        }
+        for (const r of regionsOf(i))
+          for (const child of r.body) collect(child, group);
+      };
+      for (const i of f.body.body) {
+        const group: Instr[] = [];
+        collect(i, group);
+        if (group.length) last = group;
+      }
+      if (
+        last.length === 1 &&
+        (last[0].k === 'op' || f.body.body.includes(last[0]))
+      )
+        final.add(last[0]);
+    }
+    const safe = (i: Instr, seen: Set<string>): boolean => {
+      const name = owner.get(i);
+      if (!name || !final.has(i) || seen.has(name)) return false;
+      if (name === p.entry) return true;
+      const calls = callers.get(name);
+      return !!calls && calls.every((c) => safe(c, new Set(seen).add(name)));
+    };
+    for (const [i, e] of guards)
+      if (owner.has(i) && !safe(i, new Set()))
+        decline(
+          e,
+          i.k === 'region'
+            ? 'a map whose array rows may change after the snapshot'
+            : 'a lazy comprehension whose array may change after the read'
+        );
+  };
+
+  // A count of one proves the first filtered string is present. Require
+  // the same source and predicate on both sides. Filter can annotate the
+  // parameter with the element type while Count leaves it bare.
+  const soleMatch = (body: Expression, guard: Expression): Fn | undefined => {
+    if (
+      !isFunction(body, 'First') ||
+      !body.isValid ||
+      body.type.type === 'error' ||
+      body.nops !== 1 ||
+      !cx.isLibrary(body) ||
+      !isFunction(guard, 'Equal') ||
+      guard.nops !== 2 ||
+      !cx.isLibrary(guard) ||
+      !isNumber(guard.op2) ||
+      !guard.op2.isSame(1)
+    )
+      return undefined;
+    const f = body.op1;
+    const c = guard.op1;
+    if (
+      !isFunction(f, 'Filter') ||
+      f.nops !== 2 ||
+      !cx.isLibrary(f) ||
+      !isFunction(c, 'Count') ||
+      c.nops !== 2 ||
+      !cx.isLibrary(c) ||
+      !isSymbol(f.op1) ||
+      !isSymbol(c.op1, f.op1.symbol) ||
+      !isSubtype(f.op1.type.type, 'list<string>')
+    )
+      return undefined;
+    const [a, b] = [f.op2, c.op2];
+    if (
+      !isFunction(a, 'Function') ||
+      !isFunction(b, 'Function') ||
+      a.nops !== 2 ||
+      b.nops !== 2 ||
+      !a.op1.isPure ||
+      !b.op1.isPure ||
+      !a.op1.isSame(b.op1)
+    )
+      return undefined;
+    const param = (x: Expression) =>
+      isFunction(x, 'Typed') && isString(x.op2) && x.op2.string === 'string'
+        ? x.op1
+        : x;
+    const p = param(a.op2);
+    return isSymbol(p) && isSymbol(param(b.op2), p.symbol) ? f : undefined;
+  };
+
+  // A local list used only to initialize an array in the next statement
+  // is consumed before the field store. ListJoin can pad that copy, but
+  // evaluating the padding must not change the source.
+  const copiedArray = (block: Fn, index: number, name: string): boolean => {
+    const next = block.ops[index + 1];
+    if (
+      !isFunction(next, 'Assign') ||
+      !cx.isLibrary(next) ||
+      !isFunction(next.op1, 'Field') ||
+      !cx.isLibrary(next.op1) ||
+      !isSymbol(next.op1.op1) ||
+      !isString(next.op1.op2) ||
+      !isFunction(next.op2, 'ArrayFrom') ||
+      !cx.isLibrary(next.op2) ||
+      !isString(next.op2.op2) ||
+      next.op2.op2.string !== 'number' ||
+      block.ops.slice(index + 2).some((x) => x.has(name))
+    )
+      return false;
+    const source = next.op2.op1;
+    if (
+      !isSymbol(source, name) &&
+      !(
+        isFunction(source, 'ListJoin') &&
+        cx.isLibrary(source) &&
+        isSymbol(source.op1, name) &&
+        source.ops.slice(1).every((x) => !x.has(name) && cx.canReuseValue(x))
+      )
+    )
+      return false;
+    return true;
+  };
+
+  // CE-3190 lists an assigned effectful collection at the declaration,
+  // even if it is never read. Inline comprehensions can still be lazy.
+  let assigned: Expression | undefined;
+  const assignedComprehension = (
+    block: Fn,
+    index: number,
+    name: string,
+    value: Expression
+  ): V | undefined => {
+    if (
+      !isFunction(value, 'Comprehension') ||
+      value.nops !== 2 ||
+      !cx.isLibrary(value)
+    )
+      return undefined;
+    const body = value.op1;
+    if (
+      !(
+        isFunction(body, 'At') &&
+        cx.isLibrary(body) &&
+        copiedArray(block, index, name)
+      ) &&
+      !(
+        isFunction(body, 'Tuple') &&
+        cx.isLibrary(body) &&
+        body.nops === 2 &&
+        body.ops.every(
+          (x) => isFunction(x, 'Random') && x.nops === 0 && cx.isLibrary(x)
+        ) &&
+        hasListingEffect(value)
+      )
+    )
+      return undefined;
+    const outer = assigned;
+    assigned = value;
+    try {
+      return cx.value(value)!;
+    } finally {
+      assigned = outer;
+    }
+  };
+
+  // A straight-line index helper can read fields and lengths. Never
+  // move a draw, a write or a host call to the point of declaration.
+  const readOnly = (r: Region, helper = true): boolean =>
+    r.body.every((i) => {
+      if (i.k === 'const') return true;
+      if (helper && i.k === 'call') {
+        const f = b.functions.find((x) => x.name === i.fn);
+        return !!f && readOnly(f.body, false);
+      }
+      return (
+        i.k === 'op' &&
+        (i.op === 'arr.len' ||
+          i.op === 'obj.array' ||
+          i.op === 'obj.integer' ||
+          i.op === 'arr.get.number' ||
+          rowOfOp(cx.rows, i.op)?.row.effect === 'pure')
+      );
+    });
+
+  const productEffect =
+    'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)';
+
   /** `Comprehension(body, Element(i, L))`, and with a condition
    *  `Element(i, L, cond)`: a filter of `L` by `cond`, then a build of
    *  `body` over the elements kept. The interpreter's list is lazy, so an
    *  effect declines (`README.md`, "Lists"). */
-  const comprehension = (e: Fn): V => {
+  const comprehension = (e: Fn, assignedRows = false): V => {
+    // The interpreter can read the bounds again when it enumerates a
+    // comprehension. We compute each clause's range only once.
+    for (const clause of e.ops.slice(1)) {
+      if (!isFunction(clause, 'Element') || clause.nops < 2) continue;
+      if (cx.canReuseValue(clause.ops[1])) continue;
+      if (e.nops > 2) decline(e, productEffect);
+      decline(
+        clause.ops[1],
+        'a comprehension source or range bound with an effect'
+      );
+    }
+    const direct = consumer?.op1 === e ? consumer?.operator : undefined;
+    const eager = direct === 'SetFrom';
     const c = e.ops[1];
     if (e.nops > 2) return product(e);
     if (
@@ -1798,25 +2235,138 @@ export function listLowering(cx: Lowering, sums: boolean) {
       !isFunction(c, 'Element') ||
       c.nops < 2 ||
       c.nops > 3 ||
-      !isSymbol(c.ops[0])
+      !(isSymbol(c.ops[0]) || isFunction(c.ops[0], 'Tuple'))
     )
       decline(
         e,
         'a `Comprehension` that is not of one clause `Element(i, L)` or `Element(i, L, condition)`'
       );
-    const name = c.ops[0].symbol;
+    const binder = c.ops[0];
+    let name: string;
+    let second: string | undefined;
+    if (isSymbol(binder)) name = binder.symbol;
+    else {
+      const [a, b] = binder.ops;
+      if (
+        !sums ||
+        binder.nops !== 2 ||
+        !isSymbol(a) ||
+        !isSymbol(b) ||
+        a.symbol === '_' ||
+        (b.symbol === '_' && (!eager || e.op1.has('_') || c.nops !== 2)) ||
+        a.symbol === b.symbol
+      )
+        decline(e, 'a comprehension pair requires two distinct names');
+      name = a.symbol;
+      second = b.symbol;
+    }
+    const bind = (body: Expression) =>
+      second !== undefined
+        ? (x: V) => {
+            const t = type(x);
+            if (
+              cx.tuples.get(x) !== 0 ||
+              t.shape.length !== 1 ||
+              t.shape[0] !== 2 ||
+              (t.lane !== 'integer' && t.lane !== 'real')
+            )
+              decline(
+                e,
+                'a comprehension pair requires a numeric point of length two'
+              );
+            // A filter can select by exact cancellation of a computed residual
+            // (CE-3252). Keep guarded pairs on the integer lane for now.
+            if (c.nops === 3 && t.lane !== 'integer')
+              decline(e, 'a guarded comprehension over pairs of reals');
+            const cell = (i: number) =>
+              b.op('elem', [x, integer(i)], scalarType(t.lane));
+            return indexed(name, cell(0), () =>
+              second === '_'
+                ? cx.value(body)!
+                : indexed(second!, cell(1), () => cx.value(body)!)
+            );
+          }
+        : body;
     let s = source(c.ops[1]);
-    const before = b.changes();
+    let before = b.changes();
     if (c.nops === 3) {
+      const start = b.impure.length;
       // The rows kept of a list of lists of run-time length are of the lane
       // `rows` (CE-1736).
-      const kept = over(e, s, name, c.ops[2], true, c);
+      const kept = over(e, s, name, bind(c.ops[2]), true, c);
+      // Only the read and the filter itself (which can fail). Check
+      // membership in the emitted region, since a trial can be discarded.
+      const read = b.impure[start];
+      const filter = b.producers.get(kept);
+      if (
+        b.changes() === before + 1 &&
+        b.impure.length === start + 2 &&
+        read?.k === 'op' &&
+        read.op === 'arr.get.bool' &&
+        b.defs.get(read.args[0])?.op === 'arr.from.fillbool' &&
+        filter?.k === 'region' &&
+        filter.op === 'filter' &&
+        filter.regions[0].body.includes(read)
+      ) {
+        guards.set(read, e);
+        before++;
+      }
       const lane = cx.rowsElements.get(kept);
       s =
         lane === undefined ? listSource(kept) : rowsOf(e, kept, lane).source();
     }
-    const v = over(e, s, name, e.ops[0], false, e);
-    if (b.changes() > before)
+    const match =
+      sums && c.nops === 3 && second === undefined
+        ? soleMatch(e.op1, c.ops[2])
+        : undefined;
+    const body = match
+      ? () => listSource(cx.value(match)!).at(integer(0))
+      : bind(e.ops[0]);
+    const start = b.impure.length;
+    const v = over(e, s, name, body, false, e);
+    // SetFrom reads one bounded integer cell per iteration. Sum can
+    // use one ordered list read in a term (forward substitution). Both
+    // finish the build before the next store. No other effect is safe.
+    const read = b.impure[start];
+    const build = b.producers.get(v);
+    if (
+      direct &&
+      c.nops === 2 &&
+      b.changes() === before + 1 &&
+      read?.k === 'op' &&
+      build?.k === 'region' &&
+      build.op === 'build' &&
+      build.regions[0].body.includes(read) &&
+      ((eager &&
+        read.op === 'arr.get.int' &&
+        build.regions[0].yields[0] === read.out) ||
+        (direct === 'Sum' && read.op === 'getat'))
+    )
+      before++;
+    if (
+      assigned === e &&
+      c.nops === 2 &&
+      isFunction(c.op2, 'Range') &&
+      cx.isLibrary(c.op2) &&
+      build?.k === 'region' &&
+      build.op === 'build'
+    ) {
+      const loop = build.regions[0];
+      if (isFunction(e.op1, 'Tuple')) {
+        if (
+          isSymbol(c.op1) &&
+          b.changes() === before + 2 &&
+          loop.body.filter((i) => i.k === 'op' && i.op === 'draw').length === 2
+        )
+          return v;
+      } else if (
+        b.defs.get(loop.yields[0])?.op === 'arr.get.number' &&
+        readOnly(loop)
+      )
+        return v;
+    }
+    // rowList() checks for one fresh allocation and no other effect.
+    if (!assignedRows && b.changes() > before)
       decline(
         e,
         'a `Comprehension` with an effect (the interpreter evaluates its elements lazily)'
@@ -1862,63 +2412,193 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return v;
   };
 
-  /** A `Comprehension` of several clauses `Element(i, L)`, none of whose
-   *  lists reads an index (`README.md`, "Lists"): one build over the
+  /** In `i in 1..length(A), (v, _) in A[i]` the row is present.
+   *  For an arbitrary index an absent row could look empty. */
+  const indexedRow = (outer: Expression, row: Fn): boolean => {
+    if (!isFunction(outer, 'Element') || !isSymbol(outer.op1)) return false;
+    const r = outer.op2;
+    return (
+      row.nops === 2 &&
+      isSymbol(row.op1) &&
+      isSymbol(row.op2, outer.op1.symbol) &&
+      row.op1.symbol !== outer.op1.symbol &&
+      isFunction(r, 'Range') &&
+      cx.isLibrary(r) &&
+      r.nops === 3 &&
+      r.op1.isSame(1) &&
+      r.ops[2].isSame(1) &&
+      isFunction(r.op2, 'Length') &&
+      r.op2.nops === 1 &&
+      cx.isLibrary(r.op2) &&
+      isSymbol(r.op2.op1, row.op1.symbol)
+    );
+  };
+
+  /** Independent clauses of a comprehension use one build over the
    *  product of the lengths, whose index `k` gives the index of the clause
    *  `j` as `Floor(k / s_j) mod n_j`, `s_j` the product of the lengths after
-   *  it (exact for a total below 2^53). */
-  const product = (e: Fn): V => {
+   *  it (exact for a total below 2^53). A condition of the last clause
+   *  (CE-3498) is a filter of `k`, then the build over the indices kept,
+   *  which the pass `filters` makes one loop: the interpreter tests the
+   *  same elements. A condition of an earlier clause declines: the
+   *  interpreter skips the clauses after it, and a loop over the product
+   *  would not. A dependent last clause gets its own build for each
+   *  outer binding. */
+  const product = (e: Fn, clauses = e.ops.slice(1)): V => {
     const names: string[] = [];
+    const binders: [string, string?][] = [];
     const before = b.changes();
-    const sources = e.ops.slice(1).map((c) => {
+    const last = e.ops[e.nops - 1];
+    // A guard of the last clause, a dependent last clause and a pair of
+    // names: JavaScript, the `bigint` mode included, whose bounds are
+    // `bigint` values and whose builds count with numbers.
+    const eager = (sums && checks) || cx.bigint;
+    const condition =
+      (checks || cx.bigint) && isFunction(last, 'Element') && last.nops === 3
+        ? last.ops[2]
+        : undefined;
+    const sources: Source[] = [];
+    let dependent = false;
+    for (const c of clauses) {
       if (
         !isFunction(c, 'Element') ||
-        c.nops !== 2 ||
-        !isSymbol(c.ops[0]) ||
-        (names.length > 0 && c.ops[1].has(names))
+        c.nops !== (c === last && condition !== undefined ? 3 : 2)
       )
         decline(
           e,
-          'a `Comprehension` of several clauses that are not each `Element(i, L)` of a list that reads no index'
+          'a comprehension of several clauses with an invalid or early guard'
         );
-      names.push(c.ops[0].symbol);
-      return source(c.ops[1]);
-    });
+      const [pattern, list] = c.ops;
+      if (names.length > 0 && list.has(names)) {
+        if (
+          eager &&
+          c === last &&
+          isFunction(list) &&
+          cx.isLibrary(list) &&
+          (list.operator === 'Range' ||
+            (clauses.length === 2 &&
+              list.operator === 'At' &&
+              indexedRow(clauses[0], list)))
+        ) {
+          dependent = true;
+          break;
+        }
+        decline(
+          e,
+          'a comprehension of several clauses with an unsupported dependent source'
+        );
+      }
+      let group: [string, string?];
+      if (isSymbol(pattern)) group = [pattern.symbol];
+      else if (
+        eager &&
+        isFunction(pattern, 'Tuple') &&
+        pattern.nops === 2 &&
+        isSymbol(pattern.op1) &&
+        isSymbol(pattern.op2) &&
+        pattern.op1.symbol !== pattern.op2.symbol &&
+        pattern.op1.symbol !== '_' &&
+        (pattern.op2.symbol !== '_' ||
+          (c === last && !e.op1.has('_') && !condition?.has('_')))
+      )
+        group = [pattern.op1.symbol, pattern.op2.symbol];
+      else
+        decline(
+          e,
+          'a comprehension of several clauses requires names or pairs of distinct names'
+        );
+      binders.push(group);
+      names.push(group[0]);
+      if (group[1] !== undefined) names.push(group[1]);
+      sources.push(source(list));
+    }
     const mul = (x: V, y: V) => cx.apply(e, 'Multiply', [x, y]);
     const strides = sources.reduceRight<V[]>(
       (s, x, j) => (j === 0 ? s : [mul(x.length, s[0]), ...s]),
       [integer(1)]
     );
-    const prefix = prefixSum(e, sources[sources.length - 1]);
+    const total = mul(sources[0].length, strides[0]);
     let column: V;
-    const k = b.newValue(scalarType('integer'));
-    const [v] = cx.region(
-      'build',
-      [mul(sources[0].length, strides[0])],
-      [k],
-      () =>
-        cx.withFrame(true, (frame) => {
-          sources.forEach((s, j) => {
-            const q = cx.apply(e, 'Floor', [
-              cx.apply(e, 'Divide', [k, strides[j]]),
-            ]);
-            const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
-            column = s.at(i);
-            frame.names.set(names[j], { v: column, role: 'index' });
-          });
-          const y = cx.value(e.ops[0])!;
-          if (lengthValues(type(y)).length > 0)
-            decline(e, 'a list of lists of run-time length');
-          return [y];
-        }),
-      e
-    );
-    prefix?.(column!, v);
-    if (b.changes() > before)
-      decline(
-        e,
-        'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)'
+    /** The value of `f` with each index at the index `k` of the product. */
+    const at = (k: V, f: () => V): V =>
+      cx.withFrame(true, (frame) => {
+        sources.forEach((s, j) => {
+          const q = sources.length === 1 ? k : floorDiv(e, k, strides[j]);
+          const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
+          column = s.at(i);
+          const [first, second] = binders[j];
+          if (second === undefined) {
+            frame.names.set(first, { v: column, role: 'index' });
+            return;
+          }
+          const t = type(column);
+          if (
+            cx.tuples.get(column) !== 0 ||
+            t.lane !== 'integer' ||
+            t.shape.length !== 1 ||
+            t.shape[0] !== 2
+          )
+            decline(e, 'a product comprehension requires a pair of integers');
+          const cell = (i: number) =>
+            b.op('elem', [column, integer(i)], scalarType('integer'));
+          frame.names.set(first, { v: cell(0), role: 'index' });
+          if (second !== '_')
+            frame.names.set(second, { v: cell(1), role: 'index' });
+        });
+        return f();
+      });
+    if (dependent) {
+      // Only the independent prefix has fixed strides. Compute the final
+      // source and its guard inside each prefix binding, then concatenate
+      // its results in order. No scan of a rectangular upper bound.
+      const k = b.newValue(scalarType('integer'));
+      const [, out] = cx.region(
+        'build.flat',
+        [total],
+        [k],
+        () => {
+          const row = at(k, () => product(e, [last]));
+          const t = type(row);
+          if (
+            !isSubLane(t.lane, 'real') &&
+            t.lane !== 'boolean' &&
+            t.lane !== 'record'
+          )
+            decline(e, 'a dependent comprehension with unsupported elements');
+          return [row];
+        },
+        e
       );
+      if (b.changes() > before) decline(e, productEffect);
+      return out;
+    }
+    const element = () => {
+      const y = cx.value(e.ops[0])!;
+      if (lengthValues(type(y)).length > 0)
+        decline(e, 'a list of lists of run-time length');
+      return y;
+    };
+    if (condition !== undefined) {
+      const keep = () => {
+        const v = cx.value(condition)!;
+        if (type(v).lane !== 'boolean' || type(v).shape.length > 0)
+          decline(condition, 'a predicate that is not a boolean');
+        return v;
+      };
+      const all = { length: total, at: (k: V) => k };
+      const kept = over(e, all, '', (k) => at(k, keep), true, e);
+      const v = over(e, listSource(kept), '', (k) => at(k, element), false, e);
+      if (b.changes() > before) decline(e, productEffect);
+      return v;
+    }
+    const prefix =
+      clauses.length === 1
+        ? undefined
+        : prefixSum(e, sources[sources.length - 1]);
+    const k = b.newValue(scalarType('integer'));
+    const [v] = cx.region('build', [total], [k], () => [at(k, element)], e);
+    prefix?.(column!, v);
+    if (b.changes() > before) decline(e, productEffect);
     return v;
   };
 
@@ -1930,12 +2610,24 @@ export function listLowering(cx: Lowering, sums: boolean) {
     if (e.nops === 0) decline(e, '`ListJoin` with no operand');
     const rows = rowsJoin(e);
     if (rows !== undefined) return rows;
-    const parts = e.ops.map((x) => {
-      if (!isTupleOrTupleUnionShapedType(x.type.type))
-        return source(cx.listOperand(x), true, false, expected);
+    let spliced = false;
+    const parts = e.ops.flatMap((x): readonly (Source | V)[] => {
+      if (!isTupleOrTupleUnionShapedType(x.type.type)) {
+        const s = source(cx.listOperand(x), true, false, expected);
+        // A literal of elements of two types is a record of them: each is
+        // an element of the join.
+        const elements =
+          typeof s === 'number' &&
+          type(s).lane === 'record' &&
+          !cx.tuples.has(s)
+            ? cx.knownElements.get(s)
+            : undefined;
+        spliced ||= elements !== undefined;
+        return elements ?? [s];
+      }
       const v = cx.value(x)!;
       if (cx.tuples.get(v) !== 0) decline(x, 'a tuple that is not one point');
-      return v;
+      return [v];
     });
     // A part whose element is a row of a run-time length (`chunks()`): the
     // row is made in the arm that reads it.
@@ -1950,11 +2642,12 @@ export function listLowering(cx: Lowering, sums: boolean) {
         e,
         '`ListJoin` of a string (the interpreter spreads its characters)'
       );
-    return joined(e, parts);
+    return joined(e, parts, spliced);
   };
 
-  /** Concatenate the lists and single elements in operand order. */
-  const joined = (e: Fn, parts: readonly (Source | V)[]): V => {
+  /** Concatenate the lists and single elements in operand order. With `sum`,
+   *  elements of two types (an integer and a list) make a list of sums. */
+  const joined = (e: Fn, parts: readonly (Source | V)[], sum = false): V => {
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
     const ends: V[] = [];
@@ -1972,7 +2665,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
           : x.at(j === 0 ? k : cx.apply(e, 'Subtract', [k, ends[j - 1]]));
       if (j === parts.length - 1) return read();
       const inside = cx.apply(e, 'Less', [k, ends[j]]);
-      return cx.branch(e, inside, read, () => at(k, j + 1), true)!;
+      return cx.branch(e, inside, read, () => at(k, j + 1), true, sum)!;
     };
     return built(e, ends[ends.length - 1], (k) => at(k, 0));
   };
@@ -1990,16 +2683,12 @@ export function listLowering(cx: Lowering, sums: boolean) {
     // interpreter's `Join` keeps a tuple as one element
     // (`Join(Tuple(1, 2), List(3))` is `[(1, 2), 3]`).
     const carried = (name: string): boolean => {
-      for (let i = cx.frames.length - 1; i >= 0; i--) {
-        const binding = cx.frames[i].names.get(name);
-        if (binding !== undefined)
-          return (
-            binding.accumulator === true &&
-            type(binding.v).shape.length === 1 &&
-            !cx.tuples.has(binding.v)
-          );
-      }
-      return false;
+      const binding = bindingOf(name);
+      return (
+        binding?.accumulator === true &&
+        type(binding.v).shape.length === 1 &&
+        !cx.tuples.has(binding.v)
+      );
     };
     const listy = (x: Expression): boolean =>
       x.type.matches('list') ||
@@ -2081,6 +2770,189 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return l;
   };
 
+  // Rounding before comparing can change the number of elements. Follow
+  // reads back to host data or literals representable as host numbers.
+  // Check after lowering so that every call of a helper is accounted for.
+  const sets = new Map<V, Fn>();
+  // Only these materialized lists have both the order and the distinct
+  // elements of a set. A string set never contains character values.
+  const distinct = new Set<V>();
+  const stringSet = (v: V) => distinct.has(v) && type(v).lane === 'string';
+  const literals = new Map<V, Fn>();
+  const checkSets = (p: Program): void => {
+    if (sets.size === 0) return;
+    const inputs = new Map<V, V[]>();
+    const functions = new Map(p.functions.map((f) => [f.name, f]));
+    for (const i of new Set(b.producers.values())) {
+      if (i.k !== 'call') continue;
+      functions.get(i.fn)?.body.params.forEach((v, k) => {
+        if (!inputs.has(v)) inputs.set(v, []);
+        inputs.get(v)!.push(i.args[k]);
+      });
+    }
+    const memo = new Map<V, boolean>();
+    const machine = (v: V): boolean => {
+      if (memo.has(v)) return memo.get(v)!;
+      memo.set(v, false); // A recursive argument is not a proof.
+      const result = proven(v);
+      memo.set(v, result);
+      return result;
+    };
+    const proven = (v: V): boolean => {
+      if (functions.get(p.entry)!.body.params.includes(v)) return true;
+      const args = inputs.get(v);
+      if (args) return args.every(machine);
+      const d = b.defs.get(v);
+      if (d)
+        return (
+          d.op === 'draw' ||
+          d.op === 'arr.get.int' ||
+          (['at', 'elem', 'rows.get'].includes(d.op) && machine(d.args[0]))
+        );
+      const literal = literals.get(v);
+      if (
+        literal &&
+        literal.ops.every(
+          (x) => isNumber(x) && Number.isFinite(x.re) && x.isSame(x.re)
+        )
+      )
+        return true;
+      const i = b.producers.get(v);
+      if (i?.k === 'list') return i.args.every(machine);
+      if (i?.k === 'region' && (i.op === 'build' || i.op === 'rows.build'))
+        return machine(i.regions[0].yields[0]);
+      if (i?.k === 'call') {
+        const f = functions.get(i.fn);
+        return (
+          f?.results.length === 1 &&
+          i.outs.at(-1) === v &&
+          machine(f.body.yields[0])
+        );
+      }
+      return false;
+    };
+    for (const [v, e] of sets)
+      if (!machine(v)) decline(e, 'rounding could change the size of the set');
+  };
+
+  const orderedText = (
+    e: Fn,
+    l: V,
+    points: boolean,
+    reverse = false
+  ): Source => {
+    const order = cx.apply(
+      e,
+      op(points ? 'text.ordering.cp' : 'text.ordering'),
+      [l]
+    );
+    const s = listSource(l);
+    return {
+      length: s.length,
+      at: (k) => {
+        const i = reverse
+          ? int(e, 'Subtract', int(e, 'Subtract', s.length, integer(1)), k)
+          : k;
+        return s.at(b.op('elem', [order, i], elementType(type(order))));
+      },
+    };
+  };
+
+  /** One collection. Only Sort can discard the engine's order
+   * (integers before fractions before machine reals). */
+  const setFrom = (e: Fn, sorted = false): V => {
+    if (e.nops !== 1 || !e.isValid || e.type.type === 'error')
+      decline(e, 'SetFrom needs one valid collection');
+    const xs = e.ops[0];
+    if (!xs.isValid || xs.type.type === 'error')
+      decline(xs, 'an invalid set source');
+    if (isFunction(xs) && cx.isLibrary(xs)) {
+      const repeat = xs.operator === 'Repeat';
+      if (
+        (repeat && xs.nops === 2 && cx.canReuseValue(xs.op1)) ||
+        ((xs.operator === 'Zeros' || xs.operator === 'Ones') && xs.nops === 1)
+      ) {
+        const n = cx.scalar(repeat ? xs.op2 : xs.op1);
+        if (type(n).lane !== 'integer') decline(xs, 'a noninteger set count');
+        const size = int(e, 'Min', integer(1), int(e, 'Max', integer(0), n));
+        return built(e, size, () => {
+          if (!repeat) return integer(xs.operator === 'Zeros' ? 0 : 1);
+          const x = cx.scalar(xs.op1);
+          if (!isSubLane(type(x).lane, 'real'))
+            decline(xs, 'a nonnumeric cell');
+          return x;
+        });
+      }
+      // Compare literals before rounding to the target precision. Two
+      // distinct values may become the same double.
+      if (
+        xs.operator === 'List' &&
+        xs.nops > 0 &&
+        xs.ops.every((x) => isNumber(x) && x.im === 0 && Number.isFinite(x.re))
+      ) {
+        const set = e.engine.function('Set', xs.ops);
+        if (!isFunction(set, 'Set') || !cx.isLibrary(set))
+          decline(xs, 'a user set');
+        const l = cx.list(
+          e,
+          set.ops.map((x) => cx.value(x)!)
+        );
+        if (!sorted) return l;
+        return cx.apply(
+          e,
+          op(type(l).lane === 'integer' ? 'sort.int' : 'sort'),
+          [l]
+        );
+      }
+    }
+    const source = consume(e, () => cx.value(xs)!);
+    const strings = type(source).lane === 'string';
+    if (
+      strings &&
+      (type(source).shape.length !== 1 ||
+        cx.tuples.has(source) ||
+        !isSubtype(xs.type.type, 'list<string>'))
+    )
+      decline(xs, 'a set source other than a list of strings');
+    const l = strings ? source : reals(e, source);
+    const integers = type(l).lane === 'integer';
+    if (!strings && !integers && !sorted)
+      decline(e, 'a real set without a numeric Sort');
+    if (!strings) sets.set(l, e);
+    // Sort a copy once. Keep the first element in each equal run, including
+    // the run of NaNs at the end, as Unique does.
+    // Set stores strings in descending UTF-16 order. Sort requests the
+    // opposite order. Both ordering and element reads condition host text.
+    const s = strings
+      ? orderedText(e, l, false, !sorted)
+      : listSource(cx.apply(e, op(integers ? 'sort.int' : 'sort'), [l]));
+    const result = over(
+      e,
+      s,
+      '',
+      (x, k) =>
+        cx.branch(
+          e,
+          cx.apply(e, 'Equal', [k, integer(0)]),
+          () => b.constant(true, 'boolean'),
+          () => {
+            const y = s.at(int(e, 'Subtract', k, integer(1)));
+            const different = cx.apply(e, 'NotEqual', [x, y]);
+            if (strings) return different;
+            return cx.apply(e, 'And', [
+              different,
+              cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [y])]),
+            ]);
+          },
+          true
+        )!,
+      true,
+      e
+    );
+    if (!sorted) distinct.add(result);
+    return result;
+  };
+
   /** The sum from `zero` (the integer 0, or the value 0 of a check of
    *  `agree()`) of `f` at each index of the length `n`. */
   const sumOf = (e: Fn, n: V, f: (k: V) => V, zero = integer(0)): V =>
@@ -2096,12 +2968,25 @@ export function listLowering(cx: Lowering, sums: boolean) {
       const t = type(w);
       if (!isSubLane(t.lane, 'real')) return undefined;
       if (t.shape.length === 1) return 'vector';
-      return t.shape.length === 2 && cx.tuples.get(w) === 1
-        ? 'points'
-        : undefined;
+      if (t.shape.length !== 2) return undefined;
+      // Lists of points broadcast pairwise. A tuple of lists is neither
+      // a list of points nor a matrix, even when all widths agree.
+      if (!cx.tuples.has(w)) return 'matrix';
+      return cx.tuples.get(w) === 1 ? 'points' : undefined;
     };
     const [ku, kv] = [kind(u), kind(v)];
-    if (ku === undefined || kv === undefined)
+    // A matrix can multiply a flat vector on either side. Even a flat
+    // tuple is a point, so keep both tuple axes out of the product.
+    if (
+      matrixProduct &&
+      ku &&
+      kv &&
+      (ku === 'matrix' || kv === 'matrix') &&
+      !cx.tuples.has(u) &&
+      !cx.tuples.has(v)
+    )
+      return matrixProduct(e, u, v);
+    if (!ku || !kv || ku === 'matrix' || kv === 'matrix')
       decline(
         e,
         '`Dot` of other than vectors, points or lists of points of real numbers'
@@ -2170,7 +3055,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
           ? Infinity
           : isNumber(o) && o.im === 0
             ? o.re
-            : NaN;
+            : isString(o) && o.string === 'Infinity'
+              ? Infinity
+              : isString(o) && o.string === 'Frobenius'
+                ? 2
+                : NaN;
     // Of a complex scalar, its modulus, as the interpreter's for every order.
     if (t.lane === 'complex' && t.shape.length === 0 && p > 0)
       return cx.apply(e, 'Abs', [x]);
@@ -2182,6 +3071,19 @@ export function listLowering(cx: Lowering, sums: boolean) {
       decline(e, '`Norm` of an order that is not a positive number');
     if (t.shape.length === 0 || (cx.tuples.has(x) && p === 2))
       return cx.apply(e, 'Abs', [x]);
+    // Of a matrix, the kernel of the interpreter. The order 2 is the
+    // spectral norm only where it is written as a number.
+    if (
+      checks &&
+      t.shape.length === 2 &&
+      !cx.tuples.has(x) &&
+      [1, 2, Infinity].includes(p)
+    ) {
+      const rows = cx.rowsOfMatrix(x);
+      return o === undefined || (p === 2 && !isNumber(o))
+        ? b.op('rows.frobenius', [rows], scalarType('real'))
+        : b.op('rows.norm', [rows, b.constant(p, 'real')], scalarType('real'));
+    }
     if (
       t.shape.length !== 1 ||
       cx.tuples.has(x) ||
@@ -2211,21 +3113,27 @@ export function listLowering(cx: Lowering, sums: boolean) {
   };
 
   /** `x` and `y` are the same double: equal, or both NaN (`isSame()` of
-   *  the interpreter, for values that it holds as doubles). */
+   *  the interpreter, for values that it holds as doubles). No value of the
+   *  `bigint` mode is NaN (an absent value throws there), and the mode has
+   *  no spelling of `isnan`, so that the discharges decline: the test is
+   *  the equality alone. */
   const same = (e: Fn, x: V, y: V): V =>
-    cx.apply(e, 'Or', [
-      cx.apply(e, 'Equal', [x, y]),
-      cx.apply(e, 'And', [
-        cx.apply(e, op('isnan'), [x]),
-        cx.apply(e, op('isnan'), [y]),
-      ]),
-    ]);
+    cx.bigint
+      ? cx.apply(e, 'Equal', [x, y])
+      : cx.apply(e, 'Or', [
+          cx.apply(e, 'Equal', [x, y]),
+          cx.apply(e, 'And', [
+            cx.apply(e, op('isnan'), [x]),
+            cx.apply(e, op('isnan'), [y]),
+          ]),
+        ]);
 
   /** The binding of `name` in the frames, the innermost first. */
   const bindingOf = (name: string): Binding | undefined => {
     for (let i = cx.frames.length - 1; i >= 0; i--) {
       const binding = cx.frames[i].names.get(name);
       if (binding !== undefined) return binding;
+      if (cx.frames[i].isolated) break;
     }
     return undefined;
   };
@@ -2272,16 +3180,124 @@ export function listLowering(cx: Lowering, sums: boolean) {
         ? x.isConstant !== true && x.value === undefined
         : allowHeld && heldElements.get(binding.v) === true;
     }
-    if (isNumber(x)) return x.isExact !== true || x.type.matches('integer');
+    if (isNumber(x))
+      return (
+        (x.isExact !== true || x.type.matches('integer')) &&
+        (!checks || roundTrips(x))
+      );
     return (
       isFunction(x, 'List') &&
       x.ops.every((y) => compareAsDoubles(y, allowHeld))
     );
   };
   const exactDoubles = (x: Expression) => compareAsDoubles(x, true);
-  // Flat searches admit inputs and literals only. A parameter can hold
-  // an exact value even when declared real.
+  // A real parameter may hold an exact rational or a decimal with
+  // more digits than its double. Check that each literal round-trips.
+  const roundTrips = (x: Expression) =>
+    isNumber(x) && x.im === 0 && x.isSame(x.engine.number(x.re));
+  const searchLiteral = (x: Expression, list: boolean): boolean => {
+    if (list)
+      return literalList(cx, x) && x.ops.every((v) => searchLiteral(v, false));
+    return (
+      isNumber(x) &&
+      Number.isFinite(x.re) &&
+      x.im === 0 &&
+      (x.isExact !== true || Number.isSafeInteger(x.re)) &&
+      roundTrips(x)
+    );
+  };
+  // The integer shortcut and ordinary literal checks must not turn
+  // two distinct literals into one number either.
+  const checkSearchLiterals = (e: Fn, xs: Expression[]) => {
+    const check = (x: Expression): void => {
+      if (literalList(cx, x)) x.ops.forEach(check);
+      else if (isSymbol(x)) {
+        const v = bindingOf(x.symbol)?.v;
+        if (v !== undefined && heldElements.get(v) === false)
+          decline(
+            e,
+            'a mapped search of a value the interpreter may hold exactly'
+          );
+      } else if (isNumber(x) && !roundTrips(x))
+        decline(
+          e,
+          'a numeric search of a value the interpreter may hold exactly'
+        );
+    };
+    if (checks) xs.forEach(check);
+  };
   const doubles = (x: Expression) => compareAsDoubles(x, false);
+
+  // Literal selectors test the element once per input position. Use the
+  // search proof on both sides: an exact third and its nearest double
+  // must not become equal, even at a closed interval endpoint.
+  const membership = (e: Fn, topic: Expression, stage: Fn): V => {
+    const before = b.changes();
+    const l = cx.value(topic)!;
+    const t = type(l);
+    const list = t.shape.length === 1;
+    const text = t.lane === 'string';
+    if (
+      cx.tuples.has(l) ||
+      t.shape.length > 1 ||
+      (!list && (text || e.operator !== 'Pipe')) ||
+      (!text && !isSubLane(t.lane, 'real')) ||
+      b.changes() !== before
+    )
+      decline(e, 'membership requires a pure flat list or a numeric topic');
+    const interval = stage.operator === 'Interval';
+    const open = (x: Expression): x is Fn =>
+      isFunction(x, 'Open') && cx.isLibrary(x) && x.nops === 1;
+    if (interval && (text || stage.nops !== 2))
+      decline(e, 'expected a numeric interval with two bounds');
+    if (stage.nops > SCALARIZE_LIMIT)
+      decline(e, 'too many literal set members');
+    const literal = list
+      ? literals.get(l)
+      : isSymbol(topic)
+        ? bindingOf(topic.symbol)?.exact
+        : undefined;
+    if (!text && !doubles(topic) && !(literal && searchLiteral(literal, list)))
+      decline(e, 'membership may compare an exact value with its double');
+    const members = stage.ops.map((x) => {
+      const y = interval && open(x) ? x.op1 : x;
+      if (text && isString(y)) return b.constant(y.string, 'string');
+      if (!text && searchLiteral(y, false)) return cx.scalar(y);
+      decline(e, 'membership requires literal values of the topic type');
+    });
+    const contains = (x: V) => {
+      if (interval)
+        return cx.apply(e, 'And', [
+          cx.apply(e, open(stage.op1) ? 'Less' : 'LessEqual', [members[0], x]),
+          cx.apply(e, open(stage.op2) ? 'Less' : 'LessEqual', [x, members[1]]),
+        ]);
+      return members.reduce<V>(
+        (found, y) => cx.apply(e, 'Or', [found, cx.apply(e, 'Equal', [x, y])]),
+        b.constant(false, 'boolean')
+      );
+    };
+    return list ? over(e, listSource(l), '', contains, true, e) : contains(l);
+  };
+
+  const searchProof = (x: Expression, list: boolean) => {
+    if (!isSymbol(x) || !x.valueDefinition) return undefined;
+    const binding = bindingOf(x.symbol);
+    const proof = binding?.numericLiteral;
+    if (
+      !proof?.argument ||
+      binding?.parameter !== x.valueDefinition ||
+      !searchLiteral(proof.argument, list)
+    )
+      return undefined;
+    return proof;
+  };
+  const literalSearch = (l: Expression, needle: Expression) => {
+    const list = searchProof(l, true);
+    const value = searchProof(needle, false);
+    if (!list || !value) return false;
+    list.search = value.search = true;
+    return true;
+  };
 
   /** The value of `x` is a list whose elements are lists of numbers. */
   const listOfLists = (x: Expression): boolean =>
@@ -2361,6 +3377,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
    *  holds (`exactDoubles()`); a decline otherwise. */
   const heldRows = (e: Fn, l: Expression, needle?: Expression): void => {
     const xs = needle === undefined ? [l] : [l, needle];
+    checkSearchLiterals(e, xs);
     if (!xs.every(heldList))
       decline(
         e,
@@ -2464,8 +3481,9 @@ export function listLowering(cx: Lowering, sums: boolean) {
    *  as `v` (`same()`); `Contains` is a count above 0, `IndexOf` the first
    *  index kept plus 1, or 0. A list with an effect declines (the
    *  interpreter stops at the first match). `Element` and `Contains` of a
-   *  string in a `List` literal of strings (not `IndexOf`): the `Or` of its
-   *  equality to each element (CE-1920). A string of a known value in the
+   *  string in a `List` literal of strings: the `Or` of its
+   *  equality to each element (CE-1920). Other text searches scan the
+   *  collection up to the first match. A string of a known value in the
    *  `Keys` of a dictionary literal: a constant. */
   const search = (e: Fn): V => {
     // `Element(v, L)` is `Contains(L, v)`.
@@ -2497,39 +3515,74 @@ export function listLowering(cx: Lowering, sums: boolean) {
     // A list in a list of lists (CE-646).
     if (listOfLists(l) && needle.type.matches('list<number>'))
       return searchRows(e, l, needle);
-    // A string in a `List` literal of strings (`k in ["range", "smooth"]`
+    // Text in a `List` literal of strings (`k in ["range", "smooth"]`
     // of Tycho's `figureStyled`): the `Or` of its equality to each, which
     // the passes fold for a key known when the code is emitted (CE-1920).
-    const strings = literalList(cx, l) ? l.ops.filter(isString) : [];
+    const membership = e.operator !== 'IndexOf';
+    const strings =
+      membership && literalList(cx, l) ? l.ops.filter(isString) : [];
     if (
-      e.operator !== 'IndexOf' &&
-      needle.type.matches('string') &&
+      membership &&
       literalList(cx, l) &&
+      isText(needle) &&
       strings.length === l.nops
     ) {
-      const v = cx.scalar(needle);
-      if (type(v).lane === 'string' && type(v).shape.length === 0)
-        return strings.reduce<V>(
-          (found, x) =>
-            cx.apply(e, 'Or', [
-              found,
-              cx.apply(e, 'Equal', [v, b.constant(x.string, 'string')]),
-            ]),
-          b.constant(false, 'boolean')
-        );
+      const v = cx.searchText(needle);
+      if (type(v).lane !== 'string' || type(v).shape.length)
+        decline(e, 'a search without a scalar string');
+      return strings.reduce<V>(
+        (found, x) =>
+          cx.apply(e, 'Or', [
+            found,
+            cx.apply(e, 'Equal', [v, b.constant(x.string, 'string')]),
+          ]),
+        b.constant(false, 'boolean')
+      );
     }
-    // A needle of the integer lane is an integer in the code as in the
-    // interpreter, whatever its static type (`Mod(i, n) + 1` of the
-    // parameter `i` of a `Map` over a `Range` is typed `real`; #638): in a
-    // list of integers, it is lowered first to read its lane.
-    const integers =
-      l.type.matches('list<integer>') && needle.type.matches('integer');
-    const lane =
-      !integers &&
+    // Membership compares whole text elements. A string collection
+    // supplies grapheme clusters, not substrings.
+    const clusters = membership && isSubtype(l.type.type, 'string');
+    if (
+      (membership ? checks : agreements) &&
+      isText(needle) &&
+      (clusters || isSubtype(l.type.type, 'list<string | character>'))
+    ) {
+      const effects = b.changes();
+      const xs = clusters ? textClusters(e, l, cx) : cx.searchText(l);
+      const v = cx.searchText(needle);
+      if (b.changes() > effects) decline(e, 'a string search with an effect');
+      if (literalList(cx, l) && l.nops === 0)
+        return membership ? b.constant(false, 'boolean') : integer(0);
+      if (
+        type(xs).lane !== 'string' ||
+        type(xs).shape.length !== 1 ||
+        cx.tuples.has(xs) ||
+        type(v).lane !== 'string' ||
+        type(v).shape.length
+      )
+        decline(e, 'a search without a flat string list and scalar string');
+      const index = b.op('text.indexOf', [xs, v], scalarType('integer'));
+      return membership ? cx.apply(e, 'Less', [integer(0), index]) : index;
+    }
+    checkSearchLiterals(e, [l, needle]);
+    // A local list can be typed `list<number>` even when every element
+    // is an integer. Check the compiled list and needle in that case.
+    // Min and Max of integers use a real result for NaN on an empty list.
+    const local = isSymbol(l) ? cx.bound(l.symbol) : undefined;
+    const integerList =
+      l.type.matches('list<integer>') ||
+      (local !== undefined &&
+        distinct.has(local) &&
+        type(local).lane === 'integer');
+    const needsProof =
+      !(integerList && needle.type.matches('integer')) &&
       !(doubles(l) && doubles(needle)) &&
-      l.type.matches('list<integer>') &&
-      needle.type.matches('number');
-    if (!integers && !lane && !(doubles(l) && doubles(needle)))
+      !(e.operator === 'IndexOf' && literalSearch(l, needle));
+    if (
+      needsProof &&
+      ((!integerList && !(checks && l.type.matches('list<number>'))) ||
+        !needle.type.matches('number'))
+    )
       decline(
         e,
         `\`${e.operator}\` of a value that the interpreter may hold exactly`
@@ -2537,7 +3590,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const effects = b.changes();
     const s = source(l);
     const v = cx.scalar(needle);
-    if (lane && (type(v).lane !== 'integer' || type(v).shape.length !== 0))
+    const integerElements =
+      integerList || (s.list !== undefined && type(s.list).lane === 'integer');
+    const integerNeedle =
+      type(v).lane === 'integer' || (checks && cx.integerExtrema.has(v));
+    if (needsProof && !(integerElements && integerNeedle))
       decline(
         e,
         `\`${e.operator}\` of a value that the interpreter may hold exactly`
@@ -2564,6 +3621,237 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return found(e, kept);
   };
 
+  const orderings = new WeakMap<Binding, Fn>();
+
+  /** Flatten a literal ordering as orderedIndices() does. Reversing a
+   *  numeric key negates it before sorting, preserving ties and NaN last.
+   *  Comparators have a different call schedule and stay interpreted. */
+  const byKeys = (e: Fn) => {
+    if (!(checks || cx.bigint) || e.nops !== 2) return undefined;
+    const keys: ((x: V) => V)[] = [];
+    const add = (part: Expression, reverse: boolean): void => {
+      if (isFunction(part, 'Reverse') && cx.isLibrary(part) && part.nops === 1)
+        return add(part.op1, !reverse);
+      if (isFunction(part, 'By') && cx.isLibrary(part) && part.nops > 0) {
+        for (const child of part.ops) add(child, reverse);
+        return;
+      }
+      if (callbackArity(part) !== 1)
+        decline(part, 'a compiled `By` requires unary keys');
+      const { names, body } = literalOf(e, part, 1);
+      keys.push((x) => {
+        const v = applied(names, [x], body);
+        if (!real(v)) decline(part, 'a `By` key that is not a real number');
+        return reverse ? cx.apply(e, 'Negate', [v]) : v;
+      });
+    };
+    let order = e.op2;
+    let reverse = false;
+    while (
+      isFunction(order, 'Reverse') &&
+      cx.isLibrary(order) &&
+      order.nops === 1
+    ) {
+      order = order.op1;
+      reverse = !reverse;
+    }
+    if (isSymbol(order)) {
+      const binding = bindingOf(order.symbol);
+      const local = binding && orderings.get(binding);
+      if (!local) return undefined;
+      order = local;
+    } else if (!isFunction(order, 'By') || !cx.isLibrary(order))
+      return undefined;
+    add(order, reverse);
+    // Each key adds a pair of nested branches to the comparison region.
+    if (keys.length > SCALARIZE_LIMIT)
+      decline(e, `an ordering of more than ${SCALARIZE_LIMIT} keys`);
+    return keys;
+  };
+
+  /** Strict numeric order, including NaN after every present key. No
+   *  value of the `bigint` mode is NaN. */
+  const precedes = (e: Fn, x: V, y: V) =>
+    cx.bigint
+      ? cx.apply(e, 'Less', [x, y])
+      : cx.apply(e, 'Or', [
+          cx.apply(e, 'Less', [x, y]),
+          cx.apply(e, 'And', [
+            cx.apply(e, op('isnan'), [y]),
+            cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [x])]),
+          ]),
+        ]);
+
+  /** The earliest minimum of one key. The first position wins even if
+   *  every key is NaN. An empty input uses the ordinary out-of-range read.
+   *  Not in the bigint mode, whose keys are never NaN and which has no real
+   *  score: `First` then reads the sorted list (`ordered()`). */
+  const firstBy = (
+    e: Fn,
+    readRow: (e: Fn, rows: Rows, i: V) => V
+  ): V | undefined => {
+    if (cx.bigint) return undefined;
+    const keys = byKeys(e);
+    if (!keys || keys.length !== 1) return undefined;
+    const rows = cx.rowsLaneOf(e.op1) === undefined ? undefined : chunks(e.op1);
+    const s =
+      rows === undefined
+        ? source(e.op1)
+        : typeof rows === 'number'
+          ? listSource(rows)
+          : rows.source();
+    const missing = missingPositions(e, s);
+    if (missing !== undefined)
+      return cx.at(e, ordered(e, s, keys, missing), integer(1));
+    const k = b.newValue(scalarType('integer'));
+    const best = b.newValue(scalarType('integer'));
+    const score = b.newValue(scalarType('real'));
+    const zero = integer(0);
+    const one = integer(1);
+    const nan = b.constant(NaN, 'real');
+    const effects = b.changes();
+    const body = b.region([k, best, score], () => {
+      const key = keys[0](s.at(k));
+      const take = precedes(e, key, score);
+      return [
+        cx.branch(
+          e,
+          take,
+          () => k,
+          () => best,
+          true
+        )!,
+        cx.apply(e, op('select'), [take, key, score]),
+      ];
+    });
+    if (b.changes() > effects) decline(e, 'a `By` key with an effect');
+    const i = b.newValue(type(best));
+    b.emit({
+      k: 'loop',
+      outs: [i, b.newValue(type(score))],
+      lo: zero,
+      hi: int(e, 'Subtract', s.length, one),
+      init: [zero, nan],
+      body,
+    });
+    const index = int(e, 'Add', i, one);
+    if (rows !== undefined && typeof rows !== 'number')
+      return readRow(e, rows, index);
+    if (s.list !== undefined) return cx.at(e, s.list, index);
+    if (!real(elementOf(s))) decline(e, 'a nonnumeric ordered source');
+    return when(
+      e,
+      'Equal',
+      s.length,
+      zero,
+      () => nan,
+      () => s.at(i)
+    );
+  };
+
+  /** Both a unary Sort callback and a single By key use the stable
+   *  one-based permutation of the keys. */
+  const keyOrder = (e: Fn, s: Source, keys: V): V => {
+    const order = cx.apply(e, op('ordering'), [keys]);
+    if (e.operator === 'Ordering') return order;
+    const indices = listSource(order);
+    return reindexed(e, s, s.length, (k) =>
+      int(e, 'Subtract', indices.at(k), integer(1))
+    );
+  };
+
+  // Missing elements receive no key and follow even present elements
+  // with a NaN key. Preserve the literal's bitmap before both become
+  // NaN on the real lane. An alias may itself stand for Missing.
+  let writtenMissing: boolean | undefined;
+  const missingPositions = (e: Fn, s: Source): V | undefined => {
+    const l = s.list === undefined ? undefined : literals.get(s.list);
+    writtenMissing ??= cx.root.has('Missing');
+    if (!writtenMissing && !l?.has('Missing')) return undefined;
+    if (
+      !l ||
+      !literalList(cx, l) ||
+      l.ops.some(
+        (x) => !isAbsentSymbol(x) && !isNumber(x) && !isSymbol(x, 'NaN')
+      )
+    )
+      decline(e, 'an ordering with unresolved `Missing` positions');
+    if (!l.ops.some(isAbsentSymbol)) return undefined;
+    return cx.list(
+      e,
+      l.ops.map((x) => integer(isAbsentSymbol(x) ? 1 : 0))
+    );
+  };
+
+  const ordered = (
+    e: Fn,
+    s: Source,
+    keys: ((x: V) => V)[],
+    missing = missingPositions(e, s)
+  ): V => {
+    // Computing one column at a time is observable for an effectful key.
+    const effects = b.changes();
+    const mask = missing === undefined ? undefined : listSource(missing);
+    const columns = keys.map((key) => {
+      const read = (x: V, k: V) =>
+        mask === undefined
+          ? key(x)
+          : when(
+              e,
+              'Equal',
+              mask.at(k),
+              integer(1),
+              () => b.constant(NaN, 'real'),
+              () => key(x)
+            );
+      return over(e, s, '', read, false, e);
+    });
+    if (b.changes() > effects) decline(e, 'a `By` key with an effect');
+    if (missing !== undefined) columns.unshift(missing);
+    if (columns.length === 1) return keyOrder(e, s, columns[0]);
+    const i = b.newValue(scalarType('integer'));
+    const j = b.newValue(scalarType('integer'));
+    const compare = (k: number): V => {
+      if (k === columns.length) return integer(0);
+      const column = listSource(columns[k]);
+      const x = column.at(i);
+      const y = column.at(j);
+      const greaterOrEqual = () =>
+        cx.branch(
+          e,
+          precedes(e, y, x),
+          () => integer(1),
+          () => compare(k + 1),
+          true
+        )!;
+      return cx.branch(
+        e,
+        precedes(e, x, y),
+        () => integer(-1),
+        greaterOrEqual,
+        true
+      )!;
+    };
+    const [order] = cx.region(
+      'sortby',
+      [s.length],
+      [i, j],
+      () => [compare(0)],
+      e
+    );
+    const indices = listSource(order);
+    if (e.operator === 'Ordering')
+      return over(
+        e,
+        indices,
+        '',
+        (k) => int(e, 'Add', k, integer(1)),
+        false,
+        e
+      );
+    return reindexed(e, s, s.length, indices.at);
+  };
+
   /** `Sort(L, f)`. Of a function of one parameter, a sort key: the
    *  elements of `L` in the order of `Ordering(Map(f, L))`, the
    *  interpreter's sort by the keys, computed once per element in order
@@ -2572,8 +3860,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
    *  sorts the indices with `Array.prototype.sort` as the interpreter does
    *  (`sortedIndicesWalk()`), by -1 where the comparator gives `True` or a
    *  negative number, 0 for 0 or NaN, 1 otherwise, NaN elements last
-   *  whatever the comparator; elements that are not real numbers, and a
-   *  comparator with an effect, decline. */
+   *  whatever the comparator. The elements can also be strings or numeric tuples.
+   *  A comparator with an effect declines. */
   const sortBy = (e: Fn): V => {
     const g = e.ops[1];
     // The interpreter sorts by a key when the value of `g` requires one
@@ -2598,6 +3886,18 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const at = (order: V) => (k: V) =>
       b.op('elem', [order, k], elementType(type(order)));
     if (params.length === 1) {
+      if (checks && s.list !== undefined && literals.has(s.list)) {
+        const missing = missingPositions(e, s);
+        if (missing !== undefined) {
+          const key = (x: V) => {
+            const v = applied(params, [x], body);
+            if (!real(v))
+              decline(e, '`Sort` by a key that is not a real number');
+            return v;
+          };
+          return ordered(e, s, [key], missing);
+        }
+      }
       const keys = over(e, s, params[0], f.ops[0], false, f);
       const t = type(keys);
       if (
@@ -2606,10 +3906,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
         !isSubLane(t.lane, 'real')
       )
         decline(e, '`Sort` by a key that is not a real number');
-      const order = cx.apply(e, op('ordering'), [keys]);
-      return reindexed(e, s, s.length, (k) =>
-        cx.apply(e, 'Subtract', [at(order)(k), integer(1)])
-      );
+      return keyOrder(e, s, keys);
     }
     const [i, j] = [
       b.newValue(scalarType('integer')),
@@ -2626,11 +3923,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
       () =>
         cx.withFrame(true, (frame) => {
           const [x, y] = [s.at(i), s.at(j)];
+          const tuple = cx.tuples.get(x) === 0;
           for (const v of [x, y])
-            if (type(v).shape.length > 0 || !isSubLane(type(v).lane, 'real'))
+            if (
+              !(
+                isSubLane(type(v).lane, 'real') ||
+                (!tuple &&
+                  type(v).lane === 'string' &&
+                  isSubtype(e.op1.type.type, 'list<string>'))
+              ) ||
+              type(v).shape.length !== (tuple ? 1 : 0) ||
+              (tuple && cx.tuples.get(v) !== 0)
+            )
               decline(
                 e,
-                '`Sort` by a comparator of elements that are not real numbers'
+                '`Sort` by a comparator of elements other than real numbers, strings or numeric tuples'
               );
           frame.names.set(params[0], { v: x, role: 'index' });
           frame.names.set(params[1], { v: y, role: 'index' });
@@ -2659,6 +3966,10 @@ export function listLowering(cx: Lowering, sums: boolean) {
               above
             );
           };
+          // A string or tuple is never itself NaN, even with a NaN coordinate,
+          // and no value of the `bigint` mode is NaN.
+          if (tuple || type(x).lane === 'string' || cx.bigint)
+            return [compare()];
           return [
             sign(
               nan(x),
@@ -2771,8 +4082,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
   /** The operands of `Mean` and of a variance, read the same way: the
    *  elements of each list and each scalar, their sum from 0 in order, and
    *  their count. */
-  const meanParts = (e: Fn) => {
-    const items = e.ops.map((x) => source(x, true));
+  const meanParts = (e: Fn, items = e.ops.map((x) => source(x, true))) => {
     const sum = reduce(e, rowOfHead(cx.rows, 'Add')!, items, integer(0));
     if (type(sum).lane === 'complex')
       decline(e, `\`${e.operator}\` of complex numbers`);
@@ -2780,6 +4090,19 @@ export function listLowering(cx: Lowering, sums: boolean) {
       .map((x) => (typeof x === 'number' ? integer(1) : x.length))
       .reduce((a, c) => int(e, 'Add', a, c));
     return { items, sum, n };
+  };
+
+  const mean = (e: Fn, items?: (Source | V)[]): V => {
+    const { sum, n } = meanParts(e, items);
+    // The bigint mode: the checked exact division of integers (a mean that
+    // is not an integer throws; of no element, the pole NaN).
+    if (
+      cx.bigint &&
+      type(sum).lane === 'integer' &&
+      type(sum).shape.length === 0
+    )
+      return cx.apply(e, op('exactdiv.int'), [sum, n]);
+    return cx.apply(e, 'Divide', [sum, n]);
   };
 
   /** `Variance`, `PopulationVariance`, `StandardDeviation` and
@@ -3167,27 +4490,68 @@ export function listLowering(cx: Lowering, sums: boolean) {
   const whole = (x: Expression): boolean => {
     if (literalList(cx, x)) return true;
     if (!isSymbol(x)) return false;
-    for (let i = cx.frames.length - 1; i >= 0; i--) {
-      const binding = cx.frames[i].names.get(x.symbol);
-      if (binding !== undefined) return binding.role === 'input';
-    }
+    const binding = bindingOf(x.symbol);
+    if (binding !== undefined) return binding.role === 'input';
     return isFunction(x.value, 'List');
   };
 
-  /** The rows of `g`, a value of the lane `rows` of elements of `lane`
-   *  (an input, a parameter, or a value that `rows.build` or `rows.filter`
-   *  made): each row a build over the elements of the row of `g`. */
-  const rowsOf = (e: Expression, g: V, lane: 'integer' | 'real'): Rows => {
-    const get = lane === 'integer' ? 'rows.get.int' : 'rows.get';
+  // One marked row supplies the element type. A literal [] is compatible
+  // with it, but a list of two-element lists has no tuple mark.
+  const pairLayout = (t: IRType): boolean =>
+    checks &&
+    cx.wide === 'real' &&
+    isRecord(t) &&
+    !t.names &&
+    !t.nominal &&
+    !t.opaque &&
+    !t.mayMiss &&
+    t.fields !== undefined &&
+    t.marks?.includes(1) === true &&
+    t.fields.every(
+      (f, k) =>
+        f.lane === 'integer' &&
+        !f.opaque &&
+        !f.mayMiss &&
+        ((t.marks?.[k] === 1 && f.shape.length === 2 && f.shape[1] === 2) ||
+          (t.marks?.[k] === undefined &&
+            f.shape.length === 1 &&
+            f.shape[0] === 0))
+    );
+
+  // Check the record again at the read. Keep this view local to iteration
+  // and At, so a matrix operation cannot take the pairs for numbers.
+  const pairRows = (e: Expression, v: V): Rows | undefined => {
+    const t = type(v);
+    if (t.head !== 'List' || !pairLayout(t)) return undefined;
+    return rowsOf(e, b.op('rows.record', [v], scalarType('rows')), 'pair');
+  };
+
+  /** Read each row of `g` as a build over its elements. */
+  const rowsOf = (
+    e: Expression,
+    g: V,
+    element: 'integer' | 'real' | 'pair'
+  ): Rows => {
+    const lane = element === 'pair' ? undefined : element;
+    const get =
+      element === 'pair'
+        ? 'rows.get.pair'
+        : element === 'integer'
+          ? 'rows.get.int'
+          : 'rows.get';
+    const cell: IRType =
+      lane === undefined ? { lane: 'integer', shape: [2] } : scalarType(lane);
     const built = (i: V, n: V): V => {
       const k = b.newValue(scalarType('integer'));
-      return cx.region(
+      const row = cx.region(
         'build',
         [n],
         [k],
-        () => [b.op(get, [g, i, k], scalarType(lane))],
+        () => [b.op(get, [g, i, k], cell)],
         e
       )[0];
+      if (element === 'pair') cx.tuples.set(row, 1);
+      return row;
     };
     return {
       // A value whose rows have one length reads it (`rowWidths`).
@@ -3361,7 +4725,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
         const ceil = (): V =>
           a !== undefined && z !== undefined
             ? integer(Math.ceil(a / z))
-            : cx.apply(e, 'Ceil', [cx.apply(e, 'Divide', [n, q])]);
+            : cx.bigint
+              ? cx.apply(e, 'Negate', [
+                  floorDiv(e, cx.apply(e, 'Negate', [n]), q),
+                ])
+              : cx.apply(e, 'Ceil', [cx.apply(e, 'Divide', [n, q])]);
         // `Chunk`: `q` rows of `⌈n/q⌉` elements, the last ones shorter or
         // empty; `Partition`: `⌈n/q⌉` rows of `q` elements, the last one
         // shorter.
@@ -3697,11 +5065,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
           return { ...settle(lane, f), fixed: f };
         } catch (m) {
           b.restore(before);
-          // A widening lowers the program again (`lowerWide()`), as in
-          // `trial()` of `lower.ts`.
+          // `lowerWide()` lowers the program again, as in `trial()` of
+          // `lower.ts`.
           if (
             !(m instanceof Mismatch || m instanceof Decline) ||
-            m instanceof WidenList
+            m instanceof LowerAgain
           )
             throw m;
           last = m;
@@ -3776,7 +5144,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
     if (b.changes() > effects)
       decline(e, '`Reduce` by a function with an effect');
     const out = outs[outs.length - 1];
-    if (foldListed(e, names[0], body, s, init, empty, region.yields))
+    if (foldListed(e, names[0], body, init, empty, region.yields))
       cx.listed.set(out, true);
     return out;
   };
@@ -3790,20 +5158,17 @@ export function listLowering(cx: Lowering, sums: boolean) {
    *  `ListJoin` of `List` literals and of the accumulator `acc` at most
    *  once, a flat list of scalars. The interpreter lists such a join, and
    *  the accumulator between the steps (`snapshotListJoin()` and
-   *  `settledAccumulator()` of `collections.ts`), when the list has at most
-   *  `ce.maxCollectionSize` elements. Of a list and an `init` of lengths
-   *  known when the code is compiled, the length of the value is at most
-   *  the length of `init` plus, for each element of the list, the elements
-   *  that a step adds: above that size the value is not listed. Of a
-   *  run-time length the value is listed, and a longer one, which the
-   *  interpreter keeps as a lazy collection, is a known limitation
-   *  (`docs/COMPILATION-MODEL.md`), as for the `Filter` given to a
-   *  constructor function (`listedByConstructor()` of `lower.ts`). */
+   *  `settledAccumulator()` of `collections.ts`), when the join adds at
+   *  most `ce.maxCollectionSize` elements to its longest `List` operand
+   *  (`joinedListCap()`; CE-3633). The accumulator is a `List` at each
+   *  step, so a step that adds at most that many elements is listed,
+   *  whatever the length of the accumulator. A step that adds more is not
+   *  taken (the interpreter lists it while the accumulator is the longest
+   *  operand). */
   const foldListed = (
     e: Fn,
     acc: string,
     body: Expression,
-    s: Source,
     init: V | undefined,
     empty: boolean,
     yields: readonly V[]
@@ -3826,11 +5191,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
       else return false;
     }
     if (uses > 1) return false;
-    if (uses === 0) return added <= e.engine.maxCollectionSize;
-    const n = cx.constant(s.length);
-    const start = empty ? 0 : type(init!).shape[0];
-    if (typeof n !== 'number' || typeof start !== 'number') return true;
-    return start + n * added <= e.engine.maxCollectionSize;
+    return added <= e.engine.maxCollectionSize;
   };
 
   /** `Reduce(L, f, init)` whose accumulator is a list of lists of run-time
@@ -3951,6 +5312,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
    *  exact values, so the operands are those of `search()`. */
   const sequence = (e: Fn): V => {
     const [l, p] = e.ops;
+    checkSearchLiterals(e, [l, p]);
     const integers =
       l.type.matches('list<integer>') && p.type.matches('list<integer>');
     if (!integers && !(doubles(l) && doubles(p)))
@@ -4299,14 +5661,41 @@ export function listLowering(cx: Lowering, sums: boolean) {
         int(
           e,
           'Add',
-          cx.apply(e, 'Floor', [
-            cx.apply(e, 'Divide', [int(e, 'Subtract', n, integer(c)), step]),
-          ]),
+          floorDiv(e, int(e, 'Subtract', n, integer(c)), step),
           one
         ),
         zero
       );
       return windows(e, s, rows, c, step);
+    }
+    if (h === 'TakeWhile' && cx.runtimeLengths && !cx.interval) {
+      // The elements up to the first one where the predicate fails: a
+      // filter that stops there (`filter.prefix`), of numbers or booleans.
+      // A `Map` before it and a reducer after it are then one loop
+      // (`forward` and `filters` of `passes.ts`).
+      const x = elementOf(s);
+      if (
+        type(x).shape.length === 0 &&
+        !cx.tuples.has(x) &&
+        (isSubLane(type(x).lane, 'real') || type(x).lane === 'boolean')
+      ) {
+        const { names, body, site } = literalOf(e, e.ops[1], 1);
+        const before = b.changes();
+        const taken = over(
+          e,
+          s,
+          '',
+          (x) => applied(names, [x], body),
+          'prefix',
+          site
+        );
+        if (b.changes() > before)
+          decline(
+            e,
+            `\`${h}\` with an effect (the interpreter stops at the first element that decides)`
+          );
+        return taken;
+      }
     }
     if (h === 'TakeWhile' || h === 'DropWhile') {
       // The first index where the predicate fails, or the length.
@@ -4332,19 +5721,28 @@ export function listLowering(cx: Lowering, sums: boolean) {
           ? s.list
           : undefined;
       const numeric = h === 'Find' && mixed === undefined;
+      let integers = false;
       if (numeric) {
         const x = elementOf(s);
         if (type(x).shape.length > 0 || !isSubLane(type(x).lane, 'real'))
           decline(e, '`Find` in a list of other than real numbers');
+        integers = type(x).lane === 'integer';
       }
       const kept = where(e, s, e.ops[1]);
+      // No match: NaN, which the bigint mode has as the pole of an absent
+      // integer (`absent.int`).
       const result = when(
         e,
         'Less',
         zero,
         listSource(kept).length,
         () => (numeric ? s.at(head(kept)) : int(e, 'Add', head(kept), one)),
-        () => (numeric ? b.constant(NaN, 'real') : zero)
+        () =>
+          !numeric
+            ? zero
+            : cx.bigint && integers
+              ? cx.apply(e, op('absent.int'), [])
+              : b.constant(NaN, 'real')
       );
       // For a mixed list, read at the index given by IndexWhere. At
       // marks the element possibly absent and returns undefined at zero.
@@ -4403,9 +5801,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
           ? integer(total * m)
           : cx.apply(e, 'Multiply', [n, integer(m)]);
       return built(e, length, (k) => {
-        const i = cx.apply(e, 'Floor', [
-          cx.apply(e, 'Divide', [k, integer(m)]),
-        ]);
+        const i = floorDiv(e, k, integer(m));
         const row = r.at(i);
         return listSource(row).at(cx.apply(e, 'Mod', [k, integer(m)]));
       });
@@ -4484,7 +5880,12 @@ export function listLowering(cx: Lowering, sums: boolean) {
         e.ops.map((x) => reals(e, cx.value(x)!))
       );
     if (STATISTICS.has(h)) return statistic(e);
-    if (h === 'Sort' && e.nops === 2) return sortBy(e);
+    if ((h === 'Sort' || h === 'Ordering') && e.nops === 2) {
+      const keys = byKeys(e);
+      if (keys) return ordered(e, source(e.op1), keys);
+      if (h === 'Sort') return sortBy(e);
+      decline(e, '`Ordering` without a literal `By` as its second argument');
+    }
     // A list of strings (CE-1574), for `Sort` and `Unique`.
     const texts = (l: V) =>
       type(l).lane === 'string' && type(l).shape.length === 1;
@@ -4493,20 +5894,15 @@ export function listLowering(cx: Lowering, sums: boolean) {
       if (texts(l)) {
         // The elements in the order of `text.ordering`: of strings by
         // UTF-16 code units, of characters by code points (`textOrder()`).
-        const order = textOrder([
-          collectionElementType(e.ops[0].type.type) ?? 'any',
-        ]);
+        const local = isSymbol(e.op1) ? bindingOf(e.op1.symbol) : undefined;
+        const order =
+          stringSet(l) || (local?.whole && local.lane === 'string')
+            ? 'units'
+            : textOrder([collectionElementType(e.op1.type.type) ?? 'any']);
         if (order === undefined)
           decline(e, '`Sort` of a list of characters and strings');
-        const at = cx.apply(
-          e,
-          op(order === 'points' ? 'text.ordering.cp' : 'text.ordering'),
-          [l]
-        );
-        const s = listSource(l);
-        return reindexed(e, s, s.length, (k) =>
-          b.op('elem', [at, k], elementType(type(at)))
-        );
+        const s = orderedText(e, l, order === 'points');
+        return over(e, s, '', (x) => x, false, e);
       }
       const r = reals(e, l);
       const lane = type(r).lane === 'integer' ? 'sort.int' : 'sort';
@@ -4564,7 +5960,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
             cx.apply(e, 'Subtract', [k, integer(1)]),
             (j) => {
               const y = s.at(j);
-              if (text) return cx.apply(e, 'Equal', [y, x]);
+              // As `same()`: no value of the `bigint` mode is NaN.
+              if (text || cx.bigint) return cx.apply(e, 'Equal', [y, x]);
               return cx.apply(e, or, [
                 cx.apply(e, 'Equal', [y, x]),
                 cx.apply(e, 'And', [
@@ -4583,8 +5980,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
     if (h === 'Mean') {
       // The sum from 0, in order, over the count of the elements and of
       // the scalars: the interpreter's `mean()` (NaN of no element).
-      const { sum, n } = meanParts(e);
-      return cx.apply(e, 'Divide', [sum, n]);
+      return mean(e);
     }
     if (VARIANCES.includes(h)) return variance(e);
     if (h === 'Count' && e.nops === 2)
@@ -4595,14 +5991,16 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const effects = b.changes();
     // A slice moves whole elements. A count reads only the length.
     const lengthOnly = h === 'Count' || h === 'IsEmpty';
-    const s = source(
-      lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]
-    );
+    const field = SLICES.has(h) ? cx.integerSource(e) : undefined;
+    const s =
+      field ??
+      source(lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
     const n = s.length;
     if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);
     // The interpreter's list is lazy: it reads the elements kept only.
-    if (b.changes() > effects) decline(e, `${h} of a list with an effect`);
+    if (!field && b.changes() > effects)
+      decline(e, `${h} of a list with an effect`);
     const [zero, one] = [integer(0), integer(1)];
     if (h === 'Rest' || h === 'Most') {
       const length = int(e, 'Max', int(e, 'Subtract', n, one), zero);
@@ -4652,7 +6050,10 @@ export function listLowering(cx: Lowering, sums: boolean) {
           : (h === 'Take' ? c < 0 : c >= 0)
             ? tail
             : zero;
-      return reindexed(e, s, length, (k) => int(e, 'Add', start, k));
+      // Keep a prefix's index so forward can read a mapped element at k.
+      return reindexed(e, s, length, (k) =>
+        start === zero ? k : int(e, 'Add', start, k)
+      );
     }
     if (h === 'RotateLeft' || h === 'RotateRight') {
       // The element at `k` is the element at `k + m`, modulo the length
@@ -4660,41 +6061,93 @@ export function listLowering(cx: Lowering, sums: boolean) {
       // other way). The count is reduced modulo the length first, as the
       // interpreter does, so `k + m` stays exact for a count near 2^53.
       const m = int(e, 'Mod', e.nops === 2 ? count(e.ops[1], true) : one, n);
-      return reindexed(e, s, n, (k) =>
-        int(e, 'Mod', int(e, h === 'RotateLeft' ? 'Add' : 'Subtract', k, m), n)
-      );
+      const left = h === 'RotateLeft';
+      return reindexed(e, s, n, (k) => {
+        const j = int(e, left ? 'Add' : 'Subtract', k, m);
+        if (!checks || cx.constant(n) !== undefined) return int(e, 'Mod', j, n);
+        // Both k and the reduced shift are in [0, n). One wrap suffices.
+        return cx.branch(
+          e,
+          left
+            ? cx.apply(e, 'GreaterEqual', [j, n])
+            : cx.apply(e, 'Less', [j, zero]),
+          () => int(e, left ? 'Subtract' : 'Add', j, n),
+          () => j,
+          true
+        )!;
+      });
     }
     decline(e, `the operator ${h} is not supported by the compiler`);
   };
 
   return {
     collection,
+    setFrom,
+    stringSet,
+    checkSets,
+    checkGuards,
+    assignedComprehension,
+    snapshot: (e: Fn, table: V, read: (row: V) => V): V => {
+      const v = over(e, listSource(table), '', read, false, e);
+      const build = b.producers.get(v);
+      if (build?.k !== 'region' || build.op !== 'rows.build')
+        decline(e, 'an array snapshot without a build of rows');
+      guards.set(build, e);
+      return v;
+    },
+    literals,
     reduceBy,
     source,
     chunks,
     listSource,
+    bindIndex,
+    firstBy,
+    orderings,
+    int,
     built,
     checks,
+    agreements,
     agree,
     agreedLength,
+    // The false arm of a restriction can read any input whose length
+    // the selected broadcast checks, even when its first list is local.
+    agreedInput(length: V): V | undefined {
+      const d = b.defs.get(length);
+      if (d?.op !== 'add.int') return undefined;
+      const check = agreed.find(
+        (a) => a.zero === d.args[1] && a.members.has(length)
+      );
+      if (check)
+        for (const v of check.members) if (cx.inputLengths.has(v)) return v;
+      return undefined;
+    },
     broadcastLength,
     conflictingLengths,
     knownLength,
     reduce,
     reduction,
+    reduceItems,
+    mean,
     build,
     mapLists,
     shortest,
+    membership,
+    where,
     mask,
     over,
     comprehension,
+    searchLiteral,
     parallelComprehension,
     join,
     rowsLiteral,
+    pairLayout,
+    pairRows,
     rowsList,
     rowsArgument,
     isRowsArgument,
     asRows,
+    literalRows,
+    besideRows,
     matrixRows,
     joinLists,
     isIterate,
@@ -4703,23 +6156,36 @@ export function listLowering(cx: Lowering, sums: boolean) {
 }
 
 /** `IntegerDigits(n)`, `IntegerDigits(n, base)`, `Divisors(n)` and
- *  `PrimeFactors(n)` of reals (CE-233): the regions `int.digits` (the base
+ *  `PrimeFactors(n)` of reals (CE-233), and `FactorInteger(n)` of an integer,
+ *  a list of pairs: the regions `int.digits` (the base
  *  10 when it is absent), `int.divisors` and `int.primefactors`, whose list
  *  result has its count as its length. The helper throws for an operand
- *  that is not an integer, an error of the interpreter. Another lane, and
- *  the length operand of `IntegerDigits`, decline. */
+ *  that is not an integer, an error of the interpreter. An optional width pads or truncates
+ *  the digits before the region reports their count (CE-3258). */
 export function integerList(e: Fn, cx: Lowering): V {
-  const n = e.operator === 'IntegerDigits' ? 2 : 1;
+  const n = e.operator === 'IntegerDigits' ? 3 : 1;
   if (e.nops < 1 || e.nops > n)
     decline(e, `\`${e.operator}\` of ${e.nops} operands`);
   const args = e.ops.map((x) => cx.scalar(x));
-  if (args.some((v) => !isSubLane(cx.type(v).lane, 'real')))
-    decline(e, `\`${e.operator}\` of an operand that is not a real`);
+  // `FactorInteger` of a rational has exponents below 0.
+  const lane = e.operator === 'FactorInteger' ? 'integer' : 'real';
+  if (args.some((v) => !isSubLane(cx.type(v).lane, lane)))
+    decline(
+      e,
+      `\`${e.operator}\` of an operand that is not ${lane === 'real' ? 'a real' : 'an integer'}`
+    );
+  if (e.operator === 'FactorInteger') {
+    const v = cx.region('int.factors', args, [], () => [], e)[1];
+    cx.tuples.set(v, 1);
+    return v;
+  }
   if (e.operator === 'IntegerDigits' && args.length === 1)
     args.push(cx.b.constant(10, 'integer'));
   const op =
     e.operator === 'IntegerDigits'
-      ? 'int.digits'
+      ? args.length === 3
+        ? 'int.digits.width'
+        : 'int.digits'
       : e.operator === 'Divisors'
         ? 'int.divisors'
         : 'int.primefactors';
@@ -4752,15 +6218,25 @@ export function fromDigits(e: Fn, cx: Lowering): V {
  *  (`min` undefined). */
 // prettier-ignore
 const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max?: number][]>> = {
-  IntegerDigits: [[0, -Infinity], [1, 2]],
+  IntegerDigits: [[0, -Infinity], [1, 2], [2, 0, 1_000_000]],
   DigitSum: [[0, -Infinity], [1, 2]],
-  IntegerString: [[0, -Infinity], [1, 2, 36]],
+  IntegerString: [[0, -Infinity], [1, 2, 36], [2, 0, 1_000_000]],
   NumberFrom: [[1, 2, 36]],
   Divisors: [[0]],
   PrimeFactors: [[0]],
   Sigma0: [[0]],
+  Sigma1: [[0]],
+  FactorInteger: [[0, -Infinity]],
+  IntegerSqrt: [[0, 0]],
+  CatalanNumber: [[0, 0]],
+  Subfactorial: [[0, 0]],
+  BellNumber: [[0, 0]],
+  Stirling: [[0, 0], [1, 0]],
+  Eulerian: [[0, 0], [1, 0]],
+  JacobiSymbol: [[0, -Infinity], [1, 1]],
   // A rational base or exponent has a value (`PowerMod(1/2, 2, 7)` is 2).
   PowerMod: [[2, 1]],
+  ModularInverse: [[0, -Infinity], [1]],
 };
 
 /** Decline `e`, a call of an operator of `INTEGER_DOMAINS`, when a literal

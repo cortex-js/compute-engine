@@ -1,0 +1,790 @@
+// Engineering notebook with physical units
+//
+// The calculations of a mechanical and civil engineer's notebook, with a
+// unit on every physical value: pipe flow (Reynolds number, the Darcy
+// friction factor by Colebrook and by Swamee-Jain, the pressure drop and
+// the pump power), Bernoulli between two sections and an orifice meter;
+// heat transfer (a composite wall, radiation, forced convection, a
+// counterflow heat exchanger by the LMTD and the effectiveness-NTU methods,
+// lumped cooling); beams and columns in SI and in US customary units;
+// thermal expansion; energy and data budgets; great-circle navigation and
+// the Mercator projection; gravitation and electrostatics with the physical
+// constants. A small dimensional-analysis helper checks the formulas, and a
+// measurement carries an uncertainty through the Reynolds number.
+//
+// Inspiration: the worked examples of Cengel and Ghajar, "Heat and Mass
+// Transfer", White, "Fluid Mechanics", and the AISC steel manual (section
+// properties of a W8x31). Expected values come from a separate Python script
+// (plain arithmetic in SI, `scipy.optimize.brentq` for Colebrook), named
+// `ref.py` in the comments, or from the exact identity named next to the
+// check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// A relative comparison. When both values are quantities of the same
+// dimension, their ratio is a plain number, whatever their units.
+function checkRel(name: string, actual, expected, rtol = 1e-9) scope console {
+  if isTrue(abs(N(actual / expected - 1)) <= rtol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// Two temperature readings: their difference is a `deltaK` or `deltaF`.
+function checkTemp(name: string, actual, expected, tol = 1e-6) scope console {
+  if isTrue(abs(N(actual - expected)) <= quantity(tol, deltaK)) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Dimensional analysis
+// ---------------------------------------------------------------------------
+
+// The exponents of length, mass, time, current, temperature, amount,
+// luminous intensity, currency and information. A plain number has none.
+const noDimension = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+function dimensionOf(x) {
+  // workaround (CE-3702): the natural `unitDimension(quantityUnit(x))` stays
+  // unevaluated, because a unit operand is not evaluated. The documentation
+  // asks for `Evaluate` only around a variable that names a unit.
+  if x is quantity {
+    unitDimension(evaluate(quantityUnit(x)))
+  } else {
+    noDimension
+  }
+}
+
+function isDimensionless(x) -> boolean { dimensionOf(x) == noDimension }
+
+// True when `x` can be expressed in `unit` (a string such as "Pa").
+function hasUnitOf(x, unit: string) -> boolean {
+  x is quantity and isCompatibleUnit(evaluate(quantityUnit(x)), evaluate(unit))
+}
+
+// The sum of two quantities, or a message when their dimensions differ. The
+// addition itself fails with an error value, which the typed binding refuses.
+function safeAdd(a, b) {
+  if let total: !error = a + b { total } else { "cannot add {a} and {b}" }
+}
+
+check("dimension of a newton", unitDimension(N), [1, 1, -2, 0, 0, 0, 0, 0, 0])
+check("dimension of a viscosity", unitDimension("Pa*s"), [
+  -1, 1, -1, 0, 0, 0, 0, 0, 0,
+])
+check("dimension of a conductivity", dimensionOf(0.72 W/(m*K)), [
+  1, 1, -3, 0, -1, 0, 0, 0, 0,
+])
+check("psi is a pressure", isCompatibleUnit("lbf/in^2", "Pa"), true)
+check("a joule is not a watt", isCompatibleUnit("J", "W"), false)
+check("safe add of lengths", safeAdd(1 m, 1 ft), 1.3048 m)
+check(
+  "safe add of a length and a time",
+  safeAdd(1 m, 1 s),
+  "cannot add 1 m and 1 s",
+)
+// A kilonewton on a square centimetre is a stress: 3 kN / 2 cm² = 15 MPa.
+check("stress units", 3 kN / (2 cm^2) |> MPa, 15 MPa)
+check("simplify to a joule", unitSimplify(3 kN * 2 m), 6000 J)
+check("simplify to a watt", unitSimplify(2 V * 3 A), 6 W)
+check(
+  "unit of a mass flux",
+  quantityUnit(998 kg/m^3 * 2 m/s),
+  quantityUnit(1 kg/(s*m^2)),
+)
+
+// ---------------------------------------------------------------------------
+// 2. Pipe flow
+// ---------------------------------------------------------------------------
+
+// Water at 20 °C (White, table A.1).
+const water =
+  {rho: 998.2 kg/m^3, mu: 1.002e-3 Pa*s, k: 0.598 W/(m*K), cp: 4182 J/(kg*K)}
+
+function pipeArea(diameter: quantity) -> quantity { π * diameter² / 4 }
+
+// The Reynolds number, written as in the textbook.
+function reynolds(
+  rho: quantity,
+  v: quantity,
+  D: quantity,
+  mu: quantity,
+) -> number {
+  $\frac{\rho v D}{\mu}$
+}
+
+// Colebrook-White, 1/√f = -2 log10(ε/(3.7 D) + 2.51/(Re √f)), by fixed-point
+// iteration on x = 1/√f, the way it is done by hand.
+function colebrookIterate(Re: number, rr: number) -> number {
+  let x = 8
+  let change = 1
+  while change > 1e-13 {
+    let next = -2 * log10(rr / 3.7 + 2.51 * x / Re)
+    change = abs(next - x)
+    x = next
+  }
+  1 / x²
+}
+
+// The same equation given to the root finder.
+function colebrookRoot(Re: number, rr: number) -> number {
+  let sol = findRoot(
+    1 / sqrt(f) + 2 * log10(rr / 3.7 + 2.51 / (Re * sqrt(f))),
+    [(f, 0.02)],
+  )
+  sol.parameters.f
+}
+
+// The explicit approximation of Swamee and Jain (1976).
+function swameeJain(Re: number, rr: number) -> number {
+  0.25 / log10(rr / 3.7 + 5.74 / Re^0.9)²
+}
+
+function darcyFriction(Re: number, rr: number) -> number {
+  if Re < 2300 { 64 / Re } else { colebrookIterate(Re, rr) }
+}
+
+// Darcy-Weisbach: Δp = f (L/D) ρ v²/2.
+function pressureDrop(
+  f: number,
+  length: quantity,
+  diameter: quantity,
+  rho: quantity,
+  v: quantity,
+) -> quantity {
+  f * length / diameter * rho * v² / 2
+}
+
+// A run of commercial steel pipe: D = 100 mm, 150 m, ε = 0.045 mm, 20 L/s.
+const run1 =
+  {diameter: 100 mm, length: 150 m, roughness: 0.045 mm, flow: 20 L/s}
+let v1 = run1.flow / pipeArea(run1.diameter) |> m/s
+let re1 = reynolds(water.rho, v1, run1.diameter, water.mu)
+let rr1 = run1.roughness / run1.diameter
+checkRel("pipe velocity", v1, 2.546479089470325 m/s) // ref.py
+checkRel("pipe Reynolds", re1, 253682.17835421942)   // ref.py
+check("Reynolds is dimensionless", isDimensionless(re1), true)
+check("relative roughness is a number", rr1, 0.00045)
+
+let fIter = colebrookIterate(re1, rr1)
+let fRoot = colebrookRoot(re1, rr1)
+let fSJ = swameeJain(re1, rr1)
+checkRel("Colebrook by iteration", fIter, 0.01816429224668639, 1e-10) // ref.py, brentq
+checkRel("Colebrook by findRoot", fRoot, 0.01816429224668639, 1e-8)   // ref.py
+checkRel("Swamee-Jain", fSJ, 0.018274987510830006, 1e-10)             // ref.py
+// Swamee and Jain quote their formula within 1 % of Colebrook.
+check("Swamee-Jain within 1 %", abs(fSJ / fIter - 1) < 0.01, true)
+
+let dp1 = pressureDrop(fIter, run1.length, run1.diameter, water.rho, v1)
+check("pressure drop is a pressure", hasUnitOf(dp1, "Pa"), true)
+checkRel("pressure drop", dp1 |> kPa, 88.18151139824526 kPa, 1e-9) // ref.py
+let pumpPower = run1.flow * dp1 / 0.75 |> kW
+checkRel("pump power kW", pumpPower, 2.351506970619874 kW, 1e-9)       // ref.py
+checkRel("pump power hp", pumpPower |> hp, 3.153422791437937 hp, 1e-9) // ref.py
+
+// Laminar flow of an oil: the Darcy form with f = 64/Re is Hagen-Poiseuille,
+// Δp = 32 μ L v / D², exactly.
+const oil = {rho: 880 kg/m^3, mu: 0.1 Pa*s}
+let vOil = 0.5 m/s
+let dOil = 20 mm
+let reOil = reynolds(oil.rho, vOil, dOil, oil.mu)
+check("oil Reynolds", reOil, 88) // 880 · 0.5 · 0.02 / 0.1
+let dpOil = pressureDrop(darcyFriction(reOil, 0), 10 m, dOil, oil.rho, vOil)
+check(
+  "Darcy laminar equals Hagen-Poiseuille",
+  dpOil |> Pa,
+  32 * oil.mu * 10 m * vOil / dOil² |> Pa,
+)
+check("laminar drop", dpOil |> kPa, 40 kPa) // 32 · 0.1 · 10 · 0.5 / 0.02²
+
+// The same calculation as a US contractor writes it: a 4 in pipe, 300 ft
+// long, 250 gal/min, roughness 0.00015 ft, and a pump efficiency of 70 %.
+// The head loss in feet of water is Δp / (ρ g).
+const run2 =
+  {diameter: 4 inch, length: 300 ft, roughness: 0.00015 ft, flow: 250 gal/min}
+let v2 = run2.flow / pipeArea(run2.diameter)
+let re2 = reynolds(water.rho, v2, run2.diameter, water.mu)
+let f2 = darcyFriction(re2, run2.roughness / run2.diameter)
+let headLoss = pressureDrop(f2, run2.length, run2.diameter, water.rho, v2)
+  / (water.rho * standardGravity)
+checkRel("US velocity ft/s", v2 |> ft/s, 6.382776363581221 ft/s, 1e-9) // ref.py
+checkRel("US friction factor", f2, 0.018588341568257567, 1e-10)        // ref.py
+checkRel("US head loss", headLoss |> ft, 10.591725120424051 ft, 1e-9)  // ref.py
+let usPump = water.rho * standardGravity * run2.flow * headLoss / 0.7
+checkRel("US pump power", usPump |> hp, 0.9549039389675075 hp, 1e-9) // ref.py
+
+// ---------------------------------------------------------------------------
+// 3. Bernoulli and an orifice meter
+// ---------------------------------------------------------------------------
+
+// A reducer from 150 mm to 75 mm that rises 3 m, at 30 L/s, with 200 kPa at
+// the inlet. Continuity gives the velocities and Bernoulli the outlet
+// pressure: p₂ = p₁ + ρ (v₁² - v₂²)/2 + ρ g (z₁ - z₂).
+function bernoulliOutlet(
+  p1: quantity,
+  v1: quantity,
+  z1: quantity,
+  v2: quantity,
+  z2: quantity,
+  rho: quantity,
+) -> quantity {
+  p1 + rho * (v1² - v2²) / 2 + rho * standardGravity * (z1 - z2)
+}
+let flowB = 30 L/s
+let vIn = flowB / pipeArea(150 mm) |> m/s
+let vOut = flowB / pipeArea(75 mm) |> m/s
+check("continuity: four times faster", vOut / vIn, 4)
+let pOut = bernoulliOutlet(200 kPa, vIn, 0 m, vOut, 3 m, water.rho)
+checkRel("outlet pressure kPa", pOut |> kPa, 149.05672740081994 kPa, 1e-9) // ref.py
+checkRel("outlet pressure psi", pOut |> psi, 21.618850535683414 psi, 1e-9) // ref.py
+check("outlet pressure is lower", pOut < 200 kPa, true)
+
+// The orifice equation, Q = C_d A √(2 Δp / ρ), as printed in ISO 5167.
+function orificeFlow(
+  C_d: number,
+  A_o: quantity,
+  dp: quantity,
+  rho: quantity,
+) -> quantity {
+  $C_d A_o \sqrt{\frac{2\,\mathrm{dp}}{\rho}}$
+}
+let orifice = orificeFlow(0.61, pipeArea(50 mm), 25 kPa, water.rho)
+checkRel("orifice flow L/s", orifice |> L/s, 8.47687822749812 L/s, 1e-9) // ref.py
+checkRel(
+  "orifice flow gpm",
+  unitConvert(orifice, "gal/min"),
+  134.3612591368969 gal/min,
+  1e-9,
+) // ref.py
+
+// ---------------------------------------------------------------------------
+// 4. Temperature readings and temperature differences
+// ---------------------------------------------------------------------------
+
+// Each rule of "Temperature differences" in the units reference.
+check("readings subtract to a difference", 68 degF - 10 degC, 18 deltaF)
+// workaround: `205/9 degC` is 205 divided by `9 degC`, as the result prints.
+check(
+  "a difference keeps the reading's unit",
+  20 degC + 5 deltaF,
+  quantity(205 / 9, degC),
+)
+check("only the size of a degree matters", 10 deltaC |> deltaF, 18 deltaF)
+check("ΔK is deltaK", 10 ΔK, 10 deltaK)
+check("Δ°C is deltaK", 10 Δ°C, 10 deltaK)
+check("Δ°F is deltaF", 9 Δ°F, 5 deltaK)
+check("readings on offset scales add in kelvin", 10 degC + 20 degC, 576.3 K)
+check("leading minus of a reading", -10 degC + 5 deltaK, -5 degC)
+check("kelvin reading to Celsius", 300 K |> degC, 26.85 degC)
+check("Celsius to Fahrenheit", 100 degC |> degF, 212 degF)
+check("-40 is -40", -40 degC == -40 degF, true)
+let deltaToReading = if let r: !error =
+  10 deltaK |> degC { r } else { "refused" }
+check("a difference does not convert to a reading", deltaToReading, "refused")
+
+// ---------------------------------------------------------------------------
+// 5. Heat transfer
+// ---------------------------------------------------------------------------
+
+// A composite wall of 10 m²: brick, insulation and plaster between an inside
+// film (h = 8 W/(m²·K)) and an outside film (h = 25 W/(m²·K)). The
+// resistances add in series.
+const wallArea = 10 m^2
+const wall: list<record{name: string, thickness: quantity, k: quantity}> = [
+  {name: "brick", thickness: 100 mm, k: 0.72 W/(m*K)},
+  {name: "insulation", thickness: 50 mm, k: 0.04 W/(m*K)},
+  {name: "plaster", thickness: 15 mm, k: 0.22 W/(m*K)},
+]
+function filmResistance(hc: quantity, area: quantity) -> quantity {
+  1 / (hc * area)
+}
+function layerResistance(layer, area: quantity) -> quantity {
+  layer.thickness / (layer.k * area)
+}
+
+let resistances = [
+  filmResistance(8 W/(m^2*K), wallArea),
+  ...map(layer => layerResistance(layer, wallArea), wall),
+  filmResistance(25 W/(m^2*K), wallArea),
+]
+let totalR = sum(resistances) |> K/W
+checkRel("wall resistance", totalR, 0.16220707070707072 K/W, 1e-12) // ref.py
+let insideT = 21 degC
+let outsideT = -5 degC
+let wallDT = insideT - outsideT
+check("wall temperature difference", wallDT, 26 deltaK)
+let wallQ = wallDT / totalR |> W
+checkRel("wall heat loss", wallQ, 160.28894355014478 W, 1e-12) // ref.py
+checkRel(
+  "wall U-value",
+  1 / (totalR * wallArea) |> W/(m^2*K),
+  0.6164959367313261 W/(m^2*K),
+  1e-12,
+) // ref.py
+
+// The temperature at each interface drops in proportion to the resistance
+// crossed so far.
+// workaround: `insideT - wallQ * R` reads the product, in K, as a reading,
+// and gives a difference between two readings (`20 degC - 5 K` is
+// 288.15 deltaK). The fraction of the drop keeps it a difference.
+let interfaces = []
+let crossed = 0 K/W
+for r in take(resistances, 4) {
+  crossed = crossed + r
+  interfaces = [...interfaces, insideT - wallDT * (crossed / totalR)]
+}
+let expectedInterfaces = [
+  18.99638820562319, 16.770152878537846, -3.2659650652302545,
+  -4.3588442257994195,
+] // ref.py
+for k in 1..4 {
+  checkTemp(
+    "interface {k}",
+    interfaces[k],
+    quantity(expectedInterfaces[k], degC),
+  )
+}
+// The largest drop is across the insulation.
+let drops = map(r => wallDT * (r / totalR), resistances)
+check("largest drop is the insulation", argMax(drops), 3)
+
+// Radiation from a plate (ε = 0.8, 2 m²) at 150 °C to surroundings at 25 °C,
+// q = ε σ A (T_s⁴ - T_a⁴).
+function radiation(
+  emissivity: number,
+  area: quantity,
+  surface: quantity,
+  ambient: quantity,
+) -> quantity {
+  let epsilon = emissivity
+  let sigma = stefanBoltzmannConstant
+  // The power of a reading in degC is a power of the temperature in kelvin.
+  let T_s = surface
+  let T_a = ambient
+  // workaround (CE-3704): `σ A (T_s^4 - T_a^4)` in a LaTeX island reads `A(…)` as
+  // a call of the quantity `A`; the `\cdot` makes it a product.
+  // workaround (CE-3706): `\varepsilon` is the Epsil name `epsilonSymbol`, not
+  // `varepsilon` as it prints; `\epsilon` is `epsilon`.
+  let A = area
+  $\epsilon \sigma A \cdot (T_s^4 - T_a^4)$
+}
+let qRad = radiation(0.8, 2 m^2, 150 degC, 25 degC) |> W
+checkRel("radiation loss", qRad, 2191.847650614997 W, 1e-12) // ref.py
+
+// Forced convection in the pipe of section 2: Dittus-Boelter for heating,
+// Nu = 0.023 Re^0.8 Pr^0.4, valid for Re > 10⁴ and 0.6 ≤ Pr ≤ 160.
+let prandtl = water.cp * water.mu / water.k
+check("Prandtl is dimensionless", isDimensionless(prandtl), true)
+checkRel("Prandtl", prandtl, 7.0072976588628775, 1e-12) // ref.py
+check("Dittus-Boelter range", re1 > 1e4 and 0.6 ≤ prandtl ≤ 160, true)
+let nusselt = 0.023 * re1^0.8 * prandtl^0.4
+check("Nusselt is dimensionless", isDimensionless(nusselt), true)
+let hPipe = nusselt * water.k / run1.diameter |> W/(m^2*K)
+checkRel("convection coefficient", hPipe, 6310.75344514512 W/(m^2*K), 1e-10) // ref.py
+
+// A counterflow heat exchanger: oil (2 kg/s, cp = 2100 J/(kg·K)) enters at
+// 150 °C, water (1.5 kg/s, cp = 4180 J/(kg·K)) at 20 °C, U = 300 W/(m²·K),
+// A = 20 m². The effectiveness-NTU method gives the duty and the outlet
+// temperatures; the LMTD of those temperatures must give the same duty.
+function counterflowEffectiveness(ntu: number, cr: number) -> number {
+  (1 - exp(-ntu * (1 - cr))) / (1 - cr * exp(-ntu * (1 - cr)))
+}
+function logMeanDifference(d1: quantity, d2: quantity) -> quantity {
+  (d1 - d2) / ln(d1 / d2)
+}
+let hot = {flow: 2 kg/s, cp: 2100 J/(kg*K), inlet: 150 degC}
+let cold = {flow: 1.5 kg/s, cp: 4180 J/(kg*K), inlet: 20 degC}
+let hxUA = 300 W/(m^2*K) * 20 m^2
+let capacities = [hot.flow * hot.cp, cold.flow * cold.cp]
+let cMin = min(capacities)
+let cMax = max(capacities)
+check("the hot side has the smaller capacity", cMin, hot.flow * hot.cp)
+let ntu = hxUA / cMin
+checkRel("NTU", ntu, 1.4285714285714286, 1e-12) // ref.py
+let effectiveness = counterflowEffectiveness(ntu, cMin / cMax)
+checkRel("effectiveness", effectiveness, 0.646054953126913, 1e-12) // ref.py
+let duty = effectiveness * cMin * (hot.inlet - cold.inlet) |> kW
+checkRel("duty", duty, 352.74600440729444 kW, 1e-12) // ref.py
+// The temperature change of a stream, Q / (ṁ c_p).
+// workaround (CE-3708): `hot.inlet - duty / (hot.flow * hot.cp)` gives a
+// deltaK: the quotient is in kelvin and is read as a reading. With c_p in
+// J/(kg·deltaK) the quotient keeps the unit `deltaK⋅kW⋅s/J`, and the
+// subtraction gives 339.15 deltaK for 150 degC - 84 deltaK. The change is
+// made an explicit `deltaK`.
+function temperatureChange(heat: quantity, capacity: quantity) -> quantity {
+  quantity(quantityMagnitude(heat / capacity |> K), deltaK)
+}
+let hotOut = hot.inlet - temperatureChange(duty, hot.flow * hot.cp)
+let coldOut = cold.inlet + temperatureChange(duty, cold.flow * cold.cp)
+checkTemp("hot outlet", hotOut, 66.01285609350133 degC)   // ref.py
+checkTemp("cold outlet", coldOut, 76.25933084645845 degC) // ref.py
+let lmtd = logMeanDifference(hot.inlet - coldOut, hotOut - cold.inlet)
+checkRel("LMTD", lmtd, 58.7910007345491 deltaK, 1e-12) // ref.py
+checkRel("LMTD duty equals NTU duty", hxUA * lmtd |> kW, duty, 1e-12)
+
+// Lumped cooling of a steel ball (D = 20 mm, ρ = 7800 kg/m³,
+// c = 460 J/(kg·K), k = 45 W/(m·K)) quenched from 400 °C in air at 25 °C with
+// h = 50 W/(m²·K). The lumped model needs Bi = h L_c / k ≤ 0.1, with
+// L_c = V/A = D/6 for a sphere.
+const ball = {diameter: 20 mm, rho: 7800 kg/m^3, c: 460 J/(kg*K), k: 45 W/(m*K)}
+let airH = 50 W/(m^2*K)
+let lc = ball.diameter / 6
+let biot = airH * lc / ball.k
+check("Biot is dimensionless", isDimensionless(biot), true)
+checkRel("Biot", biot, 0.0037037037037037043, 1e-12) // ref.py
+check("lumped model applies", biot ≤ 0.1, true)
+let tau = ball.rho * ball.c * lc / airH |> s
+checkRel("time constant", tau, 239.2 s, 1e-12) // ref.py
+
+function lumpedTemperature(
+  start: quantity,
+  ambient: quantity,
+  time: quantity,
+  tc: quantity,
+) -> quantity {
+  ambient + (start - ambient) * exp(-time / tc)
+}
+let after5 = lumpedTemperature(400 degC, 25 degC, 5 min, tau)
+checkTemp("temperature after 5 min", after5, 131.99107544890006 degC) // ref.py
+checkTemp("the same in Fahrenheit", after5 |> degF, 269.5839358080201 degF) // ref.py
+let timeTo100 = tau * ln((400 degC - 25 degC) / (100 degC - 25 degC))
+checkRel(
+  "time to reach 100 °C",
+  unitConvert(timeTo100, min),
+  6.416292477570613 min,
+  1e-12,
+) // ref.py
+// The cooling curve sampled each minute decreases toward the ambient.
+let curve =
+  map(k => lumpedTemperature(400 degC, 25 degC, quantity(k, min), tau), 0..10)
+check("cooling curve decreases", all(1..10, k => curve[k + 1] < curve[k]), true)
+check("hottest sample is the start", max(curve), 400 degC)
+
+// ---------------------------------------------------------------------------
+// 6. Beams and columns
+// ---------------------------------------------------------------------------
+
+// A timber joist 50 × 150 mm, E = 11 GPa, under three load cases. Bending
+// stress σ = M c / I, with c = h/2 and I = b h³/12.
+function rectangleInertia(width: quantity, depth: quantity) -> quantity {
+  width * depth³ / 12
+}
+
+const joist = {width: 50 mm, depth: 150 mm, E: 11 GPa}
+let joistI = rectangleInertia(joist.width, joist.depth)
+checkRel("joist inertia", joistI |> m^4, 1.40625e-5 m^4, 1e-12) // 0.05 · 0.15³ / 12
+
+// The maximum moment and deflection of each case (Roark, table 8.1).
+function beamResponse(c, E: quantity, I: quantity) {
+  match c.kind {
+    "center" => (
+      {moment: c.load * c.span / 4, deflection: c.load * c.span³ / (48 * E * I)}
+    )
+    "uniform" => (
+      {
+        moment: c.load * c.span² / 8,
+        deflection: 5 * c.load * c.span⁴ / (384 * E * I),
+      }
+    )
+    "cantilever" =>
+      ({moment: c.load * c.span, deflection: c.load * c.span³ / (3 * E * I)})
+  }
+}
+let loadCases = [
+  {name: "point load at midspan", kind: "center", load: 2 kN, span: 3 m},
+  {name: "uniform load", kind: "uniform", load: 1.5 kN/m, span: 3 m},
+  {name: "cantilever end load", kind: "cantilever", load: 1 kN, span: 1.5 m},
+]
+let responses = map(c => beamResponse(c, joist.E, joistI), loadCases)
+let stresses = map(r => r.moment * (joist.depth / 2) / joistI |> MPa, responses)
+let deflections = map(r => r.deflection |> mm, responses)
+checkRel("midspan stress", stresses[1], 8 MPa, 1e-12) // ref.py
+checkRel("uniform stress", stresses[2], 9 MPa, 1e-12) // ref.py
+checkRel("cantilever stress", stresses[3], 8 MPa, 1e-12) // ref.py
+checkRel("midspan deflection", deflections[1], 7.272727272727273 mm, 1e-12) // ref.py
+checkRel("uniform deflection", deflections[2], 10.227272727272728 mm, 1e-12) // ref.py
+// A quantity list sorts and reduces like a number list.
+checkRel("largest stress", max(stresses), 9 MPa, 1e-12)
+check(
+  "cases by deflection",
+  map(k => loadCases[k].name, sort(1..3, k => deflections[k])),
+  ["point load at midspan", "cantilever end load", "uniform load"],
+)
+check("span/240 limit", all(deflections, d => d ≤ 3 m / 240), true)
+check("the uniform case fails span/300", deflections[2] > 3 m / 300, true)
+
+// A W8x31 steel beam in US units: I_x = 110 in⁴, S_x = 27.5 in³,
+// E = 29 000 ksi, a 12 ft span under 1.2 kip/ft (AISC manual, table 1-1).
+// workaround: the units `ksi` and `kip` are not in the registry.
+const ksi = 1000 psi
+const kip = 1000 lbf
+const w8x31 = {Ix: 110 inch^4, Sx: 27.5 inch^3, Iy: 37.1 inch^4, E: 29000 * ksi}
+let wUS = 1.2 * kip / (1 ft)
+let spanUS = 12 ft
+let momentUS = wUS * spanUS² / 8
+checkRel("US moment kip·ft", momentUS / (kip * 1 ft), 21.6, 1e-12) // 1.2 · 12² / 8
+let stressUS = momentUS / w8x31.Sx
+checkRel("US stress ksi", stressUS / ksi, 9.42545454545455, 1e-12) // ref.py
+checkRel("US stress MPa", stressUS |> MPa, 64.98622146869963 MPa, 1e-12) // ref.py
+check("US stress below 0.66 Fy", stressUS < 0.66 * 50 * ksi, true)
+let deflUS = 5 * wUS * spanUS⁴ / (384 * w8x31.E * w8x31.Ix)
+checkRel("US deflection", deflUS |> inch, 0.1755084639498434 inch, 1e-12) // ref.py
+check("US deflection within L/360", deflUS < spanUS / 360, true)
+
+// Euler buckling of the same section about its weak axis, pinned at both
+// ends, 14 ft long: P_cr = π² E I / (K L)².
+function eulerLoad(
+  E: quantity,
+  I: quantity,
+  K: number,
+  L_c: quantity,
+) -> quantity {
+  $\frac{\pi^2 E I}{(K L_c)^2}$
+}
+let pcr = eulerLoad(w8x31.E, w8x31.Iy, 1, 14 ft)
+checkRel("Euler load kip", pcr / kip, 376.22971142049454, 1e-12)   // ref.py
+checkRel("Euler load kN", pcr |> kN, 1673.5531346438638 kN, 1e-12) // ref.py
+check(
+  "fixed ends carry four times more",
+  eulerLoad(w8x31.E, w8x31.Iy, 0.5, 14 ft) / pcr,
+  4,
+)
+
+// The longest column for a given load, solved symbolically. Without an
+// assumption, solve gives both signs of the square root; with positive
+// quantities it gives the length alone.
+let bothRoots = solve(π² * youngs * inertia / len² - force, len)
+check("two roots without assumptions", length(bothRoots), 2)
+assume(modulus > 0)
+assume(areaMoment > 0)
+assume(column > 0)
+assume(axial > 0)
+let lengthRoots = solve(π² * modulus * areaMoment / column² - axial, column)
+check("one root for a positive length", length(lengthRoots), 1)
+// workaround: a rule stage matches the formula as written, here
+// `lengthRoots[1]`, so the root is named first.
+let root = lengthRoots[1]
+let longest =
+  root |> [modulus -> w8x31.E, areaMoment -> w8x31.Iy, axial -> 200 * kip]
+checkRel(
+  "longest column for 200 kip",
+  longest |> ft,
+  14 ft * sqrt(376.22971142049454 / 200),
+  1e-12,
+) // Euler: L ∝ 1/√P
+
+// A steel rail, 25 m long, laid at -10 °C and heated to 40 °C:
+// ΔL = α L ΔT, and the stress if the ends are held, σ = E α ΔT.
+let alpha = quantity(12e-6, "1/K")
+let railDT = 40 degC - -10 degC
+check("rail temperature swing", railDT, 50 deltaK)
+checkRel("rail expansion", alpha * 25 m * railDT |> mm, 15 mm, 1e-12) // 12e-6 · 25 · 50
+let railStress = 200 GPa * alpha * railDT
+checkRel("rail thermal stress MPa", railStress |> MPa, 120 MPa, 1e-12) // 200e9 · 12e-6 · 50
+checkRel(
+  "rail thermal stress psi",
+  railStress |> psi,
+  17404.52852762511 psi,
+  1e-12,
+) // ref.py
+
+// ---------------------------------------------------------------------------
+// 7. Energy and data budgets
+// ---------------------------------------------------------------------------
+
+// The pump of section 2 runs 60 % of the year at 0.12 USD/kWh.
+let annualEnergy = pumpPower * 8760 h * 0.6 |> MWh
+checkRel("annual pump energy", annualEnergy, 12.359520637578056 MWh, 1e-12) // ref.py
+let annualCost = annualEnergy * 0.12 USD/kWh |> USD
+checkRel("annual pump cost", annualCost, 1483.1424765093666 USD, 1e-12) // ref.py
+
+// A furnace rated 80 000 BTU/h. workaround: `BTU` is not in the registry; the
+// International Table BTU is 1055.05585262 J.
+const BTU = 1055.05585262 J
+checkRel(
+  "furnace rating",
+  80000 * BTU / (1 h) |> kW,
+  23.44568561377778 kW,
+  1e-12,
+) // ref.py
+// Energy units in a list add after conversion to a common unit.
+check("mixed energy sum", sum([1 kWh, 500 Wh, 3.6e6 J]) |> kWh, 2.5 kWh)
+checkRel(
+  "thermal energy at 300 K",
+  boltzmannConstant * 300 K |> eV,
+  0.025851999786435535 eV,
+  1e-12,
+) // ref.py
+
+// A data logger samples 4 channels of 2 bytes at 100 Hz for 30 days.
+let logSize = 4 * 2 B * 100 Hz * 30 d |> GiB
+checkRel("logger storage", logSize, 1.9311904907226562 GiB, 1e-15) // ref.py
+check("upload time at 100 Mbit/s", 1 GiB / (100 Mbit/s) |> s, 85.89934592 s) // 2³⁰ · 8 / 10⁸
+
+// ---------------------------------------------------------------------------
+// 8. Navigation and geodesy
+// ---------------------------------------------------------------------------
+
+// New York JFK (40°38′23″N, 73°46′44″W) and London Heathrow
+// (51°28′39″N, 0°27′41″W) on a sphere of mean radius 6371 km.
+const earthRadius = 6371 km
+const jfk = {lat: dms(40, 38, 23), lon: -dms(73, 46, 44)}
+const lhr = {lat: dms(51, 28, 39), lon: -dms(0, 27, 41)}
+check("dms is exact radians", dms(0, 30), π / 360)
+
+function centralAngle(a, b) -> number {
+  inverseHaversine(
+    haversine(b.lat - a.lat)
+      + cos(a.lat) * cos(b.lat) * haversine(b.lon - a.lon)
+  )
+}
+function initialBearing(a, b) -> number {
+  let dLon = b.lon - a.lon
+  arctan2(
+    sin(dLon) * cos(b.lat),
+    cos(a.lat) * sin(b.lat) - sin(a.lat) * cos(b.lat) * cos(dLon),
+  )
+}
+let theta = centralAngle(jfk, lhr)
+let gcDistance = N(theta * earthRadius)
+checkRel("great circle km", gcDistance, 5539.448923055265 km, 1e-12) // ref.py
+checkRel("great circle nmi", gcDistance |> nmi, 2991.0631333991714 nmi, 1e-12) // ref.py
+// inverseHaversine(h) = 2 arcsin(√h).
+let hv = haversine(lhr.lat - jfk.lat)
+  + cos(jfk.lat) * cos(lhr.lat) * haversine(lhr.lon - jfk.lon)
+checkNear("inverse haversine identity", theta, 2 * arcsin(√hv), 1e-14)
+check("haversine of 60°", haversine(π / 3), 1 / 4)
+let bearing = quantity(N(initialBearing(jfk, lhr)), rad) |> deg
+checkRel("initial bearing", bearing, 51.343722808661084 deg, 1e-12) // ref.py
+check("the bearing is in the first quadrant", 0 deg < bearing < 90 deg, true)
+
+// The Mercator projection: y = R artanh(sin φ). Its inverse is the
+// Gudermannian function, and the scale factor is sec φ = cosh(y/R).
+let mercatorY = earthRadius * artanh(sin(N(lhr.lat)))
+checkRel("Mercator y of Heathrow", mercatorY, 6698.692482818581 km, 1e-12) // ref.py
+// workaround (CE-3698): the natural name `psi` (ψ, the isometric latitude) makes
+// each `psi` unit above it a read before declaration.
+let isoLat = mercatorY / earthRadius
+checkNear("sech(y/R) = cos φ", sech(isoLat), cos(lhr.lat), 1e-14)
+checkNear("tanh(y/R) = sin φ", tanh(isoLat), sin(lhr.lat), 1e-14)
+checkNear("arcosh(sec φ) = y/R", arcosh(1 / cos(N(lhr.lat))), isoLat, 1e-13)
+checkNear("inverse Mercator", arctan(sinh(isoLat)), lhr.lat, 1e-14)
+checkRel("Mercator scale", cosh(isoLat), 1.6055953891207104, 1e-12) // ref.py
+
+// A local survey offset 1200 m east and 350 m south.
+// workaround: `hypot` takes real numbers, not quantities.
+let offset = {east: 1200 m, north: -350 m}
+let straight =
+  hypot(quantityMagnitude(offset.east), quantityMagnitude(offset.north)) * 1 m
+check("survey offset", straight, 1250 m) // 1200² + 350² = 1250²
+check("the same with sqrt", sqrt(offset.east² + offset.north²), 1250 m)
+check("longer than 1 km", straight > 1 km, true)
+
+// ---------------------------------------------------------------------------
+// 9. Gravitation and electrostatics
+// ---------------------------------------------------------------------------
+
+const earthMass = 5.972e24 kg
+let surfaceGravity = gravitationalConstant * earthMass / earthRadius² |> m/s^2
+checkRel("surface gravity", surfaceGravity, 9.819973426224687 m/s^2, 1e-12) // ref.py
+check(
+  "within 0.2 % of standard gravity",
+  abs(surfaceGravity / standardGravity - 1) < 0.002,
+  true,
+)
+let orbitRadius = earthRadius + 400 km
+let orbitSpeed = √(gravitationalConstant * earthMass / orbitRadius) |> km/s
+checkRel("orbital speed at 400 km", orbitSpeed, 7.6724904132836045 km/s, 1e-12) // ref.py
+checkRel(
+  "orbital period",
+  unitConvert(2 * π * orbitRadius / orbitSpeed, min),
+  92.41555527884461 min,
+  1e-12,
+) // ref.py
+let escape = sqrt(2 * gravitationalConstant * earthMass / earthRadius) |> km/s
+checkRel("escape speed", escape, 11.18597789184991 km/s, 1e-12) // ref.py
+checkNear(
+  "escape is √2 orbital at the surface",
+  escape
+    / unitConvert(
+      sqrt(gravitationalConstant * earthMass / earthRadius),
+      "km/s",
+    ),
+  √2,
+  1e-14,
+)
+
+// Coulomb's law for 1 µC and 2 µC 10 cm apart, and a parallel-plate
+// capacitor of 100 cm² with a 1 mm air gap.
+let coulomb =
+  unitSimplify(1 µC * 2 µC / (4 * π * vacuumPermittivity * (10 cm)²))
+checkRel("Coulomb force", unitConvert(coulomb, N), 1.7975103584522336 N, 1e-12) // ref.py
+checkRel(
+  "plate capacitance",
+  vacuumPermittivity * 100 cm^2 / 1 mm |> pF,
+  88.54187812800001 pF,
+  1e-12,
+) // ref.py
+
+// ---------------------------------------------------------------------------
+// 10. A measured Reynolds number
+// ---------------------------------------------------------------------------
+
+// The velocity is read as 2.00 ± 0.05 m/s and the bore as 50.0 ± 0.2 mm. For
+// a product of independent factors, the relative uncertainties add in
+// quadrature.
+let measuredV = measurement(2, 0.05) * 1 m/s
+let measuredD = measurement(0.05, 0.0002) * 1 m
+let measuredRe = N(water.rho * measuredV * measuredD / water.mu)
+let reParts = [...tail(measuredRe)]
+checkRel("measured Re nominal", reParts[1], 99620.75848303393, 1e-12) // ref.py
+checkRel("measured Re uncertainty", reParts[2], 2522.1961519261586, 1e-9) // ref.py
+check(
+  "the flow is turbulent within 3σ",
+  reParts[1] - 3 * reParts[2] > 4000,
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 11. Reports
+// ---------------------------------------------------------------------------
+
+// A quantity prints with its unit in an interpolated string.
+check("report line", "Q = {20 L/s}, Δp = {40 kPa}", "Q = 20 L/s, Δp = 40 kPa")
+check("pipe to inches", 100 mm |> inches, 3.937007874015748 inch) // 100 divided by 25.4
+check("convert by pipe", 2 feet |> inches, 24 inch)
+// workaround (CE-3710): `pumpPower` has the magnitude `23.2… / π²`, and a
+// comparison of such a quantity stays undecided, so `by` leaves the sort
+// unevaluated. `N` makes the magnitude a number.
+let summary = [
+  {item: "pipe", power: N(pumpPower)},
+  {item: "furnace", power: 80000 * BTU / (1 h)},
+]
+check("largest consumer", (summary |> by(_.power))[2].item, "furnace")
+check("comparison across units", 2 km > 1500 m, true)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "145 passed, 0 failed"

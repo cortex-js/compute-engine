@@ -1,6 +1,9 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
-import { gammaQ } from '../../../src/compute-engine/numerics/special-functions';
+import {
+  gammaP,
+  gammaQ,
+} from '../../../src/compute-engine/numerics/special-functions';
 
 // GammaRegularized(a, z) = Q(a, z), the regularized upper incomplete gamma,
 // against mpmath `gammainc(a, z, inf, regularized=True)` (60 digits). Past
@@ -150,4 +153,65 @@ describe('GammaRegularized keeps the series value where the fraction declines', 
   // no guard digits and carries about six digits at Q(1e-10, 1e-10) (relative
   // error 1.1e-6, unchanged by this fix; ROADMAP.md, "Smaller defects found on
   // 2026-10-18 (batch 5)").
+});
+
+// CE-3396: at a large order the power series stopped after 1,000 terms, before
+// it converged (Q(100001, 100000) was 0.50162…, and Q(1000001, 1000000) was
+// 0.658…), and the prefactor x^a·e^(−x)/Γ(a) came from three large logarithms
+// that nearly cancel. From the order 10⁵ a uniform asymptotic expansion
+// answers, so the table has orders on each side of it. [a, x, P, Q], mpmath at
+// 60 digits at the double operands.
+const largeOrder: [a: number, x: number, p: number, q: number][] = [
+  [101, 100, 0.47343780147000153, 0.5265621985299984],
+  [1000.5, 990, 0.3735078782286788, 0.6264921217713212],
+  [10001, 10000, 0.4973404187809924, 0.5026595812190077],
+  [30000, 30500, 0.9979656764870863, 0.002034323512913683],
+  [99999.5, 99999, 0.49978973766571805, 0.5002102623342819],
+  [100000, 100000, 0.5004205221103651, 0.4995794778896348],
+  [100001, 100000, 0.49915895690065987, 0.5008410430993401],
+  [100000, 90500, 6.001369049056712e-212, 1],
+  [100000, 111000, 1, 1.3112853826494869e-247],
+  [250000.5, 251000, 0.9770877696033938, 0.022912230396606222],
+  [1000001, 1000000, 0.49973403851371634, 0.5002659614862837],
+  [1e7, 10003000, 0.8286118293318705, 0.17138817066812953],
+  [1e12, 1e12, 0.5000001329807602, 0.4999998670192399],
+  [1e12, 1000001000000, 0.8413447460685832, 0.15865525393141672],
+];
+
+describe('GammaRegularized of a large order', () => {
+  test.each(largeOrder)('P and Q(%p, %p) (machine kernels)', (a, x, p, q) => {
+    expect(relErr(gammaP(a, x), p)).toBeLessThan(1e-12);
+    expect(relErr(gammaQ(a, x), q)).toBeLessThan(1e-12);
+  });
+
+  test('P and Q are 0 and 1 where the smaller one underflows', () => {
+    expect([gammaP(1e6, 1e5), gammaQ(1e6, 1e5)]).toEqual([0, 1]);
+    expect([gammaP(1e6, 2e6), gammaQ(1e6, 2e6)]).toEqual([1, 0]);
+    expect([gammaP(1e300, 1), gammaQ(1e300, 1)]).toEqual([0, 1]);
+  });
+
+  test('the witnesses of CE-3396 at machine precision', () => {
+    const n = (a: number, z: number) =>
+      machine.box(['GammaRegularized', a, z]).N().re;
+    expect(relErr(n(100001, 100000), 0.50084104309934012387)).toBeLessThan(
+      1e-14
+    );
+    expect(relErr(n(10001, 10000), 0.502659581219007625266)).toBeLessThan(
+      1e-14
+    );
+  });
+
+  test('compiled, with free operands', () => {
+    const f = compile(machine.box(['GammaRegularized', 'a', 'z']));
+    expect(
+      relErr(f.run!({ a: 100001, z: 100000 }) as number, 0.5008410430993401)
+    ).toBeLessThan(1e-14);
+    const cdf = compile(
+      machine.box(['CDF', ['PoissonDistribution', 100000], 'k'])
+    );
+    expect(cdf.success).toBe(true);
+    expect(
+      relErr(cdf.run!({ k: 100000 }) as number, 0.5008410430993401)
+    ).toBeLessThan(1e-14);
+  });
 });

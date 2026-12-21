@@ -94,19 +94,47 @@ a
 // ➔ 55
 ```
 
-The pattern grammar is exactly the one above — at least two elements, each a
-bare symbol, a `_` skipping that position, or a nested tuple pattern — and a
-shape mismatch is the same error value (`incompatible-type` or
-`unevaluated-tuple`), which writes **nothing**: the whole pattern is
+The pattern grammar is the one above — at least two elements, each a bare
+symbol, a `_` skipping that position, or a nested tuple pattern — with one
+addition: a position can also be an element of a list or of an array
+(`a[i]`), an entry of a dictionary (`d["k"]`) or a field of an object (`p.x`).
+A swap of two elements needs no temporary variable:
+
+```epsil
+let a = arrayFrom([1, 2, 3], "number")
+(a[1], a[2]) := (a[2], a[1])
+listFrom(a)
+// ➔ [2, 1, 3]
+```
+
+Each position is written as the single assignment `a[i] := v` or `p.x := v`
+writes it: an element of a list rebinds the variable that holds the list, and
+a cell of an array or a field of an object changes the array or the object.
+The function that does it needs the same
+[effect](/epsil/control-flow/#effect-specifiers) as for the single assignment.
+
+The indexes and the objects of the pattern are evaluated first, from left to
+right, then the right side, then the targets are written from left to right.
+An index therefore has the value from before the assignment:
+
+```epsil
+let a = [1, 2, 3]
+let i = 1
+(i, a[i]) := (2, 5)
+(i, a)
+// ➔ (2, [5, 2, 3])
+```
+
+A shape mismatch is the same error value as for a `let` (`incompatible-type`
+or `unevaluated-tuple`), which writes **nothing**: the whole pattern is
 matched before any target is written, so a mismatch nested under a position
 that would have bound leaves that one alone too.
 
 The differences from a destructuring `let` are the ones assignment always has:
 the targets keep their identity and their declared type (a value that does not
 fit a target's type is an error value), and assigning to a `const` fails.
-Those two failures are found only by attempting the write, so unlike a shape
-mismatch they are **not** atomic — targets earlier in the pattern have already
-been written and stay written.
+Unlike a shape mismatch, these failures are **not** always found before the
+first write: targets earlier in the pattern can be written and stay written.
 
 The assignment operator must be spelled `:=`. A statement-leading `(a, b) = …`
 is a **comparison**, not an assignment — a parenthesized left side is not a
@@ -246,8 +274,10 @@ pass `map(c => String(c), kept)` there. Mutable lists lose fixed lengths;
 tuples keep their arity. A dictionary, and a record whose values widen to one type, give a
 dictionary of that type and lose their keys: `let d = {"a": 1}` declares `d`
 as `dictionary<number>`, so `d["b"] = 2` is valid. A record with values of
-several types (`{ok: true, x: 1}`) keeps its fields, and so does a record
-in a list (`let ps = [{w: 2, h: 3}]`). An empty list without an
+several types (`{ok: true, x: 1}`) keeps its keys, and so does a record
+in a list (`let ps = [{w: 2, h: 3}]`); the type of each field is widened
+(`ps` is a `list<record{w: number, h: number}>`, so `ps = [...ps, {w: 0.5,
+h: 1}]` is valid). An empty list without an
 annotation has no known element type, and later writes do not infer one. Annotate it, for example `let xs: list<real> = []`,
 when operations or compilation need that information. So `let s = 0` then
 `s = s + 0.5` is valid, while
@@ -364,6 +394,24 @@ name: the local function can then outlive the call, and a body that calls it
 or assigns a local that it assigns must declare the `scope` effect.
 A local function may call itself, or another local function of the body
 that the body only calls: such a call runs only while the body runs.
+A call from a function literal that `count`, `any`, `all` or `indexWhere`
+applies counts as a call of the body, because the result of these functions
+cannot keep the function literal. This function needs no effect specifier
+either:
+
+```epsil
+function countPositive(xs) {
+  let n = 0
+  function visit(x) { if x > 0 { n = n + 1 }; true }
+  count(xs, x => visit(x))
+  n
+}
+countPositive([1, -2, 3])
+// ➔ 2
+```
+
+A function literal given to `map` or `filter` does not count: their result
+keeps it.
 
 A function that passes a function literal to a function that **keeps** it does not
 need the `scope` effect for the assignments of the function literal: they happen when
@@ -526,7 +574,17 @@ Across programs — a rerun notebook cell or a later REPL line — a top-level
 type. For example, a later `let value = "text"` can replace an earlier
 `let value = 1`. A subsequent assignment `value = 2` keeps the new `string`
 contract, fails, and leaves `value` equal to `"text"`. Redeclaration creates
-a new contract; assignment writes a value under the existing contract.
+a new contract; assignment writes a value under the existing contract. A
+function of an earlier program that reads a variable declared again reads the
+new binding, and its result type follows the new type, unless the
+function states its result type: after `let x = 3` and `function g() { x }`, a
+later `let x = [1, 2]` gives `g` the type `() -> list<number>`.
+
+This also works when the function copies the variable into a local with
+an inferred type. Suppose one cell defines `let x = 3` and
+`function g() { let a = x; a }`. A later `const x = [1, 2]` makes `g()`
+return `[1, 2]`, and a subsequent `let x = 5` makes it return `5`. A
+function keeps the value of a `const` that it read when it was made.
 
 [Type declarations](/epsil/types/) are the exception: types (and their
 constructors) are **global** — a `type` statement is only allowed at the top
@@ -538,6 +596,10 @@ the engine.
 above.
 
 ## Compound assignment {#compound-assignment}
+
+Use `xs[_ < 0] += 10` to add ten to every negative element of a mutable
+list. A [selection write](/epsil/reference/collections/#updating-a-selection)
+can also supply one increment per selected element.
 
 `s += e` adds `e` to the variable `s`: it is `s = s + e`. `L[i] += e` adds `e`
 to an element of a list: it is `L[i] = L[i] + e`, with the positions that

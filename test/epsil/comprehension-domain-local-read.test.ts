@@ -51,6 +51,13 @@ describe('A USE OF A LOCAL BEFORE ITS DECLARATION IS A STATIC ERROR', () => {
     ['let r = Map((x) => x * 2, t)', 'let n = Length(r)'],
     // The initializer of a `let`.
     ['let z = t', 'let n = z'],
+    // The domain of a clause whose index has the name of the local: the
+    // domain reads the local, not the index.
+    ['let r = [t * 2 for t in t]', 'let n = Length(r)'],
+    ['for t in t { t }', 'let n = 3'],
+    // The initializer of a declaration of the name in a nested block reads
+    // the local, not the name that it declares.
+    ['let n = do { let t = t; Length(t) }', 'n = n'],
   ])('`%s`, then `let t = [1]`', (use, read) => {
     const source = `function f() { ${use}; ${read}; let t = [1]; n }\nf()`;
     // The diagnostic has the range of the name that is read.

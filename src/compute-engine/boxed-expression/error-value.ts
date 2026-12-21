@@ -83,6 +83,19 @@ export function isInvalidNonCollection(expr: Expression): boolean {
 }
 
 /**
+ * True when `expr` is an invalid tree that is not canonical. `.canonical`
+ * returns an invalid tree as it is, so an element of a list literal that
+ * embeds an error (`[If(0 < x, Error("bad"), 0), 1]`), or an operand that a
+ * lazy operator reads, stays in this form.
+ *
+ * The arithmetic that combines canonical operands cannot read such a tree:
+ * the caller keeps the operation as written.
+ */
+export function isInvalidNonCanonical(expr: Expression): boolean {
+  return !expr.isCanonical && !expr.isStructural && !expr.isValid;
+}
+
+/**
  * True when every `Error` in the operands of `expr` sits in a cell of a
  * `List` or `Set` literal (`isIterableWithFailedCells()`), so that an
  * operator can read such an operand as a collection value: `Length([1, err,

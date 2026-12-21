@@ -97,7 +97,7 @@ describe('IR profile, the range of a declared type', () => {
     expect(js(['Sqrt', 'w'], { mode: 'complex' }).code).toMatch(/csqrt/);
   });
 
-  test('the bigint mode compiles a power of an exponent declared >= 0', () => {
+  test('the bigint mode compiles a power of any integer exponent', () => {
     const local = new ComputeEngine();
     local.declare('a', 'integer');
     local.declare('m', 'integer<0..10>');
@@ -105,10 +105,12 @@ describe('IR profile, the range of a declared type', () => {
     const r = compile(local.box(['Power', 'a', 'm']), { ...IR, mode: 'bigint' });
     expect(r.success).toBe(true);
     expect(r.run!({ a: 3, m: 4 } as never)).toBe(81n);
-    // An exponent of no declared range can be negative: a rational.
-    expect(() =>
-      compile(local.box(['Power', 'a', 'j']), { ...IR, mode: 'bigint' })
-    ).toThrow(/not proved nonnegative/);
+    // An exponent of no declared range can be negative: the power of a
+    // base other than 0 and ±1 is then a rational, a `RangeError`.
+    const s = compile(local.box(['Power', 'a', 'j']), { ...IR, mode: 'bigint' });
+    expect(s.run!({ a: 3, j: 4 } as never)).toBe(81n);
+    expect(s.run!({ a: -1, j: -3 } as never)).toBe(-1n);
+    expect(() => s.run!({ a: 3, j: -1 } as never)).toThrow(RangeError);
   });
 
   test('a wider type in the inputs option drops the range', () => {

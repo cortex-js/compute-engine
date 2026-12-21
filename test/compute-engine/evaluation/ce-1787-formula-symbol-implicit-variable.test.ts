@@ -7,11 +7,9 @@ import { binderSitesOf, parseEpsil } from '../../../src/epsil';
 import { documentBindings } from '../../../src/epsil/occurrences';
 import { operand } from '../../../src/math-json/utils';
 
-// A symbol that holds a formula is not a candidate for the implicit variable
-// of a calculus operator whose variable is not written: the candidates of
-// its formula are (`implicitVariableCandidates()`, `docs/SCOPING-MODEL.md`,
-// "The variable of a formula"). With `G := sin(x)`, the variable of `2G` is
-// `x`, not `G`.
+// Symbolic formulas choose from written names. Numerical callbacks may
+// read a stored formula: with G := sin(x), the variable of 2G is G in
+// Integrate and x in NIntegrate.
 
 const ONE_MINUS_COS_1 = 1 - Math.cos(1);
 
@@ -39,14 +37,15 @@ describe('A formula that reads a symbol that holds a formula', () => {
 
   test('Limit with no variable written', () => {
     const ce = engineWithG();
-    // sin(x)/x → 1 as x → 0. With the variable `G`, the limit was 0.
+    // The written G comes before x. Reading G explicitly gives sin(x)/x.
     const limit = ce.expr(['Limit', ['Divide', 'G', 'x'], 0]);
     expect(limit.json).toEqual([
       'Limit',
-      ['Function', ['Block', ['Divide', 'G', 'x']], 'x'],
+      ['Function', ['Block', ['Divide', 'G', 'x']], 'G'],
       0,
     ]);
-    expect(limit.evaluate().re).toBe(1);
+    expect(limit.evaluate().re).toBe(0);
+    expect(ce.expr(['Limit', ['Divide', ['Evaluate', 'G'], 'x'], 0]).evaluate().re).toBe(1);
   });
 
   test('definite integral with no variable written', () => {
@@ -54,16 +53,21 @@ describe('A formula that reads a symbol that holds a formula', () => {
     const integral = ce.parse('\\int_0^1 G + x');
     expect(integral.json).toEqual([
       'Integrate',
-      ['Function', ['Block', ['Add', 'G', 'x']], 'x'],
+      ['Function', ['Block', ['Add', 'G', 'x']], 'G'],
       ['Limits', 'Nothing', 0, 1],
     ]);
-    expect(integral.evaluate().toString()).toBe('3/2 - cos(1)');
-    expect(integral.N().re).toBeCloseTo(1.5 - Math.cos(1), 12);
+    expect(integral.evaluate().toString()).toBe('x + 1/2');
+    const supplied = ce.parse('\\int_0^1 \\operatorname{Evaluate}(G) + x');
+    expect(supplied.evaluate().toString()).toBe('3/2 - cos(1)');
+    expect(supplied.N().re).toBeCloseTo(1.5 - Math.cos(1), 12);
   });
 
   test('indefinite integral with no variable written', () => {
     const ce = engineWithG();
     expect(ce.parse('\\int G + x').evaluate().toString()).toBe(
+      '1/2 * G^2 + G * x'
+    );
+    expect(ce.parse('\\int \\operatorname{Evaluate}(G) + x').evaluate().toString()).toBe(
       '1/2 * x^2 - cos(x)'
     );
   });
@@ -75,11 +79,13 @@ describe('A formula that reads a symbol that holds a formula', () => {
         .expr(['D', ['Power', 'G', 2]])
         .evaluate()
         .toString()
-    ).toBe('2sin(x) * cos(x)');
+    ).toBe('2G');
+    expect(ce.expr(['D', ['Power', ['Evaluate', 'G'], 2]]).evaluate().toString())
+      .toBe('2sin(x) * cos(x)');
     expect(ce.expr(['Series', ['Power', 'G', 2]]).json).toEqual([
       'Series',
       ['Power', 'G', 2],
-      'x',
+      'G',
       0,
       5,
     ]);
@@ -88,21 +94,22 @@ describe('A formula that reads a symbol that holds a formula', () => {
   test('a lone symbol whose formula reads a symbol that holds a formula', () => {
     const ce = engineWithG();
     ce.assign('H', ce.parse('G + x'));
-    expect(ce.parse('\\int_0^1 H').evaluate().toString()).toBe('3/2 - cos(1)');
-    expect(ce.parse('\\int_0^1 2H').N().re).toBeCloseTo(
+    expect(ce.parse('\\int_0^1 H').evaluate().toString()).toBe('1/2');
+    expect(ce.parse('\\int_0^1 \\operatorname{Evaluate}(H)').evaluate().toString()).toBe('3/2 - cos(1)');
+    expect(ce.parse('\\int_0^1 2\\operatorname{Evaluate}(H)').N().re).toBeCloseTo(
       3 - 2 * Math.cos(1),
       12
     );
   });
 
   test('a literal with a written parameter and a limit that names none', () => {
-    // The formula of `G` is read in the parameter `x`, and the integral with
+    // Supply the formula of `G` explicitly, and the integral with
     // the formula in place keeps `x` as its variable: its candidates are `a`
     // and `x`, and `a` is first in sorted order.
     const ce = engineWithG();
     const integral = ce.expr([
       'Integrate',
-      ['Function', ['Add', 'G', 'a'], 'x'],
+      ['Function', ['Add', ['Evaluate', 'G'], 'a'], 'x'],
       ['Limits', 'Nothing', 0, 1],
     ]);
     expect(integral.evaluate().toString()).toBe('a + 1 - cos(1)');
@@ -110,8 +117,9 @@ describe('A formula that reads a symbol that holds a formula', () => {
 
   test('the other symbols of the formula stay candidates', () => {
     const ce = engineWithG();
-    // `t` comes before `x` in sorted order.
-    expect(ce.parse('\\int_0^1 G t').evaluate().toString()).toBe(
+    // G comes before t, and t comes before the x in the supplied formula.
+    expect(ce.parse('\\int_0^1 G t').evaluate().toString()).toBe('1/2 * t');
+    expect(ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)t').evaluate().toString()).toBe(
       '1/2 * sin(x)'
     );
   });
@@ -120,9 +128,10 @@ describe('A formula that reads a symbol that holds a formula', () => {
     const ce = engineWithG();
     const canonical = ce.parse('\\int_0^1 G + x');
     const raw = ce.parse('\\int_0^1 G + x', { form: 'raw' });
-    expect(canonical.freeVariables).toEqual([]);
-    expect(raw.freeVariables).toEqual([]);
-    expect(raw.subs({ x: 3 }).isSame(raw)).toBe(true);
+    expect(canonical.freeVariables).toEqual(['x']);
+    expect(raw.freeVariables).toEqual(['x']);
+    expect(raw.subs({ G: 3 }).isSame(raw)).toBe(true);
+    expect(raw.subs({ x: 3 }).isSame(raw)).toBe(false);
   });
 });
 
@@ -208,8 +217,7 @@ describe('The candidates of the implicit variable', () => {
   });
 
   test('a bare symbol with a limit that names a variable is the variable', () => {
-    // The lone symbol is read as its formula only when no limit names a
-    // variable. Here `G` is the variable of the first limit.
+    // G is the variable of the first limit.
     const ce = engineWithG();
     const integral = ce.expr([
       'Integrate',
@@ -226,8 +234,7 @@ describe('The candidates of the implicit variable', () => {
 // candidate of an enclosing implicit form (CE-1828).
 describe('A symbol that holds a formula, read inside a calculus operator', () => {
   test('an integral of an integral with no variable written', () => {
-    // The inner integral binds the `x` of `G`; the outer integral binds `y`.
-    // With `x`, the value was `y − y·cos(1)`.
+    // The inner integral binds G and the outer integral binds y.
     const ce = engineWithG();
     const integral = ce.parse('\\int_0^1\\int_0^1 G y');
     expect(integral.json).toEqual([
@@ -238,7 +245,7 @@ describe('A symbol that holds a formula, read inside a calculus operator', () =>
           'Block',
           [
             'Integrate',
-            ['Function', ['Block', ['Multiply', 'G', 'y']], 'x'],
+            ['Function', ['Block', ['Multiply', 'G', 'y']], 'G'],
             ['Limits', 'Nothing', 0, 1],
           ],
         ],
@@ -246,9 +253,9 @@ describe('A symbol that holds a formula, read inside a calculus operator', () =>
       ],
       ['Limits', 'Nothing', 0, 1],
     ]);
-    expect(integral.evaluate().toString()).toBe('1/2 - 1/2 * cos(1)');
+    expect(integral.evaluate().toString()).toBe('1/4');
     expect(ce.parse('\\int_0^1\\int_0^1 G y \\,dx').evaluate().toString()).toBe(
-      '1/2 - 1/2 * cos(1)'
+      '1/2 * y'
     );
   });
 
@@ -399,7 +406,7 @@ describe('A symbol that holds a formula, read inside a calculus operator', () =>
           'Block',
           ['Limit', ['Function', ['Block', ['Multiply', 'G', 'y']], 'x'], 0],
         ],
-        'y',
+        'G',
       ],
       ['Limits', 'Nothing', 0, 1],
     ]);

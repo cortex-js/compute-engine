@@ -1093,11 +1093,12 @@ describe('ragged lists', () => {
       'Error("incompatible-dimensions", "2 vs 3")',
       NaN,
     ],
+    // A list of empty rows is a matrix with no column (CE-3535).
     [
       'an empty level',
       [[[], []], M],
-      '[Error("incompatible-dimensions", "0 vs 2"),Error("incompatible-dimensions", "0 vs 2")]',
-      [NaN, NaN],
+      'Error("incompatible-dimensions", "0 vs 2")',
+      NaN,
     ],
   ];
 
@@ -1368,6 +1369,28 @@ describe('a lazy collection of vectors or matrices', () => {
     ).toBe('[[[7,10],[15,22]],[[10,14],[21,31]]]');
   });
 
+  // A list literal whose rows are lazy collections (`Reverse`, `Range`) is
+  // the matrix of its rows, also when a symbol holds it (CE-3342). It was
+  // the product of each entry.
+  it('a list of Reverse or Range rows is a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'A',
+      ce.box(['List', ['Reverse', ['List', 2, 1]], ['Reverse', ['List', 4, 3]]])
+    );
+    ce.assign('R', ce.box(['List', ['Range', 1, 2], ['Range', 3, 4]]));
+    for (const x of ['A', 'R']) {
+      const product = ce.box(['Multiply', x, x]);
+      expect(product.evaluate().toString()).toBe('[[7,10],[15,22]]');
+      expect(product.N().toString()).toBe('[[7,10],[15,22]]');
+      expect(
+        ce
+          .box(['Multiply', x, ['List', 1, 10]])
+          .evaluate()
+          .toString()
+      ).toBe('[21,43]');
+    }
+  });
 });
 
 // A list literal whose cells are numbers that may be absent has the
@@ -1396,9 +1419,9 @@ describe('a matrix with an absent cell', () => {
   // (`docs/ERROR-MODEL.md`, "`Missing` is a result only").
   it('can be assigned to a symbol declared as a matrix of numbers', () => {
     const ce = new ComputeEngine();
-    expect(() =>
-      ce.declare('W', 'matrix<(number | missing)^(2x2)>')
-    ).toThrow(/cannot be declared/);
+    expect(() => ce.declare('W', 'matrix<(number | missing)^(2x2)>')).toThrow(
+      /cannot be declared/
+    );
     ce.declare('M', 'matrix<number^(2x2)>');
     expect(() => ce.assign('M', ce.box(A))).not.toThrow();
     ce.declare('V', 'vector<number^2>');
@@ -1448,6 +1471,22 @@ describe('a matrix with an absent cell', () => {
     ).toBe('[[4,3],[NaN,NaN]]');
   });
 
+  // A list whose rows are lazy collections, one with an absent cell, is the
+  // matrix of its rows, in either order of the rows (CE-3342).
+  it('a list of Reverse rows with an absent cell is a matrix', () => {
+    const ce = new ComputeEngine();
+    const r1: MathJsonExpression = ['Reverse', ['List', 1, 'Missing']];
+    const r2: MathJsonExpression = ['Reverse', ['List', 4, 3]];
+    ce.assign('A', ce.box(['List', r1, r2]));
+    ce.assign('B', ce.box(['List', r2, r1]));
+    expect(ce.box(['Multiply', 'A', 'A']).evaluate().toString()).toBe(
+      '[[NaN,NaN],[NaN,19]]'
+    );
+    expect(ce.box(['Multiply', 'B', 'B']).evaluate().toString()).toBe(
+      '[[NaN,16],[NaN,NaN]]'
+    );
+  });
+
   it('a Range beside it is a vector', () => {
     const ce = new ComputeEngine();
     expect(
@@ -1484,5 +1523,121 @@ describe('a matrix with an absent cell', () => {
     expect(ce.box(['Product', 'P']).evaluate().toString()).toBe(
       '[[NaN,NaN],[3,4]]'
     );
+  });
+});
+
+/**
+ * A list of empty rows is a matrix with no column. Its product with vectors
+ * and matrices is the matrix product, and two extents that do not agree give
+ * the `incompatible-dimensions` error of `MatrixMultiply` (CE-3535). Before,
+ * the rows were paired with the elements of a vector.
+ */
+describe('a matrix with no column', () => {
+  it('times a vector of length 2 is an error (the witness of CE-3535)', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box([
+      'Multiply',
+      ['List', ['List'], ['List']],
+      ['List', 1, 2],
+    ]);
+    expect(expr.type.toString()).toBe('error');
+    expect(expr.evaluate().toString()).toBe(
+      'Error("incompatible-dimensions", "0 vs 2")'
+    );
+    expect(expr.N().toString()).toBe(
+      'Error("incompatible-dimensions", "0 vs 2")'
+    );
+  });
+
+  const Z: MathJsonExpression = ['List', ['List'], ['List']];
+  it.each([
+    [
+      '[[], []]·[1]',
+      [Z, ['List', 1]],
+      'Error("incompatible-dimensions", "0 vs 1")',
+    ],
+    ['[[], []]·[[], []]', [Z, Z], 'Error("incompatible-dimensions", "0 vs 2")'],
+    [
+      '[[], []]·M',
+      [Z, toMathJson(M)],
+      'Error("incompatible-dimensions", "0 vs 2")',
+    ],
+    ['[1, 2]·[[], []]', [['List', 1, 2], Z], '[]'],
+    [
+      '[1, 2, 3]·[[], []]',
+      [['List', 1, 2, 3], Z],
+      'Error("incompatible-dimensions", "3 vs 2")',
+    ],
+    [
+      '[[1, 2], [3, 4], [5, 6]]·[[], []]',
+      [
+        toMathJson([
+          [1, 2],
+          [3, 4],
+          [5, 6],
+        ]),
+        Z,
+      ],
+      '[[],[],[]]',
+    ],
+    ['x·[1, 2]·[[], []]', ['x', ['List', 1, 2], Z], '[]'],
+    ['M·M·[[], []]', [toMathJson(M), toMathJson(M), Z], '[[],[]]'],
+    [
+      '[1, 2]·[[], []]·[3, 4]',
+      [['List', 1, 2], Z, ['List', 3, 4]],
+      'Error("incompatible-dimensions", "0 vs 2")',
+    ],
+    [
+      'M·[1, 2, 3]·[[], []]',
+      [toMathJson(M), ['List', 1, 2, 3], Z],
+      'Error("incompatible-dimensions", "2 vs 3")',
+    ],
+  ] as [string, MathJsonExpression[], string][])('%s', (_, factors, value) => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Multiply', ...factors]);
+    expect(expr.evaluate().toString()).toBe(value);
+    expect(expr.N().toString()).toBe(value);
+    // The static type holds the value.
+    const v = expr.evaluate();
+    if (value.startsWith('Error')) expect(expr.type.toString()).toBe('error');
+    else expect(v.type.matches(expr.type)).toBe(true);
+  });
+
+  // A `Range` beside a matrix with no column is a vector, as beside any
+  // matrix.
+  it.each([
+    [[Z, ['Range', 1, 2]], 'Error("incompatible-dimensions", "0 vs 2")'],
+    [[['Range', 1, 2], Z], '[]'],
+  ] as [MathJsonExpression[], string][])('a Range: %j', (factors, value) => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Multiply', ...factors]);
+    expect(expr.evaluate().toString()).toBe(value);
+    expect(expr.N().toString()).toBe(value);
+  });
+
+  // A lazy collection whose elements have no known type is read as a list
+  // beside a matrix with no column, as beside any matrix.
+  it('a lazy collection of rows of unknown type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'list<unknown>');
+    ce.assign('L', ce.box(toMathJson(M)));
+    const rows: MathJsonExpression = ['Map', 'Reverse', 'L'];
+    expect(ce.box(['Multiply', Z, rows]).evaluate().toString()).toBe(
+      'Error("incompatible-dimensions", "0 vs 2")'
+    );
+    expect(ce.box(['Multiply', rows, Z]).evaluate().toString()).toBe('[[],[]]');
+  });
+
+  // A list of points does not pack as a tensor: it is broadcast, and each
+  // point is paired with an empty row, as before.
+  it.each([
+    [Z, ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]],
+    [['List', ['Tuple', 1, 2], ['Tuple', 3, 4]], Z],
+  ] as MathJsonExpression[][])('a list of points: %j', (a, b) => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Multiply', a, b]);
+    const v = expr.evaluate();
+    expect(v.toString()).toBe('[[],[]]');
+    expect(v.type.matches(expr.type)).toBe(true);
   });
 });

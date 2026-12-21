@@ -117,14 +117,14 @@ describe('CE-213: a power whose exponent reads an assigned symbol', () => {
     expect(r.run({ y: 4 })).toBeCloseTo(2, 14);
   });
 
-  test('an integer value keeps the exponent: 0^0 stays NaN', () => {
+  test('an integer value keeps the exponent: 0^0 is 1', () => {
     // The literal lowering of `x^0` is `1`; the interpreter computes
-    // `x^{k − 1}` at `x = 0`, `k = 1` as `0^0`, which has no value.
+    // `x^{k − 1}` at `x = 0`, `k = 1` as `0^0`, which is 1 (CE-3146).
     const ce = new ComputeEngine();
     ce.assign('k', 1);
     const r = js(ce, 'x^{k-1}');
-    expect(Number.isNaN(r.run({ x: 0 }) as number)).toBe(true);
-    expect(ce.parse('0^{k-1}').N().isNaN).toBe(true);
+    expect(r.run({ x: 0 })).toBe(1);
+    expect(ce.parse('0^{k-1}').N().re).toBe(1);
   });
 
   test('the chi-square tail with k = 1 is complex below 0 on the interpreted route', () => {

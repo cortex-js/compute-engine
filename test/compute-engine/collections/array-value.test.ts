@@ -151,6 +151,26 @@ describe('THE VALUES OF THE CONSTRUCTION', () => {
     expect(f._read(2).re).toBe(1);
   });
 
+  test('an element given again is evaluated again when it is not pure', () => {
+    const r = ce.box(['Random']);
+    const a = ce._array('real', { elements: [r, r, r] });
+    if (!isMutableArray(a)) throw new Error(`no array: ${a.toString()}`);
+    expect(new Set(a.cells as Float64Array).size).toBe(3);
+    ce.declare('r', { type: 'real', value: ce.box(['Random']) });
+    const s = ce.symbol('r');
+    const b = ce._array('real', { elements: [s, s, s] });
+    if (!isMutableArray(b)) throw new Error(`no array: ${b.toString()}`);
+    expect(new Set(b.cells as Float64Array).size).toBe(3);
+    const big = ce.number(200);
+    expect(
+      errorCode(ce._array('integer<0..100>', { elements: [big, big] }))
+    ).toBe('incompatible-type');
+    const x = ce.number(3);
+    expect(Array.from(array('integer<0..100>', [x, x, 4, x]).cells)).toEqual([
+      3, 3, 4, 3,
+    ]);
+  });
+
   test('a machine cell takes a symbol whose value is in range', () => {
     ce.assign('x', 7);
     const a = ce._array('integer<0..255>', { elements: [ce.symbol('x')] });
@@ -186,18 +206,18 @@ describe('ALIASES AND DECLARED TYPES', () => {
     expect(Array.isArray(a.cells)).toBe(true);
     expect(a._read(1).json).toEqual(['Byte', 1]);
     expect(errorCode(a._store(1, ce.number(1)))).toBe('incompatible-type');
-    expect(
-      errorCode(ce._array('Byte', { elements: [ce.number(1)] }))
-    ).toBe('incompatible-type');
+    expect(errorCode(ce._array('Byte', { elements: [ce.number(1)] }))).toBe(
+      'incompatible-type'
+    );
   });
 });
 
 describe('TUPLE CELLS', () => {
   test('four bytes for each cell, at 4(i - 1)', () => {
-    const a = array('tuple<integer<0..255>, integer<0..255>, integer<0..255>, integer<0..255>>', [
-      tuple(1, 2, 3, 4),
-      tuple(5, 6, 7, 8),
-    ]);
+    const a = array(
+      'tuple<integer<0..255>, integer<0..255>, integer<0..255>, integer<0..255>>',
+      [tuple(1, 2, 3, 4), tuple(5, 6, 7, 8)]
+    );
     expect(a.cells).toBeInstanceOf(Uint8Array);
     expect(a.cells.length).toBe(4 * a.count);
     expect(Array.from(a.cells as Uint8Array)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -263,12 +283,7 @@ describe('THE INDEX', () => {
     const v = a.version;
     expect(a._store(i, ce.number(1))?.json).toEqual([
       'Error',
-      [
-        'ErrorCode',
-        "'out-of-range'",
-        "'an index in 1..3 or -3..-1'",
-        `'${i}'`,
-      ],
+      ['ErrorCode', "'out-of-range'", "'an index in 1..3 or -3..-1'", `'${i}'`],
     ]);
     expect(a.version).toBe(v);
   });
@@ -540,7 +555,10 @@ describe('THE EMPTY ARRAY', () => {
     expect(errorCode(a._store(1, ce.number(1)))).toBe('out-of-range');
     expect(a.json).toEqual(['Object', ['List'], "'array<integer<0..255>>'"]);
     expect(a.toString()).toBe('arrayFrom([], "integer<0..255>")');
-    const t = ce._array('Pixel', { fill: ce.box(['Pixel', 1, 2, 3, 4]).evaluate(), count: 0 });
+    const t = ce._array('Pixel', {
+      fill: ce.box(['Pixel', 1, 2, 3, 4]).evaluate(),
+      count: 0,
+    });
     if (!isMutableArray(t)) throw new Error('no array');
     expect(t.cells.length).toBe(0);
   });

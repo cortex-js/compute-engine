@@ -1175,7 +1175,7 @@ function assumeElement(proposition: Expression): AssumeResult {
  * | Set shape | Action |
  * |---|---|
  * | primitive number set (ℂ, ℝ, ℤ…) | type refinement (historical behavior) |
- * | `Range(a, b)` | `integer` refinement + bound facts `a ≤ x ≤ b` |
+ * | `Range(a, b)` | `integer` refinement + bound facts between `a` and `b`; none for a range with no step whose direction is not known (`Range(1, n)`) |
  * | `Interval(a, b)` (with `Open` markers) | `real` refinement + bound facts |
  * | `SetMinus(S, Set(e1…en))` | recurse on `S` + `NotEqual(x, ei)` facts |
  * | `SetMinus(S, T)`, non-finite `T` | recurse on `S` + `NotElement(x, T)` fact |
@@ -1209,10 +1209,16 @@ function assumeElementOfSet(
     }
   }
 
-  // 2. Range(lo, hi[, step]): integer-valued (`ZZGreaterEqual(1)`
-  //    translates to Range(1, +∞))
+  // 2. Range(lo, hi[, step]): integer-valued when its start and its step are
+  //    integers (`ZZGreaterEqual(1)` translates to Range(1, +∞)), real
+  //    otherwise (`Range(0.5, 2.5)` holds `0.5`, `1.5`, `2.5`)
   if (isFunction(setExpr, 'Range') && setExpr.ops.length >= 2) {
-    const result = recordMembership(ce, symbol, setExpr, 'integer');
+    const result = recordMembership(
+      ce,
+      symbol,
+      setExpr,
+      membershipType(setExpr) ?? 'real'
+    );
     if (result !== 'ok') return result;
 
     let [lo, hi] = setExpr.ops;
@@ -1220,6 +1226,14 @@ function assumeElementOfSet(
     if (step !== undefined && step.isSame(-1)) [lo, hi] = [hi, lo];
     // For non-unit steps only the type refinement is kept
     if (step !== undefined && !step.isSame(1) && !step.isSame(-1)) return 'ok';
+    // A range with no step counts down when `hi < lo` (`Range(0, -3)`), as
+    // in the query side (`membershipKleene` in `library/sets.ts`): the
+    // bounds are swapped, and no bound is kept when the direction is not
+    // known. When `hi = lo`, both directions give the same range.
+    if (step === undefined) {
+      if (hi.isLessEqual(lo) === true) [lo, hi] = [hi, lo];
+      else if (lo.isLessEqual(hi) !== true) return 'ok';
+    }
 
     if (assumeBound(ce, symbol, 'GreaterEqual', lo) === 'contradiction')
       return 'contradiction';

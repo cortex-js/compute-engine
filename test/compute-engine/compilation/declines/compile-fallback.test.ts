@@ -65,15 +65,15 @@ describe('Compilation fallback — lambda calling convention', () => {
   });
 
   test('realistic fallback: lambda body uses an uncompilable built-in', () => {
-    // `PartitionsP` has no JavaScript compiler handler (compilation throws)
+    // `Multinomial` has no JavaScript lowering (the compilation declines)
     // but the interpreter evaluates it — so this genuinely exercises the
-    // fallback without relying on an unregistered target. PartitionsP(9) = 30.
+    // fallback without relying on an unregistered target. Multinomial(9, 1) = 10.
     const r = compile(
-      ce.expr(['Function', ['Add', ['PartitionsP', 'x'], 'y'], 'x', 'y'])
+      ce.expr(['Function', ['Add', ['Multinomial', 'x', 1], 'y'], 'x', 'y'])
     );
     expect(r.success).toBe(false);
     expect(r.calling).toBe('lambda');
-    expect(r.run!(9, 100)).toBe(130);
+    expect(r.run!(9, 100)).toBe(110);
   });
 
   test('non-lambda expression keeps the expression calling convention', () => {

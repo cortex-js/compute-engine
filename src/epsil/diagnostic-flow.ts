@@ -1,12 +1,18 @@
 /** Value facts for diagnostics only. Canonicalization owns bindings and types. */
 import type { ComputeEngine, Expression } from '../compute-engine.js';
+import { activeQuotationOperands } from '../compute-engine/boxed-expression/quotation-operands.js';
 import type {
   BoxedOperatorDefinition,
   BoxedValueDefinition,
 } from '../compute-engine/types-definitions.js';
 import type { Type } from '../common/type/types.js';
 import { referenceKey } from '../common/type/reference.js';
-import { provablyDisjoint } from '../common/type/subtype.js';
+import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
+import {
+  isNominalType,
+  resolveTypeAlias,
+  unionMembers,
+} from '../common/type/utils.js';
 import {
   isDictionary,
   isFunction,
@@ -18,6 +24,7 @@ import {
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import {
+  operatorThreadableGate,
   threadableGate,
   validatedLiteralApplicationOperands,
 } from '../compute-engine/boxed-expression/box.js';
@@ -35,24 +42,31 @@ import { typeErrorExpectedType } from '../compute-engine/engine-validation-entry
 
 type FlowError = { error: Expression; frame: ErrorFrameRef };
 
-/** A store or an argument must have the declared nominal identity even
- * when the two types have overlapping representations. Only compare the
- * outer references here. Aliases (including sums) and collections such as
- * two list types that share the empty list still need the overlap test. */
+/** A store, an argument or a result must have the declared nominal identity
+ * even when the two types have overlapping representations: a value of a
+ * nominal type is not a value of another nominal type, and is not a value of
+ * a type that is not nominal unless that type admits every value (`value`)
+ * or the nominal type is a subtype of it (`taggedValueConforms()` in
+ * `library/core.ts`, the check of the run). With `type meters = real`,
+ * `meters` is disjoint from `real` here. Only the members of the two types
+ * are compared, not the elements of a collection: aliases (including sums)
+ * and collections such as two list types that share the empty list still
+ * need the overlap test. */
 export function disjointForAssignment(actual: Type, expected: Type): boolean {
-  if (
-    typeof actual === 'object' &&
-    actual.kind === 'reference' &&
-    !actual.alias &&
-    actual.def !== undefined &&
-    typeof expected === 'object' &&
-    expected.kind === 'reference' &&
-    !expected.alias &&
-    expected.def !== undefined &&
-    referenceKey(actual) !== referenceKey(expected)
-  )
-    return true;
-  return provablyDisjoint(actual, expected);
+  const actualMembers = unionMembers(actual).map((a) => resolveTypeAlias(a));
+  if (!actualMembers.some(isNominalType))
+    return provablyDisjoint(actual, expected);
+  const expectedMembers = unionMembers(expected).map((e) =>
+    resolveTypeAlias(e)
+  );
+  return actualMembers.every((a) =>
+    expectedMembers.every((e) => {
+      if (!isNominalType(a)) return provablyDisjoint(a, e);
+      if (isNominalType(e))
+        return referenceKey(a) !== referenceKey(e) || provablyDisjoint(a, e);
+      return !isSubtype(a, e) && !isSubtype('value', e);
+    })
+  );
 }
 
 /** Whether `type` has no value of the type that the `incompatible-type`
@@ -77,6 +91,11 @@ function disjointFromExpected(
 
 export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
   const facts = new Map<BoxedValueDefinition, Expression>();
+  const literalTargets = new WeakSet<Expression>();
+  const literalData = (x: Expression): boolean =>
+    isNumber(x) ||
+    isString(x) ||
+    (isFunction(x, 'List') && x.ops.every(literalData));
   const written = new Set<BoxedValueDefinition>();
   const uncertainCallees = new Set<BoxedOperatorDefinition>();
   const suppressed = new WeakSet<Expression>();
@@ -130,12 +149,13 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
     return isDictionary(last) ? last.get('value') : statement.ops[2];
   };
   const visit = (node: Expression, output: FlowError[]): void => {
-    if (
-      !isFunction(node) ||
-      node.operator === 'Error' ||
-      node.operator === 'Hold'
-    )
+    if (!isFunction(node) || node.operator === 'Error') return;
+    // Quoted syntax cannot change a binding, but an active escape can.
+    if (activeQuotationOperands(node) !== undefined) {
+      if (node.effects === 'any' || node.effects?.includes('scope'))
+        loseMutable();
       return;
+    }
     if (node.operator === 'Function') {
       // A mutable value can change before this body is called. Its present
       // value is not the function body's permanent callable contract.
@@ -215,7 +235,10 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
         args,
         definition.signature.type,
         definition.lazy,
-        definition._mapsEveryOperand,
+        // The positions that boxing maps, so that a list at a parameter
+        // declared `broadcastable<T>` is mapped here too
+        // (`quantile(a, [0.5, 0.9])`).
+        operatorThreadableGate(definition),
         undefined,
         {
           noInference: true,
@@ -303,6 +326,17 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
       const output: FlowError[] = [];
       currentEvidence = new Map();
       const value = writtenValue(statement);
+      // A rule stage on a name requests its value. Only a fact still
+      // valid at this statement can prove that the pattern cannot occur.
+      if (
+        isFunction(statement, 'ReplaceAll') &&
+        isFunction(statement.op1, 'Evaluate') &&
+        isSymbol(statement.op1.op1)
+      ) {
+        const binding = resolvedValueDefinition(statement.op1.op1);
+        const known = binding && facts.get(binding);
+        if (known && literalData(known)) literalTargets.add(statement);
+      }
       if (value !== undefined) visit(value, output);
       else visit(statement, output);
       if (statement.isValid && value !== undefined) {
@@ -344,6 +378,7 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
       }
     }
   return {
+    hasLiteralTarget: (statement: Expression) => literalTargets.has(statement),
     get: (statement: Expression) => errors.get(statement),
     suppresses: (error: Expression) => suppressed.has(error),
     calleeType: (error: Expression | undefined) =>

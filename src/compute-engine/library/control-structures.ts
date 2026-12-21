@@ -1,14 +1,25 @@
+import { rederiveReadersOfRedeclared } from './redeclaration.js';
+import { beforeScopeWrite } from '../boxed-expression/definition-restore-point.js';
+import { noteScopeDeclaration } from '../scope-declaration-count.js';
+import { isMultiPosition, selectionWrite } from './selection-write.js';
 import {
   declarationScope,
   withProgramTypeNames,
 } from '../engine-type-resolver.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
-import { lookupRecord, recordOfScope } from '../scoped-registry.js';
+import {
+  isStandInScope,
+  lookupRecord,
+  recordOfScope,
+} from '../scoped-registry.js';
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
   boxParameterDefault,
+  checkParameterDefaultsUnboxed,
   literalConstantDeclarationDefault,
+  topLevelSignatureWithDefaults,
+  typeHasParameterDefault,
   uncanonicalParameterDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
@@ -22,6 +33,7 @@ import {
   isLazyCallbackView,
 } from '../boxed-expression/lazy-view-context.js';
 import {
+  isBinderVariable,
   markCallableHome,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
@@ -38,6 +50,7 @@ import {
   resolveEscapingLambda,
   resultOverRunLocals,
 } from '../function-utils.js';
+import { hasDeferredEffect } from '../boxed-expression/effects-inference.js';
 import type { CallbackSupply } from '../boxed-expression/callback-arity.js';
 import {
   canonicalCallbackOperand,
@@ -83,7 +96,13 @@ import {
   withNarrowing,
 } from '../boxed-expression/type-test-narrowing.js';
 import {
+  binderBoundAt,
+  clauseOperandShadow,
   declaredBinders,
+  type DeclaredBinders,
+  flatBoundIndexAt,
+  OWN_INDEX_OUTSIDE_BINDERS,
+  ownIndexClauseAt,
   rangeElementIndexType,
 } from '../boxed-expression/binding-sites.js';
 import {
@@ -203,11 +222,15 @@ import {
   type OperandSteps,
 } from './operand-steps.js';
 import { beginParallelLoop, parallelPassFrame } from '../numerics/random.js';
-import { unknownCallMayBeRecursive } from '../boxed-expression/declared-parameter-result.js';
+import {
+  mentionsUnknown,
+  unknownCallMayBeRecursive,
+} from '../boxed-expression/declared-parameter-result.js';
 import {
   resolvesToSystemBinding,
   deriveApplicationOf,
   describeBoundSymbol,
+  describeType,
 } from '../boxed-expression/operand-descriptor.js';
 import {
   isAbsentSymbol,
@@ -245,7 +268,9 @@ import {
   evaluateMatch,
   getMatchPlan,
 } from '../boxed-expression/match-dispatch.js';
+import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { hasListingEffect } from '../boxed-expression/listed-element.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
   evaluateChainForCondition,
@@ -259,6 +284,7 @@ import {
 } from './utils.js';
 import {
   markDeclaredLocal,
+  markOpenIterationVariable,
   markFunctionStatementLocal,
   markSingleFunctionLocal,
   noteProgramVariableStatements,
@@ -675,6 +701,237 @@ function isWildcardPattern(pattern: OperandDescriptor): boolean {
   );
 }
 
+/** The lazy library operators whose operands are all values of the enclosing
+ * scope (`isTypableCaseBody()`): they are lazy only to canonicalize their
+ * operands themselves. */
+const LAZY_VALUE_OPERATORS = new Set([
+  'Add',
+  'Multiply',
+  'And',
+  'Or',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+]);
+
+/** Whether `t` is the type of a list of numbers, or of nested lists whose
+ * innermost elements are numbers (`list<list<number>>`, `matrix<integer>`). A
+ * list of points is not one, nor is a list with elements of several kinds
+ * (`list<number | list<number>>`). */
+function isListOfNumbers(t: Type): boolean {
+  let element: Type | undefined = t;
+  // The bound stops a self-referential alias.
+  for (let depth = 0; depth < 8 && element !== undefined; depth++) {
+    element = collectionElementType(element);
+    if (element === undefined) return false;
+    if (isSubtype(element, 'number')) return true;
+    const r = resolveTypeAlias(element);
+    if (r === 'tuple') return false;
+    if (typeof r === 'object' && (r.kind === 'union' || r.kind === 'tuple'))
+      return false;
+  }
+  return false;
+}
+
+/** Whether the canonical form of `body`, the raw body of a case of a `Match`,
+ * can give the type of the case (`recordTypedCaseBodies()`): a tree of
+ * literals, names, lists, tuples and calls of library operators that evaluate
+ * their operands and bind no name (an operator that is neither lazy nor
+ * scoped, or one of `LAZY_VALUE_OPERATORS`), in which each name is a variable
+ * with a known type and not a capture of the case (`captures`).
+ *
+ * - A name whose type is `any` or mentions `unknown` is refused: the type of a
+ *   collection leaves such a cell out of its join.
+ * - A parameter or a free name whose type is inferred is refused. The type is
+ *   the one that a use needs (`n + 1` gives `n` the type `number`), not the
+ *   type of every value: a call can give `n` a list. Its type could also be
+ *   narrowed by one case for the whole function.
+ * - In a function literal, a variable of the program is refused: a later
+ *   program can declare it again with another type, and the function then
+ *   reads the new variable. A local of a block, or the index of a loop, is
+ *   refused there too, because its type can rest on such a variable or on such
+ *   a parameter (`let a = n + 1`), unless it comes from an annotation or a
+ *   literal (`HOISTED_WITH_TYPE`).
+ * - The name of a function is refused: a case that gives a function keeps the
+ *   type `unknown`.
+ * - A product, a sum or a difference of two collections is refused unless each
+ *   is a list of numbers at every level (`isListOfNumbers()`): the static type
+ *   of a product of a list of points and a range, for example, does not hold
+ *   its value.
+ *
+ * `seen` holds the nodes already accepted: a node shared by several parents is
+ * read once. */
+function isTypableCaseBody(
+  ce: ComputeEngine,
+  body: Expression,
+  captures: ReadonlySet<string>,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isSymbol(body)) {
+    const name = body.symbol;
+    if (captures.has(name)) return false;
+    // A parameter or a local being canonicalized is declared at its first
+    // bound reference (`bindHeldName()`).
+    if (!ce._isShadowedParameter(name)) {
+      const known = ce.lookupDefinition(name);
+      if (known === undefined || !('value' in known)) return false;
+    }
+    const bound = body.canonical;
+    if (!isSymbol(bound)) return isNumber(bound);
+    const def = bound.valueDefinition;
+    if (def === undefined) return false;
+    if (mentionsUnknown(bound.type.type) || bound.type.type === 'any')
+      return false;
+    if (def._blockLocal === true || isBinderVariable(def))
+      return (
+        !ce._isInFunctionLiteral() ||
+        (def._programVariable !== true && HOISTED_WITH_TYPE.has(def))
+      );
+    return !hasInferredType(bound);
+  }
+  if (!isFunction(body)) return true;
+  const head = body.operator;
+  if (seen.has(body)) return true;
+  if (
+    captures.has(head) ||
+    ce._isShadowedParameter(head) ||
+    !resolvesToSystemBinding(ce, head)
+  )
+    return false;
+  if (head !== 'List' && head !== 'Tuple') {
+    const def = ce.lookupDefinition(head);
+    if (def === undefined || !('operator' in def)) return false;
+    if (def.operator.scoped) return false;
+    if (def.operator.lazy && !LAZY_VALUE_OPERATORS.has(head)) return false;
+  }
+  if (!body.ops.every((x) => isTypableCaseBody(ce, x, captures, seen)))
+    return false;
+  if (head === 'Multiply' || head === 'Add' || head === 'Subtract') {
+    const lists = body.ops
+      .map((x) => x.canonical.type.type)
+      .filter((t) => !isSubtype(t, 'number'));
+    if (lists.length > 1 && !lists.every(isListOfNumbers)) return false;
+  }
+  seen.add(body);
+  return true;
+}
+
+/** The locals of a `Block` whose type was known before any statement of the
+ * block was canonicalized: from an annotation or a literal initializer. */
+const HOISTED_WITH_TYPE = new WeakSet<object>();
+
+/** Record the canonical form of the body of each case of the canonical `Match`
+ * operands `ops`, for the type of the case (`recordCaseBody()`), when the body
+ * can give it (`isTypableCaseBody()`) and is valid. The body is canonicalized
+ * in the current scope, with the narrowing of the case, as an arm of an `If`
+ * is. Each `MatchCase` is replaced in `ops` by a copy of this `Match` alone: a
+ * canonical case can be shared with another `Match`, and have another type, or
+ * none, in its scope. The array stays the same one, which is the key of the
+ * plan and of the narrowings. */
+function recordTypedCaseBodies(ce: ComputeEngine, ops: Expression[]): void {
+  for (const cc of getMatchPlan(ce, ops).segments.flatMap((s) => s.cases)) {
+    const i = cc.operandIndex;
+    const c = ops[i];
+    if (!isFunction(c)) continue;
+    const offsets = c.sourceOffsets;
+    ops[i] = ce._fn('MatchCase', c.ops, {
+      canonical: true,
+      ...(offsets ? { metadata: { sourceOffsets: offsets } } : {}),
+    });
+    withNarrowing(matchCaseNarrowing(ce, ops, i), () => {
+      if (!isTypableCaseBody(ce, cc.body, new Set(cc.captureNames))) return;
+      const body = cc.body.canonical;
+      if (body.isValid) recordCaseBody(ops[i], body);
+    });
+  }
+}
+
+/** The type of a case body of a `Match`. A body whose canonical form is
+ * recorded (`recordTypedCaseBodies()`) has the type of that form, or `unknown`
+ * when that type does not say what the value is (`any`, an error, an absent
+ * value): `widen()` would leave it out of the join of the cases. Every other
+ * body is raw: a number or a string has its type, and a raw symbol or
+ * application has the type `unknown`. A list or a tuple whose elements have a
+ * type by this rule, at any depth, has the type of the list or the tuple of
+ * those elements: `[3, 4]` is `vector<integer^2>`, `[[1, 2], [3, 4]]` is
+ * `matrix<integer^(2x2)>`, `[(1, "a")]` is
+ * `list<tuple<integer, string>^1>`. */
+function matchCaseBodyType(
+  body: OperandDescriptor,
+  context: TypeHandlerContext,
+  // The type of each list or tuple already walked: a node shared by several
+  // parents (`List(t, t)`) has one descriptor, and is typed once.
+  memo: Map<OperandDescriptor, Type> = new Map()
+): Type {
+  if (body.type !== 'unknown')
+    return ['any', 'error', 'nothing', 'missing'].includes(body.type as string)
+      ? 'unknown'
+      : body.type;
+  const known = memo.get(body);
+  if (known !== undefined) return known;
+  const s = body.structureOf?.();
+  const isTuple = s?.kind === 'tuple' && s.library === true;
+  if (s?.kind !== 'list-literal' && !isTuple) return 'unknown';
+  const result = matchCaseCollectionType(s.elements, isTuple, context, memo);
+  memo.set(body, result);
+  return result;
+}
+
+/** Whether the pattern of a `MatchCase` may bind the name `List` or `Tuple`
+ * (`_List`, `Wildcard(Tuple)`, or a name in another binding form): the case
+ * body then reads that capture where it calls `List` or `Tuple`, so its
+ * value is not the list or the tuple that `matchCaseBodyType()` reads. In
+ * Epsil, `match g { List => [1] }` gives `g(1)`. The test reads every
+ * symbol and string of the pattern, at any depth. */
+function mayBindCollectionHead(pattern: OperandDescriptor): boolean {
+  const s = pattern.structureOf?.();
+  if (s === undefined) return false;
+  const isHead = (name: string) => {
+    const n = name.replace(/^_+/, '');
+    return n === 'List' || n === 'Tuple';
+  };
+  switch (s.kind) {
+    case 'symbol':
+      return isHead(s.name);
+    case 'string':
+      return isHead(s.text);
+    case 'application':
+      return s.children.some(mayBindCollectionHead);
+    case 'list-literal':
+    case 'tuple':
+      return s.elements.some(mayBindCollectionHead);
+    default:
+      return false;
+  }
+}
+
+/** The type of a raw list or tuple of literals (`matchCaseBodyType()`), from
+ * its elements, or `unknown`. */
+function matchCaseCollectionType(
+  items: ReadonlyArray<OperandDescriptor>,
+  isTuple: boolean,
+  context: TypeHandlerContext,
+  memo: Map<OperandDescriptor, Type>
+): Type {
+  const elements: OperandDescriptor[] = [];
+  for (const e of items) {
+    const t = matchCaseBodyType(e, context, memo);
+    if (t === 'unknown') return 'unknown';
+    // A number literal keeps its descriptor, which carries its value. A
+    // nested list keeps its structure, from which `List` reads the shape of
+    // a matrix.
+    elements.push(
+      e.type === 'unknown'
+        ? { ...describeType(t), structureOf: e.structureOf }
+        : e
+    );
+  }
+  return context.derive(isTuple ? 'Tuple' : 'List', elements) ?? 'unknown';
+}
+
 /** The heads whose `unknown` type `untypedArm` does not read as the type
  * of a value given in place. */
 const NOT_A_VALUE_IN_PLACE = new Set([
@@ -710,7 +967,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
 
     If: {
       description:
-        '`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated.\n' +
+        '`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated. An undecided scalar condition leaves a pure selection symbolic. If a deferred expression has a known impure effect, evaluation gives an `incompatible-type` error at the condition. A branch can update its own local variables.\n' +
         'When `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list. A branch with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a list condition is then an `incompatible-type` error.',
       lazy: true,
       // The condition is a value, the branches are statements.
@@ -1352,7 +1609,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
 
     Which: {
       description:
-        '`Which(c1, e1, c2, e2, …)` evaluates to the value of the first `e` whose condition `c` is `True`, and to `Missing` when no condition is `True`. A last clause with the condition `True` is the default. Only the selected expression is evaluated.\n' +
+        '`Which(c1, e1, c2, e2, …)` evaluates to the value of the first `e` whose condition `c` is `True`, and to `Missing` when no condition is `True`. A last clause with the condition `True` is the default. Only the selected expression is evaluated. An undecided scalar condition leaves a pure selection symbolic. If a deferred expression has a known impure effect, evaluation gives an `incompatible-type` error at the condition. A branch can update its own local variables.\n' +
         'Element-wise selection: when a condition is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position, as `numpy.select` does, and the value is a list. At each position, the first clause whose condition is `True` there gives the value: an expression that is a list gives its element at that position, any other expression gives its own value. With `L = [1, 3, 5]`, `Which(L < 2, 10, L < 4, L, True, 0)` is `[10, 3, 0]`. A selected expression whose type is a list and whose elements cannot be read yet (`foo(L)` with `foo` undeclared) keeps the `Which` symbolic.\n' +
         '  - A condition that is not a list applies to every position.\n' +
         '  - Every expression is a number, a point, or a flat list of numbers or of points with the length of the condition, and all have one kind. A nested list, a list of another length, a string and a list of strings are static errors, as is a condition that is a nested list or holds a `Missing` cell. A relation (a boolean) is accepted.\n' +
@@ -1583,10 +1840,11 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
       // of its last child), never an operand expression.
       type: (ops, context) => {
         // Result is the widened type of the case bodies (the last operand of
-        // each `MatchCase`), mirroring `If`/`Which`. The bodies are raw, so
-        // only a literal body (a number, a string) has a type; any other
-        // body is `unknown`, and it makes the `Match` `unknown`, because
-        // `widen()` would leave it out: `match s { == "a" => t / 2; _ => 0 }`
+        // each `MatchCase`), mirroring `If`/`Which`. The bodies are raw: a body
+        // has a type when it is a literal, or when its canonical form is
+        // recorded for its type (`matchCaseBodyType()`,
+        // `recordTypedCaseBodies()`). Any other body is `unknown`, and it makes
+        // the `Match` `unknown`, because `widen()` would leave it out: `match s { == "a" => t / 2; _ => 0 }`
         // is not an `integer` (its value at `t = 3` is `3/2`). A case whose
         // structure the descriptor does not show (a descriptor made from a
         // type alone) is `unknown` too.
@@ -1606,7 +1864,12 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
             bodyTypes.push('unknown');
             continue;
           }
-          bodyTypes.push(st.children[st.children.length - 1].type);
+          const body = st.children[st.children.length - 1];
+          bodyTypes.push(
+            mayBindCollectionHead(st.children[0])
+              ? body.type
+              : matchCaseBodyType(body, context)
+          );
           if (st.children.length === 2 && isWildcardPattern(st.children[0]))
             takesEveryValue = true;
         }
@@ -1674,6 +1937,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
             }
           }
         }
+        recordTypedCaseBodies(ce, ops2);
         return ce._fn('Match', ops2);
       },
       evaluate: (ops, options) => evaluateMatch(ops, options),
@@ -3835,7 +4099,10 @@ function elementwiseResultType(
 /** Evaluate an `If` expression. */
 function evaluateIf(
   ops: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> & { engine: ComputeEngine }
+  options: Partial<EvaluateOptions> & {
+    engine: ComputeEngine;
+    expression?: Expression;
+  }
 ): Expression | undefined {
   const [cond, ifTrue, ifFalse] = ops;
   const engine = options.engine;
@@ -3897,6 +4164,16 @@ function evaluateIf(
     true
   );
   if (actionError !== undefined) return actionError;
+  // Check before a restriction or list distribution can hide the branch.
+  if (
+    !isBroadcastableCollection(evaluated) &&
+    ops.slice(1).some(hasDeferredEffect)
+  ) {
+    const source = isFunction(options.expression)
+      ? options.expression.op1
+      : cond;
+    return engine.typeError('boolean', undefined, source);
+  }
   // A single-branch `If(c, e)` whose arm is a value is the restriction
   // `e\{c\}`, which the parser reads as this `If` (`evaluateRestriction()`):
   // a list of conditions masks element by element (truncated to the shorter
@@ -3933,7 +4210,7 @@ function evaluateIf(
         ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? x),
       ]);
   }
-  // Every other condition leaves the `If` UNEVALUATED. That covers an
+  // With pure arms, every other condition leaves the `If` UNEVALUATED. That covers an
   // undecided boolean — a relation with free variables (`x = 4` stays
   // symbolic under evaluate()), a symbol with no value — and equally a
   // condition that is not a boolean at all (the number 10, a misspelled
@@ -4268,7 +4545,10 @@ function selectedArmOptions(
 
 function evaluateWhich(
   args: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> & { engine: ComputeEngine }
+  options: Partial<EvaluateOptions> & {
+    engine: ComputeEngine;
+    expression?: Expression;
+  }
 ): Expression | undefined {
   let i = 0;
   while (i < args.length - 1) {
@@ -4344,7 +4624,20 @@ function evaluateWhich(
               .map((x, k) => (k % 2 === 0 ? (evaluatedArms[k / 2] ?? x) : x)),
           ]);
       }
-      // Every other condition leaves the WHOLE `Which` unevaluated: an
+      // Later guards are deferred too. A literal default ends the search.
+      for (let k = i; k < args.length - 1; k += 2) {
+        if (
+          (k > i && hasDeferredEffect(args[k])) ||
+          (sym(args[k]) !== 'False' && hasDeferredEffect(args[k + 1]))
+        ) {
+          const source = isFunction(options.expression)
+            ? options.expression.ops[i]
+            : args[i];
+          return options.engine.typeError('boolean', undefined, source);
+        }
+        if (sym(args[k]) === 'True') break;
+      }
+      // With pure arms, every other condition leaves the WHOLE `Which` unevaluated: an
       // undecided boolean (`x = 4` with a free `x`, which stays symbolic under
       // evaluate()), and equally a condition that is not a boolean at all (a
       // number, a misspelled symbol, a list of numbers). Picking a later
@@ -4819,6 +5112,40 @@ function assignsOuterName(expr: Expression, name: string): boolean {
   return expr.ops.some((x) => assignsOuterName(x, name));
 }
 
+/**
+ * The error that refuses the declaration of the local `name` with the type
+ * `t`, when `t` has a parameter default that a declaration refuses, or
+ * `undefined`. The checks are those that installing the type makes
+ * (`checkParameterDefaultsUnboxed()`), run in `scope`, the scope that
+ * receives the declaration. A default in a position where none is allowed
+ * (a nested signature, an overloaded signature) gives the reason as its
+ * message; a default that is not a constant, or does not fit its parameter
+ * type, gives the error `expected-a-literal-default`, as for a parameter of
+ * a function literal.
+ */
+function parameterDefaultRefusal(
+  ce: ComputeEngine,
+  name: string,
+  t: Type,
+  scope: Scope
+): Expression | undefined {
+  if (!typeHasParameterDefault(t)) return undefined;
+  const subject = `Symbol \`${name}\``;
+  const reason = (error: unknown): string =>
+    error instanceof Error ? error.message : String(error);
+  try {
+    topLevelSignatureWithDefaults(subject, t);
+  } catch (error) {
+    return ce.error(reason(error));
+  }
+  try {
+    ce._inScope(scope, () => checkParameterDefaultsUnboxed(ce, subject, t));
+  } catch (error) {
+    return ce.error(['expected-a-literal-default', reason(error)]);
+  }
+  return undefined;
+}
+
 export function staticDeclarations(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -5025,6 +5352,10 @@ export function programInterruption(error: unknown) {
     : undefined;
 }
 const PROGRAM_BATCHES = new WeakMap<Expression, number>();
+/** The source range that the error refusing a declaration names, keyed on
+ * the first operand of the error: the first declaration of the name for
+ * a `variable-redeclaration`, the type operand for a refused parameter
+ * default (`parameterDefaultRefusal()`). */
 const DECLARATION_REFUSAL_SITES = new WeakMap<
   Expression,
   readonly [number, number]
@@ -5446,6 +5777,13 @@ function canonicalSequence(
   const previousBindings = program
     ? new Map<string, BoxedDefinition>()
     : undefined;
+  // The binding that the initializer of a declaration of the program reads
+  // for its own name: the binding of an earlier program that the
+  // declaration replaces, in the scope of the program or, in the static
+  // check, in the scope that the check stands for (`standInDeclared()`).
+  const initializerOuters = program
+    ? new Map<string, BoxedDefinition>()
+    : undefined;
   const sourceIndex = program
     ? new Map(source.map((statement, i) => [statement, i]))
     : undefined;
@@ -5487,7 +5825,7 @@ function canonicalSequence(
           constantDeclarations,
           earlier,
           () =>
-            withProgramInitializerOuters(previousBindings!, () =>
+            withProgramInitializerOuters(initializerOuters!, () =>
               withProgramStatement(() =>
                 withPairedFunctionNames(functions, canonicalize)
               )
@@ -5845,6 +6183,63 @@ function canonicalSequence(
   // qualified name.
   // The value definitions of the variables that this program declares.
   const programVariables: object[] = [];
+  // The variables of an earlier program that this program declares again
+  // with a type known only once its `Declare` is canonicalized.
+  const rederiveAfterDeclare = new Set<string>();
+  // The variables of an earlier program that the static check of this
+  // program declares again (`standInDeclared()`).
+  const standInNames = new Set<string>();
+  // Derive again the user functions that read `names`, variables that this
+  // program declares again (`rederiveReadersOfRedeclared()`). The static
+  // check of the program declares them in a scope that stands for the scope
+  // of the run (`isStandInScope()`), and puts them in place of the earlier
+  // bindings of the parent (`standInDeclared()`): the functions there are
+  // derived again.
+  const rederiveRedeclared = (scope: Scope, names: string[]): void => {
+    if (!program) return;
+    const own: string[] = [];
+    const standIns: string[] = [];
+    for (const name of names) {
+      if (functions.has(name)) continue;
+      if (previousBindings!.has(name)) own.push(name);
+      else if (standInNames.has(name)) standIns.push(name);
+    }
+    if (own.length > 0) rederiveReadersOfRedeclared(ce, own, scope);
+    if (standIns.length > 0 && scope.parent)
+      rederiveReadersOfRedeclared(ce, standIns, scope.parent);
+  };
+  // The static check of a program declares `name` in a scope that stands
+  // for the scope of the run (`isStandInScope()`). When the parent binds
+  // `name`, the declaration `hoisted` takes the place of that binding for
+  // the rest of the check, as it does in the run: a function literal of an
+  // earlier program that reads `name` (`let g = (n) => x`) is typed with
+  // the new binding when a statement calls it. The initializer of the
+  // declaration still reads the earlier binding (`let x = x + 1`). The
+  // restore point of the check puts the earlier binding back
+  // (`beforeScopeWrite()`). An earlier constant stays: a literal that reads
+  // it keeps its value in the run.
+  const standInDeclared = (
+    scope: Scope,
+    name: string,
+    hoisted: BoxedDefinition
+  ): void => {
+    const parent = scope.parent;
+    if (!program || !parent || functions.has(name) || !isStandInScope(scope))
+      return;
+    const earlier = parent.bindings.get(name);
+    if (earlier === undefined || earlier === hoisted) return;
+    if (isValueDef(earlier) && earlier.value.isConstant) return;
+    initializerOuters!.set(name, earlier);
+    standInNames.add(name);
+    beforeScopeWrite(ce, parent, name);
+    parent.bindings.set(name, hoisted);
+    noteScopeDeclaration(parent);
+    ce._noteStateEvent({
+      kind: 'declare',
+      callable: false,
+      shadowsCallable: isOperatorDef(earlier),
+    });
+  };
   const hoistDeclared = (scope: Scope, name: string): void => {
     if (UNBINDABLE_NAMES.has(name)) return;
     const existing = scope.bindings.get(name);
@@ -5852,14 +6247,43 @@ function canonicalSequence(
       markCallableHome(existing, scope);
       return;
     }
-    if (program && existing !== undefined)
+    const knownType = declaredTypes.get(name);
+    // A declared type with a parameter default that the declaration refuses
+    // (`(x: number, k: number = zzz) -> number`, a default in a nested
+    // signature): the `Declare` that states it is refused with the reason,
+    // and the name is not hoisted, so that a binding of an earlier program
+    // stays as it was. Installing the type would throw, and the exception
+    // would stop the canonicalization of the whole block.
+    const refusal =
+      knownType === undefined
+        ? undefined
+        : parameterDefaultRefusal(ce, name, knownType, scope);
+    if (refusal !== undefined) {
+      // The `Declare` whose type `staticDeclarations()` kept: the last one
+      // of the name.
+      const statement = [...acceptedStatements].reverse().find((s) => {
+        const op = typedStatement(s);
+        return isFunction(op, 'Declare') && sym(op.op1) === name;
+      });
+      if (statement !== undefined) {
+        refused.set(statement, refusal);
+        const declaration = typedStatement(statement);
+        const typeOp = isFunction(declaration) ? declaration.ops[1] : undefined;
+        const span = isString(typeOp) ? typeOp.sourceOffsets : undefined;
+        if (span !== undefined && isFunction(refusal, 'Error'))
+          DECLARATION_REFUSAL_SITES.set(refusal.op1, span);
+      }
+      return;
+    }
+    if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
+      initializerOuters!.set(name, existing);
+    }
     // A view left by an earlier program is replaced as any binding of an
     // earlier program: its initializer reads it, and a failed declaration
     // puts it back (`declareSteps()`, `library/core.ts`).
     if (program && !importedLocals.has(name))
       removeImportView(ce, scope, name, true);
-    const knownType = declaredTypes.get(name);
     const persistentType =
       knownType !== undefined &&
       !explicitlyDeclared.has(name) &&
@@ -5878,6 +6302,7 @@ function canonicalSequence(
       },
       scope
     );
+    standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {
       hoisted.value._blockLocal = !program || !functions.has(name);
@@ -5903,6 +6328,8 @@ function canonicalSequence(
       hoisted.value._initializedByDeclaration =
         declares && isFunction(declared) && declareHasValue(declared.ops);
       markDeclaredLocal(hoisted.value);
+      if (knownType !== undefined && knownType !== 'unknown')
+        HOISTED_WITH_TYPE.add(hoisted.value);
       if (singleFunctionLocals.has(name) && !declaredConstants.has(name))
         markSingleFunctionLocal(hoisted.value);
       if (explicitlyDeclared.has(name)) {
@@ -5922,6 +6349,25 @@ function canonicalSequence(
   if (scope) {
     for (const name of hoistedNames)
       if (program || !scope.bindings.has(name)) hoistDeclared(scope, name);
+    // A variable of an earlier program declared again: a user function that
+    // reads it gets the result type of the new binding
+    // (`rederiveReadersOfRedeclared()`). A binding hoisted with no type (the
+    // initializer is not a closed literal) is typed when its `Declare` is
+    // canonicalized, and the functions are derived again then (below).
+    if (program) {
+      const typed: string[] = [];
+      for (const name of hoistedNames) {
+        const hoisted = scope.bindings.get(name);
+        if (
+          hoisted !== undefined &&
+          isValueDef(hoisted) &&
+          hoisted.value.type.isUnknown
+        )
+          rederiveAfterDeclare.add(name);
+        else typed.push(name);
+      }
+      rederiveRedeclared(scope, typed);
+    }
     // A function statement of a block (`localFunctionName()`) makes a
     // local, as a `Declare` does: a variable whose type is the signature
     // that the statement writes (`writtenSignatureOf()`) and whose value, in
@@ -6124,6 +6570,11 @@ function canonicalSequence(
             if (binding !== undefined) writes.set(name, binding);
           }
           PROGRAM_WRITES.set(statement, writes);
+          if (isFunction(statement, 'Declare') && scope !== undefined)
+            rederiveRedeclared(
+              scope,
+              names.filter((name) => rederiveAfterDeclare.delete(name))
+            );
           if (isFunction(statement, 'Declare')) {
             PROGRAM_WRITES.set(statement.op1, writes);
             noteProgramDeclarationPrevious(
@@ -6226,6 +6677,29 @@ function localFunctionName(
   return lookupRecord(ce._typeRegistry, name, ce)?.def === undefined
     ? name
     : undefined;
+}
+
+/**
+ * The names that the statements of the `Block` `block` declare: the
+ * targets of its `Declare` statements and the names of its function
+ * statements (`localFunctionName()`).
+ */
+function blockDeclaredNames(ce: ComputeEngine, block: Expression): string[] {
+  if (!isFunction(block)) return [];
+  const names: string[] = [];
+  for (const raw of block.ops) {
+    const op = typedStatement(raw);
+    const local = localFunctionName(ce, op);
+    if (local !== undefined) names.push(local);
+    if (!isFunction(op, 'Declare')) continue;
+    if (isFunction(op.ops[0], 'Tuple'))
+      names.push(...tuplePatternNames(op.ops[0]));
+    else {
+      const name = sym(op.ops[0]);
+      if (name !== undefined) names.push(name);
+    }
+  }
+  return names;
 }
 
 /**
@@ -6347,9 +6821,12 @@ function literalNamesSignature(
  *
  * A use in a function literal is not counted: it runs when the function is
  * called, which can be after the declaration. A use in a nested scope that
- * binds the same name (a nested block that declares it, a loop index) is a
- * use of that binding. The error carries the source range of the use, when
- * it has one, on its `ErrorCode` operand.
+ * binds the same name (a nested block that declares it, a loop index, a
+ * capture of a `Match` case in its guard and its body) is a use of that
+ * binding, except where the binding is not yet in scope: the domain of the
+ * clause of a loop index, and the initializer of the declaration of the
+ * nested block. The error carries the source range of the use, when it has
+ * one, on its `ErrorCode` operand.
  *
  * This replaces the error value at run time: every local has its value
  * from the statement that declares it, so a program that passes this check
@@ -6455,12 +6932,121 @@ export function useBeforeDeclarationCheck(
       const names = [...declaredAt.keys()].filter((n) => bindings.has(n));
       if (names.length > 0) inner = new Set([...shadowed, ...names]);
     }
-    for (const op of e.ops) {
-      const found = findUse(op, limit, inner);
+    // A `MatchCase` keeps its operands as written, so neither it nor a node
+    // of its guard or its body has a scope. Such a node binds the names that
+    // its definition gives (`declaredBinders()`): the captures of a
+    // `MatchCase` in its guard and its body, the index of a comprehension.
+    // A `Block` binds the names that its statements declare.
+    const scopeless =
+      bindings === undefined && (!e.isCanonical || e.operator === 'MatchCase');
+    const binders = scopeless ? declaredBinders(e) : undefined;
+    if (scopeless && e.operator === 'Block') {
+      const names = blockDeclaredNames(ce, e).filter(
+        (n) => declaredAt.has(n) && !inner.has(n)
+      );
+      if (names.length > 0) inner = new Set([...inner, ...names]);
+    }
+    // The clause ordering of a binder whose own clause reads the enclosing
+    // binding of its index (`ownIndexClauseAt()`): the collection of
+    // `k in 1..k` is outside the scope of `k`.
+    const clauses =
+      binders ??
+      (bindings !== undefined && OWN_INDEX_OUTSIDE_BINDERS.has(e.operator)
+        ? declaredBinders(e, 'post')
+        : undefined);
+    for (const [j, op] of e.ops.entries()) {
+      let scope = inner;
+      if (binders !== undefined) {
+        const names = [...binders.visibleFrom.keys()].filter(
+          (n) =>
+            declaredAt.has(n) && !inner.has(n) && binderBoundAt(binders, n, j)
+        );
+        if (names.length > 0) scope = new Set([...inner, ...names]);
+      }
+      const found =
+        e.operator === 'Block'
+          ? findUseInStatement(op, limit, shadowed, scope)
+          : findUseInClause(e, j, clauses, limit, shadowed, scope);
       if (found !== undefined) return found;
     }
     if (visits === undefined) walked.set(e, (visits = new Set()));
     visits.add(visitKey);
+    return undefined;
+  };
+
+  // `findUse()` for the statement `op` of a nested block, where `outer` is
+  // the set shadowed outside the block and `scope` the set shadowed in it.
+  // The target of a declaration is not a read, and its initializer reads
+  // the enclosing binding of each name that it declares
+  // (`withOuterNames()`, `core.ts`): in `do { let k = k + 1; k }`, the `k`
+  // of `k + 1` is the `k` outside the block.
+  const findUseInStatement = (
+    op: Expression,
+    limit: number,
+    outer: ReadonlySet<string>,
+    scope: ReadonlySet<string>
+  ): ReturnType<typeof findUse> => {
+    const declaration = typedStatement(op);
+    if (!isFunction(declaration, 'Declare')) return findUse(op, limit, scope);
+    const target = declaration.ops[0];
+    const names = isFunction(target, 'Tuple')
+      ? tuplePatternNames(target)
+      : [sym(target)];
+    const own = names.filter(
+      (n): n is string => n !== undefined && scope.has(n) && !outer.has(n)
+    );
+    const initializerScope =
+      own.length === 0
+        ? scope
+        : new Set([...scope].filter((n) => !own.includes(n)));
+    // The type of a `Typed` statement.
+    const parts = [
+      ...(op === declaration || !isFunction(op)
+        ? []
+        : op.ops.slice(1).map((part) => [part, scope] as const)),
+      ...declaration.ops
+        .slice(1)
+        .map((part) => [part, initializerScope] as const),
+    ];
+    for (const [part, partScope] of parts) {
+      const found = findUse(part, limit, partScope);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+
+  // `findUse()` for operand `j` of the binder `e`, where `clauses` is its
+  // clause ordering, `outer` the set shadowed outside `e` and `scope` the set
+  // shadowed in the operand. An operand of a clause that reads the enclosing
+  // binding of the index of the clause (`ownIndexClauseAt()`) is walked
+  // without that index.
+  const findUseInClause = (
+    e: Expression,
+    j: number,
+    clauses: DeclaredBinders | undefined,
+    limit: number,
+    outer: ReadonlySet<string>,
+    scope: ReadonlySet<string>
+  ): ReturnType<typeof findUse> => {
+    if (!isFunction(e)) return undefined;
+    const op = e.ops[j];
+    // A bound of a clause in the flat spelling (`Sum(k, k, 1, k)`) reads the
+    // enclosing binding of the index (`flatBoundIndexAt()`).
+    const flat =
+      clauses === undefined ? undefined : flatBoundIndexAt(e, j, clauses);
+    if (flat !== undefined && scope.has(flat) && !outer.has(flat))
+      return findUse(op, limit, new Set([...scope].filter((n) => n !== flat)));
+    const own =
+      clauses === undefined ? undefined : ownIndexClauseAt(e, j, clauses);
+    if (own === undefined || !isFunction(op)) return findUse(op, limit, scope);
+    for (const [k, part] of op.ops.entries()) {
+      const found = findUse(
+        part,
+        limit,
+        clauseOperandShadow(outer, scope, own, k) ?? scope
+      );
+      if (found !== undefined) return found;
+    }
     return undefined;
   };
 
@@ -7348,11 +7934,25 @@ function canonicalLoopLike(
     // type comes from the collection. A body use that contradicts it is
     // an error (`bindIndexAuthoritatively`,
     // `library/utils.ts`).
-    ce._withoutFacts(() =>
-      bindFromElement(currentElementType(), (binding, type) =>
+    ce._withoutFacts(() => {
+      const element = currentElementType();
+      // A collection supplies the index even when its element type is
+      // unknown. A use such as x^2 cannot require that x be a scalar.
+      if (
+        (element === 'unknown' || element === 'any') &&
+        isSymbol(idxCanonical)
+      ) {
+        const def = bindScope.bindings.get(idxCanonical.symbol);
+        if (def && isValueDef(def) && def.value.type.isUnknown) {
+          def.value._fixedInitializationType = true;
+          def.value.inferredType = false;
+          markOpenIterationVariable(def.value);
+        }
+      }
+      bindFromElement(element, (binding, type) =>
         bindIndexAuthoritatively(ce, binding, type)
-      )
-    );
+      );
+    });
     // An optional GUARD, `Element(x, xs, cond)` — the three-operand indexing
     // set `Sum` and `Product` also take. It is canonicalized here, after the
     // index is declared, so its occurrences of the index bind to this loop's
@@ -7392,6 +7992,29 @@ function canonicalLoopLike(
     }
   }
 
+  if (head === 'ParallelLoop') {
+    // Mark only updates of a binding outside the pass. A pass-local list
+    // has ordinary sequential semantics, including predicate writes.
+    const visit = (node: Expression): void => {
+      if (!isFunction(node) || node.operator === 'Function') return;
+      if (
+        isFunction(node, 'AddTo') &&
+        isFunction(node.op1, 'At') &&
+        isSymbol(node.op1.op1)
+      ) {
+        const name = node.op1.op1;
+        const outer = ce.lookupDefinition(name.symbol);
+        if (
+          outer &&
+          'value' in outer &&
+          sameBindingDef(outer.value, name.valueDefinition)
+        )
+          parallelUpdates.add(node.op1);
+      }
+      for (const child of node.ops) visit(child);
+    };
+    visit(canonicalBody);
+  }
   return ce._fn(head, [canonicalBody, ...canonicalIterators], {
     scope: loopScope,
   });
@@ -7469,6 +8092,14 @@ interface LoopState {
   stopped: boolean;
   value?: Expression;
   count: number;
+  /** The walk limit of a `Comprehension` in a bounded preview
+   * (`_walkIterationLimit()`, CE-3796): the number of elements in a row
+   * that its guards reject (`rejected`) before the walk stops. `count`
+   * stays bounded by `iterationLimit` (`countIteration()`). */
+  limit?: number;
+  /** The elements that the guards rejected since the last leaf, read
+   * against `limit`. */
+  rejected?: number;
   /** The error value of a clause domain that stopped the walk (`runNested`).
    * It is not an element: a `Loop` takes it as its value, and a
    * `Comprehension` records a failed walk with it (`noteFailedWalk()`), so
@@ -7774,6 +8405,8 @@ function evaluateAddTo(
  * with `evaluate()`, and the asynchronous handler with `evaluateAsync()`, in
  * the same order.
  */
+const parallelUpdates = new WeakSet<Expression>();
+
 function* addToSteps(
   ce: ComputeEngine,
   target: Expression | undefined,
@@ -7814,6 +8447,24 @@ function* addToSteps(
     // positions are evaluated: the base of a store is read first, as for
     // `Assign` (`cellAssignSteps()`, `library/core.ts`).
     const held = list.value;
+    if (
+      held !== undefined &&
+      !isDictionary(held) &&
+      target.ops.slice(1).some(isMultiPosition)
+    ) {
+      const parallel = parallelUpdates.has(target);
+      const result = yield* selectionWrite(
+        held,
+        target.ops.slice(1),
+        value,
+        true,
+        list,
+        parallel
+      );
+      if (parallel) return result;
+      if (!result.isValid) return result;
+      return yield ce._fn('Assign', [list, result]);
+    }
     const array = held !== undefined && isMutableArray(held) ? held : undefined;
     const positions: Expression[] = [];
     for (const p of target.ops.slice(1)) {
@@ -8113,6 +8764,9 @@ function* comprehensionStream(
   // scope that each advance pushes (see ComprehensionIndexFrame).
   const frame = new ComprehensionIndexFrame(ce, scope, indexNames);
   const state: LoopState = walkState ?? { stopped: false, count: 0 };
+  // Read when the walk is made: a guard or a body that the walk evaluates
+  // runs with no bound of a preview (`runNested`).
+  if (ce._boundsWalk) state.limit ??= ce._walkIterationLimit(expr);
   const inner = runNestedElements(body, elements, ce, state, () => {});
   // The walk is advanced by hand, so it is closed here when this stream
   // ends or is closed by its consumer (`return()`, or a throw in the
@@ -8160,10 +8814,23 @@ function* comprehensionStream(
         return;
       }
       if (indexNames.length > 0) subs = frame.subs(indexNames);
-      const value =
+      let value =
         subs !== undefined && r.value.has(indexNames)
           ? substituteBinderValues(r.value, subs, () => scope)
           : r.value;
+      // A body that is a lazy collection with an effect, and that reads no
+      // index (`[[bump(i) for i in 1..2] for j in 1..2]`), evaluates to
+      // itself: the same instance for each element, with one element memo
+      // and one draw set. Each element is a new evaluation of the body, so
+      // it gets its own instance, and its effects happen for each element
+      // (CE-3190).
+      if (
+        value === body &&
+        isFunction(value) &&
+        value.isLazyCollection &&
+        hasListingEffect(value)
+      )
+        value = ce._fn(value.operator, value.ops, { scope: value.localScope });
       carryLazyViewContexts(r.value, value);
       yield value;
     }
@@ -8615,6 +9282,15 @@ function comprehensionIsFinite(expr: Expression): boolean | undefined {
         if (shape !== undefined) {
           finite = true;
           valuesFinite = shape.valuesFinite;
+        } else if (
+          domain.isLazyCollection &&
+          domain.isFiniteCollection === true
+        ) {
+          // A lazy collection as written (`[bump(i) for i in 1..3]`): its
+          // finiteness is read from its form, which runs no user code
+          // either (CE-3190).
+          finite = true;
+          valuesFinite = collectionHoldsFiniteReals(domain);
         }
       } else {
         const coll = domain.evaluate();
@@ -9064,6 +9740,27 @@ function clauseIndexNames(elem: Expression): string[] {
  * evaluated and handed to `onLeaf`, which may stop the walk by setting
  * `state.stopped`. `yield`s once per body evaluation for interruptibility.
  */
+/**
+ * Count one iteration of the walk `state`: a leaf (`leaf`: a body value, or
+ * an error in its place) or an element that a guard rejected. `count` is
+ * bounded by `iterationLimit`. In a bounded preview (`state.limit`), the
+ * rejections in a row are bounded by `limit`, as the rejections of a
+ * `Filter` are: a leaf starts the count again (CE-3796).
+ */
+function countIteration(
+  ce: ComputeEngine,
+  state: LoopState,
+  leaf: boolean
+): void {
+  state.count += 1;
+  if (state.count > ce.iterationLimit)
+    throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+  if (state.limit === undefined) return;
+  state.rejected = leaf ? 0 : (state.rejected ?? 0) + 1;
+  if (state.rejected > state.limit)
+    throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+}
+
 function* runNested(
   body: Expression,
   elements: ReadonlyArray<Expression>,
@@ -9077,11 +9774,9 @@ function* runNested(
   if (index === elements.length) {
     const result =
       state.awaitBody === undefined
-        ? body.evaluate()
+        ? ce._withoutWalkBound(() => body.evaluate())
         : yield* awaitedBodyValue(state.awaitBody, body);
-    state.count += 1;
-    if (state.count > ce.iterationLimit)
-      throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+    countIteration(ce, state, true);
     onLeaf(result);
     yield result;
     return;
@@ -9106,7 +9801,11 @@ function* runNested(
 
   // Re-evaluate the collection on each entry so that dependent bindings
   // (e.g. `Element(y, Range(1, x))`) see the current value of `x`.
-  const collection = evaluateClauseCollection(ce, collExpr, elements, index);
+  // The domain is evaluated with no bound of a preview, as a guard is; its
+  // walk below (`collection.each()`) keeps the bound.
+  const collection = ce._withoutWalkBound(() =>
+    evaluateClauseCollection(ce, collExpr, elements, index)
+  );
   if (index === 0 && state.parallel === true) state.firstDomain = collection;
   // The Epsil interpreter's hook (see `evaluateStatements`,
   // `function-utils.ts`) also receives the value of a loop or comprehension
@@ -9186,11 +9885,13 @@ function* runNested(
       // as `Map` does with a destructuring callback
       // (`[p + q for (p, q) in [(1, 2), 5, (3, 4)]]` is `[3, <error>, 7]`).
       const pairs: [name: string, value: Expression][] = [];
-      const err = collectTuplePattern(pattern, value.evaluate(), pairs);
+      const err = collectTuplePattern(
+        pattern,
+        ce._withoutWalkBound(() => value.evaluate()),
+        pairs
+      );
       if (err) {
-        state.count += 1;
-        if (state.count > ce.iterationLimit)
-          throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        countIteration(ce, state, true);
         onLeaf(err);
         yield err;
         if (state.stopped) return;
@@ -9207,10 +9908,15 @@ function* runNested(
     // when the guard evaluates to `True` with the index bound to it. A
     // `False` guard skips the element; so does one that stays undecided (a
     // symbolic comparison) or is not a boolean at all — a comprehension is a
-    // value, and an element it cannot decide to keep is not in it.
+    // value, and an element it cannot decide to keep is not in it. Such a
+    // verdict (`q(1) != 5` with `q` that has no definition, `0 < y` with `y`
+    // that has no value, `2` for the guard `k + 1`) is reported to the run
+    // of an Epsil program (`_epsilUndecidedPredicateHook`), as the
+    // undecided predicate of a `Filter` is, because the list that leaves
+    // the element out does not say why. The value does not change.
     const guard = elem.ops[2];
     if (guard !== undefined && sym(guard) !== 'Nothing') {
-      const verdict = guard.evaluate();
+      const verdict = ce._withoutWalkBound(() => guard.evaluate());
       // A guard that evaluates to an error (the index holds a failed cell of
       // the domain, `[x for x in [1, <error>] if x > 0]`) neither keeps nor
       // skips the element: the error takes the place of the body value, as a
@@ -9218,9 +9924,7 @@ function* runNested(
       // on it, as on an error of its body.
       const guardError = errorValue(verdict);
       if (guardError !== undefined) {
-        state.count += 1;
-        if (state.count > ce.iterationLimit)
-          throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        countIteration(ce, state, true);
         onLeaf(guardError);
         yield guardError;
         if (state.stopped) return;
@@ -9232,9 +9936,9 @@ function* runNested(
         // domain (`[x for x in 1..oo if x < 0]`) would never reach the body,
         // whose evaluation is where the limit is otherwise enforced, and the
         // walk would never end.
-        state.count += 1;
-        if (state.count > ce.iterationLimit)
-          throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        countIteration(ce, state, false);
+        if (sym(verdict) !== 'False')
+          ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
         continue;
       }
     }

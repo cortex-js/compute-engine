@@ -58,8 +58,9 @@ roundHalfUp(x, step = 0.01) = sign(x) * floor(abs(x) / step + 1 / 2) * step
 function money(x, symbol: string = "$") -> string {
   let cents = roundHalfEven(abs(x)) * 100
   let whole = String(floor(cents / 100))
-  // workaround: reverse(map(…, partition(reverse(characters(s)), 3))) stays unevaluated (CE-3096)
-  let digits = stringReplace(whole, regExp(#"\B(?=(\d{3})+$)"#), ",")
+  let groups = partition(reverse(characters(whole)), 3)
+  let digits =
+    stringJoin(reverse(map(g => stringJoin(reverse(g)), groups)), ",")
   let neg = "-" if x < 0 else ""
   "{neg}{symbol}{digits}.{padStart(String(Mod(cents, 100)), 2, "0")}"
 }
@@ -153,7 +154,12 @@ check("tvm exact inverse", pv(1 / 100, 12, 0, fv(1 / 100, 12, 0, -1000)), -1000)
 //    the last payment adjusted to clear the balance
 // ---------------------------------------------------------------------------
 
-type alias installment = record{k: integer, interest: number, principal: number, balance: number}
+type alias installment = record{
+  k: integer,
+  interest: number,
+  principal: number,
+  balance: number
+}
 
 function amortize(principal, annualRate, months: integer) -> list<installment> {
   let i = annualRate / 12
@@ -186,11 +192,7 @@ check(
   schedule[-1],
   {k: 12, interest: 4.28, principal: 856.42, balance: 0},
 )
-check(
-  "amortization total interest",
-  sum(map(r => r.interest, schedule)),
-  327.96,
-)
+check("amortization total interest", sum(schedule["interest"]), 327.96)
 // Every payment but the last is exactly the same number of cents.
 check(
   "amortization level",
@@ -202,7 +204,12 @@ check(
 // 4. Bonds: price, yield, duration, convexity
 // ---------------------------------------------------------------------------
 
-type alias bond = record{face: number, coupon: number, years: integer, frequency: integer}
+type alias bond = record{
+  face: number,
+  coupon: number,
+  years: integer,
+  frequency: integer
+}
 
 /// Cash flows of a bond as (time in years, amount).
 function flows(b: bond) -> list<tuple<number, number>> {
@@ -233,7 +240,7 @@ function convexity(b: bond, y) {
 }
 yieldOf(b: bond, p) = bisect(y => N(price(b, y) - p), -0.5, 1)
 
-let b5 = {face: 100, coupon: 0.05, years: 5, frequency: 2}
+const b5 = {face: 100, coupon: 0.05, years: 5, frequency: 2}
 checkNear("bond price", price(b5, 0.06), 95.73489858161207, 1e-9)
 checkNear("macaulay duration", macaulay(b5, 0.06), 4.471678607581262, 1e-9)
 checkNear(
@@ -246,12 +253,7 @@ checkNear("convexity", convexity(b5, 0.06), 22.30472803936172, 1e-9)
 checkNear("yield from price", yieldOf(b5, 103), 0.04326325844373712, 1e-9)
 // At a yield equal to the coupon rate, the bond prices at par: exactly, with rational
 // rates (a decimal 0.05 gives 99.9999999999999999999, since 1/1.025^10 is not a decimal).
-// workaround: a spread copy {...b5, coupon: 5/100} is refused as a `bond` (CE-3086)
-check(
-  "par bond",
-  price({face: 100, coupon: 5 / 100, years: 5, frequency: 2}, 5 / 100),
-  100,
-)
+check("par bond", price({...b5, coupon: 5 / 100}, 5 / 100), 100)
 // Duration-convexity approximation of a 1% shift is within 0.01 of the full repricing
 // (second-order Taylor expansion).
 let p0 = price(b5, 0.06)
@@ -318,7 +320,7 @@ let callExpr = bsCall(S, K, T, r, sigma)
 /// Evaluate a formula of the free symbols at the market values.
 atMarket(e) = N(
   replaceAll(
-    e,
+    evaluate(e),
     Rule(S, 100),
     Rule(K, 105),
     Rule(T, 0.5),
@@ -330,14 +332,11 @@ atMarket(e) = N(
 // scipy.stats.norm: call 5.5759766440702805, put 9.012730302391866
 checkNear("bs call", bsCall(...market), 5.5759766440702805, 1e-12)
 checkNear("bs put", bsPut(...market), 9.012730302391866, 1e-12)
-// Put-call parity: C - P = S - K e^(-rT).
-// workaround: simplify does not use erf(-x) = -erf(x) here (CE-3116), so the identity
-// is checked at the market values and at a second, exact point.
-checkNear(
+// Put-call parity: C - P = S - K e^(-rT), as an identity and at an exact point.
+check(
   "put-call parity",
-  atMarket(callExpr - bsPut(S, K, T, r, sigma) - (S - K * exp(-r * T))),
+  simplify(callExpr - bsPut(S, K, T, r, sigma) - (S - K * exp(-r * T))),
   0,
-  1e-15,
 )
 checkNear(
   "put-call parity 2",
@@ -346,11 +345,31 @@ checkNear(
   1e-15,
 )
 checkNear("delta closed form", closed.delta, 0.45907764450186667, 1e-12)
-checkNear("delta = dC/dS", atMarket(D(callExpr, S)), closed.delta, 1e-15)
-checkNear("gamma = d2C/dS2", atMarket(D(callExpr, S, S)), closed.gamma, 1e-15)
-checkNear("vega = dC/dsigma", atMarket(D(callExpr, sigma)), closed.vega, 1e-12)
-checkNear("theta = -dC/dT", atMarket(-D(callExpr, T)), closed.theta, 1e-12)
-checkNear("rho = dC/dr", atMarket(D(callExpr, r)), closed.rho, 1e-12)
+checkNear(
+  "delta = dC/dS",
+  atMarket(D(evaluate(callExpr), S)),
+  closed.delta,
+  1e-15,
+)
+checkNear(
+  "gamma = d2C/dS2",
+  atMarket(D(evaluate(callExpr), S, S)),
+  closed.gamma,
+  1e-15,
+)
+checkNear(
+  "vega = dC/dsigma",
+  atMarket(D(evaluate(callExpr), sigma)),
+  closed.vega,
+  1e-12,
+)
+checkNear(
+  "theta = -dC/dT",
+  atMarket(-D(evaluate(callExpr), T)),
+  closed.theta,
+  1e-12,
+)
+checkNear("rho = dC/dr", atMarket(D(evaluate(callExpr), r)), closed.rho, 1e-12)
 checkNear("gamma closed form", closed.gamma, 0.022448750152866747, 1e-12)
 checkNear("theta closed form", closed.theta, -8.22518805695435, 1e-12)
 
@@ -475,11 +494,7 @@ let cov = [[vol[i] * vol[j] * corr[i][j] for j in 1..3] for i in 1..3]
 let covInv = inverse(cov)
 
 /// Portfolio variance w' Σ w.
-function portfolioVariance(w: list<number>) -> number {
-  // workaround: dot(w, dot(cov, w)) is refused, since dot's result type is `value` (CE-3080)
-  let sw: list<number> = dot(cov, w)
-  dot(w, sw)
-}
+function portfolioVariance(w: list<number>) -> number { dot(w, dot(cov, w)) }
 normalize(w) = w / sum(w)
 
 let ones = [1, 1, 1]
@@ -535,7 +550,8 @@ parametricVaR(rs, c) = -(
 )
   * position
 /// Historical VaR: the empirical quantile, the least return with CDF >= 1 - c.
-// workaround: quantile(rs, p) of data interpolates by an undocumented rule (CE-3082)
+/// `quantile(rs, p)` interpolates between two returns (numpy's default), so
+/// the order statistic is read directly.
 historicalVaR(rs, c) = -sort(rs)[ceil(length(rs) * (1 - c))] * position
 
 check("mean return", mean(returns), -0.001)
@@ -548,6 +564,8 @@ checkNear(
 )
 // numpy.quantile(returns, 0.10, method="inverted_cdf") = -0.035
 check("historical var 90", historicalVaR(returns, 0.90), 35000)
+// numpy.quantile(returns, 0.10) = -0.0278
+checkNear("quantile of returns", quantile(returns, 0.10), -0.0278, 1e-15)
 
 let marketReturns =
   [0.012, -0.008, 0.021, 0.005, -0.015, 0.018, 0.003, -0.002, 0.011, 0.007]
@@ -577,17 +595,12 @@ growthRate(f, p, b) = p * ln(1 + f * b) + (1 - p) * ln(1 - f)
 check("kelly even money", kelly(0.6, 1), 0.2)
 check("kelly exact", kelly(55 / 100, 2), 13 / 40)
 // The Kelly fraction maximizes the growth rate: its derivative there is zero, exactly.
-// workaround: simplify leaves the symbolic derivative unreduced (CE-3116), so the
-// derivative is taken symbolically and evaluated at exact p and b.
-let dGrowth = D(growthRate(f, p, b), f)
 check(
   "kelly is stationary",
-  map(
-    ((pp, bb)) =>
-      replaceAll(dGrowth, Rule(f, kelly(pp, bb)), Rule(p, pp), Rule(b, bb)),
-    [(3 / 5, 1), (11 / 20, 2), (1 / 3, 5)],
+  simplify(
+    replaceAll(evaluate(D(growthRate(f, p, b), f)), Rule(f, kelly(p, b)))
   ),
-  [0, 0, 0],
+  0,
 )
 // Continuous-time Kelly leverage mu / sigma^2 for mu = 8%, sigma = 20%.
 check("kelly continuous", 0.08 / 0.2^2, 2)
@@ -602,7 +615,7 @@ checkNear(
 // Day counts with units: an ACT/365.25 year fraction of a 182.5-day period.
 checkNear(
   "year fraction",
-  quantityMagnitude(unitConvert(quantity(182.5, "d"), "yr")),
+  182.5 d |> yr |> quantityMagnitude,
   182.5 / 365.25,
   1e-15,
 )
@@ -713,4 +726,4 @@ checkNear(
 )
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "79 passed, 0 failed"
+// ➔ "80 passed, 0 failed"

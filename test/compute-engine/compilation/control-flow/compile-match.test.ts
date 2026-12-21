@@ -19,13 +19,13 @@
  * is checked to compile or to decline as stated.
  */
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
 import {
   isString,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Target = 'javascript' | 'glsl' | 'interval-js';
 type Outcome =
@@ -216,15 +216,15 @@ describe('MatchesType(x, T): a constant from the static type of x', () => {
     ));
 
   test('declines a subject whose static type comes from a Match (CE-1731)', () => {
-    // The engine types `byMatch(s, x)` as `unknown`: its case `x * 2` has
-    // no type. Its value at `"a"`, 1.25 is 2.5.
+    // The engine types `byMatch(s, x)` as `real`, the join of its cases
+    // `x * 2` and a literal. Its value at `"a"`, 1.25 is 2.5.
     expect(
       interpreted(ce, ['matchIsInteger', 's', 'x'], { s: 'a', x: 1.25 })
     ).toBe(0);
     expectDeclines(
       ce,
       ['matchIsInteger', 's', 'x'],
-      /MatchesType` of a value of type `unknown`, which neither proves nor excludes `integer/
+      /MatchesType` of a value of type `real`, which neither proves nor excludes `integer/
     );
   });
 
@@ -282,7 +282,7 @@ describe('MatchesType of a local', () => {
     expectDeclines(
       ce,
       ['mapped', 'x'],
-      /MatchesType` of a value of type `list<unknown\^1>`, which neither proves nor excludes `list<real>/
+      /MatchesType` of a value of type `list<real \| string>`, which neither proves nor excludes `list<real>/
     ));
 
   test('keeps a declared result after a let: a body that contradicts it declines', () =>
@@ -388,15 +388,107 @@ describe('Match', () => {
     expectAgrees(ce, ['constantNumber', 'x'], [{ x: 1.5 }]);
   });
 
-  test('a case with a guard declines', () =>
-    expectDeclines(ce, ['guarded', 'x'], /a case of a `Match` with a guard/));
+  test('a numeric guard falls through on false (CE-3260)', () =>
+    expectAgrees(ce, ['guarded', 'x'], [{ x: 1 }, { x: 2 }], {
+      interval: /with a guard/,
+      glsl: /with a guard/,
+    }));
 
-  test('a pattern of another kind declines', () =>
-    expectDeclines(
-      ce,
-      ['binding', 'x'],
-      /a pattern of a `Match` that is not a string, a real number, _ or a `Tuple` of distinct names/
-    ));
+  test('a later guard runs only after a failed case', () => {
+    const local = engine(`
+      function choose(n: integer) {
+        match n {
+          k if k < 0 => k
+          k if length(integerDigits(3, 2, k)) > 0 => k + 1
+          _ => 0
+        }
+      }`);
+    const result = compileTo(local, ['choose', 'n'], 'javascript');
+    if (!result.ok) throw new Error(result.message);
+    for (const n of [-1, 0, 3])
+      expect(result.run({ n })).toBe(
+        interpreted(local, ['choose', 'n'], { n })
+      );
+  });
+
+  test('a guarded case alone is not exhaustive', () => {
+    const local = engine(
+      'function pos(n: integer) { match n { k if k > 0 => k } }'
+    );
+    expect(compileTo(local, ['pos', 'n'], 'javascript')).toMatchObject({
+      ok: false,
+    });
+  });
+
+  test('a final name takes the remaining numbers on JavaScript', () => {
+    const result = compileTo(ce, ['binding', 'x'], 'javascript');
+    if (!result.ok) throw new Error(result.message);
+    for (const x of [-2, 0, 1.5])
+      expect(result.run({ x })).toBe(interpreted(ce, ['binding', 'x'], { x }));
+    for (const target of ['interval-js', 'glsl'] as const)
+      expect(compileTo(ce, ['binding', 'x'], target).ok).toBe(false);
+  });
+
+  describe('constructors in a written tuple', () => {
+    const local = engine(`
+      type slot = vacant | full(value: integer)
+      function combine(a: slot, b: slot) {
+        match (a,b) {
+          (vacant(), _) => 1
+          (_, vacant()) => 2
+          (full(u), full(v)) => u - v
+        }
+      }
+      function guardedPair(a: slot, b: slot) {
+        match (a,b) {
+          (full(u), _) if u > 0 => 1
+          (full(_), full(_)) => 2
+          (vacant(), vacant()) => 3
+          _ => 4
+        }
+      }
+      function incomplete(a: slot, b: slot) {
+        match (a,b) {
+          (full(_), full(_)) => 1
+          (vacant(), _) => 2
+        }
+      }
+      type PairXY = tuple<x: real, y: real>
+      function product(a: PairXY, b: PairXY) {
+        match (a,b) {
+          (PairXY(u,v), PairXY(p,q)) => PairXY(u*p-v*q, u*q+v*p)
+        }
+      }
+    `);
+    local.jit = 'off';
+    const pair = (name: string, type: string, constantFold: boolean) =>
+      compile(local.box([
+        'Function', [name, 'a', 'b'],
+        ['Typed', 'a', `'${type}'`], ['Typed', 'b', `'${type}'`],
+      ]), { fallback: false, constantFold }).run!;
+
+    test.each([false, true])('positions and guards, folding %s', (fold) => {
+      for (const name of ['combine', 'guardedPair']) {
+        const run = pair(name, 'slot', fold);
+        const values = [null, [-3], [5]];
+        const box = (v: number[] | null) =>
+          v === null ? ['vacant'] : ['full', ...v];
+        for (const a of values)
+          for (const b of values) {
+            const ref = local.box([name, box(a), box(b)]).evaluate();
+            expect(run(a, b)).toBe(ref.re);
+          }
+      }
+      expect(() => pair('incomplete', 'slot', fold)).toThrow(/unconditional/);
+    });
+
+    test.each([false, true])('nominal real fields, folding %s', (fold) => {
+      const run = pair('product', 'PairXY', fold);
+      const ref = local.box(['product', ['PairXY', 1, 2], ['PairXY', 3, 4]]);
+      expect(ref.evaluate().json).toEqual(['PairXY', -5, 10]);
+      expect(run({ x: 1, y: 2 }, { x: 3, y: 4 })).toEqual({ x: -5, y: 10 });
+    });
+  });
 
   test('cases whose results differ in shape decline', () =>
     expectDeclines(ce, ['shapes', 'n'], /arms of two types/));
@@ -446,27 +538,44 @@ describe('Match', () => {
 
   test('a Tuple pattern on a list declines', () => {
     ce.declare('L', 'list<real>');
-    expectDeclines(ce, ['onList', 'L'], /a `Tuple` pattern of a `Match` on a list/);
+    expectDeclines(
+      ce,
+      ['onList', 'L'],
+      /a `Tuple` pattern of a `Match` on a list/
+    );
   });
 });
 
 describe('MatchesType of a name whose value holds a Match', () => {
-  test('gives the value of the interpreter (CE-1731)', () => {
+  const heldMatch = (ce: ComputeEngine) =>
+    ce.box([
+      'Hold',
+      [
+        'Match',
+        's',
+        ['MatchCase', { str: 'a' }, ['Multiply', 2, 'x']],
+        ['MatchCase', '_', 0],
+      ],
+    ]);
+  const expr = ['MatchesType', 'v', { str: 'integer' }] as const;
+
+  test('declines a quotation whose type stays unknown (CE-1731)', () => {
     const ce = engine('');
     ce.declare('v', 'unknown');
-    ce.assign(
+    // The wildcard belongs to the quoted Match. It introduces no parameter.
+    ce.assign('v', heldMatch(ce));
+    expect(ce.box(expr).evaluate().json).toEqual([
+      'MatchesType',
       'v',
-      ce.box([
-        'Hold',
-        [
-          'Match',
-          's',
-          ['MatchCase', { str: 'a' }, ['Multiply', 2, 'x']],
-          ['MatchCase', '_', 0],
-        ],
-      ])
-    );
-    const expr = ['MatchesType', 'v', { str: 'integer' }];
+      ['TypeFrom', "'integer'"],
+    ]);
+    expectDeclines(ce, expr, /the operator `Hold` is not supported/);
+  });
+
+  test('a function returning the quotation is not an integer (CE-1731)', () => {
+    const ce = engine('');
+    ce.declare('v', 'unknown');
+    ce.assign('v', ce.box(['Function', heldMatch(ce), 'p']));
     const js = compileTo(ce, expr, 'javascript');
     if (!js.ok) throw new Error(js.message);
     expect(interpreted(ce, expr, {})).toBe(false);

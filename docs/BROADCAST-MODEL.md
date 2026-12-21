@@ -421,8 +421,12 @@ Corollary rules for the strict regime:
     `f := (x: broadcastable<real>) ↦ 2x`, `f([1,2,3]\{0<t\})` is
     `If(0 < t, [2, 4, 6])`, and `Missing` at `t = -1`, also through
     `Apply` and for a literal applied directly
-    (`broadcastRestrictionLift()` in
-    `boxed-expression/function-literal.ts`). A partial application does
+    (`literalRestrictionLifts()` in
+    `boxed-expression/function-literal.ts`). `Apply` lifts the restriction
+    written as its argument, or held by a name, before the argument is
+    evaluated, as the call of a name does: with a second argument
+    `[10, 20, 30]`, the value at `t = -1` is `Missing`, not a list of
+    absent cells. A partial application does
     not lift it: its residual holds the restricted list whole. A generic
     signature (`where T`) does not lift it either: the bound of `T` can
     admit `Missing`, which the body discharges. A user function
@@ -512,6 +516,11 @@ however the factors are written: literals, symbols that hold matrices, or
 computed factors. A vector or a plain list times a vector or a plain list is
 the product of each entry. A number times a matrix scales each entry.
 `HadamardProduct` is the product of each entry of two matrices.
+A value of type `list<list<number>>` is a matrix only when its rows have one
+length. When they do not, the product with a vector pairs each row with one
+number: `[[1, 2], [3]] · [1, 2]` is `[[1, 2], [6]]`. So the static type of the
+product of a `list<list<number>>` and a vector is
+`list<list<number>> | list<number>`.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers
@@ -527,7 +536,11 @@ Two behaviors that differ on purpose, and that a reader may not expect:
   5]]`. An integer power is the matrix power. An exponent that is not known
   to be an integer or a non-integer (`A^n` with `n` an unknown or a `real`)
   keeps the power unevaluated until `n` has a value; an exponent declared
-  `integer` gives `MatrixPower(A, n)`. Because `Multiply` of two
+  `integer` gives `MatrixPower(A, n)`. A list whose rows are ranges, lazy
+  collections or calls (`[1..2, 3..4]`, `[M[2], M[1]]`) is the matrix of the
+  values of those rows, in a power as in a product; rows of different lengths
+  are not a matrix, and their power applies to each entry. Because `Multiply`
+  of two
   matrices is the matrix product but these functions apply to each entry, a
   rewrite rule that combines powers of the same base (`e^a·e^b = e^{a+b}`,
   `x^{1/2}·x^{1/2} = x`) is wrong when the factors are matrices.

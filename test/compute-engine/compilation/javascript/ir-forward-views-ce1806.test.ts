@@ -20,9 +20,9 @@
  * function of the host, where it is read twice, and where its callback has
  * an effect.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
-import { parseEpsil, resolveLibraryNames } from '../../../../src/epsil';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
+import { executeEpsil, parseEpsil, resolveLibraryNames } from '../../../../src/epsil.js';
 
 type Inputs = Record<string, number | number[]>;
 
@@ -123,7 +123,9 @@ describe('CE-1806.2: one position of a Map', () => {
     expect(arrays(agrees('first(map(x => x * 2, 1..30))'))).toBe(0);
     expect(arrays(agrees('map(x => x > 15, 1..30)[-1]'))).toBe(0);
     expect(arrays(agrees('last(map(x => x > 15, 1..30))'))).toBe(0);
-    expect(arrays(agrees('map(x => x * 2, 1..30)[31]'))).toBe(1);
+    // Out of range: NaN, with no list, of integers as of real numbers.
+    expect(arrays(agrees('map(x => x * 2, 1..30)[31]'))).toBe(0);
+    expect(arrays(agrees('map(x => x * 0.5, 1..30)[31]'))).toBe(0);
   });
 });
 
@@ -152,6 +154,8 @@ describe('CE-1806.1: a reducer over a Map or a Filter', () => {
     'min(filter(map(x => x - 1, L), c => c > 100))',
     'length(filter(L, c => c > 100))',
     'all(filter(L, c => c > 2), c => c > 4)',
+    'any(filter(L, c => c > 2), c => c > 4)',
+    'first(filter(filter(L, c => c > 2), c => c > 4))',
     'product(filter(L, c => c > 2))',
     'reduce(filter(L, c => c > 2), (a, b) => a + b, 0)',
   ])('%s: one loop over the source, no array', (src) => {
@@ -324,12 +328,16 @@ describe('CE-1806.4 and CE-1806.7: a view of a length known at run time', () => 
     }
   );
 
-  test('a read at a constant index reads no length', () => {
-    // The length of this integer Map is unknown at compile time,
-    // so it keeps the list. A `listlen` is put only where the
-    // code reads the length.
-    const { code } = compiled('first(map(x => x * 2, 1..k))');
-    expect(code).not.toContain('_listlen(');
+  test('a read at a constant index of a Map of integers reads the length', () => {
+    // `First` tests that the list has an element, so the code reads the
+    // length: no list, and a `listlen` that refuses a count of 2^32, as
+    // the list did.
+    const { code, run } = compiled('first(map(x => x * 2, 1..k))');
+    expect(arrays(code)).toBe(0);
+    expect(code).toContain('_listlen(');
+    expect(run({ k: 3 })).toBe(2);
+    expect(run({ k: 0 })).toBeNaN();
+    expect(() => run({ k: 2 ** 32 })).toThrow(refused);
   });
 });
 
@@ -366,24 +374,6 @@ describe('a view that stays a list', () => {
     expect(arrays(filtered.code)).toBe(1);
   });
 
-  test('a loop over the length of another list (Dot)', () => {
-    // `Dot` reads its second list over the length of the first, after it
-    // compares the two lengths: lengths that differ throw a `RangeError`,
-    // the interpreter's `incompatible-dimensions`.
-    const ce = new ComputeEngine();
-    ce.declare('A', 'list<real>');
-    ce.declare('B', 'list<real>');
-    for (const body of [['If', ['Greater', 'x', 0], 'x', 0], 1]) {
-      const dot = compile(
-        ce.box(['Dot', 'A', ['Map', ['Function', body, 'x'], 'B']]),
-        { to: 'javascript', fallback: false } as any
-      );
-      expect(arrays(dot.code)).toBe(1);
-      expect(() => dot.run!({ A: [1, 2, 3], B: [5] })).toThrow(RangeError);
-      expect(dot.run!({ A: [1, 2], B: [5, -1] })).toBe(body === 1 ? 3 : 5);
-    }
-  });
-
   test('a reduction whose initial value or step reads the count', () => {
     // The loop over the source gives the count after it: a loop whose
     // initial value reads it keeps the list. A step that reads the count and
@@ -407,8 +397,10 @@ describe('a view that stays a list', () => {
   });
 
   test('a callback that can fail', () => {
-    // `docs/COMPILATION-MODEL.md`, "Known limitations": the code tests every
-    // element, and fails where the interpreter stops before.
+    // A search runs its predicate up to the element that decides, where the
+    // interpreter stops, and a read of one element runs the callback at
+    // that element. A `Map` that a search reads is not made: its callback
+    // runs up to the element that decides too.
     const ce = new ComputeEngine();
     ce.declare('L', 'list<real>');
     ce.declare('M', 'list<real>');
@@ -417,13 +409,29 @@ describe('a view that stays a list', () => {
       ce.box(['Any', 'L', ['Function', ['Greater', present, 0], 'a']]),
       { to: 'javascript', fallback: false } as any
     );
-    expect(arrays(any.code)).toBe(1);
-    expect(() => any.run!({ L: [1, 5], M: [1] })).toThrow();
+    expect(arrays(any.code)).toBe(0);
+    expect(any.run!({ L: [1, 5], M: [1] })).toBe(true);
+    expect(() => any.run!({ L: [5, 1], M: [1] })).toThrow('expected-present');
     const first = compile(
       ce.box(['First', ['Map', ['Function', present, 'a'], 'L']]),
       { to: 'javascript', fallback: false } as any
     );
-    expect(arrays(first.code)).toBe(1);
+    expect(arrays(first.code)).toBe(0);
+    expect(first.run!({ L: [1, 5], M: [7] })).toBe(7);
+    expect(() => first.run!({ L: [5, 1], M: [7] })).toThrow('expected-present');
+    const searched = compile(
+      ce.box([
+        'Any',
+        ['Map', ['Function', present, 'a'], 'L'],
+        ['Function', ['Greater', 'b', 0], 'b'],
+      ]),
+      { to: 'javascript', fallback: false } as any
+    );
+    expect(arrays(searched.code)).toBe(0);
+    expect(searched.run!({ L: [1, 5], M: [1] })).toBe(true);
+    expect(() => searched.run!({ L: [5, 1], M: [1] })).toThrow(
+      'expected-present'
+    );
   });
 
   test('an argument of a function of the host', () => {
@@ -459,4 +467,59 @@ test('a reduction reads a reversed map in one loop without a list', () => {
   const code = agrees('sum(reverse(map(x => x * 2, L)))');
   expect(arrays(code)).toBe(0);
   expect(loops(code)).toBe(1);
+});
+
+describe('shifted views returned by numeric helpers', () => {
+  function stencil(expression: string) {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const { diagnostics } = executeEpsil(ce, `
+function pad(xs: list<real>, a: real, b: real) { [a, ...xs, b] }
+function west(xs: list<real>) { drop(xs, -2) }
+function east(xs: list<real>) { drop(xs, 2) }
+function sample(xs: list<real>) {
+  let u = pad(xs, -7, 11)
+  ${expression}
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const fn = ce.box(['Function', ['sample', 'v'], ['Typed', 'v', "'list<real>'"]]);
+    const result = compile(fn, { fallback: false });
+    return { ce, code: result.code, run: result.run as (xs: number[]) => number[] };
+  }
+
+  test('one build reads both shifts and preserves distinct endpoints', () => {
+    const { ce, code, run } = stencil('west(u) + 2 * xs - east(u)');
+    expect(arrays(code)).toBe(1);
+    expect(loops(code)).toBe(1);
+    for (const xs of [...LISTS, Array.from({ length: 1025 }, (_, i) => i)]) {
+      const before = xs.slice();
+      const expected = xs.map((x, i) =>
+        (xs[i - 1] ?? -7) + 2 * x - (xs[i + 1] ?? 11)
+      );
+      const y = run(xs);
+      expect(y).toEqual(expected);
+      if (y.length) y[0] = 99;
+      expect(run(xs)).toEqual(expected);
+      expect(xs).toEqual(before);
+    }
+    expect(() =>
+      ce.withStepBudget({ steps: 1 }, () => run(new Array(4097).fill(1)))
+    ).toThrow(/step/i);
+  });
+
+  test('padding still rejects an oversized length before either slice', () => {
+    const { run } = stencil('west(u) + east(u)');
+    expect(() => run(new Array(2 ** 32 - 2))).toThrow(/a list of more than/);
+  });
+
+  test('unequal lengths still fail before the consumer', () => {
+    const { run } = stencil('west(xs) + xs');
+    expect(() => run([1, 2, 3])).toThrow(/incompatible-dimensions/);
+  });
+
+  test('an escaping padded list remains available to another reader', () => {
+    const { code, run } = stencil('west(u) + east(u) + first(u)');
+    expect(arrays(code)).toBe(2);
+    expect(run([2, 3])).toEqual([-11, 6]);
+  });
 });

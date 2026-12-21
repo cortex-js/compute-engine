@@ -13,6 +13,7 @@
  * lengths; the interval mode declines the selection.
  */
 
+import { parseEpsil, resolveLibraryNames } from '../../../../src/epsil';
 import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import type { Expression } from '../../../../src/compute-engine/global-types';
@@ -132,6 +133,75 @@ const PP = [
   [5, 6],
 ];
 
+describe('Epsil spans and column projections', () => {
+  ce.declare('k', 'integer');
+  ce.declare('rows', 'list<list<real>>');
+  const epsil = (s: string) => resolveLibraryNames(parseEpsil(s)[0], s, ce);
+  const inputs = [[], [8], [2, 4, 6]];
+
+  test.each([
+    'L[..]', 'L[..4]', 'L[2..]', 'L[..-2]', 'L[..1 by -1]',
+    'L[-5..-1 by 1]', 'L[0..4 by 2]', 'L[2..-1]', 'L[2..-1 by 1]',
+    'L[3..1 by -1]', 'L[..0]',
+  ])('%s preserves every position', (s) => {
+    check(epsil(s), inputs.map((L) => ({ L })));
+  });
+
+  test.each(['L[..k]', 'L[k..]', 'L[..1 by k]'])('%s uses signed integers', (s) => {
+    check(epsil(s), inputs.flatMap((L) => [-4, -1, 1, 2].map((k) => ({ L, k }))));
+  });
+
+  test('a column is the corresponding comprehension, including on empty input', () => {
+    const project = check(epsil('Pp[.., 2]'), [{ Pp: PP }, { Pp: [] }]);
+    const map = js(epsil('[p[2] for p in Pp]'));
+    expect(project.run!({ Pp: PP } as never)).toEqual(map.run!({ Pp: PP } as never));
+    check(epsil('rows[.., 2]'), [{ rows: [[1], [2, 3], [4, 5, 6]] }, { rows: [] }]);
+    check(epsil('rows[.., -1]'), [{ rows: [[1], [2, 3], [4, 5, 6]] }]);
+  });
+
+  test.each(['L[2..] |> sum', 'Pp[.., 2] |> sum'])('%s fuses', (s) => {
+    const r = check(epsil(s), [{ L: [1, 2, 3], Pp: PP }]);
+    expect(r.code.match(/_SYS.tick/g)).toHaveLength(1);
+    expect(r.code).not.toContain('new Array');
+  });
+
+  test('evaluate the base, bounds and stride once in source order', () => {
+    const r = check(epsil(`
+      let n = 0
+      let y = (do { n = n + 1; L })[do { n = n + 1; n }..do { n = n + 1; n } by do { n = n + 1; n - 3 }]
+      (sum(y), n)
+    `), [{ L: [1, 2, 3] }]);
+    expect(r.run!({ L: [1, 2, 3] } as never)).toEqual([5, 4]);
+    check(epsil(`
+      let a = [2, 4, 6]
+      let y = a[..2]
+      a[1] = 99
+      y
+    `), [{}]);
+    expect(failure(() => js(epsil('[random() for k in 1..5][..2]')))).toMatch(/effect/);
+  });
+
+  test('a short prefix reads only the selected terms of a large range', () => {
+    const r = js(epsil('(1..k)[..2]'));
+    expect(r.code).not.toContain('new Array');
+    expect(r.run!({ k: 5_000_000_000 })).toEqual([1, 2]);
+    expect(r.run!({ k: 1 })).toEqual([1, NaN]);
+  });
+
+  test('zero steps and oversized spans fail before a walk', () => {
+    expect(failure(() => js(epsil('L[..1 by 0]')))).toMatch(/zero span step/);
+    expect(failure(() => js(epsil('L[..1.5]')))).toMatch(/integer/);
+    expect(failure(() => js(epsil('L[..10001]')))).toMatch(/too many positions/);
+    expect(() => js(epsil('L[..1 by k]')).run!({ L: [1], k: 0 } as never)).toThrow(RangeError);
+    expect(() => js(epsil('L[..k] |> sum')).run!({ L: [], k: 10001 } as never)).toThrow(RangeError);
+  });
+
+  test.each(['L3[..2]', 'L3[..1 by -1]'])('%s has a static shape', (s) => {
+    expect(glsl(epsil(s)).success).toBe(true);
+    expect(interval(epsil(s)).success).toBe(true);
+  });
+});
+
 describe('the witnesses of CE-1464 on JavaScript', () => {
   test('At(Pp, L), a gather of points', () => {
     const r = check(['At', 'Pp', 'L'], [{ Pp: PP, L: [3, 1] }]);
@@ -206,6 +276,79 @@ test('a pure map over a gather uses one build', () => {
     Math.cos(phase * 3),
     NaN,
   ]);
+});
+
+describe('JavaScript gathers with a common length', () => {
+  const left = ['RotateLeft', 'L', 1];
+  const right = ['RotateRight', 'L', 1];
+  const sum = ['Add', left, right];
+
+  test('a chain reads each rotation in one loop and owns its output', () => {
+    const r = js(['Add', left, right, ['RotateLeft', 'L', -6]]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(1);
+    expect(r.code).toContain('_SYS.tick');
+    expect(r.run!({ L: [] })).toEqual([]);
+    expect(r.run!({ L: [0.25] })).toEqual([0.75]);
+    const L = [1, 2, 4, 8];
+    const result = r.run!({ L });
+    expect(L).toEqual([1, 2, 4, 8]);
+    L[0] = 10;
+    expect(r.run!({ L })).toEqual([14, 22, 20, 16]);
+    expect(result).toEqual([14, 13, 11, 7]);
+  });
+
+  test('a selection reuses the sum and compares exactly', () => {
+    const r = js(['Which', ['Equal', sum, 3], 1, ['Equal', sum, 2], 'L', 'True', 0]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(1);
+    // Two reads for the shared sum and one for the selected list arm.
+    expect(r.code?.match(/_\.L\[/g)).toHaveLength(3);
+    expect(r.run!({ L: [] })).toEqual([]);
+    expect(r.run!({ L: [1, 2, 1, 1] })).toEqual([1, 2, 1, 1]);
+    expect(r.run!({ L: [1, 2 + 1e-12, 1, 1] })).toEqual([0, 2 + 1e-12, 0, 1]);
+  });
+
+  test('a mask returned with the selection keeps its array', () => {
+    const mask = ['Less', 'L', 0];
+    const pick = ['If', mask, 1, 0];
+    const L = [-2, 0, 1];
+    const single = js(pick);
+    expect(single.code?.match(/new Array\(/g)).toHaveLength(1);
+    expect(single.run!({ L })).toEqual([1, 0, 0]);
+    const both = js(['Tuple', mask, pick]);
+    expect(both.code?.match(/new Array\(/g)).toHaveLength(2);
+    expect(both.run!({ L })).toEqual([[true, false, false], [1, 0, 0]]);
+  });
+
+  test('a returned sum stays available after selection', () => {
+    const r = js(['Tuple', sum, ['If', ['Less', sum, 5], 1, 0]]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(2);
+    expect(r.run!({ L: [1, 2, 3] })).toEqual([[5, 4, 3], [0, 1, 1]]);
+  });
+
+  test('a returned operand keeps its own elements', () => {
+    const r = js(['Tuple', left, sum]);
+    expect(r.run!({ L: [1, 2, 3] })).toEqual([[2, 3, 1], [5, 4, 3]]);
+  });
+
+  test('two checked gathers preserve out-of-range reads', () => {
+    const r = js(['Add', ['At', 'L', 'K'], ['At', 'D', 'K']]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(1);
+    expect(r.run!({ L: [1, 2], D: [3], K: [-1, 0, 2] })).toEqual([5, NaN, NaN]);
+  });
+
+  test('length and count errors still precede any element read', () => {
+    const r = js(['Add', left, ['RotateRight', 'K', 1]]);
+    expect(() => r.run!({ L: [], K: [1] })).toThrow(/incompatible-dimensions/);
+    const checked = js(['Add', left, ['RotateRight', 'L', 'x']]);
+    expect(() => checked.run!({ L: [], x: 0.5 })).toThrow(/incompatible-type/);
+  });
+
+  test('a random shift is drawn once outside the loop', () => {
+    const r = js(['Add', left, ['RotateRight', 'L', ['Floor', ['Random']]]]);
+    expect(r.code?.match(/drawNextRandomNumber/g)).toHaveLength(1);
+    expect(r.code!.indexOf('drawNextRandomNumber')).toBeLessThan(r.code!.indexOf('for ('));
+    expect(r.run!({ L: [1, 2, 3] })).toEqual([3, 5, 4]);
+  });
 });
 
 describe('If and Which of a list condition on JavaScript', () => {

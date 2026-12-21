@@ -283,7 +283,7 @@ let quinticRoots = map(iv => refine(quintic, iv, 1e-12), isolate(quintic))
 check("quintic real roots", length(quinticRoots), 3)
 checkNear("quintic root", quinticRoots[2], 0.508499484657333, 1e-11)
 // The library's numeric roots agree.
-let libraryReal = sort(filter(nSolve(x^5 - 4x + 2 == 0, x), r => im(r) == 0))
+let libraryReal = nSolve(x^5 - 4x + 2 == 0, x)[im(_) == 0] |> sort
 checkNear("nSolve agrees", libraryReal[1], quinticRoots[1], 1e-9)
 
 // ---------------------------------------------------------------------------
@@ -460,7 +460,7 @@ check("F5 x^5 - x", factorModP({p: 5}, [0, 4, 0, 0, 0, 1]), [
 type alias mpoly = dictionary<number>
 
 expKey(e: list<integer>) = stringJoin(map(String, e), ",")
-keyExp(k: string) = listFrom(map(s => numberFrom(s), stringSplit(k, ",")))
+keyExp(k: string) = map(s => numberFrom(s), stringSplit(k, ","))
 
 // Monomial orders: a comparator that is true when a > b.
 function lexGreater(a, b) -> boolean {
@@ -496,14 +496,8 @@ check("grevlex order", sort(monomials, grevlexGreater), [
 const mvars = [x, y, z]
 
 // From an expression: expand it, then read each term c x^a y^b z^c.
-// workaround: `[polynomialDegree(term, v) for v in mvars]` takes the degree
-// in the symbol `v` itself, 0 (CE-3188), so the variables are written out.
 function exponentsOf(term) -> list<integer> {
-  [
-    polynomialDegree(term, x),
-    polynomialDegree(term, y),
-    polynomialDegree(term, z),
-  ]
+  [polynomialDegree(term, evaluate(v)) for v in mvars]
 }
 
 // The coefficient stored under a key, 0 when the key is absent. An absent
@@ -551,13 +545,7 @@ function exprOf(p: mpoly) {
   sum([p[k] * product(mvars^keyExp(k)) for k in keys(p)])
 }
 
-// workaround: `dictionaryFrom(filter(entries(p), ...))` has the type
-// `dictionary`, which an `mpoly` parameter refuses (CE-3124).
-function mclean(p: mpoly) -> mpoly {
-  let result: mpoly = {}
-  for k in keys(p) { if p[k] != 0 { result[k] = p[k] } }
-  result
-}
+mclean(p: mpoly) -> mpoly = {[k]: p[k] for k in keys(p) if p[k] != 0}
 mlength(p: mpoly) -> integer = length(keys(p))
 
 function maddScaled(p: mpoly, q: mpoly, c, shiftBy: list<integer>) -> mpoly {
@@ -581,7 +569,7 @@ divides(a: list<integer>, b: list<integer>) = all(b - a, d => d >= 0)
 // divisible by a leading monomial of a g_i.
 function mdivide(p: mpoly, gs: list<mpoly>, greater) {
   let empty: mpoly = {}
-  let qs = listFrom(map(_ => empty, gs))
+  let qs = map(_ => empty, gs)
   let r: mpoly = {}
   let rest: mpoly = p
   while mlength(rest) > 0 {
@@ -612,11 +600,15 @@ let (quots, remainder) = mdivide(
 )
 check("division remainder", expand(exprOf(remainder)), x^2 + y + 1)
 check("division quotient", expand(exprOf(quots[1])), x^2 + y)
-// workaround: `expand(exprOf(...) * ...)` written inline is not expanded (CE-3122).
-let recombined = exprOf(quots[1]) * (x * y - 1)
-  + exprOf(quots[2]) * (y^2 - 1)
-  + exprOf(remainder)
-check("division identity", expand(recombined), expand(x^3 * y + x * y^2 + 1))
+check(
+  "division identity",
+  expand(
+    exprOf(quots[1]) * (x * y - 1)
+      + exprOf(quots[2]) * (y^2 - 1)
+      + exprOf(remainder)
+  ),
+  expand(x^3 * y + x * y^2 + 1),
+)
 
 // ---------------------------------------------------------------------------
 // 7. Buchberger's algorithm
@@ -627,7 +619,7 @@ function spoly(f: mpoly, g: mpoly, greater) -> mpoly {
   let b = leadExp(g, greater)
   // `max(a, b)` of two lists is the largest element of both, not the
   // componentwise maximum, so the lcm of the monomials is written out.
-  let l = listFrom([max(a[k], b[k]) for k in 1..length(a)])
+  let l = [max(a[k], b[k]) for k in 1..length(a)]
   let sf = maddScaled({}, f, 1 / leadCoeff(f, greater), l - a)
   maddScaled(sf, g, -1 / leadCoeff(g, greater), l - b)
 }
@@ -696,9 +688,7 @@ check(
 // The generators reduce to 0 modulo the basis: they lie in the ideal.
 check(
   "generators in ideal",
-  listFrom(
-    map(g => mlength(mdivide(mpolyOf(g), gbLex, lexGreater)[2]), smallGens)
-  ),
+  map(g => mlength(mdivide(mpolyOf(g), gbLex, lexGreater)[2]), smallGens),
   [0, 0],
 )
 
@@ -753,7 +743,7 @@ check("cyclotomic small", map(cyclotomic, [1, 6, 12, 15]), [
 // The degree of Phi_n is Euler's totient.
 check(
   "cyclotomic degree",
-  listFrom(map(n => degree(cyclotomic(n)), 1..12)),
+  map(n => degree(cyclotomic(n)), 1..12),
   totient(1..12),
 )
 // Phi_105, the first with a coefficient other than 0 and ±1 (-2, sympy),
@@ -767,7 +757,11 @@ check("cyclotomic prime", cyclotomic(13), repeat(1, 13))
 
 // Each family from its three-term recurrence p(n+1) = (a x + b) p(n) - c p(n-1),
 // with the coefficients given as functions of n.
-type alias family = record{p0: poly, p1: poly, step: (integer) -> tuple<number, number, number>}
+type alias family = record{
+  p0: poly,
+  p1: poly,
+  step: (integer) -> tuple<number, number, number>
+}
 
 function orthogonal(fam: family, n: integer) -> poly {
   let (prev, cur) = (fam.p0, fam.p1)
@@ -824,16 +818,12 @@ function pintegral(p: poly, a, b) {
 let P = map(n => orthogonal(legendre, n), 0..5)
 check(
   "legendre orthogonal",
-  listFrom([
-    pintegral(pmul(P[i], P[j]), -1, 1)
-    for i in 1..6, j in 1..6
-    if i < j
-  ]),
+  [pintegral(pmul(P[i], P[j]), -1, 1) for i in 1..6, j in 1..6 if i < j],
   repeat(0, 15),
 )
 check(
   "legendre norms",
-  listFrom([pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6]),
+  [pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6],
   2 / (2 * (0..5) + 1),
 )
 // T_n(cos t) = cos(n t)

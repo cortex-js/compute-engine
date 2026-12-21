@@ -96,7 +96,7 @@ describe('EPSIL PARSING DIRECTIVES', () => {
       allowHostPragmas: true,
     });
     expect(diags).toHaveLength(0);
-    expect(stringValue(operand(value, 1))).toBe(process.env['HOME']);
+    expect(stringValue(operand(value, 1))).toBe(process.env['HOME'] ?? '');
   });
   test('Warning directive', () => {
     // `#warning` no longer writes to the console; it evaluates to its
@@ -1206,7 +1206,7 @@ describe('EPSIL PARSING EXTENDED STRINGS', () => {
           String,
           [
             string-literal-closing-delimiter-expected,
-            #",
+            "#,
           ],
         ],
       ]
@@ -1218,11 +1218,16 @@ describe('EPSIL PARSING EXTENDED STRINGS', () => {
           String,
           [
             string-literal-closing-delimiter-expected,
-            ##",
+            "##,
           ],
         ],
       ]
     `);
+    // The argument is the delimiter that is missing, not the opening one
+    // (CE-1578).
+    expect(parseEpsil('let t = ##"abc')[1].map((d) => d.message)).toEqual([
+      ['string-literal-closing-delimiter-expected', '"##'],
+    ]);
   });
 });
 
@@ -1779,13 +1784,9 @@ describe('EPSIL PARSING OPERATORS', () => {
       'Error',
       ['String', ['asymmetric-operator-whitespace', '*']],
     ]);
-    // `-1+-2`: the lexer maximal-munches `+-` into one (non-operator) token, so
-    // `-1` ends the first expression; `+-2` on the same line with no separator
-    // is a diagnostic (language-review §2.5), no longer a silent `Block`.
-    expect(invalidEpsil('-1+-2')).toStrictEqual([
-      'Error',
-      ['String', ['unexpected-symbol', '+-']],
-    ]);
+    // `-1+-2`: the run `+-` is not an operator, but it is the infix `+`
+    // followed by the prefix `-`, so it lexes as two tokens (CE-3132).
+    expect(validEpsil('-1+-2')).toStrictEqual(['Add', -1, -2]);
   });
   test('Logic Operators', () => {
     expect(validEpsil('x && y && (a || b)')).toStrictEqual([

@@ -1086,6 +1086,16 @@ export type TypeResolver = {
    */
   conformsTo?: (type: Type, protocol: string) => boolean;
   /**
+   * Whether a value of the ground type `type` can conform to `protocol`: the
+   * type conforms ({@link conformsTo}), or a declared conformer is a subtype
+   * of it. With a conformance declared for `integer`, the answer is `true`
+   * for `number` and for `real<0..>`, whose integers conform, and `false` for
+   * `string`. The `where T is P` check admits
+   * such a type, and the value decides when the call runs. A resolver without
+   * it admits only a type that conforms.
+   */
+  mayConform?: (type: Type, protocol: string) => boolean;
+  /**
    * The identity key of the protocol that `name` names where the type is
    * parsed (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section
    * 3.2): `P` for the first record of the name, `P#2`, ... for the later

@@ -439,6 +439,7 @@ function markPipedTopic(
   const { node, parent, index: position } = found;
   if (operator(parent) !== 'Pipe' || position !== 1) return;
   const qualified = operator(node) === 'Apply';
+  if (head === 'Rule' && (qualified || !context.visible.has(head))) return;
   const call: MathJsonExpression = qualified
     ? [head, ...operands(node).slice(1)]
     : node;

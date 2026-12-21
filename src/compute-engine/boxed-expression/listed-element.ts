@@ -1,3 +1,4 @@
+import { recursionLimitError } from '../engine-runtime-state.js';
 import type {
   Expression,
   EvaluateOptions,
@@ -6,22 +7,31 @@ import type {
 import { CancellationError } from '../../common/interruptible.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { isDebugHookFailure } from '../../common/debug-hook.js';
-import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 import {
   collectionSourceOperands,
+  countBeforeListing,
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
   isWalkableFiniteCollection,
+  setProducesSetHook,
 } from '../collection-utils.js';
 import {
   isAbstractCollectionTypeOf,
   isKindOpenOperandType,
+  sourceValueDecidesKind,
 } from './broadcast-lift-type.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import {
   isTransitivelyPure,
   repeatsWithoutEffect,
 } from './transitive-purity.js';
+import {
+  incompleteWalkCount,
+  missedElementsSince,
+  withUndecidedElements,
+} from './incomplete-walks.js';
+import { inLazyViewContext } from './lazy-view-context.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
   beginObjectDeps,
@@ -54,6 +64,25 @@ import {
  * work of the whole snapshot is bounded by `max`.
  */
 export type SnapshotBudget = { used: number; max: number };
+
+/**
+ * Count the views on the way to a nested element. In `x + v`, where
+ * `v = map(f, 1..oo)` and `f(x) = x + v`, each element adds another
+ * Map over the same source. Reading it runs the whole chain again.
+ * The callbacks return before we expand the element, so their ordinary
+ * recursion check never sees this nesting (CE-3507, CE-3591).
+ */
+export function listingDepth(view: Expression, depth: number): number {
+  if (depth === 0) return 1;
+  // Keep the native stack bounded even when user recursion is unlimited.
+  const limit = Math.min(view.engine.recursionLimit, 256);
+  while (isFunction(view, 'Map') && isFunction(view.op2, 'Map')) {
+    if (++depth >= limit) throw recursionLimitError();
+    view = view.op2;
+  }
+  if (depth >= limit) throw recursionLimitError();
+  return depth + 1;
+}
 
 /**
  * True when the `count` of the collection `x` is known without a walk of its
@@ -108,10 +137,13 @@ export function hasConstantTimeCount(x: Expression): boolean {
 
 /** An upper bound on emitted cells that does not enumerate a view or call
  * its callback. Filters and set maps can shrink their sources. An unknown
- * bound stays unknown; it must not be obtained by reading a filter's count. */
+ * bound stays unknown; it must not be obtained by reading a filter's count.
+ * `root` is the collection that is to be listed: `x`, or a collection that
+ * has `x` as a source. */
 export function listingCountUpperBound(
   x: Expression,
-  memo = new Map<Expression, number | undefined>()
+  memo = new Map<Expression, number | undefined>(),
+  root: Expression = x
 ): number | undefined {
   if (memo.has(x)) return memo.get(x);
   // Mark an active node too, so symbols whose values form a cycle stop.
@@ -119,11 +151,33 @@ export function listingCountUpperBound(
   let count: number | undefined;
   if (isSymbol(x)) {
     const value = x.value;
-    if (value !== undefined) count = listingCountUpperBound(value, memo);
+    if (value !== undefined) count = listingCountUpperBound(value, memo, root);
   } else if (isFunction(x, 'Map') && x.nops >= 2) {
-    const bounds = x.ops.slice(1).map((op) => listingCountUpperBound(op, memo));
+    const bounds = x.ops
+      .slice(1)
+      .map((op) => listingCountUpperBound(op, memo, root));
     const known = bounds.filter((n): n is number => n !== undefined);
     if (known.length > 0) count = Math.min(...known);
+  } else if (
+    isFunction(x) &&
+    ['Zip', 'Slice', 'RotateLeft', 'RotateRight', 'Differences'].includes(
+      x.operator
+    )
+  ) {
+    // A view with no effect needs no bound: its walk counts the elements it
+    // gives. A listing reserves the bound, and a bound larger than the count
+    // (a rotation of a `Filter`) would leave less budget for the elements of
+    // nested collections.
+    if (!isTransitivelyPure(root)) {
+      const bounds = (x.operator === 'Zip' ? x.ops : [x.op1]).map((op) =>
+        listingCountUpperBound(op, memo, root)
+      );
+      // The shortest operand ends the walk of a `Zip`.
+      const known = bounds.filter((n): n is number => n !== undefined);
+      const source = known.length > 0 ? Math.min(...known) : undefined;
+      count =
+        x.operator === 'Slice' ? sliceCountUpperBound(x.ops, source) : source;
+    }
   } else if (
     isFunction(x) &&
     [
@@ -139,11 +193,11 @@ export function listingCountUpperBound(
       'Scan',
     ].includes(x.operator)
   ) {
-    count = listingCountUpperBound(x.op1, memo);
+    count = listingCountUpperBound(x.op1, memo, root);
   } else if (isFunction(x, 'Take') && isNumber(x.op2)) {
     const n = x.op2.re;
     if (Number.isSafeInteger(n)) {
-      const source = listingCountUpperBound(x.op1, memo);
+      const source = listingCountUpperBound(x.op1, memo, root);
       count = Math.min(Math.abs(n), source ?? Infinity);
     }
   } else if (isFunction(x, 'Join') || isFunction(x, 'ListJoin')) {
@@ -157,7 +211,7 @@ export function listingCountUpperBound(
     for (const op of x.ops) {
       const bound = isTupleOrTupleUnionShapedType(op.type.type)
         ? 1
-        : listingCountUpperBound(op, memo);
+        : listingCountUpperBound(op, memo, root);
       if (bound === undefined) {
         total = -1;
         break;
@@ -167,7 +221,7 @@ export function listingCountUpperBound(
     if (total >= 0) count = total;
   } else if (isFunction(x, 'Append') && x.nops >= 1) {
     // Each appended operand is one element.
-    const source = listingCountUpperBound(x.op1, memo);
+    const source = listingCountUpperBound(x.op1, memo, root);
     if (source !== undefined) count = source + x.nops - 1;
   } else if (isFunction(x, 'Comprehension') && x.nops >= 2) {
     // A comprehension emits at most one element for each combination of the
@@ -232,7 +286,7 @@ export function listingCountUpperBound(
         indices.push(...clause.ops[0].symbols);
         continue;
       }
-      const bound = listingCountUpperBound(domain, memo);
+      const bound = listingCountUpperBound(domain, memo, root);
       if (bound === undefined) {
         product = -1;
         break;
@@ -304,6 +358,155 @@ export function listingCountUpperBound(
 }
 
 /**
+ * An upper bound on the number of elements of a `Slice` with the operands
+ * `ops` (`Slice(xs, start, end)` or `Slice(xs, start..end)`), where `source`
+ * is an upper bound on the count of `xs`, if one is known. The answer is
+ * `undefined` when an index is not an integer literal, or when the length
+ * depends on a source with no finite bound.
+ *
+ * The bound follows the indices, not the source alone: with the count of the
+ * source, a short slice of a long or infinite source would be over the budget
+ * of a listing.
+ */
+function sliceCountUpperBound(
+  ops: ReadonlyArray<Expression>,
+  source: number | undefined
+): number | undefined {
+  const span = ops[1];
+  // The third operand of a `Range` is its step, which is 1 in a span.
+  const indices = isFunction(span, 'Range')
+    ? span.ops.slice(0, 2)
+    : ops.slice(1);
+  if (indices.length !== 2) return undefined;
+  const [start, end] = indices.map((i) =>
+    isNumber(i) && i.isInteger ? i.re : NaN
+  );
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end))
+    return undefined;
+  const n = source ?? Infinity;
+  let count: number;
+  if (start < 0) {
+    // From `start` to the end of the source there are at most `-start`
+    // elements, whatever its count.
+    count = end < 0 ? end - start + 1 : Math.min(-start, end);
+  } else {
+    const last = end < 0 ? n + end + 1 : Math.min(end, n);
+    count = last - Math.max(start, 1) + 1;
+  }
+  count = Math.max(0, Math.min(count, n));
+  return Number.isFinite(count) ? count : undefined;
+}
+
+/**
+ * Whether the only effect, on a walk of the collection `x`, of an element
+ * that the predicate of a `Filter` does not decide is that the element is
+ * not given. It is so for a `Filter`, and for a view that pulls the elements
+ * of such a source in order (`Take(Filter(…), 2)`).
+ *
+ * Any other operator can end its walk with no element and no record of it:
+ * `Sort(Filter(…))` stays unevaluated, and a read by position
+ * (`BoxedFunction.at()`) gives `undefined`. A listing of
+ * `Take(Sort(Filter(…)), 2)` would then be `[]`. So for an operator that is
+ * not in the table, the answer is `true` only when no `Filter` is below it.
+ *
+ * No callback runs for this answer: the walk of `x` already applied them,
+ * and a callback can change a variable. Each view is examined in the
+ * activation it was made in, as a walk reads it: a view that a function
+ * returned can name a local variable of that function.
+ */
+function leavesOutUndecidedElements(x: Expression): boolean {
+  return inLazyViewContext(x, () => sourceLeavesOutUndecided(symbolValue(x)));
+}
+
+/** See `leavesOutUndecidedElements()`. */
+function sourceLeavesOutUndecided(x: Expression): boolean {
+  if (!canHoldFilter(x)) return true;
+  if (!isFunction(x)) return false;
+  switch (x.operator) {
+    case 'Filter':
+    case 'TakeWhile':
+    case 'DropWhile':
+      return leavesOutUndecidedElements(x.op1);
+    // The elements of several mapped collections are paired.
+    case 'Map':
+      return x.nops === 2 && leavesOutUndecidedElements(x.op2);
+    // A source with a count is read by position (`takeCells()`,
+    // `library/collections.ts`).
+    case 'Take':
+    case 'Drop':
+    case 'Rest': {
+      const source = symbolValue(x.op1);
+      return (
+        source.isLazyCollection &&
+        leavesOutUndecidedElements(source) &&
+        // Last: the count of a source that is not in the table (`Zip`) can
+        // apply a callback.
+        countBeforeListing(source) === undefined
+      );
+    }
+    // The other operands of `Append` are elements.
+    case 'Append':
+      return leavesOutUndecidedElements(x.op1);
+    case 'Join':
+    case 'ListJoin':
+      return x.ops.every(leavesOutUndecidedElements);
+  }
+  return false;
+}
+
+/** The value of `x` when `x` is a symbol that has one, also when that value
+ * is a symbol; otherwise `x`. */
+export function symbolValue(x: Expression): Expression {
+  const seen = new Set<Expression>();
+  while (isSymbol(x) && x.value !== undefined && !seen.has(x)) {
+    seen.add(x);
+    x = x.value;
+  }
+  return x;
+}
+
+/**
+ * Whether the evaluation of `x` can walk a `Filter`: there is one in `x`, in
+ * the value of a symbol in `x`, or in the body of a user function that `x`
+ * names. It is also `true` for a symbol that stands for a collection or a
+ * function that cannot be read here.
+ */
+function canHoldFilter(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (seen.has(x)) return false;
+  seen.add(x);
+  const visit = (e: Expression | undefined): boolean =>
+    e !== undefined && inLazyViewContext(e, () => canHoldFilter(e, seen));
+  if (isDictionary(x)) return x.values.some(visit);
+  if (!isFunction(x) && !isSymbol(x)) return false;
+  if ((isSymbol(x) ? x.symbol : x.operator) === 'Filter') return true;
+  const def = x.operatorDefinition;
+  const value = isSymbol(x) ? x.value : x.valueDefinition?.value;
+  if (isSymbol(x) && value === undefined && def === undefined)
+    return x.type.matches('collection<any>') || x.type.matches('function');
+  // A function with several clauses has no single body (see
+  // `containsAsyncOnly()`, `async-only-descendants.ts`).
+  const clauses = (
+    def as
+      | {
+          _multiClauseFunction?: {
+            clauses?: ReadonlyArray<{ literal: Expression }>;
+          };
+        }
+      | undefined
+  )?._multiClauseFunction?.clauses;
+  return (
+    visit(def?._lambdaLiteral) ||
+    visit(def?.lambda?.body) ||
+    visit(value) ||
+    (clauses?.some((c) => visit(c.literal)) ?? false) ||
+    (isFunction(x) && x._numericStore === undefined && x.ops.some(visit))
+  );
+}
+
+/**
  * An element of a `ListJoin` operand, as the snapshot of the literal holds
  * it: a finite lazy collection is replaced by the list (or the set) of its
  * elements, at every depth, and any other element is returned unchanged.
@@ -316,20 +519,26 @@ export function listingCountUpperBound(
  *
  * An element is kept as it is when it is not known to be finite, when its
  * elements cannot be computed, when it is neither indexed nor a set (a
- * keyed view), when it is a held conditional (`Which`, `If`: a
+ * keyed view, see below), when it is a held conditional (`Which`, `If`: a
  * restricted collection, not a view), when its elements would use more
- * than the rest of the budget, or when the walk throws. Two exceptions of
- * the walk are thrown again: a cancellation other than an iteration limit,
- * and the exception of a debugger hook (`isDebugHookFailure()`).
+ * than the rest of the budget, when the walk misses elements
+ * (`incomplete-walks.ts`), or when the walk throws. Two exceptions of the
+ * walk are thrown again: a cancellation other than an iteration limit, and
+ * the exception of a debugger hook (`isDebugHookFailure()`).
  *
- * With `admitKeyed`, a keyed view (a view typed as a dictionary or a record,
- * such as a `Filter` of a dictionary, or a `Join` or an `Append` that adopts
- * the keyed kind of an operand, `producesKeyed`) is listed too, into a
- * `Dictionary` of the entries its iterator yields. The accumulator of a
- * fold is listed this way (`settledAccumulator`, `library/collections.ts`):
- * it is the whole value of a step, so each kind of view it can be must have
- * a literal. An element of a list literal is not: there a keyed view stays
- * a view, as before.
+ * A keyed view (a view typed as a dictionary or a record, such as a `Filter`
+ * of a dictionary, or a `Join` or an `Append` that adopts the keyed kind of
+ * an operand, `producesKeyed`) is listed into a `Dictionary` of the entries
+ * its iterator yields in two cases:
+ *
+ * - it has an effect. Kept as a view, it would make the effect again at each
+ *   read, wherever it is: an argument, an element of a literal, an element of
+ *   another view;
+ * - with `admitKeyed`. The accumulator of a fold is listed this way
+ *   (`settledAccumulator`, `library/collections.ts`): it is the whole value
+ *   of a step, so each kind of view it can be must have a literal.
+ *
+ * Any other keyed view stays a view.
  */
 export function listedElement(
   ce: ComputeEngine,
@@ -337,7 +546,8 @@ export function listedElement(
   budget: SnapshotBudget,
   allowImpure = true,
   admitKeyed = false,
-  admitRange = false
+  admitRange = false,
+  depth = 0
 ): Expression {
   if (!x.isValid || !x.isLazyCollection) return x;
   if (isFunction(x, 'Which') || isFunction(x, 'If')) return x;
@@ -355,6 +565,7 @@ export function listedElement(
   // `evaluateAsync` handler stays lazy: the walk below is synchronous and
   // would store the applications unevaluated (`holdsAsyncOnlyOperator`).
   if (holdsAsyncOnlyOperator(x)) return x;
+
   const elements: Expression[] = [];
   let isSet = false;
   let isKeyed = false;
@@ -369,9 +580,14 @@ export function listedElement(
     // a walk that calls `keep`.
     if (!pure && (!allowImpure || bound === undefined)) return x;
     if (!isWalkableFiniteCollection(x)) return x;
-    isSet = !x.isIndexedCollection && x.type.matches('set<any>');
+    // A set by its type, or by the value of its source when its type leaves
+    // the kind open (`producesSet`: `Filter(d, p)` with `d` declared `any`).
+    isSet = !x.isIndexedCollection && producesSet(x);
     isKeyed =
-      !isSet && !x.isIndexedCollection && admitKeyed && producesKeyed(x);
+      !isSet &&
+      !x.isIndexedCollection &&
+      (admitKeyed || !pure) &&
+      producesKeyed(x);
     if (!isSet && !isKeyed && !x.isIndexedCollection) return x;
     const fits = bound !== undefined && bound <= budget.max - budget.used;
     if (!pure && (!allowImpure || !fits)) return x;
@@ -382,15 +598,43 @@ export function listedElement(
       reserved = bound;
       budget.used += bound;
     }
-    for (const y of x.each()) {
-      if (reserved === undefined) {
-        if (budget.used >= budget.max) return x;
-        budget.used += 1;
+    // A walk that missed elements (`incomplete-walks.ts`) does not list `x`:
+    // `Map(f, Most(xs))` over a source `xs` that cannot be read by position
+    // yields nothing, and its value is not `[]`. An element for which the
+    // predicate of a `Filter` is neither true nor false is not missed: it is
+    // not in the list, when `leavesOutUndecidedElements(x)`. Only the steps
+    // of the walk of `x` are measured: a child that stays a view keeps its
+    // place.
+    const childDepth = listingDepth(x, depth);
+    const complete = withUndecidedElements(() => {
+      let walks = incompleteWalkCount();
+      let leavesOut: boolean | undefined;
+      const missed = (): boolean =>
+        incompleteWalkCount() !== walks &&
+        (missedElementsSince(walks) ||
+          !(leavesOut ??= leavesOutUndecidedElements(x)));
+      for (const y of x.each()) {
+        if (missed()) return false;
+        if (reserved === undefined) {
+          if (budget.used >= budget.max) return false;
+          budget.used += 1;
+        }
+        elements.push(
+          listedElement(
+            ce,
+            y,
+            budget,
+            allowImpure && reserved !== undefined,
+            false,
+            false,
+            childDepth
+          )
+        );
+        walks = incompleteWalkCount();
       }
-      elements.push(
-        listedElement(ce, y, budget, allowImpure && reserved !== undefined)
-      );
-    }
+      return !missed();
+    });
+    if (!complete) return x;
   } catch (e) {
     if (
       e instanceof CancellationError &&
@@ -430,9 +674,10 @@ export function listedElement(
  * Each element is listed with `listedElement`, so the rules are those of a
  * spread: an element is kept as it is when it is not known to be finite
  * (`filter(1..oo, p)`), when it is neither indexed nor typed as a set (a
- * keyed view over a dictionary), when it is a held conditional, or when the
- * walk throws. An indexed element becomes a `List`, and an element typed as
- * a set becomes a `Set`.
+ * view over a dictionary) and has no effect, when it is a held conditional,
+ * or when the walk throws. An indexed element becomes a `List`, an element
+ * typed as a set becomes a `Set`, and a view over a dictionary that has an
+ * effect becomes a `Dictionary`.
  *
  * One budget of `ce.maxCollectionSize` elements is shared by all the
  * elements of the literal, at every depth. It counts only the elements
@@ -496,17 +741,30 @@ export function listedLiteralElements(
  * listed by the rules of `listedElement()`: a nested `Range` stays a range.
  * Under a numeric approximation, a listed argument is approximated, as an
  * element of a list literal is (`listedLiteralElements()`).
+ *
+ * With `effectsOnly`, the arguments of a call of a function of the program
+ * (a function literal, a function of several clauses), only an argument
+ * that has an effect (`hasListingEffect()`) is listed, an indexed one, a set
+ * or a view of a dictionary: the function reads its parameter as one value,
+ * so the effects of its elements happen once, at the call, and not again at
+ * each read in the body (CE-3190). An argument with no effect stays lazy. `Print` lists its
+ * operands in the same way.
  */
 export function listedHostArguments(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
-  numericApproximation: boolean
+  numericApproximation: boolean,
+  effectsOnly = false
 ): ReadonlyArray<Expression> {
   let result: Expression[] | undefined;
   for (let i = 0; i < ops.length; i++) {
     const x = ops[i];
     let listed = x;
-    if (x.isValid && x.isLazyCollection && x.isIndexedCollection === true) {
+    if (
+      x.isValid &&
+      x.isLazyCollection &&
+      (effectsOnly ? hasListingEffect(x) : x.isIndexedCollection === true)
+    ) {
       const budget = { used: 0, max: ce.maxCollectionSize };
       listed = listedElement(ce, x, budget, true, false, true);
       if (listed !== x && numericApproximation)
@@ -516,6 +774,24 @@ export function listedHostArguments(
     if (result !== undefined) result.push(listed);
   }
   return result ?? ops;
+}
+
+/**
+ * Whether the lazy collection `x` has an effect that a computation of its
+ * elements makes again at each read: its function assigns a variable
+ * outside itself, prints, draws a random number, or calls a function that
+ * does. Such a collection is listed when it is assigned
+ * (`listedAssignedValue()` of `library/core.ts`) or passed to a function of
+ * the program or to `Print` (`listedHostArguments()`), so that its effects
+ * happen once (CE-3190).
+ *
+ * The effects of the node (`isPure`) are cached on it, so a collection with
+ * no effect costs that read only. A node that is not pure is checked again
+ * by `isTransitivelyPure()`, which accepts the writes of a function that
+ * stay in its call.
+ */
+export function hasListingEffect(x: Expression): boolean {
+  return x.isPure !== true && !isTransitivelyPure(x);
 }
 
 /**
@@ -958,19 +1234,66 @@ export function holdsAsyncOnlyOperator(x: Expression): boolean {
  * enumerated) does not make the node a set: its kind is not known, and the
  * facts the handlers derive then are the ones that hold for a list. The
  * count of `Join(Range(1, ∞), xs)` stays `∞`, which is true whatever `xs`
- * holds. */
+ * holds.
+ *
+ * A `Filter` or a `Dedup` keeps the kind of its source, also when its type
+ * says nothing (`any`, the type of `Filter(d, p)` with `d` declared `any`):
+ * its kind is then the kind of the value its source holds
+ * (`kindFollowsHeldSources`). */
 export function producesSet(expr: Expression): boolean {
   if (expr.type.matches(BARE_SET_STRUCTURAL_TYPE)) return true;
-  if (!isAbstractCollectionTypeOf(expr.type.type) || expr.isIndexedCollection)
-    return false;
+  if (!kindFollowsHeldSources(expr) || expr.isIndexedCollection) return false;
   if (producesKeyed(expr)) return false;
   return collectionSourceOperands(expr).some(
     (op) =>
-      isKindOpenOperandType(op.type.type) &&
+      sourceValueDecidesKind(op) &&
       op.isCollection &&
       op.isEnumerableCollection !== false &&
       op.isIndexedCollection === false
   );
+}
+
+setProducesSetHook(producesSet);
+
+/**
+ * Whether the kind of `expr` (a set, or a collection of another kind) is not
+ * known now, so that `producesSet(expr) === false` does not mean "not a set".
+ * An equality test then declines where the two kinds would decide it.
+ *
+ * The kind is not known for a symbol whose type leaves the kind open
+ * (`isKindOpenOperandType`: an abstract collection type, `any`, `unknown`,
+ * `value`) and that holds no value yet, or that holds a value whose kind is
+ * not known; for another expression of such a type whose kind does not
+ * follow its sources (an unresolved call `f(x)`); and for a node whose kind
+ * follows its held sources (`kindFollowsHeldSources`) when it is not a set,
+ * not keyed and not indexed now, and one of its sources has a kind that is
+ * not known, or none of its operands is a source that decides the kind (an
+ * unresolved call typed `collection`). With `d` declared `collection` and no
+ * value,
+ * `Filter(d, p)` is not a set now, but it is one when `d` is later assigned a
+ * set, so `Filter(d, p) == Set(6)` stays unevaluated.
+ */
+export function collectionKindUnknown(expr: Expression): boolean {
+  return collectionKindUnknownAt(expr, 0);
+}
+
+function collectionKindUnknownAt(x: Expression, depth: number): boolean {
+  // A chain this deep is not decided: declining is the sound answer.
+  if (depth > 16) return true;
+  if (producesSet(x) || producesKeyed(x)) return false;
+  if (isSymbol(x)) {
+    if (!isKindOpenOperandType(x.type.type)) return false;
+    const value = x.value;
+    return value === undefined || collectionKindUnknownAt(value, depth + 1);
+  }
+  if (!kindFollowsHeldSources(x)) return isKindOpenOperandType(x.type.type);
+  if (x.isIndexedCollection === true) return false;
+  const sources = collectionSourceOperands(x).filter(sourceValueDecidesKind);
+  // No source decides the kind: the node is an unresolved call typed with an
+  // abstract collection type (`f(1)` with `f: integer -> collection`), whose
+  // value can be a set.
+  if (sources.length === 0) return true;
+  return sources.some((op) => collectionKindUnknownAt(op, depth + 1));
 }
 
 /** Does this node promise a KEYED collection — a `record` or a `dictionary`?
@@ -988,32 +1311,56 @@ export function producesSet(expr: Expression): boolean {
  * evaluated (the evaluation rebuilds the join over the values, whose type is
  * a dictionary), but a `Set` of entry tuples when evaluated with
  * `materialization: true`. The rule reads the held values of `Join` and
- * `Append` only: they are the operators that adopt the kind of their
- * operands. */
+ * `Append`, which adopt the kind of their operands, and of `Filter` and
+ * `Dedup`, which keep the kind of their source (`kindFollowsHeldSources`).
+ * With `d` declared `any` and holding `{a: 1, b: 6}`, `Filter(d, p)` is typed
+ * `any`, and it is a dictionary of the kept entries. */
 export function producesKeyed(expr: Expression): boolean {
   return producesKeyedAt(expr, 0);
 }
 
+/**
+ * Whether the kind of `expr` (a list, a set or a dictionary) is the kind of
+ * the values its sources hold now, and not the kind its type states: a node
+ * typed with an abstract collection type, or a `Filter` or a `Dedup` whose
+ * type leaves the kind open (`isKindOpenOperandType`: an abstract
+ * collection type, `any`, `unknown` or `value`). The type of `Filter` and
+ * `Dedup` echoes the type of the source (`filterResultType`,
+ * `dedupResultType`), so a source declared `any` gives a result typed
+ * `any`.
+ */
+function kindFollowsHeldSources(expr: Expression): boolean {
+  if (isFunction(expr, 'Filter') || isFunction(expr, 'Dedup'))
+    return isKindOpenOperandType(expr.type.type);
+  return isAbstractCollectionTypeOf(expr.type.type);
+}
+
 /** `producesKeyed` at a depth of the descent through the values of symbols
- * and nested joins (see `holdsKeyedValue`). */
+ * and nested views (see `holdsKeyedValue`). */
 function producesKeyedAt(expr: Expression, depth: number): boolean {
   if (
     isRecordShapedType(expr.type.type) ||
     expr.type.matches(DICTIONARY_SHAPE_TYPE)
   )
     return true;
-  if (!isFunction(expr, 'Join') && !isFunction(expr, 'Append')) return false;
-  if (!isAbstractCollectionTypeOf(expr.type.type)) return false;
+  if (
+    !isFunction(expr, 'Join') &&
+    !isFunction(expr, 'Append') &&
+    !isFunction(expr, 'Filter') &&
+    !isFunction(expr, 'Dedup')
+  )
+    return false;
+  if (!kindFollowsHeldSources(expr)) return false;
   return collectionSourceOperands(expr).some(
-    (op) =>
-      isKindOpenOperandType(op.type.type) && holdsKeyedValue(op, depth + 1)
+    (op) => sourceValueDecidesKind(op) && holdsKeyedValue(op, depth + 1)
   );
 }
 
 /** Whether `op` holds a keyed collection (a dictionary or a record) now: its
- * type is keyed, or it is a symbol whose value holds one, or it is a `Join`
- * or an `Append` that is keyed by the values its own sources hold. The
- * descent through symbol values and nested joins is bounded: a chain deeper
+ * type is keyed, or it is a symbol whose value holds one, or it is a `Join`,
+ * an `Append`, a `Filter` or a `Dedup` that is keyed by the values its own
+ * sources hold. The descent through symbol values and nested views is
+ * bounded: a chain deeper
  * than the bound, or a cycle of symbols that hold each other
  * (`a := Append(b, 1)` with `b := a`), answers `false`. */
 function holdsKeyedValue(op: Expression, depth: number): boolean {

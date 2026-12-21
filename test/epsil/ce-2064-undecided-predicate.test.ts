@@ -117,13 +117,129 @@ describe('CE-2064: undecided predicate warning', () => {
     expect((r.warnings[0] as string[])[4]).toBe('1');
   });
 
+  // A listing leaves out the element that the test does not decide, also when
+  // the `filter` is not the whole value of the program.
+  test.each([
+    ['[filter([y, 0, 3], t => t > 0)]', '[[3]]'],
+    ['map(u => u + 1, filter([y, 0, 3], t => t > 0))', '[4]'],
+    ['take(filter([y, 0, 3], t => t > 0), 1)', '[3]'],
+    ['filter(filter([y, 0, 3], t => t > 0), t => t > 1)', '[3]'],
+    ['filter(reverse([y, 0, 3]), t => t > 0)', '[3]'],
+    ['map(x => filter([y, x], t => t > 0), [1, 2])', '[[1],[2]]'],
+    ['join(filter([y, 3], t => t > 0), [4])', '[3,4]'],
+    ['[9, ...filter([5, y, 3], t => t > 0)]', '[9,5,3]'],
+    ['rest(filter([5, y, 3], t => t > 0))', '[3]'],
+    ['let v = filter([5, y, 3], t => t > 0)\ntake(v, 2)', '[5,3]'],
+    ['filter(setFrom([y, 5, 3]), t => t > 0)', 'Set(3, 5)'],
+    ['filter(1..3, t => t > q)', '[]'],
+    // A view with a count, and a source with no count that holds no `filter`.
+    ['filter(take([y, 5, 3], 2), t => t > 0)', '[5]'],
+    ['filter(rest([1, y, 5]), t => t > 0)', '[5]'],
+    ['filter(drop([1, y, 5], 1), t => t > 0)', '[5]'],
+    ['filter(flatMap([y, 5], x => [x, x]), t => t > 0)', '[5,5]'],
+    ['f(a) = [a, y]\nfilter(f(5), t => t > 0)', '[5]'],
+  ])('the element is not listed: %s', (source, expected) => {
+    expect(run(source).value).toBe(expected);
+  });
+
+  // An eager operator over an undecided `filter` has no value, so a view over
+  // it has no element to list. Its value is not a list without the elements.
+  test.each([
+    ['take(sort(F), 2)', 'Take(Sort(F), 2)'],
+    ['[take(sort(F), 2)]', '[Take(Sort(F), 2)]'],
+    ['map(u => u, take(sort(F), 2))', 'Map((u) => u, Take(Sort(F), 2))'],
+    ['join([9], unique(F))', 'Join([9], Unique(F))'],
+    ['[9, ...unique(F)]', 'ListJoin([9], Unique(F))'],
+    ['zip([1, 2], sort(F))', 'Zip([1,2], Sort(F))'],
+    ['take(2 * sort(F), 2)', 'Take(2Sort(F), 2)'],
+    ['map(u => u, take(F * 2, 2))', 'Map((u) => u, Take(2F, 2))'],
+    ['take(cycle(F), 3)', 'Take(Cycle(F), 3)'],
+    [
+      'take([u for u in sort(F)], 2)',
+      'Take(Comprehension(u, Element(u, Sort(F))), 2)',
+    ],
+  ])(
+    'an eager operator over an undecided filter is not listed: %s',
+    (source, expected) => {
+      const r = run(source.replace('F', 'filter([y, 5, 3, 4], t => t > 0)'));
+      expect(r.value).toBe(
+        expected.replace('F', 'Filter([y,5,3,4], (t) => 0 < t)')
+      );
+    }
+  );
+
+  test('a user function that hides an undecided filter is not listed', () => {
+    const r = run(
+      'f(a) = sort(filter([y, a, 3], t => t > 0))\ntake(f(5), 2)'
+    );
+    expect(r.value).not.toBe('[]');
+  });
+
+  // The view that a function returns names the local variable `v`.
+  test.each([
+    ['sort(v)', '[]'],
+    ['v', '[5,3]'],
+  ])('a view that a function returns: take(%s, 2)', (source, list) => {
+    const r = run(
+      `function h(a) { let v = filter([y, 5, 3], t => t > 0); map(u => u, take(${source}, 2)) }\nh(1)`
+    );
+    if (list === '[]') expect(r.value).not.toBe(list);
+    else expect(r.value).toBe(list);
+  });
+
+  test('the listing does not apply the test again', () => {
+    // `n` counts the calls of the test that the listing makes.
+    const calls = (element: string) => {
+      const ce = new ComputeEngine();
+      const r = executeEpsil(
+        ce,
+        `let n = 0\nfunction keep(t) scope { n = n + 1; t > 0 }\nlet r = [take(filter([${element}, 5, 3], keep), 2)]\n(r, n)`
+      );
+      expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      return r.value.toString();
+    };
+    expect(calls('y')).toBe(calls('-1'));
+    expect(calls('y')).toBe('([[5,3]], 3)');
+  });
+
+  test('a filter whose source cannot be read is not listed', () => {
+    // `most(sort(unique(…)))` of a list that a user function computes gives no
+    // element before it is evaluated, so the walk misses elements, with or
+    // without an undecided test.
+    for (const limit of ['0', 'y'])
+      expect(
+        run(
+          'function f(n) { n }\n' +
+            `filter(most(sort(unique(map(f, [3, 1, 2])))), t => t > ${limit})`
+        ).value
+      ).not.toBe('[]');
+    // With no user function, the source is read as the list `[1, 2]` is
+    // (CE-3419).
+    const source = 'most(sort(unique([3, 1, 2])))';
+    expect(run(`filter(${source}, t => t > 0)`).value).toBe('[1,2]');
+    const undecided = run(`filter(${source}, t => t > y)`);
+    expect(undecided.value).toBe('[]');
+    expect(undecided.warnings).toEqual(
+      run('filter([1, 2], t => t > y)').warnings
+    );
+    expect(undecided.warnings).toHaveLength(1);
+    // An undecided test does not say where the prefix ends.
+    expect(run('dropWhile([3, y, 4], t => t > 0)').value).toBe(
+      'DropWhile([3,y,4], (t) => 0 < t)'
+    );
+  });
+
   test('a predicate that decides gives no warning', () => {
     expect(run('filter([1, 2, 3], t => t > 1)')).toEqual({
       value: '[2,3]',
       warnings: [],
       ranges: [],
     });
-    expect(run('filter([y, 0], t => isSame(t, 0))').warnings).toEqual([]);
+    expect(run('filter([y, 0], t => isSame(evaluate(t), 0))')).toEqual({
+      value: '[0]',
+      warnings: [],
+      ranges: [],
+    });
   });
 
   test('the asynchronous route gives the same warning', async () => {

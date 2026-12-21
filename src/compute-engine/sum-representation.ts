@@ -1,36 +1,19 @@
 import type { Type, TypeReference } from '../common/type/types.js';
 import { declarationOf } from '../common/type/reference.js';
-import { resolveTypeForCompilation } from '../common/type/utils.js';
+import {
+  resolveTypeAlias,
+  resolveTypeForCompilation,
+} from '../common/type/utils.js';
 import { isSubtype } from '../common/type/subtype.js';
 
 import type { IComputeEngine } from './global-types.js';
 import { recordOfKey } from './scoped-registry.js';
 
 /**
- * SUM-TYPE COMPILATION POLICY —
- * `docs/plans/2026-08-12-sum-type-sugar-and-compilation.md` §B1, amending D11
- * of `docs/TYPE-SYSTEM.md`
- *
- * **The tag is erased iff it is statically discharged.** A product type
- * discharges its tag at type-check time and erases (D11, unchanged). A SUM's
- * tag is runtime data as soon as `match` branches on it — unless the variants
- * have pairwise-disjoint JS representations, in which case the value itself IS
- * the tag and nothing needs to be reified.
- *
- * Scope: **sugar-declared sums only**. `declareSumType` is the sole writer of
- * `_sumOf` (on each variant's declaration record) and `_sumVariants` (on the
- * sum's), so a hand-assembled union of nominals carries neither and keeps
- * today's behavior exactly — erased constructors, constructor-pattern `match`
- * failing closed.
- *
- * Placement: this module lives at the engine root, not under `compilation/`,
- * even though the policy it computes is a compilation concern. It reads only
- * `ce._typeResolver` and the `common/type` helpers, and two of its consumers
- * sit below `compilation/` in the layering — `type-constructors.ts` (minting a
- * variant's constructor) and `library/collections.ts` (the `At` accessor's
- * compile handler). Filing it under `compilation/` makes those imports cross a
- * layer boundary that the per-layer `no-restricted-imports` overrides in
- * `.oxlintrc.json` reject.
+ * A declared sum has one representation policy across all constructors,
+ * patterns and host boundaries (COMPILATION-MODEL.md, “Sums and objects”).
+ * Only declareSumType writes the ownership links. An arbitrary union of
+ * nominal types supplies no such proof.
  */
 
 /** The JavaScript representation bucket of an erased variant payload. The
@@ -89,6 +72,16 @@ export function bucketOf(t: Type): {
   complexNumber: boolean;
 } {
   const none = { bucket: undefined, complexNumber: false } as const;
+  // An individual variant can itself be the unary payload of another
+  // sum. Its owner may tag it, so its raw tuple body cannot prove an
+  // array representation. Keep the outer tag without unfolding cycles.
+  const payload = resolveTypeAlias(t);
+  if (
+    typeof payload === 'object' &&
+    payload.kind === 'reference' &&
+    declarationOf(payload)._sumOf !== undefined
+  )
+    return none;
   const r = resolveTypeForCompilation(t);
   // A boolean VALUE type (`true`, a proven predicate's claim) is the
   // `boolean` bucket — the resolver unfolds references only.

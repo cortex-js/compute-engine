@@ -6,6 +6,54 @@ The parser is a surface-to-MathJSON lowering layer. It does not own a parallel
 runtime semantics: Epsil/Cortex constructs lower to engine operators, and the
 engine operators remain the semantic source of truth.
 
+## Rule stages
+
+An infix arrow at the root of a pipe stage or directly in its list lowers
+to a qualified `Rule` call. This keeps the pattern held even when the scope
+binds `Rule`. An explicit call follows ordinary name resolution.
+A known rule stage lowers to `ReplaceAll` before evaluation. Wrap a symbol
+or a preceding pipe in `Evaluate` and keep every other target as written.
+Use the declared result of a stage producer before narrowing its body.
+A dynamic stage reads its input first and uses the resulting value as the
+prepared target if the stage returns rules. Both paths use the same ordered
+replacement traversal and the same guard and wildcard semantics.
+
+## Predicate and set selectors
+
+Adjacent brackets lower to `At`. A free `_` inside a compound selector
+introduces a unary `Function` before lowering the enclosing pipe. An
+unadorned `_` does the same unless the pipe supplies it. An explicit
+`At` call introduces no binder. Preserve that distinction when formatting.
+
+A predicate on a known sequence or set lowers to `Filter`. A set selector
+evaluates once before the membership test is built. When the source or the
+selector is undecided, `At` dispatches on its value. A predicate or set
+retains one level for later comma selectors. For assignments the same selectors
+identify destinations in a mutable list or matrix.
+
+## Orderings, spans and typed stages
+
+`By` holds its keys and yields an `expression<By>`. Each key has its
+own slot. A nested reversal changes direction while the final tie-breaker
+remains input position. A bracket span uses the internal `_IndexSpan`
+marker. Resolve bounds once against each dimension, leaving ordinary
+complete ranges as ranges. Lists of field names project records in key order.
+
+Pipe dispatch also accepts sets, dictionary lookups, orderings, compatible
+units and nonempty containers of unary functions. The latter share one
+prepared input and visit branches serially. A lookup preserves missing
+positions. Function stages retain their own whole-input and element rules.
+
+## Writes through selections
+
+`Assign(xs, ReplaceAt(xs, positions…, value))` and
+`AddTo(At(xs, positions…), value)` capture destinations before the value.
+Retained dimensions give the replacement shape. Commit a single validated
+copy and detect intervening stores in the same activation, even when the
+stored object is identical. A parallel positional update validates the
+whole contribution shape before emitting scalar reductions. Predicates
+and sets would read the accumulator and are refused.
+
 ## Quantity literals
 
 In an expression, a number followed by horizontal space and a unit
@@ -198,15 +246,21 @@ a sequence rule.
 
 ## Equality surfaces
 
-- `Same` / `===` is structural and never follows the value of a declared or
-  assigned symbol. A function parameter or a binder variable (`for`, a
-  comprehension, `Sum`) denotes its argument, so `filter(xs, e => e === 2)`
-  keeps the elements `2`.
+- `Same` / `===` evaluates operands once in order and compares adjacent
+  values structurally. Lists compare as whole values. After `let a = 1`,
+  `a === 1` is true. Parameters and loop variables follow the same rule.
+- `IsSame` / `isSame(a, b)` compares the supplied expressions before
+  canonicalization. As in `Hold`, `evaluate` inserts a value and
+  `ReleaseHold` splices one quotation layer without running the contents.
+  These escapes also work inside a larger expression.
+  Only this comparison warns about a variable with a value
+  (`same-of-variable`). For example, `isSame(a, 1)` compares the name `a`
+  to a number, even inside a function with parameter `a`.
 - `Equal` / `==` is cheap arithmetic equality and stays inert when undecided.
 - `IdenticallyEqual` is the free-variable prover and is three-valued.
 
-The surface operator, API method, and serialized MathJSON share the same tier;
-there is no hidden stronger method behind a weaker operator.
+The host method `lhs.isSame(rhs)` compares the nodes it receives. The
+operator determines whether those nodes represent expressions or values.
 
 ## Imports and exports
 

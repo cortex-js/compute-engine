@@ -81,7 +81,8 @@ g(x) + f(2)
   chain broken before its dots: `b.grow(2)` then `  .grow(3)`).
 - **Whitespace rule**: an infix operator has spaces on both sides or neither
   (`a + b` or `a+b`; `a +b` is a diagnostic). Prefix `-x`/`!x` and postfix
-  `n!` must touch their operand.
+  `n!` must touch their operand. An infix operator may touch a following
+  prefix `-` or `!`: `10^-3` is `10 ^ -3`, `x=-1` is `x = -1`.
 - **Types** (optional) use the Compute Engine type language:
   `let n: integer = 4`, `f(x: real) -> real = x^2`. Parameter types are
   enforced at call time.
@@ -108,7 +109,10 @@ g(x) + f(2)
   only, ≥ 2 elements, initializer required; a shape mismatch is an Error
   value. For conditional destructuring use `match`. The same pattern assigns
   to EXISTING bindings with `:=`, evaluating the right side once before it
-  writes anything, so `(a, b) := (b, a)` swaps. It must be `:=` — a
+  writes anything, so `(a, b) := (b, a)` swaps. In an assignment, a position
+  can also be an element or a field: `(a[i], a[j]) := (a[j], a[i])`,
+  `(p.x, p.y) := (p.y, p.x)`. The indexes are evaluated before the right side
+  and before any write. A `let` pattern takes names only. It must be `:=` — a
   statement-leading `(a, b) = …` is a comparison, and is diagnosed.
 - **Block in expression position**: `do { … }` (a bare `{ … }` in expression
   position is a dictionary, except after `=>` where it opens a block).
@@ -116,7 +120,8 @@ g(x) + f(2)
   (available in the CLI and any host that injects a LaTeX parser).
 
 **Operator precedence**, loosest → tightest: `:=` · `=>` · `??` (coalesce) ·
-`|>` (pipe) · `->` (key-value) · `a if c else b` (conditional) · `or` · `and` · `not` ·
+`|>` (pipe) · `->` (rewrite rule in a stage, key-value elsewhere) ·
+`a if c else b` (conditional) · `or` · `and` · `not` ·
 comparisons
 `== != < <= > >= === in not in is is not` (chainable: `1 < 2 < 3`) · `..` (range) ·
 `+ -` · `* / %` · unary `- !` · `^`/`**` (right-associative) · postfix `!`.
@@ -134,6 +139,7 @@ actually happens → write instead:**
 | `7 // 2` floor division | **Silent wrong value**: `//` starts a comment, so this is just `7` | `floor(7 / 2)` |
 | `7 / 2` integer division | Exact rational `7/2`, not `3` or `3.5` | `floor(7 / 2)` for `3`; `N(7 / 2)` for `3.5` |
 | `range(1, 5)` excludes end | Inert call + did-you-mean; `Range(1, 5)` **includes** 5: `[1,2,3,4,5]` | `1..n` for 1…n inclusive (empty when `n < 1`) |
+| `isSame(a, 1)` to compare values | Compares the name `a` as written. With `let a = 1` the answer is `false` and `epsil check` warns | `a === 1` for structural identity of values, `a == 1` for mathematical equality |
 | `x = 5` at top level | Assigns — `=` assigns only as a whole statement with a name on the left | `x == 5` for the equation |
 | `# comment` | Diagnostic (`#` introduces pragmas) | `// comment` or `/* … */` |
 | `def f(x):` / `(x) => …` / `lambda x: …` | Parse diagnostics; `(x) -> …` is recovered with a did-you-mean-`=>` fixit | `f(x) = expr`, `x => expr`, or `function f(x) { … }` |
@@ -237,7 +243,7 @@ More pairs:
 | builds the list of the squares of 1…10 | `(1..10)^2` |
 | adds `1/k` for `k` from 1 to 10 | `sum(1 / (1..10))` |
 | counts the primes `p ≤ 100` with `p % 4 == 1` | `count(1..100, p => isPrime(p) and Mod(p, 4) == 1)` |
-| keeps the multiples of 3 up to 20 | `filter(1..20, k => Mod(k, 3) == 0)` |
+| keeps the multiples of 3 up to 20 | `(1..20)[_ % 3 == 0]` |
 
 ```epsil
 (sum(1 / (1..10)), count(1..100, p => isPrime(p) and Mod(p, 4) == 1))
@@ -269,13 +275,56 @@ add10(fact(5))
 // ➔ 130
 ```
 
-Collections pipeline — `map`/`filter`/`reduce` for value-producing iteration,
-`|>` to chain; `1..n` is an inclusive range:
+Use brackets to select elements and [pipelines](/epsil/pipelines/) to chain
+steps. Parenthesize a range before indexing. The first `_` tests one input
+at a time. The second squares each selected number.
 
 ```epsil
-1..10 |> filter(_, k => k % 2 == 0) |> map(k => k^2, _)
+(1..10)[_ % 2 == 0] |> _^2
 // ➔ [4, 16, 36, 64, 100]
 ```
+
+A set tests a scalar for membership or filters a sequence. A tuple or a
+nonempty dictionary of functions gives each function the whole result.
+
+```epsil
+[12, 250, 18, -4, 15] |> interval(0, 100) |> (min, mean, max)
+// ➔ (12, 15, 18)
+```
+
+Each key in `by` describes one row. Reverse the ordering to sort descending
+and keep ties in input order. In the last stage `_` is the sorted list.
+Use `rows[["name", "score"]]` to keep several fields per row.
+
+```epsil
+let rows = [{name: "Bo", score: 5}, {name: "Ada", score: 9}, {name: "Cy", score: 9}]
+rows |> reverse(by(_.score)) |> _["name"]
+// ➔ ["Ada", "Cy", "Bo"]
+```
+
+A dictionary of prices looks up keys, as in
+`["pear", "apple"] |> {pear: 2, apple: 3}`. A unit converts a quantity,
+as in `2 feet |> inches`. Use `=>` for a function and `->` to rewrite a formula.
+
+```epsil
+x^2 + 1 |> x -> 3
+// ➔ 10
+```
+
+In the final bracket of a mutable list or matrix, select distinct positions
+to update together. A scalar fills the selection. A list must match its
+shape. The swap reads both old values before writing either. Omit a bound
+for a prefix or suffix and use `by` for a stride.
+
+```epsil
+let xs = [-2, 4, 1, -3]
+xs[_ < 0] = 0
+xs[[1, 2]] = xs[[2, 1]]
+(xs, xs[-2..], xs[1..4 by 2])
+// ➔ ([4, 0, 1, 0], [1, 0], [4, 1])
+```
+
+Use `reduce` for a custom accumulation.
 
 ```epsil
 reduce([1, 2, 3, 4], (acc, x) => acc + x, 0) + sum(1..100)
@@ -376,9 +425,12 @@ search by concept with `epsil doc <keywords>`.
 - **Dictionaries**: `keys`, `values`.
 - **Absence**: `missing` preserves a missing position; `nothing` is the value
   of an empty block, kept as an element like any other value; `isMissing`,
-  `Coalesce`.
+  `Coalesce`. A variable with no value yet: `let best: integer = missing`
+  (with the type; `let best = missing` can hold only `missing`), then
+  `isMissing(best)` or `best ?? 0`, not `best == missing`.
 - **Symbolic**: `simplify`, `HoldValues(body)` (evaluate `body` with its
-  assigned symbols kept symbolic), `solve(eq == v, x)`, `D(expr, x)`,
+  assigned symbols kept symbolic), `solve(eq, x)` for a stored equation,
+  `solve(x-evaluate(a), x)` for a stored coefficient, `D(expr, x)`,
   `derivative(f)`, `integrate`, `N`, `type`, `isError(x)` (true for an error
   value, or an expression carrying one).
 
@@ -433,15 +485,15 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   once). The prefix holds every parameter; a `hold` marker on a parameter
   (`f(hold e, n) = …`) holds only that one, and the other arguments are
   evaluated and type-checked as in an ordinary function.
-- **Binder variables stay symbolic**: `D(expr, x)` and `integrate(expr, x)`
-  treat `x` symbolically even if `x` has an assigned value; the *result*
-  then evaluates with the value. So `let x = 2` followed by
-  `N(D(x^3 + x, x))` is `13` — the derivative is taken first.
-- **A variable that holds a formula is read by `D`, `integrate` and
-  `series`**: `let G = sin(x); D(G, x)` is `cos(x)`, and
-  `let G = sin(x); integrate(G, x)` is `-cos(x)`. The `x` in the value is
-  the variable of `D`. A sum or a product does not read it: its index does
-  not reach into the value of another variable.
+- **`D`, `integrate`, `limit` and `series` take the formula as written.**
+  They return symbolic results even when coefficients or variables have
+  assigned values. To use a stored formula, write `D(evaluate(expr), x)`
+  or `integrate(evaluate(expr), x)`. For a quotation, use `ReleaseHold(expr)`
+  to insert the formula without evaluating its contents.
+  A loop variable is a name too. To read the symbol it holds, write
+  `[polynomialDegree(x^3 * y, Evaluate(v)) for v in [x, y]]` for `[3, 1]`.
+  With bare `v` the result is `[0, 0]`.
+  A sum or a product binds its index only in the written expression.
 - **Interpolating a collection broadcasts**: `"{expr}"` with a list-valued
   `expr` maps the string over the elements, yielding a *list of strings*
   (`"n = {[1, 2]}"` → `["n = 1", "n = 2"]`), not one string containing the

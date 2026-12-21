@@ -11,6 +11,7 @@ import {
 } from '../common/type/types.js';
 import { BoxedType } from '../common/type/boxed-type.js';
 import { _BoxedValueDefinition } from './boxed-expression/boxed-value-definition.js';
+import { markConstructedQuotation } from './boxed-expression/quotation.js';
 import { isMacroDef } from './boxed-expression/macro.js';
 import { staticViewDiverges } from './static-typing-view.js';
 import { dropSpacingOperands } from './latex-syntax/drop-spacing-operands.js';
@@ -20,8 +21,10 @@ import { setShapedCellUses, shapedCellUses } from '../common/type/reference.js';
 import type { OneOf } from '../common/one-of.js';
 import {
   checkAllocation,
+  DEFAULT_ITERATION_LIMIT,
   frameNow,
   frameWallDeadline,
+  iterationLimitCancellationCount,
   pausedTime,
   type DeadlineFrame,
   type PauseClock,
@@ -763,6 +766,9 @@ export class ComputeEngine implements IComputeEngine {
 
   /** See `IComputeEngine._staticTypeCheckDepth`. @internal */
   _staticTypeCheckDepth = 0;
+
+  /** See `IComputeEngine._staticCheckEpoch`. @internal */
+  _staticCheckEpoch = 0;
 
   /** See `IComputeEngine._epsilBatchId`. @internal */
   _epsilBatchId: number | undefined = undefined;
@@ -2754,6 +2760,54 @@ export class ComputeEngine implements IComputeEngine {
     this._setIterationLimit(0);
   }
 
+  /** See `IComputeEngine._withBoundedWalk`. @internal */
+  _withBoundedWalk<T>(fn: () => T): T {
+    if (this._boundsWalk) return fn();
+    if (this._runtimeState.iterationLimit !== Number.POSITIVE_INFINITY)
+      return fn();
+    // `iterationLimit` itself is not changed: the evaluation of an element
+    // or of a predicate (the default maximum of `FixedPoint`, a loop) keeps
+    // the engine's absence of a limit. Only the walk limit
+    // (`_walkIterationLimit()`) is bounded.
+    this._boundsWalk = true;
+    const cancellations = iterationLimitCancellationCount();
+    try {
+      return fn();
+    } finally {
+      this._boundsWalk = false;
+      // A walk that gave up at the bound gives "unknown" to its reader, and
+      // a memo of that answer must not answer a read that has no bound.
+      // A walk that stops there raises a cancellation; with none, every
+      // answer is the one with no bound.
+      if (iterationLimitCancellationCount() !== cancellations)
+        this._noteStateEvent({ kind: 'config' });
+    }
+  }
+
+  /** See `IComputeEngine._boundsWalk`. @internal */
+  _boundsWalk = false;
+
+  /** See `IComputeEngine._withoutWalkBound`. @internal */
+  _withoutWalkBound<T>(fn: () => T): T {
+    if (!this._boundsWalk) return fn();
+    this._boundsWalk = false;
+    try {
+      return fn();
+    } finally {
+      this._boundsWalk = true;
+    }
+  }
+
+  /** See `IComputeEngine._walkIterationLimit`. @internal */
+  _walkIterationLimit(view: Expression): number {
+    if (!this._boundsWalk) return this.iterationLimit;
+    // The walk of a finite view ends: it is not bounded. Read only in a
+    // bounded preview, so that the finiteness facet is not read otherwise.
+    return view.isFiniteCollection === true
+      ? this.iterationLimit
+      : DEFAULT_ITERATION_LIMIT;
+  }
+
   /** Signal `recursion-depth-exceeded` when the recursion depth for this
    * scope is exceeded.
    *
@@ -3957,6 +4011,11 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._hasShadowedParameterFrame`. @internal */
   _hasShadowedParameterFrame(): boolean {
     return this._shadowedParameterStack.length > 0;
+  }
+
+  /** See `IComputeEngine._isInFunctionLiteral`. @internal */
+  _isInFunctionLiteral(): boolean {
+    return this._shadowedParameterStack.some((frame) => frame.functionLiteral);
   }
 
   /** The declared type of an active shadowed parameter, if any. @internal */
@@ -5473,10 +5532,14 @@ export class ComputeEngine implements IComputeEngine {
   }
 
   /**
-   * Add a `["Hold"]` wrapper to `expr`.
+   * Wrap existing syntax as quotation data. Escape nodes remain literal.
+   * Use `ce.box(["Hold", expr]).evaluate()` to execute a constructor.
    */
   hold(expr: ExpressionInput): Expression {
-    return this._fn('Hold', [this.expr(expr, { form: 'raw' })]);
+    const body = this.expr(expr, { form: 'raw' });
+    return markConstructedQuotation(
+      this._libraryCall('Hold', [body]) ?? this._fn('Hold', [body])
+    );
   }
 
   /** Shortcut for `this.expr(["Tuple", ...])`

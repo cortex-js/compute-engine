@@ -217,6 +217,149 @@ describe('what the complete walk does not cover', () => {
     expect(calls).toBe(afterFirst + 2);
   });
 
+  test.each([1, 3, 7, 11])(
+    'CE-3579: reads of a random filter whose memo keeps its walk agree with its list (seed %d)',
+    (seed) => {
+      // The read by position walks the filter to its end, so the memo keeps
+      // the walk and the second read and the list are served from it.
+      const ce = new ComputeEngine();
+      const inst = ce.box(RANDOM_FILTER as Parameters<typeof ce.box>[0]);
+      const tuple = ce.function('Tuple', [
+        ce.function('At', [inst, 2]),
+        ce.function('At', [inst, ce.box(['List', 2, 1])]),
+        ce.function('ListFrom', [inst]),
+        ce.function('At', [inst, 2]),
+      ]);
+      const text = ce
+        .function('WithRandomSeed', [seed, tuple])
+        .evaluate()
+        .toString();
+      const m = /^\((.*?), (\[.*?\]), (\[.*\]), (.*?)\)$/.exec(text);
+      expect(m).not.toBeNull();
+      const list = listOf(m![3]);
+      expect(Number(m![1])).toBe(list[1]);
+      expect(listOf(m![2])).toEqual([list[1], list[0]]);
+      expect(Number(m![4])).toBe(list[1]);
+    }
+  );
+
+  test('a gather of a random filter whose memo refuses the walk walks it once', () => {
+    // The memo can keep a walk of this instance (`elementMemoCanKeep()`), but
+    // it refuses the complete walk that the read makes first: `Datum` is host
+    // code that states no purity, and it runs once for each element of the
+    // source. The gather then reads its three positions from one walk to the
+    // third element, so `Datum` runs once more for each element of the
+    // source up to it, and the elements are in the order of that walk. One
+    // `at()` for each position would walk the filter again for each, and
+    // could read the positions from different draws.
+    for (const seed of [1, 7, 42]) {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('Datum', {
+        signature: '(integer) -> number',
+        evaluate: () => {
+          calls++;
+          return ce.number(0);
+        },
+      });
+      // 4, 5 and 6 are always kept, so the filter has at least 3 elements.
+      const inst = ce.box([
+        'Filter',
+        ['Range', 1, 6],
+        [
+          'Function',
+          [
+            'Or',
+            ['Less', ['Add', ['Datum', 'x'], ['Random']], 0.5],
+            ['Greater', 'x', 3],
+          ],
+          'x',
+        ],
+      ]);
+      expect(inst.isPure).toBe(false);
+      const gathered = listOf(
+        ce
+          .function('WithRandomSeed', [
+            seed,
+            ce.function('At', [inst, ce.box(['List', 2, 1, 3])]),
+          ])
+          .evaluate()
+          .toString()
+      );
+      expect(gathered).toHaveLength(3);
+      const [second, first, third] = gathered;
+      expect(first).toBeLessThan(second);
+      expect(second).toBeLessThan(third);
+      // The source is `1..6`, so the third element is the number of elements
+      // of the source that the gather walks.
+      expect(calls).toBe(6 + third);
+    }
+  });
+
+  test('reads by position of a filter whose memo refuses the walk do not each walk to its end', () => {
+    // The first read makes the complete walk, which the memo refuses
+    // (`Datum` is host code that states no purity), and the refusal is
+    // recorded: each later read walks the filter to its position only.
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Datum', {
+      signature: '(integer) -> number',
+      evaluate: () => {
+        calls++;
+        return ce.number(0);
+      },
+    });
+    // Every element is kept, and its test calls `Datum` once.
+    const inst = ce.box([
+      'Filter',
+      ['Range', 1, 1000],
+      ['Function', ['Less', ['Add', ['Datum', 'x'], ['Random']], 2], 'x'],
+    ]);
+    expect(inst.isPure).toBe(false);
+    const read = (k: number) =>
+      ce.function('At', [inst, k]).evaluate().toString();
+    expect(read(1)).toBe('1');
+    const afterFirst = calls;
+    expect(read(2)).toBe('2');
+    expect(read(3)).toBe('3');
+    expect(read(2)).toBe('2');
+    expect(calls - afterFirst).toBe(2 + 3 + 2);
+    // The complete walk, then the walk to the first element.
+    expect(afterFirst).toBe(1000 + 1);
+  });
+
+  test('a read of a sparse random filter whose walk stops at the iteration limit gives its element', () => {
+    // After `1`, the filter rejects every element (`Random()` is never below
+    // 0), more than `iterationLimit` in a row, so its complete walk stops at
+    // the limit and the memo keeps none. The read then takes its element
+    // from a walk to its position.
+    const ce = new ComputeEngine();
+    ce.iterationLimit = 1024;
+    const inst = ce.box([
+      'Filter',
+      ['Range', 1, 3000],
+      ['Function', ['Or', ['Equal', 'x', 1], ['Less', ['Random'], 0]], 'x'],
+    ]);
+    expect(inst.isPure).toBe(false);
+    for (const seed of [1, 7, 42]) {
+      expect(
+        ce
+          .function('WithRandomSeed', [seed, ce.function('At', [inst, 1])])
+          .evaluate()
+          .toString()
+      ).toBe('1');
+      expect(
+        ce
+          .function('WithRandomSeed', [
+            seed,
+            ce.function('At', [inst, ce.box(['List', 1])]),
+          ])
+          .evaluate()
+          .toString()
+      ).toBe('[1]');
+    }
+  });
+
   test('a read made while a walk of the instance runs keeps its own complete walk', () => {
     // The body of a consumer of `v` reads `v[2]` between two pulls of the
     // walk of `v`. The read makes a complete walk of its own, which the memo

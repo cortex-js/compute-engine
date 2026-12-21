@@ -46,7 +46,8 @@ function checkTrue(name: string, cond) scope console {
 }
 
 /// The result of an iterative method, as scipy's OptimizeResult.success.
-type outcome = converged(x: any, iterations: integer) | gaveUp(reason: string, last: any)
+type outcome = converged(x: any, iterations: integer)
+  | gaveUp(reason: string, last: any)
 
 /// The point of a converged result, or NaN.
 solution(r: outcome) = match r {
@@ -157,7 +158,7 @@ checkNear("Newton root", newtonTrace[-1], wallisRoot, 1e-14)
 check("symbolic derivative", D(wallis(x), x), 3x^2 - 2)
 // Quadratic convergence: e_{k+1} / e_k^2 tends to |f''(r) / (2 f'(r))| =
 // 3r / (3r^2 - 2) = 0.5629789457779005 (computed from the brentq root).
-let errs = [abs(e - wallisRoot) for e in newtonTrace] // workaround: abs(newtonTrace - r) is typed number, so errs[3] is a static error
+let errs = abs(newtonTrace - wallisRoot)
 checkNear(
   "Newton quadratic constant",
   errs[4] / errs[3]^2,
@@ -304,8 +305,7 @@ check(
 // 3. Several variables, no derivatives: Nelder-Mead
 // ---------------------------------------------------------------------------
 
-// workaround (CE-3114): without the annotation p is inferred tuple<number, number> and map(rosenbrock, simplex) is a static error
-rosenbrock(p: list<number>) = 100 * (p[2] - p[1]^2)^2 + (1 - p[1])^2
+rosenbrock(p) = 100 * (p[2] - p[1]^2)^2 + (1 - p[1])^2
 
 /// The Nelder-Mead simplex method with the standard coefficients
 /// (reflection 1, expansion 2, contraction 1/2, shrink 1/2), as scipy.
@@ -313,7 +313,7 @@ function nelderMead(f, x0: list, step, tol, maxIter = 400) -> outcome {
   let n = length(x0)
   let simplex =
     [x0, ...[x0 + step * [1 if j == i else 0 for j in 1..n] for i in 1..n]]
-  let values: list<number> = map(f, simplex) // workaround: the comparator of sort below is typed from an untyped list
+  let values = map(f, simplex)
   let k = 0
   while k < maxIter and max(values) - min(values) > tol {
     let order = sort(1..n + 1, (i, j) => values[i] < values[j])
@@ -376,17 +376,13 @@ checkTrue("Nelder-Mead iterations", 50 < iterations(rNM) < 300)
 // whole computation is exact rational arithmetic.
 const kappa = 10
 const Aq = [[1, 0], [0, kappa]]
-function quadF(p) {
-  let Ap: list<number> = dot(Aq, p) // workaround (CE-3080): dot(p, dot(Aq, p)) is a static error
-  dot(p, Ap) / 2
-}
+function quadF(p) { dot(p, dot(Aq, p)) / 2 }
 function steepest(p0, steps: integer) {
   let p = p0
   let fs = [quadF(p)]
   for k in 1..steps {
-    let g: list<number> = dot(Aq, p) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
-    let Ag: list<number> = dot(Aq, g)
-    let alpha = dot(g, g) / dot(g, Ag)
+    let g = dot(Aq, p)
+    let alpha = dot(g, g) / dot(g, dot(Aq, g))
     p = p - alpha * g
     fs = [...fs, quadF(p)]
   }
@@ -408,17 +404,18 @@ check("first value", fSteep[1], 55)
 /// is derived once, symbolically.
 type objective = record{expr: any, vars: list, grad: list}
 function objective(expr: any, vars: list) {
-  {expr, vars, grad: jacobianMatrix([expr], vars)[1]}
+  {expr, vars, grad: jacobianMatrix([evaluate(expr)], evaluate(vars))[1]}
 }
-// workaround (CE-3160): the left side of a Rule is read when it is a loop
-// variable, not when it is vars[i]
 function evalAt(e, vars: list, p: list) {
-  replaceAll(e, [Rule(s, q) for (s, q) in zip(vars, p)])
+  replaceAll(evaluate(e), [
+    Rule(evaluate(vars[i]), p[i])
+    for i in 1..length(vars)
+  ])
 }
 valueAt(ob: objective, p: list) = evalAt(ob.expr, ob.vars, p)
 gradAt(ob: objective, p: list) = evalAt(ob.grad, ob.vars, p)
 
-function outer(u: list, v: list) { [[a * b for b in v] for a in u] }
+function outer(u: list<real>, v: list<real>) { [[a * b for b in v] for a in u] }
 function eye(n: integer) { [[1 if i == j else 0 for j in 1..n] for i in 1..n] }
 
 /// BFGS (Nocedal-Wright, Algorithm 6.1) on the inverse Hessian H, with a
@@ -431,7 +428,7 @@ function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
   let H = eye(n)
   let k = 0
   while norm(g) > gtol and k < maxIter {
-    let p: list<number> = -dot(H, g) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let p = -dot(H, g)
     let alpha = 1.0
     let fNew = valueAt(ob, x + alpha * p)
     while fNew > fx + 1e-4 * alpha * dot(g, p) and alpha > 1e-10 {
@@ -446,8 +443,7 @@ function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
     if sy > 1e-12 {
       let rho = 1 / sy
       let V = eye(n) - rho * outer(s, y)
-      let VH: list<list<number>> = dot(V, H) // workaround (CE-3080): dot(dot(V, H), ...) is a static error
-      H = dot(VH, transpose(V)) + rho * outer(s, s)
+      H = dot(dot(V, H), transpose(V)) + rho * outer(s, s)
     }
     x = xNew
     fx = fNew
@@ -502,7 +498,7 @@ function levenbergMarquardt(
     let J = [jac(t, q) for t in xs]
     let JT = transpose(J)
     let A = dot(JT, J)
-    let g: list<number> = dot(JT, r) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let g = dot(JT, r)
     let damped = [
       [A[i][j] + (lambda * A[i][j] if i == j else 0) for j in 1..length(q)]
       for i in 1..length(q)
@@ -541,7 +537,7 @@ checkNear("LM residual", dot(res, res), 0.002068004869177863, 1e-9)
 
 // x^2 + y^2 = 4 and e^x + y = 1 (the circle and an exponential curve).
 const system2 = [u^2 + v^2 - 4, exp(u) + v - 1]
-const jac2 = jacobianMatrix(system2, [u, v])
+const jac2 = jacobianMatrix(evaluate(system2), [u, v])
 check("symbolic Jacobian", jac2, [[2u, 2v], [exp(u), 1]])
 function newtonSystem(
   F: list,
@@ -553,7 +549,7 @@ function newtonSystem(
 ) -> outcome {
   let p = p0
   let k = 0
-  let step: any = [1] // workaround (CE-3080): a list initializer types step as list<number>, and linearSolve gives `value`
+  let step = [1]
   while norm(step) > tol and k < maxIter {
     step = linearSolve(evalAt(J, vars, p), evalAt(F, vars, p))
     p = p - step
@@ -664,7 +660,7 @@ checkTrue(
 // The cubic itself, solved by the engine, has the same real root.
 checkNear(
   "cubic root",
-  max(filter(N(solve(2 * w^3 - w - 2 == 0, w)), r => abs(im(r)) < 1e-12)),
+  N(solve(2 * w^3 - w - 2 == 0, w))[abs(im(_)) < 1e-12] |> max,
   1.1653730430624147,
   1e-12,
 )

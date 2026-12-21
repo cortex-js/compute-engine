@@ -139,8 +139,10 @@ const COMPLEX: Record<string, [binary: boolean, ...body: string[]]> = {
   mul: [true, 'return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);'],
   div: [true, 'return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / dot(b, b);'],
   // A product for an integer exponent from 1 to 16, as `_gpu_ir_pow` (no
-  // `ln` of the base: `z^2 + c` at `z = 0`); otherwise `exp(b·ln(a))`.
+  // `ln` of the base: `z^2 + c` at `z = 0`); `1` for `0^0`; otherwise
+  // `exp(b·ln(a))`.
   pow: [true,
+    'if (a == vec2(0.0) && b == vec2(0.0)) return vec2(1.0, 0.0);',
     'if (b.y == 0.0 && b.x == floor(b.x) && b.x >= 1.0 && b.x <= 16.0) {',
     '  vec2 r = a;',
     '  for (int i = 1; i < int(b.x); i++) r = vec2(r.x * a.x - r.y * a.y, r.x * a.y + r.y * a.x);',
@@ -638,6 +640,21 @@ const helperCall = (name: string, n: number) => ({
   helpers: helpersOf(name),
 });
 
+/** The helpers of the Poisson term (`_gpu_ir_dpois`) and of the binomial
+ *  term (`_gpu_ir_dbinom`), each after the helpers it calls. */
+const POISSON_HELPERS = [
+  '_gpu_ir_stirlerr',
+  '_gpu_ir_bd0',
+  '_gpu_ir_scaledexp',
+  '_gpu_ir_dpois',
+];
+const BINOMIAL_HELPERS = [
+  '_gpu_ir_stirlerr',
+  '_gpu_ir_bd0',
+  '_gpu_ir_scaledexp',
+  '_gpu_ir_dbinom',
+];
+
 /** `At`: the element read by `read` of its index from 0 in range, NaN
  *  outside. */
 const at = (read: (k: string) => string) =>
@@ -763,6 +780,51 @@ export const GLSL: Syntax = deepFreeze({
     'gammaln': {
       text: '_gpu_ir_gammaln($0)',
       helpers: ['_gpu_ir_sincospi', '_gpu_ir_gammaln'],
+    },
+    'loggamma': {
+      text: '_gpu_ir_loggamma($0)',
+      helpers: ['_gpu_ir_sincospi', '_gpu_ir_gammaln', '_gpu_ir_loggamma'],
+    },
+    'pochhammer': {
+      text: '_gpu_ir_pochhammer($0, $1)',
+      helpers: [
+        '_gpu_ir_sincospi',
+        '_gpu_ir_gamma',
+        '_gpu_ir_gammaln',
+        '_gpu_ir_pochhammer',
+      ],
+    },
+    // The `PDF` of the distributions whose closed form leaves the floats
+    // where the value does not (`DENSITY_KERNELS` of `lower.ts`): of the
+    // point, then the parameters of the constructor.
+    'poissonmass': {
+      text: '_gpu_ir_poissonmass($0, $1)',
+      helpers: [...POISSON_HELPERS, '_gpu_ir_poissonmass'],
+    },
+    'binomialmass': {
+      text: '_gpu_ir_binomialmass($0, $1, $2)',
+      helpers: [...BINOMIAL_HELPERS, '_gpu_ir_binomialmass'],
+    },
+    'nbinomialmass': {
+      text: '_gpu_ir_nbinomialmass($0, $1, $2)',
+      helpers: [...BINOMIAL_HELPERS, '_gpu_ir_nbinomialmass'],
+    },
+    'gammadensity': {
+      text: '_gpu_ir_gammadensity($0, $1, $2)',
+      helpers: [...POISSON_HELPERS, '_gpu_ir_gammadensity'],
+    },
+    // Of `k` degrees of freedom: the gamma density of shape `k/2`, scale 2.
+    'chisquaredensity': {
+      text: '_gpu_ir_gammadensity($0, 0.5 * ($1), 2.0)',
+      helpers: [...POISSON_HELPERS, '_gpu_ir_gammadensity'],
+    },
+    'betadensity': {
+      text: '_gpu_ir_betadensity($0, $1, $2)',
+      helpers: [...BINOMIAL_HELPERS, '_gpu_ir_betadensity'],
+    },
+    'fratiodensity': {
+      text: '_gpu_ir_fratiodensity($0, $1, $2)',
+      helpers: [...BINOMIAL_HELPERS, '_gpu_ir_fratiodensity'],
     },
     'erf': {
       text: '_gpu_ir_erf($0)',
@@ -1024,9 +1086,9 @@ export const GLSL: Syntax = deepFreeze({
   helpers: {
     // The real power: an exact product for an integer exponent from 1 to 16
     // (the builtin is off by ulps: `10^3` is 999.99994), the sign of an
-    // integer exponent of a negative base, NaN for a non-integer one, at
-    // 0^0 and for a NaN operand (SwiftShader's `pow(NaN, 0.5)` is finite),
-    // ∞ at 0^b for b < 0 (where `pow` is undefined). Each case is a select
+    // integer exponent of a negative base, NaN for a non-integer one, 1 at
+    // 0^0, NaN at ∞^0 and for a NaN operand (SwiftShader's `pow(NaN, 0.5)`
+    // is finite), ∞ at 0^b for b < 0 (where `pow` is undefined). Each case is a select
     // of `mix`, with no branch and no loop, which SwiftShader renders
     // faster.
     _gpu_ir_pow: `float _gpu_ir_pow(float a, float b) {
@@ -1038,15 +1100,17 @@ export const GLSL: Syntax = deepFreeze({
   r = mix(r, mix(${NAN}, mix(-r, r, mod(b, 2.0) == 0.0), k), a < 0.0);
   r = mix(r, 1.0, b == 0.0);
   r = mix(r, uintBitsToFloat(0x7f800000u), a == 0.0 && b < 0.0);
-  r = mix(r, ${NAN}, isnan(a) || isnan(b) || (b == 0.0 && (a == 0.0 || isinf(a))));
+  r = mix(r, ${NAN}, isnan(a) || isnan(b) || (b == 0.0 && isinf(a)));
   return mix(r, q, k && b >= 1.0 && b <= 16.0);
 }`,
     // A base `>= 0` or NaN: the builtin, within a few ulps also for an
     // integer exponent (the product costs half the render time of a loop
-    // that calls it), NaN at `0^b` for `b <= 0` and for a NaN operand
-    // (`!(a >= 0.0)` is the NaN test of such a base, cheaper than `isnan`).
+    // that calls it), 1 at `0^0` (where `pow` is undefined), NaN at `0^b`
+    // for `b < 0` and for a NaN operand (`!(a >= 0.0)` is the NaN test of
+    // such a base, cheaper than `isnan`).
     _gpu_ir_pow_nonnegative: `float _gpu_ir_pow_nonnegative(float a, float b) {
-  return mix(pow(a, b), ${NAN}, !(a >= 0.0) || isnan(b) || (a == 0.0 && b <= 0.0));
+  float r = mix(pow(a, b), ${NAN}, !(a >= 0.0) || isnan(b) || (a == 0.0 && b < 0.0));
+  return mix(r, 1.0, a == 0.0 && b == 0.0);
 }`,
     // Half away from zero, with no addition of 0.5 (which rounds up just
     // below 0.5 and near 2^23).
@@ -1249,6 +1313,198 @@ export const GLSL: Syntax = deepFreeze({
   float r = (x - 0.5) * log(x) - x + 0.91893853320467274 + (1.0 / 12.0 - x2 * (1.0 / 360.0 - x2 * (1.0 / 1260.0 - x2 / 1680.0))) / x - log(p);
   if (z > 0.0) return r;
   return 1.1447298858494002 - log(abs(_gpu_ir_sincospi(z).x)) - r;
+}`,
+    // `LogGamma(x)`, the continuous branch of ln Γ: ln Γ(x) for x > 0, +∞ at
+    // a pole of Γ, and NaN for another negative x (the value is complex)
+    // and at -∞.
+    _gpu_ir_loggamma: `float _gpu_ir_loggamma(float x) {
+  if (x > 0.0) return _gpu_ir_gammaln(x);
+  return x == floor(x) && x >= -3.4028234663852886e38 ? uintBitsToFloat(0x7f800000u) : uintBitsToFloat(0x7fc00000u);
+}`,
+    // The rising factorial (a)_k, as `pochhammer()` of
+    // `numerics/special-functions.ts`: the product of the |k| factors for
+    // an integer k up to 20 in size (+∞ where a factor of the denominator is
+    // 0); otherwise Γ(a + k)/Γ(a), which is 0 at a pole a, +∞ at a pole
+    // a + k and NaN at both. The quotient of the two Γ values where neither
+    // leaves the floats, and the exponential of the difference of their
+    // logarithms elsewhere, with the sign of each Γ (negative where the
+    // floor of a negative argument is odd).
+    _gpu_ir_pochhammer: `float _gpu_ir_pochhammer(float a, float k) {
+  if (k == floor(k) && abs(k) <= 20.0) {
+    float p = 1.0;
+    for (int i = 0; i < 20; i++) {
+      if (float(i) >= abs(k)) break;
+      p *= k > 0.0 ? a + float(i) : a - float(i + 1);
+    }
+    if (k >= 0.0) return p;
+    return p == 0.0 ? uintBitsToFloat(0x7f800000u) : 1.0 / p;
+  }
+  float s = a + k;
+  bool ap = a <= 0.0 && a == floor(a);
+  bool sp = s <= 0.0 && s == floor(s);
+  if (ap) return sp ? uintBitsToFloat(0x7fc00000u) : 0.0;
+  if (sp) return uintBitsToFloat(0x7f800000u);
+  if (abs(s) < 33.0 && abs(a) < 33.0) return _gpu_ir_gamma(s) / _gpu_ir_gamma(a);
+  bool ns = s < 0.0 && mod(floor(s), 2.0) != 0.0;
+  bool na = a < 0.0 && mod(floor(a), 2.0) != 0.0;
+  return (ns != na ? -1.0 : 1.0) * exp(_gpu_ir_gammaln(s) - _gpu_ir_gammaln(a));
+}`,
+    // The densities of `numerics/densities.ts` in floats, by the same
+    // saddle-point method: each mass is `exp(−δ(…) − D(…))` over a square
+    // root, of terms that are ordinary floats where the mass is. The closed
+    // form, `exp(k ln λ − λ − ln Γ(k + 1))`, would lose 6e-8 times the size
+    // of its terms (4e-4 at k = λ = 1000).
+    //
+    // δ(n) = ln Γ(n + 1) − ln(√(2πn) (n/e)^n), for n > 0: the table at the
+    // halves up to 15, the series from 15, and between, the series at
+    // n + m >= 15 plus the m differences δ(j) − δ(j + 1) =
+    // (j + 1/2) ln(1 + 1/j) − 1, which is t²/3 + t⁴/5 + … with
+    // t = 1/(2j + 1) from j = 1/2 (no difference of numbers next to 1).
+    _gpu_ir_stirlerr: `float _gpu_ir_stirlerr(float n) {
+  float sum = 0.0;
+  float j = n;
+  if (n <= 15.0) {
+    float twice = n + n;
+    if (twice == floor(twice)) {
+      const float t[31] = float[31](0.0, 0.15342640972002734529, 0.08106146679532725822, 0.054814121051917653896, 0.041340695955409294094, 0.033162873519936287485, 0.027677925684998339149, 0.023746163656297495971, 0.020790672103765093112, 0.018488450532673185231, 0.016644691189821192163, 0.015134973221917378874, 0.013876128823070747999, 0.012810465242920226924, 0.011896709945891770095, 0.011104559758206917327, 0.010411265261972096497, 0.0097994161261588032984, 0.0092554621827127329177, 0.008768700134139385463, 0.0083305634333628712565, 0.0079341145643140205472, 0.007573675487951840795, 0.0072445543013203831795, 0.0069428401072095298657, 0.0066652470327076824424, 0.0064089941880042070684, 0.0061717122630394576475, 0.0059513701127588477356, 0.005746216513010115682, 0.005554733551962801371);
+      return t[int(twice)];
+    }
+    for (int i = 0; i < 16; i++) {
+      if (j >= 15.0) break;
+      if (j < 0.5) {
+        sum += (j + 0.5) * log(1.0 + 1.0 / j) - 1.0;
+      } else {
+        float t2 = 1.0 / ((2.0 * j + 1.0) * (2.0 * j + 1.0));
+        float p = t2;
+        float d = 0.0;
+        for (int k = 0; k < 16; k++) {
+          float term = p / float(2 * k + 3);
+          if (term <= d * 1e-9) break;
+          d += term;
+          p *= t2;
+        }
+        sum += d;
+      }
+      j += 1.0;
+    }
+  }
+  float j2 = 1.0 / (j * j);
+  return sum + (1.0 / 12.0 - j2 * (1.0 / 360.0 - j2 * (1.0 / 1260.0 - j2 / 1680.0))) / j;
+}`,
+    // D(x, m) = x ln(x/m) + m − x for x > 0 and m > 0: next to x = m, where
+    // the three terms cancel, the series in v = (x − m)/(x + m); elsewhere
+    // the closed form, with ln x − ln m where x/m is not a normal float.
+    _gpu_ir_bd0: `float _gpu_ir_bd0(float x, float m) {
+  float d = x - m;
+  float a = x + m;
+  if (!isinf(a) && abs(d) < 0.1 * a) {
+    float v = d / a;
+    float s = d * v;
+    float e = 2.0 * x * v;
+    v *= v;
+    for (int j = 1; j < 16; j++) {
+      e *= v;
+      float next = s + e / float(2 * j + 1);
+      if (next == s) break;
+      s = next;
+    }
+    return s;
+  }
+  float r = x / m;
+  if (r >= 1.1754944e-38 && !isinf(r)) return x * log(r) - d;
+  return x * (log(x) - log(m)) - d;
+}`,
+    // c e^e for c > 0, with no overflow or underflow of e^e where the
+    // product is a float.
+    _gpu_ir_scaledexp: `float _gpu_ir_scaledexp(float e, float c) {
+  return e > -87.0 && e < 88.0 ? c * exp(e) : exp(e + log(c));
+}`,
+    // c λ^x e^(−λ) / Γ(x + 1), the Poisson term at a real x >= 0 (R's
+    // \`dpois_raw\`), for λ > 0 and c > 0. No test of the operands.
+    _gpu_ir_dpois: `float _gpu_ir_dpois(float x, float lambda, float c) {
+  if (x / lambda < 1.1754944e-38) return _gpu_ir_scaledexp(-lambda, c);
+  float e = -_gpu_ir_stirlerr(x) - _gpu_ir_bd0(x, lambda);
+  float s = 2.5066283 * sqrt(x);
+  float f = c / s;
+  return f > 1e-37 && f < 1e37 ? _gpu_ir_scaledexp(e, f) : exp(e + log(c) - log(s));
+}`,
+    // c C(x + y, x) p^x q^y, the binomial term for reals x >= 0, y >= 0,
+    // p + q = 1 and c > 0 (R's \`dbinom_raw\`). The caller gives y and q,
+    // which it knows more exactly than n − x and 1 − p. No test of the
+    // operands.
+    _gpu_ir_dbinom: `float _gpu_ir_dbinom(float x, float y, float p, float q, float c) {
+  if (p == 0.0) return x == 0.0 ? c : 0.0;
+  if (q == 0.0) return y == 0.0 ? c : 0.0;
+  float n = x + y;
+  if (x == 0.0) {
+    if (n == 0.0) return c;
+    return _gpu_ir_scaledexp(p < 0.1 ? -_gpu_ir_bd0(n, n * q) - n * p : n * log(q), c);
+  }
+  if (y == 0.0) return _gpu_ir_scaledexp(q < 0.1 ? -_gpu_ir_bd0(n, n * p) - n * q : n * log(p), c);
+  if (x < 0.0 || y < 0.0) return 0.0;
+  float e = _gpu_ir_stirlerr(n) - _gpu_ir_stirlerr(x) - _gpu_ir_stirlerr(y) - _gpu_ir_bd0(x, n * p) - _gpu_ir_bd0(y, n * q);
+  // ln(2π x y/n)
+  float scale = 1.8378771 + log(x) + log(y / n);
+  return _gpu_ir_scaledexp(e - 0.5 * scale, c);
+}`,
+    // The mass of a Poisson distribution: 0 off the nonnegative integers,
+    // NaN for a NaN operand or a mean that is not positive and finite.
+    _gpu_ir_poissonmass: `float _gpu_ir_poissonmass(float k, float lambda) {
+  if (!(lambda > 0.0) || isinf(lambda) || isnan(k)) return ${NAN};
+  if (k < 0.0 || k != floor(k) || isinf(k)) return 0.0;
+  return _gpu_ir_dpois(k, lambda, 1.0);
+}`,
+    // The mass of a binomial distribution of n trials: 0 off the integers
+    // of 0..n, NaN for a NaN operand, an n that is not a nonnegative
+    // integer or a p outside [0, 1].
+    _gpu_ir_binomialmass: `float _gpu_ir_binomialmass(float k, float n, float p) {
+  if (!(n >= 0.0) || isinf(n) || n != floor(n) || !(p >= 0.0 && p <= 1.0) || isnan(k)) return ${NAN};
+  if (k < 0.0 || k > n || k != floor(k)) return 0.0;
+  return _gpu_ir_dbinom(k, n - k, p, 1.0 - p, 1.0);
+}`,
+    // The mass of a negative binomial distribution (the failures before
+    // the n-th success): n/(n + k) C(n + k, n) p^n (1 − p)^k; 0 off the
+    // nonnegative integers, NaN for a NaN operand, an n that is not
+    // positive and finite or a p outside (0, 1].
+    _gpu_ir_nbinomialmass: `float _gpu_ir_nbinomialmass(float k, float n, float p) {
+  if (!(n > 0.0) || isinf(n) || !(p > 0.0 && p <= 1.0) || isnan(k)) return ${NAN};
+  if (k < 0.0 || k != floor(k) || isinf(k)) return 0.0;
+  return _gpu_ir_dbinom(n, k, p, 1.0 - p, n / (n + k));
+}`,
+    // The density of a gamma distribution of shape a and scale t: 0 for
+    // x <= 0, NaN for a NaN operand, a parameter that is not positive and
+    // finite, or an x/t below the normal floats (where the density is not
+    // the constant 1/t of the shape 1).
+    _gpu_ir_gammadensity: `float _gpu_ir_gammadensity(float x, float a, float t) {
+  if (!(a > 0.0) || isinf(a) || !(t > 0.0) || isinf(t) || isnan(x)) return ${NAN};
+  if (x <= 0.0 || isinf(x)) return 0.0;
+  float rate = x / t;
+  if (rate < 1.1754944e-38) return a == 1.0 ? 1.0 / t : ${NAN};
+  if (a < 1.0) return _gpu_ir_dpois(a, rate, a / x);
+  return _gpu_ir_dpois(a - 1.0, rate, 1.0 / t);
+}`,
+    // The density of a beta distribution: 0 outside 0 < x < 1, NaN for a
+    // NaN operand or a shape that is not positive and finite.
+    _gpu_ir_betadensity: `float _gpu_ir_betadensity(float x, float a, float b) {
+  if (!(a > 0.0) || isinf(a) || !(b > 0.0) || isinf(b) || isnan(x)) return ${NAN};
+  if (x <= 0.0 || x >= 1.0) return 0.0;
+  float y = 1.0 - x;
+  if (a < 1.0 && b < 1.0) return _gpu_ir_dbinom(a, b, x, y, a * b / ((a + b) * x * y));
+  if (a < 1.0) return _gpu_ir_dbinom(a, b - 1.0, x, y, a / x);
+  if (b < 1.0) return _gpu_ir_dbinom(a - 1.0, b, x, y, b / y);
+  return _gpu_ir_dbinom(a - 1.0, b - 1.0, x, y, a + b - 1.0);
+}`,
+    // The density of an F distribution: 0 for x <= 0, NaN for a NaN
+    // operand or a parameter that is not positive and finite. p =
+    // d1 x/(d2 + d1 x) and q = 1 − p, each from its own quotient.
+    _gpu_ir_fratiodensity: `float _gpu_ir_fratiodensity(float x, float d1, float d2) {
+  if (!(d1 > 0.0) || isinf(d1) || !(d2 > 0.0) || isinf(d2) || isnan(x)) return ${NAN};
+  if (x <= 0.0 || isinf(x)) return 0.0;
+  float f = 1.0 / (d2 + x * d1);
+  float q = d2 * f;
+  float p = x * d1 * f;
+  if (d1 >= 2.0) return _gpu_ir_dbinom(0.5 * d1 - 1.0, 0.5 * d2, p, q, 0.5 * d1 * q);
+  return _gpu_ir_dbinom(0.5 * d1, 0.5 * d2, p, q, d1 * d1 * q / (2.0 * p * (d1 + d2)));
 }`,
     // erfc(y) for y >= 0, to a relative error of about 1.2e-7 (the
     // Chebyshev fit `erfcc` of Numerical Recipes); e^{-y²} is the product

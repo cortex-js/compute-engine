@@ -10,6 +10,9 @@ const scopeTemplates = new WeakMap<Scope, Scope>();
 // answers it without a walk of the links.
 const activatedTemplates = new WeakSet<Scope>();
 
+// The scopes that hold no values (`markValueFreeScope()`).
+const valueFreeScopes = new WeakSet<Scope>();
+
 // The values of an activation: for each static definition of its template,
 // its value in this evaluation of the node.
 const activationValues = new WeakMap<Scope, Map<object, unknown>>();
@@ -169,6 +172,28 @@ export function activationValuesOf(
   return activationValues.get(scope);
 }
 
+/**
+ * Record that `scope` holds no values: the boxing puts it between a node and
+ * an expression that it boxes, and each of its bindings is a definition whose
+ * value an activation of another scope holds (the frame of the outer names
+ * of the initial value of a `Declare`, `withOuterNames()` of
+ * `library/core.ts`; the scope of a borrowed binding,
+ * `withBorrowedBinding()` and `withLibraryBindings()` of `binders.ts`). It is
+ * never evaluated as a node, so it gets no activation of its own: an
+ * evaluation that runs in it reads each value in the activation of the scope
+ * that holds the definition, and the activation that a function literal
+ * boxed in it keeps is a copy of it, with no values, linked to the
+ * activation of its parent (`scopeActivation()`).
+ */
+export function markValueFreeScope(scope: Scope): void {
+  valueFreeScopes.add(scope);
+}
+
+/** True when `scope` holds no values (`markValueFreeScope()`). */
+export function isValueFreeScope(scope: Scope): boolean {
+  return valueFreeScopes.has(scope);
+}
+
 export function scopeActivationTemplate(scope: Scope): Scope | undefined {
   return scopeTemplates.get(scope);
 }
@@ -192,6 +217,34 @@ export function activationOnLinks(
     )
       return s;
   return scope;
+}
+
+/**
+ * The parent of a call frame of the function literal whose body scope is
+ * `bodyScope`, for a call made while `from` is the lexical scope: the
+ * activation of the scope that the literal is written in on the links from
+ * `from` (`activationOnLinks()`), or that scope itself.
+ *
+ * A defining scope with no activation on the links is a copy whose parent
+ * is the activation of the nearest enclosing scope that has one: a scope
+ * that holds no values (`markValueFreeScope()`, the frame of the outer
+ * names of a `let`) is never on the links, and the body of a callback that a
+ * lazy `Map` lowered is not when the callback was never applied. Without
+ * the copy, the chain goes on to a template that holds no values, and a
+ * local or a parameter of the enclosing call read in the body has none.
+ */
+export function definingActivation(
+  from: Scope | null | undefined,
+  bodyScope: Scope
+): Scope | null {
+  const scope = bodyScope.parent;
+  if (!scope) return scope;
+  const active = activationOnLinks(from, scope);
+  if (active !== scope) return active;
+  const outer = definingActivation(from, scope);
+  return outer === scope.parent || !outer
+    ? scope
+    : scopeActivation(outer, scope);
 }
 
 /**
@@ -219,6 +272,10 @@ export function chainContains(
  * the boxing declared there) is not a local of the node, and its value is
  * held elsewhere. Its parent is `parent`, the activation in which the node
  * is evaluated (the current lexical scope).
+ *
+ * The activation of a scope that holds no values (`markValueFreeScope()`)
+ * holds none: the value of each of its bindings is read in the activation
+ * of the scope that holds it, on the links from `parent`.
  */
 export function scopeActivation(
   parent: Scope | null | undefined,
@@ -229,6 +286,10 @@ export function scopeActivation(
     parent: parent ?? scope.parent,
     bindings: new Map(scope.bindings),
   };
+  if (valueFreeScopes.has(scope)) {
+    registerScopeActivation(result, scope);
+    return result;
+  }
   const values = new Map<object, unknown>();
   for (const [name, binding] of scope.bindings) {
     if (!('value' in binding)) continue;

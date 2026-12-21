@@ -1,12 +1,13 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 //
-// The derivative rules of the library build their result by name in the
-// current scope. A call of the library `Sqrt` differentiated in a scope that
-// declares a user `Sqrt` must not get the library rule: its result,
-// `1/(2·Sqrt(x))`, would be bound to the user function. The `D` stays
-// unevaluated instead (`differentiateNode()`, `derivative.ts`), and it is
-// differentiated when it is evaluated where `Sqrt` reads the library.
+// A call of a library operator differentiated in a scope that shadows its
+// name does not get the library rule, here with `Sqrt` as the example: some
+// rules rebuild the operator of the call by its name in the current scope
+// (the inert partial `Apply(Derivative(Zeta, 1), x)`, the recurrence of the
+// Bessel functions). The `D` stays unevaluated instead
+// (`differentiateNode()`, `derivative.ts`), and it is differentiated when it
+// is evaluated where the name reads the library.
 //
 
 /** Declare and assign a user function `name` in the current scope:
@@ -28,9 +29,10 @@ describe('D of a library call in a scope that shadows its name', () => {
     } finally {
       ce.popScope();
     }
-    // With the library rule, the result was `1/(2(x + 100))`: 0.0048 at
-    // x = 4. The `D` stays unevaluated and holds the library `Sqrt`; after
-    // the scope ends, it evaluates to the library derivative, 0.25 at x = 4.
+    // Without the guard, and before the rules built library calls
+    // (CE-3599), the rule gave `1/(2(x + 100))`: 0.0048 at x = 4. The `D`
+    // stays unevaluated and holds the library `Sqrt`; after the scope ends,
+    // it evaluates to the library derivative, 0.25 at x = 4.
     expect(d.operator).toBe('D');
     expect(d.evaluate().subs({ x: 4 }).N().re).toBeCloseTo(0.25, 10);
   });
@@ -201,5 +203,89 @@ describe('Derivative of a function in a scope that declares its name again (CE-2
     } finally {
       ce.popScope();
     }
+  });
+});
+
+/** The value of `d/dx latex` at `x = at` on a new engine, where `name`
+ * is assigned `(a, b) ↦ a b` after `latex` is parsed (no assignment when
+ * `name` is `null`). */
+function derivativeAt(
+  latex: string,
+  at: number,
+  name: string | null,
+  options?: { angularUnit?: 'deg' }
+): number {
+  const ce = new ComputeEngine();
+  if (options?.angularUnit) ce.angularUnit = options.angularUnit;
+  const f = ce.parse(latex);
+  if (name !== null) ce.assign(name, ce.parse('(a, b) \\mapsto a b'));
+  return ce.box(['D', f, 'x']).evaluate().subs({ x: at }).N().re;
+}
+
+// CE-3599: the rules of `derivative.ts` build their calls of library
+// operators with `libraryFunction()`, `libraryFn()` and `libraryExpr()`, so
+// the derivative of another library function does not call a user function
+// that shadows `Add`, `Ln` or `Divide`.
+describe('CE-3599: the derivative of another library function after a user operator is defined', () => {
+  test('the witness: the derivative of arctan after a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.parse('\\arctan(x)');
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    expect(
+      ce.box(['D', f, 'x']).evaluate().subs({ x: 0.7 }).N().re
+    ).toBeCloseTo(1 / (1 + 0.7 ** 2), 12);
+  });
+
+  test('the logarithm of the power rule after a user Ln', () => {
+    // d/dx x^x = x^x (1 + ln x)
+    expect(derivativeAt('x^x', 0.3, 'Ln')).toBeCloseTo(
+      0.3 ** 0.3 * (1 + Math.log(0.3)),
+      12
+    );
+    // d/dx log₂ x = 1/(x ln 2)
+    expect(derivativeAt('\\log_2(x)', 0.3, 'Ln')).toBeCloseTo(
+      1 / (0.3 * Math.LN2),
+      12
+    );
+  });
+
+  test('the angular factor in degree mode after a user Divide', () => {
+    const k = Math.PI / 180;
+    expect(
+      derivativeAt('\\sin(x)', 0.3, 'Divide', { angularUnit: 'deg' })
+    ).toBeCloseTo(k * Math.cos(k * 0.3), 12);
+    expect(
+      derivativeAt('\\arcsin(x)', 0.3, 'Divide', { angularUnit: 'deg' })
+    ).toBeCloseTo(1 / (k * Math.sqrt(1 - 0.3 ** 2)), 9);
+  });
+
+  test('a special-function formula after a user Add', () => {
+    expect(
+      derivativeAt('\\operatorname{EllipticK}(x)', 0.3, 'Add')
+    ).toBeCloseTo(derivativeAt('\\operatorname{EllipticK}(x)', 0.3, null), 12);
+  });
+
+  test('the derivative handler of Arctan2 after a user Add', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Arctan2', 'y', 'x']);
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    // ∂/∂x atan2(y, x) = −y/(x² + y²)
+    expect(
+      ce.box(['D', f, 'x']).evaluate().subs({ x: 0.7, y: 0.3 }).N().re
+    ).toBeCloseTo(-0.3 / (0.7 ** 2 + 0.3 ** 2), 12);
+  });
+
+  test('a call whose own name is shadowed stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    const f = ce.parse('x^3+x');
+    ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
+    expect(ce.box(['D', f, 'x']).evaluate().operator).toBe('D');
+  });
+
+  test('without a user operator, the derivative is not changed', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['D', ce.parse('\\arctan(x)'), 'x']).evaluate().json).toEqual(
+      ['Divide', 1, ['Add', ['Power', 'x', 2], 1]]
+    );
   });
 });

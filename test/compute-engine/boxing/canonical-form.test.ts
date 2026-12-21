@@ -309,8 +309,8 @@ describe('CANONICAL FORMS', () => {
     test('0^x', () => {
       expect(checkPower('0^0')).toMatchInlineSnapshot(`
         box        = ["Power", 0, 0]
-        canonForms = NaN
-        canonical  = NaN
+        canonForms = 1
+        canonical  = 1
       `);
       expect(checkPower('0^{1.1}')).toMatchInlineSnapshot(`
         box        = ["Power", 0, 1.1]

@@ -1,11 +1,18 @@
 import { clauseRedefinitionMessage } from '../compute-engine/declaration-origin.js';
 import type { MathJsonExpression } from '../math-json/types.js';
+import { isValidSymbol } from '../math-json/symbols.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
+import {
+  formulaPositions,
+  isFormulaHead,
+  isQuotedOperand,
+} from '../compute-engine/boxed-expression/quotation.js';
 import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   isDictionaryObject,
+  isNumberExpression,
   machineValue,
   nops,
   operand,
@@ -19,12 +26,14 @@ import { parallelLoopDiagnostics } from './parallel-checks.js';
 import type {
   EffectSet,
   FunctionSignature,
-  TupleType,
   Type,
 } from '../common/type/types.js';
+import { hasRecordField, requiredFieldKeys } from '../common/type/types.js';
 import {
+  ascribedValueType,
   collectionElementType,
   isGroupedTypeText,
+  isNominalType,
   isWildcardFunctionType,
   signatureArms,
   signatureEffects,
@@ -32,6 +41,7 @@ import {
   stripMissingFromType,
   stripNumericRanges,
   typeContainsMissing,
+  unionMembers,
 } from '../common/type/utils.js';
 import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
@@ -48,6 +58,7 @@ import {
 // imports the engine — the engine is injected at call time.
 import type { ComputeEngine } from '../compute-engine.js';
 import type { Scope as EngineScope } from '../compute-engine/global-types.js';
+import type { BoxedValueDefinition } from '../compute-engine/types-definitions.js';
 
 // RUNTIME imports, but not of the engine: `type-compatibility-error.ts` and
 // `type-guards.ts` are engine-free leaves (their only runtime dependency is
@@ -66,17 +77,37 @@ import {
   programSourceOrder,
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
+import {
+  buildCaseClosure,
+  getMatchPlan,
+} from '../compute-engine/boxed-expression/match-dispatch.js';
+import {
+  matchCaseNarrowing,
+  withNarrowing,
+} from '../compute-engine/boxed-expression/type-test-narrowing.js';
+import {
+  acceptsAbsentOrNaNTypeAt,
+  listElementType,
+} from '../compute-engine/collection-utils.js';
+import { typeAcceptsValue } from '../compute-engine/boxed-expression/value-membership.js';
 import { diagnosticFlow, disjointForAssignment } from './diagnostic-flow.js';
 import {
   conditionalConformanceLiterals,
   groundedConformanceLiterals,
 } from '../compute-engine/engine-protocols.js';
+import { isBinderVariable } from '../compute-engine/boxed-expression/binders.js';
+import { tuplePatternPlaces } from '../compute-engine/boxed-expression/tuple-pattern.js';
+import { functionLiteralBody } from '../compute-engine/boxed-expression/function-literal.js';
+import { userFunctionLiteral } from '../compute-engine/boxed-expression/utils.js';
 import {
+  hasInferredType,
+  isDeclaredUnknownSymbol,
   isDictionary,
   isFunction,
   isNumber,
   isString,
   isSymbol,
+  resolvedValueDefinition,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 
@@ -88,7 +119,7 @@ import {
   type BindingGroup,
 } from './occurrences.js';
 import { binderSitesOf } from './resolve-library-names.js';
-import { canonicalLibraryName } from './library-names.js';
+import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
@@ -245,6 +276,9 @@ const CANONICALIZATION_ERROR_CODES = new Set([
   // call form rather than a tuple pattern. Minted by `Pipe`'s canonical
   // handler, so it is settled before anything runs too.
   'pipe-stage-arity',
+  'invalid-projection',
+  'invalid-pipe-branch',
+  'unitless-pipe',
   // A product between two POINTS (`tuple · tuple`), which has no implicit
   // dot/cross reading. Minted by `canonicalMultiply` (and by `mulTuples` for a
   // product built without canonicalization), so it is settled before anything
@@ -840,11 +874,14 @@ function listForTupleAssignmentFixits(
  * the declarations of its blocks, function bodies and function literals.
  * Each comes with its written `Declare`, found in `statement` by its source
  * range. A declaration whose source range is not known is not reported.
+ * The cases of a `match` are read in their canonical form (`caseClosures`).
  */
 function nestedDeclaredTypeMismatches(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>,
-  statement: MathJsonExpression
+  statement: MathJsonExpression,
+  initializers: LocalInitializers,
+  caseClosures: CaseClosures
 ): {
   mismatch: DeclaredTypeMismatch;
   written: MathJsonExpression;
@@ -873,14 +910,14 @@ function nestedDeclaredTypeMismatches(
       const key = range === undefined ? '' : `${range[0]}:${range[1]}`;
       const node = written.get(key);
       if (range !== undefined && node !== undefined && !reported.has(key)) {
-        const mismatch = declaredTypeMismatch(ce, expr);
+        const mismatch = declaredTypeMismatch(ce, expr, initializers);
         if (mismatch !== undefined) {
           reported.add(key);
           result.push({ mismatch, written: node, range });
         }
       }
     }
-    for (const op of expr.ops) visit(op);
+    for (const op of canonicalOperands(expr, caseClosures)) visit(op);
   };
   visit(boxed);
   return result;
@@ -914,15 +951,25 @@ function listForTupleValue(
  * ascription, which has the source range of that statement. The value is
  * compared with the type as a declaration compares its value
  * (`compareWithDeclaredType`), and with the exceptions of the check at run
- * time (`ascriptionViolation`): a type with a free type variable, a function
- * type that is the literal's own signature, and a nominal type, the result
- * of a constructor function, are not judged. A statement at the end of the
- * body (`x = 2`) is not judged either.
+ * time (`ascriptionViolation`): the value is judged against
+ * `ascribedValueType()`, which is the result of the signature when the
+ * function states an effect or a type parameter (`function m(k) scope ->
+ * integer { "a" }`), and the body of the constructor function of a nominal
+ * type (`function sp(k) -> sp { {n: k} }`), whose value is the payload, is
+ * not judged. A statement at the end of the body (`x = 2`) is not judged
+ * either. `NaN` is accepted at a numeric type (`resultFitsWithNaN`):
+ * `function g(x) -> real { NaN }` has no mismatch, but the declaration
+ * `let y: real = NaN` has one, because the run time refuses that value.
+ * A name that holds a plain literal is judged as that literal at a nominal
+ * type (`plainLiteralAtNominal`). The cases of a `match` are read in their
+ * canonical form (`caseClosures`), where a name has its type.
  */
 function declaredResultMismatches(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>,
-  statement: MathJsonExpression
+  statement: MathJsonExpression,
+  initializers: LocalInitializers,
+  caseClosures: CaseClosures
 ): {
   mismatch: DeclaredTypeMismatch;
   writtenValue: MathJsonExpression | undefined;
@@ -932,33 +979,37 @@ function declaredResultMismatches(
   const reported = new Set<string>();
   const check = (
     marker: ReturnType<ComputeEngine['box']>,
-    fn: ReturnType<ComputeEngine['box']>
+    fn: ReturnType<ComputeEngine['box']>,
+    name: string | undefined
   ): void => {
     if (!isFunction(marker, 'Typed') || marker.nops !== 2) return;
     const [body, typeOp] = marker.ops;
     if (sourceOffsetsOfBoxed(marker) === undefined || !isString(typeOp)) return;
-    let declared: ReturnType<ComputeEngine['type']>;
+    let ascribed: Type;
     try {
-      declared = ce.type(typeOp.string);
+      ascribed = ce.type(typeOp.string).type;
     } catch {
       return;
     }
-    const t = declared.type;
-    if (freeTypeVariables(t).size > 0) return;
+    const t = ascribedValueType(typeOp.string, ascribed);
+    if (t === undefined) return;
     const resolved = resolveTypeAlias(t);
+    // The body of the constructor function of a nominal type gives the
+    // payload, which the constructor checks and tags.
     if (
       typeof resolved === 'object' &&
-      ((resolved.kind === 'signature' && !isGroupedTypeText(typeOp.string)) ||
-        resolved.kind === 'reference')
+      resolved.kind === 'reference' &&
+      resolved.name === name
     )
       return;
+    const declared = ce.type(t);
     const broadcast = parametersMayHoldCollection(fn.type.type);
 
     // Each value that the body can end with is judged on its own: a branch
     // of an `if` and a case of a `match` that cannot give a value of the
     // declared type are reported at their own site, even when another
     // branch can.
-    for (const value of resultLeaves(body)) {
+    for (const value of resultLeaves(body, caseClosures)) {
       const range = sourceOffsetsOfBoxed(value);
       if (range === undefined) continue;
       const key = `${range[0]}:${range[1]}`;
@@ -971,8 +1022,16 @@ function declaredResultMismatches(
       if (broadcast && mayBeCollection(value.type.type)) continue;
       // A statement gives `Nothing` (`statementAscriptionValue`).
       if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
-      const compared = compareWithDeclaredType(ce, value, declared);
+      const judged =
+        plainLiteralAtNominal(value, declared.type, initializers) ?? value;
+      const compared = compareWithDeclaredType(
+        ce,
+        judged,
+        declared,
+        initializers
+      );
       if (compared === undefined || !compared.mismatch) continue;
+      if (resultFitsWithNaN(ce, judged, t, initializers)) continue;
       reported.add(key);
       const snippet = epsilSnippet(value.json);
       const shown = snippet.includes('`')
@@ -980,7 +1039,7 @@ function declaredResultMismatches(
         : `\`${snippet}\``;
       const [declaredText, valueText] = distinctRecordTexts(ce, () => [
         declared.toString(),
-        value.type.toString(),
+        judged.type.toString(),
       ]);
       result.push({
         mismatch: {
@@ -995,7 +1054,11 @@ function declaredResultMismatches(
       });
     }
   };
-  const visit = (expr: ReturnType<ComputeEngine['box']>): void => {
+  // `name` is the name that a `DefineFunction` gives to `expr`.
+  const visit = (
+    expr: ReturnType<ComputeEngine['box']>,
+    name?: string
+  ): void => {
     const values = (expr as { values?: readonly (typeof expr)[] }).values;
     if (Array.isArray(values)) for (const value of values) visit(value);
     if (!isFunction(expr)) return;
@@ -1006,36 +1069,124 @@ function declaredResultMismatches(
         isFunction(body, 'Block') && body.nops > 0
           ? body.ops[body.nops - 1]
           : body,
-        expr
+        expr,
+        name
       );
     }
-    for (const op of expr.ops) visit(op);
+    const defined =
+      expr.operator === 'DefineFunction' && isSymbol(expr.ops[0])
+        ? expr.ops[0].symbol
+        : undefined;
+    const closures = caseClosures.get(expr);
+    if (closures !== undefined) {
+      // The closure is not a function of the program: only its body is read.
+      for (const closure of [closures.guard, closures.body])
+        if (isFunction(closure)) visit(closure.op1);
+      return;
+    }
+    for (const [i, op] of expr.ops.entries())
+      visit(op, i === 1 ? defined : undefined);
   };
   visit(boxed);
   return result;
 }
 
 /**
+ * Whether `value`, whose type as a whole does not fit the declared result
+ * type `declared`, fits it when `NaN` is accepted at a numeric type, as the
+ * check at run time accepts it (`ascriptionViolation`).
+ *
+ * A dictionary, a tuple, a set or a list is judged by its components, as it is
+ * at run time: `(NaN, sqrt(x))` fits `tuple<real, real>` because `NaN` is accepted at
+ * `real` and the type of `sqrt(x)` overlaps `real`, and `{a: NaN, b: 5}` does
+ * not fit `record{a: real, b: string}`. A plain collection never fits a
+ * nominal type.
+ *
+ * The check at run time accepts a `NaN` result at every type. Here a `NaN`
+ * at a type that is not numeric (`string`), or at a nominal type (`type
+ * meters = real`), which only its constructor makes, stays a mismatch.
+ */
+function resultFitsWithNaN(
+  ce: ComputeEngine,
+  value: ReturnType<ComputeEngine['box']>,
+  declared: Type,
+  initializers: LocalInitializers
+): boolean {
+  const fits = (x: ReturnType<ComputeEngine['box']>, t: Type): boolean => {
+    // Only a declaration reads a string literal as a character: the run
+    // refuses the result `(NaN, "a")` at `tuple<real, character>`, and accepts
+    // it at `tuple<real, character | "a">`.
+    if (isString(x) && expectsCharacterNotString(t))
+      return typeAcceptsValue(x, t);
+    const compared = compareWithDeclaredType(ce, x, ce.type(t), initializers);
+    return (
+      compared === undefined ||
+      !compared.mismatch ||
+      resultFitsWithNaN(ce, x, t, initializers)
+    );
+  };
+  return resolvedUnionMembers(declared).some((member) => {
+    if (acceptsAbsentOrNaNTypeAt(value.type.type, member)) return true;
+    if (typeof member === 'string') return false;
+    if (isDictionary(value)) {
+      const { keys } = value;
+      if (member.kind === 'dictionary')
+        return keys.every((k) => fits(value.get(k)!, member.values));
+      return (
+        member.kind === 'record' &&
+        requiredFieldKeys(member).every((k) => keys.includes(k)) &&
+        keys.every(
+          (k) =>
+            hasRecordField(member, k) && fits(value.get(k)!, member.elements[k])
+        )
+      );
+    }
+    if (isFunction(value, 'Tuple'))
+      return (
+        member.kind === 'tuple' &&
+        member.elements.length === value.nops &&
+        value.ops.every((x, i) => fits(x, member.elements[i].type))
+      );
+    if (isFunction(value, 'Set'))
+      return (
+        (member.kind === 'set' || member.kind === 'collection') &&
+        value.ops.every((x) => fits(x, member.elements))
+      );
+    if (isFunction(value, 'List')) {
+      const elementTypes =
+        member.kind === 'list'
+          ? listElementType(member, value.ops)
+          : member.kind === 'collection' || member.kind === 'indexed_collection'
+            ? [member.elements]
+            : [];
+      return elementTypes.some((t) => value.ops.every((x) => fits(x, t)));
+    }
+    return false;
+  });
+}
+
+/**
  * The values that `body`, the end of a function body, can give: the last
  * statement of a block, each branch of an `if` (an `if` without `else` gives
  * its one branch here), and the body of each case of a `match`, at any depth.
- * Another expression is one value.
+ * Another expression is one value. The body of a case is the canonical one of
+ * `caseClosures`, or the raw one when the case has no closure.
  */
 function resultLeaves(
-  body: ReturnType<ComputeEngine['box']>
+  body: ReturnType<ComputeEngine['box']>,
+  caseClosures: CaseClosures
 ): ReturnType<ComputeEngine['box']>[] {
+  const leaves = (x: ReturnType<ComputeEngine['box']>) =>
+    resultLeaves(x, caseClosures);
   if (isFunction(body, 'Block'))
-    return body.nops === 0 ? [] : resultLeaves(body.ops[body.nops - 1]);
-  if (isFunction(body, 'If'))
-    return body.ops.slice(1).flatMap((branch) => resultLeaves(branch));
+    return body.nops === 0 ? [] : leaves(body.ops[body.nops - 1]);
+  if (isFunction(body, 'If')) return body.ops.slice(1).flatMap(leaves);
   if (isFunction(body, 'Match'))
-    return body.ops
-      .slice(1)
-      .flatMap((c) =>
-        isFunction(c, 'MatchCase') && c.nops >= 2
-          ? resultLeaves(c.ops[c.nops - 1])
-          : []
-      );
+    return body.ops.slice(1).flatMap((c) => {
+      if (!isFunction(c, 'MatchCase') || c.nops < 2) return [];
+      const closure = caseClosures.get(c)?.body;
+      return leaves(isFunction(closure) ? closure.op1 : c.ops[c.nops - 1]);
+    });
   return [body];
 }
 
@@ -1204,6 +1355,7 @@ export function staticDiagnostics(
   // host `pushScope(undefined, 'epsil:static-check')` cannot forge the
   // surrogate and smuggle a nested `DeclareType` past the top-level rule).
   ce._staticTypeCheckDepth += 1;
+  ce._staticCheckEpoch += 1;
   // The pre-pass is one long WRITE: it applies the type effect of every
   // top-level statement onto real definitions (`_infer`,
   // `_setElementRefinement`, initializer contract preparation). None of that may
@@ -1313,6 +1465,10 @@ export function staticDiagnostics(
           shadowsCallable: false,
         })
       );
+    // After every write that puts back the state before the check: a memo
+    // keyed on the epoch, computed in the check or while its writes were
+    // put back, is then not served.
+    ce._staticCheckEpoch += 1;
     if (failure !== undefined && !bodyFailed) throw failure.error;
   }
 }
@@ -1477,6 +1633,8 @@ function canonicalizationDiagnostics(
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
+    diagnostics.push(...sameOfVariableDiagnostics(ce, ast, source, bindings));
+    diagnostics.push(...pipedExpressionDiagnostics(ce, ast, source, bindings));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -1546,6 +1704,27 @@ function canonicalizationDiagnostics(
       narrowedStatement = narrowed[order[statementIndex]] !== statement;
       const boxed = boxedStatements[statementIndex];
       if (boxed === undefined) continue;
+      if (
+        flow.hasLiteralTarget(boxed) &&
+        operator(statement) === 'Pipe' &&
+        symbol(operand(statement, 1)) !== null
+      ) {
+        const stage = operand(statement, 2);
+        const range = sourceRangeOf(operand(stage, 1));
+        const name = symbol(operand(stage, 2));
+        if (
+          range &&
+          name &&
+          !name.startsWith('_') &&
+          ['->', '→'].includes(source.slice(range[0], range[1]))
+        )
+          diagnostics.push({
+            severity: 'warning',
+            message: ['unmatched-pipe-rule', name],
+            range,
+            fixits: [[range[0], range[1], '=>']],
+          });
+      }
       let canonical: MathJsonExpression;
       try {
         canonical = boxed.json;
@@ -1794,8 +1973,51 @@ function canonicalizationDiagnostics(
           memberIndexOf.set(error, index);
         }
       }
+      // The errors in the guards and the bodies of the cases of the `match`
+      // expressions of the statement and of its members, each with the
+      // canonical closure that holds it (`matchCaseClosures()`). An error
+      // of a case of a member is located in the member as written.
+      const caseRoots = [boxed, ...members.map((m) => m.boxed)];
+      const { closures: caseClosures, byCase } = matchCaseClosures(
+        ce,
+        caseRoots
+      );
+      const caseTreeOf = new Map<MathJsonExpression, MathJsonExpression>();
+      const caseTwins = new Map<string, ReturnType<ComputeEngine['box']>[]>();
+      for (const { closure, root } of caseClosures) {
+        let json: MathJsonExpression;
+        try {
+          json = closure.json;
+        } catch (error) {
+          // As for the statement above.
+          if (error instanceof CancellationError) throw error;
+          continue;
+        }
+        const found: MathJsonExpression[] = [];
+        collectErrors(json, found);
+        if (found.length === 0) continue;
+        indexBoxedErrors(closure, caseTwins);
+        const member = root === 0 ? undefined : members[root - 1];
+        for (const error of found) {
+          errors.push(error);
+          caseTreeOf.set(error, json);
+          if (member !== undefined) {
+            memberIndexOf.set(error, memberSources.indexOf(member.source));
+          }
+        }
+      }
+      // An `if` whose condition calls a function that nothing defines.
+      diagnostics.push(
+        ...undecidedConditionDiagnostics(
+          ce,
+          [...caseRoots, ...caseClosures.map(({ closure }) => closure)],
+          new Set(defSites.keys()),
+          statementRange(statement, source)
+        )
+      );
       // The canonical tree that holds `error`.
       const treeOf = (error: MathJsonExpression): MathJsonExpression =>
+        caseTreeOf.get(error) ??
         memberOf.get(error)?.json ??
         (secondReadCanonical !== undefined && secondReadErrors.includes(error)
           ? secondReadCanonical
@@ -1837,6 +2059,12 @@ function canonicalizationDiagnostics(
           else boxedErrorsByJson.set(key, nodes);
         }
       }
+      // The twins of the errors of the cases follow, in the same order.
+      for (const [key, nodes] of caseTwins) {
+        const known = boxedErrorsByJson.get(key);
+        if (known !== undefined) known.push(...nodes);
+        else boxedErrorsByJson.set(key, nodes);
+      }
       const twinsOf = (error: MathJsonExpression) => {
         const key = JSON.stringify(error);
         return (
@@ -1863,6 +2091,14 @@ function canonicalizationDiagnostics(
           root: m.boxed,
           member: memberSources.indexOf(m.source),
         })),
+        // The pipes in the cases of a `match`.
+        ...caseClosures.map(({ closure, root }) => ({
+          root: closure,
+          member:
+            root === 0
+              ? undefined
+              : memberSources.indexOf(members[root - 1].source),
+        })),
       ];
       for (const { site, member } of roots.flatMap(({ root, member }) =>
         pipeStageErrors(ce, root).map((site) => ({ site, member }))
@@ -1885,12 +2121,71 @@ function canonicalizationDiagnostics(
       // The declarations of the blocks, the function bodies and the function
       // literals of the statement, checked as the statement is (CE-3020),
       // and the declared results of its functions (CE-3018).
+      const initializers = localInitializers(ce, boxed, statement, byCase);
       const nestedDeclMismatches = nestedDeclaredTypeMismatches(
         ce,
         boxed,
-        statement
+        statement,
+        initializers,
+        byCase
       );
-      const resultMismatches = declaredResultMismatches(ce, boxed, statement);
+      const resultMismatches = declaredResultMismatches(
+        ce,
+        boxed,
+        statement,
+        initializers,
+        byCase
+      );
+      // The same checks for each member of a conformance block, which
+      // `boxed` holds uncanonicalized, read in the member as written. The
+      // checks of the statement already see a literal in the raw block
+      // (`function q(self: Self) -> integer { "a" }`), and the copies of one
+      // member for the variants of a sum have the source ranges of that
+      // member, so a mismatch at a range already reported is left out. The
+      // message of a mismatch of a sum is that of the first variant that
+      // gives it: `self` is of type `circle` in `type sh is Q { function
+      // q(self: Self) -> integer { self } }`, where `sh` = `circle(…) |
+      // square(…)`.
+      const rawMembers = rawConformanceMembers(statement);
+      const memberMismatchRanges = new Set(
+        [...nestedDeclMismatches, ...resultMismatches].map(
+          ({ range }) => `${range[0]}:${range[1]}`
+        )
+      );
+      const isNewMemberMismatch = ({ range }: { range: [number, number] }) => {
+        const key = `${range[0]}:${range[1]}`;
+        if (memberMismatchRanges.has(key)) return false;
+        memberMismatchRanges.add(key);
+        return true;
+      };
+      for (const member of members) {
+        const written =
+          rawMembers[memberSources.indexOf(member.source)] ?? statement;
+        const memberInitializers = localInitializers(
+          ce,
+          member.boxed,
+          written,
+          byCase
+        );
+        nestedDeclMismatches.push(
+          ...nestedDeclaredTypeMismatches(
+            ce,
+            member.boxed,
+            written,
+            memberInitializers,
+            byCase
+          ).filter(isNewMemberMismatch)
+        );
+        resultMismatches.push(
+          ...declaredResultMismatches(
+            ce,
+            member.boxed,
+            written,
+            memberInitializers,
+            byCase
+          ).filter(isNewMemberMismatch)
+        );
+      }
       if (
         errors.length === 0 &&
         declMismatch === undefined &&
@@ -2004,6 +2299,16 @@ function canonicalizationDiagnostics(
           )
             continue;
           siteRange = moduleItemRange(statement, code, name);
+        }
+        // A `let` whose type has a parameter default that is not a constant
+        // is reported at the type (`declarationRefusalSite()`).
+        if (code === 'expected-a-literal-default') {
+          const site = declarationRefusalSite(firstTwin(error));
+          if (site !== undefined) {
+            let from = site[0];
+            while (from < site[1] && /\s/.test(source[from])) from += 1;
+            siteRange = [from, site[1]];
+          }
         }
         const description = describeError(error);
         // Dedup and authored-subtraction key on the SITE-LESS description
@@ -2157,6 +2462,28 @@ function canonicalizationDiagnostics(
           call: located.call,
           boxedError: firstTwin(error),
         });
+        if (
+          (code === 'callback-arity' || code === 'incompatible-type') &&
+          operator(located.call ?? statement) === 'At' &&
+          (frame?.name === 'Filter' ||
+            code === 'callback-arity' ||
+            diagnostic.args?.[0]?.includes('-> boolean'))
+        )
+          notes.push({
+            message:
+              'A selector takes one element and returns a boolean. Use `xs |> f` to map a function over the elements.',
+          });
+        // A stride requires an upper bound. Here by was read as
+        // the start of a bound and resolved to the built-in function.
+        if (
+          code === 'incompatible-type' &&
+          source.slice(from, to) === 'by' &&
+          /\[\s*\.\.\s*$/.test(source.slice(0, from)) &&
+          /^\s*-\s*1\s*\]/.test(source.slice(to))
+        )
+          notes.push({
+            message: 'To reverse the sequence write `xs[..1 by -1]`.',
+          });
         const firstDeclaration =
           code === 'variable-redeclaration'
             ? declarationRefusalSite(firstTwin(error))
@@ -2841,33 +3168,287 @@ function equationBodyDiagnostics(
 }
 
 /**
- * The names a `Declare` statement declares, read from the raw AST: the symbol
- * target, or each leaf of a destructuring tuple pattern (`let (p, q) = t`).
- * `_` discards a component and `Nothing` is a value, not a name; neither
- * declares. Empty for any other statement — assignment (`x = …`) is not a
- * declaration. Shared by the static pass and the runtime tier of
- * `executeEpsil`, so the two describe the same statement.
+ * A valued name in a raw comparison stays a name, including a parameter
+ * or iteration variable. Skip free names, uninitialized declarations and
+ * bindings introduced inside the compared syntax itself.
  */
-export function declaredVariableNames(statement: MathJsonExpression): string[] {
-  if (operator(statement) !== 'Declare') return [];
-  const names: string[] = [];
-  const collect = (node: MathJsonExpression | null): void => {
-    if (node === null) return;
-    if (operator(node) === 'Tuple') {
-      for (const el of operands(node)) collect(el);
-      return;
-    }
-    const name = symbol(node);
-    if (
-      name !== null &&
-      name !== undefined &&
-      name !== '_' &&
-      name !== 'Nothing'
-    )
-      names.push(name);
+function sameOfVariableDiagnostics(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string,
+  bindings: readonly BindingGroup[]
+): ParsingDiagnostic[] {
+  // The source offset of each name that a declaration with an initializer or
+  // an assignment statement gives a value.
+  const valued = new Set<number>();
+  const lambdas = new Set<number>();
+  const comparisons: { node: MathJsonExpression; spelling: string }[] = [];
+  // A call of std::name is Apply(Module(name), ...). A module with a
+  // namespace operand can instead refer to an imported definition.
+  const standardCallee = (node: MathJsonExpression) => {
+    const module = operator(node) === 'Apply' ? operand(node, 1) : null;
+    return module !== null &&
+      operator(module) === 'Module' &&
+      nops(module) === 1
+      ? module
+      : null;
   };
-  collect(operand(statement, 1));
-  return names;
+  const visit = (node: MathJsonExpression): void => {
+    const op = operator(node);
+    if (op === '') return;
+    if (op === 'Declare') {
+      const value = declaredValue(node);
+      if (value !== null)
+        for (const leaf of declarationLeaves(operand(node, 1))) {
+          valued.add(leaf.start);
+          if (operator(value) === 'Function') lambdas.add(leaf.start);
+        }
+    }
+    if (op === 'Assign') {
+      const target = operand(node, 1);
+      const start =
+        target !== null && symbol(target) !== null
+          ? sourceRangeOf(target)?.[0]
+          : undefined;
+      if (start !== undefined) valued.add(start);
+    }
+    const module = standardCallee(node);
+    if (module !== null) {
+      const name = symbol(operand(module, 1)) ?? '';
+      if (name === 'IsSame' || canonicalLibraryName(name) === 'IsSame') {
+        const range = sourceRangeOf(module);
+        if (range) comparisons.push({ node, spelling: source.slice(...range) });
+      }
+    } else if (op === 'IsSame' || canonicalLibraryName(op) === 'IsSame') {
+      const start = sourceRangeOf(node)?.[0];
+      if (start !== undefined) {
+        const callee = occurrenceAt(bindings, start);
+        if (callee === undefined || callee.group.kind === 'free')
+          comparisons.push({
+            node,
+            spelling: source.startsWith('isSame', start) ? 'isSame' : 'IsSame',
+          });
+      }
+    }
+    for (const child of operands(node)) visit(child);
+  };
+  visit(ast);
+
+  // The binding group of a read of a variable with a value, or `undefined`.
+  const valuedRead = (
+    leaf: MathJsonExpression,
+    comparison: MathJsonExpression
+  ): { group: BindingGroup; range: [number, number] } | undefined => {
+    const name = symbol(leaf);
+    const range = sourceRangeOf(leaf);
+    if (name === null || range === undefined) return undefined;
+    const at = occurrenceAt(bindings, range[0]);
+    if (
+      at === undefined ||
+      at.occurrence.role !== 'read' ||
+      at.group.name !== name
+    )
+      return undefined;
+    const span = sourceRangeOf(comparison);
+    // A mathematical binder has no declaration occurrence. Its synthetic
+    // parameter scope still tells us it belongs to the compared syntax.
+    if (
+      span &&
+      at.group.kind === 'parameter' &&
+      span[0] <= at.group.scope[0] &&
+      at.group.scope[1] <= span[1]
+    )
+      return undefined;
+    if (
+      span &&
+      at.group.occurrences.some(
+        (o) =>
+          o.role === 'definition' && span[0] <= o.start && o.start < span[1]
+      )
+    )
+      return undefined;
+    const kind = at.group.kind;
+    if (kind === 'parameter' || kind === 'loop' || kind === 'pattern')
+      return { group: at.group, range };
+    if (kind !== 'variable') return undefined;
+    const hasValue = at.group.occurrences.some(
+      (occurrence) =>
+        occurrence.role === 'write' ||
+        (occurrence.role === 'definition' && valued.has(occurrence.start))
+    );
+    return hasValue ? { group: at.group, range } : undefined;
+  };
+
+  const found: ParsingDiagnostic[] = [];
+  // A read inside nested comparisons (`isSame(isSame(a, 1), true)`) is reported once.
+  const reported = new Set<number>();
+  for (const { node, spelling } of comparisons) {
+    const ops = [...operands(node)];
+    if (operator(node) === 'Apply') ops.shift();
+    // `isSame(a, a)` compares one variable with itself: the comparison of names
+    // gives the same answer as a comparison of values.
+    // A pipe can supply one operand implicitly, so both must be present.
+    const first = ops.length === 2 ? valuedRead(ops[0], node) : undefined;
+    if (first !== undefined && valuedRead(ops[1], node)?.group === first.group)
+      continue;
+    // An escape in a nested quotation belongs to that quotation. The
+    // outer comparison still sees the names in it as written.
+    const visit = (leaf: MathJsonExpression, active: boolean): void => {
+      const read = valuedRead(leaf, node);
+      if (read !== undefined) {
+        if (reported.has(read.range[0])) return;
+        reported.add(read.range[0]);
+        found.push({
+          severity: 'warning',
+          message: ['same-of-variable', read.group.name, spelling],
+          range: [read.range[0], read.range[1], read.range[0]],
+        });
+        return;
+      }
+      const head = operator(leaf);
+      if (head === '') return;
+      const module = standardCallee(leaf);
+      let library: string | undefined;
+      if (active) {
+        const op = module === null ? head : (symbol(operand(module, 1)) ?? '');
+        const start = sourceRangeOf(leaf)?.[0];
+        const group =
+          module === null && start !== undefined
+            ? occurrenceAt(bindings, start)?.group
+            : undefined;
+        if (!group || group.kind === 'free' || group.name !== op) {
+          library = canonicalLibraryName(op) ?? op;
+          if (library === 'Evaluate' || library === 'ReleaseHold') return;
+          if (!module && ce.lookupDefinition(library) === undefined)
+            active = false;
+        } else
+          active =
+            group.kind === 'function' ||
+            group.occurrences.some((o) => lambdas.has(o.start));
+      }
+      if (active && library && isFormulaHead(library)) {
+        const args = [...operands(leaf)].filter((op) => op !== module);
+        const position = formulaPositions(
+          library,
+          args.map((op) => ce.expr(op, { form: 'raw' }))
+        );
+        args.forEach((op, i) => {
+          const role = position(i);
+          if (role === 'bounds')
+            [...operands(op)].forEach((child, j) => visit(child, j > 0));
+          else visit(op, role);
+        });
+        return;
+      }
+      let index = 0;
+      for (const child of operands(leaf)) {
+        if (child === module) continue;
+        visit(child, active && (!library || !isQuotedOperand(library, index)));
+        index++;
+      }
+    };
+    for (const op of ops) visit(op, true);
+  }
+  return found;
+}
+
+/** The library operators that take an expression, then an optional variable
+ * or list of variables. The variable can be left out, so `solve(x)` is a
+ * complete call. `test/epsil/pipe-fills-variable.test.ts` checks this set
+ * against the signatures of the library. */
+export const OPTIONAL_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
+  'Apart',
+  'Cancel',
+  'CharacteristicPolynomial',
+  'CoefficientList',
+  'D',
+  'Discriminant',
+  'Factor',
+  'JacobianMatrix',
+  'NSolve',
+  'PartialFraction',
+  'PolynomialDegree',
+  'PolynomialRoots',
+  'Series',
+  'Solve',
+]);
+
+/**
+ * A pipe stage such as the `solve(x)` of `x^2 == 4 |> solve(x)`: a call of an
+ * operator of `OPTIONAL_VARIABLE_OPERATORS` whose written arguments are all
+ * variables. A pipe adds the piped value to a call only when a required
+ * argument is missing. This call is complete, so `x` is the expression and
+ * the stage is the function `x => solve(x)`: the result is `[0]`, and
+ * `x^2 - y^2 |> factor(x)` is not a factorization.
+ *
+ * A variable is a name, or a list that starts with a name and holds names and
+ * numbers (`[x, y]` for a system, `[x, 2]` for a second derivative). Not
+ * reported: a stage with a `_` or a named argument, a name of a function
+ * (`D(f)`), and a callee that the program defines. A qualified call
+ * (`std::solve(x)`) is always the library operator.
+ */
+function pipedExpressionDiagnostics(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string,
+  bindings: readonly BindingGroup[]
+): ParsingDiagnostic[] {
+  const isVariable = (arg: MathJsonExpression): boolean => {
+    const name = symbol(arg);
+    const range = sourceRangeOf(arg);
+    if (name === null || name.startsWith('_') || range === undefined)
+      return false;
+    const group = occurrenceAt(bindings, range[0])?.group;
+    if (group !== undefined && group.kind === 'function') return false;
+    if (group !== undefined && group.kind !== 'free') return true;
+    const def = ce.lookupDefinition(canonicalLibraryName(name) ?? name);
+    return def === undefined || !('operator' in def);
+  };
+  const isVariableSpec = (op: string, arg: MathJsonExpression): boolean => {
+    if (operator(arg) !== 'List') return isVariable(arg);
+    const [first, ...rest] = operands(arg);
+    if (first === undefined || !isVariable(first)) return false;
+    // The list of `D` is a variable and an order.
+    if (op === 'D') return rest.length === 1 && isNumberExpression(rest[0]);
+    return rest.every((x) => isVariable(x) || isNumberExpression(x));
+  };
+
+  const found: ParsingDiagnostic[] = [];
+  const check = (stage: MathJsonExpression): void => {
+    let callee = operator(stage);
+    let args = [...operands(stage)];
+    const range = sourceRangeOf(stage);
+    if (range === undefined || args.length === 0) return;
+    const module = callee === 'Apply' ? args[0] : undefined;
+    if (module !== undefined) {
+      if (operator(module) !== 'Module') return;
+      callee = symbol(operand(module, 1)) ?? '';
+      args = args.slice(1);
+    } else {
+      const group = occurrenceAt(bindings, range[0])?.group;
+      if (group !== undefined && group.kind !== 'free') return;
+    }
+    const op = canonicalLibraryName(callee) ?? callee;
+    if (!OPTIONAL_VARIABLE_OPERATORS.has(op) || args.length === 0) return;
+    if (!args.every((arg) => isVariableSpec(op, arg))) return;
+
+    const first = sourceRangeOf(args[0])!;
+    const last = sourceRangeOf(args[args.length - 1])!;
+    const written = source.slice(range[0], first[0]).replace(/\s*\(\s*$/, '');
+    found.push({
+      severity: 'warning',
+      message: ['pipe-into-variable', written, source.slice(first[0], last[1])],
+      range: [range[0], range[1], range[0]],
+      fixits: [[first[0], first[0], '_, ']],
+    });
+  };
+  const visit = (node: MathJsonExpression): void => {
+    const args = [...operands(node)];
+    if (operator(node) === 'Pipe' && args.length === 2) check(args[1]);
+    for (const arg of args) visit(arg);
+  };
+  visit(ast);
+  return found;
 }
 
 /** REDEFINITION DISCIPLINE, static tier: one clause this unit defined — its
@@ -3136,6 +3717,8 @@ function compoundTargetStart(node: MathJsonExpression): number | undefined {
  * at run time the compound assignment writes the binding as an `Assign`
  * does. A call of a user function or a parameter named `AddTo` is not the
  * library operator (`isLibraryOperator()`), and only reads its arguments.
+ * It holds also the name of each list element of a destructuring target,
+ * `l` in `(l[1], y) := v`, which the walk records as a `read` too.
  *
  * `cellStores` holds the source start of the root name of each store of a
  * cell, with the number of its positions: each `Assign(At(a, …), v)` whose
@@ -3148,7 +3731,8 @@ function compoundTargetStart(node: MathJsonExpression): number | undefined {
  * constant: `const a = arrayFrom([1, 2]); a[1] = 5` is valid. The target of
  * an `AddTo` is read through each `At`: `m[1][2] += 1` is
  * `AddTo(At(m, 1, 2), 1)`, but the call `AddTo(m[1][2], 1)` keeps
- * `At(At(m, 1), 2)`, and both have 2 positions.
+ * `At(At(m, 1), 2)`, and both have 2 positions. Each cell of a destructuring
+ * target, `(a[1], a[2]) := v`, is read as the target of its own store.
  */
 function writeSites(program: ReturnType<ComputeEngine['box']>): {
   cellStores: Map<number, number>;
@@ -3161,26 +3745,31 @@ function writeSites(program: ReturnType<ComputeEngine['box']>): {
     const node = stack.pop()!;
     const addTo = isFunction(node, 'AddTo');
     if ((addTo || isFunction(node, 'Assign')) && node.nops > 0) {
-      let root = node.op1;
-      let depth = 0;
-      if (isFunction(root, 'At')) {
-        depth = root.nops - 1;
-        root = root.op1;
-        while (addTo && isFunction(root, 'At')) {
-          depth += root.nops - 1;
+      const written: typeof program = node.op1;
+      const pattern = !addTo && isFunction(written, 'Tuple');
+      for (const target of pattern ? tuplePatternPlaces(written) : [written]) {
+        let root: typeof program = target;
+        let depth = 0;
+        if (isFunction(root, 'At')) {
+          depth = root.nops - 1;
           root = root.op1;
+          while (addTo && isFunction(root, 'At')) {
+            depth += root.nops - 1;
+            root = root.op1;
+          }
         }
-      }
-      const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
-      if (start !== undefined) {
-        if (addTo && isLibraryOperator(node)) compoundTargets.add(start);
-        // The canonical `AddTo` keeps its `At` target also for a list, which
-        // it writes back to the name: it is a store only when the type of
-        // the name at the write can be an array. This also covers a local
-        // constant, which `registerConstant()` receives with no type.
+        const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
+        if (start === undefined) continue;
+        if (pattern || (addTo && isLibraryOperator(node)))
+          compoundTargets.add(start);
+        // The canonical `AddTo` and the canonical destructuring target keep
+        // their `At` target also for a list, which is written back to the
+        // name: it is a store only when the type of the name at the write can
+        // be an array. This also covers a local constant, which
+        // `registerConstant()` receives with no type.
         if (
           depth > 0 &&
-          (!addTo || cellStoreMayMeetArray(root.type.type, depth))
+          ((!addTo && !pattern) || cellStoreMayMeetArray(root.type.type, depth))
         )
           cellStores.set(start, depth);
       }
@@ -3333,6 +3922,7 @@ function registerConstant(
   occurrences.sort((a, b) => a.start - b.start);
 
   const now: ParsingDiagnostic[] = [];
+  const reported = new Set<MathJsonExpression>();
   for (const occurrence of occurrences) {
     // A store of a cell of an array that the constant holds: the binding
     // does not change.
@@ -3347,6 +3937,9 @@ function registerConstant(
     const statement = writes.statements[index];
     const assignment =
       assignmentWriting(statement, occurrence.start) ?? statement;
+    // `(l[1], l[2]) := v` writes `l` twice: one diagnostic.
+    if (reported.has(assignment)) continue;
+    reported.add(assignment);
     const [start, end] = statementRange(assignment, writes.source);
     const diagnostic: ParsingDiagnostic = {
       severity: 'error',
@@ -3649,6 +4242,7 @@ function importWriteDiagnostics(
       );
     if (group === undefined) continue;
     const named = writes.byName.get(local) ?? [];
+    const reportedSites = new Set<MathJsonExpression>();
     for (const occurrence of group.occurrences) {
       if (occurrence.start === start) continue;
       // As in `registerConstant()`: a binding of the name in a nested scope
@@ -3696,6 +4290,9 @@ function importWriteDiagnostics(
           writes.compoundTargets.has(occurrence.start);
         if (!isWrite || writes.cellStores.has(occurrence.start)) continue;
         site = assignmentWriting(statement, occurrence.start) ?? statement;
+        // `(l[1], l[2]) := v` writes `l` twice: one diagnostic.
+        if (reportedSites.has(site)) continue;
+        reportedSites.add(site);
       }
       const [from, to] = statementRange(site, source);
       const diagnostic: ParsingDiagnostic = {
@@ -3848,7 +4445,11 @@ function assignmentWriting(
   const writes = (target: MathJsonExpression | null): boolean => {
     if (target === null) return false;
     const head = operator(target);
-    if (head === 'Tuple') return [...operands(target)].some(writes);
+    if (head === 'Tuple')
+      return [...operands(target)].some(
+        // An element of a list in a pattern (`(l[1], y) := v`) writes `l`.
+        (leaf) => writes(operator(leaf) === 'At' ? operand(leaf, 1) : leaf)
+      );
     if (head === 'Typed') return writes(operand(target, 1));
     const span =
       typeof target === 'object' && !Array.isArray(target)
@@ -3889,17 +4490,21 @@ function constantDeclarationName(
  * The comparison of the static type of `value` with the type `declared` that
  * a declaration or a declared result requires: `mismatch` is `true` when no
  * run can give a value of that type. `undefined` when the value is not
- * judged: an unknown type, a value that is only `Missing`, or a one-cluster
- * string literal where a character is expected.
+ * judged: an unknown type, a type that comes only from the uses of a name
+ * (`typeWithoutUses`), a value that is only `Missing`, or a one-cluster string
+ * literal where a character is expected.
  */
 function compareWithDeclaredType(
   ce: ComputeEngine,
   value: ReturnType<ComputeEngine['box']>,
-  declared: ReturnType<ComputeEngine['type']>
+  declared: ReturnType<ComputeEngine['type']>,
+  initializers: LocalInitializers
 ):
   | { mismatch: boolean; valueType: ReturnType<ComputeEngine['type']> }
   | undefined {
   if (declared.isUnknown || value.type.isUnknown) return undefined;
+  const settledType = typeWithoutUses(value, initializers);
+  if (settledType === 'unknown') return undefined;
 
   // `Missing` is a result only, and a store into a declared name accepts it
   // where the declared type accepts a present value (`matchesOrAbsent`, the
@@ -3910,9 +4515,12 @@ function compareWithDeclaredType(
   // `missing` alone is not reported. A value that is wrong where it is
   // present (`let y: list<string> = [5, Missing]`) is still reported.
   // (`docs/ERROR-MODEL.md`, "`Missing` is a result only".)
-  const valueType = typeContainsMissing(value.type.type)
-    ? ce.type(stripMissingFromType(value.type.type))
-    : value.type;
+  const type = settledType ?? value.type.type;
+  const valueType = typeContainsMissing(type)
+    ? ce.type(stripMissingFromType(type))
+    : settledType === undefined
+      ? value.type
+      : ce.type(settledType);
   if (valueType.type === 'never') return undefined;
 
   // A closed literal IS its runtime value, so the full `matches()` check
@@ -3938,10 +4546,350 @@ function compareWithDeclaredType(
   // A closed literal is judged as the store judges it when the statement
   // runs (`storeAdmission`): a string literal, typed `string`, fits a
   // declared `"<" | ">"`, and so does `["a"]` at `list<"a" | "b">` (CE-3022).
-  const mismatch = isClosedLiteral
-    ? storeAdmission(ce, value, declared, false) === 'refuse'
-    : disjointForAssignment(valueType.type, declared.type);
+  const mismatch =
+    plainStructureAtNominal(value, valueType.type, declared.type) ||
+    (isClosedLiteral
+      ? storeAdmission(ce, value, declared, false) === 'refuse'
+      : disjointForAssignment(valueType.type, declared.type));
   return { mismatch, valueType };
+}
+
+/**
+ * Whether `value` is a list, tuple, set or dictionary literal and `declared`
+ * is a nominal type, or a union whose other members are disjoint from the
+ * type `valueType` of the value: such a literal builds a plain value, which
+ * is never a value of a nominal type, whatever its elements are. With `type
+ * sp = record{n: integer}`, `{n: k}` is not an `sp`, and not an
+ * `sp | nothing`: the constructor function `sp` makes an `sp`.
+ */
+function plainStructureAtNominal(
+  value: ReturnType<ComputeEngine['box']>,
+  valueType: Type,
+  declared: Type
+): boolean {
+  if (!isPlainStructure(value)) return false;
+  const members = resolvedUnionMembers(declared);
+  return (
+    members.some(isNominalType) &&
+    members.every(
+      (t) => isNominalType(t) || disjointForAssignment(valueType, t)
+    )
+  );
+}
+
+/**
+ * The type of `value` when the type of a name in it comes only from the uses
+ * of that name (`isTypedByUses`): such a name counts as `unknown`. `undefined`
+ * when there is no such name, and the static type of `value` is then right.
+ *
+ * In `function f(v, kind: string) -> string { if kind == "n" { String(v + 1) }
+ * else { v } }`, `v + 1` gives `v` the type `number` in the whole function,
+ * but the call `f("z", "s")` does not run it, and returns `"z"`.
+ *
+ * A name counts when it is the value, a component of a literal, or an operand
+ * of a call whose signature does not state the type of the result: `v[1]` and
+ * `v ?? "a"` have a type that rests on the type of `v`. The type of `v + 1`
+ * does not. `callees` holds the functions of the program whose bodies are being
+ * read, so that a recursive function is read once.
+ */
+function typeWithoutUses(
+  value: ReturnType<ComputeEngine['box']>,
+  initializers: LocalInitializers,
+  callees: ReadonlySet<ReturnType<ComputeEngine['box']>> = new Set()
+): Type | undefined {
+  if (isSymbol(value)) {
+    const definition = resolvedValueDefinition(value);
+    if (definition?._blockLocal)
+      return initializers.typesWithoutUses.get(definition);
+    return isTypedByUses(value) ? 'unknown' : undefined;
+  }
+  if (isDictionary(value)) {
+    const fields = value.keys.map((key) => {
+      const field = value.get(key)!;
+      const type = typeWithoutUses(field, initializers, callees);
+      return { key, field, type };
+    });
+    if (fields.every(({ type }) => type === undefined)) return undefined;
+    return {
+      kind: 'record',
+      elements: Object.fromEntries(
+        fields.map(({ key, field, type }) => [key, type ?? field.type.type])
+      ),
+    };
+  }
+  if (!isFunction(value)) return undefined;
+  const some = (ops: readonly ReturnType<ComputeEngine['box']>[]) =>
+    ops.some((x) => typeWithoutUses(x, initializers, callees) !== undefined);
+  if (value.operator === 'List') return some(value.ops) ? 'list' : undefined;
+  if (value.operator === 'Set') return some(value.ops) ? 'set' : undefined;
+  if (value.operator === 'Tuple') {
+    if (!some(value.ops)) return undefined;
+    return {
+      kind: 'tuple',
+      elements: value.ops.map((x) => ({
+        type: typeWithoutUses(x, initializers, callees) ?? x.type.type,
+      })),
+    };
+  }
+  if (value.operator === 'If')
+    return some(value.ops.slice(1)) ? 'unknown' : undefined;
+  if (value.operator === 'Block')
+    return some(value.ops.slice(-1)) ? 'unknown' : undefined;
+  const definition = value.operatorDefinition;
+  if (definition === undefined) return undefined;
+  // The inferred result of a function of the program rests on the uses of its
+  // calls when its body ends with such a name: `function id(x) { x }`.
+  const literal = definition.inferredSignature
+    ? userFunctionLiteral(value)
+    : undefined;
+  if (literal !== undefined) {
+    const body = functionLiteralBody(literal);
+    if (body === undefined || callees.has(literal)) return undefined;
+    const inner = new Set([...callees, literal]);
+    return resultLeaves(body, new Map()).some(
+      (x) => typeWithoutUses(x, initializers, inner) !== undefined
+    )
+      ? 'unknown'
+      : undefined;
+  }
+  // The other operands of these operators (an index, a count, a predicate)
+  // do not give the type of the elements. A list of indexes gives a list.
+  if (ELEMENT_OPERATORS.has(value.operator)) {
+    const [collection, ...others] = value.ops;
+    if (some([collection])) return 'unknown';
+    if (value.operator !== 'At' || !some(others)) return undefined;
+    return { kind: 'union', types: [value.type.type, 'list'] };
+  }
+  // The static type of another call rests on the types of its operands when
+  // the signature does not state the type of the result.
+  const signature = definition.signature.type;
+  const statesResult =
+    !isPolymorphicType(signature) &&
+    signatureArms(signature)?.every(
+      ({ result }) => result !== 'unknown' && result !== 'any'
+    ) === true;
+  return !statesResult && some(value.ops) ? 'unknown' : undefined;
+}
+
+/** The operators that give an element or a part of their first operand. */
+const ELEMENT_OPERATORS: ReadonlySet<string> = new Set([
+  'At',
+  'Drop',
+  'Filter',
+  'Slice',
+  'Take',
+]);
+
+/**
+ * Whether the type of the name `value`, which is not a local, comes only from
+ * its uses: a parameter, or a name that a pattern binds, with no declared
+ * type. A use in one branch gives a type to the name in the other branches
+ * too, and a run can read the name there with a value of another type. The
+ * type of a variable of the program or of the host comes from its value.
+ */
+function isTypedByUses(value: ReturnType<ComputeEngine['box']>): boolean {
+  if (!hasInferredType(value)) return false;
+  const definition = resolvedValueDefinition(value);
+  return (
+    definition === undefined ||
+    (!definition._programVariable &&
+      !isBinderVariable(definition) &&
+      definition.value === undefined)
+  );
+}
+
+/** What the initializers of the locals of one statement say about them, by
+ * the definition of the local. Made by `localInitializers()`. */
+type LocalInitializers = {
+  /** The list, tuple, set or dictionary literal that the local holds for its
+   * whole life. */
+  readonly literals: ReadonlyMap<
+    BoxedValueDefinition,
+    ReturnType<ComputeEngine['box']>
+  >;
+  /** For a local without a declared type, the type of its initializer when
+   * the uses of a name give a part of it (`typeWithoutUses`): `unknown` for
+   * `w` in `let w = v`, where `v` is a parameter without a type. */
+  readonly typesWithoutUses: ReadonlyMap<BoxedValueDefinition, Type>;
+};
+
+/**
+ * What the `let` and `const` declarations inside the boxed statement `boxed`
+ * say about their locals: the types without uses, and the literals, each for
+ * a local that always holds the value of its initializer. With `let a =
+ * {n: k}` and `let b = a`, both locals hold `{n: k}`.
+ *
+ * A local is left out of the literals when:
+ * - an assignment anywhere in the statement names it (`a = …`, `a[1] = …`,
+ *   `a += …`), also in a nested function. The assignments are read from the
+ *   written `statement`, because an assignment that is refused is an `Error`
+ *   in `boxed`, and they are compared by name, so a write to another local of
+ *   the same name leaves it out too;
+ * - it is declared twice;
+ * - its declaration is itself a mismatch (`let a: sp = {n: k}`), which is
+ *   reported at the declaration and gives the local no value;
+ * - its value is computed later (`holdUntil`), or is a part of a
+ *   destructuring pattern.
+ *
+ * The statement itself is not one of these declarations: a later statement,
+ * or a later cell of a host, can assign a top-level name.
+ *
+ * The cases of a `match` are read in their canonical form (`caseClosures`),
+ * because a raw `Declare` in a case is not in the scope that holds its name.
+ */
+function localInitializers(
+  ce: ComputeEngine,
+  boxed: ReturnType<ComputeEngine['box']>,
+  statement: MathJsonExpression,
+  caseClosures: CaseClosures
+): LocalInitializers {
+  const assigned = new Set<string>();
+  const addNames = (target: MathJsonExpression): void => {
+    const name = symbol(target);
+    if (name !== null) assigned.add(name);
+    for (const op of operands(target)) addNames(op);
+  };
+  const readAssignments = (expr: MathJsonExpression): void => {
+    const target = operand(expr, 1);
+    if (
+      target !== null &&
+      (operator(expr) === 'Assign' || operator(expr) === 'AddTo')
+    )
+      addNames(target);
+    for (const op of operands(expr)) readAssignments(op);
+  };
+  readAssignments(statement);
+
+  // Each declaration, with the scope that holds its names.
+  const declarations: {
+    declaration: ReturnType<ComputeEngine['box']>;
+    scope: EngineScope | undefined;
+  }[] = [];
+  const visit = (
+    expr: ReturnType<ComputeEngine['box']>,
+    scope: EngineScope | undefined
+  ): void => {
+    const values = (expr as { values?: readonly (typeof expr)[] }).values;
+    if (Array.isArray(values)) for (const value of values) visit(value, scope);
+    if (!isFunction(expr)) return;
+    if (expr !== boxed && expr.operator === 'Declare')
+      declarations.push({ declaration: expr, scope });
+    const inner = expr.localScope ?? scope;
+    for (const op of canonicalOperands(expr, caseClosures)) visit(op, inner);
+  };
+  visit(boxed, undefined);
+
+  const literals = new Map<
+    BoxedValueDefinition,
+    ReturnType<ComputeEngine['box']>
+  >();
+  const typesWithoutUses = new Map<BoxedValueDefinition, Type>();
+  const result: LocalInitializers = { literals, typesWithoutUses };
+  const declared = new Set<BoxedValueDefinition>();
+  for (const { declaration, scope } of declarations) {
+    if (!isFunction(declaration)) continue;
+    const [target] = declaration.ops;
+    if (!isSymbol(target)) continue;
+    // The target of a `Declare` is not bound: its scope has the definition.
+    const binding = scope?.bindings.get(target.symbol);
+    if (!isValueDef(binding)) continue;
+    const definition = binding.value;
+    const attributes = declaration.ops[declaration.nops - 1];
+    const value = isDictionary(attributes)
+      ? attributes.get('value')
+      : undefined;
+    if (value !== undefined && !isString(declaration.ops[1])) {
+      const type = typeWithoutUses(value, result);
+      if (type !== undefined) typesWithoutUses.set(definition, type);
+    }
+    if (assigned.has(target.symbol)) continue;
+    if (declared.has(definition)) {
+      literals.delete(definition);
+      continue;
+    }
+    declared.add(definition);
+    if (!isDictionary(attributes) || attributes.get('holdUntil') !== undefined)
+      continue;
+    if (value === undefined || !value.isValid) continue;
+    const literal = plainLiteralOf(value, result);
+    if (literal === undefined) continue;
+    if (declaredTypeMismatch(ce, declaration, result) !== undefined) continue;
+    literals.set(definition, literal);
+  }
+  return result;
+}
+
+/** The list, tuple, set or dictionary literal that `value` is, or that the
+ * name `value` holds, else `undefined`. */
+function plainLiteralOf(
+  value: ReturnType<ComputeEngine['box']>,
+  initializers: LocalInitializers
+): ReturnType<ComputeEngine['box']> | undefined {
+  if (isSymbol(value)) {
+    const definition = resolvedValueDefinition(value);
+    return definition && initializers.literals.get(definition);
+  }
+  return isPlainStructure(value) ? value : undefined;
+}
+
+/** Whether `value` is a list, tuple, set or dictionary literal. */
+function isPlainStructure(value: ReturnType<ComputeEngine['box']>): boolean {
+  return (
+    isDictionary(value) ||
+    isFunction(value, 'List') ||
+    isFunction(value, 'Tuple') ||
+    isFunction(value, 'Set')
+  );
+}
+
+/**
+ * The list, tuple, set or dictionary literal that the name `value` holds,
+ * when `declared` is a nominal type that this literal is not a value of
+ * (`plainStructureAtNominal`): with `let a = {n: k}`, the result `a` of a
+ * function declared `-> sp` is judged as `{n: k}`. `undefined` in any other
+ * case. The static type of the name does not settle it: a variable typed
+ * `real` can hold a value of `type meters = real`.
+ *
+ * Only a nominal type is judged through a name. At another type the run time
+ * has allowances that depend on the value, and the static type of the name
+ * decides.
+ *
+ * A name whose own type admits a value of the nominal type (`let a: value =
+ * {n: k}`, `let a: sp | record{n: integer} = {n: k}`) is not judged: the
+ * program expects more than one type of value, and can test the type before it
+ * reads the name (`if a is sp { a }`).
+ */
+function plainLiteralAtNominal(
+  value: ReturnType<ComputeEngine['box']>,
+  declared: Type,
+  initializers: LocalInitializers
+): ReturnType<ComputeEngine['box']> | undefined {
+  const literal = plainLiteralOf(value, initializers);
+  if (literal === undefined || literal === value) return undefined;
+  // A nominal type is not a subtype of `value`, whose values it has.
+  const nameType = value.type.type;
+  if (
+    value.type.isUnknown ||
+    isSubtype('value', nameType) ||
+    resolvedUnionMembers(declared).some(
+      (t) => isNominalType(t) && isSubtype(t, nameType)
+    )
+  )
+    return undefined;
+  const type = typeWithoutUses(literal, initializers) ?? literal.type.type;
+  return plainStructureAtNominal(
+    literal,
+    typeContainsMissing(type) ? stripMissingFromType(type) : type,
+    declared
+  )
+    ? literal
+    : undefined;
+}
+
+/** The members of `t` with their aliases resolved: of a union, each member,
+ * and the members of a member that is an alias of a union; else `t` itself. */
+function resolvedUnionMembers(t: Type): Type[] {
+  return unionMembers(t).map((member) => resolveTypeAlias(member));
 }
 
 type DeclaredTypeMismatch = {
@@ -3988,7 +4936,11 @@ type DeclaredTypeMismatch = {
  */
 function declaredTypeMismatch(
   ce: ComputeEngine,
-  boxed: ReturnType<ComputeEngine['box']>
+  boxed: ReturnType<ComputeEngine['box']>,
+  initializers: LocalInitializers = {
+    literals: new Map(),
+    typesWithoutUses: new Map(),
+  }
 ): DeclaredTypeMismatch | undefined {
   if (!isFunction(boxed, 'Declare')) return undefined;
   // `["Declare", sym, "'type'", {dict}]` — the annotation is positional and
@@ -4015,7 +4967,9 @@ function declaredTypeMismatch(
     // A malformed annotation is already a `type-annotation-error`.
     return undefined;
   }
-  const compared = compareWithDeclaredType(ce, value, declared);
+  const judged =
+    plainLiteralAtNominal(value, declared.type, initializers) ?? value;
+  const compared = compareWithDeclaredType(ce, judged, declared, initializers);
   if (compared === undefined) return undefined;
   const { mismatch, valueType } = compared;
   if (!mismatch) {
@@ -4069,7 +5023,7 @@ function declaredTypeMismatch(
   // Two types of one name from two modules are written with their modules.
   const [declaredText, valueText] = distinctRecordTexts(ce, () => [
     declared.toString(),
-    value.type.toString(),
+    judged.type.toString(),
   ]);
   const lead = `The value ${shown} of type \`${valueText}\` is not compatible with the declared type \`${declaredText}\``;
   const hint = unboundSignatureHint(value, declared);
@@ -4107,6 +5061,15 @@ function nanPassesThroughOnly(
   value: ReturnType<ComputeEngine['box']>
 ): boolean {
   let readsNaNName = false;
+  // A name declared `unknown` admits `NaN`, although its occurrence in an
+  // operand slot reads the meet with the parameter type (`real` in
+  // `Mod(d, 3)`), which has no `nan` arm (CE-2453).
+  const admitsNaN = (x: ReturnType<ComputeEngine['box']>): boolean => {
+    const xt = x.type.type;
+    return (
+      (xt !== 'never' && isSubtype('nan', xt)) || isDeclaredUnknownSymbol(x)
+    );
+  };
   const visit = (
     expr: ReturnType<ComputeEngine['box']>,
     bound: ReadonlySet<string>
@@ -4116,8 +5079,7 @@ function nanPassesThroughOnly(
     const t = expr.type.type;
     if (t !== 'never' && isSubtype(t, 'nan')) return false;
     if (isSymbol(expr)) {
-      if (!bound.has(expr.symbol) && t !== 'never' && isSubtype('nan', t))
-        readsNaNName = true;
+      if (!bound.has(expr.symbol) && admitsNaN(expr)) readsNaNName = true;
       return true;
     }
     if (!isFunction(expr)) return true;
@@ -4137,13 +5099,7 @@ function nanPassesThroughOnly(
     if (adjust === 'widen-marker' || adjust === 'is-marker') return false;
     // An application that admits `NaN` while no argument does makes the
     // `NaN` itself (`find(xs, x => x > d)` when no element matches).
-    if (
-      t !== 'never' &&
-      isSubtype('nan', t) &&
-      !expr.ops.some(
-        (x) => x.type.type !== 'never' && isSubtype('nan', x.type.type)
-      )
-    )
+    if (t !== 'never' && isSubtype('nan', t) && !expr.ops.some(admitsNaN))
       return false;
     return expr.ops.every((x) => visit(x, bound));
   };
@@ -4887,6 +5843,172 @@ function nominalTupleComparison(
   return undefined;
 }
 
+/** The canonical closures of the guard and the body of each `MatchCase` of one
+ * statement, made by `matchCaseClosures()`. The operands of the `MatchCase`
+ * itself are raw: a name in them has no type. */
+type CaseClosures = ReadonlyMap<
+  ReturnType<ComputeEngine['box']>,
+  {
+    guard?: ReturnType<ComputeEngine['box']>;
+    body?: ReturnType<ComputeEngine['box']>;
+  }
+>;
+
+/** The operands of `expr`, or, for a `MatchCase` that has closures, the
+ * closures of its guard and its body in place of its raw operands. */
+function canonicalOperands(
+  expr: ReturnType<ComputeEngine['box']>,
+  caseClosures: CaseClosures
+): readonly ReturnType<ComputeEngine['box']>[] {
+  const closures = caseClosures.get(expr);
+  if (closures === undefined) return isFunction(expr) ? expr.ops : [];
+  return [closures.guard, closures.body].filter((x) => x !== undefined);
+}
+
+/**
+ * The guards and the bodies of the cases of the `match` expressions of the
+ * boxed trees `roots`, each canonicalized as the evaluation canonicalizes it
+ * when the case runs (`buildCaseClosure`, in `match-dispatch.ts`): a closure
+ * of the captures of the case, in the lexical scope of the `Match`, and for a
+ * body with the narrowing of the case (`matchCaseNarrowing()`). It evaluates
+ * nothing.
+ *
+ * `Match` keeps its cases raw, so the canonical form of a statement holds no
+ * error of a case: `"$" + String(v)` in a case is not an error of the
+ * statement, while the same sum in an arm of an `if` is. The closures hold
+ * them.
+ *
+ * The cases of a `match` in a closure are read too. The walk goes only
+ * through canonical nodes, as `pipeStageErrors()` does, and visits each node
+ * once. Each closure is given with the index of its root in `roots`, and
+ * `byCase` gives the closures of each `MatchCase`.
+ */
+function matchCaseClosures(
+  ce: ComputeEngine,
+  roots: readonly ReturnType<ComputeEngine['box']>[]
+): {
+  closures: { closure: ReturnType<ComputeEngine['box']>; root: number }[];
+  byCase: CaseClosures;
+} {
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  type Scope = Parameters<ComputeEngine['_inScope']>[0];
+  const result: { closure: Boxed; root: number }[] = [];
+  const byCase = new Map<Boxed, { guard?: Boxed; body?: Boxed }>();
+  const visited = new Set<Boxed>();
+  const visit = (node: Boxed, scope: Scope, root: number): void => {
+    if (visited.has(node) || !node.isCanonical) return;
+    visited.add(node);
+    // `ops` and `values` are read structurally, as in `indexBoxedErrors`.
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    const inner = node.localScope ?? scope;
+    if (node.operator === 'Match' && ops !== undefined && ops.length > 1) {
+      const plan = getMatchPlan(ce, ops);
+      if (plan.errorAlt === undefined) {
+        const closures: Boxed[] = [];
+        ce._inScope(scope, () => {
+          for (const cc of plan.segments.flatMap((seg) => seg.cases)) {
+            const guard =
+              cc.guard === undefined
+                ? undefined
+                : buildCaseClosure(ce, cc.guard, cc.captureNames);
+            const body = withNarrowing(
+              matchCaseNarrowing(ce, ops, cc.operandIndex),
+              () => buildCaseClosure(ce, cc.body, cc.captureNames)
+            );
+            byCase.set(ops[cc.operandIndex], { guard, body });
+            for (const closure of [guard, body])
+              if (closure !== undefined) closures.push(closure);
+          }
+        });
+        for (const closure of closures) {
+          result.push({ closure, root });
+          visit(closure, scope, root);
+        }
+      }
+    }
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values))
+      for (const value of values) visit(value, inner, root);
+    if (ops !== undefined) for (const op of ops) visit(op, inner, root);
+  };
+  roots.forEach((root, index) => visit(root, undefined, index));
+  return { closures: result, byCase };
+}
+
+/**
+ * The `undecided-condition` warnings of the boxed trees `roots`: the
+ * condition of an `If` (an `if` statement, `a if c else b`, or the `If`
+ * that a `while` loop lowers to), or an operand of `&&`, `||` or `!` in it,
+ * is a call of a name that has no definition. Such a call stays an inert
+ * application, so when it is read the condition is neither true nor false
+ * and stays unevaluated: `isInteger(x)`, where the library has no
+ * `isInteger`. An `&&` with a literal `false` operand, or an `||` with a
+ * literal `true` operand, reads no other operand and is not reported.
+ *
+ * A name that the program binds anywhere (`programNames`, a function defined
+ * later included), that the host or the library defines, or that names a
+ * type is not reported. The suggestion is the Epsil spelling of the close
+ * library name, as for `unknown-function`, or `''`. Each call is reported
+ * once.
+ */
+function undecidedConditionDiagnostics(
+  ce: ComputeEngine,
+  roots: readonly ReturnType<ComputeEngine['box']>[],
+  programNames: ReadonlySet<string>,
+  fallback: [number, number]
+): ParsingDiagnostic[] {
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  const result: ParsingDiagnostic[] = [];
+  const reported = new Set<string>();
+  const visited = new Set<Boxed>();
+  const check = (cond: Boxed): void => {
+    if (!isFunction(cond)) return;
+    const name = cond.operator;
+    if (name === 'And' || name === 'Or' || name === 'Not') {
+      // `true || foo(2)`: an operand that decides the operator, so the
+      // other operands are never read.
+      const decisive = name === 'And' ? 'False' : 'True';
+      if (name !== 'Not' && cond.ops.some((op) => isSymbol(op, decisive)))
+        return;
+      for (const op of cond.ops) check(op);
+      return;
+    }
+    if (
+      cond.operatorDefinition !== undefined ||
+      cond.valueDefinition !== undefined ||
+      programNames.has(name) ||
+      ce.lookupDefinition(name) !== undefined ||
+      ce.operatorInfo(name) !== undefined ||
+      ce._typeResolver.resolve(name) !== undefined
+    )
+      return;
+    const range = sourceOffsetsOfBoxed(cond) ?? fallback;
+    const key = `${name}@${range[0]}:${range[1]}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    const suggestion = ce.suggestOperatorName(name);
+    const spelled =
+      suggestion === undefined ? '' : (epsilNameOf(suggestion) ?? suggestion);
+    result.push({
+      severity: 'warning',
+      message: ['undecided-condition', name, spelled === name ? '' : spelled],
+      range: [range[0], range[1], range[0]],
+    });
+  };
+  const visit = (node: Boxed): void => {
+    if (visited.has(node) || !node.isCanonical) return;
+    visited.add(node);
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    if (node.operator === 'If' && ops !== undefined && ops.length > 0)
+      check(ops[0]);
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values)) for (const value of values) visit(value);
+    if (ops !== undefined) for (const op of ops) visit(op);
+  };
+  for (const root of roots) visit(root);
+  return result;
+}
+
 /**
  * The canonicalization errors inside the held operands of the pipes of the
  * boxed statement `root`.
@@ -5415,6 +6537,14 @@ function errorSite(error: MathJsonExpression): MathJsonExpression | null {
     : second;
 }
 
+/** The message for an assignment to the variable `name`, which started as
+ * `missing` or `nothing` (`absent`) with no type, of a value of the type
+ * `type` (CE-3156). With no `type`, the message shows an example: the type of
+ * one list (`vector<integer^2>`) refuses a list of another length. */
+function absentOnlyVariable(name: string, absent: string, type?: string) {
+  return `\`${name}\` can hold only \`${absent}\`, the value it starts with: declare the type of the values to come, ${type === undefined ? 'as in ' : ''}\`let ${name}: ${type ?? 'list<number>'} = missing\``;
+}
+
 /**
  * A human-readable description of an `["Error", cause, where?]` node: its
  * error code, the code's payload, and — separately — the offending
@@ -5479,6 +6609,25 @@ export function describeError(error: MathJsonExpression): string {
           : `expected a function (${payload.join(', ')})`;
       break;
     case 'incompatible-type':
+      // A variable that started as `missing` with no type gets a value whose
+      // type is known only when the program runs (CE-3156).
+      if (
+        payload.length === 2 &&
+        (payload[0] === 'missing' || payload[0] === 'nothing') &&
+        stringValue(operand(error, 2)) !== null &&
+        isValidSymbol(siteText)
+      )
+        return absentOnlyVariable(
+          siteText,
+          payload[0],
+          /^[-+]?[\d.]/.test(payload[1])
+            ? 'number'
+            : payload[1].startsWith('"')
+              ? 'string'
+              : /^\w+$/.test(payload[1])
+                ? payload[1]
+                : undefined
+        );
       detail =
         payload.length === 2
           ? `expected \`${payload[0]}\`, got \`${payload[1]}\``
@@ -5520,6 +6669,9 @@ export function describeError(error: MathJsonExpression): string {
       return payload.length === 0
         ? 'the callback takes the wrong number of parameters'
         : payload.join(' ');
+    case 'invalid-projection':
+    case 'invalid-pipe-branch':
+    case 'unitless-pipe':
     case 'pipe-stage-arity':
       // As `callback-arity`: a complete sentence quoting the stage, with the
       // caret on it.
@@ -5651,7 +6803,9 @@ export function describeError(error: MathJsonExpression): string {
       detail =
         payload.length < 3
           ? 'the value does not have the type of the local'
-          : `\`${payload[0]}\` has the type \`${payload[1]}\`, and the value has the type \`${payload[2]}\``;
+          : payload[1] === 'missing' || payload[1] === 'nothing'
+            ? absentOnlyVariable(payload[0], payload[1], payload[2])
+            : `\`${payload[0]}\` has the type \`${payload[1]}\`, and the value has the type \`${payload[2]}\``;
       break;
     case 'dot-call-not-a-protocol-function': {
       // Payload: [name, receiver type]. The dot reaches protocol members
@@ -5910,6 +7064,7 @@ function elementAssignmentsAsWritten(
   const node = [head, ...rewritten] as MathJsonExpression;
   if (isElementRebinding(node)) {
     const parts = operands(operand(node, 2));
+    if (parts.some((p) => operator(p) === '_ScalarIndex')) return node;
     return [
       'Assign',
       ['At', parts[0], ...parts.slice(1, -1)],
@@ -6012,6 +7167,81 @@ function listAppendDiagnostics(
   ): void => {
     const range = sourceOffsetsOfBoxed(x);
     const ops = opsOf(x);
+    if (range && (x.operator === 'AddTo' || x.operator === 'Assign')) {
+      const assign = x.operator === 'Assign';
+      const path = assign ? ops[1] : ops[0];
+      if (
+        path &&
+        isFunction(path, assign ? 'ReplaceAt' : 'At') &&
+        (!assign || (isSymbol(ops[0]) && isSymbol(path.op1, ops[0].symbol)))
+      ) {
+        const selectors = path.ops.slice(1, assign ? -1 : undefined);
+        const report = (reason: string) =>
+          result.push({
+            range,
+            severity: 'error',
+            message: ['selection-write', reason],
+          });
+        for (const p of selectors) {
+          if (
+            isFunction(p, 'By') ||
+            (isFunction(p, 'List') && p.ops.some(isString))
+          ) {
+            report('Orderings and field projections are read-only');
+            break;
+          }
+          if (!p.type.matches('list | function | set')) continue;
+          if (isSymbol(path.op1)) {
+            const name = path.op1.symbol;
+            const writes = (e: typeof x): boolean => {
+              if (!isFunction(e)) return false;
+              if (
+                (e.operator === 'Assign' || e.operator === 'AddTo') &&
+                (isSymbol(e.op1, name) ||
+                  (isFunction(e.op1, 'At') && isSymbol(e.op1.op1, name)))
+              )
+                return true;
+              if (
+                e.operator === 'Function' &&
+                e.ops.slice(1).some((s) => isSymbol(s, name))
+              )
+                return false;
+              if (
+                e.operator === 'Loop' ||
+                e.operator === 'ParallelLoop' ||
+                e.operator === 'Comprehension'
+              ) {
+                for (const clause of e.ops.slice(1)) {
+                  if (isFunction(clause, 'Element')) {
+                    if (writes(clause.op2)) return true;
+                    if (isSymbol(clause.op1, name)) return false;
+                  } else if (writes(clause)) return true;
+                }
+                return writes(e.op1);
+              }
+              if (e.operator === 'Block') {
+                for (const statement of e.ops) {
+                  if (
+                    isFunction(statement, 'Declare') &&
+                    isSymbol(statement.op1, name)
+                  )
+                    break;
+                  if (writes(statement)) return true;
+                }
+                return false;
+              }
+              return e.ops.some(writes);
+            };
+            if (selectors.some(writes) || writes(ops[1])) {
+              report(
+                'An expression in this selection write also assigns ' + name
+              );
+              break;
+            }
+          }
+        }
+      }
+    }
     if (x.operator === 'Apply' && range !== undefined) {
       const field = ops[0];
       const key = field?.operator === 'Field' ? opsOf(field)[1] : undefined;
@@ -6052,7 +7282,13 @@ function listAppendDiagnostics(
         target !== undefined &&
         value?.operator === 'List' &&
         opsOf(value).length === 1 &&
-        isList(target)
+        isList(target) &&
+        !(
+          isFunction(target, 'At') &&
+          target.ops
+            .slice(1)
+            .some((p) => p.type.matches('list | function | set'))
+        )
       ) {
         const element = text(opsOf(value)[0]);
         if (element !== undefined) {

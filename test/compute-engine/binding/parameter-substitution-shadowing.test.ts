@@ -20,8 +20,8 @@
  * frame. A partial application is the deferred residual, whose call gives
  * the value of the full call. A write outside every literal
  * of the result makes the saturated call decline too, and so do a read
- * outside every literal and an occurrence in held content, which find no
- * call frame when they run. The substitution
+ * outside every literal and an occurrence in deferred code, which find no
+ * call frame when they run. Quoted syntax has no such read. The substitution
  * never replaces the target of an `Assign` or a `Declare`.
  */
 import { ComputeEngine } from '../../../src/compute-engine';
@@ -429,19 +429,21 @@ describe('a write or a declaration below a nested block', () => {
     expect(json(ce, 'q')).toBe('q');
   });
 
-  test('a read of y in the index of a held write is substituted', () => {
-    // (y, w) ↦ (x ↦ Block(Block(Hold(L[y] := 7), y + x))): the target
-    // writes L, not y.
+  test('an explicit read of y in the index of a quoted write is substituted', () => {
     const ce = new ComputeEngine();
+    const write = (index: string) => [
+      'Hold',
+      ['Assign', ['At', 'L', ['Evaluate', index]], 7],
+    ];
     const P = curriedLiteral([
       'Block',
-      ['Block', ['Hold', ['Assign', ['At', 'L', 'y'], 7]], ['Add', 'y', 'x']],
+      ['Block', write('y'), ['Add', 'y', 'x']],
     ]);
     expect(json(ce, [P, 'q', 0])).toEqual([
       'Function',
       [
         'Block',
-        ['Block', ['Hold', ['Assign', ['At', 'L', 'q'], 7]], ['Add', 'q', 'x']],
+        ['Block', write('q'), ['Add', 'q', 'x']],
       ],
       'x',
     ]);
@@ -578,11 +580,12 @@ describe('a returned closure that writes a parameter', () => {
 
 describe('a call that declines after its body ran', () => {
   test('the side effects of the body stay done, and run again', () => {
-    // y ↦ Block(k := k + 1, Hold(Block(y := 2, y))): the held block of the
+    // y ↦ Block(k := k + 1, Deferred(Block(y := 2, y))): the lazy operand of the
     // result writes y outside every literal, so the call declines after
     // the body incremented k. Each evaluation of the inert call runs the
     // body again.
     const ce = new ComputeEngine();
+    ce.declare('Deferred', { signature: '(any) -> any', lazy: true });
     ce.box(['Assign', 'k', 0]).evaluate();
     const call = ce.box([
       [
@@ -590,7 +593,7 @@ describe('a call that declines after its body ran', () => {
         [
           'Block',
           ['Assign', 'k', ['Add', 'k', 1]],
-          ['Hold', ['Block', ['Assign', 'y', 2], 'y']],
+          ['Deferred', ['Block', ['Assign', 'y', 2], 'y']],
         ],
         'y',
       ],
@@ -605,9 +608,8 @@ describe('a call that declines after its body ran', () => {
 });
 
 describe('a returned closure that writes a parameter, next to another occurrence', () => {
-  // Each case runs with a global `y` (and `n`) of 100: a read or a write that
-  // finds no call frame would resolve to it by name, so the global must keep
-  // its value.
+  // A closure writes its call frame. Code released at the top level
+  // instead resolves its names to the globals below.
   const engine = () => {
     const ce = new ComputeEngine();
     ce.box(['Assign', 'y', 100]).evaluate();
@@ -635,39 +637,42 @@ describe('a returned closure that writes a parameter, next to another occurrence
     globalsUnchanged(ce);
   });
 
-  test('a held read outside the closure, in a Pair: the call declines', () => {
+  test('a quotation in a Pair leaves the closure live', () => {
     // y ↦ Pair(Hold(y), () ↦ Block(y := y + 1, y)) applied to 5
     const ce = engine();
     const r = ce
       .box([['Function', ['Pair', ['Hold', 'y'], inc('y')], 'y'], 5])
       .evaluate();
-    expect(r.json[0]).toBe('Apply');
-    // The held y stays in the inert call: it does not release to 100.
-    expect(json(ce, ['ReleaseHold', ['First', r]])[0]).toBe('First');
+    expect(json(ce, ['ReleaseHold', ['First', r]])).toBe(100);
+    const c = ce.box(['At', r, 2]).evaluate();
+    expect(json(ce, ['Apply', c])).toBe(6);
     globalsUnchanged(ce);
   });
 
-  test('a held read after the closure, in a List: the call declines', () => {
+  test('a quotation after the closure in a List keeps its name', () => {
     // n ↦ List(() ↦ Block(n := n + 1, n), Hold(n)) applied to 5
     const ce = engine();
     const r = ce
       .box([['Function', ['List', inc('n'), ['Hold', 'n']], 'n'], 5])
       .evaluate();
-    expect(r.json[0]).toBe('Apply');
+    expect(json(ce, ['At', r, 2])).toEqual(['Hold', 'n']);
+    const c = ce.box(['At', r, 1]).evaluate();
+    expect(json(ce, ['Apply', c])).toBe(6);
     globalsUnchanged(ce);
   });
 
-  test('a held closure that writes the parameter: the call declines', () => {
+  test('a quoted function closes over the scope of release', () => {
     // y ↦ Hold(() ↦ Block(y := y + 1, y)) applied to 5
     const ce = engine();
     const r = ce.box([['Function', ['Hold', inc('y')], 'y'], 5]).evaluate();
-    expect(r.json[0]).toBe('Apply');
-    const c = ce.box(['ReleaseHold', r]).evaluate();
-    expect(ce.box(['Apply', c]).evaluate().json[0]).toBe('Apply');
+    expect(r.json).toEqual(['Hold', inc('y')]);
     globalsUnchanged(ce);
+    const c = ce.box(['ReleaseHold', r]).evaluate();
+    expect(ce.box(['Apply', c]).evaluate().json).toBe(101);
+    expect(json(ce, 'y')).toBe(101);
   });
 
-  test('a closure that returns a held write of the parameter: the call declines', () => {
+  test('a write returned in a quotation runs only at release', () => {
     // y ↦ (() ↦ Hold(Block(y := 2, y))) applied to 5
     const ce = engine();
     const r = ce
@@ -680,13 +685,14 @@ describe('a returned closure that writes a parameter, next to another occurrence
         5,
       ])
       .evaluate();
-    expect(r.json[0]).toBe('Apply');
     const a = ce.box(['Apply', r]).evaluate();
-    expect(ce.box(['ReleaseHold', a]).evaluate().json[0]).toBe('Apply');
+    expect(a.json).toEqual(['Hold', ['Block', ['Assign', 'y', 2], 'y']]);
     globalsUnchanged(ce);
+    expect(ce.box(['ReleaseHold', a]).evaluate().json).toBe(2);
+    expect(json(ce, 'y')).toBe(2);
   });
 
-  test('a held literal whose body is a write boxed before: the call declines', () => {
+  test('a quoted literal preserves a previously boxed write', () => {
     // n ↦ Hold(() ↦ Assign(n, 2)) applied to 5, with the `Assign` boxed
     // before: the held literal has no body scope, so no call frame is
     // captured, and its write would reach the global n.
@@ -695,7 +701,7 @@ describe('a returned closure that writes a parameter, next to another occurrence
     const r = ce
       .box([['Function', ['Hold', ['Function', write]], 'n'], 5] as any)
       .evaluate();
-    expect(r.json[0]).toBe('Apply');
+    expect(r.json).toEqual(['Hold', ['Function', ['Assign', 'n', 2]]]);
     globalsUnchanged(ce);
   });
 

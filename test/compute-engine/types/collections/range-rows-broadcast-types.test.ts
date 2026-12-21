@@ -30,13 +30,28 @@ describe('A broadcast over a list of ranges is typed as a list of lists', () => 
     'Exp',
     'Ln',
     'Sin',
-    'Square',
     'Factorial',
   ])('box route: %s', (op) => {
     for (const rows of [ROWS, SQUARE]) {
       const { type } = check([op, rows]);
       expect(type.startsWith('list<list<')).toBe(true);
     }
+  });
+
+  // `Square(x)` is `x^2`, the matrix power of a matrix (CE-3377).
+  test('Square', () => {
+    const { type, value } = check(['Square', SQUARE]);
+    expect(type.startsWith('list<list<')).toBe(true);
+    expect(value).toBe('[[7,10],[15,22]]');
+    // As for the same rows written as lists: the matrix is not square.
+    const lists = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    for (const rows of [ROWS, lists])
+      expect(
+        ce
+          .box(['Square', rows] as any)
+          .evaluate()
+          .toString()
+      ).toBe('Error("expected-square-matrix", "[[1,2,3],[4,5,6]]")');
   });
 
   test('Negate', () => {

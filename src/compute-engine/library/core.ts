@@ -1,4 +1,34 @@
-import { initializationType } from '../boxed-expression/proved-absent-domain.js';
+import { rederiveReadersOfRedeclared } from './redeclaration.js';
+import {
+  isMultiPosition,
+  selectionWrite,
+  selectorError,
+} from './selection-write.js';
+import { getUnitDimension, parseUnitDSL } from '../numerics/unit-data.js';
+import { unitSpelling } from '../numerics/unit-aliases.js';
+import {
+  activeQuotationOperands,
+  PIPE_RULE_TYPE,
+} from '../boxed-expression/quotation-operands.js';
+import {
+  hasQuotationRequests,
+  isFormulaHead,
+  isConstructedQuotation,
+  isConstructedRule,
+  markConstructedRule,
+  preserveConstruction,
+} from '../boxed-expression/quotation.js';
+import {
+  formulaEvaluation,
+  prepareQuotation,
+  prepareQuotationAsync,
+} from '../boxed-expression/prepare-quotation.js';
+import { quotationOperator } from '../boxed-expression/operand-evaluation.js';
+import {
+  hasConstantAttribute,
+  recordInitializerContract,
+  tuplePatternLeafTypes,
+} from './local-contract.js';
 import { lookupRecord } from '../scoped-registry.js';
 import {
   qualifiedProtocolKey,
@@ -35,12 +65,13 @@ import {
   devolveValueElements,
   expectsCharacterNotString,
   inferNumericArgs,
-  isMappedNumberApplication,
 } from '../boxed-expression/validate.js';
 import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
+  tuplePatternCellRoots,
   tuplePatternNames,
+  tuplePatternPlaces,
 } from '../boxed-expression/tuple-pattern.js';
 import {
   isInBodyOrBranch,
@@ -76,6 +107,8 @@ import {
   resolvesToSystemBinding,
 } from '../boxed-expression/operand-descriptor.js';
 import { canonicalForm } from '../boxed-expression/canonical.js';
+import { symbolOfNameCall } from '../boxed-expression/computed-name.js';
+import { stackReadsNames } from '../boxed-expression/evaluation-epoch.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
@@ -109,16 +142,19 @@ import {
   exactArgumentSources,
   exactSourceOfComputed,
   recordsWrittenArguments,
-  inlineCallParameters,
   isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
+  withWrittenScope,
+  viewOverSavedValues,
   type ApplyOptions,
+  type SavedView,
 } from '../function-utils.js';
 import {
   activationRecordOf,
+  markValueFreeScope,
   scopeActivationTemplate,
 } from '../boxed-expression/ambient-chain.js';
 import { setExactValueSource } from '../boxed-expression/exact-argument-source.js';
@@ -126,6 +162,7 @@ import {
   isDeclaredLocal,
   markAssignedLocal,
   markLocalBinding,
+  programVariableStatementsOf,
 } from '../boxed-expression/declared-local.js';
 import {
   isNodeScope,
@@ -146,7 +183,16 @@ import {
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
-import { listedBroadcastCells } from '../boxed-expression/listed-element.js';
+import { isTagConstructor } from '../boxed-expression/definition-guards.js';
+import {
+  hasListingEffect,
+  listingCountUpperBound,
+  listedBroadcastCells,
+  listedHostArguments,
+  producesKeyed,
+  producesSet,
+} from '../boxed-expression/listed-element.js';
+import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
 import { fromDigits } from '../numerics/strings.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
@@ -179,7 +225,10 @@ import {
   fieldAssignmentVerdict,
   fieldStoreRefusal,
   immutableCellAssignmentError,
+  isFilterSelectorType,
+  sortBy,
   objectLayoutOwnsField,
+  objectFieldRefusal,
   objectFieldStoreTarget,
   storeObjectField,
   literalRange,
@@ -203,17 +252,16 @@ import {
   signatureArms,
   widen,
   containsSignatureArm,
+  ascribedValueType,
   isGroupedTypeText,
+  isNominalType,
   resolveTypeAlias,
+  stripMissingFromType,
   stripNumericRanges,
   nestedBroadcastResultType,
-  descendIntoConstructor,
-  isBareCutOnDescent,
-  isCutOnDescent,
-  unfoldAliasOnDescent,
+  unionMembers,
   DECLARED_MISSING_MESSAGE,
   declaredTypeNamesMissing,
-  type AliasDescent,
 } from '../../common/type/utils.js';
 import {
   COLLECTION_SHAPE_TYPE,
@@ -227,6 +275,7 @@ import {
 import { canonicalMultiply } from '../boxed-expression/arithmetic-mul-div.js';
 import { withoutExactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
 import {
+  bindHeldArguments,
   bindHeldName,
   bindHeldNames,
   heldOperandType,
@@ -235,8 +284,6 @@ import {
   canonicalSolve,
   evaluateSolve,
   solveUnknownNames,
-  unknownAtEvaluation,
-  withChosenUnknownMark,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
@@ -283,10 +330,10 @@ import type {
   TypeParameter,
   DeclarationOrigin,
   FunctionSignature,
-  ListType,
   NamedElement,
 } from '../../common/type/types.js';
 import { hasRecordField, requiredFieldKeys } from '../../common/type/types.js';
+import { referenceKey } from '../../common/type/reference.js';
 import {
   cannotHoldAList,
   couldMatch,
@@ -303,11 +350,16 @@ import type {
   RuleConditionFunction,
 } from '../types-evaluation.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
-import { wildcardName } from '../boxed-expression/pattern-utils.js';
+import {
+  ruleWildcardNames,
+  wildcardName,
+  wildcardType,
+} from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
   callableBindingInContext,
   evaluateInOwnBindings,
+  markBlockInitializerFrame,
   markRefusedDeclaration,
   withBorrowedBinding,
   withCallableBinding,
@@ -343,7 +395,9 @@ import {
   boxBignumResult,
   awaitedOperandOptions,
   parseLatexString,
+  reduceParseHeads,
   callsImpureHostOperator,
+  formulaSymbols,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -434,6 +488,8 @@ import {
   typeCompatibilityErrorValue,
 } from '../boxed-expression/type-compatibility-error.js';
 import {
+  blockStatementsOf,
+  hasDefinedEffect,
   operatorDefinitionOf,
   shallowApplicationEffects,
   valueContainerCells,
@@ -451,7 +507,9 @@ import {
   isBroadcastableCollection,
   lazyBroadcastMapIfNeeded,
   zipBroadcast,
+  countBeforeListing,
   isWalkableFiniteCollection,
+  listElementType,
   mayCarryDimensions,
   shapedBroadcastResultType,
   typeCouldBeCollection,
@@ -479,12 +537,14 @@ import {
   isNumber,
   isSymbol,
   isFunction,
+  isDictionary as isDictionaryNode,
   isString,
   isCharacter,
   isMissingValue,
   isAbsentSymbol,
   hasInferredType,
   isMutableArray,
+  isObject,
   sym,
 } from '../boxed-expression/type-guards.js';
 import {
@@ -496,7 +556,6 @@ import { splitByPattern, replaceByPattern } from './regexp.js';
 import {
   _BoxedValueDefinition,
   inferTypeFromValue,
-  initializeLocalContract,
   widenLocalType,
 } from '../boxed-expression/boxed-value-definition.js';
 import { reduceType } from '../../common/type/reduce.js';
@@ -854,6 +913,19 @@ function delimitedOperands(
     : [op1];
 }
 
+/** The text of a value in the output of `Print` and in a string built by
+ * `String`: a string or a character is its content, without the quotes.
+ * Another value is its textual form, with a symbol written as its name and
+ * the booleans and the absence markers as the words `true`, `false`,
+ * `nothing` and `missing`, at any depth. The textual form quotes a name of
+ * more than one character (`"zz"`) and the constant `True`; in this text,
+ * where a string has no quotes, the quotes would make them read as strings.
+ * A string inside a collection keeps its quotes (`["a", zz]`). */
+function valueText(x: Expression): string {
+  if (isString(x) || isCharacter(x)) return x.string;
+  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true });
+}
+
 /**
  * True when no value of type `t` is absent. The absent values (`Missing`,
  * `NaN`) have the types `missing` and `nan`,
@@ -1023,6 +1095,7 @@ function withOuterNames<T>(
     ? tuplePatternNames(target)
     : [sym(target)];
   const outer = new Map<string, BoxedDefinition>();
+  let followsProgram = false;
   for (const name of names) {
     if (name === undefined) continue;
     const local = scope.bindings.get(name);
@@ -1051,7 +1124,15 @@ function withOuterNames<T>(
       if (s === parameter?.body) break;
     }
     const outerDef = found ?? parameter?.def;
-    if (outerDef !== undefined) outer.set(name, outerDef);
+    if (outerDef !== undefined) {
+      outer.set(name, outerDef);
+      if (
+        isValueDef(outerDef) &&
+        outerDef.value._programVariable &&
+        !local.value._programVariable
+      )
+        followsProgram = true;
+    }
     // With no binding of the name around the declaration, an initializer
     // that names it outside its function literals reads a new binding with
     // no value, not the local: the local has no value until the declaration
@@ -1071,25 +1152,23 @@ function withOuterNames<T>(
   if (outer.size === 0) return build(initializer);
   const held = boxStoredFunctionLiterals(ce, initializer);
   // The names are shadowed in the block (`canonicalBlock()`): a frame of the
-  // same names, with the outer binding of each, comes first.
-  return ce._inScope(
-    { parent: scope, bindings: outer, noAutoDeclare: true },
-    () => {
-      ce._pushShadowedParameters(
-        [...outer.keys()],
-        undefined,
-        undefined,
-        scope
-      );
-      try {
-        for (const [name, binding] of outer)
-          ce._setShadowedParameterDef(name, binding);
-        return build(held);
-      } finally {
-        ce._popShadowedParameters();
-      }
+  // same names, with the outer binding of each, comes first. The frame holds
+  // no values: a function literal of the initializer that is called after
+  // the declaration (`let i = g(x => x + E)`) reads `E` in the activation of
+  // the block (`markValueFreeScope()`).
+  const frame: Scope = { parent: scope, bindings: outer, noAutoDeclare: true };
+  markValueFreeScope(frame);
+  if (followsProgram) markBlockInitializerFrame(frame);
+  return ce._inScope(frame, () => {
+    ce._pushShadowedParameters([...outer.keys()], undefined, undefined, scope);
+    try {
+      for (const [name, binding] of outer)
+        ce._setShadowedParameterDef(name, binding);
+      return build(held);
+    } finally {
+      ce._popShadowedParameters();
     }
-  );
+  });
 }
 
 /**
@@ -1202,6 +1281,92 @@ function declaredTypeOfSymbol(
   if (def === undefined || !isValueDef(def)) return undefined;
   if (def.value.inferredType) return undefined;
   return def.value.type?.type;
+}
+
+const ORDERING_STAGE = parseType('expression<By>');
+function orderingStage(ce: ComputeEngine, stage: Expression): boolean {
+  if (isFunction(stage, 'By') && isLibraryOperator(stage)) return true;
+  if (
+    isFunction(stage, 'Reverse') &&
+    isLibraryOperator(stage) &&
+    stage.nops === 1
+  )
+    return orderingStage(ce, stage.op1);
+  if (!isSymbol(stage)) return false;
+  const t = heldOperandType(typeHandlerContext(ce), describe(stage));
+  return typeof t === 'object' && isSubtype(t, ORDERING_STAGE);
+}
+
+const SINGLE_RULE_TYPE = parseType('expression<Rule>');
+const PIPE_RULES_TYPE = parseType('collection<expression<Rule>>');
+
+function isRuleCall(stage: Expression): boolean {
+  return (
+    (isFunction(stage, 'Rule') && isLibraryOperator(stage)) ||
+    (isFunction(stage, 'Apply') &&
+      isFunction(stage.op1, 'Module') &&
+      stage.op1.nops === 1 &&
+      isSymbol(stage.op1.op1, 'Rule'))
+  );
+}
+
+/** Recognize the constructor before considering placeholders or missing
+ * arguments. Other calls keep their ordinary topic insertion. */
+function knownRuleStage(
+  ce: ComputeEngine,
+  stage: Expression,
+  single = false
+): boolean {
+  if (isRuleCall(stage)) return true;
+  if (isFunction(stage, 'Set') && !stage.nops) return false;
+  if (isFunction(stage, 'List') && isLibraryOperator(stage))
+    return (
+      !single &&
+      stage.nops > 0 &&
+      stage.ops.every((item) => knownRuleStage(ce, item, true))
+    );
+  if (!isSymbol(stage) && !isFunction(stage)) return false;
+  if (
+    isFunction(stage) &&
+    (stage.operator === 'Function' || freeAnonymousSlots(stage).size > 0)
+  )
+    return false;
+  // A derived call type may already have narrowed a declared union by
+  // inspecting the function body. Its written contract takes precedence.
+  const binding = isFunction(stage)
+    ? ce.lookupDefinition(stage.operator)
+    : undefined;
+  const signature =
+    binding && 'operator' in binding
+      ? binding.operator.signature.type
+      : undefined;
+  const arms = signatureArms(signature);
+  if (arms && isFunction(stage) && implicitTopicArityFits(arms, stage.nops))
+    return false;
+  const type =
+    (binding && 'operator' in binding && !isLibraryOperator(stage)
+      ? functionResult(signature)
+      : undefined) ?? heldOperandType(typeHandlerContext(ce), describe(stage));
+  return (
+    type !== 'unknown' &&
+    type !== 'never' &&
+    type !== 'error' &&
+    isSubtype(type, single ? SINGLE_RULE_TYPE : PIPE_RULE_TYPE)
+  );
+}
+
+// ReplaceAll owns quotation, effects and traversal. Only a name or a
+// preceding pipe requests a value before matching.
+function ruleStageCall(
+  ce: ComputeEngine,
+  input: Expression,
+  provider: Expression
+): Expression {
+  const target =
+    isSymbol(input) || isFunction(input, 'Pipe')
+      ? libraryFunction<Expression>(ce, 'Evaluate', [input])
+      : input;
+  return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
 /** A `Pipe` right operand that is statically refutable as a function: a bare
@@ -1592,6 +1757,7 @@ function groundTypeVariables(arm: FunctionSignature, type: Type): Type {
  * `topic` is the canonical piped value. Returns `undefined` when the stage is
  * already canonical: the canonical handler of `Pipe` canonicalizes a
  * function-literal stage itself, so its errors are already in the tree.
+ * Also `undefined` for a unit stage (`v |> m/s`), which is not a call.
  * `byValue` is passed to `pipeStageWithImplicitTopic` by the evaluate
  * handler only.
  */
@@ -1602,6 +1768,9 @@ export function pipeStageAsCall(
   byValue = false
 ): { call: Expression; topicAt?: number; written?: Expression } | undefined {
   if (stage.isCanonical) return undefined;
+  // A unit stage converts the piped value. It is not an expression to
+  // canonicalize: that would type the names of its units as numbers.
+  if (pipeUnit(ce, stage)) return undefined;
   const implicit = pipeStageWithImplicitTopic(ce, stage, topic, byValue);
   if (isFunction(implicit)) {
     // The stage has no placeholder of its own (a condition of the implicit
@@ -1688,7 +1857,11 @@ function applyLiteralMaps(
  * restriction selects the list whole, so the call is
  * `If(c, Apply(fn, …, L, …))`, which is `Missing` when `c` is false, not a
  * list of absent cells (`broadcastRestrictionLift`). `ops` is
- * `[fn, …args]`, evaluated, so each condition is evaluated. The answer is
+ * `[fn, …args]`, evaluated, so each condition is evaluated. A restriction
+ * written as an argument, or the value of a name, was lifted before the
+ * arguments were evaluated (step 1c of the evaluation of a function,
+ * `liftWholeRestrictions` in `boxed-function.ts`): this step lifts a held
+ * restriction that the evaluation of an argument gives. The answer is
  * the application over the lifted arguments (`call`), which the caller
  * evaluates (or awaits) and then holds by the conditions (`guards`,
  * `heldByRestrictions`). `undefined` when there is nothing to lift, and
@@ -2431,7 +2604,8 @@ type PipeStep =
   | {
       kind: 'evaluateStage';
       stage: Expression;
-      next: (value: Expression) => PipeFinalStep;
+      topic?: Expression;
+      next: (value: Expression, topic: Expression) => PipeFinalStep;
     }
   | {
       /** The types do not decide how the stage takes the piped value
@@ -2444,6 +2618,7 @@ type PipeStep =
 
 /** A step of a pipe (`PipeStep`) that does not evaluate the stage first. */
 type PipeFinalStep =
+  | { kind: 'rewrite'; steps: OperandSteps<Expression | undefined> }
   | { kind: 'value'; value: Expression | undefined }
   | {
       kind: 'evaluate';
@@ -2468,6 +2643,335 @@ type PipeFinalStep =
       options: ApplyOptions | undefined;
     };
 
+/**
+ * Prepare a direct pipe slot, implicit or explicit, that takes the topic
+ * by value.
+ *
+ * A pipe supplies the value of its topic even in a quoted formula.
+ */
+function pipeCompletedCall(
+  ce: ComputeEngine,
+  topicAt: number,
+  completed: { call: Expression; written?: Expression }
+): Expression {
+  const { call, written } = completed;
+  if (!isFunction(written)) return call;
+  // The first operand of a call by a qualified name is the callee:
+  // `Apply(Module(ReplaceAll), e, r)`.
+  const qualified = written.operator === 'Apply';
+  const op = qualified ? call : written;
+  if (
+    !isLibraryOperator(op, 'IsSame') &&
+    !(
+      (isLibraryOperator(op, 'ReplaceAll') ||
+        (isFormulaHead(op.operator) && isLibraryOperator(op))) &&
+      topicAt === (qualified ? 1 : 0)
+    )
+  )
+    return call;
+  const ops = [...written.ops];
+  ops[topicAt] = ce._fn('Evaluate', [ops[topicAt]], { canonical: false });
+  return ce._fn(written.operator, ops, { canonical: false }).canonical;
+}
+
+/** A unit stage is syntax. Resolve its factors without evaluating their
+ * product, which can simplify or give a bound variable a value. */
+function pipeUnit(
+  ce: ComputeEngine,
+  stage: Expression
+): Expression | undefined {
+  if (isSymbol(stage)) {
+    if (ce.lookupDefinition(stage.symbol) !== undefined) return undefined;
+    const unit = parseUnitDSL(unitSpelling(stage.symbol, false));
+    if (!unit || (typeof unit === 'string' && !getUnitDimension(unit)))
+      return undefined;
+    return ce.box(unit, { form: 'raw' });
+  }
+  if (!isFunction(stage)) return undefined;
+  if (
+    isFunction(stage, 'Power') &&
+    stage.nops === 2 &&
+    isNumber(stage.op2) &&
+    Number.isInteger(stage.op2.re) &&
+    stage.op2.im === 0
+  ) {
+    const base = pipeUnit(ce, stage.op1);
+    return base && ce._fn('Power', [base, stage.op2], { canonical: false });
+  }
+  if (!['Multiply', 'Divide'].includes(stage.operator) || stage.nops < 2)
+    return undefined;
+  const factors = stage.ops.map((op) => pipeUnit(ce, op));
+  if (factors.some((v) => !v)) return undefined;
+  return ce._fn(stage.operator, factors as Expression[], { canonical: false });
+}
+
+/** Arithmetic on an untyped argument can infer a number even when the
+ * actual result is a quantity. Keep early diagnostics for literal and
+ * annotated numbers. Leave a computed initializer to pipeStep. */
+function knownUnitlessNumber(ce: ComputeEngine, input: Expression): boolean {
+  if (isNumber(input)) return true;
+  if (!isSymbol(input) || !input.type.matches('number')) return false;
+  const binding = ce.lookupDefinition(input.symbol);
+  if (!isValueDef(binding) || binding.value.inferredType) return false;
+  const def = binding.value;
+  if (!def._blockLocal) return true;
+  let scope = ce.context.lexicalScope;
+  while (scope.parent && !scope.bindings.has(input.symbol))
+    scope = scope.parent;
+  const statements =
+    programVariableStatementsOf(def) ?? blockStatementsOf(scope);
+  const declaration = statements?.find(
+    (s) => isFunction(s, 'Declare') && isSymbol(s.op1, input.symbol)
+  );
+  if (!declaration || !isFunction(declaration)) return false;
+  const init = rawDeclaredValue(declaration.ops);
+  const numeric = (x: Expression): boolean =>
+    isNumber(x) ||
+    (isFunction(x) &&
+      ['Negate', 'Add', 'Subtract', 'Multiply', 'Divide', 'Power'].includes(
+        x.operator
+      ) &&
+      x.ops.every(numeric));
+  return init === undefined || numeric(init);
+}
+
+function unitlessPipe(
+  ce: ComputeEngine,
+  input: Expression,
+  stage: Expression
+): Expression {
+  return ce.error([
+    'unitless-pipe',
+    `Conversion requires a quantity. To attach a unit, write \`${input} ${sym(stage) ?? stage}\`.`,
+  ]);
+}
+
+function invalidPipeBranches(stage: Expression): Expression | undefined {
+  if (
+    !isFunction(stage, 'Tuple') &&
+    !isFunction(stage, 'Dictionary') &&
+    !isDictionaryNode(stage)
+  )
+    return undefined;
+  if (freeAnonymousSlots(stage).size > 0)
+    return stage.engine.error([
+      'invalid-pipe-branch',
+      'A branch receives the whole input. Write xs => take(xs, 3) instead of take(_, 3).',
+    ]);
+  if (!isFunction(stage, 'Tuple')) {
+    const dict = stage.canonical;
+    if (
+      isDictionaryNode(dict) &&
+      dict.values.every((v) => v.type.matches('function'))
+    ) {
+      const i = dict.values.findIndex((v) => pipeStageArityError(v));
+      if (i >= 0)
+        return stage.engine.error([
+          'invalid-pipe-branch',
+          `Branch "${dict.keys[i]}" must be a unary function.`,
+        ]);
+    }
+    return undefined;
+  }
+  if (!stage.nops)
+    return stage.engine.error([
+      'invalid-pipe-branch',
+      'A pipe needs at least one branch.',
+    ]);
+  for (const [i, op] of stage.ops.entries()) {
+    const value = op.canonical;
+    if (value.type.isUnknown) continue;
+    if (
+      provablyDisjoint(value.type.type, 'function') ||
+      pipeStageArityError(value)
+    )
+      return stage.engine.error([
+        'invalid-pipe-branch',
+        `Branch ${i + 1} must be a unary function. Write xs => take(xs, 3) for a call.`,
+      ]);
+  }
+  return undefined;
+}
+
+const PIPE_SET = parseType('set<any>');
+
+/** A stage value distinct from a function. Never lift a branch container
+ * into a function by treating its free names as parameters. */
+function pipeContainerType(t: Type): boolean {
+  return (
+    t !== 'unknown' &&
+    t !== 'never' &&
+    (isTupleShapedType(t) ||
+      isSubtype(t, DICTIONARY_SHAPE_TYPE) ||
+      isSubtype(t, PIPE_SET))
+  );
+}
+
+function pipeContainerResult(
+  context: TypeHandlerContext,
+  input: OperandDescriptor,
+  stage: OperandDescriptor
+): Type | undefined {
+  const t = heldOperandType(context, stage);
+  if (!pipeContainerType(t)) return undefined;
+  const x = heldOperandType(context, input);
+  if (typeof t !== 'string' && t.kind === 'tuple') {
+    const st = stage.structureOf?.();
+    const result = (type: Type, i: number): Type => {
+      const branch = st?.kind === 'tuple' ? st.elements[i] : undefined;
+      const fn = branch?.structureOf?.();
+      if (
+        fn?.kind === 'symbol' &&
+        fn.lookupByName !== false &&
+        resolvesToSystemBinding(context.engine, fn.name)
+      ) {
+        const derived = context.derive(fn.name, [describeBoundSymbol(x)]);
+        if (derived && derived !== 'unknown') return derived;
+      }
+      return functionResult(type) ?? 'unknown';
+    };
+    return {
+      kind: 'tuple',
+      elements: t.elements.map(({ type }, i) => ({ type: result(type, i) })),
+    };
+  }
+  if (isSubtype(t, PIPE_SET)) {
+    if (x === 'unknown' || x === 'any') return 'unknown';
+    if (isSubtype(x, 'string')) return 'string';
+    if (isSubtype(x, 'indexed_collection'))
+      return { kind: 'list', elements: collectionElementType(x) ?? 'unknown' };
+    return 'boolean';
+  }
+  if (typeof t !== 'string' && t.kind === 'record') {
+    const fields = Object.entries(t.elements);
+    if (
+      fields.length &&
+      fields.every(([, type]) => isSubtype(type, 'function'))
+    )
+      return {
+        kind: 'record',
+        elements: Object.fromEntries(
+          fields.map(([name, type]) => [
+            name,
+            functionResult(type) ?? 'unknown',
+          ])
+        ),
+      };
+  }
+  if (
+    typeof t !== 'string' &&
+    t.kind === 'dictionary' &&
+    isSubtype(t.values, 'function')
+  )
+    return {
+      kind: 'dictionary',
+      values: functionResult(t.values) ?? 'unknown',
+    };
+  if (!provablyDisjoint(t, DICTIONARY_SHAPE_TYPE) && typeof t !== 'string') {
+    const fields =
+      t.kind === 'record'
+        ? Object.values(t.elements)
+        : t.kind === 'dictionary'
+          ? [t.values]
+          : [];
+    if (fields.some((type) => provablyDisjoint(type, 'function'))) {
+      const key = input.structureOf?.();
+      if (
+        key?.kind === 'string' &&
+        t.kind === 'record' &&
+        Object.hasOwn(t.elements, key.text)
+      )
+        return t.elements[key.text];
+      const lookup = context.derive('At', [
+        describeBoundSymbol(t),
+        describeBoundSymbol('string'),
+      ]);
+      if (lookup && lookup !== 'error' && isSubtype(x, 'list'))
+        return { kind: 'list', elements: lookup };
+      if (isSubtype(x, 'string')) return lookup;
+    }
+  }
+  return 'unknown';
+}
+
+/** Execute branches as ordinary unary calls, including when their input is
+ * a collection. Both evaluation drivers stop on the first propagated error. */
+function* pipeContainerSteps(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression,
+  literal = false
+): OperandSteps<Expression | undefined> {
+  if (isSubtype(stage.type.type, PIPE_SET)) {
+    if (topic.isIndexedCollection || isString(topic))
+      return yield libraryFunction(ce, 'At', [topic, stage]);
+    return yield libraryFunction(ce, 'Element', [topic, stage]);
+  }
+  const dict = isDictionaryNode(stage) ? stage : undefined;
+  const branches =
+    dict?.values ?? (isFunction(stage, 'Tuple') ? stage.ops : undefined);
+  if (!branches) return undefined;
+  const functions = branches.map((branch) => branch.type.matches('function'));
+  if (
+    branches.some(
+      (branch, i) =>
+        !functions[i] &&
+        isSymbol(branch) &&
+        !provablyDisjoint(branch.type.type, 'function')
+    )
+  )
+    return undefined;
+  if (dict && (!branches.length || functions.includes(false))) {
+    if (topic.isIndexedCollection && !isString(topic)) {
+      const body = ce._fn('At', [dict, ce.symbol('_')]);
+      const lookup = libraryFunction<Expression>(ce, 'Function', [body]);
+      return yield libraryFunction(ce, 'Map', [lookup, topic]);
+    }
+    return yield ce._fn('At', [dict, topic]);
+  }
+  if (!branches.length)
+    return ce.error([
+      'invalid-pipe-branch',
+      'A pipe needs at least one branch.',
+    ]);
+  let input = topic;
+  if (input.isLazyCollection && input.isIndexedCollection) {
+    const count = listingCountUpperBound(input) ?? countBeforeListing(input);
+    if (
+      typeof count === 'number' &&
+      count <= ce.maxCollectionSize &&
+      isWalkableFiniteCollection(input)
+    ) {
+      input = yield libraryFunction(ce, 'ListFrom', [input]);
+      if (!input.isValid) return errorValue(input) ?? input;
+    } else if (!isTransitivelyPure(input))
+      return ce.error([
+        'invalid-pipe-branch',
+        'Bound and materialize the input before sharing it between branches, for example with listFrom(take(xs, 100)).',
+      ]);
+  }
+  const results: Expression[] = [];
+  for (const [i, provider] of branches.entries()) {
+    const branch = literal ? yield provider : provider;
+    if (!branch.isValid) return errorValue(branch) ?? branch;
+    if (!branch.type.matches('function'))
+      return ce.error([
+        'invalid-pipe-branch',
+        `Branch ${i + 1} must be a unary function. Write xs => take(xs, 3) for a call.`,
+      ]);
+    const arity = pipeStageArityError(branch);
+    if (arity !== undefined) return arity;
+    const result = yield libraryFunction(ce, 'Apply', [branch, input]);
+    if (!result.isValid) return errorValue(result) ?? result;
+    results.push(
+      dict ? ce._fn('Tuple', [ce.string(dict.keys[i]), result]) : result
+    );
+  }
+  return dict
+    ? libraryFunction(ce, 'Dictionary', results)
+    : ce._fn('Tuple', results);
+}
+
 function pipeStep(
   ce: ComputeEngine,
   x: Expression,
@@ -2475,6 +2979,54 @@ function pipeStep(
   numericApproximation: boolean | undefined,
   evaluated: boolean
 ): PipeStep {
+  // Function bodies can be boxed before the enclosing declaration of a
+  // captured name has acquired its inferred type. Read the binding's type,
+  // never the value supplied by an activation.
+  // A quantity of unknown type when boxed needs the same check at the
+  // application boundary, after reading its value once.
+  const unit = pipeUnit(ce, rawStage);
+  if (unit) {
+    const convert = (value: Expression): PipeFinalStep =>
+      isNumber(value)
+        ? { kind: 'value', value: unitlessPipe(ce, value, rawStage) }
+        : {
+            kind: 'evaluate',
+            expr: libraryFunction(ce, 'UnitConvert', [value, unit]),
+            embeddedError: true,
+          };
+    return evaluated
+      ? convert(x)
+      : { kind: 'evaluateTopic', topic: x, next: convert };
+  }
+  if (orderingStage(ce, rawStage))
+    return {
+      kind: 'evaluate',
+      expr: sortBy(ce, x, rawStage.canonical),
+      embeddedError: true,
+    };
+  if (knownRuleStage(ce, rawStage))
+    return {
+      kind: 'evaluate',
+      expr: ruleStageCall(ce, x, rawStage),
+      embeddedError: true,
+    };
+  // A bare formula stage has the same topic slot as an explicit _.
+  if (
+    isSymbol(rawStage) &&
+    isFormulaHead(rawStage.symbol) &&
+    isLibraryDefinition(
+      ce,
+      rawStage.symbol,
+      ce.lookupDefinition(rawStage.symbol)
+    )
+  ) {
+    const written = ce._fn(rawStage.symbol, [x], { canonical: false });
+    return {
+      kind: 'evaluate',
+      expr: pipeCompletedCall(ce, 0, { call: written, written }),
+      embeddedError: true,
+    };
+  }
   // Implicit topic argument: `xs |> Take(10)` fills the missing
   // argument slot with `_`, i.e. `xs |> Take(_, 10)` — and for a
   // callback-first operator, `xs |> Map(f)` is `xs |> Map(f, _)` (see
@@ -2500,7 +3052,11 @@ function pipeStep(
   if (stageForMap !== rawStage) {
     const completed = pipeStageAsCall(ce, x, rawStage, true);
     if (completed?.topicAt !== undefined)
-      return { kind: 'evaluate', expr: completed.call, embeddedError: true };
+      return {
+        kind: 'evaluate',
+        expr: pipeCompletedCall(ce, completed.topicAt, completed),
+        embeddedError: true,
+      };
   }
 
   // A unary function-literal stage (`xs |> x ↦ x^2`, `xs |> _^2`) takes
@@ -2512,7 +3068,23 @@ function pipeStep(
   if (literal !== undefined)
     return pipeFunctionStep(ce, x, literal, numericApproximation, evaluated);
 
-  const f = canonicalWithFreshPlaceholders(stageForMap);
+  // Canonicalization can lift a bare formula to a Function, hiding
+  // the placeholder. Place the request while the slot is still visible.
+  let f = canonicalWithFreshPlaceholders(stageForMap);
+  if (isFormulaHead(f.operator) && isFunction(stageForMap)) {
+    const index = stageForMap.operator === 'Apply' ? 1 : 0;
+    const slot = stageForMap.ops[index];
+    if (isSymbol(slot, '_') || isSymbol(slot, '_1'))
+      f = pipeCompletedCall(ce, index, { call: f, written: stageForMap });
+  }
+  // A direct pipe slot supplies the topic value just as an implicit slot
+  // does. Make that request here before the slot becomes a parameter.
+  if (isFunction(f, 'ReplaceAll') || isFunction(f, 'IsSame')) {
+    const slots = f.operator === 'IsSame' ? f.ops : [f.op1];
+    for (const [index, slot] of slots.entries())
+      if (isSymbol(slot, '_') || isSymbol(slot, '_1'))
+        f = pipeCompletedCall(ce, index, { call: f, written: f });
+  }
 
   // The right operand must be applicable. A statically-refutable rhs — a
   // literal number, string, or boolean — can never be a function, so
@@ -2546,6 +3118,39 @@ function pipeStep(
   // `unknown`) leaves the pipe unevaluated, as a stage that is an
   // undefined symbol does: it can evaluate once the function is
   // defined.
+  const dynamic = (): PipeStep => ({
+    kind: 'evaluateStage',
+    stage: f,
+    topic: evaluated ? undefined : x,
+    next: (callee, topic) =>
+      isSymbol(f) && (isFunction(callee, 'Function') || isSymbol(callee))
+        ? pipeFunctionStep(ce, topic, callee, numericApproximation, true)
+        : pipeEvaluatedStageStep(ce, topic, callee, numericApproximation),
+  });
+  // A literal tuple always denotes branches. A dictionary does too once
+  // its types establish that each field produces a function. Evaluate a
+  // provider just before its branch so an error skips all later work.
+  if (
+    isFunction(f, 'Tuple') ||
+    (isDictionaryNode(f) &&
+      f.values.length &&
+      f.values.every((v) => v.type.matches('function')))
+  ) {
+    const branches = (input: Expression): PipeFinalStep =>
+      !input.isValid
+        ? { kind: 'value', value: errorValue(input) ?? input }
+        : { kind: 'rewrite', steps: pipeContainerSteps(ce, input, f, true) };
+    return evaluated
+      ? branches(x)
+      : { kind: 'evaluateTopic', topic: x, next: branches };
+  }
+  if (
+    pipeContainerType(f.type.type) &&
+    freeAnonymousSlots(stageForMap).size === 0
+  )
+    return dynamic();
+  if (isSymbol(f) && f.valueDefinition && !f.type.matches('function'))
+    return dynamic();
   if (!isSymbol(f) && !isFunction(f, 'Function')) {
     const lifted = canonicalFunctionLiteral(f);
     // A stage whose free unknowns became parameters is applied as
@@ -2560,12 +3165,7 @@ function pipeStep(
     // unevaluated, where `apply()` would answer an inert `Apply`.
     const held = lifted === f && !isFunction(f, 'Function') && f.type.isUnknown;
     if ((isFunction(lifted, 'Function') && lifted.nops === 1) || held)
-      return {
-        kind: 'evaluateStage',
-        stage: f,
-        next: (callee) =>
-          pipeEvaluatedStageStep(ce, x, callee, numericApproximation),
-      };
+      return dynamic();
   }
   // The name of a function takes the piped value as a unary function
   // literal does. A stage that is the VALUE of an expression (the step
@@ -2588,6 +3188,25 @@ function pipeEvaluatedStageStep(
   callee: Expression,
   numericApproximation: boolean | undefined
 ): PipeFinalStep {
+  if (isFunction(callee, 'Error')) return { kind: 'value', value: callee };
+  if (orderingStage(ce, callee))
+    return {
+      kind: 'evaluate',
+      expr: sortBy(ce, x, callee),
+      embeddedError: true,
+    };
+  if (
+    isRuleCall(callee) ||
+    ((isFunction(callee, 'List') || isFunction(callee, 'Set')) &&
+      callee.nops > 0 &&
+      callee.ops.every(isRuleCall)) ||
+    (callee.isLazyCollection &&
+      isSubtype(callee.type.type, PIPE_RULES_TYPE) &&
+      isWalkableFiniteCollection(callee))
+  )
+    return { kind: 'rewrite', steps: replaceAllSteps(x, [callee], true) };
+  if (pipeContainerType(callee.type.type))
+    return { kind: 'rewrite', steps: pipeContainerSteps(ce, x, callee) };
   if (isRefutablePipeTarget(callee))
     return {
       kind: 'value',
@@ -2596,7 +3215,6 @@ function pipeEvaluatedStageStep(
   if (
     !isSymbol(callee) &&
     !isFunction(callee, 'Function') &&
-    !isFunction(callee, 'Error') &&
     !callee.type.matches('function')
   ) {
     const t = callee.type.type;
@@ -3072,6 +3690,8 @@ export function pipeFunctionCall(
   topic: Expression,
   stage: Expression
 ): { route: PipeRoute; call: Expression | undefined } {
+  if (isSymbol(stage) && knownRuleStage(ce, stage))
+    return { route: 'undecided', call: undefined };
   const route = pipeFunctionRoute(ce, topic, stage, false);
   if (route === 'undecided') return { route, call: undefined };
   if (route === 'filter')
@@ -3102,11 +3722,15 @@ export function pipeFunctionStageAsCall(
 ):
   | { call: Expression; topicAt: number; stageAt: number | undefined }
   | undefined {
+  // A unit stage is not a function: the call `K(topic)` would type the
+  // name of the unit as one.
+  if (pipeUnit(ce, stage)) return undefined;
   const callee =
     pipeUnaryLiteral(ce, stage) ??
     (isSymbol(stage) ? canonicalWithFreshPlaceholders(stage) : undefined);
   if (callee === undefined || !(isSymbol(callee) || isFunction(callee)))
     return undefined;
+  if (pipeContainerType(callee.type.type)) return undefined;
   const { route, call } = pipeFunctionCall(ce, topic, callee);
   if (call === undefined) return undefined;
   if (route === 'filter') return { call, topicAt: 0, stageAt: 1 };
@@ -3130,6 +3754,20 @@ export function pipeFunctionStageAsCall(
  * while the `Filter` or the `Map` is built and evaluated: the pipe gives the
  * value that it gives in the scope where it was boxed.
  */
+function pipeFunctionStep(
+  ce: ComputeEngine,
+  x: Expression,
+  callee: Expression,
+  numericApproximation: boolean | undefined,
+  evaluated: true
+): PipeFinalStep;
+function pipeFunctionStep(
+  ce: ComputeEngine,
+  x: Expression,
+  callee: Expression,
+  numericApproximation: boolean | undefined,
+  evaluated: boolean
+): PipeStep;
 function pipeFunctionStep(
   ce: ComputeEngine,
   x: Expression,
@@ -3880,12 +4518,15 @@ function bindStageParameter(
   memo: Map<OperandStructure, OperandDescriptor> = new Map()
 ): OperandDescriptor {
   const s = d.structureOf?.();
-  if (s?.kind === 'symbol')
-    return s.name === param
-      ? describeBoundSymbol(elementType, param)
-      : d.type === 'unknown'
-        ? describeType(heldOperandType(context, d))
-        : d;
+  if (s?.kind === 'symbol') {
+    if (s.name === param) return describeBoundSymbol(elementType, param);
+    if (d.type !== 'unknown') return d;
+    // A held symbol of no known type keeps its descriptor, whose structure
+    // says what it is: a bound parameter `f` of `Map(f, _)` is not an
+    // undeclared symbol (`callbackHasUnknownResult`).
+    const held = heldOperandType(context, d);
+    return held === 'unknown' ? d : describeType(held);
+  }
   if (s?.kind === 'application') {
     // An operator that binds a variable of the parameter's name (the index
     // `k` of `Sum(2k, Limits(k, 1, 3))`) shadows the parameter in its
@@ -4029,8 +4670,12 @@ function hasPendingImpureApplication(
   }
   const h = expr.operator;
   const def = operatorDefinitionOf(expr);
-  // A quote position is never evaluated by its operator, so nothing beneath it
-  // is owed to this frame.
+  const reads = activeQuotationOperands(expr);
+  if (reads !== undefined) {
+    for (const arg of reads)
+      if (hasPendingImpureApplication(arg, underEagerSurvivor)) return true;
+    return false;
+  }
   if (def?.holdClass === 'quote') return false;
   if (h === 'Function' && !underEagerSurvivor) return false;
   // Modes 1–3. `drawsRandom` covers an explicit `random` label, the frame
@@ -4559,21 +5204,31 @@ const ASCRIBED_TYPES = new WeakMap<Expression, Type>();
  * evaluated to `"s"`. The check makes the value agree with the type: a
  * returned value that provably does not conform is an error value.
  *
- * Only a CONCRETE value is judged: a number, a string, a character, a
- * boolean, or a `List`/`Tuple` of such values (`concreteValueOf`). A symbolic
- * value (an unknown, an operator that did not evaluate) passes unchanged,
- * because its value can still conform. These values also pass, because a
- * declared result type constrains only successful values
- * (`docs/ERROR-MODEL.md`, section 4): an error value, `NaN`, and the absence
- * markers `Missing` and `Nothing`.
+ * Only a KNOWN value is judged (`isKnownValue()`): a number, a string, a
+ * character, a boolean, a tagged value of a nominal type, or a list, tuple,
+ * set or dictionary of such values. A symbolic value (an unknown, an operator
+ * that did not evaluate) passes unchanged, because its value can still
+ * conform. These values also pass, because a declared result type constrains
+ * only successful values (`docs/ERROR-MODEL.md`, section 4): an error value,
+ * `NaN`, and the absence markers `Missing` and `Nothing`.
  *
- * Two kinds of ascribed type are not checked. An ungrouped signature text,
- * `(x: number) -> number`, is the marker form of a function literal, where
- * the body-slot `Typed` holds the literal's own full signature and not the
- * type of the body value; a grouped signature, `((x: number) -> number)`, is
- * the type of a returned function and is checked (`isGroupedTypeText`, the
- * same test as `functionLiteralDeclaredSignature`). A type that mentions a
- * free type variable cannot be judged before instantiation.
+ * Two values are judged although a part of them is symbolic. A dictionary is
+ * judged by its entries, and a symbolic entry passes. At a nominal type, or a
+ * union with a nominal member, a plain collection (`isPlainCollection()`) is
+ * judged whatever its elements are, because only the constructor of the type
+ * makes a value of it: with `type sps = list<sp>`, the list `[x]` is not an
+ * `sps`.
+ *
+ * The value is judged against `ascribedValueType()`. An ungrouped signature
+ * text, `(x: number) scope -> integer`, is the marker form of a function
+ * literal, where the body-slot `Typed` holds the literal's own full
+ * signature: the value is judged against the result of that signature,
+ * `integer`, as it is against the plain ascription `integer` of a function
+ * that states no effect. A grouped signature, `((x: number) -> number)`, is
+ * the type of a returned function and is judged as written
+ * (`isGroupedTypeText`, the same test as `functionLiteralDeclaredSignature`).
+ * A type that mentions a free type variable cannot be judged before
+ * instantiation.
  *
  * A real number that is not exact conforms to every type that admits a real
  * number. Under a numeric approximation the operand evaluates to a float,
@@ -4604,14 +5259,8 @@ function ascriptionViolation(
   typeOperand: Expression
 ): Expression | undefined {
   if (!value.isValid || value.isNaN === true) return undefined;
-  // A dictionary is judged by its entries (`conformsUnderBroadcast()`): a
-  // symbolic entry passes, as a symbolic value does.
-  if (
-    concreteValueOf(value) === undefined &&
-    !isCharacter(value) &&
-    !isDictionary(value)
-  )
-    return undefined;
+  const plain = isPlainCollection(value);
+  if (!plain && !isDictionary(value) && !isKnownValue(value)) return undefined;
   // The canonical handler normalizes the type operand to a string literal.
   if (!isString(typeOperand)) return undefined;
   let ascribed = ASCRIBED_TYPES.get(typeOperand);
@@ -4624,19 +5273,55 @@ function ascriptionViolation(
     if (ascribed === undefined) return undefined;
     ASCRIBED_TYPES.set(typeOperand, ascribed);
   }
-  if (freeTypeVariables(ascribed).size > 0) return undefined;
-  const resolved = resolveTypeAlias(ascribed);
-  if (
-    typeof resolved !== 'string' &&
-    resolved.kind === 'signature' &&
-    !isGroupedTypeText(typeOperand.string)
-  )
+  const expected = ascribedValueType(typeOperand.string, ascribed);
+  if (expected === undefined) return undefined;
+  if (plain && !hasNominalMember(expected) && !isKnownValue(value))
     return undefined;
   if (
-    conformsUnderBroadcast(ce, value, ascribed, callFrameBroadcastLengths(ce))
+    conformsUnderBroadcast(ce, value, expected, callFrameBroadcastLengths(ce))
   )
     return undefined;
-  return ce.typeError(ascribed, value.type, value);
+  return ce.typeError(expected, value.type, value);
+}
+
+/** Whether `type` is a nominal type, or a union with a nominal member. */
+function hasNominalMember(type: Type): boolean {
+  return unionMembers(type).some((t) => isNominalType(resolveTypeAlias(t)));
+}
+
+/** Whether `value` is a value of a nominal type: an application of the
+ * constructor of the type, or a mutable object. */
+function isTaggedValue(value: Expression): boolean {
+  return isObject(value) || isTagConstructor(value.operatorDefinition);
+}
+
+/** Whether `value` is a list, a tuple, a set or a lazy collection that no
+ * constructor of a nominal type made. Such a collection is never a value of a
+ * nominal type. */
+function isPlainCollection(value: Expression): boolean {
+  if (!isFunction(value)) return false;
+  const { operator } = value;
+  return (
+    operator === 'List' ||
+    operator === 'Tuple' ||
+    operator === 'Set' ||
+    (value.isLazyCollection && !isTaggedValue(value))
+  );
+}
+
+/** Whether every part of `value` is a value that its type or its content
+ * decides: a concrete value (`concreteValueOf()`), a character, a tagged
+ * value, or a list, tuple, set or dictionary of such values. */
+function isKnownValue(value: Expression): boolean {
+  if (concreteValueOf(value) !== undefined || isCharacter(value)) return true;
+  if (isTaggedValue(value)) return value.isValid;
+  if (isDictionary(value)) return value.values.every(isKnownValue);
+  return (
+    (isFunction(value, 'List') ||
+      isFunction(value, 'Tuple') ||
+      isFunction(value, 'Set')) &&
+    value.ops.every(isKnownValue)
+  );
 }
 
 /**
@@ -4667,13 +5352,11 @@ function statementAscriptionValue(
   } catch {
     return undefined;
   }
-  if (ascribed === undefined || freeTypeVariables(ascribed).size > 0)
-    return undefined;
-  const resolved = resolveTypeAlias(ascribed);
-  if (typeof resolved !== 'string' && resolved.kind === 'signature')
-    return undefined;
-  if (isSubtype('nothing', ascribed)) return ce.Nothing;
-  return ce.typeError(ascribed, 'nothing', x);
+  if (ascribed === undefined) return undefined;
+  const expected = ascribedValueType(typeOperand.string, ascribed);
+  if (expected === undefined) return undefined;
+  if (isSubtype('nothing', expected)) return ce.Nothing;
+  return ce.typeError(expected, 'nothing', x);
 }
 
 /**
@@ -4692,7 +5375,9 @@ function statementAscriptionValue(
  * length of a list that is a broadcast (`callFrameBroadcastLengths()`): a
  * list of another length, and every list when `broadcast` is `undefined`,
  * conforms only through the element type of a list type in `type`, and a
- * tuple only through its components, with no broadcast.
+ * tuple only through its components, with no broadcast. A tagged value
+ * conforms by its type (`taggedValueConforms()`), and a plain collection never
+ * conforms to a nominal type.
  */
 function conformsUnderBroadcast(
   ce: ComputeEngine,
@@ -4719,7 +5404,49 @@ function conformsUnderBroadcast(
       );
     });
   }
+  if (isTaggedValue(value)) return taggedValueConforms(value, type);
+  // The type of a collection can leave open what its elements decide:
+  // `list<meters^1>` and `list<feet>` overlap when the two types are defined
+  // as `real`, and a plain list overlaps a nominal type defined as a list.
+  if (isPlainCollection(value)) {
+    if (isKnownValue(value))
+      return collectionConforms(ce, value, type, broadcast);
+    if (hasNominalMember(type)) {
+      // An absent element (`[Missing, 1]`) does not refute a type.
+      const valueType = stripMissingFromType(value.type.type);
+      if (
+        unionMembers(type).some(
+          (member) =>
+            !isNominalType(resolveTypeAlias(member)) &&
+            !provablyDisjoint(valueType, member)
+        )
+      )
+        return true;
+      if (isFunction(value, 'List'))
+        return collectionConforms(ce, value, type, broadcast);
+      // The broadcast of the body over a list argument can be a lazy list, at
+      // any depth. Its elements are judged by their type, not enumerated. A
+      // collection that is not known to be finite or infinite reads a symbolic
+      // source (`map(f, z)`), and `z` can be a list argument.
+      if (!value.isLazyCollection) return false;
+      if (broadcast === undefined && value.isFiniteCollection !== undefined)
+        return false;
+      // A recursive alias (`type alias tree = list<tree>`) has an element type
+      // at every depth, so the walk stops at a fixed depth, with no decision.
+      let element = collectionElementType(valueType);
+      if (element === undefined) return true;
+      for (let depth = 0; depth < 16; depth++) {
+        if (typeMayFit(element, type)) return true;
+        element = collectionElementType(element);
+        if (element === undefined) return false;
+      }
+      return true;
+    }
+  }
   if (admission !== 'refute') return true;
+  // `NaN` in a collection conforms to every numeric type, `imaginary` too, as
+  // a `NaN` result does.
+  if (value.isNaN === true) return !provablyDisjoint(type, 'number');
   // A real float stands for the exact real number the ascription promised
   // (see the comment on `ascriptionViolation`). A float with an imaginary
   // part gets no allowance: a complex value under a `real` ascription is an
@@ -4728,18 +5455,104 @@ function conformsUnderBroadcast(
     return !provablyDisjoint(type, 'real');
   if (isCharacter(value))
     return admissionOf(ce.string(value.string), type) !== 'refute';
+  if (isPlainCollection(value))
+    return collectionConforms(ce, value, type, broadcast);
+  return false;
+}
+
+/**
+ * Does the tagged value `value`, whose type is not a subtype of `type`,
+ * conform to `type`? It does in two cases:
+ *
+ * - its type is not known;
+ * - a member of `type` is the same nominal type with type arguments that are
+ *   not disjoint from its own: a numeric approximation gives a `some<real>`
+ *   where `some<rational>` is declared.
+ *
+ * A value of a nominal type is not a value of a type that is not nominal and
+ * does not admit every value (`value`), also when that type is the
+ * definition: with `type meters = real`, a function
+ * declared `-> real` cannot return `meters(3)`, as a parameter typed `real`
+ * does not take it. Two nominal types are never one type, also when their
+ * definitions are the same: with `type meters = real` and `type feet = real`,
+ * `feet(3)` is not a `meters`.
+ */
+function taggedValueConforms(value: Expression, type: Type): boolean {
+  if (value.type.isUnknown) return true;
+  return typeMayFit(value.type.type, type);
+}
+
+/** Whether a value of type `actual` can be a value of type `expected`, as
+ * `provablyDisjoint()` decides, with one difference: a nominal type is not
+ * read through its definition, on either side. Two nominal types have a common
+ * value only when they are one type with type arguments that can fit; a
+ * number, a string, a boolean or a plain collection is not a value of a
+ * nominal type; and a value of a nominal type is a value of a type that is not
+ * nominal only when that type admits every value (`value`, `any`), or the
+ * nominal type is a subtype of it. */
+function typeMayFit(actual: Type, expected: Type): boolean {
+  return unionMembers(actual).some((a) => {
+    const source = resolveTypeAlias(a);
+    return unionMembers(expected).some((member) => {
+      const t = resolveTypeAlias(member);
+      if (isNominalType(t)) {
+        if (isNominalType(source))
+          return (
+            referenceKey(t) === referenceKey(source) &&
+            (source.args ?? []).every(
+              (arg, i) =>
+                t.args?.[i] === undefined ||
+                // An absent part or `NaN` (`some(Missing)`) is not judged.
+                isSubtype(arg, 'missing') ||
+                isSubtype(arg, 'nothing') ||
+                isSubtype(arg, 'nan') ||
+                typeMayFit(arg, t.args[i])
+            )
+          );
+        if (
+          source !== 'never' &&
+          (isSubtype(source, 'number | string | boolean') ||
+            isSubtype(source, COLLECTION_SHAPE_TYPE))
+        )
+          return false;
+      } else if (isNominalType(source))
+        return isSubtype(source, t) || isSubtype('value', t);
+      return !provablyDisjoint(source, t);
+    });
+  });
+}
+
+/** `conformsUnderBroadcast()` for a list, a tuple, a set or a lazy
+ * collection, when its type does not admit it. A member of `type` that is a
+ * collection type of the kind of `value` judges each element; a nominal member
+ * admits no plain collection; another member is judged by its type. */
+function collectionConforms(
+  ce: ComputeEngine,
+  value: Expression,
+  type: Type,
+  broadcast: ((length: number) => boolean) | undefined
+): boolean {
+  const members = unionMembers(type)
+    .map((member) => resolveTypeAlias(member))
+    .filter((t) => !isNominalType(t));
+  const admitsByType = (t: Type): boolean => admissionOf(value, t) !== 'refute';
   if (isFunction(value, 'List')) {
     // A list type in `type` judges each element by its element type: a list
     // of floats conforms to `list<rational>` under a numeric approximation.
     // Otherwise the list is the broadcast of `type` over its elements.
-    const elementTypes = unionMembers(type).flatMap((member) => {
-      const t = resolveTypeAlias(member);
-      if (typeof t === 'string') return [];
-      if (t.kind === 'collection' || t.kind === 'indexed_collection')
+    const others: Type[] = [];
+    const elementTypes = members.flatMap((t) => {
+      if (
+        typeof t === 'object' &&
+        (t.kind === 'collection' || t.kind === 'indexed_collection')
+      )
         return [t.elements];
-      if (t.kind !== 'list') return [];
-      return listElementType(t, value.ops);
+      if (typeof t === 'object' && t.kind === 'list')
+        return listElementType(t, value.ops);
+      others.push(t);
+      return [];
     });
+    if (others.some(admitsByType)) return true;
     // The elements are judged against one member of `type`: `[1, "a"]` does
     // not conform to `list<integer> | list<string>`.
     const isBroadcast = broadcast?.(value.nops) === true;
@@ -4755,62 +5568,27 @@ function conformsUnderBroadcast(
   }
   if (isFunction(value, 'Tuple')) {
     const arity = value.nops;
-    return unionMembers(type).some((member) => {
-      const t = resolveTypeAlias(member);
-      if (typeof t === 'string' || t.kind !== 'tuple') return false;
+    return members.some((t) => {
+      if (typeof t === 'string' || t.kind !== 'tuple') return admitsByType(t);
       if (t.elements.length !== arity) return false;
       return value.ops.every((op, i) =>
         conformsUnderBroadcast(ce, op, t.elements[i].type, broadcast)
       );
     });
   }
-  return false;
-}
-
-/**
- * The type of the elements `elements` of a list value under the list type
- * `t`, in an array of one type, or an empty array when the length of `t` is
- * not the number of elements. The element of a tensor of rank 2 or more is a tensor
- * of the remaining axes: a row of a `matrix<integer^(2x3)>` is a
- * `vector<integer^3>`. An open length of a row is the length of the first
- * row, so that the rows have one length: `[[1], [2, 3]]` is not
- * a `matrix<integer>`. A tensor of unknown rank whose first element is a
- * list has rows of the shape of that element; otherwise it gives its cell
- * type, which is the element type at rank 1.
- */
-function listElementType(
-  t: ListType,
-  elements: ReadonlyArray<Expression>
-): Type[] {
-  const dims = t.dimensions;
-  if (dims === undefined || (dims !== null && dims.length === 0))
-    return [t.elements];
-  // The lengths of the axes of the first row, along its first elements.
-  const firstRowShape: number[] = [];
-  for (
-    let row: Expression | undefined = elements[0];
-    row !== undefined && isFunction(row, 'List');
-    row = row.ops[0]
-  )
-    firstRowShape.push(row.nops);
-  if (dims === null)
-    return firstRowShape.length === 0
-      ? [t.elements]
-      : [{ kind: 'list', elements: t.elements, dimensions: firstRowShape }];
-  if (dims[0] !== -1 && dims[0] !== elements.length) return [];
-  if (dims.length === 1) return [t.elements];
-  const rowDims = dims
-    .slice(1)
-    .map((d, i) => (d === -1 ? (firstRowShape[i] ?? -1) : d));
-  return [{ kind: 'list', elements: t.elements, dimensions: rowDims }];
-}
-
-/** The members of a union type, or the type itself when it is not a union. */
-function unionMembers(type: Type): Type[] {
-  const t = resolveTypeAlias(type);
-  if (typeof t !== 'string' && t.kind === 'union')
-    return t.types.flatMap(unionMembers);
-  return [type];
+  if (isFunction(value, 'Set')) {
+    return members.some((t) => {
+      if (
+        typeof t === 'string' ||
+        (t.kind !== 'set' && t.kind !== 'collection')
+      )
+        return admitsByType(t);
+      return value.ops.every((op) =>
+        conformsUnderBroadcast(ce, op, t.elements, broadcast)
+      );
+    });
+  }
+  return members.some(admitsByType);
 }
 
 /** The unrestricted dictionary family, matching the shape gate used by
@@ -5008,30 +5786,40 @@ function randomListType(
  *
  * A lazy collection that reads no variable (a range, a `Map` over a range)
  * is left as it is: nothing can change under it, and listing a range of a
- * million elements would cost memory for no gain.
+ * million elements would cost memory for no gain. One that has an effect
+ * (`hasListingEffect()`: its function assigns a variable outside itself,
+ * prints or draws a random number, also through a named function) is
+ * listed as one that reads a variable is, so that the effect happens once,
+ * at the statement, and not again at each read (CE-3190).
  *
- * A lazy collection that reads a variable but cannot be listed stays lazy,
- * as a call that keeps the activation it was made in
- * (`boxed-expression/lazy-view-context.ts`): an operand that is a variable
- * is replaced with the value it holds now (`withOperandValues`), and the
- * callback, a function value, reads a local through that activation and a
- * global when an element is computed. With `k = 3`,
- * `let big = filter(1..oo, c => c > k)`, then `k = 10`, `first(big)` is
- * `11`; `xs = filter(xs, c => c > k)` filters the collection that `xs`
- * held before the statement. A program that wants the elements of the
- * statement's time lists the collection then. These collections are:
+ * A lazy collection that reads a variable but is not listed stays lazy, with
+ * the values of its variables: an operand that is a variable is replaced
+ * with the value it holds now (`withOperandValues`), and so is each variable
+ * that a callback reads (`viewOverSavedValues`, CE-3184). With `k = 3`,
+ * `let big = filter(1..oo, c => c > k)`, then `k = 10`, `first(big)` is `4`;
+ * `xs = filter(xs, c => c > k)` filters the collection that `xs` held before
+ * the statement. These collections are:
  *
+ * - a collection whose source has more than `ce.maxCollectionSize`
+ *   elements, when the saved values decide every element (`complete`): a
+ *   filter of a billion numbers answers its first element at once. When they
+ *   do not (the callback reads an array), it is listed;
  * - a collection that is not known to be finite;
- * - a lazy collection that is neither indexed (a list) nor typed as a set:
- *   a `Filter` over a dictionary is a dictionary, and listing it would
- *   store a list of key-value pairs, which no keyed read understands;
+ * - a lazy collection that is neither indexed (a list) nor typed as a set,
+ *   such as a `Filter` over a dictionary, when it has no effect. A view of a
+ *   dictionary or a record that has an effect is replaced by the dictionary
+ *   of its entries;
  * - a collection whose elements could not be listed: the enumeration threw
- *   (a predicate that does not answer a boolean) or did not answer a list or
- *   a set. The failure is reported when the collection is read, as before.
+ *   (a predicate that does not answer a boolean) or did not answer a list, a
+ *   set or a dictionary. The failure is reported when the collection is
+ *   read, as before.
  *
- * A lazy collection that is an element of a list or tuple literal
- * (`let r = [Map(h, xs)]`) is replaced in the same way, at every depth of
- * nested list and tuple literals. Without this, `h = g` after the statement
+ * A lazy collection that is an element of a list, tuple or set literal
+ * (`let r = [Map(h, xs)]`), a value of a dictionary
+ * (`let r = {a: Map(h, xs)}`), or an operand of a tagged value of a nominal
+ * type (`let r = row(Map(h, xs))` with `type row = tuple<list>`), is
+ * replaced in the same way, at every depth of nested literals and tagged
+ * values. Without this, `h = g` after the statement
  * changed `r[1]`, while the compiled code and the same list written with
  * calls (`[[h(1), h(2)]]`) keep the values computed with the first `h`.
  * The list that a lazy collection is replaced with is walked in the same
@@ -5057,15 +5845,116 @@ function randomListType(
  * literal keeps lazy, the two operands are two objects, and the callback
  * runs 6 times, as for `r := (p, q)` with `q` an equal view.
  *
+ * A store to a field or to a cell applies it to the value, and so do the
+ * constructor of an object type, to each field, and `ArrayFrom`, to each
+ * cell (`storedValue()`, CE-3485): an object or an array is shared, not
+ * copied, so the walk of an assignment does not enter it.
+ *
  * The host function `ce.assign()` is not changed: a host that defines one
  * name from another with an expression wants the live view.
  *
  * A variable of the run (a parameter of a call, a local of a block being
  * run) that the stored value still names is read when the value is stored
  * (`snapshotRunVariables`): a plain value is copied at the assignment.
+ *
+ * `target` is the operand that names the variables that the statement writes,
+ * a symbol or a tuple pattern: in a collection that stays lazy, a read of one
+ * that has no value yet is an error, as in one that is listed
+ * (`viewOverSavedValues`). A target that has no definition is declared when
+ * a lazy collection of the value reads it (`declareReadTargets()`): its read
+ * is then a symbol with no value. The declaration stays when the statement
+ * then fails (a tuple pattern of another length), as a later read of the
+ * name declares it too.
  */
-function assignedValue(ce: ComputeEngine, value: Expression): Expression {
-  return snapshotRunVariables(ce, listedAssignedValue(ce, value));
+function assignedValue(
+  ce: ComputeEngine,
+  value: Expression,
+  target?: Expression
+): Expression {
+  // Only a value that holds a lazy collection uses the targets.
+  const targets: AssignTargets = {
+    uninitialized: new Set(),
+    undeclared: new Set(),
+  };
+  if (isFunction(value) || isDictionaryNode(value)) {
+    const names = isFunction(target, 'Tuple')
+      ? tuplePatternNames(target)
+      : [sym(target)];
+    for (const name of names) {
+      if (name === undefined) continue;
+      const binding = ce.lookupDefinition(name);
+      if (binding === undefined) targets.undeclared.add(name);
+      else if (isValueDef(binding) && isValuelessTarget(binding.value))
+        targets.uninitialized.add(binding.value);
+    }
+  }
+  return snapshotRunVariables(ce, listedAssignedValue(ce, value, targets));
+}
+
+/** The variables that an assignment writes, as `assignedValue()` reads them
+ * in a lazy collection of the value. */
+type AssignTargets = {
+  /** The variables that the assignment gives their first value. */
+  uninitialized: Set<BoxedValueDefinition>;
+  /** The names that have no definition yet: `ce.assign()` declares them when
+   * it stores the value. */
+  undeclared: Set<string>;
+};
+
+/**
+ * Declare each name of `targets.undeclared` that the lazy collection `value`
+ * reads, as `ce.assign()` declares it, and add it to
+ * `targets.uninitialized`. Without a definition, the read of `v` in
+ * `v := Map(x ↦ x + v, 1..oo)` is not seen as the read of a variable: the
+ * collection is stored as it is, and its callback then reads the collection
+ * itself, with no end (CE-3509). With it, a finite collection is listed with
+ * `v` as a symbol with no value, and the view of an infinite one reads a
+ * symbol `v` that never has a value (`viewOverSavedValues()`): both give
+ * `v + 1` as the first element, as `v := [x + v for x in 1..3]` written as a
+ * list does.
+ */
+function declareReadTargets(
+  ce: ComputeEngine,
+  value: Expression,
+  targets: AssignTargets
+): void {
+  for (const name of targets.undeclared) {
+    if (!value.has(name)) continue;
+    targets.undeclared.delete(name);
+    if (ce.lookupDefinition(name) === undefined)
+      ce._declareSymbolValue(name, { type: 'unknown', inferred: true });
+    const binding = ce.lookupDefinition(name);
+    if (isValueDef(binding) && isValuelessTarget(binding.value))
+      targets.uninitialized.add(binding.value);
+  }
+}
+
+/** Whether a read of the variable `def`, which an assignment writes, has no
+ * value now: an error (`isUninitialized()`), or a variable with no value,
+ * such as one that a host declares with no value (CE-3509). */
+function isValuelessTarget(def: BoxedValueDefinition): boolean {
+  return isUninitialized(def) || (!def.isConstant && def.value === undefined);
+}
+
+// The constructor of an object type and `ArrayFrom` store each field and
+// each cell as a store to a field or a cell does (CE-3485).
+setStoredValueHook((ce, value) => assignedValue(ce as ComputeEngine, value));
+
+/** Whether a read of the variable `def` is the error
+ * `read-before-initialization` now. */
+function isUninitialized(def: BoxedValueDefinition): boolean {
+  return def._requiresInitialization === true && def.storedValue === undefined;
+}
+
+// Close over reads in the deferred replacement and predicate while their
+// frame is live. The prepared pattern is already syntax.
+function constructedRule(
+  ce: ComputeEngine,
+  pattern: Expression,
+  ops: readonly Expression[]
+): Expression {
+  const rule = markConstructedRule(ce._fn('Rule', [pattern, ...ops.slice(1)]));
+  return snapshotRunVariables(ce, rule);
 }
 
 /** `assignedValue` without the copy of the variables of the run: the lazy
@@ -5080,65 +5969,137 @@ function assignedValue(ce: ComputeEngine, value: Expression): Expression {
 function listedAssignedValue(
   ce: ComputeEngine,
   value: Expression,
+  targets: AssignTargets,
   memo: Map<Expression, Expression> = new Map()
 ): Expression {
-  // Only a node that the walk can change has a memo entry: a list or tuple
-  // literal that the walk enters, or a valid lazy collection. Every other
-  // node (a number, a symbol, a string) is returned as it is, so a large
-  // plain list does not fill the memo with its elements.
-  if (!isWalkedListOrTuple(value) && !(value.isValid && value.isLazyCollection))
+  // Only a node that the walk can change has a memo entry: a literal (a list,
+  // a tuple, a set, a dictionary) or a tagged value that the walk enters, or
+  // a valid lazy collection. Every other node (a number, a symbol, a string)
+  // is returned as it is, so a large plain list does not fill the memo with
+  // its elements.
+  if (
+    !isWalkedLiteral(value) &&
+    !isWalkedDictionary(value) &&
+    !(value.isValid && value.isLazyCollection)
+  )
     return value;
   const hit = memo.get(value);
   if (hit !== undefined) return hit;
-  const result = listedAssignedValueUncached(ce, value, memo);
+  const result = listedAssignedValueUncached(ce, value, targets, memo);
   memo.set(value, result);
   return result;
 }
 
 /** Whether `listedAssignedValue` walks the operands of `value`: a valid
- * `List` or `Tuple` literal that is not lazy and has no numeric store. */
-function isWalkedListOrTuple(
+ * `List`, `Tuple` or `Set` literal that is not lazy (a set-builder is) and
+ * has no numeric store, or a tagged value of a nominal type (`tf([1], [2])`
+ * with `type tf = tuple<…>`). A literal or a tagged value that holds only
+ * data (`_isValueData()`, an answer that the node keeps) has no lazy part and
+ * is not walked: a program that grows a tree of such values, or appends to a
+ * list of tuples (CE-3494), assigns it at each step. */
+function isWalkedLiteral(
   value: Expression
-): value is Expression & { readonly ops: ReadonlyArray<Expression> } {
-  return (
-    value.isValid &&
-    (isFunction(value, 'List') || isFunction(value, 'Tuple')) &&
-    !value.isLazyCollection &&
-    value._numericStore === undefined
-  );
+): value is Expression & FunctionInterface {
+  if (!isFunction(value) || !value.isValid || value.isLazyCollection)
+    return false;
+  if (
+    value.operator === 'List' ||
+    value.operator === 'Tuple' ||
+    value.operator === 'Set'
+  )
+    return value._numericStore === undefined && !value._isValueData();
+  return isTagConstructor(value.operatorDefinition) && !value._isValueData();
+}
+
+/** Whether `listedAssignedValue` walks the values of `value`: a valid
+ * dictionary. A dictionary is not a function node, so `isWalkedLiteral()` is
+ * false for it. */
+function isWalkedDictionary(
+  value: Expression
+): value is Expression & DictionaryInterface {
+  return isDictionaryNode(value) && value.isValid;
 }
 
 function listedAssignedValueUncached(
   ce: ComputeEngine,
   value: Expression,
+  targets: AssignTargets,
   memo: Map<Expression, Expression>
 ): Expression {
-  if (isWalkedListOrTuple(value)) {
+  const listed = (e: Expression): Expression =>
+    listedAssignedValue(ce, e, targets, memo);
+  if (isWalkedLiteral(value)) {
     const ops = value.ops;
-    const next = ops.map((op) => listedAssignedValue(ce, op, memo));
+    const next = ops.map(listed);
     if (next.every((op, i) => op === ops[i])) return value;
-    return ce.function(value.operator, next);
+    // The scope of the statement can declare another operator under the name
+    // of the constructor of a tagged value.
+    return withCallableBinding(value, () => ce.function(value.operator, next));
+  }
+  if (isWalkedDictionary(value)) {
+    const values = value.values;
+    const next = values.map(listed);
+    if (next.every((v, i) => v === values[i])) return value;
+    return ce.function(
+      'Dictionary',
+      value.keys.map((key, i) =>
+        ce._fn('KeyValuePair', [ce.string(key), next[i]])
+      )
+    );
   }
   if (!value.isValid || !value.isLazyCollection) return value;
-  if (!readsVariable(ce, value)) return value;
-  // A collection that stays lazy holds the values of its variable operands.
-  const kept = () => withOperandValues(ce, value);
+  declareReadTargets(ce, value, targets);
+  const { uninitialized } = targets;
+  // A collection that has an effect is listed too, so that the effect
+  // happens once, here, and not again at each read (CE-3190).
+  if (!readsVariable(ce, value, uninitialized) && !hasListingEffect(value))
+    return value;
+  // A collection that stays lazy holds the values of its variable operands
+  // and of the variables that its functions read.
+  let saved: SavedView | undefined;
+  const save = (): SavedView =>
+    (saved ??= viewOverSavedValues(
+      ce,
+      withOperandValues(ce, value),
+      uninitialized
+    ));
+  const kept = () => save().view;
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
   // from the VALUE (the type of a `Filter` over a local whose type was
-  // inferred `collection<any>` does not say `list`), and a set for a value
-  // typed as a set. Anything else is left lazy.
-  const isSet = !value.isIndexedCollection && value.type.matches('set<any>');
-  if (!isSet && !value.isIndexedCollection) return kept();
+  // inferred `collection<any>` does not say `list`), a set for a value that
+  // is a set (`producesSet()`: its type says so, or its type leaves the kind
+  // open and its source holds a set, as `Filter(d, p)` with `d` declared
+  // `any` and holding `Set(1, 6)`), and a dictionary for a view of a
+  // dictionary that has an effect. Anything else is left lazy.
+  const isSet = !value.isIndexedCollection && producesSet(value);
+  const isKeyed =
+    !isSet &&
+    !value.isIndexedCollection &&
+    hasListingEffect(value) &&
+    producesKeyed(value);
+  if (!isSet && !isKeyed && !value.isIndexedCollection) return kept();
+  // A long collection stays lazy when the saved values decide its elements.
+  // The bound reads the length of the source and runs no function.
+  if (
+    (listingCountUpperBound(value) ?? 0) > ce.maxCollectionSize &&
+    !hasListingEffect(value) &&
+    save().complete
+  )
+    return kept();
   try {
-    const listed = ce
-      .function(isSet ? 'SetFrom' : 'ListFrom', [value])
+    const elements = ce
+      .function(isKeyed ? 'DictionaryFrom' : isSet ? 'SetFrom' : 'ListFrom', [
+        value,
+      ])
       .evaluate();
-    if (!isFunction(listed, isSet ? 'Set' : 'List')) return kept();
+    const isListed = isKeyed
+      ? isDictionaryNode(elements)
+      : isFunction(elements, isSet ? 'Set' : 'List');
+    if (!isListed) return kept();
     // An element of the list can itself be a lazy collection that reads a
-    // variable (the rows of a grid built with nested `Map`s). The walk does
-    // not enter a set.
-    return listedAssignedValue(ce, listed, memo);
+    // variable (the rows of a grid built with nested `Map`s).
+    return listed(elements);
   } catch (e) {
     // A cancellation (an abort, an iteration limit, the deadline of a
     // caller) is not an enumeration failure: it propagates, and the
@@ -5227,6 +6188,8 @@ function letFunctionLiteral(
  * literal source: the callback then runs for every element at the
  * assignment, where the documented contract is that it runs only for the
  * elements a consumer reads (`test/compute-engine/collections/lazy-callback-count.test.ts`).
+ * A callback with an effect is the exception: `listedAssignedValue` lists
+ * its collection by `hasListingEffect()` (CE-3190).
  *
  * A collection that keeps the activation of a call or a block
  * (`keepsActivation()`) reads a variable too, also when its name is not
@@ -5243,11 +6206,18 @@ function letFunctionLiteral(
  * view over the view of the turn before at each turn, and a walk of the
  * whole value at each turn costs the length of the list.
  */
-function readsVariable(ce: ComputeEngine, expr: Expression): boolean {
+function readsVariable(
+  ce: ComputeEngine,
+  expr: Expression,
+  uninitialized: ReadonlySet<BoxedValueDefinition>
+): boolean {
   const isVariable = (name: string): boolean => {
     const def = ce.lookupDefinition(name);
     if (def === undefined) return false;
-    if (isValueDef(def)) return !def.value.isConstant;
+    // The constant that the statement initializes has no value yet:
+    // `const v = map(x => x + v, 1..3)`.
+    if (isValueDef(def))
+      return !def.value.isConstant || uninitialized.has(def.value);
     return (
       (def as { _declaredByStatement?: boolean })._declaredByStatement === true
     );
@@ -5313,13 +6283,18 @@ function namesIn(expr: Expression): ReadonlySet<string> {
   let largest = NO_NAMES;
   const own: string[] = [expr.operator];
   const parts: ReadonlySet<string>[] = [];
-  for (const op of expr.ops) {
+  const addNames = (op: Expression): void => {
     if (isSymbol(op)) own.push(op.symbol);
+    else if (isDictionaryNode(op)) op.values.forEach(addNames);
     else if (isFunction(op)) {
       const names = namesIn(op);
       if (names.size > largest.size) largest = names;
       parts.push(names);
     }
+  };
+  // The value of a `Declare` statement is in a dictionary.
+  for (const op of expr.ops) {
+    addNames(op);
   }
   let result: Set<string> | undefined;
   const add = (name: string): void => {
@@ -5439,16 +6414,6 @@ function definedOnlyByEnclosingScope(ce: ComputeEngine, name: string): boolean {
   return ce.contextStack[0]?.lexicalScope.bindings.get(name) !== existing;
 }
 
-/** True when the attributes dictionary `attributes` of a `Declare` holds
- * `constant -> True`. */
-function hasConstantAttribute(attributes: Expression | undefined): boolean {
-  if (!isDictionary(attributes)) return false;
-  const flag = attributes.get('constant');
-  return (
-    flag !== undefined && (isString(flag) ? flag.string : sym(flag)) === 'True'
-  );
-}
-
 /**
  * At the boxing of a `Declare` statement of a block with the attribute
  * `constant` (`attributes`): the static definition of the local `target`,
@@ -5553,7 +6518,8 @@ function rawDeclaredValue(
  * value whose type is `unknown`, `any`, or holds one of them (a free
  * symbol), and a value that is absent or has no value (`never`, `nothing`,
  * `missing`, `error`), is accepted. A union is accepted when one of its
- * members is accepted.
+ * members is accepted. A local whose own type is `missing` or `nothing`
+ * refuses every value whose type is settled.
  */
 function localAssignmentMismatch(
   ce: ComputeEngine,
@@ -5571,7 +6537,22 @@ function localAssignmentMismatch(
   // not turn off the check of a local with a declared type.
   const open = (t: BoxedType): boolean =>
     /\b(any|unknown|never|nothing|missing|error)\b/.test(t.toString());
-  if (open(valueType) || open(local.type)) return undefined;
+  if (open(valueType)) return undefined;
+  // A local with the type `missing` or `nothing` (`let answer = missing`)
+  // can hold no other value, so a value of a settled type is refused
+  // (CE-3156). `let answer: integer = missing` states the type to come. The
+  // type in the error is the one that the message proposes to declare.
+  if (local.type.type === 'missing' || local.type.type === 'nothing') {
+    const t = valueType.type;
+    const named = t === 'integer' || t === 'rational' || t === 'real';
+    return ce.error([
+      'assignment-type-mismatch',
+      name,
+      local.type.toString(),
+      ce.type(named ? t : widenLocalType(ce, t)).toString(),
+    ]);
+  }
+  if (open(local.type)) return undefined;
   const declared =
     isDeclaredLocal(local) || local._fixedInitializationType === true;
   const target = declared
@@ -5650,84 +6631,6 @@ function patternAssignmentMismatch(
 }
 
 /**
- * The static type of each leaf of the destructuring pattern `pattern` (a
- * `Tuple` of names, `_` and nested patterns), read from the matching
- * position of the tuple type `t`. A nested pattern descends into the nested
- * tuple type; `_` and `Nothing` bind nothing; a leaf whose component type is
- * `unknown` is left out. A union type is read arm by arm: the arms that are
- * tuples of the pattern's shape are read, the other arms are skipped (a value
- * of such an arm fails the destructuring at run time and writes no leaf), and
- * each leaf's types from the read arms are joined; a leaf left out by one
- * arm is left out of the join. The result is `undefined` when `t` (or, for a
- * union, every arm) is not a tuple of the pattern's shape at some level,
- * since the run-time destructuring is atomic: a shape mismatch anywhere in
- * the pattern writes no leaf at all (`bindTuplePattern`).
- */
-function tuplePatternLeafTypes(
-  pattern: Expression,
-  t: Type,
-  seen?: AliasDescent
-): Map<string, Type> | undefined {
-  if (!isFunction(pattern, 'Tuple')) return undefined;
-  // The alias unfolds under the descent guard (`unfoldAliasOnDescent`): a
-  // self-referential alias stops when it reaches itself again, and the
-  // occurrence gives `undefined`. Without the guard the walk overflows the
-  // stack. As an arm of a union, the occurrence is skipped, like an arm of
-  // another shape, when it reaches its alias as a bare union arm, with no
-  // constructor entered since the alias was last unfolded (`type alias cyc
-  // = cyc | tuple<number, number>`): its values are those of the other arms.
-  // Reached through a tuple component, it stands for deeper values whose
-  // leaves this walk has not read, so the whole union gives `undefined`: no
-  // leaf type is recorded, rather than one that leaves those values out.
-  const unfolded = unfoldAliasOnDescent(t, seen);
-  if (unfolded === undefined) return undefined;
-  const rt = unfolded.type;
-  if (typeof rt !== 'string' && rt.kind === 'union') {
-    const armLeaves: Map<string, Type>[] = [];
-    for (const arm of rt.types) {
-      if (
-        isCutOnDescent(arm, unfolded.seen) &&
-        !isBareCutOnDescent(arm, unfolded.seen)
-      )
-        return undefined;
-      const leaves = tuplePatternLeafTypes(pattern, arm, unfolded.seen);
-      if (leaves !== undefined) armLeaves.push(leaves);
-    }
-    if (armLeaves.length === 0) return undefined;
-    const joined = new Map<string, Type>();
-    for (const name of armLeaves[0].keys()) {
-      const types = armLeaves.map((leaves) => leaves.get(name));
-      if (types.some((x) => x === undefined)) continue;
-      const join = reduceType({ kind: 'union', types: types as Type[] });
-      if (join !== undefined) joined.set(name, join);
-    }
-    return joined;
-  }
-  if (typeof rt === 'string' || rt.kind !== 'tuple') return undefined;
-  if (rt.elements.length !== pattern.nops) return undefined;
-  const leaves = new Map<string, Type>();
-  for (let i = 0; i < pattern.nops; i++) {
-    const leaf = pattern.ops[i];
-    const leafType = rt.elements[i].type;
-    if (isFunction(leaf, 'Tuple')) {
-      const nested = tuplePatternLeafTypes(
-        leaf,
-        leafType,
-        descendIntoConstructor(unfolded.seen)
-      );
-      if (nested === undefined) return undefined;
-      for (const [name, type] of nested) leaves.set(name, type);
-      continue;
-    }
-    const name = sym(leaf);
-    if (name === undefined) return undefined;
-    if (name === '_' || name === 'Nothing') continue;
-    if (leafType !== 'unknown') leaves.set(name, leafType);
-  }
-  return leaves;
-}
-
-/**
  * Bind a destructuring `Tuple` pattern, invoking `bindOne` at every named
  * position. Shared by the two destructuring routes: the `let (x, y) = v`
  * declaration (`Declare`) and the `(x, y) := v` assignment (`Assign`).
@@ -5749,6 +6652,11 @@ function tuplePatternLeafTypes(
  * attempting the write, so earlier positions in the same pattern have already
  * been written and stay written. The walk stops at the first such position.
  *
+ * `places`, given by the destructuring assignment only, holds the resolved
+ * place of each leaf that is a cell or a field, in pattern order
+ * (`tuplePatternPlaces()`): the leaf is checked with `refusal()` and written
+ * with `write()`, at its position among the names.
+ *
  * Returns `null` when every position bound, otherwise the `Error` value.
  */
 function bindTuplePattern(
@@ -5756,20 +6664,43 @@ function bindTuplePattern(
   pattern: Expression,
   v: Expression,
   bindOne: (name: string, value: Expression) => Expression | null,
-  validateOne?: (name: string, value: Expression) => Expression | null
+  validateOne?: (name: string, value: Expression) => Expression | null,
+  places?: ReadonlyArray<AssignmentPlace>
 ): Expression | null {
-  const pairs: [name: string, value: Expression][] = [];
-  const err = collectTuplePattern(pattern, v, pairs);
+  const pairs: [name: string, value: Expression, place?: Expression][] = [];
+  const err = collectTuplePattern(pattern, v, pairs, places !== undefined);
   if (err) return err;
+  // The entries of the cells and fields come in the order of `places`.
+  let next = 0;
+  const leaves = pairs.map(([name, value, leaf]) => ({
+    name,
+    value,
+    place: leaf === undefined ? undefined : places![next++],
+  }));
   if (validateOne) {
-    for (const [name, value] of pairs) {
-      const e = validateOne(name, value);
+    const written = new Map<string, number>();
+    for (const { name, value, place } of leaves) {
+      const e = place
+        ? place.refusal(value, written)
+        : validateOne(name, value);
       if (e) return e;
+      const list = place === undefined ? { name, depth: 0 } : place.list;
+      if (list !== undefined)
+        written.set(
+          list.name,
+          Math.min(list.depth, written.get(list.name) ?? Infinity)
+        );
     }
   }
-  for (const [name, value] of pairs) {
-    const e = bindOne(name, value);
-    if (e) return e;
+  for (const { name, value, place } of leaves) {
+    if (place === undefined) {
+      const e = bindOne(name, value);
+      if (e) return e;
+      continue;
+    }
+    // A refused element write can be a `ReplaceAt` that holds the error.
+    const written = place.write(value);
+    if (written !== undefined && !written.isValid) return written;
   }
   return null;
 }
@@ -6797,6 +7728,25 @@ const CANONICAL_FORM_NAMES: ReadonlySet<string> = new Set([
   'Order',
 ]);
 
+function requestedForms(ops: readonly Expression[]): CanonicalForm[] {
+  return ops
+    .slice(1)
+    .map((x) => sym(x) ?? (isString(x) ? x.string : undefined))
+    .filter((x) => x !== undefined) as CanonicalForm[];
+}
+
+/** Canonicalize the contents of one quotation without running them. */
+function applyRequestedForms(input: Expression, forms: CanonicalForm[] | true) {
+  if (
+    isFunction(input, 'Hold') &&
+    input.nops === 1 &&
+    isLibraryOperator(input)
+  ) {
+    return input.engine.hold(canonicalForm(input.op1, forms));
+  }
+  return canonicalForm(input, forms);
+}
+
 /**
  * The type of `Apply(fn, …args)` when `fn` is a partial application of a
  * function literal, `h(…prefix)` for a user function `h` or `Apply(literal,
@@ -7094,6 +8044,23 @@ function broadcastLiteralApplicationType(
 }
 
 installAnonymousCalleeDerivation(anonymousApplicationType);
+
+/**
+ * The name that `Symbol` makes from its operands: the text of each string,
+ * the digits of each integer and the name of each symbol, joined. Any other
+ * operand adds nothing.
+ */
+function symbolNameOf(ops: ReadonlyArray<Expression>): string {
+  return ops
+    .map(
+      (x) =>
+        sym(x) ??
+        (isString(x) ? x.string : undefined) ??
+        asSmallInteger(x)?.toString() ??
+        ''
+    )
+    .join('');
+}
 
 export const CORE_LIBRARY: SymbolDefinitions[] = [
   {
@@ -7729,23 +8696,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
     Hold: {
       description:
-        'Hold an expression, preventing it from being canonicalized or evaluated until `ReleaseHold` is applied to it',
+        'Quote an expression as written. During construction, `Evaluate` inserts a value and `ReleaseHold` splices one layer of quoted syntax. A nested quotation owns its own escapes.',
       lazy: true,
       // The held expression is kept as written: an assignment there is valid.
       operands: everyOperand(OPAQUE_ROLE),
-      // QUOTE, not may-evaluate: `Hold` never evaluates its content, so the
-      // content contributes NO effects — `effectsOf(Hold(Random()))` is the
-      // empty set and `Hold(Random())` is pure (`docs/EFFECTS-MODEL.md`, the
-      // held-operand clause; `RANDOMNESS-MODEL.md` §2's inert-content ruling).
-      // The effects resurface at `ReleaseHold`, which evaluates the content
-      // under whatever frame is active then. The pending-draw walk's `Hold`
-      // exception is DERIVED from this flag.
+      // Only active escape arguments contribute effects during construction.
+      // Errors in ordinary syntax are data. A failed escape aborts the walk.
       holdClass: 'quote',
-      // An observer: `Hold` never looks INSIDE its operand, so a failed one is
-      // held like any other (rung 3 would otherwise bubble it away on the
-      // routes that hand over an already-canonical operand — `("a" + 1) |>
-      // Hold`, `Apply(Hold, …)`). Audited: the handler is `engine.hold(x)`,
-      // total on any operand.
       inspectsErrors: true,
       signature: '(any) -> unknown',
       examples: ['Hold(1 + 2)'],
@@ -7789,14 +8746,31 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // A `Hold` with extra operands stays as it is: rebuilding it from its
       // first operand would turn the not-valid `Hold(x, 1)` into the valid
       // `Hold(x)`, and the error would be lost.
-      evaluate: (ops, { engine }) =>
-        ops.length === 1 ? engine.hold(ops[0]) : undefined,
+      evaluate: (ops, options) => {
+        if (ops.length !== 1) return undefined;
+        if (options.expression && isConstructedQuotation(options.expression))
+          return options.expression;
+        const result = prepareQuotation(ops[0], options, 'store');
+        return 'error' in result
+          ? result.error
+          : options.engine.hold(result.value);
+      },
+      evaluateAsync: async (ops, options) => {
+        if (ops.length !== 1) return undefined;
+        if (options.expression && isConstructedQuotation(options.expression))
+          return options.expression;
+        const result = await prepareQuotationAsync(ops[0], options, 'store');
+        if ('error' in result) return result.error;
+        return options.engine.withEvaluationContext(options, () =>
+          options.engine.hold(result.value)
+        );
+      },
     },
 
     ReleaseHold: {
       description: [
         'Release an expression held by `Hold`',
-        'As an operand of `IsSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `Evaluate`.',
+        'In a value position, evaluate the released contents. In a quotation, including a replacement target or pattern, splice the contents without running them. A value without a wrapper is inserted unchanged.',
       ],
       lazy: true,
       // FORCES a quote: the effects `Hold` deferred resurface here (the
@@ -7826,10 +8800,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // Note: the operator is lazy and doesn't have a canonical handler:
       // the argument is not canonicalized.
       evaluate: ([x], options) => {
-        if (isFunction(x, 'Hold')) return x.op1.canonical.evaluate(options);
-        // The operand is not a literal `Hold`: evaluate it, and if the RESULT
-        // is a held expression (e.g. a symbol whose value is a `Hold`),
-        // release that — one layer, like Mathematica's `ReleaseHold`.
+        // Construct the quotation before releasing it. A nested Hold owns
+        // its escapes when the outer quotation is released.
         const v = x.canonical.evaluate(options);
         if (isFunction(v, 'Hold')) return v.op1.canonical.evaluate(options);
         return v;
@@ -7840,6 +8812,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       evaluateAsync: async (
         [x],
         {
+          engine,
           numericApproximation,
           signal,
           effects,
@@ -7854,9 +8827,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         };
-        if (isFunction(x, 'Hold')) return x.op1.canonical.evaluateAsync(opts);
         const v = await x.canonical.evaluateAsync(opts);
-        if (isFunction(v, 'Hold')) return v.op1.canonical.evaluateAsync(opts);
+        if (isFunction(v, 'Hold'))
+          return engine.withEvaluationContext({ _contextStack }, () =>
+            v.op1.canonical.evaluateAsync(opts)
+          );
         return v;
       },
     },
@@ -8336,7 +9311,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (args, { engine: ce }) => {
         if (args.length !== 1) return null;
         const op1 = args[0];
-        if (isFunction(op1)) return ce._fn('Sequence', op1.ops);
+        if (isFunction(op1)) {
+          // The operand is as written, so a sum of three terms parsed as a
+          // chain of binary calls (the Epsil `a + b + c` is
+          // `Add(Add(a, b), c)`) has two operands. An associative operator
+          // has the operands of the nested calls of itself, as in the
+          // canonical form, and the terms keep the order as written.
+          const def = ce.lookupDefinition(op1.operator);
+          const ops =
+            isOperatorDef(def) && def.operator.associative
+              ? flatten(op1.ops, op1.operator, false)
+              : op1.ops;
+          return ce._fn('Sequence', ops);
+        }
         return ce._fn('Tail', canonical(ce, args));
       },
       // **IMPORTANT** Tail should work on non-canonical expressions
@@ -8953,9 +9940,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return applyCellsValue(engine, before, results, numericApproximation);
         }
         if (before !== undefined) return before;
+        // An argument that is a finite lazy collection with an effect is
+        // listed, as for a named function (CE-3190).
         const result = apply(
           ops[0],
-          ops.slice(1),
+          listedHostArguments(
+            engine,
+            ops.slice(1),
+            numericApproximation === true,
+            true
+          ),
           applyApplicationOptions(engine, ops, expression, numericApproximation)
         );
         // A closed form that is `0/0` at the point: the value from the series.
@@ -9014,7 +10008,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // With `awaitStatements`, `apply()` answers a `Promise` for a
         // function literal or a composition, and an expression when it
         // declines to await (an argument with a free symbol).
-        const result = await apply(ops[0], ops.slice(1), {
+        const args = listedHostArguments(
+          engine,
+          ops.slice(1),
+          numericApproximation === true,
+          true
+        );
+        const result = await apply(ops[0], args, {
           ...awaitedOperandOptions(options),
           ...applyApplicationOptions(
             engine,
@@ -9129,20 +10129,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // `|>`/`~>` operators arrive left-associated (`Pipe(Pipe(a, f), g)`) and
     // reduce naturally, inner stage first.
     Pipe: {
-      description:
-        'Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `Filter(x, f)` when `f` returns a boolean, `Map(f, x)` otherwise.',
-      // Hold the operands. When `x |> f` is the call `f(x)`, it is `f` that
-      // decides whether `x` is evaluated: a lazy `f` (`Solve`, `Simplify`,
-      // `JacobianMatrix`, …) needs `x` unevaluated. Evaluating `x` eagerly
-      // here broke `F |> JacobianMatrix` — a bare function `F` came through
-      // stripped of its definition. The piped value is evaluated here only
-      // for a stage that is not lazy, when the static types do not say
-      // whether it takes the value whole (`pipeFunctionStep`).
+      description: [
+        'Pass a value to a function or rewrite a formula with rules.',
+        'A set tests membership or filters a sequence. A dictionary looks up one or more keys.',
+        'A tuple or nonempty dictionary of functions passes the whole input to each in order.',
+        'An unbound unit expression converts a quantity to that unit.',
+        '`Pipe(x, f)` calls `f(x)`. When `x` is a list and `f` takes one of its elements,',
+        'the pipe applies `Filter(x, f)` when `f` returns a boolean and `Map(f, x)` otherwise.',
+        'A known rule stage matches the written formula, taking the value of',
+        'a bare name or a preceding pipe. A dynamic stage takes the evaluated input.',
+      ],
+      // A lazy stage owns its input. For a symbolic formula, pipeStep
+      // makes the topic a value request in the formula slot.
       lazy: true,
       // An application route, like `Apply`: it decides what an `Error` topic
       // means (rung 2 — `apply()` bubbles it) instead of freezing with it.
       inspectsErrors: true,
-      signature: '(value, function) -> unknown',
+      signature:
+        '(value, function | set | tuple | dictionary | expression<By> | expression<Rule> | collection<expression<Rule>>) -> unknown',
       examples: ['Pipe([3, 1, 2], Sort)', '16 |> Sqrt', '1..20 |> IsPrime'],
       // A pipe whose stage is applied to each element of the piped value has
       // the type of that `Filter` or `Map` (`pipeElementwiseType`). Otherwise
@@ -9161,7 +10165,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             ? (pipeElementwiseType(context, x, f) ??
                 pipeImplicitMapType(context, x, f) ??
                 pipeShorthandApplicationType(context, x, f) ??
+                // Complete a partial call such as Divide(1) before asking
+                // for the held stage's result as a possible container.
                 pipeImplicitTopicCallType(context, x, f) ??
+                pipeContainerResult(context, x, f) ??
                 pipeNamedStageType(context, x, f) ??
                 functionResult(f.type) ??
                 'unknown')
@@ -9170,6 +10177,22 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         ),
       canonical: (ops, { engine: ce }) => {
         if (ops.length !== 2) return ce._fn('Pipe', checkArity(ce, ops, 2));
+        const provider = bindHeldName(ce, ops[1]) ?? ops[1];
+        if (orderingStage(ce, provider))
+          return sortBy(ce, ops[0].canonical, provider.canonical);
+        const unit = pipeUnit(ce, ops[1]);
+        if (unit) {
+          const input = ops[0].canonical;
+          if (knownUnitlessNumber(ce, input))
+            return unitlessPipe(ce, input, ops[1]);
+          if (!input.type.matches('quantity') && !isFunction(input, 'Quantity'))
+            return ce._fn('Pipe', [input, ops[1]]);
+          return libraryFunction(ce, 'UnitConvert', [input, unit]);
+        }
+        const invalidBranch = invalidPipeBranches(ops[1]);
+        if (invalidBranch) return invalidBranch;
+        if (knownRuleStage(ce, provider))
+          return ruleStageCall(ce, ops[0], provider);
         // Reject early only a statically-refutable rhs: a bare number, string,
         // or boolean literal can never become applicable, so wrap it in an
         // `incompatible-type` error (mirroring non-lazy signature validation).
@@ -9204,13 +10227,28 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // canonicalized too, so its own literal stage carries its signature
         // when this pipe's type reads the inner pipe's type. The evaluate
         // handler treats a chained topic as plumbing already.
-        const topic = isFunction(ops[0], 'Pipe')
+        let topic = isFunction(ops[0], 'Pipe')
           ? ops[0].canonical
           : (bindHeldNames(ce, ops[0]) ?? ops[0]);
+        // An inner rule pipe lowers to ReplaceAll. Preserve the boundary
+        // even if a later declaration supplies the outer stage's type.
+        if (isFunction(ops[0], 'Pipe') && isFunction(topic, 'ReplaceAll'))
+          topic = bindHeldNames(ce, ops[0]) ?? ops[0];
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
         // A stage `f` is bound as the call `f(x)` binds it, so the type
-        // handler types the pipe as that call (`pipeNamedStageType`).
-        const stage = bindHeldName(ce, ops[1]) ?? ops[1];
+        // handler types the pipe as that call (`pipeNamedStageType`). The
+        // names in the arguments of a call stage are bound too
+        // (`bindHeldArguments`): in `(f) ↦ (xs |> Map(f))` the type handler
+        // took the unbound `f` for an undeclared symbol, so the map had the
+        // elements of `xs`.
+        const stage =
+          isFunction(provider, 'Tuple') ||
+          isFunction(provider, 'Dictionary') ||
+          isDictionaryNode(provider)
+            ? provider.canonical
+            : provider !== ops[1]
+              ? provider
+              : (bindHeldArguments(ce, ops[1]) ?? ops[1]);
         if (topic !== ops[0] || stage !== ops[1])
           return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
@@ -9240,7 +10278,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Under `N()` the value of a chained pipe is approximate, and it is
         // that value whose type selects the route of the stage when the
         // static types do not (`pipeFunctionStep`).
-        const chained = isFunction(x, 'Pipe');
+        const chained = isFunction(ops[0], 'Pipe');
         if (chained) x = x.evaluate({ numericApproximation });
         else {
           // A piped value whose placement in a call of a protocol member
@@ -9254,10 +10292,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
 
         let step = pipeStep(ce, x, rawStage, numericApproximation, chained);
-        if (step.kind === 'evaluateStage')
-          step = step.next(step.stage.evaluate());
-        else if (step.kind === 'evaluateTopic')
+        if (step.kind === 'evaluateStage') {
+          const topic = step.topic?.evaluate() ?? x;
+          if (isFunction(topic, 'Error')) return topic;
+          step = step.next(step.stage.evaluate(), topic);
+        } else if (step.kind === 'evaluateTopic')
           step = step.next(step.topic.evaluate());
+        if (step.kind === 'rewrite') return runOperandSteps(step.steps);
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate') {
           const { expr } = step;
@@ -9287,7 +10328,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         let x = ops[0]?.canonical;
         const rawStage = ops[1];
         if (x === undefined || rawStage === undefined) return undefined;
-        const chained = isFunction(x, 'Pipe');
+        const chained = isFunction(ops[0], 'Pipe');
         if (chained) {
           const inner = x;
           x = await inner.evaluateAsync(awaitedOperandOptions(options));
@@ -9309,14 +10350,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           pipeStep(ce, topic, rawStage, numericApproximation, chained)
         );
         if (step.kind === 'evaluateStage') {
-          const { stage, next } = step;
+          const { stage, next, topic: pending } = step;
+          const input = pending
+            ? await inContext(() =>
+                pending.evaluateAsync(
+                  awaitedOperandOptions(options, {
+                    numericApproximation: false,
+                  })
+                )
+              )
+            : topic;
+          if (isFunction(input, 'Error')) return input;
           // The stage is evaluated exactly, as `evaluate` does.
           const callee = await inContext(() =>
             stage.evaluateAsync(
               awaitedOperandOptions(options, { numericApproximation: false })
             )
           );
-          step = inContext(() => next(callee));
+          step = inContext(() => next(callee, input));
         } else if (step.kind === 'evaluateTopic') {
           const { topic: piped, next } = step;
           // The piped value is evaluated exactly, as `evaluate` does.
@@ -9326,6 +10377,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             )
           );
           step = inContext(() => next(value));
+        }
+        if (step.kind === 'rewrite') {
+          const { steps } = step;
+          return inContext(() => runOperandStepsAsync(steps, options));
         }
         if (step.kind === 'value') return step.value;
         if (step.kind === 'evaluate') {
@@ -10032,7 +11087,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // (`(x, y) := v`) and is kept raw: canonicalizing it would fold a
         // single-letter target into the constant of that name (`(i, j) := …`
         // would write `ImaginaryUnit`).
+        // The cells and the fields of the pattern take the form that a single
+        // store gives them (`canonicalAssignmentPattern()`).
         let symbol = lhs;
+        if (isFunction(lhs, 'Tuple')) {
+          symbol = canonicalAssignmentPattern(ce, lhs);
+          if (symbol.operator === 'Error') return symbol;
+        }
         if (!deferStore && !isSymbol(symbol) && !isFunction(symbol, 'Tuple')) {
           // If the argument was not a symbol literal, see if we can evaluate it to a symbol
           symbol = checkType(ce, lhs, 'symbol');
@@ -10068,7 +11129,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         // The local that the assignment writes is an assigned local: a `let`
         // of it takes the widened type of its value (see `Declare`).
-        for (const name of targets) {
+        // So is the variable whose element a leaf of the pattern writes, as
+        // the `a` of the single store `Assign(a, ReplaceAt(a, i, v))`: an
+        // untyped parameter then keeps no type inferred from its uses.
+        for (const name of [...targets, ...tuplePatternCellRoots(symbol)]) {
           // A write can be the parameter's first reference. Resolve its
           // binding before recording the write, as a read of the name does.
           const parameter = ce._isFunctionLiteralParameter(name)
@@ -10152,6 +11216,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               : args[1].canonical;
         } finally {
           restoreCtor?.();
+        }
+
+        if (
+          symbolName &&
+          isFunction(canonRhs, 'ReplaceAt') &&
+          sym(canonRhs.op1) === symbolName
+        ) {
+          for (const selector of canonRhs.ops.slice(1, -1)) {
+            const error = selectorError(selector);
+            if (error) return error;
+          }
         }
 
         // §4.5b D13 (nominal-types design) — constructor-function recognition
@@ -10362,44 +11437,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         )
           typeFunctionTarget(ce, symbolExpr.symbol);
 
-        const recordInitializerContract = (
-          typeOp: Expression | undefined,
-          value: Expression | undefined,
-          constant = false
-        ): void => {
-          const declaresType =
-            typeOp !== undefined &&
-            !(isString(typeOp) && typeOp.string === 'unknown') &&
-            !isSymbol(typeOp, 'unknown');
-          if (declaresType || value === undefined) return;
-          const type = value.isValid
-            ? (initializationType(value) ?? 'unknown')
-            : 'unknown';
-          if (isSymbol(symbolExpr)) {
-            initializeLocalContract(ce, symbolExpr.symbol, type, constant);
-            // `let s = u + v` with `u` and `v` parameters with no declared
-            // type: `s` is typed `number`, and its value can be a list
-            // (CE-2259, `isMappedNumberApplication()`).
-            const local = ce.context.lexicalScope.bindings.get(
-              symbolExpr.symbol
-            );
-            if (local && isValueDef(local) && local.value._blockLocal)
-              local.value._mappedNumberInitializer =
-                value.isValid && isMappedNumberApplication(value)
-                  ? value
-                  : undefined;
-          } else if (isFunction(symbolExpr, 'Tuple')) {
-            const leaves = tuplePatternLeafTypes(symbolExpr, type);
-            for (const name of tuplePatternNames(symbolExpr))
-              initializeLocalContract(
-                ce,
-                name,
-                leaves?.get(name) ?? 'unknown',
-                constant
-              );
-          }
-        };
-
         // A constant whose value is a constant default (an Epsil
         // `const W = 5`) is a constant default for a function or a lambda
         // of a later statement; any other declaration of the name makes it
@@ -10446,44 +11483,33 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // that its `.get(...)` accessor works during evaluation).
           const op =
             args[1].operator === 'Dictionary' ? initialValue(args[1]) : args[1];
-          if (isDictionary(op) && op.get('type') === undefined)
-            recordInitializerContract(
-              undefined,
-              op.get('value'),
-              hasConstantAttribute(op)
-            );
+          const parts = [symbolExpr, op];
+          recordInitializerContract(ce, parts);
           if (isDictionary(op)) markConstantLocal(ce, symbolExpr, op);
           noteDeclaration(isDictionary(op) ? op : undefined);
-          return ce._fn('Declare', [symbolExpr, op]);
+          return ce._fn('Declare', parts);
         }
 
         if (args.length === 3) {
           const value = initialValue(args[2]);
-          recordInitializerContract(args[1], value);
+          const parts = [symbolExpr, args[1], value];
+          recordInitializerContract(ce, parts);
           if (isDictionary(value)) markConstantLocal(ce, symbolExpr, value);
           noteDeclaration(isDictionary(value) ? value : undefined);
-          return ce._fn('Declare', [symbolExpr, args[1], value]);
+          return ce._fn('Declare', parts);
         }
 
         if (args.length === 4) {
           const attributes = initialValue(args[3]);
           const initializer = initialValue(args[2]);
-          recordInitializerContract(
-            args[1],
-            initializer,
-            hasConstantAttribute(attributes)
-          );
+          const parts = [symbolExpr, args[1], initializer, attributes];
+          recordInitializerContract(ce, parts);
           markConstantLocal(ce, symbolExpr, attributes);
           noteDeclaration(
             isDictionary(attributes) ? attributes : undefined,
             initializer
           );
-          return ce._fn('Declare', [
-            symbolExpr,
-            args[1],
-            initializer,
-            attributes,
-          ]);
+          return ce._fn('Declare', parts);
         }
 
         return null;
@@ -11306,7 +12332,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Evaluate: {
       description: [
         'Evaluate an expression.',
-        'As an operand of `IsSame`, which compares its operands as written, the expression is evaluated before the comparison: `IsSame(Evaluate(1 + 1), 2)` is True.',
+        'Inside `Hold` or `IsSame`, insert the value at that position. For example, `IsSame(Evaluate(1 + 1), 2)` is True.',
       ],
       lazy: true,
       signature: '(any) -> unknown',
@@ -11755,6 +12781,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Rule: {
       description: [
         'Rule(match, replace, predicate): a pattern replacement rule.',
+        'In Epsil, `expr |> lhs -> rhs` means `expr |> Rule(lhs, rhs)`.',
+        'Use the call form for a guard or to store a rule.',
+        'Inside the pattern, `Evaluate` inserts a value and `ReleaseHold`',
+        'splices syntax once when the rule is built. The replacement waits for a match.',
         'With a predicate, `ReplaceAll` replaces a match only when the',
         'predicate gives `True`. The predicate receives one argument for each',
         'named wildcard of `match`, in the order of their first occurrence; the',
@@ -11763,13 +12793,28 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       lazy: true,
       signature:
-        '(match: expression, replace: expression, predicate: function?) -> expression',
+        '(match: expression, replace: expression, predicate: function?) -> expression<Rule>',
       examples: [
         'ReplaceAll(x + y, Rule(x, 2))',
         'ReplaceAll(Sin(1) + Sin(2) + Sin(3), Rule(Sin(_x), 0, x => x > 1))',
       ],
-      evaluate: ([_match, _replace, _predicate], { engine: _ce }) => {
-        return undefined;
+      evaluate: (ops, options) => {
+        if (ops.length < 2) return undefined;
+        if (options.expression && isConstructedRule(options.expression))
+          return options.expression;
+        const pattern = prepareQuotation(ops[0], options);
+        if ('error' in pattern) return pattern.error;
+        return constructedRule(options.engine, pattern.value, ops);
+      },
+      evaluateAsync: async (ops, options) => {
+        if (ops.length < 2) return undefined;
+        if (options.expression && isConstructedRule(options.expression))
+          return options.expression;
+        const pattern = await prepareQuotationAsync(ops[0], options);
+        if ('error' in pattern) return pattern.error;
+        return options.engine.withEvaluationContext(options, () =>
+          constructedRule(options.engine, pattern.value, ops)
+        );
       },
     },
 
@@ -11941,6 +12986,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Counters are per-frame, so a nested frame does not perturb its',
         "parent's subsequent draws.",
         'Outside any frame, draws are live (non-deterministic).',
+        'A lazy collection (a comprehension, a `map`) draws when it is read,',
+        'which can be after the frame has ended: read it inside the frame to',
+        'replay it, `withRandomSeed(42, listFrom([random(1..6) for k in 1..5]))`.',
       ],
       // DELIMITS the seed frame rather than drawing from it: the runtime role
       // is the kind-valued `frameProtocol` field, not the `random` label —
@@ -12088,8 +13136,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         "The unknown may be omitted: it defaults to the equation's single free",
         'variable, or to `x` when there are several and one of them is `x`.',
         'When no unknown can be chosen, Solve stays unevaluated.',
+        'A bare first name supplies its value once, including a stored system.',
+        'A compound equation is literal. Use `Evaluate(a)` to read a coefficient',
+        'or `ReleaseHold(h)` to splice a held equation.',
         'If a host function returns an error while reducing a coefficient,',
         'Solve stays unevaluated. An empty list means there are no solutions.',
+        'A solution outside the declared range of an unknown',
+        '(`u: real<0..>`) or outside an assumption on it (`u > 0`) is removed,',
+        'also for a system. When this is not decided, Solve stays unevaluated.',
         'The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or',
         '`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with',
         '`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown',
@@ -12100,6 +13154,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve([eq1, eq2, …], [x, y, …]): solve a system of equations; each',
         'solution is a tuple of values in the order of the variable list,',
         'e.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].',
+        'Unknowns are literal names. Use `Evaluate(vs)` to supply a symbol',
+        'or list of symbols by value, or `[x, Evaluate(v)]` to compute one',
+        'name. A spread such as `[...vs, z]` reads the collection.',
         'An equation that is a polynomial in `u = x^a`, for a real symbol or an',
         'exact constant `a` other than zero, is solved for `u`, then',
         '`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.',
@@ -12136,36 +13193,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve([x + y == 3, x - y == 1], [x, y])',
         'Solve(x^(2a) - 3x^a + 2 == 0, x)',
       ],
-      canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
-      // An equation that calls a host function declared with an effect
-      // stays unsolved (`callsImpureHostOperator()`); the values of the
-      // unknowns, those of the specs and those of the `Element` items of a
-      // bundled equation (`solveUnknownNames()`), are not read. The domain
-      // of a spec `Element(x, domain)` is not an unknown: its symbols are
-      // read. The result has the shape of every other unsolved `Solve`: its
-      // equation in canonical form (`evaluateSolve()`).
-      evaluate: (ops, { engine: ce, expression }) => {
-        const solveOps = unknownAtEvaluation(ce, ops, expression);
-        const eq = solveOps[0];
-        const unknowns = new Set(
-          solveOps
-            .slice(1)
-            .flatMap((s) => (isFunction(s, 'Element') ? s.op1 : s).symbols)
-        );
-        if (eq !== undefined)
-          for (const name of solveUnknownNames(eq, [])) unknowns.add(name);
-        const impure = (x: Expression | undefined): boolean =>
-          x !== undefined && callsImpureHostOperator(x.canonical, unknowns);
-        if (
-          eq !== undefined &&
-          (impure(eq) ||
-            solveOps
-              .slice(1)
-              .some((s) => isFunction(s, 'Element') && impure(s.op2)))
-        )
-          return ce._fn('Solve', [eq.canonical, ...solveOps.slice(1)]);
-        return evaluateSolve(ce, solveOps);
-      },
+      canonical: (ops, { engine: ce, scope }) =>
+        withWrittenScope(canonicalSolve(ce, ops), scope),
+      ...formulaEvaluation(
+        (ops, { engine }) => solvePrepared(engine, ops),
+        undefined,
+        { exactInputs: true }
+      ),
     },
 
     FindRoot: {
@@ -12194,7 +13228,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'no root (`2 - sin(10^18 a) = 0`) is not `converged` either.',
         "`stationary` is the solver's own stop test, true at such a minimum",
         'too; a stacked system of data rows next to an equation reads it as',
-        '`FindFit` reads `converged`. An optional third argument is the options',
+        '`FindFit` reads `converged`. An equation given as a bare name supplies',
+        'its value; use `Evaluate(G)` for a stored equation inside a larger',
+        'expression or a list, and `Evaluate(ps)` for stored specs, because a',
+        'bare `ps` is a parameter. An optional third argument is the options',
         'dictionary of `FindFit`: `{global: {b: [lo, hi]}}` searches the',
         'named parameters (at most two) over the range for the lowest sum',
         'of squared residuals of the whole system; the constant phase',
@@ -12209,11 +13246,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // before solving.
       lazy: true,
       signature:
-        '(equations: any, params: any, options: dictionary?) -> dictionary',
+        '(equations: any, params: symbol | tuple | list<symbol | tuple>, options: dictionary?) -> dictionary',
       parameters: {
         equations: {
           description:
-            'An equation, a residual expression read as `= 0`, or a list of either.',
+            'An equation, a residual expression read as `= 0`, or a list of either; a bare name that is not a parameter supplies its value.',
           sample: 'x^2 - 2',
         },
         params: {
@@ -12242,7 +13279,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           fitRecordType('FindRoot', ops[1]),
           context.engine._typeResolver
         ),
-      evaluate: (ops, { engine: ce }) => findRoot(ce, ops),
+      evaluate: (ops, options) => findRoot(options.engine, ops, options),
       // The global scan on the engine's kernel pool, when it has one and the
       // equations compiled to code a worker can run; otherwise on this
       // thread (see `FindFit`).
@@ -12254,8 +13291,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: [
         'NSolve(equation, unknown): the solutions of an equation as floats.',
         'It is Mathematica `NSolve`: it takes the same operands as `Solve`,',
-        'including domain specs and systems of equations, and gives the `N` of',
-        'each solution of `Solve`, so',
+        'including literal unknowns, `Evaluate(vs)` for computed names,',
+        'domain specs and systems of equations, and gives the `N` of',
+        'each solution of `Solve`. A bare first name supplies its value.',
+        'Inside an equation use `Evaluate(a)` to read a coefficient or',
+        '`ReleaseHold(h)` to splice held syntax. For example,',
         '`NSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `Solve` finds no',
         'solution set, `NSolve` stays unevaluated: for a polynomial `Solve`',
         'already gives numeric roots when there is no closed form, and',
@@ -12282,10 +13322,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // The operands are those of `Solve`, so they are canonicalized by the
       // same function. `canonicalSolve()` builds a `Solve` expression, and only
       // its head is changed here.
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         const solve = canonicalSolve(ce, ops);
         if (!isFunction(solve, 'Solve')) return solve;
-        return withChosenUnknownMark(solve, ce._fn('NSolve', solve.ops));
+        return withWrittenScope(ce._fn('NSolve', solve.ops), scope);
       },
       // The numeric value of each solution is the `N` of the exact solution:
       // there is no numeric root finder that gives ALL the solutions of an
@@ -12293,25 +13333,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      evaluate: (ops, { engine: ce, expression }) => {
-        const solutions = evaluateSolve(
-          ce,
-          unknownAtEvaluation(ce, ops, expression)
-        );
-        // An inert or invalid `Solve` (an error operand, an unsupported
-        // equation) keeps its operands under the `NSolve` head.
-        if (isFunction(solutions, 'Solve'))
-          return ce._fn('NSolve', solutions.ops);
-        return solutions.N();
-      },
+      ...formulaEvaluation(
+        (ops, { engine }) => solvePrepared(engine, ops, true),
+        undefined,
+        { exactInputs: true }
+      ),
     },
 
     ReplaceAll: {
       description: [
         'ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,',
         'then evaluate the result (Mathematica `expr /. rules`).',
-        'A rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `To`;',
-        'in Epsil `->` builds a dictionary entry, which is not a rule). Several',
+        'Write `Rule(lhs, rhs)` here. LaTeX also accepts `lhs -> rhs` (parsed as `To`).',
+        'In Epsil, `->` builds a rule only as a pipe stage or in its rule list.',
+        'A stored key-value pair cannot supply a rule. Several',
         'rules may be given as extra arguments or as a `List`/`Set` of rules;',
         'they are applied simultaneously in a single pass.',
         'A rule whose left side is a sum or a product, with no term or factor',
@@ -12322,17 +13357,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'matrix factor keeps the order of its factors, so it is replaced whole',
         'only.',
         '',
-        'An argument that is a variable with a value is read as its value: after',
-        '`let e = x + f(x)`, `ReplaceAll(e, Rule(x, 5))` is `5 + f(5)`, and a',
-        'variable can hold a rule or a list of rules. A symbol with no value,',
-        'a mathematical constant such as `Pi` and the name of a function stay',
-        'the symbol.',
+        'Match the target as written, then evaluate the result. With',
+        '`let k = [h^2, 3h]`, `ReplaceAll(k[2], Rule(h, 2))` gives `3h`.',
+        'Use `ReplaceAll(Evaluate(k[2]), Rule(h, 2))` to match the value',
+        'of the element and get `6`. Inside the target and the pattern,',
+        '`Evaluate` inserts a value and `ReleaseHold` splices quoted syntax',
+        'before matching. A variable or computation can supply',
+        'a rule or a finite collection of rules.',
       ],
       // Hold the arguments: the target must not evaluate before substitution,
       // and the rules carry raw `To`/`Rule` forms.
       lazy: true,
       keywords: ['substitute', 'substitution'],
-      signature: '(any, any+) -> any',
+      // The rule parameter names its type so that a piped target takes the
+      // first slot: with `any`, `e |> ReplaceAll(Rule(x, 3))` was
+      // `ReplaceAll(Rule(x, 3), e)`. `To` is the LaTeX arrow, and its type is
+      // `nothing`.
+      signature:
+        '(any, (expression<Rule> | collection<expression<Rule> | nothing> | nothing)+) -> any',
       parameters: [
         {
           description:
@@ -12353,100 +13395,30 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length < 2) return ce._fn('ReplaceAll', checkArity(ce, ops, 2));
         return ce._fn('ReplaceAll', ops);
       },
-      evaluate: (ops, { engine: ce }) => {
-        // Inside a function body, a parameter of the function in the target
-        // or in a rule means the argument of the call, not the symbol:
-        // `x ↦ ReplaceAll(x, a → b)` applied to `a` is `b`.
-        // An operand that is a variable with a value reads as its value
-        // (`let e = x + f(x); replaceAll(e, x → 5)` is `5 + f(5)`).
-        const held = ops[0]?.canonical;
-        if (held === undefined) return undefined;
-        const target = heldVariableValue(inlineCallParameters(ce, held));
-
-        // Gather the rule operands: the 2nd and any further arguments, plus the
-        // members of a `List`/`Set` of rules. An operand or a member that is
-        // a parameter or a variable holding the rules
-        // (`(e, r) ↦ ReplaceAll(e, r)`, `[r1, r2]`) reads as its value.
-        const read = (x: Expression): Expression =>
-          isSymbol(x)
-            ? heldVariableValue(inlineCallParameters(ce, x.canonical))
-            : x;
-        // A finite lazy collection of rules (a comprehension, a `Map`),
-        // written in the call or held by a variable, gives its elements.
-        const ruleOps: Expression[] = [];
-        for (const held of ops.slice(1)) {
-          const op = read(held);
-          if (
-            isFunction(op, 'List') ||
-            isFunction(op, 'Set') ||
-            isFunction(op, 'Sequence')
+      evaluate: (ops, options) => {
+        if (ops.length < 2) return undefined;
+        const target = prepareQuotation(ops[0], options);
+        if ('error' in target) return target.error;
+        return runOperandSteps(replaceAllSteps(target.value, ops.slice(1)));
+      },
+      evaluateAsync: async (ops, options) => {
+        if (ops.length < 2) return undefined;
+        const target = await prepareQuotationAsync(ops[0], options);
+        if ('error' in target) return target.error;
+        return options.engine.withEvaluationContext(options, () =>
+          runOperandStepsAsync(
+            replaceAllSteps(target.value, ops.slice(1)),
+            options
           )
-            ruleOps.push(...op.ops.map(read));
-          else {
-            const lazy = inlineCallParameters(ce, op.canonical);
-            if (lazy.isLazyCollection && isWalkableFiniteCollection(lazy))
-              ruleOps.push(...[...lazy.each()].map(read));
-            else ruleOps.push(op);
-          }
-        }
-
-        // Split into simple symbol substitutions (applied with `.subs()`, which
-        // keeps a name that a binder binds) and pattern rules (applied with
-        // the rule machinery). `order` keeps the order of the rules: at each
-        // part, the first rule that matches replaces it.
-        // No prototype: a rule for `__proto__` or `constructor` is a key.
-        const substitution: Record<string, Expression> = Object.create(null);
-        const patternRules: PatternRule[] = [];
-        const order: ReplaceAllRule[] = [];
-        for (const r of ruleOps) {
-          if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
-          // Each side is canonicalized BEFORE its parameters are inlined: the
-          // rule operands are held raw, and a binder in a raw operand
-          // (`Sum(x, Limits(x, 1, 3))`) has no scope yet, so its index would
-          // be taken for a parameter of the same name. The wildcards of the
-          // left side (`_`, `_x`) are never parameters: an anonymous function
-          // takes a `_` of its body as its parameter, also when the `_` is a
-          // pattern wildcard (`ReplaceAll(a^2, _^2 → 0)`).
-          const lhs = inlineCallParameters(ce, r.op1.canonical, {
-            keepWildcards: true,
-          });
-          const rhs = inlineCallParameters(ce, r.op2.canonical);
-          // A third operand of `Rule` is a predicate: the rule replaces only
-          // the matches for which it gives `True`.
-          let condition: RuleConditionFunction | undefined = undefined;
-          if (isFunction(r, 'Rule') && r.nops > 2) {
-            condition = rulePredicate(
-              lhs,
-              inlineCallParameters(ce, r.op3.canonical)
-            );
-            if (condition === undefined) return undefined;
-          }
-          const s = sym(lhs);
-          if (s !== undefined && condition === undefined) {
-            // The first rule for a name wins, as at any other part.
-            if (!Object.hasOwn(substitution, s)) {
-              substitution[s] = rhs;
-              order.push({ symbol: s });
-            }
-          } else {
-            const rule = patternRule(lhs, rhs, condition);
-            patternRules.push(rule);
-            order.push(rule);
-          }
-        }
-
-        const hasSymbolRules = Object.keys(substitution).length > 0;
-        if (!hasSymbolRules)
-          return replaceTopDown(target, patternRules).evaluate();
-        if (patternRules.length === 0)
-          return target.subs(substitution).evaluate();
-        return replaceAllMixed(target, substitution, order)?.evaluate();
+        );
       },
     },
 
     CanonicalForm: {
       description: [
         'Return the canonical form of an expression.',
+        'For a quotation, construct it before canonicalizing the contents. Use',
+        '`CanonicalForm(Evaluate(h))` for a stored quotation.',
         'Can be used to sort arguments of an expression.',
         'Sorting arguments of commutative functions is a weak form of canonicalization that can be useful in some cases, for example to accept "x+1" and "1+x" while rejecting "x+1" and "2x-x+1"',
       ],
@@ -12474,12 +13446,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // A missing operand is an `Error("missing")` operand (`checkArity()`).
         if (ops.length === 0)
           return ce._fn('CanonicalForm', checkArity(ce, ops, 1));
-        if (ops.length === 1) return ops[0].canonical;
-
-        const forms = ops
-          .slice(1)
-          .map((x) => sym(x) ?? (isString(x) ? x.string : undefined))
-          .filter((x) => x !== undefined) as CanonicalForm[];
+        const forms = requestedForms(ops);
         // A name that is not a canonical form is an error operand: given to
         // `canonicalForm()`, it throws.
         if (forms.some((form) => !CANONICAL_FORM_NAMES.has(form)))
@@ -12492,7 +13459,39 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 : ce.error('unexpected-argument', x.toString());
             }),
           ]);
-        return canonicalForm(ops[0], forms);
+        // Only evaluation can supply a computed quotation. In particular,
+        // boxing a call must never run the computation that produces it.
+        const head = quotationOperator(ops[0]);
+        if (head === 'Evaluate') return ce._fn('CanonicalForm', ops);
+        const input =
+          head === 'Hold' && isFunction(ops[0], 'Apply')
+            ? ops[0].canonical
+            : ops[0];
+        if (
+          isFunction(input, 'Hold') &&
+          head === 'Hold' &&
+          !isConstructedQuotation(input) &&
+          hasQuotationRequests(input.op1)
+        )
+          return ce._fn('CanonicalForm', ops);
+        return applyRequestedForms(input, ops.length === 1 || forms);
+      },
+      evaluate: (ops, options) => {
+        if (!ops[0]) return undefined;
+        const input = ops[0].canonical.evaluate(options);
+        return applyRequestedForms(
+          input,
+          ops.length === 1 || requestedForms(ops)
+        );
+      },
+      evaluateAsync: async (ops, options) => {
+        if (!ops[0]) return undefined;
+        const input = await ops[0].canonical.evaluateAsync(
+          awaitedOperandOptions(options)
+        );
+        return options.engine.withEvaluationContext(options, () =>
+          applyRequestedForms(input, ops.length === 1 || requestedForms(ops))
+        );
       },
     },
 
@@ -13242,6 +14241,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // `Subscript(x, 3.5)` for `k := 2.5`, `Subscript(x, -2)` for
           // `k := -3`.
           const evaluated = subscript.evaluate({ numericApproximation });
+          // The index of an enclosing sum that has no value yet: a symbolic
+          // integral or derivative hides it while it works out its result.
+          // The name `y_i` would not read the index later. The node stays as
+          // written: with a node rebuilt on the evaluated index, the sum of an
+          // integral is an `incompatible-type` error.
+          if (
+            isSymbol(evaluated) &&
+            isEnclosingBinderVariable(ce, evaluated.symbol)
+          )
+            return undefined;
           const part =
             (isString(evaluated) ? evaluated.string : undefined) ??
             writtenSymbolName(evaluated) ??
@@ -13262,20 +14271,33 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Symbol: {
       complexity: 500,
       description:
-        'Construct a new symbol with a name formed by concatenating the arguments',
+        'Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. An argument that is a symbol gives its value when that value is a string, or an integer after the first argument, and its own name otherwise. The value is the value of the new symbol, as for the name written out: with `x = 5` and `nm = "x"`, `Symbol(nm) + 1` is 6. In the formula of `D`, `Integrate`, `Limit`, `Series`, `Solve` or `JacobianMatrix`, the new symbol stays a symbol and its value does not apply, also as a coefficient and inside an `Evaluate` of the formula',
       lazy: true,
       signature: '(broadcastable<any>*) -> unknown',
       examples: ['Symbol("x", 2)'],
-      // Arity is all the handler reads.
+      // Arity is all the handler reads. The canonical form of a call with a
+      // written-out name is the symbol itself, so this types the other calls:
+      // a name that the program computes. The value of that symbol can be of
+      // any type, so `Symbol(nm) + 1` is valid, as `x + 1` is. In the formula
+      // of `D`, `Integrate` or `Solve`, such a call is a request that runs
+      // in the caller (`requestComputedNames()`), so the formula reads the
+      // symbol as its variable, not as a constant or as its value.
       type: (args, context) => {
         if (args.length === 0)
           return BoxedType.forResult('nothing', context.engine._typeResolver);
-        return BoxedType.forResult('symbol', context.engine._typeResolver);
+        return BoxedType.forResult('unknown', context.engine._typeResolver);
       },
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return ce.Nothing;
 
-        // Do not canonicalized any symbol, i.e.
+        // A name written out with strings and integers is known here, so the
+        // call is the symbol. If the call stayed, the operators that look for
+        // a variable by its name (`D`, `Integrate`) and the inlining of a
+        // function body would read it as a constant: the name is in a string.
+        if (ops.every((x) => isString(x) || asSmallInteger(x) !== null))
+          return ce.symbol(symbolNameOf(ops));
+
+        // Do not canonicalize any symbol, i.e.
         // ["Symbol", "x"] should not cause the symbol "x" to be
         // declared in the current context.
         return ce._fn(
@@ -13283,20 +14305,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ops.map((x) => (isSymbol(x) ? x : x.canonical))
         );
       },
-      evaluate: (ops, { engine: ce }) => {
+      evaluate: (ops, { numericApproximation }) => {
         console.assert(ops.length > 0);
-        const arg = ops
-          .map(
-            (x) =>
-              sym(x) ??
-              (isString(x) ? x.string : undefined) ??
-              asSmallInteger(x)?.toString() ??
-              ''
-          )
-          .join('');
-
-        // We canonicalize the symbol in the current
-        // context. This allows the symbol to be interpreted as if dynamically scoped, not lexically scoped (lexical vs dynamic scoping)
+        // This is the route of a name that the program computes: a
+        // written-out name is resolved at canonicalization, in the scope
+        // where the call is written. The value is the value of the symbol
+        // that the name makes, as for the name written out: with `x = 5`
+        // and `nm = "x"`, `Symbol(nm) + 1` is 6. A formula operator reads
+        // the call by its name (`symbolOfNameCall()`, `formulaParts()`).
+        // The symbol is made in the current context, so the name is
+        // resolved as if dynamically scoped:
         // let x = 5;
         // f := () => x
         // {
@@ -13311,7 +14329,38 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         //  f()
         // }
         // will return 10;
-        return ce.symbol(arg);
+        const ce = ops[0].engine;
+        if (stackReadsNames(ce._evalContextStack)) return symbolOfNameCall(ops);
+        // A single symbol supplies its own name unless it holds text.
+        // Its first read already has the result in that case. A second
+        // read would repeat any effect in its definition.
+        if (ops.length === 1 && isSymbol(ops[0])) {
+          const value = ce
+            .symbol(ops[0].symbol)
+            .evaluate({ numericApproximation });
+          if (!isString(value)) return value;
+          return ce.symbol(value.string).evaluate({ numericApproximation });
+        }
+        const symbol = symbolOfNameCall(ops);
+        return isSymbol(symbol)
+          ? symbol.evaluate({ numericApproximation })
+          : symbol;
+      },
+      // The value of the symbol is awaited, as for the name written out.
+      evaluateAsync: async (ops, options) => {
+        const ce = options.engine;
+        if (stackReadsNames(options._contextStack ?? ce._evalContextStack))
+          return symbolOfNameCall(ops);
+        const input = awaitedOperandOptions(options);
+        if (ops.length === 1 && isSymbol(ops[0])) {
+          const value = await ce.symbol(ops[0].symbol).evaluateAsync(input);
+          if (!isString(value)) return value;
+          return ce.withEvaluationContext(options, () =>
+            ce.symbol(value.string).evaluateAsync(input)
+          );
+        }
+        const symbol = symbolOfNameCall(ops);
+        return isSymbol(symbol) ? symbol.evaluateAsync(input) : symbol;
       },
     },
 
@@ -13470,7 +14519,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // This is a string interpolation function
     String: {
       description:
-        'A string created by joining its arguments. The arguments are converted to their default string representation.',
+        'A string created by joining its arguments. A string argument ' +
+        'contributes its content; another argument its text form as ' +
+        '`Print` writes it, with a symbol written as its name and a ' +
+        'boolean or an absence marker as `true`, `false`, `nothing` or ' +
+        '`missing`.',
       // A LONE collection argument is consumed whole by the evaluate handler
       // (its elements are JOINED — what makes `String(Characters(s)) == s`
       // hold), never mapped over. Multi-argument calls keep the
@@ -13498,29 +14551,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (!isWalkableFiniteCollection(ops[0])) return undefined;
           return engine.string(
             [...ops[0].each()]
-              .map((x) =>
-                isString(x) || isCharacter(x)
-                  ? x.string
-                  : (settledTypeText(x) ?? x.toString())
-              )
+              .map((x) => settledTypeText(x) ?? valueText(x))
               .join('')
           );
         }
         // Join the *values*: a string (or character) operand contributes its
-        // content — `.toString()` on a string is its serialized form, with
-        // quotes, which used to leak into the result (`String("x = ", 3)`
-        // produced the content `"x = "3`). A TYPE VALUE likewise contributes
-        // its canonical TEXT, not its constructor form: the interpolation
-        // idiom `"x has type \(Type(x))"` must read "… has type integer",
-        // never "… has type TypeFrom(\"integer\")".
+        // content, a symbol its name and a boolean its word (`valueText()`):
+        // `.toString()` quotes each of them, and the quotes would be in the
+        // content (`String("x = ", 3)` would be `"x = "3`). A TYPE VALUE
+        // contributes its canonical TEXT, not its constructor form: the
+        // interpolation idiom `"x has type {type(x)}"` must read "… has type
+        // integer", never "… has type TypeFrom(\"integer\")".
         return engine.string(
-          ops
-            .map((x) =>
-              isString(x) || isCharacter(x)
-                ? x.string
-                : (settledTypeText(x) ?? x.toString())
-            )
-            .join('')
+          ops.map((x) => settledTypeText(x) ?? valueText(x)).join('')
         );
       },
     },
@@ -14873,8 +15916,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Print the operands to the host console, separated by spaces and ' +
         'followed by a newline. String operands print their content ' +
         '(without quotes); other expressions print their text form, with ' +
-        'the booleans and the absence markers written `true`, `false`, ' +
-        '`nothing` and `missing`, also inside a collection. ' +
+        'a symbol written as its name, without quotes, and the booleans ' +
+        'and the absence markers written `true`, `false`, `nothing` and ' +
+        '`missing`, also inside a collection. ' +
         'Evaluates to `Nothing`. On a host without a console, prints ' +
         'nothing. When the host denies console access, evaluates to a ' +
         '`capability-denied` error.',
@@ -14887,20 +15931,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['Print("Hello", 42)'],
-      evaluate: (ops, { engine: ce, effects }) => {
+      evaluate: (ops, { engine: ce, effects, numericApproximation }) => {
         const console_ = effects.console;
         if (console_ === null) return capabilityDenied(ce, 'console');
-        // The textual form of a value quotes `True` as it quotes a string;
-        // here a boolean and an absence marker are words, at any depth.
-        console_.log(
-          ops
-            .map((op) =>
-              isString(op) || isCharacter(op)
-                ? op.string
-                : textualForm(op, { symbols: LITERAL_CONSTANT_WORDS })
-            )
-            .join(' ')
+        // The text form does not compute the elements of a collection that
+        // has an effect: it writes the call (`Map(f, [1, 2])`). So such an
+        // operand is listed first, as an argument of a function of the
+        // program is.
+        const values = listedHostArguments(
+          ce,
+          ops,
+          numericApproximation === true,
+          true
         );
+        console_.log(values.map(valueText).join(' '));
         return ce.Nothing;
       },
     },
@@ -16471,6 +17515,117 @@ function isUnicodeScalarSource(expr: Expression): boolean {
   return true;
 }
 
+/** A LaTeX arrow in a rule position has the same quoted pattern as Rule.
+ * A rule obtained from a provider may already have been constructed. */
+function* readRule(x: Expression): OperandSteps<Expression> {
+  if (isConstructedRule(x)) return x;
+  // A collection evaluates its elements. Give inline arrows their pattern
+  // boundary before that happens, just as for a single provider.
+  const arrow = (e: Expression) =>
+    isFunction(e, 'To') && isLibraryOperator(e)
+      ? libraryFunction(e.engine, 'Rule', e.ops)
+      : e;
+  let source = arrow(x);
+  if (
+    (isFunction(x, 'List') ||
+      isFunction(x, 'Set') ||
+      isFunction(x, 'Sequence')) &&
+    isLibraryOperator(x) &&
+    x.ops.some((op) => isFunction(op, 'To'))
+  )
+    source = libraryFunction(x.engine, x.operator, x.ops.map(arrow));
+  const value = yield source.canonical;
+  if (isFunction(value, 'To') && isLibraryOperator(value))
+    return yield libraryFunction(x.engine, 'Rule', value.ops);
+  // A host provider can return the source of a rule as its value.
+  if (
+    isFunction(value, 'Rule') &&
+    !isConstructedRule(value) &&
+    isLibraryOperator(value)
+  )
+    return yield value.canonical;
+  return value;
+}
+
+/** Gather providers in order, then match once and evaluate the result.
+ * The target has already been prepared in the caller's scope. */
+function* replaceAllSteps(
+  prepared: Expression,
+  providers: readonly Expression[],
+  evaluated = false
+): OperandSteps<Expression | undefined> {
+  const target = prepared.canonical;
+  const ruleOps: Expression[] = [];
+  for (const provider of providers) {
+    const op = evaluated ? provider : yield* readRule(provider);
+    if (isFunction(op, 'Error')) return op;
+    const members =
+      isFunction(op, 'List') ||
+      isFunction(op, 'Set') ||
+      isFunction(op, 'Sequence')
+        ? op.ops
+        : op.isLazyCollection && isWalkableFiniteCollection(op)
+          ? op.each()
+          : undefined;
+    if (!members) {
+      ruleOps.push(op);
+      continue;
+    }
+    for (const member of members) {
+      const rule = yield* readRule(member);
+      if (isFunction(rule, 'Error')) return rule;
+      ruleOps.push(rule);
+    }
+  }
+
+  // Split into simple symbol substitutions (applied with `.subs()`, which
+  // keeps a name that a binder binds) and pattern rules (applied with
+  // the rule machinery). `order` keeps the order of the rules: at each
+  // part, the first rule that matches replaces it.
+  // No prototype: a rule for `__proto__` or `constructor` is a key.
+  const substitution: Record<string, Expression> = Object.create(null);
+  const patternRules: PatternRule[] = [];
+  const order: ReplaceAllRule[] = [];
+  for (const r of ruleOps) {
+    if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
+    const lhs = r.op1.canonical;
+    const rhs = r.op2.canonical;
+    // A third operand of `Rule` is a predicate: the rule replaces only
+    // the matches for which it gives `True`.
+    let condition: RuleConditionFunction | undefined = undefined;
+    if (isFunction(r, 'Rule') && r.nops > 2) {
+      condition = rulePredicate(lhs, yield r.op3.canonical);
+      if (condition === undefined) return undefined;
+    }
+    const s = sym(lhs);
+    // A single wildcard can capture a whole expression. Sequence
+    // wildcards only capture within the operands of a pattern.
+    if (
+      s !== undefined &&
+      condition === undefined &&
+      wildcardType(s) !== 'Wildcard'
+    ) {
+      // The first rule for a name wins, as at any other part.
+      if (!Object.hasOwn(substitution, s)) {
+        substitution[s] = rhs;
+        order.push({ symbol: s });
+      }
+    } else {
+      const rule = patternRule(lhs, rhs, condition);
+      patternRules.push(rule);
+      order.push(rule);
+    }
+  }
+
+  const result =
+    Object.keys(substitution).length === 0
+      ? replaceTopDown(target, patternRules)
+      : patternRules.length === 0
+        ? target.subs(substitution)
+        : replaceAllMixed(target, substitution, order);
+  return result === undefined ? undefined : yield result;
+}
+
 /**
  * `expr /. rules` for pattern rules: top-down, at each part the first rule
  * that matches replaces it and the replacement is not searched again; a part
@@ -16520,11 +17675,14 @@ function rebuildPart(
   ops: ReadonlyArray<Expression>
 ): Expression {
   const ce = expr.engine;
-  return withCallableBinding(expr, () =>
+  const result = withCallableBinding(expr, () =>
     ce.function(expr.operator, ops, {
+      form: expr.isCanonical ? 'canonical' : 'raw',
       scope: scopeForRebuild(expr.localScope, ce, expr.operator, ops),
     })
   );
+  preserveConstruction(expr, result);
+  return result;
 }
 
 /**
@@ -16548,18 +17706,6 @@ type PatternRule = {
 
 /** A rule of `ReplaceAll`: a rule for a name, or a pattern rule. */
 type ReplaceAllRule = { symbol: string } | PatternRule;
-
-/**
- * The value of a held operand of `ReplaceAll` that is a variable with a
- * value (a `let` or a `const` of Epsil), or the operand itself. A
- * mathematical constant (`Pi`, whose value is read only by `N`), a name of
- * an operator and a symbol with no value stay the symbol, so
- * `ReplaceAll(x + 1, x → 5)` replaces the symbol `x`.
- */
-function heldVariableValue(op: Expression): Expression {
-  if (!isSymbol(op) || op.valueDefinition?.holdUntil !== 'evaluate') return op;
-  return op.value ?? op;
-}
 
 /** The pattern rule `lhs → rhs` of `ReplaceAll`, with its condition. */
 function patternRule(
@@ -16691,17 +17837,7 @@ function rulePredicate(
 ): RuleConditionFunction | undefined {
   const ce = lhs.engine;
   if (!predicate.type.matches('function')) return undefined;
-  const names: string[] = [];
-  const visit = (x: Expression): void => {
-    const name = wildcardName(x);
-    if (name !== null) {
-      if (/^_+$/.test(name) || names.includes(name)) return;
-      names.push(name);
-      return;
-    }
-    if (isFunction(x)) for (const op of x.ops) visit(op);
-  };
-  visit(lhs);
+  const names = [...ruleWildcardNames(lhs)];
   return (sub: BoxedSubstitution): boolean => {
     const args = names.map((name) => {
       const value = sub[name];
@@ -16743,8 +17879,6 @@ function replaceAllMixed(
   substitution: Record<string, Expression>,
   order: ReadonlyArray<ReplaceAllRule>
 ): Expression | undefined {
-  const ce = target.engine;
-
   // `hit` is `true` when a pattern rule replaced a part of `expr`: `expr` is
   // then the rebuilt part, with `subs()` applied to its other parts.
   // `null` when a rebuilt part is not a node that `subs()` distributes over.
@@ -16786,7 +17920,7 @@ function replaceAllMixed(
     // node gives. A node that binds a name of a rule (`Sum`, `Function`, a
     // set builder), or that `subs()` renames to avoid a capture, fails.
     const separate = expr.ops.map((op) => op.subs(substitution));
-    if (!expr.subs(substitution).isSame(ce.function(expr.operator, separate)))
+    if (!expr.subs(substitution).isSame(rebuildPart(expr, separate)))
       return null;
     const ops = parts.map((x, i) => (x.hit ? x.expr : separate[i]));
     return { expr: rebuildPart(expr, ops), hit: true };
@@ -17630,13 +18764,24 @@ function* assignSteps(
   // no longer leaves an earlier one written. Assignment failure preserves
   // the prior values (unlike `let`, where the names stay unbound).
   //
+  // A leaf can also be a cell (`a[i]`) or a field (`p.x`). The receivers and
+  // the positions of these leaves are evaluated first, left to right, as
+  // the receiver of a single store is evaluated before its value: in
+  // `(i, a[i]) := (2, 5)`, the cell is the one at the old `i`.
+  //
   if (isFunction(op1, 'Tuple')) {
+    const places: AssignmentPlace[] = [];
+    for (const leaf of tuplePatternPlaces(op1)) {
+      const resolved = yield* placeSteps(ce, leaf, numericApproximation);
+      if (!('place' in resolved)) return resolved.refused;
+      places.push(resolved.place);
+    }
     // The whole right-hand side is prepared for storage
     // (`assignedValue`) once, before any target is written: the
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    const val = assignedValue(ce, yield op2);
+    const val = assignedValue(ce, yield op2, op1);
     const err = bindTuplePattern(
       ce,
       op1,
@@ -17671,55 +18816,21 @@ function* assignSteps(
           throw e;
         }
         return null;
-      }
+      },
+      places
     );
     return err ?? val;
   }
 
-  //
-  // A `Field` LHS that reached evaluation: a store into the object's own
-  // layout, a store through a protocol's `set` accessor, or a refusal.
-  //
-  //
-  // A `ProtocolProperty` LHS: the QUALIFIED property write
-  // `p.(Nameable.name) = v`, a store restricted to the protocol named.
-  //
-  if (isFunction(op1, 'ProtocolProperty') && op1.ops.length === 3) {
-    const parts = qualifiedWriteOperands(op1);
-    if (parts === undefined) return undefined;
-    // The receiver is evaluated exactly once, and BEFORE the value:
-    // ruling B8's left-to-right order, and the guarantee that a receiver
-    // carrying effects fires them once however the write resolves.
-    const receiver = parts.base.evaluate();
-    if (!receiver.isValid) return receiver;
-    // Everything that can refuse the write WITHOUT looking at the value
-    // is asked here, so a refused write costs the right-hand side
-    // nothing: `p.(P.name) = bump()` on a `readonly` property, or on a
-    // receiver nothing can be stored into, never calls `bump()`.
-    const refused =
-      protocolNamedPropertyRefusal(ce, parts.protocol, parts.name) ??
-      protocolPropertyWriteRefusal(
-        ce,
-        receiver,
-        parts.name,
-        qualifiedProtocolRecord(ce, parts.protocol, parts.name)
-      );
-    if (refused !== undefined) return refused;
-    const rhs = yield op2;
-    if (!rhs.isValid) return rhs;
-    // The write itself is the four-operand operator, applied to operands
-    // that are already evaluated — so nothing fires twice — and it owns
-    // every remaining verdict (a missing implementation, ambiguity, the
-    // value-fit check, and staying symbolic for a receiver whose value is
-    // not an object yet).
-    return ce
-      .function('ProtocolProperty', [
-        ce.string(parts.protocol),
-        ce.string(parts.name),
-        receiver,
-        rhs,
-      ])
-      .evaluate({ numericApproximation });
+  // A property write, unqualified (`p.x = v`) or restricted to one protocol
+  // (`p.(Nameable.name) = v`).
+  if (
+    isFunction(op1, 'Field') ||
+    (isFunction(op1, 'ProtocolProperty') && op1.nops === 3)
+  ) {
+    const resolved = yield* propertyPlace(ce, op1, numericApproximation);
+    if (!('place' in resolved)) return resolved.refused;
+    return resolved.place.write(assignedValue(ce, yield op2));
   }
 
   // A store of a cell, `Assign(At(x, p…), v)` (`cellAssignSteps()`).
@@ -17731,79 +18842,6 @@ function* assignSteps(
       op2,
       numericApproximation
     );
-
-  if (isFunction(op1, 'Field')) {
-    // The RECEIVER is evaluated exactly once, here, and the same value is
-    // handed to every route tried below. A receiver is an arbitrary
-    // expression and may carry effects (`nextItem().field = v`), so each
-    // route deriving it from `op1` for itself would fire them once per
-    // route — including on the refusal path, which merely needs its type
-    // to phrase the error. Evaluating it BEFORE the value is also ruling
-    // B8's left-to-right order.
-    const receiver = op1.ops[0]?.evaluate();
-
-    // The property STORE comes first: an object's own stored fields are
-    // its layout's, and a name in the layout is a store even if some
-    // protocol also declares a property by that name. The value is
-    // evaluated only once the store route is committed, so a decline
-    // (`undefined`) costs the RHS nothing and leaves the protocol route below
-    // to evaluate it exactly once itself.
-    const target = objectFieldStoreTarget(op1, receiver);
-    if (target !== undefined) return storeObjectField(ce, target, yield op2);
-
-    // REFUSE BEFORE EVALUATING THE VALUE where the refusal is already
-    // certain. The store route has declined, so the only remaining
-    // candidate is a protocol property — and if no protocol declares
-    // this name at all, none ever will. Asking that cheap question here
-    // keeps the promise the store route makes one line above: a target
-    // no route can serve costs the right-hand side nothing, so
-    // `n.x = bump()` on a number does not fire `bump()` before reporting
-    // that `n` cannot be stored into. (The full resolution below cannot
-    // stand in for this check: it needs the CONCRETE value, so asking it
-    // first would be the very evaluation being avoided.)
-    const fieldName = isString(op1.ops[1]) ? op1.ops[1].string : undefined;
-    if (
-      fieldName !== undefined &&
-      protocolsWithProperty(ce, fieldName).length === 0
-    )
-      return fieldStoreRefusal(ce, op1, receiver);
-
-    // The COMPUTED property route: a name the object's layout has no slot
-    // for, answered by a protocol's `set` accessor.
-    //
-    // A refusal that does NOT depend on the value comes first, so it
-    // keeps the promise the store route makes above — a target no route
-    // can serve costs the right-hand side nothing. Writing a `readonly`
-    // property is that refusal: `b.name = bump()` must report it without
-    // firing `bump()`.
-    if (fieldName !== undefined && receiver !== undefined) {
-      const refused = protocolPropertyWriteRefusal(ce, receiver, fieldName);
-      if (refused !== undefined) return refused;
-    }
-
-    // Now the value, because the value-fit check inside
-    // `protocolPropertyStore` must see the CONCRETE value. The static type
-    // of a raw RHS is often wider than the property's declared type
-    // (`10 * i` in a loop body types `number` against an `integer`
-    // property), and the false refusal it produced was DISCARDED in
-    // statement position — a silent no-op write, diverging from the
-    // compiled tier, which performs it.
-    const rhs = yield op2;
-    if (!rhs.isValid) return rhs;
-    if (fieldName !== undefined && receiver !== undefined) {
-      const set = protocolPropertyStore(ce, receiver, fieldName, rhs, {
-        numericApproximation,
-      });
-      if (set !== undefined) return set;
-    }
-
-    // Every route has declined: the receiver did not evaluate to an
-    // object, or it did and no protocol property of that name applies to
-    // it. The target cannot be stored into, and that is the value of the
-    // statement — falling through would evaluate the `Field` and return
-    // `undefined`, swallowing the refusal entirely.
-    return fieldStoreRefusal(ce, op1, receiver);
-  }
 
   // Regular symbol assignment
   // The LHS is held RAW on purpose: it is a NAME, not a reference. Read
@@ -17819,6 +18857,7 @@ function* assignSteps(
   // evaluated once, as any other value, and a write that failed is not
   // stored (`elementRebindingFailure()`).
   const rebinding = isElementRebinding(op2, symbolName);
+  let selectionResult: Expression | undefined;
   // The element-write form `a = ReplaceAt(a, p…, v)` of a name that holds
   // an array (a structural form, or a name whose type changed after the
   // canonical form was made) is the store of a cell: the array that the
@@ -17832,7 +18871,21 @@ function* assignSteps(
     isSymbol(op2.op1)
   ) {
     const held = op2.op1.value;
-    if (held !== undefined && isMutableArray(held))
+    if (
+      held !== undefined &&
+      !isDictionary(held) &&
+      op2.ops.slice(1, -1).some(isMultiPosition)
+    ) {
+      const result = yield* selectionWrite(
+        held,
+        op2.ops.slice(1, -1),
+        op2.ops[op2.nops - 1],
+        false,
+        op2.op1
+      );
+      if (!result.isValid) return result;
+      selectionResult = result;
+    } else if (held !== undefined && isMutableArray(held))
       return yield* cellAssignSteps(
         ce,
         op2.op1,
@@ -17852,7 +18905,7 @@ function* assignSteps(
   const val =
     (isString(op2)
       ? narrowDeclaredCharacter(ce, declaredTypeOfSymbol(ce, symbolName), op2)
-      : undefined) ?? assignedValue(ce, yield op2);
+      : undefined) ?? assignedValue(ce, selectionResult ?? (yield op2), symbol);
   // A property write in VALUE position — `x = ProtocolProperty(P, "n",
   // p, v)`, which a hand-built expression can spell — that was REFUSED
   // (a readonly property, a non-object receiver, a missing
@@ -18043,9 +19096,25 @@ function canonicalCellAssign(
         ce._fn('ReplaceAt', [root, ...positions, value], { canonical: false }),
       ]);
   }
+  return ce._fn('Assign', [
+    canonicalCell(ce, root, positions),
+    value.canonical,
+  ]);
+}
+
+/** The canonical form of the cell `At(root, …positions)` that an assignment
+ * stores into. */
+function canonicalCell(
+  ce: ComputeEngine,
+  root: Expression,
+  positions: ReadonlyArray<Expression>
+): Expression {
   // The last position names one cell: a range or a list of indexes, which
   // a read takes, is `incompatible-type` here, as for a list variable.
   const ops = positions.map((p) => p.canonical);
+  for (const position of ops)
+    if (position.isValid && isFilterSelectorType(position.type.type))
+      return ce.typeError('integer', position.type, position);
   const last = ops[ops.length - 1];
   if (
     last.isValid &&
@@ -18053,7 +19122,49 @@ function canonicalCellAssign(
     isSubtype(last.type.type, INDEXED_COLLECTION_SHAPE_TYPE)
   )
     ops[ops.length - 1] = ce.typeError('integer', last.type, last);
-  return ce._fn('Assign', [ce.function('At', [root, ...ops]), value.canonical]);
+  return ce.function('At', [root, ...ops]);
+}
+
+/**
+ * The pattern of a destructuring assignment with each leaf that is a cell or
+ * a field (`isStoredPlace()`) in the form that a single store gives it: a
+ * cell is a canonical `At`, also of a list variable, and a property target
+ * stays as written. The names stay raw symbols, and so does the `Tuple`. The
+ * result is the pattern itself when it has no cell, and the static error of
+ * a leaf that cannot be assigned.
+ */
+function canonicalAssignmentPattern(
+  ce: ComputeEngine,
+  pattern: Expression & FunctionInterface
+): Expression {
+  const ops: Expression[] = [];
+  for (const leaf of pattern.ops) {
+    let op = leaf;
+    if (isFunction(leaf, 'Tuple')) op = canonicalAssignmentPattern(ce, leaf);
+    else if (isFunction(leaf, 'At') && leaf.nops >= 2) {
+      const name = sym(leaf.op1);
+      if (
+        name !== undefined &&
+        name !== 'Nothing' &&
+        isInBodyOrBranch() &&
+        !isDeclaredForAssignment(ce, name) &&
+        !ce._isShadowedParameter(name)
+      )
+        return ce.error(['assignment-to-undeclared-variable', name]);
+      if (!leaf.isCanonical)
+        op = canonicalCell(ce, leaf.op1, leaf.ops.slice(1));
+    } else if (isFunction(leaf, 'Field') && !objectLayoutOwnsField(ce, leaf)) {
+      const verdict = fieldAssignmentVerdict(ce, leaf);
+      if (verdict !== undefined && verdict !== 'defer') return verdict;
+    }
+    if (op.operator === 'Error') return op;
+    ops.push(op);
+  }
+  if (ops.every((op, i) => op === pattern.ops[i])) return pattern;
+  return ce._fn('Tuple', ops, {
+    canonical: false,
+    metadata: { sourceOffsets: pattern.sourceOffsets },
+  });
 }
 
 /**
@@ -18084,30 +19195,255 @@ function* cellAssignSteps(
   numericApproximation: boolean | undefined,
   rootValue?: Expression
 ): OperandSteps<Expression | undefined> {
+  const cell = yield* cellSteps(ce, root, positions, rootValue);
+  if ('refused' in cell) return cell.refused;
+  if ('array' in cell)
+    return storeCell(
+      ce,
+      cell.array,
+      cell.index,
+      assignedValue(ce, yield value)
+    );
+  return yield* assignSteps(
+    ce,
+    root,
+    ce._fn('ReplaceAt', [root, ...cell.indexes, value]),
+    numericApproximation
+  );
+}
+
+/**
+ * The cell that `At(x, p1, …, pk)` names as the target of a store
+ * (`cellAssignSteps()`): `x` (`root`), then each position, are evaluated
+ * once. The result is the array and the index of the cell, the evaluated
+ * positions of an element of the list variable `x`, or the error of a target
+ * that cannot be stored into.
+ */
+function* cellSteps(
+  ce: ComputeEngine,
+  root: Expression,
+  positions: ReadonlyArray<Expression>,
+  rootValue?: Expression
+): OperandSteps<
+  | { array: Expression & ArrayInterface; index: Expression }
+  | { indexes: Expression[] }
+  | { refused: Expression }
+> {
   const k = positions.length;
   let base = rootValue ?? (yield root);
-  if (base.operator === 'Error') return base;
+  if (base.operator === 'Error') return { refused: base };
   let metArray = isMutableArray(base);
   const indexes: Expression[] = [];
   for (let j = 0; j < k; j++) {
     const index = yield positions[j];
-    if (index.operator === 'Error') return index;
+    if (index.operator === 'Error') return { refused: index };
     indexes.push(index);
     if (j === k - 1) break;
     base = yield ce._fn('At', [base, index]);
-    if (base.operator === 'Error') return base;
+    if (base.operator === 'Error') return { refused: base };
     if (isMutableArray(base)) metArray = true;
   }
-  if (isMutableArray(base))
-    return storeCell(ce, base, indexes[k - 1], assignedValue(ce, yield value));
-  if (isSymbol(root) && !metArray)
-    return yield* assignSteps(
-      ce,
-      root,
-      ce._fn('ReplaceAt', [root, ...indexes, value]),
-      numericApproximation
-    );
-  return immutableCellAssignmentError(ce, base);
+  if (isMutableArray(base)) return { array: base, index: indexes[k - 1] };
+  if (isSymbol(root) && !metArray) return { indexes };
+  return { refused: immutableCellAssignmentError(ce, base) };
+}
+
+/**
+ * A cell or a field that an assignment stores into, with its receiver and its
+ * positions evaluated. `refusal()` gives the error that `write()` would give
+ * for a value, when it can be known without a write; `undefined` otherwise.
+ * `written` holds the variables that earlier leaves of the pattern write, each
+ * with the fewest positions of such a write (0 for the name itself).
+ * `write()` stores a value and gives the value of the assignment. `list` is
+ * the variable of a list element, with the number of its positions.
+ */
+type AssignmentPlace = {
+  list?: { name: string; depth: number };
+  refusal: (
+    value: Expression,
+    written: ReadonlyMap<string, number>
+  ) => Expression | undefined;
+  write: (value: Expression) => Expression | undefined;
+};
+
+/** A resolved place, or the result of an assignment to a target that cannot
+ * be stored into: an error, or `undefined` when the assignment stays
+ * symbolic. */
+type ResolvedPlace =
+  { place: AssignmentPlace } | { refused: Expression | undefined };
+
+/**
+ * The place of `leaf`, a leaf of a destructuring assignment that is a cell or
+ * a field (`isStoredPlace()`). Its receiver and its positions are evaluated
+ * here, once, and nothing is written. An element of a list variable `x` is
+ * written as the assignment `x := ReplaceAt(x, …)`, with the list that `x`
+ * holds at the write, so `(x[1], x[2]) := (x[2], x[1])` changes both elements.
+ */
+function* placeSteps(
+  ce: ComputeEngine,
+  leaf: Expression,
+  numericApproximation: boolean | undefined
+): OperandSteps<ResolvedPlace> {
+  if (!isFunction(leaf, 'At'))
+    return yield* propertyPlace(ce, leaf, numericApproximation);
+  const root = leaf.ops[0];
+  const cell = yield* cellSteps(ce, root, leaf.ops.slice(1));
+  if ('refused' in cell) return cell;
+  if ('array' in cell) {
+    const { array, index } = cell;
+    return {
+      place: {
+        refusal: (v) => cellStoreRefusal(ce, array, index, v),
+        write: (v) => storeCell(ce, array, index, v),
+      },
+    };
+  }
+  const name = sym(root)!;
+  const replaced = (list: Expression, v: Expression): Expression =>
+    ce._fn('ReplaceAt', [list, ...cell.indexes, v]);
+  return {
+    place: {
+      list: { name, depth: cell.indexes.length },
+      refusal: (v, written) => {
+        const list = root.evaluate();
+        try {
+          // The value that the variable holds fits its type: this finds a
+          // constant and an imported name.
+          assertAssignable(ce, name, list);
+        } catch (e) {
+          if (isTypeCompatibilityError(e))
+            return typeCompatibilityErrorValue(ce, e);
+          throw e;
+        }
+        // In `(l, l[3]) := v` the element is one of the new list: its position
+        // is checked at the write. In `(m[1], m[1][3]) := v` the row can be a
+        // new one. A write with as many positions as this one changes no
+        // length, so the position in `(l[1], l[5]) := v` is checked here.
+        if ((written.get(name) ?? Infinity) < cell.indexes.length)
+          return undefined;
+        // The `ReplaceAt` is not evaluated, so the list is not copied: its
+        // positions are checked. `ReplaceAt` adds a key to a dictionary, so
+        // a key has no bounds to check.
+        if (isDictionary(list)) return undefined;
+        const refused = elementRebindingFailure(ce, name, replaced(list, v));
+        if (refused !== undefined) return refused;
+        // `l["a"]`, with `l` a list.
+        const [index] = cell.indexes;
+        return cell.indexes.length === 1 &&
+          (index.type.matches('string') || index.type.matches('boolean'))
+          ? ce.typeError('integer', index.type, index)
+          : undefined;
+      },
+      write: (v) =>
+        runOperandSteps(
+          assignSteps(ce, root, replaced(root, v), numericApproximation)
+        ),
+    },
+  };
+}
+
+/**
+ * The place of the property target `target`: `Field(base, name)` (`p.x`), or
+ * `ProtocolProperty(P, name, base)` (`p.(P.x)`), a store restricted to the
+ * protocol `P`.
+ *
+ * The receiver is evaluated exactly once, here, before the value of the
+ * assignment, and the same value is given to every route below: a receiver
+ * is an arbitrary expression and may carry effects (`nextItem().field = v`).
+ * Everything that can refuse the write without the value is asked here too,
+ * so a refused write costs the right-hand side nothing: `p.name = bump()` on
+ * a `readonly` property, or on a receiver that nothing can be stored into,
+ * never calls `bump()`.
+ */
+function* propertyPlace(
+  ce: ComputeEngine,
+  target: Expression,
+  numericApproximation: boolean | undefined
+): OperandSteps<ResolvedPlace> {
+  const invalidValue = (v: Expression): Expression | undefined =>
+    v.isValid ? undefined : v;
+
+  if (isFunction(target, 'ProtocolProperty')) {
+    const parts = qualifiedWriteOperands(target);
+    if (parts === undefined) return { refused: undefined };
+    const receiver = yield parts.base;
+    if (!receiver.isValid) return { refused: receiver };
+    const refused =
+      protocolNamedPropertyRefusal(ce, parts.protocol, parts.name) ??
+      protocolPropertyWriteRefusal(
+        ce,
+        receiver,
+        parts.name,
+        qualifiedProtocolRecord(ce, parts.protocol, parts.name)
+      );
+    if (refused !== undefined) return { refused };
+    return {
+      place: {
+        refusal: invalidValue,
+        // The write is the four-operand operator, applied to operands that
+        // are already evaluated. It owns every remaining verdict: a missing
+        // implementation, ambiguity, the value-fit check, and staying
+        // symbolic for a receiver whose value is not an object yet.
+        write: (v) =>
+          invalidValue(v) ??
+          ce
+            .function('ProtocolProperty', [
+              ce.string(parts.protocol),
+              ce.string(parts.name),
+              receiver,
+              v,
+            ])
+            .evaluate({ numericApproximation }),
+      },
+    };
+  }
+
+  if (!isFunction(target, 'Field')) return { refused: undefined };
+  const base = target.ops[0];
+  const receiver = base === undefined ? undefined : yield base;
+
+  // The property store comes first: an object's own stored fields are its
+  // layout's, and a name in the layout is a store even if some protocol also
+  // declares a property by that name.
+  const field = objectFieldStoreTarget(target, receiver);
+  if (field !== undefined)
+    return {
+      place: {
+        refusal: (v) => objectFieldRefusal(ce, field, v),
+        write: (v) => storeObjectField(ce, field, v),
+      },
+    };
+
+  // The computed property route: a name that the object's layout has no slot
+  // for, answered by a protocol's `set` accessor. When no protocol declares
+  // the name, or when the receiver is not an object, no route can serve the
+  // target, and that refusal is the value of the statement.
+  const name = isString(target.ops[1]) ? target.ops[1].string : undefined;
+  if (
+    name === undefined ||
+    receiver === undefined ||
+    protocolsWithProperty(ce, name).length === 0
+  )
+    return { refused: fieldStoreRefusal(ce, target, receiver) };
+  const refused = protocolPropertyWriteRefusal(ce, receiver, name);
+  if (refused !== undefined) return { refused };
+  if (!isObject(receiver))
+    return { refused: fieldStoreRefusal(ce, target, receiver) };
+  return {
+    place: {
+      refusal: invalidValue,
+      // `protocolPropertyStore()` checks that the concrete value fits: the
+      // static type of a raw right-hand side is often wider than the declared
+      // type of the property (`10 * i` in a loop body types `number` against
+      // an `integer` property).
+      write: (v) =>
+        invalidValue(v) ??
+        protocolPropertyStore(ce, receiver, name, v, {
+          numericApproximation,
+        }) ??
+        fieldStoreRefusal(ce, target, receiver),
+    },
+  };
 }
 
 /**
@@ -18122,6 +19458,30 @@ function storeCell(
   index: Expression,
   v: Expression
 ): Expression {
+  return cellIndexRefusal(ce, base, index, v) ?? base._store(index.re, v) ?? v;
+}
+
+/** The error that `storeCell()` gives for the same operands, or `undefined`
+ * when it stores the value. Nothing is written. */
+function cellStoreRefusal(
+  ce: ComputeEngine,
+  base: Expression & ArrayInterface,
+  index: Expression,
+  v: Expression
+): Expression | undefined {
+  return (
+    cellIndexRefusal(ce, base, index, v) ?? base._storeRefusal(index.re, v)
+  );
+}
+
+/** The error of a value that is an error, or of an index that is not a
+ * real number. */
+function cellIndexRefusal(
+  ce: ComputeEngine,
+  base: Expression & ArrayInterface,
+  index: Expression,
+  v: Expression
+): Expression | undefined {
   if (!v.isValid) return v;
   if (index.isCollection) return ce.typeError('integer', index.type, index);
   if (!isNumber(index) || index.im !== 0)
@@ -18132,7 +19492,7 @@ function storeCell(
         : `an index in 1..${base.count} or -${base.count}..-1`,
       index.toString(),
     ]);
-  return base._store(index.re, v) ?? v;
+  return undefined;
 }
 
 /**
@@ -18177,6 +19537,7 @@ function* declareSteps(
       })
     )
       return;
+    const restored: string[] = [];
     for (const [name, binding] of previous) {
       if (binding === undefined) {
         // The scope gets no binding of the name, but the reads of the
@@ -18187,9 +19548,16 @@ function* declareSteps(
         const hoisted = ce.context.lexicalScope.bindings.get(name);
         if (hoisted !== undefined) markRefusedDeclaration(hoisted);
         ce.context.lexicalScope.bindings.delete(name);
-      } else ce.context.lexicalScope.bindings.set(name, binding);
+      } else {
+        ce.context.lexicalScope.bindings.set(name, binding);
+        restored.push(name);
+      }
       forgetConstantDeclaration(ce, name, ce.context.lexicalScope);
     }
+    // A user function that reads a restored name gets back the result type
+    // that the earlier binding gives (`rederiveReadersOfRedeclared()`).
+    if (restored.length > 0)
+      rederiveReadersOfRedeclared(ce, restored, ce.context.lexicalScope);
   };
   try {
     const result = yield* declareValueSteps(ce, ops, () => {
@@ -18333,7 +19701,7 @@ function* declareValueSteps(
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
-      (hasValue ? assignedValue(ce, yield valueSource!) : undefined);
+      (hasValue ? assignedValue(ce, yield valueSource!, ops[0]) : undefined);
     if (
       value !== undefined &&
       isNumber(value) &&
@@ -18863,4 +20231,67 @@ function* declareValueSteps(
   }
   didDeclare?.();
   return hasValue ? value : ce.Nothing;
+}
+
+/** Both solvers read explicit inputs exactly, then work on the same
+ * literal equation. Only NSolve approximates the resulting solutions. */
+function solvePrepared(
+  ce: ComputeEngine,
+  ops: readonly Expression[],
+  numeric = false
+): Expression {
+  const [written, ...specs] = ops;
+  if (!written) return evaluateSolve(ce, ops);
+  // Parse supplies syntax in a held equation. Check the parsed formula
+  // for effects without evaluating an equality or an assigned unknown.
+  let eq = written;
+  if (written.has('Parse')) {
+    const input = written.canonical;
+    if (
+      input
+        .getSubexpressions('Parse')
+        .some(
+          (p) =>
+            !isLibraryOperator(p) ||
+            !isFunction(p) ||
+            p.nops !== 1 ||
+            !p.op1.isPure
+        )
+    )
+      return ce._fn(numeric ? 'NSolve' : 'Solve', [input, ...specs]);
+    eq = reduceParseHeads(input);
+  }
+  const unknowns = solveUnknownNames(eq, []);
+  for (const spec of specs)
+    for (const name of (isFunction(spec, 'Element') ? spec.op1 : spec).symbols)
+      unknowns.add(name);
+
+  // The solver already protects its unknowns. It needs to distinguish
+  // a declared integer from a type inferred from an assigned integer.
+  const coefficients = formulaSymbols(eq).filter((name) => !unknowns.has(name));
+  const impureDomain = specs.some(
+    (s) => isFunction(s, 'Element') && callsImpureHostOperator(s.op2, unknowns)
+  );
+  return withValueShield(
+    ce,
+    coefficients,
+    () => {
+      const formula = eq.canonical;
+      if (
+        impureDomain ||
+        hasDefinedEffect(formula) ||
+        callsImpureHostOperator(
+          formula,
+          new Set([...unknowns, ...coefficients])
+        )
+      )
+        return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
+      const result = evaluateSolve(ce, eq === written ? ops : [eq, ...specs]);
+      if (!numeric) return result;
+      return isFunction(result, 'Solve')
+        ? ce._fn('NSolve', result.ops)
+        : result.N();
+    },
+    'formula'
+  );
 }

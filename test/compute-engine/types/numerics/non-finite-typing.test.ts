@@ -1003,13 +1003,11 @@ describe('POSSIBLY INFINITE EXTENDED-REAL OPERANDS', () => {
     [['Add', 'L', 'y'], 'list<real | signed_infinity>'],
     [['Add', 'y', 'z'], 'number'],
     // Two collections, an indexed collection, a matrix literal and a tuple
-    // take the same cell type as a list. An indexed collection can hold a
-    // point, so its product is an indexed collection (CE-1583).
+    // take the same cell type as a list. A name declared as an indexed
+    // collection holds a list or a range, never a point, so its product is a
+    // list (CE-3051).
     [['Multiply', 'y', 'L', 'K'], 'list<nan | real | signed_infinity>'],
-    [
-      ['Multiply', 'y', 'I'],
-      'indexed_collection<nan | real | signed_infinity>',
-    ],
+    [['Multiply', 'y', 'I'], 'list<nan | real | signed_infinity>'],
     [
       ['Multiply', 'y', ['List', ['List', 0, 1], ['List', 2, 3]]],
       'matrix<nan | real | signed_infinity^(2x2)>',
@@ -1097,8 +1095,9 @@ describe('EXTENDED-REAL NARROWING: POLES, INFINITE RANGES, MATRICES', () => {
     [['Power', 'k', 'k'], 'infinity | nan | real'],
     // A non-negative exponent has no pole.
     [['Power', 'x', 2], 'real<0..>'],
-    // `0^0` is NaN: a base and an exponent that may both be 0.
-    [['Power', 'x', 'n'], 'nan | real'],
+    // `0^0` is 1 (CE-3146): a base and an exponent that may both be 0 add
+    // no `nan`.
+    [['Power', 'x', 'n'], 'real'],
     [['Power', 2, 'n'], 'integer'],
     // `Range(1, ∞)` is infinite: its maximum and sum are not finite.
     [['Max', ['Range', 1, 'PositiveInfinity']], 'number'],

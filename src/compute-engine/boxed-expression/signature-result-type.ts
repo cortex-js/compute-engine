@@ -16,6 +16,7 @@ import {
   functionLiteralReturnMarker,
   functionLiteralReturnType,
 } from './function-literal.js';
+import { recordedCaseBody } from './match-case-types.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { reduceType } from '../../common/type/reduce.js';
 
@@ -101,6 +102,12 @@ export function deriveSignatureResultType(
     seen: Map<Expression, boolean>
   ): boolean => {
     if (!isFunction(e) || e.operator === 'Typed') return false;
+    // A case of a `Match` whose body is typed from a recorded form reads no
+    // parameter of type `unknown` (`isTypableCaseBody()`,
+    // `library/control-structures.ts`), and its raw body, read here, has no
+    // types.
+    if (e.operator === 'MatchCase' && recordedCaseBody(e) !== undefined)
+      return false;
     let result = seen.get(e);
     if (result !== undefined) return result;
     result = e.ops.some(

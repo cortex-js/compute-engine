@@ -54,6 +54,8 @@ import {
   floorMod,
   realPow,
   REAL_FUNCTIONS,
+  safeMod,
+  safeRemainder,
 } from '../javascript-runtime.js';
 
 export {
@@ -70,7 +72,7 @@ export type { Effect };
  * - `chain`: two or more operands, the conjunction of the operation on each
  *   pair of neighbours (`a < b < c`).
  */
-export type Arity = 0 | 1 | 2 | 3 | 4 | 6 | 'variadic' | 'chain';
+export type Arity = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 'variadic' | 'chain';
 
 /** An operand: a scalar of a sub-lane of the lane (each element of a list,
  *  when the row threads), or a whole list (`list`). */
@@ -78,10 +80,10 @@ export type Operand = Lane | 'list';
 
 /** The operands (one for every operand of a `variadic` or `chain` row), the
  *  result (a lane, the element of the list operand, or a real of the shape
- *  of that element), the IR operation. */
+ *  of that element, always or only for a real operand), the IR operation. */
 export type Signature = readonly [
   args: readonly Operand[],
-  result: Lane | 'element' | 'real-element',
+  result: Lane | 'element' | 'real-element' | 'numeric-element',
   op: string,
 ];
 
@@ -94,6 +96,12 @@ export type OperatorRow = {
   readonly signatures: readonly Signature[];
   readonly threads: boolean;
   readonly effect: Effect;
+  /** The operations of the row, by name, that can fail only where one
+   *  operand is 0 (a divisor), with the index of that operand: such an
+   *  operation is `pure` where the operand is a constant other than 0
+   *  (`ownEffect()` of `effects.ts`). The rows of the `bigint` mode only
+   *  (`bigintRows()` of `print-js.ts`). */
+  readonly failsAtZero?: Readonly<Record<string, number>>;
   /** The value of the operation on numbers. */
   readonly fold?: (...args: any[]) => number | boolean;
   /** When the operand `index` is the constant `value`, the operation is
@@ -224,6 +232,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the bigint mode only: the rounding of an integer times a rational
   // constant (`Floor(n/2)`), and `(a - Mod(a, c))/c`.
   row(undefined,      2,          [[[I, I], I, 'floordiv.int']], {}),
+  // The quotient of two integers where the code requires an integer, which
+  // the lowering makes in the bigint mode only: a remainder throws.
+  row(undefined,      2,          [[[I, I], I, 'exactdiv.int']], { effect: 'may-fail' }),
+  // The absent value of a number (`If(c, n)` at a false `c`), which the
+  // lowering makes in the bigint mode only: the pole NaN.
+  row(undefined,      0,          [[[], I, 'absent.int']],       { effect: 'may-fail' }),
   row('Power',        2,          [...rc('pow', 2), [[I, I], I, 'pow.int']], { fold: realPow, constantOperand: { index: 0, value: Math.E, head: 'Exp' }, leaves: { nonnegative: 0, integer: 1 } }),
   row('Sqrt',         1,          rc('sqrt', 1),                 { fold: Math.sqrt, ...cut }),
   row('Abs',          1,          [...arith('abs', 1), [[C], R, 'cabs']], { fold: Math.abs }),
@@ -285,6 +299,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Sinc',         1,          [[[R], R, 'sinc']],            { fold: F.sinc }),
   row('Gamma',        1,          rc('gamma', 1),                { fold: F.gamma }),
   row('GammaLn',      1,          [[[R], R, 'gammaln']],         { fold: F.gammaln }),
+  // The continuous branch of ln Γ: complex for a negative real that is not a
+  // pole of Γ.
+  row('LogGamma',     1,          rc('loggamma', 1),             { fold: F.loggamma, ...domain }),
+  // The rising factorial of reals: a real, or a pole.
+  row('Pochhammer',   2,          [[[R, R], R, 'pochhammer']],   { fold: F.pochhammer }),
   // An integer operand first: GLSL spells `factorial.int` only.
   row('Factorial',    1,          [[[I], I, 'factorial.int'], [[R], R, 'factorial']], { fold: F.factorial }),
   // An integer signature first: the bigint mode spells it. Of reals, the
@@ -295,6 +314,20 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Choose',       2,          [[[I, I], I, 'binomial'], [[R, R], R, 'rbinomial']], { fold: binomial }),
   row('GCD',          'variadic', [[[I], I, 'gcd'], [[R], R, 'rgcd']], { ...list, fold: F.gcd }),
   row('LCM',          'variadic', [[[I], I, 'lcm'], [[R], R, 'rlcm']], { ...list, fold: F.lcm }),
+  // Threaded over a list, as the interpreter's. An integer signature first:
+  // the bigint mode spells it. A real operand is a local of no stated type
+  // that a loop writes (`let c = 0xFF`), whose value is an integer: NaN
+  // where it is not one, which the interpreter refuses.
+  row('BitAnd',       'variadic', [[[I], I, 'bitand'], [[R], R, 'rbitand']], { fold: F.bitand }),
+  row('BitOr',        'variadic', [[[I], I, 'bitor'], [[R], R, 'rbitor']], { fold: F.bitor }),
+  row('BitXor',       'variadic', [[[I], I, 'bitxor'], [[R], R, 'rbitxor']], { fold: F.bitxor }),
+  row('BitNot',       1,          [[[I], I, 'bitnot'], [[R], R, 'rbitnot']], { fold: F.bitnot }),
+  row('BitShiftLeft', 2,          [[[I, I], I, 'bitshiftleft'], [[R, R], R, 'rbitshiftleft']], { fold: F.bitshiftleft }),
+  row('BitShiftRight', 2,         [[[I, I], I, 'bitshiftright'], [[R, R], R, 'rbitshiftright']], { fold: F.bitshiftright }),
+  row('BitGet',       2,          [[[I, I], I, 'bitget'], [[R, R], R, 'rbitget']], { fold: F.bitget }),
+  row('BitLength',    1,          [[[I], I, 'bitlength'], [[R], R, 'rbitlength']], { fold: F.bitlength }),
+  row('BitRotateLeft', 3,         [[[I, I, I], I, 'bitrotateleft'], [[R, R, R], R, 'rbitrotateleft']], { fold: F.bitrotateleft }),
+  row('BitRotateRight', 3,        [[[I, I, I], I, 'bitrotateright'], [[R, R, R], R, 'rbitrotateright']], { fold: F.bitrotateright }),
   row('Factorial2',   1,          [[[R], R, 'factorial2']],      { fold: F.factorial2 }),
   // Of a complex `s`, the interpreter's Hurwitz kernel at `a = 1`
   // (`czeta`), as the interpreter evaluates it (CE-1600).
@@ -321,6 +354,18 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Beta',         2,          [[[R, R], R, 'beta']],         { fold: F.beta }),
   row('BetaRegularized', 3,       [[[R, R, R], R, 'betareg']],   { fold: F.betareg }),
   row('GammaRegularized', 2,      [[[R, R], R, 'gammareg']],     { fold: F.gammareg }),
+  // The `PDF` of a distribution whose closed form leaves the doubles
+  // (`DENSITY_KERNELS` of `lower.ts`): the point, then the parameters.
+  row(undefined,      2,          [[[R, R], R, 'poissonmass']],  { fold: F.poissonmass }),
+  row(undefined,      3,          [[[R, R, R], R, 'binomialmass']], { fold: F.binomialmass }),
+  row(undefined,      3,          [[[R, R, R], R, 'nbinomialmass']], { fold: F.nbinomialmass }),
+  row(undefined,      2,          [[[R, R], R, 'chisquaredensity']], { fold: F.chisquaredensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'gammadensity']], { fold: F.gammadensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'betadensity']], { fold: F.betadensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'fratiodensity']], { fold: F.fratiodensity }),
+  // The `CDF` of a distribution whose closed form cancels in a lower tail.
+  row(undefined,      2,          [[[R, R], R, 'chisquarecdf']], { fold: F.chisquarecdf }),
+  row(undefined,      3,          [[[R, R, R], R, 'gammacdf']],  { fold: F.gammacdf }),
   // `Gamma(s, z)`, the upper incomplete gamma.
   row('Gamma',        2,          rc('gammaupper', 2),           { fold: F.gammaupper, ...domain }),
   row('HarmonicNumber', 1,        [[[R], R, 'harmonic']],        { fold: F.harmonic }),
@@ -342,6 +387,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('CosIntegral',  1,          [[[R], R, 'cosint']],          { fold: F.cosint, ...domain }),
   row('ExpIntegralEi', 1,         [[[R], R, 'expint']],          { fold: F.expint }),
   row('LogIntegral',  1,          [[[R], R, 'logint']],          { fold: F.logint }),
+  row('SinhIntegral', 1,          [[[R], R, 'sinhint']],         { fold: F.sinhint }),
+  row('CoshIntegral', 1,          [[[R], R, 'coshint']],         { fold: F.coshint, ...domain }),
+  // Of a real order and a real `x >= 0`; complex or without a value below.
+  row('ExpIntegralE', 2,          [[[R, R], R, 'expinte']],      { fold: F.expinte, ...domain }),
   row('AGM',          1,          [[[R], R, 'agm1']],            { fold: F.agm1, ...domain }),
   row('AGM',          2,          [[[R, R], R, 'agm']],          { fold: F.agm, ...domain }),
   row('EllipticK',    1,          rc('elliptick', 1),            { fold: F.elliptick, ...domain }),
@@ -403,8 +452,32 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Sigma0',       1,          [[[R], I, 'sigma0']],          { effect: 'may-fail' }),
   row('IsOdd',        1,          [[[R], B, 'isodd']],           { effect: 'may-fail' }),
   row('IsEven',       1,          [[[R], B, 'iseven']],          { effect: 'may-fail' }),
+  row('IsComposite',  1,          [[[R], B, 'iscomposite']],     { effect: 'may-fail' }),
+  row('IsSquare',     1,          [[[R], B, 'issquare']],        { effect: 'may-fail' }),
+  row('IsTriangular', 1,          [[[R], B, 'istriangular']],    { effect: 'may-fail' }),
+  row('Divides',      2,          [[[R, R], B, 'divides']],      { effect: 'may-fail' }),
+  // `Congruent(a, b, m)`: the interpreter does not thread it over a list.
+  row('Congruent',    3,          [[[R, R, R], B, 'congruent']], { ...list, effect: 'may-fail' }),
   row('DigitSum',     1,          [[[R], I, 'digitsum10']],      { effect: 'may-fail' }),
   row('DigitSum',     2,          [[[R, R], I, 'digitsum']],     { effect: 'may-fail' }),
+  // The integer functions computed on `bigint` values in both modes
+  // (`INTEGER_FUNCTIONS` of `bigint-runtime.ts`); NaN where the interpreter
+  // leaves the call unevaluated. `NextPrime` reads a real.
+  row('IntegerSqrt',  1,          [[[I], I, 'integersqrt']],     { effect: 'may-fail' }),
+  row('Sigma1',       1,          [[[I], I, 'sigma1']],          { effect: 'may-fail' }),
+  row('NextPrime',    1,          [[[R], I, 'nextprime']],       { effect: 'may-fail' }),
+  row('NextPrime',    2,          [[[R, I], I, 'nextprimek']],   { effect: 'may-fail' }),
+  row('LucasL',       1,          [[[I], I, 'lucas']],           { effect: 'may-fail' }),
+  row('CatalanNumber', 1,         [[[I], I, 'catalan']],         { effect: 'may-fail' }),
+  row('Subfactorial', 1,          [[[I], I, 'subfactorial']],    { effect: 'may-fail' }),
+  row('BellNumber',   1,          [[[I], I, 'bell']],            { effect: 'may-fail' }),
+  row('NPartition',   1,          [[[I], I, 'npartition']],      { effect: 'may-fail' }),
+  row('Stirling',     2,          [[[I, I], I, 'stirling']],     { effect: 'may-fail' }),
+  row('Eulerian',     2,          [[[I, I], I, 'eulerian']],     { effect: 'may-fail' }),
+  row('JacobiSymbol', 2,          [[[I, I], I, 'jacobi']],       { effect: 'may-fail' }),
+  // A polynomial coefficient may have a real lane. Check both operands
+  // before computing the inverse on bigint values.
+  row('ModularInverse', 2,        [[[R, R], I, 'modularinverse']], { effect: 'may-fail' }),
   row('PowerMod',     3,          [[[I, I, I], I, 'powermod']],  { effect: 'may-fail' }),
   // `Max` of a list is its largest element: a reduction, not threaded.
   row('Max',          'variadic', arith('max', 1),               { fold: Math.max, ...list }),
@@ -454,6 +527,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // read names; and `Nothing`, the value of a field of the lane `nothing`.
   row(undefined,      2,          [[['record', I], 'record', 'field']], { threads: false }),
   row(undefined,      2,          [[['record', I], I, 'field.len']], { threads: false }),
+  row(undefined,      3,          [[['record', S, S], R, 'lookup.nested']], { threads: false }),
+  row(undefined,      2,          [[['record', S], I, 'lookup.integer'], [['record', S], R, 'lookup.real'], [['record', S], S, 'lookup.string'], [['record', S], 'variant', 'lookup.variant']], { threads: false }),
   row(undefined,      0,          [[[], 'nothing', 'nothing']], { threads: false }),
   // A list local written in place (`lower.ts`, `README.md`, "Lists"): the
   // array that the local owns, a copy of its value (`copy`); the index from
@@ -464,6 +539,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // reads and the writes are effectful: they keep their place and order,
   // so no read moves across a write of its array.
   row(undefined,      1,          [[['list'], R, 'copy'], [['list'], I, 'copy.int'], [['list'], B, 'copy.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[[I, 'list'], I, 'wixs']],    { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[[I, R], I, 'wix']],          { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['list', I], 'element', 'get']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['list', I, R], 'element', 'set'], [['list', I, B], 'element', 'set.bool']], { ...list, effect: 'effectful' }),
@@ -488,11 +564,76 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // array result, not these signatures. On GLSL a tuple cell is read whole,
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
+  // Object identity, reads and mutations are observable through aliases.
+  row(undefined,      3,          [[['object', S, S], 'object', 'obj.child']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, 'object'], 'object', 'obj.store.child']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'boxedList', 'obj.boxedList']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['boxedList', I, S], 'object', 'obj.at']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['boxedList'], I, 'obj.length']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['object'], B, 'obj.absent']], list),
+  row(undefined,      2,          [[[B, 'object'], 'object', 'obj.present']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedList', I], 'boxedList', 'obj.take']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['object', S], R, 'obj.list']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, 'list'], R, 'obj.store.list']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
+  row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'stringList', 'obj.stringList']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['boxedList', I], I, 'integers.at']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[['list'], 'boxedList', 'integers.box']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedList', 'list'], 'boxedList', 'integers.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['object', S, 'boxedList'], 'boxedList', 'obj.store.boxedList']], { ...list, effect: 'effectful' }),
+  row(undefined,      0,          [[[], 'boxedList', 'obj.emptyList']], list),
+  row(undefined,      0,          [[[], 'stringList', 'obj.emptyStrings']], list),
+  row(undefined,      0,          [[[], 'boxedDictionary', 'obj.emptyDictionary']], list),
+  row(undefined,      1,          [[['object'], 'boxedList', 'obj.singleton']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedList', 'object'], 'boxedList', 'obj.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', I, S], 'record', 'records.element']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', 'record', S], 'boxedList', 'records.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[['stringList'], I, 'strings.length']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['stringList', I], S, 'strings.element']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', I, S], 'variant', 'variants.element']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedList', 'variant', S], 'boxedList', 'variants.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['stringList', S], 'stringList', 'strings.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['object', S, 'stringList'], 'stringList', 'obj.store.stringList']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'characterList', 'obj.characterList']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[['characterList'], I, 'chars.length']], list),
+  row(undefined,      2,          [[['characterList', I], S, 'chars.at']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['characterList', 'list'], S, 'chars.join']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['object', S], 'boxedDictionary', 'obj.boxedDictionary']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['boxedDictionary', S], 'boxedDictionary', 'dict.delete']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['boxedDictionary', S, I], 'boxedDictionary', 'dict.replace']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['object', S, 'boxedDictionary'], 'boxedDictionary', 'obj.store.boxedDictionary']], { ...list, effect: 'effectful' }),
+  row(undefined,      0,          [[[], 'record', 'record.missing']], list),
+  row(undefined,      1,          [[['record'], B, 'record.absent']], list),
+  row(undefined,      3,          [[['boxedDictionary', S, S], 'record', 'dict.record']], { ...list, effect: 'may-fail' }),
+  row(undefined,      4,          [[['boxedDictionary', S, S, 'record'], 'boxedDictionary', 'dict.put']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['boxedDictionary', S], I, 'dict.integer']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer'], [['object', S], R, 'obj.real']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, I], I, 'obj.store'], [['object', S, R], R, 'obj.store.real'], [['object', S, 'array'], 'array', 'obj.store.array']], { ...list, effect: 'effectful' }),
+  // The engine reads and stores boxed cells at either index lane.
+  row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['array', R], R, 'arr.get.number']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['array', R], I, 'arr.get.boxed']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['array', R, R], R, 'arr.set.number']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['array', R, I], I, 'arr.set.boxed']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['array', R], R, 'arr.get'], [['array', R], I, 'arr.get.int'], [['array', R], R, 'arr.get.r'], [['array', R], I, 'arr.get.int.r'], [['array', R], I, 'arr.get4']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, R], R, 'arr.set'], [['array', R, I], I, 'arr.set.int'], [['array', R, R], R, 'arr.set.r'], [['array', R, I], I, 'arr.set.int.r']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, I], I, 'arr.byte'], [['array', R, I], I, 'arr.byte.r']], { ...list, effect: 'effectful' }),
   row(undefined,      4,          [[['array', R, I, I], I, 'arr.setbyte'], [['array', R, I, I], I, 'arr.setbyte.r']], { ...list, effect: 'effectful' }),
+  // The store of an integer that throws `incompatible-type` for a value
+  // that is not finite (a typed array would store 0), with `.chk` after the
+  // name of the store; the test of one byte of a tuple cell, made for each
+  // part before the first byte is written, whose value is its operand
+  // (`icell`; `icell.ok` with no test). `dropCellChecks()` of
+  // `dividends.ts` gives back the store, or `icell.ok`, where the value is
+  // finite.
+  row(undefined,      3,          [[['array', R, I], I, 'arr.set.int.chk'], [['array', R, I], I, 'arr.set.int.chk.r']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[[I], I, 'icell'], [[I], I, 'icell.ok']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['array'], I, 'arr.touch'], [['array'], I, 'arr.len']], { ...list, effect: 'effectful' }),
+  // The value of a store in a channel of a `color` cell, which fails where
+  // it is NaN (`checkStoredRemainders()`); JavaScript only.
+  row(undefined,      1,          [[[I], I, 'arr.stored']],      { ...list, effect: 'may-fail' }),
   // A `color` cell, four bytes R, G, B, A of sRGB (`lower-arrays.ts`): the
   // alpha byte of a cell, 255 where the index names no cell, so that the
   // colour read there is `Rgb(NaN, NaN, NaN)`, of the alpha 1, as the
@@ -510,7 +651,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['array', 'array'], R, 'arr.swap']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], 'array', 'arr.ref']], list),
   row(undefined,      2,          [[['list', I], 'array', 'arr.from.list'], [['array', I], 'array', 'arr.from.copy']], { ...list, effect: 'effectful' }),
-  row(undefined,      3,          [[[R, R, I], 'array', 'arr.from.fill'], [['record', R, I], 'array', 'arr.from.fillrec']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[[R, R, I], 'array', 'arr.from.fill'], [[B, R, I], 'array', 'arr.from.fillbool'], [['record', R, I], 'array', 'arr.from.fillrec']], { ...list, effect: 'effectful' }),
   // A variable of the engine of `Program.assigns` around a call of a
   // function of the host (`hostCall()` of `lower.ts`): the write of the
   // value of the variable of the index `j` to the engine before the call
@@ -538,6 +679,26 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the value as the sum of the arms left, where it does not (`sum.rest`,
   // whose result type the verifier reads from the value). The last two
   // emit no code.
+  // A field outside a constructor branch requires a common layout.
+  row(undefined, 2, [
+    [['variant', S], 'variant', 'variant.common'],
+    [['variant', S], I, 'variant.commonLength'],
+  ], { ...list, effect: 'may-fail' }),
+  row(undefined, 1, [[['variant'], B, 'variant.absent']], list),
+  row(undefined, 2, [
+    [['variant', S], B, 'variant.tag'],
+    [['variant', S], B, 'variant.null'],
+    [['variant', S], B, 'variant.array'],
+    [['variant', S], B, 'variant.number'],
+    [['variant', S], B, 'variant.string'],
+    [['variant', S], B, 'variant.boolean'],
+  ], list),
+  row(undefined, 3, [
+    [['variant', S, S], 'variant', 'variant.value'],
+    [['variant', S, S], 'variant', 'variant.field'],
+    [['variant', S, S], I, 'variant.size'],
+    [['variant', S, S], I, 'variant.length'],
+  ], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[SUM], B, 'sum.absent']],     list),
   row(undefined,      2,          [[[B, SUM], SUM, 'sum.present']], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[SUM], B, 'sum.is.number']],  list),
@@ -562,6 +723,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),
+  // The integer component widened to the real lane of a JavaScript
+  // point. A constant position in a pattern reads it without conversion.
+  row(undefined,      1,          [[[R], I, 'tuple.int']],       list),
   // A real count of a rotation as an integer, which fails where it is not
   // one (the interpreter gives `incompatible-type`); JavaScript only.
   row(undefined,      1,          [[[R], I, 'count.int']],       { ...list, effect: 'may-fail' }),
@@ -595,11 +759,13 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the indices from 0 that sort a list of strings, or of characters by
   // code points, each element conditioned, stable (`Sort`).
   row(undefined,      2,          [[[S, S], I, 'text.cmpu']],    list),
+  row(undefined,      2,          [[['list', S], I, 'text.indexOf']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering']], list),
   row(undefined,      1,          [[['list'], I, 'text.ordering.cp']], list),
   row(undefined,      1,          [[['list'], 'real-element', 'median']], list),
   // `FromDigits(l, b)` of a list of reals and a real base (CE-233).
-  row(undefined,      2,          [[['list', R], 'real-element', 'fromdigits']], list),
+  // The Horner sum is integral when the digits and the base are integral.
+  row(undefined,      2,          [[['list', R], 'numeric-element', 'fromdigits']], list),
   // The other statistics of one list of real numbers and of two, the
   // interpreter's kernels of `numerics/statistics.ts` (`README.md`,
   // "Lists"): the mode, the lower and the upper quartile (`Quartiles`,
@@ -641,6 +807,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `lower.ts`), read as its rows: the same array of arrays, so that the
   // readers of the lane `rows` read it (README, "Matrices").
   row(undefined,      1,          [[['list'], 'rows', 'rows.of']], list),
+  row(undefined,      1,          [[['record'], 'rows', 'rows.record']], list),
+  // Check a dynamic bracket walk once before allocating or reducing it.
+  row(undefined,      3,          [[[I, I, I], I, 'span.count']], { ...list, effect: 'may-fail' }),
   // Two lengths that an operation reads, which the lowering does not prove
   // equal (`lower-lists.ts`, `agree()`): of two flat lists of an
   // element-wise operation, of a call mapped over lists or of `Dot`, the
@@ -658,11 +827,53 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `expected-square-matrix`. The kernels below read it, so that the check
   // runs before them.
   row(undefined,      2,          [[[I, I], I, 'rows.order']], { ...list, effect: 'may-fail' }),
+  // The first index of a sum of points that is the value of a function of a
+  // declared point result (`pointResults` of `lower-context.ts`), read by its
+  // loop: a `RangeError` where the range from the first to the second operand
+  // has no term, the interpreter's `incompatible-type`.
+  row(undefined,      2,          [[[I, I], I, 'range.first']], { ...list, effect: 'may-fail' }),
+  // Dense product of two matrices with stated dimensions m, k and n.
+  row(undefined,      5,          [[['list', 'list', I, I, I], 'rows', 'rows.product']], { ...list, effect: 'may-fail' }),
   // The inverse and the power by an integer of a square matrix of the lane
   // `rows` of the order read last (`matrix-runtime.ts`): rows of reals of
   // that order.
   row(undefined,      2,          [[['rows', I], 'rows', 'rows.inverse']], list),
   row(undefined,      3,          [[['rows', I, I], 'rows', 'rows.power']], list),
+  // The other kernels of a matrix of the lane `rows`. The adjugate, the
+  // factor of Cholesky and the LU decomposition of a square matrix of the
+  // order read last; the row echelon form at a tolerance; the
+  // decompositions with several factors give the rows of all of them, in
+  // order, and `rows.slice` those of one, from the index read second to the
+  // one read last. `rows.singular` is one row.
+  row(undefined,      2,          [[['rows', I], 'rows', 'rows.adjugate']], list),
+  row(undefined,      2,          [[['rows', I], 'rows', 'rows.cholesky']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['rows', I], 'rows', 'rows.lu']], list),
+  row(undefined,      2,          [[['rows', R], 'rows', 'rows.rowreduce']], list),
+  row(undefined,      1,          [[['rows'], 'rows', 'rows.qr']], list),
+  row(undefined,      1,          [[['rows'], 'rows', 'rows.svd']], list),
+  row(undefined,      1,          [[['rows'], 'rows', 'rows.singular']], list),
+  row(undefined,      3,          [[['rows', I, I], 'rows', 'rows.slice']], list),
+  // The operators of a data set (`lower-data.ts`): the quantile of a sorted
+  // list; the coefficients of a least-squares polynomial, the edges of bins
+  // of equal width and the counts of the bins, each as one row. The last
+  // three fail where the interpreter's value is an error or the call
+  // unevaluated.
+  row(undefined,      2,          [[['list', R], 'real-element', 'quantile']], list),
+  row(undefined,      3,          [[['list', 'list', I], 'rows', 'rows.fit']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['list', I], 'rows', 'rows.edges']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['list', 'list'], 'rows', 'rows.bins']], { ...list, effect: 'may-fail' }),
+  // The rank; the norm of the order 1, 2 or ∞, and the norm of Frobenius;
+  // the tests of a matrix and of the length of its rows.
+  row(undefined,      1,          [[['rows'], I, 'rows.rank']], list),
+  row(undefined,      2,          [[['rows', R], R, 'rows.norm']], list),
+  row(undefined,      1,          [[['rows'], R, 'rows.frobenius']], list),
+  row(undefined,      2,          [[['rows', I], B, 'rows.symmetric']], list),
+  row(undefined,      2,          [[['rows', I], B, 'rows.diagonal']], list),
+  // The number of rows or of columns that `IdentityMatrix`, `ZeroMatrix`
+  // and `OnesMatrix` read: the interpreter's value of one below 1 is the
+  // error `expected-positive-integer`, and the operation throws.
+  row(undefined,      1,          [[[I], I, 'rows.extent']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['rows', I, I], I, 'rows.get.pair']], list),
   row(undefined,      3,          [[['rows', I, I], R, 'rows.get'], [['rows', I, I], I, 'rows.get.int']], list),
   // The row `At(g, i)` at an index known at run time: the index of the
   // row from 0 (from the end when `i` is negative), -1 where `i` is out of
@@ -682,6 +893,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['list', I], 'real-element', 'mdet']], list),
   row(undefined,      1,          [[['list'], R, 'minverse']],   list),
   row(undefined,      2,          [[['list', I], R, 'mpower']],  list),
+  // The same two of the bigint mode (README, "The `bigint` mode"), exact on
+  // a matrix of integers: the determinant of the entries row by row and the
+  // order, and the power by an integer, which fails at a negative exponent
+  // and past the size limit of the mode.
+  row(undefined,      2,          [[['list', I], 'element', 'matdet.int']], list),
+  row(undefined,      2,          [[['list', I], I, 'matpow.int']], list),
   row(undefined,      2,          [[['list', R], R, 'mrowreduce']], list),
   // A dimension error is observable even when only the result shape is used.
   row(undefined,      1,          [[[I], I, 'transform.nonempty']], { ...list, effect: 'effectful' }),
@@ -717,6 +934,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `select` of the kernels).
   row(undefined,      3,          [[[B, R, R], R, 'select']],    { fold: (c: boolean, a: number, b: number) => (c ? a : b) }),
   row(undefined,      1,          [[[R], R, 'cbrt']],            { fold: Math.cbrt }),
+  // `Mod` and `Remainder` on JavaScript with a check of the dividend, an
+  // integer that can be beyond the safe integers (`dividends.ts`).
+  row(undefined,      2,          arith('safemod', 2),           { fold: safeMod }),
+  row(undefined,      2,          arith('saferemainder', 2),     { fold: safeRemainder }),
   // The remainder `x % y` of JavaScript, of the sign of `x`: the hue of a
   // colour reduced into [0, 360) as the interpreter reduces it.
   row(undefined,      2,          [[[R, R], R, 'rem']],          { fold: (x: number, y: number) => x % y }),
@@ -794,15 +1015,17 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StartsWith',   2,          [[[S, S], B, 'text.startswith']], list),
   row('EndsWith',     2,          [[[S, S], B, 'text.endswith']], list),
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
-  // `IntegerString(n, base)` and `NumberFrom(s, base)` (CE-233): an
-  // operand that the interpreter answers with an error value throws
-  // (`text-runtime.ts`). `NumberFrom` gives a double, where the
-  // interpreter keeps an exact integer or decimal (the precision of the
-  // target).
+  // `IntegerString(n, base, length)` and `NumberFrom(s, base)` (CE-233,
+  // CE-3398): an operand for which the interpreter gives an error value or
+  // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
+  // gives a double, where the interpreter keeps an exact integer or decimal
+  // (the precision of the target); in the bigint mode, whose signatures give
+  // no real, the exact integer of an integer numeral (`bnumfrom`).
   row('IntegerString', 1,         [[[R], S, 'text.intstr10']],   { ...list, effect: 'may-fail' }),
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   1,          [[[S], R, 'text.numfrom']],    { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb']], { ...list, effect: 'may-fail' }),
+  row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   1,          [[[S], R, 'text.numfrom'], [[S], I, 'text.numfrom.int']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb'], [[S, R], I, 'text.numfromb.int']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
   // The text of a number operand of `String` (CE-2080, `stringOf()` of
@@ -810,9 +1033,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[R], S, 'text.num']],        list),
   row('String',       'variadic', [[[S], S, 'text.concat']],     list),
   row('String',       0,          [[[], S, 'text.empty']],       list),
+  row(undefined,      1,          [[[S], S, 'text.render']], list),
   row('String',       1,          [[[S], S, 'text.string']],     list),
   // `StringJoin` of a list of strings (CE-1548): its elements, each
   // conditioned, joined. The element of a list of strings is a string.
+  row(undefined,      2,          [[['list', 'list'], S, 'text.joinl.at']], { ...list, effect: 'may-fail' }),
   row('StringJoin',   1,          [[['list'], 'element', 'text.joinl']], list),
   row('StringJoin',   2,          [[['list', S], 'element', 'text.joinl.sep']], list),
   // `ColorToString(c, f)` of the three channels and the alpha of a colour
@@ -892,6 +1117,16 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
       ys.length === 1 ? [listOf(ys[0], { v: n })] : undefined,
   },
   {
+    op: 'build.flat',
+    effect: 'may-fail',
+    args: [I],
+    params: [I],
+    results: (_, ys, [count]) =>
+      ys.length === 1 && ys[0].shape.length > 0
+        ? [{ lane: I, shape: [] }, listOf(elementType(ys[0]), { v: count })]
+        : undefined,
+  },
+  {
     op: 'parallel.build',
     effect: 'may-fail',
     args: [I],
@@ -905,6 +1140,18 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
   },
   {
     op: 'filter',
+    effect: 'may-fail',
+    args: [I],
+    params: [I],
+    results: (_, ys, [count]) =>
+      ys.length === 2 && ys[0].lane === B && ys[0].shape.length === 0
+        ? [{ lane: I, shape: [] }, listOf(ys[1], { v: count })]
+        : undefined,
+  },
+  // A filter that stops at the first element that it does not keep
+  // (`TakeWhile`): the count and the list of the elements before it.
+  {
+    op: 'filter.prefix',
     effect: 'may-fail',
     args: [I],
     params: [I],
@@ -978,8 +1225,10 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
   ...(
     [
       ['int.digits', [R, R], I],
+      ['int.digits.width', [R, R, R], I],
       ['int.divisors', [R], I],
       ['int.primefactors', [R], I],
+      ['int.factors', [I], I],
       ['text.scalars', [S], I],
       ['text.split', [S], S],
       ['text.split.sep', [S, S], S],
@@ -993,7 +1242,11 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
       ys.length === 0
         ? [
             { lane: I, shape: [] },
-            { lane, shape: [{ v: count }] },
+            // The pairs of a prime factor and its exponent.
+            {
+              lane,
+              shape: op === 'int.factors' ? [{ v: count }, 2] : [{ v: count }],
+            },
           ]
         : undefined,
   })),
@@ -1277,9 +1530,29 @@ export function resultType(
   // A list of rows of different lengths has no shape: its operands are
   // not compared (the two groups of `Partition(L, p)`).
   if (result === 'rows') return { lane: result, shape: [] };
+  // One cell of a row of integer pairs is a point of two coordinates.
+  if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
+  if (signature[2] === 'text.indexOf')
+    return types[0].lane === S &&
+      types[0].shape.length === 1 &&
+      types[1].shape.length === 0
+      ? { lane: I, shape: [] }
+      : undefined;
+  if (
+    signature[2] === 'text.joinl.at' &&
+    (types[0].lane !== S || types[0].shape.length !== 1)
+  )
+    return undefined;
+  if (signature[2] === 'chars.join' || signature[2] === 'text.joinl.at')
+    return types[1].lane === I && types[1].shape.length === 1
+      ? { lane: S, shape: [] }
+      : undefined;
   if (result === 'element') return elementType(types[args.indexOf('list')]);
-  if (result === 'real-element')
-    return { ...elementType(types[args.indexOf('list')]), lane: R };
+  if (result === 'real-element' || result === 'numeric-element') {
+    const lane =
+      result === 'numeric-element' && types.every((t) => t.lane === I) ? I : R;
+    return { ...elementType(types[args.indexOf('list')]), lane };
+  }
   const lists = types.filter((t) => t.shape.length > 0);
   const shape = lists[0]?.shape ?? [];
   // The outer axis: a run-time length fits any length, and the result has

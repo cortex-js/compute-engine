@@ -416,14 +416,14 @@ describe('Tycho rows 411 and 413: an undefined operand makes a comparison false'
   });
 
   test("row 413: Tycho's bar, a sum of a piecewise over a function undefined at 0", () => {
-    // `K(0)` is `0^0`, `NaN`; every other `K(n)` is 1. So `M(0)`
-    // is 0 and `N` counts the 10 000 positive terms.
+    // `K(0)` is `0^0`, which is 1 (CE-3146), as every other `K(n)` is. So
+    // `M(0)` is 1 and the sum counts the 10 001 terms.
     const e = new ComputeEngine();
     e.parse('K(n) := n^0').evaluate();
     e.parse('M(n) := \\left\\{K(n) > 0: 1, 0\\right\\}').evaluate();
-    expect(e.parse('K(0)').evaluate().isNaN).toBe(true);
-    expect(e.parse('M(0)').evaluate().re).toBe(0);
-    expect(e.parse('\\sum_{n=0}^{10000} M(n)').evaluate().re).toBe(10000);
+    expect(e.parse('K(0)').evaluate().re).toBe(1);
+    expect(e.parse('M(0)').evaluate().re).toBe(1);
+    expect(e.parse('\\sum_{n=0}^{10000} M(n)').evaluate().re).toBe(10001);
     // The same with `K(n) := ln(n + 1)/n`, `0/0` at 0.
     const f = new ComputeEngine();
     f.parse('K(n) := \\frac{\\ln(n+1)}{n}').evaluate();

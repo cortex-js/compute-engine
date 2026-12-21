@@ -6,6 +6,8 @@ import { packTensor } from '../../../src/compute-engine/boxed-expression/tensor-
 import { makeTensor } from '../../../src/compute-engine/tensor/tensors';
 import { getSupertype } from '../../../src/compute-engine/tensor/tensor-fields';
 import { isSubtype } from '../../../src/common/type/subtype';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../../utils';
 
 const v2_n: Expression = ['List', 7, 11];
 
@@ -1608,12 +1610,90 @@ describe('LinearSolve', () => {
     expect(ce.expr(['LinearSolve', A, b]).N().toString()).toEqual('[0.4,0.2]');
   });
 
-  it('stays inert for a singular system', () => {
+  // CE-3553: a singular matrix of real numbers gives an error, with
+  // `evaluate()` and with `N()`, for a vector and for a matrix right side.
+  it('errors on a singular system', () => {
     const A: Expression = ['List', ['List', 1, 2], ['List', 2, 4]];
     const b: Expression = ['List', 1, 1];
+    const B: Expression = ['List', ['List', 1, 0], ['List', 0, 1]];
+    const error = 'Error("singular-matrix", "[[1,2],[2,4]]")';
     expect(ce.expr(['LinearSolve', A, b]).evaluate().toString()).toEqual(
-      'LinearSolve([[1,2],[2,4]], [1,1])'
+      error
     );
+    expect(ce.expr(['LinearSolve', A, b]).N().toString()).toEqual(error);
+    expect(ce.expr(['LinearSolve', A, B]).evaluate().toString()).toEqual(
+      error
+    );
+  });
+
+  it('Inverse and a negative power of a singular matrix are an error', () => {
+    const A: Expression = ['List', ['List', 1, 2], ['List', 2, 4]];
+    const error = 'Error("singular-matrix", "[[1,2],[2,4]]")';
+    for (const e of [
+      ['Inverse', A],
+      ['Power', A, -1],
+      ['MatrixPower', A, -2],
+    ] as Expression[]) {
+      expect(ce.expr(e).evaluate().toString()).toEqual(error);
+      expect(ce.expr(e).N().toString()).toEqual(error);
+    }
+    // A matrix of floats that is singular as written.
+    expect(
+      ce
+        .expr(['Inverse', ['List', ['List', 1.5, 3], ['List', 1, 2]]])
+        .evaluate()
+        .toString()
+    ).toEqual('Error("singular-matrix", "[[1.5,3],[1,2]]")');
+    // A negative half-integer power names the operand, not its square root.
+    const D: Expression = ['List', ['List', 4, 0], ['List', 0, 0]];
+    for (const e of [
+      ce.expr(['MatrixPower', D, ['Rational', -1, 2]]).evaluate(),
+      ce.expr(['MatrixPower', D, ['Rational', -1, 2]]).N(),
+    ])
+      expect(e.toString()).toEqual(
+        'Error("singular-matrix", "[[4,0],[0,0]]")'
+      );
+    // Under `N()` the error names the exact matrix that was tested, not the
+    // rounded operand, which is regular as written.
+    const T: Expression = [
+      'List',
+      ['List', ['Rational', 1, 3], ['Rational', 2, 3]],
+      ['List', 1, 2],
+    ];
+    expect(ce.expr(['Inverse', T]).N().toString()).toEqual(
+      'Error("singular-matrix", "[[1/3,2/3],[1,2]]")'
+    );
+  });
+
+  // A singular matrix with a radical cell is not decided: the call stays
+  // unevaluated.
+  it('stays inert for a singular system with a radical cell', () => {
+    const A: Expression = [
+      'List',
+      ['List', 1, ['Sqrt', 2]],
+      ['List', ['Sqrt', 2], 2],
+    ];
+    expect(
+      ce.expr(['LinearSolve', A, ['List', 1, 1]]).evaluate().operator
+    ).toEqual('LinearSolve');
+  });
+
+  // Under `N()` the operand is rounded before the handler sees it: a regular
+  // matrix that rounds to a singular one is not reported as singular.
+  it('a regular matrix that rounds to a singular one is not an error', () => {
+    const A: Expression = [
+      'List',
+      ['List', 1, 1],
+      ['List', 1, ['Add', 1, ['Power', 10, -30]]],
+    ];
+    const b: Expression = ['List', 1, 1];
+    for (const op of ['LinearSolve', 'Inverse'] as const) {
+      const e = ce.expr(op === 'Inverse' ? [op, A] : [op, A, b]).N();
+      expect(JSON.stringify(e.json)).not.toContain('singular-matrix');
+    }
+    expect(
+      JSON.stringify(ce.expr(['MatrixPower', A, -2]).N().json)
+    ).not.toContain('singular-matrix');
   });
 
   it('errors on a non-square coefficient matrix', () => {
@@ -4031,9 +4111,9 @@ describe('Dot / Cross', () => {
       eng.popScope();
     });
 
-    it('keeps the matrix product typed value (not number)', () => {
+    it('types the matrix product as a matrix (not number)', () => {
       const e = ce.expr(['Dot', m, m]);
-      expect(e.type.toString()).toBe('value');
+      expect(e.type.toString()).toBe('matrix<integer^(2x2)>');
     });
   });
 });
@@ -5430,5 +5510,113 @@ describe('DOT OF TWO EMPTY VECTORS (CE-220)', () => {
     expect(dot.evaluate().toString()).toBe('[]');
     const compiled = compile(dot) as any;
     expect(compiled.run({ P: [], Q: [] })).toEqual([]);
+  });
+});
+
+//
+// CE-3080: the product of a matrix by a matrix or by a vector has the type
+// of a matrix or of a vector, as `MatrixMultiply` has (`matrixProductType()`
+// in `library/linear-algebra.ts`). With the type `value`,
+// `inverse(dot(a, b))` was refused before the program ran.
+//
+
+function runEpsil(source: string): { value: unknown; diagnostics: string[] } {
+  const engine = new ComputeEngine();
+  const { value, diagnostics } = executeEpsil(engine, source);
+  return {
+    value: value.json,
+    diagnostics: withoutUnreadLocals(diagnostics).map((d) =>
+      d.message.map(String).join(' ')
+    ),
+  };
+}
+
+describe('CE-3080: THE TYPE OF A MATRIX PRODUCT WRITTEN `Dot`', () => {
+  const M: Expression = ['List', ['List', 2, 1], ['List', 1, 3]];
+
+  test('matrices of known extents', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['Dot', M, M]).type.toString()).toBe('matrix<integer^(2x2)>');
+    expect(ce.box(['Dot', M, ['List', 1, 2]]).type.toString()).toBe(
+      'vector<integer^2>'
+    );
+    expect(ce.box(['Dot', ['List', 1, 2], M]).type.toString()).toBe(
+      'vector<integer^2>'
+    );
+  });
+
+  test('inner extents that are not equal keep the wide type', () => {
+    const ce = new ComputeEngine();
+    const R: Expression = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    const e = ce.box(['Dot', R, R]);
+    expect(e.type.toString()).toBe('value');
+    expect(e.evaluate().toString()).toContain('incompatible-dimensions');
+  });
+
+  test('a list of lists of numbers is a matrix of unknown extents', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'list<list<number>>');
+    ce.declare('b', 'list<list<real>>');
+    ce.declare('v', 'list<number>');
+    ce.declare('n', 'matrix');
+    expect(ce.box(['Dot', 'a', 'a']).type.toString()).toBe('matrix');
+    expect(ce.box(['Dot', 'b', 'b']).type.toString()).toBe('matrix<real>');
+    expect(ce.box(['Dot', 'a', 'v']).type.toString()).toBe('vector');
+    expect(ce.box(['Dot', 'v', 'b']).type.toString()).toBe('vector');
+    expect(ce.box(['Dot', 'n', 'n']).type.toString()).toBe('matrix');
+    // `MatrixMultiply` gives the same type.
+    expect(ce.box(['MatrixMultiply', 'n', 'n']).type.toString()).toBe('matrix');
+    expect(ce.box(['MatrixMultiply', 'b', 'b']).type.toString()).toBe(
+      'matrix<real>'
+    );
+    expect(ce.box(['Inverse', ['Dot', 'a', 'a']]).isValid).toBe(true);
+  });
+
+  test('the product of a ragged list is an error', () => {
+    const ce = new ComputeEngine();
+    ce.declare('r', 'list<list<number>>');
+    ce.assign('r', ce.box(['List', ['List', 1, 2], ['List', 3]]));
+    const e = ce.box(['Dot', 'r', 'r']);
+    expect(e.type.toString()).toBe('matrix');
+    expect(e.evaluate().type.toString()).toBe('error');
+  });
+
+  test('a list of points keeps the type of its broadcast', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Dot',
+      ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+      ['Tuple', 1, 1],
+    ]);
+    expect(e.type.toString()).toBe('list<integer>');
+    expect(e.evaluate().toString()).toBe('[3,7]');
+  });
+
+  test('Epsil: the inverse of a product of two matrices', () => {
+    expect(
+      runEpsil('let m = [[2, 1], [1, 3]]\ninverse(dot(transpose(m), m))')
+    ).toEqual({
+      value: [
+        'List',
+        ['List', ['Rational', 2, 5], ['Rational', -1, 5]],
+        ['List', ['Rational', -1, 5], ['Rational', 1, 5]],
+      ],
+      diagnostics: [],
+    });
+  });
+
+  test('Epsil: a quadratic form', () => {
+    expect(
+      runEpsil('let m = [[2, 1], [1, 3]]\nlet w = [1, 2]\ndot(w, dot(m, w))')
+    ).toEqual({ value: 18, diagnostics: [] });
+    expect(
+      runEpsil('let m = [[2, 1], [1, 3]]\nlet w = [1, 2]\ndot(dot(w, m), w)')
+    ).toEqual({ value: 18, diagnostics: [] });
+  });
+
+  test('Epsil: the determinant of a product of a matrix and a literal', () => {
+    expect(
+      runEpsil('let m = [[1, 2], [3, 4]]\ndet(dot(m, [[0, 1], [1, 0]]))')
+    ).toEqual({ value: 2, diagnostics: [] });
   });
 });

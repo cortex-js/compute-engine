@@ -67,6 +67,12 @@ open-source comparators — against what a mature commercial CAS does.
 | **Type derivation / P1** | `type-derivation.mjs` | CE baseline · CE current | stdout |
 | **Scalar block accumulation** | `scalar-accumulator.ts [baseline-entry.ts]` | CE baseline · CE current | stdout |
 | **Compilation (legacy)** | `numeric-evaluation.ts` | CE interpreted · compiled-JS | stdout |
+| **Epsil whole programs** | `npx tsx benchmarks/epsil-programs.mts [<program>…]` | First JavaScript decline and UTF-16 source ranges per application. Compare the unmodified program with omission of alias statements and of all type statements after boxing. Take the box lock for the corpus. | stdout (JSON lines) |
+| **Epsil application artifacts** | `node --import tsx benchmarks/epsil-whole.mts whole [<program>…]` | Take the box lock. Measure standalone and cell compilation without fallback. Use `machine` or `default` in place of `whole` for separate interpreter references. Use `statements` for the machine statement runner with fallback. All references use seed 2024 with automatic JIT off. | stdout (JSON lines) |
+| **Epsil repeated runs** | `npx tsx benchmarks/epsil-program-runs.mts artifact`, then repeat with `statements` | Take the box lock. Measure fresh setup, first call and warmed calls with alternating inputs on the same fourfold scaling program. | stdout (JSON) |
+| **Epsil Kepler loop** | `node --import tsx benchmarks/epsil-kepler.mts --smoke` | Check both routes on four dynamic input pairs and inspect the generated JavaScript without timing. Under the box lock replace `--smoke` with `direct` and then `artifact` in fresh processes. Compare the compiled call after installing the definition (fallback off) with the standalone definition and call. Setup includes engine creation, preparation and linking. First run and 11 replay batches of 40,000 calls after one warmup batch are separate. | stdout (JSON lines) |
+| **Epsil host fixtures** | `node --import tsx benchmarks/epsil-program-runs.mts <route> <fixture>` | Take the box lock and use a fresh process for each pair of `cell`, `statements`, `function` and `slider`, `capture`, `forward`. Compare full cell replay with the machine statement runner. The prepared function omits prelude publication on replay. | stdout (JSON) |
+| **Epsil application functions** | `npx tsx benchmarks/epsil-applications.mts [--no-timing] [--json <file>] [<program>…]` | CE source: each function of `test/epsil/applications/`, interpreted vs compiled to JavaScript; the verdict of the compiler, the values (including declared sums) and the times. Functions known to draw random numbers start each comparison from seed 2024. Timing samples use live randomness. Calls with direct object operands get compilation verdicts only because the program may have changed the objects since the call. Only finite numbers use the relative tolerance. Infinities must agree in sign and NaN matches NaN. | stdout; [findings of 2026-12-15](../docs/epsil/compile-benchmark-2026-12-15.md) and [declared sums](../docs/epsil/declared-sums-2026-12-16.md) |
 | **Worker threads** | `workers/*.mts` | CE (self, serial vs worker threads) | stdout |
 | **Parallel loop scheduling** | `node --import tsx benchmarks/workers/parallel-for.mts` | CE source, serial vs fixed threshold vs first and steady automatic dispatch on eight prewarmed workers | stdout |
 | **Tycho document open** | `tycho-document-open/evaluate.ts`, `rebind.ts` | CE (self; replays the `evaluate` and `rebind` calls Tycho makes when it opens `art/2ki2hjsouf`, from `2ki2hjsouf.fixture.json.gz`; ROADMAP CE-535, CE-536) | stdout |
@@ -396,6 +402,18 @@ Narrow experiments on the arbitrary-precision `src/big-decimal/` core itself
 (not the whole CE pipeline) — they measure a component, not a user-facing
 capability:
 
+- `node benchmarks/big-decimal/decimal-kernels.mjs` compares the working
+  tree with `BASELINE` (default `c19fb710c`) on Node and the macOS JSC shell.
+  Run at the repository root under the box lock. It needs Python 3 and
+  mpmath. Pass digit counts to override the 21–5,000 sweep or use
+  `--check 21 5000` for a reference check without timing. Each precision
+  runs in a fresh process per engine. Standard output is JSON with public
+  and kernel medians in µs, sample counts, individual samples and load.
+  Above 5,000 digits the sweep covers only square root and logarithm.
+  Use `--ln` for logarithm alone. At 10,000 digits and above this mode
+  warms for four calls and rotates the input over nine single-call samples.
+  See [the kernel measurements](big-decimal/DECIMAL-KERNELS.md) and the
+  [variable precision and bit-burst follow-up](big-decimal/VARIABLE-PRECISION.md).
 - `node --import tsx benchmarks/big-decimal/special-function-layers.ts` times
   `Zeta(1.2)`, `Zeta(3)`, and `Gamma(1/3)` at 50, 200, and 1,000 digits. It
   reports median milliseconds for the direct kernel, repeated `.N()` on
@@ -547,6 +565,33 @@ these timings do not measure GPU execution.
 node --import tsx benchmarks/codegen-samples.mjs /path/to/baseline /path/to/candidate
 ```
 
+## Frame preparation
+
+[Frame motion](frame/README.md) compares ordinary JS with an experimental
+split of optimized IR on six Tycho documents. Run the controls with
+`node --import tsx benchmarks/frame/check.mjs`. The document capture and
+timings require the shared lock.
+
+Run `node benchmarks/frame/capture.mjs --broadcast` under the same lock
+to compare the public synchronous API with and without `frameInputs`.
+
+[Placement study](frame/PLACEMENT.md) compares stock loop motion with a
+local consumer of frame dependencies before and after optimization. Run
+`node --import tsx benchmarks/frame/placement.mjs check` for the controls.
+
+[LICM policy study](licm/README.md) compares complete optimization pipelines
+and experiments with summaries for large helpers. Under the box lock run
+`node --import tsx benchmarks/licm/driver.mjs check` for the controls.
+
+[Surviving helper calls](licm/SITES.md) screens optimized Epsil application
+and Tycho Showcase programs for repeated math. Run the structural controls
+with `node --import tsx benchmarks/licm/sites-check.mjs`.
+
+[Tycho kernel lifetimes](licm/LIFETIME.md) counts compiled calls across
+3-D slider updates, playback, formula edits and document reopens. Under
+the shared lock run `node benchmarks/licm/lifetime.mjs --check` for the
+slider controls or omit `--check` for the full replay.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
@@ -561,6 +606,80 @@ hold the shared-box lock and verify that competing tests are absent.
 node --import tsx benchmarks/numeric-selection.mjs BASELINE_ROOT CANDIDATE_ROOT --check
 node --import tsx benchmarks/numeric-selection.mjs BASELINE_ROOT CANDIDATE_ROOT
 ```
+
+## JavaScript compiler kernels
+
+`compiler-kernels.mjs` compares two source checkouts on Cartesian grids,
+paired samples, dense products and list consumers. Run it with the Life
+benchmark above under the shared box lock, without competing tests.
+Add `--check` to verify both checkouts against direct JavaScript calculations
+without timing. Both roots need dependencies installed.
+
+```bash
+node --import tsx benchmarks/compiler-kernels.mjs BASELINE_ROOT CANDIDATE_ROOT
+```
+
+The harness uses JavaScript numbers, three warmup rounds and nine measured
+rounds with alternating order. `before` and `after` are median microseconds
+per public call. The ratio is baseline time divided by candidate time.
+Grid and paired calls reuse output buffers. Products and list results
+include allocation. Compilation and the first call are outside timing.
+`chars` counts the emitted code and one-time preamble, excluding any loop
+generated later for a grid. The paired samples, small products and rotated
+neighbors serve as controls.
+
+## Epsil tridiagonal and heat solvers
+
+[The PDE benchmark](pde/README.md) compares compiled and handwritten JS,
+including allocation, scratch reuse, loop fusion, recurrence and output copy
+experiments. Each call takes ordinary arrays and returns a fresh list. Run from the repository
+root. The timing modes require the box lock.
+The driver uses Node and, when installed, the macOS JavaScriptCore shell.
+
+```sh
+node benchmarks/pde/driver.mjs --check
+node benchmarks/pde/driver.mjs --dump
+node benchmarks/pde/driver.mjs --baseline
+node benchmarks/pde/driver.mjs --copies
+node benchmarks/pde/driver.mjs --scratch
+node benchmarks/pde/driver.mjs --guards
+node benchmarks/pde/driver.mjs
+```
+
+The [allocation and state-event controls](pde/README.md#checks-and-state-events)
+use separate bundles for each omission. Run them under the same lock as
+the baseline. They assume the fixed inputs and a host without hooks.
+
+## Tycho CPU heatmap sampling
+
+Run from the CE root with a trusted Tycho checkout (`TYCHO`, default
+`~/dev/tycho`) and the shared box lock. Use a quiet machine for timings.
+The harness bundles Tycho's Showcase resolver and adaptive sampler against
+local CE sources. It never runs the audit CLI or edits Tycho.
+
+```sh
+node benchmarks/tycho-heatmaps.mjs --check
+node benchmarks/tycho-heatmaps.mjs
+```
+
+Compare the resolved scalar CPU evaluator with a prototype that calls the
+same row's synchronous batch. Both construct the adaptive axes. The batch
+also copies the centers into typed arrays, allocates an output, checks
+four scalar probes and creates row views. `bufferBytes` counts these typed
+payloads only. Check every cell and boundary on two grids and compare the
+sine/cosine and two-hill controls with their formulas. Rows without a batch
+have no grid timings.
+
+Times are in milliseconds. `auditMs` covers one instrumented document
+setup and resolution, including the first series' JavaScript calls in
+`compileMs`. Each grid lists the first observed scalar and batch calls
+in that order. Three calls per route set the repetition count. After three
+warmup rounds the harness reports medians of ten alternating pairs.
+The larger grid reuses the compiled reader. The ratio divides scalar time
+by batch time. `--frame` additionally requests `frameInputs` on supported
+checkouts. The result describes CPU sampling at initial document values.
+A shader-capable row can bypass this path. No drawing, scheduling, workers,
+GPU execution or WASM is timed.
 
 ## Evaluation lifetimes (`evaluation-lifetimes.mjs`)
 

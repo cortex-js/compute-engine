@@ -182,16 +182,16 @@ describe('ReplaceAll in a block with a local variable', () => {
   });
 });
 
-// CE-2058: an operand that is a variable with a value reads as its value.
+// CE-2058: a variable can supply a rule or an explicit target value.
 describe('ReplaceAll with an operand held in a variable', () => {
   const value = (source: string) =>
     executeEpsil(new ComputeEngine(), source).value?.toString();
 
   test('the expression', () => {
-    expect(value('let e = x + f(x); replaceAll(e, Rule(x, 5))')).toBe(
+    expect(value('let e = x + f(x); replaceAll(Evaluate(e), Rule(x, 5))')).toBe(
       '5 + f(5)'
     );
-    expect(value('let e = f(5); replaceAll(e, Rule(f(_x), f(_x + 1)))')).toBe(
+    expect(value('let e = f(5); replaceAll(Evaluate(e), Rule(f(_x), f(_x + 1)))')).toBe(
       'f(6)'
     );
   });
@@ -202,7 +202,7 @@ describe('ReplaceAll with an operand held in a variable', () => {
       value('let rules = [Rule(f(_x), _x^2)]; replaceAll(f(3), rules)')
     ).toBe('9');
     expect(
-      value('let e = x + 1; let r = Rule(x, 2); replaceAll(e, r, Rule(y, 3))')
+      value('let e = x + 1; let r = Rule(x, 2); replaceAll(Evaluate(e), r, Rule(y, 3))')
     ).toBe('3');
     expect(
       value(
@@ -212,7 +212,7 @@ describe('ReplaceAll with an operand held in a variable', () => {
   });
 
   test('a const binding', () => {
-    expect(value('const e = x + 1; replaceAll(e, Rule(x, 5))')).toBe('6');
+    expect(value('const e = x + 1; replaceAll(Evaluate(e), Rule(x, 5))')).toBe('6');
     expect(value('const r = Rule(f(_x), _x^2); replaceAll(f(3), r)')).toBe(
       '9'
     );
@@ -222,7 +222,7 @@ describe('ReplaceAll with an operand held in a variable', () => {
     const ce2 = new ComputeEngine();
     ce2.assign('p', ce2.box(['Add', 'x', ['Sin', 'x']]));
     expect(
-      ce2.box(['ReplaceAll', 'p', ['Rule', 'x', 0]]).evaluate().toString()
+      ce2.box(['ReplaceAll', ['Evaluate', 'p'], ['Rule', 'x', 0]]).evaluate().toString()
     ).toBe('0');
   });
 
@@ -233,8 +233,9 @@ describe('ReplaceAll with an operand held in a variable', () => {
     expect(value('function h(a) { a }; replaceAll(h, Rule(h, k))')).toBe('k');
   });
 
-  test('a variable that holds a number is read', () => {
-    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('2');
+  test('a variable that holds a number is matched by name', () => {
+    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('5');
+    expect(value('let x = 2; replaceAll(Evaluate(x), Rule(x, 5))')).toBe('2');
   });
 });
 

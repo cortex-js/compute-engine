@@ -47,6 +47,8 @@ import {
   nextSerial,
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { matchesForValueCheck } from './broadcast-cell-widening.js';
+import { valueHasType } from './value-membership.js';
 import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
@@ -497,7 +499,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
 
     const spec = this._spec;
     if (spec.storage === 'expression') {
-      if (!value.type.matches(spec.cellType))
+      if (!valueHasType(value, spec.cellType.type))
         return this.engine.typeError(spec.cellType.type, value.type, value);
       const cells = this._cells as Expression[];
       if (isRedundantStore(cells[i], value)) return undefined;
@@ -530,6 +532,26 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     }
     this._afterChange();
     return undefined;
+  }
+
+  /** The error that `_store()` gives for the same operands, or `undefined`
+   * when it stores the value. Nothing is written. */
+  _storeRefusal(index: number, value: Expression): Expression | undefined {
+    if (cellOffset(index, this._count) < 0)
+      return outOfRange(this.engine, index, this._count);
+    if (!value.isValid) return value;
+    const spec = this._spec;
+    const fits =
+      spec.storage === 'expression'
+        ? valueHasType(value, spec.cellType.type)
+        : spec.color
+          ? colorBytes(value) !== undefined
+          : spec.tuple
+            ? tupleBytes(spec, value) !== undefined
+            : machineNumber(spec, value) !== undefined;
+    return fits
+      ? undefined
+      : this.engine.typeError(spec.cellType.type, value.type, value);
   }
 
   /**
@@ -845,9 +867,16 @@ export function makeArray(
   const elements = source.elements;
   const count = elements.length;
   const cells = allocate(spec, count);
+  let value = ce.Nothing;
+  let cell: ReturnType<typeof convertCell> = {};
   for (let i = 0; i < count; i++) {
-    const value = elements[i].evaluate();
-    const cell = convertCell(ce, spec, value);
+    // A number that is the previous element (the list of a `Repeat`,
+    // `[0, 0, 0]`) has the same cell: it is checked against the cell type
+    // once. Not a symbol, whose value can be impure (`Random()`).
+    if (i === 0 || elements[i] !== elements[i - 1] || !isNumber(elements[i])) {
+      value = elements[i].evaluate();
+      cell = convertCell(ce, spec, value);
+    }
     if (cell.error !== undefined) return cell.error;
     if (spec.storage === 'expression') (cells as Expression[])[i] = value;
     else if (spec.tuple || spec.color)
@@ -1041,7 +1070,7 @@ function absentCell(ce: ComputeEngine, spec: CellSpec): Expression {
  */
 function machineNumber(spec: CellSpec, value: Expression): number | undefined {
   if (spec.storage === 'float64') {
-    if (!value.type.matches(spec.cellType)) return undefined;
+    if (!matchesForValueCheck(value, spec.cellType)) return undefined;
     const n = isNumber(value) ? value : value.N();
     if (!isNumber(n) || n.im !== 0) return undefined;
     const x = n.re;
@@ -1056,7 +1085,7 @@ function machineInteger(
   value: Expression,
   type: BoxedType | Type
 ): number | undefined {
-  if (!isNumber(value) || !value.type.matches(type)) return undefined;
+  if (!isNumber(value) || !matchesForValueCheck(value, type)) return undefined;
   const x = value.re;
   // `-0` is the integer 0: a store of it over a 0 changes nothing.
   return Number.isInteger(x) && value.im === 0 ? (x === 0 ? 0 : x) : undefined;
@@ -1163,7 +1192,7 @@ function convertCell(
   }
   if (!value.isValid) return { error: value };
   if (spec.storage === 'expression') {
-    if (!value.type.matches(spec.cellType))
+    if (!valueHasType(value, spec.cellType.type))
       return { error: ce.typeError(spec.cellType.type, value.type, value) };
     return {};
   }

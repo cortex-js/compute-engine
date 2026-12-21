@@ -18,6 +18,7 @@ import {
   hidesLibraryBinding,
   isQualifiedName,
   libraryFn,
+  libraryFunction,
   markQualifiedName,
   moduleQualifier,
 } from '../library-shadowing.js';
@@ -273,6 +274,8 @@ interface StoredValueMemo {
  *  own-binding dereference — and the `N()` read of `_N`, which also reads the
  *  value's own bindings but has no cycle bookkeeping of `_dereference`. */
 type StoredValueRoute = 0 | 1 | 2;
+
+const NUMERIC_APPROXIMATION = { numericApproximation: true } as const;
 
 /** The last resolution of a symbol (`BoxedSymbol._resolution`). */
 type SymbolResolution = {
@@ -880,7 +883,10 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       // A list with no value yet (`L: list<real>`) keeps the product too: it
       // is a list of zeros of the length of `L`.
       if (hasAssignedVariable(this) || isUnresolvedList(this))
-        return this.engine.function('Multiply', [this.engine.Zero, this]);
+        return libraryFunction(this.engine, 'Multiply', [
+          this.engine.Zero,
+          this,
+        ]);
       if (this.isNaN || this.isInfinity === true) return this.engine.NaN;
       return this.engine.Zero;
     }
@@ -926,7 +932,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (e !== undefined && e < 0 && Number.isInteger(e))
       return libraryFn(ce, 'Divide', [ce.One, this.root(-e)]);
 
-    return ce._fn('Root', [this, ce.expr(n)]);
+    return libraryFn(ce, 'Root', [this, ce.expr(n)]);
   }
 
   sqrt(): Expression {
@@ -937,7 +943,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // into the structure this method builds. A number-valued symbol reduces
     // via BoxedNumber.sqrt() when it is evaluated.
 
-    return ce._fn('Sqrt', [this]);
+    return libraryFn<Expression>(ce, 'Sqrt', [this]);
   }
 
   ln(semiBase?: number | Expression): Expression {
@@ -2974,17 +2980,22 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     const hold = def.holdUntil;
 
     if (def.isConstant) {
+      // The value of a constant is remembered as that of a variable is: a
+      // `const` that holds a lazy collection gives one instance at each read,
+      // and the elements that a read computed are kept by that instance.
+      const value = def.value;
+      if (value === undefined) return this;
       if (options?.numericApproximation) {
         if (hold === 'never' || hold === 'evaluate' || hold === 'N')
           return this._testedRead(
-            def.value,
-            this._dereference(def.value, { numericApproximation: true }),
-            () => this._dereference(def.value)
+            value,
+            this._dereferenceMemoized(value, { numericApproximation: true }),
+            () => this._dereferenceMemoized(value)
           );
       } else if (hold === 'never' || hold === 'evaluate')
         return this._testedRead(
-          def.value,
-          this._dereference(def.value, options)
+          value,
+          this._dereferenceMemoized(value, options)
         );
     } else {
       if (
@@ -3358,9 +3369,16 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // list of 29 symbolic elements, took about 40 ms at each read after an
     // assignment to any other symbol. The walks below are of the same order
     // as one evaluation of the elements.
+    // A list of other data (`_isValueData()`: it holds booleans, records or
+    // tagged values) is not remembered either when it is its own value on
+    // this route: the walks below visited every element at each read of a
+    // list that a loop appends to (CE-3494). On a numeric route, such a
+    // list that holds an exact number is remembered: its approximation
+    // evaluates each record.
     if (
       (value.operator === 'List' || value.operator === 'Tuple') &&
-      value._isLiteralData()
+      (value._isLiteralData() ||
+        value._isValueData(route === 0 ? undefined : NUMERIC_APPROXIMATION))
     )
       return compute();
     const ce = this.engine;
@@ -3433,7 +3451,13 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // (`dictionaryValues`), so that a value that holds a dictionary is
     // remembered: a variable that holds a record is read at each use of one
     // of its fields, and each read evaluated the record again.
-    const deps = snapshotMemoDeps(value, { dictionaryValues: true });
+    // A lazy collection is remembered also when its function destructures a
+    // tuple or has a `match`: the elements are kept by the instance that
+    // this evaluation gives, and a new instance computes them again.
+    const deps = snapshotMemoDeps(value, {
+      dictionaryValues: true,
+      rawStatements: value.isLazyCollection,
+    });
     if (deps === undefined) {
       if (CACHE_STATS) recordCache('storedValue', 'declineStore');
       return result;

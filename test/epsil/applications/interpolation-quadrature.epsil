@@ -92,7 +92,7 @@ function newtonEval(xs: list, coeffs: list, t) {
 let rx = -2..2
 let ry = 1 / (1 + rx^2)
 check("lagrange at 1/2", lagrange(rx, ry, 1 / 2), 137 / 160)
-// workaround (CE-3122): expand(f(…)) does not evaluate the call f(…); bind it first
+// workaround (CE-3600): expand(lagrange(rx, ry, x)) leaves the call as written, because the body of lagrange is a block; bind it first
 let rungePoly = lagrange(rx, ry, x)
 check("lagrange polynomial", expand(rungePoly), x^4 / 10 - 3x^2 / 5 + 1)
 
@@ -287,7 +287,6 @@ check(
 )
 // Monotone data gives a monotone interpolant: no overshoot on a fine grid.
 let fine = [hermite(px, py, pd, t) for t in Range(0, 5, 1 / 10)]
-// workaround (CE-3132): `fine[2..-1]` lexes `..-` as one symbol, and `2 .. -1` is an empty range
 check(
   "pchip monotone",
   count([fine[k + 1] - fine[k] < 0 for k in 1..length(fine) - 1], b => b),
@@ -331,8 +330,7 @@ let chebErr = max(
   )
 )
 let equi = N(Range(-1, 1, 1 / 8))
-// workaround (CE-3190): without listFrom the weights are recomputed at every use (8 s instead of 0.5 s)
-let equiWeights = listFrom(generalWeights(equi))
+let equiWeights = generalWeights(equi)
 let equiErr = max(
   abs(
     [barycentric(equi, runge(equi), equiWeights, t) for t in grid] - runge(grid)
@@ -355,8 +353,7 @@ horner(cs: list, t) = reduce(reverse(cs), (acc, c) => acc * t + c, 0)
 /// Coefficients c0..cd minimizing Σ (y - p(x))², by the normal equations
 /// (VᵀV) c = Vᵀy on exact data.
 function polyfit(xs: list, ys: list, degree: integer) -> list {
-  // workaround (CE-3146): t^j is NaN at t = 0, j = 0 (0^0), so the column of ones is explicit
-  let V = [[1, ...[t^j for j in 1..degree]] for t in xs]
+  let V = [[t^j for j in 0..degree] for t in xs]
   let Vt = transpose(V)
   linearSolve(matrixMultiply(Vt, V), matrixMultiply(Vt, ys))
 }
@@ -374,8 +371,7 @@ checkNear(
 )
 // The residual is orthogonal to every column of V.
 let fitCoeffs = polyfit(lx, ly, 2)
-// workaround (CE-3122): polynomial(c, x) does not read the variable c and stays unevaluated
-let fittedNested = horner(fitCoeffs, x)
+let fittedNested = polynomial(reverse(fitCoeffs), x)
 check("fitted polynomial", expand(fittedNested), x^2 / 4 + 9x / 140 + 17 / 14)
 let residual = ly - horner(fitCoeffs, lx)
 check(
@@ -571,17 +567,15 @@ checkNear(
 /// Double-exponential quadrature on [0, 1]. The terms are built exactly and
 /// approximated once at the requested number of digits. The node is written
 /// 1/(1 + e^(-2u)), not (1 + tanh u)/2, which loses every digit near 0.
-// workaround: arithmetic on N(x, 40) values falls back to 21 digits, so the
-// sum is approximated as a whole
 function tanhSinh(f, h, K: integer, digits: integer) {
   let terms = [
     do {
       let u = pi / 2 * sinh(k * h)
-      h * pi / 4 * cosh(k * h) / cosh(u)^2 * f(1 / (1 + exp(-2 * u)))
+      N(h * pi / 4 * cosh(k * h) / cosh(u)^2 * f(1 / (1 + exp(-2 * u))), digits)
     }
     for k in -K..K
   ]
-  N(sum(terms), digits)
+  sum(terms)
 }
 
 // ∫₀¹ ln(x)/(1+x) dx = -π²/12 (sympy, mpmath.quad at 40 digits:
@@ -688,9 +682,7 @@ function pade(c: list, m: integer, n: integer) {
   let coef = j => c[j + 1] if j >= 0 else 0
   let A = [[coef(m + k - j) for j in 1..n] for k in 1..n]
   let rhs = [-coef(m + k) for k in 1..n]
-  // workaround (CE-3080): linearSolve has the static type `value`, which a spread refuses
-  let solution: list = linearSolve(A, rhs)
-  let q = [1, ...solution]
+  let q = [1, ...linearSolve(A, rhs)]
   let p = [sum([q[j + 1] * coef(k - j) for j in 0..min(k, n)]) for k in 0..m]
   (p, q)
 }
@@ -722,7 +714,7 @@ check("pade log1p", (pl, ql), ([0, 1, 1 / 2], [1, 1, 1 / 6]))
 // The series of P - Q·ln(1+x) starts at x⁵.
 let padeProduct = asPolynomial(pl) - asPolynomial(ql) * asPolynomial(logTaylor)
 let padeResidual = coefficientList(expand(padeProduct), x)
-check("pade order", take(reverse(padeResidual), 5), [0, 0, 0, 0, 0])
+check("pade order", padeResidual[..-5 by -1], [0, 0, 0, 0, 0])
 
 "{passed} passed, {length(failures)} failed"
 // ➔ "66 passed, 0 failed"

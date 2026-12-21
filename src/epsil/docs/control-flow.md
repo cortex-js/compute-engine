@@ -50,6 +50,21 @@ half(5)   // Error(ErrorCode("incompatible-type", "integer", "rational<2.5..2.5>
 A returned value whose type could still be the return type passes the
 check: with `function h(n) -> integer { n / 2 }`, `h(x)` gives `1/2 * x`.
 
+When compiling to JavaScript, a function can pass a list of named
+tuples or records to a parameter such as `edges: list<Edge>`. The compiler
+must be able to trace the elements to the same `Edge` declaration.
+It can do this for a list built inside the program, including a
+comprehension. A list supplied by the host with only that annotation
+still declines. A parameter declared simply `list` can also receive
+integer pairs and preserve their integer components when unpacked.
+
+A local helper, `let f = x => …` or a `function f(x) { … }` inside a
+function, can read the names around it and can be passed to another function.
+Compiled code declines a helper that calls itself or assigns a name around it.
+In `let ecdf = (s, t) => count(s, v => v <= t) / length(s)`, each
+invocation of the predicate binds its own `v` and reads the current
+helper argument `t`.
+
 ### Default values {#default-values}
 
 A parameter can have a **default value**, written `= value` after its name
@@ -119,18 +134,40 @@ canonicalize `["Declare", "W", {"value": 5, "constant": "True"}]` without
 evaluating it: `(k = W) => k` is then accepted as a constant default, and a
 call of it reads the variable `W`. The parameters with a
 default come after the parameters without one. A function with a rest parameter (`...xs`) has no defaults.
+A [constructor function](/epsil/types/#constructor-functions) has no
+defaults either: `function tb(n: string, k: integer = 1)` after
+`type tb = record{n: string, k: integer}` is an error. Write a second
+function that calls the constructor, or pass the argument.
+
+The type of a `const` default must fit the parameter type. When the value of
+the `const` is a computed value, its type is known only when the `const`
+statement runs. The check of the program before the run then accepts the
+default, and the function statement checks its type when it runs: with
+`type tf = tuple<num: list<number>, den: list<number>>` and
+`const unity = tf([1], [1])`, `function g(h: tf = unity) { h.den }` gives
+`g()` = `[1]`, and `function g(h: string = unity) { h }` is an error when it
+runs.
 
 A default fills an argument that the call leaves out, and nothing else: an
 argument that the call supplies is passed to the body as it is, also when it
 is `missing` or `NaN`. Write `f(x ?? 2)` to replace an absent argument.
 
+`missing` and `nothing` are not default values. For a parameter that a call
+can leave out, write a constant that the body can test: with
+`f(n: integer, start: list = []) = [n] if start == [] else start`, `f(2)` is
+`[2]` and `f(2, [5])` is `[5]`. When the constant is also a useful argument,
+define a second function without the parameter.
+
 Any other default is the diagnostic `default-value-invalid`, and so is a
 default that names a parameter of the same list (`(x, k = x) => …`), a
 default that is `Nothing`, and a default on a function with a rest
 parameter. A symbol default that is not constant is the static error
-`expected-a-literal-default`, reported when the function is defined. A default is not supported yet in a function with several
-clauses (a [literal parameter](#multiple-clauses-literal-parameters) makes
-one), on a [`bind` parameter](#bound-variable-parameters-bind), or in a
+`expected-a-literal-default`, reported when the function is defined, and so is
+such a default in the function type of a `let`
+(`let g: (x: number, k: number = n) -> number = …`). A default is not
+supported yet in a function with several clauses (a
+[literal parameter](#multiple-clauses-literal-parameters) makes one), on a
+[`bind` parameter](#bound-variable-parameters-bind), or in a
 [protocol](/epsil/protocols/) requirement.
 
 ### Which form to use
@@ -398,8 +435,9 @@ g()   // ➔ 4
   and the body would get the name of the variable. Such a call is the error
   `held-argument-reads-caller-local`, also when the body does not read the
   parameter. Evaluate the expression into a local first, as `g` does below,
-  or give the variable as an argument of the hold function. A variable in the
-  operand of `Hold` is not this error.
+  or give the variable as an argument of the hold function. Written names inside `Hold` and `isSame` stay literal. An
+  active escape such as `Hold(evaluate(p))` can read a caller parameter
+  when the held argument is used.
 
 ```epsil
 hold id(e) = e
@@ -700,6 +738,85 @@ if x > 0 { 1 } else if x < 0 { 2 } else { 3 }
 
 A `{ }` block's value is its last expression — the same block semantics
 as a multi-statement program (see [Blocks](#blocks) below).
+
+### A condition that is neither true nor false {#undecided-condition}
+
+A condition can be neither `true` nor `false`: a comparison with a name that
+has no value (`m > 0` with `m` free), or a comparison that is not defined
+(`(1, 1) < (2, 1)`). An `if` whose value is discarded needs a decision.
+So does a branch that would transfer control with `break` or `continue`.
+An undecided condition then gives an `incompatible-type` error at the
+condition, as the condition of a [`while`](#loops) does. Neither branch runs.
+
+The same rule applies **even when you use the value** if a branch has
+a known impure effect. Examples include printing, drawing a random number,
+calling a function that changes an enclosing variable, and assigning to a
+variable declared outside the branch. That includes a parameter or local
+of the enclosing function. Once the condition is decided, the selected
+branch can do all of these things.
+
+<!-- epsil-test: expect-diagnostics -->
+```epsil
+let n = 0
+if m > 0 { n = 1 } else { n = 2 }
+n
+// ➔ 0, and the error incompatible-type at `m > 0`:
+//   incompatible type: boolean at `0 < m`
+```
+
+In an `else if` chain the error names the condition that is undecided, and
+an `if` without `else` gives the error too. An error in a function body ends
+the call, and the error is the value of the call. The `if` that ends the body
+of a loop is a statement when it changes a variable of the function:
+
+<!-- epsil-test: expect-diagnostics -->
+```epsil
+function total(xs, m) {
+  let s = 0
+  for x in xs { if x > m { s = s + x } }
+  s
+}
+let t = total([1, 2, 3], q)
+t
+// ➔ the error incompatible-type, when the call runs:
+//   incompatible type: boolean at `q < x`
+```
+
+With `total([1, 2, 3], 1)` the value is `5`. The same holds for a function
+that counts the checks it makes:
+
+<!-- epsil-test: expect-diagnostics -->
+```epsil
+let passed = 0
+let failed = 0
+function check(actual, expected) scope {
+  if actual == expected { passed = passed + 1 } else { failed = failed + 1 }
+}
+check(m, 2)
+[passed, failed]
+// ➔ [0, 0], and the error incompatible-type when the call runs:
+//   incompatible type: boolean at `m == 2`
+```
+
+A pure conditional used as a **value** can stay symbolic in an initializer,
+an operand, an argument or a function result. A branch can declare and
+update its own temporaries. For example, `if t > 0 { let k = a; k = k + 1; k } else { 0 }`
+can wait for `t`. Moving `let k = a` outside the branch makes the assignment
+an effect on the enclosing scope.
+
+To delay a computation with effects, put it in a function and call the
+function once the condition has a value. To keep a symbolic result, keep
+the branches pure.
+
+```epsil-live
+function size(x) { if x > 0 { "big" } else { "small" } }
+size(m)
+// ➔ If(0 < m, {"big"}, {"small"})
+```
+
+The [conditional expression](#the-conditional-expression-a-if-c-else-b)
+`a if c else b` is always a value. To run a branch only when a condition is
+known to be `true`, write `isTrue(c)`: it is `false` when `c` is undecided.
 
 ### The conditional expression `a if c else b`
 
@@ -1015,10 +1132,18 @@ structural meaning; membership applies at the top level of a case pattern (or
 of an or-alternative). A `Range` whose bounds are not literals is likewise
 still an ordinary structural pattern.
 
-Because a run of operator characters lexes as one token, a **negative upper
-bound needs a space**: write `0 .. -1`, not `0..-1` (the same maximal-munch
-rule that makes `3! ^ 2` require its space). The formatter always spaces `..`
-in pattern position for this reason.
+A negative upper bound may touch the `..`: `-5..-1` is `-5 .. -1`, because a
+run of operator characters that is an infix operator followed by a prefix `-`
+reads as these two tokens (see [the whitespace
+rule](/epsil/operators/#the-whitespace-rule)). The formatter writes `-5 .. -1`.
+
+```epsil-live
+match -3 {
+  -5..-1 => "negative"
+  _ => "other"
+}
+// ➔ "negative"
+```
 
 ### Guards
 
@@ -1066,6 +1191,14 @@ match p {
   {x: px, y: py} => px + py
 }
 ```
+
+When compiling to JavaScript, you can match two constructors together.
+For example, with `type slot = vacant | full(value: integer)`, a match
+on `(a, b)` can handle `(vacant(), _)` and `(_, vacant())` first. The
+remaining case `(full(u), full(v))` binds both values. If the first case
+has a guard, it may fail even when `a` is vacant. Supply a fallback for
+that possibility. Named tuples can also be unpacked in pairs by writing
+their constructors in the pattern.
 
 `...rest` (or bare `...`) captures the remaining elements of a list pattern;
 at most one rest is allowed per pattern — a second one is a
@@ -1122,6 +1255,42 @@ match z {
   a + b if a > 0 => a
   _ => 0
 }
+```
+
+A chain of `+`, `*`, `and` or `or` is one pattern with one operand for each
+term, because the subject is one sum, product or connective: `a + b + c`
+matches a sum of three terms, and `a + b` does not match it. To match a sum
+with any number of terms, bind the other terms with `...`:
+
+```epsil
+match x + y + z {
+  a + b => [a, b]
+  a + b + c => [a, b, c]
+  _ => []
+}
+// ➔ [x, y, z]
+```
+
+```epsil
+match x + y + z {
+  a + ...rest => rest
+}
+// ➔ y + z
+```
+
+A difference is a sum with subtracted terms, so `a - b` matches `x - y`, and a
+chain such as `a + b - c` is one pattern with three terms. A subtracted term
+matches only a term with a minus sign or a negative coefficient: `a - b` does
+not match `x + y`. The engine writes `x - (y - 1) / z` and `x + (1 - y) / z` in
+the same way, so `a - b` matches both, with `(y - 1) / z` for `b`.
+
+```epsil
+match x + y - 2 * z {
+  a - b => [a, b]
+  a + b - c => [a, b, c]
+  _ => []
+}
+// ➔ [x, y, 2z]
 ```
 
 A call pattern names its operator as an expression does: a library spelling
@@ -1301,7 +1470,8 @@ Two differences are worth remembering when the subject may be symbolic.
 `match` is **structural**: a symbolic `x` is not `0`, even though it might turn
 out to be zero, so it takes the wildcard case. And `match` is **total**: it
 always selects a case (or returns a `match-no-case` error), where an `if` on an
-undecidable condition can stay inert. When you want the semantic question —
+undecidable condition can stay symbolic when used as a pure value ([see above](#undecided-condition)). When you
+want the semantic question —
 "is this actually zero?" — use `if`.
 
 ## Loops
@@ -1422,6 +1592,21 @@ parallel for k in 1..6 { L[k % 3 + 1] += k }
 L
 // ➔ [9, 5, 7]
 ```
+
+Contributions to the same element from different passes add up.
+Here each middle position receives one contribution from each of two passes.
+
+```epsil-live
+let xs = [0, 0, 0, 0]
+parallel for i in 1..3 { xs[[i, i + 1]] += [1, 1] }
+xs
+// ➔ [1, 2, 2, 1]
+```
+
+Use positions, spans or masks for `+=` and `-=`. Each update must name
+distinct destinations and supply a scalar or a matching shape. A predicate
+or set would read the accumulator to decide which elements to change,
+so the checker reports `parallel-accumulator-read`.
 
 To make the result the same for any order of the passes, the body follows
 these rules. `epsil check` reports each one with its own code:
@@ -1573,6 +1758,9 @@ See the
 
 ## Pipelines
 
+See [Pipelines](/epsil/pipelines/) for a tour of function stages, bracket
+selectors and symbolic replacement rules.
+
 `x |> f` gives the value `x` to the function `f`: `2 |> sqrt` is `sqrt(2)`.
 For a single call that is a wash — `sqrt(2)` says it better than
 `2 |> sqrt`. What the pipe buys you is **reading order** once several
@@ -1651,6 +1839,17 @@ The implicit argument only fills a hole. A call that is already complete is
 never rewritten: `xs |> f(y)` applies the *value* of `f(y)` to `xs`, exactly
 as if the pipe were not there.
 
+The variable of `solve`, `D`, `factor`, `series` and the polynomial functions
+can be left out, so `solve(x)` is already complete: it solves the expression
+`x`. Write the `_` to pipe an expression into one of these functions with a
+variable. Without it, `epsil check` warns
+([`pipe-into-variable`](/epsil/errors/#pipe-into-variable)).
+
+```epsil
+(x^2 == 4 |> solve(_, x), x^3 |> D(_, x))
+// ➔ ([2, -2], 3x^2)
+```
+
 A stage that is a **function** of one element of the piped list is applied to
 each element, so the pipeline above can shed its `map` entirely —
 `[1, 2, 3] |> n => n^2` and `[1, 2, 3] |> _^2` also produce `[1, 4, 9]` — and
@@ -1673,10 +1872,15 @@ sequence of stages. `sqrt(1 + x^2)` is how the formula is written on paper;
 `1 + x^2 |> Sqrt` is the same value spelled worse. One or two calls rarely
 benefit either way — `mean(xs)` needs no pipe.
 
-Prefer named intermediates when a value is **used twice**, deserves a name that
-explains what it is, or is worth inspecting while you develop. A pipeline is a
-straight line: it cannot fork, so the moment a result feeds two places, give it
-a `let`.
+When several functions need the same input, put them together in a
+tuple or name their results in a dictionary. With `xs = [-2, 3, 1]`,
+`xs[_ > 0] |> (min, mean, max)` gives `(1, 2, 3)`. Each function receives
+the whole list of positive numbers. Compiled JavaScript can compute
+all three results in one pass. For named results,
+`xs |> {count: length, total: sum}` gives `{count: 3, total: 2}`.
+
+Use `let` when the intermediate value deserves a name, when you need it
+in a later statement, or when you want to inspect it while you develop.
 
 ### Precedence
 
@@ -1808,9 +2012,9 @@ call form (`Break()`, `Continue()`), like the loop they belong to.
 
 ## `return`
 
-`return` is **not implemented**: Epsil's expression-oriented style (an `if` is
-a value, a block's value is its last expression) doesn't need an explicit
-`return` yet. It is listed among the words the language reserves the right to
-claim later, but nothing claims it today — so `return` is an ordinary
-identifier and carries no control-flow meaning at all, rather than producing a
-diagnostic. Prefer not to use it as a name.
+Epsil has no `return`: an `if` is a value, and a function gives the value of
+its last expression. `return x` is the diagnostic
+[`other-language-syntax`](/epsil/errors/#other-language-syntax). When the
+`return` ends the body of a function, the fixit removes it. An early `return`
+in a nested block has no local rewrite: restructure with `if … else`, whose
+branches are values.

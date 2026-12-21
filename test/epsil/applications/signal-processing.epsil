@@ -375,19 +375,15 @@ function stepSection(s: biquad, d: delays, v) {
 /// scipy.signal.sosfilt: each sample flows through every section in turn.
 function sosfilt(sections: list, x: list) -> list {
   let state = [delays(s1: 0, s2: 0) for _ in sections]
-  // workaround: a comprehension with effects stays lazy and runs again at
-  // each read of its result, so the samples are collected in a loop (CE-3190)
-  let out = []
-  for u in x {
-    out = [
-      ...out,
-      reduce(
-        1..length(sections),
-        (v, k) => stepSection(sections[k], state[k], v),
-        u,
-      ),
-    ]
-  }
+  // The assignment computes the samples once, in order
+  let out = [
+    reduce(
+      1..length(sections),
+      (v, k) => stepSection(sections[k], state[k], v),
+      u,
+    )
+    for u in x
+  ]
   out
 }
 
@@ -467,8 +463,7 @@ check("spectrogram peaks", map(f => argMax(f) - 1, spec), [
 // ---------------------------------------------------------------------------
 
 /// Full autocorrelation, lags -(n-1)..(n-1), as numpy.correlate(x, x, 'full').
-// workaround: listFrom, a lazy reverse(conjugate(x)) argument is 5x slower to index
-acorrFull(x: list) = convolve(x, listFrom(reverse(conjugate(x))))
+acorrFull(x: list) = convolve(x, reverse(conjugate(x)))
 
 /// Autocorrelation at lags 0..n-1 by the Wiener–Khinchin theorem: the
 /// inverse transform of the power spectrum, zero-padded against wrap-around.
@@ -510,7 +505,7 @@ let voiced = [
 ]
 let pitch = detectPitch(voiced, fs, 100 Hz, 1000 Hz)
 check("pitch", pitch, 400 Hz)
-check("pitch in kHz", unitConvert(pitch, "kHz"), 0.4 kHz)
+check("pitch in kHz", pitch |> kHz, 0.4 kHz)
 
 // ---------------------------------------------------------------------------
 // 11. FFT resampling (scipy.signal.resample)
@@ -605,7 +600,7 @@ check("d4 shift orthogonal", simplify(d4[1] * d4[3] + d4[2] * d4[4]), 0)
 // periodic wrap-around (the last coefficient sees the jump from n back to 1).
 let ramp = [N(k) for k in 1..16]
 let (ra, rd) = dwtStep(ramp, N(d4))
-checkNear("d4 kills a ramp", max(abs(rd[1..7])), 0, 1e-12)
+checkNear("d4 kills a ramp", max(abs(rd[..7])), 0, 1e-12)
 check("d4 wrap detail is not zero", abs(rd[8]) > 1, true)
 // Perfect reconstruction of a random-looking signal.
 let wsig = [N(sin(1.3 * k) + 0.2 * k) for k in 1..16]

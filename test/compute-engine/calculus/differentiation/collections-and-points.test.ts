@@ -1,14 +1,14 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
-describe("Named points", () => {
+describe('Named points', () => {
   /**
    * The derivative of a symbol that holds a point is the zero point, not the
    * scalar `0`, because `Add` of a point and a number is a type error. With
    * `p := (1, 2)`, the derivative of a coordinate of a sum, a product or a
-   * call that holds `p` gives the same value as with the literal point
+   * call that reads `Evaluate(p)` gives the same value as with the literal point
    * `(1, 2)` in its place.
    *
-   * The zero is built from the value of the symbol when it is known (an
+   * The zero is built from the value when explicitly requested (an
    * absent element stays absent), otherwise from its type. A symbol whose
    * type cannot hold a point (a number, a list of numbers) keeps the scalar
    * `0`. The product rule leaves out the zero term of a constant point.
@@ -21,7 +21,6 @@ describe("Named points", () => {
    * offsets a curve along its normal with `d/du S(u).y`, and pieces of the
    * curve add the named points `p_1` and `p_2`.
    */
-
 
   const ce = new ComputeEngine();
   ce.declare('p', {
@@ -59,21 +58,21 @@ describe("Named points", () => {
     });
 
     test('a coordinate of a named point times a function', () => {
-      expect(d(['D', ['PointY', ['Multiply', u2, 'p']], 'u'])).toEqual(
-        d(['Multiply', 4, 'u'])
-      );
+      expect(
+        d(['D', ['PointY', ['Multiply', u2, ['Evaluate', 'p']]], 'u'])
+      ).toEqual(d(['Multiply', 4, 'u']));
     });
 
     test('a coordinate of a call with a named point as an argument', () => {
-      expect(d(['D', ['PointY', ['g', 'u', 'p']], 'u'])).toEqual(
+      expect(d(['D', ['PointY', ['g', 'u', ['Evaluate', 'p']]], 'u'])).toEqual(
         d(['Multiply', 4, 'u'])
       );
     });
 
     test('a coordinate of a named list of points times a function', () => {
-      expect(d(['D', ['PointY', ['Multiply', u2, 'S']], 'u'])).toEqual(
-        d(['List', ['Multiply', 4, 'u'], ['Multiply', 8, 'u']])
-      );
+      expect(
+        d(['D', ['PointY', ['Multiply', u2, ['Evaluate', 'S']]], 'u'])
+      ).toEqual(d(['List', ['Multiply', 4, 'u'], ['Multiply', 8, 'u']]));
     });
 
     test('a point bound by a Block, as a Desmos `with` binding', () => {
@@ -81,7 +80,7 @@ describe("Named points", () => {
         d([
           'Block',
           ['Declare', 'w', "'unknown'", ['Tuple', 1, 2]],
-          ['D', ['PointY', ['Multiply', u2, 'w']], 'u'],
+          ['D', ['PointY', ['Multiply', u2, ['Evaluate', 'w']]], 'u'],
         ])
       ).toEqual(d(['Multiply', 4, 'u']));
     });
@@ -105,7 +104,7 @@ describe("Named points", () => {
     });
 
     test('an absent element of a named list stays absent', () => {
-      expect(d(['D', ['Multiply', u2, 'M'], 'u'])).toEqual(
+      expect(d(['D', ['Multiply', u2, ['Evaluate', 'M']], 'u'])).toEqual(
         d([
           'List',
           ['Tuple', ['Multiply', 2, 'u'], ['Multiply', 4, 'u']],
@@ -116,7 +115,13 @@ describe("Named points", () => {
 
     test('a named list of numbers keeps the scalar zero', () => {
       expect(d(['D', 'V', 'u'])).toEqual(0);
-      expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toEqual(['List', 1, 2, 3]);
+      expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toBe('V');
+      expect(d(['D', ['Multiply', 'u', ['Evaluate', 'V']], 'u'])).toEqual([
+        'List',
+        1,
+        2,
+        3,
+      ]);
       // A declared length over the size limit of a differentiation: no zero
       // list is built.
       const engine = new ComputeEngine();
@@ -129,7 +134,11 @@ describe("Named points", () => {
         d(['Multiply', 2, 'u', 'q'])
       );
       // Every factor is constant: the result is the zero point.
-      expect(d(['D', ['Multiply', 2, 'p'], 'u'])).toEqual(['Tuple', 0, 0]);
+      expect(d(['D', ['Multiply', 2, ['Evaluate', 'p']], 'u'])).toEqual([
+        'Tuple',
+        0,
+        0,
+      ]);
     });
 
     test('a function of a point argument declines', () => {
@@ -174,7 +183,7 @@ describe("Named points", () => {
   });
 });
 
-describe("Joined lists", () => {
+describe('Joined lists', () => {
   /**
    * The derivative of a `ListJoin` (the canonical form of a list literal with
    * a spread, and the form of a Desmos `join`) is the `ListJoin` of the
@@ -192,7 +201,6 @@ describe("Joined lists", () => {
    * is `join(piece_1, …, piece_25)`, offset along its normal with
    * `d/du S(u).y`.
    */
-
 
   const ce = new ComputeEngine();
 
@@ -225,12 +233,7 @@ describe("Joined lists", () => {
 
     test('a coordinate of a join with a Block whose value is a list', () => {
       expect(d(['D', ['PointY', ['ListJoin', ['List', a], W]], 'u'])).toEqual(
-        d([
-          'List',
-          ['Multiply', 2, 'u'],
-          2,
-          ['Multiply', 3, ['Power', 'u', 2]],
-        ])
+        d(['List', ['Multiply', 2, 'u'], 2, ['Multiply', 3, ['Power', 'u', 2]]])
       );
     });
 
@@ -288,7 +291,7 @@ describe("Joined lists", () => {
   });
 });
 
-describe("Per-element differentiation budgets", () => {
+describe('Per-element differentiation budgets', () => {
   /**
    * The size limit of the differentiator (`MAX_DERIVATIVE_NODES`,
    * symbolic/derivative.ts) applies to each element of a list. The derivative
@@ -303,7 +306,6 @@ describe("Per-element differentiation budgets", () => {
    * Corpus: the "Sorry" text of the Desmos document `art/2ki2hjsouf` (Tycho)
    * is a list of 29 such pieces, offset along its normal.
    */
-
 
   /** A literal list of 31 points, different for each `seed`. */
   function points(seed: number): unknown {
@@ -424,7 +426,9 @@ describe("Per-element differentiation budgets", () => {
         [list, nestedQuotient(6)],
         [nestedQuotient(6), list],
       ]) {
-        const result = ce.box(['D', ['Tuple', ...ops], 'x'] as never).evaluate();
+        const result = ce
+          .box(['D', ['Tuple', ...ops], 'x'] as never)
+          .evaluate();
         expect(result.operator).toBe('D');
       }
     });
@@ -450,5 +454,356 @@ describe("Per-element differentiation budgets", () => {
         ['List', 1, ['Multiply', 3, ['Power', 'x', 2]]],
       ]);
     });
+  });
+});
+
+describe('A variable passed to a broadcastable parameter (CE-3526)', () => {
+  /**
+   * The variable that `D` binds takes its type from its uses: passed to a
+   * function with a `broadcastable<number>` parameter, it is
+   * `broadcastable<number>`, so a call that reads it could be a call on a
+   * list. A derivative is taken with respect to a number, so it has the
+   * value that it has when the parameter is `real`.
+   *
+   * Corpus: the "Sorry" text of the Desmos document `art/2ki2hjsouf`
+   * (Tycho). Its rows are `R_3((S(u).x + … d/du S(u).y, …)[r], …) + T`, a
+   * list of 29 points. When Tycho states `broadcastable<number>` for the
+   * parameter of `S`, each derivative stayed `D(…)`, the `R_3` call stayed a
+   * `PointList` and the row stayed a sum of two terms.
+   */
+
+  const ce = new ComputeEngine();
+  ce.declare('u', 'real');
+  ce.declare('v', 'real');
+  const define = (name: string, signature: string, body: unknown) => {
+    ce.declare(name, signature);
+    ce.assign(name, ce.box(['Function', body, 't'] as never));
+  };
+  ce.declare('P', {
+    type: 'list<tuple<real, real>>',
+    value: ce.box([
+      'List',
+      ['Tuple', 0, 1],
+      ['Tuple', 2, 3],
+      ['Tuple', 4, 1],
+      ['Tuple', 6, 0],
+    ]),
+  });
+  define('b', '(t: broadcastable<real>) -> tuple<real, real>', [
+    'Tuple',
+    't',
+    ['Square', 't'],
+  ]);
+  // A curve that joins pieces, as the "Sorry" text does: a piece reads the
+  // list `P` at an index that depends on `t`.
+  const curve = [
+    'ListJoin',
+    [
+      'Add',
+      [
+        'Multiply',
+        ['Subtract', 1, ['Mod', 't', 1]],
+        ['At', 'P', ['Ceil', 't']],
+      ],
+      ['Multiply', ['Mod', 't', 1], ['At', 'P', ['Add', ['Ceil', 't'], 1]]],
+    ],
+    ['List', ['Tuple', ['Multiply', 2, 't'], 1]],
+    ['b', 't'],
+  ];
+  define(
+    'S',
+    '(t: broadcastable<number>) -> list<tuple<number, number>>',
+    curve
+  );
+  define('S_r', '(t: real) -> list<tuple<number, number>>', curve);
+  ce.declare('R', {
+    type: '(p: broadcastable<tuple<real, real, real>>, a: broadcastable<number>) -> tuple<number, number, number>',
+  });
+  ce.assign(
+    'R',
+    ce.box([
+      'Function',
+      [
+        'PointList',
+        [
+          'Subtract',
+          ['Multiply', ['PointX', 'p'], ['Cos', 'a']],
+          ['Multiply', ['PointY', 'p'], ['Sin', 'a']],
+        ],
+        [
+          'Add',
+          ['Multiply', ['PointX', 'p'], ['Sin', 'a']],
+          ['Multiply', ['PointY', 'p'], ['Cos', 'a']],
+        ],
+        ['PointZ', 'p'],
+      ],
+      'p',
+      'a',
+    ] as never)
+  );
+  /** The row of the corpus, with the curve `s`. */
+  const row = (s: string) => [
+    'Add',
+    [
+      'R',
+      [
+        'At',
+        [
+          'PointList',
+          [
+            'Add',
+            ['PointX', [s, 'u']],
+            ['Multiply', 'v', ['D', ['PointY', [s, 'u']], 'u']],
+          ],
+          ['PointY', [s, 'u']],
+          0.4,
+        ],
+        ['Range', 1, 3],
+      ],
+      0.5,
+    ],
+    ['Tuple', 5, 6, 4],
+  ];
+  const at = (json: unknown, u: number, v = 0.5) =>
+    ce
+      .box(json as never)
+      .evaluate()
+      .subs({ u: ce.number(u), v: ce.number(v) })
+      .N().json;
+
+  test('the row of the corpus is a list of points', () => {
+    const value = ce.box(row('S') as never).evaluate();
+    expect(value.operator).toBe('List');
+    expect(value.nops).toBe(3);
+    expect(value.type.toString()).toBe('list<tuple<real, real, real>^3>');
+    // The same value as with a parameter of type `real`.
+    for (const u of [0.3, 2.7])
+      expect(at(row('S'), u)).toEqual(at(row('S_r'), u));
+  });
+
+  test('the derivative of a coordinate of the curve', () => {
+    const json = ['D', ['PointY', ['S', 'u']], 'u'];
+    expect(ce.box(json as never).evaluate().operator).toBe('List');
+    // At u = 0.3 the first piece goes from (0, 1) to (2, 3).
+    expect(at(json, 0.3)).toEqual(['List', 2, 0, 0.6]);
+  });
+
+  test('a function of a point', () => {
+    define('f', '(t: broadcastable<real>) -> any', [
+      'Tuple',
+      ['Square', 't'],
+      ['Multiply', 2, 't'],
+    ]);
+    define('g', '(t: broadcastable<real>) -> any', [
+      'List',
+      ['Tuple', ['Square', 't'], ['Multiply', 2, 't']],
+      ['Tuple', ['Multiply', 3, 't'], 1],
+    ]);
+    const d = (json: unknown) => ce.box(json as never).evaluate().json;
+    expect(d(['D', ['PointY', ['f', 'u']], 'u'])).toEqual(2);
+    expect(d(['D', ['PointY', ['g', 'u']], 'u'])).toEqual(['List', 2, 0]);
+  });
+
+  test('a variable declared broadcastable is written back', () => {
+    ce.declare('w', 'broadcastable<real>');
+    expect(
+      ce.box(['D', ['Power', 'w', 3], 'w'] as never).evaluate().json
+    ).toEqual(['Multiply', 3, ['Power', 'w', 2]]);
+    // The stand-in of `w` does not take the name of another variable.
+    ce.declare('w_1', 'real');
+    expect(
+      ce.box(['D', ['Power', 'w', 3], 'w', 'w_1'] as never).evaluate().json
+    ).toEqual(0);
+  });
+
+  test('the stand-in does not take the name of a global of a called body', () => {
+    ce.declare('u_1', 'real');
+    ce.declare('u_scalar', 'real');
+    define('k', '(t: broadcastable<real>) -> real', [
+      'Add',
+      't',
+      'u_1',
+      'u_scalar',
+    ]);
+    expect(ce.box(['D', ['k', 'u'], 'u'] as never).evaluate().json).toEqual(1);
+  });
+
+  test('CE-3683: a free u in a called body is the variable of D', () => {
+    define('product', '(t: broadcastable<real>) -> real', [
+      'Multiply',
+      't',
+      'u',
+    ]);
+    expect(at(['D', ['product', 'u'], 'u'], 3)).toBe(6);
+  });
+
+  test('CE-3683: a parameter named u still allows a scalar argument', () => {
+    ce.declare('curve', '(u: broadcastable<real>) -> any');
+    ce.assign(
+      'curve',
+      ce.box(['Function', ['Tuple', 'u', ['Square', 'u']], 'u'])
+    );
+    expect(at(['D', ['PointY', ['curve', 'u']], 'u'], 3)).toBe(6);
+  });
+
+  test('a derivative left unevaluated keeps the variable', () => {
+    define('h', '(t: broadcastable<real>) -> real', ['Square', 't']);
+    // `D(Mod(u, 2, 1), u)` stays unevaluated, with respect to `u`: a
+    // derivative with respect to the stand-in of `u` would be `0`.
+    expect(
+      ce
+        .box(['D', ['Add', ['h', 'u'], ['Mod', 'u', 2, 1]], 'u'] as never)
+        .evaluate().json
+    ).toEqual(['Add', ['Multiply', 2, 'u'], ['D', ['Mod', 'u', 2, 1], 'u']]);
+  });
+});
+
+describe('The derivative of a point-typed symbol (CE-3848)', () => {
+  /**
+   * The canonical form makes a symbol body a function literal
+   * (`D(q, u)` is `D(Function(Block(q), u), u)`), and the type of the
+   * derivative is the result type of that literal: a point for a point. The
+   * type was `number`, so a function `p ↦ D(p, u)` with a point parameter
+   * had the result type `number`, which contradicted its value.
+   *
+   * A symbol declared `broadcastable<tuple<…>>` is a point or an array of
+   * points, and a formula does not read its value: the scalar `0` is a zero
+   * for neither, so the derivative stays unevaluated.
+   *
+   * Corpus: `b_umpLayer` of the Desmos document `art/ks9ty4ijnv` (Tycho)
+   * passes `\frac{d}{du}p` for a parameter `p` stated
+   * `broadcastable<tuple<number, number, number>>`.
+   */
+  const point = 'tuple<number, number, number>';
+  const broadcastPoint = `broadcastable<${point}>`;
+
+  test('a point symbol: the type and the value are a point', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declare('q', point);
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe(point);
+    expect(d.evaluate().toString()).toBe('(0, 0, 0)');
+  });
+
+  test('a function of a point parameter has a point result', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    for (const decl of [point, broadcastPoint]) {
+      const f = ce.box([
+        'Function',
+        ['D', 'p', 'u'],
+        ['Typed', 'p', `'${decl}'`],
+      ] as never);
+      expect(f.type.toString()).toBe(`(p: ${decl}) -> ${point}`);
+      expect(
+        ce
+          .box(['Apply', f, ['Tuple', 1, 2, 3]])
+          .evaluate()
+          .toString()
+      ).toBe('(0, 0, 0)');
+    }
+    const g = ce.box([
+      'Function',
+      ['D', 'p', 'u'],
+      ['Typed', 'p', `'${broadcastPoint}'`],
+    ] as never);
+    expect(
+      ce
+        .box(['Apply', g, ['List', ['Tuple', 1, 2, 3], ['Tuple', 4, 5, 6]]])
+        .evaluate()
+        .toString()
+    ).toBe('[(0, 0, 0),(0, 0, 0)]');
+  });
+
+  test('a point alias: the type has no range, and keeps a name without one', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declareType('P', 'tuple<real<1..>, real<1..>>', { alias: true });
+    ce.declareType('V', 'tuple<real, real>', { alias: true });
+    ce.declare('q', 'P');
+    ce.declare('w', 'V');
+    const dq = ce.box(['D', 'q', 'u']);
+    expect(dq.type.toString()).toBe('tuple<real, real>');
+    expect(dq.evaluate().toString()).toBe('(0, 0)');
+    expect(ce.box(['D', 'w', 'u']).type.toString()).toBe('V');
+  });
+
+  test('an excluded value through an alias is removed from the type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declareType('Scalar', 'real', { alias: true });
+    ce.declare('q', 'tuple<Scalar & !0, Scalar & !0>');
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe('tuple<real, real>');
+    expect(d.evaluate().toString()).toBe('(0, 0)');
+  });
+
+  test('a broadcastable point symbol: the derivative declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declare('q', broadcastPoint);
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe(broadcastPoint);
+    expect(d.evaluate().operator).toBe('D');
+  });
+
+  test('a function literal with an unknown result keeps the type number', () => {
+    // `\dot{x}` is `D((t) ↦ x, t)` with an undeclared `x`.
+    const ce = new ComputeEngine();
+    expect(ce.box(['D', 'x', 't']).type.toString()).toBe('number');
+  });
+});
+
+describe('The derivative of a symbol of numbers (CE-3848)', () => {
+  /**
+   * The derivative of a symbol whose type cannot hold a point is the scalar
+   * `0`, also for a list or a matrix of numbers, so its type is `number`.
+   * A symbol that can be a number or a point has no zero of one shape, and
+   * its derivative stays unevaluated.
+   */
+  test.each(['list<real>', 'vector<real^3>', 'matrix<real^(2x2)>'])(
+    '%s: the type and the value are a number',
+    (decl) => {
+      const ce = new ComputeEngine();
+      ce.declare('u', 'real');
+      ce.declare('q', decl);
+      const d = ce.box(['D', 'q', 'u']);
+      expect(d.type.toString()).toBe('number');
+      expect(d.evaluate().toString()).toBe('0');
+    }
+  );
+
+  test.each(['list', 'list<any>'])(
+    '%s: the type admits the scalar 0 that the derivative gives',
+    (decl) => {
+      const ce = new ComputeEngine();
+      ce.declare('u', 'real');
+      ce.declare('q', decl);
+      const d = ce.box(['D', 'q', 'u']);
+      expect(d.type.toString()).toBe(`${decl} | number`);
+      expect(d.evaluate().toString()).toBe('0');
+    }
+  );
+
+  test('a function literal of another variable has the shape of its body', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    const d = ce.box([
+      'D',
+      ['Function', ['List', 't', ['Square', 't']], 't'],
+      'u',
+    ]);
+    expect(d.type.toString()).toBe('vector<2>');
+    expect(d.evaluate().toString()).toBe('[0,0]');
+  });
+
+  test('a number or a point: the derivative declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declare('q', 'real | tuple<real, real>');
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe('real | tuple<real, real>');
+    expect(d.evaluate().operator).toBe('D');
   });
 });

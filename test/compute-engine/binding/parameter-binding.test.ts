@@ -2091,11 +2091,14 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
         'If',
         ['Less', 0, 't'],
       ]);
-      // The name of an operator definition (`m`) holds its call unevaluated
-      // under the restriction (`liftWholeRestrictions`).
+      // The name of an operator definition (`m`) and an application of the
+      // literal (`Apply`, also the canonical form of the literal applied
+      // directly) hold their call unevaluated under the restriction
+      // (`liftWholeRestrictions`).
+      const head = calls[i][0];
       expect([calls[i], errorCode(r.op2) ?? r.op2.operator]).toEqual([
         calls[i],
-        calls[i][0] === 'm' ? 'm' : 'incompatible-dimensions',
+        head === 'h' ? 'incompatible-dimensions' : head === 'm' ? 'm' : 'Apply',
       ]);
       const a = await ce.box(calls[i] as never).evaluateAsync();
       expect([calls[i], a.operator, errorCode(a.op2)]).toEqual([
@@ -2107,11 +2110,13 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
     ce.assign('t', -1);
     for (const [i, r] of held.entries())
       expect([calls[i], r.evaluate().json]).toEqual([calls[i], 'Missing']);
-    for (const json of [
-      ['m', L, M],
-      ['h', L, M],
-    ])
+    // CE-3045: `Apply` and the literal applied directly lift the restriction
+    // written as their argument before it is evaluated to `Missing`.
+    for (const json of calls) {
       expect([json, value(ce, json).json]).toEqual([json, 'Missing']);
+      const a = await ce.box(json as never).evaluateAsync();
+      expect([json, a.json]).toEqual([json, 'Missing']);
+    }
     ce = setup();
     ce.assign('t', 1);
     for (const json of calls)
@@ -2119,6 +2124,60 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
         json,
         'incompatible-dimensions',
       ]);
+  });
+  test('CE-3045: Apply evaluates the condition once, before the other arguments', async () => {
+    // As for the call of a name: when the condition is false, the call is
+    // `Missing` and the other argument is not evaluated.
+    const m = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'broadcastable<real>')
+    );
+    for (const sync of [true, false]) {
+      const ce = engine();
+      let draws = 0;
+      let ticks = 0;
+      ce.declare('Draw', {
+        signature: '() -> boolean',
+        pure: false,
+        evaluate: () => (++draws, ce.False),
+      } as never);
+      ce.declare('Tick', {
+        signature: '() -> real',
+        pure: false,
+        evaluate: () => ce.number(++ticks),
+      } as never);
+      const L = ['If', ['Draw'], ['List', 1, 2, 3]];
+      const M = ['List', ['Tick'], 20, 30];
+      for (const json of [
+        ['Apply', m, L, M],
+        [m, L, M],
+      ]) {
+        const x = ce.box(json as never);
+        const r = sync ? x.evaluate() : await x.evaluateAsync();
+        expect([json, sync, r.json]).toEqual([json, sync, 'Missing']);
+      }
+      expect([sync, draws, ticks]).toEqual([sync, 2, 0]);
+    }
+  });
+  test('CE-3045: a host definition of Apply receives the arguments', () => {
+    // Only the library `Apply` lifts the restriction before its arguments
+    // are evaluated: a host replacement can discharge an absent argument.
+    const ce = engine();
+    ce.declare('Apply', {
+      signature: '(any, any*) -> any',
+      evaluate: () => ce.string('host'),
+    } as never);
+    ce.assign('t', -1);
+    const m = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'broadcastable<real>')
+    );
+    const L = ['If', ['Less', 0, 't'], ['List', 1, 2, 3]];
+    expect(value(ce, ['Apply', m, L, ['List', 10, 20, 30]]).json).toBe(
+      "'host'"
+    );
   });
   test('a generic signature is not lifted over the call', () => {
     // The bound of a type parameter can admit `Missing`, which the body
@@ -2179,20 +2238,17 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
   // `L := If(0 < t, [1, 2, 3])`: an operator that maps over `L` lifts the
   // restriction, as over the restriction written in place, so the result
   // is `Missing` when `0 < t` is false, not a list of NaN.
+  const literal = fn(
+    ['Add', 'x', 'y'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'broadcastable<real>')
+  );
   const setup = (): ComputeEngine => {
     const ce = engine();
     ce.declare('t', 'real');
     ce.assign('L', ce.box(['If', ['Less', 0, 't'], ['List', 1, 2, 3]]));
     ce.assign('M', ce.box(['List', 10, 20, 30]));
-    define(
-      ce,
-      'g',
-      fn(
-        ['Add', 'x', 'y'],
-        typed('x', 'broadcastable<real>'),
-        typed('y', 'broadcastable<real>')
-      )
-    );
+    define(ce, 'g', literal);
     return ce;
   };
   const held = (v: Json): Json => ['If', ['Less', 0, 't'], v];
@@ -2211,6 +2267,15 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     ],
     [
       ['g', 'L', 'M'],
+      ['List', 11, 22, 33],
+    ],
+    // CE-3045: the literal applied directly, and by `Apply`.
+    [
+      [literal, 'L', 'M'],
+      ['List', 11, 22, 33],
+    ],
+    [
+      ['Apply', literal, 'L', 'M'],
       ['List', 11, 22, 33],
     ],
   ];
@@ -2265,7 +2330,7 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     expect(value(ce, ['Multiply', 2, 'K']).toString()).toBe('[2,NaN,6]');
   });
   test('a name held until N is read as its evaluation reads it', () => {
-    // `evaluate()` keeps the name `H`.
+    // `evaluate()` keeps the name `H` at a position that is not lifted.
     const ce = engine();
     ce.declare('t', 'real');
     ce.declare('H', {
@@ -2275,6 +2340,98 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     define(ce, 'u', fn('x', 'x'));
     ce.assign('t', -1);
     expect(value(ce, ['u', 'H']).json).toBe('H');
+  });
+  test('a name held until N is lifted through its stored restriction', async () => {
+    // The broadcast maps over the cells of the held name `H`, so the lift
+    // reads its stored restriction: `2H` is `Missing`, as
+    // `2 If(0 < t, [1, 2, 3])` is, and not `[NaN, NaN, NaN]`.
+    const ce = engine();
+    ce.declare('t', 'real');
+    ce.declare('H', {
+      value: ce.box(['If', ['Less', 0, 't'], ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    define(ce, 'u', fn('x', 'x'));
+    const twice: Json = ['Multiply', 2, 'H'];
+    ce.assign('t', -1);
+    expect(value(ce, twice).json).toBe('Missing');
+    expect(ce.box(twice as never).N().json).toBe('Missing');
+    expect((await ce.box(twice as never).evaluateAsync()).json).toBe('Missing');
+    expect(value(ce, ['Add', 'H', ['u', 'H']]).json).toBe('Missing');
+    ce.assign('t', 1);
+    expect(value(ce, twice).json).toEqual(['List', 2, 4, 6]);
+    expect((await ce.box(twice as never).evaluateAsync()).json).toEqual([
+      'List',
+      2,
+      4,
+      6,
+    ]);
+  });
+  test('one boxed held name at two positions is read at each position', () => {
+    // `ce.function` keeps the one object `h` at both positions: the lifted
+    // position reads the stored restriction, the other keeps the name, as
+    // when each operand is boxed on its own.
+    const ce = engine();
+    ce.declare('c', 'boolean');
+    ce.declare('H', {
+      value: ce.box(['If', 'c', ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    define(
+      ce,
+      'w',
+      fn(['Pair', 'x', 'y'], typed('y', 'broadcastable<real>'), 'x')
+    );
+    const h = ce.box('H');
+    for (const c of [false, true]) {
+      ce.assign('c', c);
+      const shared = ce.function('w', [h, h]).evaluate().json;
+      expect([c, shared]).toEqual([c, value(ce, ['w', 'H', 'H']).json]);
+      if (!c) expect(shared).toBe('Missing');
+    }
+  });
+  test('a held name at a broadcastable parameter of a function literal is read through its stored restriction', async () => {
+    // `w` is declared a `function` before its value: a value definition
+    // holds the literal, and its call evaluates the operands first.
+    const ce = engine();
+    ce.declare('c', 'boolean');
+    ce.declare('H', {
+      value: ce.box(['If', 'c', ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    ce.declare('w', 'function');
+    define(ce, 'w', fn('y', typed('y', 'broadcastable<real>')));
+    ce.assign('c', false);
+    expect(value(ce, ['w', 'H']).json).toBe('Missing');
+    expect((await ce.box(['w', 'H']).evaluateAsync()).json).toBe('Missing');
+    expect(value(ce, ['w', ['If', 'c', ['List', 1, 2, 3]]]).json).toBe(
+      'Missing'
+    );
+    ce.assign('c', true);
+    expect(value(ce, ['w', 'H']).json).toEqual(['List', 1, 2, 3]);
+    expect((await ce.box(['w', 'H']).evaluateAsync()).json).toEqual([
+      'List',
+      1,
+      2,
+      3,
+    ]);
+  });
+  test('the stored restriction of a held name is read once', () => {
+    const ce = engine();
+    let n = 0;
+    ce.declare('Tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => ce.number(++n),
+    } as never);
+    ce.declare('c', 'boolean');
+    ce.declare('H', {
+      value: ce.box(['If', 'c', ['List', ['Tick']]]),
+      holdUntil: 'N',
+    } as never);
+    ce.assign('c', true);
+    expect(value(ce, ['Add', 'H', 'H']).json).toEqual(['List', 2]);
+    expect(n).toBe(1);
   });
   test('the value of the name is read once', () => {
     const ce = engine();

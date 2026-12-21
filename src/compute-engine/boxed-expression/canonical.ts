@@ -1,5 +1,6 @@
 import type {
   Expression,
+  FunctionInterface,
   CanonicalForm,
   CanonicalOptions,
   Scope,
@@ -21,6 +22,12 @@ import { asBigint } from './numerics.js';
 import { evidenceAdmissionOf } from './value-membership.js';
 import { isOperatorDef, isImaginaryUnit } from './utils.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { quotationOperator } from './operand-evaluation.js';
+
+/** A partial form, like full canonicalization, stops at a quotation. */
+function canDescend(expr: Expression): expr is Expression & FunctionInterface {
+  return isFunction(expr) && quotationOperator(expr) !== 'Hold';
+}
 
 export function canonicalForm(
   expr: Expression,
@@ -141,7 +148,7 @@ function applyForms(
 function flattenForm(expr: Expression): Expression {
   if (!expr.operator) return expr;
 
-  if (!isFunction(expr) || expr.nops === 0) return expr;
+  if (!canDescend(expr) || expr.nops === 0) return expr;
 
   if (expr.operator === 'Delimiter') return flattenForm(expr.op1);
 
@@ -181,7 +188,7 @@ function invisibleOperatorForm(
   expr: Expression,
   shadowed?: ReadonlySet<string>
 ): Expression {
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
 
   const binders = declaredBinders(expr);
 
@@ -256,7 +263,7 @@ function numberForm(
     return expr.engine.I;
 
   // Only deal with function expressions henceforth
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
 
   const { engine: ce } = expr;
 
@@ -352,7 +359,7 @@ function numberForm(
  */
 function multiplyForm(expr: Expression): Expression {
   // Recursively visit all sub-expressions
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
   const ops = expr.ops.map(multiplyForm);
 
   // If this is a multiply, canonicalize it
@@ -366,7 +373,7 @@ function multiplyForm(expr: Expression): Expression {
 
 function addForm(expr: Expression): Expression {
   // Recursively visit all sub-expressions
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
   const ops = expr.ops.map(addForm);
 
   // If this is an addition or subtraction, canonicalize it
@@ -387,7 +394,7 @@ function addForm(expr: Expression): Expression {
  * from normalized power expressions.
  */
 function powerForm(expr: Expression): Expression {
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
 
   const ops = expr.ops.map((expr) => powerForm(expr));
 
@@ -418,7 +425,7 @@ function symbolForm(
   // shadows only where it is actually in scope (`declaredBinders` /
   // `binderShadowAt`, `binding-sites.ts`).
   if (isSymbol(expr)) return shadowed?.has(expr.symbol) ? expr : expr.canonical;
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
 
   const binders = declaredBinders(expr);
 
@@ -447,7 +454,7 @@ function divideForm(expr: Expression): Expression {
     return canonicalDivide(powerForm(expr.op1), powerForm(expr.op2));
 
   // Recursively visit all sub-expressions
-  if (!isFunction(expr)) return expr;
+  if (!canDescend(expr)) return expr;
 
   return expr.engine._fn(expr.operator, expr.ops.map(divideForm));
 }

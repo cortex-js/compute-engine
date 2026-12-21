@@ -32,6 +32,21 @@ describe('bigintSqrt', () => {
     expect(r * r <= n && (r + 1n) * (r + 1n) > n).toBe(true);
   });
 
+  test.each([1, 47, 48, 49, 95, 96, 97, 513, 3322, 16610])(
+    'corrects square and midpoint neighbors near 2^%i',
+    (bits) => {
+      for (const q of [(1n << BigInt(bits)) - 1n, 1n << BigInt(bits)]) {
+        const square = q * q;
+        expect(bigintSqrt(square - 1n)).toBe(q - 1n);
+        expect(bigintSqrt(square)).toBe(q);
+        expect(bigintSqrt(square, 'ceiling')).toBe(q);
+        expect(bigintSqrt(square + 1n, 'ceiling')).toBe(q + 1n);
+        expect(bigintSqrt(square + q, 'nearest')).toBe(q);
+        expect(bigintSqrt(square + q + 1n, 'nearest')).toBe(q + 1n);
+      }
+    }
+  );
+
   test('throws on negative', () => {
     expect(() => bigintSqrt(-1n)).toThrow('negative');
   });

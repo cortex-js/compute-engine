@@ -624,6 +624,27 @@ unless `string` is made `Summable` too. The conformance is recursive for
 free — `list<list<integer>>` conforms because `list<integer>` does, as the
 second call shows.
 
+A type you declare with type parameters conforms for every argument when
+the conformance names the type without a `where` clause, in the declaration
+(`type Bag<inout T> = … is Sized`) or after it (`type Bag is Sized` or
+`type Bag<T> is Sized`, with the names of the declared parameters):
+
+```epsil-live
+protocol Sized { function size(self: Self) -> integer }
+
+type Bag<inout T> = object{items: list<T>} is Sized {
+  function size(self: Self) -> integer { length(self.items) }
+}
+
+(size(Bag(items: [1, 2])), size(Bag(items: ["a"])))
+// ➔ (2, 1)
+```
+
+This is a conditional conformance whose clause has no requirement: each
+parameter keeps the bound of the declaration. A built-in type such as
+`list<T>` has no declared parameters, so its conformance names its variables
+in a `where` clause (`type list<T> is Sized where T`).
+
 In the body of a member, the type of a local or of a type test (`x is T`)
 can name a clause variable or `Self`. Each call reads them at its receiver: for a `list<list<integer>>`,
 `T` is `list<integer>` and `Self` is `list<list<integer>>`.
@@ -705,8 +726,32 @@ smallest("pear", "fig")
 
 Multiple protocols are an *and*, joined with `&`:
 `where T is Comparable & Hashable`. A call whose solved type does not
-conform is rejected — `smallest(True, False)` above reports
-`protocol-constraint-unsatisfied`, naming the protocol and the type.
+conform, and has no subtype that conforms, is rejected —
+`smallest(True, False)` above reports `protocol-constraint-unsatisfied`,
+naming the protocol and the type.
+
+A type that does not conform but has a subtype that does is accepted, and the
+values decide when the call runs. The type of a `let` variable is
+[widened](/epsil/declarations/), so `x` below is a `number`, and only
+`integer` conforms:
+
+```epsil-live
+protocol Ordered { function compare(self: Self, other: Self) -> integer }
+type integer is Ordered {
+  function compare(self, other: integer) -> integer { self - other }
+}
+function smaller(a: T, b: T) -> T where T is Ordered {
+  a if compare(a, b) < 0 else b
+}
+
+let x = 7
+smaller(x, 3)
+// ➔ 3
+```
+
+With `let x = 7.5`, the call `compare(a, b)` in the body finds no
+implementation and reports `protocol-implementation-missing`. A function that
+calls no member of the protocol does not report such a value.
 
 A protocol name is **not a type**: `function sort(xs: list<Comparable>)`
 is `protocol-in-type-position`, and the diagnostic shows the constrained

@@ -150,8 +150,12 @@ describe('merged: one loop, the interpreter’s value', () => {
   test('two reductions share a filter without building the filtered list', () => {
     const r = check(['Add', ['Sum', POSITIVE], ['Max', POSITIVE]]);
     expect(r.code).not.toContain('.push(');
-    expect(count(r.code, /0 < _\.P\[/g)).toBe(1);
-    expect(count(r.code, /\bif \(\w+\[\w+\]\)/g)).toBe(1);
+    expect(r.code).not.toContain('new Array(');
+    expect(count(r.code, /_\.P\[/g)).toBe(1);
+    expect(count(r.code, /0 < /g)).toBe(1);
+    expect(r.code).toMatch(
+      /const (v\d+) = _\.P\[\w+\];[\s\S]*if \(\(0 < \1\)\)/
+    );
   });
 
   test('a build with a loop in its body, written twice', () => {
@@ -226,7 +230,17 @@ describe('more merges and their limits', () => {
       fn(['Exp', ['Negate', ['Multiply', 't', 't', 'y', 'y']]], 't'),
       ['Limits', 't', 0, 'x'],
     ];
-    const r = check(['Add', integral, ['Cos', integral]]);
+    // Numerical quadrature can return a Measurement. The compiled scalar
+    // is its central estimate, which the interpreter exposes through re.
+    const expr = box(['Add', integral, ['Cos', integral]]);
+    const r = compile(expr, IR);
+    for (const p of POINTS) {
+      const expected = ce.withValues(
+        { x: ce.number(p.x as number), y: ce.number(p.y as number) },
+        () => expr.evaluate().N().re
+      );
+      expect(agrees(r.run(p), expected)).toBe(true);
+    }
     expect(count(r.code, /_SYS\.irIntegrate\(/g)).toBe(1);
   });
 });

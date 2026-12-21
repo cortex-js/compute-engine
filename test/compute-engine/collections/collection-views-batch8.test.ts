@@ -292,10 +292,12 @@ describe('4. a typed comparator must accept every element', () => {
 
   test('a source with a symbol that has no value is not refused', () => {
     // `x` can hold an integer, so the comparator can accept every element.
+    // Its result for `x` (`3 - x`) has no sign until `x` has a value, so the
+    // sort stays unevaluated (CE-3084).
     expect(
       ce.box(['Sort', ['List', 3, 'x', 2], integerComparator]).evaluate()
         .operator
-    ).toBe('List');
+    ).toBe('Sort');
   });
 
   test('parse route', () => {

@@ -131,6 +131,7 @@ export type CompileExpressionOptions<T extends string = string> = {
   varsObjectRefs?: Set<MathJsonSymbol>;
   cse?: boolean;
   constantFold?: boolean;
+  frameInputs?: readonly string[];
   storage?: Readonly<Record<MathJsonSymbol, StorageHint>>;
   /** Accepted for the hosts that set it: every compilation uses the
    *  profile `ir`. */

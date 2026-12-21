@@ -1,3 +1,4 @@
+import { activeQuotationOperands } from './quotation-operands.js';
 import type { Expression, EvaluateOptions } from '../global-types.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
@@ -31,7 +32,8 @@ import { isOperatorDef, isValueDef } from './definition-guards.js';
  * which owns the evaluation of its body, where a bound index may still be
  * free; and an operator that QUOTES its operand, which holds it as data. An
  * asynchronous-only application under either stays for that operator to
- * handle. One exception: a `ReleaseHold` whose operand is a `Hold` evaluates
+ * handle. A quotation is awaited whole when an active escape needs an
+ * asynchronous-only application. A `ReleaseHold` of a `Hold` evaluates
  * the held expression, so when that expression holds an asynchronous-only
  * application, the `ReleaseHold` is awaited whole.
  */
@@ -63,6 +65,14 @@ async function awaitAsyncOnlyIn(
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
   if (!isFunction(x)) return x;
+  const reads = activeQuotationOperands(x);
+  if (reads !== undefined) {
+    if (reads.unknownRules) return x.evaluateAsync(options);
+    for (const arg of reads)
+      if (containsAsyncOnly(arg, true, reads.predicates?.includes(arg)))
+        return x.evaluateAsync(options);
+    return x;
+  }
   const def = x.operatorDefinition;
   if (def !== undefined) {
     if (def.evaluateAsync !== undefined && def.evaluate === undefined)
@@ -71,15 +81,6 @@ async function awaitAsyncOnlyIn(
       return def.evaluateAsync !== undefined ? x.evaluateAsync(options) : x;
     if (def.scoped || def.holdClass === 'quote') return x;
   }
-  // `ReleaseHold(Hold(y))` evaluates `y`, which the walk does not enter
-  // (`Hold` quotes it). When `y` holds an asynchronous-only application,
-  // the `ReleaseHold` is awaited whole through its asynchronous handler.
-  if (
-    x.operator === 'ReleaseHold' &&
-    isFunction(x.op1, 'Hold') &&
-    containsAsyncOnly(x.op1.op1, true)
-  )
-    return x.evaluateAsync(options);
   const ops = await awaitAsyncOnlyInEach(x.ops, options);
   if (ops === undefined) return x;
   // A value-safe rebuild: the values stand where the applications stood, as
@@ -92,9 +93,9 @@ async function awaitAsyncOnlyIn(
 /**
  * Whether `x` contains an application of an ASYNCHRONOUS-ONLY operator (one
  * with an `evaluateAsync` handler and no `evaluate` handler), at any depth
- * except under an operator that QUOTES its operand, which holds it as data.
- * One quoted operand is looked into: the operand of a `Hold` that is the
- * operand of a `ReleaseHold`, because the `ReleaseHold` evaluates it.
+ * except in quoted syntax. Construction requests are active, and releasing
+ * or replacing code can execute it. A computed rule can supply an
+ * asynchronous replacement, so the caller takes its asynchronous route.
  * An engine that has never declared such an operator answers `false` at
  * once. The scoped operators that own the evaluation of their body (`Sum`,
  * `Product`, `Block`) ask this before taking their asynchronous per-term
@@ -315,6 +316,20 @@ function containsAsyncOnly(
     if (isDictionary(e))
       return e.values.some((v) => visit(v, inHeld, dataPositions && data));
     if (!isFunction(e) && !isSymbol(e)) return false;
+    const reads = activeQuotationOperands(e);
+    if (reads !== undefined) {
+      if (reads.unknownRules) return true;
+      for (const arg of reads) if (visit(arg, true)) return true;
+      for (const predicate of reads.predicates ?? []) {
+        if (!isSymbol(predicate)) continue;
+        const binding = predicate.engine.lookupDefinition(predicate.symbol);
+        const def =
+          predicate.operatorDefinition ??
+          (isOperatorDef(binding) ? binding.operator : undefined);
+        if (def?.evaluateAsync && !def.evaluate) return true;
+      }
+      return false;
+    }
     const name = isSymbol(e) ? e.symbol : e.operator;
     const symbolCounts =
       isSymbol(e) && (dataPositions ? !data : includeSymbolCallbacks);
@@ -382,8 +397,6 @@ function containsAsyncOnly(
     )
       return true;
     if (!isFunction(e) || e._numericStore !== undefined) return false;
-    if (e.operator === 'ReleaseHold' && isFunction(e.op1, 'Hold'))
-      return visit(e.op1.op1, true);
     if (dataPositions) {
       // See `emptinessAppliesAsyncOnlyOperator()`: the callback of a `Map`
       // at a data position does not change the count of the `Map`.

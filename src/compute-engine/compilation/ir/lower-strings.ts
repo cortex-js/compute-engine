@@ -27,13 +27,17 @@ import type { OperatorRow } from './operators.js';
  *  Each reads the list as its first operand and conditions each element
  *  that it reads: `StringJoin`, an element from 0 in range (`text.elem`,
  *  the reads of `Map`, `Filter`, `Count`, …) and `At` (`text.at`, from 1,
- *  `undefined` out of range, read only by a discharge or as the result;
- *  CE-1556), and the order of `Sort` (`text.ordering`, CE-1574). */
+ *  `undefined` out of range, read by a discharge or as the result, and
+ *  also by equality or inequality for a character read from `text.chars`),
+ *  the first match of `IndexOf`, and the order of `Sort`
+ *  (`text.ordering`, CE-1574). */
 export const TEXT_LIST_READS: readonly string[] = Object.freeze([
   'text.joinl',
   'text.joinl.sep',
+  'text.joinl.at',
   'text.elem',
   'text.at',
+  'text.indexOf',
   'text.ordering',
   'text.ordering.cp',
 ]);
@@ -69,7 +73,8 @@ const TEXT_TYPE: Type = { kind: 'union', types: ['character', 'string'] };
 
 /** A static type of text: a string, a character, or either (a block local
  *  that first holds a character is typed `character | string`). */
-const isText = (x: Expression): boolean => isSubtype(x.type.type, TEXT_TYPE);
+export const isText = (x: Expression): boolean =>
+  isSubtype(x.type.type, TEXT_TYPE);
 
 /** A row of a string result, or of a string operand when an operand of
  *  `e` is text (`Equal` of two numbers is not text). A node of one is never
@@ -124,12 +129,99 @@ export function checkTextDomains(e: Fn): void {
   }
 }
 
+/** The bit in `String(Floor(m / 2^k) % 2)` (toBits). The quotient's
+ *  type admits infinity, so the remainder has type real | nan. Read the
+ *  actual operations and reuse both integer operands. A right shift keeps
+ *  the sign bit even where 2^k would overflow. For k < 0 the quotient is
+ *  an even integer, so shifting left once suffices. */
+function binaryDigit(
+  x: Expression,
+  v: V,
+  { b, apply }: { b: Lowering['b']; apply: (op: string, args: V[]) => V }
+): V | undefined {
+  const mod = b.defs.get(v);
+  if (mod?.op !== 'mod.int' || b.constants.get(mod.args[1]) !== 2) return;
+  const floor = b.defs.get(mod.args[0]);
+  if (floor?.op !== 'floor') return;
+  const div = b.defs.get(floor.args[0]);
+  if (div?.op !== 'div') return;
+  const pow = b.defs.get(div.args[1]);
+  if (pow?.op !== 'pow' || b.constants.get(pow.args[0]) !== 2) return;
+
+  if (!isFunction(x, 'Mod') || x.nops !== 2 || !isFunction(x.op1, 'Floor'))
+    return;
+  const q = x.op1.op1;
+  if (
+    !isFunction(q, 'Divide') ||
+    !isFunction(q.op2, 'Power') ||
+    !isNumber(q.op2.op1) ||
+    !q.op2.op1.isSame(2) ||
+    !isSubtype(q.op1.type.type, 'integer') ||
+    !isSubtype(q.op2.op2.type.type, 'integer')
+  )
+    return;
+  const shift = apply('max', [pow.args[1], b.constant(-1, 'integer')]);
+  const n = apply('rbitshiftright', [div.args[0], shift]);
+  return apply('mod', [n, mod.args[1]]);
+}
+
+/** A literal amount whose scaled value is already an integer on
+ *  both sides. In particular, 1.005 * 100 is not such a product.
+ *  Below 2^52 the error in division by k is less than 1/k, the
+ *  minimum gap between a nonintegral quotient and the next integer. */
+export function exactScale(x: Expression, k: number): boolean {
+  if (!isNumber(x) || x.im !== 0) return false;
+  const scaled = Math.abs(x.re) * k;
+  return (
+    Number.isInteger(scaled) &&
+    scaled < 2 ** 52 &&
+    x.abs().mul(k).isSame(scaled)
+  );
+}
+
+/** The integer and fractional parts of a scaled amount. Follow the IR
+ *  through local bindings without evaluating any operand again. */
+function scaledPart(
+  v: V,
+  b: Lowering['b'],
+  frames: Lowering['frames']
+): boolean {
+  const op = b.defs.get(v);
+  const part = op?.op === 'floor' ? b.defs.get(op.args[0]) : op;
+  if (!part || part.op !== (op?.op === 'floor' ? 'div.q' : 'mod.int'))
+    return false;
+  const k = b.constants.get(part.args[1]);
+  if (typeof k !== 'number' || !Number.isSafeInteger(k) || k <= 0) return false;
+  const round = b.defs.get(part.args[0]);
+  if (round?.op !== 'round') return false;
+  const mul = b.defs.get(round.args[0]);
+  if (
+    (mul?.op !== 'mul' && mul?.op !== 'mul.int') ||
+    mul.args.length !== 2 ||
+    mul.args[0] !== part.args[1]
+  )
+    return false;
+  const abs = b.defs.get(mul.args[1]);
+  if (abs?.op !== 'abs' && abs?.op !== 'abs.int') return false;
+  for (const frame of frames)
+    for (const { numericLiteral: proof } of frame.names.values()) {
+      if (!proof || proof.parameter !== abs.args[0]) continue;
+      // A search may already have accepted other literal arguments
+      // through a back edge without checking their scaled values.
+      if (proof.search || !proof.argument || !exactScale(proof.argument, k))
+        return false;
+      (proof.scales ??= new Set()).add(k);
+      return true;
+    }
+  return false;
+}
+
 /** `String(a, b, …)` (CE-2080): the texts of its operands, joined by the
  *  rows of `String`. A text operand is its text. A number literal is the
  *  interpreter's text of it, a constant (`toString()`: `"1/3"`). An
- *  operand of a static type of integer, and an input that the host gives
- *  as a number (`isInput`, a parameter of the entry), is the text of its
- *  double (`text.num`), which is the interpreter's text of the integer or
+ *  integer (by static type, `scaledPart` or `binaryDigit`) or an input that the
+ *  host gives as a number (`isInput`, a parameter of the entry) is the text
+ *  of its double (`text.num`), the interpreter's text of the integer or
  *  of the machine number that the host gives. Another number declines: the
  *  interpreter keeps an exact value that is not an integer, and writes it
  *  as a fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
@@ -137,19 +229,30 @@ export function checkTextDomains(e: Fn): void {
 export function stringOf(
   e: Fn,
   cx: {
+    b: Lowering['b'];
+    frames: Lowering['frames'];
     numbers: boolean;
+    /** The bigint mode: a value of the integer lane is an exact integer. */
+    bigint: boolean;
     value: (x: Expression) => V;
     /** The lane of `v`, `undefined` for a list. */
     lane: (v: V) => string | undefined;
     /** `v` is an input that the host gives: a parameter of the entry
      *  that does not hold the value of a variable of the engine. */
     isInput: (v: V) => boolean;
+    integerField: (v: V) => boolean;
     text: (s: string) => V;
     apply: (op: string, args: V[]) => V;
   }
 ): V[] {
   return e.ops.map((x) => {
-    if (isText(x)) return cx.value(x);
+    if (isText(x)) {
+      const v = cx.value(x);
+      // String(Missing) spells “missing”, including in interpolation.
+      return cx.b.defs.get(v)?.op === 'text.at'
+        ? cx.apply('text.render', [v])
+        : v;
+    }
     const refuse = () =>
       decline(
         e,
@@ -159,11 +262,28 @@ export function stringOf(
     if (isNumber(x)) return cx.text(x.toString());
     const v = cx.value(x);
     const lane = cx.lane(v);
+    // A call can prove a scalar string for an unannotated parameter.
+    if (lane === 'string') return v;
     if (
       (lane === 'integer' || lane === 'real') &&
-      (isSubtype(x.type.type, 'integer') || cx.isInput(v))
+      (isSubtype(x.type.type, 'integer') ||
+        cx.isInput(v) ||
+        cx.bigint ||
+        cx.integerField(v))
     )
       return cx.apply('text.num', [v]);
+    if (lane === 'integer') {
+      // Map reads one element at a time from a declared integer list.
+      const op = cx.b.defs.get(v);
+      if (op?.op === 'elem') {
+        const source = cx.b.defs.get(op.args[0]);
+        if (source?.op === 'variant.field' || source?.op === 'variant.value')
+          return cx.apply('text.num', [v]);
+      }
+      if (scaledPart(v, cx.b, cx.frames)) return cx.apply('text.num', [v]);
+      const bit = binaryDigit(x, v, cx);
+      if (bit !== undefined) return cx.apply('text.num', [bit]);
+    }
     return refuse();
   });
 }
@@ -196,13 +316,18 @@ export function patternReplace(
   );
 }
 
-/** `Characters(s)` and `GraphemeClusters(s)` of a string `s`: the region
+/** `Characters(s)`, `GraphemeClusters(s)` and the source of `At(s, i)`: the region
  *  `text.chars`, whose list result has the count of the clusters as its
  *  length. */
 export function characters(e: Fn, cx: Lowering): V {
-  if (e.nops !== 1 || !isText(e.ops[0]))
+  if (e.operator !== 'At' && (e.nops !== 1 || !isText(e.ops[0])))
     decline(e, `\`${e.operator}\` of an operand that is not a string`);
-  const s = cx.scalar(e.ops[0]);
+  return textClusters(e, e.ops[0], cx);
+}
+
+/** Membership also reads a string as a collection of grapheme clusters. */
+export function textClusters(e: Fn, source: Expression, cx: Lowering): V {
+  const s = cx.scalar(source);
   if (cx.type(s).lane !== 'string')
     decline(e, `\`${e.operator}\` of an operand that is not a string`);
   return cx.region('text.chars', [s], [], () => [], e)[1];

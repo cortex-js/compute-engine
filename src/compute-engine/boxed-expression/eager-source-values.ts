@@ -13,6 +13,7 @@ import { topLevelEvaluationEpoch } from './evaluation-epoch.js';
 import { staticViewDiverges } from '../static-typing-view.js';
 import { hiddenValuesKey } from './hidden-values.js';
 import { isTransitivelyPure } from './transitive-purity.js';
+import { opensScope } from './opens-scope.js';
 
 /**
  * The values of eager sources that a finiteness read of a lazy collection
@@ -156,8 +157,18 @@ export function readSharingEagerSourceValues<T>(
  * finiteness read that shares its values is in progress. The value of a pure
  * source is also kept for the evaluations in progress
  * (`keptEagerSourceValue()`). The field reads of the evaluation are recorded
- * with the value; they are also reported to the collectors that are open. */
+ * with the value; they are also reported to the collectors that are open.
+ *
+ * Inside a type computation, a source whose evaluation can open a scope (a
+ * call of a user function, `Sum`, a function literal, the name of a user
+ * function that a library operator applies, `Sort(xs, cmp)`) is returned
+ * unevaluated, and the read that asked has no answer. A type handler reads
+ * the finiteness of a view (`ListFrom(Map(g ↦ g, f(x)))`), and the scope
+ * that the evaluation of `f(x)` opens and closes changes the state of the
+ * engine, which a type handler must not do (`guardedTypeHandlerCall()`,
+ * `operand-descriptor.ts`). */
 export function evaluateEagerSource(source: Expression): Expression {
+  if (staticViewDiverges(source.engine) && opensScope(source)) return source;
   beginObjectDeps();
   let value: Expression;
   let objectDeps: ObjectDeps | undefined;

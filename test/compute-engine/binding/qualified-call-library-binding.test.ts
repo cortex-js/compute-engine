@@ -323,18 +323,72 @@ describe('a user function that calls the library function of its own name', () =
     }
   });
 
-  test('the canonical form of the structural form of a plain call binds its name in the current scope', () => {
-    // `docs/SCOPING-MODEL.md`: only a qualified call keeps the library
-    // binding. `Floor(a)` was made where `Floor` is the library function,
-    // and its canonical form is read where the user function `Floor` hides
-    // it.
+  test('the canonical form of the structural form of a plain call keeps its binding', () => {
+    // `docs/SCOPING-MODEL.md`: a structural call is bound, and its canonical
+    // form keeps that binding. `Floor(a)` was made where `Floor` is the
+    // library function, and its canonical form is read where the user
+    // function `Floor` hides it.
     const ce = new ComputeEngine();
     const e = ce.box(['Add', ['Floor', 'a'], 1]);
     ce.pushScope();
     try {
       ce.declare('Floor', 'function');
       ce.assign('Floor', ce.box(['Function', 100, 'u']));
-      expect(e.structural.canonical.subs({}).evaluate().re).toBe(101);
+      const c = e.structural.canonical;
+      expect(c.toString()).toBe('floor(a) + 1');
+      expect(c.subs({ a: 2.5 }).evaluate().re).toBe(3);
+      // A raw call has no binding: its canonical form reads the user
+      // function.
+      const raw = ce.box(['Add', ['Floor', 'a'], 1], { form: 'raw' });
+      expect(raw.canonical.evaluate().re).toBe(101);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('CE-3429: the structural form of a library call evaluates with the library function', () => {
+    const ce = new ComputeEngine();
+    const s = ce.parse('2yz');
+    ce.pushScope();
+    try {
+      ce.declare('Multiply', {
+        signature: '(number, number+) -> number',
+        evaluate: ([a]) => a,
+      });
+      expect(s.evaluate().toString()).toBe('2y * z');
+      expect(s.structural.evaluate().toString()).toBe('2y * z');
+      expect(s.structural.canonical.evaluate().toString()).toBe('2y * z');
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('CE-3429: the canonical form of the structural form of a user call keeps its binding after its scope is popped', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    let st;
+    try {
+      ce.declare('Sqrt', 'function');
+      ce.assign('Sqrt', ce.box(['Function', 100, 'u']));
+      st = ce.box(['Add', ['Sqrt', 4], 1]).structural;
+      expect(st.canonical.evaluate().re).toBe(101);
+    } finally {
+      ce.popScope();
+    }
+    expect(st.canonical.evaluate().re).toBe(101);
+  });
+
+  test('CE-3429: a raw operand call of the same name in a structural call reads its name in the current scope', () => {
+    const ce = new ComputeEngine();
+    const inner = ce.box(['Floor', 'a'], { form: 'raw' });
+    const s = ce.function('Floor', [inner], { form: 'structural' });
+    ce.pushScope();
+    try {
+      ce.declare('Floor', 'function');
+      ce.assign('Floor', ce.box(['Function', 100, 'u']));
+      // The outer call keeps the library `Floor`, the raw inner call reads
+      // the user function: floor(100).
+      expect(s.canonical.subs({ a: 2.5 }).evaluate().re).toBe(100);
     } finally {
       ce.popScope();
     }

@@ -1,13 +1,15 @@
 /**
  * The special functions of the profile `ir` on GLSL (`print-glsl.ts`): the
  * reciprocal inverse trigonometric and hyperbolic functions, `Haversine`,
- * `Erf`, `Erfc`, `Gamma`, `GammaLn`, `Factorial` of a real,
+ * `Erf`, `Erfc`, `Gamma`, `GammaLn`, `LogGamma`, `Pochhammer`, `Factorial`
+ * of a real,
  * `Factorial2`, `Zeta`, `Binomial`, `Choose` and `LCM` of integers, `GCD`
  * and `LCM` of reals, `Heaviside`, `Remainder` (integers and reals),
  * `Smoothstep`,
  * `InverseHaversine`, `ErfInv`, `Beta`, `Digamma`, `Trigamma`, `BesselJ`
- * of an integer order, `LambertW` of one operand, and `ChebyshevT`,
- * `ChebyshevU`, `LegendreP`, `HermiteH` and `LaguerreL`. `PolyGamma` declines:
+ * of an integer order, `LambertW` of one operand, `ChebyshevT`,
+ * `ChebyshevU`, `LegendreP`, `HermiteH` and `LaguerreL`, and the `PDF` and
+ * `CDF` of distributions. `PolyGamma` declines:
  * the deleted GPU helper is NaN where its terms cancel (`PolyGamma(2, -0.5)`), where the
  * interpreter has a value.
  *
@@ -80,6 +82,19 @@ const CASES: Case[] = [
   { op: 'GammaLn', inputs: ['x'], rel: 2e-6, abs: 1e-6,
     points: [[0], [-3], [1e-4], [0.1], [0.5], [1], [1.5], [2], [3.3], [7.9], [8], [10.5], [100], [1e6],
       [-0.5], [-2.5], [-10.25]] },
+  // NaN at a negative real that is not a pole of Γ: the value is complex.
+  { op: 'LogGamma', inputs: ['x'], rel: 2e-6, abs: 1e-6,
+    points: [[0], [-3], [1e-4], [0.1], [0.5], [1], [1.5], [2], [3.3], [7.9], [8], [10.5], [100], [1e6],
+      [-0.5], [-2.5], [-10.25]] },
+  // The product for an integer `y` up to 20 in size; otherwise the Γ ratio:
+  // 0 at a pole `x`, +∞ where `x + y` is one, NaN at both.
+  { op: 'Pochhammer', inputs: ['x', 'y'], rel: 1e-5, abs: 1e-30,
+    points: [[2.5, 3], [3, 4], [3, -2], [1, -1], [-2.5, 3], [0.5, 20], [7.25, -20], [3, 0], [2.5, 0.5], [-2.5, 0.5],
+      [-2, 0.5], [-2.5, 2.5], [-0.5, 0.25], [10.5, 12.25], [-3, 25], [-30, 25], [5, 21], [-7.75, 3.5]] },
+  // A Γ value outside the floats: the exponential of a difference of
+  // logarithms, each with the error of a float.
+  { op: 'Pochhammer', inputs: ['x', 'y'], rel: 1e-3, abs: 1e-30,
+    points: [[40.5, 2.5], [60, -30.5], [100.5, 0.5], [-40.25, 2.5], [20, 30.5], [1000, 0.5]] },
   { op: 'Factorial', inputs: ['x'], rel: 4e-6, abs: 1e-30,
     points: [[0], [1], [5], [10], [20], [34], [35], [-1], [-3], [0.5], [2.5], [-0.5], [-1.5], [30.25]] },
   { op: 'Factorial2', inputs: ['x'], rel: 1e-6, abs: 1e-30,
@@ -181,6 +196,64 @@ const CASES: Case[] = [
   { op: 'LambertW', inputs: ['x'], rel: 1e-6, abs: 1e-7,
     points: [[-0.5], [-0.36787944], [-0.3678794205188751], [-0.3678], [-0.36], [-0.3], [-0.25], [-0.1], [-1e-6], [0], [1e-20], [1e-3],
       [0.5], [1], [2.5], [2.7182817], [2.7182819], [10], [99], [101], [1e6], [1e20], [3e38]] },
+  // `PDF` and `CDF` of a distribution: the closed form that the interpreter
+  // gives at compile time (`distributionFormInDoubles()`), of elementary
+  // functions, `Erfc` and `Beta`. The point is `x`.
+  { op: 'PDF, normal', inputs: ['x', 'y', 'z'], json: ['PDF', ['NormalDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 0, 1], [0.5, 0, 1], [-3, 1, 0.5], [2.5, -1, 2.5], [8, 0, 7], [6, 0, 1]] },
+  { op: 'CDF, normal', inputs: ['x', 'y', 'z'], json: ['CDF', ['NormalDistribution', 'y', 'z'], 'x'], rel: 1e-5, abs: 1e-30,
+    points: [[0, 0, 1], [0.5, 0, 1], [-3, 0, 1], [3, 0, 1], [2.5, -1, 2.5], [-6, 0, 1], [9, 0, 1]] },
+  { op: 'PDF, uniform', inputs: ['x', 'y', 'z'], json: ['PDF', ['UniformDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0.5, 0, 4], [0, 0, 4], [4, 0, 4], [-1, 0, 4], [5, 0, 4]] },
+  { op: 'CDF, exponential', inputs: ['x', 'y'], json: ['CDF', ['ExponentialDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[-1, 2], [0, 2], [0.25, 2], [3, 0.5], [40, 1]] },
+  { op: 'PDF, Student t', inputs: ['x', 'y'], json: ['PDF', ['StudentTDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 1], [1, 2.5], [-3, 7], [0.5, 30], [40, 2.5]] },
+  // 0 off the integers and below 0.
+  { op: 'PDF, geometric', inputs: ['x', 'y'], json: ['PDF', ['GeometricDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[2, 0.25], [2.5, 0.25], [-1, 0.5], [12, 0.25], [0, 1]] },
+  { op: 'CDF, geometric', inputs: ['x', 'y'], json: ['CDF', ['GeometricDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[2, 0.25], [2.5, 0.25], [-1, 0.5], [12, 0.25]] },
+  // The `PDF` of the saddle-point kernels (`numerics/densities.ts`). The
+  // error is a few times 6e-8 (1 + |ln f| + Σ|∂ ln f/∂ ln a|) over the
+  // operands a: the size of the exponent, and the condition of the value
+  // in the parameters, which is large in the tails of large parameters
+  // (about 300 at k = 684, λ = 1000). 0 off the support, NaN for an invalid
+  // parameter.
+  { op: 'PDF, Poisson', inputs: ['x', 'y'], json: ['PDF', ['PoissonDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 3.7], [3, 3.7], [4, 3.7], [12, 3.7], [1, 0.5], [0, 1e-20], [2.5, 3.7], [-1, 3.7], [3, 0], [3, -2]] },
+  { op: 'PDF, Poisson, large mean', inputs: ['x', 'y'], json: ['PDF', ['PoissonDistribution', 'y'], 'x'], rel: 6e-5, abs: 1e-30,
+    points: [[1000, 1000], [1030, 1000], [900, 1000], [1316, 1000], [684, 1000], [1e6, 1e6], [16777216, 16777216]] },
+  { op: 'PDF, binomial', inputs: ['x', 'y', 'z'], json: ['PDF', ['BinomialDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[3, 10, 0.3], [0, 10, 0.3], [10, 10, 0.3], [5, 10, 0.5], [0, 10, 0], [10, 10, 1], [3, 10, 0], [11, 10, 0.5],
+      [2.5, 10, 0.5], [-1, 10, 0.5], [3, 10.5, 0.5], [3, 10, 1.5], [3, -1, 0.5]] },
+  { op: 'PDF, binomial, large n', inputs: ['x', 'y', 'z'], json: ['PDF', ['BinomialDistribution', 'y', 'z'], 'x'], rel: 2e-5, abs: 1e-30,
+    points: [[600, 2000, 0.3], [640, 2000, 0.3], [700, 2000, 0.3], [500, 2000, 0.3], [0, 2000, 0.001], [2000, 2000, 0.999],
+      [1, 2000, 1e-10]] },
+  { op: 'PDF, negative binomial', inputs: ['x', 'y', 'z'], json: ['PDF', ['NegativeBinomialDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 3, 0.4], [5, 3, 0.4], [4, 0.5, 0.3], [0, 2, 1], [3, 2, 1], [2.5, 3, 0.4], [-1, 3, 0.4], [3, 0, 0.4], [3, 2, 0]] },
+  { op: 'PDF, negative binomial, large n', inputs: ['x', 'y', 'z'], json: ['PDF', ['NegativeBinomialDistribution', 'y', 'z'], 'x'], rel: 4e-5, abs: 1e-30,
+    points: [[4667, 2000, 0.3], [4293, 2000, 0.3], [5415, 2000, 0.3]] },
+  { op: 'PDF, gamma', inputs: ['x', 'y', 'z'], json: ['PDF', ['GammaDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[1, 2, 1], [2.5, 3.3, 0.5], [0.1, 0.3, 2], [7, 0.3, 2], [1e-30, 1, 1], [0, 2, 1], [-1, 2, 1], [1, 0, 1], [1, 2, -1]] },
+  // The value 1e-30 at the point 1e-30: an exponent of -69.
+  { op: 'PDF, gamma, small point', inputs: ['x', 'y', 'z'], json: ['PDF', ['GammaDistribution', 'y', 'z'], 'x'], rel: 6e-6, abs: 1e-38,
+    points: [[1e-30, 0.5, 1], [1e-30, 2, 1]] },
+  { op: 'PDF, gamma, large shape', inputs: ['x', 'y', 'z'], json: ['PDF', ['GammaDistribution', 'y', 'z'], 'x'], rel: 1e-4, abs: 1e-30,
+    points: [[3000, 1000, 3], [3284.6, 1000, 3], [3948.68, 1000, 3], [658.11, 1000, 0.5], [1e6, 1e6, 1]] },
+  { op: 'PDF, chi-square', inputs: ['x', 'y'], json: ['PDF', ['ChiSquareDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[1, 3], [0.5, 1], [3, 2], [0, 2], [-1, 3], [1, 0]] },
+  { op: 'PDF, chi-square, large k', inputs: ['x', 'y'], json: ['PDF', ['ChiSquareDistribution', 'y'], 'x'], rel: 4e-5, abs: 1e-30,
+    points: [[200, 200], [140, 200], [400, 200]] },
+  { op: 'PDF, beta', inputs: ['x', 'y', 'z'], json: ['PDF', ['BetaDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0.3, 2, 5], [0.5, 0.5, 0.5], [0.1, 0.5, 3], [0.9, 2, 0.7], [0.5, 1, 1], [1e-6, 1, 3], [0.3, 1e-3, 1e-3],
+      [0, 2, 3], [1, 2, 3], [-0.5, 2, 3], [0.5, 0, 1]] },
+  { op: 'PDF, beta, large shapes', inputs: ['x', 'y', 'z'], json: ['PDF', ['BetaDistribution', 'y', 'z'], 'x'], rel: 4e-5, abs: 1e-30,
+    points: [[0.3333, 1000, 2000], [0.359, 1000, 2000], [0.385, 1000, 2000], [0.501, 1e5, 1e5]] },
+  { op: 'PDF, F', inputs: ['x', 'y', 'z'], json: ['PDF', ['FRatioDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[1, 5, 2], [0.5, 1.5, 4], [2, 10, 30], [20, 10, 30], [1e-6, 1, 1], [0, 2, 3], [-1, 2, 3], [1, 0, 1]] },
+  { op: 'PDF, F, large degrees', inputs: ['x', 'y', 'z'], json: ['PDF', ['FRatioDistribution', 'y', 'z'], 'x'], rel: 1e-4, abs: 1e-30,
+    points: [[1.5, 2000, 3000], [1.001, 1e6, 1e6]] },
 ];
 
 const programOf = (c: Case) =>
@@ -245,7 +318,11 @@ function chromiumAvailable(): boolean {
           ...c.inputs.map((n) => `uniform float u_${n};`),
           'out vec4 fragColor;',
           r.preamble ?? '',
-          `void main() { ${c.inputs.map((n) => `float ${n} = u_${n};`).join(' ')} fragColor = vec4(${r.code}, 0.0, 0.0, 0.0); }`,
+          // A program of statements (a `Which` of a closed form) is the body
+          // of a function of the inputs.
+          /\breturn\b/.test(r.code)
+            ? `float program(${c.inputs.map((n) => `float ${n}`).join(', ')}) { ${r.code} }\nvoid main() { fragColor = vec4(program(${c.inputs.map((n) => `u_${n}`).join(', ')}), 0.0, 0.0, 0.0); }`
+            : `void main() { ${c.inputs.map((n) => `float ${n} = u_${n};`).join(' ')} fragColor = vec4(${r.code}, 0.0, 0.0, 0.0); }`,
         ].join('\n');
         return c.points.map((p) => {
           const point = p.map(Math.fround);

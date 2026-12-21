@@ -40,11 +40,17 @@ import {
 } from './apply.js';
 import { isNumber, isFunction, isSymbol, numericValue } from './type-guards.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
-import { isConstantThatMayBeZero, isConstantZero } from './maybe-zero.js';
 import {
+  isConstantThatMayBeZero,
+  isConstantZero,
+  zeroFactorValue,
+} from './maybe-zero.js';
+import {
+  callsLibraryReplacement,
   isLibraryOperator,
   isShadowedSymbol,
   libraryFn,
+  libraryFunction,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import { realExponentValue } from './imaginary-part.js';
@@ -396,8 +402,12 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
 
   const fullyCanonical =
     (a.isCanonical || a.isStructural) && (b.isCanonical || b.isStructural);
+  // A canonical power is a call of the library `Power`, also in a scope
+  // where a user function `Power` shadows it (`libraryFn()`)
   const unchanged = () =>
-    ce._fn('Power', [a, b], { canonical: fullyCanonical });
+    fullyCanonical
+      ? libraryFn(ce, 'Power', [a, b])
+      : ce._fn('Power', [a, b], { canonical: false });
 
   // An operand with the EMPTY type `never` (e.g. a symbol declared
   // `integer<2<..<3>`) has no value — but the bottom type matches every
@@ -456,10 +466,22 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
       // when `g(x)` is a matrix
       if (isExactLiteral(exponent, 1)) return base;
       // `(a^n)^0` is `a^0`, with the rules for a zero exponent below:
-      // `(z^2)^0` with `z` a constant of value 0 is `NaN`, as `z^0` is
+      // `(z^2)^0` with `z` a constant of value 0 is `1`, as `z^0` is. Not
+      // when `a^n` may be `0^n` with `n` not positive, which is `~∞`:
+      // `(z^{-2})^0` is `NaN`, not `z^0`, and such a power whose value is
+      // not known is kept. The outer exponent 0 is read as written, since
+      // the product `n·0` stays a product when `n` may be infinite:
+      // `(0^n)^0` is kept, as `(0^{-1})^0` is `NaN`.
+      if (fullyCanonical && isExactLiteral(b, 0)) {
+        if (
+          (isConstantZero(base) || isConstantThatMayBeZero(base)) &&
+          staticFact(aPow, (x) => x.isPositive) !== true
+        )
+          return zeroFactorValue(a) === 'nonfinite' ? ce.NaN : unchanged();
+      }
       if (fullyCanonical && isExactLiteral(exponent, 0))
         return canonicalPower(base, exponent);
-      return ce._fn('Power', [base, exponent]);
+      return libraryFn(ce, 'Power', [base, exponent]);
     }
     // Unsafe to combine — leave as nested Power, fall through
   }
@@ -579,10 +601,13 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // A literal only: `isNaN` of a symbol reads its current value, which a
     // canonical form must not depend on (see `canonicalDivide`).
     if (isNumber(b) && b.isNaN) return ce.NaN;
-    // `0^(imaginary)` and `0^0` have no value: `NaN`.
+    // `0^(imaginary)` has no value: `NaN`.
     if (b.type.matches('imaginary' as NumericPrimitiveType)) return ce.NaN;
 
-    if (b.isSame(0)) return ce.NaN;
+    // `0^0` is `1`, as `y^0` is for every finite `y` (`docs/ERROR-MODEL.md`).
+    // A float exponent `0.0` is left to `evaluate()`, which gives the float
+    // `1`, as for `2^{0.0}`.
+    if (b.isSame(0)) return isExactLiteral(b, 0) ? ce.One : unchanged();
 
     // The folds below read the value of the exponent (its sign, or whether
     // it is infinite). A canonical form must not depend on a value that can
@@ -627,14 +652,20 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // A symbol whose value is `NaN` is left to `evaluate()`, which
     // substitutes the value first (see `canonicalDivide`).
     if (a.isNaN === true && !isNumber(a)) return unchanged();
-    // A constant symbol whose value is the number 0 gives `NaN`, as the
-    // literal `0^0` does: the value of a constant does not change. So does a
-    // number base that holds one as a factor (`(-z)^0`, `(2z)^0`), whose
-    // value is `0`, an infinity or `NaN` (`isConstantZero()`). A constant
-    // whose value may be zero (`isConstantThatMayBeZero()`) keeps the power,
-    // and `evaluate()` decides.
-    if (isConstantZero(a) && a.type.matches('number' as NumericPrimitiveType))
-      return ce.NaN;
+    // A number base that holds a constant of value 0 as a factor has the
+    // value `0`, an infinity or `NaN` (`isConstantZero()`): the value of a
+    // constant does not change, so the canonical form reads which one
+    // (`zeroFactorValue()`). Its power is `1` for the value `0`, as the
+    // literal `0^0` is (`z^0`, `(-z)^0`, `(2z)^0`, `(z·t)^0` with `t`
+    // finite), and `NaN` for the others (`(1/z)^0`, `(t/z)^0`). A float
+    // exponent `0.0` and a base that gives neither keep the power, and
+    // `evaluate()` decides. So does the power of a constant whose value may
+    // be zero (`isConstantThatMayBeZero()`).
+    if (isConstantZero(a) && a.type.matches('number' as NumericPrimitiveType)) {
+      const value = zeroFactorValue(a);
+      if (value === 'nonfinite') return ce.NaN;
+      return value === 'zero' && isExactLiteral(b, 0) ? ce.One : unchanged();
+    }
     if (isConstantThatMayBeZero(a)) return unchanged();
     const finite = aIsNum ? staticFact(a, (x) => x.isFinite) : undefined;
     if (finite !== undefined && (finite === false || isExactLiteral(b, 0)))
@@ -939,6 +970,7 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
   if (
     isFunction(a, 'Multiply') &&
     a.isCanonical &&
+    !callsLibraryReplacement(a, 'Multiply') &&
     a.ops.every((op) => isNumber(op) && op.isExact && op.isFinite === true) &&
     isNumber(b) &&
     b.isExact &&
@@ -947,7 +979,8 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     const e = realExponentValue(b);
     if (typeof e === 'number' && Number.isInteger(e) && Math.abs(e) <= 64) {
       const ops = a.ops.map((op) => canonicalPower(op, b));
-      if (ops.every((op) => isNumber(op))) return ce.function('Multiply', ops);
+      if (ops.every((op) => isNumber(op)))
+        return libraryFunction<Expression>(ce, 'Multiply', ops);
     }
   }
 
@@ -962,8 +995,8 @@ export function canonicalRoot(
   // A root of a residue class is kept as it is (see `canonicalPower()`).
   if (holdsKindValue(a) || (typeof b !== 'number' && holdsKindValue(b)))
     return b === 2
-      ? ce._fn('Sqrt', [a])
-      : ce._fn('Root', [a, typeof b === 'number' ? ce.number(b) : b]);
+      ? libraryFn(ce, 'Sqrt', [a])
+      : libraryFn(ce, 'Root', [a, typeof b === 'number' ? ce.number(b) : b]);
   let exp: number | undefined = undefined;
   if (typeof b === 'number') exp = b;
   else {
@@ -991,7 +1024,9 @@ export function canonicalRoot(
         }
       }
     }
-    return ce._fn('Sqrt', [a], { canonical: a.isCanonical || a.isStructural });
+    return a.isCanonical || a.isStructural
+      ? libraryFn(ce, 'Sqrt', [a])
+      : ce._fn('Sqrt', [a], { canonical: false });
   }
 
   // Exact NON-INTEGER rational radicand with an integer index ≥ 3: extract
@@ -1026,8 +1061,8 @@ export function canonicalRoot(
           const radExpr = ce.number(radicand);
           const rootExpr = radExpr.isSame(1)
             ? ce.One
-            : ce._fn('Root', [radExpr, ce.number(exp)], { canonical: true });
-          return ce.function('Multiply', [factorExpr, rootExpr]);
+            : libraryFn(ce, 'Root', [radExpr, ce.number(exp)]);
+          return libraryFunction(ce, 'Multiply', [factorExpr, rootExpr]);
         }
       }
     }
@@ -1058,11 +1093,11 @@ export function canonicalRoot(
       return canonicalPower(a, ce.number([r[1], r[0]] as Rational));
   }
 
-  return ce._fn('Root', [a, typeof b === 'number' ? ce.number(b) : b], {
-    canonical:
-      (a.isCanonical || a.isStructural) &&
-      (typeof b === 'number' || b.isCanonical || b.isStructural),
-  });
+  const index = typeof b === 'number' ? ce.number(b) : b;
+  return (a.isCanonical || a.isStructural) &&
+    (typeof b === 'number' || b.isCanonical || b.isStructural)
+    ? libraryFn(ce, 'Root', [a, index])
+    : ce._fn('Root', [a, index], { canonical: false });
 }
 
 // Maximum number of decimal digits allowed in a *materialized* exact
@@ -1364,8 +1399,10 @@ function eulerSplit(
   if (realTerms.length === 0 || imagFactors.length === 0) return undefined;
 
   const theta =
-    imagFactors.length === 1 ? imagFactors[0] : ce.function('Add', imagFactors);
-  const iTheta = ce.function('Multiply', [ce.I, theta]);
+    imagFactors.length === 1
+      ? imagFactors[0]
+      : libraryFunction(ce, 'Add', imagFactors);
+  const iTheta = libraryFunction(ce, 'Multiply', [ce.I, theta]);
   // The angle is given to `pow()` as its raw exponent too, so that its
   // structure (`0.5·π`) is read before any numeric evaluation.
   const euler = pow(ce.E, iTheta, {
@@ -1382,11 +1419,13 @@ function eulerSplit(
     return undefined;
 
   const real =
-    realTerms.length === 1 ? realTerms[0] : ce.function('Add', realTerms);
+    realTerms.length === 1
+      ? realTerms[0]
+      : libraryFunction(ce, 'Add', realTerms);
   const magnitude = pow(ce.E, real, { numericApproximation });
   // Assemble with the canonical constructor: the `.mul()` method folds
   // exact literals to machine floats.
-  const result = ce.function('Multiply', [magnitude, euler]);
+  const result = libraryFunction(ce, 'Multiply', [magnitude, euler]);
   return numericApproximation ? result.N() : result;
 }
 
@@ -1425,13 +1464,15 @@ function exactEulerN(raw: Expression): Expression | undefined {
   }
   if (imaginary.length === 0) return undefined;
   const theta =
-    imaginary.length === 1 ? imaginary[0] : ce.function('Add', imaginary);
+    imaginary.length === 1
+      ? imaginary[0]
+      : libraryFunction(ce, 'Add', imaginary);
   const euler = exactUnitCircle(theta);
   if (euler === undefined || !isNumber(euler)) return undefined;
   if (real.length === 0) return euler;
-  const magnitude = ce
-    .function('Exp', [real.length === 1 ? real[0] : ce.function('Add', real)])
-    .N();
+  const magnitude = libraryFunction(ce, 'Exp', [
+    real.length === 1 ? real[0] : libraryFunction(ce, 'Add', real),
+  ]).N();
   if (!isNumber(magnitude)) return undefined;
   const m = magnitude.numericValue;
   const e = euler.numericValue;
@@ -1469,15 +1510,29 @@ function complexPowN(
   const [expRe, expIm] = typeof exp === 'number' ? [exp, 0] : [exp.re, exp.im];
   // A NaN operand propagates.
   if ([x.re, x.im, expRe, expIm].some((v) => Number.isNaN(v))) return ce.NaN;
-  // A zero base: 0^w is 0 when the real part of w is positive. Otherwise it
-  // has no value (a pole or an undefined point), so the result is NaN, and
-  // the polar form below must not run (ln 0 is -∞). The test reads the
+  // The exponent 0: an infinite base (the value `~oo` of a symbol) has no
+  // value (`∞^0`). A finite base, 0 included (`0^0`, CE-3146), is 1. The
+  // double projections `re` and `im` do not show it: they are infinite for a
+  // finite base whose big-decimal parts are too large (`10^{400}(1+i)`).
+  const zeroExponent = expRe === 0 && expIm === 0;
+  if (zeroExponent && x.isFinite === false) return ce.NaN;
+  // A zero base: 0^w is 0 when the real part of w is positive, and 1 when
+  // w is 0. Otherwise it has no value (a pole or an undefined point), so
+  // the result is NaN, and the polar form below must not run (ln 0 is
+  // -∞). The test reads the
   // numeric value, not the double projections `re` and `im`: a base whose
   // big-decimal parts are too small for a double (`10^{-800}(1+i)`) has
   // double projections `0` and `0`, but it is not zero.
   const baseValue = x.numericValue;
-  if (typeof baseValue === 'number' ? baseValue === 0 : baseValue.isZero)
+  if (typeof baseValue === 'number' ? baseValue === 0 : baseValue.isZero) {
+    if (zeroExponent)
+      return boxComplexKernelResult(
+        ce,
+        { re: 1, im: 0 },
+        typeof exp === 'number' ? [x] : [x, exp]
+      );
     return expRe > 0 ? ce.Zero : ce.NaN;
+  }
   // Above machine precision, the big-decimal power computes both parts at
   // the working precision. The double kernel below is used otherwise.
   const viaNumericValue = complexNumericValueRoute(
@@ -1641,20 +1696,14 @@ export function pow(
   // is evaluated (`x^∞` with `x := 0.5`).
   //
   if (numericApproximation && !isSignedInfiniteExponent(exp)) {
-    // 0^0 is indeterminate → NaN, matching the exact canonical fold
-    // (`canonicalPower` returns NaN for a literal 0^0). Under `.N()` a
-    // value-bound-symbol base/exponent (x=0, y=0) is pre-numericized to
-    // literal 0 before reaching here, where the machine/bignum path would
-    // otherwise return `Math.pow(0, 0) = 1` — diverging from both the literal
-    // and the symbolic `evaluate()` result. (CORRECTNESS_FINDINGS #30.)
+    // An infinite base to the power 0 has no value (`∞^0`): the numeric
+    // kernels would give `1` for the value `+∞` of a symbol (`Math.pow`).
     if (
       isNumber(x) &&
-      x.isSame(0) &&
-      ((typeof exp === 'number' && exp === 0) ||
-        (typeof exp !== 'number' && isNumber(exp) && exp.isSame(0)))
+      x.isFinite === false &&
+      (typeof exp === 'number' ? exp === 0 : isNumber(exp) && exp.isSame(0))
     )
       return x.engine.NaN;
-
     if (isNumber(x)) {
       // e^exp, fast path. Exp(x) canonicalizes to Power(E, x), and under N()
       // the E base is numericized to e *before* reaching pow(). Evaluating
@@ -1871,8 +1920,7 @@ export function pow(
   // the exact `1` for a finite `y` (`canonicalPower` folds only the exact
   // exponent `0`). The bases are the ones that `canonicalPower` folds for
   // the exact `0`: a number, a symbol or a negation that has a finite value.
-  // A literal zero base does not get here: `0^{0.0}` is the indeterminate
-  // form, which `canonicalPower` answers above. A base that holds a constant
+  // The base `0` is finite: `0^{0.0}` is the float `1`. A base that holds a constant
   // whose value may be zero (the symbol or its negation) keeps the power, as
   // in `canonicalPower`.
   if (
@@ -1962,7 +2010,10 @@ export function pow(
           const [num, den] = turns;
           let reduced = num % (2n * den);
           if (reduced < 0n) reduced += 2n * den;
-          angle = ce.function('Multiply', [ce.number([reduced, den]), ce.Pi]);
+          angle = libraryFunction(ce, 'Multiply', [
+            ce.number([reduced, den]),
+            ce.Pi,
+          ]);
           floatAngle = false;
         }
       }
@@ -1994,8 +2045,8 @@ export function pow(
               : undefined
             : !numericApproximation && shadowsLibraryName(ce, 'Pi')
               ? undefined
-              : ce.function('Divide', [
-                  ce.function('Multiply', [angle, halfTurnAngle(ce)]),
+              : libraryFunction(ce, 'Divide', [
+                  libraryFunction(ce, 'Multiply', [angle, halfTurnAngle(ce)]),
                   ce.Pi,
                 ]);
       // Euler's formula e^{iθ} = cos θ + i·sin θ — but only adopt it for a
@@ -2026,9 +2077,9 @@ export function pow(
         // floats, which would violate the evaluate-vs-N exactness contract.
         // Canonicalization folds the degenerate cases structurally
         // (`e^{iπ/2}→i`, `e^{iπ}→-1`).
-        return ce.function('Add', [
+        return libraryFunction(ce, 'Add', [
           cosVal,
-          ce.function('Multiply', [sinVal, ce.I]),
+          libraryFunction(ce, 'Multiply', [sinVal, ce.I]),
         ]);
       }
     } else if (numericApproximation) {
@@ -2052,11 +2103,22 @@ export function pow(
     }
   }
 
+  // The exponent 0 is not distributed over the operands of a power or a
+  // quotient below: `0^0` is `1`, so `(1/0)^0` would be `1^0/0^0 = 1` and
+  // `(0^{-1})^0` would be `0^0 = 1`, where the base `~∞` gives `NaN`. The
+  // power is decided whole, by `canonicalPower()` at the end.
+  const zeroExponent =
+    typeof exp === 'number' ? exp === 0 : isNumber(exp) && exp.isSame(0);
+
   // (a^b)^c -> a^(b*c) only when mathematically safe: base non-negative, or
   // outer exponent c integer. An odd inner exponent is NOT sufficient — see
   // the matching note in canonicalPower for why (principal-branch phase).
   // A call of a user function `Power` is a value, not a power.
-  if (isFunction(x, 'Power') && isLibraryOperator(x, 'Power')) {
+  if (
+    !zeroExponent &&
+    isFunction(x, 'Power') &&
+    isLibraryOperator(x, 'Power')
+  ) {
     const [base, power] = x.ops;
     const expExpr = typeof exp === 'number' ? ce.number(exp) : exp;
     const outerIsInteger =
@@ -2071,7 +2133,11 @@ export function pow(
   // (a/b)^c -> a^c / b^c
   // Only distribute when exponent is integer or both operands are non-negative
   // A call of a user function `Divide` is a value, not a quotient.
-  if (isFunction(x, 'Divide') && isLibraryOperator(x, 'Divide')) {
+  if (
+    !zeroExponent &&
+    isFunction(x, 'Divide') &&
+    isLibraryOperator(x, 'Divide')
+  ) {
     const [num, denom] = x.ops;
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
@@ -2137,8 +2203,9 @@ export function pow(
   if (isFunction(x, 'Exp') && isLibraryOperator(x, 'Exp'))
     return pow(ce.E, x.op1.mul(exp), { numericApproximation });
 
-  // (a*b)^c -> a^c * b^c — only valid when c is integer
-  if (isFunction(x, 'Multiply')) {
+  // (a*b)^c -> a^c * b^c — only valid when c is integer. A call of a user
+  // function `Multiply` is not a product: its power is not distributed.
+  if (isFunction(x, 'Multiply') && !callsLibraryReplacement(x, 'Multiply')) {
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
     // The factors of the product that may be matrices do not commute (the
@@ -2163,7 +2230,7 @@ export function pow(
             .reverse()
             .map((t) => pow(t, exp, { numericApproximation })),
         ];
-        return ce._fn('Multiply', ops);
+        return libraryFn(ce, 'Multiply', ops);
       }
     } else if (expIsInteger) {
       const ops = x.ops.map((x) => pow(x, exp, { numericApproximation }));
@@ -2171,9 +2238,9 @@ export function pow(
       // not exact (`√1009·√1013`). Their powers can be exact again
       // (`1009` and `1013`): they are folded by the canonical `Multiply`.
       if (ops.filter((op) => isNumber(op)).length > 1)
-        return ce.function('Multiply', ops);
+        return libraryFunction(ce, 'Multiply', ops);
       // return mul(...ops);  // don't call: infinite recursion
-      return ce._fn('Multiply', ops);
+      return libraryFn(ce, 'Multiply', ops);
     }
   }
 
@@ -2281,7 +2348,7 @@ export function pow(
               numericApproximation: false,
             });
             if (remainder === 0) return integerPart;
-            return ce.function('Multiply', [
+            return libraryFunction(ce, 'Multiply', [
               integerPart,
               pow(x, ce.number([remainder, q]), {
                 numericApproximation: false,
@@ -2303,7 +2370,8 @@ export function pow(
  * radicand is 0 under a negative index, or the index is 0: `Root(a, b)` IS `Power(a, 1/b)` (ruled 2026-09-01), so
  * the value is `pow`'s at the exponent `1/b`, computed with the engine's
  * extended arithmetic (`1/±∞ = 1/~oo = 0`, `1/0 = ~oo`). Concretely:
- * `Root(2, ±∞) = 2^0 = 1`, `Root(0, ±∞) = 0^0 = NaN`, `Root(±∞, ±∞) =
+ * `Root(2, ±∞) = 2^0 = 1`, `Root(0, ±∞) = NaN` (the limit form
+ * `0^{1/∞}`, not the value `0^0 = 1`), `Root(±∞, ±∞) =
  * NaN`, `Root(±∞, 3)` and `Root(~oo, 3)` follow `Power`'s infinite-base
  * arms (`−∞`, `~oo`), `Root(0, −2) = 0^(−1/2) = ~oo`, NaN propagates. An
  * index of 0 is left alone: the `Root` definition declares it a violated
@@ -2323,7 +2391,10 @@ function rootAtExceptionalPoint(
     if (b.isSame(0)) return undefined;
     if (b.isInfinity === true) {
       // The exponent `1/b` is 0: `a^0` is 1 for a finite non-zero base and
-      // the indeterminate NaN for a zero or infinite one.
+      // the indeterminate NaN for an infinite one. A zero base is also
+      // `NaN`: an infinite index makes the exponent the limit `1/b → 0`,
+      // and `0^{1/b}` is `0` for every finite `b`, so `0^0 = 1` is not the
+      // value there.
       if (!isNumber(a)) return undefined;
       if (a.isSame(0) || a.isInfinity === true) return ce.NaN;
       return ce.One;
@@ -2524,5 +2595,5 @@ export function root(
     }
   }
 
-  return a.engine._fn('Root', [a, b]);
+  return libraryFn(a.engine, 'Root', [a, b]);
 }

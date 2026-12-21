@@ -12,23 +12,31 @@ results of the first run are in
 - A program checks itself. It ends with the string `"<n> passed, <m> failed"`,
   and the last `// ➔` line repeats that string with 0 failed.
 - A check compares with `isTrue(actual == expected)`. A comparison that stays
-  unevaluated is then a failed check. With `if actual == expected`, neither
-  branch runs and the check is not counted (CE-3078).
-- A list of failures uses `if not isTrue(a == b)` for the same reason (CE-3198).
+  unevaluated is then a failed check. With `if actual == expected`, it is an
+  `incompatible-type` error, which ends the call of the check.
+- A list of failures uses `if not isTrue(a == b)` for the same reason.
 - An expected value comes from another source: numpy, scipy, sympy, a published
   table or an exact identity. A comment names the source.
-- A comment `workaround: … (CE-<n>)` marks code that an open issue makes
-  necessary. Write the natural code when the issue is closed.
+- A comment `workaround (CE-<n>): …` marks code that an open issue makes
+  necessary. Write the natural code when the issue is closed. A `workaround`
+  comment with no number marks a rule of the language.
+- Call a library function by its own name. Do not define a function that only
+  renames one (`xor(a, b) = bitXor(a, b)`): it hides the library from the
+  reader, and an untyped one can stop the compilation of its callers. A helper
+  is for what the library does not have, such as `add32`, the sum modulo 2^32.
 - A program is in the style of `epsil fix`:
-  `npx tsx src/cli/epsil.ts fix --write <file>`. Five programs have a type on
-  several lines, which the formatter refuses (CE-3204).
+  `npx tsx src/cli/epsil.ts fix --write <file>`.
+- A program made of several files is a folder: `main.epsil` and the modules it
+  imports, next to it. `main.epsil` holds the checks and the final string, and
+  the size of the program is the size of its files together.
+  `benchmarks/epsil-applications.mts` measures the one-file programs only.
 
 ## Running
 
 One program:
-`npx tsx src/cli/epsil.ts --time-limit 0 test/epsil/applications/<name>.epsil`.
-`monkey-interpreter`, `ode-solvers` and `polynomial-algebra` can take more than
-the default time limit of 10 seconds.
+`npx tsx src/cli/epsil.ts --time-limit 0 test/epsil/applications/<name>.epsil`
+(`<name>/main.epsil` for a folder). `monkey-interpreter`, `ode-solvers` and
+`polynomial-algebra` can take more than the default time limit of 10 seconds.
 
 All of them, in the nightly run:
 `CE_NIGHTLY=1 npx jest --config ./config/jest.config.cjs -w 2 -- test/compute-engine/nightly/epsil-applications.test.ts`.

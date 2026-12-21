@@ -1349,7 +1349,7 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual(['Add', 1, ['g', 2]]);
     expect(
       value(
-        'hold id(e) = e; function f(q) { id(id(Integrate(g(q, x)))) }; f(2)'
+        'hold id(e) = e; function f(q) { id(id(Integrate(evaluate(g(q, x))))) }; f(2)'
       )
     ).toEqual(['Integrate', ['g', 2, 'x']]);
     expect(
@@ -1495,7 +1495,7 @@ describe('hold: a caller local in a nested held call', () => {
     // call: in `x/x · p · y^2` it is `y`, not `x`, and the derivative is not
     // 0, the derivative in `x`.
     expect(
-      value('hold id(e) = e; function f(p) { id(id(D(x/x * p * y^2))) }; f(2)')
+      value('hold id(e) = e; function f(p) { id(id(D(x/x * evaluate(p) * y^2))) }; f(2)')
     ).toEqual(['Multiply', 4, 'y']);
     // In a held block, a node that does not mention a local of the block is
     // read. One that mentions it is not: the local `x` is the variable,
@@ -1503,7 +1503,7 @@ describe('hold: a caller local in a nested held call', () => {
     // does not give 2, the derivative in `y`.
     expect(
       value(
-        'hold id(e) = e; function f(p) { id(id(do { let q = p; D(q * x^3) })) }; f(2)'
+        'hold id(e) = e; function f(p) { id(id(do { let q = p; D(evaluate(q) * x^3) })) }; f(2)'
       )
     ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
     expect(
@@ -1522,7 +1522,7 @@ describe('hold: a caller local in a nested held call', () => {
     for (const [params, body, arg] of [
       ['p', 'do { let x = 3; D(p * x^2) }', '2'],
       ['p', 'do { let x = 3; 1 + D(p * x^2) }', '2'],
-      ['p', 'do { let x = 3; Integrate(p * x) }', '2'],
+      ['p', 'do { let x = 3; Integrate(x => evaluate(p) * x) }', '2'],
       ['p', 'do { let x = 3; Integrate(Integrate(p * x * y)) }', '2'],
       ['p', 'do { let x = 3; Limit(p * x * y, 1) }', '2'],
       ['p', 'Sum(D(p * k * x^2), k, 1, 2)', '2'],
@@ -1550,7 +1550,7 @@ describe('hold: a caller local in a nested held call', () => {
     ).toBe(12);
     expect(
       value(
-        H + 'function f(p) { id(id(do { let x = 3; Integrate(p * x) })) }; f(2)'
+        H + 'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
       )
     ).toEqual([
       'Integrate',
@@ -1573,24 +1573,23 @@ describe('hold: a caller local in a nested held call', () => {
     );
   });
 
-  // CE-2507: a `D` or a `Series` whose canonical form keeps two candidates,
-  // a caller local and an unknown, chooses its variable with the caller
-  // locals replaced by their values, as outside a nested call.
+  // CE-2507: variable inference sees the formula after explicit reads.
+  // A nested held call must supply the same formula as a single call.
   test('a calculus node whose candidates include a caller local', () => {
     const { value } = fresh();
     const H = 'hold id(e) = e; ';
     for (const [params, body, arg] of [
-      ['p', 'D(p * y)', '2'],
-      ['p', 'D(p * t^2 + Length("ab"))', '2'],
+      ['p', 'D(evaluate(p) * y)', '2'],
+      ['p', 'D(evaluate(p) * t^2 + Length("ab"))', '2'],
       ['p', 'do { let G = Sin(t); D(p * G) }', '2'],
-      ['p', 'D(x/x * p * y^2)', '2'],
+      ['p', 'D(x/x * evaluate(p) * y^2)', '2'],
       ['p, q', 'D(p * q * y)', '2, 3'],
       ['p', 'D(p(y))', '(t) => t^2'],
       ['p', 'D(p * y, y) + D(p * z)', '2'],
       ['p', 'Series(p * Exp(y))', '2'],
       // No variable is chosen: the locals are read, and the derivative
       // stays as outside a nested call.
-      ['p', 'D(p * y * z)', '2'],
+      ['p', 'D(evaluate(p) * y * z)', '2'],
       ['p', 'Series(p * y * z)', '2'],
       ['p', 'do { let y = 3; D(p * y * t) }', '2'],
     ]) {
@@ -1601,37 +1600,36 @@ describe('hold: a caller local in a nested held call', () => {
         value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
       );
     }
-    expect(value(H + 'function f(p) { id(id(D(p * y))) }; f(2)')).toBe(2);
+    expect(value(H + 'function f(p) { id(id(D(evaluate(p) * y))) }; f(2)')).toBe(2);
     expect(
-      value(H + 'function f(p) { id(id(D(p * t^2 + Length("ab")))) }; f(2)')
+      value(H + 'function f(p) { id(id(D(evaluate(p) * t^2 + Length("ab")))) }; f(2)')
     ).toEqual(['Multiply', 4, 't']);
-    expect(value(H + 'function f(p) { id(id(D(p * y * z))) }; f(2)')).toEqual([
+    expect(value(H + 'function f(p) { id(id(D(evaluate(p) * y * z))) }; f(2)')).toEqual([
       'D',
       ['Multiply', 2, 'y', 'z'],
     ]);
   });
 
-  // CE-2479: the parameters of the integrand of an `Integrate` with no limit
-  // are the unknowns in the scope of the caller, where a caller local has a
-  // value, as outside a nested call.
+  // CE-2479: an integrand with no limit infers its parameters from the
+  // supplied formula. An escape can read a caller local before inference.
   test('a caller local in an integral with no limit', () => {
     const { value } = fresh();
     const H = 'hold id(e) = e; ';
     for (const [params, body, arg] of [
-      ['p', 'Integrate(p * x^2)', '2'],
-      ['p', 'Integrate(p * 3)', '2'],
+      ['p', 'Integrate(evaluate(p) * x^2)', '2'],
+      ['p', 'Integrate(evaluate(p) * 3)', '2'],
       ['z', 'Integrate(a * z)', '3'],
       ['p', 'Integrate(p * x * y)', '2'],
       ['x', 'Integrate(x * y)', '2'],
       ['p', 'Integrate((p * x))', '2'],
       ['p', 'Integrate(Sin(p * x))', '2'],
-      ['p', 'Integrate(p * x) + Integrate(p * y)', '2'],
+      ['p', 'Integrate(evaluate(p) * x) + Integrate(p * y)', '2'],
       ['p', 'Integrate(Integrate(p * x * y))', '2'],
       // A `Function` integrand binds its own parameters.
       ['p', 'Integrate((x) => p * x)', '2'],
       ['x', 'Integrate(Function(p * x, x))', '2'],
       // A shorthand integrand: its parameter `_1` binds the `_` (CE-2495).
-      ['p', 'Integrate(_ * p)', '2'],
+      ['p', 'Integrate(_ * evaluate(p))', '2'],
       ['p', 'Integrate(_ * p * x)', '2'],
       ['p', 'Integrate(_ * p + _2)', '2'],
       ['p', 'Integrate(_1 * p + _2)', '2'],
@@ -1644,16 +1642,16 @@ describe('hold: a caller local in a nested held call', () => {
       );
     }
     expect(
-      value(H + 'function f(p) { id(id(Integrate(p * x^2))) }; f(2)')
+      value(H + 'function f(p) { id(id(Integrate(evaluate(p) * x^2))) }; f(2)')
     ).toEqual([
       'Integrate',
       ['Function', ['Block', ['Multiply', 2, ['Power', 'x', 2]]], 'x'],
     ]);
     expect(
-      value(H + 'function f(p) { id(id(Integrate(p * 3))) }; f(2)')
+      value(H + 'function f(p) { id(id(Integrate(evaluate(p) * 3))) }; f(2)')
     ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
     expect(
-      value(H + 'function f(p) { id(id(Integrate(_ * p))) }; f(2)')
+      value(H + 'function f(p) { id(id(Integrate(_ * evaluate(p)))) }; f(2)')
     ).toEqual([
       'Integrate',
       ['Function', ['Block', ['Multiply', 2, '_1']], '_1'],
@@ -1667,15 +1665,15 @@ describe('hold: a caller local in a nested held call', () => {
     const { value } = fresh();
     const H = 'hold id(e) = e; ';
     for (const [params, body, arg] of [
-      ['p', 'Integrate(p(x))', '(t) => t^2'],
-      ['p', 'Integrate(p(x))', '(t) => t^2 + y'],
-      ['p', 'Integrate(p(x))', '(t) => a * t^2'],
-      ['p', 'Integrate(p(y))', '(t) => t * x'],
-      ['p', 'Integrate(p(x)) + 1', '(t) => t^2'],
-      ['p, q', 'Integrate(p(q, x))', '(s, t) => s * t^2, 2'],
-      ['p', 'Integrate(Integrate(p(x)))', '(t) => t^2'],
-      ['p', 'do { let x = 3; Integrate(p(x)) }', '(t) => t^2'],
-      ['p', 'do { let g = p; Integrate(g(x)) }', '(t) => t^2'],
+      ['p', 'Integrate(evaluate(p(x)))', '(t) => t^2'],
+      ['p', 'Integrate(evaluate(p(x)))', '(t) => t^2 + y'],
+      ['p', 'Integrate(evaluate(p(x)))', '(t) => a * t^2'],
+      ['p', 'Integrate(evaluate(p(y)))', '(t) => t * x'],
+      ['p', 'Integrate(evaluate(p(x))) + 1', '(t) => t^2'],
+      ['p, q', 'Integrate(evaluate(p(q, x)))', '(s, t) => s * t^2, 2'],
+      ['p', 'Integrate(Integrate(evaluate(p(x))))', '(t) => t^2'],
+      ['p', 'do { let x = 3; Integrate(evaluate(p(x))) }', '(t) => t^2'],
+      ['p', 'do { let g = p; Integrate(evaluate(g(x))) }', '(t) => t^2'],
     ]) {
       const nested = value(
         `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
@@ -1685,12 +1683,12 @@ describe('hold: a caller local in a nested held call', () => {
       );
     }
     expect(
-      value(H + 'function f(p) { id(id(Integrate(p(x)))) }; f((t) => t^2)')
+      value(H + 'function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)')
     ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
     expect(
       value(
         H +
-          'function f(p) { id(id(do { let x = 3; Integrate(p(x)) })) }; f((t) => t^2)'
+          'function f(p) { id(id(do { let x = 3; Integrate(evaluate(p(x))) })) }; f((t) => t^2)'
       )
     ).toEqual(['Integrate', ['Function', ['Block', 9]]]);
   });
@@ -1836,6 +1834,17 @@ describe('hold: an argument that changes a local of the caller', () => {
     'Error',
     ['ErrorCode', "'held-argument-writes-caller-local'", `'${name}'`],
   ];
+
+  test('a quoted store affects the caller only in an active escape', () => {
+    const { value } = fresh();
+    const store = 'do { p = p + 1; p }';
+    expect(
+      value(`hold id(e) = e; function f(p) { id(Hold(${store})) }; f(3)`)
+    ).toEqual(['Hold', ['Block', ['Assign', 'p', ['Add', 'p', 1]], 'p']]);
+    expect(
+      value(`function g(p) { id(Hold(evaluate(${store}))) }; g(3)`)
+    ).toEqual(ERR('p'));
+  });
 
   test('a store, a compound store and an element store are errors', () => {
     const { value } = fresh();
@@ -1998,22 +2007,26 @@ describe('hold: a held argument that calls a hold function', () => {
   test('a recursion of the body with a free symbol still declines', async () => {
     const sources = [
       'hold r(e) = r(e + 1); r(x)',
-      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) } }; r(2, x)',
       // The held argument of the recursive call applies the function again:
       // that application is code of the body, not of the caller.
-      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
-      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, 5)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, r(0, e)) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, r(0, e)) } }; r(2, 5)',
       // A read of the held argument next to the recursive call, in the
       // operands of a broadcast, which the asynchronous route evaluates
       // together: the read does not hide this application from the call.
-      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(1, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(2, x)',
+      // A held argument is compared as written: the value `2x` is not a part
+      // of `x + x`.
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x + x)',
     ];
     const expected = [
       ['r', 'x'],
       ['r', 2, 'x'],
       ['r', 2, 'x'],
-      5,
-      ['r', 1, 'x'],
+      15,
+      ['r', 2, 'x'],
+      ['r', 2, ['Add', 'x', 'x']],
     ];
     sources.forEach((source, i) =>
       expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
@@ -2024,6 +2037,17 @@ describe('hold: a held argument that calls a hold function', () => {
       expect(
         (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
       ).toEqual(expected[i]);
+  });
+
+  // CE-3162: the value of each inner application is its argument.
+  test.each([
+    'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+    'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
+  ])('a recursion that gives its held argument back: %s', async (source) => {
+    expect(executeEpsil(new ComputeEngine(), source).value?.json).toBe('x');
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+    ).toBe('x');
   });
 });
 
@@ -2037,6 +2061,81 @@ describe('hold: a caller local below a node that is not a read', () => {
     ['ErrorCode', "'held-argument-reads-caller-local'", `'${name}'`],
   ];
   const H = 'hold id(e) = e; ';
+
+  test.each([
+    'integrate(x, (evaluate(variable()), 0, evaluate(bound())))',
+    'std::integrate(x, evaluate(variable()), 0, evaluate(bound()))',
+    'D(x^3, [evaluate(variable()), evaluate(bound())])',
+    'limit(x, evaluate(variable()), evaluate(bound()))',
+    'series(x, evaluate(variable()), 0, evaluate(bound()))',
+  ])('Hold leaves the computed name in %s for the inner binder', async (body) => {
+    const source = `
+      let n = 0
+      function variable() scope { n = n + 10; x }
+      function bound() scope { n = n + 1; n }
+      let h = Hold(${body})
+      let before = n
+      ReleaseHold(h)
+      (before, n)
+    `;
+    expect(fresh().value(source)).toEqual(['Tuple', 1, 11]);
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+    ).toEqual(['Tuple', 1, 11]);
+  });
+
+  test.each([
+    ['id(id(D(x^3, [evaluate(v), p])))', ['Multiply', 6, 'x']],
+    ['id(id(Integrate(x, (evaluate(v), 0, p))))', 2],
+    ['id(id(Integrate(x, evaluate(v), 0, p)))', 2],
+    ['id(id(Integrate(evaluate(p)*x, (x, 0, p))))', 4],
+    ['id(id(Integrate(evaluate(p)*x, x, 0, p)))', 4],
+    ['id(id(Limit(evaluate(p)*x, evaluate(v), p)))', 4],
+    ['id(id(Series(evaluate(p)*x, evaluate(v), 0, p)))', ['Multiply', 2, 'x']],
+  ] as const)('formula names, orders and bounds in %s', async (body, expected) => {
+    const source = `${H}function f(p, v) { ${body} }; f(2, x)`;
+    expect(fresh().value(source)).toEqual(expected);
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+    ).toEqual(expected);
+  });
+
+  test.each([
+    ['id(Hold(evaluate(p) + p))', ['Hold', ['Add', 2, 'p']]],
+    ['id(id(Hold(ReleaseHold(p))))', ['Hold', 2]],
+    ['id(Hold(Hold(evaluate(p))))', ['Hold', ['Hold', ['Evaluate', 'p']]]],
+    ['id(isSame(p, 2))', 'False'],
+    ['id(isSame(evaluate(p), 2))', 'True'],
+    ['id(std::Hold(std::evaluate(p)))', ['Hold', 2]],
+    ['id(canonicalForm(Hold(evaluate(p) + 0)))', ['Hold', 2]],
+    ['id(canonicalForm(evaluate(p)))', 2],
+    ['id(Hold(evaluate(Expand(p*x))))', ERR('p')],
+  ] as const)(
+    'only active escapes read caller locals in %s',
+    async (body, expected) => {
+      const source = `${H}function f(p) { ${body} }; f(2)`;
+      expect(fresh().value(source)).toEqual(expected);
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(expected);
+    }
+  );
+
+  test('binding the caller local does not execute the escape', () => {
+    expect(
+      fresh().value(`
+        let n = 0
+        function tick(k) scope { n = n + 1; k }
+        hold skip(e) = 0
+        hold id(e) = e
+        function f(p) scope {
+          skip(Hold(evaluate(tick(p))))
+          id(Hold(evaluate(tick(p))))
+        }
+        (f(2), n)
+      `)
+    ).toEqual(['Tuple', ['Hold', 2], 1]);
+  });
 
   test('a parameter or a local below a lazy operator is an error', () => {
     const { value } = fresh();
@@ -2210,7 +2309,12 @@ describe('hold: a caller local below a node that is not a read', () => {
       value(
         'function MatchCase(p, b) { b }; function f(k) { Hold(MatchCase(_k, k)) }; f(5)'
       )
-    ).toEqual(['Hold', ['MatchCase', '_k', 5]]);
+    ).toEqual(['Hold', ['MatchCase', '_k', 'k']]);
+    expect(
+      value(
+        'function MatchCase(p, b) { b }; function f(k) { x => MatchCase(_k, k) }; f(5)(0)'
+      )
+    ).toBe(5);
   });
 
   test('the same call on the asynchronous route', async () => {
@@ -2241,7 +2345,7 @@ describe('hold: a caller local below a node that is not a read', () => {
     // variable of a set-builder and of a `D`.
     expect(value(`${H}function f(p) { id(id(Hold(p + x))) }; f(2)`)).toEqual([
       'Hold',
-      ['Add', 2, 'x'],
+      ['Add', 'p', 'x'],
     ]);
     expect(
       value(`${H}function f() { let Pi = 3; id(Expand(std::pi)) }; f()`)

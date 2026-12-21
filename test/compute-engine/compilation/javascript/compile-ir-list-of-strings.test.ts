@@ -10,13 +10,13 @@
  * on, with `passes: false` and with `constantFold: false`.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { parseEpsil } from '../../../../src/epsil/parse-epsil';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { parseEpsil } from '../../../../src/epsil/parse-epsil.js';
 import {
   isFunction,
   isString,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 type Vars = Record<string, unknown>;
@@ -118,12 +118,13 @@ describe('Characters and GraphemeClusters', () => {
     );
   });
 
-  test('declines on glsl and in the bigint mode', () => {
+  test('declines on glsl; compiles in the bigint mode', () => {
     expect(declines(['Length', ['Characters', 's']], { to: 'glsl' })).toBe(
       true
     );
+    // Its values: `ir-bigint-text.test.ts`.
     expect(declines(['Length', ['Characters', 's']], { mode: 'bigint' })).toBe(
-      true
+      false
     );
   });
 });
@@ -846,17 +847,61 @@ describe('the orders of strings and of characters (CE-1574)', () => {
     ['Sort(L)', ['Sort', 'L']],
     ['Unique(L)', ['Unique', 'L']],
     ['Less(s, t)', ['Less', 's', 't']],
-  ])('%s declines on glsl, interval-js and in the bigint mode', (_, json) => {
+  ])('%s declines on glsl and interval-js, compiles in the bigint mode', (_, json) => {
     expect(declines(json, { to: 'glsl' })).toBe(true);
     expect(declines(json, { to: 'interval-js' })).toBe(true);
-    expect(declines(json, { mode: 'bigint' })).toBe(true);
+    // Its values: `ir-bigint-text.test.ts`.
+    expect(declines(json, { mode: 'bigint' })).toBe(false);
   });
+});
+
+describe('IndexOf of strings', () => {
+  const search = ['IndexOf', 'L', 's'];
+
+  test.each([true, false])('first match or zero, folding %s', (constantFold) => {
+    const code = js(search, { constantFold });
+    for (const vars of [
+      { L: [], s: '' },
+      { L: ['a', 'b', 'b'], s: 'b' },
+      { L: ['a', 'b'], s: 'A' },
+      { L: ['a', ''], s: '' },
+      { L: ['e\u0301', 'é'], s: 'é' },
+      { L: ['🇫🇷', 'é'], s: 'e\u0301' },
+      { L: ['a', '\ud800'], s: '�' },
+    ]) expect(code.run!(vars)).toBe(interpreted(search, vars));
+  });
+
+  test('empty literal and computed list with folding disabled', () => {
+    const options = { constantFold: false };
+    expect(run(['IndexOf', ['List'], 's'], { s: 'x' }, options)).toBe(0);
+    const split = ['IndexOf', ['StringSplit', 's'], 't'];
+    expect(run(split, { s: 'a b b', t: 'b' }, options)).toBe(2);
+  });
+
+  test('only the prefix up to the first match is read', () => {
+    const L = ['hit', 'tail'];
+    Object.defineProperty(L, 1, { get() { throw new Error('read past hit'); } });
+    expect(run(search, { L, s: 'hit' })).toBe(1);
+  });
+
+  test('decline nested lists, a possibly absent needle and non-JS targets', () => {
+    expect(declines(['IndexOf', 'M', 'L'])).toBe(true);
+    expect(declines(['IndexOf', 'L', ['At', 'L', 'i']])).toBe(true);
+    for (const to of ['glsl', 'interval-js'])
+      expect(declines(search, { to })).toBe(true);
+  });
+});
+
+test('Contains finds a complete list element', () => {
+  const expr = ['Contains', 'L', str('x')];
+  agrees(expr, [{ L: [] }, { L: ['xy'] }, { L: ['a', 'x'] }]);
+  for (const to of ['glsl', 'interval-js'])
+    expect(declines(expr, { to })).toBe(true);
 });
 
 describe('the orders and the other operators stay declined', () => {
   test.each([
     ['Max(L)', ['Max', 'L']],
-    ['Contains(L, "x")', ['Contains', 'L', str('x')]],
     [
       'Reduce(Characters(s), (a, b) -> String(a, b))',
       ['Reduce', ['Characters', 's'], fn(['String', 'p', 'q'], 'p', 'q')],
@@ -889,9 +934,13 @@ describe('the orders and the other operators stay declined', () => {
     ['Coalesce(At(L, i), "z")', ['Coalesce', ['At', 'L', 'i'], str('z')]],
     ['s == "a"', ['Equal', 's', str('a')]],
     ['Reverse(Characters(s))', ['Reverse', ['Characters', 's']]],
-  ])('%s declines on glsl and in the bigint mode', (_, json) => {
+  ])('%s declines on glsl', (_, json) => {
     expect(declines(json, { to: 'glsl' })).toBe(true);
-    expect(declines(json, { mode: 'bigint' })).toBe(true);
+    // The bigint mode reads no input declared `real` (`i`), and compiles
+    // the others (their values: `ir-bigint-text.test.ts`).
+    expect(declines(json, { mode: 'bigint' })).toBe(
+      JSON.stringify(json).includes('"i"')
+    );
   });
 });
 

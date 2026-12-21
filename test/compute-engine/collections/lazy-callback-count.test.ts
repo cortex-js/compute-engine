@@ -185,9 +185,10 @@ describe('lazy collection: a consumer that needs fewer elements runs fewer', () 
   });
 
   // Indexing materializes ONE element, not the prefix and not the whole
-  // collection.
+  // collection. The `Map` is not assigned: an assignment lists a finite
+  // collection whose callback has an effect (CE-3190).
   test('indexing a lazy Map materializes one element: 1 run', () => {
-    expect(run(`let s = Map((x) => x + t1(), [1, 2, 3])\nlet v = s[2]\n(v, n)`)) //
+    expect(run(`let v = At(Map((x) => x + t1(), [1, 2, 3]), 2)\n(v, n)`)) //
       .toBe('(3, 1)');
   });
 
@@ -201,9 +202,19 @@ describe('lazy collection: a consumer that needs fewer elements runs fewer', () 
   test('Take of a lazy Map is itself lazy: 0 runs', () => {
     expect(
       run(
-        `let s = Take(Map((x) => x + t1(), [1, 2, 3, 4, 5]), 2)\n(Length(s), n)`
+        `let s = Length(Take(Map((x) => x + t1(), [1, 2, 3, 4, 5]), 2))\n(s, n)`
       )
     ).toBe('(2, 0)');
+  });
+
+  // An assignment lists the `Take`, and runs the callback for the elements
+  // taken only (CE-3190).
+  test('an assigned Take of a lazy Map runs the elements taken: 2 runs', () => {
+    expect(
+      run(
+        `let s = Take(Map((x) => x + t1(), [1, 2, 3, 4, 5]), 2)\n(Length(s), n)`
+      )
+    ).toBe('(2, 2)');
   });
 
   // Summing a TAKE runs the callback only for the elements taken.
@@ -214,42 +225,27 @@ describe('lazy collection: a consumer that needs fewer elements runs fewer', () 
   });
 });
 
-describe('lazy collection: an EFFECTFUL callback is re-run per consumption', () => {
+describe('lazy collection: an EFFECTFUL callback of an assigned collection', () => {
   //
-  // DELIBERATE, and distinct from everything above. The guarantee is one run
-  // per element per CONSUMPTION, not one run per element ever: a lazy
-  // collection is a RECIPE, and consuming it again re-runs the recipe. Two
-  // separate gates in the element memo
-  // (`boxed-expression/collection-element-memo.ts`) keep it that way here, and
-  // they are not the same gate:
+  // A lazy collection is a RECIPE: consuming it again re-runs the recipe, and
+  // the element memo (`boxed-expression/collection-element-memo.ts`) keeps no
+  // element of this instance, whose callback writes the counter `n`. A
+  // VARIABLE is not a recipe: an assignment lists a finite collection whose
+  // callback has an effect, and runs the callback once per element there
+  // (CE-3190). A read of the variable, by position or by a fold, runs it no
+  // more.
   //
-  // - Reading ONE element commits only a PARTIAL prefix, and partial entries
-  //   are refused for an impure instance, because a later complete walk would
-  //   re-draw and replace the prefix — two reads of the same element of the
-  //   same instance would then disagree.
-  // - The complete walk a `Sum` performs is committable for an impure
-  //   instance in principle, but this instance is refused a step earlier: the
-  //   dependency snapshot bails on the counter `n`, an unbound symbol it
-  //   cannot key an invalidation stamp to, so no entry is ever written.
-  //   (`CE_DEBUG_DEPS=1` prints `[deps] ineligible: unbound symbol 'n'`.)
-  //
-  // Pinned so a future memo change that started caching impure elements is a
-  // visible decision rather than a silent one.
-  //
-  test('reading the same element twice runs the callback twice', () => {
+  test('an assigned lazy Map runs each element once, at the assignment', () => {
     expect(
       run(
         `let s = Map((x) => x + t1(), [1, 2, 3])\nlet a = s[1]\nlet b = s[1]\n(a + b, n)`
       )
-    ).toBe('(4, 2)');
-  });
-
-  test('summing the same lazy Map twice runs each element twice', () => {
+    ).toBe('(4, 3)');
     expect(
       run(
         `let s = Map((x) => x + t1(), [1, 2, 3])\nlet a = Sum(s)\nlet b = Sum(s)\n(a + b, n)`
       )
-    ).toBe('(18, 6)');
+    ).toBe('(18, 3)');
   });
 });
 

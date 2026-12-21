@@ -2,8 +2,9 @@
 // `Iterate` under a consumer that bounds it, and of `Pipe`. Each compiled
 // value is compared with the value of the interpreter for the same input.
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { executeEpsil, parseEpsil, resolveLibraryNames } from '../../../../src/epsil.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
 
 type Json = any;
 
@@ -50,7 +51,156 @@ function complexParts(value: any): [number, number] {
 
 const comparator = (body: Json): Json => ['Function', body, 'a', 'b'];
 
+describe('Epsil orderings', () => {
+  let engine: ComputeEngine;
+  beforeEach(() => {
+    engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('xs', 'list<real>');
+    engine.declare('pairs', 'list<tuple<real, real>>');
+    engine.declare('rows', 'list<list<real>>');
+  });
+  const expression = (s: string) =>
+    engine.box(resolveLibraryNames(parseEpsil(s)[0], s, engine));
+  const js = (s: string) => compile(expression(s), { fallback: false });
+  const samples = [[], [3], [-2, 2, 0, 3, -3], [3, -2, 2, -1, 1]];
+
+  test.each([
+    'xs |> by(-_)',
+    'xs[by(-_)]',
+    'sort(xs, by(-_))',
+    'xs |> by(abs)',
+    'xs |> reverse(by(abs(_)))',
+    'xs |> by(abs(_), reverse(by(_)))',
+    'xs |> reverse(by(abs(_), reverse(by(_))))',
+    'xs |> by(t => if t < 0 { NaN } else { 1 }, t => -t)',
+    'ordering(xs, reverse(by(_)))',
+    'ordering(xs, by(abs(_), _))',
+  ])('%s agrees with the interpreter', (s) => {
+    const e = expression(s);
+    const result = js(s);
+    for (const xs of samples) {
+      const expected = engine.withValues({ xs: engine.box(['List', ...xs]) }, () =>
+        Array.from(e.evaluate().each(), (x) => x.re)
+      );
+      expect(result.run!({ xs } as never)).toEqual(expected);
+    }
+  });
+
+  test.each([
+    'xs |> by(_) |> first',
+    'xs |> reverse(by(abs(_))) |> first',
+    'xs |> by(t => if t < 0 { NaN } else { t }) |> first',
+    'first(sort(xs, by(t => NaN)))',
+  ])('%s keeps the earliest winner in one scan', (s) => {
+    const result = js(s);
+    expect(result.code.match(/_SYS.tick/g)).toHaveLength(1);
+    expect(result.code).not.toMatch(/_ordering|\.sort\(|new Array/);
+    const e = expression(s);
+    for (const xs of [...samples, [-3, -4], [2, -2]]) {
+      const expected = engine.withValues({ xs: engine.box(['List', ...xs]) }, () =>
+        e.evaluate().re
+      );
+      expect(result.run!({ xs } as never)).toEqual(expected);
+    }
+  });
+
+  test('Missing elements follow NaN keys in either direction', () => {
+    expect(js('ordering([Missing, 3, NaN, 1], by(_))').run!({})).toEqual([4, 2, 3, 1]);
+    expect(js('ordering([Missing, 3, NaN, 1], reverse(by(_)))').run!({})).toEqual([2, 4, 3, 1]);
+    expect(js('[Missing, 2, 1] |> by(t => 0) |> first').run!({})).toBe(2);
+    expect(js('sort([Missing, 2, 1], t => 0)').run!({})).toEqual([2, 1, NaN]);
+    expect(js('[Missing, Missing] |> by(_) |> first').run!({})).toBeNaN();
+    expect(js('[NaN, NaN] |> by(_) |> first').run!({})).toBeNaN();
+  });
+
+  test('resolve a captured literal before deciding whether first can fuse', () => {
+    engine.assign('scores', engine.box(['List', 'Missing', 2, 1]));
+    expect(js('scores |> by(t => 1) |> first').run!({})).toBe(2);
+    for (const s of [
+      'ordering([m, 2, 1], by(t => 0))',
+      '[m, 2, 1] |> by(t => 0) |> first',
+      'sort([m, 2, 1], t => 0)',
+    ])
+      expect(() => js('let m = Missing\n' + s)).toThrow(/unresolved .*Missing/);
+  });
+
+  test('reuse a closed ordering without reversing tied entries', () => {
+    const ranks = js(`
+      let rank = by(abs(_))
+      (xs[rank][1], xs |> reverse(rank) |> first)
+    `);
+    expect(ranks.run!({ xs: [-2, 2, 1] } as never)).toEqual([1, -2]);
+    const desc = js('let rank = reverse(by(_))\nordering(xs, rank)');
+    expect(desc.run!({ xs: [-2, 2, 1] } as never)).toEqual([2, 3, 1]);
+    expect(() => js('let rank = by(_)\nrank')).toThrow(/By/);
+    expect(() => js('let rank = by(_)\nrank = by(-_)\nxs[rank]')).toThrow(/By/);
+    expect(() => js('let a = 0\nlet rank = by(_ + a)\nxs[rank]')).toThrow(/By/);
+  });
+
+  test('qualifying uses laps descending, seconds ascending and stable ties', () => {
+    const r = js(`
+      let results = [
+        {runner: "Jo", laps: 4, seconds: 72},
+        {runner: "Bo", laps: 5, seconds: 93},
+        {runner: "Li", laps: 5, seconds: 88},
+        {runner: "Ana", laps: 5, seconds: 93},
+        {runner: "Mo", laps: 5, seconds: 0}
+      ]
+      let rank = by(reverse(by(_.laps)), _.seconds)
+      let finishers = results[_.seconds > 0]
+      ordering(finishers, rank)
+    `);
+    expect(r.run!({})).toEqual([3, 2, 4, 1]);
+  });
+
+  test('tuple ties retain input order and a later key can break them', () => {
+    const pairs = [[1, 5], [3, 4], [2, 5]];
+    const input = { pairs } as never;
+    const top = js('pairs |> reverse(by(_[2])) |> first');
+    expect(top.run!(input)).toEqual([1, 5]);
+    expect(top.code).not.toMatch(/_ordering|new Array/);
+    expect(js('pairs |> by(-_[2], -_[1])').run!(input)).toEqual([
+      [2, 5], [1, 5], [3, 4],
+    ]);
+    const longest = js('(rows |> reverse(by(length)) |> first)[1]');
+    expect(longest.run!({ rows: [[1], [2, 3], [4, 5]] } as never)).toBe(2);
+  });
+
+  test.each([
+    'xs |> by(t => random())',
+    'xs |> by(t => random()) |> first',
+    'xs |> by((a, b) => a - b)',
+    'xs |> by(_ > 0)',
+  ])('%s declines', (s) => {
+    expect(() => js(s)).toThrow(/By/);
+  });
+});
+
 describe('COMPILED SORT WITH A COMPARATOR', () => {
+  test.each([
+    ['p[1] - q[1]', [30, 20, 10]],
+    ['p[1] < q[1] or (p[1] == q[1] and p[2] < q[2])', [20, 30, 10]],
+  ] as const)('sorts real distances and integer indices by %s', (order, expected) => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('distances', 'list<real>');
+    const { diagnostics } = executeEpsil(engine, `
+function ranked(d: list<real>, labels: list<integer>) {
+  let pairs = [(d[i], i) for i in 1..length(d)]
+  let rankedPairs = sort(reverse(pairs), (p, q) => ${order})
+  [labels[t[2]] for t in rankedPairs]
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.expr(['ranked', 'distances', ['List', 10, 20, 30]]);
+    const result = compile(call, { fallback: false });
+    const distances = [2.5, 0.25, 0.25];
+    const reference = call.subs({ distances: ['List', ...distances] }).evaluate();
+    expect(Array.from(reference.each(), (v) => v.re)).toEqual(expected);
+    expect(result.run!({ distances } as never)).toEqual(expected);
+    expect(result.run!({ distances: [] } as never)).toEqual([]);
+  });
+
   // A declared input cannot hold an absent element (a declared type cannot
   // name `missing`, `docs/ERROR-MODEL.md`, "`Missing` is a result only"), so
   // the absent element is written in the list, and only the interpreter is

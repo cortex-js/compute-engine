@@ -25,11 +25,43 @@ function ints(n: number, f: (i: number) => number): Expression[] {
   return Array.from({ length: n }, (_, i) => ce.number(f(i)));
 }
 
+/** The domain of a concrete value: a number with no unknowns, a string, a
+ * boolean constant or a literal list. `undefined` for any other
+ * expression. */
+function referenceDomain(x: Expression): string | undefined {
+  if (isString(x)) return 'string';
+  if (x.symbol === 'True' || x.symbol === 'False') return 'boolean';
+  if (isFunction(x, 'List')) return 'list';
+  if (isNumber(x) || (x.unknowns.length === 0 && x.type.matches('number')))
+    return 'number';
+  return undefined;
+}
+
+/** The equality of two values: `undefined` when it is not decided. */
+function referenceEqual(a: Expression, b: Expression): boolean | undefined {
+  if (a.isSame(b)) return true;
+  const da = referenceDomain(a);
+  const db = referenceDomain(b);
+  if (da === undefined || db === undefined) return undefined;
+  if (da !== db) return false;
+  if (da === 'number') return a.isEqual(b);
+  if (da !== 'list') return false;
+  if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return false;
+  let result: boolean | undefined = true;
+  for (let i = 0; i < a.nops; i++) {
+    const eq = referenceEqual(a.ops[i], b.ops[i]);
+    if (eq === false) return false;
+    if (eq === undefined) result = undefined;
+  }
+  return result;
+}
+
 /**
  * The membership test of a literal set before the hash index: each element
- * is compared with the target. `true` when an element is `isSame` the target
- * or is a number that `isEqual` says is equal to it; `undefined` when no
- * element matches and a comparison is undecided; `false` otherwise.
+ * is compared with the target. `true` when an element is equal to the
+ * target; `undefined` when no element is and a comparison is undecided;
+ * `false` otherwise. Two concrete values of two domains (a number and a
+ * string) differ.
  */
 function referenceSetContains(
   ops: ReadonlyArray<Expression>,
@@ -37,14 +69,9 @@ function referenceSetContains(
 ): boolean | undefined {
   let indeterminate = false;
   for (const op of ops) {
-    if (target.isSame(op)) return true;
-    if (isNumber(target) && isNumber(op)) {
-      const eq = target.isEqual(op);
-      if (eq === true) return true;
-      if (eq !== false) indeterminate = true;
-    } else if (isString(target) && isString(op)) {
-      // Two different strings
-    } else indeterminate = true;
+    const eq = referenceEqual(target, op);
+    if (eq === true) return true;
+    if (eq === undefined) indeterminate = true;
   }
   return indeterminate ? undefined : false;
 }
@@ -52,7 +79,8 @@ function referenceSetContains(
 describe('Set equality gives the same answers', () => {
   test.each([
     [['Set', ['Rational', 1, 2], 1], ['Set', 0.5, 1], 'True'],
-    [['Set', 'x', 1], ['Set', 'y', 1], 'False'],
+    // Undecided: the two sets are equal when `x` is `y`
+    [['Set', 'x', 1], ['Set', 'y', 1], undefined],
     [['Set', 'x', 1], ['Set', 1, 'x'], 'True'],
     [['Set', 1, 2], ['Set', 2, 3], 'False'],
     [['Set', 1, 2], ['Set', 2, 1], 'True'],
@@ -70,6 +98,136 @@ describe('Set equality gives the same answers', () => {
     expect(a.isEqual(b)).toBe(true);
     expect(a.isEqual(c)).toBe(false);
     expect(c.isEqual(a)).toBe(false);
+  });
+});
+
+// `isEqual()` of two set literals compares the values of the elements, as it
+// does for two lists, and not their trees. An element with a free variable
+// makes the answer `undefined`, except when no value of the variable can
+// make the two sets equal.
+describe('CE-3415: equality of sets with elements that are not evaluated', () => {
+  const box = (json: unknown) => ce.box(json as any);
+
+  /** `isEqual()` in both directions, which must agree, and `Equal`. */
+  function check(a: unknown, b: unknown, expected: boolean | undefined) {
+    const [x, y] = [box(a), box(b)];
+    expect(x.isEqual(y)).toBe(expected);
+    expect(y.isEqual(x)).toBe(expected);
+    const equal = box(['Equal', a, b]).evaluate();
+    if (expected === undefined) expect(equal.operator).toBe('Equal');
+    else expect(equal.symbol).toBe(expected ? 'True' : 'False');
+  }
+
+  test('the witness of the issue', () => {
+    const ce = new ComputeEngine();
+    const A = ce.parse('\\{\\cos 0, 2\\}');
+    expect(A.isEqual(ce.parse('\\{1, 2\\}'))).toBe(true);
+  });
+
+  test('an element that is a function of constants', () => {
+    check(['Set', ['Cos', 0], 2], ['Set', 1, 2], true);
+    check(['Set', ['Cos', 0], 2], ['Set', 1, 3], false);
+    check(['Set', 'Pi', 2], ['Set', 3, 2], false);
+    check(['Set', ['Sqrt', 2], 2], ['Set', ['Sqrt', 3], 2], false);
+    check(
+      ['Set', ['Ln', 6], 2],
+      ['Set', ['Add', ['Ln', 2], ['Ln', 3]], 2],
+      true
+    );
+  });
+
+  test('a symbol with a value, read again after an assignment', () => {
+    const ce = new ComputeEngine();
+    ce.assign('v', 1);
+    const a = ce.box(['Set', 'v', 2]);
+    const b = ce.box(['Set', 1, 2]);
+    expect(a.isEqual(b)).toBe(true);
+    ce.assign('v', 5);
+    expect(a.isEqual(b)).toBe(false);
+  });
+
+  test('two elements with one value count once', () => {
+    check(['Set', ['Cos', 0], 1, 2], ['Set', 1, 2], true);
+    check(['Set', ['Cos', 0], 1, 2], ['Set', 1, 2, 3], false);
+    check(['Set'], ['Set', ['Cos', 0]], false);
+  });
+
+  test('an element that is a collection, a tuple or a quantity', () => {
+    check(['Set', ['Set', ['Cos', 0]], 2], ['Set', ['Set', 1], 2], true);
+    check(['Set', ['List', ['Cos', 0]], 2], ['Set', ['List', 1], 2], true);
+    check(['Set', ['List', 3], 2], ['Set', ['List', 1], 2], false);
+    check(['Set', ['Tuple', ['Cos', 0], 3]], ['Set', ['Tuple', 1, 3]], true);
+    check(
+      ['Set', ['Quantity', 1000, 'm'], 2],
+      ['Set', ['Quantity', 1, 'km'], 2],
+      true
+    );
+  });
+
+  test('a comprehension over a finite domain', () => {
+    const evens = [
+      'Set',
+      ['Multiply', 2, 'k'],
+      ['Element', 'k', ['Range', 1, 3]],
+    ];
+    check(evens, ['Set', 2, 4, 6], true);
+    check(evens, ['Set', 2, 4, 5], false);
+  });
+
+  test('a free variable makes the answer undecided', () => {
+    check(['Set', 'x', 1], ['Set', 'y', 1], undefined);
+    check(['Set', 'x', 1], ['Set', 2, 1], undefined);
+    check(['Set', 'x', 1], ['Set', 1], undefined);
+    check(['Set', 'x', ['Cos', 0]], ['Set', 1, 'x'], true);
+  });
+
+  test('a free variable that no value can settle', () => {
+    // `x` is not both 1 and 2
+    check(['Set', 'x', 1], ['Set', 'x', 2], false);
+    check(['Set', 'x'], ['Set', 1, 2], false);
+    // 5 is not an element of the second set
+    check(['Set', 'x', 5], ['Set', 1, 2], false);
+  });
+
+  test('a set expression with a free variable', () => {
+    check(['Union', ['Set', 'x'], ['Set', 1]], ['Set', 1], undefined);
+    check(['Union', ['Set', 'x'], ['Set', 1]], ['Set', 1, 'x'], true);
+    const multiples = [
+      'Set',
+      ['Multiply', 'a', 'k'],
+      ['Element', 'k', ['Range', 1, 3]],
+    ];
+    // Equal when `a` is 0
+    check(multiples, ['Set', 0], undefined);
+  });
+
+  test('an element with an effect is not evaluated for each pair', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.number(0);
+      },
+    });
+    const a = ce.box(['Set', 'x', ['Tick']]);
+    expect(a.isEqual(ce.box(['Set', 1, 2]))).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  test('an assumption decides the equality', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.box(['Equal', 'p', 'q']));
+    expect(ce.box(['Set', 'p', 1]).isEqual(ce.box(['Set', 'q', 1]))).toBe(true);
+  });
+
+  test('isIdenticallyEqual() proves the equality of the elements', () => {
+    const a = box(['Set', ['Add', 'x', 'x'], 1]);
+    const b = box(['Set', ['Multiply', 2, 'x'], 1]);
+    expect(a.isEqual(b)).toBeUndefined();
+    expect(a.isIdenticallyEqual(b)).toBe(true);
   });
 });
 
@@ -121,16 +279,45 @@ describe('the membership in a large literal set gives the same answers', () => {
     ce.box(['Add', 'x', 1]),
   ];
 
+  const lists: Expression[] = [
+    ce.box(['List', 3, 4]),
+    ce.box(['List', ['Rational', 1, 2], 1]),
+    ce.box(['List', 'x', 4]),
+    ce.box(['List', ['List', 1], "'a'"]),
+    ce.box(['List']),
+  ];
+  const booleans: Expression[] = [ce.True, ce.False];
+  const listTargets: Expression[] = [
+    ce.box(['List', 3, 4]),
+    ce.box(['List', 3, 5]),
+    ce.box(['List', 0.5, 1]),
+    ce.box(['List', 'y', 4]),
+    ce.box(['List', ['List', 1], "'a'"]),
+    ce.box(['List', ['List', 2], "'a'"]),
+    ce.box(['List', 3]),
+    ce.box(['List']),
+  ];
+
   for (const [name, xs] of [
-    ['mixed elements', elements],
+    ['mixed elements', [...elements, ...lists, ce.True]],
     ['numbers and strings', [...numbersAndStrings, ...ints(20, (i) => 50 + i)]],
+    [
+      'numbers, strings, lists and booleans',
+      [...numbersAndStrings, ...ints(10, (i) => 50 + i), ...lists, ...booleans],
+    ],
     ['strings', Array.from({ length: 40 }, (_, i) => ce.string(`s${i}`))],
   ] as const) {
     test(name, () => {
       const set = setOf(xs);
       expect(isFunction(set) && set.nops >= 32).toBe(true);
       if (!isFunction(set)) return;
-      for (const target of [...targets, ce.string('s3'), ce.string('t')])
+      for (const target of [
+        ...targets,
+        ...listTargets,
+        ce.True,
+        ce.string('s3'),
+        ce.string('t'),
+      ])
         expect([target.toString(), set.contains(target)]).toEqual([
           target.toString(),
           referenceSetContains(set.ops, target),

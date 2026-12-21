@@ -321,6 +321,14 @@ describe('EPSIL `where` ANNOTATIONS (D13: prefix-mode termination)', () => {
     ]);
   });
 
+  test('the clause of a later statement does not quantify a `type` body (CE-3138)', () => {
+    const result = run(
+      'type Box<T> = tuple<v: T>\nfunction f(x: T) -> T where T { x }\nf(Box(1))'
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value).toBe('Box(1)');
+  });
+
   test('a BRACKETED comma inside a bound does not split the clause', () => {
     expect(
       validEpsil('let f: (T, U) -> T where T: tuple<integer, string>, U')
@@ -361,7 +369,9 @@ describe('EPSIL `where` × the `type` statement (D13: shadowing)', () => {
     const r = run(
       'type point = tuple<number, number>\nlet g: (point) -> point\nfunction g(p) { p }\ng(5)'
     );
-    expect(r.value).toBe('Error(ErrorCode("incompatible-type", "point", "5"), 5)');
+    expect(r.value).toBe(
+      'Error(ErrorCode("incompatible-type", "point", "5"), 5)'
+    );
   });
 
   test('a quantified name still binds structurally in its arm', () => {

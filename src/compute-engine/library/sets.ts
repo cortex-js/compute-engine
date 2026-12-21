@@ -47,6 +47,7 @@ import {
   getFactIndex,
   hasAssumptions,
   isFactTrue,
+  membershipType,
   subjectKey,
   subjectOf,
   typeWithFacts,
@@ -2665,10 +2666,26 @@ function membershipKleene(
     let [lo, hi] = collection.ops;
     const step = collection.ops[2];
     if (step !== undefined && step.isSame(-1)) [lo, hi] = [hi, lo];
+    // A range with no step counts down when `hi < lo`: `Range(0, -3)` holds
+    // `-2`. Its bounds are swapped when it counts down, and the range is not
+    // decomposed when its direction is not known (`Range(0, a)`).
+    // When `hi = lo`, both directions give the same range.
+    let ordered = true;
+    if (step === undefined) {
+      if (hi.isLessEqual(lo) === true) [lo, hi] = [hi, lo];
+      else if (lo.isLessEqual(hi) !== true) ordered = false;
+    }
     // Non-unit steps do not decompose (assume keeps only the type there)
-    if (step === undefined || step.isSame(1) || step.isSame(-1)) {
+    if (ordered && (step === undefined || step.isSame(1) || step.isSame(-1))) {
+      // An integer between the bounds is an element only when the range
+      // starts at an integer: `Range(0.5, -1.5)` holds only `0.5`, `-0.5`
+      // and `-1.5`. A bound out of range decides `False` on any grid.
+      const [start, end] = collection.ops;
+      const anchor = start.isFinite === false ? end : start;
       const r = kleeneAnd([
-        typeWithFacts(x).matches('integer') ? true : undefined,
+        anchor.isInteger === true && typeWithFacts(x).matches('integer')
+          ? true
+          : undefined,
         boundKleene(x, 'GreaterEqual', lo),
         boundKleene(x, 'LessEqual', hi),
       ]);
@@ -2734,6 +2751,16 @@ function membershipKleene(
       if (facts) {
         if (facts.in.some((s) => s.isSame(collection))) return true;
         if (facts.notIn.some((s) => s.isSame(collection))) return false;
+        // A range that holds no integer excludes each number set of
+        // integers: after `x ∈ Range(0.5, 2.5)`, `x ∈ Integers` is false.
+        // Only a named set: a query range admits a value within the
+        // tolerance of its grid (`Range(0, 1e12, 1e12)` admits `0.5`).
+        if (
+          isSymbol(collection) &&
+          membershipType(collection) === 'integer' &&
+          facts.in.some(rangeHoldsNoInteger)
+        )
+          return false;
       }
     } else {
       // Compound subject (e.g. `NotElement(1 + ℓ + iη, NonPositiveIntegers)`
@@ -2755,6 +2782,35 @@ function membershipKleene(
   }
 
   return undefined;
+}
+
+/** True when `set` is a `Range` that holds no integer: a numeric start that
+ * is not an integer and an integer step (`Range(0.5, 2.5)` holds `0.5`,
+ * `1.5`, `2.5`). An element is `start + k·step`, so it is not an integer
+ * either. The elements are machine numbers, and the rounding of `start +
+ * k·step` is at most `|v|·2⁻⁵³`, so the rule holds only when each element
+ * (between the start and the end) is too small for the rounding to reach an
+ * integer: `Range(0.5, 1e16, 1e16)` holds `1e16`. The `contains` handler of
+ * `Range` also admits a value whose grid coordinate `(v − start)/step` is
+ * within the engine tolerance of an integer, so the start must be farther
+ * than that from each integer: `Range(1e-12, 2)` admits `1`. An infinite or a
+ * symbolic bound proves nothing. */
+function rangeHoldsNoInteger(set: Expression): boolean {
+  if (!isFunction(set, 'Range') || set.nops < 2) return false;
+  const [start, end, step] = set.ops;
+  if (start.isInteger !== false) return false;
+  if (step !== undefined && step.isInteger !== true) return false;
+  const lo = start.re;
+  const hi = end.re;
+  const by = step === undefined ? 1 : Math.abs(step.re);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+  if (!Number.isFinite(by) || by === 0) return false;
+  if (start.im !== 0 || end.im !== 0) return false;
+  // The distance from the start to the nearest integer. For an integer `n`,
+  // the grid coordinate of `n` is at least `gap/by` from an integer.
+  const gap = Math.abs(lo - Math.round(lo));
+  if (gap <= 2 * set.engine.tolerance * by) return false;
+  return Math.max(Math.abs(lo), Math.abs(hi)) < gap * 2 ** 52;
 }
 
 function setMinus(

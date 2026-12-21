@@ -197,8 +197,9 @@ Ranked by the number of programs whose author recorded it.
 | 2 | The recursion limit of 256 calls has no option. | error | a CLI option |
 
 Smaller points, each from one or two programs: no early `return`; no
-`enumerate`; no fixed-decimal formatting; no timer to measure a section; no
-natural way to say "no value yet" (CE-3156); `p.x = 3` is refused on a record
+`enumerate`; no fixed-decimal formatting; no timer to measure a section;
+`let x = missing` with no type can hold only `missing`, and the error came late
+(CE-3156); `p.x = 3` is refused on a record
 while `p["x"] = 3` works; a `for` loop cannot be the body of a `match` case; a
 pipe stage receives the whole list of strings or tuples, not each element;
 `norm`, `dot` and `cross` refuse quantities with units.
@@ -251,8 +252,14 @@ a protocol member whose result type ends with `>`.
 3. **CE-3132: do `10^-3` and `x=-1` parse?** Recommended: yes, split the run of
    operator characters when no such operator exists.
 4. **CE-3156: how does a program say "no value yet"?** Recommended: an optional
-   type, `T?`.
+   type, `T?`. _Correction:_ the language has the form already,
+   `let x: integer = missing`; the test programs did not use it.
 5. **CE-3146: what is `0^0`?** Recommended: keep `NaN` and document it.
+
+_Answers of 2026-12-15:_ 1, 2 and 3 as recommended. For 4, a clear error for
+`let x = missing` and a documented form. For 5, `0^0` is 1, and it stays an
+indeterminate form in `Limit`. These five changes were made on the same day,
+and the issues are closed; the sections above describe the language before them.
 
 ## Limits of this test
 

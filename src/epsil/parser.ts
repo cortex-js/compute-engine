@@ -1,3 +1,4 @@
+import { selectorBody, endInnerBracket } from './selector-syntax.js';
 import { MathJsonExpression, MathJsonSymbol } from '../math-json/types.js';
 import {
   LITERAL_PARAM_PREFIX,
@@ -548,6 +549,11 @@ export class Parser {
 
   /** Stack of open-bracket tokens, for bracket-level panic recovery. */
   private brackets: Token[] = [];
+  private readonly indexOpens = new WeakSet<Token>();
+
+  private inIndex(): boolean {
+    return this.indexOpens.has(this.brackets[this.brackets.length - 1]);
+  }
 
   /** The local start offsets of the `(` tokens that open a CALL argument
    * list (`f(…)`, `c.m(…)`), as opposed to a grouping or a lambda parameter
@@ -742,6 +748,12 @@ export class Parser {
    * With nested groups, `((a))`, the outer group is recorded last and wins.
    */
   private readonly parenthesizedSpans = new WeakMap<object, [number, number]>();
+  // A lone slot in brackets can take the topic of an enclosing stage.
+  private inPipeOperand = false;
+  private readonly pipeSlots = new WeakSet<object>();
+  // A grouped name before an arrow may still turn out to be a rule stage.
+  private pendingArrows?: Map<MathJsonExpression, MathJsonExpression>;
+  private readonly pairArrows = new WeakMap<object, [number, number]>();
 
   /**
    * The `And` nodes that {@link extendComparisonChain} made for a chain of
@@ -1168,19 +1180,17 @@ export class Parser {
     // for a multiline string, whose delimiter goes on a line of its own.
     let caret: [number, number] | undefined;
     if (delimiter === '$') caret = [start + 1, end];
-    const multiline = delimiter.endsWith('"""');
+    const multiline = delimiter.startsWith('"""');
     if (multiline || delimiter === '$') {
       while (at > start && /\s/.test(source[at - 1])) at -= 1;
       if (multiline) {
         // After the trailing spaces of the last line of text, which are part
         // of the value.
         while (at < end && (source[at] === ' ' || source[at] === '\t')) at += 1;
-        text = '\n' + [...delimiter].reverse().join('');
+        text = '\n' + delimiter;
       }
     } else {
-      // The lexer names an extended string by its OPENING delimiter (`##"`),
-      // whose reverse is the closing one (`"##`).
-      text = [...delimiter].reverse().join('');
+      // The opening delimiter (`##"`) has the length of the closing one (`"##`).
       const contentStart = start + delimiter.length;
       // The delimiter that closes the last hole is not a bracket that the string
       // ran over.
@@ -1350,11 +1360,44 @@ export class Parser {
       this.baseOffset + end,
     ];
 
-    if (Array.isArray(value))
+    if (Array.isArray(value)) {
+      // The parameter list can follow the body (Function(body, _)).
+      // An explicit parameter named _ owns its uses in brackets.
+      if (
+        value[0] === 'Function' &&
+        value.length > 2 &&
+        value
+          .slice(2)
+          .some(
+            (p) =>
+              symbol(p) === '_' ||
+              (operator(p) === 'Typed' && symbol(operand(p, 1)) === '_')
+          )
+      )
+        restoreBoundSlots(value[1]);
+      if (
+        value[0] === 'Loop' ||
+        value[0] === 'ParallelLoop' ||
+        value[0] === 'Comprehension' ||
+        value[0] === 'ParallelComprehension'
+      ) {
+        // Each index binds its guard, later clauses and the body, but
+        // not the collection that supplies its values.
+        for (let i = 2; i < value.length; i++) {
+          const clause = nodeArgs(value[i]);
+          if (!clause || clause[0] !== 'Element' || symbol(clause[1]) !== '_')
+            continue;
+          for (const guard of clause.slice(3)) restoreBoundSlots(guard);
+          for (const later of value.slice(i + 1)) restoreBoundSlots(later);
+          restoreBoundSlots(value[1]);
+          break;
+        }
+      }
       return {
         fn: value as [MathJsonSymbol, ...MathJsonExpression[]],
         sourceOffsets,
       };
+    }
 
     if (typeof value === 'number')
       return { num: value.toString(), sourceOffsets };
@@ -8227,16 +8270,39 @@ export class Parser {
       for (let i = 0; i < op.tokenCount; i++) this.advance();
       const opEnd = this.previousEnd();
 
+      if (
+        def.name === 'Range' &&
+        this.inIndex() &&
+        (this.check('CLOSE_BRACKET') || this.check('COMMA'))
+      ) {
+        left = this.indexSpan(
+          left,
+          null,
+          null,
+          this.outerStart(left) ?? opStart
+        );
+        break;
+      }
       const rightMin =
         def.assoc === 'right' ? def.precedence : def.precedence + 1;
       // A mapsto's right operand is a LAMBDA BODY, so it is a
       // `break`/`continue` boundary: `for x in xs { f(y => break) }` must not
       // let the lambda's `break` bind to the enclosing loop.
       const reported = this.diagnostics.length;
+      const enclosing = this.pendingArrows;
+      const pending =
+        def.name === 'Pipe'
+          ? new Map<MathJsonExpression, MathJsonExpression>()
+          : undefined;
+      if (pending) this.pendingArrows = pending;
+      const inPipe = this.inPipeOperand;
+      if (pending) this.inPipeOperand = true;
       let right =
         def.name === 'MapsTo'
           ? this.inLoopContext(0, () => this.parseExpression(rightMin))
           : this.parseExpression(rightMin);
+      this.inPipeOperand = inPipe;
+      if (pending) this.pendingArrows = enclosing;
       if (right === null && this.diagnostics.length > reported) break;
       if (right === null) {
         // When the next token is on another line (`let a = 1 +` and then
@@ -8256,7 +8322,11 @@ export class Parser {
       // Pipe-stage sugar: a `=>` after the operand forms an unparenthesized
       // stage lambda, and an operator-written placeholder expression (`_^2`)
       // becomes an implicit lambda. See `pipeStage`.
-      if (def.name === 'Pipe') right = this.pipeStage(right, rightMin);
+      if (pending) {
+        right = this.pipeStage(left, right, rightMin, pending);
+        for (const [key, value] of pending)
+          this.reportMapstoArrowExpected(key, value);
+      }
 
       // `a = b = 5` reads as "assign a the boolean (b == 5)" — coherent, but
       // never what someone writing a chained assignment means. Diagnose it;
@@ -8276,6 +8346,8 @@ export class Parser {
           this.localEnd(right) ?? this.previousEnd()
         );
       left = this.combineInfix(def, left, right);
+      if (def.name === 'KeyValuePair' && operator(left) === 'KeyValuePair')
+        this.pairArrows.set(left as object, [opStart, opEnd]);
       // Record a BARE-`=` comparison so the chained-assignment check above can
       // recognize it by identity on the next iteration / outer frame.
       if (op.def.name === 'AssignOrEqual' && !asAssign)
@@ -8770,6 +8842,19 @@ export class Parser {
     // the whitespace before its operand (the token after the operator run).
     const leftWS = token.precededByWhitespace;
     const rightWS = this.peek(tokenCount).precededByWhitespace;
+    // In a selector '.. by -1' has an upper bound named by minus one.
+    // There is no bound before by, so it cannot introduce a stride.
+    if (
+      this.inIndex() &&
+      ((def.name === 'Range' &&
+        (this.peek().text === 'by' ||
+          this.peek().type === 'COMMA' ||
+          this.peek().type === 'CLOSE_BRACKET')) ||
+        (token.text === '-' &&
+          this.tokens[this.pos - 1]?.text === 'by' &&
+          this.tokens[this.pos - 2]?.text === '..'))
+    )
+      return { def, tokenCount, asymmetric: false };
     if (leftWS === rightWS) return { def, tokenCount, asymmetric: false };
     if (leftWS && !rightWS) return null; // `a +b`: expression ends here
     return { def, tokenCount, asymmetric: true }; // `a+ b`
@@ -8945,13 +9030,49 @@ export class Parser {
    *    route keeps the topic reading for both spellings.
    */
   private pipeStage(
+    topic: MathJsonExpression,
     operand: MathJsonExpression,
-    rightMin: number
+    rightMin: number,
+    pending: Map<MathJsonExpression, MathJsonExpression>
   ): MathJsonExpression {
-    return (
-      this.pipeStageLambdaTail(operand, rightMin) ??
-      this.wrapImplicitPipeLambda(operand)
-    );
+    const lambda = this.pipeStageLambdaTail(operand, rightMin);
+    if (lambda !== null) return lambda;
+
+    // Only a written arrow in the stage or its immediate list is a rule.
+    // Qualify the constructor so a local function named Rule cannot capture it.
+    const lower = (node: MathJsonExpression): void => {
+      const arrow = this.pairArrows.get(node as object);
+      const ops = fnOps(node);
+      if (!arrow || !ops) return;
+      pending.delete(ops[1]);
+      const [start, end] = arrow;
+      const name = symbolNameOf(ops[1]);
+      if (
+        node === operand &&
+        name &&
+        !name.startsWith('_') &&
+        literalRuleTarget(topic)
+      ) {
+        const from = this.baseOffset + start;
+        const to = this.baseOffset + end;
+        this.diagnostics.push({
+          severity: 'warning',
+          message: ['unmatched-pipe-rule', name],
+          range: [from, to],
+          fixits: [[from, to, '=>']],
+        });
+      }
+      const callee = this.wrap(
+        ['Module', this.wrap('Rule', start, end)],
+        start,
+        end
+      );
+      ops.splice(0, 1, 'Apply', callee);
+    };
+    const stage = fnOps(operand);
+    if (stage?.[0] === 'List') stage.slice(1).forEach(lower);
+    else lower(operand);
+    return this.wrapImplicitPipeLambda(operand);
   }
 
   /** Case 1 of `pipeStage`: consume a `=>` (and, recursively, a curried
@@ -9094,7 +9215,7 @@ export class Parser {
     // operand was parsed at `->`'s precedence, which is tighter than `=>`'s,
     // so a `??`/`|>` tail still lands outside the recovered lambda: the
     // fixit, not the recovery, is the real repair.)
-    if (def.name === 'KeyValuePair' && this.lambdaMistypedAsPair(left)) {
+    if (def.name === 'KeyValuePair' && this.lambdaMistypedAsPair(left, right)) {
       this.reportMapstoArrowExpected(left, right);
       return this.wrap(
         functionLiteralNode(right, this.mapstoParams(left)),
@@ -9103,10 +9224,54 @@ export class Parser {
       );
     }
 
+    if (
+      (def.name === 'Assign' ||
+        def.name === 'AddTo' ||
+        def.name === 'SubtractFrom') &&
+      operator(left) === 'At'
+    ) {
+      // Flattening the path into ReplaceAt would lose the distinction
+      // between a row of a selection and a selection in each row.
+      let base = operand(left, 1);
+      while (base && operator(base) === 'At') {
+        const last = operands(base).at(-1);
+        if (last) endInnerBracket(last);
+        if (
+          operands(base)
+            .slice(1)
+            .some((p) =>
+              [
+                'List',
+                'Range',
+                'Function',
+                '_IndexSpan',
+                'Set',
+                'set',
+              ].includes(operator(p))
+            )
+        ) {
+          this.error(
+            [
+              'selection-write',
+              'Only the last bracket may select several elements. Put the positions in one bracket, separated by commas.',
+            ],
+            start,
+            end
+          );
+          return this.wrap({ sym: 'Nothing' }, start, end);
+        }
+        base = operand(base, 1);
+      }
+    }
     if (def.name === 'Assign') {
       this.checkAssignTarget(left);
       const element = this.elementAssignment(left, right, start, end);
       if (element !== null) return element;
+      if (operator(left) === 'Tuple') {
+        const pattern = this.assignmentPattern(left);
+        if (pattern === null) return this.wrap({ sym: 'Nothing' }, start, end);
+        left = pattern;
+      }
     }
 
     if (def.name === 'AddTo')
@@ -9153,6 +9318,19 @@ export class Parser {
       );
     }
 
+    // A pattern is held raw, but the subject is canonical, and the canonical
+    // form of `x + y + z` is one sum of three terms. So a pattern
+    // `a + b + c` (or `(a + b) + c`) is one sum of three terms too.
+    if (position === 'pattern' && ASSOCIATIVE_PATTERN_OPERATORS.has(def.name)) {
+      const terms = (p: MathJsonExpression): MathJsonExpression[] =>
+        operatorOf(p) === def.name ? fnOps(p)!.slice(1) : [p];
+      return this.wrap(
+        [def.name, ...terms(left), ...terms(right)] as MathJsonExpression[],
+        start,
+        end
+      );
+    }
+
     return this.markInfixRelation(
       def,
       this.wrap([def.name, left, right] as MathJsonExpression[], start, end)
@@ -9178,7 +9356,12 @@ export class Parser {
   ): MathJsonExpression {
     const lo = rangeBoundValue(left);
     const hi = rangeBoundValue(right);
-    if (lo !== undefined && hi !== undefined && lo > hi) {
+    if (
+      lo !== undefined &&
+      hi !== undefined &&
+      lo > hi &&
+      !(this.inIndex() && this.strideWord())
+    ) {
       const text = (bound: MathJsonExpression): string =>
         this.source.slice(
           this.localStart(bound) ?? start,
@@ -9187,6 +9370,11 @@ export class Parser {
       this.diagnostics.push({
         severity: 'warning',
         message: ['range-empty', lo, hi],
+        ...(this.inIndex() && hi === -1 && lo > 0
+          ? {
+              notes: [{ message: `For the suffix write \`xs[${lo}..]\`.` }],
+            }
+          : {}),
         range: [this.baseOffset + start, this.baseOffset + end],
         fixits: [
           [
@@ -9268,6 +9456,53 @@ export class Parser {
       start,
       end
     );
+  }
+
+  /**
+   * The target of a destructuring assignment, `(a[1], p.x, n) := v`, with the
+   * positions of each nested index in order: the leaf `m[j][i]` is
+   * `At(m, j, i)`, the same cell as `m[j, i]`, as for the single assignment
+   * (`elementAssignment()`). `null`, with the diagnostic
+   * `assignment-to-list-element`, when a leaf has a string position among
+   * several positions.
+   */
+  private assignmentPattern(
+    pattern: MathJsonExpression
+  ): MathJsonExpression | null {
+    const start = this.outerStart(pattern) ?? 0;
+    const end = this.outerEnd(pattern) ?? this.previousEnd();
+    const leaves: MathJsonExpression[] = [];
+    for (const leaf of fnOps(pattern)!.slice(1)) {
+      if (operator(leaf) === 'Tuple') {
+        const nested = this.assignmentPattern(leaf);
+        if (nested === null) return null;
+        leaves.push(nested);
+        continue;
+      }
+      const element = indexTargetParts(leaf);
+      if (element === null) {
+        leaves.push(leaf);
+        continue;
+      }
+      this.checkAssignTarget(leaf);
+      const leafStart = this.outerStart(leaf) ?? start;
+      const leafEnd = this.outerEnd(leaf) ?? end;
+      if (
+        element.positions.length > 1 &&
+        element.positions.some(isStringNode)
+      ) {
+        this.error(['assignment-to-list-element'], leafStart, leafEnd);
+        return null;
+      }
+      leaves.push(
+        this.wrap(
+          ['At', element.base, ...element.positions],
+          leafStart,
+          leafEnd
+        )
+      );
+    }
+    return this.wrap(['Tuple', ...leaves], start, end);
   }
 
   /**
@@ -9684,8 +9919,8 @@ export class Parser {
 
   /** Is a `KeyValuePair`'s left operand shaped like a parameter list — a
    * `Typed` parameter (`(x: number) -> …`), a tuple of parameters
-   * (`(x, y) -> …`), or a bare symbol right after a grouping `(`, a `=`, or
-   * a pipe operator (`(x) -> …`, `(x -> …)`, `f = x -> …`, `xs |> x -> …`)?
+   * (`(x, y) -> …`), or a bare symbol right after a grouping `(` or a `=`
+   * outside a pipe stage (`(x) -> …`, `(x -> …)`, `f = x -> …`)?
    * None of these is a valid dictionary key, so the `->` was almost
    * certainly meant to be `=>`. A bare symbol in any other position
    * (a list element or rule argument) is left alone.
@@ -9706,7 +9941,10 @@ export class Parser {
    * of a tuple of parameters (`(x, k = 2) -> …`, `(x, k: number = 2) -> …`),
    * or a single one that is the whole content of a parenthesized group
    * (`(k = 2) -> …`). An unparenthesized `a = 1 -> b` stays a pair. */
-  private lambdaMistypedAsPair(left: MathJsonExpression): boolean {
+  private lambdaMistypedAsPair(
+    left: MathJsonExpression,
+    right: MathJsonExpression
+  ): boolean {
     const isTypedParam = (p: MathJsonExpression): boolean => {
       const pops = fnOps(p);
       return (
@@ -9770,45 +10008,14 @@ export class Parser {
       let i = start - 1;
       while (i >= 0 && /\s/.test(this.source[i])) i -= 1;
       if (i < 0) return false;
-      if (this.source[i] === '(') return !this.callArgumentOpens.has(i);
-      if (this.source[i] === '=') return true;
-      // A pipe stage: `xs |> x -> x^2` is a stage lambda written with the
-      // wrong arrow. Only a function can follow `|>`, never a dictionary
-      // entry, so a bare symbol followed by `->` in that position is the
-      // same mistake as `f = x -> x^2`. (The stage-lambda sugar in
-      // `pipeStage` only claims a `=>`, so without this branch the pair
-      // reached the engine as `KeyValuePair(x, x^2)` and failed at run time
-      // with a message about the function body instead of this diagnostic.)
-      // The pipe is read from the TOKEN before the symbol, not from the
-      // source text: a comment can sit between the two (`xs |> /* c */ x`),
-      // and the single-glyph spellings `▷` and `⇝` lex as symbol tokens
-      // that `operatorText` maps to `|>` and `~>`.
-      const prev = this.tokenBefore(start);
-      const pipe = prev === undefined ? null : this.operatorText(prev);
-      return pipe === '|>' || pipe === '~>';
+      if (this.source[i] === '(' && !this.callArgumentOpens.has(i)) {
+        if (!this.pendingArrows) return true;
+        this.pendingArrows.set(left, right);
+        return false;
+      }
+      return this.source[i] === '=';
     }
     return false;
-  }
-
-  /** The last token that ends at or before local offset `offset`, or
-   * `undefined` when no token does. Trivia — whitespace and comments — is
-   * not in the token stream, so this is the token that precedes the one
-   * starting at `offset`, whatever sits between them. */
-  private tokenBefore(offset: number): Token | undefined {
-    // Binary search: the tokens are in source order, so their end offsets
-    // are non-decreasing.
-    let lo = 0;
-    let hi = this.tokens.length - 1;
-    let found: Token | undefined;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const t = this.tokens[mid];
-      if (t.end <= offset) {
-        found = t;
-        lo = mid + 1;
-      } else hi = mid - 1;
-    }
-    return found;
   }
 
   /** Report the retired `|->` spelling of the mapsto arrow, with a fixit
@@ -10219,7 +10426,25 @@ export class Parser {
   /** An index clause `[ i ]` applied to `base` → `["At", base, i]` (1-based). */
   private parseIndex(base: MathJsonExpression): MathJsonExpression {
     const start = this.outerStart(base) ?? this.current.start;
+    this.indexOpens.add(this.current);
     const { values, end } = this.parseBracketedList('CLOSE_BRACKET', ']');
+    // A bounded positive prefix works without the size of the source.
+    const limit = operator(base) === 'Range' ? operand(base, 2) : null;
+    if (
+      limit &&
+      rangeBoundValue(limit) === Infinity &&
+      values.length > 0 &&
+      operator(values[0]) === '_IndexSpan'
+    ) {
+      const [lo, hi, step] = operands(values[0]);
+      if (
+        symbol(hi) === 'Nothing' ||
+        (rangeBoundValue(lo) ?? 0) < 0 ||
+        (rangeBoundValue(hi) ?? 0) < 0 ||
+        (symbol(lo) === 'Nothing' && (rangeBoundValue(step) ?? 1) < 0)
+      )
+        this.error('infinite-span', this.localStart(values[0]) ?? start, end);
+    }
     // A literal index 0 is the zero-based-indexing reflex; `At` is 1-based
     // and `xs[0]` evaluates to NaN. Advisory only — the parse is unchanged.
     for (const v of values)
@@ -10231,9 +10456,95 @@ export class Parser {
           'warning'
         );
     return this.wrap(
-      ['At', base, ...values] as MathJsonExpression[],
+      ['At', base, ...values.map((v) => this.selector(v))],
       start,
       end
+    );
+  }
+
+  private strideWord(): boolean {
+    return (
+      this.current.type === 'SYMBOL' &&
+      this.current.text === 'by' &&
+      this.current.precededByWhitespace &&
+      !['CLOSE_BRACKET', 'CLOSE_PAREN', 'COMMA', 'EOF'].includes(
+        this.peek().type
+      )
+    );
+  }
+
+  private parseStride(): MathJsonExpression | null {
+    const keyword = this.advance();
+    const step = this.parseExpression(0);
+    if (step === null)
+      this.error(['expression-expected'], keyword.start, keyword.end);
+    return step;
+  }
+
+  private indexSpan(
+    lower: MathJsonExpression | null,
+    upper: MathJsonExpression | null,
+    step: MathJsonExpression | null,
+    start: number
+  ): MathJsonExpression {
+    const end = this.previousEnd();
+    for (const part of [lower, upper, step]) {
+      if (!part) continue;
+      const n = rangeBoundValue(part);
+      if (
+        (n !== undefined &&
+          (!Number.isInteger(n) || (part === step && n === 0))) ||
+        isStringNode(part) ||
+        ['Range', 'Tuple', 'List'].includes(operator(part)) ||
+        ['True', 'False', 'nothing', 'Nothing', 'NaN', 'missing'].includes(
+          symbol(part) ?? ''
+        )
+      )
+        this.error(
+          ['invalid-span', part === step ? 'step' : 'bound'],
+          this.outerStart(part) ?? start,
+          this.outerEnd(part) ?? end
+        );
+    }
+    return this.wrap(
+      ['_IndexSpan', lower ?? 'Nothing', upper ?? 'Nothing', step ?? 'Nothing'],
+      start,
+      end
+    );
+  }
+
+  /** A bracket binds its own element before a surrounding pipe sees
+   * the expression. A lone slot in a stage still takes the whole topic.
+   * Only the unnumbered slot introduces this shorthand. */
+  private selector(value: MathJsonExpression): MathJsonExpression {
+    if (this.inPipeOperand && symbol(value) === '_') {
+      if (typeof value === 'object') this.pipeSlots.add(value);
+      return value;
+    }
+    const slots: { sym: string }[] = [];
+    let hasTopic = false;
+    if (operator(value) === 'Function') return value;
+    mentionsWildcard(value, undefined, (node) => {
+      if (typeof node === 'object' && 'sym' in node && node.sym === '_') {
+        if (this.pipeSlots.has(node)) hasTopic = true;
+        else slots.push(node);
+      }
+      return false;
+    });
+    if (slots.length === 0) return value;
+    const fn: MathJsonExpression[] = ['Function', value];
+    if (hasTopic) {
+      // In xs[_ > ys[_]] the inner slot can belong to a pipe. Name
+      // the element so the predicate leaves the topic free.
+      let name = 'selectorElement';
+      while (this.source.includes(name)) name += 'X';
+      for (const slot of slots) slot.sym = name;
+      fn.push(name);
+    }
+    return this.wrap(
+      fn,
+      this.localStart(value) ?? this.previousEnd(),
+      this.localEnd(value) ?? this.previousEnd()
     );
   }
 
@@ -10373,6 +10684,8 @@ export class Parser {
     const last = unitEnd(this.source, this.tokens, this.pos);
     const number = this.parseNumber();
     if (this.pos > last) return number;
+    if (this.strideWord() && this.brackets.some((b) => this.indexOpens.has(b)))
+      return number;
 
     // In `{a: 1 b: 2}`, leave the next key to the list parser so
     // it can suggest the missing comma, even when the key names a unit.
@@ -10420,7 +10733,7 @@ export class Parser {
     const next = this.current;
     if (
       next.start === end &&
-      (next.type === 'SUPERSCRIPT' || /^(?:\^|\*\*)-?$/.test(next.text))
+      (next.type === 'SUPERSCRIPT' || ['^', '**'].includes(next.text))
     )
       this.error(['ambiguous-unit', 'power'], next.start, next.end);
     // After a parenthesized denominator, a tight `*` or `/` would read as
@@ -10971,7 +11284,7 @@ export class Parser {
         const pair = this.wrap(
           [
             'Tuple',
-            operand(body, 1) ?? 'Nothing',
+            this.comprehensionKey(operand(body, 1) ?? 'Nothing'),
             operand(body, 2) ?? 'Nothing',
           ] as MathJsonExpression[],
           bodyOffsets ? bodyOffsets[0] - this.baseOffset : open.start,
@@ -11034,6 +11347,31 @@ export class Parser {
       open.start,
       end
     );
+  }
+
+  /** The key of a dictionary comprehension `{key: value for …}`. The key is
+   * already an expression there, but `{[key]: value}` is how a literal
+   * computes a key, so a key written in brackets with one expression is that
+   * expression: `{["a{k}"]: k for k in ks}` is `{"a{k}": k for k in ks}`. A
+   * list is never a valid key, so no valid program changes. Brackets with no
+   * expression, several expressions or a spread are the
+   * `computed-key-expression-expected` error, as in a literal. */
+  private comprehensionKey(key: MathJsonExpression): MathJsonExpression {
+    // The same test as the computed key of a literal (`buildDictionary`).
+    if (operator(key) !== 'List') return key;
+    const computed = operand(key, 1);
+    if (
+      computed === null ||
+      operator(computed) === 'Spread' ||
+      operands(key).length !== 1
+    ) {
+      const start = this.localStart(key);
+      const end = this.localEnd(key);
+      if (start !== undefined && end !== undefined)
+        this.error(['computed-key-expression-expected'], start, end);
+      return key;
+    }
+    return computed;
   }
 
   /** Whether `node` is an `Equal` written with `=` (not `==`): the parser
@@ -11399,7 +11737,49 @@ export class Parser {
         }
         if (allowNamedArgs)
           this.callArgumentStarts.set(open.start, this.current.start);
-        let expr = this.parseExpression(0, dictionary);
+        const spanStart = this.current.start;
+        let expr: MathJsonExpression | null;
+        if (
+          this.inIndex() &&
+          ['..', '‥'].includes(this.current.text) &&
+          this.current.type === 'OPERATOR'
+        ) {
+          this.advance();
+          const upper =
+            this.check('COMMA') || this.check(closeType)
+              ? null
+              : this.parseExpression(0);
+          const step = upper && this.strideWord() ? this.parseStride() : null;
+          expr = this.indexSpan(null, upper, step, spanStart);
+        } else {
+          expr = this.parseExpression(0, dictionary);
+          if (
+            expr &&
+            operator(expr) === 'Range' &&
+            this.strideWord() &&
+            (this.inIndex() ||
+              this.brackets.some((b) => this.indexOpens.has(b)))
+          ) {
+            const step = this.parseStride();
+            // Only the parser's a..b has an implicit step without offsets.
+            // A grouped range or Range(a,b,s) is already a complete value.
+            const implicit = operand(expr, 3);
+            if (
+              !this.inIndex() ||
+              implicit === null ||
+              this.localStart(implicit) !== undefined ||
+              (typeof expr === 'object' &&
+                this.redundantlyParenthesized.has(expr))
+            )
+              this.error(['span-in-expression'], spanStart, this.previousEnd());
+            expr = this.indexSpan(
+              operand(expr, 1),
+              operand(expr, 2),
+              step,
+              spanStart
+            );
+          }
+        }
         if (expr === null) {
           this.reportUnexpected(this.current);
           this.recoverInBracket();
@@ -11953,6 +12333,15 @@ export class Parser {
 //     by the numeric-conversion arithmetic (for example, `1.2000 → 1.2`).
 //
 
+/** The associative infix operators whose canonical form is one flat call. A
+ * pattern with a chain of one of them is one call too (see `combineInfix`). */
+const ASSOCIATIVE_PATTERN_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'And',
+  'Or',
+]);
+
 /** Whether `expr` is a bare number literal node (`{num}`). */
 function isNumberNode(expr: MathJsonExpression): boolean {
   return (
@@ -11960,6 +12349,16 @@ function isNumberNode(expr: MathJsonExpression): boolean {
     expr !== null &&
     !Array.isArray(expr) &&
     'num' in expr
+  );
+}
+
+// A numeric type alone says nothing about names in a held formula.
+function literalRuleTarget(node: MathJsonExpression): boolean {
+  if (isNumberNode(node) || isStringNode(node)) return true;
+  const ops = fnOps(node);
+  return (
+    (ops?.[0] === 'List' || ops?.[0] === 'Range') &&
+    ops.slice(1).every(literalRuleTarget)
   );
 }
 
@@ -12038,7 +12437,7 @@ function lowerParameterDefault(
     // the parameter), so they are still refused, with the engine's code.
     if (name === 'Nothing' || name === 'Missing')
       return {
-        reason: `\`${name}\` is not a default value; leave the parameter optional instead`,
+        reason: `\`${name}\` is not a default value; write a constant such as \`0\` or \`[]\`, or define a second function without this parameter`,
       };
     if (names.has(name))
       return { reason: 'a default value cannot name a parameter' };
@@ -12237,11 +12636,12 @@ function isBindingTarget(expr: MathJsonExpression): boolean {
 
 /**
  * Whether a node is shaped exactly like a destructuring pattern: a `Tuple` of
- * at least two elements, each a bare symbol (`_` included) or a nested such
- * `Tuple`. This is the same grammar `parseDeclarationPattern` accepts for
- * `let (x, y) = …`, recognized here on an ORDINARY parenthesized tuple
- * expression — the pattern is not a binding target, so a bare `=` against one
- * resolves to a comparison and the intended write silently vanishes.
+ * at least two elements, each a bare symbol (`_` included), a cell or a field
+ * (`a[i]`, `p.x`) or a nested such `Tuple`. This is the target that a
+ * destructuring assignment accepts, recognized here on an ORDINARY
+ * parenthesized tuple expression — the pattern is not a binding target, so a
+ * bare `=` against one resolves to a comparison and the intended write
+ * silently vanishes.
  *
  * Deliberately narrow: a computed component (`(x + 1, y) = …`) is a plausible
  * tuple equation, not a mistyped destructuring, and stays silent.
@@ -12251,9 +12651,7 @@ function isDestructuringPatternShape(expr: MathJsonExpression): boolean {
   if (ops === null || ops[0] !== 'Tuple' || ops.length < 3) return false;
   return ops
     .slice(1)
-    .every(
-      (el) => symbolNameOf(el) !== null || isDestructuringPatternShape(el)
-    );
+    .every((el) => isBindingTarget(el) || isDestructuringPatternShape(el));
 }
 
 /** The bare symbol a binding target is rooted at (`p` for `p.a[2].b`), or
@@ -12772,6 +13170,15 @@ function collectParamNames(p: MathJsonExpression, out: Set<string>): void {
   }
 }
 
+function restoreBoundSlots(node: MathJsonExpression): void {
+  const args = nodeArgs(node);
+  if (!args) return;
+  for (let i = 1; i < args.length; i++) {
+    if (args[0] === 'At' && i > 1) args[i] = selectorBody(args[i]) ?? args[i];
+    restoreBoundSlots(args[i]);
+  }
+}
+
 /** Whether a node mentions a FREE shorthand-lambda placeholder — the bare
  * `_` or a positional `_1`…`_9` — in its operands. Heads are not inspected.
  * A nested `Function` literal is read as `freeAnonymousSlots` in
@@ -12781,17 +13188,22 @@ function collectParamNames(p: MathJsonExpression, out: Set<string>): void {
  *   `1 + (ys |> _ * 2)` as a pipe stage is not an implicit lambda;
  * - a literal with a parameter list binds only the names it declares, so
  *   the walk enters its body and ignores those names. The `_` in
- *   `10 + ((y => y * _)(3))` is free there and is the pipe topic. */
-function mentionsWildcard(
+ *   `10 + ((y => y * _)(3))` is free there and is the pipe topic.
+ * A loop binds the symbol index of each `Element` clause in the condition
+ * of the clause, the later clauses and the body, and a destructuring index
+ * is not read: `[0 for _ in 1..2]` mentions no placeholder. */
+export function mentionsWildcard(
   node: MathJsonExpression,
-  bound?: ReadonlySet<string>
+  bound?: ReadonlySet<string>,
+  accept?: (slot: MathJsonExpression) => boolean
 ): boolean {
   const s = symbol(node);
   if (s !== null)
     return (
       (s === '_' ||
         (s.length === 2 && s[0] === '_' && s[1] >= '1' && s[1] <= '9')) &&
-      !bound?.has(s)
+      !bound?.has(s) &&
+      (accept === undefined || accept(node))
     );
   const args = nodeArgs(node);
   if (args === undefined) return false;
@@ -12799,10 +13211,43 @@ function mentionsWildcard(
     if (args.length < 3) return false;
     const names = new Set(bound);
     for (let i = 2; i < args.length; i++) collectParamNames(args[i], names);
-    return mentionsWildcard(args[1], names);
+    return mentionsWildcard(args[1], names, accept);
+  }
+  const head = symbol(args[0]);
+  // A pipe stage inside a selector owns its call placeholders.
+  if (head === 'Pipe' && accept)
+    return mentionsWildcard(args[1], bound, accept);
+  if (
+    head === 'Loop' ||
+    head === 'Comprehension' ||
+    head === 'ParallelLoop' ||
+    head === 'ParallelComprehension'
+  ) {
+    let names = bound;
+    for (let i = 2; i < args.length; i++) {
+      const clause = nodeArgs(args[i]);
+      if (clause === undefined || symbol(clause[0]) !== 'Element') {
+        if (mentionsWildcard(args[i], names, accept)) return true;
+        continue;
+      }
+      if (clause[2] !== undefined && mentionsWildcard(clause[2], names, accept))
+        return true;
+      const index = clause[1];
+      const s = index === undefined ? null : symbol(index);
+      if (s !== null) names = new Set([...(names ?? []), s]);
+      else if (
+        index !== undefined &&
+        operator(index) !== 'Tuple' &&
+        mentionsWildcard(index, names, accept)
+      )
+        return true;
+      for (let j = 3; j < clause.length; j++)
+        if (mentionsWildcard(clause[j], names, accept)) return true;
+    }
+    return args[1] !== undefined && mentionsWildcard(args[1], names, accept);
   }
   for (let i = 1; i < args.length; i++)
-    if (mentionsWildcard(args[i], bound)) return true;
+    if (mentionsWildcard(args[i], bound, accept)) return true;
   return false;
 }
 

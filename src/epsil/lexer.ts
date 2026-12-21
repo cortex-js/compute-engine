@@ -17,6 +17,11 @@ import {
 } from './characters.js';
 import { isValidSymbol } from '../math-json/symbols.js';
 import { checkDeadline, type DeadlineFrame } from '../common/interruptible.js';
+import {
+  infixOperatorForSymbol,
+  postfixOperatorForSymbol,
+  prefixOperatorForSymbol,
+} from './operators.js';
 
 /**
  * The canonical symbol a single-codepoint glyph aliases — the CAPITALIZED
@@ -108,6 +113,25 @@ const RBRACE_ESCAPE = 0x7d; // }
 const OPERATOR_CHARS = new Set(
   [...'+-*/^=<>!&|~:?%.'].map((c) => c.codePointAt(0)!)
 );
+
+/**
+ * Whether a run of operator characters is an infix operator of the table
+ * followed by a prefix `-` or `!` (`^-`, `=-`, `==!`), and is not an operator
+ * itself. Such a run lexes as two tokens, so `10^-3` reads as `10 ^ -3`. A run
+ * that is an operator keeps its meaning (`->`, `=>`), and `--` stays one token
+ * for the `i--` diagnostic.
+ */
+function isInfixThenPrefix(run: string): boolean {
+  if (run.length < 2 || run === '--') return false;
+  if (!run.endsWith('-') && !run.endsWith('!')) return false;
+  if (
+    infixOperatorForSymbol(run) !== undefined ||
+    prefixOperatorForSymbol(run) !== undefined ||
+    postfixOperatorForSymbol(run) !== undefined
+  )
+    return false;
+  return infixOperatorForSymbol(run.slice(0, -1)) !== undefined;
+}
 
 export class Lexer {
   readonly source: string;
@@ -413,6 +437,9 @@ export class Lexer {
     const start = this.pos;
     // Maximal munch: `===` is one token, not `==` then `=`.
     while (!this.atEnd() && OPERATOR_CHARS.has(this.cp())) this.pos += 1;
+    // A run that is not an operator but is an infix operator followed by a
+    // prefix `-` or `!` is these two tokens: `10^-3` reads as `10 ^ -3`.
+    if (isInfixThenPrefix(this.source.slice(start, this.pos))) this.pos -= 1;
     return this.makeToken('OPERATOR', start);
   }
 
@@ -752,7 +779,7 @@ export class Lexer {
     if (!found)
       diagnostics.push([
         'string-literal-closing-delimiter-expected',
-        '#'.repeat(prefixLen) + '"',
+        '"' + '#'.repeat(prefixLen),
       ]);
     return this.makeToken('STRING', start, {
       parts: [value],
@@ -931,8 +958,7 @@ export class Lexer {
    * break rules. Raw strings keep backslashes and braces as written. */
   private scanMultilineString(hashCount = 0): Token {
     const start = this.pos - hashCount;
-    const hashes = '#'.repeat(hashCount);
-    const closing = '"""' + hashes;
+    const closing = '"""' + '#'.repeat(hashCount);
     this.pos += 3; // `"""`
 
     // Anything after the opening `"""` up to the linebreak must be inline
@@ -1016,10 +1042,7 @@ export class Lexer {
       // Unterminated: flush the pending line and report.
       if (text) segments.push(text);
       if (segments.length > 0) lines.push({ segments, continues: false });
-      diagnostics.push([
-        'string-literal-closing-delimiter-expected',
-        hashes + '"""',
-      ]);
+      diagnostics.push(['string-literal-closing-delimiter-expected', closing]);
     }
 
     // Validate the closing indentation and strip it from each nonblank line.

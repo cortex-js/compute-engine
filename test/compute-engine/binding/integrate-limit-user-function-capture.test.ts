@@ -636,26 +636,24 @@ describe('the bound of a clause is outside the scope of its index', () => {
   });
 });
 
-// A parameter of a user function that is the operand of `D` or `Integrate`
-// takes its value from the call. `g(f) := d f/dx` was folded to 0 when it was
-// defined, because `f` was a symbol free of `x`, and `g(x^2)` stayed 0.
+// An explicit request in the formula reads the parameter at each call.
 describe('D and Integrate over a function parameter', () => {
   test('D over the parameter of an assigned function', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\frac{d}{dx} f').evaluate();
+    ce.parse('g(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
     expect(ce.parse('g(x^2)').evaluate().toString()).toBe('2x');
   });
 
   test('Integrate over the parameter of an assigned function', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\int f\\,dx').evaluate();
+    ce.parse('g(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     expect(ce.parse('g(x^2)').evaluate().toString()).toBe('1/3 * x^3');
   });
 
   // The substitution of a parameter by its value happens once per integral.
   test('Integrate over a parameter, with the function nested in its argument', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\int f\\,dx').evaluate();
+    ce.parse('g(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     expect(ce.parse('g(g(x))').evaluate().toString()).toBe('1/6 * x^3');
     expect(ce.parse('g(g(g(x)))').evaluate().toString()).toBe('1/24 * x^4');
   });
@@ -665,7 +663,7 @@ describe('D and Integrate over a function parameter', () => {
     // The evaluation must end (it read the value again without bound if the
     // substituted integrand were substituted a second time).
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\int f\\,dx').evaluate();
+    ce.parse('g(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     expect(() => ce.parse('g(f + x)').evaluate().toString()).not.toThrow();
   });
 
@@ -673,7 +671,7 @@ describe('D and Integrate over a function parameter', () => {
     const ce = new ComputeEngine();
     expect(
       ce
-        .box(['Apply', ['Function', ['D', 'f', 'x'], 'f'], ['Power', 'x', 2]])
+        .box(['Apply', ['Function', ['D', ['Evaluate', 'f'], 'x'], 'f'], ['Power', 'x', 2]])
         .evaluate()
         .toString()
     ).toBe('2x');
@@ -681,7 +679,7 @@ describe('D and Integrate over a function parameter', () => {
       ce
         .box([
           'Apply',
-          ['Function', ['Integrate', 'f', 'x'], 'f'],
+          ['Function', ['Integrate', ['Evaluate', 'f'], 'x'], 'f'],
           ['Power', 'x', 2],
         ])
         .evaluate()
@@ -691,9 +689,9 @@ describe('D and Integrate over a function parameter', () => {
 
   test('a parameter that does not depend on the variable stays constant', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\frac{d}{dx} (f x)').evaluate();
+    ce.parse('g(f) := \\frac{d}{dx} (\\operatorname{Evaluate}(f) x)').evaluate();
     expect(ce.parse('g(3)').evaluate().toString()).toBe('3');
-    ce.parse('h(f) := \\frac{d}{dx} f').evaluate();
+    ce.parse('h(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
     expect(ce.parse('h(5)').evaluate().toString()).toBe('0');
   });
 });
@@ -708,7 +706,7 @@ describe('D and Integrate over a function parameter', () => {
 describe('a parameter and a global symbol with the same name', () => {
   test('integration: the self-named call comes first', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\int f\\,dx').evaluate();
+    ce.parse('g(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     // d/dx (x^2/2 + f x) = x + f
     expect(ce.parse('g(f+x)').evaluate().toString()).toBe('1/2 * x^2 + f * x');
     expect(ce.parse('g(a+x)').evaluate().toString()).toBe('1/2 * x^2 + a * x');
@@ -719,14 +717,14 @@ describe('a parameter and a global symbol with the same name', () => {
 
   test('integration: a global f created before the first call', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\int f\\,dx').evaluate();
+    ce.parse('g(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     ce.parse('f');
     expect(ce.parse('g(x^2)').evaluate().toString()).toBe('1/3 * x^3');
   });
 
   test('differentiation: the self-named call comes first', () => {
     const ce = new ComputeEngine();
-    ce.parse('h(f) := \\frac{d}{dx} f').evaluate();
+    ce.parse('h(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
     expect(ce.parse('h(f+x^2)').evaluate().toString()).toBe('2x');
     expect(ce.parse('h(x^2)').evaluate().toString()).toBe('2x');
     expect(ce.parse('h(a+x^3)').evaluate().toString()).toBe('3x^2');
@@ -735,7 +733,7 @@ describe('a parameter and a global symbol with the same name', () => {
 
   test('differentiation: a global f created before the first call', () => {
     const ce = new ComputeEngine();
-    ce.parse('h(f) := \\frac{d}{dx} f').evaluate();
+    ce.parse('h(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
     ce.parse('f');
     expect(ce.parse('h(x^2)').evaluate().toString()).toBe('2x');
   });

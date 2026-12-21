@@ -17,6 +17,9 @@
  *   (`setSubscriptEvaluateReads()`). A sequence `a_n := …` registers its
  *   recurrence, its base values and its constraints.
  *
+ * A `Symbol` call is read as impure: the symbol whose value it reads is
+ * known only once its name is computed (`readsComputedName()`).
+ *
  * A `subscriptEvaluate` handler that registered nothing is taken as pure,
  * as the `evaluate` handler of a library function is: its effects are not
  * known here.
@@ -68,6 +71,7 @@ export function repeatsWithoutEffect(
   while (stack.length > 0) {
     const e = stack.pop()!;
     if (checked.has(e)) continue;
+    if (readsComputedName(e)) return refuse();
     const effects = e.effects;
     if (
       effects === 'any'
@@ -229,6 +233,24 @@ function writesOnlyScope(e: Expression): boolean {
   );
 }
 
+/**
+ * Whether `e` is a `Symbol` call, also qualified (`Apply(Module(Symbol),
+ * …)`). A canonical call computes its name: a name written out is the symbol
+ * itself. Its evaluation reads the value of the symbol that the name makes,
+ * which is not known before the name is computed, so the walks read it as
+ * impure.
+ */
+export function readsComputedName(e: Expression): boolean {
+  if (!isFunction(e)) return false;
+  if (e.operator === 'Symbol') return true;
+  return (
+    e.operator === 'Apply' &&
+    isFunction(e.op1, 'Module') &&
+    e.op1.nops === 1 &&
+    isSymbol(e.op1.op1, 'Symbol')
+  );
+}
+
 /** For a `subscriptEvaluate` handler, a function that returns the
  *  expressions that the handler evaluates. */
 const SUBSCRIPT_EVALUATE_READS = new WeakMap<
@@ -358,6 +380,7 @@ export function isTransitivelyPure(
       discharged.add(e);
     } else {
       seen.add(e);
+      if (readsComputedName(e)) return false;
       if (
         e.isPure !== true &&
         !confined.has(e) &&

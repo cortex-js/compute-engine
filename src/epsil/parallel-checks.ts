@@ -171,6 +171,17 @@ export function parallelLoopDiagnostics(
     } else {
       for (const { name, node: write } of result.outerWrites)
         report(write, ['parallel-outer-write', name]);
+      for (const update of result.accumulators) {
+        const target = operands(update.node)[0];
+        if (
+          context.selecting.has(rangeKey(update.node)) ||
+          (operator(target) === 'At' &&
+            operands(target)
+              .slice(1)
+              .some((p) => operator(p) === 'Function' || operator(p) === 'Set'))
+        )
+          report(update.node, ['parallel-accumulator-read', update.name]);
+      }
       const accumulators = new Set(result.accumulators.map((w) => w.name));
       for (const { name, node: read } of result.outerReads)
         if (accumulators.has(name))
@@ -202,6 +213,8 @@ export function parallelLoopDiagnostics(
 /** What rule 4 reads from a boxed statement, for each parallel node, by the
  * source range of the node (`rangeKey()`). */
 type ParallelContexts = {
+  /** Positions whose selector needs the old elements to choose destinations. */
+  selecting: Set<string>;
   /** The types of the names that the clauses bind. A destructuring pattern
    * gives no type. */
   clauses: ReadonlyMap<string, ReadonlyMap<string, Type>>;
@@ -220,10 +233,18 @@ type Scope = Parameters<ComputeEngine['_inScope']>[0];
 function parallelContexts(boxed: Expression | undefined): ParallelContexts {
   const clauses = new Map<string, Map<string, Type>>();
   const scopes = new Map<string, Scope>();
-  if (boxed === undefined) return { clauses, scopes };
+  const selecting = new Set<string>();
+  if (boxed === undefined) return { clauses, scopes, selecting };
   const visit = (e: Expression, scope: Scope): void => {
     if (!e.isCanonical) return;
     const range = e.sourceOffsets;
+    if (
+      range &&
+      isFunction(e, 'AddTo') &&
+      isFunction(e.op1, 'At') &&
+      e.op1.ops.slice(1).some((p) => p.type.matches('function | set'))
+    )
+      selecting.add(range[0] + ':' + range[1]);
     if (
       range !== undefined &&
       (isFunction(e, 'ParallelLoop') || isFunction(e, 'ParallelComprehension'))
@@ -248,7 +269,7 @@ function parallelContexts(boxed: Expression | undefined): ParallelContexts {
     clauses.clear();
     scopes.clear();
   }
-  return { clauses, scopes };
+  return { clauses, scopes, selecting };
 }
 
 /** The key of the source range of a raw node in `ParallelContexts`, or
@@ -305,11 +326,9 @@ function collectBindings(
       h === 'DefineFunction' ||
       h === 'Assign' ||
       h === 'AddTo')
-  ) {
-    const root = targetRoot(target);
-    if (root !== null) into.add(root);
-    else bindPattern(target, into);
-  } else if (h === 'Element' && target !== undefined) bindPattern(target, into);
+  )
+    assignmentRoots(target, into);
+  else if (h === 'Element' && target !== undefined) bindPattern(target, into);
   else if (h === 'MatchCase' && target !== undefined)
     for (const name of matchCaptures(target)) into.add(name);
   if (h === 'Function') for (const p of ops.slice(1)) bindPattern(p, into);
@@ -396,7 +415,8 @@ function matchPatternReads(pattern: MathJsonExpression): MathJsonExpression[] {
 }
 
 /** The root name of an assignment target: the name, the list of an `At`
- * chain, the base of a `Field` chain; `null` for a destructuring pattern. */
+ * chain, the base of a `Field` chain; `null` for a destructuring pattern
+ * (see `assignmentRoots()`). */
 function targetRoot(target: MathJsonExpression): string | null {
   const name = symbol(target);
   if (name !== null) return name;
@@ -406,6 +426,28 @@ function targetRoot(target: MathJsonExpression): string | null {
     return base === undefined ? null : targetRoot(base);
   }
   return null;
+}
+
+/** Add the names that an assignment to `target` writes to `into`: the root
+ * name (`targetRoot()`) of the target, or of each leaf of a destructuring
+ * target. */
+function assignmentRoots(target: MathJsonExpression, into: Set<string>): void {
+  if (operator(target) === 'Tuple') {
+    for (const leaf of operands(target)) assignmentRoots(leaf, into);
+    return;
+  }
+  const root = targetRoot(target);
+  if (root !== null) into.add(root);
+  else bindPattern(target, into);
+}
+
+/** The positions of the cells, and the names of the fields, of an assignment
+ * target, which the assignment reads: `i` in `a[i] := v`, and in
+ * `(a[i], b) := v`. */
+function targetReadOperands(target: MathJsonExpression): MathJsonExpression[] {
+  const h = operator(target);
+  if (h === 'Tuple') return operands(target).flatMap(targetReadOperands);
+  return h === 'At' || h === 'Field' ? operands(target).slice(1) : [];
 }
 
 /** The names that the statements of a block declare (`let`, `const`, a
@@ -509,16 +551,11 @@ function walk(
         target !== undefined &&
         firstAssignmentLocal(node, locals, ctx, env) === null
       ) {
-        const root = targetRoot(target);
         const names = new Set<string>();
-        if (root !== null) names.add(root);
-        else bindPattern(target, names);
+        assignmentRoots(target, names);
         for (const n of names)
           if (!locals.has(n)) result.outerWrites.push({ name: n, node });
-        // The positions of an `At` target and the receiver of a `Field`
-        // target are read.
-        if (operator(target) === 'At' || operator(target) === 'Field')
-          for (const op of operands(target).slice(1)) visit(op);
+        for (const op of targetReadOperands(target)) visit(op);
       }
       if (value !== undefined) visit(value);
       return;

@@ -1,0 +1,229 @@
+// Arm kinematics
+//
+// Forward kinematics of a planar 2R and 3R arm and of a six-joint arm from
+// its Denavit-Hartenberg table, Jacobians (closed form, finite differences,
+// and the symbolic Jacobian of the 2R arm with `D`), the closed-form inverse
+// kinematics of the 2R arm (both elbow solutions), the inverse kinematics of
+// the 3R arm by damped least squares, the workspace and the singularities.
+//
+// Lengths are in meters and angles in radians.
+
+from "./vec.epsil" import rotZ, wrapAngle
+from "./transforms.epsil" import (
+  DHRow, Placement, homogeneous, translationOf, rotationOf, dh,
+)
+
+/// The pose of a planar end effector: a position and an orientation.
+export type Pose = tuple<x: real, y: real, phi: real>
+
+/// A planar pose places a frame in space: z is the normal of the plane.
+type Pose is Placement {
+  function toTransform(p: Self) -> matrix<real^(4x4)> {
+    homogeneous(rotZ(p.phi), [p.x, p.y, 0])
+  }
+}
+
+// `DHRow` is a type of `transforms.epsil`; a program that imports the arm
+// gets it from here too.
+export DHRow
+
+// ---------------------------------------------------------------------------
+// Planar 2R arm
+// ---------------------------------------------------------------------------
+
+function fk2R(l1: real, l2: real, q1: real, q2: real) -> list<real> {
+  [l1 * cos(q1) + l2 * cos(q1 + q2), l1 * sin(q1) + l2 * sin(q1 + q2)]
+}
+
+function jacobian2R(
+  l1: real,
+  l2: real,
+  q1: real,
+  q2: real,
+) -> matrix<real^(2x2)> {
+  [
+    [-l1 * sin(q1) - l2 * sin(q1 + q2), -l2 * sin(q1 + q2)],
+    [l1 * cos(q1) + l2 * cos(q1 + q2), l2 * cos(q1 + q2)],
+  ]
+}
+
+/// The Jacobian of the 2R arm, derived from the forward kinematics with `D`,
+/// in the joint symbols `q1` and `q2` of this file.
+export function jacobian2RSymbolic(l1: real, l2: real) {
+  let x = l1 * cos(q1) + l2 * cos(q1 + q2)
+  let y = l1 * sin(q1) + l2 * sin(q1 + q2)
+  [
+    [D(evaluate(x), q1), D(evaluate(x), q2)],
+    [D(evaluate(y), q1), D(evaluate(y), q2)],
+  ]
+}
+
+/// The symbolic Jacobian at the joint angles (a, b).
+function jacobian2RAt(
+  l1: real,
+  l2: real,
+  a: real,
+  b: real,
+) -> matrix<real^(2x2)> {
+  // workaround: `replaceAll` matches its target as written, so the call is
+  // evaluated first.
+  N(
+    replaceAll(evaluate(jacobian2RSymbolic(l1, l2)), [Rule(q1, a), Rule(q2, b)])
+  )
+}
+
+/// The joint angles that reach (x, y): two solutions inside the workspace
+/// (elbow down, q2 > 0, first), one on its boundary, none outside.
+export function ik2R(l1: real, l2: real, x: real, y: real) -> list<list<real>> {
+  let c2 = (x^2 + y^2 - l1^2 - l2^2) / (2 * l1 * l2)
+  function solve(s) {
+    let q2 = arctan2(s, c2)
+    [arctan2(y, x) - arctan2(l2 * sin(q2), l1 + l2 * cos(q2)), q2]
+  }
+  if abs(c2) > 1 {
+    []
+  } else if abs(c2) == 1 {
+    [solve(0)]
+  } else {
+    let s2 = sqrt(1 - c2^2)
+    [solve(s2), solve(-s2)]
+  }
+}
+
+/// The inner and the outer radius of the workspace of a 2R arm.
+function workspace2R(l1: real, l2: real) -> tuple<real, real> {
+  (abs(l1 - l2), l1 + l2)
+}
+
+export function reachable2R(l1: real, l2: real, p: list<real>) -> boolean {
+  let (inner, outer) = workspace2R(l1, l2)
+  let r = norm(p)
+  inner <= r and r <= outer
+}
+
+/// Yoshikawa's manipulability, sqrt(det(J J^T)): zero at a singularity.
+export function manipulability(J: matrix) -> real {
+  sqrt(max(0, det(J * transpose(J))))
+}
+
+// ---------------------------------------------------------------------------
+// Planar 3R arm
+// ---------------------------------------------------------------------------
+
+export function fk3R(L: list<real>, q: list<real>) -> Pose {
+  let a1 = q[1]
+  let a2 = a1 + q[2]
+  let a3 = a2 + q[3]
+  Pose(
+    L[1] * cos(a1) + L[2] * cos(a2) + L[3] * cos(a3),
+    L[1] * sin(a1) + L[2] * sin(a2) + L[3] * sin(a3),
+    a3,
+  )
+}
+
+export function jacobian3R(L: list<real>, q: list<real>) -> matrix<real^(3x3)> {
+  let a = [q[1], q[1] + q[2], q[1] + q[2] + q[3]]
+  function column(j) {
+    [sum(-L[i] * sin(a[i]), i in j..3), sum(L[i] * cos(a[i]), i in j..3), 1]
+  }
+  transpose([column(1), column(2), column(3)])
+}
+
+/// The error of a pose against a target, with the orientation error wrapped.
+function poseError(target: Pose, p: Pose) -> list<real> {
+  [target.x - p.x, target.y - p.y, wrapAngle(target.phi - p.phi)]
+}
+
+/// Damped least squares (Levenberg-Marquardt) inverse kinematics:
+/// dq = J^T (J J^T + lambda^2 I)^-1 e. The damping keeps the step bounded
+/// near a singularity, where the plain inverse of J blows up.
+export function ik3R(
+  L: list<real>,
+  target: Pose,
+  q0: list<real>,
+  lambda: real = 0.05,
+  maxIterations: integer = 200,
+  tol: real = 1e-12,
+) -> record{q: list<real>, iterations: integer} {
+  let q = q0
+  let k = 0
+  let e = poseError(target, fk3R(L, q))
+  while norm(e) > tol and k < maxIterations {
+    let J = jacobian3R(L, q)
+    let A = J * transpose(J) + lambda^2 * identityMatrix(3)
+    q = q + matrixMultiply(transpose(J), linearSolve(A, e))
+    e = poseError(target, fk3R(L, q))
+    k = k + 1
+  }
+  {q: [wrapAngle(t) for t in q], iterations: k}
+}
+
+// ---------------------------------------------------------------------------
+// Arms from a Denavit-Hartenberg table
+// ---------------------------------------------------------------------------
+
+/// The PUMA 560, standard DH parameters (Corke, `mdl_puma560`), in meters.
+/// The joint angle of each row is its offset, here 0.
+export const puma560: list<DHRow> = [
+  DHRow(0, Pi / 2, 0, 0),
+  DHRow(0.4318, 0, 0, 0),
+  DHRow(0.0203, -Pi / 2, 0.15005, 0),
+  DHRow(0, Pi / 2, 0.4318, 0),
+  DHRow(0, -Pi / 2, 0, 0),
+  DHRow(0, 0, 0, 0),
+]
+
+/// The transform of each joint frame, from the base (frame 0) to the tool
+/// (frame n), for the joint angles q added to the offsets of the table.
+export function frames(
+  table: list<DHRow>,
+  q: list<real>,
+) -> list<matrix<real^(4x4)>> {
+  let Ts = [identityMatrix(4)]
+  for i in 1..length(table) {
+    let row = table[i]
+    let link = dh(DHRow(row.a, row.alpha, row.d, row.theta + q[i]))
+    Ts = [...Ts, last(Ts) * link]
+  }
+  Ts
+}
+
+function fkDH(table: list<DHRow>, q: list<real>) -> matrix<real^(4x4)> {
+  last(frames(table, q))
+}
+
+/// The linear-velocity rows of the geometric Jacobian of a revolute arm:
+/// column i is z(i-1) x (p(n) - p(i-1)).
+export function geometricJacobian(table: list<DHRow>, q: list<real>) -> matrix {
+  let Ts = frames(table, q)
+  let pe = translationOf(last(Ts))
+  let columns = [
+    cross(transpose(rotationOf(Ts[i]))[3], pe - translationOf(Ts[i]))
+    for i in 1..length(table)
+  ]
+  transpose(columns)
+}
+
+/// The Jacobian of any map f from joint angles to coordinates, by central
+/// differences.
+export function numericJacobian(
+  f: (list<real>) -> list<real>,
+  q: list<real>,
+  h: real = 1e-6,
+) -> matrix {
+  let n = length(q)
+  let columns = [
+    do {
+      let dq = [if j == i { h } else { 0 } for j in 1..n]
+      (f(q + dq) - f(q - dq)) / (2 * h)
+    }
+    for i in 1..n
+  ]
+  transpose(columns)
+}
+
+// workaround (CE-3742): these functions are exported here, in a list, and not
+// with `export function`: when such a definition does not fit on one line,
+// or its body is a list, `epsil fix` writes the body on the line of the
+// signature, with no space after the `{` and no indentation.
+export fk2R, jacobian2R, jacobian2RAt, workspace2R, poseError, fkDH

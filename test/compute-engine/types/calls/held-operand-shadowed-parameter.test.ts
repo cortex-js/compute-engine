@@ -82,7 +82,7 @@ describe('JacobianMatrix of a parameter that has the name of a global', () => {
     const engine = withGlobal('F', 'number');
     const f = engine.box([
       'Function',
-      ['JacobianMatrix', 'F', ['List', 'a', 'b']],
+      ['JacobianMatrix', ['Evaluate', 'F'], ['List', 'a', 'b']],
       'F',
     ]);
     expect(f.isValid).toBe(true);
@@ -102,7 +102,7 @@ describe('JacobianMatrix of a parameter that has the name of a global', () => {
       new ComputeEngine(),
       [
         'let F: number = 1',
-        'let f = (F) => jacobianMatrix(F, [a, b])',
+        'let f = (F) => jacobianMatrix(evaluate(F), [a, b])',
         'f([a*b, a+b])',
       ].join('\n')
     );
@@ -110,9 +110,9 @@ describe('JacobianMatrix of a parameter that has the name of a global', () => {
     expect(result.value?.toString()).toBe('[[b,a],[1,1]]');
   });
 
-  test('a global system is still typed by its declaration', () => {
+  test('a literal name gives a gradient even with a list declaration', () => {
     const engine = withGlobal('F', 'list<number>');
     const j = engine.box(['JacobianMatrix', 'F', ['List', 'a', 'b']]);
-    expect(j.type.toString()).toBe('matrix');
+    expect(j.type.toString()).toBe('vector');
   });
 });

@@ -8,6 +8,7 @@
  * random frames, and user functions.
  */
 
+import { Complex } from 'complex.js';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import {
   admits,
@@ -40,10 +41,11 @@ import {
 import type { Program } from '../../../../src/compute-engine/compilation/ir/ir';
 import { foldSeed } from '../../../../src/compute-engine/numerics/random';
 import type { Expression } from '../../../../src/compute-engine/global-types';
-import { lnAbsGamma } from '../../../../src/compute-engine/numerics/special-functions';
+import { logBarnesGComplex } from '../../../../src/compute-engine/numerics/barnes-g';
 
-/** The interpreter's `LogGamma` of a positive real, `ln Γ(x)`. */
-const logGamma = (x: number): number => lnAbsGamma(x);
+/** The interpreter's `LogBarnesG` of a positive real, `ln G(x)`. */
+const logBarnesG = (x: number): number =>
+  logBarnesGComplex(new Complex(x, 0)).re;
 import {
   agrees,
   interpret,
@@ -599,13 +601,13 @@ describe('IR slice: declines', () => {
 });
 
 describe('IR slice: effects', () => {
-  // A test row, for these compilations only: `LogGamma` as an effectful
+  // A test row, for these compilations only: `LogBarnesG` as an effectful
   // operation that records its operand.
   const log: number[] = [];
   const TICK: Extension = {
     rows: [
       {
-        head: 'LogGamma',
+        head: 'LogBarnesG',
         arity: 1,
         signatures: [[['real'], 'real', 'tick']],
         threads: false,
@@ -625,17 +627,17 @@ describe('IR slice: effects', () => {
   beforeEach(() => (log.length = 0));
 
   test('not merged', () => {
-    tick(['List', ['LogGamma', 'x'], ['LogGamma', 'x']]).run({
+    tick(['List', ['LogBarnesG', 'x'], ['LogBarnesG', 'x']]).run({
       x: 1,
     });
     expect(log).toEqual([1, 1]);
   });
   test('not removed', () => {
-    expect(tick(['Block', ['LogGamma', 'x'], 7]).run({ x: 2 })).toBe(7);
+    expect(tick(['Block', ['LogBarnesG', 'x'], 7]).run({ x: 2 })).toBe(7);
     expect(log).toEqual([2]);
   });
   test('not reordered', () => {
-    tick(['List', ['LogGamma', 'x'], ['LogGamma', 'y'], ['LogGamma', 'x']]).run(
+    tick(['List', ['LogBarnesG', 'x'], ['LogBarnesG', 'y'], ['LogBarnesG', 'x']]).run(
       {
         x: 1,
         y: 2,
@@ -644,15 +646,15 @@ describe('IR slice: effects', () => {
     expect(log).toEqual([1, 2, 1]);
   });
   test('not folded, closed or not', () => {
-    expect(tick(['Add', ['LogGamma', 2], 1]).run({})).toBe(3);
+    expect(tick(['Add', ['LogBarnesG', 2], 1]).run({})).toBe(3);
     expect(log).toEqual([2]);
   });
   test('the table is not changed by a compilation', () => {
-    expect(OPERATORS.some((r) => r.head === 'LogGamma')).toBe(false);
+    expect(OPERATORS.some((r) => r.head === 'LogBarnesG')).toBe(false);
     expect(Object.isFrozen(OPERATORS) && Object.isFrozen(JS.ops)).toBe(true);
   });
   test('a shared node with an effect is evaluated at each occurrence', () => {
-    const e = ce.box(['LogGamma', 'x'] as never);
+    const e = ce.box(['LogBarnesG', 'x'] as never);
     const program = ce.function('Add', [e, e]);
     expect(
       compileSlice(program, { target: 'javascript', extend: TICK }).run({
@@ -662,7 +664,7 @@ describe('IR slice: effects', () => {
     expect(log).toEqual([3, 3]);
   });
   test('the right operand of Or is evaluated only when needed', () => {
-    const r = tick(['Or', 'p', ['Greater', ['LogGamma', 'x'], 0]]);
+    const r = tick(['Or', 'p', ['Greater', ['LogBarnesG', 'x'], 0]]);
     expect(r.run({ p: true, x: 5 })).toBe(true);
     expect(log).toEqual([]);
     expect(r.run({ p: false, x: 5 })).toBe(true);
@@ -755,20 +757,20 @@ describe('IR slice: the memo of the lowering', () => {
 });
 
 describe('IR slice: an operator is one row', () => {
-  test('LogGamma: one row and one spelling per printer', () => {
+  test('LogBarnesG: one row and one spelling per printer', () => {
     // The kernel of the interpreter, which the spelling reads.
-    (globalThis as { __si?: (x: number) => number }).__si = logGamma;
+    (globalThis as { __si?: (x: number) => number }).__si = logBarnesG;
     const rows: Extension['rows'] = [
       {
-        head: 'LogGamma',
+        head: 'LogBarnesG',
         arity: 1,
         signatures: [[['real'], 'real', 'si']],
         threads: true,
         effect: 'pure',
-        fold: logGamma,
+        fold: logBarnesG,
       },
     ];
-    const expr = ce.box(['Add', ['LogGamma', 'x'], ['LogGamma', 'L']] as never);
+    const expr = ce.box(['Add', ['LogBarnesG', 'x'], ['LogBarnesG', 'L']] as never);
     const point = { x: 0.3, L: [1, 2, 0.5] };
     for (const passes of [false, true])
       expect(
@@ -1514,10 +1516,10 @@ describe('IR slice: runtime', () => {
     ).toThrow(/`WithRandomSeed`: expected a finite real number .*got NaN/);
   });
   test('a decline keeps its node and head; a target refusal its head', () => {
-    const d = declineOf(() => js(['LogGamma', 'x']));
+    const d = declineOf(() => js(['LogBarnesG', 'x']));
     expect([d.head, d.cause]).toEqual([
-      'LogGamma',
-      'the operator `LogGamma` is not supported by the compiler',
+      'LogBarnesG',
+      'the operator `LogBarnesG` is not supported by the compiler',
     ]);
     const g = declineOf(() =>
       compileSlice(ce.box(['Random'] as never), { target: 'glsl' })
@@ -1525,8 +1527,8 @@ describe('IR slice: runtime', () => {
     expect(g.head).toBe('Random');
   });
   test('a closed sub-expression of a head out of the slice is not evaluated', () => {
-    expect(declineOf(() => js(['Add', 'x', ['LogGamma', 3]])).cause).toMatch(
-      /LogGamma/
+    expect(declineOf(() => js(['Add', 'x', ['LogBarnesG', 3]])).cause).toMatch(
+      /LogBarnesG/
     );
   });
 });
@@ -1862,7 +1864,7 @@ describe('IR slice: the fixes of the review of 2026-11-12', () => {
   });
   test('a closed tower of shared nodes of depth 40 is not evaluated on every path', () => {
     // `N()` walks every path of a shared node: the walk evaluates only a
-    // closed node of at most 10,000 nodes counted on every path.
+    // closed node of at most 100,000 nodes counted on every path.
     let e: Expression = ce.box(['Add', 2, ['Sqrt', 3]] as never);
     for (let k = 0; k < 40; k++) e = ce._fn('Add', [e, e]);
     const shared = compileSlice(e, { target: 'javascript' });

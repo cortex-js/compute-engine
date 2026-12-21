@@ -2,9 +2,9 @@
  * CE-2086: a list that `Reduce` builds, given to a function of the host.
  *
  * The interpreter's value of a fold is the value of its last step, and it
- * lists a `ListJoin` of at most `ce.maxCollectionSize` elements
- * (`snapshotListJoin()` of `collections.ts`): a step `[...acc, x, y]` gives a
- * `List`. The compiled code takes such a fold as a `List` at a call of the
+ * lists a `ListJoin` that adds at most `ce.maxCollectionSize` elements to
+ * its longest `List` operand (`snapshotListJoin()` of `collections.ts`): a
+ * step `[...acc, x, y]` gives a `List`. The compiled code takes such a fold as a `List` at a call of the
  * host (`foldListed()` of `compilation/ir/lower-lists.ts`).
  *
  * CE-2170: a list that `ListFrom` builds. The interpreter's value of
@@ -148,12 +148,27 @@ describe('a list that Reduce builds, given to a function of the host', () => {
     });
   });
 
-  test('a list longer than maxCollectionSize, of a length known when the code is compiled, declines', () => {
-    // Four elements: the interpreter keeps the last join as a `ListJoin`.
+  test('a list longer than maxCollectionSize is a List when a step adds at most that many elements', () => {
+    // Four elements past a cap of three: the cap does not count the
+    // elements of the accumulator, so the interpreter lists each step
+    // (CE-3633).
     const { interpreted, compiled } = calls(
       '(t: real) => host(reduce([(0, 0), (1, t)], (acc: list, p: any) => [...acc, p[1], p[2]], []))',
       0.5,
       3
+    );
+    expect(interpreted).toEqual([['List', 0, 0, 1, 0.5]]);
+    expect(compiled).toEqual([['List', 0, 0, 1, 0.5]]);
+  });
+
+  test('a step that adds more than maxCollectionSize elements declines', () => {
+    // The second step adds two elements to a list of two, past a cap of one
+    // plus the two elements of the accumulator: the interpreter keeps the
+    // last join as a `ListJoin`.
+    const { interpreted, compiled } = calls(
+      '(t: real) => host(reduce([(0, 0), (1, t)], (acc: list, p: any) => [...acc, p[1], p[2]], []))',
+      0.5,
+      1
     );
     expect((interpreted[0] as unknown[])[0]).toBe('ListJoin');
     expect(compiled).toEqual({
@@ -161,17 +176,16 @@ describe('a list that Reduce builds, given to a function of the host', () => {
     });
   });
 
-  test('a list of a run-time length longer than maxCollectionSize is passed as a List (known limitation)', () => {
+  test('a list of a run-time length longer than maxCollectionSize is a List in the interpreter too', () => {
     // In the function `pts` the length of the list of points is known at
-    // run time only. The interpreter keeps the last join as a `ListJoin`,
-    // the code passes the `List` of the same elements
-    // (`docs/COMPILATION-MODEL.md`, "Known limitations").
+    // run time only. Each step adds two elements, within the cap, so the
+    // interpreter lists each step whatever the length (CE-3633).
     const { interpreted, compiled } = calls(
       '(t: real) => host(pts([(0, 0), (1, t)]))',
       0.5,
       3
     );
-    expect((interpreted[0] as unknown[])[0]).toBe('ListJoin');
+    expect(interpreted).toEqual([['List', 0, 0, 1, 0.5]]);
     expect(compiled).toEqual([['List', 0, 0, 1, 0.5]]);
   });
 });
@@ -234,8 +248,7 @@ describe('a list that ListFrom builds, given to a function of the host (CE-2170)
   });
 
   test('a list longer than maxCollectionSize is a List in the interpreter too', () => {
-    // `ListFrom` lists a finite collection of any length, where a fold
-    // keeps a join longer than `ce.maxCollectionSize` as a lazy collection.
+    // `ListFrom` lists a finite collection of any length.
     const { interpreted, compiled } = calls(
       '(t: real) => host(shape("polyline", flat([(0, 0), (1, t)])))',
       0.5,

@@ -11,9 +11,11 @@ import { resolvesToSystemBinding } from '../boxed-expression/operand-descriptor.
 import type { EffectHandlers } from '../types-effects.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import { advanceIterationScope } from '../engine-scope.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 import {
   isNumber,
+  isDictionary,
   isSymbol,
   isFunction,
   isFreeName,
@@ -49,6 +51,8 @@ import {
   boundIsNotInteger,
   limitsHaveInfinitelyManyTerms,
 } from '../symbolic/simplify-sum.js';
+import { atCapturingPoint } from '../function-utils.js';
+import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { implicitCompileNumeric } from '../implicit-compile.js';
 import {
   bignumPreferred,
@@ -86,6 +90,10 @@ import {
 } from './collections.js';
 import { orderIndependentSource } from './order-wrappers.js';
 import { extractFiniteDomainWithReason } from './logic-analysis.js';
+import {
+  isSubstitutedPairList,
+  readDomainsByElements,
+} from '../boxed-expression/element-domains.js';
 import {
   canonicalValueOperand,
   isUntypedAtCollectionSlot,
@@ -1980,8 +1988,8 @@ function namedSeriesClosedForm(
     if (a > 0) {
       const terms: Expression[] = [value];
       // The term for j = 0 is 1, as in the power series of `e^r`. Written
-      // `r^0`, it would stay `r^0` for a free `r` (the engine keeps `x^0`
-      // because `0^0` has no value), and `Σ_{k=1}^∞ x^k/k!` gave
+      // `r^0`, it would stay `r^0` for a free `r` whose finiteness is not
+      // known (`∞^0` is `NaN`), and `Σ_{k=1}^∞ x^k/k!` gave
       // `e^x − x^0` instead of `e^x − 1`.
       for (let j = 0, fact = 1; j < a; fact *= ++j)
         terms.push(
@@ -2231,7 +2239,10 @@ function compiledSeriesTerm(
  *   the compiled body. When a sample is not a number (`6^k/3^k` at
  *   `k = 1000` is `∞/∞` in doubles), the nearer ladder `k = 10, 30, 100,
  *   300` is tried instead; a ladder whose samples have both signs or decay
- *   declines without a second try. The samples must be real, of one sign,
+ *   declines without a second try. A body that does not compile is sampled
+ *   with the interpreter, on the nearer ladder only, and only for
+ *   `n₀ ≤ 100` and a body that binds no variable (no nested `Sum`). A
+ *   sample that throws is not a number. The samples must be real, of one sign,
  *   and not decaying, or the symbolic limit (which can cost hundreds of
  *   milliseconds) is not run. The sign of the symbolic verdict must agree
  *   with the samples.
@@ -2263,11 +2274,31 @@ export function divergentInfiniteSum(
   // value beyond the double range or at a pole, `NaN` for a complex or
   // undefined value. Machine arithmetic keeps a sample cheap: `f(10⁶)` for
   // `f(k) = k!` is an overflow in doubles where the exact `.N()` is a
-  // million bignum multiplications. A body that does not compile is not
-  // certified.
+  // million bignum multiplications. A body that does not compile (no
+  // compilation target, or `ce.jit = 'off'`) is sampled with the
+  // interpreter, on the near ladder only, so that no sample is beyond
+  // `k = 301` and the cost of a term such as `k!` stays small: the value of
+  // `.N()` of the body with the index replaced by `k`, or `NaN` when that
+  // value is not a finite real number. A body that binds a variable (a
+  // nested `Sum`, a function literal) is not sampled with the interpreter:
+  // a nested sum whose bound grows with `k` costs a loop of `k³` terms in
+  // each sample of `Σ_k Σ_{j=1}^{k³} 1/j²`, and `subs()` would also replace
+  // a bound variable of the name of the index. A sample that throws (a
+  // compiled loop of more than 2³² iterations) is `NaN`, so that the series
+  // is not certified; a cancellation of the evaluation still propagates.
   const compiled = compiledSeriesTerm(ce, body, index);
-  if (compiled === undefined) return undefined;
-  const termAt = (k: number): number => compiled({ [index]: k });
+  if (compiled === undefined && (n0 > 100 || collectBinderNames(body).size > 0))
+    return undefined;
+  const termAt = (k: number): number => {
+    try {
+      return compiled !== undefined
+        ? compiled({ [index]: k })
+        : (numericValueOf(body.subs({ [index]: k }).N()) ?? NaN);
+    } catch (e) {
+      if (e instanceof Error && e.name === 'CancellationError') throw e;
+      return NaN;
+    }
+  };
 
   // Prefilter: `k·f(k)` at four large indices, and at the odd neighbour of
   // each (a period-2 body such as `(−1)^k` has one sign on even indices),
@@ -2304,8 +2335,10 @@ export function divergentInfiniteSum(
     return last >= first / 4 ? sign : 0;
   };
   const ladder = (weight?: (k: number) => number): number | 'nan' => {
+    const near = [10, 30, 100, 300];
+    if (compiled === undefined) return sampleSign(near, weight);
     const sign = sampleSign([1e3, 1e4, 1e5, 1e6], weight);
-    return sign === 'nan' ? sampleSign([10, 30, 100, 300], weight) : sign;
+    return sign === 'nan' ? sampleSign(near, weight) : sign;
   };
   const sign = ladder();
   if (sign === 'nan' || sign === 0) return undefined;
@@ -5343,23 +5376,77 @@ export function substituteBinderValues(
       binderBindingOf(ce, name, scopeOf?.(name) ?? ce.context.lexicalScope)
     );
 
+  function replace(
+    sym: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression {
+    const name = sym.symbol;
+    if (shadowed?.has(name)) return sym;
+    const value = subs[name];
+    if (value === undefined) return sym;
+    const own = sym.valueDefinition;
+    // A free name (`isFreeName()`, `binding-unit.ts`) has no binding, but
+    // it never denotes the variable of a binder: it was not inside the
+    // binder when it was boxed. It is kept.
+    if (own === undefined) return isFreeName(sym) ? sym : value;
+    const binding = bindings.get(name);
+    return binding !== undefined && sameBindingDef(binding, own) ? value : sym;
+  }
+
+  // A derivative with an indexed variable waits for the enclosing sum or
+  // product to supply its index. The walk has replaced the index in the
+  // formula. The variable is shadowed there, and its subscript reads the
+  // index here.
+  function indexedName(
+    op: Expression,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression | undefined {
+    if (
+      !isFunction(op, 'Subscript') ||
+      op.nops !== 2 ||
+      !isSymbol(op.op1) ||
+      !isLibraryOperator(op, 'Subscript')
+    )
+      return undefined;
+    const index = isFunction(op.op2, 'Delimiter') ? op.op2.op1 : op.op2;
+    const value = isSymbol(index)
+      ? replace(index, shadowed)
+      : rewriteWithBinders(index, replace, shadowed).evaluate();
+    if (!isNumber(value) || value.isInteger !== true) return undefined;
+    return ce.function('Subscript', [op.op1, value]);
+  }
+
+  const closed = new Set<Expression>();
+  // A number has no name that a binder could capture.
+  const capturable = Object.values(subs).some(
+    (value) =>
+      isSymbol(value) ||
+      isDictionary(value) ||
+      (isFunction(value) && !value._isLiteralData())
+  );
+
+  // The function value of a call of the variable, or `undefined` when the
+  // call is not an occurrence of it.
+  function calledValue(app: Expression): Expression | undefined {
+    const name = app.operator;
+    const value = subs[name];
+    if (value === undefined || !value.type.matches('function'))
+      return undefined;
+    if (app.operatorDefinition !== undefined) return undefined;
+    // A free call head (`isFreeCallHead()`) never denotes the variable of
+    // a binder, as a free name does not.
+    if (isFreeCallHead(app)) return undefined;
+    const own = app.valueDefinition;
+    if (own === undefined) return value;
+    const binding = bindings.get(name);
+    return binding !== undefined && sameBindingDef(binding, own)
+      ? value
+      : undefined;
+  }
+
   return rewriteWithBinders(
     expr,
-    (sym, shadowed) => {
-      const name = sym.symbol;
-      if (shadowed?.has(name)) return sym;
-      const value = subs[name];
-      if (value === undefined) return sym;
-      const own = sym.valueDefinition;
-      // A free name (`isFreeName()`, `binding-unit.ts`) has no binding, but
-      // it never denotes the variable of a binder: it was not inside the
-      // binder when it was boxed. It is kept.
-      if (own === undefined) return isFreeName(sym) ? sym : value;
-      const binding = bindings.get(name);
-      return binding !== undefined && sameBindingDef(binding, own)
-        ? value
-        : sym;
-    },
+    replace,
     undefined,
     false,
     undefined,
@@ -5373,24 +5460,47 @@ export function substituteBinderValues(
     // kept.
     (app, ops, shadowed) => {
       const name = app.operator;
-      if (shadowed?.has(name)) return undefined;
-      const value = subs[name];
-      if (value === undefined || !value.type.matches('function'))
-        return undefined;
-      if (app.operatorDefinition !== undefined) return undefined;
-      // A free call head (`isFreeCallHead()`) never denotes the variable of
-      // a binder, as a free name does not.
-      if (isFreeCallHead(app)) return undefined;
-      const own = app.valueDefinition;
-      if (own !== undefined) {
-        const binding = bindings.get(name);
-        if (binding === undefined || !sameBindingDef(binding, own))
-          return undefined;
+      if (
+        name === 'D' &&
+        scopeOf === undefined &&
+        app.isCanonical &&
+        ops.some((op, i) => i > 0 && isFunction(op, 'Subscript')) &&
+        isLibraryOperator(app, 'D')
+      ) {
+        const variables = ops
+          .slice(1)
+          .map((v) => indexedName(v, shadowed) ?? v);
+        if (variables.every((v, i) => v === ops[i + 1])) return undefined;
+        return ce.function('D', [ops[0], ...variables], {
+          scope: app.localScope,
+        });
       }
+      if (shadowed?.has(name)) return undefined;
+      // Where the variable was the domain of an `Element` clause, its value is
+      // read by its elements, not as a written range (`substituteElement()`).
+      const read = readDomainsByElements(app, ops, isSubstitutedPairList);
+      if (read !== undefined) return read;
+      const value = calledValue(app);
+      if (value === undefined) return undefined;
       return ce.function('Apply', [value, ...ops], {
         form: app.isCanonical ? 'canonical' : 'raw',
       });
-    }
+    },
+    (node, shadowed) =>
+      capturable || isFormulaHead(node.operator)
+        ? atCapturingPoint(
+            node,
+            shadowed,
+            (sym) => {
+              const value = replace(sym, undefined);
+              return value === sym ? undefined : value;
+            },
+            calledValue,
+            closed
+          )
+        : undefined,
+    undefined,
+    { capture: true }
   );
 }
 

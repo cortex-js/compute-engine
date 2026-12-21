@@ -3,6 +3,7 @@ import type {
   Expression,
   FunctionInterface,
   Scope,
+  SymbolInterface,
 } from '../global-types.js';
 import type {
   EffectSet,
@@ -21,8 +22,14 @@ import {
 } from '../../common/type/utils.js';
 import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
-import { isFunction, isString, isSymbol, sym } from './type-guards.js';
-import { tuplePatternNames } from './tuple-pattern.js';
+import {
+  isDictionary,
+  isFunction,
+  isString,
+  isSymbol,
+  sym,
+} from './type-guards.js';
+import { mapTuplePatternPlaces, tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
 import { isLibraryOperator } from '../library-shadowing.js';
@@ -516,6 +523,44 @@ export function copyListReceivingParameter(from: object, to: object): void {
  */
 const FUNCTION_LITERAL_CAPTURES = new WeakSet<Expression>();
 
+/** Walk a shared literal once in operand order. Collect symbol occurrences
+ * for callers that filter them after seeing all the nested scopes. A
+ * dictionary can hold a declaration's initializer (CE-3549). A numeric
+ * store cannot contain any names and reading its operands materializes it. */
+function walkCaptureNodes(
+  root: Expression,
+  onFunction: (e: Expression & FunctionInterface) => void,
+  options?: {
+    symbols: (Expression & SymbolInterface)[];
+    skipDeclarationTargets?: boolean;
+  }
+): void {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (seen.has(e)) return;
+    if (isSymbol(e)) {
+      if (options) {
+        seen.add(e);
+        options.symbols.push(e);
+      }
+      return;
+    }
+    if (isDictionary(e)) {
+      seen.add(e);
+      for (const v of e.values) visit(v);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
+    seen.add(e);
+    onFunction(e);
+    const start =
+      options?.skipDeclarationTargets && e.operator === 'Declare' ? 1 : 0;
+    const ops = e.ops;
+    for (let i = start; i < ops.length; i++) visit(ops[i]);
+  };
+  visit(root);
+}
+
 /**
  * Record the occurrences of `body`, the body of a canonical function
  * literal, that read a symbol from outside the literal
@@ -527,25 +572,18 @@ const FUNCTION_LITERAL_CAPTURES = new WeakSet<Expression>();
  */
 export function markFunctionLiteralCaptures(body: Expression): void {
   const bound = new Set<object>();
-  const seen = new Set<Expression>();
-  const occurrences: Expression[] = [];
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    seen.add(e);
-    if (isSymbol(e)) {
-      occurrences.push(e);
-      return;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    const scope = e.isScoped ? e.localScope : undefined;
-    // The bindings of a block are not bound here: a local of a block is
-    // read in the activation of its run.
-    if (scope !== undefined && e.operator !== 'Block')
-      for (const b of scope.bindings.values())
-        if ('value' in b) bound.add(b.value);
-    for (const op of e.ops) visit(op);
-  };
-  visit(body);
+  const occurrences: (Expression & SymbolInterface)[] = [];
+  walkCaptureNodes(
+    body,
+    (e) => {
+      const scope = e.isScoped ? e.localScope : undefined;
+      // A local of a block is read in the activation of its run.
+      if (scope !== undefined && e.operator !== 'Block')
+        for (const b of scope.bindings.values())
+          if ('value' in b) bound.add(b.value);
+    },
+    { symbols: occurrences }
+  );
   for (const op of occurrences) {
     const def = op.valueDefinition;
     if (def !== undefined) {
@@ -984,6 +1022,15 @@ export const ANONYMOUS_SLOT_NAMES: ReadonlySet<string> = new Set([
   '_9',
 ]);
 
+/** The operators whose operands after the body are iteration clauses,
+ * `Element(index, collection, condition?)`. */
+export const LOOP_OPERATORS: ReadonlySet<string> = new Set([
+  'Loop',
+  'Comprehension',
+  'ParallelLoop',
+  'ParallelComprehension',
+]);
+
 /**
  * The anonymous-slot names (`_`, `_1`…`_9`) that `expr` mentions as a
  * symbol or as an operator name and that no `Function` literal inside
@@ -1010,6 +1057,14 @@ export const ANONYMOUS_SLOT_NAMES: ReadonlySet<string> = new Set([
  * (`mapSlotOperands()`): in `["Declare", ["Tuple", "a", "_"], v]` the `_`
  * skips a component of `v` and is not free.
  *
+ * A loop (`Loop`, `Comprehension` and their `Parallel` forms) binds the
+ * index of each of its `Element` clauses that is a symbol. The index is the
+ * loop variable, not a read of a slot, and a slot with its name is bound in
+ * the condition of the clause, in the later clauses and in the body. In
+ * `["Comprehension", 0, ["Element", "_", ["Range", 1, 2]]]` (the Epsil
+ * `[0 for _ in 1..2]`) no slot is free, so a function whose body holds it
+ * has no parameter.
+ *
  * Every reader that decides "which slots are the parameters of this
  * shorthand body" must use this walk, so that the reading when boxing
  * (`anonymousParameters`, `function-utils.ts`) agrees with the reading when
@@ -1028,6 +1083,12 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
   // set outside every literal.
   const visited = new Map<Expression, Set<ReadonlySet<string> | undefined>>();
   const boundSets = new Map<string, ReadonlySet<string>>();
+  const share = (names: ReadonlySet<string>): ReadonlySet<string> => {
+    const key = JSON.stringify([...names].sort());
+    let shared = boundSets.get(key);
+    if (shared === undefined) boundSets.set(key, (shared = names));
+    return shared;
+  };
   const pending: [Expression, ReadonlySet<string> | undefined][] = [
     [expr, undefined],
   ];
@@ -1048,10 +1109,7 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
       if (e.nops < 2) continue;
       const names = new Set(bound);
       for (const n of functionLiteralBoundNames(e.ops.slice(1))) names.add(n);
-      const key = JSON.stringify([...names].sort());
-      let shared = boundSets.get(key);
-      if (shared === undefined) boundSets.set(key, (shared = names));
-      pending.push([e.ops[0], shared]);
+      pending.push([e.ops[0], share(names)]);
       continue;
     }
     if (ANONYMOUS_SLOT_NAMES.has(op) && !bound?.has(op)) result.add(op);
@@ -1061,6 +1119,30 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
     // So only the value operand is walked.
     if (op === 'Pipe' && e.nops === 2) {
       pending.push([e.ops[0], bound]);
+      continue;
+    }
+    // A symbol index of an `Element` clause of a loop is the loop variable:
+    // it is not walked, and its name is bound in the condition of the
+    // clause, in the later clauses and in the body. The collection of the
+    // clause is read before the index is bound. A destructuring `Tuple`
+    // index is not walked (`mapSlotOperands()`).
+    if (LOOP_OPERATORS.has(op)) {
+      let names = bound;
+      for (const clause of e.ops.slice(1)) {
+        if (!isFunction(clause, 'Element')) {
+          pending.push([clause, names]);
+          continue;
+        }
+        const [index, collection, ...rest] = clause.ops;
+        if (collection !== undefined) pending.push([collection, names]);
+        const s = sym(index);
+        if (s !== undefined && ANONYMOUS_SLOT_NAMES.has(s) && !names?.has(s))
+          names = share(new Set([...(names ?? []), s]));
+        else if (s === undefined && !isFunction(index, 'Tuple'))
+          pending.push([index, names]);
+        for (const x of rest) pending.push([x, names]);
+      }
+      if (e.nops > 0) pending.push([e.ops[0], names]);
       continue;
     }
     // A store-backed list holds only numbers, which are never a slot, so it
@@ -1124,8 +1206,9 @@ export function withNoParameterMarker(
  * an anonymous slot replaced by `f(operand)`. A destructuring `Tuple`
  * pattern is kept as it is and `f` does not see it:
  * - the target of a `Declare` or an `Assign`, as in `let (a, _) = v` or
- *   `(a, _) := v`;
- * - the index of an `Element` clause of a `Loop` or a `Comprehension`, as in
+ *   `(a, _) := v`, except each cell or field in the target of an `Assign`,
+ *   which `f` sees: the position in `(a[_], n) := v` is a slot;
+ * - the index of an `Element` clause of a loop (`LOOP_OPERATORS`), as in
  *   `for (k, _) in v` or `[k for (k, _) in v]`. The clause is rebuilt raw
  *   when `f` changes its other operands.
  *
@@ -1149,11 +1232,13 @@ export function mapSlotOperands(
     (e.operator === 'Declare' || e.operator === 'Assign') &&
     isFunction(e.ops[0], 'Tuple')
   )
-    return [e.ops[0], ...e.ops.slice(1).map(f)];
+    return [
+      e.operator === 'Assign' ? mapTuplePatternPlaces(e.ops[0], f) : e.ops[0],
+      ...e.ops.slice(1).map(f),
+    ];
   if (e.operator === 'MatchCase' && (e.nops === 2 || e.nops === 3))
     return [mapPinOperands(e.ops[0], f), ...e.ops.slice(1).map(f)];
-  if (e.operator !== 'Loop' && e.operator !== 'Comprehension')
-    return e.ops.map(f);
+  if (!LOOP_OPERATORS.has(e.operator)) return e.ops.map(f);
   // The first operand is the body, not a clause.
   return e.ops.map((x, i) => {
     if (i === 0 || !isFunction(x, 'Element') || !isFunction(x.ops[0], 'Tuple'))
@@ -1219,42 +1304,44 @@ export function capturedSymbols(
   if (!isFunction(literal, 'Function')) return result;
   const body = literal.ops[0];
   const bodyScope = body.isScoped ? body.localScope : undefined;
-  const occurrences = new Map<string, Expression>();
+  const occurrences: (Expression & SymbolInterface)[] = [];
   const nested = new Set<object>();
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    seen.add(e);
-    if (isSymbol(e)) {
-      if (!occurrences.has(e.symbol)) occurrences.set(e.symbol, e);
-      return;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    if (e !== body && e.isScoped && e.localScope !== undefined)
-      for (const b of e.localScope.bindings.values())
-        if ('value' in b) nested.add(b.value);
-    for (const op of e.ops) visit(op);
-  };
-  visit(body);
-  for (const [name, occurrence] of occurrences) {
+  walkCaptureNodes(
+    body,
+    (e) => {
+      if (e !== body && e.isScoped && e.localScope !== undefined)
+        for (const b of e.localScope.bindings.values())
+          if ('value' in b) nested.add(b.value);
+    },
+    // In `let x = x + 1` the first read is the outer x in the initializer.
+    { symbols: occurrences, skipDeclarationTargets: true }
+  );
+  // A nested local can occur before a read of the outer name (CE-3605).
+  // As in calledDefinitions(), only the first eligible read claims a name.
+  const names = new Set<string>();
+  for (const occurrence of occurrences) {
+    const name = occurrence.symbol;
+    if (names.has(name)) continue;
     const def = occurrence.valueDefinition;
-    // A free name of the body: a call reads it in the scope that the
-    // literal is written in.
     if (def === undefined) {
-      if ((occurrence as { _isFreeName?: boolean })._isFreeName === true)
-        result.push({ name, occurrence });
-      continue;
+      if ((occurrence as { _isFreeName?: boolean })._isFreeName !== true)
+        continue;
+    } else {
+      if (def.isConstant || (def._blockLocal === true && !def._programVariable))
+        continue;
+      if (isFunctionLiteralParameter(def) || nested.has(def)) continue;
+      const own = bodyScope?.bindings.get(name);
+      // A valueless binding inferred for an unresolved call head can
+      // acquire a definition outside the body later.
+      if (
+        own !== undefined &&
+        'value' in own &&
+        own.value === def &&
+        (!def.inferredType || def.value !== undefined)
+      )
+        continue;
     }
-    if (def.isConstant || (def._blockLocal === true && !def._programVariable))
-      continue;
-    if (isFunctionLiteralParameter(def) || nested.has(def)) continue;
-    const own = bodyScope?.bindings.get(name);
-    if (own !== undefined && 'value' in own && own.value === def) {
-      // A binding of the body scope is captured only when it is the
-      // valueless binding that the body scope declared for a call head with
-      // no definition (`makeCanonicalFunctionCore()`).
-      if (!def.inferredType || def.value !== undefined) continue;
-    }
+    names.add(name);
     result.push({ name, occurrence });
   }
   CAPTURED_SYMBOLS.set(literal, result);
@@ -1301,23 +1388,13 @@ function calledDefinitions(literal: Expression): readonly CapturedSymbol[] {
   if (!isFunction(literal, 'Function')) return result;
   const body = literal.ops[0];
   const local = new Set<object>();
-  for (const b of (body.isScoped
-    ? body.localScope
-    : undefined
-  )?.bindings.values() ?? [])
-    local.add('value' in b ? b.value : b.operator);
   const calls: Expression[] = [];
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e) || !isFunction(e) || e._numericStore !== undefined) return;
-    seen.add(e);
-    if (e !== body && e.isScoped && e.localScope !== undefined)
+  walkCaptureNodes(body, (e) => {
+    if (e.isScoped && e.localScope !== undefined)
       for (const b of e.localScope.bindings.values())
         local.add('value' in b ? b.value : b.operator);
     calls.push(e);
-    for (const op of e.ops) visit(op);
-  };
-  visit(body);
+  });
   // The first call of each name that passes the filters: a call of a local
   // `g` of a nested scope does not hide a call of the outer `g`.
   const names = new Set<string>();
@@ -1371,7 +1448,7 @@ function calleeTypeNow(call: Expression, name: string): BoxedType | undefined {
 /** A binding that a call of a function literal reads for a captured symbol,
  * with its type when the type of the definition was inferred. A free name
  * of the body has no definition: the entry then has no `binding`, and the binding is found by name from `literal` when the entry
- * is read (`capturedTypeWidenings()`). An entry with `call` is a call of
+ * is read (`capturedTypeWidening()`). An entry with `call` is a call of
  * the body whose head is bound to a definition outside the literal
  * (`calledDefinitions()`), with the type of that definition: it has no
  * `binding`, and the definition is found from the call node when the entry
@@ -1411,50 +1488,24 @@ export function noteDefinitionCapturedTypes(
   const bindings: Array<CapturedTypeEntry> = [];
   // Computed once for this record, from the types of now.
   let cells: Set<object | string> | undefined;
-  for (const entry of capturedSymbols(literal)) {
-    const own = entry.occurrence.valueDefinition;
-    // A free name of the body: its type is the type of the occurrence, read
-    // in the environment of the unit, and the binding is found by name when
-    // the record is read.
-    if (own === undefined) {
-      let type = entry.occurrence.type;
-      if (type.isUnknown) {
-        cells ??= numberCellBindings(literal);
-        if (cells.has(entry.name)) type = literal.engine.type('number');
-      }
-      bindings.push([undefined, type, entry.name, literal] as const);
-      continue;
-    }
-    const copy = own.inferredType && own.value === undefined;
-    const outer = copy ? outerBindingOf(literal, entry.name) : undefined;
-    if (copy && outer === undefined) {
-      // A call head of the body that has no outer binding yet: the type
-      // is the type of the occurrence (rule 4 of the binding units), and
-      // the binding is the one that a later declaration or assignment of
-      // the name makes, found by name when the record is read.
-      let type = entry.occurrence.type;
-      if (type.isUnknown) {
-        cells ??= numberCellBindings(literal);
-        if (cells.has(own)) type = literal.engine.type('number');
-      }
-      bindings.push([undefined, type, entry.name, literal] as const);
-      continue;
-    }
-    const binding = copy ? (outer ?? own) : own;
-    if (binding === undefined) continue;
-    // The type of a list literal reads an element that is a free symbol of
-    // type `unknown` as a number cell (`[-x, y]` is typed `vector<2>`), but
-    // it does not infer the symbol (`narrowFreeSymbolCells()`,
-    // `canonical-utils.ts`). So the type of the definition relied on a
-    // number there, and `number` is recorded: a later string value of `y`
-    // makes the type outdated. A recorded `unknown` would admit it.
-    let type = binding.type;
+  for (const { name, occurrence } of capturedSymbols(literal)) {
+    const own = occurrence.valueDefinition;
+    const binding =
+      own?.inferredType && own.value === undefined
+        ? outerBindingOf(literal, name)
+        : own;
+    // A free name or an unresolved call head gets its type from the
+    // occurrence now and its binding by name at the time of the call.
+    let type = binding?.type ?? occurrence.type;
     if (type.isUnknown) {
+      // A list such as [-x, y] can rely on y being a number without
+      // narrowing y. Match a free name by spelling and a binding by identity.
       cells ??= numberCellBindings(literal);
-      if (cells.has(own) || cells.has(binding))
+      if (cells.has(own ?? name) || (binding && cells.has(binding)))
         type = literal.engine.type('number');
     }
-    bindings.push([binding, type, entry.name] as const);
+    if (binding) bindings.push([binding, type, name]);
+    else bindings.push([undefined, type, name, literal]);
   }
   // A call of a definition outside the literal: the type of the body read
   // the type of that definition (its signature), and a later declaration of
@@ -1490,10 +1541,7 @@ export function noteDefinitionCapturedTypes(
 function numberCellBindings(literal: Expression): Set<object | string> {
   const out = new Set<object | string>();
   if (!isFunction(literal, 'Function')) return out;
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e) || !isFunction(e) || e._numericStore !== undefined) return;
-    seen.add(e);
+  walkCaptureNodes(literal, (e) => {
     if (e.operator === 'List' && listReadsNumberCells(e))
       for (const op of e.ops) {
         const def = isSymbol(op) ? op.valueDefinition : undefined;
@@ -1506,9 +1554,7 @@ function numberCellBindings(literal: Expression): Set<object | string> {
         )
           out.add(op.symbol);
       }
-    for (const op of e.ops) visit(op);
-  };
-  visit(literal);
+  });
   return out;
 }
 
@@ -1553,21 +1599,8 @@ export function capturedTypesWidened(def: object): boolean {
 export function capturedTypeWidening(
   def: object
 ): { name: string; before: BoxedType; now: BoxedType } | undefined {
-  return capturedTypeWidenings(def)[0];
-}
-
-/**
- * Every captured symbol of the literal of the definition `def` whose binding
- * has a type now that is not a subtype of its type when the type of `def`
- * was inferred, in the order of the record. `capturedTypeWidening()` gives
- * the first one.
- */
-export function capturedTypeWidenings(
-  def: object
-): Array<{ name: string; before: BoxedType; now: BoxedType }> {
   const snapshot = DEFINITION_CAPTURED_TYPES.get(def);
-  if (snapshot === undefined) return [];
-  const out: Array<{ name: string; before: BoxedType; now: BoxedType }> = [];
+  if (snapshot === undefined) return undefined;
   for (const [recorded, before, name, literal, call] of snapshot) {
     if (call !== undefined) {
       const now = calleeTypeNow(call, name);
@@ -1577,7 +1610,7 @@ export function capturedTypeWidenings(
         !now.isUnknown &&
         !isSubtype(now.type, before.type)
       )
-        out.push({ name, before, now });
+        return { name, before, now };
       continue;
     }
     const binding =
@@ -1598,12 +1631,12 @@ export function capturedTypeWidenings(
         !value.isUnknown &&
         !isSubtype(value.type, before.type)
       )
-        out.push({ name, before, now: value });
+        return { name, before, now: value };
       continue;
     }
-    if (!isSubtype(now.type, before.type)) out.push({ name, before, now });
+    if (!isSubtype(now.type, before.type)) return { name, before, now };
   }
-  return out;
+  return undefined;
 }
 
 /**
@@ -1666,6 +1699,34 @@ export function literalBroadcastElements(t: Type): Type | undefined {
 }
 
 /**
+ * The test of the argument positions of a function literal of signature
+ * `sig` at which a restricted collection `If(c, L)` is lifted over the
+ * call: a parameter declared `broadcastable<T>`, where `T` is a scalar type
+ * that cannot hold `Missing`. `undefined` when the signature is not a
+ * signature, or is generic: the bound of `T` in `broadcastable<T>` can
+ * admit `Missing` (`where T: real | missing`), which the body then
+ * discharges (`Coalesce(x, 0)`), and the lift would skip the body. The call
+ * then keeps one restricted cell per element.
+ */
+export function literalRestrictionLifts(
+  sig: Type | undefined
+): ((i: number) => boolean) | undefined {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined) return undefined;
+  const params = sig.args ?? [];
+  return (i) => {
+    const p = params[i]?.type;
+    const t = p === undefined ? undefined : literalBroadcastElements(p);
+    return (
+      t !== undefined &&
+      t !== 'unknown' &&
+      isScalarType(t) &&
+      !typeCouldHoldMissing(t)
+    );
+  };
+}
+
+/**
  * The restrictions to lift over a call of a function literal of signature
  * `sig` with the evaluated arguments `args`: each argument `If(c, L)` at a
  * parameter declared `broadcastable<T>`, where `T` is a scalar type that
@@ -1681,8 +1742,11 @@ export function literalBroadcastElements(t: Type): Type | undefined {
  * `undefined` when there is nothing to lift. The caller does not call it
  * for a partial application: its residual holds a list whole.
  *
- * The call of a name that holds an operator definition lifts its
- * restrictions in `liftWholeRestrictions` (`boxed-function.ts`).
+ * The call of a name that holds an operator definition, and an `Apply` of a
+ * function literal, lift the restrictions written as their operands in
+ * `liftWholeRestrictions` (`boxed-function.ts`), before the operands are
+ * evaluated: a restriction whose condition is false evaluates to `Missing`,
+ * which this function cannot tell from an absent scalar.
  */
 export function broadcastRestrictionLift(
   sig: Type | undefined,
@@ -1692,22 +1756,12 @@ export function broadcastRestrictionLift(
   // An error argument is the value of the call: it is not held under the
   // restriction, where it would become `Missing` when `c` is false.
   if (args.some((a) => isFunction(a, 'Error'))) return undefined;
-  // A generic signature is not lifted: the bound of `T` in
-  // `broadcastable<T>` can admit `Missing` (`where T: real | missing`),
-  // which the body then discharges (`Coalesce(x, 0)`), and the lift would
-  // skip the body. The call keeps one restricted cell per element.
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
-  if (sig.typeParams !== undefined) return undefined;
-  const params = sig.args ?? [];
+  const lifts = literalRestrictionLifts(sig);
+  if (lifts === undefined) return undefined;
   const guards: Expression[] = [];
   const lifted = args.map((a, i) => {
-    const p = params[i]?.type;
-    const t = p === undefined ? undefined : literalBroadcastElements(p);
     if (
-      t === undefined ||
-      t === 'unknown' ||
-      !isScalarType(t) ||
-      typeCouldHoldMissing(t) ||
+      !lifts(i) ||
       !isFunction(a, 'If') ||
       a.nops !== 2 ||
       a.isCollection !== true ||

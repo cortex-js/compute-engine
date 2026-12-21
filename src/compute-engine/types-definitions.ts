@@ -58,10 +58,9 @@ export type EvaluateHandlerOptions = Partial<EvaluateOptions> & {
    * **`expression.ops[i]` is NOT in general the provenance of `ops[i]`.** The
    * evaluated operands come from `holdMap`, which reindexes them: it FLATTENS
    * an associative operator (`f(a, f(b, c))` arrives as three operands, one
-   * more than the node has), it UNWRAPS `ReleaseHold` (so `expression.ops[i]`
-   * is the wrapper, not what was evaluated), and it DROPS an operand whose
+   * more than the node has), and it DROPS an operand whose
    * evaluation yields nothing. The correspondence holds only for a
-   * non-associative operator with no `ReleaseHold` and no dropped operand — so
+   * non-associative operator with no dropped operand — so
    * a handler that indexes into `expression.ops` must treat
    * `expression.ops.length !== ops.length` as "no provenance" and fall back to
    * what it can compute from the evaluated operands alone.
@@ -594,12 +593,21 @@ export type OperandStructure =
        * generic value, its type is simply not known yet: the handlers that
        * ask whether an operand may hold a list read it. */
       local?: boolean;
+      /** Present beside `local` when initialization has fixed its type,
+       * or alone for an iteration variable of unknown element type.
+       * A use cannot infer a scalar type for either binding. */
+      settledLocal?: true;
       /** Present (`true`) when the symbol is a parameter of a function
        * literal, with no type annotation, that the body of the literal
        * assigns. Its type is `unknown`, and the assignment can give it a
        * list: the handlers that ask whether an operand may hold a list read
        * it as they read `local`. */
       assignedParameter?: true;
+      /** Present (`true`) when the symbol is a parameter of a function
+       * literal. A parameter of type `unknown` or `any` is declared, but the
+       * type of its value is not known: the type handler of `Map` reads this
+       * to tell such a callback from an undeclared symbol. */
+      parameter?: true;
       /** Present (`true`) when the symbol is a rest parameter (`...rest`)
        * of a function literal. Its value is a finite `List` of the trailing
        * arguments: `Count` and `Length` of it are `integer`. */
@@ -1413,6 +1421,9 @@ export type OperatorDefinition = Partial<BaseDefinition> &
 
     /**
      * Custom equality handler.
+     *
+     * `a` is a call of this operator. The handler is not called for the
+     * symbol that names the operator (`Hold` in `Hold = Hold`).
      *
      * `prover` indicates the tier of the caller: `false` for the cheap
      * arithmetic tier (`eq()` / `.isEqual()`), `true` for the prover tier
@@ -2322,6 +2333,10 @@ export interface KindFold {
  * - A hook that throws propagates the error, as an `evaluate` handler does.
  * - A fold that names an operand index out of range or twice is an error in
  *   the definition of the kind and throws.
+ * - An operand `Negate(v)`, where `v` is a value of this kind, counts as a
+ *   value of this kind: a `negate` hook can keep the negation as its result
+ *   (the negation of a temperature reading stays `Negate(5 degC)`), and the
+ *   other hooks then receive it as an operand.
  *
  * @category Definitions
  */
@@ -2786,6 +2801,12 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    * dictionary or a record, not a written annotation.
    * @internal */
   _widenedDictionaryContract?: boolean;
+
+  /** The initializer of a constant whose dictionary contract is read as the
+   * local or the merge it is made from (`_widenedDictionaryContract`): its
+   * written keys stay known (`dictionaryOperandEntries()`, `validate.ts`).
+   * @internal */
+  _dictionaryInitializer?: Expression;
 
   /** A `Declare` statement of a block or a program declares this local: a
    * read before a value is stored (before the `Declare` runs, or before

@@ -1,5 +1,5 @@
-import { ComputeEngine, compile } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 
 // An input, a typed parameter of a function literal or of `Apply`, and a
 // parameter of a user function, of a matrix type of no stated dimensions
@@ -561,7 +561,6 @@ describe('a matrix input: operations on its elements', () => {
     ['a power of a matrix', ['Power', 'M', 'n'], /`Power` of a matrix/],
     ['a matrix and a list of lists', ['Add', 'M', 'g'], /`g` of type `list<list<real>>` other than in an element read/],
     ['Equal of two matrices', ['Equal', 'M', 'A'], /`Equal` of a list/],
-    ['RowReduce', ['RowReduce', ['Multiply', 2, 'M']], /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['a row of the result as the value', ['At', ['Add', 'M', 'A'], 1], /a row at an index known at run time as the result/],
     ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a join', ['Add', ['Join', 'M', 'A'], 1], /a list of lists of run-time length read whole/],
@@ -769,10 +768,107 @@ describe('a parameter of no declared type that the body reads as a matrix', () =
     ['a product', F(['MatrixMultiply', 'm', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix \| vector`/],
     ['Sum', F(['Sum', 'm'], 'm'), /the parameter `m` of no declared type, read as `collection`/],
     ['Transpose', F(['Transpose', 'm'], 'm'), /the parameter `m` of no declared type \(its uses give it the type `value`\)/],
-    ['RowReduce, of a run-time size', F(['RowReduce', 'm'], 'm'), /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['GLSL', F(['Determinant', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix`/, { to: 'glsl' }],
   ])('declines: %s', (_, json, message, options = {}) => {
     expect(declines(json, options as object)).toMatch(message as RegExp);
+  });
+});
+
+describe('matrix facts at a list of lists parameter', () => {
+  const rect = ['List', ['List', 'n', 2], ['List', 3, 4]];
+  const ragged = ['List', ['List', 'n'], ['List', 2, 3]];
+  ce.declare('productRows', '(list<list<real>>, list<real>) -> list<real>');
+  ce.assign('productRows', box(F(['MatrixMultiply', 'm', 'x'], 'm', 'x')));
+  ce.declare('gramRows', '(list<list<real>>, list<real>) -> list<real>');
+  ce.assign(
+    'gramRows',
+    box(F(['MatrixMultiply', ['Transpose', 'm'], ['MatrixMultiply', 'm', 'x']], 'm', 'x'))
+  );
+  ce.declare('flipRows', '(list<list<real>>) -> list<list<real>>');
+  ce.assign('flipRows', box(F(['Transpose', 'm'], 'm')));
+  ce.declare('countRows', '(list<list<real>>) -> integer');
+  ce.assign('countRows', box(F(['Length', 'm'], 'm')));
+
+  test('a literal, a fixed size input and a matrix of run-time size', () => {
+    check(['productRows', rect, ['List', 1, 2]]);
+    check(['flipRows', 'K']);
+    check(['productRows', 'M', 'v']);
+    check(['gramRows', 'M', 'v']);
+    check(['Apply', 'flipRows', 'K']);
+    check(['Apply', F(['Transpose', 'm'], typed('m', 'list<list<real>>')), 'K']);
+  });
+
+  test('a transpose can have no rows when its argument has zero columns', () => {
+    expect(declines(['flipRows', ['flipRows', 'M']])).toMatch(
+      /rows can have different lengths/
+    );
+  });
+
+  test('a ragged call can still read the rows in either call order', () => {
+    for (const [a, b] of [[rect, ragged], [ragged, rect]])
+      check(['Add', ['countRows', a], ['countRows', b]]);
+  });
+
+  test('a free self-call can filter away every row', () => {
+    ce.assign('trimRows', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'm'],
+        ['trimRows',
+          ['Filter', 'm', F(['Greater', ['Length', 'r'], 'k'], 'r')],
+          ['Subtract', 'k', 1]]],
+      typed('m', 'list<list<real>>'), 'k'
+    )));
+    check(['trimRows', rect, 2]);
+  });
+
+  test('a declared self-call can swap a matrix and a ragged table', () => {
+    ce.declare('swapRows', '(list<list<real>>, list<list<real>>, integer) -> integer');
+    ce.assign('swapRows', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'a'],
+        ['swapRows', 'b', 'a', ['Subtract', 'k', 1]]],
+      'a', 'b', 'k'
+    )));
+    check(['swapRows', rect, [...ragged, ['List', 3]], 'n']);
+  });
+
+  test('a pair of mutually recursive functions can exchange tables', () => {
+    const signature = '(list<list<real>>, list<list<real>>, integer) -> integer';
+    ce.declare('swapA', signature);
+    ce.declare('swapB', signature);
+    ce.assign('swapA', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'a'],
+        ['swapB', 'b', 'a', ['Subtract', 'k', 1]]],
+      'a', 'b', 'k'
+    )));
+    ce.assign('swapB', box(F(['swapA', 'a', 'b', 'k'], 'a', 'b', 'k')));
+    check(['swapA', rect, [...ragged, ['List', 3]], 'n']);
+  });
+
+  test('a named Map callback can re-enter with a different layout', () => {
+    ce.declare('walkRows', '(list<list<real>>, integer) -> integer');
+    ce.declare('viaRagged', '(integer) -> integer');
+    ce.declare('viaRect', '(integer) -> integer');
+    const a = ['List', ['List', 1, 2], ['List', 3, 4]];
+    const b = ['List', ['List', 1], ['List', 2, 3], ['List', 4]];
+    ce.assign('viaRagged', box(F(['walkRows', b, 'j'], 'j')));
+    ce.assign('viaRect', box(F(['walkRows', a, 'j'], 'j')));
+    const next = ['List', ['Subtract', 'k', 1]];
+    ce.assign('walkRows', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'm'],
+        ['If', ['Equal', 'k', 1],
+          ['Sum', ['Map', 'viaRagged', next]],
+          ['Sum', ['Map', 'viaRect', next]]]],
+      'm', 'k'
+    )));
+    check(['walkRows', a, 'n']);
+  });
+
+  test('a prior rectangular argument cannot prove width for another call', () => {
+    for (const x of [ragged, 'g', ['List']]) {
+      expect(declines(['flipRows', x])).toMatch(/rows can have different lengths/);
+      const first = ['Length', ['flipRows', rect]];
+      const next = ['Length', ['flipRows', x]];
+      expect(declines(['Add', first, next])).toMatch(/rows can have different lengths/);
+    }
   });
 });
 
@@ -1017,7 +1113,6 @@ describe('a matrix type of stated dimensions keeps its code', () => {
 
 describe('what declines', () => {
   test.each([
-    ['RowReduce', ['RowReduce', 'M'], {}, /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['Determinant of a list<list<real>> input', ['Determinant', 'g'], {}, /`Determinant` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['Transpose of a list<list<real>> input', ['Transpose', 'g'], {}, /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a complex matrix', ['Transpose', 'C'], {}, /the input `C` of type `matrix<complex>`/],
@@ -1037,6 +1132,43 @@ describe('what declines', () => {
 // of the rows at run time where the compiler does not prove them equal
 // (`rows.order`, a `RangeError` where the interpreter gives
 // `expected-square-matrix`).
+describe('LinearSolve on JavaScript', () => {
+  test('a vector or matrix right side determines the shape of the solution', () => {
+    const M = [[0, 2], [4, 1]];
+    const v = [6, 7];
+    const A = [[6, -2], [7, 3]];
+    for (const rhs of ['v', 'A']) {
+      const expr = box(['LinearSolve', 'M', rhs]);
+      const js = compile(expr, { fallback: false });
+      const reference = ce.withValues(
+        { M: list(M), v: box(['List', ...v]), A: list(A) } as never,
+        () => read(expr.evaluate())
+      );
+      const actual = js.run!({ M, v, A } as never);
+      expect(actual).toEqual(reference);
+      expect(actual).toEqual(rhs === 'v' ? [1, 3] : [[1, 1], [3, -1]]);
+    }
+  });
+
+  test('checks both dimensions and gives NaN for a singular matrix', () => {
+    const js = compile(box(['LinearSolve', 'M', 'v']), { fallback: false });
+    const solve = (M: Grid, v: number[]) => js.run!({ M, v } as never);
+    expect(solve([[2]], [3])).toEqual([1.5]);
+    expect(() => solve([[1, 2]], [1])).toThrow(/expected-square-matrix/);
+    expect(() => solve([[1]], [1, 2])).toThrow(/incompatible-dimensions/);
+    expect(solve([[1, 2], [2, 4]], [1, 2])).toEqual([NaN, NaN]);
+  });
+
+  test('fixed coefficient matrix and unproved row widths', () => {
+    const js = compile(box(['LinearSolve', ['List', ['List', 2]], 'v']), {
+      fallback: false,
+    });
+    expect(js.run!({ v: [3] } as never)).toEqual([1.5]);
+    expect(() => compile(box(['LinearSolve', 'g', 'v']), { fallback: false }))
+      .toThrow();
+  });
+});
+
 describe('the kernels of a matrix of run-time size', () => {
   ce.declare('X', 'matrix<real>');
   ce.declare('Y', 'matrix<integer>');
@@ -1059,8 +1191,9 @@ describe('the kernels of a matrix of run-time size', () => {
 
   /** `json` of `X` (reals) or `Y` (integers) compiles, and at each grid
    *  gives the interpreter's value, a `RangeError` where the interpreter
-   *  gives an error, and a matrix of NaN where it leaves an `Inverse`
-   *  unevaluated (a singular matrix). The counts of each case. */
+   *  gives an error, and a matrix of NaN where it gives the
+   *  `singular-matrix` error or leaves an `Inverse` unevaluated (a singular
+   *  matrix). The counts of each case. */
   function kernel(json: Json, name: 'X' | 'Y') {
     const r = compile(box(json), { fallback: false });
     expect(r.success).toBe(true);
@@ -1070,16 +1203,20 @@ describe('the kernels of a matrix of run-time size', () => {
       const want = ce.withValues({ [name]: list(grid) } as never, () =>
         box(json).evaluate()
       );
-      if (want.operator === 'Error') {
-        expect(run).toThrow(RangeError);
-        counts.error += 1;
-      } else if (JSON.stringify(want.json).includes('"Inverse"')) {
+      const wantJson = JSON.stringify(want.json);
+      if (
+        wantJson.includes('singular-matrix') ||
+        (want.operator !== 'Error' && wantJson.includes('"Inverse"'))
+      ) {
         // A matrix of NaN, of the order of the matrix (its `Length`), as
         // for a matrix of stated order.
         const got = run();
         if (typeof got === 'number') expect(got).toBe(grid.length);
         else expect([got].flat(2).every((x) => Number.isNaN(x))).toBe(true);
         counts.singular += 1;
+      } else if (want.operator === 'Error') {
+        expect(run).toThrow(RangeError);
+        counts.error += 1;
       } else {
         const got = run();
         if (!agree(got, read(want)))

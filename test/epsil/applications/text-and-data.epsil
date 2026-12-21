@@ -2,7 +2,7 @@
 //
 // The everyday tools of a scripting language, written in Epsil: a JSON parser
 // and printer over a sum type of values, a CSV reader that handles quoting,
-// a small table library in the style of pandas (select, where, group by,
+// a small table library in the style of pandas (select, filter, group by,
 // join, pivot, sort, formatted report), calendar arithmetic (civil date to
 // day number, weekday, ISO week, Easter), word frequencies and n-grams, a
 // Markdown subset to HTML, template rendering, Roman numerals, text wrapping,
@@ -38,8 +38,12 @@ function check(name: string, actual, expected) scope console {
 // ---------------------------------------------------------------------------
 
 /// A JSON value. An object keeps its members in source order.
-type json = jnull | jbool(b: boolean) | jnum(n: number) | jstr(s: string)
-| jarr(items: list<json>) | jobj(members: list<tuple<string, json>>)
+type json = jnull
+  | jbool(b: boolean)
+  | jnum(n: number)
+  | jstr(s: string)
+  | jarr(items: list<json>)
+  | jobj(members: list<tuple<string, json>>)
 
 /// A cursor over the characters of a source text, advanced in place.
 type Cursor = object{cs: list<character>, pos: integer}
@@ -372,8 +376,6 @@ function fromCsv(rows: list<list<string>>, numeric: list<string>) {
 
 let sales = fromCsv(raw, ["units", "price"])
 
-select(t, cols) = [{c: r[c] for c in cols} for r in t]
-where(t, pred) = filter(t, pred)
 withColumn(t, name, f) = [{...r, [name]: f(r)} for r in t]
 column(t, name) = [r[name] for r in t]
 distinct(xs) = reduce(xs, (seen, x) => seen if x in seen else [...seen, x], [])
@@ -424,7 +426,7 @@ function pivot(t, rowKey: string, colKey: string, col: string) {
       [rowKey]: rv,
       ...{
         c: sum(
-          column(where(t, r => r[rowKey] == rv and r[colKey] == c), col)
+          column(filter(t, r => r[rowKey] == rv and r[colKey] == c), col)
         ) for c in cols
       },
     }
@@ -484,25 +486,21 @@ check("group by region", byRegion, [
   {region: "North", revenue: 75},
   {region: "South", revenue: 63},
 ])
-check(
-  "where + select",
-  select(where(sales, r => r.units >= 9), ["rep", "units"]),
-  [
-    {rep: "Smith, J", units: 10},
-    {rep: "Smith, J", units: 12},
-    {rep: "Lee", units: 9},
-  ],
-)
+check("filter + select", sales[_.units >= 9][["rep", "units"]], [
+  {rep: "Smith, J", units: 10},
+  {rep: "Smith, J", units: 12},
+  {rep: "Lee", units: 9},
+])
 // An inner join drops East (no manager) and West (no sales): 6 rows remain.
 let joined = innerJoin(withRevenue, regions, "region")
 check("join rows", length(joined), 6)
-check("join managers", distinct(column(joined, "manager")), ["Ana", "Bo"])
+check("join managers", distinct(joined["manager"]), ["Ana", "Bo"])
 check("pivot units", pivot(sales, "region", "quarter", "units"), [
   {region: "East", Q1: 3, Q2: 6},
   {region: "North", Q1: 10, Q2: 20},
   {region: "South", Q1: 12, Q2: 9},
 ])
-check("sort desc then asc", column(sortBy(sales, ["-units", "rep"]), "units"), [
+check("sort desc then asc", sales[by(-_.units, _.rep)]["units"], [
   12, 10, 9, 8, 7, 6, 5, 3,
 ])
 check(
@@ -648,7 +646,7 @@ let ws = words(text)
 let freq = frequencies(ws)
 // Python: Counter(re.findall(r"[a-z']+", text.lower()))
 check("word count", length(ws), 48)
-check("top words", take(freq, 4), [
+check("top words", freq[..4], [
   {word: "it", n: 8},
   {word: "of", n: 8},
   {word: "the", n: 8},
@@ -689,7 +687,9 @@ function inline(s: string) -> string {
 }
 
 /// A block of Markdown: a heading, a list or a paragraph.
-type block = heading(level: integer, text: string) | bullets(items: list<string>) | para(text: string)
+type block = heading(level: integer, text: string)
+  | bullets(items: list<string>)
+  | para(text: string)
 
 function blocks(md: string) -> list<block> {
   let out = []
@@ -980,8 +980,8 @@ check("regex durations in ms", durations, [30000, 1250])
 // ---------------------------------------------------------------------------
 
 type arg = flag(long: string, short: string)
-| option(long: string, short: string, default: string | integer)
-| positional(name: string, many: boolean)
+  | option(long: string, short: string, default: string | integer)
+  | positional(name: string, many: boolean)
 
 let spec = [
   flag("verbose", "v"),

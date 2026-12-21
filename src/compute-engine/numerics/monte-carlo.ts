@@ -138,13 +138,22 @@ export function monteCarloEstimate(
       // expired deadline throws the timeout: the deadline belongs to the
       // caller, and the mean of the samples taken so far is not the
       // requested estimate (`docs/TIMEOUT-MODEL.md` §2).
-      if ((i & 0x3f) === 0) checkDeadline(deadline);
+      //
+      // A `NaN` sum stays `NaN`, so the estimate is `NaN` whatever the
+      // remaining samples are: stop at the same check. An integrand that is
+      // `NaN` on a part of the range (outside its real domain) would
+      // otherwise draw the whole budget, 1e7 samples, to give the same `NaN`.
+      if ((i & 0x3f) === 0) {
+        if (Number.isNaN(sum)) break;
+        checkDeadline(deadline);
+      }
       const val = sampler();
       sum += val;
       sumSq += val * val;
       taken++;
     }
   });
+  if (Number.isNaN(sum)) return { estimate: NaN, error: NaN };
 
   const mean = sum / taken;
   const variance = (sumSq - taken * mean * mean) / (taken - 1);

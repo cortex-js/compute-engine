@@ -11,7 +11,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
  * The literal read the local as a free symbol after the block ended:
  * `Block(Declare(c, 'real', 5), Map(k ↦ c + k, [1, 2]))` gave `[c + 1, c + 2]`
  * with `evaluateAsync()` and `[6, 7]` with `evaluate()`. The value that
- * `Assign` stores in the literal (`s := Hold(c + k)`) had the same defect,
+ * `Assign` stores in the literal (a sum capturing `c` and `k`) had the same defect,
  * with or without the `constant` attribute on the local. A function that
  * the block defines (`DefineFunction`, or `h := k ↦ c + k`) and a block
  * nested in a function body (an `If` branch) had the same defect.
@@ -23,9 +23,10 @@ function declareC(value: unknown, attributes: unknown[] = []): unknown {
   return ['Declare', 'c', { str: 'real' }, value, ...attributes];
 }
 
+const captureSum = ['Hold', ['Add', ['Evaluate', 'c'], ['Evaluate', 'k']]];
 const heldSum = [
   'Function',
-  ['Block', ['Declare', 's', "'unknown'", ['Hold', ['Add', 'c', 'k']]], 's'],
+  ['Block', ['Declare', 's', "'unknown'", captureSum], 's'],
   'k',
 ];
 
@@ -352,7 +353,7 @@ const cases: [string, unknown][] = [
       [
         'Block',
         ['Declare', 'k', { str: 'real' }, 1],
-        ['Declare', 's', "'unknown'", ['Hold', ['Add', 'c', 'k']]],
+        ['Declare', 's', "'unknown'", captureSum],
         's',
       ],
     ],

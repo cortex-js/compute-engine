@@ -20,8 +20,8 @@
 
 let passed = 0
 let failures = []
-// workaround (CE-3078): `if` runs neither branch when `actual == expected` stays
-// undecided; isTrue sends an undecided comparison to the failure branch
+// `isTrue`: an undecided comparison is an error as the condition of an `if`;
+// here it goes to the failure branch.
 function check(name: string, actual, expected) scope console {
   if isTrue(actual == expected) {
     passed = passed + 1
@@ -271,10 +271,9 @@ function bsgs(g: integer, h: integer, p: integer) {
     {String(powerMod(g, j, p)): j for j in 0..(m - 1)}
   let giant = powerMod(g, -m, p)
   let gamma = h
-  // workaround (CE-3156): `let answer = missing` fixes the type of answer to `missing`
-  let answer = -1
+  let answer: integer = missing
   let i = 0
-  while i < m and answer < 0 {
+  while i < m and isMissing(answer) {
     let j = table[String(gamma)]
     if not isMissing(j) { answer = i * m + j }
     gamma = (gamma * giant) % p
@@ -477,7 +476,7 @@ check(
 type alias primePowerRule = (integer, integer) -> integer
 
 function multiplicative(rule: primePowerRule) {
-  // workaround (CE-3158): factorInteger(1) is [(1, 1)], so the prime 1 is dropped
+  // factorInteger(1) is [(1, 1)], and 1 is not a prime: drop its tuple
   (n: integer) => factorInteger(n)
     |> filter(_, ((p, e)) => p > 1)
     |> map(((p, e)) => rule(p, e), _)
@@ -489,9 +488,7 @@ let mu = multiplicative((p, e) => -1 if e == 1 else 0)
 let sigma = multiplicative((p, e) => (p^(e + 1) - 1) / (p - 1))
 
 /// (f * g)(n) = sum over d | n of f(d) g(n / d).
-// workaround (CE-3150): with `divisors(n) |> map(d => f(d) * g(n / d), _)`, the `_` of
-// the pipeline inside `multiplicative` reads this pipeline's value
-dirichlet(f, g) = n => sum(map(d => f(d) * g(n / d), divisors(n)))
+dirichlet(f, g) = n => divisors(n) |> map(d => f(d) * g(n / d), _) |> sum
 
 check("phi, sigma, mu", (phi(36), sigma(28), mu(30), mu(12)), (12, 56, -1, 0))
 // SymPy: sum totient(1..200) = 12232, Mertens M(200) = -8, sum sigma(1..200) = 33044
@@ -648,7 +645,7 @@ function ecAdd(E: curve, P: ecpoint, Q: ecpoint) -> ecpoint {
 
 /// k P by double-and-add over the binary digits of k.
 function ecMul(E: curve, k: integer, P: ecpoint) -> ecpoint {
-  // workaround (CE-3156): `let R = zero()` gives R the contract `zero`, not `ecpoint`
+  // `let R = zero()` would give R the type `zero`, not `ecpoint`
   let R: ecpoint = zero()
   for bit in integerDigits(k, 2) {
     R = ecAdd(E, R, R)
@@ -707,9 +704,7 @@ check("Lagrange", cardinality(E97) % pointOrder(E97, P), 0)
 type alias rsaKey = record{n: integer, e: integer, d: integer}
 
 function rsaKeyFromPrimes(p: integer, q: integer, e: integer) -> rsaKey {
-  // workaround (CE-3154): with inverseMod (which has a RuntimeError branch) the field
-  // d is typed `never` when the key reaches a function literal
-  {n: p * q, e, d: modularInverse(e, (p - 1) * (q - 1))}
+  {n: p * q, e, d: inverseMod(e, (p - 1) * (q - 1))}
 }
 
 encrypt(k: rsaKey, m: integer) = powerMod(m, k.e, k.n)

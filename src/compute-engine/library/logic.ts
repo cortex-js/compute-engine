@@ -50,6 +50,7 @@ import {
   extractFiniteDomainWithReason,
   bodyContainsVariable,
   evaluateQuantifierOverDomain,
+  substituteElement,
   isSatisfiable,
   isTautology,
   generateTruthTable,
@@ -1255,9 +1256,11 @@ function evaluateExistsUnique(
       // Substitute the variable with the value, canonicalize, then evaluate
       // Note: body may be non-canonical due to lazy evaluation, so we need
       // to canonicalize the substituted expression before evaluation
-      const substituted = body.subs({
-        [domainResult.variable]: value,
-      }).canonical;
+      const substituted = substituteElement(
+        body,
+        domainResult.variable,
+        value
+      ).canonical;
       const result = substituted.evaluate(evalOptions);
       // An absent answer (`Missing`) reads as `False`, as for
       // `ForAll`/`Exists` (`foldQuantifierAnswers`): the logic is two-valued.

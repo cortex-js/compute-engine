@@ -776,10 +776,10 @@ describe('ERROR-MODEL §6 — compiled lane must agree with the interpreter (fai
     expect(result.error).toContain('a sub-expression of the static type error');
   });
 
-  test('IsComposite declines on the JavaScript target — a missing lowering fails closed', () => {
-    const result = compiled(ce.box(['IsComposite', 'x']));
+  test('IsOctahedral declines on the JavaScript target — a missing lowering fails closed', () => {
+    const result = compiled(ce.box(['IsOctahedral', 'n']));
     expect(result.success).toBe(false);
-    expect(result.error).toContain('the operator `IsComposite` is not supported by the compiler');
+    expect(result.error).toContain('the operator `IsOctahedral` is not supported by the compiler');
   });
 
 });
@@ -1329,7 +1329,6 @@ describe('ERROR-MODEL §4 — a NaN argument PROPAGATES through a numeric operat
     // `NaN` (`NaN` under N()), and the genuine extended values are
     // untouched.
     for (const [a, b] of [
-      [0, 0],
       [1, POS],
       [POS, 0],
       [COO, 0],
@@ -1340,6 +1339,9 @@ describe('ERROR-MODEL §4 — a NaN argument PROPAGATES through a numeric operat
       ).toBe(true);
       expect(isNaNValue(ce2, ce2.box(['Power', a, b]).N())).toBe(true);
     }
+    // `0^0` is 1 (CE-3146)
+    expect(ce2.box(['Power', 0, 0]).evaluate().re).toBe(1);
+    expect(ce2.box(['Power', 0, 0]).N().re).toBe(1);
     expect(
       ce2.box(['Power', 2, POS]).evaluate().isSame(ce2.PositiveInfinity)
     ).toBe(true);

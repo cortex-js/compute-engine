@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
@@ -154,6 +155,19 @@ describe('a list literal lists each finite lazy element', () => {
         .evaluate()
         .toString()
     ).toBe('[Range(1, 3),[1,2,3]]');
+  });
+
+  test('a slice of a long source uses the budget of its own elements (CE-3356)', () => {
+    // The source has 9999 of the 10000 cells of the budget: the rows of the
+    // slice are listed only if the source is not counted.
+    expect(run('[slice(map(k => map(j => j * k, 1..3), 1..9999), 1, 2)]')).toBe(
+      '[[[1,2,3],[2,4,6]]]'
+    );
+    expect(
+      run(
+        '[rotateLeft(filter(map(k => map(j => j * k, 1..3), 1..9999), r => r[1] < 3))]'
+      )
+    ).toBe('[[[2,4,6],[1,2,3]]]');
   });
 
   test('an element whose count is not cheap is bounded during the walk', () => {
@@ -404,6 +418,114 @@ describe('a tuple literal lists each finite lazy element', () => {
     expect(
       ce.box(['Tuple', ['Range', 1, 'PositiveInfinity'], 4]).evaluate().json
     ).toEqual(['Tuple', ['Range', 1, 'PositiveInfinity'], 4]);
+  });
+});
+
+// The elements of `Repeat(v, n)` are those of the list literal of `n` copies
+// of `v` (CE-3471).
+describe('a repeat lists a finite lazy value', () => {
+  test.each([
+    ['repeat(map(x => x + 1, [1, 6]), 2)', '[[2,7],[2,7]]'],
+    ['repeat([q + 1 for q in [1, 6]], 2)', '[[2,7],[2,7]]'],
+    ['repeat(map(x => map(y => x * y, 1..2), 1..2), 1)', '[[[1,2],[2,4]]]'],
+    ['repeat(1..3, 2)', '[1..3,1..3]'],
+    ['setFrom(repeat(map(x => x + 1, [1, 6]), 2))', 'Set([2,7])'],
+    [
+      'arrayFrom(repeat(map(x => x + 1, [1, 6]), 2))',
+      'arrayFrom([[2,7], [2,7]], "list<number>")',
+    ],
+    // A long or an infinite `Repeat` stays lazy, and its value is listed.
+    ['repeat(map(x => x + 1, [1, 6]), 20000)', 'Repeat([2,7], 20000)'],
+    [
+      'let k = 1\nlet r = repeat(map(x => x + k, [1, 6]), 20000)\nk = 5\nr[1]',
+      '[2,7]',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('under a numeric approximation', () => {
+    const value = new ComputeEngine()
+      .box(['Repeat', ['Map', 'Sqrt', ['List', 4, 9]], 2])
+      .N();
+    expect(value.json).toEqual(['List', ['List', 2, 3], ['List', 2, 3]]);
+  });
+
+  test('a value with no last element stays lazy', () => {
+    const value = new ComputeEngine()
+      .box(['Repeat', ['Map', 'Sqrt', ['Range', 1, 'PositiveInfinity']], 2])
+      .evaluate();
+    expect(isFunction(value) && value.ops.map((x) => x.operator)).toEqual([
+      'Map',
+      'Map',
+    ]);
+  });
+
+  test('the copies of a value use the budget once', () => {
+    // Two copies have more than the 10000 cells of the budget.
+    const value = new ComputeEngine()
+      .box(['Repeat', ['Map', 'Sqrt', ['Range', 1, 6000]], 2])
+      .evaluate();
+    expect(isFunction(value) && value.ops.map((x) => x.operator)).toEqual([
+      'List',
+      'List',
+    ]);
+  });
+
+  test('an element that a filter cannot decide is left out', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', 'integer');
+    const predicate: MathJsonExpression = [
+      'Function',
+      ['Greater', 'x', 'q'],
+      'x',
+    ];
+    const filter: MathJsonExpression = ['Filter', ['List', 1, 2, 3], predicate];
+    const literal = ce.box(['List', filter, filter]);
+    const repeat = ce.box(['Repeat', filter, 2]);
+    expect(repeat.evaluate().json).toEqual(['List', ['List'], ['List']]);
+    expect(literal.evaluate().json).toEqual(['List', ['List'], ['List']]);
+    ce.assign('q', 1);
+    expect(repeat.evaluate().json).toEqual([
+      'List',
+      ['List', 2, 3],
+      ['List', 2, 3],
+    ]);
+  });
+
+  test('a symbol that holds a view with an effect is listed for each copy', () => {
+    const evaluated = (json: MathJsonExpression): string => {
+      const ce = new ComputeEngine();
+      run(
+        'let c = 0\nfunction bump(x: integer) scope -> integer { c = c + x; c }\n0',
+        ce
+      );
+      ce.declare('m', { value: ce.box(['Map', 'bump', ['List', 1, 6]]) });
+      return ce.box(json).evaluate().toString();
+    };
+    expect(evaluated(['List', 'm', 'm'])).toBe('[[1,7],[8,14]]');
+    expect(evaluated(['Repeat', 'm', 2])).toBe('[[1,7],[8,14]]');
+    expect(evaluated(['ArrayFrom', ['Repeat', 'm', 2]])).toBe(
+      'arrayFrom([[1,7], [8,14]], "list<number>")'
+    );
+  });
+
+  test('a value whose walk misses elements stays a view', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<integer>');
+    const value = ce
+      .box([
+        'Repeat',
+        [
+          'FlatMap',
+          ['List', 1, 2],
+          ['Function', ['Join', ['List', 'x'], 'v'], 'x'],
+        ],
+        2,
+      ])
+      .evaluate();
+    expect(value.operator).toBe('List');
+    expect(isFunction(value) && value.op1.operator).toBe('FlatMap');
   });
 });
 

@@ -1,7 +1,17 @@
+import { ruleWildcardNames } from './pattern-utils.js';
+import {
+  captureFormulaRequest,
+  isFormulaHead,
+  pendingFormula,
+  preserveConstruction,
+  rewriteQuotedOperand,
+} from './quotation.js';
+import { isLiteralUnitOperand } from './operand-evaluation.js';
 import {
   activationOnLinks,
   callFrameBodyOf,
   functionValueTemplateOf,
+  markValueFreeScope,
   scopeActivationTemplate,
 } from './ambient-chain.js';
 import {
@@ -23,11 +33,13 @@ import {
   isSymbol,
   isDictionary,
   isNumber,
+  isString,
   isFreeName,
   isFreeCallHead,
   freeBinding,
 } from './type-guards.js';
 import {
+  ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
 } from './function-literal.js';
@@ -132,6 +144,7 @@ export function boundVariableNamesInOperand(
 ): readonly string[] {
   const names = boundVariableNames(expr);
   if (names.length === 0) return names;
+  if (binders?.scopeEnd !== undefined && index >= binders.scopeEnd) return [];
   if (binders === undefined || index < binders.firstClause) return names;
   const visible = names.filter(
     (n) => (binders.visibleFrom.get(n) ?? 0) <= index
@@ -279,12 +292,15 @@ export function withBorrowedBinding<T>(
   // The scope holds only the borrowed binding. A name that the build
   // declares automatically (a new symbol of a raw operand) goes to the
   // enclosing scope: a declaration in this scope would be lost when the
-  // scope is popped.
-  ce.pushScope({
+  // scope is popped. It holds no values (`markValueFreeScope()`): a function
+  // literal that `build` boxes reads the activations of the enclosing scopes.
+  const borrowed: Scope = {
     parent: ce.context.lexicalScope,
     bindings,
     noAutoDeclare: true,
-  });
+  };
+  markValueFreeScope(borrowed);
+  ce.pushScope(borrowed);
   if (borrowsOperator) markBorrowedOperator(ce.context.lexicalScope, name);
   try {
     return build();
@@ -339,11 +355,15 @@ export function withLibraryBindings<T>(
     (bindings ??= new Map()).set(name, library);
   }
   if (bindings === undefined) return build();
-  ce.pushScope({
+  // The scope holds no values (`markValueFreeScope()`), as in
+  // `withBorrowedBinding()`.
+  const borrowed: Scope = {
     parent: ce.context.lexicalScope,
     bindings,
     noAutoDeclare: true,
-  });
+  };
+  markValueFreeScope(borrowed);
+  ce.pushScope(borrowed);
   for (const [name, library] of bindings)
     if ('operator' in library)
       markBorrowedOperator(ce.context.lexicalScope, name);
@@ -567,6 +587,15 @@ export function readsActivationHalf(def: BoxedBaseDefinition): boolean {
   );
 }
 
+// A block initializer reads the outer name in a temporary frame. A
+// mutable program variable there follows later declarations in its home
+// scope. A program initializer itself keeps its prior binding.
+const blockInitializerFrames = new WeakSet<Scope>();
+
+export function markBlockInitializerFrame(frame: Scope): void {
+  blockInitializerFrames.add(frame);
+}
+
 /**
  * The definition that an occurrence of `name`, bound to `own` when it was
  * boxed in the scope `home`, reads: the first binding of `name` up the chain
@@ -603,7 +632,20 @@ export function homeChainBinding(
     if (s === refusedIn?.parent) return first ?? { def: own, scope: undefined };
     const found = s.bindings.get(name);
     if (found === undefined) continue;
-    if (found === own) return first ?? { def: own, scope: s };
+    if (found === own) {
+      // Skip both the borrowed binding and the local it hides (let x = x).
+      if (
+        'value' in own &&
+        own.value._programVariable &&
+        !own.value.isConstant &&
+        blockInitializerFrames.has(s) &&
+        s.parent
+      ) {
+        s = s.parent;
+        continue;
+      }
+      return first ?? { def: own, scope: s };
+    }
     if (
       first === undefined &&
       !(BORROWED_OPERATOR_SCOPES.get(s)?.has(name) === true) &&
@@ -741,6 +783,15 @@ export function parameterActivationValue(
   ce: ComputeEngine,
   sym: Expression & { symbol: string }
 ): Expression | undefined {
+  return parameterActivation(ce, sym)?.value;
+}
+
+/** The definition, in the frame of the running call, of the parameter that
+ * `sym` denotes, or `undefined` when `sym` is not a parameter. */
+export function parameterActivation(
+  ce: ComputeEngine,
+  sym: Expression & { symbol: string }
+): BoxedValueDefinition | undefined {
   // An operand that a held operator received unbound has no binding of its
   // own, and `valueDefinitionInContext` then skips an activation to return the
   // next binding of the name, so a global of the same name (created by any
@@ -753,8 +804,7 @@ export function parameterActivationValue(
     sym.valueDefinition === undefined
       ? binderBindingOf(ce, sym.symbol)
       : valueDefinitionInContext(ce, sym.symbol, sym.valueDefinition);
-  if (def === undefined || !isActivation(def)) return undefined;
-  return def.value;
+  return def !== undefined && isActivation(def) ? def : undefined;
 }
 
 /**
@@ -947,6 +997,28 @@ export function boundVariableBindings(
   return map.size === 0 ? undefined : map;
 }
 
+/** True when `pipeStep()` (`library/core.ts`) lifts the pipe stage `stage`
+ * to a literal whose parameter is the piped value: a stage that is not a
+ * symbol or a `Function` literal, possibly parenthesized (a `Delimiter`
+ * with no delimiter string or with parentheses, which canonicalizes to its
+ * body). A symbol stage or a literal stage is applied as it is, so its
+ * slots are lexical. */
+function isLiftedPipeStage(stage: Expression): boolean {
+  while (isFunction(stage, 'Delimiter')) {
+    if (stage.nops === 2) {
+      const delim = stage.op2;
+      if (
+        !isString(delim) ||
+        !delim.string.startsWith('(') ||
+        !delim.string.endsWith(')')
+      )
+        break;
+    } else if (stage.nops !== 1) break;
+    stage = stage.op1;
+  }
+  return !isSymbol(stage) && !isFunction(stage, 'Function');
+}
+
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
  * along the way — the shared skeleton of every "re-point some symbols at a
@@ -1037,7 +1109,12 @@ export function rewriteWithBinders(
   // has no scope, so its canonical variable has the binding of the
   // enclosing `k`, and the walks that re-point the occurrences of a binding
   // (`rebindParameters`) must still reach it: those walks leave this false.
-  setBuilders = false
+  options?: {
+    setBuilders?: boolean;
+    // Closing a value over a frame substitutes only active reads in
+    // quotations. Structural rewrites still reach all syntax.
+    capture?: boolean;
+  }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
@@ -1067,7 +1144,9 @@ export function rewriteWithBinders(
     visitBinder !== undefined &&
     !skipRootBinds &&
     isFunction(expr) &&
-    (!expr.isCanonical || boundVariableNames(expr).length > 0)
+    (!expr.isCanonical ||
+      isFormulaHead(expr.operator) ||
+      boundVariableNames(expr).length > 0)
       ? visitBinder(expr, shadowed)
       : undefined;
 
@@ -1082,7 +1161,7 @@ export function rewriteWithBinders(
       visitApplication,
       visitBinder,
       bindsNames,
-      setBuilders
+      options
     );
   } else if (isDictionary(expr)) {
     // A dictionary is not a function node (`nops` 0): descend into its values
@@ -1103,7 +1182,7 @@ export function rewriteWithBinders(
         visitApplication,
         visitBinder,
         bindsNames,
-        setBuilders
+        options
       );
       if (next !== value) changed = true;
       return next;
@@ -1176,15 +1255,42 @@ export function rewriteWithBinders(
         visitApplication,
         visitBinder,
         bindsNames,
-        setBuilders
+        options
       );
     // A call of a user function named `Set` binds nothing.
     const builder =
-      setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
+      options?.setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
         ? setBuilderVariables(expr)
         : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
+      if (isLiteralUnitOperand(expr, i, op)) return op;
+      if (options?.capture) {
+        const quoted = rewriteQuotedOperand(
+          expr,
+          i,
+          op,
+          (request) => {
+            const next = rewrite(request, shadowed);
+            return pendingFormula(expr)
+              ? captureFormulaRequest(request, next)
+              : next;
+          },
+          (value, unknowns) =>
+            rewrite(
+              value,
+              unknowns === undefined
+                ? shadowed
+                : new Set([...(shadowed ?? []), ...unknowns])
+            )
+        );
+        if (quoted !== undefined) return quoted;
+        if (i === 1 && isLibraryOperator(expr, 'Rule'))
+          return rewrite(
+            op,
+            new Set([...(shadowed ?? []), ...ruleWildcardNames(expr.op1)])
+          );
+      }
       if (builder !== undefined) {
         const outer = shadowedIn(i);
         return rewriteOutsidePaths(
@@ -1201,6 +1307,20 @@ export function rewriteWithBinders(
       const own = ownIndexClauseAt(expr, i, binders);
       if (own !== undefined)
         return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), rewrite);
+      // A stage of a `Pipe` that `pipeStep()` lifts to a literal takes its
+      // slots (`_`, `_1`…`_9`) from the piped value (`freeAnonymousSlots()`):
+      // a slot there is never the parameter of an enclosing literal, also
+      // when the stage is held and its slots carry no binding.
+      if (
+        i === 1 &&
+        expr.nops === 2 &&
+        isLibraryOperator(expr, 'Pipe') &&
+        isLiftedPipeStage(op)
+      )
+        return rewrite(
+          op,
+          new Set([...(shadowedIn(i) ?? []), ...ANONYMOUS_SLOT_NAMES])
+        );
       return rewrite(op, shadowedIn(i));
     });
     const replaced = visitApplication?.(expr, next, shadowed);
@@ -1272,6 +1392,7 @@ export function rewriteWithBinders(
       }
     }
   }
+  if (expr !== result) preserveConstruction(expr, result);
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);
     if (byShadowing === undefined) {
@@ -1537,8 +1658,12 @@ export function evaluateInOwnBindings(
   // `(2 − 2·PointZ(C)).N()` for a `C` of ten thousand points. Whether a node
   // is written-out data is computed once per node (`_isLiteralData`), and a
   // dictionary is never one, so the unsound shortcut described above is not
-  // taken here.
-  if (isFunction(value) && value._isLiteralData()) return evaluated();
+  // taken here. A node that is its own value (`_isValueData()`: such data
+  // with the constants `True` and `False`, a dictionary whose values are
+  // such data, or a tagged value of a nominal type over such values) holds
+  // no other symbol, and the scope does not change its value: the walk
+  // visited every node of a tree at each read (CE-3134).
+  if (isFunction(value) && value._isValueData()) return evaluated();
 
   const env = ownBindingEnvironment(ce, value);
   if (env === undefined) return evaluated();
@@ -1711,7 +1836,7 @@ export async function evaluateInOwnBindingsAsync(
   const inContext = <T>(fn: () => T): T =>
     ce.withEvaluationContext(carried, fn);
   const env = inContext(() =>
-    isNumber(value) || (isFunction(value) && value._isLiteralData())
+    isNumber(value) || (isFunction(value) && value._isValueData())
       ? undefined
       : ownBindingEnvironment(ce, value)
   );

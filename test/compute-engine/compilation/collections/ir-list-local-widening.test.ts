@@ -7,15 +7,15 @@
  * (barnsley-fern, galton-board, koch-snowflake, turing-patterns).
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Result = { success: boolean; run: (inputs: object) => unknown };
 
@@ -211,13 +211,11 @@ describe('A list local copied from a constant (CE-1481)', () => {
     );
   });
 
-  test("a list of tuples written in place declines; a list rebuilt whole is the interpreter's (CE-1481)", () => {
-    expect(
-      declines(
-        'function f(n: integer) { let L = [(1.5, 2.0), (3.0, 4.5)]; L = replaceAt(L, 1, (n, 0.5)); L }',
-        ['f', 7]
-      )
-    ).toMatch(/not a list of reals, integers or booleans/);
+  test('replacing a tuple and rebuilding a list agree with the interpreter (CE-1481)', () => {
+    agrees(
+      'function f(n: integer) { let L = [(1.5, 2.0), (3.0, 4.5)]; L = replaceAt(L, 1, (n, 0.5)); L }',
+      ['f', 7]
+    );
     agrees(
       'function f(n: integer) { let L = [1.5, 2.5]; for k in 1..n { L = [...L, k] }; L }',
       ['f', 2]
@@ -348,14 +346,6 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
           .N()
       );
     return { compiled, want };
-  };
-  const agree = (...args: Parameters<typeof run>) => {
-    const p = run(...args);
-    const code = p.compiled();
-    // An input, so that the compilation lowers the call (a literal list
-    // would fold the expression to a constant).
-    for (const k of Object.keys(args[3])) expect(code.code).toMatch(`_.${k}`);
-    expect(code.run(args[3])).toEqual(p.want());
   };
   /** The interpreter refuses the list, whose element the element type of
    *  the parameter refuses (CE-2272). The static type of the input does not
@@ -510,5 +500,89 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
         ).compiled()
       )
     ).toMatch(/a recursive call of `g` between the lanes of its parameters/);
+  });
+});
+
+test('a sieve reads the updated boolean flags in its final filter', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const r = executeEpsil(ce, `
+    function flags(n: integer) -> list<integer> {
+      let a = arrayFrom(repeat(false, n), "boolean")
+      for i in 2..n { a[i] = true }
+      [k for k in 1..n if not a[k]]
+    }
+  `);
+  expect(r.diagnostics).toEqual([]);
+  const call = ce.box(['flags', 4]);
+  const code = compile(call, { fallback: false, constantFold: false });
+  expect(read(call.evaluate())).toEqual([1]);
+  expect(code.run({})).toEqual([1]);
+});
+
+describe('Indexed assignment through a local copy of a parameter', () => {
+  test.each([true, false])('ordered reads with constantFold=%s', (constantFold) => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    ce.declare('rhs', 'list<real>');
+    const r = executeEpsil(ce, `
+      function sweep(c) {
+        let y = c
+        for i in 1..length(c) {
+          y[i] = c[i] - sum([2 * y[j] for j in 1..i - 1])
+        }
+        y
+      }
+    `);
+    expect(r.diagnostics).toEqual([]);
+    const code = compile(ce.box(['sweep', 'rhs']), {
+      fallback: false,
+      constantFold,
+    });
+    // Solve a unit lower triangular system with every subdiagonal entry 2.
+    for (const [rhs, solution] of [
+      [[3, 8, 11], [3, 2, 1]],
+      [[-1, 2], [-1, 4]],
+    ]) {
+      const input = rhs.slice();
+      const call = ce.box(['sweep', ['List', ...rhs]]);
+      expect(read(call.evaluate())).toEqual(solution);
+      expect(code.run({ rhs: input })).toEqual(solution);
+      expect(input).toEqual(rhs);
+    }
+  });
+
+  test('a snapshot survives a negative-index write and widening', () => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    ce.declare('arg', 'list<integer>');
+    const r = executeEpsil(ce, `
+      function updateCopy(c) {
+        let y = c
+        let z = y
+        y[-1] = y[1] / 2
+        [y[1], y[-1], z[-1], c[-1]]
+      }
+    `);
+    expect(r.diagnostics).toEqual([]);
+    const code = compile(ce.box(['updateCopy', 'arg']), { fallback: false });
+    const input = [3, 5];
+    const call = ce.box(['updateCopy', ['List', ...input]]);
+    expect(read(call.evaluate())).toEqual([3, 1.5, 5, 5]);
+    expect(code.run({ arg: input })).toEqual([3, 1.5, 5, 5]);
+    expect(input).toEqual([3, 5]);
+  });
+
+  test.each([
+    ['y[1] = do { y[2] = 2; 3 }; y', /write/],
+    ['let w = [y[j] for j in 1..2]; y[1] = 4; sum(w)', /lazily/],
+    ['y[1] = sum([y[j] + random() for j in 1..2]); y', /lazily/],
+  ] as const)('declines %s', (body, reason) => {
+    expect(
+      declines(`function updateCopy(c) { let y = c; ${body} }`, [
+        'updateCopy',
+        ['List', 3, 5],
+      ])
+    ).toMatch(reason);
   });
 });

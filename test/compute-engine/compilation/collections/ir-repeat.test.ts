@@ -17,6 +17,7 @@
 
 import { existsSync } from 'node:fs';
 import { compile } from '../../../../src/compile';
+import { executeEpsil } from '../../../../src/epsil';
 import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
 import {
   agrees,
@@ -72,6 +73,72 @@ const POINTS: Point[] = [
 ];
 const run = (json: Json, r: { run: (p: Point) => unknown }) =>
   POINTS.map((p) => [r.run(p), interpret(ce, box(json), p)] as const);
+
+describe.each([
+  { head: 'Zeros', cell: 0 },
+  { head: 'Ones', cell: 1 },
+])('one-dimensional $head on JavaScript', ({ head, cell }) => {
+  test('an integer extent has the interpreter length and cells', () => {
+    const json = [head, 'n'];
+    const compiled = js(json);
+    for (const n of [-2, 0, 1, 4, 10001]) {
+      const value = compiled.run({ n });
+      expect(value).toEqual(Array(Math.max(0, n)).fill(cell));
+      expect(value).toEqual(interpret(ce, box(json), { n }));
+    }
+    expect(() => compiled.run({ n: 2 ** 32 })).toThrow(RangeError);
+    for (const n of [-2, 0, 4])
+      expect(js([head, n]).run({})).toEqual(Array(Math.max(0, n)).fill(cell));
+  });
+
+  test('independent buffers accept fractional writes', () => {
+    const engine = makeEngine();
+    engine.jit = 'off';
+    const { diagnostics } = executeEpsil(engine, `
+function buffers(size: integer) {
+  let a = ${head.toLowerCase()}(size)
+  let b = ${head.toLowerCase()}(size)
+  a[1] = 1/2
+  b[size] = a[1] + 1
+  [a[1], b[1], a[size], b[size]]
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.expr(['buffers', 'n']);
+    const compiled = compile(call, IR);
+    for (const n of [2, 5, 2]) {
+      const got = compiled.run({ n });
+      expect(got).toEqual([0.5, cell, cell, 1.5]);
+      expect(got).toEqual(interpret(engine, call, { n }));
+    }
+  });
+
+  test('the extent consumes one draw before the next draw', () => {
+    const count = ['Floor', ['Multiply', 10, ['Random']]];
+    const json = [
+      'WithRandomSeed', 3,
+      ['Add', ['Length', [head, count]], ['Random']],
+    ];
+    expect(js(json).run({})).toBeCloseTo(Number(interpret(ce, box(json), {})), 12);
+  });
+
+  test('a real count and invalid operands decline', () => {
+    expect(() => js([head, 'x'])).toThrow(/not an integer/);
+    for (const args of [[1.5], [['List', 2]], ["'a'"], []])
+      expect(() => js([head, ...args])).toThrow(/static type error/);
+  });
+
+  test('other targets retain their declines', () => {
+    const json = [head, 'n'];
+    const reason = /compiles only on JavaScript/;
+    expect(() => glsl(json)).toThrow(reason);
+    expect(() => interval(json)).toThrow(reason);
+  });
+
+  test('the bigint mode builds a list of `bigint` cells', () => {
+    const r = compile(box([head, 'n']), { ...IR, mode: 'bigint' });
+    expect(r.run({ n: 3n })).toEqual(Array(3).fill(BigInt(cell)));
+  });
+});
 
 describe('Repeat on JavaScript: the interpreter values', () => {
   for (const [what, v] of VALUES)

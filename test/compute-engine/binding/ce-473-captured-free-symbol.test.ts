@@ -20,10 +20,11 @@
  * Each case checks that the value of the expression is of its static type,
  * or that the value is the error.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
-import type { Expression } from '../../../src/compute-engine/global-types';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
+import { checkEpsil } from '../../../src/epsil/check-epsil.js';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression.js';
 
 const LITERAL = ['Function', ['List', ['Negate', 'x'], 'y'], 'x'] as const;
 
@@ -212,7 +213,6 @@ describe('CE-473: THE EPSIL ROUTE', () => {
 });
 
 describe('CE-473: THE COMPILED ROUTE GIVES THE VALUE OF THE INTERPRETER OR REFUSES', () => {
-
   test('a value written on the definition directly is refused', () => {
     const ce = new ComputeEngine();
     const g = ce.box(NUMERIC_LITERAL as any);
@@ -404,4 +404,615 @@ describe('CE-473 (c): A FUNCTION VALUE IS READ WITH ITS DECLARED PARAMETERS', ()
       );
     }
   );
+});
+
+describe('CE-3449: A VARIABLE DECLARED AGAIN BY A LATER PROGRAM', () => {
+  // A later program can declare a variable of the session again with
+  // another type. A function of an earlier program that reads the variable
+  // gets the result type that the new declaration gives, as when it is
+  // defined after the new declaration.
+  const G = 'function g(n: integer) { if n == 1 { x } else { 0 } }';
+
+  test('the witness: the result of g follows the new type of x', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(ce, `let x = 3\n${G}\ng(1)`);
+    expect(first.diagnostics).toEqual([]);
+    expect(first.value.json).toEqual(3);
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(1)\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe(
+      '(n: integer) -> integer | list<number>'
+    );
+  });
+
+  test.each([
+    ['an annotated parameter', G],
+    ['a bare parameter', 'function g(n) { if n == 1 { x } else { 0 } }'],
+  ])('the signature is the one of a fresh definition: %s', (_, definition) => {
+    const fresh = new ComputeEngine();
+    executeEpsil(fresh, `let x = [1, 2]\n${definition}`);
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${definition}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe(fresh.box('g').type.toString());
+  });
+
+  test('a function that calls g follows too, and a third declaration', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}\nfunction k() { g(1) }`);
+    expect(ce.box('k').type.toString()).toBe('() -> number');
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('k').type.toString()).toBe('() -> integer | list<number>');
+    const third = executeEpsil(ce, 'let x = "ab"\nlet s = "c"\ns = k()\ns');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual("'ab'");
+  });
+
+  test('a refused declaration leaves the result of the earlier one', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = [1, 2]\n${G}`);
+    const refused = executeEpsil(ce, 'let x: integer = "q"');
+    expect(refused.diagnostics.length).toBeGreaterThan(0);
+    expect(ce.box('x').type.toString()).toBe('list<number>');
+    expect(ce.box('g').type.toString()).toBe(
+      '(n: integer) -> integer | list<number>'
+    );
+  });
+
+  test('a stated result type stays a contract', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g(n: integer) -> number { x }');
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> number');
+  });
+
+  test('a new value that is not a literal is typed before the result', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}\nfunction mk() { [1, 2] }`);
+    const second = executeEpsil(ce, 'let x = mk()\nlet z = [1]\nz = g(1)\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+  });
+
+  test('a function keeps the value and the type of a constant', () => {
+    // A function reads the value that a constant had when the function was
+    // made, so its result type stays the one of that value.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `const x = 3\n${G}`);
+    const second = executeEpsil(ce, 'const x = [1, 2]\ng(1)');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(3);
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> integer');
+  });
+
+  test('a constant that replaces a variable is read by the function', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const second = executeEpsil(
+      ce,
+      'const x = [1, 2]\nlet z = [1]\nz = g(1)\nz'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+  });
+
+  test.each(['x', 'q'])(
+    'CE-3605: reading a nested local %s first still captures the outer x',
+    (local) => {
+      const ce = new ComputeEngine();
+      const first = executeEpsil(
+        ce,
+        `let x = 3
+function g() {
+  if true { let ${local} = 2
+    ${local} }
+  x
+}
+g()`
+      );
+      expect(first.diagnostics).toEqual([]);
+      expect(first.value.json).toBe(3);
+      const second = executeEpsil(
+        ce,
+        'let x = [1, 2]\nlet z = [1]\nz = g()\nz'
+      );
+      expect(second.diagnostics).toEqual([]);
+      expect(second.value.json).toEqual(['List', 1, 2]);
+      expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    }
+  );
+
+  test('a local constant of the same name does not stop the derivation', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'let x = 3\nfunction g() { if x == 0 { const x = 5\n x } else { x } }'
+    );
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+  });
+
+  test('a function keeps a constant after two later declarations', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'const x = 3\nfunction g() { x }');
+    executeEpsil(ce, 'let x = [1, 2]');
+    const third = executeEpsil(ce, 'let x = "s"\ng()');
+    expect(third.value.json).toEqual(3);
+    expect(ce.box('g').type.toString()).toBe('() -> integer');
+  });
+
+  test('a read in a record literal follows', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() { {a: x} }');
+    const second = executeEpsil(
+      ce,
+      'let x = [1, 2]\nlet r = {a: [3]}\nr = g()\nr'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('() -> record{a: list<number>}');
+    const third = executeEpsil(ce, 'let r = {a: [3]}\nr = g()\nr');
+    expect(third.diagnostics).toEqual([]);
+  });
+
+  test.each([
+    ['x first', 'let x = [1, 2]\nlet y = [3]'],
+    ['y first', 'let y = [3]\nlet x = [1, 2]'],
+  ])('two variables declared again together: %s', (_, program) => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 1\nlet y = 2\nfunction g() { (x, y) }');
+    const second = executeEpsil(
+      ce,
+      `${program}\nlet t = ([0], [0])\nt = g()\nt`
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe(
+      '() -> tuple<list<number>, list<number>>'
+    );
+  });
+
+  test('a function keeps its effects', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() { x + random() }');
+    const before = ce.box('g').type.toString();
+    expect(before).toContain('random');
+    executeEpsil(ce, 'let x = 4.5');
+    expect(ce.box('g').type.toString()).toContain('random');
+  });
+
+  test('a caller declared first follows both callees on each redeclaration', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(
+      ce,
+      `let x = 3
+function g() { (left(), right()) }
+function left() { let a = x
+  a }
+function right() { x + 1 }`
+    );
+    expect(first.diagnostics).toEqual([]);
+    const second = executeEpsil(
+      ce,
+      'let x = [1, 2]\nlet t = ([0], [0])\nt = g()\nt'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual([
+      'Tuple',
+      ['List', 1, 2],
+      ['List', 2, 3],
+    ]);
+    expect(ce.box('g').type.toString()).toBe(
+      '() -> tuple<list<number>, list<number>>'
+    );
+    const third = executeEpsil(ce, 'let x = 7\ng()');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(['Tuple', 7, 8]);
+    expect(ce.box('g').type.toString()).toBe('() -> tuple<number, number>');
+  });
+
+  test('a caller met before its callee follows the callee', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'let x = 3\nfunction k() { (x, h()) }\nfunction h() { x }'
+    );
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('k').type.toString()).toBe(
+      '() -> tuple<list<number>, list<number>>'
+    );
+  });
+
+  test('a function that states only its effects follows', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() scope { x }');
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toContain('list<number>');
+  });
+
+  test('a program that is only checked does not change the signature', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const checked = checkEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(1)');
+    expect(checked.diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> number');
+    expect(ce.box('x').type.toString()).toBe('number');
+  });
+});
+
+describe('CE-3549: A LOCAL THAT COPIES A VARIABLE DECLARED AGAIN', () => {
+  // A local of a function body with no stated type (`let a = x`) has the type
+  // of its initializer. When a later program declares `x` again, the local
+  // and the result follow its new type within the original function body.
+  const G = 'function g() { let a = x\n  a }';
+
+  test('CE-3595: a variable can become a constant and then a variable again', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const definition = ce.box('g').operatorDefinition;
+    const literal = definition?._lambdaLiteral;
+    expect(literal).toBeDefined();
+    const second = executeEpsil(
+      ce,
+      'const x = [1, 2]\nlet z = [1]\nz = g()\nz'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    expect(executeEpsil(ce, 'let x = 5\ng()').value.json).toBe(5);
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+    expect(definition?._lambdaLiteral).toBe(literal);
+  });
+
+  test.each([
+    'let x = x + 1\n x',
+    'let a = x\n let b = a + 1\n b',
+    'const a = x\n a + 1',
+    'let (a, _) = (x, 0)\n a + 1',
+  ])('copies and computed initializers follow a new binding: %s', (body) => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(ce, `let x = 3\nfunction g() { ${body} }\ng()`);
+    expect(first.value.json).toBe(4);
+    const second = executeEpsil(
+      ce,
+      'const x = [1, 2]\nlet z = [1]\nz = g()\nz'
+    );
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 2, 3]);
+    expect(executeEpsil(ce, 'let x = 6\ng()').value.json).toBe(7);
+  });
+
+  test('a refused use restores the contracts of earlier locals', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'let x = [1, 2]\nfunction g() { let a = x\n let b = a\n b[1] }'
+    );
+    executeEpsil(ce, 'let x = 7');
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+    expect(executeEpsil(ce, 'let x = ["s"]\ng()').value.json).toBe("'s'");
+    expect(ce.box('g').type.toString()).toBe('() -> string');
+  });
+
+  test('the witness: the result of g follows the new type of x', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(ce, `let x = 3\n${G}`);
+    expect(first.diagnostics).toEqual([]);
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    expect(ce.box('z').value?.json).toEqual(['List', 1, 2]);
+  });
+
+  test.each([
+    ['a local', G],
+    [
+      'an annotated parameter',
+      'function g(n: integer) { let a = x\n  if n == 1 { a } else { 0 } }',
+    ],
+    ['a nested block', 'function g() { if true { let a = x\n a } else { x } }'],
+    [
+      'a local read by another local',
+      'function g() { let a = x\n let b = a\n b }',
+    ],
+  ])('the signature is the one of a fresh definition: %s', (_, definition) => {
+    const fresh = new ComputeEngine();
+    executeEpsil(fresh, `let x = [1, 2]\n${definition}`);
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${definition}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe(fresh.box('g').type.toString());
+  });
+
+  test('a variable declared with the result of g gets its type', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    const w = executeEpsil(ce, 'let w = g()\nw');
+    expect(w.diagnostics).toEqual([]);
+    expect(ce.box('w').type.toString()).toBe('list<number>');
+  });
+
+  test('a caller that copies the result of g into a local follows', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}\nfunction k() { let b = g()\n  b }`);
+    expect(ce.box('k').type.toString()).toBe('() -> number');
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = k()\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('k').type.toString()).toBe('() -> list<number>');
+  });
+
+  test('a program that is only checked accepts the call and changes nothing', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const checked = checkEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()');
+    expect(checked.diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+    expect(ce.box('x').type.toString()).toBe('number');
+    const run = executeEpsil(ce, 'g()');
+    expect(run.value.json).toEqual(3);
+  });
+
+  test('a stated result type stays a contract', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() -> number { let a = x\n  a }');
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+  });
+
+  test('the function keeps the value of a constant replaced since', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(
+      ce,
+      'const c = 1\nlet x = 3\nfunction g() { let a = x\n  a + c }\ng()'
+    );
+    expect(first.value.json).toEqual(4);
+    executeEpsil(ce, 'const c = 2');
+    const third = executeEpsil(ce, 'let x = 4\ng()');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(5);
+  });
+
+  test('a constant replaced since does not stop the result from following', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'const c = 1\nlet x = 3\nfunction g() { let a = x\n  c\n  a }'
+    );
+    executeEpsil(ce, 'const c = 2');
+    const third = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g()\nz');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(['List', 1, 2]);
+    expect(ce.box('g').type.toString()).toBe('() -> list<number>');
+    const fourth = executeEpsil(
+      ce,
+      'let x = 4\nfunction h() { let a = x\n  a + c }\nh()'
+    );
+    expect(fourth.value.json).toEqual(6);
+    const fifth = executeEpsil(
+      ce,
+      'let x = 5\nfunction k() { let a = x\n  a + c }\n[g(), k()]'
+    );
+    expect(fifth.diagnostics).toEqual([]);
+    expect(fifth.value.json).toEqual(['List', 5, 7]);
+  });
+
+  test('a variable replaced by a constant, then by a variable, is read at the call', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    expect(executeEpsil(ce, 'const x = 4\ng()').value.json).toEqual(4);
+    expect(executeEpsil(ce, 'let x = 5\ng()').value.json).toEqual(5);
+  });
+
+  test('a declaration that makes the body invalid keeps the function', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nfunction g() { let a = x\n  sin(a) }');
+    const second = executeEpsil(ce, 'let x = "s"\nx');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual("'s'");
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+  });
+
+  test('a body that holds a large list canonicalizes', () => {
+    const ce = new ComputeEngine();
+    const n = 300000;
+    const items = Array.from({ length: n }, (_, i) => i);
+    const literal = ce.box(['Function', ['Block', ['List', ...items]], 'y']);
+    expect(literal.isValid).toBe(true);
+  });
+
+  test('a third declaration follows again', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    const third = executeEpsil(ce, 'let x = "ab"\nlet s = "c"\ns = g()\ns');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual("'ab'");
+    expect(ce.box('g').type.toString()).toBe('() -> string');
+  });
+});
+
+describe('CE-3597: A RECURSIVE FUNCTION THAT READS A VARIABLE DECLARED AGAIN', () => {
+  // A recursive call reads `unknown` while the result is derived again, as
+  // in a fresh definition, not the result that the earlier binding gave.
+  const G =
+    'function g(n: integer) { let a = x\n if n == 0 { a } else { g(n - 1) } }';
+
+  test('the witness: the result of g is the one of a fresh definition', () => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, `let x = 3\n${G}`).diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> number');
+    expect(executeEpsil(ce, 'let x = [1, 2]').diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> list<number>');
+    const run = executeEpsil(ce, 'let z = [1]\nz = g(2)\nz');
+    expect(run.diagnostics).toEqual([]);
+    expect(run.value.json).toEqual(['List', 1, 2]);
+  });
+
+  test.each([
+    ['a local', G],
+    [
+      'a bare parameter',
+      'function g(n) { let a = x\n if n == 0 { a } else { g(n - 1) } }',
+    ],
+    [
+      'no local',
+      'function g(n: integer) { if n == 0 { x } else { g(n - 1) } }',
+    ],
+    [
+      'a cycle of two functions',
+      'function g(n: integer) { let a = x\n if n == 0 { a } else { h(n - 1) } }\nfunction h(n: integer) { g(n) }',
+    ],
+    ['a caller of g', `${G}\nfunction k() { g(1) }`],
+    ['a caller of g defined first', `function k() { g(1) }\n${G}`],
+    [
+      'a caller of a function defined before its callee',
+      'function g(n: integer) { if n == 0 { h() } else { h() } }\nfunction h() { x }\nfunction k() { g(1) }',
+    ],
+    [
+      'a cycle whose other function has a branch of its own',
+      'function g(n: integer) { if n == 0 { x } else { h(n - 1) } }\nfunction h(n: integer) { if n == 0 { 1 } else { g(n - 1) } }',
+    ],
+    [
+      'a cycle whose other function reads x',
+      'function g(n: integer) { if n == 0 { h(n) } else { [x] } }\nfunction h(n: integer) { if n == 0 { x } else { g(n - 1) } }',
+    ],
+    [
+      'a recursive caller defined before its callee',
+      'function k(n: integer) { if n == 0 { g() } else { k(n - 1) } }\nfunction g() { x }',
+    ],
+    [
+      'a recursive caller defined before the recursive g',
+      `function k(n: integer) { if n == 0 { g(1) } else { k(n - 1) } }\n${G}`,
+    ],
+  ])(
+    'the signatures are the ones of a fresh definition: %s',
+    (_, definition) => {
+      const fresh = new ComputeEngine();
+      executeEpsil(fresh, `let x = [1, 2]\n${definition}`);
+      const ce = new ComputeEngine();
+      executeEpsil(ce, `let x = 3\n${definition}`);
+      executeEpsil(ce, 'let x = [1, 2]');
+      for (const name of ['g', 'h', 'k']) {
+        if (!definition.includes(`function ${name}(`)) continue;
+        expect(ce.box(name).type.toString()).toBe(
+          fresh.box(name).type.toString()
+        );
+      }
+      // The fresh type reads the new `x`, and holds no `number` of the old.
+      expect(fresh.box('g').type.toString()).toMatch(/-> .*list<number>$/);
+      expect(fresh.box('g').type.toString()).not.toMatch(/\| number|> number/);
+    }
+  );
+
+  test('a cycle keeps the branch of the other function', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'let x = 3\nfunction g(n: integer) { if n == 0 { x } else { h(n - 1) } }\nfunction h(n: integer) { if n == 0 { 1 } else { g(n - 1) } }'
+    );
+    executeEpsil(ce, 'let x = [1, 2]');
+    const run = executeEpsil(ce, 'let s = 0\ns = g(1)\ns');
+    expect(run.diagnostics).toEqual([]);
+    expect(run.value.json).toBe(1);
+  });
+
+  test('a list-building recursion stays a list', () => {
+    const definition =
+      'function g(n) { if n == 0 { [x] } else { join([x], g(n - 1)) } }';
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${definition}`);
+    executeEpsil(ce, 'let x = "s"');
+    expect(ce.box('g').type.toString()).toBe('(n: unknown) -> list<string>');
+  });
+
+  test('a stated result type stays a contract', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'let x = 3\nfunction g(n: integer) -> number { let a = x\n if n == 0 { a } else { g(n - 1) } }'
+    );
+    executeEpsil(ce, 'let x = [1, 2]');
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> number');
+  });
+
+  test('a program that is only checked changes nothing', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const checked = checkEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(2)');
+    expect(checked.diagnostics).toEqual([]);
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> number');
+    expect(executeEpsil(ce, 'g(2)').value.json).toEqual(3);
+  });
+
+  test('a third declaration follows again', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    executeEpsil(ce, 'let x = [1, 2]');
+    const third = executeEpsil(ce, 'let x = "ab"\nlet s = "c"\ns = g(1)\ns');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual("'ab'");
+    expect(ce.box('g').type.toString()).toBe('(n: integer) -> string');
+  });
+});
+
+describe('CE-3541: A FUNCTION HELD IN A VARIABLE READS A VARIABLE DECLARED AGAIN', () => {
+  // The static check of a program puts its declaration of a variable of an
+  // earlier program in place of the earlier binding, as the run does: a
+  // function literal held in a variable is typed with the new binding when
+  // a statement of the program calls it.
+  const G = 'let g = (n: integer) => if n == 1 { x } else { 0 }';
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    const first = executeEpsil(ce, `let x = 3\n${G}\ng(1)`);
+    expect(first.diagnostics).toEqual([]);
+    expect(first.value.json).toEqual(3);
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(1)\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 1, 2]);
+  });
+
+  test('the initializer reads the earlier binding', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const second = executeEpsil(ce, 'let x = [x, 1]\nlet z = [1]\nz = g(1)\nz');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(['List', 3, 1]);
+    const third = executeEpsil(ce, 'let x = x[1] + 1\nlet w = 1\nw = g(1)\nw');
+    expect(third.diagnostics).toEqual([]);
+    expect(third.value.json).toEqual(4);
+  });
+
+  test('a program that is only checked leaves the earlier binding', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `let x = 3\n${G}`);
+    const checked = checkEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(1)');
+    expect(checked.diagnostics).toEqual([]);
+    expect(ce.box('x').type.toString()).toBe('number');
+    const next = executeEpsil(ce, 'let w = 1\nw = g(1)\nw');
+    expect(next.diagnostics).toEqual([]);
+    expect(next.value.json).toEqual(3);
+  });
+
+  test('a literal that reads an earlier constant keeps its type', () => {
+    // The run gives the value of the constant, 3, which `z` cannot hold.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `const x = 3\n${G}`);
+    const checked = checkEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(1)');
+    expect(checked.diagnostics).toHaveLength(1);
+    expect(JSON.stringify(checked.diagnostics)).toContain(
+      'assignment-type-mismatch'
+    );
+  });
+
+  test('a literal that reads a local of the same name is left as it is', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 3\nlet g = () => do { let x = 5\n x }');
+    const second = executeEpsil(ce, 'let x = [1, 2]\nlet w = 1\nw = g()\nw');
+    expect(second.diagnostics).toEqual([]);
+    expect(second.value.json).toEqual(5);
+  });
 });

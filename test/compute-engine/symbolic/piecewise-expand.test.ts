@@ -113,7 +113,7 @@ describe('PIECEWISE EXPAND: the form', () => {
       'a Which, which holds its arms',
       ['Which', ['Less', 'x', 0], ['Abs', 'x'], 'True', 1],
     ],
-    ['the Max of a list', ['Max', ['List', 1, 2]]],
+    ['the Max of a list', ['Max', ['List', 'y', 2]]],
   ];
   for (const [name, json] of unchanged)
     test(`${name} is returned unchanged`, () => {

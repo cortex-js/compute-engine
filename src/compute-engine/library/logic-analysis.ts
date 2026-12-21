@@ -10,6 +10,11 @@ import {
   truthTableBits,
 } from '../symbolic/logic-utils.js';
 import { isSymbol, isFunction, sym } from '../boxed-expression/type-guards.js';
+import { rewriteWithBinders } from '../boxed-expression/binders.js';
+import {
+  isPairList,
+  readDomainsByElements,
+} from '../boxed-expression/element-domains.js';
 import {
   checkDeadlineEvery,
   type DeadlineFrame,
@@ -39,6 +44,38 @@ export type ExtractDomainResult =
   | { status: 'error'; reason: string };
 
 /**
+ * `expr` with `value` in place of the variable `variable`, whose value it is.
+ *
+ * In a clause of a `Sum`, a written list of two integers is a range, and the
+ * value of a variable is not: with `r` bound to the row `[1, 5]`, the index of
+ * `Sum(x, Element(x, r))` takes the values 1 and 5. After a plain
+ * substitution, the row could not be told from a written list. So where the
+ * variable is the domain of such a clause, the list is substituted as
+ * `Evaluate([1, 5])`. Every other occurrence gets the list.
+ */
+export function substituteElement(
+  expr: Expression,
+  variable: string,
+  value: Expression
+): Expression {
+  if (isPairList(value) && expr.has('Element'))
+    expr = rewriteWithBinders(
+      expr,
+      (symbol) => symbol,
+      undefined,
+      false,
+      undefined,
+      (app, ops, shadowed) =>
+        shadowed?.has(variable)
+          ? undefined
+          : readDomainsByElements(app, ops, (domain) =>
+              isSymbol(domain, variable)
+            )
+    );
+  return expr.subs({ [variable]: value });
+}
+
+/**
  * Filter domain values using a condition expression.
  *
  * The condition is evaluated at each value. A value is kept when the
@@ -60,11 +97,31 @@ export function filterValuesWithCondition(
 ): Expression[] | undefined {
   const kept: Expression[] = [];
   for (const value of values) {
-    const verdict = sym(conditionExpr.subs({ [variable]: value }).evaluate());
+    const verdict = sym(
+      substituteElement(conditionExpr, variable, value).evaluate()
+    );
     if (verdict === 'True') kept.push(value);
     else if (verdict !== 'False' && verdict !== 'Missing') return undefined;
   }
   return kept;
+}
+
+/**
+ * The elements of `value` when it is a valid finite collection of at most
+ * 1000 elements, `'too-large'` when it has more, and `undefined` otherwise.
+ *
+ * A view whose source has no value (`Take(L, 2)` with `L` declared and not
+ * assigned) has a count and no elements: the result is `undefined`.
+ */
+function finiteCollectionElements(
+  value: Expression
+): Expression[] | 'too-large' | undefined {
+  if (!value.isValid || value.isFiniteCollection !== true) return undefined;
+  const count = value.count;
+  if (typeof count !== 'number') return undefined;
+  if (count > 1000) return 'too-large';
+  const values = [...value.each()];
+  return values.length === count ? values : undefined;
 }
 
 /**
@@ -88,8 +145,10 @@ export function filterValuesWithCondition(
  *
  * With `evaluateCalls` (the default), a pure call whose value is a finite
  * collection (`Element(k, Sort(L))`) is evaluated and its elements are the
- * values. A caller that does not read the values, or that evaluates the
- * domain itself, passes `false`, so that the domain is evaluated once.
+ * values, and so are the elements of a finite collection that a symbol holds
+ * (`Element(k, L)`). A caller that does not read the values, or that evaluates
+ * the domain itself, passes `false`, so that the domain is evaluated once. A
+ * set that a symbol holds is read whether `evaluateCalls` is true or false.
  */
 export function extractFiniteDomainWithReason(
   condition: Expression,
@@ -362,7 +421,29 @@ export function extractFiniteDomainWithReason(
         };
       }
     }
-    // Unknown symbol - could be a finite set, but we can't determine
+    // Any other finite collection that the symbol holds (a list, a range, a
+    // view) is read by its elements, as a computed collection is below: a
+    // held list of two integers is not a range. An impure value (a `Map` that
+    // draws random numbers) is not read, for the reason given below for an
+    // impure call. A string and a dictionary are not function expressions, so
+    // they are not read as collections.
+    if (
+      evaluateCalls &&
+      domainValue &&
+      isFunction(domainValue) &&
+      domainValue.isPure
+    ) {
+      const values = finiteCollectionElements(domainValue);
+      if (values === 'too-large')
+        return {
+          status: 'non-enumerable',
+          variable,
+          domain,
+          reason: 'domain-too-large',
+        };
+      if (values !== undefined) return successResult(values);
+    }
+    // The symbol has no value, or its value is not a finite collection.
     return {
       status: 'non-enumerable',
       variable,
@@ -379,9 +460,7 @@ export function extractFiniteDomainWithReason(
   // predicate that is not decided) and return the call as written, so the
   // effects of an impure call would run once more at the next evaluation. The
   // evaluation is synchronous, so a call with only an `evaluateAsync` handler
-  // is not read. A view whose source has no value (`Take(L, 2)` with `L`
-  // declared and not assigned) has a count and no elements: it is not
-  // enumerated.
+  // is not read.
   if (
     evaluateCalls &&
     isFunction(domain) &&
@@ -389,23 +468,15 @@ export function extractFiniteDomainWithReason(
     !domain.type.matches('number') &&
     !domain.type.matches('boolean')
   ) {
-    const value = domain.evaluate();
-    const count = value.count;
-    if (
-      value.isValid &&
-      value.isFiniteCollection === true &&
-      typeof count === 'number'
-    ) {
-      if (count > 1000)
-        return {
-          status: 'non-enumerable',
-          variable,
-          domain,
-          reason: 'domain-too-large',
-        };
-      const values = [...value.each()];
-      if (values.length === count) return successResult(values);
-    }
+    const values = finiteCollectionElements(domain.evaluate());
+    if (values === 'too-large')
+      return {
+        status: 'non-enumerable',
+        variable,
+        domain,
+        reason: 'domain-too-large',
+      };
+    if (values !== undefined) return successResult(values);
   }
 
   // Unknown domain structure
@@ -486,7 +557,9 @@ function* domainAnswers(
   evalOptions?: { numericApproximation: true }
 ): Generator<Expression> {
   for (const value of values)
-    yield body.subs({ [variable]: value }).canonical.evaluate(evalOptions);
+    yield substituteElement(body, variable, value).canonical.evaluate(
+      evalOptions
+    );
 }
 
 /**

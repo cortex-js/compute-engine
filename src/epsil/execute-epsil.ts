@@ -60,6 +60,7 @@ import {
 } from '../compute-engine/epsil-run-fields.js';
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
+import { OWN_INDEX_OUTSIDE_BINDERS } from '../compute-engine/boxed-expression/binding-sites.js';
 import { visiblePendingConformances } from '../compute-engine/engine-protocols.js';
 import {
   displayTypeText,
@@ -1313,6 +1314,22 @@ function* executeEpsilSteps(
   // Names already surfaced as `unknown-function` — one diagnostic per unknown
   // name per program run, not per occurrence.
   const reportedUnknowns = new Set<string>();
+  // A name that the static pass reported in the condition of an `if` or a
+  // `while` (`undecided-condition`, with its suggestion) is not reported
+  // again.
+  for (const d of diagnostics)
+    if (d.message[0] === 'undecided-condition')
+      reportedUnknowns.add(String(d.message[1]));
+  // A function that a top-level statement defines is not unknown. When the
+  // definition is refused (a missing `scope` effect), the name has no
+  // definition and its calls stay inert, but the error of the definition is
+  // the one to fix. A local function of a body is not added: a call of it
+  // outside the body is an unknown call.
+  for (const stmt of sourceStatements) {
+    if (operator(stmt) !== 'DefineFunction') continue;
+    const name = symbol(operand(stmt, 1));
+    if (name) reportedUnknowns.add(name);
+  }
 
   // The names that the program can bind, for the scan of the canonical form
   // of each statement below (`scanUnknownFunctions` with `bound`). `undefined`
@@ -1584,6 +1601,19 @@ function* executeEpsilSteps(
                 Array.isArray(d.message) &&
                 d.message[0] === 'variable-redeclaration' &&
                 d.message[1] === redeclared
+            )) ||
+          // A parameter default that is not a constant, in the type of a
+          // `let` or in a function literal, also in a function body: the
+          // static check reports it in this statement, at the type or at the
+          // parameter.
+          (refusalCode === 'expected-a-literal-default' &&
+            diagnostics.some(
+              (d) =>
+                Array.isArray(d.message) &&
+                d.message[0] === 'static-type-error' &&
+                d.message[3] === refusalCode &&
+                d.range[0] >= range[0] &&
+                d.range[1] <= range[1]
             )) ||
           (markerName !== undefined &&
             diagnostics.some(
@@ -2242,11 +2272,17 @@ function repeatsStaticError(
     return true;
   // `s + "b"`: the check reports the sum, and the run reports an operand that
   // the sum refuses. An error inside an operand has another innermost frame.
-  return (
-    checked.message[0] === 'add-of-strings' &&
-    checked.range[0] <= runtime.range[0] &&
-    runtime.range[1] <= checked.range[1] &&
-    String(runtime.message[2]).startsWith('in Add argument ')
+  // A sum in a function body that a call runs (a case of a `match`, which
+  // the run does not check before the call) is reported at the call: the
+  // operand that the error value names is then in the sum.
+  if (
+    checked.message[0] !== 'add-of-strings' ||
+    !String(runtime.message[2]).startsWith('in Add argument ')
+  )
+    return false;
+  return [runtime.range, site].some(
+    (at) =>
+      at !== undefined && checked.range[0] <= at[0] && at[1] <= checked.range[1]
   );
 }
 
@@ -3457,11 +3493,12 @@ const UNDECIDED_SNIPPET_LENGTH = 80;
  * `executeEpsil` installs on the engine (`_epsilUndecidedPredicateHook`),
  * and `flush`, which the run calls at the end of each top-level statement.
  *
- * The predicate of `filter`, `count` or `countIf` that gives a boolean that
+ * The predicate of `filter`, `count` or `countIf`, or the `if` of a
+ * comprehension (the operator `Comprehension`), that gives a boolean that
  * is neither `True` nor `False` for an element (`t => t != 0` for the
  * element `y` with no value) does not decide whether the element is
- * selected. A `filter` that the run lists leaves the element out, and a
- * count stays unevaluated; neither says why. So `flush` adds one
+ * selected. A `filter` that the run lists and a comprehension leave the
+ * element out, and a count stays unevaluated; none of them says why. So `flush` adds one
  * `undecided-predicate` warning for each operator that met such an element
  * in the statement. It names the first element and its test, and the
  * number of the other elements: a walk of a collection can run more than
@@ -4097,7 +4134,11 @@ function diagnosticCallTree(expr: Expression): MathJsonExpression {
  * holds the calls of bound functions as the canonical form does: the scan
  * continues in the literal with `literalNames` and the parameters of the
  * literal as `bound`. When `literalNames` is `undefined`, the literal is not
- * scanned.
+ * scanned. The body of an operator that binds an index
+ * ({@link OWN_INDEX_OUTSIDE_BINDERS}) is not evaluated either when it is in a
+ * result: a lazy comprehension (`[g(s) for s in xs]` in the body of a
+ * function, with `g` a local function of that body) is scanned in the same
+ * way, with `literalNames` as `bound`.
  *
  * `seen` holds the applications already scanned, for each `bound`: an
  * application that `expr` holds more than once (the same array, see
@@ -4189,6 +4230,9 @@ function scanUnknownFunctions(
   if (bound === undefined && head === 'Function') {
     if (literalNames === undefined) return;
     bound = withBoundParameters(expr, literalNames);
+  } else if (bound === undefined && OWN_INDEX_OUTSIDE_BINDERS.has(head)) {
+    if (literalNames === undefined) return;
+    bound = literalNames;
   }
 
   for (const op of operands(expr))

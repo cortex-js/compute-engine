@@ -810,7 +810,7 @@ function powExact(x: number, n: number, v: number): boolean {
  * that mathematically excludes zero (`real<1e-300..>`, closed) squares to
  * a lower bound that UNDERFLOWS to a closed 0 (dual-review catch), and
  * that 0 must not reach a reciprocal. `n = 0` answers `undefined` (the
- * `0^0` pole is the handler's business). */
+ * handler decides `x^0`). */
 export function powIntervalSigned(
   a: Interval,
   n: number

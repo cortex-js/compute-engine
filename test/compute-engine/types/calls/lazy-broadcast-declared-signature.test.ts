@@ -21,7 +21,9 @@ afterEach(() => ce.popScope());
  *
  * Only a parameter declared `broadcastable<T>` maps the function: the
  * declarations below say so. An untyped or `unknown` parameter binds the
- * list whole, and the body's arithmetic broadcasts lazily.
+ * list whole, and the body's arithmetic broadcasts lazily: `2x` is a `Map`
+ * over the list that `x` holds, which is an indexed collection (CE-3348), so
+ * `2x + 1` is a `Map` too, as the arithmetic `2X + 1` is.
  */
 
 function engineWith(
@@ -51,7 +53,8 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
   test('declared (unknown) -> unknown: bound whole, lazy, correct elements', () => {
     const ce = engineWith('(unknown) -> unknown');
     const v = ce.parse('g(X)').evaluate();
-    expect(v.operator).toBe('Add');
+    expect(v.operator).toBe('Map');
+    expect(v.isLazyCollection).toBe(true);
     expect(v.count).toBe(300);
     expect(v.at(42)?.json).toBe(85);
   });
@@ -59,7 +62,8 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
   test('parse-assigned form: bound whole, still lazy', () => {
     const ce = engineWith(null);
     const v = ce.parse('g(X)').evaluate();
-    expect(v.operator).toBe('Add');
+    expect(v.operator).toBe('Map');
+    expect(v.isLazyCollection).toBe(true);
     expect(v.count).toBe(300);
     expect(v.at(1)?.json).toBe(3);
   });

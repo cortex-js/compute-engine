@@ -243,8 +243,8 @@ describe('Canonicalization: Operations Involving 0', () => {
     checkSimplify('0^{-2}', '\\tilde\\infty'));
   test('0^{-pi} = complex infinity', () =>
     checkSimplify('0^{-\\pi}', '\\tilde\\infty'));
-  test('0^0 = NaN', () =>
-    checkSimplify('0^0', '\\operatorname{NaN}'));
+  // CE-3146: `0^0` is 1
+  test('0^0 = 1', () => checkSimplify('0^0', 1));
   test('2^0 = 1', () => checkSimplify('2^0', 1));
   test('pi^0 = 1', () => checkSimplify('\\pi^0', 1));
   test('0/2 = 0', () => checkSimplify('0/2', 0));

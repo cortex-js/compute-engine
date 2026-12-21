@@ -76,6 +76,7 @@ let double = x => 2x
 | `range(5, 0, -1)` | `Range(5, 1, -1)` |
 | `len(xs)` | `length(xs)` |
 | `sorted(xs)` / `sorted(xs, reverse=True)` | `sort(xs)` / `sort(xs, (a, b) => a > b)` |
+| `sorted(xs, key=lambda p: (p[1], p[0]))` | `sort(xs, p => (p[2], p[1]))` — tuples are ordered by their first components that differ, as in Python |
 | `sum`, `min`, `max`, `any`, `all` | `sum`, `min`, `max`, `any`, `all` |
 | `reversed(xs)` | `reverse(xs)` |
 | `zip(a, b)` | `zip(a, b)` |
@@ -108,6 +109,41 @@ A missing numeric dictionary field yields `NaN` rather than raising
 `KeyError`; a missing nonnumeric field remains `missing`. `isMissing`
 recognizes either representation, and `Coalesce(value, fallback)` supplies a
 default. See [Traps](#traps).
+
+### A variable that starts as `None`
+
+Declare the type of the values to come, and start with `missing`:
+
+```epsil
+let best: integer = missing
+for k in [3, 1, 2] {
+  if isMissing(best) || k < best { best = k }
+}
+best
+// ➔ 1
+```
+
+Every type accepts `missing` as "no value yet", so there is no
+`Optional[int]` to write. Test it with `isMissing(best)`, or replace it with
+`best ?? 0`; `best == missing` is not a test, because a comparison with
+`missing` is `false`. Without the type, `let best = missing` can hold only
+`missing`, and a later `best = 3` is an error. A variable that starts as one
+case of a sum type has the type of that case: annotate it too, as in
+`let shape: Shape = empty()`.
+
+When every path gives the variable a value before it is read, declare it with
+no value:
+
+```epsil
+let sign
+if -4 < 0 { sign = -1 } else { sign = 1 }
+sign
+// ➔ -1
+```
+
+A read of `sign` before it has a value is an error
+(`read-before-initialization`), so use `missing` when "no value yet" is a
+state that the program tests.
 
 ### Comprehensions
 

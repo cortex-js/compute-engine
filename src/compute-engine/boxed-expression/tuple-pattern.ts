@@ -106,9 +106,62 @@ export function tuplePatternNames(pattern: Expression): string[] {
 }
 
 /**
+ * True when `leaf` is a target of a destructuring assignment that is stored
+ * into, and not a name: a cell (`a[i]`, `At(a, i)`), a field (`p.x`,
+ * `Field(p, "x")`) or a property named with its protocol (`p.(P.x)`,
+ * `ProtocolProperty(P, "x", p)`). Only `Assign` accepts such a leaf: the
+ * leaves of a `Declare`, of a parameter and of a loop index are names.
+ */
+export function isStoredPlace(leaf: Expression): boolean {
+  return (
+    (isFunction(leaf, 'At') && leaf.nops >= 2) ||
+    isFunction(leaf, 'Field') ||
+    (isFunction(leaf, 'ProtocolProperty') && leaf.nops === 3)
+  );
+}
+
+/** The leaves of the destructuring pattern `pattern` that are not names
+ * (`isStoredPlace()`), in pattern order, nested patterns included. */
+export function tuplePatternPlaces(pattern: Expression): Expression[] {
+  if (isFunction(pattern, 'Tuple'))
+    return pattern.ops.flatMap(tuplePatternPlaces);
+  return isStoredPlace(pattern) ? [pattern] : [];
+}
+
+/** The destructuring pattern `pattern` with each leaf that is not a name
+ * (`isStoredPlace()`) replaced by `f(leaf)`. A changed pattern is rebuilt
+ * raw, and `pattern` itself is returned when no leaf changes. */
+export function mapTuplePatternPlaces(
+  pattern: Expression,
+  f: (place: Expression) => Expression
+): Expression {
+  if (!isFunction(pattern, 'Tuple'))
+    return isStoredPlace(pattern) ? f(pattern) : pattern;
+  const ops = pattern.ops.map((p) => mapTuplePatternPlaces(p, f));
+  if (ops.every((x, i) => x === pattern.ops[i])) return pattern;
+  return pattern.engine.function('Tuple', ops, { form: 'raw' });
+}
+
+/**
+ * The names that own the list or array cells of the destructuring pattern
+ * `pattern`: `a` and `b` for `(a[i], (n, b[1]))`. A write of an element of a
+ * list writes the name of the list.
+ */
+export function tuplePatternCellRoots(pattern: Expression): string[] {
+  return tuplePatternPlaces(pattern).flatMap((place) => {
+    const root = isFunction(place, 'At') ? sym(place.ops[0]) : undefined;
+    return root === undefined ? [] : [root];
+  });
+}
+
+/**
  * Match a destructuring `Tuple` pattern against a value, returning the
  * `(name, value)` pairs to bind — in pattern order, `_` positions dropped — or
  * an `Error` value if the shapes do not match.
+ *
+ * With `withPlaces`, a leaf can also be a cell or a field
+ * (`isStoredPlace()`): its entry has an empty name and the leaf as the third
+ * element. Without it, such a leaf is an error.
  *
  * The pattern is irrefutable in FORM (a raw `Tuple` of bare symbols, `_`, or
  * nested tuple patterns), so the only way to fail is a runtime SHAPE mismatch:
@@ -130,24 +183,30 @@ export function tuplePatternNames(pattern: Expression): string[] {
 export function collectTuplePattern(
   pattern: Expression,
   v: Expression,
-  out: [name: string, value: Expression][]
+  out: [name: string, value: Expression, place?: Expression][],
+  withPlaces = false
 ): Expression | null {
   const ce = pattern.engine;
   if (!isFunction(pattern, 'Tuple'))
     return ce.typeError('tuple', pattern.type, pattern.toString());
+  const collectLeaf = (p: Expression, value: Expression): Expression | null => {
+    if (withPlaces && isStoredPlace(p)) {
+      out.push(['', value, p]);
+      return null;
+    }
+    const name = sym(p);
+    if (!name) return ce.typeError('symbol', p.type, p.toString());
+    if (name !== '_') out.push([name, value]);
+    return null;
+  };
   // Destructuring a missing whole value binds every leaf to Missing, just
   // as destructuring a present tuple with missing coordinates does.
   if (isAbsentSymbol(v)) {
     for (const p of pattern.ops) {
-      if (isFunction(p, 'Tuple')) {
-        const err = collectTuplePattern(p, v, out);
-        if (err) return err;
-        continue;
-      }
-      const name = sym(p);
-      if (!name) return ce.typeError('symbol', p.type, p.toString());
-      if (name === '_') continue;
-      out.push([name, ce.Missing]);
+      const err = isFunction(p, 'Tuple')
+        ? collectTuplePattern(p, v, out, withPlaces)
+        : collectLeaf(p, ce.Missing);
+      if (err) return err;
     }
     return null;
   }
@@ -179,15 +238,10 @@ export function collectTuplePattern(
   for (let i = 0; i < pattern.nops; i++) {
     const p = pattern.ops[i];
     const el = v.ops[i];
-    if (isFunction(p, 'Tuple')) {
-      const err = collectTuplePattern(p, el.evaluate(), out);
-      if (err) return err;
-      continue;
-    }
-    const name = sym(p);
-    if (!name) return ce.typeError('symbol', p.type, p.toString());
-    if (name === '_') continue;
-    out.push([name, el]);
+    const err = isFunction(p, 'Tuple')
+      ? collectTuplePattern(p, el.evaluate(), out, withPlaces)
+      : collectLeaf(p, el);
+    if (err) return err;
   }
   return null;
 }

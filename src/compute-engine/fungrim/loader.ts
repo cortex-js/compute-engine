@@ -343,11 +343,15 @@ export function boxCompiledRule(
 // symbol to match an identical expression symbol, and a literal pattern
 // operator to match the same expression operator, EXCEPT for the always-on
 // cross-head special cases in match.ts: a `Divide` pattern can match a
-// `Multiply` expression or a rational literal, and a `Power` pattern can
+// `Multiply` expression or a rational literal, a `Power` pattern can
 // match a `Divide` or `Root` expression (via synthetic nodes rebuilt from
-// the expression's own operands plus the literals 1/-1). `Divide` and
-// `Power` are therefore never required; every other named head and every
-// named symbol of the pattern must literally occur in a matching expression.
+// the expression's own operands plus the literals 1/-1), a `Subtract`
+// pattern can match an `Add` expression, and a `Negate` pattern can match a
+// negative number or a term with a negative coefficient (`-2y`). `Divide`,
+// `Power`, `Subtract` and `Negate` are therefore never required, nor is an
+// `Add` or a `Subtract` that is a term of a sum pattern
+// (`requiredFeatures()`); every other named head and every named symbol of
+// the pattern must literally occur in a matching expression.
 // Number/string literals are never required (rational decomposition can
 // split them). Wildcards (`_…`) impose no requirement.
 //
@@ -396,6 +400,8 @@ const HOT_DISPATCH_HEADS: ReadonlySet<string> = new Set([
 const CROSS_HEAD_PATTERN_OPS: ReadonlySet<string> = new Set([
   'Divide',
   'Power',
+  'Subtract',
+  'Negate',
 ]);
 
 const FEATURE_OP_PREFIX = 'f:';
@@ -430,10 +436,17 @@ function featuresOf(expr: Expression): ReadonlySet<string> {
 }
 
 /** The features (named heads/symbols) that must appear somewhere in any
- *  expression the pattern can match with `useVariations: false`. */
+ *  expression the pattern can match with `useVariations: false`.
+ *
+ *  A `Negate` pattern matches a term with a negative coefficient (`-2y`),
+ *  so it is never required (`CROSS_HEAD_PATTERN_OPS`). A sum or a difference
+ *  pattern is matched as a sum of signed terms (`matchSignedSum()` in
+ *  match.ts): an `Add` or a `Subtract` that is a term of it
+ *  (`_a - (_b - _c)`) is read as more signed terms, so it is not required
+ *  either. */
 function requiredFeatures(pattern: Expression): ReadonlyArray<string> {
   const out = new Set<string>();
-  const walk = (p: Expression): void => {
+  const walk = (p: Expression, signedTerm: boolean): void => {
     const sym = (p as { symbol?: string }).symbol;
     if (sym !== undefined) {
       if (!sym.startsWith('_')) out.add(FEATURE_SYM_PREFIX + sym);
@@ -442,11 +455,17 @@ function requiredFeatures(pattern: Expression): ReadonlyArray<string> {
     const ops = (p as { ops?: ReadonlyArray<Expression> }).ops;
     if (ops === undefined) return; // number/string literal: not required
     const op = p.operator;
-    if (!op.startsWith('_') && !CROSS_HEAD_PATTERN_OPS.has(op))
+    const sign = op === 'Add' || op === 'Subtract' || op === 'Negate';
+    if (
+      !op.startsWith('_') &&
+      !CROSS_HEAD_PATTERN_OPS.has(op) &&
+      !(signedTerm && sign)
+    )
       out.add(FEATURE_OP_PREFIX + op);
-    for (const x of ops) walk(x);
+    const inSum = op === 'Add' || op === 'Subtract' || (signedTerm && sign);
+    for (const x of ops) walk(x, inSum);
   };
-  walk(pattern);
+  walk(pattern, false);
   return [...out];
 }
 

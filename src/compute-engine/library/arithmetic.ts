@@ -589,7 +589,6 @@ import {
   shapedOrPlainListType,
   isScalarLiftHead,
   SCALAR_LIFT_DESCENT,
-  pointScaledByCollectionsTypes,
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
@@ -2617,13 +2616,24 @@ function quotientShapeType(
       return t;
     return quotientComponentType(t, den, floatNumerator, zeroTypedByCaller);
   }
-  if (t.kind === 'union')
+  if (t.kind === 'union') {
+    const types = t.types.map((a) =>
+      quotientShapeType(a, den, floatNumerator, zeroTypedByCaller, seen)
+    );
+    // The number arms are reduced: different arms can have the same quotient
+    // type (each arm of `nan | real | signed_infinity` over a divisor that may
+    // be infinite gives `number`), and a union that repeats it is not read as
+    // a scalar cell. The arms that are shapes are kept as declared.
+    const isNumber = (a: Type) => a !== 'unknown' && isSubtype(a, 'number');
+    const numbers = types.filter(isNumber);
+    if (numbers.length < 2) return { kind: 'union', types };
+    const reduced = reduceType({ kind: 'union', types: numbers });
+    if (numbers.length === types.length) return reduced;
     return {
       kind: 'union',
-      types: t.types.map((a) =>
-        quotientShapeType(a, den, floatNumerator, zeroTypedByCaller, seen)
-      ),
+      types: [...types.filter((a) => !isNumber(a)), reduced],
     };
+  }
   if (t.kind === 'tuple')
     return {
       kind: 'tuple',
@@ -2682,9 +2692,11 @@ function hasInexactRationalComponent(d: OperandDescriptor): boolean {
  * `undefined` when the type carries none — a bare kind name (`'list'`), a
  * tuple, a set, or a scalar. Used by the `Multiply` type handler to tell a
  * collection of scalars (which scales a paired point list element-wise) from
- * one whose elements are themselves shaped.
+ * one whose elements are themselves shaped. An index span (`range`) is a list
+ * of integers.
  */
 function collectionElementTypeOf(t: Type): Type | undefined {
+  if (t === 'range') return 'integer';
   if (typeof t === 'string') return undefined;
   // A list is read by `collectionElementType`: the elements of a plain
   // `list<E>` are `E`, the elements of a matrix are its rows, and the
@@ -3298,39 +3310,6 @@ function mapProductCells(
 }
 
 /**
- * Add the `nan` arm to the type of `base^exp` when the power may be the
- * indeterminate form `0^0`, which evaluates to NaN: the base may be 0 and
- * the exponent may be 0. `x^n` with `x: real` and `n: integer<0..>` was
- * typed `real`, although `x = 0, n = 0` gives NaN. The claim is unchanged
- * when an operand is not an extended real, when the type already admits
- * NaN, or when it is `number`.
- */
-function withZeroToZeroNaN(
-  ops: ReadonlyArray<OperandDescriptor>,
-  context: {
-    engine: { _typeResolver: Parameters<typeof BoxedType.forResult>[1] };
-  },
-  claim: BoxedType | undefined
-): BoxedType | undefined {
-  if (claim === undefined || ops.length !== 2) return claim;
-  const [base, exp] = ops;
-  if (!isExtendedRealOperand(base) || !isExtendedRealOperand(exp)) return claim;
-  const mayBeZero = (d: OperandDescriptor): boolean => {
-    if (provablyNonZeroSign(d)) return false;
-    const range = intervalOfType(d.type);
-    return range === undefined || (range.lo <= 0 && range.hi >= 0);
-  };
-  if (!mayBeZero(base) || !mayBeZero(exp)) return claim;
-  const t = claim.type;
-  if (t === 'number' || !isSubtype(t, 'number') || isSubtype('nan', t))
-    return claim;
-  return BoxedType.forResult(
-    reduceType({ kind: 'union', types: [t, 'nan'] }),
-    context.engine._typeResolver
-  );
-}
-
-/**
  * Can `base^exp` be the pole `0^−k = ~oo`? True when the base may be 0 (its
  * sign does not prove it non-zero and its interval, when known, contains 0)
  * and the exponent may be negative.
@@ -3762,6 +3741,301 @@ function matrixProductDimensions(
     }
   }
   return dims;
+}
+
+/** The largest rank that `numberListAxes()` reads. The bound stops the walk of
+ * a self-referential alias. */
+const MAX_NUMBER_LIST_RANK = 8;
+
+/** The axes of a list of numbers, and the type of its cells. */
+type NumberListAxes = { axes: (number | undefined)[]; cell: Type };
+
+/**
+ * The axes of the list type `t0` down to its cells, which must be numbers:
+ * `matrix<integer^(2x3)>` has the axes `[2, 3]`, and `list<vector<real^3>>`
+ * the axes `[undefined, 3]`. An axis of a plain list is `undefined`: the type
+ * does not state its length, and the rows below it can have different lengths.
+ * `-1` is an axis of a tensor whose length is not stated (`matrix`). An axis of
+ * a `list<vector<number>>` is `undefined` too: its rows are separate tensors.
+ * `undefined` for any other type, and for a tensor of unknown rank.
+ */
+function numberListAxes(t0: Type): NumberListAxes | undefined {
+  const axes: (number | undefined)[] = [];
+  let t = resolveTypeAlias(t0);
+  while (axes.length <= MAX_NUMBER_LIST_RANK) {
+    if (t === 'range') {
+      axes.push(undefined);
+      t = 'integer';
+    } else if (
+      typeof t === 'object' &&
+      (t.kind === 'list' || t.kind === 'indexed_collection')
+    ) {
+      const dims = t.kind === 'list' ? t.dimensions : undefined;
+      if (dims === null) return undefined;
+      // The rows of a `list<vector<number>>` can have different lengths: an
+      // open length of a tensor is one length only within that tensor.
+      const nested = axes.length > 0;
+      axes.push(
+        ...(dims?.map((n) => (nested && n < 0 ? undefined : n)) ?? [undefined])
+      );
+      t = resolveTypeAlias(t.elements);
+    } else
+      return axes.length > 0 && factsOf(t).belowNumber
+        ? { axes, cell: stripNumericRanges(t) }
+        : undefined;
+  }
+  return undefined;
+}
+
+/** The list type with the given `axes` (`numberListAxes()`) and cells. The
+ * innermost axes that are not those of a plain list are the dimensions of a
+ * tensor, and every axis outside them is a plain list. */
+function listTypeOfAxes(
+  axes: ReadonlyArray<number | undefined>,
+  cell: Type
+): Type {
+  const first = axes.lastIndexOf(undefined) + 1;
+  const dimensions = axes.slice(first) as number[];
+  let t: Type =
+    dimensions.length > 0 ? { kind: 'list', elements: cell, dimensions } : cell;
+  for (let i = 0; i < first; i++) t = { kind: 'list', elements: t };
+  return t;
+}
+
+/** The axes of each of the operand types `types` when they are all lists of
+ * numbers (`numberListAxes()`); `undefined` otherwise. */
+function numberListsAxes(
+  types: ReadonlyArray<Type>
+): NumberListAxes[] | undefined {
+  const lists: NumberListAxes[] = [];
+  for (const t of types) {
+    const list = numberListAxes(t);
+    if (list === undefined) return undefined;
+    lists.push(list);
+  }
+  return lists;
+}
+
+/** The axes of each of the operand types `types` when they are lists of
+ * numbers of different ranks and one of them has the axis of a plain list
+ * (`list<number>`, `list<list<number>>`); `undefined` otherwise. Operands that
+ * are all tensors are typed by `nestedTensorSumType()` and
+ * `matrixProductTypes()`. */
+function mixedRankAxes(
+  types: ReadonlyArray<Type>
+): NumberListAxes[] | undefined {
+  const lists = numberListsAxes(types);
+  if (lists === undefined) return undefined;
+  if (lists.every((x) => x.axes.length === lists[0].axes.length))
+    return undefined;
+  return lists.some((x) => x.axes.includes(undefined)) ? lists : undefined;
+}
+
+/**
+ * The type of lists of numbers of different ranks combined element by element,
+ * when one is a plain list (`mixedRankAxes()`). The elements are paired along
+ * the first axis, and a number is combined with every cell of the row it is
+ * paired with, so the result has the rank of the deepest operand:
+ * `list<list<number>>` and `vector<integer^2>` give `list<list<number>>`.
+ * Their join, `list<integer | list<number>>`, says that an element can be a
+ * number, which no result has.
+ */
+function pairedListsType(types: ReadonlyArray<Type>): Type | undefined {
+  const lists = mixedRankAxes(types);
+  return lists === undefined ? undefined : combinedListType(lists);
+}
+
+/** The axes of each of the operand types `types` when they are all lists of
+ * numbers of one rank; `undefined` otherwise. */
+function sameRankAxes(
+  types: ReadonlyArray<Type>
+): NumberListAxes[] | undefined {
+  const lists = numberListsAxes(types);
+  return lists?.every((x) => x.axes.length === lists[0].axes.length)
+    ? lists
+    : undefined;
+}
+
+/**
+ * The type of lists of numbers of one rank added element by element, when
+ * their join is a union of list types; `undefined` otherwise. Such a join, of
+ * `list<real>` and `list<infinity | integer | nan>`, says that all the elements
+ * of the sum have the element type of one operand. The sum of `[0.5, 0.5]` and
+ * `[1, ∞]` is `[1.5, ∞]`, which is in neither list type: the elements of the
+ * sum have the join of the element types.
+ *
+ * `scalarArms[i]` says that operand `i` has a scalar arm
+ * (`combinedListType()`).
+ */
+function sameRankListsType(
+  types: ReadonlyArray<Type>,
+  joined: Type,
+  scalarArms: ReadonlyArray<boolean>
+): Type | undefined {
+  if (typeof joined !== 'object' || joined.kind !== 'union') return undefined;
+  const lists = sameRankAxes(types);
+  return lists === undefined ? undefined : combinedListType(lists, scalarArms);
+}
+
+/**
+ * The type of lists of numbers with the axes `lists` (`numberListAxes()`)
+ * combined element by element. The result has the rank of the deepest list,
+ * and the length of an axis that one list states. `undefined` when two stated
+ * lengths of an axis do not agree: the value is an error.
+ *
+ * `scalarArms[i]` says that operand `i` has a scalar arm
+ * (`integer | vector<real^2>`). Such an operand can be a number, which takes
+ * the shape of the others, so its axes do not decide the shape: with
+ * `W: vector<integer>`, the sum of `2` and `W` has the length of `W`. The
+ * answer is `undefined` when every operand has a scalar arm: the value can be
+ * a number.
+ */
+function combinedListType(
+  lists: ReadonlyArray<NumberListAxes>,
+  scalarArms?: ReadonlyArray<boolean>
+): Type | undefined {
+  const shaping = lists.filter((_, i) => !scalarArms?.[i]);
+  if (shaping.length === 0) return undefined;
+  const rank = Math.max(...shaping.map((x) => x.axes.length));
+  const deepest = shaping.filter((x) => x.axes.length === rank);
+  const axes: (number | undefined)[] = [];
+  for (let j = 0; j < rank; j++) {
+    const lengths = new Set(
+      shaping.map((x) => x.axes[j]).filter((n) => n !== undefined && n >= 0)
+    );
+    // Two stated lengths that do not agree: the value is an error.
+    if (lengths.size > 1) return undefined;
+    // An open length is that of a tensor only when a deepest operand is that
+    // tensor: a `list<vector<2>>` beside a `vector` can be empty.
+    const open = deepest.some((x) => x.axes[j] === -1) ? -1 : undefined;
+    axes.push(lengths.size === 1 ? [...lengths][0] : open);
+  }
+  return listTypeOfAxes(axes, widenAll(lists.map((x) => x.cell)) as Type);
+}
+
+/**
+ * The possible types of the product of the collection factors `types`, in
+ * their order, when they are lists of numbers of different ranks and one is a
+ * plain list (`mixedRankAxes()`); `undefined` otherwise.
+ *
+ * `scalarArms[i]` says that factor `i` has a scalar arm (`number |
+ * list<number>`). Such a factor can scale the others, so the products without
+ * it are possible too.
+ */
+function mixedRankProductTypes(
+  types: ReadonlyArray<Type>,
+  scalarArms: ReadonlyArray<boolean>
+): Type[] | undefined {
+  const lists = mixedRankAxes(types);
+  return lists === undefined
+    ? undefined
+    : productTypesOfAxes(lists, scalarArms);
+}
+
+/**
+ * The possible types of the product of the lists of numbers with the axes
+ * `lists`, in their order (`listProductTypes()`); `undefined` when there are
+ * too many. `scalarArms` is read as by `mixedRankProductTypes()`.
+ */
+function productTypesOfAxes(
+  lists: ReadonlyArray<NumberListAxes>,
+  scalarArms: ReadonlyArray<boolean>
+): Type[] | undefined {
+  const cell = widenAll(lists.map((x) => x.cell)) as Type;
+  let products: NumberListAxes['axes'][][] = [[]];
+  for (const [i, list] of lists.entries()) {
+    const withList = products.map((p) => [...p, list.axes]);
+    products = scalarArms[i] ? [...products, ...withList] : withList;
+    if (products.length > 16) return undefined;
+  }
+  const results = products.flatMap((p) => listProductTypes(p, cell));
+  return results.length > 0 ? results : undefined;
+}
+
+/**
+ * The type of an element of a list whose elements have the types `types`. The
+ * elements can be lists of different ranks (`[[[1, 2], [6]], [12]]`). A list
+ * literal of such rows is typed with one row type, whose elements are those of
+ * all the rows, so the list types are joined in their elements.
+ */
+function joinedRowType(types: ReadonlyArray<Type>): Type {
+  const arms = types.flatMap((t) => flatUnionArms(t));
+  const elements: Type[] = [];
+  const others: Type[] = [];
+  for (const arm of arms) {
+    const r = resolveTypeAlias(arm);
+    const element =
+      typeof r === 'object' && r.kind === 'list'
+        ? collectionElementTypeOf(r)
+        : undefined;
+    if (element === undefined) others.push(arm);
+    else elements.push(element);
+  }
+  if (elements.length < 2) return reduceType({ kind: 'union', types: arms });
+  const row: Type = {
+    kind: 'list',
+    elements: reduceType({ kind: 'union', types: elements }),
+  };
+  return reduceType({ kind: 'union', types: [row, ...others] });
+}
+
+/**
+ * The possible types of the product of lists of numbers with the axes
+ * `factors` (`numberListAxes()`), in their order. The cells of the product have
+ * the type `cell`. The answer is empty when the stated lengths do not agree.
+ *
+ * A value of type `list<list<number>>` is a matrix when its rows have one
+ * length, and its product with a vector is the matrix product, a vector. When
+ * the rows have different lengths, the factors are paired along the first
+ * axis, and the product is the list of the products of the pairs. The type
+ * does not tell the two apart, so both are possible: `list<list<number>> ·
+ * vector<integer^2>` is a `list<number>` or a `list<list<number>>`. Only the
+ * first is possible when the length of the rows is stated
+ * (`list<vector<integer^2>>`).
+ */
+function listProductTypes(
+  factors: ReadonlyArray<NumberListAxes['axes']>,
+  cell: Type
+): Type[] {
+  if (factors.length === 1) return [listTypeOfAxes(factors[0], cell)];
+  if (factors.every((axes) => axes.length === 1))
+    return [{ kind: 'list', elements: cell }];
+  const results: Type[] = [];
+  const dims = matrixProductDimensions(
+    factors.map((axes) => axes.map((n) => n ?? -1))
+  );
+  // A tensor of rank 3 or more beside a vector or a matrix has no product: it
+  // stays unevaluated, and its type is the union of the types of the factors.
+  if (dims === undefined)
+    results.push(...factors.map((axes) => listTypeOfAxes(axes, cell)));
+  else if (dims !== 'mismatch') {
+    // The product can be empty when the number of rows of a factor is not
+    // stated: `vector · list<vector<2>>` is `[]` for two empty lists.
+    const stated = factors.every(
+      (axes) => axes.length === 1 || !axes.includes(undefined)
+    );
+    results.push(
+      listTypeOfAxes(
+        dims.map((n) => (stated && n >= 0 ? n : undefined)),
+        cell
+      )
+    );
+  }
+  // The rows of a plain list can have different lengths, and the interpreter
+  // then pairs them with the elements of the other factors. The rows of a
+  // tensor whose length is not stated (`-1`, `matrix`) have one length, also
+  // when it is 0: `[[], []]` is a matrix with no column, and its product with
+  // a vector is the matrix product (`emptyColumnsProduct()`).
+  if (factors.some((axes) => axes.slice(1).some((n) => n === undefined))) {
+    // A number paired with a row scales it, and does not change its shape.
+    const rows = factors
+      .map((axes) => axes.slice(1))
+      .filter((axes) => axes.length > 0);
+    const types = listProductTypes(rows, cell);
+    if (types.length > 0)
+      results.push({ kind: 'list', elements: joinedRowType(types) });
+  }
+  return results;
 }
 
 /** Twin of `isTensorValue`: a literal `List` whose type carries dimensions.
@@ -4441,6 +4715,34 @@ function scalarFactorCellTypes(
 }
 
 /**
+ * Whether an operand of arithmetic is a symbol of type `unknown`, one that
+ * no inference reached: `ce.symbol('x').add(1)`, a `subs()` result, or a
+ * Document row `b = a`, whose type is fixed. Such a symbol can hold any
+ * number, and arithmetic reads it as `number`: a join of types drops
+ * `unknown`, which typed `x + 1` as an `integer` and the cells of
+ * `b·[1, 2, 3]` as `integer`. Any other operand of type `unknown` keeps it:
+ * an element of a `list<unknown>` on the derivation route may be a list
+ * (with `d(a) := a[1] + a[2]`, `d([[1, 2], [3, 4]])` is `[4, 6]`), and a
+ * recursive call whose result type is still being derived
+ * (`P(n - 1) + [1, 2]`) must not widen the fixed point.
+ */
+function isUnknownSymbolOperand(d: OperandDescriptor): boolean {
+  return (
+    resolveTypeAlias(d.type) === 'unknown' &&
+    d.structureOf?.()?.kind === 'symbol'
+  );
+}
+
+/**
+ * The type that a scalar operand of a sum or a product gives to the cells of
+ * the collection beside it (`absorbScalarsIntoCells`): `number` for a symbol
+ * of type `unknown` (`isUnknownSymbolOperand`), and its own type otherwise.
+ */
+function scalarOperandCellType(d: OperandDescriptor): Type {
+  return isUnknownSymbolOperand(d) ? 'number' : d.type;
+}
+
+/**
  * A type that is statically a list of points of any rank: a list of points
  * (`list<tuple<…>>`), a matrix of points (`matrix<tuple<…>^(2x2)>`), or a list
  * of such lists (`list<list<tuple<…>>>`). A cell can also be a union of
@@ -4497,6 +4799,22 @@ function pointNestOf(t0: Type, seen?: AliasDescent): PointNest | undefined {
     rank: inner.rank + 1,
     withCell: (c) => ({ ...t, elements: inner.withCell(c) }),
   };
+}
+
+/** The type of a sum of lists of points of different ranks: the shape of the
+ * deepest list, as for lists of numbers (`pairedListsType()`), with the join of
+ * the point types as its cell. `undefined` when an operand is not a list of
+ * points, or when the ranks are equal. */
+function pairedPointListsType(types: ReadonlyArray<Type>): Type | undefined {
+  const nests: PointNest[] = [];
+  for (const t of types) {
+    const nest = pointNestOf(t);
+    if (nest === undefined) return undefined;
+    nests.push(nest);
+  }
+  const deepest = nests.reduce((a, b) => (b.rank > a.rank ? b : a));
+  if (nests.every((x) => x.rank === deepest.rank)) return undefined;
+  return deepest.withCell(widenAll(nests.map((x) => x.cell)) as Type);
 }
 
 /**
@@ -5120,7 +5438,7 @@ function addTypeOnTypes(
         args,
         absorbScalarsIntoCells(
           tensors[0].type,
-          others.map((x) => x.type)
+          others.map(scalarOperandCellType)
         )
       );
   }
@@ -5130,16 +5448,32 @@ function addTypeOnTypes(
     const isBroadcastShaped = (x: OperandDescriptor) =>
       isFixedShapeCollectionType(x.type) || isBroadcastCollectionTypeOf(x.type);
     const shaped = args.filter(isBroadcastShaped);
+    // A symbol of type `unknown` is a scalar term too
+    // (`isUnknownSymbolOperand`): `b - [1, 2, 3]` is `b + (-[1, 2, 3])`.
     if (
       shaped.length > 0 &&
-      args.every((x) => isBroadcastShaped(x) || factsOf(x.type).belowNumber)
+      args.every(
+        (x) =>
+          isBroadcastShaped(x) ||
+          factsOf(x.type).belowNumber ||
+          isUnknownSymbolOperand(x)
+      )
     ) {
       const siblings = shaped.map((x) =>
         stripNumericRanges(broadcastSiblingType(x.type))
       );
+      const join = widenAll(siblings) as Type;
       let collected =
-        nestedTensorSumType(siblings) ?? (widenAll(siblings) as Type);
-      // Lists of points of one rank are added point by point, and two points
+        nestedTensorSumType(siblings) ??
+        pairedListsType(siblings) ??
+        pairedPointListsType(siblings) ??
+        sameRankListsType(
+          siblings,
+          join,
+          shaped.map((x) => unionHasGenuineScalarBranch(x.type))
+        ) ??
+        join;
+      // Lists of points are added point by point, and two points
       // are added component by component (`tupleComponentwiseAddType`). The
       // join of the lists joins their point types, and when neither point
       // type holds the other the cell is their union, which no sum has: with
@@ -5171,7 +5505,7 @@ function addTypeOnTypes(
       if (
         shaped.length > 1 &&
         joined !== undefined &&
-        nests.every((p) => p !== undefined && p.rank === joined.rank)
+        nests.every((p) => p !== undefined && p.rank <= joined.rank)
       ) {
         const cell = tupleComponentwiseAddType(
           nests.map((p) => describeType(p!.cell))
@@ -5199,11 +5533,9 @@ function addTypeOnTypes(
       // `[0]`), so their joined cells are closed like a cell and a scalar.
       return withFloatRationalCellsAsReal(
         args,
-        absorbScalarsIntoCells(
-          collected,
-          scalars.map((x) => x.type),
-          { combinesCells: shaped.length > 1 }
-        )
+        absorbScalarsIntoCells(collected, scalars.map(scalarOperandCellType), {
+          combinesCells: shaped.length > 1,
+        })
       );
     }
     return widenAll(args.map((x) => stripNumericRanges(x.type)));
@@ -5254,8 +5586,28 @@ function addTypeOnTypes(
   // root then typed `complex | nan`, and the compiled program carried the
   // distance `√(p² + q²)` as a complex object (Tycho item 332). `Multiply`,
   // `Power` and `Divide` already keep the range of such operands.
-  const present = args.map((x) => withoutNaN(x.type));
-  const hasNaN = present.some((p, i) => p !== args[i].type);
+  //
+  // A symbol typed `unknown` is read as `number`, and any other operand
+  // typed `unknown` keeps it (`isUnknownSymbolOperand`). The join is neutral
+  // in `unknown`, so such an operand leaves the whole sum `unknown`: with
+  // `d(a) := a[1] + 1`, `d([x, x])` is not an `integer` (`d([0.5, 0.5])` is
+  // 1.5).
+  const unknownSymbol = isUnknownSymbolOperand;
+  if (
+    args.some(
+      (x) =>
+        !unknownSymbol(x) &&
+        (resolveTypeAlias(x.type) === 'unknown' ||
+          topTypeBesideAbsence(x.type) === 'unknown')
+    )
+  )
+    return 'unknown';
+  const present = args.map((x) =>
+    unknownSymbol(x) ? 'number' : withoutNaN(x.type)
+  );
+  const hasNaN = present.some(
+    (p, i) => !unknownSymbol(args[i]) && p !== args[i].type
+  );
   // A sum of rationals is a float when one term is a float literal, and a
   // float that is not an integer is `real` (`−4.0 + 1/3`).
   const widened = widenAll(present.map((p) => stripNumericRanges(p)));
@@ -6073,7 +6425,8 @@ function incompleteGammaClosedForm(
 ): Expression | undefined {
   if (!isNumber(s) || !s.isExact || s.isComplex) return undefined;
   if (s.isSame(engine.number([1, 2]))) {
-    if (shadowsLibraryName(engine, 'Pi')) return undefined;
+    if (['Pi', 'Sqrt', 'Erfc'].some((name) => shadowsLibraryName(engine, name)))
+      return undefined;
     return engine
       .function('Multiply', [
         engine.function('Sqrt', [engine.Pi]),
@@ -9543,7 +9896,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // quotient has a value at every pair of admitted operands, or the
       // pair is an indeterminate FORM whose value is `NaN` (`0/0`, `∞/∞`,
       // `~oo/~oo`, `~oo/∞`, `∞/~oo`) — the same arrangement `Power` makes
-      // for `0^0`. There is therefore NO off-carrier point and no error
+      // for `∞^0`. There is therefore NO off-carrier point and no error
       // this declaration adds. `NaN` propagates, declared explicitly
       // because the extended carrier is not a subtype of `complex`, so the
       // policy derived from the signature would be `reject` (see
@@ -13149,6 +13502,35 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           ops.some((x) => scalesPoint(x) && !couldBeTuple(x)) &&
           ops.some(couldBeTuple)
         ) {
+          // Two or more shaped factors beside the point: the value path
+          // multiplies them as if the point were a scalar (the matrix
+          // product of `mulTensors`, or the broadcast that keeps the point
+          // whole), and then scales the point by each cell of that product.
+          // So the product is typed as the product of the other factors
+          // times the point. `L · v · (1, 2)` with `L: list<list<number>>`
+          // and `v: list<number>` is `(L · v) · (1, 2)`, a list of points
+          // with `number` coordinates; the code below read the cells of `L`
+          // as rows, not as numbers, and kept the integer coordinates of the
+          // point.
+          const pointFactors = ops.filter(couldBeTuple);
+          const otherFactors = ops.filter((x) => !couldBeTuple(x));
+          if (
+            otherFactors.filter((x) => !isSubtype(x.type, 'number')).length > 1
+          ) {
+            const others = derive('Multiply', otherFactors);
+            const product =
+              others === undefined
+                ? undefined
+                : derive('Multiply', [describeType(others), ...pointFactors]);
+            // `describeType` keeps no literal, so a float literal with an
+            // integer value (`1.0`) is widened here, on the operands as
+            // written.
+            if (product !== undefined)
+              return BoxedType.forResult(
+                withFloatRationalCellsAsReal(ops, product),
+                engine._typeResolver
+              );
+          }
           // Only the TUPLE arms of a point operand reach the cell: a
           // point-or-point-list operand (`tuple<…> | list<tuple<…>>`) beside
           // a list factor gives a list of scaled points whichever arm it
@@ -13382,7 +13764,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 ops,
                 absorbScalarsIntoCells(
                   tensorOps[0].type,
-                  others.map((x) => x.type)
+                  others.map(scalarOperandCellType)
                 )
               ),
               engine._typeResolver
@@ -13525,6 +13907,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               ? (pointRank(tupleCollections[0].type) ?? 1)
               : 1;
           const scalarSiblings: Type[] = [];
+          // A sibling of numbers with more levels than the point collection
+          // has above its points (`A: list<matrix<number>>` beside
+          // `Q: list<list<tuple<…>>>`): see the `deeperSibling` branch below.
+          let deeperSibling = false;
           const siblingsAreRank1Scalars =
             tupleCollections.length === 1 &&
             collectionOps.every((x) => {
@@ -13545,10 +13931,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 const next = collectionElementTypeOf(resolveTypeAlias(el));
                 if (next === undefined) break;
                 depth += 1;
-                if (depth > pointsRank) return false;
+                // A list type that names itself through an alias has no
+                // leaves.
+                if (depth > 8) return false;
                 el = next;
               }
               if (depth === 0 || !factsOf(el).belowNumber) return false;
+              if (depth > pointsRank) {
+                deeperSibling = true;
+                return false;
+              }
               scalarSiblings.push(el);
               return true;
             });
@@ -13571,42 +13963,96 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               ),
               engine._typeResolver
             );
+          // A sibling of numbers with more levels than the point collection
+          // has above its points: the broadcast pairs the elements of the
+          // collections, so each element of the product is the product of
+          // the paired elements, typed by this handler. `A · Q` with
+          // `A: list<matrix<number>>` and `Q: list<list<tuple<…>>>` pairs a
+          // matrix with a row of points, a matrix of points, so the product
+          // is a list of matrices of points. The elements of a list with
+          // dimensions are its rows; a tensor of unknown rank has no element
+          // type of its own, so it is not read here.
+          //
+          // This is read only for ONE collection of numbers beside the
+          // points. With two or more, the value path multiplies them first
+          // (a matrix product when their shapes say so), so their elements
+          // are not paired (`P · B · w` is `(B · w) · P`): such a product
+          // keeps the join below (CE-3613).
+          //
+          // `describeType` keeps no literal, so a float literal with an
+          // integer value (`1.0`) is widened on the operands as written.
+          if (deeperSibling && collectionOps.length === 2) {
+            const elements = collectionOps.map((x) => {
+              const t = resolveTypeAlias(x.type);
+              return typeof t === 'object' &&
+                t.kind === 'list' &&
+                t.dimensions !== null
+                ? collectionElementTypeOf(t)
+                : undefined;
+            });
+            if (elements.every((t) => t !== undefined)) {
+              const element = derive(
+                'Multiply',
+                ops.map((x) => {
+                  const i = collectionOps.indexOf(x);
+                  return i < 0 ? x : describeType(elements[i]!);
+                })
+              );
+              if (element !== undefined)
+                return BoxedType.forResult(
+                  withFloatRationalCellsAsReal(ops, {
+                    kind: 'list',
+                    elements: element,
+                  }),
+                  engine._typeResolver
+                );
+            }
+          }
           // A product of vectors and matrices with a matrix factor is the
           // matrix product, and its dimensions are those of the matrix
           // product (`matrixProductType()`): `matrix<2x3> · matrix<3x2>` is
           // `matrix<2x2>`, not the join `matrix<2x3> | matrix<3x2>`.
           const collectionTypes = collectionOps.map((x) => x.type);
           const matrixProduct = matrixProductTypes(collectionTypes);
-          // A factor typed `indexed_collection<E>` of numbers can hold a
-          // point, which the other collections scale cell by cell: with
-          // `u := (1, 2)`, `u · [1, 2]` is `[(1, 2), (2, 4)]`, a list of
-          // points that neither the matrix product nor the join below holds.
-          // The types of such lists are joined to the result.
-          const pointLists = pointScaledByCollectionsTypes(
-            collectionTypes,
-            () => true
-          );
-          const withPointLists = (t: Type): Type =>
-            pointLists.length === 0
-              ? t
-              : reduceType({ kind: 'union', types: [t, ...pointLists] });
           // Two known dimensions that do not agree: the value is the
           // `incompatible-dimensions` error of the matrix product.
           if (matrixProduct !== undefined)
             return BoxedType.forResult(
-              withPointLists(
-                widen(
-                  ...matrixProduct.products.map((product) =>
-                    withFloatRationalCellsAsReal(
-                      ops,
-                      absorbScalarsIntoCells(product, scalarTypes, {
-                        combinesCells: true,
-                      })
-                    )
-                  ),
-                  ...(matrixProduct.mismatch ? (['error'] as Type[]) : [])
-                )
+              widen(
+                ...matrixProduct.products.map((product) =>
+                  withFloatRationalCellsAsReal(
+                    ops,
+                    absorbScalarsIntoCells(product, scalarTypes, {
+                      combinesCells: true,
+                    })
+                  )
+                ),
+                ...(matrixProduct.mismatch ? (['error'] as Type[]) : [])
               ),
+              engine._typeResolver
+            );
+          // Lists of numbers of different ranks, one of them a plain list: the
+          // matrix product, the element-wise product, or both
+          // (`mixedRankProductTypes()`). The union is built with
+          // `reduceType`, because `widen` joins two lists of different ranks
+          // into one list of `number | list<number>`.
+          const mixedRank = mixedRankProductTypes(
+            collectionTypes.map((t) => broadcastSiblingType(t)),
+            collectionTypes.map((t) => unionHasGenuineScalarBranch(t))
+          );
+          if (mixedRank !== undefined)
+            return BoxedType.forResult(
+              reduceType({
+                kind: 'union',
+                types: mixedRank.map((product) =>
+                  withFloatRationalCellsAsReal(
+                    ops,
+                    absorbScalarsIntoCells(product, scalarTypes, {
+                      combinesCells: true,
+                    })
+                  )
+                ),
+              }),
               engine._typeResolver
             );
           // Strip range decorations before the join: a product of two
@@ -13615,20 +14061,88 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // by cell, which is not closed over `imaginary` (`[i] · [i]` is
           // `[-1]`), so the joined cells are walked even with no scalar
           // factor.
-          return BoxedType.forResult(
-            withPointLists(
-              withFloatRationalCellsAsReal(
-                ops,
-                absorbScalarsIntoCells(
-                  widen(
-                    ...collectionOps.map((x) =>
-                      stripNumericRanges(broadcastSiblingType(x.type))
+          let joined: Type = widen(
+            ...collectionOps.map((x) =>
+              stripNumericRanges(broadcastSiblingType(x.type))
+            )
+          );
+          // Lists of numbers of one rank whose join is a union of list types
+          // (`list<real>` and `list<infinity | integer | nan>`): the join says
+          // that all the elements of the product have the element type of one
+          // factor, and `[0.5, 0.5] · [1, ∞]` is `[0.5, ∞]`, in neither. Lists
+          // of rank 1 are multiplied element by element, and two lengths
+          // that do not agree make the product an error; lists of a higher
+          // rank are typed as `listProductTypes()` says. A factor with a
+          // scalar arm (`integer | vector<real^2>`) can scale the others.
+          const sameRank =
+            typeof joined === 'object' &&
+            joined.kind === 'union' &&
+            tupleCollections.length === 0
+              ? sameRankAxes(
+                  collectionTypes.map((t) => broadcastSiblingType(t))
+                )
+              : undefined;
+          if (sameRank !== undefined) {
+            const scalarArms = collectionTypes.map((t) =>
+              unionHasGenuineScalarBranch(t)
+            );
+            let products: Type[] = [];
+            if (sameRank[0].axes.length === 1) {
+              const product = combinedListType(sameRank, scalarArms);
+              if (product !== undefined) products = [product];
+              else if (!scalarArms.every((x) => x))
+                return BoxedType.forResult('error', engine._typeResolver);
+            } else products = productTypesOfAxes(sameRank, scalarArms) ?? [];
+            if (products.length > 0)
+              return BoxedType.forResult(
+                reduceType({
+                  kind: 'union',
+                  types: products.map((product) =>
+                    withFloatRationalCellsAsReal(
+                      ops,
+                      absorbScalarsIntoCells(product, scalarTypes, {
+                        combinesCells: true,
+                      })
                     )
                   ),
-                  scalarTypes,
-                  { combinesCells: true }
-                )
-              )
+                }),
+                engine._typeResolver
+              );
+          }
+          // A join that is a union of lists says that every element of the
+          // product has the type of the elements of one factor. When a factor
+          // has elements of different ranks (`[1, [2, 3]]`), each element of
+          // the product is a product of its own, so the arms are joined in
+          // the elements: that factor times a list of two matrices is a list
+          // of a matrix and a vector. A product of tensors only is not read
+          // this way: it stays unevaluated when the ranks do not fit, and the
+          // union of the types of the factors is its type. A product with a
+          // list of points keeps the join: the admission of a value at a
+          // list of points refuses a join of points and numbers in the
+          // elements of a row (`list<list<number | tuple<…>> | number>`).
+          if (
+            typeof joined === 'object' &&
+            joined.kind === 'union' &&
+            tupleCollections.length === 0 &&
+            collectionTypes.some(
+              (t) => numberListAxes(broadcastSiblingType(t)) === undefined
+            )
+          ) {
+            const elements = joined.types.map((arm) => {
+              const r = resolveTypeAlias(arm);
+              return typeof r === 'object' && r.kind === 'list'
+                ? collectionElementTypeOf(r)
+                : undefined;
+            });
+            if (elements.every((t) => t !== undefined))
+              joined = { kind: 'list', elements: joinedRowType(elements) };
+          }
+          return BoxedType.forResult(
+            withFloatRationalCellsAsReal(
+              ops,
+              absorbScalarsIntoCells(joined, scalarTypes, {
+                combinesCells: true,
+              })
             ),
             engine._typeResolver
           );
@@ -14234,7 +14748,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
     Power: {
       evaluateMod: powerModHook,
-      description: 'Exponentiation: raise a base to a power.',
+      description: [
+        'Exponentiation: raise a base to a power.',
+        'A finite base to the power 0 is 1, the base 0 included: 0^0 is 1, as',
+        'in a power series or a polynomial written from the term of degree 0.',
+        'An infinite base to the power 0, 1 to an infinite power and 0 to a',
+        'negative power are not numbers: NaN, NaN and ComplexInfinity.',
+      ],
       keywords: ['exponent', 'exponentiation'],
       wikidata: 'Q33456',
       complexity: 3500,
@@ -14250,7 +14770,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       //   in every case — so `2^~oo`, `0^~oo`, `(~oo)^~oo`, and
       //   `Exp(~oo)`/`Exp2(~oo)` (which canonicalize to `Power`) are
       //   incompatible-type errors. Indeterminate FORMS between admitted
-      //   operands keep their NaN value (`0^0`, `1^∞`, `(±∞)^0`).
+      //   operands keep their NaN value (`1^∞`, `(±∞)^0`); `0^0` is `1`.
       // A PROVABLE violation errors at boxing, through the validation
       // seam that checks a `canonical`-handler head against its
       // declaration; a violation only a VALUE reveals surfaces at
@@ -14269,203 +14789,179 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       examples: ['[2^10, 2^(1/2), x^2 * x^3]'],
       nanBehavior: 'propagate',
       type: (ops, context) =>
-        withZeroToZeroNaN(
-          ops,
-          context,
-          ((): BoxedType | undefined => {
-            const [base, exp] = ops;
-            // A power that holds a residue class, in its base or in its
-            // exponent, is not a number.
-            if (ops.some((x) => isKindOperand(x, context.engine)))
-              return BoxedType.forResult(
-                residueShapedResultType(
-                  ops,
-                  context.engine,
-                  (o) => context.derive('Power', o),
-                  'Power'
-                ),
-                context.engine._typeResolver
-              );
-            // A proven-NaN operand: decline, so the framework's proven-NaN arm
-            // answers the sharp `nan` from the propagate policy (the
-            // `Sqrt`/`Erf` precedent).
-            if (provablyNaNOperand(base) || provablyNaNOperand(exp))
-              return undefined;
-            // A base or an exponent typed `any` or `value` (a declared
-            // symbol, a call typed so) may be a tuple or a list, and so may
-            // the power (`(1, 2)^2` is `(1, 4)`, `2^{(1, 2)}` is `(2, 4)`):
-            // it takes that type (see `unrefinedTopTypeOfOperand`).
-            const topOperand = unrefinedTopTypeOfOperands(ops);
-            if (topOperand !== undefined)
-              return BoxedType.forResult(
-                topOperand,
-                context.engine._typeResolver
-              );
-            // A non-finite base or exponent can produce ±∞ *or* NaN — `0^∞`,
-            // `∞^0`, `1^∞`, `i^∞`, `∞^i` are all indeterminate. Only a
-            // *non-negative real* base raised to a *positive finite real* exponent
-            // is guaranteed non-finite (`(+∞)^2 = +∞`); everything else widens to
-            // the top type (the old `+oo | -oo` ignored the NaN forms).
-            // `=== true` (not truthiness): an operand whose finiteness the
-            // descriptor cannot decide must not be treated as non-finite.
-            // Sign reads combine the value channel with the TYPE channel
-            // (`operandSgn`): a literal's sign travels in its handler-visible
-            // type, and `assume(x > 0)` travels in the symbol's refined type.
-            const baseSgn = operandSgnOnTypes(base);
-            const expSgn = operandSgnOnTypes(exp);
-            const extended = extendedPowerType(
-              base,
-              exp,
-              baseSgn,
-              expSgn,
-              context
+        ((): BoxedType | undefined => {
+          const [base, exp] = ops;
+          // A power that holds a residue class, in its base or in its
+          // exponent, is not a number.
+          if (ops.some((x) => isKindOperand(x, context.engine)))
+            return BoxedType.forResult(
+              residueShapedResultType(
+                ops,
+                context.engine,
+                (o) => context.derive('Power', o),
+                'Power'
+              ),
+              context.engine._typeResolver
             );
-            if (extended !== undefined)
+          // A proven-NaN operand: decline, so the framework's proven-NaN arm
+          // answers the sharp `nan` from the propagate policy (the
+          // `Sqrt`/`Erf` precedent).
+          if (provablyNaNOperand(base) || provablyNaNOperand(exp))
+            return undefined;
+          // A base or an exponent typed `any` or `value` (a declared
+          // symbol, a call typed so) may be a tuple or a list, and so may
+          // the power (`(1, 2)^2` is `(1, 4)`, `2^{(1, 2)}` is `(2, 4)`):
+          // it takes that type (see `unrefinedTopTypeOfOperand`).
+          const topOperand = unrefinedTopTypeOfOperands(ops);
+          if (topOperand !== undefined)
+            return BoxedType.forResult(
+              topOperand,
+              context.engine._typeResolver
+            );
+          // A non-finite base or exponent can produce ±∞ *or* NaN — `0^∞`,
+          // `∞^0`, `1^∞`, `i^∞`, `∞^i` are all indeterminate. Only a
+          // *non-negative real* base raised to a *positive finite real* exponent
+          // is guaranteed non-finite (`(+∞)^2 = +∞`); everything else widens to
+          // the top type (the old `+oo | -oo` ignored the NaN forms).
+          // `=== true` (not truthiness): an operand whose finiteness the
+          // descriptor cannot decide must not be treated as non-finite.
+          // Sign reads combine the value channel with the TYPE channel
+          // (`operandSgn`): a literal's sign travels in its handler-visible
+          // type, and `assume(x > 0)` travels in the symbol's refined type.
+          const baseSgn = operandSgnOnTypes(base);
+          const expSgn = operandSgnOnTypes(exp);
+          const extended = extendedPowerType(
+            base,
+            exp,
+            baseSgn,
+            expSgn,
+            context
+          );
+          if (extended !== undefined)
+            return BoxedType.forResult(extended, context.engine._typeResolver);
+          if (
+            operandNonFiniteNumberOnTypes(base) ||
+            operandNonFiniteNumberOnTypes(exp)
+          ) {
+            if (
+              nonNegativeSign(baseSgn) === true &&
+              exp.facts.finite === true &&
+              positiveSign(expSgn) === true &&
+              operandNonFiniteNumberOnTypes(base)
+            )
               return BoxedType.forResult(
-                extended,
+                '+oo | -oo',
                 context.engine._typeResolver
               );
-            if (
-              operandNonFiniteNumberOnTypes(base) ||
-              operandNonFiniteNumberOnTypes(exp)
-            ) {
-              if (
-                nonNegativeSign(baseSgn) === true &&
-                exp.facts.finite === true &&
-                positiveSign(expSgn) === true &&
-                operandNonFiniteNumberOnTypes(base)
-              )
-                return BoxedType.forResult(
-                  '+oo | -oo',
-                  context.engine._typeResolver
-                );
+            return BoxedType.forResult('number', context.engine._typeResolver);
+          }
+          // `0` raised to a power that is not positive is `1` (`0^0`) or a
+          // pole (`0^-k = ±∞`, P0-11: `0^(−0.5) = +∞`).
+          if (
+            operandLiteralValueOnTypes(base) === 0 &&
+            positiveSign(expSgn) !== true
+          )
+            return BoxedType.forResult('number', context.engine._typeResolver);
+          // Interval refinement for a LITERAL positive integer exponent (the
+          // ruled first-round scope of the interval-arithmetic plan,
+          // `docs/plans/2026-08-27-interval-arithmetic-result-types.md`;
+          // exponent ≤ 0 is deferred with `Divide` — the pole story): the
+          // base's interval raised per the `powInterval` case table. `even`
+          // clamps the lower bound at 0 — sound independently of the
+          // interval (an even power is never negative), so a dropped lower
+          // bound cannot lose the sign fact the arms below claim.
+          const powN = (() => {
+            const nv = operandLiteralValueOnTypes(exp);
+            // SAFE integers only: every double at or beyond 2⁵³ is even, so
+            // the parity-based sign logic in `powInterval` would lie about
+            // an exact odd exponent that large. (The literal channel never
+            // carries such values today — the exactness gate in
+            // `boxed-number.ts` refuses the whole span — but the guard
+            // keeps the invariant local.)
+            // Any NONZERO safe integer: a negative exponent is the reciprocal
+            // of the positive power (`powIntervalSigned`); `n = 0` stays out
+            // — the base `0` is the pole guard's business above.
+            return nv !== undefined && Number.isSafeInteger(nv) && nv !== 0
+              ? nv
+              : undefined;
+          })();
+          // A NEGATIVE literal exponent over a base that may be ZERO is a
+          // pole: `0^-2 = ~oo` (the projective infinity, type `infinity`), so
+          // the finite `rational`/`real` fallbacks the arms below reach for
+          // are unsound there — the same obligation the `Divide` handler
+          // meets with `POSSIBLY_ZERO_QUOTIENT_TYPE` (dual-review catch). The
+          // base admits zero when its interval does not exclude it AND its
+          // sign does not prove it non-zero.
+          const negativePoleTier = (): Type | undefined => {
+            if (powN === undefined || powN > 0) return undefined;
+            const bIv = intervalOfType(base.type);
+            if (bIv !== undefined && intervalExcludesZero(bIv))
+              return undefined;
+            if (provablyNonZeroSign(base)) return undefined;
+            return POSSIBLY_ZERO_QUOTIENT_TYPE;
+          };
+          const refinePow = (
+            tier: Type,
+            opts?: { clampNonNegative?: boolean; requirePositive?: boolean }
+          ): Type | undefined => {
+            if (powN === undefined) return undefined;
+            const bIv = intervalOfType(base.type);
+            if (bIv === undefined) return undefined;
+            const p = powIntervalSigned(bIv, powN);
+            if (p === undefined) return undefined;
+            const iv = finalizeInterval(p);
+            if (opts?.clampNonNegative) iv.lo = Math.max(iv.lo, 0);
+            if (opts?.requirePositive && !(iv.lo > 0)) return undefined;
+            const r = attachInterval(tier, iv);
+            return typeof r === 'string' ? undefined : r;
+          };
+          // `integer ^ (non-negative integer)` stays an integer; a possibly
+          // *negative* integer exponent yields a (non-integer) rational
+          // (P0-11: `2^-2 = 1/4`). An EVEN exponent adds the sign: x² ≥ 0
+          // (and x⁻² ≥ 0) for any real x (ROADMAP "Ranged types should carry
+          // sign…", work item 4 — the even-power head).
+          // A base that may be 0 with an exponent that may be negative: `0^−k`
+          // is the complex infinity `~oo` (`0^−1`, `k^j` at `k = 0, j = −1`),
+          // so the finite tiers below are unsound there. The claim is the one
+          // `Divide` makes for a divisor that may be zero. A literal exponent
+          // is read by `negativePoleTier` in the same way. Only a power that
+          // is real otherwise (a non-negative base, or an integer exponent):
+          // `x^r` with a possibly negative base may be complex, and the
+          // branches below keep the wider claim for it.
+          if (
+            isExtendedRealOperand(base) &&
+            isExtendedRealOperand(exp) &&
+            (nonNegativeSign(baseSgn) === true || factsOf(exp.type).integer) &&
+            powerMayBePole(base, expSgn)
+          )
+            return BoxedType.forResult(
+              negativePoleTier() ?? POSSIBLY_ZERO_QUOTIENT_TYPE,
+              context.engine._typeResolver
+            );
+          const baseIsInteger = factsOf(base.type).integer;
+          const expIsInteger = factsOf(exp.type).integer;
+          // The tier of a power that may not be an integer. A float operand
+          // makes a float result, and a float that is not an integer is
+          // `real`, not `rational`: `2^(−2.0)` and `(1/2)^(3.0)` evaluate
+          // to the floats `0.25` and `0.125`. A float result that is an
+          // integer (`2^(3.0)` is `8.0`) is an `integer`, as the literal
+          // `8.0` is, so the `integer` claims below need no change.
+          const quotientTier = (): 'real' | 'rational' =>
+            rationalTierOf([base, exp]);
+          if (baseIsInteger && expIsInteger) {
+            if (nonNegativeSign(expSgn) === true) {
+              const even = operandParityIsEven(exp) === true;
               return BoxedType.forResult(
-                'number',
+                refinePow('integer', { clampNonNegative: even }) ??
+                  (even ? nonNegativeRangeType('integer') : 'integer'),
                 context.engine._typeResolver
               );
             }
-            // `0` raised to a non-positive power is a pole: `0^0` is indeterminate
-            // and `0^-k = ±∞` (P0-11: `0^(−0.5) = +∞`).
-            if (
-              operandLiteralValueOnTypes(base) === 0 &&
-              positiveSign(expSgn) !== true
-            )
-              return BoxedType.forResult(
-                'number',
-                context.engine._typeResolver
-              );
-            // Interval refinement for a LITERAL positive integer exponent (the
-            // ruled first-round scope of the interval-arithmetic plan,
-            // `docs/plans/2026-08-27-interval-arithmetic-result-types.md`;
-            // exponent ≤ 0 is deferred with `Divide` — the pole story): the
-            // base's interval raised per the `powInterval` case table. `even`
-            // clamps the lower bound at 0 — sound independently of the
-            // interval (an even power is never negative), so a dropped lower
-            // bound cannot lose the sign fact the arms below claim.
-            const powN = (() => {
-              const nv = operandLiteralValueOnTypes(exp);
-              // SAFE integers only: every double at or beyond 2⁵³ is even, so
-              // the parity-based sign logic in `powInterval` would lie about
-              // an exact odd exponent that large. (The literal channel never
-              // carries such values today — the exactness gate in
-              // `boxed-number.ts` refuses the whole span — but the guard
-              // keeps the invariant local.)
-              // Any NONZERO safe integer: a negative exponent is the reciprocal
-              // of the positive power (`powIntervalSigned`); `n = 0` stays out
-              // — `0^0` is the pole guard's business above.
-              return nv !== undefined && Number.isSafeInteger(nv) && nv !== 0
-                ? nv
-                : undefined;
-            })();
-            // A NEGATIVE literal exponent over a base that may be ZERO is a
-            // pole: `0^-2 = ~oo` (the projective infinity, type `infinity`), so
-            // the finite `rational`/`real` fallbacks the arms below reach for
-            // are unsound there — the same obligation the `Divide` handler
-            // meets with `POSSIBLY_ZERO_QUOTIENT_TYPE` (dual-review catch). The
-            // base admits zero when its interval does not exclude it AND its
-            // sign does not prove it non-zero.
-            const negativePoleTier = (): Type | undefined => {
-              if (powN === undefined || powN > 0) return undefined;
-              const bIv = intervalOfType(base.type);
-              if (bIv !== undefined && intervalExcludesZero(bIv))
-                return undefined;
-              if (provablyNonZeroSign(base)) return undefined;
-              return POSSIBLY_ZERO_QUOTIENT_TYPE;
-            };
-            const refinePow = (
-              tier: Type,
-              opts?: { clampNonNegative?: boolean; requirePositive?: boolean }
-            ): Type | undefined => {
-              if (powN === undefined) return undefined;
-              const bIv = intervalOfType(base.type);
-              if (bIv === undefined) return undefined;
-              const p = powIntervalSigned(bIv, powN);
-              if (p === undefined) return undefined;
-              const iv = finalizeInterval(p);
-              if (opts?.clampNonNegative) iv.lo = Math.max(iv.lo, 0);
-              if (opts?.requirePositive && !(iv.lo > 0)) return undefined;
-              const r = attachInterval(tier, iv);
-              return typeof r === 'string' ? undefined : r;
-            };
-            // `integer ^ (non-negative integer)` stays an integer; a possibly
-            // *negative* integer exponent yields a (non-integer) rational
-            // (P0-11: `2^-2 = 1/4`). An EVEN exponent adds the sign: x² ≥ 0
-            // (and x⁻² ≥ 0) for any real x (ROADMAP "Ranged types should carry
-            // sign…", work item 4 — the even-power head).
-            // A base that may be 0 with an exponent that may be negative: `0^−k`
-            // is the complex infinity `~oo` (`0^−1`, `k^j` at `k = 0, j = −1`),
-            // so the finite tiers below are unsound there. The claim is the one
-            // `Divide` makes for a divisor that may be zero. A literal exponent
-            // is read by `negativePoleTier` in the same way. Only a power that
-            // is real otherwise (a non-negative base, or an integer exponent):
-            // `x^r` with a possibly negative base may be complex, and the
-            // branches below keep the wider claim for it.
-            if (
-              isExtendedRealOperand(base) &&
-              isExtendedRealOperand(exp) &&
-              (nonNegativeSign(baseSgn) === true ||
-                factsOf(exp.type).integer) &&
-              powerMayBePole(base, expSgn)
-            )
-              return BoxedType.forResult(
-                negativePoleTier() ?? POSSIBLY_ZERO_QUOTIENT_TYPE,
-                context.engine._typeResolver
-              );
-            const baseIsInteger = factsOf(base.type).integer;
-            const expIsInteger = factsOf(exp.type).integer;
-            // The tier of a power that may not be an integer. A float operand
-            // makes a float result, and a float that is not an integer is
-            // `real`, not `rational`: `2^(−2.0)` and `(1/2)^(3.0)` evaluate
-            // to the floats `0.25` and `0.125`. A float result that is an
-            // integer (`2^(3.0)` is `8.0`) is an `integer`, as the literal
-            // `8.0` is, so the `integer` claims below need no change.
-            const quotientTier = (): 'real' | 'rational' =>
-              rationalTierOf([base, exp]);
-            if (baseIsInteger && expIsInteger) {
-              if (nonNegativeSign(expSgn) === true) {
-                const even = operandParityIsEven(exp) === true;
-                return BoxedType.forResult(
-                  refinePow('integer', { clampNonNegative: even }) ??
-                    (even ? nonNegativeRangeType('integer') : 'integer'),
-                  context.engine._typeResolver
-                );
-              }
-              {
-                // A possibly-negative integer exponent: the quotient tier is
-                // `rational`, refined by the reciprocal interval when the
-                // literal exponent is known (`x: integer<2<..<3>`, `x^-2`) —
-                // unless the base may be zero, a pole.
-                const even = operandParityIsEven(exp) === true;
-                const tier = quotientTier();
-                return BoxedType.forResult(
-                  negativePoleTier() ??
-                    refinePow(tier, { clampNonNegative: even }) ??
-                    (even ? nonNegativeRangeType(tier) : tier),
-                  context.engine._typeResolver
-                );
-              }
-            }
-            if (factsOf(base.type).rational && expIsInteger) {
+            {
+              // A possibly-negative integer exponent: the quotient tier is
+              // `rational`, refined by the reciprocal interval when the
+              // literal exponent is known (`x: integer<2<..<3>`, `x^-2`) —
+              // unless the base may be zero, a pole.
               const even = operandParityIsEven(exp) === true;
               const tier = quotientTier();
               return BoxedType.forResult(
@@ -14475,116 +14971,117 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 context.engine._typeResolver
               );
             }
-            // A real result needs a non-negative base or an integer exponent;
-            // otherwise the result may be complex (e.g. (−2)^0.5).
-            if (isExtendedRealOperand(base) && isExtendedRealOperand(exp)) {
-              // A provably positive base keeps a positive result — `b^x =
-              // e^(x·ln b) > 0` for a real exponent (`Exp` canonicalizes to
-              // `Power(e, x)`, so this arm is item 4's `Exp` head); a
-              // non-negative base or an even exponent keeps a non-negative one.
-              // Same generic-point convention as the plain `real` claims
-              // these refine: an operand of unknown finiteness is treated as a
-              // finite point.
-              if (positiveSign(baseSgn) === true)
-                // The refinement must keep the positivity this arm proves, so
-                // it only replaces the `& !0` claim when its own lower bound
-                // is strictly positive.
-                return BoxedType.forResult(
-                  refinePow('real', { requirePositive: true }) ??
-                    positiveRangeType('real'),
-                  context.engine._typeResolver
-                );
-              if (nonNegativeSign(baseSgn) === true)
-                return BoxedType.forResult(
-                  negativePoleTier() ??
-                    refinePow('real', { clampNonNegative: true }) ??
-                    nonNegativeRangeType('real'),
-                  context.engine._typeResolver
-                );
-              if (operandParityIsEven(exp) === true)
-                return BoxedType.forResult(
-                  negativePoleTier() ??
-                    refinePow('real', { clampNonNegative: true }) ??
-                    nonNegativeRangeType('real'),
-                  context.engine._typeResolver
-                );
-              if (expIsInteger)
-                return BoxedType.forResult(
-                  negativePoleTier() ?? refinePow('real') ?? 'real',
-                  context.engine._typeResolver
-                );
-              // A literal rational exponent `p/q` with an odd denominator
-              // takes the real root for a base of either sign (the branch
-              // convention of `arithmetic-power.ts`: `(−8)^(2/3) = 4`,
-              // `(−32)^(3/5) = −8`), so the value is real; with an even
-              // numerator it is the square of a real, thus non-negative. A
-              // negative exponent over a base that can be 0 is the pole
-              // `0^(−2/3) = ~oo`: the type then admits the infinity
-              // (`POSSIBLY_ZERO_QUOTIENT_TYPE`, as for a negative integer
-              // exponent; `negativePoleTier()` reads integer exponents only,
-              // so the pole is read from the sign of the exponent here).
-              const oddDenominator = oddDenominatorExponent(exp);
-              if (oddDenominator !== undefined)
-                return BoxedType.forResult(
-                  powerMayBePole(base, expSgn)
-                    ? POSSIBLY_ZERO_QUOTIENT_TYPE
-                    : oddDenominator.numeratorEven
-                      ? nonNegativeRangeType('real')
-                      : 'real',
-                  context.engine._typeResolver
-                );
-              // A *provably negative* base with an exponent that provably lands on
-              // the complex branch (`(−2)^0.3`) is a finite complex value — the
-              // `number` default below is true but too coarse for the
-              // compiler, which then guesses real and emits NaN. `=== true`, and
-              // an exponent whose branch cannot be proven keeps the wider default.
-              // (Nested under the `isExtendedReal` guard so a complex-typed base
-              // never pays for the extra sign query.)
-              if (
-                negativeSign(baseSgn) === true &&
-                negativeBaseIsComplexBranch(exp, context.engine.precision)
-              )
-                return BoxedType.forResult(
-                  'complex',
-                  context.engine._typeResolver
-                );
-            }
-            // A pure-imaginary base (non-zero by type: `imaginary ∩ real =
-            // nothing` in the lattice, and 0 is real) raised to an integer power:
-            // (bi)^n = bⁿ·iⁿ, so an even n is real, an odd n is pure imaginary
-            // (non-zero since b ≠ 0), and an unknown-parity integer is one of the
-            // two — both ⊂ `complex`.
-            if (factsOf(base.type).imaginary && expIsInteger) {
-              if (operandParityIsEven(exp) === true)
-                return BoxedType.forResult(
-                  'real',
-                  context.engine._typeResolver
-                );
-              if (operandParityIsOdd(exp) === true)
-                return BoxedType.forResult(
-                  'imaginary',
-                  context.engine._typeResolver
-                );
+          }
+          if (factsOf(base.type).rational && expIsInteger) {
+            const even = operandParityIsEven(exp) === true;
+            const tier = quotientTier();
+            return BoxedType.forResult(
+              negativePoleTier() ??
+                refinePow(tier, { clampNonNegative: even }) ??
+                (even ? nonNegativeRangeType(tier) : tier),
+              context.engine._typeResolver
+            );
+          }
+          // A real result needs a non-negative base or an integer exponent;
+          // otherwise the result may be complex (e.g. (−2)^0.5).
+          if (isExtendedRealOperand(base) && isExtendedRealOperand(exp)) {
+            // A provably positive base keeps a positive result — `b^x =
+            // e^(x·ln b) > 0` for a real exponent (`Exp` canonicalizes to
+            // `Power(e, x)`, so this arm is item 4's `Exp` head); a
+            // non-negative base or an even exponent keeps a non-negative one.
+            // Same generic-point convention as the plain `real` claims
+            // these refine: an operand of unknown finiteness is treated as a
+            // finite point.
+            if (positiveSign(baseSgn) === true)
+              // The refinement must keep the positivity this arm proves, so
+              // it only replaces the `& !0` claim when its own lower bound
+              // is strictly positive.
               return BoxedType.forResult(
-                'complex',
+                refinePow('real', { requirePositive: true }) ??
+                  positiveRangeType('real'),
                 context.engine._typeResolver
               );
-            }
-            // A positive real base raised to a finite complex power is
-            // e^(exp·ln base): finite and non-zero, hence a finite complex
-            // number (e.g. `e^i`, on the unit circle).
+            if (nonNegativeSign(baseSgn) === true)
+              return BoxedType.forResult(
+                negativePoleTier() ??
+                  refinePow('real', { clampNonNegative: true }) ??
+                  nonNegativeRangeType('real'),
+                context.engine._typeResolver
+              );
+            if (operandParityIsEven(exp) === true)
+              return BoxedType.forResult(
+                negativePoleTier() ??
+                  refinePow('real', { clampNonNegative: true }) ??
+                  nonNegativeRangeType('real'),
+                context.engine._typeResolver
+              );
+            if (expIsInteger)
+              return BoxedType.forResult(
+                negativePoleTier() ?? refinePow('real') ?? 'real',
+                context.engine._typeResolver
+              );
+            // A literal rational exponent `p/q` with an odd denominator
+            // takes the real root for a base of either sign (the branch
+            // convention of `arithmetic-power.ts`: `(−8)^(2/3) = 4`,
+            // `(−32)^(3/5) = −8`), so the value is real; with an even
+            // numerator it is the square of a real, thus non-negative. A
+            // negative exponent over a base that can be 0 is the pole
+            // `0^(−2/3) = ~oo`: the type then admits the infinity
+            // (`POSSIBLY_ZERO_QUOTIENT_TYPE`, as for a negative integer
+            // exponent; `negativePoleTier()` reads integer exponents only,
+            // so the pole is read from the sign of the exponent here).
+            const oddDenominator = oddDenominatorExponent(exp);
+            if (oddDenominator !== undefined)
+              return BoxedType.forResult(
+                powerMayBePole(base, expSgn)
+                  ? POSSIBLY_ZERO_QUOTIENT_TYPE
+                  : oddDenominator.numeratorEven
+                    ? nonNegativeRangeType('real')
+                    : 'real',
+                context.engine._typeResolver
+              );
+            // A *provably negative* base with an exponent that provably lands on
+            // the complex branch (`(−2)^0.3`) is a finite complex value — the
+            // `number` default below is true but too coarse for the
+            // compiler, which then guesses real and emits NaN. `=== true`, and
+            // an exponent whose branch cannot be proven keeps the wider default.
+            // (Nested under the `isExtendedReal` guard so a complex-typed base
+            // never pays for the extra sign query.)
             if (
-              isExtendedRealOperand(base) &&
-              positiveSign(baseSgn) === true &&
-              factsOf(exp.type).complex
+              negativeSign(baseSgn) === true &&
+              negativeBaseIsComplexBranch(exp, context.engine.precision)
             )
               return BoxedType.forResult(
                 'complex',
                 context.engine._typeResolver
               );
-            return BoxedType.forResult('number', context.engine._typeResolver);
-          })()
-        ),
+          }
+          // A pure-imaginary base (non-zero by type: `imaginary ∩ real =
+          // nothing` in the lattice, and 0 is real) raised to an integer power:
+          // (bi)^n = bⁿ·iⁿ, so an even n is real, an odd n is pure imaginary
+          // (non-zero since b ≠ 0), and an unknown-parity integer is one of the
+          // two — both ⊂ `complex`.
+          if (factsOf(base.type).imaginary && expIsInteger) {
+            if (operandParityIsEven(exp) === true)
+              return BoxedType.forResult('real', context.engine._typeResolver);
+            if (operandParityIsOdd(exp) === true)
+              return BoxedType.forResult(
+                'imaginary',
+                context.engine._typeResolver
+              );
+            return BoxedType.forResult('complex', context.engine._typeResolver);
+          }
+          // A positive real base raised to a finite complex power is
+          // e^(exp·ln base): finite and non-zero, hence a finite complex
+          // number (e.g. `e^i`, on the unit circle).
+          if (
+            isExtendedRealOperand(base) &&
+            positiveSign(baseSgn) === true &&
+            factsOf(exp.type).complex
+          )
+            return BoxedType.forResult('complex', context.engine._typeResolver);
+          return BoxedType.forResult('number', context.engine._typeResolver);
+        })(),
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Power'),
@@ -14983,8 +15480,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // and the index admits every number except NaN too, because `1/n`
       // is then a signed infinity (`n = 0`), 0 (`n = ±∞` or `~oo`), or a
       // finite number, and `Power` decides from there: `Root(x, ±∞) =
-      // x^0 = 1` for a finite non-zero `x` and NaN for `Root(0, ±∞)` and
-      // `Root(±∞, ±∞)` (the `0^0`/`∞^0` forms), `Root(2, 1/2) = 2^2 = 4`.
+      // x^0 = 1` for a finite non-zero `x` and NaN for `Root(±∞, ±∞)` (the
+      // `∞^0` form). The one exception is `Root(0, ±∞)`, which is NaN and
+      // not `0^0 = 1`: the exponent `1/n` is the limit of `0^{1/n} = 0`
+      // there. `Root(2, 1/2) = 2^2 = 4`.
       // The one index with NO value is 0: `1/0 = ~oo`, and a `~oo`
       // exponent is outside `Power`'s domain, so `Root(x, 0)` is an
       // Error — declared as the `requires` precondition, which the
@@ -15069,7 +15568,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
         // Root(x, n) = x^(1/n). A non-finite base or index makes the result
         // indeterminate: Root(±∞, n) ∈ {0, ±∞, complex}, Root(x, ±∞) = x^0
-        // (often 1 but 0^0/∞^0 are NaN). Widen to the top type.
+        // (1 for a finite non-zero `x`, NaN for `Root(0, ±∞)` and for an
+        // infinite `x`). Widen to the top type.
         if (
           operandNonFiniteNumberOnTypes(base) ||
           operandNonFiniteNumberOnTypes(exp)
@@ -19374,7 +19874,15 @@ function evaluateAbs(
     return ce.function('Norm', [arg]).evaluate({ numericApproximation });
   // A quantity: the absolute value of its magnitude, with its unit
   // (`Abs(-2 m)` is `2 m`). A magnitude whose absolute value is not known
-  // (a symbol) leaves the call unevaluated.
+  // (a symbol) leaves the call unevaluated. The negation of a temperature
+  // reading stays `Negate(5 degC)` (the `negate` hook of `Quantity`): its
+  // absolute value is the one of the reading.
+  if (
+    isFunction(arg, 'Negate') &&
+    isLibraryOperator(arg) &&
+    isQuantity(arg.op1)
+  )
+    return ce.function('Abs', [arg.op1]).evaluate({ numericApproximation });
   if (isQuantity(arg)) {
     const magnitude = ce
       .function('Abs', [arg.op1])

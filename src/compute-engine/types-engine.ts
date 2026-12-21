@@ -831,7 +831,9 @@ export interface IComputeEngine {
    * definitions it wrote without moving every version a cache keys on), or
    * the trial of an overload arm is in progress (a read takes the entry of
    * the trial environment first, `EngineBoxingState.withTrial()`). A cache
-   * does not store a result then.
+   * does not store a result then, except a cache keyed on
+   * {@link IComputeEngine._staticCheckEpoch}, which may store one in the
+   * check (not in a trial).
    * @internal */
   _resultMayBeDiscarded(): boolean;
 
@@ -1046,7 +1048,12 @@ export interface IComputeEngine {
    * PATTERN naming the variables (`'list<T>'`) and `where` is the clause SOURCE
    * that binds them (`'where T is Comparable'`; the `where` word may be
    * omitted). A malformed clause, or a head variable the clause does not bind,
-   * throws. */
+   * throws.
+   *
+   * Without `options.where`, a declared type with type parameters, given by
+   * its name (`'Bag'`) or with the names of its declared parameters
+   * (`'Bag<T>'`), makes every application of the type conform
+   * (`Bag<integer>`, `Bag<string>`, …). */
   declareProtocolImplementation(
     type: string,
     protocol: string,
@@ -1074,6 +1081,14 @@ export interface IComputeEngine {
    * with the same name cannot forge the surrogate.
    * @internal */
   _staticTypeCheckDepth: number;
+
+  /** A counter that increases when a static type-check pass starts and
+   * after it has put back what it wrote. A memo that a pass may make
+   * stale with a write that moves no other version (the pass puts back
+   * the definitions it wrote) keys on it, so that a result computed in one
+   * pass is not served after it, nor in another pass.
+   * @internal */
+  _staticCheckEpoch: number;
 
   /** The id of the Epsil BATCH currently executing — one `executeEpsil` run,
    * spanning BOTH its static pre-pass and its evaluation loop — or
@@ -1112,6 +1127,42 @@ export interface IComputeEngine {
    * at a limit the program itself did not have.
    * @internal */
   _liftDefaultIterationLimit(): void;
+
+  /** Run `fn` with the default iteration limit as the walk limit
+   * (`_walkIterationLimit()`) when this engine has no iteration limit
+   * (`_liftDefaultIterationLimit()`). With a limit, run `fn` as it is. A
+   * bounded materialization (the display preview) of a collection whose
+   * walk may not end runs in it: it asks for a few elements, and a walk
+   * that never finds them (`Filter(PositiveIntegers, x ↦ x < 5)` has 4)
+   * must stop.
+   * @internal */
+  _withBoundedWalk<T>(fn: () => T): T;
+
+  /** True while `_withBoundedWalk()` bounds the walk limit. A walk that
+   * stops at that bound is stopped by the read that bounds it, not by a
+   * limit of the engine.
+   * @internal */
+  readonly _boundsWalk: boolean;
+
+  /** Run `fn` with no bound of `_withBoundedWalk()`, and put the bound
+   * back after it. A callback that a bounded walk applies (`applicable()`)
+   * and the evaluation of an element of a preview run in it: a collection
+   * that they walk is not the walk that the preview bounds. A walk reads
+   * its limit when it is made, so the walk that applies the callback keeps
+   * its bound.
+   * @internal */
+  _withoutWalkBound<T>(fn: () => T): T;
+
+  /** The number of elements in a row that the walk of `view` may skip (the
+   * elements that a `Filter` rejects, the duplicates that a `Dedup` drops)
+   * before it stops with `iteration-limit-exceeded`: `iterationLimit`, or
+   * the default limit in `_withBoundedWalk()` when `view` is not provably
+   * finite. The walk of a finite view ends, and a walk of a finite
+   * collection inside an element of a preview
+   * (`Map(x ↦ Sum(Filter(Range(1, 3000), p)), Range(1, ∞))`) is not bounded.
+   * The evaluation of an element reads `iterationLimit`.
+   * @internal */
+  _walkIterationLimit(view: Expression): number;
 
   /** Assignment EVIDENCE the Epsil static pre-pass established, keyed by the
    * symbol's value-definition record. Set (and restored) only by
@@ -2681,6 +2732,7 @@ export interface IComputeEngine {
     where?: ExpressionInput
   ): Expression;
 
+  /** Load syntax as quotation data without activating escape nodes. */
   hold(expr: ExpressionInput): Expression;
 
   tuple(...elements: ReadonlyArray<number>): Expression;
@@ -3064,6 +3116,9 @@ export interface IComputeEngine {
    * is being canonicalized. False at the top level of a canonicalization.
    * @internal */
   _hasShadowedParameterFrame(): boolean;
+  /** True while the body of a function literal, of any number of parameters,
+   * is being canonicalized. @internal */
+  _isInFunctionLiteral(): boolean;
   /** Run `f` with no shadowed-parameter frame, and restore the frames after.
    * For a computation whose result must not depend on the canonicalization
    * in progress, such as the derivation of a stored function's signature:

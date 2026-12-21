@@ -82,6 +82,7 @@ export type DiagnosticCode =
   | 'protocol-property-not-callable' // %0 = member name, %1 = protocol name — a protocol PROPERTY (`readonly`/`readwrite`) member called as a function (`area(c)`). The two member kinds have different spellings: a `function` member is called (`span(b)`), a property is read with a dot (`b.area`). Only properties reach this — a function member in call position is exactly right
   | 'chained-assignment' // `a = b = 5` or `a := b := 5` — an assignment is a statement, not a value, so assignments do not chain. In `a = b = 5` the inner `=` compares. Write two statements, `b := 5; a := b`, or `a := (b == 5)` if the comparison was meant
   | 'assignment-to-library-function' // %0 = function name — `Sin(x) := 5` or `Sin(x) = 5`: a definition in math style whose name is a function of a library; at the top level it would replace that function for every later computation on the engine, and it is refused in a block too. The statement `function Sin(x) { … }` defines a function of that name on purpose, and a math-style definition after it is accepted: in its block it adds to that function, and in a block inside it it defines a local function
+  | 'selection-write'
   | 'assignment-to-list-element' // `d["a"][1] = 1` — an assignment to an element with a string key among several positions. The assignment `xs[i] = v` is `xs = replaceAt(xs, i, v)`, and `d["k"] = v` is `d = replaceAt(d, "k", v)`, which writes the entry of a key in one dictionary only
   | 'add-to-target' // `p.x += 1`, `f(x) += 1`, `xs["a"] += 1` — the target of `+=` is not a variable or an element at integer positions (`s += e`, `L[i] += e`, `p.pixels[i] += e`)
   | 'parallel-clause-not-first' // `[e for x in xs, parallel for y in ys]` — only the FIRST clause of a comprehension can be `parallel`; the other clauses run in order inside each pass
@@ -92,7 +93,8 @@ export type DiagnosticCode =
   | 'parallel-comprehension-write' // %0 = variable name — the body of a parallel comprehension changes a variable declared outside it (also with `+=`)
   | 'destructuring-bare-equal' // `(a, b) = (b, a)` — a parenthesized left side is not a binding target, so this COMPARES two tuples and discards the result. Write `(a, b) := (b, a)` to destructure, or `==` if the comparison was meant
   | 'control-outside-loop' // %0 = `break`, `continue`, `Break()` or `Continue()` — used outside a `while`/`for` body. The context resets at every function/lambda boundary, so a `break` inside a lambda defined in a loop is also outside
-  | 'undecided-predicate' // (warning) %0 = `filter`, `count` or `countIf`, %1 = the first element whose test is undecided, %2 = the value of the test for it (`z^2 + y != 0`), %3 = the number of the other such elements in the statement — the predicate gave a boolean that is neither true nor false (a relation with a name that has no value). `filter` does not keep such an element when its result is listed, and the count stays unevaluated. Write `isTrue(…)` around the test to decide it. Reported at the top-level statement, once for each operator, when the statement runs
+  | 'undecided-predicate' // (warning) %0 = `filter`, `count`, `countIf` or `Comprehension` (the `if` of a comprehension), %1 = the first element whose test is undecided, %2 = the value of the test for it (`z^2 + y != 0`), %3 = the number of the other such elements in the statement — the predicate gave a boolean that is neither true nor false (a relation with a name that has no value). `filter` does not keep such an element when its result is listed, a comprehension does not keep it, and the count stays unevaluated. Write `isTrue(…)` around the test to decide it. Reported at the top-level statement, once for each operator, when the statement runs
+  | 'undecided-condition' // (warning) %0 = the called name, %1 = the Epsil spelling of a close library name, or '' — the condition of an `if` or a `while` (or an operand of `&&`, `||` or `!` in it) calls a name that has no definition in the library, the host or the program: the call stays as written, so when it is read the condition is neither true nor false and stays unevaluated. Static tier
   | 'pattern-shadows-constant' // %0 = unused capture that shadows a constant
   | 'parameter-shadows-constant' // %0 = name — a function parameter named after a multi-character engine constant (`f(Pi) = …`): the body's `Pi` is the argument, not π
   | 'zero-index' // literal index 0 — indexing is 1-based
@@ -107,6 +109,8 @@ export type DiagnosticCode =
   | 'match-irrefutable-case' // %0 = binding name — a non-final case that matches anything
   | 'match-not-exhaustive' // (warning) %0 = the subject's declared type, %1 = the uncovered alternatives spelled as patterns (`red(), yellow()`) — a `match` on a closed type (a sugar-declared sum, or `boolean`) with no case for some inhabitant, so that subject evaluates to the `match-no-case` error value. Static tier only: the subject must be a name with a declared annotation in scope
   | 'equation-not-assignment' // (warning) %0 = the equation as written — the whole body of a `match` case, a conditional branch or a function is `name = value`, where `name` is a declared variable that is not a constant, or an element or a field of such a variable (`a[1] = value`, `p.x = value`), and nothing reads the value of the body. In expression position `=` compares, so the variable keeps its value. Static tier only. Write `do { name = value }` to assign (a function that writes a variable outside itself also declares the `scope` effect), or `==` if the comparison was meant
+  | 'same-of-variable' // (warning) %0 = valued name, %1 = spelling of IsSame. The comparison sees the name as written.
+  | 'pipe-into-variable' // (warning) %0 = the callee as written (`solve`), %1 = its arguments as written (`x`) — a pipe stage that calls a library operator with only its optional variable (`eq |> solve(x)`). The call is complete, so the pipe does not add the piped value to it, and `x` is the expression. Static tier only. Write `eq |> solve(_, x)`
   | 'unused-variable' // (warning) %0 = name — a `let` or `const` of a block or of a function body whose name nothing reads. Not for a binding at the top level of a program, nor for a name that starts with `_`. Static tier only
   | 'overwritten-before-read' // (warning) %0 = name — a value given to a local variable (by its `let` or by an assignment statement) that the next statement of the same block that uses the name replaces with an assignment, before anything reads it. Static tier only
   | 'add-of-strings' // `"a" + "b"`, or `s += "b"` on a string — a sum whose operands are all strings: `+` adds numbers and does not concatenate; write `join("a", "b")`. Replaces the `incompatible-type` message of the sum, and keeps its `code`. Static tier only
@@ -121,6 +125,9 @@ export type DiagnosticCode =
   | 'range-pattern-bounds' // a range pattern bound is not a numeric literal
   | 'range-pattern-step' // a stepped / non-binary range in pattern position
   | 'range-pattern-empty' // %0 = lo, %1 = hi — an empty range pattern (lo > hi)
+  | 'infinite-span'
+  | 'span-in-expression'
+  | 'invalid-span'
   | 'range-empty' // (warning) %0 = lo, %1 = hi — `lo..hi` with literal bounds and lo > hi has no element
   | 'invalid-escape-sequence' // %0 = escape sequence char
   | 'invalid-unicode-codepoint-string' // %0 = the escape as written
@@ -131,7 +138,8 @@ export type DiagnosticCode =
   | 'opening-bracket-expected' // %0 = bracket
   | 'primary-expected'
   | 'string-literal-opening-delimiter-expected'
-  | 'string-literal-closing-delimiter-expected' // %0 = delimiter
+  | 'string-literal-closing-delimiter-expected' // %0 = the closing delimiter (`"`, `"##`, `"""`, `$`)
+  | 'unmatched-pipe-rule' // %0 = name absent from the literal target
   | 'mapsto-arrow-expected' // `->` (KeyValuePair) whose left side is shaped like a parameter list — `(x: number) -> x^2`, `(x, y) -> x + y`, `= x -> x + 1` — a function written with the wrong arrow; recovered as the intended `=>`. Also reported by the static checker, without recovery, for a rule passed at a function parameter of a call (`map(x -> x^2, xs)`); that form carries the callee and the 1-based argument position as arguments
   | 'mapsto-arrow-legacy' // the retired `|->` spelling of the mapsto arrow — `x |-> x + 1`; carries a fixit replacing it by `=>` and is recovered AS the arrow, so the rest of the program parses normally
   | 'parameter-name-mismatch' // %0 = lambda parameter name, %1 = name in the type annotation — a typed declaration's annotation and its lambda initializer name the same positional parameter differently

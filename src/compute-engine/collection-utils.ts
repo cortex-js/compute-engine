@@ -1,6 +1,9 @@
 import { factsOf } from '../common/type/facts.js';
 import { isLibraryOperator, libraryFn } from './library-shadowing.js';
-import { isAssignedParameter } from './boxed-expression/declared-local.js';
+import {
+  isAssignedParameter,
+  isOpenIterationVariable,
+} from './boxed-expression/declared-local.js';
 import {
   widenAll,
   broadcastCellType,
@@ -33,6 +36,7 @@ import {
   cannotHoldAList,
   couldMatch,
   isSubtype,
+  provablyDisjoint,
   resolveTypeReference,
 } from '../common/type/subtype.js';
 import { declarationOf } from '../common/type/reference.js';
@@ -62,7 +66,7 @@ import {
   isValueDef,
 } from './boxed-expression/definition-guards.js';
 import { typeToString } from '../common/type/serialize.js';
-import { Type } from '../common/type/types.js';
+import { ListType, Type } from '../common/type/types.js';
 import type { EvaluateOptions, Scope } from './types-evaluation.js';
 import {
   CancellationError,
@@ -419,9 +423,11 @@ export function listFiniteUncountedCollection(
 
 /**
  * The elements of `xs`, a comprehension whose count is not read
- * (`countIsApartFromWalk()`), listed by one walk, for a read that needs its
- * count: a position from the end, a mask. The list gives the count and the
- * elements of one evaluation of the domains.
+ * (`countIsApartFromWalk()`), or a collection whose count is read by a walk
+ * and that is not pure (`impureCountIsReadByWalk()`), listed by one walk, for
+ * a read that needs its count: a position from the end, a mask. The list
+ * gives the count and the elements of one evaluation of the domains, or of
+ * one application of the callbacks.
  *
  * The answer is `undefined`, and the read stays unevaluated, when the
  * elements of `xs` cannot be enumerated (a domain whose form does not show
@@ -442,7 +448,12 @@ export function listImpureComprehension(
  * (`countIsApartFromWalk()`), at the positive `positions`, read by one walk,
  * for a gather of several positions. The gather reads all its positions from
  * the elements of one evaluation of the domains. The walk stops at the
- * largest position, and keeps only the elements at `positions`.
+ * largest position, and keeps only the elements at `positions`. A collection
+ * whose count is read by a walk and that is not pure
+ * (`impureCountIsReadByWalk()`) is read the same way, also at one position,
+ * because the count that would prove a miss is a second walk.
+ *
+ * `onElement` is called with each element of the walk, in order.
  *
  * A position that is not in the answer is outside `xs`: the walk ended
  * before it, and the elements of `xs` can be enumerated, so the walk gave
@@ -453,7 +464,8 @@ export function listImpureComprehension(
  */
 export function impureComprehensionElementsAt(
   xs: Expression,
-  positions: ReadonlySet<number>
+  positions: ReadonlySet<number>,
+  onElement?: (x: Expression) => void
 ): Map<number, Expression> | undefined {
   let last = 0;
   for (const k of positions) if (k > last) last = k;
@@ -464,6 +476,7 @@ export function impureComprehensionElementsAt(
     if (last > 0)
       for (const x of xs.each()) {
         i += 1;
+        onElement?.(x);
         if (positions.has(i)) found.set(i, x);
         if (i >= last) break;
       }
@@ -735,11 +748,14 @@ export function walkedElements(
  * only that walk gives the count.
  *
  * The count of a `Filter`, a `TakeWhile` and a `DropWhile` is read by a
- * walk that applies the predicate, and the count of a comprehension whose
- * domain or guard is not pure evaluates its domains and its guards. When a
- * callback changes a variable, the element memo does not keep that walk, and
- * the walk that lists `xs` applies the callbacks a second time:
- * `[i for i in filter(1..3, keep)]` called `keep` six times. A `Map` reads
+ * walk that applies the predicate, the count of a `Dedup` is read by a walk
+ * that computes the elements of its source, and the count of a comprehension
+ * whose domain or guard is not pure evaluates its domains and its guards.
+ * When a callback changes a variable, the element memo does not keep that
+ * walk, and the walk that lists `xs` applies the callbacks a second time:
+ * `[i for i in filter(1..3, keep)]` called `keep` six times. The count of
+ * a `Map` whose value is a set (`producesSet()`) is read by a walk that
+ * applies its callback: it counts the distinct results. A `Map` also reads
  * the count of each of its sources, and its count is at most the count of
  * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view of
  * `VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE` (`take(filter(1..3, keep), 5)`),
@@ -767,11 +783,17 @@ function countIsReadByWalk(xs: Expression): boolean {
     case 'Filter':
     case 'TakeWhile':
     case 'DropWhile':
+    case 'Dedup':
       return true;
     case 'Comprehension':
       return comprehensionClausesAreImpure(xs.ops.slice(1));
     case 'Map':
-      return xs.ops.slice(1).some(countIsReadByWalk);
+      // A `Map` whose value is a set counts its distinct results by a walk
+      // that applies the callback (its `count` handler).
+      return (
+        producesSetHook?.(xs) === true ||
+        xs.ops.slice(1).some(countIsReadByWalk)
+      );
     case 'Join':
       return xs.ops.some(countIsReadByWalk);
   }
@@ -783,12 +805,21 @@ function countIsReadByWalk(xs: Expression): boolean {
   return false;
 }
 
+let producesSetHook: ((expr: Expression) => boolean) | undefined;
+
+/** Install `producesSet()` (`boxed-expression/listed-element.ts`), the test
+ * of the `count` handler of `Map` for a count read by a walk. That module
+ * imports this one, so an import of it here would make a cycle of imports. */
+export function setProducesSetHook(f: (expr: Expression) => boolean): void {
+  producesSetHook = f;
+}
+
 /**
  * For a collection whose count is read by a walk (`countBeforeListing()`):
  * whether that walk evaluates all that a walk of the elements of `xs`
- * evaluates. It does for a `Filter`, a `TakeWhile` and a `DropWhile`, for
- * a view whose count follows such a source, and for a `Join` or an `Append`
- * whose every operand is such a collection or is transitively pure. A walk
+ * evaluates. It does for a `Filter`, a `TakeWhile`, a `DropWhile` and a
+ * `Dedup`, for a view whose count follows such a source, and for a `Join` or
+ * an `Append` whose every operand is such a collection or is transitively pure. A walk
  * of the elements of a `Map` also applies its callback, and one of a
  * comprehension evaluates its body.
  */
@@ -798,6 +829,7 @@ export function countWalkEvaluatesElements(xs: Expression): boolean {
     case 'Filter':
     case 'TakeWhile':
     case 'DropWhile':
+    case 'Dedup':
       return true;
     case 'Join':
     case 'Append':
@@ -3153,13 +3185,6 @@ function pointArmArities(param: Readonly<Type>): number[] {
     .filter((k): k is number => k !== undefined);
 }
 
-/** Whether `param` is a point type, or a union with an arm that is a point
- * type, such as `tuple<real, real> | string`: the parameter types where a
- * point of `NaN` coordinates can be accepted (`acceptsNaNPointAt()`). */
-export function hasPointArm(param: Readonly<Type>): boolean {
-  return pointArmArities(param).length > 0;
-}
-
 /**
  * Whether the point of `n` coordinates that are all `NaN` is accepted at the
  * parameter type `param` of a user function: `param` is a point type of
@@ -3181,25 +3206,115 @@ export function acceptsNaNPointAt(param: Readonly<Type>, n: number): boolean {
  * arity (`acceptsNaNPointAt()`). At a parameter declared `broadcastable<T>`
  * the value is read as a `T`.
  *
+ * A record or a tuple is accepted when the parameter accepts it with each
+ * field or element that this rule accepts read as the type that the
+ * parameter declares for it (`acceptsAbsentOrNaNComponentsAt()`): the record
+ * `{a: NaN}` at `record{a: real}`, as `NaN` is at `real` and an element
+ * `NaN` is at `list<real>` (`listElementsAdmitted()`).
+ *
  * Each route reads the admission here: the validation of a call at boxing
  * and of the evaluated arguments (`acceptsNaNArgument()`,
  * `boxed-expression/validate.ts`; `makeLambda()`, `function-utils.ts`)
  * through {@link acceptsAbsentOrNaNValueAt}, and the type of a call
  * (`literalAnnotationsRefuse()`, `boxed-expression/boxed-function.ts`) on
- * the type of the argument.
+ * the type of the argument. `depth` limits the walk through the arms and
+ * components of `param`, as in `pointArity()`.
  */
-export function acceptsAbsentOrNaNTypeAt(t: Type, param: Type): boolean {
+export function acceptsAbsentOrNaNTypeAt(
+  t: Type,
+  param: Type,
+  depth = 0
+): boolean {
   if (typeof param === 'object' && param.kind === 'broadcastable')
     param = param.elements;
   const r = resolveTypeAlias(t);
   if (isSubtype(param, 'number')) return r === 'missing' || isSubtype(r, 'nan');
   if (r === 'missing') return pointArity(param) !== undefined;
-  return (
+  if (
     typeof r !== 'string' &&
     r.kind === 'tuple' &&
     r.elements.length > 0 &&
     r.elements.every((x) => isSubtype(x.type, 'nan')) &&
     acceptsNaNPointAt(param, r.elements.length)
+  )
+    return true;
+  return acceptsAbsentOrNaNComponentsAt(r, param, depth);
+}
+
+/**
+ * Whether the record or tuple type `r` is accepted at the parameter type
+ * `param` (or at an arm of it) once each field or element of `r` that the
+ * parameter refuses, and that {@link acceptsAbsentOrNaNTypeAt} accepts at
+ * the type the parameter declares for it, is read as that type. At least one
+ * component must be read so: a type that the parameter accepts as it is
+ * needs no admission. The other components, the keys and the length are
+ * checked by subtyping, so `{a: NaN, b: "x"}` stays refused at
+ * `record{a: real, b: real}`.
+ */
+function acceptsAbsentOrNaNComponentsAt(
+  r: Type,
+  param: Type,
+  depth: number
+): boolean {
+  if (depth > 8 || typeof r === 'string') return false;
+  if (r.kind !== 'record' && r.kind !== 'tuple') return false;
+  const p = resolveTypeAlias(param);
+  if (typeof p === 'string') return false;
+  if (p.kind === 'union')
+    return p.types.some((arm) =>
+      acceptsAbsentOrNaNComponentsAt(r, arm, depth + 1)
+    );
+  // The type that the parameter declares for a component, when the
+  // component's own type is refused there and the rule accepts it.
+  const readAs = (ct: Type, pt: Type | undefined): Type | undefined =>
+    pt !== undefined &&
+    !isSubtype(ct, pt) &&
+    acceptsAbsentOrNaNTypeAt(ct, pt, depth + 1)
+      ? pt
+      : undefined;
+  if (r.kind === 'record' && p.kind === 'record') {
+    let read = false;
+    // No prototype: a field named `__proto__` is an own key, as in the
+    // record types that `isSubtype()` compares.
+    const elements: Record<string, Type> = Object.create(null);
+    for (const [key, ct] of Object.entries(r.elements)) {
+      const pt = Object.prototype.hasOwnProperty.call(p.elements, key)
+        ? p.elements[key]
+        : undefined;
+      const as = readAs(ct, pt);
+      if (as !== undefined) read = true;
+      elements[key] = as ?? ct;
+    }
+    return read && isSubtype({ ...r, elements }, p);
+  }
+  if (
+    r.kind === 'tuple' &&
+    p.kind === 'tuple' &&
+    r.elements.length === p.elements.length
+  ) {
+    let read = false;
+    const elements = r.elements.map((x, i) => {
+      const as = readAs(x.type, p.elements[i].type);
+      if (as === undefined) return x;
+      read = true;
+      return { ...x, type: as };
+    });
+    return read && isSubtype({ ...r, elements }, p);
+  }
+  return false;
+}
+
+/** Whether `param` is a record or a tuple type, or a union with such an
+ * arm: the parameter types where `acceptsAbsentOrNaNComponentsAt()` can
+ * accept a value. */
+export function hasRecordOrTupleArm(param: Type, depth = 0): boolean {
+  if (depth > 8) return false;
+  const p = resolveTypeAlias(param);
+  if (typeof p === 'string') return false;
+  if (p.kind === 'record' || p.kind === 'tuple') return true;
+  return (
+    p.kind === 'union' &&
+    p.types.some((arm) => hasRecordOrTupleArm(arm, depth + 1))
   );
 }
 
@@ -3216,9 +3331,22 @@ export function acceptsAbsentOrNaNValueAt(
       : param;
   if (isSubtype(p, 'number')) {
     if (op.isNaN === true || isAbsentSymbol(op)) return true;
-  } else if (isNaNPointValue(op) && isFunction(op))
-    return acceptsNaNPointAt(p, op.nops);
-  return acceptsAbsentOrNaNTypeAt(op.type.type, p);
+  } else if (
+    isNaNPointValue(op) &&
+    isFunction(op) &&
+    acceptsNaNPointAt(p, op.nops)
+  )
+    return true;
+  if (acceptsAbsentOrNaNTypeAt(op.type.type, p)) return true;
+  // A symbol that holds a record or a tuple is read through its value, as
+  // `op.isNaN` reads it for a number: the type of `t` in
+  // `let t = (1, NaN)` is widened to `tuple<number, number>`, which no
+  // longer shows the `NaN` element.
+  if (isSymbol(op) && hasRecordOrTupleArm(p)) {
+    const v = op.value;
+    if (v !== undefined && !isSymbol(v)) return acceptsAbsentOrNaNValueAt(v, p);
+  }
+  return false;
 }
 
 /**
@@ -3449,6 +3577,44 @@ export function shapedOrPlainListType(
 }
 
 /**
+ * The type of the elements `elements` of a list value under the list type
+ * `t`, in an array of one type, or an empty array when the length of `t` is
+ * not the number of elements. The element of a tensor of rank 2 or more is a tensor
+ * of the remaining axes: a row of a `matrix<integer^(2x3)>` is a
+ * `vector<integer^3>`. An open length of a row is the length of the first
+ * row, so that the rows have one length: `[[1], [2, 3]]` is not
+ * a `matrix<integer>`. A tensor of unknown rank whose first element is a
+ * list has rows of the shape of that element; otherwise it gives its cell
+ * type, which is the element type at rank 1.
+ */
+export function listElementType(
+  t: ListType,
+  elements: ReadonlyArray<Expression>
+): Type[] {
+  const dims = t.dimensions;
+  if (dims === undefined || (dims !== null && dims.length === 0))
+    return [t.elements];
+  // The lengths of the axes of the first row, along its first elements.
+  const firstRowShape: number[] = [];
+  for (
+    let row: Expression | undefined = elements[0];
+    row !== undefined && isFunction(row, 'List');
+    row = row.ops[0]
+  )
+    firstRowShape.push(row.nops);
+  if (dims === null)
+    return firstRowShape.length === 0
+      ? [t.elements]
+      : [{ kind: 'list', elements: t.elements, dimensions: firstRowShape }];
+  if (dims[0] !== -1 && dims[0] !== elements.length) return [];
+  if (dims.length === 1) return [t.elements];
+  const rowDims = dims
+    .slice(1)
+    .map((d, i) => (d === -1 ? (firstRowShape[i] ?? -1) : d));
+  return [{ kind: 'list', elements: t.elements, dimensions: rowDims }];
+}
+
+/**
  * `t` with every dimension list whose cells cannot carry one
  * (`mayCarryDimensions`) rewritten as nested plain lists
  * (`shapedOrPlainListType`). The walk enters unions and the elements of
@@ -3491,55 +3657,6 @@ export function shapedBroadcastResultType(
     absentCell
   );
   return withoutUnspellableDimensions(shaped);
-}
-
-/**
- * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`, or
- * is a union with such an arm (`indexed_collection<number> | number`). Such
- * an operand can hold a point as well as a list (`u := (1, 2)` or
- * `u := [1, 2]`).
- */
-export function holdsNumericPoint(
-  t: Readonly<Type>,
-  seen?: AliasDescent
-): boolean {
-  // The alias unfold runs under the descent guard: an alias that names
-  // itself as a union arm (`type alias c = list<integer> | (c | integer)`)
-  // stops at its first repeat on a path.
-  const unfolded = unfoldAliasOnDescent(t, seen);
-  if (unfolded === undefined) return false;
-  const r = unfolded.type;
-  if (typeof r === 'string') return false;
-  if (r.kind === 'union')
-    return r.types.some((x) => holdsNumericPoint(x, unfolded.seen));
-  return r.kind === 'indexed_collection' && isSubtype(r.elements, 'number');
-}
-
-/**
- * The types of the lists of points that a product or a quotient can give
- * when the operand `operandTypes[k]` holds a point, for each `k` where
- * `canBePoint(k)` is true and `operandTypes[k]` is an
- * `indexed_collection<E>` of numbers ({@link holdsNumericPoint}).
- *
- * `Multiply` and `Divide` scale a point by a number, so a point beside
- * collections of numbers is scaled by each of their cells: with
- * `u := (1, 2)`, `u · [1, 2]` is `[(1, 2), (2, 4)]`. The result has the
- * shape of the other collections, with a point of unknown length (`tuple`)
- * as its cell. A point beside no other collection gives no list.
- */
-export function pointScaledByCollectionsTypes(
-  operandTypes: ReadonlyArray<Readonly<Type>>,
-  canBePoint: (k: number) => boolean,
-  absentCell?: Readonly<Type>
-): Type[] {
-  const result: Type[] = [];
-  operandTypes.forEach((t, k) => {
-    if (!canBePoint(k) || !holdsNumericPoint(t)) return;
-    const others = operandTypes.filter((_, j) => j !== k);
-    if (others.length > 0)
-      result.push(shapedBroadcastResultType(others, 'tuple', absentCell));
-  });
-  return result;
 }
 
 /**
@@ -4012,7 +4129,39 @@ function collectionBranchArms(
       }));
     }
   }
-  return cells.map((cell) => ({ cell, rewrap: wrap, group }));
+  // A cell that can hold a list whose length the type does not fix (the
+  // `any` of a bare `list`): the broadcast maps into such a cell to a depth
+  // that the type does not give, so the handler's answer for the cell is
+  // not the result cell, and the branch is not armed. With
+  // `p: tuple<number, number> | list`, `p / 2` is `[[1/2, 1]]` for
+  // `p := [[1, 2]]`, which `list<number>` does not hold. A list of a fixed
+  // shape (`vector<2>`) is a cell whose levels the caller counts.
+  if (
+    cells.some((c) => {
+      const cr = resolveTypeAlias(c);
+      if (
+        typeof cr !== 'string' &&
+        cr.kind === 'list' &&
+        cr.dimensions != null &&
+        cr.dimensions.every((d) => d >= 0)
+      )
+        return false;
+      return !cannotHoldAList(cr);
+    })
+  )
+    return undefined;
+  // A tensor of an open rank (`tensor<real>`, a list whose `dimensions` is
+  // `null`) has as many list levels as its value: its wrap, a tensor of the
+  // same open rank, takes over the wrap of an arm of a fixed number of
+  // levels. With `w: tensor<real>` and `p: tuple<real, real> |
+  // list<list<real>>`, `w + p` is a `tensor<real>`: a list of lists would
+  // not hold the value for a `w` of rank 3.
+  const r = resolveTypeAlias(b);
+  const levels =
+    typeof r !== 'string' && r.kind === 'list' && r.dimensions === null
+      ? Infinity
+      : undefined;
+  return cells.map((cell) => ({ cell, rewrap: wrap, group, levels }));
 }
 
 /**
@@ -4298,6 +4447,9 @@ export type PossiblyCollectionTypedOptions = {
  * list (`blockLocalTypeMayHoldList`)? A `Block` creates such a binding for a
  * `let` or for an assignment that introduces a local (`_blockLocal`).
  *
+ * An iteration variable whose type is fixed to `unknown` by the collection
+ * that supplies its values is read as such a local too
+ * (`isOpenIterationVariable`, set by `canonicalLoopLike`).
  * A parameter of a function literal that the body assigns, with no type
  * annotation, is read as such a local too (`isAssignedParameter`): its type
  * is `unknown` for good (the canonical `Function`, `function-utils.ts`), and
@@ -4310,8 +4462,11 @@ export function isTopTypedBlockLocal(expr: Expression): boolean {
   if (!isSymbol(expr)) return false;
   const def = expr.valueDefinition;
   if (def === undefined) return false;
-  if (def._blockLocal === true)
-    return blockLocalTypeMayHoldList(expr.type.type);
+  if (def._blockLocal === true || isOpenIterationVariable(def))
+    return blockLocalTypeMayHoldList(
+      expr.type.type,
+      def._fixedInitializationType === true
+    );
   return (
     isAssignedParameter(def) && resolveTypeAlias(expr.type.type) === 'unknown'
   );
@@ -6677,6 +6832,45 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
 }
 
 /**
+ * Whether `x` is a collection without positions by its value: a set or a
+ * dictionary, written or held by a symbol of a wider declared type
+ * (`collection<integer>`, `unknown`), or a `Map` with one source or a
+ * `Filter` over such a collection.
+ *
+ * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
+ * as the list `L` and an indexed collection) is not such a collection. Its
+ * value is a list when it is present.
+ *
+ * A `Map` or a `Filter` keeps the positions of its source, so over a source
+ * without positions it has none. Its type does not show it: the `Map` of a
+ * dictionary is typed `collection<…>`, which an indexed collection also
+ * matches. A `Map` with several sources pairs their elements in the order of
+ * the walk, so it has no positions when one of its sources has none. A `Map`
+ * over a source that has no value yet (`Map(f, x)`) is not such a
+ * collection: its value can have positions.
+ *
+ * `seen` holds the views already read: two symbols can hold views of each
+ * other (`a := Filter(b, p)`, `b := Filter(a, p)`), and such a cycle has no
+ * value, so the answer for it is `false`.
+ */
+export function hasNoPositionsByValue(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (!x.isCollection || x.isIndexedCollection) return false;
+  const value = isSymbol(x) ? (x.value ?? x) : x;
+  if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
+    return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (isFunction(value, 'Map') && value.nops >= 2)
+    return value.ops.slice(1).some((s) => hasNoPositionsByValue(s, seen));
+  if (isFunction(value, 'Filter') && value.nops >= 1)
+    return hasNoPositionsByValue(value.op1, seen);
+  return false;
+}
+
+/**
  * True when the type of `x` is a set or a string. Then `|x|` (the operator
  * `Abs`) is the number of elements of `x`, that is `Count(x)`: the
  * cardinality of a set, and the length of a string.
@@ -7071,11 +7265,82 @@ export function collectionSubset(
   return true;
 }
 
+/** The literals that hold a `Tail` element, by `hasTailElement()`. */
+const TAIL_ELEMENT_MEMO = new WeakMap<Expression, boolean>();
+
+/** True when `x` is a `Tail(u)` call that stays a call in the canonical
+ * form: its operand is not a call, so its operands are known only at
+ * evaluation. */
+function isTailElement(x: Expression): boolean {
+  return isFunction(x, 'Tail') && x.nops === 1 && isLibraryOperator(x, 'Tail');
+}
+
+/** True when an operand of the literal `expr` is a `Tail` call
+ * (`isTailElement()`). The answer is kept, because a read at one index
+ * would otherwise scan the operands. */
+export function hasTailElement(expr: Expression): boolean {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  let result = TAIL_ELEMENT_MEMO.get(expr);
+  if (result === undefined) {
+    result = expr.ops.some(isTailElement);
+    TAIL_ELEMENT_MEMO.set(expr, result);
+  }
+  return result;
+}
+
+/**
+ * The elements of a literal with a `Tail` element (`[Tail(u)]`,
+ * `hasTailElement()`), read now.
+ *
+ * `Tail(u)` gives the operands of the value of `u` as a `Sequence`, and the
+ * evaluation of the literal splices them, so the literal has one element for
+ * each of them. A `Tail` that gives `Nothing` (`u` has no operands) is one
+ * `Nothing` element, as in the evaluated literal. The handlers of a lazy
+ * operator read their source without an evaluation (`Map(f, [Tail(u)])`),
+ * and with the operands of the literal they read one element, the `Tail`
+ * call, in place of the operands of `u`.
+ *
+ * The walk stops when it has `limit` elements, so that a read at one index
+ * evaluates only the `Tail` elements before it.
+ */
+export function splicedTailElements(
+  expr: Expression,
+  limit = Infinity
+): Expression[] {
+  const result: Expression[] = [];
+  if (!isFunction(expr)) return result;
+  for (const op of expr.ops) {
+    if (result.length >= limit) break;
+    if (!isTailElement(op)) {
+      result.push(op);
+      continue;
+    }
+    const value = op.evaluate();
+    if (!isFunction(value, 'Sequence')) {
+      result.push(value);
+      continue;
+    }
+    // One push per operand: a spread of a large expression would pass more
+    // arguments than a call accepts.
+    for (const x of value.ops) {
+      if (result.length >= limit) break;
+      result.push(x);
+    }
+  }
+  return result;
+}
+
 function basicCollectionIndexWhere(
   expr: Expression,
   predicate: (element: Expression) => boolean
 ): number | undefined {
   if (!isFunction(expr)) return undefined;
+  if (hasTailElement(expr)) {
+    const elements = splicedTailElements(expr);
+    for (let i = 0; i !== elements.length; i += 1)
+      if (predicate(elements[i]!)) return i + 1;
+    return undefined;
+  }
   const store = expr._numericStore;
   if (store !== undefined) {
     for (let i = 0; i !== store.length; i += 1)
@@ -7172,14 +7437,21 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
   // indexed read or an iteration. Only a `List` can carry a store, so the
   // `Set` and `Tuple` definitions that share this factory never take these
   // branches. `nops` itself is store-aware on `BoxedFunction`.
+  //
+  // A literal with a `Tail` element (`[Tail(u)]`) has the elements that the
+  // spliced operands of `u` give (`splicedTailElements()`): every handler
+  // reads them. The `Set` handlers read such a literal through its
+  // evaluation instead, which also removes the repeated elements.
   return {
     isLazy: (_expr) => false,
 
     count: (expr) => {
+      if (hasTailElement(expr)) return splicedTailElements(expr).length;
       return isFunction(expr) ? expr.nops : 0;
     },
 
     isEmpty: (expr) => {
+      if (hasTailElement(expr)) return splicedTailElements(expr).length === 0;
       return !isFunction(expr) || expr.nops === 0;
     },
 
@@ -7187,6 +7459,8 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
 
     contains: (expr, target) => {
       if (!isFunction(expr)) return false;
+      if (hasTailElement(expr))
+        return splicedTailElements(expr).some((x) => isSameValue(x, target));
       const store = expr._numericStore;
       if (store !== undefined) {
         const x = machineNumberOf(target);
@@ -7204,6 +7478,8 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
     iterator: (expr) => {
       if (!isFunction(expr))
         return { next: () => ({ value: undefined, done: true as const }) };
+      if (hasTailElement(expr))
+        return splicedTailElements(expr)[Symbol.iterator]();
       let index = 1;
       const last = expr.nops;
       const store = expr._numericStore;
@@ -7241,6 +7517,16 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
         !isFunction(expr)
       )
         return undefined;
+      if (hasTailElement(expr)) {
+        // A negative index counts from the end, which only the whole walk
+        // gives.
+        const elements = splicedTailElements(
+          expr,
+          index > 0 ? index : Infinity
+        );
+        if (index < 0) index = elements.length + index + 1;
+        return index < 1 ? undefined : elements[index - 1];
+      }
       if (index < 0) index = expr.nops + index + 1;
       if (index < 1 || index > expr.nops) return undefined;
       const store = expr._numericStore;
@@ -7259,6 +7545,8 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
 
     elttype: (expr) => {
       if (!isFunction(expr) || expr.nops === 0) return 'unknown';
+      // The element type of `Tail` is not known before the evaluation.
+      if (hasTailElement(expr)) return 'unknown';
       if (expr.operator === 'Tuple')
         return collectionElementType(expr.type.type) ?? 'unknown';
       const store = expr._numericStore;

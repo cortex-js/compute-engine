@@ -144,6 +144,26 @@ function unresolved() { rnage(1) }
     ).toEqual([]);
   });
 
+  // CE-3130: the value of `f(2)` is a lazy comprehension, and its body holds
+  // the calls of the local functions of `f`. `colOf` is near `Colon`.
+  test('a local function called in the body of a lazy comprehension', () => {
+    expect(
+      run(`function f(n: integer) {
+  let side = n^2
+  rowOf(s) = floor(s / side)
+  colOf(s) = Mod(s, side)
+  let squares = 1..side
+  [rowOf(s) + colOf(s) for s in squares]
+}
+f(2)`).diagnostics
+    ).toEqual([]);
+    // A name that the program does not bind is still reported.
+    expect(
+      run('function f(n: integer) { [colOf(s) for s in 1..n] }; f(2)')
+        .diagnostics
+    ).toEqual([['unknown-function', 'colOf', 'Colon']]);
+  });
+
   test('an unbound function called in the body of a lambda value', () => {
     expect(
       run('function draw(x) { x }; let f = () => redraw(); 1')
@@ -186,6 +206,60 @@ function unresolved() { rnage(1) }
     const host = new ComputeEngine();
     host.declare('rnage', 'function');
     expect(run('for i in rnage(1, 3) { i }', host).diagnostics).toEqual([]);
+  });
+
+  // CE-3271: a function that is refused has no definition, so its calls stay
+  // inert. The error of the definition is the only diagnostic.
+  describe('a call of a function whose definition was refused', () => {
+    const codes = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).diagnostics.map((d) => [
+        d.severity,
+        d.message[0],
+        d.message[3],
+      ]);
+    const refused = [['error', 'runtime-error', 'scope-not-declared']];
+
+    test('the program of the issue', () => {
+      const source = `let n = 0
+function swap1() {
+  n := n + 1
+}
+swap1()
+n
+`;
+      expect(run(source).value).toBe(0);
+      expect(codes(source)).toEqual(refused);
+    });
+
+    test.each([
+      ['an equation', 'let n = 0\nswap1(x) = do { n := n + x }\nswap1(1)'],
+      [
+        'an exported function',
+        'let n = 0\nexport function swap1() { n := n + 1 }\nswap1()',
+      ],
+      [
+        'a call in a function before the definition',
+        'let n = 0\nfunction g() { swap1() }\nfunction swap1() { n := n + 1 }\ng()',
+      ],
+      ['a print-like name', 'let n = 0\nfunction puts(x) { n := x }\nputs(1)'],
+    ])('%s', (_name, source) => {
+      expect(codes(source)).toEqual(refused);
+    });
+
+    test('another unknown call is still reported', () => {
+      expect(
+        run(
+          'let n = 0\nfunction swap1() { n := n + 1 }\nswap1() + rnage(1)'
+        ).diagnostics.slice(1)
+      ).toEqual([['unknown-function', 'rnage', 'Range']]);
+    });
+
+    test('a local function called outside its body is still reported', () => {
+      expect(
+        run('function f() { function rnage(x) { x }; rnage(1) }\nrnage(2)')
+          .diagnostics
+      ).toEqual([['unknown-function', 'rnage', 'Range']]);
+    });
   });
 
   test('a second run of the program on the same engine reports again', () => {

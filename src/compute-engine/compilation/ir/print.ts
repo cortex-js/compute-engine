@@ -9,17 +9,21 @@
  */
 
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
+import { appendPlan, type AppendStep } from './append.js';
 import { prefixPlan, type PrefixUpdate } from './prefix.js';
 import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
   argsOf,
+  cellRecurrences,
   argumentIndex,
   entryOf,
   outsOf,
   recursiveFunctions,
   regionsOf,
   sameShape,
+  scanOutput,
+  scanScratch,
   useIndex,
   type IRFunction,
   type IRType,
@@ -53,6 +57,10 @@ export type RegionSpelling = (r: {
   open: string[];
   between?: (yields: string[]) => string[];
   close: (yields: string[]) => string[];
+  /** Of a filter whose body ends with the `if` that computes the element
+   *  where it is kept: the statement that stores it, in that arm, and the
+   *  lines after the body, in place of `close`. */
+  kept?: { store: (element: string) => string; close: string[] };
 };
 
 export type Syntax = {
@@ -105,6 +113,17 @@ export type Syntax = {
    *  lengths, `body` gives the text of one element from its index
    *  variables. Absent: the target has no element-wise operations. */
   map?(lengths: string[], body: (index: string[]) => string): string;
+  /** Carry stores and return complete scans only for private allocations. */
+  cells?: {
+    sites: ReadonlySet<number>;
+    reserve(name: string, count: number): string;
+    /** A direct result list, or a work buffer in the given slot. */
+    make(fill: string, count: string, site: string, slot?: number): string;
+    number(value: string): string;
+    finish(array: string): string;
+    guard(array: string, previous: string): string;
+    read(previous: string, fallback: string): string;
+  };
   /** A private list with its first element at the end of storage. */
   prefix?: {
     start(seed: string): string;
@@ -117,6 +136,17 @@ export type Syntax = {
     ): string[];
     take(stack: string, start: string, index: string): string;
     finish(stack: string, length?: string): string;
+  };
+  /** Append to the array of a list that a loop makes longer (`append.ts`). */
+  append?: {
+    /** The array of `list` for a push. A loop does not own the array of its
+     *  first list, `seed`: the first append copies it. */
+    own(list: string, seed?: string): string;
+    /** The statement that refuses a list too long for an array. */
+    guard(size: string): string;
+    push(list: string, items: string[]): string;
+    /** Open the loop of the index `k` from `from` to below `to`. */
+    open(k: string, from: string, to: string): string;
   };
   /** Update a private flat list, in the same order as `map`. */
   updateList?(
@@ -166,6 +196,25 @@ export type Syntax = {
     window?: readonly [string, string],
     counted?: boolean
   ): string[];
+  /** The counts of a target whose integers are not numbers (the bigint
+   *  mode): a loop counts its passes, and a region of `regions` its
+   *  elements, with the number `${k}_i` (`k`: the name of the index), and
+   *  the printer declares the index `k`, of the value `value()`, only where
+   *  the body reads it as a value. `loopOpen()` then declares the first
+   *  index `${k}_lo` and no index, and `shortLoop()` is given `${k}_i`, which
+   *  counts from the first index. Absent: an index is a value of the
+   *  target, which the loop or the region declares. */
+  readonly counters?: {
+    /** The region rows whose parameter 0 counts the elements from 0, the
+     *  parameter that the spelling receives as the number `${k}_i`. */
+    readonly regions: readonly string[];
+    /** The integer value of the count `i` plus the integer `lo`, or of the
+     *  count `i` (no `lo`). */
+    value(i: string, lo?: string): string;
+    /** The spelling of an operation whose integer operands are counts of
+     *  an index from 0 or of a short loop, each read as its number. */
+    readonly ops: Readonly<Record<string, string>>;
+  };
   /** The return of the array of `values` (an entry `tuple`). Absent: the
    *  target declines such an entry. */
   retTuple?(values: string[]): string;
@@ -182,7 +231,8 @@ export type Syntax = {
     name: string,
     params: { name: string; type: IRType }[],
     result: IRType,
-    body: string[]
+    body: string[],
+    scratch?: boolean
   ): string;
 };
 
@@ -339,8 +389,21 @@ export function printProgram(
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
+  let output: ReturnType<typeof scanOutput>;
+  const scratch =
+    syntax.cells && !wait
+      ? scanScratch(p, index, syntax.cells.sites)
+      : undefined;
+  const buffers = new Map<Instr, string>();
+  let slots: V[] | undefined;
+  const previous = new Map<V, string>();
   const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
+  // The appends made in place, each with the name of the first list of its
+  // loop when the loop does not own it, and the carried positions of the
+  // loops that share the array of a loop around them.
+  const appends = new Map<Instr, AppendStep & { seed?: string }>();
+  const shared = new Map<Instr, Set<number>>();
   const onceText = new Map<V, readonly [string, string]>();
   const names = new Map<V, string>();
   const helpers = new Set<string>();
@@ -397,10 +460,25 @@ export function printProgram(
     );
   });
   const type = (v: V): IRType => p.types[v];
+  // The indices that count with a number (`syntax.counters`): the number,
+  // where it is the index, the value of the index, and whether a use read
+  // that value, so that it is declared.
+  const counters = syntax.counters;
+  const counts = new Map<
+    V,
+    { number?: string; value: string; read: boolean }
+  >();
+  /** The name of `v`, not a read of its value. */
+  const label = (v: V): string => names.get(v) ?? `v${v}`;
   const name = (v: V): string => {
     if (inputBindings.has(v)) inputsRead.add(v);
-    return names.get(v) ?? `v${v}`;
+    const count = counts.get(v);
+    if (count !== undefined) count.read = true;
+    return label(v);
   };
+  /** The text of the spelling `text` of the operands `operands`. */
+  const fill = (text: string, operands: (k: number) => string) =>
+    text.replace(/\$(\d)/g, (_, k) => operands(Number(k)));
   /** The text of the value of `v` at a use. */
   const use = (v: V): string =>
     inlined.has(v) ? text(index.def.get(v)!) : name(v);
@@ -620,9 +698,36 @@ export function printProgram(
           ),
           type(i.out)
         );
-      case 'call':
-        return syntax.call(i.fn, i.args.map(use), i.args.map(type));
+      case 'call': {
+        const args = i.args.map(use);
+        const buffer = buffers.get(i);
+        if (buffer) args.push(buffer);
+        return syntax.call(i.fn, args, i.args.map(type));
+      }
       case 'op': {
+        if (i.op === 'arr.from.fill') {
+          const slot = slots?.indexOf(i.out) ?? -1;
+          if (slot >= 0 || output?.array === i.out)
+            return syntax.cells!.make(
+              use(i.args[0]),
+              use(i.args[1]),
+              use(i.args[2]),
+              slot >= 0 ? slot : undefined
+            );
+        }
+        if (output && i.op === 'arr.set' && i.args[0] === output.array)
+          return spell(
+            i.op,
+            (k) =>
+              k === 2 ? syntax.cells!.number(use(i.args[k])) : use(i.args[k]),
+            i
+          );
+        const carried = i.op === 'arr.get' && previous.get(i.out);
+        if (carried)
+          return syntax.cells!.read(
+            carried,
+            spell(i.op, (k) => use(i.args[k]), i)
+          );
         // In a reversed list the same one-based read counts from the
         // opposite end. Zero and out-of-range indices still miss.
         if ((i.op === 'at' || i.op === 'atu') && reversed.has(i.args[0]))
@@ -662,6 +767,29 @@ export function printProgram(
         // A read of a list in storage is spelled `<op>.<storage kind>`.
         const held = i.args.length > 0 ? type(i.args[0]).storage : undefined;
         const op = held === undefined ? i.op : `${i.op}.${held}`;
+        // An operation that reads a count as a number (`counters.ops`); an
+        // integer constant is that number too (`v[0]`, not `v[Number(0n)]`).
+        const numbered = held === undefined ? counters?.ops[i.op] : undefined;
+        const numbers = i.args.map((a) => {
+          if (numbered === undefined) return undefined;
+          const c = index.def.get(a);
+          return c?.k === 'const' &&
+            c.value.lane === 'integer' &&
+            Number.isSafeInteger(c.value.value)
+            ? String(c.value.value)
+            : counts.get(a)?.number;
+        });
+        if (
+          numbered !== undefined &&
+          numbers.some((n) => n !== undefined) &&
+          i.args.every(
+            (a, k) =>
+              numbers[k] !== undefined ||
+              type(a).lane !== 'integer' ||
+              type(a).shape.length > 0
+          )
+        )
+          return fill(numbered, (k) => numbers[k] ?? use(i.args[k]));
         if (
           !threads(rows, p, i) ||
           (syntax.nativeVectors && nativeVectorArithmetic(p, i))
@@ -687,8 +815,13 @@ export function printProgram(
       if (type(a).shape.length === 0) return use(a);
       if (inlined.has(a))
         return element(index.def.get(a) as Instr & { k: 'op' }, ix);
+      // An index of `map` is a number.
+      const elem = counters?.ops.elem;
       return ix.reduce(
-        (l, j) => spell('elem', (m) => (m === 0 ? l : j)),
+        (l, j) =>
+          elem === undefined
+            ? spell('elem', (m) => (m === 0 ? l : j))
+            : fill(elem, (m) => (m === 0 ? l : j)),
         use(a)
       );
     });
@@ -705,6 +838,20 @@ export function printProgram(
     waiting && wait?.waits.has(i.fn) === true
       ? awaited(syntax.call(`${i.fn}$async`, i.args.map(use)))
       : text(i);
+
+  /** The last instruction of the body `r` of a filter, when it is the `if`
+   *  that computes the element under the condition of the filter and only
+   *  the filter reads its value (`imageFilter()` of `passes.ts`). */
+  const keptImage = (r: Region): (Instr & { k: 'if' }) | undefined => {
+    const i = r.body.at(-1);
+    return i?.k === 'if' &&
+      i.outs.length === 1 &&
+      i.cond === r.yields[0] &&
+      i.outs[0] === r.yields[1] &&
+      index.uses.get(i.outs[0]) === 1
+      ? i
+      : undefined;
+  };
 
   /** `waiting`: the asynchronous text (`wait`), at a waiting position. */
   const body = (
@@ -741,6 +888,28 @@ export function printProgram(
         return `${targets[j]}_next`;
       });
       temps.forEach((t, j) => line(`${targets[j]} = ${t};`, depth + 1));
+    };
+    /** Count the index `v` with the number `n` from the first index `lo`
+     *  (none: the number is the index), from the next line, the first of
+     *  the body. The function returned, once the lines of the body are
+     *  printed, declares the index there when they read its value. */
+    const count = (v: V, n: string, lo?: string) => {
+      const at = lines.length;
+      const c = {
+        ...(lo === undefined ? { number: n } : {}),
+        value: counters!.value(n, lo),
+        read: false,
+      };
+      counts.set(v, c);
+      return () => {
+        if (c.read)
+          lines.splice(
+            at,
+            0,
+            '  '.repeat(Math.min(depth + 1, 16)) +
+              syntax.declare(type(v), label(v), c.value)
+          );
+      };
     };
     for (const i of r.body) {
       if (
@@ -813,6 +982,25 @@ export function printProgram(
         nested(i.else, i.outs.map(name), false, waiting, i.outs);
         line('}');
       } else if (i.k === 'loop') {
+        if (scratch?.size && !i.parallel && !i.window) {
+          for (const call of i.body.body) {
+            if (call.k !== 'call') continue;
+            const count = scratch.get(call.fn)?.length;
+            if (!count) continue;
+            const buffer = `${label(i.body.params[0])}_scratch${buffers.size}`;
+            line(syntax.cells!.reserve(buffer, count));
+            buffers.set(call, buffer);
+          }
+        }
+        const cells = syntax.cells
+          ? cellRecurrences(i, r, index, syntax.cells.sites)
+          : [];
+        for (const { array, read, seed } of cells) {
+          const local = `${name(read)}_prev`;
+          previous.set(read, local);
+          line(syntax.cells!.guard(use(array), local));
+          line(syntax.declare(type(seed), local, use(seed), true));
+        }
         const plan = syntax.prefix && prefixPlan(i, p, index);
         if (plan) {
           reversed.set(i.body.params[2], plan.takes);
@@ -838,27 +1026,47 @@ export function printProgram(
           inlined.has(update.out) &&
           fuses(rows, p, update, i) &&
           i.body.body.every((x) => fx.speculatable(x));
-        const initial = index.def.get(i.init[0]);
         // Take ownership only of a fresh allocation in this region.
         // Hoisting can give a single-use initializer to an inner loop
         // that runs repeatedly over the same array.
-        const copyInitial =
-          privateList &&
-          (index.uses.get(i.init[0]) !== 1 ||
-            once?.has(i.init[0]) ||
-            initial === undefined ||
-            !r.body.includes(initial) ||
-            !(
-              initial.k === 'list' ||
+        const fresh = (v: V): boolean => {
+          const initial = index.def.get(v);
+          return (
+            index.uses.get(v) === 1 &&
+            !once?.has(v) &&
+            initial !== undefined &&
+            r.body.includes(initial) &&
+            (initial.k === 'list' ||
               initial.k === 'numbers' ||
-              (initial.k === 'region' && initial.op === 'build')
-            ));
+              (initial.k === 'region' && initial.op === 'build'))
+          );
+        };
+        const copyInitial = privateList && !fresh(i.init[0]);
+        const seeds = new Map<number, string>();
+        if (syntax.append && !plan)
+          i.outs.forEach((v, j) => {
+            if (shared.get(i)?.has(j)) return;
+            const grown = appendPlan(i, j, p, index, fx);
+            if (grown === undefined) return;
+            const seed = fresh(i.init[j]) ? undefined : `${name(v)}_seed`;
+            if (seed !== undefined) seeds.set(j, seed);
+            grown.steps.forEach((step, x) => appends.set(x, { ...step, seed }));
+            grown.inner.forEach((k, x) =>
+              shared.set(x, (shared.get(x) ?? new Set()).add(k))
+            );
+            grown.reads.forEach((x) => inlined.delete(x));
+          });
         // A carried value has one variable: the result of the loop, which
         // the body reads as its parameter.
         i.outs.forEach((v, j) => {
           names.set(i.body.params[j + 1], name(v));
           const read = type(v).lane === 'sum' ? useAsArm : use;
-          const seed = read(i.init[j]);
+          let seed = read(i.init[j]);
+          const shareable = seeds.get(j);
+          if (shareable !== undefined) {
+            line(syntax.declare(type(v), shareable, seed));
+            seed = shareable;
+          }
           const initial = plan && j === 1 ? syntax.prefix!.start(seed) : seed;
           line(
             syntax.declare(
@@ -873,7 +1081,7 @@ export function printProgram(
         // pool, or gives `undefined` and the loop runs in order (README,
         // "Batches and `runAsync()`").
         const pooled = waiting ? wait?.loops.get(i) : undefined;
-        const k = name(i.body.params[0]);
+        const k = label(i.body.params[0]);
         if (pooled !== undefined)
           line(
             `const ${k}_p = _run.loop(${pooled.id}, ${use(i.lo)}, ${use(i.hi)}, [${pooled.passed.map(use).join(', ')}], [${pooled.lists.map(use).join(', ')}]);`
@@ -895,7 +1103,11 @@ export function printProgram(
           Number.isSafeInteger(end) &&
           end < Number.MAX_SAFE_INTEGER &&
           end - start < 1024
-            ? syntax.shortLoop(k, start, Math.max(0, end - start + 1))
+            ? syntax.shortLoop(
+                counters ? `${k}_i` : k,
+                start,
+                Math.max(0, end - start + 1)
+              )
             : undefined;
         if (short !== undefined) line(short.open);
         else
@@ -911,6 +1123,14 @@ export function printProgram(
                 : [use(i.window[0]), use(i.window[1])]
             )
             .forEach((s) => line(s));
+        // A short loop counts from its first index, a loop from 0.
+        const declareIndex =
+          counters &&
+          count(
+            i.body.params[0],
+            `${k}_i`,
+            short !== undefined || start === 0 ? undefined : `${k}_lo`
+          );
         if (privateList) {
           lines.push(...body(i.body, depth + 1, waiting));
           syntax.updateList!(name(i.outs[0]), width, (k) =>
@@ -924,6 +1144,9 @@ export function printProgram(
             waiting && !i.parallel,
             i.outs
           );
+        for (const { read, store } of cells)
+          line(`${previous.get(read)} = ${use(store)};`, depth + 1);
+        declareIndex?.();
         line('}');
         if (short?.close !== undefined) line(short.close);
         if (plan)
@@ -946,6 +1169,7 @@ export function printProgram(
           line(`_run.finishLoop(${pooled.id});`);
         }
       } else if (i.k === 'region') {
+        if (output?.copy === i) line(syntax.cells!.finish(use(output.array)));
         const step = prefixes.get(i);
         if (step === null) continue; // A tail consumed by the update.
         if (step) {
@@ -966,6 +1190,38 @@ export function printProgram(
           line(syntax.declare(type(i.outs[0]), name(i.outs[0]), list));
           continue;
         }
+        const grown = appends.get(i);
+        if (grown !== undefined) {
+          const { own, guard, push, open } = syntax.append!;
+          const list = name(i.outs[0]);
+          const size = use(i.args[0]);
+          line(guard(size));
+          line(
+            syntax.declare(
+              type(i.outs[0]),
+              list,
+              own(use(grown.list), grown.seed)
+            )
+          );
+          const { literal, tail } = grown;
+          if (literal !== undefined) {
+            const items = Array.from(
+              { length: literal.width },
+              (_, j) => `${use(literal.list)}[${j}]`
+            );
+            line(push(list, items));
+          } else {
+            // With `counters`, the loop counts with the number `k_i`.
+            const k = counters ? `${label(grown.index)}_i` : name(grown.index);
+            line(open(k, use(grown.length), size));
+            const declareIndex = counters ? count(grown.index, k) : undefined;
+            lines.push(...body(tail, depth + 1));
+            line(push(list, [use(tail.yields[0])]), depth + 1);
+            declareIndex?.();
+            line('}');
+          }
+          continue;
+        }
         const [inner] = i.regions;
         const pooled = waiting ? wait?.loops.get(i) : undefined;
         const out = name(i.outs[0]);
@@ -977,15 +1233,36 @@ export function printProgram(
           );
           line(`if (${out}_p === undefined) {`);
         }
+        const counted = counters?.regions.includes(i.op) === true;
         const s = syntax.regions[i.op]({
           outs: pooled === undefined ? i.outs.map(name) : [local],
           args: i.args.map(use),
-          params: inner.params.map(name),
+          params: inner.params.map((v, j) =>
+            counted && j === 0 ? `${label(v)}_i` : name(v)
+          ),
           pieces: i.pieces,
           ...(i.trig === undefined ? {} : { trig: i.trig }),
           ...(i.regions.length > 1 ? { closed: true } : {}),
         });
         s.open.forEach((x) => line(x));
+        const declareIndex = counted
+          ? count(inner.params[0], `${label(inner.params[0])}_i`)
+          : undefined;
+        const image = s.kept && keptImage(inner);
+        if (image !== undefined) {
+          const before = inner.body.slice(0, -1);
+          lines.push(...body({ ...inner, body: before }, depth + 1));
+          line(`if (${use(image.cond)}) {`, depth + 1);
+          const facts = guards(image.cond).filter((v) => !guarded.has(v));
+          facts.forEach((v) => guarded.add(v));
+          lines.push(...body(image.then, depth + 2));
+          line(s.kept!.store(use(image.then.yields[0])), depth + 2);
+          facts.forEach((v) => guarded.delete(v));
+          line('}', depth + 1);
+          declareIndex?.();
+          s.kept!.close.forEach((x) => line(x));
+          continue;
+        }
         lines.push(...body(inner, depth + 1));
         const last = i.regions[i.regions.length - 1];
         if (last !== inner) {
@@ -993,6 +1270,7 @@ export function printProgram(
           lines.push(...body(last, depth + 1));
         }
         s.close(last.yields.map(use)).forEach((x) => line(x));
+        declareIndex?.();
         if (pooled !== undefined) {
           line(`  ${out} = ${local};`);
           line('} else {');
@@ -1026,6 +1304,8 @@ export function printProgram(
   };
 
   const returned = (f: IRFunction): string[] => {
+    slots = scratch?.get(f.name);
+    output = syntax.cells && scanOutput(f, index, syntax.cells.sites);
     decided = cyclic?.has(f.name) ?? false;
     const ys = f.body.yields;
     const waiting = wait !== undefined;
@@ -1084,7 +1364,13 @@ export function printProgram(
         type: type(v),
       }));
       if (wait === undefined)
-        return syntax.fn(f.name, params, f.results[0], returned(f));
+        return syntax.fn(
+          f.name,
+          params,
+          f.results[0],
+          returned(f),
+          scratch?.has(f.name)
+        );
       return [
         `const ${f.name}$async = async (${params.map((x) => x.name).join(', ')}) => {`,
         'try {',

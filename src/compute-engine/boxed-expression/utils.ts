@@ -2,10 +2,13 @@ import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { withHiddenValues } from './hidden-values.js';
 import {
+  isInertTagConstructor,
   isOperatorDef,
   isValueDef,
   protocolDispatcherMarks,
 } from './definition-guards.js';
+import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
+import { isComputedNameCall } from './quotation.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import type {
@@ -56,6 +59,7 @@ import {
   numericValue,
   readBinding,
 } from './type-guards.js';
+import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
@@ -389,10 +393,11 @@ const TRANSFORMER_HEADS = new Set([
  * `Integrate`, `Limit`) has no rule for these operators, so it reduces such a
  * call to its closed form first (`reduceClosedFormCall()`). `Sum` is a
  * member only in the form over a collection (one operand); the form with
- * `Limits` has rules of its own in these algorithms. `Product` is not a
- * member: over a list of symbols it evaluates to a `Reduce` call, not to a
- * closed form. `Max` and `Min` are not members: `PiecewiseExpand` rewrites
- * them, and `D` has rules for them.
+ * `Limits` has rules of its own in these algorithms. A `Product` over a
+ * collection is a `Reduce` call in canonical form, so `Reduce` is a member.
+ * `CharacteristicPolynomial`, `Polynomial` and `Normal` (of a `Series`)
+ * give a polynomial. `Max` and `Min` are not members: `PiecewiseExpand`
+ * rewrites them, and `D` has rules for them.
  */
 const CLOSED_FORM_HEADS = new Set([
   'Determinant',
@@ -401,6 +406,10 @@ const CLOSED_FORM_HEADS = new Set([
   'Norm',
   'Mean',
   'Sum',
+  'Reduce',
+  'CharacteristicPolynomial',
+  'Polynomial',
+  'Normal',
 ]);
 
 /**
@@ -421,19 +430,70 @@ export function isClosedFormCandidate(expr: Expression): boolean {
  * `CLOSED_FORM_HEADS` whose evaluation gives a number expression with another
  * operator; `undefined` otherwise. An evaluation that keeps the operator
  * (`Mean` of symbols, `Sum` of a symbol) gives `undefined`, so the call stays
- * as it is. So does an evaluation whose type is not a number type:
+ * as it is. So does an evaluation whose type is not a number type, unless it
+ * is made only of scalar arithmetic (`isScalarArithmetic()`):
  * `Dot([x, 1], [x, 1])` with `x` of type `unknown` is
  * `MatrixMultiply([x, 1], [x, 1])`, because `x` can be a vector.
  *
  * The evaluation substitutes the values of the symbols, as the evaluation of
  * a `TRANSFORMER_HEADS` member does: a caller that must keep a variable
  * symbolic shields it (`withValueShield()`).
+ *
+ * A call that reads a variable of an enclosing binder (`binderNames`) is not
+ * evaluated: the variable has no value here. In
+ * `Sum([Product([(x - j) for j in 1..3 if j != i]) for i in 1..3])`, the
+ * product evaluated alone filtered out every `j`, as the test `j != i`
+ * with `i` unknown is not decided, and the product became `1`.
  */
-export function reduceClosedFormCall(expr: Expression): Expression | undefined {
+export function reduceClosedFormCall(
+  expr: Expression,
+  binderNames: ReadonlySet<string> = EMPTY_NAME_SET
+): Expression | undefined {
   if (!isClosedFormCandidate(expr)) return undefined;
+  if (capturedUnder(expr, binderNames)) return undefined;
   const value = expr.evaluate();
   if (value.operator === expr.operator) return undefined;
-  return value.type.matches('number') ? value : undefined;
+  return value.type.matches('number') || isScalarArithmetic(value)
+    ? value
+    : undefined;
+}
+
+/** The operators of `isScalarArithmetic()`. */
+const SCALAR_ARITHMETIC_HEADS = new Set([
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+]);
+
+/**
+ * Whether `expr` is made only of numbers, symbols whose type is `unknown` or
+ * a number type, and the scalar arithmetic operators
+ * (`SCALAR_ARITHMETIC_HEADS`), with no list.
+ *
+ * The evaluation of a closed-form call gives such an expression when it
+ * reads each element as a scalar, also when the static type of a symbol in it
+ * does not exclude a list. That type then makes the type of the arithmetic a
+ * union with lists: with `t` of type `unknown`, the body of
+ * `lagrange(xs, ys, t)` evaluates to `3t(2 - t) + …`, whose type is
+ * `list<…> | number | tuple`. The evaluation of `Dot([x, 1], [x, 1])` reads
+ * `x` as a possible vector and gives `MatrixMultiply(…)`, which is not such
+ * an expression.
+ */
+function isScalarArithmetic(expr: Expression): boolean {
+  if (isNumber(expr)) return true;
+  // A symbol declared as a list or a matrix (`A + B`) is not a scalar.
+  if (isSymbol(expr)) return expr.type.isUnknown || expr.type.matches('number');
+  return (
+    isFunction(expr) &&
+    SCALAR_ARITHMETIC_HEADS.has(expr.operator) &&
+    isLibraryOperator(expr) &&
+    expr.ops.every(isScalarArithmetic)
+  );
 }
 
 /**
@@ -505,7 +565,7 @@ function canReduceHostCall(expr: Expression): boolean {
 export function isImpureHostDefinition(
   def: BoxedOperatorDefinition | undefined
 ): boolean {
-  if (def?.evaluate === undefined) return false;
+  if (!def?.evaluate && !def?.evaluateAsync) return false;
   const marks = def as { _isLambda?: boolean; _standardLibrary?: boolean };
   if (marks._isLambda || marks._standardLibrary) return false;
   return !def.pure;
@@ -535,23 +595,86 @@ export function isImpureHostDefinition(
  */
 export function callsImpureHostOperator(
   expr: Expression,
-  variables: ReadonlySet<string> = EMPTY_NAME_SET,
+  variables: ReadonlySet<string> = EMPTY_NAME_SET
+): boolean {
+  return formulaReaches(
+    expr,
+    variables,
+    (node, binding) =>
+      binding !== undefined &&
+      'operator' in binding &&
+      (isSymbol(node) || !isLibraryOperator(node)) &&
+      isImpureHostDefinition(binding.operator),
+    { unknown: true, skipProviders: false }
+  );
+}
+
+/**
+ * Whether `expr` holds a `Symbol` call that computes its name
+ * (`isComputedNameCall()`), directly, in the body of a user function that it
+ * calls or names, or in the value of a symbol that holds a formula, at any
+ * depth, as `callsImpureHostOperator()` reads them. A formula operator (`D`,
+ * `Integrate`, `Limit`, `Series`, `Solve`, `Residue`) stays unevaluated for
+ * such an operand: its rules find a variable by its name, and the name of the
+ * call is not known until the call runs, so they would read the call as a
+ * constant (`D(v(1)^2, x1)` with `v(k) := Symbol("x", k)` would be `0`). The
+ * call that is written in the formula and reads only values of the caller is
+ * computed before the operator binds its variables
+ * (`requestComputedNames()`), and is no longer in the formula here.
+ *
+ * The value of a constant that a host value provider computes is not read:
+ * after a precision change, the read would run the provider. The rules of a
+ * formula operator keep such a constant as a symbol (`D(sin(k)·x, x)` is
+ * `sin(k)`), so its value does not enter the result. The value of a function
+ * that a call names is read: the rules read its body too.
+ */
+export function holdsComputedName(
+  expr: Expression,
+  variables: ReadonlySet<string> = EMPTY_NAME_SET
+): boolean {
+  return formulaReaches(expr, variables, (node) => isComputedNameCall(node), {
+    unknown: true,
+    skipProviders: true,
+  });
+}
+
+/** Whether `def` is a constant whose value a host value provider computes. */
+function isProvidedConstant(def: BoxedValueDefinition | undefined): boolean {
+  return def !== undefined && def.isConstant === true && def._hasValueProvider;
+}
+
+/**
+ * Whether `found` is true of a node that `expr` holds, directly, in the body
+ * of a user function that it calls or names, or in the value of a symbol that
+ * holds a formula, at any depth (`callsImpureHostOperator()`). `found` gets
+ * each symbol and each call, with the definition that it reads. A node that
+ * is not canonical and whose canonical form is not canonical either is not
+ * walked: it gives `unknown`. With `skipProviders`, the value of a symbol
+ * that is a constant with a host value provider is not read
+ * (`holdsComputedName()`).
+ */
+function formulaReaches(
+  expr: Expression,
+  variables: ReadonlySet<string>,
+  found: (node: Expression, binding: ReturnType<typeof readBinding>) => boolean,
+  options: { unknown: boolean; skipProviders: boolean },
   seen: Set<Expression> = new Set()
 ): boolean {
   if (seen.has(expr)) return false;
   seen.add(expr);
+  const { unknown, skipProviders } = options;
+  const reaches = (x: Expression) =>
+    formulaReaches(x, variables, found, options, seen);
   if (!expr.isCanonical && !expr.isStructural) {
     // A canonical form that is not canonical either (a call whose
     // `canonical` handler declines) is a new object at each read, so the
-    // walk would not end: its evaluation is not known, and it counts as a
-    // call that is not pure.
+    // walk would not end: its evaluation is not known.
     const canonical = expr.canonical;
-    if (!canonical.isCanonical && !canonical.isStructural) return true;
-    return callsImpureHostOperator(canonical, variables, seen);
+    if (!canonical.isCanonical && !canonical.isStructural) return unknown;
+    return reaches(canonical);
   }
   // A dictionary holds its values outside its operands.
-  if (isDictionaryNode(expr))
-    return expr.values.some((x) => callsImpureHostOperator(x, variables, seen));
+  if (isDictionaryNode(expr)) return expr.values.some(reaches);
   if (isSymbol(expr)) {
     if (variables.has(expr.symbol)) return false;
     // A symbol held by a lazy operator can be structural: it is bound to
@@ -560,36 +683,35 @@ export function callsImpureHostOperator(
     // that its name resolves to (`readBinding()`).
     const bound = expr.isCanonical ? expr : expr.canonical;
     const binding = readBinding(bound);
-    // A user function defined by a function literal is not an impure host
-    // definition: its literal is walked below.
+    // The literal of a user function is walked below.
+    if (found(bound, binding)) return true;
+    const occurrence = valueDefinitionOfOccurrence(expr);
+    const named =
+      binding !== undefined && 'value' in binding ? binding.value : undefined;
     if (
-      binding !== undefined &&
-      'operator' in binding &&
-      isImpureHostDefinition(binding.operator)
+      skipProviders &&
+      (isProvidedConstant(occurrence) || isProvidedConstant(named))
     )
-      return true;
-    const body =
-      functionLiteralOfSymbol(expr) ??
-      valueDefinitionOfOccurrence(expr)?.value ??
-      (binding !== undefined && 'value' in binding
-        ? binding.value.value
-        : undefined);
+      return false;
+    // `functionLiteralOfSymbol()` follows an alias (`a := k`) and reads the
+    // value at its end. With `skipProviders`, an alias is walked as a
+    // symbol, so that each name it passes gets the test above.
+    const value = skipProviders
+      ? (occurrence?.value ?? named?.value)
+      : undefined;
+    const body = isSymbol(value)
+      ? value
+      : (functionLiteralOfSymbol(expr) ?? occurrence?.value ?? named?.value);
     // A number or string literal holds no call. A list is walked: its
     // static type does not show an unevaluated call among its elements.
     if (body === undefined || isNumber(body) || isString(body)) return false;
-    return callsImpureHostOperator(body, variables, seen);
+    return reaches(body);
   }
   if (!isFunction(expr)) return false;
   // A call boxed before its function was declared reads the definition
   // that its head resolves to (`readBinding()`).
   const binding = readBinding(expr);
-  if (
-    binding !== undefined &&
-    'operator' in binding &&
-    !isLibraryOperator(expr) &&
-    isImpureHostDefinition(binding.operator)
-  )
-    return true;
+  if (found(expr, binding)) return true;
   // The body of a called user function, or the value of the name of the
   // call when it holds another function (`g := F`, then `g(x)`).
   const callee =
@@ -597,9 +719,8 @@ export function callsImpureHostOperator(
     (binding !== undefined && 'value' in binding
       ? binding.value.value
       : undefined);
-  if (callee !== undefined && callsImpureHostOperator(callee, variables, seen))
-    return true;
-  return expr.ops.some((x) => callsImpureHostOperator(x, variables, seen));
+  if (callee !== undefined && reaches(callee)) return true;
+  return expr.ops.some(reaches);
 }
 
 /**
@@ -800,7 +921,7 @@ function reduceTransformerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  const closedForm = reduceClosedFormCall(expr);
+  const closedForm = reduceClosedFormCall(expr, binderNames);
   if (closedForm !== undefined)
     return capturedUnder(closedForm, binderNames) ? expr : closedForm;
   const hostValue = hostCallValueUnder(expr, binderNames, onHostError);
@@ -1777,11 +1898,9 @@ export function valueDefinitionOfOccurrence(
  * Replace symbols bound to a value by that value, except for the names in
  * `protect`.
  *
- * A symbol whose value *contains* the unknown hides it from the solver:
- * `Solve(s = 2, w)` with `s := (9 - w²)/4` saw an equation with no `w` in it
- * and returned `[]` — which by contract means "proven no solutions". A
- * coefficient symbol was already resolved further down the pipeline; only a
- * binding that conceals the unknown was mishandled.
+ * The `solve()` method can receive an equation in which a value hides
+ * the unknown. The `Solve` operator first prepares the written equation
+ * and shields literal coefficients, including names inside systems.
  *
  * Reads the *stored* value (`.value`), never `.evaluate()`: evaluating would
  * resolve the unknown inside that value too (with `w := 7`, `s.evaluate()`
@@ -1943,6 +2062,13 @@ function mapOperandsUnderBinders(
  * `resolveBoundSymbols()` explains. With `a := [n + 1]`,
  * `Expand(Sum(n·a[1], Limits(n, 1, 3)))` keeps `a[1]`.
  *
+ * A read by position of another collection (`At(Range(1, 2), 1)`, a
+ * comprehension, `Reverse([1, 2])`) has no element written out to hand back.
+ * When no variable can occur in it, its evaluation cannot substitute one, and
+ * the read is replaced by its value (`closedReadValue()`). So is a call of
+ * `Length`, `Max` or `Min` in which no variable can occur
+ * (`Length(Range(1, 2))`).
+ *
  * Every other read is left as it is: an index out of range, an absent key,
  * and a `Field` of a value that is not a dictionary (a nominal type, a
  * color, a list of records).
@@ -1981,7 +2107,99 @@ function reduceStructuralReads(
     ? expr
     : rebuildCall(expr, reduced);
 
-  return structuralRead(self, keyedOnly, binderNames) ?? self;
+  const element = structuralRead(self, keyedOnly, binderNames);
+  if (element !== undefined) return element;
+  return (keyedOnly ? undefined : closedReadValue(self, binderNames)) ?? self;
+}
+
+/**
+ * The reads of a collection that `closedReadValue()` evaluates: the reads by
+ * position, and the length, the maximum and the minimum. `Max` and `Min` are
+ * not in `CLOSED_FORM_HEADS`, because that set also evaluates a call with a
+ * variable in it.
+ */
+const CLOSED_READ_HEADS = new Set([
+  'At',
+  'First',
+  'Last',
+  'Length',
+  'Max',
+  'Min',
+]);
+
+/**
+ * The value of a read of a collection (`CLOSED_READ_HEADS`) that no variable
+ * can occur in: each free symbol is a constant whose value is a number
+ * (`Pi`), and each call is a call of a library operator. `undefined` for every
+ * other expression, for a read with an effect or a random value, and when the
+ * value is not a number expression (an absent element, a list of elements).
+ * With `p(xs, t) = (t - length(xs))·(t - 1)`, `Expand(p([1, 2], x))` reads
+ * `Length([1, 2])` as `2`. `Max(x, 1)` keeps its form: `x` is a variable.
+ *
+ * A call of a host operator or of a user function that is not inlined can
+ * give a formula in a variable that the caller must keep: with `x := 5` and
+ * `Out(2)` whose handler gives `[x²]`, the value of `At(Out(2), 1)` is `25`.
+ *
+ * A symbol with a value (`c[1]` with `let c = 1..2`) is not a constant: the
+ * callers that read the values of symbols replace it first
+ * (`resolveBoundSymbols()`), and the others keep its name.
+ */
+function closedReadValue(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  const operator = expr.operator;
+  if (!CLOSED_READ_HEADS.has(operator)) return undefined;
+  if (!isFunction(expr) || !callsOnlyLibraryOperators(expr)) return undefined;
+  if (!isTransitivelyPure(expr)) return undefined;
+
+  let closed = true;
+  _freeNames(expr, (sym) => {
+    const def = valueDefinitionOfOccurrence(sym);
+    if (!def?.isConstant || !def.value || !isNumber(def.value)) closed = false;
+  });
+  if (!closed) return undefined;
+  // `selectedElement()` refuses a complex index too.
+  if (
+    operator === 'At' &&
+    expr.ops.some((op, i) => i > 0 && isNumber(op) && op.isComplex)
+  )
+    return undefined;
+
+  let value: Expression;
+  try {
+    value = expr.evaluate();
+  } catch (e) {
+    // The preparation of an operand does not fail for an element that is far
+    // in a collection: the read can be in a branch that is not taken.
+    if (isIterationLimitCancellation(e)) return undefined;
+    throw e;
+  }
+  if (value.operator === operator || !value.type.matches('number'))
+    return undefined;
+  if (isNumber(value) && value.isNaN) return undefined;
+  return capturedUnder(value, binderNames) ? undefined : value;
+}
+
+/**
+ * Whether each call in `expr` is a call of a library operator. A dictionary
+ * answers `false`: its values are not operands, and they are not walked. A
+ * node that occurs more than once in the tree is walked once.
+ */
+function callsOnlyLibraryOperators(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (isDictionaryNode(e)) return false;
+    if (!isFunction(e) || seen.has(e)) continue;
+    seen.add(e);
+    if (!isLibraryOperator(e)) return false;
+    // A store-backed list holds numbers only, and reading its `ops` would box
+    // every element.
+    if (e._numericStore === undefined) for (const op of e.ops) pending.push(op);
+  }
+  return true;
 }
 
 /**
@@ -2153,7 +2371,9 @@ export function reduceTransformerOperand(
 ): Expression {
   const resolved = reduceStructuralIndex(
     resolveBoundSymbols(
-      inlineLambdaApplications(reduceParseHeads(expr)),
+      inlineLambdaApplications(
+        reduceParseHeads(canonicalValidOperandsOfInvalidTree(expr))
+      ),
       protect
     )
   );
@@ -2178,6 +2398,55 @@ export function hasShieldableValue(
 }
 
 const EMPTY_NAME_SET: ReadonlySet<string> = new Set<string>();
+
+/** The operators of an invalid tree whose operands the arithmetic of the
+ * transformers reads (`canonicalValidOperandsOfInvalidTree()`). None of them
+ * has a scope of its own. */
+const ARITHMETIC_TREE_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+]);
+
+/**
+ * `expr`, with each valid operand of an invalid arithmetic node in its
+ * canonical form.
+ *
+ * `.canonical` returns an invalid tree as it is, with every node raw, so the
+ * operand of a lazy transformer (`Expand(2·(-2x + If(0 < x, Error("bad"),
+ * 0)))`) holds valid subtrees that are not canonical (`-2x`), and the
+ * arithmetic of the transformer asserts that a valid operand is canonical.
+ * The invalid nodes stay raw: the arithmetic keeps each one as written
+ * (`negateTerm()`). The walk goes down only through the operators of
+ * `ARITHMETIC_TREE_OPERATORS`: an operand of another operator is not read by
+ * the arithmetic, and a scoped operator canonicalizes its body in its own
+ * scope.
+ */
+function canonicalValidOperandsOfInvalidTree(expr: Expression): Expression {
+  if (
+    expr.isCanonical ||
+    expr.isStructural ||
+    expr.isValid ||
+    !isFunction(expr) ||
+    !ARITHMETIC_TREE_OPERATORS.has(expr.operator)
+  )
+    return expr;
+  let changed = false;
+  const ops = expr.ops.map((op) => {
+    const result = op.isValid
+      ? op.canonical
+      : canonicalValidOperandsOfInvalidTree(op);
+    if (result !== op) changed = true;
+    return result;
+  });
+  if (!changed) return expr;
+  return expr.engine._fn(expr.operator, ops, { canonical: false });
+}
 
 /**
  * The refusal of an absent operand of an expression transformer (`Expand`,
@@ -2216,11 +2485,8 @@ export function absentTransformerOperandError(
  * application (`F(x,y,z)` → its body) and following a symbol bound to a list
  * (`let g = […]`) — WITHOUT substituting any scalar values.
  *
- * Used by `JacobianMatrix` to decide system-vs-gradient on what the operand
- * denotes, without resolving the differentiation variables: with `x := 5` and
- * `g := [x²y, x+y]`, `JacobianMatrix(g, [x,y])` must still differentiate a list
- * of `x`, not of `5`. Unlike `reduceTransformerOperand`, the list elements are
- * left exactly as stored.
+ * For `JacobianMatrix` only an applied function can supply a stored list
+ * this way. A bare data name is a literal formula.
  *
  * The symbol is read through the binding of its occurrence
  * (`valueDefinitionOfOccurrence()`), not by its name in the scope of the
@@ -2262,7 +2528,7 @@ function reduceProducerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  const closedForm = reduceClosedFormCall(expr);
+  const closedForm = reduceClosedFormCall(expr, binderNames);
   if (closedForm !== undefined)
     return capturedUnder(closedForm, binderNames) ? expr : closedForm;
   const hostValue = hostCallValueUnder(expr, binderNames);
@@ -2798,13 +3064,11 @@ function isAssignedVariableName(
   name: string
 ): boolean {
   const def = ce.lookupDefinition(name);
-  if (!isValueDef(def)) return false;
+  if (!isValueDef(def) || def.value.isConstant) return false;
   // A value that a value shield hides (`withHiddenValues()`) is still an
   // assigned value.
   const value = def.value.value ?? def.value.storedValue;
-  if (value === undefined || value === null) return false;
-  if (def.value.isConstant === true) return false;
-  return true;
+  return value !== undefined && value !== null;
 }
 
 /**
@@ -2890,6 +3154,17 @@ export function withDrawRollback<T>(ce: ComputeEngine, fn: () => T): T {
   return result;
 }
 
+/** References omit constants. User constants still denote written names in
+ * a formula. Bound indices must not mask a same-named capture of a callee. */
+export function formulaSymbols(body: Expression): string[] {
+  const names = [...body.references];
+  for (const name of body.symbols) {
+    const def = body.engine.lookupDefinition(name);
+    if (isValueDef(def) && def.value.isConstant) names.push(name);
+  }
+  return names;
+}
+
 /**
  * Run `fn` with each name in `names` shielded from its assigned value: for the
  * duration of the call, a read of the value of the definition that the name
@@ -2919,18 +3194,51 @@ export function withDrawRollback<T>(ce: ComputeEngine, fn: () => T): T {
 export function withValueShield<T>(
   ce: ComputeEngine,
   names: Iterable<string>,
-  fn: () => T
+  fn: () => T,
+  mode?: 'formula'
 ): T {
   const found = new Map<string, object>();
   for (const name of names) {
     if (found.has(name)) continue;
-    const def = assignedBindingOutsideBinders(ce, name);
+    const def = assignedBindingOutsideBinders(ce, name, mode);
     if (def !== undefined && 'value' in def) found.set(name, def.value);
   }
   if (found.size === 0) return fn();
-  return withHiddenValues([...found.values()], () =>
-    ce._withValueShieldKey(fn)
+  return withHiddenValues(
+    [...found.values()],
+    () => ce._withValueShieldKey(fn),
+    mode
   );
+}
+
+/**
+ * The values that `withValueShield(ce, names, fn, mode)` hides, by name, when
+ * each of them is a number literal; `undefined` when no name is hidden or when
+ * a hidden value is not a number literal.
+ *
+ * A binder that computes a formula with its coefficients hidden can compute it
+ * again with these values in place when the formula has no closed form in the
+ * symbols.
+ */
+export function shieldedNumericValues(
+  ce: ComputeEngine,
+  names: Iterable<string>,
+  mode?: 'formula'
+): Map<string, Expression> | undefined {
+  const values = new Map<string, Expression>();
+  for (const name of names) {
+    if (values.has(name)) continue;
+    const def = assignedBindingOutsideBinders(ce, name, mode);
+    if (def === undefined || !('value' in def)) continue;
+    // A constant with a value provider is computed at the current precision:
+    // it is not a coefficient with a value of its own.
+    if (def.value._hasValueProvider) return undefined;
+    const value = def.value.value;
+    if (value === undefined || value === null || !isNumber(value))
+      return undefined;
+    values.set(name, value);
+  }
+  return values.size === 0 ? undefined : values;
 }
 
 /** The first binding of `name` up the current scope chain that is not the
@@ -2938,15 +3246,31 @@ export function withValueShield<T>(
  * value; otherwise `undefined`. */
 function assignedBindingOutsideBinders(
   ce: ComputeEngine,
-  name: string
+  name: string,
+  mode?: 'formula'
 ): BoxedDefinition | undefined {
   for (let s: Scope | null = ce.context.lexicalScope; s; s = s.parent) {
     const found = s.bindings.get(name);
     if (found === undefined) continue;
     if (!('value' in found)) return undefined;
+    // A constant provider can run after a precision change. Deciding
+    // whether to hide it must not itself request a fresh value.
+    if (found.value.isConstant && found.value._hasValueProvider)
+      return mode === 'formula' && s !== ce.contextStack[0]?.lexicalScope
+        ? found
+        : undefined;
     const value = found.value.value;
+    if (
+      mode === 'formula' &&
+      (isFunction(value, 'Function') ||
+        (isSymbol(value) && value.type.matches('function')))
+    )
+      return undefined;
     if (value !== undefined && value !== null)
-      return found.value.isConstant === true ? undefined : found;
+      return found.value.isConstant === true &&
+        (mode !== 'formula' || s === ce.contextStack[0]?.lexicalScope)
+        ? undefined
+        : found;
     if (binderBindingOf(ce, name, s) === undefined) return undefined;
   }
   return undefined;
@@ -3064,6 +3388,16 @@ export function defIsCallableShaped(def: BoxedDefinition | undefined): boolean {
   if (def === undefined) return false;
   if ('operator' in def) return true;
   if (!('value' in def)) return false;
+  // A declared signature with `unknown` slots is callable whatever its slots
+  // are, so do not read `type`, which derives them from the body. That read
+  // is slow, and it can run while the signature of this definition is being
+  // derived: a copy of the body of a callee is boxed, and a parameter of the
+  // callee has the name of this function. The read is then of a provisional
+  // signature, the results of the derivations in progress are not kept
+  // (`noteReentrantSignatureRead()`), and each call derives its callees again
+  // (CE-3200).
+  if (def.value._signatureSkeleton !== undefined && !def.value.inferredType)
+    return true;
   if (containsSignatureArm(def.value.type?.type)) return true;
   const v = def.value.value;
   if (v === undefined) return false;
@@ -3122,6 +3456,9 @@ export function updateDef(
   )
     assertKindHeadWritable(ce, supersededOperator);
   beforeDefinitionWrite(def);
+  // A tagged value bound to this record reads the definition for its data
+  // level (`tagConstructorEpoch()`).
+  if (isInertTagConstructor(supersededOperator)) noteTagConstructorReplaced();
 
   // A definition CONSTRUCTED by this call (as opposed to one the caller
   // passed in already boxed). Only such a half receives the provenance
@@ -3301,7 +3638,7 @@ export function updateDef(
     // and a declaration that shadows a callable binding advances the version
     // through its `declare` event (`shadowsCallable`). (2) It rebuilds a
     // stored literal that waited on `name`: `repairWave`
-    // (`function-utils.ts`) advances the version for each literal it
+    // (`provisional-repair.ts`) advances the version for each literal it
     // installs. Without this, every boxing of a function literal that applies
     // an undeclared name, which declares that name in the literal's own new
     // scope, advanced the version and invalidated every memoized signature:

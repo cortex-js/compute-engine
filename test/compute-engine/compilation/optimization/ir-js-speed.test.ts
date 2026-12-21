@@ -545,15 +545,16 @@ describe('IR profile, batch G15: loops end', () => {
     ).toBe(9007199254740991);
   });
 
-  test('the bigint mode counts with a bigint and gives exact values', () => {
+  test('the bigint mode counts with a number and gives exact values', () => {
     const json = [
       'Sum',
       ['Multiply', 'k', 'm'],
       ['Limits', 'k', 'n', ['Add', 'n', 2]],
     ];
     const r = js(json, { mode: 'bigint' });
+    // The index is the bigint of the first index plus the count.
     expect(textOf(r)).toMatch(
-      /for \(let (v\d+)_i_b = 0n, .* for \(let \1_i = \1_i_b; \1_i < \1_i_e; \1_i\+\+\)/
+      /for \(let (v\d+)_i_b = 0, .* for \(let \1_i = \1_i_b; \1_i < \1_i_e; \1_i\+\+\) \{\n\s*const \1 = \1_lo \+ BigInt\(\1_i\);/
     );
     const n = 2n ** 60n;
     expect(r.run!({ m: 3, n } as never)).toBe(3n * (3n * n + 3n));
@@ -649,4 +650,44 @@ describe('IR profile, batch G15: robustness', () => {
     ]);
     expect(performance.now() - start).toBeLessThan(30_000);
   });
+});
+
+test('a numeric list feeds a single reduction or selection without a temporary', () => {
+  const sum = js(['Sum', ['Add', ['Sin', 'L'], 2]]);
+  const select = js(['If', ['Less', ['Sin', 'L'], 0], 1, 0]);
+  expect(textOf(sum)).not.toContain('new Array(');
+  expect(textOf(select).match(/new Array\(/g)).toHaveLength(1);
+  for (const L of [[], [-1], list(1025)]) {
+    expect(sum.run!({ L })).toBe(L.reduce((s, x) => s + (Math.sin(x) + 2), 0));
+    expect(select.run!({ L })).toEqual(L.map((x) => Math.sin(x) < 0 ? 1 : 0));
+  }
+});
+
+test.each(['integer', 'real'])('dense %s product preserves dot order and the tail', (lane) => {
+  const engine = new ComputeEngine();
+  engine.declare('A', `matrix<${lane}^2x129>`);
+  engine.declare('B', `matrix<${lane}^129x11>`);
+  const r = compile(engine.box(['MatrixMultiply', 'A', 'B']), IR);
+  expect(r.code).toContain('_mmul(');
+  const A = [
+    [1e16, 1, -1e16, ...Array(126).fill(0)],
+    Array.from({ length: 129 }, (_, i) => i - 7),
+  ];
+  const B = A[1].map((_, i) =>
+    Array.from({ length: 11 }, (_, j) => i < 3 ? 1 : i - j)
+  );
+  const expected = A.map((row) => B[0].map((_, j) =>
+    row.reduce((s, x, i) => s + x * B[i][j], 0)
+  ));
+  expect(r.run!({ A, B })).toEqual(expected);
+  const loaded = createJavaScriptRuntime().load({
+    code: r.code,
+    preamble: r.preamble,
+    preambleOnce: r.preambleOnce,
+    runtimeVersion: r.runtimeVersion,
+    calling: r.calling,
+  } as StoredJavaScript);
+  expect(loaded({ A, B })).toEqual(expected);
+  expect(() => engine.withStepBudget({ steps: 0 }, () => r.run!({ A, B })))
+    .toThrow(CancellationError);
 });

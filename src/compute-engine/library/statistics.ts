@@ -1,4 +1,5 @@
 import { isMeasurement } from './measurement-arithmetic.js';
+import { bigintDigits } from '../../big-decimal/utils.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   operandLiteralValue,
@@ -34,7 +35,10 @@ import {
   applyOnImaginaryAxis,
   shouldNumericize,
 } from '../boxed-expression/apply.js';
-import { floatIfFloatOperand } from '../boxed-expression/float-result.js';
+import {
+  asFloat,
+  floatIfFloatOperand,
+} from '../boxed-expression/float-result.js';
 import { infinitePoint } from '../boxed-expression/infinite-point.js';
 import {
   isAbsentSymbol,
@@ -74,7 +78,9 @@ import {
   bigSkewness,
   bigVariance,
   correlation,
+  countInBins,
   covariance,
+  equalBinEdges,
   interquartileRange,
   kurtosis,
   mean,
@@ -88,6 +94,11 @@ import {
   standardDeviation,
   variance,
 } from '../numerics/statistics.js';
+import {
+  MAX_FIT_DEGREE,
+  rationalPolynomialFit,
+} from '../numerics/polynomial-fit.js';
+import { exactDecimalRational } from '../numerics/rationals.js';
 import type {
   Expression,
   OperandDescriptor,
@@ -114,7 +125,11 @@ import {
   boxBignumResult,
   withDrawRollback,
 } from '../boxed-expression/utils.js';
-import { numberLiteralOf, toInteger } from '../boxed-expression/numerics.js';
+import {
+  asRational,
+  numberLiteralOf,
+  toInteger,
+} from '../boxed-expression/numerics.js';
 import { randomCount } from './random-utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { findFit, findFitAsync, fitRecordType } from '../nonlinear-fit.js';
@@ -250,16 +265,6 @@ function computeBinning(
     };
   if (data.length === 0) return undefined;
 
-  // A loop, not `Math.min(...data)`: a spread passes every element as a
-  // call argument, and a data list of a few hundred thousand values
-  // overflows the call stack that way.
-  let min = Infinity;
-  let max = -Infinity;
-  for (const v of data) {
-    if (v < min) min = v;
-    if (v > max) max = v;
-  }
-
   let binEdges: number[];
   if (binsArg.isCollection) {
     const edges = [...binsArg.each()];
@@ -292,31 +297,11 @@ function computeBinning(
     if (!isNumber(binsArg) || binsArg.isInteger !== true) return undefined;
     const binCount = toInteger(binsArg);
     if (binCount === null || binCount <= 0) return undefined;
-    const binWidth = (max - min) / binCount;
-    // The last edge is the maximum itself, not `min + binCount * binWidth`:
-    // that sum is rounded and can fall below the maximum, and the closed last
-    // bin then fails to hold it (`Histogram` of 20 values from 2.4 to 15.2
-    // with 5 bins counted 19 values).
-    binEdges = Array.from({ length: binCount + 1 }, (_, i) =>
-      i === binCount ? max : min + i * binWidth
-    );
+    binEdges = equalBinEdges(data, binCount);
   }
   if (binEdges.length < 2) return undefined;
 
-  const counts = Array(binEdges.length - 1).fill(0);
-  const lastBin = binEdges.length - 2;
-  for (const x of data) {
-    for (let i = 0; i <= lastBin; i++) {
-      const inBin =
-        x >= binEdges[i] &&
-        (x < binEdges[i + 1] || (i === lastBin && x <= binEdges[i + 1]));
-      if (inBin) {
-        counts[i]++;
-        break;
-      }
-    }
-  }
-  return { binEdges, counts };
+  return { binEdges, counts: countInBins(data, binEdges) };
 }
 
 /** Data whose every element is a proven finite real. */
@@ -1492,7 +1477,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'Uses the Moore–McCabe (exclusive-hinges) convention: the sample is ' +
         'split at its median, and Q1/Q3 are the medians of the lower/upper ' +
         'halves with the overall median excluded from both halves when the ' +
-        'sample size is odd.',
+        'sample size is odd. `Quantile` at 1/4 and 3/4 can differ: it ' +
+        'interpolates linearly between two data (method 7 of Hyndman and Fan).',
       keywords: ['percentile'],
       complexity: 1200,
       // Each component carries the same claim `Median` does, for the same
@@ -1984,8 +1970,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
     // `Tuple(b0, b1)` for the fit `b0 + b1·x`; `PolynomialFit` returns the
     // ascending coefficient `List(c0, …, c_deg)`. An optional trailing
     // variable symbol returns the fitted *expression* in that variable
-    // instead. Exact data → exact rational coefficients (normal equations
-    // solved by exact Gaussian elimination); inexact data / `.N()` → floats.
+    // instead. The normal equations are solved exactly; exact data → exact
+    // coefficients, inexact data / `.N()` → floats.
     //
     LinearRegression: {
       description:
@@ -2075,7 +2061,10 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'FindFit(data, model, params, vars): fit `model` (an expression in ' +
         '`vars` and the parameters) to `data`, a list of (x…, y) tuples or a ' +
         'plain list of y values. Each parameter spec is a bare symbol, ' +
-        '(a, a0), or (a, a0, lo, hi) with box constraints. Returns a record ' +
+        '(a, a0), or (a, a0, lo, hi) with box constraints. A model given as ' +
+        'a bare name supplies its value; use `Evaluate(M)` for a stored ' +
+        'model inside a larger expression or a list, and `Evaluate(ps)` ' +
+        'for stored parameters or variables. Returns a record ' +
         '{parameters, converged, residualNorm, iterations, standardErrors, ' +
         'covariance, rSquared}. `covariance` is the covariance matrix of the ' +
         'parameters, in the order of `params`: `s² (JᵀJ)⁻¹`, with `J` the ' +
@@ -2144,7 +2133,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
         model: {
           description:
-            'The model, an expression in the variables and the parameters, or a list of models that share parameters.',
+            'The model, an expression in the variables and the parameters, or a list of models that share parameters; a bare name that is not a parameter or a variable supplies its value.',
           sample: 'a * x + b',
         },
         params: {
@@ -2176,7 +2165,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
           fitRecordType('FindFit', ops[2]),
           context.engine._typeResolver
         ),
-      evaluate: (ops, { engine: ce }) => findFit(ce, ops),
+      evaluate: (ops, options) => findFit(options.engine, ops, options),
       // The global scan on the engine's kernel pool, when it has one and the
       // model compiled to code a worker can run; otherwise on this thread.
       // The data operand is evaluated with `evaluateAsync()` and the
@@ -3538,8 +3527,6 @@ function exactCorrelation(
 // Least-squares fitting.
 //
 
-const MAX_FIT_DEGREE = 12;
-
 /**
  * Parse the regression argument list: an optional trailing variable symbol,
  * an optional trailing integer degree (for `PolynomialFit`), and the data as
@@ -3727,10 +3714,53 @@ function nanCoefficients(
 }
 
 /**
+ * The most digits of a float that a fit reads as an exact rational: the
+ * position of its first or last digit, counted from the decimal point. Every
+ * double is below it.
+ */
+const MAX_FIT_DATUM_DIGITS = 1000;
+
+/**
+ * The finite real `v` as a rational with a denominator above 0: the value of
+ * a rational literal, or the decimal value of a float (`0.1` is `1/10`). A
+ * radical is read as a float when `exact` is false. `undefined` for another
+ * datum, and for a float beyond `MAX_FIT_DATUM_DIGITS`.
+ */
+function rationalDatum(
+  ce: ComputeEngine,
+  v: Expression,
+  exact: boolean
+): [bigint, bigint] | undefined {
+  if (isNumber(v) && v.isExact) {
+    const r = asRational(v);
+    if (r !== undefined) return [BigInt(r[0]), BigInt(r[1])];
+  }
+  if (exact) return undefined;
+  const x = numberLiteralOf(v);
+  if (x === undefined) return undefined;
+  const decimal = x.bignumRe ?? ce.bignum(x.re);
+  if (
+    !decimal.isFinite() ||
+    Math.abs(decimal.exponent) + bigintDigits(decimal.significand) >
+      MAX_FIT_DATUM_DIGITS
+  )
+    return undefined;
+  const r = exactDecimalRational(decimal);
+  if (r === undefined) return undefined;
+  return Array.isArray(r) ? r : [r.toBigInt(), 1n];
+}
+
+/**
  * Ascending least-squares coefficients `[c0, …, c_deg]` for `y ≈ Σ c_j x^j`,
- * via the Vandermonde normal equations `(XᵀX)β = Xᵀy`. Exact data flows through
- * exact rational elimination; inexact data / `numericApproximation` yield
- * floats. Returns `null` for degenerate (singular) inputs.
+ * via the Vandermonde normal equations `(XᵀX)β = Xᵀy`. Returns `null` for
+ * degenerate (singular) inputs.
+ *
+ * The equations are solved on the exact rational values of the data, also of
+ * floats, and the coefficients are rounded at the end: the rounding of the
+ * powers of an abscissa such as a year is larger than the coefficients of a
+ * high degree. Only data with a radical (`√2`), which have exact
+ * coefficients, and floats of a very large exponent are solved on boxed
+ * numbers.
  */
 function fitCoefficients(
   ce: ComputeEngine,
@@ -3742,11 +3772,34 @@ function fitCoefficients(
   const n = xs.length;
   if (n !== ys.length || n < degree + 1) return null;
 
-  const exact = !numericApproximation && allExact(xs) && allExact(ys);
+  const exactData = allExact(xs) && allExact(ys);
+  const exact = !numericApproximation && exactData;
+
+  const rationals = (vals: Expression[]) => {
+    const rs = vals.map((v) => rationalDatum(ce, v, exact));
+    return rs.every((r) => r !== undefined) ? rs : undefined;
+  };
+  const rxs = rationals(xs);
+  const rys = rxs && rationals(ys);
+  if (rxs && rys) {
+    const cs = rationalPolynomialFit(rxs, rys, degree, ce._deadlineFrame);
+    if (cs === undefined) return null;
+    return cs.map((r) => {
+      const c = ce.number(r);
+      if (!exactData) return asFloat(c);
+      return numericApproximation ? c.N() : c;
+    });
+  }
+
   // Under `.N()` or with inexact data, work with floats so the result is a
   // float; otherwise keep the boxed (exact) values.
   const X = exact ? xs : xs.map((x) => ce.number(realProjection(x)));
   const Y = exact ? ys : ys.map((y) => ce.number(realProjection(y)));
+
+  // Fewer distinct abscissas than coefficients determine no polynomial. With
+  // floats the pivot that should be 0 can be a rounding error, which would
+  // give arbitrary coefficients.
+  if (!exact && new Set(xs.map(realProjection)).size <= degree) return null;
 
   // Powers x_i^j for j = 0 … 2·degree.
   const maxPow = 2 * degree;
@@ -3779,7 +3832,10 @@ function fitCoefficients(
     );
   }
 
-  return gaussSolve(ce, A, b);
+  const coeffs = gaussSolve(ce, A, b);
+  // A float that is an integer is an exact number, so the arithmetic of
+  // integer data is exact under `.N()` too.
+  return numericApproximation ? (coeffs?.map((c) => c.N()) ?? null) : coeffs;
 }
 
 /**

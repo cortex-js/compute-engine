@@ -1,3 +1,6 @@
+import { isForcedOperand } from '../boxed-expression/operand-evaluation.js';
+import { isOffsetReadingJson } from '../../math-json/utils.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { INTERVAL_ALIASES } from '../numerics/unit-aliases.js';
 import type {
   SymbolDefinitions,
@@ -459,6 +462,29 @@ export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
   );
 }
 
+/** Keep an explicit request until evaluation. All other names are units. */
+export function unitArgument(ce: ComputeEngine, unit: Expression): Expression {
+  if (!isForcedOperand(unit)) return unitOperand(ce, unit);
+  // Canonicalization can reduce Evaluate(N(x)) to N(x). Preserve the
+  // request at the unit boundary until its result has been validated.
+  const request = unit.canonical;
+  return isForcedOperand(request) ? request : ce._fn('Evaluate', [request]);
+}
+
+/** Reject a computed number instead of constructing a quantity with a
+ * numeric unit or falling back to the name of the variable. */
+export function computedUnit(ce: ComputeEngine, value: Expression): Expression {
+  const unit = unitOperand(ce, value);
+  if (isFunction(unit, 'Error')) return unit;
+  if (!boxedToUnitExpression(unit))
+    return ce.error('incompatible-type', value.toString());
+  return unit;
+}
+
+function unitValue(ce: ComputeEngine, unit: Expression): Expression {
+  return isForcedOperand(unit) ? computedUnit(ce, unit.evaluate()) : unit;
+}
+
 /**
  * The magnitude `mag` when `unit` is a compound unit whose factors all
  * cancel (`m/m`, `m·s/(s·m)`): the quantity `mag unit` is then the plain
@@ -754,9 +780,35 @@ function convertQuantity(
   targetUnitExpr: Expression | undefined,
   numericApproximation: boolean | undefined
 ): Expression | undefined {
+  // The negation of a temperature reading on a scale with an offset,
+  // `Negate(5 degC)` (the `negate` hook of `Quantity`), is the negated
+  // temperature in kelvin, `-278.15 K`, converted to the target.
+  if (
+    isFunction(quantity, 'Negate') &&
+    isLibraryOperator(quantity) &&
+    isOffsetReadingJson(quantity.op1.json)
+  ) {
+    const kelvin = convertQuantity(
+      ce,
+      quantity.op1,
+      ce.symbol('K', { autoDeclare: false }),
+      numericApproximation
+    );
+    if (!isFunction(kelvin, 'Quantity')) return undefined;
+    const magnitude = kelvin.op1.neg().evaluate({ numericApproximation });
+    const negated = ce._fn('Quantity', [magnitude, kelvin.op2]);
+    return convertQuantity(
+      ce,
+      negated,
+      targetUnitExpr ?? kelvin.op2,
+      numericApproximation
+    );
+  }
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
 
+  if (targetUnitExpr && isFunction(targetUnitExpr, 'Error'))
+    return targetUnitExpr;
   if (targetUnitExpr === undefined) {
     const target = preferredMetricUnit(ce, quantity.op2);
     if (target === null) return ce.error('missing', 'unit');
@@ -953,15 +1005,10 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     canonical: (args, { engine: ce }) => {
       if (args.length === 1) return ce._fn('UnitConvert', [args[0].canonical]);
       if (args.length !== 2) return ce.error('incompatible-type');
-      // Canonicalize the quantity (first arg) but leave the target unit as-is.
-      // The target unit is boxed resolve-only, as the unit of a `Quantity`:
-      // a unit name is not declared in the current scope.
-      // The target unit takes its canonical form, which is the unit of the
-      // result (see `canonicalUnit()`). A string target (`"min"`) is read
-      // as a unit (see `unitOperand()`).
+      const unit = unitArgument(ce, args[1]);
       return ce._fn('UnitConvert', [
         args[0].canonical,
-        canonicalUnit(ce, unitOperand(ce, args[1])),
+        isForcedOperand(unit) ? unit : canonicalUnit(ce, unit),
       ]);
     },
     evaluate: (ops, { numericApproximation, engine: ce }) => {
@@ -969,21 +1016,32 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       return convertQuantity(
         ce,
         ops[0]?.evaluate(),
-        ops[1],
+        ops[1] && canonicalUnit(ce, unitValue(ce, ops[1])),
         numericApproximation
       );
     },
-    // Only the quantity is evaluated, not the target unit.
     evaluateAsync: async (ops, options) => {
       const { numericApproximation, engine: ce } = options;
       if (!ce) return undefined;
       const quantity = await ops[0]?.evaluateAsync(
         awaitedOperandOptions(options, { numericApproximation: false })
       );
+      const unit =
+        ops[1] && isForcedOperand(ops[1])
+          ? await ops[1].evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            )
+          : undefined;
       return runWithEvaluationEffects(
         ce,
         options.effects,
-        () => convertQuantity(ce, quantity, ops[1], numericApproximation),
+        () =>
+          convertQuantity(
+            ce,
+            quantity,
+            unit ? canonicalUnit(ce, computedUnit(ce, unit)) : ops[1],
+            numericApproximation
+          ),
         options._contextStack,
         options._precisionWindow
       );
@@ -1018,6 +1076,19 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       if (!dim) return arg;
       // A named unit is not logarithmic: `dB/s` is not `Hz`
       if (logarithmicExponent(ue) !== 0) return arg;
+
+      // A compound temperature difference (`deltaK⋅kW⋅s/J`) is converted to
+      // `deltaK` as `UnitConvert` does, with its exact scale (`deltaF` is
+      // 5/9 `deltaK`).
+      if (typeof ue !== 'string' && isTemperatureInterval(ue))
+        return (
+          convertQuantity(
+            ce,
+            arg,
+            ce.symbol('deltaK', { autoDeclare: false }),
+            false
+          ) ?? arg
+        );
 
       // Search named derived units for a matching dimension with scale=1
       const match = findNamedUnit(dim);
@@ -1070,18 +1141,18 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     signature: '(value, value) -> value',
     canonical: (args, { engine: ce }) => {
       if (args.length !== 2) return ce.error('incompatible-type');
-      // Don't canonicalize unit arguments — they may be symbols like 'N'
-      // that conflict with function definitions. A string (`"lb"`) is read
-      // as a unit (see `unitOperand()`).
       return ce._fn(
         'IsCompatibleUnit',
-        args.map((x) => unitOperand(ce, x))
+        args.map((x) => unitArgument(ce, x))
       );
     },
     evaluate: (ops, { engine: ce }) => {
-      // Support both simple symbols and compound unit expressions
-      const aUE = boxedToUnitExpression(ops[0]);
-      const bUE = boxedToUnitExpression(ops[1]);
+      const a = unitValue(ce, ops[0]);
+      if (isFunction(a, 'Error')) return a;
+      const b = unitValue(ce, ops[1]);
+      if (isFunction(b, 'Error')) return b;
+      const aUE = boxedToUnitExpression(a);
+      const bUE = boxedToUnitExpression(b);
       if (!aUE || !bUE) return undefined;
 
       const da = getExpressionDimension(aUE);
@@ -1111,12 +1182,13 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     signature: '(value) -> value',
     canonical: (args, { engine: ce }) => {
       if (args.length !== 1) return ce.error('incompatible-type');
-      // Don't canonicalize unit argument — same reason as IsCompatibleUnit
-      return ce._fn('UnitDimension', [unitOperand(ce, args[0])]);
+      // The unit operand has the form of the operands of IsCompatibleUnit
+      return ce._fn('UnitDimension', [unitArgument(ce, args[0])]);
     },
     evaluate: (ops, { engine: ce }) => {
-      // Support both simple symbols and compound unit expressions
-      const ue = boxedToUnitExpression(ops[0]);
+      const unit = unitValue(ce, ops[0]);
+      if (isFunction(unit, 'Error')) return unit;
+      const ue = boxedToUnitExpression(unit);
       if (!ue) return undefined;
 
       const dim = getExpressionDimension(ue);

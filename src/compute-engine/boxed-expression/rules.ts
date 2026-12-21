@@ -1081,7 +1081,42 @@ function canonicalMatchLosesWildcards(match: Expression): boolean {
 export type InternalReplaceOptions = Partial<ReplaceOptions> & {
   refuseRepeatedDraws?: boolean;
   calculus?: boolean;
+  /** The form of the expression that holds the subject: the call whose
+   * operand it is in a recursive replace, or the canonical number whose
+   * structural form it is (`BoxedNumber.replace()`). Undefined for a subject
+   * that stands alone. See `replacementForm()`. */
+  contextForm?: 'canonical' | 'structural' | 'raw';
 };
+
+function formOf(expr: Expression): 'canonical' | 'structural' | 'raw' {
+  return expr.isCanonical
+    ? 'canonical'
+    : expr.isStructural
+      ? 'structural'
+      : 'raw';
+}
+
+/**
+ * The form of the replacement of `expr` when the `form` option is not set.
+ *
+ * A symbol or a number literal is both canonical and structural: its
+ * replacement takes the form of the expression that holds it, and the
+ * canonical form when it stands alone (`x` replaced by `["Add", 1, 1]` is
+ * `2`), as a canonical call's replacement does. A structural call that a
+ * canonical expression holds, such as `Sqrt(2)` for the number `√2`, gives a
+ * canonical replacement too.
+ */
+function replacementForm(
+  expr: Expression,
+  contextForm: 'canonical' | 'structural' | 'raw' | undefined
+): 'canonical' | 'structural' | 'raw' {
+  if (expr.isCanonical && expr.isStructural)
+    return contextForm === 'raw' || contextForm === 'structural'
+      ? 'structural'
+      : 'canonical';
+  if (expr.isStructural && contextForm === 'canonical') return 'canonical';
+  return formOf(expr);
+}
 
 /**
  * The wildcards that occur more than once in the match pattern `match`.
@@ -1142,9 +1177,35 @@ export function applyRule(
     let newOps =
       direction === 'left-right' ? expr.ops : [...expr.ops].reverse();
 
-    // Apply the rule to the operands of the expression
-    newOps = newOps.map((op) => {
-      const subExpr = applyRule(rule, op, {}, options);
+    // Apply the rule to the operands of the expression. An operand's
+    // replacement takes the form of this call (`contextForm`), except an
+    // operand that a canonical lazy call keeps as written: its replacement
+    // is not made canonical. Such an operand has the role `raw` or `opaque`
+    // (the operand of `Hold`), or belongs to an operator without a
+    // `canonical` handler and is not a `statement` (`box.ts`).
+    const form = formOf(expr);
+    const def = form === 'canonical' ? expr.operatorDefinition : undefined;
+    const lazy = def?.lazy === true;
+    const roles = lazy ? def!.operandRoles(expr.ops) : undefined;
+    const keptAsWritten = (role: string | undefined): boolean =>
+      lazy &&
+      (role === 'raw' ||
+        role === 'opaque' ||
+        (!def!.canonical && role !== 'statement'));
+    const opOptions: InternalReplaceOptions = { ...options, contextForm: form };
+    const rawOpOptions: InternalReplaceOptions = {
+      ...options,
+      contextForm: 'raw',
+    };
+    const n = expr.ops.length;
+    newOps = newOps.map((op, i) => {
+      const role = roles?.[direction === 'left-right' ? i : n - 1 - i];
+      const subExpr = applyRule(
+        rule,
+        op,
+        {},
+        keptAsWritten(role) ? rawOpOptions : opOptions
+      );
       if (!subExpr) return op;
       operandsMatched = true;
       return subExpr.value;
@@ -1305,10 +1366,10 @@ export function applyRule(
   }
 
   /** The computed form value to be assumed by the *directly replaced* expression: assuming either an
-  'enforced' value (options), or consultation to the form of the input expression */
-  let formValue =
-    requestedForm ??
-    (expr.isStructural ? 'structural' : expr.isCanonical ? 'canonical' : 'raw');
+  'enforced' value (options), or consultation to the form of the input expression
+  and of the expression that holds it (`replacementForm()`). */
+  let formValue: FormOption =
+    requestedForm ?? replacementForm(expr, options?.contextForm);
 
   //  If `true`, then the form is not 'enforced' (via options) and therefore, the prior computed
   //  form only applies wherein the initially-produced replacement expression has a 'raw' form

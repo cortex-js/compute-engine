@@ -1139,6 +1139,45 @@ describe('row content errors are reported per row', () => {
     revision.dispose();
   });
 
+  test('a LaTeX value row named as a library operator (CE-3409)', () => {
+    const rows = (...sources: string[]) =>
+      sources.map((latex) => ({ id: latex, latex }));
+    for (const body of ['t\\mapsto 2t', '(t\\mapsto 2t)']) {
+      const input = rows('w=\\sin(3)+1', '\\sin=' + body);
+      for (const order of [input, [...input].reverse()]) {
+        const revision = prepare(order);
+        expect(revision.rowErrors.size).toBe(0);
+        expect(value(revision, 'w')).toBe(7);
+        revision.dispose();
+      }
+    }
+    // The form of the body is read after the host lowers it.
+    const lowering: DocumentSyntax = {
+      ...latexSyntax(ce),
+      lowerBody: (body, row) =>
+        row.latex === '\\sin=5' ? ['Function', body, 't'] : body,
+    };
+    const lowered = rows('w=\\sin(3)+1', '\\sin=5');
+    for (const order of [lowered, [...lowered].reverse()]) {
+      const revision = imports.prepare(order, lowering);
+      expect(value(revision, 'w')).toBe(6);
+      revision.dispose();
+    }
+    // The walk of `v` reads the body of `\sin`, which holds no function. This
+    // must not prepare `E`, which reads `v`: there is no cycle.
+    const input = rows('v(n)=\\sin(n)', '\\sin=E_1', 'E=[v(1),2]');
+    for (const order of [input, [...input].reverse()]) {
+      const revision = prepare(order);
+      expect(revision.rowErrors.size).toBe(0);
+      expect(value(revision, 'v(3)')).toEqual(['Sin', 3]);
+      // `E_1` in the body of `\sin` reads the list `E`, which is settled.
+      expect(ce.expr('Sin', { scope: revision.scope }).evaluate().json).toEqual(
+        ['Sin', 1]
+      );
+      revision.dispose();
+    }
+  });
+
   test('a blank definition body is a row error on both parse paths', () => {
     // `f(x)=` has an empty split body and takes the recognition path;
     // `f(x)= ` takes the definition parser.
@@ -2109,6 +2148,158 @@ describe('call-site types', () => {
       ).toEqual([undefined]);
     });
 
+    describe('with one point of the field at a time (CE-3076)', () => {
+      type Samples = DocumentSyntax['fieldSamples'];
+      // `rows` gives the formals and the body of each row. A name that
+      // starts with `r` is a formula row: it has a body or, in `latex`, its
+      // source. `u` and `v` are the field axes.
+      const callSites = (
+        rows: Record<
+          string,
+          { params?: string[]; body?: Json; latex?: string }
+        >,
+        inputs: Record<string, string>,
+        fieldSamples?: Samples
+      ) => {
+        const imports = env.createImports((input) => {
+          for (const name of Object.keys(inputs)) input(name, inputs[name]);
+        });
+        const revision = imports.prepare(
+          Object.keys(rows).map((id) => ({ id, latex: rows[id].latex ?? id })),
+          {
+            split: (head) => ({ head, body: '' }),
+            recognize: ({ id }) =>
+              id.startsWith('r')
+                ? undefined
+                : {
+                    role: rows[id].params ? 'function' : 'value',
+                    head: { name: id, params: rows[id].params ?? [] },
+                    bodyJson: rows[id].body,
+                  },
+            normalize: (raw) => raw,
+            lowerBody: (raw, { id }) =>
+              id.startsWith('r') ? (rows[id].body ?? raw) : raw,
+            fieldAxes: new Set(['u', 'v']),
+            fieldSamples,
+          }
+        );
+        expect(revision.rowErrors.size).toBe(0);
+        const result = Object.fromEntries(
+          revision.definitions
+            .filter(({ role }) => role === 'function')
+            .map((def) => [def.name, def.callSiteTypes])
+        );
+        revision.dispose();
+        imports.dispose();
+        return result;
+      };
+      const real = { u: 'real', v: 'real' };
+      const a = { body: ['Tuple', 'u', 'v', 3] as Json };
+      const f = { params: ['p'], body: ['Multiply', 2, 'p'] as Json };
+      const g = { params: ['q'], body: 'q' as Json };
+
+      test('a point with coordinates on the axes is a tuple', () => {
+        const rows = { a, f, r: { latex: 'f(a)' } };
+        expect(callSites(rows, real, 'scalar').f).toEqual([
+          'tuple<real, real, real>',
+        ]);
+        expect(callSites(rows, real).f).toEqual([undefined]);
+        // The constant point gives the same type.
+        const constant = { ...rows, a: { body: ['Tuple', 1, 2, 3] as Json } };
+        expect(callSites(constant, real).f).toEqual([
+          'tuple<real, real, real>',
+        ]);
+      });
+
+      test('the evidence goes through a chain of field definitions', () => {
+        // In a field definition an axis is a `real`, also when the host
+        // declares no input of that name.
+        const rows = {
+          a,
+          f,
+          g,
+          b: { body: ['f', 'a'] as Json },
+          c: { body: ['g', 'b'] as Json },
+        };
+        expect(callSites(rows, {}, 'scalar')).toEqual({
+          f: ['tuple<real, real, real>'],
+          g: ['tuple<real, real, real>'],
+        });
+        expect(callSites(rows, {})).toEqual({
+          f: [undefined],
+          g: [undefined],
+        });
+      });
+
+      test('an axis that is not known to be a number is open', () => {
+        const point = { a, g, r: { body: ['g', 'a'] as Json } };
+        // One axis is a list, has no declaration, or is a string.
+        for (const inputs of [
+          { u: 'list<real>', v: 'real' },
+          { v: 'real' },
+          { u: 'string', v: 'real' },
+        ] as Record<string, string>[])
+          expect(callSites(point, inputs, 'scalar').g).toEqual([undefined]);
+        // The comparison is a boolean, and its axis is still not known.
+        const test = { g, r: { body: ['g', ['Greater', 'u', 1]] as Json } };
+        expect(callSites(test, {}, 'scalar').g).toEqual([undefined]);
+        expect(callSites(test, real, 'scalar').g).toEqual(['boolean']);
+      });
+
+      test('an axis name that a binder binds has the type of its binding', () => {
+        const under = (body: Json) =>
+          callSites({ a, g, r: { body } }, real, 'scalar').g;
+        // The parameter `u` has no type; the index `u` is an integer.
+        expect(under(['Function', ['g', 'a'], 'u'])).toEqual([undefined]);
+        expect(
+          under(['Function', ['g', 'a'], ['Typed', 'u', "'real'"]])
+        ).toEqual(['tuple<real, real, real>']);
+        expect(under(['Sum', ['g', 'a'], ['Limits', 'u', 1, 3]])).toEqual([
+          'tuple<real, real, real>',
+        ]);
+      });
+
+      test('a list result stays a list, and an open type stays open', () => {
+        const list = {
+          L: { body: ['List', 'u', ['Add', 'u', 1]] as Json },
+          g,
+          r: { body: ['g', 'L'] as Json },
+        };
+        expect(callSites(list, real, 'scalar').g).toEqual(['vector<real^2>']);
+        const open = { g, r: { body: ['g', ['Tuple', 'u', 'w']] as Json } };
+        expect(callSites(open, real, 'scalar').g).toEqual([undefined]);
+        // The `Block` gives the field a list of samples of `u`.
+        const block = {
+          a,
+          g,
+          r: {
+            body: [
+              'Block',
+              ['Declare', 'u', "'list<real>'"],
+              ['Assign', 'u', ['List', 1, 2]],
+              ['g', 'a'],
+            ] as Json,
+          },
+        };
+        expect(callSites(block, real, 'scalar').g).toEqual([
+          'list<tuple<real, real, real>>',
+        ]);
+      });
+
+      test('the field argument joins the arguments of the other calls', () => {
+        const rows = {
+          a,
+          g,
+          r1: { body: ['g', 'a'] as Json },
+          r2: { body: ['g', ['List', 1, 2]] as Json },
+        };
+        expect(callSites(rows, real, 'scalar').g).toEqual([
+          'tuple<real, real, real> | vector<real^2>',
+        ]);
+        expect(callSites(rows, real).g).toEqual(['vector<real^2>']);
+      });
+    });
+
     test('read each row in a scope of its own', () => {
       // The declaration of `u` in one row does not type `u` in another.
       const declares: Formula = {
@@ -2219,6 +2410,537 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
     'True',
     recursive,
   ];
+
+  describe('a function row named as a library operator (CE-3404)', () => {
+    const inBothOrders = (defs: Record<string, [string[], Json]>, expr: Json) =>
+      [Object.entries(defs), Object.entries(defs).reverse()].map((entries) => {
+        const revision = prepare(Object.fromEntries(entries));
+        try {
+          expect(errors(revision)).toBe('[]');
+          return value(revision, expr);
+        } finally {
+          revision.dispose();
+        }
+      });
+
+    // `D` is the witness of CE-3404; `Q` names no library operator.
+    test.each([
+      'D',
+      'Q',
+      'Hold',
+      'ReleaseHold',
+      'CanonicalForm',
+      'IsSame',
+      'Rule',
+      'ReplaceAll',
+      'JacobianMatrix',
+      'Integrate',
+      'Limit',
+      'Series',
+      'Solve',
+      'NSolve',
+    ])('a row that calls `%s` can be above the row that defines it', (name) => {
+      expect(
+        inBothOrders(
+          {
+            V: [['i'], ['Add', [name, 'i'], 1]],
+            [name]: [['i'], ['Multiply', 2, 'i']],
+          },
+          ['V', 3]
+        )
+      ).toEqual(['7', '7']);
+    });
+
+    test('its operands are read as the operands of any call', () => {
+      // The library `Sum` and `D` bind their second operand: `c` is a row.
+      for (const name of ['Sum', 'D'])
+        expect(
+          inBothOrders(
+            {
+              V: [['i'], [name, ['Q', 'i'], 'c']],
+              [name]: [
+                ['a', 'b'],
+                ['Multiply', 'a', 'b'],
+              ],
+              Q: [['i'], ['Add', 'i', 1]],
+              c: [[], 5],
+            },
+            ['V', 3]
+          )
+        ).toEqual(['20', '20']);
+    });
+
+    test('a recursion through it is a recursion', () => {
+      expect(
+        inBothOrders(
+          {
+            V: [['n'], cases(0, ['Add', 1, n1('D')])],
+            D: [['n'], cases(0, ['Add', 10, n1('V')])],
+          },
+          ['V', 3]
+        )
+      ).toEqual(['12', '12']);
+    });
+
+    test('the library operator is read when no row defines the name', () => {
+      expect(
+        inBothOrders(
+          {
+            V: [['t'], ['D', ['Q', 't'], 't']],
+            Q: [['i'], ['Power', 'i', 2]],
+          },
+          ['V', 3]
+        )
+      ).toEqual(['6', '6']);
+    });
+
+    test('a qualified call of the library operator does not read the row', () => {
+      // The row `Integrate` reads `c`. If `c` read the row `Integrate`, the
+      // two rows would be an initialization cycle.
+      expect(
+        inBothOrders(
+          {
+            c: [
+              [],
+              [
+                'Apply',
+                ['Module', 'Integrate'],
+                't',
+                ['Limits', 't', 0, 2],
+              ] as Json,
+            ],
+            Integrate: [['i'], ['Multiply', 'c', 'i']],
+          },
+          ['Integrate', 3]
+        )
+      ).toEqual(['6', '6']);
+    });
+  });
+
+  describe('a value row named as a library operator (CE-3409)', () => {
+    type Defs = Record<string, [string[], Json]>;
+    const double: Json = ['Function', ['Multiply', 2, 't'], 't'];
+    const V = (name: string): [string[], Json] => [
+      ['i'],
+      ['Add', [name, 'i'], 1],
+    ];
+    /** The row errors (sorted by row) and the value, in both orders. */
+    const inBothOrders = (defs: Defs, expr: Json) =>
+      [Object.entries(defs), Object.entries(defs).reverse()].map((entries) => {
+        const revision = prepare(Object.fromEntries(entries));
+        try {
+          return {
+            errors: JSON.stringify(
+              [...revision.rowErrors].map(([id, e]) => [id, e.json]).sort()
+            ),
+            value: value(revision, expr),
+          };
+        } finally {
+          revision.dispose();
+        }
+      });
+
+    // `D` is the witness of CE-3409; `Q` names no library operator.
+    test.each(['D', 'Sin', 'Hold', 'Q'])(
+      'a call of `%s`, whose value is a function, is a row error in either order',
+      (name) => {
+        const error = `["Error","'V: provisional heads ${name}'"]`;
+        const expected = { errors: `[["V",${error}]]`, value: error };
+        expect(
+          inBothOrders({ V: V(name), [name]: [[], double] }, ['V', 3])
+        ).toEqual([expected, expected]);
+      }
+    );
+
+    // The witness of CE-3513: the form of the body of `D` does not tell that
+    // it holds a function, or the row has an error. The settled row decides.
+    test.each([
+      ['If', ['If', 'True', double, double], 'provisional heads D'],
+      ['Block', ['Block', double], 'provisional heads D'],
+    ] as [string, Json, string][])(
+      'a call of a row `D` that computes a function (%s) is a row error in either order',
+      (_, body, message) => {
+        const error = `["Error","'V: ${message}'"]`;
+        const expected = { errors: `[["V",${error}]]`, value: error };
+        expect(inBothOrders({ V: V('D'), D: [[], body] }, ['V', 3])).toEqual([
+          expected,
+          expected,
+        ]);
+      }
+    );
+
+    test('a call of a row `D` that has an error is a dependency error in either order', () => {
+      const dependency = `["Error",["ErrorCode","'invalid-document-dependency'","'D'"]]`;
+      const expected = {
+        errors: `[["D",["Error","'missing'"]],["V",${dependency}]]`,
+        value: dependency,
+      };
+      expect(
+        inBothOrders(
+          { V: [['i'], ['D', ['Power', 'i', 2], 'i']], D: [[], ['Sqrt']] },
+          ['V', 3]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a row `D` that reads the caller through another row is not settled first', () => {
+      const derivative: Json = ['D', ['Power', 'i', 2], 'i'];
+      const expected = { errors: '[]', value: '["List",6,2,2]' };
+      expect(
+        inBothOrders(
+          { V: [['i'], derivative], D: [[], 'E'], E: [[], ['V', 1]] },
+          ['List', ['V', 3], 'D', 'E']
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a row that reads the caller through a row with a free symbol', () => {
+      const expected = {
+        errors: '[]',
+        value: '["List",6,["Add","a",2],["Add","a",2]]',
+      };
+      expect(
+        inBothOrders(
+          {
+            E: [[], ['Add', ['V', 1], 'a']],
+            V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+            D: [[], 'E'],
+          },
+          ['List', ['V', 3], 'D', 'E']
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('the operands of a call of a row `Hold` that holds a function are read', () => {
+      // `Hold` quotes `x`; the function that the row holds reads it, so `W`
+      // is a field over `x` in either order.
+      const defs: Defs = {
+        W: [[], ['Hold', 'x']],
+        Hold: [[], ['If', 'True', double, double]],
+      };
+      for (const entries of [
+        Object.entries(defs),
+        Object.entries(defs).reverse(),
+      ]) {
+        const revision = prepare(Object.fromEntries(entries));
+        try {
+          expect(errors(revision)).toBe('[]');
+          expect(
+            revision.definitions.find((d) => d.name === 'W')?.fieldParameters
+          ).toEqual(['x']);
+          expect(revision.rowReferences.get('W')).toEqual(['Hold', 'x']);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call under the call of a row `Hold` that holds a function is read', () => {
+      const identity: Json = ['Function', 't', 't'];
+      const dependency = `["Error",["ErrorCode","'invalid-document-dependency'","'D'"]]`;
+      const expected = {
+        errors: `[["D",["Error","'missing'"]],["W",${dependency}]]`,
+        value: dependency,
+      };
+      expect(
+        inBothOrders(
+          {
+            W: [[], ['Hold', ['D', ['Power', 'x', 2], 'x']]],
+            Hold: [[], ['If', 'True', identity, identity]],
+            D: [[], ['Sqrt']],
+          },
+          'W'
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a settled row `D` that holds no function is not read by a call of `D`', () => {
+      const expected = { errors: '[]', value: '6' };
+      expect(
+        inBothOrders(
+          {
+            V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+            D: [[], ['If', 'True', 1, 2]],
+          },
+          ['V', 3]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a call of a row `Hold` that holds no function quotes the caller in every order (CE-3593)', () => {
+      // `Hold = 5` holds no function, so `Hold(V)` calls the library `Hold`,
+      // which quotes `V`: `D` does not read `V`, and its type decides.
+      const rows: Defs = {
+        V: [['i'], ['D', ['Power', 'i', 2], 'i']],
+        D: [[], ['Block', ['Hold', 'V'], double]],
+        Hold: [[], 5],
+      };
+      const orders = [
+        ['V', 'D', 'Hold'],
+        ['V', 'Hold', 'D'],
+        ['D', 'V', 'Hold'],
+        ['D', 'Hold', 'V'],
+        ['Hold', 'V', 'D'],
+        ['Hold', 'D', 'V'],
+      ];
+      const expected = {
+        errors: '[]',
+        value:
+          '["Apply",["Block",["Hold","V"],["Function",["Block",["Multiply",2,"t"]],"t"]],9,3]',
+        references: '[["D",["Hold"]],["Hold",[]],["V",["D"]]]',
+      };
+      for (const order of orders) {
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, rows[name]]))
+        );
+        try {
+          expect({
+            errors: errors(revision),
+            value: value(revision, ['V', 3]),
+            references: JSON.stringify([...revision.rowReferences].sort()),
+          }).toEqual(expected);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a cycle of value rows with two calls in each row is prepared in milliseconds (CE-3679)', () => {
+      // `T(i) = R1(i)` and `Rk = [R(k+1)(T), R(k+2)(T), T]`: while no row is
+      // walked or settled, whether a row reads another is computed once, not
+      // again for each caller, so the time does not grow exponentially with
+      // n. Each n takes a few milliseconds; the time bound is a hang guard
+      // (CODING-STYLEGUIDE.md).
+      for (const n of [9, 11]) {
+        const defs: Defs = { T: [['i'], ['R1', 'i']] };
+        for (let k = 1; k <= n; k++) {
+          const calls: Json[] = [];
+          if (k + 1 <= n) calls.push(['R' + (k + 1), 'T']);
+          if (k + 2 <= n) calls.push(['R' + (k + 2), 'T']);
+          defs['R' + k] = [[], ['List', ...calls, 'T']];
+        }
+        const start = performance.now();
+        const revision = prepare(defs);
+        const elapsed = performance.now() - start;
+        try {
+          // Every row ends with a cycle or a dependency error: one row, `R9`,
+          // holds the cycle error, and each other row a dependency on it.
+          const kinds = [...revision.rowErrors].map(([id, error]) => {
+            const json = JSON.stringify(error.json);
+            if (json.startsWith(`["Error","'Value initialization cycle: `))
+              return id + ': cycle';
+            return json ===
+              `["Error",["ErrorCode","'invalid-document-dependency'","'R9'"]]`
+              ? 'dependency'
+              : id + ': ' + json;
+          });
+          expect(kinds.filter((kind) => kind !== 'dependency')).toEqual([
+            'R9: cycle',
+          ]);
+          expect(kinds.length).toBe(n + 1);
+          expect(elapsed).toBeLessThan(30_000);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a row `Apply` that holds no function is read as a call of the library operator', () => {
+      const expected = { errors: '[]', value: '6' };
+      expect(
+        inBothOrders(
+          {
+            // `Apply` and `Hold` are settled before the walk of `W`.
+            Apply: [[], 5],
+            Hold: [[], 5],
+            W: [[], ['Hold', 'V']],
+            V: [['i'], ['Multiply', 2, 'i']],
+          },
+          ['V', 3]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a qualified call of `Hold` quotes its operand with a row `Apply` that holds no function', () => {
+      // `W` quotes `V`, so `V` and `W` are not an initialization cycle.
+      const rows = (order: string[]) => {
+        const defs: Defs = {
+          Apply: [[], 5],
+          W: [[], ['Apply', ['Module', 'Hold'], 'V']],
+          V: [[], ['Add', ['Length', 'W'], 0]],
+        };
+        return Object.fromEntries(order.map((name) => [name, defs[name]]));
+      };
+      for (const order of [
+        ['Apply', 'W', 'V'],
+        ['Apply', 'V', 'W'],
+        ['V', 'W', 'Apply'],
+      ]) {
+        const revision = prepare(rows(order));
+        try {
+          expect(errors(revision)).toBe('[]');
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call of a parameter named like a row `Hold` that holds no function reads its operands', () => {
+      // In `F(Hold) = Hold(V)`, `Hold` is the parameter, not the library
+      // operator: the call reads `V` when the row `Hold` is settled first.
+      // When it is not, the walk of `F` reads the call as one of the library
+      // `Hold` (CE-3621).
+      for (const order of [
+        ['Hold', 'V', 'F'],
+        ['V', 'Hold', 'F'],
+      ]) {
+        const defs: Defs = {
+          Hold: [[], 5],
+          V: [[], 3],
+          F: [['Hold'], ['Hold', 'V']],
+        };
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, defs[name]]))
+        );
+        try {
+          // A call of a parameter is refused as such (`provisional heads`).
+          expect(revision.rowReferences.get('F')).toContain('V');
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call of a row `Sum` that holds no function binds its index in every order', () => {
+      // The index `k` is not the row `k`, which reads `V`.
+      const rows: Defs = {
+        Sum: [[], 5],
+        V: [[], ['Sum', 'k', ['Limits', 'k', 1, 3]]],
+        k: [[], ['Add', 'V', 0]],
+      };
+      const orders = [
+        ['Sum', 'V', 'k'],
+        ['Sum', 'k', 'V'],
+        ['V', 'Sum', 'k'],
+        ['V', 'k', 'Sum'],
+        ['k', 'Sum', 'V'],
+        ['k', 'V', 'Sum'],
+      ];
+      for (const order of orders) {
+        const revision = prepare(
+          Object.fromEntries(order.map((name) => [name, rows[name]]))
+        );
+        try {
+          expect([errors(revision), value(revision, 'V')]).toEqual(['[]', '6']);
+        } finally {
+          revision.dispose();
+        }
+      }
+    });
+
+    test('a call of a row `Block` that holds no function binds its locals', () => {
+      // The local `z` of the `Block` is not the row `z`, which has an error.
+      const expected = {
+        errors: '[["z",["Error","\'missing\'"]]]',
+        value: '2',
+      };
+      expect(
+        inBothOrders(
+          {
+            Block: [[], 5],
+            G: [
+              ['u'],
+              ['Block', ['Declare', 'z', "'integer'"], ['Assign', 'z', 2], 'z'],
+            ],
+            z: [[], ['Sqrt']],
+          },
+          ['G', 1]
+        )
+      ).toEqual([expected, expected]);
+    });
+
+    test('a parameter that shadows a row `D` with an error is not a dependency', () => {
+      // A call of a parameter is refused as such, not as a read of `D`.
+      const error = `["Error","'V: provisional heads D'"]`;
+      const expected = {
+        errors: `[["D",["Error","'missing'"]],["V",${error}]]`,
+        value: error,
+      };
+      expect(
+        inBothOrders({ V: [['D'], ['D', 3]], D: [[], ['Sqrt']] }, ['V', double])
+      ).toEqual([expected, expected]);
+    });
+
+    test('a call of a row `ErrorCode` waits for the row', () => {
+      const expected = { errors: '[]', value: '7' };
+      const rows: [string[], Json][] = [
+        [['i'], ['Multiply', 2, 'i']],
+        [[], double],
+      ];
+      for (const ErrorCode of rows)
+        expect(
+          inBothOrders({ V: V('ErrorCode'), ErrorCode }, ['V', 3])
+        ).toEqual([expected, expected]);
+    });
+
+    test('a value row that calls it reads its value', () => {
+      const expected = { errors: '[]', value: '6' };
+      for (const name of ['D', 'Sin'])
+        expect(
+          inBothOrders({ W: [[], [name, 3]], [name]: [[], double] }, 'W')
+        ).toEqual([expected, expected]);
+    });
+
+    test('a row that names a function holds a function', () => {
+      const expected = { errors: '[]', value: '6' };
+      expect(
+        inBothOrders(
+          {
+            W: [[], ['D', 3]],
+            D: [[], 'G'],
+            G: [[], 'Q'],
+            Q: [['i'], ['Multiply', 2, 'i']],
+          },
+          'W'
+        )
+      ).toEqual([expected, expected]);
+      // Rows that only name each other are a cycle, and so is their caller.
+      for (const result of inBothOrders(
+        { W: [[], ['D', 3]], D: [[], 'G'], G: [[], 'D'] },
+        'W'
+      )) {
+        expect(result.errors).toContain('Value initialization cycle');
+        expect(result.value).toContain('invalid-document-dependency');
+      }
+    });
+
+    test('a call of any other value row is a call of the library operator', () => {
+      const derivative: Json = ['D', ['Power', 'i', 2], 'i'];
+      expect(
+        inBothOrders({ V: [['i'], derivative], D: [[], 5] }, ['V', 3])
+      ).toEqual([
+        { errors: '[]', value: '6' },
+        { errors: '[]', value: '6' },
+      ]);
+      // `D` reads `V`: the call of `D` in `V` is not an initialization cycle.
+      expect(
+        inBothOrders({ V: [['i'], derivative], D: [[], ['V', 1]] }, 'D')
+      ).toEqual([
+        { errors: '[]', value: '2' },
+        { errors: '[]', value: '2' },
+      ]);
+    });
+
+    test('the body of the row itself calls the library operator', () => {
+      const expected = { errors: '[]', value: '["Multiply",2,"c"]' };
+      expect(
+        inBothOrders(
+          { D: [[], ['D', ['Power', 'c', 2], 'c']], c: [[], 5] },
+          'D'
+        )
+      ).toEqual([expected, expected]);
+    });
+  });
 
   test('a cached field call cannot resolve to a different generated helper in a later revision', () => {
     const first = prepare({
@@ -2565,4 +3287,122 @@ test('the profile declares types and protocols that the rows read', () => {
   imports.dispose();
   environment.dispose();
   expect(() => ce.declareType('Later', 'integer')).not.toThrow();
+});
+
+// CE-3520: a value row that only names an input with no stated type has the
+// type `unknown`, and it is read as that input: a use does not make it a
+// possible list, as it does for the index of a comprehension (CE-3455).
+describe('CE-3520: a value row that is another name for an unknown', () => {
+  const prepareRows = (
+    bodies: Record<string, unknown>,
+    read: (ce: ComputeEngine, revision: { scope: InspectableScope }) => void
+  ) => {
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const revision = imports.prepare(
+      Object.keys(bodies).map((id) => ({ id, latex: id })),
+      {
+        split: (head) => ({ head, body: '' }),
+        recognize: ({ id }) => ({
+          role: 'value',
+          head: { name: id, params: [] },
+          bodyJson: bodies[id] as never,
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    expect(revision.rowErrors.size).toBe(0);
+    read(ce, revision);
+    revision.dispose();
+    imports.dispose();
+    environment.dispose();
+  };
+  const typeOf = (bodies: Record<string, unknown>, name: string) => {
+    let type = '';
+    prepareRows(bodies, (ce, revision) => {
+      type = ce.expr(name, { scope: revision.scope }).type.toString();
+    });
+    return type;
+  };
+
+  test('arithmetic over the alias has the type of arithmetic over the input', () => {
+    expect(typeOf({ d: ['Add', 'a', ['Power', 'a', 2]] }, 'd')).toBe('number');
+    expect(typeOf({ c: 'a', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')).toBe(
+      'number'
+    );
+    // The cells of Tycho's solver: the row stays a scalar definition.
+    expect(typeOf({ b: 'a', c: ['Add', 'b', 1] }, 'c')).not.toContain('list');
+  });
+
+  test('a list scaled by the alias is a list of scalars', () => {
+    const type = typeOf(
+      { b: 'a', K: ['Multiply', 'b', ['List', 1, 2, 3]], s: ['Add', 'K', 't'] },
+      's'
+    );
+    expect(type).toBe('vector<3>');
+  });
+
+  test('a row over an alias of an alias is a scalar too', () => {
+    expect(
+      typeOf({ b: 'a', c: 'b', d: ['Add', 'c', ['Power', 'c', 2]] }, 'd')
+    ).toBe('number');
+  });
+
+  // CE-3522: a row over the alias is not typed from its other operands alone.
+  test('a sum over the alias is not a whole number', () => {
+    const bodies = { b: 'a', c: ['Add', 'b', 1] };
+    expect(typeOf(bodies, 'c')).toBe('number');
+    prepareRows(bodies, (ce, revision) => {
+      const scope = revision.scope;
+      const sin = ce.expr(['Sin', ['Multiply', 'Pi', 'c']], { scope });
+      expect(sin.simplify().json).not.toEqual(0);
+      expect(sin.simplify().is(0)).not.toBe(true);
+      const member = ce.expr(['Element', 'c', 'Integers'], { scope });
+      expect(member.evaluate().symbol).not.toBe('True');
+      expect(member.evaluate().operator).toBe('Element');
+    });
+    expect(typeOf({ b: 'a', d: ['Add', 'b', ['Rational', 1, 2]] }, 'd')).toBe(
+      'number'
+    );
+  });
+
+  test('a list scaled by the alias has the cells of the input', () => {
+    expect(
+      typeOf({ b: 'a', K: ['Multiply', 'b', ['List', 1, 2, 3]] }, 'K')
+    ).toBe('vector<3>');
+    expect(typeOf({ K: ['Multiply', 'a', ['List', 1, 2, 3]] }, 'K')).toBe(
+      'vector<3>'
+    );
+    expect(typeOf({ b: 'a', M: ['Add', 'b', ['List', 1, 2, 3]] }, 'M')).toBe(
+      'vector<3>'
+    );
+  });
+
+  test('a sum or a difference of the alias and lists has the cells of the input', () => {
+    const L = ['List', 1, 2, 3];
+    for (const [body, input] of [
+      [
+        ['Subtract', 'b', L],
+        ['Subtract', 'a', L],
+      ],
+      [
+        ['Add', 'b', L, L],
+        ['Add', 'a', L, L],
+      ],
+    ]) {
+      expect(typeOf({ b: 'a', S: body }, 'S')).toBe('vector<3>');
+      expect(typeOf({ S: input }, 'S')).toBe('vector<3>');
+    }
+  });
+
+  test('the index of a comprehension in a row can still be a list', () => {
+    const type = typeOf(
+      {
+        s: ['Comprehension', ['Power', 'x', 2], ['Element', 'x', 'q']],
+      },
+      's'
+    );
+    expect(type).toContain('list<any>');
+  });
 });

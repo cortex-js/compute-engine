@@ -58,8 +58,9 @@ function value(ce: ComputeEngine, source: string): string {
 function engineFor(...sources: string[]): ComputeEngine {
   const ce = new ComputeEngine();
   for (const s of sources)
-    expect(run(ce, s).filter((c) => c !== 'protocol-implementation-pending'))
-      .toEqual([]);
+    expect(
+      run(ce, s).filter((c) => c !== 'protocol-implementation-pending')
+    ).toEqual([]);
   return ce;
 }
 
@@ -159,9 +160,9 @@ describe('one conformance per (head, protocol)', () => {
     expect(
       declarationError(ce, 'type list<T> is Comparable where T is Comparable')
     ).toBeNull();
-    expect(
-      declarationError(ce, 'type list<U> is Comparable where U')
-    ).toBe('protocol-conformance-overlap');
+    expect(declarationError(ce, 'type list<U> is Comparable where U')).toBe(
+      'protocol-conformance-overlap'
+    );
     expect(ce._protocolRegistry.Comparable.conformances).toHaveLength(1);
   });
 
@@ -298,7 +299,9 @@ describe('implementation validation (P17) with the head variables in scope', () 
 
   test('a member signature MAY mention the head variables', () => {
     expect(
-      conform('function compare(self: list<T>, other: list<T>) -> string { "=" }')
+      conform(
+        'function compare(self: list<T>, other: list<T>) -> string { "=" }'
+      )
     ).toBeNull();
   });
 
@@ -307,10 +310,14 @@ describe('implementation validation (P17) with the head variables in scope', () 
     // are recovered from the marker signature — otherwise they would read as
     // `any` and every annotation would be accepted.
     expect(
-      conform('function compare(self: list<T>, other: set<T>) -> string { "=" }')
+      conform(
+        'function compare(self: list<T>, other: set<T>) -> string { "=" }'
+      )
     ).toBe('protocol-signature-mismatch');
     expect(
-      conform('function compare(self: list<T>, other: integer) -> string { "=" }')
+      conform(
+        'function compare(self: list<T>, other: integer) -> string { "=" }'
+      )
     ).toBe('protocol-signature-mismatch');
     expect(
       conform(
@@ -334,7 +341,9 @@ describe('implementation validation (P17) with the head variables in scope', () 
 
   test('an unknown member is still refused', () => {
     expect(
-      conform('function compaer(self: list<T>, other: list<T>) -> string { "=" }')
+      conform(
+        'function compaer(self: list<T>, other: list<T>) -> string { "=" }'
+      )
     ).toBe('protocol-member-unknown');
   });
 });
@@ -633,5 +642,132 @@ describe('`protocol-in-type-position` on the Epsil route', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'protocol-in-type-position',
     ]);
+  });
+});
+
+describe('a declared generic type conforms with no `where` clause (CE-3138)', () => {
+  const SIZED = 'protocol Sized { function size(self: Self) -> integer }';
+  const SIZE_BLOCK = `{
+  function size(self: Self) -> integer { length(self.items) }
+}`;
+
+  test('the combined form makes every application conform', () => {
+    const ce = new ComputeEngine();
+    expect(
+      run(
+        ce,
+        `${SIZED}\ntype Bag<inout T> = object{items: list<T>} is Sized ${SIZE_BLOCK}`
+      )
+    ).toEqual([]);
+    expect(value(ce, 'size(Bag(items: [1, 2]))')).toBe('2');
+    expect(value(ce, 'size(Bag(items: ["a", "b", "c"]))')).toBe('3');
+  });
+
+  test('the standalone form takes the name, or the declared parameter names', () => {
+    for (const target of ['Bag', 'Bag<T>']) {
+      const ce = engineFor(
+        `${SIZED}\ntype Bag<inout T> = object{items: list<T>}`,
+        `type ${target} is Sized ${SIZE_BLOCK}`
+      );
+      expect(value(ce, 'size(Bag(items: [1, 2]))')).toBe('2');
+    }
+  });
+
+  test('a parameter with a declared bound', () => {
+    const ce = engineFor(
+      `${SIZED}\ntype Bag<T: number> = tuple<items: list<T>> is Sized ${SIZE_BLOCK}`
+    );
+    expect(value(ce, 'size(Bag([1, 2]))')).toBe('2');
+  });
+
+  test('a value parameter', () => {
+    const ce = engineFor(
+      `${SIZED}\ntype perm<N> = list<integer^N> is Sized {
+  function size(self: Self) -> integer { 7 }
+}`
+    );
+    expect(value(ce, 'size(perm([2, 1, 3]))')).toBe('7');
+  });
+
+  test('other argument names are an unknown type, with the `where` spelling', () => {
+    const ce = engineFor(
+      `${SIZED}\ntype Bag<inout T> = object{items: list<T>}`
+    );
+    expect(value(ce, `type Bag<U> is Sized ${SIZE_BLOCK}`)).toContain(
+      'To make every `Bag<…>` conform, bind its variables with a `where` clause: `type Bag<U> is … where U`'
+    );
+    expect(declarationError(ce, `type list<T> is Sized ${SIZE_BLOCK}`)).toBe(
+      'protocol-target-unknown'
+    );
+  });
+
+  test('a declared parameter name is a variable, also when a type of that name exists', () => {
+    const ce = engineFor(
+      `${SIZED}\ntype T = tuple<n: integer>\ntype Bag<inout T> = object{items: list<T>}`,
+      `type Bag<T> is Sized ${SIZE_BLOCK}`
+    );
+    expect(value(ce, 'size(Bag(items: [1, 2]))')).toBe('2');
+  });
+
+  test('a bound keeps the type of the declaration when a nested scope shadows it', () => {
+    const ce = engineFor(
+      `${SIZED}\ntype Base = tuple<n: integer>\ntype Bag<T: Base> = tuple<items: list<T>>`
+    );
+    ce.pushScope();
+    expect(
+      run(ce, `type Base = tuple<s: string>\ntype Bag is Sized ${SIZE_BLOCK}`)
+    ).toEqual([]);
+    ce.popScope();
+  });
+
+  test('a generic sum names its variants, for any spelling', () => {
+    const ce = engineFor(`${SIZED}\ntype tree<T> = leaf | node(value: T)`);
+    for (const target of ['tree', 'tree<T>', 'tree<U>']) {
+      const text = value(ce, `type ${target} is Sized`);
+      expect(text).toContain('protocol-conformance-target-invalid');
+      expect(text).toContain('`leaf`, `node<T>`');
+    }
+  });
+
+  test('a generic alias is a structural type', () => {
+    const ce = engineFor(`${SIZED}\ntype alias Pair<T> = tuple<T, T>`);
+    const text = value(ce, 'type Pair is Sized');
+    expect(text).toContain('protocol-conformance-target-invalid');
+    expect(text).toContain('is a structural type (`type alias`)');
+  });
+
+  test('the host route names the `where` option in its hint', () => {
+    const ce = engineFor(SIZED);
+    expect(() =>
+      ce.declareProtocolImplementation('list<T>', 'Sized', {
+        functions: { size: () => 1 },
+      })
+    ).toThrow('bind its variables with the `where` option: `{ where: "T" }`');
+  });
+
+  test('a conditional conformance follows the declaration in one program', () => {
+    // The `where` of the conformance is not read as a clause of the
+    // declaration's body.
+    const ce = new ComputeEngine();
+    expect(
+      run(
+        ce,
+        `${SIZED}
+type Bag<T> = tuple<items: list<T>>
+type Bag<T> is Sized where T: integer ${SIZE_BLOCK}
+size(Bag([1, 2]))`
+      )
+    ).toEqual([]);
+    expect(value(ce, 'size(Bag([1, 2, 3]))')).toBe('3');
+  });
+
+  test('the host route takes the name of the generic type', () => {
+    const ce = engineFor(
+      `${SIZED}\ntype Bag<inout T> = object{items: list<T>}`
+    );
+    ce.declareProtocolImplementation('Bag', 'Sized', {
+      functions: { size: () => 42 },
+    });
+    expect(value(ce, 'size(Bag(items: ["a"]))')).toBe('42');
   });
 });

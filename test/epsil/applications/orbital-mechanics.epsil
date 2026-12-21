@@ -61,7 +61,8 @@ type alias body = record{name: string, mu: real, radius: real}
 const muEarthQ = 398600.4418 km^3/s^2
 const rEarthQ = 6378.137 km
 
-// workaround (CE-3090): a unit held in a variable or parameter is read as the unit named by the variable, so each conversion names its unit in place.
+/// The magnitude of a quantity in the unit u.
+inUnit(q, u) = quantityMagnitude(unitConvert(q, evaluate(u)))
 
 const earth: body = {
   name: "Earth",
@@ -79,21 +80,16 @@ let periodLow = 2 * pi * sqrt(rLow^3 / muEarthQ)
 // sqrt(398600.4418 / 7000) = 7.546053290107541 km/s (numpy)
 checkNear(
   "circular speed in m/s",
-  quantityMagnitude(unitConvert(vCirc, "m/s")),
+  inUnit(vCirc, "m/s"),
   7546.053290107541,
   1e-9,
 )
 // 2 pi sqrt(7000^3 / mu) = 5828.516637686016 s = 97.14194396143360 min (numpy)
-checkNear(
-  "period in minutes",
-  quantityMagnitude(unitConvert(periodLow, "min")),
-  97.1419439614336,
-  1e-9,
-)
+checkNear("period in minutes", inUnit(periodLow, "min"), 97.1419439614336, 1e-9)
 // The surface gravity of the Earth: mu / R^2 = 9.7982854791873 m/s^2 (numpy)
 checkNear(
   "surface gravity",
-  quantityMagnitude(unitConvert(muEarthQ / rEarthQ^2, "m/s^2")),
+  inUnit(muEarthQ / rEarthQ^2, "m/s^2"),
   9.7982854791873,
   1e-9,
 )
@@ -218,9 +214,20 @@ checkVec(
 // 4. Classical orbital elements
 // ---------------------------------------------------------------------------
 
-type alias elements = record{p: real, a: real, ecc: real, inc: real, raan: real, argp: real, nu: real}
+type alias elements = record{
+  p: real,
+  a: real,
+  ecc: real,
+  inc: real,
+  raan: real,
+  argp: real,
+  nu: real
+}
 
-type conic = circle(r: real) | ellipse(a: real, ecc: real) | parabola(p: real) | hyperbola(a: real, ecc: real)
+type conic = circle(r: real)
+  | ellipse(a: real, ecc: real)
+  | parabola(p: real)
+  | hyperbola(a: real, ecc: real)
 
 function shapeOf(o: elements) -> conic {
   if o.ecc < 1e-10 {
@@ -277,9 +284,7 @@ function rv2coe(r: vec3, v: vec3, gm: real) -> elements {
 }
 
 /// The same elements at another true anomaly.
-// workaround (CE-3086): `{...o, nu: x}` is typed dictionary<real> and refused at an `elements` parameter.
-withNu(o: elements, x: real) =
-  {p: o.p, a: o.a, ecc: o.ecc, inc: o.inc, raan: o.raan, argp: o.argp, nu: x}
+withNu(o: elements, x: real) = {...o, nu: x}
 
 /// Classical orbital elements to a state vector (Vallado, algorithm 10):
 /// the perifocal state rotated by -argp about z, -inc about x, -raan about z.
@@ -418,7 +423,7 @@ checkVec(
 checkNear("Hohmann LEO-GEO time of flight", leoGeo.tof, 18990.05183848129, 1e-7)
 checkNear(
   "Hohmann time of flight in hours",
-  quantityMagnitude(unitConvert(quantity(leoGeo.tof, s), "h")),
+  inUnit(quantity(leoGeo.tof, s), "h"),
   5.275014399578136,
   1e-12,
 )
@@ -457,7 +462,7 @@ rocketDv(isp, m0, mf) = isp * standardGravity * ln(m0 / mf)
 // 300 s, 500 t to 150 t: 300 * 9.80665 * ln(10/3) = 3542.0819704628825 m/s (numpy)
 checkNear(
   "rocket equation",
-  quantityMagnitude(unitConvert(rocketDv(300 s, 500 t, 150 t), "m/s")),
+  inUnit(rocketDv(300 s, 500 t, 150 t), "m/s"),
   3542.0819704628825,
   1e-9,
 )
@@ -469,10 +474,8 @@ function stackDv(stages: list, payload: real) -> real {
   for st in stages {
     let m0 = above
     let mf = above - st.prop
-    total = total
-      + quantityMagnitude(
-        unitConvert(rocketDv(quantity(st.isp, s), m0, mf), "m/s")
-      )
+    total =
+      total + quantityMagnitude(rocketDv(quantity(st.isp, s), m0, mf) |> m/s)
     above = above - st.dry - st.prop
   }
   total
@@ -625,7 +628,14 @@ checkNear("Jacobi constant conserved", jacobi(s3end), jacobi(s3), 1e-7)
 // 10. Time: Julian dates and sidereal time
 // ---------------------------------------------------------------------------
 
-type alias epoch = record{year: integer, month: integer, day: integer, hour: integer, minute: integer, second: real}
+type alias epoch = record{
+  year: integer,
+  month: integer,
+  day: integer,
+  hour: integer,
+  minute: integer,
+  second: real
+}
 
 /// Julian date of a Gregorian calendar date, 1900-2100 (Vallado, algorithm 14).
 function julianDate(t: epoch) -> real {
@@ -695,12 +705,7 @@ let track = map(
   0..12,
 )
 // The highest latitude of the track is the inclination (an identity).
-checkNear(
-  "track reaches the inclination",
-  max(map(p => p.lat, track)),
-  51.6,
-  1e-9,
-)
+checkNear("track reaches the inclination", max(track["lat"]), 51.6, 1e-9)
 // numpy: GMST(J2000) = 280.460618375 deg, so the first point is at 79.539 deg.
 checkNear("first longitude", track[1].lon, 79.53938162499998, 1e-7)
 // After one orbit the Earth turned 360.9856 * P / 86400 deg: the westward shift.
