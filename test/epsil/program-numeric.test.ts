@@ -16,6 +16,9 @@ describe('Standalone numerical Epsil programs', () => {
     ['sort([offset,2], (a,b) => a > b)[1]', 3, 2],
     ['sort([offset,4], x => abs(x))[1]', 3, 4],
     ['count([1,2,3], x => x < offset)', 2, 0],
+    ['sum([1,...filter([offset,1], x => x > 1),2])', 6, 3],
+    ['let xs = [offset,2]\nlet ys = [...xs,7]\nxs[1] = 10\nys[1]', 3, -6],
+    ['let xs = filter([offset,1,2], x => x > 0)\nfirst(xs) + 10*last(xs)', 23, 21],
     ['round(offset / 2)', 2, -3],
     ['log2(abs(offset))', Math.log2(3), Math.log2(6)],
     ['log(abs(offset), 2)', Math.log2(3), Math.log2(6)],
@@ -158,6 +161,9 @@ x[1] + y[1] + c[2]`,
     'identityMatrix(3)',
     'sort([offset,2])',
     'count([offset,2],2)',
+    'sum([1,...tan(offset)])',
+    'sum(filter([offset,1], x => tan(x) > 0))',
+    'let xs = [offset,1]\nmax(...xs)',
     'sort([offset,2], x => print(x))[1]',
     'sort([offset,2], x => y => y)[1]',
     'let f = x => x + 1\n1',
@@ -178,7 +184,11 @@ x[1] + y[1] + c[2]`,
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');
   });
 
-  test.each(['sin("a")\n1', 'if false { sin("a") } else { 1 }'])(
+  test.each([
+    'sin("a")\n1',
+    'if false { sin("a") } else { 1 }',
+    'length(filter([1,2], x => x + 1))\n1',
+  ])(
     'detect a static error even when its value is unused: %s',
     (source) => {
       expect(compileEpsil(source).kind).toBe('invalid');
@@ -194,6 +204,8 @@ x[1] + y[1] + c[2]`,
     '2^3',
     'det([[1,2],[3,4]])',
     'identityMatrix(2)[1][1]',
+    'sum([1,...[2,3]])',
+    'length(filter([1,2], x => x > 1))',
     'sort([2,1])[1]',
     'sort([2,1], (a,b) => a < b)[1]',
     'let xs = [1,2]\nxs[1] = 2\nxs[1]',
@@ -291,6 +303,64 @@ describe('Expression definitions from the application corpus', () => {
       expect(reference.diagnostics).toEqual([]);
       expect(entry.run({ offset })).toBe(reference.value?.re);
     }
+  });
+
+  test('spread concatenates the two FFT halves in order on real inputs', () => {
+    const halves = definitions('signal-processing', '    [...(evens +');
+    const result = compileEpsil(
+      `let evens = [offset,4]
+let twiddled = [1,2]
+let z = ${halves}
+z[1] + 10*z[2] + 100*z[3] + 1000*z[4]`,
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 2 })).toBe(2163);
+    expect(entry.run({ offset: -5 })).toBe(1456);
+  });
+
+  test('the LU singularity filter captures the current matrix', () => {
+    const result = compileEpsil(
+      `let f = {U: [[1,2],[3,offset]]}
+let n = 2
+${definitions('linear-algebra', '  let zero = filter(')}
+if length(zero) > 0 { first(zero) } else { 0 }`,
+      { inputs }
+    );
+    if (result.kind !== 'compiled') throw Error(result.message);
+    const entry = result.program.link();
+    expect(entry.run({ offset: 0 })).toBe(2);
+    expect(entry.run({ offset: 2 })).toBe(0);
+  });
+
+  test('Bareiss selects a pivot and exchanges rows only when needed', () => {
+    const source = definitions('linear-algebra', 'rows(', 'function bareiss(');
+    const result = compileEpsil(source + '\nbareiss([[offset,1],[1,3]])', {
+      inputs,
+    });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.services).toEqual([]);
+    const entry = result.program.link();
+    for (const offset of [0, 3, -6, 0])
+      expect(entry.run({ offset })).toBe(3 * offset - 1);
+  });
+
+  test('run-length encoding appends numeric pairs inside a loop', () => {
+    // Use plain integer pairs for the application's named tuple with an
+    // arbitrary symbol payload.
+    const result = compileEpsil(`let xs = [1,2,2,3]
+let runs: list<tuple<integer,integer>> = []
+let i = 1
+while i <= length(xs) {
+  let j = i
+  while j < length(xs) and xs[j+1] == xs[i] { j += 1 }
+  runs = [...runs, (j-i+1,xs[i])]
+  i = j+1
+}
+100*length(runs) + 10*runs[2][1] + runs[3][2]`);
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.link().run()).toBe(323);
   });
 
   test('a procedure consumes a scalar reduction of the frequency table', () => {

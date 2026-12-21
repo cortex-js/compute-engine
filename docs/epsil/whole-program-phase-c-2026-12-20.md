@@ -571,3 +571,44 @@ other 30 standalone diagnostics kept their messages and ranges.
 The core and focused run passed 50 suites with 6,604 tests passed,
 12 skipped and 1,357 snapshots unchanged. The numerical controls and
 both Tycho trials passed with Tycho using engine 0.230.4.
+
+## List spreads and filtering
+
+Standalone programs now admit a spread in a list literal and a function
+literal as the predicate of `Filter`. The front end checks the spread
+operand and the predicate body before canonicalization. The engine
+turns list spreads into `ListJoin`. Call arguments and rest parameters
+retain their existing restrictions. `First` and `Last` can consume the
+filtered result.
+
+The LU test extracts the original zero-pivot filter and checks both
+branches before reading the first index. With the row updates from
+`2f28d989a`, the original `rows` and `bareiss` definitions run together
+without host services. The same linked entry computes the determinant
+of `[[offset,1],[1,3]]` both with and without a pivot swap.
+
+The FFT test uses the application's concatenation on real vectors.
+The run-length test appends integer pairs in a loop. Neither test
+establishes that the complex transform or the named `list<run>` local
+in the original encoder can compile.
+
+### Paired census against ec494a0bc
+
+The two isolated runs used the same 40 applications and shared IR.
+Only the standalone admission changes differed. Three standalone
+diagnostics moved.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Compression codecs | `Spread` | `Repeat` in the decoder |
+| Linear algebra | `Filter` | `Product` of the diagonal |
+| Signal processing | `Spread` | Cannot verify the effects of `bluestein` |
+
+All 40 cell diagnostics and the other 37 standalone diagnostics kept
+their messages and ranges. Neither route compiled a complete file.
+Each declined 37 and reported unavailable LaTeX support for three.
+
+The numerical controls and both Tycho trials passed with Tycho using
+engine 0.230.4. The combined checkout including the matrix row changes
+passed 51 suites with 6,660 tests passed, 12 skipped and 1,357 snapshots
+unchanged.
