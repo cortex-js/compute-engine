@@ -353,3 +353,103 @@ describe('JavaScript matrix cell replacement', () => {
       })).toThrow();
   });
 });
+
+describe('JavaScript numeric row replacement', () => {
+  const options = { fallback: false, constantFold: false } as const;
+
+  test.each(['matrix<integer^2x2>', 'list<list<integer>>'])(
+    '%s accepts a row of a different width and keeps the inputs independent',
+    (type) => {
+      const ce = engine(type);
+      ce.declare('row', 'list<real>');
+      const expr = ce.box(['ReplaceAt', 'R', 'n', 'row']);
+      const run = compile<'javascript', number[][]>(expr, options).run!;
+      const R = [[1, 2], [3, 4]];
+      const row = [0.5, 3, 8];
+      const out = run({ R, n: -1, row });
+      expect(out).toEqual([[1, 2], row]);
+      expect(out[0]).not.toBe(R[0]);
+      expect(out[1]).not.toBe(row);
+      expect(run({ R, n: 1, row: [] })).toEqual([[], [3, 4]]);
+      for (const n of [0, -3, 3])
+        expect(() => run({ R, n, row })).toThrow(/out-of-range/);
+      expect(() => compile(ce.box(['ReplaceAt', 'R', 1, ['Tuple', 1, 2]]), options)).toThrow();
+    }
+  );
+
+  test('a swap snapshots both rows and carries the new order through loops', () => {
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    const code = `
+function pivot(A: matrix<real>, n: integer) {
+  let M = A
+  for i in 1..n { (M[1], M[-1]) := (M[-1], M[1]) }
+  M
+}
+function pair(i: integer, j: integer) {
+  let M = [[1,2],[3,4]]
+  (M[i], M[j]) := ([0.5], M[i])
+  M
+}`;
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const run = compile(ce.box(['pivot', 'R', 'n']), options).run!;
+    const R = [[1, 2], [3, 4], [5, 6]];
+    expect(run({ R, n: 1 })).toEqual([[5, 6], [3, 4], [1, 2]]);
+    expect(run({ R, n: 2 })).toEqual([[1, 2], [3, 4], [5, 6]]);
+    expect(R).toEqual([[1, 2], [3, 4], [5, 6]]);
+    const pair = compile(ce.box(['pair', 1, 'n']), options).run!;
+    expect(pair({ n: 2 })).toEqual([[0.5], [1, 2]]);
+    expect(pair({ n: -2 })).toEqual([[1, 2], [3, 4]]);
+  });
+
+  test('a row write can widen integer rows in a loop or clear one row', () => {
+    const ce = engine('list<list<integer>>');
+    ce.jit = 'off';
+    const code = `
+function writeRows(A: list, n: integer) {
+  let M = A
+  for k in 1..n { M[k] = [0.25, k] }
+  M[1,1] + M[2,2]
+}
+function clearRow(A: list, k: integer) {
+  let M = A
+  M[k] = []
+  length(M[k])
+}`;
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const R = [[1, 2], [3, 4]];
+    const run = compile(ce.box(['writeRows', 'R', 'n']), options).run!;
+    expect(run({ R, n: 0 })).toBe(5);
+    expect(run({ R, n: 2 })).toBe(2.25);
+    expect(compile(ce.box(['clearRow', 'R', 2]), options).run!({ R })).toBe(0);
+  });
+
+  test('Bareiss and the elimination steps of LU in the linear algebra application', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const definitions = app.match(
+      /^rows\(A\) = .*|^function (?:bareiss|luFactor)\([^]*?^}/gm
+    )!.join('\n');
+    // The LU result record requires matrix fields. Exercise its pivoting
+    // and row operations with a scalar result computed from the diagonal.
+    const code = definitions
+      .replace('luFactor(A) -> LU', 'luDet(A)')
+      .replace('{L: L + identityMatrix(n), U, perm, sign}',
+        'sign * product([U[i,i] for i in 1..n])');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const matrix = (name: string) =>
+      JSON.parse(app.match(new RegExp('^const ' + name + ' = (\\[.*\\])', 'm'))![1]);
+    for (const constantFold of [false, true]) {
+      const run = (name: string) =>
+        compile(ce.box([name, 'R']), { ...options, constantFold }).run!;
+      const bareiss = run('bareiss');
+      expect(bareiss({ R: matrix('D4') })).toBe(1361);
+      expect(bareiss({ R: matrix('Q44') })).toBe(0);
+      expect(bareiss({ R: [[0, 1], [1, 0]] })).toBe(-1);
+      const lu = run('luDet');
+      expect(lu({ R: matrix('B') })).toBeCloseTo(8, 12);
+      expect(lu({ R: [[0, 1], [1, 0]] })).toBe(-1);
+    }
+  });
+});

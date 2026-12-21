@@ -6452,6 +6452,16 @@ takes a matrix can need an explicit parameter type. For example, the
 linear algebra application's Cholesky and Jacobi rotation bodies compile
 with `A: matrix<real>` where the inferred collection type is too general.
 
+`ReplaceAt(A, i, row)` replaces one row with a flat numeric list. Its
+length can differ from the old row's length. When the result has no
+proven common width, it can still be read as a list of rows. A local
+update `M[i] = M[j]` preserves earlier copies, including a row saved
+in a temporary variable. The Bareiss determinant uses this form to
+exchange rows at a zero pivot. The simultaneous exchange
+`(M[i], M[j]) := (M[j], M[i])` reads both positions and both values
+before writing. It copies the matrix once, and the second write wins
+if both positions select the same row.
+
 On `javascript` a block local whose value is a list can also be written
 whole, `L = value`, when every write of it in its scope is of that form
 (CE-1481): a list of reals, integers or booleans of rank 1, or a list of

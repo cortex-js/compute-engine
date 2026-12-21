@@ -6,6 +6,10 @@
   and a local update such as `G[i, j] = x` keep the other cells intact. Negative
   indices count from the end of each axis.
 
+- **JavaScript can replace and swap numeric matrix rows.** A swap such as
+  `(M[i], M[j]) := (M[j], M[i])` reads both rows before writing either.
+  The linear algebra application's Bareiss determinant now compiles.
+
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
 

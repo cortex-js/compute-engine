@@ -11205,7 +11205,7 @@ function lowerOnce(
               return;
             }
           }
-          // A matrix cell write replaces the rows as one value. The
+          // A row or cell write replaces the rows as one value. The
           // rows binding already carries the element lane through loops.
           if (
             javascript &&
@@ -11215,7 +11215,7 @@ function lowerOnce(
             type(v).shape.length === 2 &&
             isSubLane(type(v).lane, 'real') &&
             !tuples.has(v) &&
-            rebuiltOnly(e.ops.slice(i + 1), name.symbol, true)
+            rebuiltOnly(e.ops.slice(i + 1), name.symbol, 'rows')
           ) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
@@ -11224,7 +11224,7 @@ function lowerOnce(
             return;
           }
           // For an inferred local, the initializer now proves the tuple
-          // axis. Only a list of tuples can use copying indexed writes.
+          // axis for a list of tuples with copying indexed writes.
           const rebuildPoints =
             !rebuilt &&
             javascript &&

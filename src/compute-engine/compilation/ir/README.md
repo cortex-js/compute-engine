@@ -2960,13 +2960,19 @@ decline it. On GLSL, which builds no list, a constant index of a list of a
 constant length is the list of its elements. A boolean value in a list of
 numbers, or the reverse, and a complex value decline.
 
-In default JavaScript, `replaceCell()` lowers `ReplaceAt(M, i, j, v)` on
-numeric matrices or lists of numeric rows. It checks the row with `slot()`
-and builds the selected row with `replaced()` before copying the other rows.
-This keeps the two index evaluations and the replacement outside the copy
-loop. A local cell write uses the same copy and the rows binding, including
-its integer widening and loop state. A list of tuples has a different
-element representation and declines.
+In default JavaScript, `replaceRow()` lowers both `ReplaceAt(M, i, row)`
+and `ReplaceAt(M, i, j, v)` on numeric matrices or lists of numeric rows.
+It checks the row with `slot()`, then copies a numeric row or builds it
+with `replaced()` for a cell write. The indices and replacement are
+evaluated before the copy loop. A local write uses the rows binding,
+including its integer widening and loop state. A list of tuples has a
+different element representation.
+
+`parallelAssign()` evaluates the targets and then the values. For two
+adjacent row writes to the same local, `withRows()` builds a single copy.
+It tests the last position first to preserve write order, and copies the
+old row only when neither position matches. The ordinary branch and list
+build determine whether a common row width survives.
 
 A numeric tuple list on JavaScript outside bigint and interval modes uses the
 same copying build for `ReplaceAt`. The source has tuple axis 1 and the
