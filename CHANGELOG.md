@@ -66,6 +66,14 @@
   code and the Epsil runtime give the same text. For the digits with no sign,
   write `IntegerString(Abs(n), base, length)`.
 
+- **Above machine precision, a machine float is not equal to the exact number
+  it is nearest to** (CE-3904). A machine float, such as an endpoint of
+  `N(enclosure(…))`, is compared by its binary value: the float `0.1` was
+  equal to `1/10` and is now greater, also in a tuple or a list. With `h` the
+  upper endpoint of `N(enclosure(14/15))`, `14/15 in enclosure(h, 1)` was
+  `true` and is now `false`. A decimal literal and a JavaScript number given
+  to the engine are still read as written: `0.1` is equal to `1/10`.
+
 ### Performance
 
 - **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
@@ -80,6 +88,14 @@
   saved by the program stay unchanged.
 
 ### Resolved Issues
+
+- **An endpoint of a numeric enclosure compares with an exact number by its
+  value** (CE-3904). Above machine precision, a machine float is compared by
+  its binary value at the working precision, not by its shortest digits. The
+  upper endpoint `0.9333333333333333` of `N(enclosure(14/15))` is the float
+  `0.93333333333333334813…`: `h >= 14/15` was `false` and is now `true`, so a
+  containment test `lo <= v and v <= hi` holds for the number the enclosure
+  was built from.
 
 - **The derivative of a library function stays unevaluated when a user function
   of the same name is defined** (CE-3881). With a `Zeta(x)` made before the

@@ -3,6 +3,12 @@ import { CancellationError } from '../../common/interruptible.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
+import {
+  equalAtWorkingPrecision,
+  pairsUnequalNumbers,
+  precisionOfPair,
+  valueAtWorkingPrecision,
+} from './number-values.js';
 import type {
   BoxedBaseDefinition,
   BoxedValueDefinition,
@@ -1327,10 +1333,18 @@ function eqImpl(
     // decides first, since `NaN` is unequal to every value, a draw included.
     //
     // Two type values of one text can name other records
-    // (`type-value-bindings.ts`): such trees are compared by their parts.
+    // (`type-value-bindings.ts`): such trees are compared by their parts. So
+    // are two tuples or two collections that pair a double with an exact
+    // number of another value (`pairsUnequalNumbers()`).
     const tupleA = tupleComponents(a);
     const tupleB = tupleComponents(b);
-    if (a.isSame(b) && sameBoundTypeTexts(a, b)) {
+    if (
+      a.isSame(b) &&
+      sameBoundTypeTexts(a, b) &&
+      (withinTolerance ||
+        !(tupleA !== undefined || a.isCollection) ||
+        !pairsUnequalNumbers(a, b))
+    ) {
       if (
         ((a.isCollection && b.isCollection) || tupleA !== undefined) &&
         containsNaNLeaf(a)
@@ -1587,9 +1601,14 @@ function eqImpl(
   // equality of their values
   //
   if (!same(a, b)) return false;
-  if (sameBoundTypeTexts(a, b)) return true;
+  if (
+    sameBoundTypeTexts(a, b) &&
+    (withinTolerance || !pairsUnequalNumbers(a, b))
+  )
+    return true;
   // Two dictionaries whose type values of one text name other records
-  // (`type-value-bindings.ts`): compare the values.
+  // (`type-value-bindings.ts`), or that pair a double with an exact number of
+  // another value: compare the values.
   if (isDictionary(a) && isDictionary(b)) {
     for (const key of a.keys) {
       const verdict = eqImpl(a.get(key)!, b.get(key)!, prover, withinTolerance);
@@ -4367,17 +4386,8 @@ function equalValues(
     // The exact big-decimal tolerance: see `cmpWithTolerance`.
     return n.isZeroWithTolerance(ce._bignumTolerance);
   }
-  if (isNumber(x) && isNumber(y)) {
-    const parts = (v: Expression): [BigDecimal, BigDecimal] | undefined => {
-      const re = valueAtWorkingPrecision(v, 're');
-      const im = valueAtWorkingPrecision(v, 'im');
-      return re === undefined || im === undefined ? undefined : [re, im];
-    };
-    const p = parts(x);
-    const q = parts(y);
-    if (p !== undefined && q !== undefined)
-      return p[0].eq(q[0]) && p[1].eq(q[1]);
-  }
+  const equal = equalAtWorkingPrecision(x, y);
+  if (equal !== undefined) return equal;
   const diff = x.sub(y).N();
   if (!isNumber(diff)) return false;
   const n = diff.numericValue;
@@ -4731,11 +4741,20 @@ function orderOfValues(
   b: number | Expression
 ): '<' | '=' | '>' | undefined {
   if (isExactOperand(a) && isExactOperand(b)) return undefined;
-  const x = valueOfOperand(a);
+  const x = realNumberOfOperand(a);
   if (x === undefined) return undefined;
-  const y = valueOfOperand(b);
+  const y = realNumberOfOperand(b);
   if (y === undefined) return undefined;
-  const c = x.cmp(y);
+  const precision =
+    x instanceof BigDecimal || y instanceof BigDecimal
+      ? undefined
+      : precisionOfPair(x, y);
+  const u =
+    x instanceof BigDecimal ? x : valueAtWorkingPrecision(x, 're', precision);
+  const v =
+    y instanceof BigDecimal ? y : valueAtWorkingPrecision(y, 're', precision);
+  if (u === undefined || v === undefined) return undefined;
+  const c = u.cmp(v);
   return c < 0 ? '<' : c > 0 ? '>' : '=';
 }
 
@@ -4754,16 +4773,20 @@ export function orderOfNumbers(
   if (x.isComplex || y.isComplex) return undefined;
   if (x.isFinite !== true || y.isFinite !== true) return undefined;
   if (x.isExact && y.isExact) return exactCompareNumbers(x, y);
-  const u = valueAtWorkingPrecision(x, 're');
-  const v = valueAtWorkingPrecision(y, 're');
+  const precision = precisionOfPair(x, y);
+  const u = valueAtWorkingPrecision(x, 're', precision);
+  const v = valueAtWorkingPrecision(y, 're', precision);
   if (u === undefined || v === undefined) return undefined;
   const c = u.cmp(v);
   return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
 
-/** The real value of the operand `x` of `orderOfValues()` at the working
- *  precision, or `undefined` when it is not a finite real number. */
-function valueOfOperand(x: number | Expression): BigDecimal | undefined {
+/** The operand `x` of `orderOfValues()` as a finite real number: a big
+ *  decimal for a JavaScript number, else a number literal. `undefined` when
+ *  it is not one. */
+function realNumberOfOperand(
+  x: number | Expression
+): BigDecimal | Expression | undefined {
   if (typeof x === 'number')
     return Number.isFinite(x) ? new BigDecimal(x) : undefined;
   if (isObjectOrArray(x)) return undefined;
@@ -4771,33 +4794,5 @@ function valueOfOperand(x: number | Expression): BigDecimal | undefined {
   if (isSymbol(x)) v = x.isConstant === true ? x.N() : x.value;
   if (v === undefined || !isNumber(v)) return undefined;
   if (v.isComplex || v.isFinite !== true) return undefined;
-  return valueAtWorkingPrecision(v, 're');
-}
-
-/**
- * The real or imaginary part of the number `v`, as a big decimal: a double
- * as it is, any other value rounded to the working precision. A double is
- * the value of a machine computation, and it is compared as it is: at
- * 21 digits, `0.1 + 0.2` in doubles is `0.30000000000000004`, which is not
- * `0.3`. A big decimal (`.N()` of `π` holds a few guard digits) and an exact
- * number are rounded to the working precision, which is the precision of
- * their values. `undefined` for a part that is not finite.
- */
-function valueAtWorkingPrecision(
-  v: Expression,
-  part: 're' | 'im'
-): BigDecimal | undefined {
-  if (!isNumber(v)) return undefined;
-  const nv = v.numericValue;
-  if (typeof nv === 'number') {
-    if (part === 'im') return BigDecimal.ZERO;
-    return Number.isFinite(nv) ? new BigDecimal(nv) : undefined;
-  }
-  const prec = Math.max(v.engine.precision, MACHINE_PRECISION);
-  const big = part === 're' ? nv.bignumReAt(prec) : nv.bignumImAt(prec);
-  if (big === undefined) {
-    const d = part === 're' ? nv.re : nv.im;
-    return Number.isFinite(d) ? new BigDecimal(d) : undefined;
-  }
-  return big.isFinite() ? big.toPrecision(Math.floor(prec)) : undefined;
+  return v;
 }
