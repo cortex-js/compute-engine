@@ -2331,21 +2331,37 @@ export function enclosureEndpointClass(x: Expression): 1 | 2 | 3 {
 export const ACCESSOR_OPERAND_TYPE = 'enclosure | real | signed_infinity | nan';
 
 /**
+ * The range of the enclosure `x`, ordered by `decidedEndpointOrder()` when
+ * `endpointOrder()` leaves it undecided: `Enclosure(3.141592653589793, Pi)`
+ * is `[3.141592653589793, π]`. `undefined` when an endpoint is of class 3.
+ */
+function decidedEnclosureRange(x: Expression): Range | undefined {
+  const r = enclosureRange(x);
+  if (r === undefined || r.ordered) return r;
+  const o = decidedEndpointOrder(r.lo, r.hi);
+  if (o === undefined) return r;
+  return o <= 0
+    ? { ...r, ordered: true }
+    : { lo: r.hi, hi: r.lo, exact: r.exact, ordered: true };
+}
+
+/**
  * The operand `x` of an accessor, of the hull or of the intersection, as a
  * range: an enclosure whose endpoints are of class 1 or 2, or a finite real
  * number (a literal or an exact constant) read as the point `[x, x]`. The
  * answer is `{ value }` when the operand decides the result: `NaN` for `NaN`
  * and for an infinite number (as `Enclosure(+oo)` is), the
- * `incompatible-type` error for a complex number and for a value of another
- * kind. `undefined` when the operand is not known yet (a symbol, an endpoint
- * of class 3).
+ * `incompatible-type` error for a complex number, for a value of another
+ * kind and for a value whose type is not a number (a string, a list, a
+ * boolean). `undefined` when the operand is not known yet (a symbol, an
+ * endpoint of class 3).
  */
 function accessorOperand(
   ce: ComputeEngine,
   x: Expression
 ): { range: Range } | { value: Expression } | undefined {
   if (isEnclosure(x)) {
-    const r = enclosureRange(x);
+    const r = decidedEnclosureRange(x);
     return r === undefined ? undefined : { range: r };
   }
   if (isNumber(x)) {
@@ -2362,6 +2378,13 @@ function accessorOperand(
       value: ce.typeError(ce.type(ACCESSOR_OPERAND_TYPE).type, x.type, x),
     };
   if (endpointClass(x) === 2) return { range: pointRange(x) };
+  if (
+    !isFunction(x, 'Error') &&
+    provablyDisjoint(x.type.type, ce.type('number | enclosure').type)
+  )
+    return {
+      value: ce.typeError(ce.type(ACCESSOR_OPERAND_TYPE).type, x.type, x),
+    };
   return undefined;
 }
 
@@ -2655,7 +2678,7 @@ export function enclosureContains(
   set: Expression
 ): boolean | undefined {
   if (!isEnclosure(set)) return undefined;
-  const r = enclosureRange(set);
+  const r = decidedEnclosureRange(set);
   if (r === undefined || !r.ordered) return undefined;
   // `a ≤ b`, from the exact order or, when it is not decided, `false` when
   // the outward doubles of the two are disjoint.
@@ -2667,7 +2690,7 @@ export function enclosureContains(
   let lo: Expression;
   let hi: Expression;
   if (isEnclosure(x)) {
-    const s = enclosureRange(x);
+    const s = decidedEnclosureRange(x);
     if (s === undefined || !s.ordered) return undefined;
     [lo, hi] = [s.lo, s.hi];
   } else if (isNumber(x)) {

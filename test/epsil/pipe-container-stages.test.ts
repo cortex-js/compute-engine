@@ -233,11 +233,35 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
   test.each([
     'let u = "min"\nlet q = 90 s\nq |> "{u}"',
     'let u = 1\nlet q = 90 s\nq |> "a{u}b"',
+    // A loop that binds `_` as its index owns it.
+    '42 |> "{[0 for _ in 1..2]}"',
   ])('an interpolated string after a pipe is a static error: %s', (source) => {
     const r = executeEpsil(new ComputeEngine(), source);
     const error = r.diagnostics.find((d) => d.message[0] === 'invalid-pipe-unit');
     expect(error?.severity).toBe('error');
     expect(source.slice(error!.range[0], error!.range[1])).toMatch(/^".*"$/);
+  });
+
+  test.each([
+    ['42 |> "{_}"', '"42"'],
+    ['42 |> "value: {_}"', '"value: 42"'],
+    ['42 |> "{_1}"', '"42"'],
+    ['42 |> "a{_ |> String(_)}b"', '"a42b"'],
+    ['let q = 90 s\nq |> "{_}"', '"90 s"'],
+    // A literal with a parameter list binds only the names it declares.
+    ['42 |> "{(x => _)(0)}"', '"42"'],
+    // The body of a match case is not its pattern.
+    ['42 |> "{match 1 { 1 => _ }}"', '"42"'],
+  ])('an interpolated string of the topic is a stage: %s', (source, expected) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe(expected);
+  });
+
+  test('an interpolated function literal of the topic is a stage', () => {
+    const r = executeEpsil(new ComputeEngine(), 'let q = 90 s\nq |> "{x => _}"');
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.operator).toBe('String');
   });
 
   test.each([
@@ -264,7 +288,7 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     ['90 s |> min', 'min'],
     ['2 h |> min', 'min'],
     ['let q = 90 s\nq |> min', 'min'],
-    ['let f = 2 kg*m/s^2\nf |> N', 'N'],
+    ['let q = 90 s\nq |> second', 'second'],
     ['function f(q: quantity) { q |> min }\nf(2 h)', 'min'],
   ])('warn of a function named like a unit in %s', (source, name) => {
     const r = executeEpsil(new ComputeEngine(), source);
@@ -275,7 +299,6 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
 
   test.each([
     ['90 s', 'min'],
-    ['1 kg*m/s^2', 'N'],
     ['1 kg', 'lb'],
     ['1 h', 'second'],
     ['1 rad', 'degree'],
@@ -300,6 +323,9 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     'function min(x) { x }\nlet q = 90 s\nq |> min',
     'let q = 90 s\nq |> std::min',
     'let q = 90 s\nq |> "min"',
+    // `N` on a quantity is its numeric approximation, not a conversion.
+    'let f = 2 kg*m/s^2\nf |> N',
+    'quantity(1/3, m) |> N',
     'function f(q: quantity, N) { q |> N }\nf(2 N, x => x)',
     'function f(q: quantity, min) { q |> min }\n0',
     'function f(q: quantity) { let min = x => x; q |> min }\n0',

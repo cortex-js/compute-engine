@@ -133,6 +133,10 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
     ['head(unitConvert(3 m, cm))'],
     ['tail(unitConvert(3 m, cm))'],
     ['hold function f(x) { x }\nf(unitConvert(d, km))'],
+    // A pipe into a library function named like a unit is a call: the
+    // numeric approximation of a quantity is not a conversion to newtons.
+    ['let q = 1 m\nq |> N'],
+    ['let q = 90 s\nq |> min'],
     // A name of the program is not a unit after a pipe.
     ['let s = 4\nunitConvert(2 min, s)'],
     ['unitConvert(2 min, s)\nlet s = 4'],

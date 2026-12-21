@@ -113,6 +113,35 @@ describe('DecimalString', () => {
     );
   });
 
+  test('N does not read an operand again after an effect of the other', () => {
+    // `x` is read once, before the count of digits assigns it.
+    const engine = new ComputeEngine();
+    engine.assign('x', engine.box(['Rational', 1, 3]));
+    const r = engine.box([
+      'DecimalString',
+      'x',
+      ['Block', ['Assign', 'x', 2], 2],
+    ] as any);
+    expect(r.N().string).toBe('0.33');
+  });
+
+  test('N reads an exact literal beside an effect in the count of digits', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 'machine';
+    engine.assign('d', 0);
+    const belowTie = [
+      'Rational',
+      { num: '12499999999999999' },
+      { num: '10000000000000000' },
+    ];
+    const r = engine.box([
+      'DecimalString',
+      belowTie,
+      ['Block', ['Assign', 'd', 1], 1],
+    ] as any);
+    expect(r.N().string).toBe('1.2');
+  });
+
   test('N rounds the exact elements of a lazy Map source', () => {
     const engine = new ComputeEngine();
     engine.precision = 'machine';

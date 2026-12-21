@@ -43,6 +43,40 @@
 
 ### Resolved Issues
 
+- **Epsil: a string stage of a pipe that interpolates the topic is not reported
+  as a unit stage.** `42 |> "value: {_}"` printed `value: 42` and also got the
+  error `invalid-pipe-unit`. The check now uses the rule of the pipe itself
+  for a free `_`, so `42 |> "{(x => _)(0)}"` is accepted too, and
+  `q |> "{u}"`, which interpolates a name and not the topic, is still the
+  error.
+
+- **Epsil: `q |> N` does not warn.** The warning `function-named-unit` said
+  that `|> N` calls the function `N` and suggested the unit `"N"`. Numeric
+  evaluation is what `|> N` is written for, so `N` no longer gets the warning;
+  `|> min` and the other functions named like a unit still do.
+
+- **Under `N`, `Element`, `NotElement` and `DecimalString` do not evaluate an
+  operand a second time beside an effect.** To decide exactly, these operators
+  read an exact operand again after the approximation. With `x` set to `0`,
+  `Element(x, Block(Assign(x, 2), Enclosure(0, 1))).N()` was `False`: the
+  second reading of `x` saw `2`. It is now `True`. With `x` set to `1/3`,
+  `DecimalString(x, Block(Assign(x, 2), 2)).N()` was `"2.00"` and is now
+  `"0.33"`. An operand is read again only when no operand has an effect, or
+  when it reads no variable (a number, `Pi`, a library function of those).
+
+- **An enclosure whose exact endpoints are in the other order than their
+  doubles is read in the order of the exact values.** `Math.PI` is below π, so
+  `Enclosure(3.141592653589793, Pi)` is a valid enclosure. `EnclosureLower` of
+  it gave `3.1415926535897927` and is now `3.141592653589793`, and
+  `Element(100, Enclosure(3.141592653589793, Pi))` stayed unevaluated and is
+  now `False`.
+
+- **`EnclosureLower`, `EnclosureUpper`, `EnclosureMidpoint` and
+  `EnclosureWidth` give a type error for an operand that is neither a number
+  nor an enclosure.** `EnclosureWidth(s)` with `s` holding the string `"ab"`
+  stayed unevaluated. An operand with no value or of unknown type still stays
+  unevaluated.
+
 - **Above machine precision, a machine double is compared with an exact number
   by its binary value** (CE-3904). This holds in `=`, `<`, `>`, in the methods
   `isEqual`, `isLess` and `isGreater`, and in `Max`, `Min` and `Sort`; it also

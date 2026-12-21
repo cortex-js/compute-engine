@@ -861,6 +861,23 @@ describe('THE ACCESSORS, THE HULL AND THE INTERSECTION', () => {
     );
   });
 
+  test('an operand whose value is not a number is a type error', () => {
+    // Declared `any`: the type error comes from the value, not the type.
+    const ce2 = new ComputeEngine();
+    for (const v of ['s', 'l', 'b']) ce2.declare(v, 'any');
+    ce2.assign('s', ce2.string('ab'));
+    ce2.assign('l', ce2.box(['List', 1, 2]));
+    ce2.assign('b', ce2.True);
+    for (const v of ['s', 'l', 'b']) {
+      expect(errorCode(ce2.box(['EnclosureWidth', v]).evaluate())).toBe(
+        'incompatible-type'
+      );
+      expect(errorCode(ce2.box(['EnclosureHull', v, 1]).evaluate())).toBe(
+        'incompatible-type'
+      );
+    }
+  });
+
   test('the result types', () => {
     const t = (x: Json): string => ce.box(x).type.toString();
     expect(t(['EnclosureLower', E(0, 1)])).toBe('real | signed_infinity');
@@ -1096,11 +1113,11 @@ describe('THE ACCESSORS: EXACT OPERANDS AND THE LIMITS OF THE DOUBLES', () => {
     expect(m.re).toBe(Number.MAX_VALUE);
   });
 
-  test('a midpoint that is not known to be inside is an endpoint', () => {
-    // 3.141592653589793 is the double nearest the midpoint, and it is below
-    // π: the lower endpoint is returned.
-    expect(ev(['EnclosureMidpoint', E('Pi', 3.1415926535897936)]).json).toBe(
-      'Pi'
+  test('the midpoint of a constant and a float is a double inside', () => {
+    // The exact order puts π below the float 3.1415926535897936, and the
+    // double nearest the midpoint, 3.14159265358979356…, is between them.
+    expect(ev(['EnclosureMidpoint', E('Pi', 3.1415926535897936)]).re).toBe(
+      3.1415926535897936
     );
   });
 
@@ -1196,6 +1213,21 @@ describe('THE HULL AND THE INTERSECTION SEPARATE A FLOAT FROM A CONSTANT', () =>
     );
   });
 
+  test('an enclosure of a float and a constant is ordered exactly', () => {
+    // `Math.PI` is below π: the endpoints are in order, the lower one is
+    // the float as stored and the midpoint is inside.
+    const r = E(3.141592653589793, 'Pi');
+    expect(ev(['Element', 100, r])).toBe('"False"');
+    expect(ev(['Element', 'Pi', r])).toBe('"True"');
+    expect(ev(['EnclosureLower', r])).toBe('3.141592653589793');
+    expect(ev(['EnclosureUpper', r])).toBe('pi');
+    expect(ev(['Element', ['EnclosureMidpoint', r], r])).toBe('"True"');
+    // The double above π is beyond it: the order is reversed.
+    const s = E(3.1415926535897936, 'Pi');
+    expect(ev(['EnclosureLower', s])).toBe('pi');
+    expect(ev(['Element', 3.2, s])).toBe('"False"');
+  });
+
   test('the hull orders a float and a constant', () => {
     expect(ev(['EnclosureHull', 'Pi', 3.141592653589793])).toBe(
       'Enclosure(3.141592653589793, pi)'
@@ -1247,5 +1279,35 @@ describe('`Element` WITH AN ENCLOSURE UNDER `N` READS THE EXACT OPERANDS', () =>
     });
     expect(ce2.box(['Element', ['Tick'], E(0, 2)]).N().json).toBe('True');
     expect(calls).toBe(1);
+  });
+
+  test('an effect in one operand does not change the other one', () => {
+    // `x` is read once, before the enclosure assigns it.
+    const ce2 = new ComputeEngine();
+    const set = ['Block', ['Assign', 'x', 2], E(0, 1)];
+    ce2.assign('x', 0);
+    expect(ce2.box(['Element', 'x', set]).N().json).toBe('True');
+    ce2.assign('x', 0);
+    expect(ce2.box(['NotElement', 'x', set]).N().json).toBe('False');
+  });
+
+  test('a constant operand is read exactly beside an effect', () => {
+    // π is a constant: the assignment in the enclosure cannot change it.
+    const ce2 = new ComputeEngine();
+    ce2.assign('d', 0);
+    const set = ['Block', ['Assign', 'd', 1], w];
+    expect(ce2.box(['Element', 'Pi', set]).N().json).toBe('False');
+    expect(ce2.box(['NotElement', 'Pi', set]).N().json).toBe('True');
+  });
+
+  test('a call of a user function is not read again beside an effect', () => {
+    // `f()` reads `x`: its value is the one before the assignment.
+    const ce2 = new ComputeEngine();
+    ce2.assign('f', ce2.box(['Function', 'x']));
+    const set = ['Block', ['Assign', 'x', 2], E(0, 1)];
+    ce2.assign('x', 0);
+    expect(ce2.box(['Element', ['f'], set]).N().json).toBe('True');
+    ce2.assign('x', 0);
+    expect(ce2.box(['NotElement', ['f'], set]).N().json).toBe('False');
   });
 });
