@@ -2271,7 +2271,14 @@ function lowerOnce(
       // A possibly absent read can make comparison or joining throw.
       // Only the guarded rows admit these reads after the passes.
       let op = signature[2];
-      if (op === 'text.compare') {
+      if (
+        javascript &&
+        !bigint &&
+        (op === 'text.upper' || op === 'text.lower') &&
+        b.defs.get(operands[0])?.op === 'text.at'
+      )
+        op += '.read';
+      else if (op === 'text.compare') {
         if (operands.some((v) => b.defs.get(v)?.op === 'text.at'))
           op = 'text.compare.read';
       } else if (op === 'text.joinl' || op === 'text.joinl.sep') {
@@ -11559,7 +11566,11 @@ function lowerOnce(
               wholeType,
               typeName,
               points,
-              lists.stringSet(v)
+              lists.stringSet(v) ||
+                (!bigint &&
+                  isFunction(value, 'List') &&
+                  value.nops > 0 &&
+                  isSubtype(value.type.type, 'list<string>'))
             );
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);

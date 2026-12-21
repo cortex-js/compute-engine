@@ -2765,3 +2765,28 @@ and 26 default whole-program declines. Selected and all-call edge
 counts stayed at 160 and 185, with 233 and 229 leaves respectively.
 Of 193 diagnostic suffixes, 34 span programs. The table in `matrixChain`
 now compiles up to the recursive local function that reads it.
+
+## Soundex and indexed characters, December 21
+
+A direct character read can now change case inside its guard or
+supply a key to a dictionary of integers. A missing key can select
+an integer default before formatting. The initial string in a list
+such as `[toUpperCase(cs[1])]` also establishes that it can grow by
+appending strings. A missing first letter makes the conversion throw.
+A general list of strings still needs a discharge before conversion.
+
+All seven original `soundex` calls agreed in closed and typed execution
+without fallback or free symbols, with folding off and on. On
+`4c92f44e0` with the alignment and character changes, the same 26
+sources had 354 closed declines, 154 typed compilations, 303 matches,
+71 uncompared calls and the same four throws and three differences.
+Both modes passed 1,595 checks. No whole program compiled by default.
+Compared with the alignment run, the selections, logs and edges
+matched. The `channel` count went from 1,824 to 1,857. Concurrent
+matrix work moved the first refusal of `inverseIteration` to
+`luSolve`. Only `soundex` changed compilation status.
+
+The selected graph has 232 leaves and the all-call graph 228. Of 192
+diagnostic suffixes, 34 span programs. The cumulative change since
+`fc425286f` is 30 fewer declines, 18 from this series, and 14 additional
+typed compilations.

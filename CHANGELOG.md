@@ -2,6 +2,10 @@
 
 ### New Features
 
+- Default JavaScript compilation accepts the Soundex example. A
+  character can supply a dictionary key or change case, and a loop
+  can append strings to a list that starts with a string.
+
 - **JavaScript can return a fitted vector function.** A direct call to a
   factory such as `standardScaler` or `minMaxScaler` can return a native
   function from `run()`. Each call keeps its own numeric values. These

@@ -1002,6 +1002,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // out of range, an empty pad or target) may fail.
   row(undefined,      1,          [[[S], S, 'text.in']],         { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[S], I, 'text.length']],     list),
+  row(undefined,      1,          [[[S], S, 'text.upper.read']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[[S], S, 'text.lower.read']], { ...list, effect: 'may-fail' }),
   row('ToUpperCase',  1,          [[[S], S, 'text.upper']],      list),
   row('ToLowerCase',  1,          [[[S], S, 'text.lower']],      list),
   row('CaseFold',     1,          [[[S], S, 'text.fold']],       list),

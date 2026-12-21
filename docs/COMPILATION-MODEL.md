@@ -111,6 +111,12 @@ when it compiles. A difference that this list does not name is a defect.
   helper can take that read when it uses the parameter only for direct
   text equality or inequality, including inside a loop. The result of
   a comparison involving an absent character is unspecified.
+  In default JavaScript, a direct character read can also supply
+  `ToUpperCase`, `ToLowerCase` or an integer dictionary lookup.
+  Case conversion can throw on absence. Lookup treats an absent
+  character as a missing key. After an integer literal supplies the
+  default, `String` can format the result. A local initialized with a
+  nonempty list of strings can grow by concatenating string lists.
   An indexed string can also reach interpolation or `StringCompare`.
   A comprehension or map can collect indexed text, including through
   conditional arms, if the only use of its list is `StringJoin` or

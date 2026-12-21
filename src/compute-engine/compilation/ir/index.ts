@@ -359,7 +359,9 @@ export function admits(
     if (m !== undefined) return m;
   }
   if (profile.lanes.includes('string')) {
-    const m = stringListRefusal(p);
+    // A missing integer key produces NaN in machine mode. Bigint
+    // lookup can throw and cannot safely move across a branch.
+    const m = stringListRefusal(p, profile.lanes.includes('real'));
     if (m !== undefined) return m;
   }
   if (profile.lanes.includes('nothing')) {
@@ -490,7 +492,7 @@ function functionFieldRefusal(p: Program): Refusal | undefined {
  * absence before concatenation. StringCompare and StringJoin can throw
  * on absent operands, so these uses require the non-speculative rows.
  */
-function stringListRefusal(p: Program): Refusal | undefined {
+function stringListRefusal(p: Program, machine: boolean): Refusal | undefined {
   const entry = entryOf(p);
   const listOf = (v: V) =>
     p.types[v].lane === 'string' && p.types[v].shape.length > 0;
@@ -750,7 +752,11 @@ function stringListRefusal(p: Program): Refusal | undefined {
               (i.op === 'text.render' ||
                 i.op === 'text.compare.read' ||
                 (characters.has(v) &&
-                  (i.op === 'text.eq' || i.op === 'text.ne')))
+                  (i.op === 'text.eq' ||
+                    i.op === 'text.ne' ||
+                    i.op === 'text.upper.read' ||
+                    i.op === 'text.lower.read' ||
+                    (machine && i.op === 'lookup.integer' && k === 1))))
             ) &&
             !searchNeedle(i, k) &&
             !(i.k === 'call' && comparesOnly(i.fn, k, characters.has(v))) &&

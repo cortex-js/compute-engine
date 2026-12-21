@@ -1238,6 +1238,14 @@ guarding branch. The conditional case is conservative: even when both arms
 return present strings, the join can lose loop hoisting. The ordinary pure rows
 do not accept possibly absent reads after the passes.
 
+For a direct character read, default JavaScript uses `text.upper.read`
+and `text.lower.read` to keep case conversion inside its guard. An
+integer dictionary lookup accepts that read as a key. The helper
+checks for `undefined` before testing ownership, so a missing character
+cannot select the string key `"undefined"`. For `String`, an integer
+lookup tested for NaN and replaced by a constant safe integer on
+absence counts as an integer even if the local has a wider type.
+
 An empty local built only by prepending one character or string at a
 time can mix the two when every read joins the list. Lowering checks
 the uses of the name and emits `text.joinl.read`. After optimization,
