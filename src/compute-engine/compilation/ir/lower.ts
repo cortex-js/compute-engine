@@ -9692,7 +9692,11 @@ function lowerOnce(
     // These reads always use undefined for a miss, even in programs
     // that also index an unrelated list of records.
     const producer = b.defs.get(v)?.op;
-    if (producer === 'dict.record' || producer === 'records.element')
+    if (
+      producer === 'dict.record' ||
+      producer === 'records.element' ||
+      producer === 'records.at'
+    )
       return b.op('record.absent', [v], scalarType('boolean'));
     if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
       checkRecord(node, t.mayMiss ? t.nominal : undefined, false);

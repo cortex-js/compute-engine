@@ -6886,14 +6886,21 @@ An object constructor accepts these same object lists. It also accepts
 `[]` for unsized lists of integers, strings, supported named tuples or declared
 sums and `{}` for dictionaries of integers or supported named tuples.
 
-For an unsized list of named tuples, JavaScript accepts length and a
-single append in statement position, as in `t.free = [...t.free, original]`.
+For an unsized list of named tuples, a JavaScript object constructor
+can take a flat list of the declared tuple type. Monkey uses
+`Parser(toks: tokenize(src), pos: 1, errors: [])`. A scalar integer
+index reads one tuple from the field or a saved local. Negative positions
+count from the end. Zero, out-of-range positions and stored absence markers
+give `undefined`, so `isMissing` and `??` work on the read.
+
+JavaScript also accepts length and a single append in statement position,
+as in `t.free = [...t.free, original]`.
 The source and destination must declare the same non-generic tuple with
 named string and integer fields, including at least one string. The new
 value must prove that tuple type and be present. A possibly missing lookup
 needs a discharge such as `?!`. The append reads the prefix before the
-element and preserves earlier references to the list. Indexing the tuple
-list and returning it to the host still decline.
+element and preserves earlier references to the list. Returning the whole
+boxed tuple list to the host still declines.
 
 A local of inferred type that is never reassigned can save a named
 tuple list field. A `for` loop can read the saved list or the field

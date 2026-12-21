@@ -454,13 +454,30 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail('invalid object list append');
           return;
         }
-        if (i.op === 'records.element') {
+        if (i.op === 'records.box') {
+          const layout = recordListLayout(type(i.out));
+          const values = type(i.args[0]);
+          if (
+            !layout ||
+            layout.nominal !== strings.get(i.args[1]) ||
+            values.shape.length !== 1 ||
+            values.mayMiss ||
+            values.opaque ||
+            !isSubType(elementType(values), layout)
+          )
+            fail('invalid named tuple list initializer');
+          return;
+        }
+        if (i.op === 'records.element' || i.op === 'records.at') {
           const layout = recordListLayout(type(i.args[0]));
           if (
             !layout ||
             !equal(type(i.args[1]), scalarType('integer')) ||
             layout.nominal !== strings.get(i.args[2]) ||
-            !equal(type(i.out), layout)
+            !equal(
+              type(i.out),
+              i.op === 'records.at' ? { ...layout, mayMiss: true } : layout
+            )
           )
             fail('invalid record list element');
           return;

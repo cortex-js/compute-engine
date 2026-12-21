@@ -22,6 +22,7 @@ import {
 import {
   argsOf,
   entryOf,
+  elementType,
   isSubLane,
   isSubType,
   regionsOf,
@@ -220,10 +221,21 @@ export function objectLowering(
         return dict;
       }
       const v = cx.value(x)!;
-      values.push(v);
       const f = type(v);
       if (f.mayMiss || f.opaque || f.engine !== undefined)
         decline(e, 'an object field without a concrete value');
+      const record = namedTupleLayout(list?.proven);
+      if (list && record) {
+        if (
+          f.shape.length !== 1 ||
+          cx.tuples.has(v) ||
+          !isSubType(elementType(f), record)
+        )
+          decline(x, 'a list without the declared named tuple element type');
+        values.push(b.op('records.box', [v, collectionKey(record)], list));
+        return list;
+      }
+      values.push(v);
       // Keep the child in its positional slot for obj.new. Later reads
       // follow the declaration, since a store can replace the reference.
       if (objectReference(d) && f.object?.key === recordKey(d)) {
@@ -528,8 +540,14 @@ export function objectLowering(
       }
       if (index.shape.length || index.lane !== 'integer')
         decline(e, 'a list field index other than an integer');
+      const record = namedTupleLayout(element);
+      if (record)
+        return b.op('records.at', [list, i, collectionKey(record)], {
+          ...record,
+          mayMiss: true,
+        });
       if (!objectReference(element))
-        decline(e, 'an indexed field without an object element type');
+        decline(e, 'an indexed field without a supported element type');
       const key = b.constant(recordKey(element), 'string');
       return b.op('obj.at', [list, i, key], {
         lane: 'object',
@@ -919,6 +937,7 @@ export function objectLowering(
             i.k === 'op' &&
             (i.op.startsWith('obj.') ||
               i.op === 'records.element' ||
+              i.op === 'records.at' ||
               i.op === 'records.append')
           ) &&
           !(i.k === 'list' && payloads.has(i.out)) &&

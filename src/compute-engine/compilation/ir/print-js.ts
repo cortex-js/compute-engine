@@ -465,7 +465,9 @@ export const JS: Syntax = deepFreeze({
     'obj.singleton': '_SYS.arrays.objectList($0)',
     'obj.take': '_SYS.arrays.takeObjects($0, $1)',
     'obj.append': '_SYS.arrays.appendObject($0, $1)',
-    'records.element': '_SYS.arrays.recordElement($0, $1, $2)',
+    'records.box': '_SYS.arrays.recordList($0, $1)',
+    'records.element': '_SYS.arrays.recordAt($0, ($1) + 1, $2)',
+    'records.at': '_SYS.arrays.recordAt($0, $1, $2)',
     'records.append': '_SYS.arrays.appendRecord($0, $1, $2)',
     'strings.length': 'Number($0.count)',
     'strings.element': '_SYS.arrays.stringElement($0, $1)',
@@ -1645,8 +1647,18 @@ export function runtimeOf(
           const x = d.get(key);
           return readRecord(x, owner);
         },
-        recordElement(xs: Expression, k: number, owner: string) {
-          return readRecord(xs.at(k + 1), owner);
+        recordList(items: readonly unknown[], owner: string) {
+          // A read outside an ordinary list gives NaN; an optional
+          // record uses undefined. Keep the position in either case.
+          const values = Array.from(items, (item) =>
+            item === undefined || Number.isNaN(item)
+              ? ce.symbol('Missing')
+              : boxRecord(owner, item)
+          );
+          return ce.function('List', values);
+        },
+        recordAt(xs: Expression, i: number, owner: string) {
+          return readRecord(xs.at(i), owner);
         },
         lookupInteger(d: Expression, key: string) {
           if (!isDictionary(d)) throw new TypeError('Expected a dictionary.');

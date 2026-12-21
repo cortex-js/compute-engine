@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can initialize and index Epsil object fields containing
+  lists of named tuples.** Monkey's parser can now start with the tokens
+  returned by its lexer and read the current and next token.
+
 ### Improvements
 
 - **JavaScript can count occurrences of a number in a list.**

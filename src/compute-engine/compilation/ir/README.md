@@ -615,7 +615,14 @@ zero-based offsets to the usual slice operations and one-based reads to
 `spanWalk`. A direct `Sum` of such a span passes its source to `reduceItems`
 without building the intermediate array.
 
-For a list of named tuples, `records.append` takes a boxed prefix, a present
+For a list of named tuples, `records.box` converts a flat record vector
+into an engine list for `obj.new`. It checks the scoped tuple type during
+lowering and uses the pinned constructor at runtime. An absent element
+(`NaN` or `undefined`) keeps its position as `Missing`. A one-based
+`records.at` read can miss, so a direct append of its result needs a
+presence assertion. Both it and the zero-based loop read use `recordAt`.
+
+`records.append` takes a boxed prefix, a present
 record and its scoped key. The verifier checks the prefix and record against the
 same layout. Lists and dictionaries share `collectionRecords` so both box the
 value with the pinned constructor. The append uses the interpreter’s snapshot
