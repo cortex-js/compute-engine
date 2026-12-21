@@ -1502,6 +1502,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   ): V => {
     const t = x === undefined ? { lane, shape: [0] } : type(x);
     if (whole.element) {
+      // As at declaration, [] takes the element type of the local.
+      if (x === undefined && whole.element.variant)
+        return b.emptyListOf(whole.element);
       if (
         x === undefined ||
         t.shape.length !== 1 ||

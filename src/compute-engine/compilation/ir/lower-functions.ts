@@ -1202,7 +1202,14 @@ function signatureTypes(
     (javascript && declaredResult
       ? variantType(e.engine, declaredResult)
       : undefined) ?? treeType(declaredResult);
-  const typed = tree
+  // A recursive call needs the whole declared element family before
+  // the body can prove a narrower set of tags or a constant length.
+  const outer = javascript && rawResult ? layout(rawResult) : undefined;
+  const variantItem =
+    typeof outer === 'object' && outer.kind === 'list' && outer.dimensions === undefined
+      ? variantType(e.engine, outer.elements)
+      : undefined;
+  const typed = tree || variantItem
     ? declaredResult
     : bodyResult(
         literal,
@@ -1274,7 +1281,12 @@ function signatureTypes(
     ir?.shape.length === 2 &&
     tuple === undefined &&
     (ir.lane === 'integer' || ir.lane === 'real');
-  const list = ir?.shape.length === 1 || tuple === 1 || matrix ? ir : undefined;
+  const list =
+    variantItem && !answered
+      ? { ...variantItem, shape: ['run-time' as const] }
+      : ir?.shape.length === 1 || tuple === 1 || matrix
+        ? ir
+        : undefined;
   // No stated result, or a tuple of elements of no stated type
   // (`tuple<unknown, unknown>`): the type of the body, a scalar or a point
   // of that many numbers (`points`). A `value` result (declared, or a
@@ -1699,6 +1711,7 @@ type UserFunction = {
     lane: Lane;
     shape: readonly (number | 'run-time')[];
     tuple?: 0 | 1;
+    variant?: IRType['variant'];
   };
   /** The first call that took `declared` while the body is lowered. */
   assumed?: Fn;
@@ -3302,7 +3315,7 @@ export function functionLowering(
       hidden: new Map(),
       called: false,
       self: [],
-      declared: list && { lane: list.lane, shape: list.shape, tuple },
+      declared: list && { ...list, tuple },
       recursive: [],
       writes: state.writes,
     };

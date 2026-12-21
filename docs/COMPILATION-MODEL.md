@@ -4695,6 +4695,13 @@ the JavaScript target, with no depth guard: a runaway recursion throws a
 without a guard. The shader targets cannot recurse, so a recursive function
 declines there ("a recursive function (…) on glsl").
 
+In ordinary JavaScript mode, a recursive function can return an unsized
+list of a declared sum such as `list<node>`. This also works across
+mutually recursive calls. The declaration supplies the constructor family
+before the compiler visits the body. Every returned element must belong
+to that family. An empty branch can take its element type from the other
+branch, and `items = []` can clear a local declared as `list<node>`.
+
 A recursive function whose signature gives a list of no stated length
 (`(number) -> list<tuple<number, number>>`) takes the constant length of its
 body, when all its arms have that length: with

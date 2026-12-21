@@ -625,7 +625,7 @@ test.each([false, true])('whole variant assignments, folding %s', (constantFold)
   expect(() => build('narrow')).toThrow(/local of type `intLit`/);
 });
 
-test.each([false, true])('Monkey parseIf, folding %s', (constantFold) => {
+function monkeySections() {
   const src = readFileSync(
     'test/epsil/applications/monkey-interpreter.epsil',
     'utf8'
@@ -637,6 +637,11 @@ test.each([false, true])('Monkey parseIf, folding %s', (constantFold) => {
     expect(last).toBeGreaterThan(first);
     return src.slice(first, last);
   };
+  return section;
+}
+
+test.each([false, true])('Monkey parseIf, folding %s', (constantFold) => {
+  const section = monkeySections();
   // Keep the actual lexer, parser state and parseIf. Stand in for the
   // recursive calls with one condition token and a block marked by position.
   const ce = engine(
@@ -673,4 +678,84 @@ test.each([false, true])('Monkey parseIf, folding %s', (constantFold) => {
       alt: { _tag: 'block', stmts: alt.map(lit) },
     });
   }
+});
+
+test.each([false, true])('recursive variant list results, folding %s', (constantFold) => {
+  const ce = engine(`
+    type node = leaf(v: integer) | branch(xs: list<node>)
+    type other = stray(v: integer) | gone
+    type alias nodes = list<node>
+    type item<T> = box(v: T) | wrap(xs: list<item<T>>)
+    function boxed(k: integer) -> list<item<integer>> {
+      if k > 0 { [box(k)] } else { [] }
+    }
+    function varied(k: integer) -> nodes {
+      if k <= 0 { [leaf(0), leaf(1)] } else { [branch(varied(k - 1))] }
+    }
+    function nested(k: integer) -> list<node> {
+      if k <= 0 { [] } else { [branch(nested(k - 1))] }
+    }
+    function fixed(k: integer) -> list<node> {
+      if k <= 0 { [leaf(0)] } else { [branch(fixed(k - 1))] }
+    }
+    function wrong(k: integer) -> list<node> {
+      if k > 0 { [stray(k)] } else { [] }
+    }
+  `);
+  ce.jit = 'off';
+  ce.declare('n', 'integer');
+  const build = (name: string) =>
+    compile(ce.box([name, 'n']), { fallback: false, constantFold });
+  expect(() => build('wrong')).toThrow(/outside its declared sum type/);
+  const boxed = build('boxed');
+  expect(boxed.run({ n: 0 })).toEqual([]);
+  expect(boxed.run({ n: 3 })).toEqual([{ _tag: 'box', v: 3 }]);
+  for (const name of ['nested', 'fixed', 'varied']) {
+    const fn = build(name);
+    for (const n of [0, 1, 4]) {
+      let xs: object[] = [];
+      if (name !== 'nested') xs.push({ _tag: 'leaf', v: 0 });
+      if (name === 'varied') xs.push({ _tag: 'leaf', v: 1 });
+      for (let i = 0; i < n; i++) xs = [{ _tag: 'branch', xs }];
+      expect(fn.run({ n })).toEqual(xs);
+    }
+  }
+});
+
+test.each([false, true])('Monkey parseList, folding %s', (constantFold) => {
+  const section = monkeySections();
+  // Keep the actual parser state and list routine. The expression subset
+  // makes a mutual recursion for nested arrays without the full evaluator.
+  const ce = engine(
+    section('type token', 'function parseProgram') +
+    section('function parseList(', 'function parseBlock(') +
+    `
+      function parseExpression(p: Parser, precedence: integer) -> node {
+        let t = p.toks[p.pos]
+        match t.kind {
+          "INT" => intLit(numberFrom(t.text, 10))
+          "[" => arrayLit(parseList(p, "]"))
+          _ => badNode(t.text)
+        }
+      }
+      function argsFor(src: string) -> list<node> {
+        let p = Parser(toks: tokenize(src), pos: 1, errors: [])
+        parseList(p, ")")
+      }
+    `
+  );
+  ce.jit = 'off';
+  ce.declare('s', 'string');
+  const fn = compile(ce.box(['argsFor', 's']), { fallback: false, constantFold });
+  type Node = { _tag: 'intLit'; v: number } | { _tag: 'arrayLit'; elems: Node[] };
+  const read = (xs: Node[]): unknown[] => [
+    'List',
+    ...xs.map((x) => x._tag === 'arrayLit'
+      ? [x._tag, read(x.elems)]
+      : [x._tag, x.v]),
+  ];
+  for (const s of ['()', '(1,2)', '(1,[2,3],[])', '(2', '(4)'])
+    expect(read(fn.run({ s }) as Node[])).toEqual(
+      ce.box(['argsFor', ce.string(s)]).evaluate().json
+    );
 });

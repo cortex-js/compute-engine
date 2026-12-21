@@ -5611,6 +5611,13 @@ scalar `list` instructions carrying the layout and operand types. A list of
 variants has a length of its own. The CSE key distinguishes constructors even
 for identical operands.
 
+For an unsized `list<node>` result, `signatureTypes()` retains the scoped
+element type in `UserFunction.declared`. A recursive call can then use
+the existing length and list results. The body still checks the element
+type against the declaration. A conditional joins the possible tags
+independently of the two lengths. `Builder.emptyListOf()` supplies a
+typed empty list from the other branch or the local's element type.
+
 For a mutable scalar variant, `Binding.sum` holds the declared family or
 the single inferred tag without the constructor layout. `assign()` checks
 each whole replacement against that type. An `if` joins the tags that

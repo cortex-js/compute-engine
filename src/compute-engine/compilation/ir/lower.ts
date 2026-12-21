@@ -8493,6 +8493,14 @@ function lowerOnce(
         x = b.reopen(a.region, () => colors.oklch(node, x));
         y = b.reopen(c.region, () => colors.oklch(node, y));
       }
+      // In a recursive list builder, [] has no element to establish
+      // its constructor family. The nonempty arm supplies that type.
+      if (javascript && cause === ARMS_OF_TWO_TYPES) {
+        if (ty.variant && ty.shape.length === 1 && emptyLists.has(x))
+          x = b.reopen(a.region, () => b.emptyListOf(elementType(ty)));
+        else if (tx.variant && tx.shape.length === 1 && emptyLists.has(y))
+          y = b.reopen(c.region, () => b.emptyListOf(elementType(tx)));
+      }
       // An empty literal defaults to integers, including one returned by
       // an Epsil block. The other arm supplies the boolean element type.
       if (
@@ -8614,8 +8622,9 @@ function lowerOnce(
       const [n, m] = [type(x).shape, type(y).shape];
       const lane =
         whole?.element ??
-        (tx.lane === 'held' && ty.lane === 'held'
-          ? joinType(elementType(tx), elementType(ty))
+        ((tx.lane === 'held' && ty.lane === 'held') ||
+          (type(x).variant && type(y).variant)
+          ? joinType(elementType(type(x)), elementType(type(y)))
           : joinType(scalarType(type(x).lane), scalarType(type(y).lane)));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
       const inner = n.slice(1);
@@ -8635,7 +8644,9 @@ function lowerOnce(
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
-            (lane?.lane === 'boolean' || lane?.lane === 'string')))
+            (lane?.lane === 'boolean' ||
+              lane?.lane === 'string' ||
+              lane?.variant !== undefined)))
       ) {
         const k = stated(n[0]);
         const [p, q] = [rowLength(x), rowLength(y)];
@@ -11127,8 +11138,7 @@ function lowerOnce(
             if (element && !element.variant?.args.length) {
               if (isSymbol(constant, 'True'))
                 decline(s, 'a write to a constant list local');
-              const length = b.constant(0, 'integer');
-              const v = b.list([], withShape(element, [{ v: length }]));
+              const v = b.emptyListOf(element);
               frame.names.set(name.symbol, {
                 v,
                 role: 'local',

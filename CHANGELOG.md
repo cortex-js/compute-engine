@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript compiles recursive functions that return lists of a
+  declared sum type.** A parser returning `list<node>` can build nested
+  syntax trees, return an empty list or clear a partial list on an error.
+
 - **JavaScript can replace a numeric matrix cell.** Both `ReplaceAt(A, i, j, x)`
   and a local update such as `G[i, j] = x` keep the other cells intact. Negative
   indices count from the end of each axis.
