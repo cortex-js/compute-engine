@@ -11,6 +11,8 @@
  *   `S[lo..hi]` the list of the elements at those positions.
  * - `TakeWhile(S, p)` is the list of the elements before the first that
  *   `p` fails for.
+ * - `Any(S, p)`, `All(S, p)` and `IndexWhere(S, p)` are a loop that stops at
+ *   the element that decides.
  * - Every other read declines, and so does a function with an effect, a
  *   range that goes down, a step that is not an integer, the interval mode
  *   and GLSL.
@@ -28,6 +30,7 @@ import type { Expression } from '../../../../src/compute-engine/global-types.js'
 import {
   isFunction,
   isNumber,
+  isSymbol,
 } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 import { toBigint } from '../../../../src/compute-engine/boxed-expression/numerics.js';
 import { parseSource } from '../../../../src/cli/check.js';
@@ -38,11 +41,11 @@ type Types = Record<string, string>;
 type Inputs = Record<string, number>;
 
 /** A value as a tree: a list or a tuple is an array of its elements, and a
- *  number, of either mode, is its text. */
+ *  number, of either mode, or a boolean is its text. */
 type Tree = string | Tree[];
 
 function tree(x: unknown): Tree {
-  if (typeof x === 'bigint' || typeof x === 'number') return String(x);
+  if (['bigint', 'number', 'boolean'].includes(typeof x)) return String(x);
   if (Array.isArray(x)) return x.map(tree);
   throw new Error(`cannot read ${String(x)}`);
 }
@@ -51,6 +54,8 @@ function tree(x: unknown): Tree {
 function engineTree(e: Expression): Tree {
   if (isNumber(e))
     return e.isInteger === true ? String(toBigint(e)) : String(e.re);
+  if (isSymbol(e, 'True')) return 'true';
+  if (isSymbol(e, 'False')) return 'false';
   if (isFunction(e, 'List') || isFunction(e, 'Tuple'))
     return e.ops.map(engineTree);
   if (e.isFiniteCollection === true) return [...e.each()].map(engineTree);
@@ -215,6 +220,56 @@ describe('Find and First of an endless list', () => {
     agrees(
       'isHarshad(n) = n % digitSum(n) == 0\n(listFrom((1..oo)[isHarshad][..20]), find(1001..oo, isHarshad))'
     );
+  });
+});
+
+describe('Any, All and IndexWhere of an endless list', () => {
+  test('over a range, a Map and a Drop: a loop that stops', () => {
+    const code = agrees('any(1..oo, n => n * n > 5000)');
+    expect(code).toMatch(/for \(/);
+    expect(code).not.toMatch(/new Array|\[\]|\.push\(/);
+    agrees('any(k..oo, n => n % 7 == 0)', K, [{ k: 50 }, { k: -20 }]);
+    agrees('all(1..oo, n => n * n < 5000)');
+    agrees('all(map(n => n * n, k..oo), s => s > 5)', K, [{ k: 1 }, { k: -4 }]);
+    agrees('indexWhere(k..oo, n => n % 7 == 0)', K, [{ k: 50 }, { k: -21 }]);
+    agrees('indexWhere(drop(1..oo, 3), n => n > 10)');
+    agrees('any(1.5..oo, n => n > 3)', {}, [{}], ['default']);
+  });
+
+  test('over a Filter, IndexWhere counts the elements kept', () => {
+    agrees('any(filter(1..oo, isPrime), p => p > 100)');
+    agrees('all(filter(1..oo, isPrime), p => p % 2 == 1)');
+    agrees('indexWhere(filter(1..oo, isPrime), p => p > k)', K, [
+      { k: 0 },
+      { k: 2 },
+      { k: 100 },
+    ]);
+    agrees('indexWhere(map(n => n^2, filter(1..oo, isPrime)), s => s > 100)');
+    agrees('indexWhere(filter(map(n => n^2, 1..oo), s => s % 2 == 0), s => s > 50)');
+  });
+
+  test('a search that no element decides does not end', () => {
+    // A code that dropped the loop would answer.
+    for (const source of [
+      'any(1..oo, n => n < 0)',
+      'all(1..oo, n => n > 0)',
+      'indexWhere(filter(1..oo, n => n % 2 == 0), n => n < 0)',
+    ])
+      for (const mode of ['default', 'bigint'] as const) {
+        const { ce, expr } = expression(source, {});
+        const r = compile(expr, { ...option(mode), fallback: false } as never);
+        expect(() => ce.withTimeLimit(100, () => r.run!({}))).toThrow(
+          /timeout|time limit/i
+        );
+      }
+  });
+
+  test('a predicate with an effect, or that is not a boolean', () => {
+    for (const h of ['any', 'all', 'indexWhere'])
+      expect(declines(`${h}(1..oo, n => n + random() > 3)`)).toMatch(
+        /of an endless list with an effect/
+      );
+    declines('indexWhere(filter(1..oo, isPrime), p => p + 1)');
   });
 });
 
@@ -533,6 +588,26 @@ describe('a local that holds an endless list', () => {
     agrees(block('let t = drop(filter(1..oo, isPrime), 3)', 'listFrom(take(t, 3))'));
   });
 
+  test('Any, All and IndexWhere of the local', () => {
+    agrees(block(PRIMES, 'any(primes, p => p > 50)'));
+    agrees(block(PRIMES, 'all(primes, p => p < 50)'));
+    agrees(block(PRIMES, 'indexWhere(primes, p => p > 50)'));
+  });
+
+  test('a local of the program itself', () => {
+    agrees(`${PRIMES}\nfind(primes, p => p > 100)`);
+    agrees(`${PRIMES}\nlet big = drop(primes, 9)\n(primes[2], first(big))`);
+    for (const mode of [{}, { mode: 'bigint' }])
+      declines(`${PRIMES}\nprimes = 1..oo\nfirst(primes)`, {}, mode);
+  });
+
+  test('after a copy of the program is made, which shares its scope', () => {
+    const { ce, expr } = expression(block(PRIMES, 'find(primes, p => p > k)'), K);
+    expr.subs({ k: ce.number(20) });
+    const r = compile(expr, { fallback: false });
+    expect(r.run!({ k: 20 })).toBe(23);
+  });
+
   test('a local of a local, and of an input', () => {
     agrees(block(PRIMES, 'let big = filter(primes, p => p > 100)', 'first(big)'));
     agrees(block(PRIMES, 'let other = primes', 'second(other)'));
@@ -730,8 +805,8 @@ describe('the reads of an endless list that decline', () => {
     ['listFrom((1..oo)[Range(2, 5)])'],
     ['reverse(map(n => n * n, 1..oo))'],
     ['count(filter(1..oo, n => n % 3 == 0))'],
-    ['indexWhere(1..oo, n => n > 5)'],
-    ['any(1..oo, n => n > 5)'],
+    ['contains(1..oo, 5)'],
+    ['any(map(isPrime, 1..oo))'],
     ['map(n => n * n, 1..oo)'],
   ])('%s', (source) => {
     expect(declines(source)).toMatch(

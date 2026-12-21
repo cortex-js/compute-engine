@@ -5841,7 +5841,17 @@ function textLiteral(
  */
 export function blockLocalWrittenOnce(name: string, scope: Scope): boolean {
   const statements = blockStatementsOf(scope);
-  return statements !== undefined && writesOf(statements, name) === 1;
+  return statements !== undefined && writtenOnce(name, statements);
+}
+
+/** Whether one node of `statements`, at any depth, writes `name`
+ *  (`writesOf()`): `blockLocalWrittenOnce()` of the statements of a block
+ *  with no scope of its own (a `Program`). */
+export function writtenOnce(
+  name: string,
+  statements: readonly Expression[]
+): boolean {
+  return writesOf(statements, name) === 1;
 }
 
 /** The number of nodes of `statements`, at any depth, that write `name`:

@@ -456,6 +456,14 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('IsComposite',  1,          [[[R], B, 'iscomposite']],     { effect: 'may-fail' }),
   row('IsSquare',     1,          [[[R], B, 'issquare']],        { effect: 'may-fail' }),
   row('IsTriangular', 1,          [[[R], B, 'istriangular']],    { effect: 'may-fail' }),
+  row('IsCenteredSquare', 1,      [[[R], B, 'iscenteredsquare']], { effect: 'may-fail' }),
+  row('IsOctahedral', 1,          [[[R], B, 'isoctahedral']],    { effect: 'may-fail' }),
+  row('IsHappy',      1,          [[[R], B, 'ishappy']],         { effect: 'may-fail' }),
+  row('IsPerfect',    1,          [[[R], B, 'isperfect']],       { effect: 'may-fail' }),
+  row('IsAbundant',   1,          [[[R], B, 'isabundant']],      { effect: 'may-fail' }),
+  row('IsPerfectPower', 1,        [[[R], B, 'isperfectpower']],  { effect: 'may-fail' }),
+  // The operand of the interpreter is a rational: a real one declines.
+  row('IsSquareFree', 1,          [[[I], B, 'issquarefree']],    { effect: 'may-fail' }),
   row('Divides',      2,          [[[R, R], B, 'divides']],      { effect: 'may-fail' }),
   // `Congruent(a, b, m)`: the interpreter does not thread it over a list.
   row('Congruent',    3,          [[[R, R, R], B, 'congruent']], { ...list, effect: 'may-fail' }),

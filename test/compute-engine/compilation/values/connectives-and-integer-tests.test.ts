@@ -126,7 +126,10 @@ describe('the connectives', () => {
   });
 });
 
-const INTEGERS = [-9, -4, -1, 0, 1, 2, 3, 4, 6, 9, 10, 15, 16, 25, 45, 91, 97];
+const INTEGERS = [
+  -9, -8, -4, -1, 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 15, 16, 19, 25, 28, 30,
+  44, 45, 91, 97, 496, 945,
+];
 
 describe('the tests of integers', () => {
   test.each([
@@ -136,6 +139,13 @@ describe('the tests of integers', () => {
     ['IsPrime'],
     ['IsOdd'],
     ['IsEven'],
+    ['IsCenteredSquare'],
+    ['IsOctahedral'],
+    ['IsHappy'],
+    ['IsPerfect'],
+    ['IsAbundant'],
+    ['IsPerfectPower'],
+    ['IsSquareFree'],
   ])('%s', (head) => {
     const strict = js([head, 'a']).run!;
     const bigint = js([head, 'a'], { mode: 'bigint' }).run!;
@@ -184,6 +194,47 @@ describe('the tests of integers', () => {
       expect(() => js(json).run!({ a: 2 ** 30 + 1 })).toThrow(
         /beyond the safe integer range/
       );
+  });
+
+  test('a test that reads the digits or the factors, past the safe range', () => {
+    const HEADS = [
+      'IsCenteredSquare',
+      'IsOctahedral',
+      'IsHappy',
+      'IsPerfect',
+      'IsAbundant',
+      'IsPerfectPower',
+      'IsSquareFree',
+    ];
+    for (const head of HEADS)
+      expect(() => js([head, ['Multiply', 'a', 'a']]).run!({ a: 2 ** 30 })).toThrow(
+        /beyond the safe integer range/
+      );
+    const run = (head: string, a: bigint) => {
+      const value = js([head, 'a'], { mode: 'bigint' }).run!({ a } as never);
+      expect([head, value]).toEqual([head, interpreted([head, 'a'], { a })]);
+      return value;
+    };
+    // The 9th perfect number, 2^60 (2^61 - 1).
+    expect(run('IsPerfect', 2n ** 60n * (2n ** 61n - 1n))).toBe(true);
+    expect(run('IsPerfectPower', 3n ** 90n)).toBe(true);
+    expect(run('IsPerfectPower', -(3n ** 91n))).toBe(true);
+    expect(run('IsPerfectPower', -(2n ** 64n))).toBe(false);
+    // A root that a double does not give, and an operand past every double.
+    expect(run('IsPerfectPower', 10n ** 60n + 1n)).toBe(false);
+    expect(run('IsPerfectPower', (10n ** 30n + 57n) ** 2n)).toBe(true);
+    expect(run('IsPerfectPower', 2n ** 1024n)).toBe(true);
+    expect(run('IsPerfectPower', 7n ** 401n + 1n)).toBe(false);
+    expect(run('IsHappy', 10n ** 40n)).toBe(true);
+    expect(run('IsHappy', 10n ** 40n + 1n)).toBe(false);
+    expect(run('IsSquareFree', 2n ** 61n - 1n)).toBe(true);
+    const k = 10n ** 20n;
+    expect(run('IsOctahedral', (k * (2n * k * k + 1n)) / 3n)).toBe(true);
+    expect(run('IsCenteredSquare', k * k + (k + 1n) * (k + 1n))).toBe(true);
+    // The interpreter has a limit of steps for `IsAbundant`.
+    expect(
+      js(['IsAbundant', 'a'], { mode: 'bigint' }).run!({ a: 12n ** 30n } as never)
+    ).toBe(true);
   });
 
   test('the bigint mode is exact at any size', () => {

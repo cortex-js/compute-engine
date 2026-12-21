@@ -204,6 +204,7 @@ import {
   bbitCount,
   INTEGER_FUNCTIONS,
   INTEGER_LISTS,
+  INTEGER_TESTS,
   NonFiniteValue,
 } from './bigint-runtime.js';
 import { rotateBits } from '../numerics/bigint.js';
@@ -1876,6 +1877,14 @@ function exactly(
   }
 }
 
+/** The function `name` of `INTEGER_TESTS` on a double: `false` for one that
+ *  is not an integer. */
+const integerTest =
+  (operator: string, name: keyof typeof INTEGER_TESTS) =>
+  (n: number): boolean =>
+    Number.isInteger(integerOperand(operator, n)) &&
+    INTEGER_TESTS[name](BigInt(n));
+
 /** The number of 1 bits of the low 32 bits of `w`, by the parallel (SWAR)
  * count. */
 function popCount32(w: number): number {
@@ -2173,6 +2182,13 @@ export const REAL_FUNCTIONS = Object.freeze({
     const k = Math.floor(Math.sqrt(2 * integerOperand('IsTriangular', n)));
     return n >= 1 && k * (k + 1) === 2 * n;
   },
+  iscenteredsquare: integerTest('IsCenteredSquare', 'iscenteredsquare'),
+  isoctahedral: integerTest('IsOctahedral', 'isoctahedral'),
+  ishappy: integerTest('IsHappy', 'ishappy'),
+  isperfect: integerTest('IsPerfect', 'isperfect'),
+  isabundant: integerTest('IsAbundant', 'isabundant'),
+  isperfectpower: integerTest('IsPerfectPower', 'isperfectpower'),
+  issquarefree: integerTest('IsSquareFree', 'issquarefree'),
   // 0 divides only 0.
   divides: (a: number, b: number): boolean => {
     const x = integerOperand('Divides', a);

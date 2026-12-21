@@ -44,6 +44,10 @@ import {
   eulerianNumber,
   exactRecurrenceTooLarge,
   factorization,
+  isHappy,
+  isPerfect,
+  isPerfectPower,
+  isSquareFree,
   log10Factorial,
   lucasNumber,
   moebius,
@@ -873,17 +877,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([n], { engine: ce }) => {
         const q = bigRationalOf(n);
         if (q === undefined) return undefined;
-        const squareFree = (k: bigint): boolean => {
-          const m = k < 0n ? -k : k;
-          if (m === 1n) return true;
-          for (const e of bigPrimeFactors(m, ce._deadlineFrame).values())
-            if (e > 1) return false;
-          return true;
-        };
-        // Every square divides 0.
-        if (q[0] === 0n) return ce.False;
         return ce.symbol(
-          squareFree(q[0]) && squareFree(q[1]) ? 'True' : 'False'
+          q.every((k) => isSquareFree(k, ce._deadlineFrame)) ? 'True' : 'False'
         );
       },
     },
@@ -1371,11 +1366,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
-        const m = k < 0n ? -k : k;
-        if (m < 4n) return ce.False;
-        return ce.symbol(
-          isPerfectPowerBigint(m, k < 0n, ce._deadline) ? 'True' : 'False'
-        );
+        return ce.symbol(isPerfectPower(k, ce._deadline) ? 'True' : 'False');
       },
     },
 
@@ -2726,12 +2717,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
-        // A perfect number is positive.
-        if (k < 1n) return ce.False;
-        // The proper divisors sum to σ₁(n) − n, so n is perfect iff σ₁(n) = 2n.
-        return ce.symbol(
-          sigma1(k, ce._deadlineFrame) === 2n * k ? 'True' : 'False'
-        );
+        return ce.symbol(isPerfect(k, ce._deadlineFrame) ? 'True' : 'False');
       },
     },
 
@@ -3063,22 +3049,13 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       ],
       examples: ['IsHappy(19)  // "True"', 'IsHappy(4)  // "False"'],
       evaluate: ([n], { engine: ce }) => {
-        const seen = new Set<bigint>();
         // An operand that is not a number literal (a symbol, an unevaluated
         // application) stays unevaluated: its value is not known yet, and
         // `toBigint()` answers `null` for it, for which the test below
         // answers `False`.
         if (!isNumber(n)) return undefined;
-        let k = toBigint(n);
-        // Happy numbers are positive integers; a negative `k` would also make
-        // `sumSquareDigits` throw on the "-" sign.
-        if (k === null || k < 1n) return ce.False;
-        while (!seen.has(k)) {
-          if (k === 1n) return ce.True;
-          seen.add(k);
-          k = sumSquareDigits(k);
-        }
-        return ce.False;
+        const k = toBigint(n);
+        return k !== null && isHappy(k) ? ce.True : ce.False;
       },
     },
 
@@ -3116,42 +3093,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
-
-/** Floor of the integer `b`-th root of `n ≥ 0`. */
-function iroot(n: bigint, b: number): bigint {
-  if (n < 2n) return n;
-  const bb = BigInt(b);
-  // Initial estimate; fall back to a bit-length bound when `n` overflows a float.
-  const approx = Math.pow(Number(n), 1 / b);
-  let x = Number.isFinite(approx)
-    ? BigInt(Math.round(approx))
-    : 1n << (BigInt(n.toString(2).length) / bb + 1n);
-  if (x < 1n) x = 1n;
-  while (x ** bb > n) x -= 1n;
-  while ((x + 1n) ** bb <= n) x += 1n;
-  return x;
-}
-
-/**
- * Is `m ≥ 4` a perfect power `a^b` with `b ≥ 2`? When `oddOnly` is set (the
- * argument was negative) only odd exponents are admissible. Testing every
- * exponent up to `log2(m)` is sufficient (and the redundant composite
- * exponents are cheap).
- */
-function isPerfectPowerBigint(
-  m: bigint,
-  oddOnly: boolean,
-  deadline: number | undefined
-): boolean {
-  const bits = m.toString(2).length;
-  for (let b = oddOnly ? 3 : 2; b <= bits; b++) {
-    if (oddOnly && b % 2 === 0) continue;
-    checkDeadline(deadline);
-    const r = iroot(m, b);
-    if (r >= 2n && r ** BigInt(b) === m) return true;
-  }
-  return false;
-}
 
 /**
  * Uniform random bigint in `[0, n)` (for `n > 0`).
@@ -3978,12 +3919,4 @@ function decimalAsRational(s: string): [bigint, bigint] | undefined {
   return exp >= 0
     ? [num * 10n ** BigInt(exp), 1n]
     : reduceRat(num, 10n ** BigInt(-exp));
-}
-
-function sumSquareDigits(k: bigint): bigint {
-  return k
-    .toString()
-    .split('')
-    .map((d) => BigInt(d))
-    .reduce((sum, d) => sum + d * d, 0n);
 }

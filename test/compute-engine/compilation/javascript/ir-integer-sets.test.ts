@@ -104,10 +104,15 @@ function runs(source: string, types: Types, mode: Mode) {
   ];
 }
 
-/** `source` compiles in each mode, and at each of `inputs` its value, with
+/** `source` compiles in each of `modes`, and at each of `inputs` its value, with
  *  the passes and with none, is the interpreter's. */
-function agrees(source: string, types: Types = {}, inputs: Inputs[] = [{}]) {
-  for (const mode of ['default', 'bigint'] as const) {
+function agrees(
+  source: string,
+  types: Types = {},
+  inputs: Inputs[] = [{}],
+  modes: Mode[] = ['default', 'bigint']
+) {
+  for (const mode of modes) {
     const compiled = runs(source, types, mode);
     for (const x of inputs) {
       const { ce, expr } = expression(source, types);
@@ -120,9 +125,13 @@ function agrees(source: string, types: Types = {}, inputs: Inputs[] = [{}]) {
   }
 }
 
-/** `source` declines in each mode; the message of the default mode. */
-function declines(source: string, types: Types = {}): string {
-  const messages = (['default', 'bigint'] as const).map((mode) => {
+/** `source` declines in each of `modes`; the message of the first. */
+function declines(
+  source: string,
+  types: Types = {},
+  modes: Mode[] = ['default', 'bigint']
+): string {
+  const messages = modes.map((mode) => {
     try {
       compile(expression(source, types).expr, {
         fallback: false,
@@ -308,17 +317,15 @@ describe('what declines', () => {
   });
 
   test('the corpus program as written', () => {
-    // Its parameter has no stated type: in the default mode an element of
-    // `1..oo` is a real number there, which a set of integers does not
-    // search, and the static types do not decide the `Pipe` of the digits
-    // (the first decline of the `bigint` mode). `IsHappy` is not compiled.
+    // Its parameter has no stated type: an integer in the `bigint` mode. In
+    // the default mode an element of `1..oo` is a real number there, which a
+    // set of integers does not search.
     const source = `${happy().replace('n: integer', 'n')}
 (listFrom((1..oo)[isHappyByHand][..8]), listFrom((1..oo)[isHappy][..8]))`;
-    expect(declines(source)).toMatch(
+    agrees(source, {}, [{}], ['bigint']);
+    expect(declines(source, {}, ['default'])).toMatch(
       /`NotElement` of other than an integer in a set of integers/
     );
-    expect(declines('listFrom((1..oo)[isHappy][..8])')).toMatch(
-      /`Filter` of a function that is not a literal of one parameter/
-    );
+    agrees('listFrom((1..oo)[isHappy][..8])');
   });
 });

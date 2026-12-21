@@ -14,6 +14,20 @@
   `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))` gives 1060. Under
   any other read a `takeWhile` of a range with no end declines, and so do a
   span with no end (`S[3..]`) and a local that is assigned twice.
+  `any`, `all` and `indexWhere` with a predicate compile too, as a loop that
+  stops at the element that decides:
+  `indexWhere(filter(1..oo, isPrime), p => p > 20)` gives 9.
+
+- **JavaScript compiles `IsHappy`, `IsPerfect`, `IsAbundant`,
+  `IsPerfectPower`, `IsSquareFree`, `IsOctahedral` and `IsCenteredSquare`**, in
+  the default mode and in the `bigint` mode, where they are exact at any size.
+  In the default mode an operand beyond the safe integer range throws a
+  `RangeError`, as for `IsSquare`.
+
+- **A pipe of a value whose type is a union of lists compiles** when its stage
+  is used in the same way for each: after `let m = n` with an `n` of no stated
+  type, `integerDigits(m) |> _^2 |> sum` compiles. With this and `isHappy`,
+  `rosetta/happy-numbers` of the Epsil corpus compiles in the `bigint` mode.
 
 - **JavaScript compiles a set of integers held in a local**, in the default
   mode and in the `bigint` mode. `set(…)` of integers (also `set()`), `union`
@@ -39,6 +53,15 @@
   sequence alignment examples use these forms.
 
 ### Behavior Changes
+
+- **A pipe of a value whose type is a union has the type of the `Map`, the
+  `Filter` or the call that every member of the union selects.** With `W`
+  declared `list<integer> | list<list<any>>`, `W |> _^2` has a list type; it
+  had the type `unknown`. Its value is the same.
+
+- **`IsPerfectPower` of a large integer ends.** `IsPerfectPower(2^1024)` is
+  `True`; the search of the root did not end, and a time limit did not stop
+  it.
 
 - Default JavaScript compilation accepts a final `if` whose failure
   arm returns `RuntimeError` with a literal string. Selecting that

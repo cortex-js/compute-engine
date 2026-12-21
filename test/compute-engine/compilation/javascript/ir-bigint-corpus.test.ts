@@ -231,6 +231,7 @@ describe('bigint mode: the Epsil corpus', () => {
     'rosetta/digital-root.epsil',
     'rosetta/fibonacci-matrix.epsil',
     'rosetta/greatest-subsequential-sum.epsil',
+    'rosetta/happy-numbers.epsil',
     'rosetta/harshad-numbers.epsil',
     'rosetta/josephus.epsil',
     'rosetta/kaprekar-numbers.epsil',

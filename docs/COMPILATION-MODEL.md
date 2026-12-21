@@ -3604,7 +3604,9 @@ above it; a `width` that is not positive, an error of the interpreter, gives
 
 `IsPrime`, `IsComposite`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`,
 `Sigma0`, `Divisors` and `PrimeFactors` read the factors of their operand, and
-`IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`, `Divides`, `Congruent`,
+`IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`, `IsCenteredSquare`,
+`IsOctahedral`, `IsHappy`, `IsPerfect`, `IsAbundant`, `IsPerfectPower`,
+`IsSquareFree`, `Divides`, `Congruent`,
 `DigitSum`, `IntegerDigits`, `IntegerString` and
 `PowerMod` read its digits, so they throw a `RangeError` for an operand
 beyond that range instead of answering for the double: compiled
@@ -4442,7 +4444,8 @@ exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitCount`, `BitRotateLeft`, `BitRotateRight`),
 `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
-`Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
+`IsCenteredSquare`, `IsOctahedral`, `IsHappy`, `IsPerfect`, `IsAbundant`,
+`IsPerfectPower`, `IsSquareFree`, `Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
 `PrimeOmega`, `Sigma0`, `Sigma1`, `NextPrime`, `FactorInteger`,
 `PrimeFactors`, `Divisors`, `LucasL`, `CatalanNumber`, `Subfactorial`,
 `BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`,
@@ -6319,7 +6322,9 @@ JavaScript outside the interval mode, also in the `bigint` mode, the code reads
 a `Range` whose end is `+oo` and whose step is a constant integer of at least 1,
 under any number of `Map`, `Filter`, `Drop`, `DropWhile` and comprehensions of
 one clause (`[f(k) for k in 1..oo if p(k)]`), in the reads that stop: `Find(S,
-p)` and `First(S)` are a loop that ends at the element found, `S[i]`,
+p)` and `First(S)` are a loop that ends at the element found, `Any(S, p)`,
+`All(S, p)` and `IndexWhere(S, p)` one that ends at the element that decides,
+`S[i]`,
 `Second(S)` and `Third(S)` are the element at an index, `Take(S, m)` and
 `S[..m]` are the list of the first `m` elements, `S[lo..hi]` is the list of the
 elements at those positions, and `TakeWhile(S, p)` is the list of the elements
@@ -6328,7 +6333,8 @@ before the first that `p` fails for
 `(1..oo)[isHarshad][..20]`, `filter(1..oo, isPrime)[10]`,
 `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))`). A local that a block
 writes once, by its declaration, can hold such a list
-(`let primes = filter(1..oo, isPrime)`), and is read in the same ways. Its
+(`let primes = filter(1..oo, isPrime)`), and so can a local of the program
+itself; it is read in the same ways. Its
 start is the value at the declaration, as in the interpreter. A function of
 the list may read a name of the block that holds a number, a boolean or a
 string; a read of the list declines where that name has since been assigned
@@ -6359,7 +6365,8 @@ other read of such a range declines ("a Range of an operand that is a constant
 infinity or NaN"; for a local, "the endless list read other than up to an
 element"): `Sum`, `Length`, `Last`, a span with no end or with a step
 (`S[3..]`, which is an error in the interpreter), an index `Range(lo, hi)`
-with no stated step (it counts down where `hi < lo`), `Any`, `IndexWhere`, a
+with no stated step (it counts down where `hi < lo`), `Contains`, `Any` of a
+list of booleans with no predicate, a
 local that the block writes twice, a range that goes down, whose start is not
 finite or whose step is not an integer, and every read on GLSL and in the
 interval mode. An `Iterate` is read through `Take`, `At` and `First`
@@ -6406,7 +6413,10 @@ does not test the shape of a value at run time, so that compilation declines:
 `Pipe(L, k ↦ k > 2)` with `L` declared `list<any>`, whose elements can be
 numbers (the stage filters) or lists (`k > 2` is then a list, and the stage
 maps). The host declares the type of the elements (`list<real>`), or the
-program writes `Filter(L, f)`.
+program writes `Filter(L, f)`. Of an operand whose type is a union, the types
+select the call that each member selects, when it is the same: the digits
+`IntegerDigits(m)` of an `m` of no known type are a `list<integer>` or a
+`list<list<any>>`, and `Pipe(IntegerDigits(m), k ↦ k^2)` is a `Map` of both.
 
 A literal tuple of branches such as `xs |> (sum, max)` can compile on
 all three targets where the corresponding tuple of calls compiles.

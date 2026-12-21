@@ -89,7 +89,10 @@ import {
   isActivatedDefinition,
   scopeActivationTemplate,
 } from '../../boxed-expression/ambient-chain.js';
-import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
+import {
+  blockLocalWrittenOnce,
+  writtenOnce,
+} from '../../boxed-expression/effects-inference.js';
 import { hasDefinedEffect } from '../../boxed-expression/effects-of.js';
 import {
   hasFormulaRequests,
@@ -11232,12 +11235,13 @@ function lowerOnce(
           )
             return void (result = undefined);
           // A local that holds an endless list, which the block writes
-          // once: its reads are loops that stop (`endlessRead()`).
+          // once: its reads are loops that stop (`endlessRead()`). The
+          // writes are those of the statements compiled: a `Program` has no
+          // scope of its own, and a copy of the block (`subs()`) shares it.
           if (
             !declared &&
-            e.localScope !== undefined &&
-            blockLocalWrittenOnce(name.symbol, e.localScope) &&
-            lists.isEndless(value)
+            lists.isEndless(value) &&
+            writtenOnce(name.symbol, e.ops)
           ) {
             lists.bindEndless(frame, name.symbol, value);
             return void (result = undefined);

@@ -1618,7 +1618,9 @@ only), `BitAnd`, `BitOr`, `BitXor`, `BitNot` (the `bigint` operators),
 `bbitLength`, `bbitCount`, `brotateLeft`, `brotateRight`), the tests of integers
 `IsPrime`, `IsComposite`, `IsSquare`, `IsTriangular`, `Divides`, `Congruent`
 (`bisPrime`, `bisComposite`, `bisSquare`, `bisTriangular`, `bdivides`,
-`bcongruent`), `IsOdd` and `IsEven`, the exact functions of integers (below),
+`bcongruent`), `IsCenteredSquare`, `IsOctahedral`, `IsHappy`, `IsPerfect`,
+`IsAbundant`, `IsPerfectPower`, `IsSquareFree` (`INTEGER_TESTS`, `_SYS.btest`,
+which the default mode calls too, on a `bigint` of its double), `IsOdd` and `IsEven`, the exact functions of integers (below),
 `FromDigits` (`bfromDigits`), the comparisons, `And`, `Or`, `Not` (and the
 connectives made of them), `If`, `Which`, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At` (`bat`), `Sort` (`bsort`),
@@ -3301,8 +3303,13 @@ element at an index: it runs the functions in the order of the interpreter, each
 `Filter` in a conditional of the one before. `endlessIndex()` is a `loop` with
 an `exit`, from a given index to 2^53 − 1 (the count of a `Loop` with no
 clause), whose body is that test and which carries the flag of the exit and the
-index. `Find(S, p)` is the element at the index found with `p` as a last
-`Filter`. `lastKept()` is the index of the range of the element at a position
+index (`endlessSearch()` gives both). `Find(S, p)` is the element at the index
+found with `p` as a last `Filter` (`endlessWhere()`). `Any(S, p)` is the flag of
+that search, and `All(S, p)` the opposite of the flag of the search with `p`
+negated: the value reads the loop, so no pass removes a search that does not
+end. `IndexWhere(S, p)` is that index plus 1, or with a `Filter` the number of
+passes of a loop over the elements kept, each found from the index after the
+one before, that stops where `p` holds (`endlessPosition()`). `lastKept()` is the index of the range of the element at a position
 `n` of the list: `n − 1`, or with a `Filter` the index that a loop of `n` passes
 carries, each pass finding the next index kept (no list is made, and a constant
 `n` of 1 is one search with no loop around it). `At(S, i)` of an integer `i`,
@@ -3351,7 +3358,8 @@ A free name with no binding yet, an input that the code has not read, is read
 at the declaration so that it has one. Such a name holds a number, a boolean or
 a string; a function that calls a name of a frame (a local function) declines.
 `nameValue()` declines every read of the local that `endlessRead()` does not
-lower.
+lower. The writes counted are those of the statements lowered
+(`writtenOnce()`), so the block can be a `Program`, which has no scope.
 
 `Map(f, L1, …, Ln)` of two lists or more is the interpreter's list as long as
 the shortest list (`Map((a, b) ↦ a + b, [1, 2, 3], [10, 20])` is `[11, 22]`): a
@@ -5323,7 +5331,8 @@ For a single function, `Pipe(x, f)` is the call that the interpreter evaluates
 (`pipeStep()` of `library/core.ts`), lowered in its place: of a canonical
 function literal of one parameter (also Epsil's shorthand `x |> _ + 1`) or of a
 name (`x |> Sin`, a user function), the call that the static types select
-(`pipeFunctionCall()`): `Filter(x, f)` or `Map(f, x)` when `x` is a list and `f`
+(`pipeFunctionCall()`; of a union, the call that every member selects):
+`Filter(x, f)` or `Map(f, x)` when `x` is a list and `f`
 takes one of its elements (`L |> _ > 2`, `L |> _ + 1`), and otherwise
 `Apply(f, x)` or `f(x)`, which maps over a list as above; it declines when the
 static types do not select one (a piped value typed `list<any>`); of a call that
