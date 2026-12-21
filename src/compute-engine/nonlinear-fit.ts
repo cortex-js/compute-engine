@@ -261,6 +261,14 @@ function containerElements(expr: Expression): Expression[] | null {
   return null;
 }
 
+/** The specs of a parameter-spec operand: a tuple is one spec,
+ * `(x, 1)`, and any other shape is read by `containerElements`. The
+ * canonical form has no `Pair` or `Triple`: they canonicalize to `Tuple`. */
+function specList(expr: Expression): Expression[] | null {
+  if (isFunction(expr, 'Tuple')) return [expr];
+  return containerElements(expr);
+}
+
 /** Flatten one parameter-spec expression into its ordered parts (name, then
  * optional start/lo/hi). */
 function specParts(spec: Expression): Expression[] | null {
@@ -292,7 +300,7 @@ function realValue(expr: Expression): number {
  * spec (e.g. the deliberately-rejected 3-tuple), or `null` if the container is
  * not a spec list at all. */
 function parseParamSpecs(paramsExpr: Expression): ParamSpec[] | 'error' | null {
-  const specs = containerElements(paramsExpr);
+  const specs = specList(paramsExpr);
   if (!specs || specs.length === 0) return null;
 
   const result: ParamSpec[] = [];
@@ -350,7 +358,7 @@ function collectionSpecError(
   for (const spec of specs) {
     if (!isSymbol(spec) || formulas.some((f) => f.has(spec.symbol))) continue;
     const value = spec.value;
-    if (value === undefined || containerElements(value) === null) continue;
+    if (value === undefined || specList(value) === null) continue;
     if (isSymbol(value)) continue;
     return spec.engine.error(
       'unexpected-argument',
@@ -416,7 +424,8 @@ function parseVars(varsExpr: Expression): string[] | null {
  * constants (user decision, 2026-10-22).
  *
  * The parameter names are read from the structure of the operand, which a
- * lazy operator receives as written: a symbol, a list or set of specs, and
+ * lazy operator receives as written: a symbol, a tuple (one spec), a list or
+ * set of specs, and
  * each spec a symbol or a tuple (also `Delimiter(Sequence(…))` from the
  * LaTeX parser) whose first part is a symbol. The evaluate handler reads the
  * same shapes on the canonical form (`parseParamSpecs`). When a shape cannot
@@ -496,7 +505,20 @@ function paramNamesOfDescriptor(
   const s = d?.structureOf?.();
   if (s === undefined) return undefined;
   let specs: ReadonlyArray<OperandDescriptor>;
-  if (s.kind === 'symbol') specs = [d!];
+  // A tuple is one spec, as in `specList`; so is `(x, 1)` from the LaTeX
+  // parser, `Delimiter(Sequence(x, 1))`, which canonicalizes to a tuple.
+  const inner =
+    s.kind === 'application' && s.head === 'Delimiter'
+      ? s.children[0]?.structureOf?.()
+      : undefined;
+  if (
+    s.kind === 'symbol' ||
+    s.kind === 'tuple' ||
+    (s.kind === 'application' &&
+      ['Tuple', 'Pair', 'Triple'].includes(s.head)) ||
+    (inner?.kind === 'application' && inner.head === 'Sequence')
+  )
+    specs = [d!];
   else if (s.kind === 'list-literal') specs = s.elements;
   else if (s.kind === 'application' && (s.head === 'List' || s.head === 'Set'))
     specs = s.children;
@@ -3069,10 +3091,13 @@ function inFitOperation<T>(
     : ce._boxingState.withOperation(operation, fn);
 }
 
-/** The names that a parameter or variable spec list binds. */
+/** The names that a parameter or variable spec list binds. A tuple is one
+ * spec (`specList`), so a tuple of variables of `FindFit` binds its first
+ * name only; `parseVars` refuses that operand, and the call stays
+ * unevaluated. */
 function specNames(specs: Expression): string[] {
   const names: string[] = [];
-  for (const spec of containerElements(specs.canonical) ?? []) {
+  for (const spec of specList(specs.canonical) ?? []) {
     const name = specParts(spec)?.[0];
     if (isSymbol(name)) names.push(name.symbol);
   }

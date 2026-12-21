@@ -247,6 +247,78 @@ describe('FindRoot result type', () => {
     expect(pole.type.toString()).toBe(rootType('record{x: real}'));
     expect(pole.evaluate().operator).toBe('Error');
   });
+
+  // CE-3764: the signature accepts one spec written as a tuple, without a
+  // list around it.
+  test('one parameter spec written as a tuple', () => {
+    const witness = executeEpsil(
+      new ComputeEngine(),
+      '[findRoot(x^2 - 2, (x, 1)), findRoot(x^2 - 2, [(x, 1)]).parameters.x]'
+    );
+    expect(witness.diagnostics).toEqual([]);
+    const [tuple, x] = witness.value.ops!;
+    expect(tuple.operator).toBe('Dictionary');
+    expect(x.re).toBeCloseTo(Math.SQRT2, 9);
+    expect(
+      tuple.isSame(
+        executeEpsil(new ComputeEngine(), 'findRoot(x^2 - 2, [(x, 1)])').value
+      )
+    ).toBe(true);
+
+    for (const spec of [
+      ['Tuple', 'x', 1],
+      ['Pair', 'x', 1],
+    ]) {
+      const r = check(
+        ce.box(['FindRoot', ['Subtract', ['Power', 'x', 2], 2], spec]),
+        rootType('record{x: real}')
+      );
+      expect(r.get('parameters')!.get('x')!.re).toBeCloseTo(Math.SQRT2, 9);
+    }
+
+    // The parse route, and a tuple with bounds.
+    const bounded = check(
+      ce.parse('\\operatorname{FindRoot}(x^2-2, (x,1,0,5))'),
+      rootType('record{x: real}')
+    );
+    expect(bounded.get('parameters')!.get('x')!.re).toBeCloseTo(Math.SQRT2, 9);
+
+    // A tuple is one spec, so its second part is a start value: a name
+    // there is an error, and a 3-tuple is an error as in a list.
+    for (const spec of [
+      ['Tuple', 'x', 'y'],
+      ['Tuple', 'x', 1, 2],
+    ])
+      expect(
+        ce
+          .box(['FindRoot', ['Subtract', ['Power', 'x', 2], 2], spec])
+          .evaluate().operator
+      ).toBe('Error');
+    expect(
+      ce
+        .box([
+          'FindRoot',
+          ['Subtract', ['Power', 'x', 2], 2],
+          ['Tuple', 'x', 1, 2],
+        ])
+        .type.toString()
+    ).toBe('dictionary');
+
+    // A name whose value is a tuple is read as a name, as a name whose
+    // value is a list: the error says to use `Evaluate(p)`.
+    const named = executeEpsil(
+      new ComputeEngine(),
+      'let p = (x, 1)\nfindRoot(x^2 - 2, p)'
+    ).value;
+    expect(named.operator).toBe('Error');
+    expect(named.toString()).toContain('Evaluate(p)');
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        'let p = (x, 1)\nfindRoot(x^2 - 2, evaluate(p)).parameters.x'
+      ).value.re
+    ).toBeCloseTo(Math.SQRT2, 9);
+  });
 });
 
 describe('FindFit result type', () => {

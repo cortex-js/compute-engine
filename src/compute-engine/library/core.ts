@@ -13391,8 +13391,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'FindRoot(equations, params): numerically find parameter values that',
         'zero the residuals. `equations` is an equation (`lhs == rhs`), a bare',
         'residual expression (read as `= 0`), or a list of either. `params` is',
-        'a list of specs (a bare symbol, `(a, a0)`, or `(a, a0, lo, hi)` with',
-        'box constraints), matching `FindFit`. Returns a record',
+        'a spec or a list of specs (a bare symbol, `(a, a0)`, or',
+        '`(a, a0, lo, hi)` with box constraints), matching `FindFit`: a tuple',
+        'is one spec, so `(x, 1)` is `[(x, 1)]`. Returns a record',
         '{parameters, converged, stationary, residualNorm, iterations}.',
         // The lines of a paragraph are joined (`libraryParagraphs()` in
         // `src/epsil/doc-tags.ts`): a line that ends with `.`, `:`, `!`, `?`
@@ -13439,7 +13440,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
         params: {
           description:
-            'The list of parameter specs: a symbol, `(a, a0)` with a start value, or `(a, a0, lo, hi)` with bounds.',
+            'A parameter spec or a list of them: a symbol, `(a, a0)` with a start value, or `(a, a0, lo, hi)` with bounds.',
           sample: '[(x, 1)]',
         },
         options: {

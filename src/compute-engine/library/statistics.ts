@@ -2060,8 +2060,10 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'Nonlinear least-squares fit of a model to data. ' +
         'FindFit(data, model, params, vars): fit `model` (an expression in ' +
         '`vars` and the parameters) to `data`, a list of (x…, y) tuples or a ' +
-        'plain list of y values. Each parameter spec is a bare symbol, ' +
-        '(a, a0), or (a, a0, lo, hi) with box constraints. A model given as ' +
+        'plain list of y values. `params` is a spec or a list of specs, and ' +
+        'each parameter spec is a bare symbol, (a, a0), or (a, a0, lo, hi) ' +
+        'with box constraints: a tuple is one spec, so `(a, 1)` is ' +
+        '`[(a, 1)]`, not two parameters. A model given as ' +
         'a bare name supplies its value; use `Evaluate(M)` for a stored ' +
         'model inside a larger expression or a list, and `Evaluate(ps)` ' +
         'for stored parameters or variables. Returns a record ' +

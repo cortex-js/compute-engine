@@ -86,6 +86,13 @@
 
 ### Resolved Issues
 
+- **`findRoot` takes one parameter spec written as a tuple** (CE-3764).
+  `findRoot(x^2 - 2, (x, 1))` stayed unevaluated, although the signature
+  accepts a tuple; it now gives the same record as
+  `findRoot(x^2 - 2, [(x, 1)])`, with `x` ≈ `1.41421356`. A tuple is one spec,
+  so `(x, 1, 0, 2)` sets bounds, and `(x, y)` is a malformed spec (an error),
+  not two parameters. `FindFit` reads its parameter operand the same way.
+
 - **A quantity whose magnitude mixes a decimal number and a constant has an
   order** (CE-3710). The magnitude of `quantity(2.5 / pi, m)` stays
   `2.5 / pi`, and its comparisons stayed unevaluated:
