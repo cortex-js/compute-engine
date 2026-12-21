@@ -23,6 +23,11 @@ const cases = [
   ['calendar-and-scheduling', 89],
   ['monkey-interpreter', 30],
   ['text-and-data', 47],
+  ['orbital-mechanics', 56],
+  ['error-correcting-codes', 83],
+  ['hashes-and-ciphers', 40],
+  ['data-structures', 56],
+  ['logic-and-sets', 120],
 ] as const;
 
 function measure(source: string, expected: number | string) {
@@ -58,7 +63,11 @@ function measure(source: string, expected: number | string) {
 }
 
 const smoke = process.argv.includes('--smoke');
+const selected = process.argv.slice(2).filter((arg) => arg !== '--smoke');
+for (const arg of selected)
+  assert(cases.some(([name]) => name === arg), 'Unknown case ' + arg);
 for (const [name, count] of cases) {
+  if (selected.length && !selected.includes(name)) continue;
   const source = name === 'loop' ? control :
     readFileSync('test/epsil/applications/' + name + '.epsil', 'utf8');
   const expected = name === 'loop' ? count : count + ' passed, 0 failed';
