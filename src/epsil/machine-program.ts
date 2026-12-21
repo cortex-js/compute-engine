@@ -329,7 +329,13 @@ export function lowerMachineProgram(
     );
   }
 
-  function expr(node: Node, env: Scope): string {
+  function expr(node: Node, env: Scope, selector = false): string {
+    if (plan.selectors.has(node) && !selector) {
+      const param = fresh();
+      return (
+        '(' + param + ')=>' + expr(node, new Map(env).set('_', param), true)
+      );
+    }
     const closed = formulas.slices.get(node);
     if (closed !== undefined) return formula(closed);
     const replacement = formulas.replacements.get(node);
@@ -657,6 +663,15 @@ export function lowerMachineProgram(
       case 'Apply':
         return '(' + read(a) + ')(' + args.slice(1).map(read).join(',') + ')';
       case 'Pipe': {
+        const route = sites.pipeRoutes.get(node);
+        if (route) {
+          const stage = route === 'Sort' ? operands(b)[0] : b;
+          return (
+            'R.pipe(' + quote(route) + ',' + read(a) + ',' + read(stage) + ')'
+          );
+        }
+        const cycle = plan.cycles.get(node);
+        if (cycle) return 'R.cyclePrefix(' + cycle.map(read).join(',') + ')';
         if (
           operator(a) === 'Iterate' &&
           operator(b) === 'Take' &&
@@ -678,6 +693,21 @@ export function lowerMachineProgram(
           return 'R.UnitConvert(' + read(a) + ',' + quote(unit) + ')';
         const input = fresh();
         local.set('_', input);
+        const entries = plan.fanout.get(node);
+        if (entries)
+          return (
+            '((' +
+            input +
+            ')=>({__proto__:null,' +
+            entries
+              .map(
+                ([k, v]) => '[' + read(k) + ']:(' + read(v) + ')(' + input + ')'
+              )
+              .join(',') +
+            '}))(' +
+            read(a) +
+            ')'
+          );
         if (operator(b) === 'Tuple')
           return (
             '((' +

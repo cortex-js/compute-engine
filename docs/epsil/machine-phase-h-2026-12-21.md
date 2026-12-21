@@ -105,3 +105,28 @@ binary64 calculations give the following differences.
   0.9999999999999999, 0.9999999999999998 and 0.9999999999999999.
   Each fails the first order condition. The seven differences between
   the two Dormand–Prince weight vectors sum to 2.0816681711721685e−17.
+
+## Data wrangling
+
+The plan asks the engine's static pipe resolver to select elementwise
+maps and predicates. For a field projection from an open list, evaluate
+the field once per element. A boolean column filters and a data column
+maps. A dictionary of functions consumes one shared topic. The plan
+recognizes a bounded take from a cycle with an optional drop. No infinite
+collection is allocated. Text conditioning, chunk counts, quartiles,
+binning, correlation and moments reuse the existing engine kernels.
+Sliding windows share Partition. The selector shorthand is limited to
+a single field or indexed selector in a key position.
+
+The reference passed 103/110. The artifact passed 107/110. Independent
+calculations on the source rows gave the following results.
+
+- Five units at 19.99 give 99.94999999999999. Adding the three northern
+  widget orders with quantities 3, 5 and 2 gives 199.89999999999998.
+  Multiplying 1234567.005 by 100 gives 123456700.49999999, which rounds
+  down to 123456700. These are the three shared failures.
+- Python math.fsum of the six southern revenues gives 898.65. Summing
+  the four widget cells gives 1151.72 and all twenty cells give 7283.97.
+  The compensated reduction passes those three checks. The weekend total
+  869.4300000000001 also passes because the right-hand side adds 1001/2,
+  1999/20 and 13449/50 as doubles in that order, giving the same value.

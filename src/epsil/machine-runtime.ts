@@ -8,7 +8,11 @@ import {
   REAL_FUNCTIONS,
   SYS_HELPERS,
 } from '../compute-engine/compilation/javascript-runtime.js';
-import { mean } from '../compute-engine/numerics/statistics.js';
+import {
+  mean,
+  median,
+  quartiles,
+} from '../compute-engine/numerics/statistics.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { chiSquareCumulative } from '../compute-engine/numerics/densities.js';
 import { machineText } from './machine-text.js';
@@ -351,6 +355,28 @@ export function machineRuntime(
     ? (s: string) =>
         machineText.Characters(s).map((c) => new MachineCharacter(c))
     : machineText.Characters;
+  function partition(xs: string | unknown[], size: number, step?: number) {
+    const items = elements(xs);
+    if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
+      throw new TypeError('Expected integer window parameters.');
+    const n = SYS_HELPERS.partitionSize(size);
+    const rows =
+      step === undefined
+        ? SYS_HELPERS.partition(items, n)
+        : Array.from(
+            {
+              length: Math.max(
+                0,
+                1 +
+                  Math.floor(
+                    (items.length - n) / SYS_HELPERS.partitionSize(step)
+                  )
+              ),
+            },
+            (_, i) => items.slice(i * step, i * step + n)
+          );
+    return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+  }
   const add = (x: unknown, y: unknown) =>
     x instanceof Quantity && y instanceof Quantity
       ? new Quantity(x.value + y.as(x.unit).value, x.unit)
@@ -368,6 +394,19 @@ export function machineRuntime(
     ...machineText,
     ...machineGrouping(equal),
     ...rowOperations,
+    pipe(route: string, xs: unknown[], fn: (v: unknown) => unknown) {
+      if (route === 'whole') return fn(xs);
+      if (route === 'project') {
+        const fields = xs.map((v) => fn(v));
+        return fields.every((x) => typeof x === 'boolean')
+          ? xs.filter((_, i) => fields[i])
+          : fields;
+      }
+      if (route === 'Sort') return machineLists.Sort(xs, fn);
+      if (route === 'Filter') return machineLists.Filter(xs, fn);
+      if (route === 'scalar' && !list(xs)) return fn(xs);
+      return machineLists.Map(fn, xs);
+    },
     member(receiver: object, name: string) {
       if (
         receiver &&
@@ -382,29 +421,49 @@ export function machineRuntime(
     ZeroMatrix: (m: number, n = m) =>
       Array.from({ length: m }, () => Array(n).fill(0)),
     Characters: characters,
-    GraphemeClusters: characters,
-    Partition(xs: string | unknown[], size: number, step?: number) {
-      const items = elements(xs);
-      if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
-        throw new TypeError('Expected integer window parameters.');
-      const n = SYS_HELPERS.partitionSize(size);
-      const rows =
-        step === undefined
-          ? SYS_HELPERS.partition(items, n)
-          : Array.from(
-              {
-                length: Math.max(
-                  0,
-                  1 +
-                    Math.floor(
-                      (items.length - n) / SYS_HELPERS.partitionSize(step)
-                    )
-                ),
-              },
-              (_, i) => items.slice(i * step, i * step + n)
-            );
-      return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+    CharacterFrom(s: string) {
+      const xs = characters(s);
+      if (xs.length !== 1) throw new TypeError('Expected a single character.');
+      return xs[0];
     },
+    Median: (xs: number[]) => (xs.some(Number.isNaN) ? NaN : median(xs)),
+    Quartiles: (xs: number[]) =>
+      tuple(...(xs.some(Number.isNaN) ? [NaN, NaN, NaN] : quartiles(xs))),
+    InterquartileRange(xs: number[]) {
+      if (xs.some(Number.isNaN)) return NaN;
+      const [a, , b] = quartiles(xs);
+      return b - a;
+    },
+    Skewness: SYS_HELPERS.skewness,
+    Kurtosis: SYS_HELPERS.kurtosis,
+    Correlation(xs: number[] | [number, number][], ys?: number[]) {
+      if (ys) return SYS_HELPERS.correlation(xs as number[], ys);
+      const pairs = xs as [number, number][];
+      return SYS_HELPERS.correlation(
+        pairs.map((x) => x[0]),
+        pairs.map((x) => x[1])
+      );
+    },
+    Histogram(data: number[], bins: number | number[]) {
+      const edges =
+        typeof bins === 'number' ? SYS_HELPERS.binEdges(data, bins)[0] : bins;
+      return SYS_HELPERS.binCounts(data, edges)[0].map((n, i) =>
+        tuple(edges[i], n)
+      );
+    },
+    Differences(xs: unknown[]) {
+      return xs.slice(1).map((v, i) => math.Subtract(v, xs[i]));
+    },
+    Chunk(xs: string | unknown[], n: number) {
+      if (!Number.isSafeInteger(n))
+        throw new RangeError('Expected an integer group count.');
+      const chunks = SYS_HELPERS.chunk(elements(xs), n);
+      return typeof xs === 'string' ? chunks.map((x) => x.join('')) : chunks;
+    },
+    SlidingWindow: (xs: string | unknown[], size: number, step = 1) =>
+      partition(xs, size, step),
+    GraphemeClusters: characters,
+    Partition: partition,
     BitXor: bitFold(REAL_FUNCTIONS.bitxor),
     BitOr: bitFold(REAL_FUNCTIONS.bitor),
     BitAnd: bitFold(REAL_FUNCTIONS.bitand),

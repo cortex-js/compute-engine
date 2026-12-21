@@ -66,6 +66,23 @@ export const machineText = {
     Array.from(conditionText(s), (c) => c.codePointAt(0)),
   DigitsFrom: (s: string, base = 10) => text.tnumfromb(conditionText(s), base),
   Characters: (s: string) => text.tchars(conditionText(s)),
+  CaseFold: (s: string) => text.cfold(conditionText(s)),
+  EndsWith: (s: string, suffix: string) =>
+    text.seqat(conditionText(s), conditionText(suffix), true),
+  TrimStart: (s: string, chars?: string) =>
+    text.trimText(
+      conditionText(s),
+      chars === undefined ? undefined : conditionText(chars),
+      true,
+      false
+    ),
+  TrimEnd: (s: string, chars?: string) =>
+    text.trimText(
+      conditionText(s),
+      chars === undefined ? undefined : conditionText(chars),
+      false,
+      true
+    ),
   ToUpperCase: (s: string) => text.tupper(conditionText(s)),
   StartsWith: (s: string, prefix: string) =>
     text.seqat(conditionText(s), conditionText(prefix), false),

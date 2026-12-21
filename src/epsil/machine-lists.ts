@@ -280,14 +280,19 @@ function collections(elements: (value: unknown) => unknown[]) {
     );
   }
 
-  function minimum(xs: Sequence, key: Callback, index: boolean) {
+  function extremeBy(
+    xs: Sequence,
+    key: Callback,
+    index: boolean,
+    largest = false
+  ) {
     const items = elements(xs);
     if (!items.length) throw new RangeError('Expected a nonempty collection.');
     let best = 0;
     let lowest = key(items[0]);
     for (let i = 1; i < items.length; i++) {
       const next = key(items[i]);
-      if (compare(next, lowest) < 0) {
+      if (largest ? compare(next, lowest) > 0 : compare(next, lowest) < 0) {
         best = i;
         lowest = next;
       }
@@ -327,6 +332,23 @@ function collections(elements: (value: unknown) => unknown[]) {
       return { values, counts };
     }
     return {
+      Dedup(xs: Sequence) {
+        return rebuild(
+          xs,
+          elements(xs).filter((v, i, a) => !i || !equal(v, a[i - 1]))
+        );
+      },
+      ChunkBy(xs: Sequence, key: Callback) {
+        const groups: unknown[][] = [];
+        let previous: unknown;
+        for (const v of elements(xs)) {
+          const current = key(v);
+          if (!groups.length || !equal(previous, current)) groups.push([]);
+          groups.at(-1)!.push(v);
+          previous = current;
+        }
+        return groups.map((group) => rebuild(xs, group));
+      },
       Unique: (xs: Sequence, test?: Callback) =>
         rebuild(xs, tally(xs, test).values),
       Tally: (xs: Sequence) => {
@@ -418,13 +440,56 @@ function collections(elements: (value: unknown) => unknown[]) {
       const i = items.findIndex((x) => fn(x) === true);
       return i === -1 ? NaN : items[i];
     },
-    MinBy: (xs: Sequence, key: Callback) => minimum(xs, key, false),
-    ArgMin: (xs: Sequence, key: Callback = identity) => minimum(xs, key, true),
-    Filter: (xs: Sequence, fn: Callback) =>
-      rebuild(
-        xs,
-        elements(xs).filter((x) => fn(x) === true)
-      ),
+    MaxBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false, true),
+    Second: (xs: Sequence) => elements(xs)[1],
+    Append: (xs: Sequence, x: unknown) => rebuild(xs, [...elements(xs), x]),
+    FlatMap: (xs: Sequence, fn: Callback) => elements(xs).flatMap((x) => fn(x)),
+    Tabulate(fn: Callback, m: number, n?: number) {
+      if (
+        !Number.isSafeInteger(m) ||
+        m < 0 ||
+        (n !== undefined && (!Number.isSafeInteger(n) || n < 0))
+      )
+        throw new RangeError('Expected nonnegative dimensions.');
+      return Array.from({ length: m }, (_, i) =>
+        n === undefined
+          ? fn(i + 1)
+          : Array.from({ length: n }, (_, j) => fn(i + 1, j + 1))
+      );
+    },
+    cyclePrefix(xs: Sequence, skip: number, count: number) {
+      if (
+        !Number.isSafeInteger(count) ||
+        count < 0 ||
+        !Number.isSafeInteger(skip) ||
+        skip < 0
+      )
+        throw new RangeError('Expected finite nonnegative counts.');
+      const items = elements(xs);
+      return items.length
+        ? Array.from(
+            { length: count },
+            (_, i) => items[((skip % items.length) + i) % items.length]
+          )
+        : [];
+    },
+    TakeWhile(xs: Sequence, fn: Callback) {
+      const items = elements(xs);
+      const i = items.findIndex((x) => fn(x) !== true);
+      return rebuild(xs, i < 0 ? items : items.slice(0, i));
+    },
+    MinBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false),
+    ArgMin: (xs: Sequence, key: Callback = identity) => extremeBy(xs, key, true),
+    Filter(xs: Sequence | Callback, fn?: Callback) {
+      const filter = (source: Sequence, test: Callback) =>
+        rebuild(
+          source,
+          elements(source).filter((x) => test(x) === true)
+        );
+      if (typeof xs === 'function')
+        return (source: Sequence) => filter(source, xs);
+      return filter(xs, fn!);
+    },
     iterate(fn: Callback, initial: unknown, count: number) {
       if (!Number.isSafeInteger(count) || count < 0)
         throw new RangeError('Expected a finite count.');

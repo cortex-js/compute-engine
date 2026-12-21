@@ -67,7 +67,7 @@ accepts(
 accepts(
   2,
   2,
-  `Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy Filter
+  `Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy
   DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
   StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
   BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
@@ -76,12 +76,24 @@ accepts(
   SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
   Equivalent MatrixMultiply Dot Cross LinearSolve RandomChoice`
 );
+accepts(
+  1,
+  1,
+  'CaseFold CharacterFrom Dedup Differences InterquartileRange Kurtosis Median Quartiles Second Skewness'
+);
+accepts(
+  2,
+  2,
+  'Append Chunk ChunkBy EndsWith FlatMap Histogram MaxBy TakeWhile'
+);
+accepts(1, 2, 'TrimStart TrimEnd Correlation');
+accepts(2, 3, 'SlidingWindow Tabulate');
 accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
 accepts(0, 1, 'Random');
 accepts(
   1,
   2,
-  `ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
+  `Filter ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
   StringSplit Trim NumberFrom Unique MatrixRank Permutations Flatten DigitsFrom
   StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
 );
@@ -127,6 +139,8 @@ export const relations = new Map([
 
 type Sites = {
   stableReads: Set<Node>;
+  pipeRoutes: Map<Node, string>;
+  projections: Set<Node>;
   frameReads: Set<Node>;
   checked: Map<Node, Expression>;
   scalar: Set<Node>;
@@ -146,6 +160,34 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
   if (node.isCanonical) {
     const raw = node.sourceOffsets && sites.origins.get(node.sourceOffsets);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
+    if (
+      node.operator === 'Pipe' &&
+      raw &&
+      operator(raw) === 'Pipe' &&
+      (isSymbol(node.op2) || isFunction(node.op2, 'Function'))
+    ) {
+      const route = node.engine._pipeFunctionStageAsCall(node.op1, node.op2);
+      if (route?.call.operator === 'N' && isSymbol(node.op2, 'N'))
+        sites.pipeRoutes.set(raw, 'whole');
+      if (
+        !route &&
+        node.op1.type.matches('list') &&
+        isFunction(node.op2, 'Function')
+      ) {
+        const [body, param] = operands(operands(raw)[1]);
+        if (
+          operator(body) === 'Field' &&
+          symbol(param) &&
+          sites.projections.has(raw)
+        )
+          sites.pipeRoutes.set(raw, 'project');
+      }
+      if (
+        route?.stageAt !== undefined &&
+        ['Filter', 'Map'].includes(route.call.operator)
+      )
+        sites.pipeRoutes.set(raw, route.call.operator);
+    }
     const relation = relations.has(node.operator);
     if (
       (relation || node.operator === 'Add' || node.operator === 'Multiply') &&
@@ -363,6 +405,8 @@ export function verifyMachinePlan(
   }
   const sites: Sites = {
     stableReads: new Set(),
+    pipeRoutes: new Map(),
+    projections: new Set(),
     frameReads: new Set(),
     checked: new Map(),
     scalar: new Set(),
@@ -427,6 +471,9 @@ export function verifyMachinePlan(
   ]);
   let symbolic = false;
   const replacements: Node[] = [];
+  const fanout = new Map<Node, [Node, Node][]>();
+  const selectors = new Set<Node>();
+  const cycles = new Map<Node, Node[]>();
   const predicates = new Map<
     Node,
     { name: string; negate: boolean; tag?: string; tags?: string[] }
@@ -509,6 +556,72 @@ export function verifyMachinePlan(
     for (const child of operands(n)) {
       parents.set(child, n);
       visit(child, owner);
+    }
+    if (['GroupBy', 'MinBy', 'MaxBy'].includes(head) && key(n, head) === head) {
+      const callback = operands(n)[1];
+      if (
+        ['Field', 'At'].includes(operator(callback)) &&
+        symbol(operands(callback)[0]) === '_'
+      )
+        selectors.add(callback);
+    }
+    // Fuse a bounded prefix of a cycle. An unbounded source has no
+    // standalone value and still declines if it escapes the pipe.
+    if (head === 'Pipe' && key(n, head) === head) {
+      const [input, take] = operands(n);
+      if (operator(take) === 'Function') {
+        const [body, param] = operands(take);
+        if (
+          operator(body) === 'Field' &&
+          references.has(param) &&
+          references.get(operands(body)[0]) === references.get(param)
+        )
+          sites.projections.add(n);
+      }
+      if (
+        symbol(take) === 'NumberFrom' &&
+        key(take, 'NumberFrom') === 'NumberFrom'
+      )
+        sites.pipeRoutes.set(n, 'scalar');
+      if (
+        operator(take) === 'By' &&
+        key(take, 'By') === 'By' &&
+        operands(take).length === 1 &&
+        operator(operands(take)[0]) === 'Function' &&
+        operands(operands(take)[0]).length === 3
+      )
+        sites.pipeRoutes.set(n, 'Sort');
+      if (operator(take) === 'Dictionary') {
+        const entries = operands(take).map((p) => {
+          if (operator(p) !== 'KeyValuePair') return fail(p);
+          const [k, v] = operands(p);
+          // Constructing the stage must be effect free. A dictionary
+          // of data instead denotes lookup, which has no lowering here.
+          const binding = bindings[references.get(v) ?? -1];
+          if (
+            operator(v) !== 'Function' &&
+            (!symbol(v) ||
+              !(binding?.form === 'function' || binding?.kind === 'library'))
+          )
+            return fail(v);
+          return [k, v] as [Node, Node];
+        });
+        if (!entries.length) fail(take);
+        fanout.set(n, entries);
+      }
+      const is = (x: Node, h: string) => operator(x) === h && key(x, h) === h;
+      const stage = (x: Node, h: string) =>
+        is(x, h) && operands(x).length === 2 && symbol(operands(x)[0]) === '_';
+      if (stage(take, 'Take')) {
+        const skip = is(input, 'Pipe') && stage(operands(input)[1], 'Drop');
+        const source = skip ? operands(input)[0] : input;
+        if (is(source, 'Cycle') && operands(source).length === 1)
+          cycles.set(n, [
+            operands(source)[0],
+            skip ? operands(operands(input)[1])[1] : 0,
+            operands(take)[1],
+          ]);
+      }
     }
     if (connectives.has(head)) {
       for (const child of operands(n)) {
@@ -718,6 +831,11 @@ export function verifyMachinePlan(
     const position = args.indexOf(node);
     const op = operator(parent);
     if (op === 'Pipe' && position === 1) return 1;
+    if (op === 'KeyValuePair' && position === 1) {
+      const dict = parents.get(parent);
+      const pipe = dict && parents.get(dict);
+      if (pipe && fanout.has(pipe)) return 1;
+    }
     if (op === 'Tuple') {
       const pipe = parents.get(parent);
       if (pipe && operator(pipe) === 'Pipe' && operands(pipe)[1] === parent)
@@ -725,6 +843,23 @@ export function verifyMachinePlan(
     }
     if (typeof key(parent, op) === 'string') {
       if (op === 'By') return 1;
+      if (
+        position === 1 &&
+        args.length === 2 &&
+        [
+          'All',
+          'Any',
+          'MinBy',
+          'MaxBy',
+          'ChunkBy',
+          'FlatMap',
+          'TakeWhile',
+          'DropWhile',
+          'CountIf',
+          'Filter',
+        ].includes(op)
+      )
+        return 1;
       if (
         op === 'Map' &&
         position === 0 &&
@@ -771,6 +906,7 @@ export function verifyMachinePlan(
         name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name
       );
     if (tensors.has(name)) tensorOps.add(name);
+    if (name === 'Differences') required.add('Subtract');
     if (name === 'Sum') required.add('Add');
     if (name === 'Product') required.add('Multiply');
     calls.set(node, {
@@ -813,6 +949,9 @@ export function verifyMachinePlan(
   }
   if (sites.products.size) tensorOps.add('MatrixMultiply');
   return {
+    fanout,
+    selectors,
+    cycles,
     formulas: planFormulas(
       replacements,
       statements,

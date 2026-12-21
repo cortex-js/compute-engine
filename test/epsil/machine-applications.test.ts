@@ -37,6 +37,11 @@ describe('Standalone machine applications', () => {
 // Independent binary64 witnesses in the Phase G and H reports. These are failures
 // of the original checks. Keep each label and value observable on both runs.
 const differences = {
+  'data-wrangling': [
+    'pivot north: [3137,12.75,0,149.5,199.89999999999998]',
+    'daily revenue: [209.47,500.5,99.94999999999999,405.25,378.5]',
+    'money: ["7,283.97","124.73","1,234,567.00","0.50"]',
+  ],
   'ode-solvers': [
     'row sums equal c: false',
     'algebraic orders: [1,2,2,0,0,0]',
