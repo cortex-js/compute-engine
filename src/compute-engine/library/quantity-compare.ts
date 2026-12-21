@@ -10,6 +10,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import {
   exactConstantOrder,
+  isConstantExpression,
   isExactConstantExpression,
   orderOfNumbers,
 } from '../boxed-expression/compare.js';
@@ -48,10 +49,10 @@ export type QuantityCompareOptions = {
  * The order of the two quantities `a` and `b` by their physical value:
  * `-1` when `a < b`, `0` when they are equal, `1` when `a > b`.
  *
- * One of `a` and `b` can be a number (a number literal, or an exact
- * constant expression such as `π/6`) when the other is a quantity whose unit
- * is dimensionless and not logarithmic: the number is a value with a unit
- * of scale 1 (`quantityOperands()`). So `6 percent` and `0.06` are equal,
+ * One of `a` and `b` can be a number (a number literal, or a constant
+ * expression such as `π/6` or `2.5/π`) when the other is a quantity whose
+ * unit is dimensionless and not logarithmic: the number is a value with a
+ * unit of scale 1 (`quantityOperands()`). So `6 percent` and `0.06` are equal,
  * `180 deg` and `π` are equal, and `6 percent` is less than `0.07`.
  *
  * Returns `undefined` when `a` or `b` is not a `Quantity` (except for the
@@ -84,7 +85,11 @@ export type QuantityCompareOptions = {
  * whose difference is not larger than the rounding of the conversion. Such
  * a pair is compared with the full representation of the magnitudes (a big
  * decimal number, an exact number), and the result is `undefined` when this
- * is not possible either.
+ * is not possible either. A constant expression with a float leaf
+ * (`2.5/π`) has the double of its numeric approximation (`.N()`) as its
+ * machine number and no fuller representation: when the doubles do not
+ * decide, the result is `undefined` (`2.5/π m` and `250/π cm`), except for
+ * a tie within a tolerance above 0.
  *
  * With `exact`, two exact magnitudes of logarithmic units with no exact
  * conversion (`dB` and `Np`, whose factor `ln(10)/20` is irrational) are
@@ -204,7 +209,11 @@ export function compareQuantities(
   // double, or when the difference is not larger than the rounding of the
   // conversion (`0.3 m` in `dm` is `2.9999999999999996`, not `3`). The
   // full representation of the magnitudes decides then: a big decimal
-  // number keeps its digits beyond those of its double.
+  // number keeps its digits beyond those of its double. A constant
+  // expression with a float leaf (`2.5/π`) has no such representation: two
+  // approximations of one value can differ in their last digit, so the
+  // order is not known, except as a tie within a tolerance above 0
+  // (`.is()`). `2.5/π m < 250/π cm` stays unevaluated.
   if (!Number.isFinite(d) || Math.abs(d) <= 2 ** -44 * largest) {
     const order = orderByConversion(
       aMag,
@@ -216,6 +225,11 @@ export function compareQuantities(
     );
     if (order !== undefined) return order;
     if (!Number.isFinite(d) || inexactConversion) return undefined;
+    if (
+      (isInexactConstant(aMag) || isInexactConstant(bMag)) &&
+      !(options.tolerance > 0 && Math.abs(d) <= options.tolerance)
+    )
+      return undefined;
   }
   if (!inexactConversion && Math.abs(d) <= options.tolerance) return 0;
   return d < 0 ? -1 : 1;
@@ -228,8 +242,9 @@ export function compareQuantities(
  *   `6 W` and `6 m`, also `0 m` and `0 s` and `x m` and `6 s`. The dimension
  *   is part of the value, so the magnitudes do not change the answer;
  * - a quantity whose unit has a known dimension that is not
- *   dimensionless, and a number (a number literal, or an exact constant
- *   expression such as `π`): `6 m` and `6`. A number is dimensionless;
+ *   dimensionless, and a number (a number literal, or a constant
+ *   expression such as `π` or `2.5/π`): `6 m` and `6`. A number is
+ *   dimensionless;
  * - a quantity whose unit has a known dimension, also dimensionless, and
  *   a string, a character or a boolean: `6 m` and `"a"`, `6 percent` and
  *   `True`. Two values of different kinds are different, as a number and a
@@ -268,11 +283,11 @@ export function quantityDimensionsDiffer(
   )
     return true;
   if (isDimensionless(dim)) return false;
-  // `isExactConstantExpression()` also accepts a constant symbol that is not
-  // a number (`True`), so its type is tested too.
+  // `isConstantExpression()` also accepts a constant symbol that is not a
+  // number (`True`), so its type is tested too.
   return (
     isNumber(other) ||
-    (isExactConstantExpression(other) && other.type.matches('number'))
+    (isConstantExpression(other) && other.type.matches('number'))
   );
 }
 
@@ -293,9 +308,9 @@ const SCALE_ONE_UNIT: DecodedUnit = describeUnit('rad');
  *
  * - Two quantities give their magnitudes and their units.
  * - A quantity whose unit is dimensionless and not logarithmic (`percent`,
- *   `deg`, `rad`), and a number (a number literal, or an exact constant
- *   expression with a number type such as `π` or `π/6`): the number is a
- *   value with the unit `SCALE_ONE_UNIT`, whose scale is 1. So
+ *   `deg`, `rad`), and a number (a number literal, or a constant
+ *   expression with a number type such as `π`, `π/6` or `2.5/π`): the
+ *   number is a value with the unit `SCALE_ONE_UNIT`, whose scale is 1. So
  *   `6 percent` and `0.06` are equal, and `180 deg` and `π` are equal.
  *
  * A unit that the unit table does not know gives `undefined`.
@@ -317,7 +332,7 @@ function quantityOperands(
   if (!isFunction(q, 'Quantity')) return undefined;
   if (
     !isNumber(other) &&
-    !(isExactConstantExpression(other) && other.type.matches('number'))
+    !(isConstantExpression(other) && other.type.matches('number'))
   )
     return undefined;
   const unit = decodedUnit(q.op2);
@@ -354,13 +369,13 @@ function isExactMagnitude(x: Expression): boolean {
 /**
  * True when the magnitude `x` can be a real value. A number literal is
  * tested on its full representation (`isComplex`), not on the double of its
- * imaginary part: the double of `10⁻⁸⁰⁰` is `0`. An exact constant
- * expression is tested on its numeric value in the same way. Another
- * expression must have a real double value.
+ * imaginary part: the double of `10⁻⁸⁰⁰` is `0`. A constant expression,
+ * exact or not (`π`, `2.5/π`), is tested on its numeric value in the same
+ * way. Another expression must have a real double value.
  */
 function isRealMagnitude(x: Expression): boolean {
   if (isNumber(x)) return !x.isComplex && !x.isNaN;
-  if (isExactConstantExpression(x)) {
+  if (isConstantExpression(x)) {
     const n = x.N();
     return isNumber(n) && !n.isComplex && !n.isNaN;
   }
@@ -371,12 +386,17 @@ function isRealMagnitude(x: Expression): boolean {
  * The value of the magnitude `x` as a machine number: `NaN` when `x` has
  * no numeric value (a symbol with no value).
  *
- * `.re` is `NaN` for an exact constant expression (`π`, `1000π`), which has a
- * numeric value: its numeric approximation gives it.
+ * `.re` is `NaN` for a constant expression (`π`, `1000π`, `2.5/π`), which
+ * has a numeric value: its numeric approximation gives it.
  */
 function numericValue(x: Expression): number {
-  if (Number.isNaN(x.re) && isExactConstantExpression(x)) return x.N().re;
+  if (Number.isNaN(x.re) && isConstantExpression(x)) return x.N().re;
   return x.re;
+}
+
+/** True when `x` is a constant expression with a float leaf (`2.5/π`). */
+function isInexactConstant(x: Expression): boolean {
+  return isConstantExpression(x) && !isExactConstantExpression(x);
 }
 
 /**

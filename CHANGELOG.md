@@ -86,6 +86,18 @@
 
 ### Resolved Issues
 
+- **A quantity whose magnitude mixes a decimal number and a constant has an
+  order** (CE-3710). The magnitude of `quantity(2.5 / pi, m)` stays
+  `2.5 / pi`, and its comparisons stayed unevaluated:
+  `quantity(2.5 / pi, m) < 1 m` gave itself, and
+  `sort([quantity(2.5 / pi, m), 0.5 m, 2 m])` stayed unevaluated. The numeric
+  value of the magnitude now decides: the first gives `true` and the second
+  gives `[0.5 m, 2.5 / pi m, 2 m]`. `Max`, `Min` and the comparison of a
+  dimensionless quantity with such a number (`30 deg < 2.5 / pi`) are decided
+  too. Two such values that are equal to about 16 digits
+  (`quantity(2.5 / pi, m)` and `quantity(250 / pi, cm)`) still have no
+  order: their comparison stays unevaluated.
+
 - **A bound of an integral reads the global value of a symbol with the name of
   the variable of its limit** (CE-3655). The bounds of a limit are outside the
   scope of its variable. With `x := 5`,

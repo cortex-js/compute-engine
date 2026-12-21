@@ -2563,26 +2563,41 @@ const MAX_EXTRA_DIGITS = 100;
 export function isExactConstantExpression(x: Expression): boolean {
   if (!isFunction(x) && !isSymbol(x)) return false;
   if (x.isPure !== true || x.unknowns.length > 0) return false;
-  return hasOnlyExactLeaves(x);
+  return hasOnlyConstantLeaves(x, true);
 }
 
 /**
- * True when every leaf of `x` is an exact number or a constant. A node that
- * the walk met before (`seen`) is not walked again: an expression can use
- * one node at many places, and the exact value of a loop that reads its
- * variable twice in each pass has twice as many paths after each pass
- * (CE-1673).
+ * True when `x` is a constant expression that is not a number literal: a
+ * pure function expression with no unknowns whose leaves are number
+ * literals, exact or not, and constant symbols (`2.5/π`, `π·10³⁰`). Its
+ * numeric value (`.N()`) is fixed, but with a float leaf it is known only to
+ * the precision of the float. `isExactConstantExpression()` is the exact
+ * case.
  */
-function hasOnlyExactLeaves(
+export function isConstantExpression(x: Expression): boolean {
+  if (!isFunction(x) && !isSymbol(x)) return false;
+  if (x.isPure !== true || x.unknowns.length > 0) return false;
+  return hasOnlyConstantLeaves(x, false);
+}
+
+/**
+ * True when every leaf of `x` is a number (an exact number when `exact`) or
+ * a constant. A node that the walk met before (`seen`) is not walked again:
+ * an expression can use one node at many places, and the exact value of a
+ * loop that reads its variable twice in each pass has twice as many paths
+ * after each pass (CE-1673).
+ */
+function hasOnlyConstantLeaves(
   x: Expression,
+  exact: boolean,
   seen: Set<Expression> = new Set()
 ): boolean {
-  if (isNumber(x)) return x.isExact;
+  if (isNumber(x)) return !exact || x.isExact;
   if (isSymbol(x)) return x.isConstant === true;
   if (!isFunction(x)) return false;
   if (seen.has(x)) return true;
   seen.add(x);
-  return x.ops.every((op) => hasOnlyExactLeaves(op, seen));
+  return x.ops.every((op) => hasOnlyConstantLeaves(op, exact, seen));
 }
 
 /**

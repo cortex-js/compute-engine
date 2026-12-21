@@ -447,6 +447,53 @@ describe('EXACT AND FLOAT MAGNITUDES', () => {
     expect(relation('Equal', a, b)).toBe('True');
     expect(relation('Less', a, q(3142, 'mm'))).toBe('True');
   });
+
+  // A constant magnitude with a float leaf (`2.5/π`) stays unevaluated in
+  // the quantity: its numeric approximation decides the order (CE-3710)
+  test('a constant magnitude with a float', () => {
+    const a = q(['Divide', 2.5, 'Pi'], 'm');
+    expect(a.op1.json).toEqual(['Divide', 2.5, 'Pi']);
+    expect(relation('Less', a, q(1, 'm'))).toBe('True');
+    expect(relation('Less', a, q(79, 'cm'))).toBe('False');
+    expect(relation('Less', a, q(80, 'cm'))).toBe('True');
+    expect(relation('Less', a, q(['Divide', 'Pi', 3.9], 'm'))).toBe('True');
+    expect(relation('Equal', a, q(['Divide', 2.5, 'Pi'], 'm'))).toBe('True');
+    expect(a.isLess(q(1, 'm'))).toBe(true);
+    // When the doubles do not separate the values, the order is not known:
+    // two approximations of one value can differ in their last digit
+    const b = q(['Divide', 250, 'Pi'], 'cm');
+    expect(relation('Equal', a, b)).toBe('inert');
+    expect(relation('Less', a, b)).toBe('inert');
+    expect(a.is(b)).toBe(true);
+    expect(relation('Equal', a, q(0.7957747154594766, 'm'))).toBe('inert');
+    const big = (s: string) => q(['Divide', { num: s }, 'Pi'], 'm');
+    expect(
+      relation('Less', big('10000000000000000.2'), big('10000000000000000.3'))
+    ).toBe('inert');
+    // Also across `deg` and `rad`, whose factor of conversion has π
+    const deg = q(['Divide', 2.5, 'Pi'], 'deg');
+    expect(relation('Equal', deg, q(['Rational', 1, 72], 'rad'))).toBe('inert');
+    expect(
+      relation('Less', deg, q({ num: '0.01388888888888888889888' }, 'rad'))
+    ).toBe('inert');
+    // A difference that the doubles show decides
+    expect(relation('Less', deg, q(0.0139, 'rad'))).toBe('True');
+    // A dimensionless quantity and a constant number with a float
+    expect(relation('Less', q(30, 'deg'), ce.box(['Divide', 2.5, 'Pi']))).toBe(
+      'True'
+    );
+    expect(relation('Equal', q(6, 'm'), ce.box(['Divide', 2.5, 'Pi']))).toBe(
+      'False'
+    );
+    // A magnitude with an unknown stays undecided
+    expect(
+      relation(
+        'Less',
+        q(['Multiply', ['Divide', 2.5, 'Pi'], 'x'], 'm'),
+        q(1, 'm')
+      )
+    ).toBe('inert');
+  });
 });
 
 describe('QUANTITY COMPARISON EDGE CASES', () => {

@@ -776,11 +776,9 @@ check(
 check("report line", "Q = {20 L/s}, Δp = {40 kPa}", "Q = 20 L/s, Δp = 40 kPa")
 check("pipe to inches", 100 mm |> inches, 3.937007874015748 inch) // 100 divided by 25.4
 check("convert by pipe", 2 feet |> inches, 24 inch)
-// workaround (CE-3710): `pumpPower` has the magnitude `23.2… / π²`, and a
-// comparison of such a quantity stays undecided, so `by` leaves the sort
-// unevaluated. `N` makes the magnitude a number.
+// `pumpPower` has the magnitude `23.2… / π²`: its numeric value orders it.
 let summary = [
-  {item: "pipe", power: N(pumpPower)},
+  {item: "pipe", power: pumpPower},
   {item: "furnace", power: 80000 * BTU / (1 h)},
 ]
 check("largest consumer", (summary |> by(_.power))[2].item, "furnace")

@@ -44,7 +44,10 @@ import {
   isNumber,
 } from '../boxed-expression/type-guards.js';
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
-import { isExactConstantExpression } from '../boxed-expression/compare.js';
+import {
+  isConstantExpression,
+  isExactConstantExpression,
+} from '../boxed-expression/compare.js';
 import {
   type UnitExpression,
   dimensionsEqual,
@@ -532,7 +535,7 @@ function comparisonOperand(x: KindOperand): Expression {
  * - two quantities whose units have one known dimension: `(1 + i) m` and
  *   `1 m`;
  * - a quantity whose unit is dimensionless and has no nominal scale
- *   (`percent`, `deg`), and a number (a number literal or an exact constant
+ *   (`percent`, `deg`), and a number (a number literal or a constant
  *   expression): `(1 + i) percent` and `0.07`. The number has the unit
  *   `rad`, whose scale is exactly 1, as in `compareQuantities()`.
  *
@@ -555,10 +558,7 @@ function nonRealQuantityOperands(
     }
     // A number is compared only with a quantity
     if (!isQuantity(other)) return undefined;
-    if (
-      !isNumber(v) &&
-      !(isExactConstantExpression(v) && v.type.matches('number'))
-    )
+    if (!isNumber(v) && !(isConstantExpression(v) && v.type.matches('number')))
       return undefined;
     return [v, 'rad'];
   };
