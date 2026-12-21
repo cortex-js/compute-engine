@@ -1165,9 +1165,7 @@ checkAll(
 // The log of the empirical survival function is a line of slope -lambda:
 // numpy.polyfit of the first 350 order statistics
 let sorted = sort(expo)
-// workaround (CE-3780): `linearRegression` refuses exact data that is not
-// rational, such as ln(799/800), with "Unexpected argument"; N makes floats.
-let survival = N([ln(1 - (i - 1 / 2) / 400) for i in 1..350])
+let survival = [ln(1 - (i - 1 / 2) / 400) for i in 1..350]
 let (intercept, slope) = linearRegression(take(sorted, 350), survival)
 checkAll(
   "survival line", [slope, intercept],
@@ -1177,10 +1175,7 @@ checkAll(
 // The normal Q-Q plot: the sorted sample against the normal quantiles at
 // (i - 1/2)/n. A quadratic fit has intercept mu, slope sigma and a small
 // curvature. numpy.polyfit(..., 2).
-// workaround (CE-3780): the quantiles are exact (sqrt(2) erfInv(-399/400)),
-// and `polynomialFit` refuses them with "Unexpected argument"
-let qq =
-  N([quantile(normalDistribution(0, 1), (i - 1 / 2) / 400) for i in 1..400])
+let qq = [quantile(normalDistribution(0, 1), (i - 1 / 2) / 400) for i in 1..400]
 checkAll(
   "Q-Q quadratic",
   polynomialFit(qq, sort(ys), 2),

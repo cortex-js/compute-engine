@@ -86,6 +86,16 @@
 
 ### Resolved Issues
 
+- **`LinearRegression`, `PolynomialFit`, `Covariance`, `PopulationCovariance`
+  and `Correlation` take data that holds an exact constant** (CE-3780).
+  `linearRegression([1, 2, 3], [ln(2), ln(3), ln(5)])` gave the error
+  "Unexpected argument"; it now gives the exact
+  `(1/3 (4 ln(2) + ln(3) - 2 ln(5)), (ln(5) - ln(2))/2)`, and `N()` gives
+  `(0.21744…, 0.45815…)`. `covariance([0, 1], [0, pi])` is `pi/2`. Not fixed:
+  a fit with such a constant as an x value stays unevaluated, because its
+  exact coefficients are too large to use;
+  `N(polynomialFit([erfInv(1/5), 1, 2, 3], [1, 2, 3, 5], 2))` gives its value.
+
 - **`findRoot` takes one parameter spec written as a tuple** (CE-3764).
   `findRoot(x^2 - 2, (x, 1))` stayed unevaluated, although the signature
   accepts a tuple; it now gives the same record as

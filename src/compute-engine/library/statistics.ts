@@ -1971,7 +1971,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
     // ascending coefficient `List(c0, …, c_deg)`. An optional trailing
     // variable symbol returns the fitted *expression* in that variable
     // instead. The normal equations are solved exactly; exact data → exact
-    // coefficients, inexact data / `.N()` → floats.
+    // coefficients, inexact data / `.N()` → floats. A real constant (`ln 2`)
+    // is exact data; as an abscissa it leaves the exact fit unevaluated.
     //
     LinearRegression: {
       description:
@@ -3105,14 +3106,16 @@ function exactMode(
 // Bivariate data relationships and least-squares fitting (Phase 2).
 //
 
-/** True if every value is an exact, finite, real number literal. */
+/**
+ * True if every value is an exact, finite, real number: a number literal, or a
+ * real constant (`ln 2`), the only datum that is not a number literal that
+ * `extractPairs` accepts.
+ */
 function allExact(vals: ReadonlyArray<Expression>): boolean {
   for (const v of vals)
     if (
-      !isNumber(v) ||
-      v.isExact !== true ||
-      v.isComplex ||
-      v.isFinite !== true
+      isNumber(v) &&
+      (v.isExact !== true || v.isComplex || v.isFinite !== true)
     )
       return false;
   return true;
@@ -3141,14 +3144,16 @@ function hasUnwalkableDataCollection(ops: ReadonlyArray<Expression>): boolean {
  * collections (`[xs, ys]`), or one collection of 2-element (x, y) pairs. Returns
  * `null` if the shape is not one of these (the caller turns that into an error).
  *
- * Every extracted datum must be a NUMBER, the same precondition `collectData`
- * enforces for the one-sample statistics. Without it the non-numeric elements
- * reached `machineVals`, which reads `numberLiteralOf(v)?.re ?? NaN`, and the
- * regression handlers returned `NaN` coefficients — a definite wrong answer
- * where staying inert is the honest one. A string source makes this concrete:
- * a string is an indexed collection of its characters, so
+ * Every extracted datum must be a NUMBER or a real constant (`ln 2`,
+ * `erfInv(1/5)`, see `isRealConstantDatum`), the same precondition
+ * `collectData` enforces for the one-sample statistics. Without it the
+ * non-numeric elements reached the float kernels, which read them as `NaN`,
+ * and the regression handlers returned `NaN` coefficients — a definite wrong
+ * answer where staying inert is the honest one. A string source makes this
+ * concrete: a string is an indexed collection of its characters, so
  * `Covariance("abc", "abc")` walked three characters per side and answered
- * `NaN`.
+ * `NaN`. A real constant is exact data: the exact paths compute with it
+ * symbolically, and the float paths read its numeric value (`numericDatum`).
  *
  * `walked` collects every element this walk materializes, INCLUDING the ones
  * that made it fail. The error path needs to know whether some datum was
@@ -3174,7 +3179,7 @@ function extractPairs(
   admitAbsent = false
 ): { xs: Expression[]; ys: Expression[] } | null {
   const isDatum = (v: Expression): boolean =>
-    isNumber(v) || (admitAbsent && isAbsentValue(v));
+    isNumber(v) || (admitAbsent && isAbsentValue(v)) || isRealConstantDatum(v);
   if (ops.length === 1) {
     const arg = ops[0];
     if (!isWalkableFiniteCollection(arg)) return null;
@@ -3213,13 +3218,22 @@ function extractPairs(
   return null;
 }
 
+/**
+ * The datum `v` as a number literal: `v` itself, or the float of the numeric
+ * value of a real constant (`ln 2`). The numeric value of a constant is an
+ * approximation, also when it is an integer, so it is a float.
+ */
+function numericDatum(v: Expression): Expression {
+  return isNumber(v) ? v : asFloat(v.N());
+}
+
 // Both kernels read a datum through `realProjection` (`statistics-data.ts`),
 // which answers `NaN` for a datum with no real value — the complex infinity
 // `~oo` under either spelling — and passes a real `±∞` through.
 const machineVals = (vals: ReadonlyArray<Expression>): number[] =>
-  vals.map(realProjection);
+  vals.map((v) => realProjection(numericDatum(v)));
 const bigVals = (vals: ReadonlyArray<Expression>) =>
-  vals.map((v) => bigProjection(v));
+  vals.map((v) => bigProjection(numericDatum(v)));
 
 /**
  * `realProjection` in the bignum channel: the datum's real part as a
@@ -3595,11 +3609,33 @@ function parseFitArgs(
   return { ok: true, xs: pairs.xs, ys: pairs.ys, degree, variable };
 }
 
+/**
+ * True when the exact fit has a real constant that is not a number literal
+ * (`ln 2`) as an abscissa. The fit then stays unevaluated, and `.N()` gives its
+ * value: its exact coefficients are rational functions of the constants, whose
+ * size grows so fast with the number of points (about 1 MB of text for 10
+ * points) that they are of no use. A real constant as an ordinate is
+ * different: each coefficient is a linear combination of the ordinates with
+ * rational weights.
+ */
+function constantAbscissa(
+  xs: Expression[],
+  ys: Expression[],
+  numericApproximation: boolean
+): boolean {
+  return (
+    !numericApproximation &&
+    xs.some((x) => !isNumber(x)) &&
+    allExact(xs) &&
+    allExact(ys)
+  );
+}
+
 function evaluateLinearRegression(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   numericApproximation: boolean
-): Expression {
+): Expression | undefined {
   const parsed = parseFitArgs(ops, false);
   if (!parsed.ok)
     return shapeError(
@@ -3633,6 +3669,7 @@ function evaluateLinearRegression(
   // `[1, 1, 5]`.
   const nonReal = nonRealDatum(xs, ys);
   if (nonReal) return nonRealDataError(ce, 'LinearRegression', nonReal);
+  if (constantAbscissa(xs, ys, numericApproximation)) return undefined;
   const coeffs =
     nanCoefficients(ce, xs, ys, 1) ??
     fitCoefficients(ce, xs, ys, 1, numericApproximation);
@@ -3647,7 +3684,7 @@ function evaluatePolynomialFit(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   numericApproximation: boolean
-): Expression {
+): Expression | undefined {
   const parsed = parseFitArgs(ops, true);
   if (!parsed.ok)
     return shapeError(
@@ -3676,6 +3713,7 @@ function evaluatePolynomialFit(
   // return the fit of different points.
   const nonReal = nonRealDatum(xs, ys);
   if (nonReal) return nonRealDataError(ce, 'PolynomialFit', nonReal);
+  if (constantAbscissa(xs, ys, numericApproximation)) return undefined;
   const coeffs =
     nanCoefficients(ce, xs, ys, degree) ??
     fitCoefficients(ce, xs, ys, degree, numericApproximation);
@@ -3711,7 +3749,8 @@ function nanCoefficients(
   ys: Expression[],
   degree: number
 ): Expression[] | null {
-  if (!nonFiniteDatum(xs, ys)) return null;
+  // A datum that is not a number literal is a real constant, which is finite.
+  if (!nonFiniteDatum(xs.filter(isNumber), ys.filter(isNumber))) return null;
   return Array.from({ length: degree + 1 }, () => ce.NaN);
 }
 
@@ -3760,9 +3799,10 @@ function rationalDatum(
  * The equations are solved on the exact rational values of the data, also of
  * floats, and the coefficients are rounded at the end: the rounding of the
  * powers of an abscissa such as a year is larger than the coefficients of a
- * high degree. Only data with a radical (`√2`), which have exact
- * coefficients, and floats of a very large exponent are solved on boxed
- * numbers.
+ * high degree. Only exact data with a radical (`√2`) or with a real constant
+ * (`ln 2`) as an ordinate, and floats of a very large exponent, are solved on
+ * boxed expressions. A real constant as an abscissa does not reach the exact
+ * path (`constantAbscissa`).
  */
 function fitCoefficients(
   ce: ComputeEngine,
@@ -3776,6 +3816,12 @@ function fitCoefficients(
 
   const exactData = allExact(xs) && allExact(ys);
   const exact = !numericApproximation && exactData;
+  // A real constant (`ln 2`) stays symbolic on the exact path; otherwise the
+  // fit reads its numeric value.
+  if (!exact) {
+    xs = xs.map(numericDatum);
+    ys = ys.map(numericDatum);
+  }
 
   const rationals = (vals: Expression[]) => {
     const rs = vals.map((v) => rationalDatum(ce, v, exact));

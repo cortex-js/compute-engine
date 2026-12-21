@@ -1,4 +1,6 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
 
 // Phase 2 statistics: Covariance/PopulationCovariance/Correlation,
 // LinearRegression/PolynomialFit, and the empirical `Quantile` overload.
@@ -504,6 +506,92 @@ describe('PolynomialFit', () => {
     expect(
       ce.box(['PolynomialFit', L([2, 2, 2]), L([1, 2, 3]), 1]).evaluate().isValid
     ).toBe(false);
+  });
+});
+
+// CE-3780: a real constant that is not a number literal (`ln 2`) is exact
+// data, as in the one-sample statistics.
+describe('paired data that holds a real constant', () => {
+  const run = (source: string) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value!;
+  };
+  // The numeric value of each coefficient of an exact result: a float in
+  // the result would print with a decimal point.
+  const exactValues = (r: Expression) =>
+    r.ops!.map((c) => {
+      expect(c.toString()).not.toMatch(/\d\.\d/);
+      return c.N().re;
+    });
+  // The line through the points has the slope ln(5/2)/2, the covariance of
+  // the data over the variance of 1, 2, 3.
+  const slope = Math.log(5 / 2) / 2;
+  const intercept = Math.log(30) / 3 - 2 * slope;
+
+  test('linearRegression of ln values is exact', () => {
+    const [b0, b1] = exactValues(
+      run('linearRegression([1, 2, 3], [ln(2), ln(3), ln(5)])')
+    );
+    expect(b0).toBeCloseTo(intercept, 14);
+    expect(b1).toBeCloseTo(slope, 14);
+    const [p0, p1] = exactValues(
+      run('linearRegression([(1, ln(2)), (2, ln(3)), (3, ln(5))])')
+    );
+    expect(p0).toBeCloseTo(intercept, 14);
+    expect(p1).toBeCloseTo(slope, 14);
+    const [n0, n1] = run(
+      'N(linearRegression([1, 2, 3], [ln(2), ln(3), ln(5)]))'
+    ).ops!.map((c) => c.re);
+    expect(n0).toBeCloseTo(intercept, 14);
+    expect(n1).toBeCloseTo(slope, 14);
+  });
+
+  test('a constant abscissa leaves the exact fit unevaluated; N gives it', () => {
+    const exact = run('polynomialFit([erfInv(1/5), 1, 2, 3], [1, 2, 3, 5], 2)');
+    expect(exact.operator).toBe('PolynomialFit');
+    const got = run(
+      'N(polynomialFit([erfInv(1/5), 1, 2, 3], [1, 2, 3, 5], 2))'
+    ).ops!.map((c) => c.re);
+    // The same fit with erfInv(1/5) written as a float of 17 digits
+    const want = run(
+      'polynomialFit([0.17914345462129168, 1, 2, 3], [1, 2, 3, 5], 2)'
+    ).ops!.map((c) => c.re);
+    for (let i = 0; i < 3; i++) expect(got[i]).toBeCloseTo(want[i], 14);
+    // With a float ordinate the data is inexact, and the fit is a float.
+    // The ordinates 1, 2, 3 have the mean 2.
+    const xs = [Math.log(2), Math.log(3), 1];
+    const mx = (xs[0] + xs[1] + xs[2]) / 3;
+    const b =
+      xs.reduce((s, x, i) => s + (x - mx) * (i - 1), 0) /
+      xs.reduce((s, x) => s + (x - mx) ** 2, 0);
+    const [b0, b1] = run(
+      'linearRegression([ln(2), ln(3), 1], N([1, 2, 3]))'
+    ).ops!.map((c) => c.re);
+    expect(b0).toBeCloseTo(2 - b * mx, 14);
+    expect(b1).toBeCloseTo(b, 14);
+  });
+
+  test('covariance and correlation of ln values', () => {
+    const cov = run('covariance([1, 2, 3], [ln(2), ln(3), ln(5)])');
+    expect(cov.toString()).not.toMatch(/\d\.\d/);
+    expect(cov.N().re).toBeCloseTo(slope, 14);
+    const ys = [Math.log(2), Math.log(3), Math.log(5)];
+    const mean = (ys[0] + ys[1] + ys[2]) / 3;
+    const sy = Math.sqrt(ys.reduce((s, y) => s + (y - mean) ** 2, 0) / 2);
+    const r = run('correlation([1, 2, 3], [ln(2), ln(3), ln(5)])');
+    expect(r.N().re).toBeCloseTo(slope / sy, 14);
+    expect(
+      run('correlation([1, 2, 3], [ln(2), ln(2), ln(2)])').isValid
+    ).toBe(false);
+  });
+
+  test('a symbol with no value is not data', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      'linearRegression([1, 2, 3], [y, 3, 5])'
+    );
+    expect(result.value?.isValid ?? false).toBe(false);
   });
 });
 
