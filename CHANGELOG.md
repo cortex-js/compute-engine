@@ -54,6 +54,16 @@
 
 ### Resolved Issues
 
+- **An element read by position from a filtered dictionary is the entry
+  again** (CE-3841). With `let d = {a: 1, b: 6, e: 8}`,
+  `filter(d, (e) => e[2] > 1)[1]` gave the error "expected
+  `dictionary | indexed_collection | tuple`, got `dictionary<number>`" in
+  0.230.3 and 0.230.4. It gives `("b", 6)` again, and `[-1]` gives `("e", 8)`.
+  The read of a `dedup` of a dictionary, of a `join` of dictionaries, and of a
+  filter of a dictionary held by a variable of type `any` or `collection` gives
+  the entry too. A read by position of a `map` over a dictionary is still the
+  error, and so are `first` and `last` of a filtered dictionary, as
+  `first(d)` is.
 - **The membership of a tuple in a set of tuples is `false` when the tuple is
   not in the set.** With `R = set((1, 2), (2, 3))`, `(2, 1) in R` stayed
   `Element((2, 1), Set((1, 2), (2, 3)))`, and `not in` and `contains` stayed
@@ -437,6 +447,20 @@
   `D(symbol(nm)^2, x)` is `2x`, and so is `D(evaluate(symbol(nm))^2, x)`. A
   spread list of variables (`solve(eqs, ...[symbol("x{k}") for k in 1..2])`)
   holds the symbols.
+- **Taking, dropping or reversing the elements of a function mapped over a
+  dictionary is an error, as it is for the dictionary** (CE-3631). With
+  `let d = {a: 1, b: 6, e: 8}`, `take(map((e) => e, d), 1)` gave `[]`. Now
+  `take`, `drop`, `rest`, `most`, `slice`, `reverse`, `rotateLeft`,
+  `rotateRight`, `zip` and a read by position (`m[1]`, `first(m)`) of a `map` or
+  a `filter` over a dictionary give the `incompatible-type` error that
+  `take(d, 1)` gives. Some of these inputs gave a value before:
+  `zip(map((e) => e[2], d), [1, 2, 3])` was `[(1, 1),(6, 2),(8, 3)]`, and
+  `filter(d, (e) => e[2] > 1)[1]` was `("b", 6)` (the read of a filter, a
+  `dedup` or a `join` of dictionaries gives the entry again in the next
+  release, CE-3841). Over a set held by a variable of type `collection`, they
+  gave elements in the order that the set stores them, and they give the error
+  now too. List the entries first with `listFrom(…)` to read them in their
+  order.
 
 ### Resolved Issues
 
@@ -511,16 +535,6 @@
   row, is prepared in milliseconds again** (CE-3679). With ten such rows, the
   preparation took about 10 seconds in 0.230.0, and with eleven rows it did not
   end in 89 seconds. The rows get the same errors as before.
-- **Taking, dropping or reversing the elements of a function mapped over a
-  dictionary is an error, as it is for the dictionary** (CE-3631). With
-  `let d = {a: 1, b: 6, e: 8}`, `take(map((e) => e, d), 1)` gave `[]`. Now
-  `take`, `drop`, `rest`, `most`, `slice`, `reverse`, `rotateLeft`,
-  `rotateRight`, `zip` and a read by position (`m[1]`, `first(m)`) of a `map` or
-  a `filter` over a dictionary give the `incompatible-type` error that
-  `take(d, 1)` gives. Over a set held by a variable of type `collection`, they
-  gave elements in the order that the set stores them, and they give the error
-  now too. List the entries first with `listFrom(…)` to read them in their
-  order.
 - **A filter of a variable declared `collection` that has no value yet, compared
   with a set, stays unevaluated** (CE-3629). With `let d: collection`,
   `filter(d, x => x > 3) == set(6)` gave `False`, although `d` can later hold a

@@ -2204,6 +2204,33 @@ function hasUnindexedOperand(expr: Expression): boolean {
 }
 
 /**
+ * Whether the value of `x` is a dictionary or a record: its type says so, or
+ * it is a `Filter` or a `Dedup`, which keep the kind of their source, of such
+ * a value (`Filter(d, p)` with `d` declared `any` and holding a dictionary).
+ * `At` with an index reads the entries of such a view in the order of its
+ * walk, and does not refuse it as it refuses a `Map` of a dictionary.
+ *
+ * `seen` holds the views already read: two symbols can hold views of each
+ * other, and such a cycle has no value, so the answer for it is `false`.
+ */
+function isDictionaryByValue(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  const value = isSymbol(x) ? (x.value ?? x) : x;
+  const t = value.type.type;
+  if (t !== 'never' && isSubtype(t, DICTIONARY_SHAPE_TYPE)) return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (
+    (isFunction(value, 'Filter') || isFunction(value, 'Dedup')) &&
+    value.nops >= 1
+  )
+    return isDictionaryByValue(value.op1, seen);
+  return false;
+}
+
+/**
  * Whether `x` is a collection without positions by its type: a set, a
  * dictionary or a record. A string, a range or a collection of an abstract
  * type (`collection<integer>`, which a list matches) is not.
@@ -21357,10 +21384,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // `Set(3, 1, 5)`, `At(Map(x ↦ x, c), 1)` was `1`, an element of an
           // order the user did not choose. An absent or infinite index and a
           // filter selector were handled above: they read no position.
+          // A view whose value is a dictionary or a record (a `Filter` or a
+          // `Dedup` of a dictionary, a `Join` of dictionaries,
+          // `isDictionaryByValue()`) is not refused: `AT_BASE_TYPE` admits a
+          // dictionary, and an index reads the entries of the view in the
+          // order of its walk, so `At(Filter(d, p), 1)` is the first kept
+          // entry.
           if (
             key === undefined &&
             isFunction(expr) &&
-            hasNoPositionsByValue(expr)
+            hasNoPositionsByValue(expr) &&
+            !isDictionaryByValue(expr)
           )
             return ce.typeError(AT_BASE_TYPE, expr.type, expr);
 

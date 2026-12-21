@@ -213,6 +213,18 @@ operators `DeleteAt`, `ReplaceAt` and `Insert` do the same: with
 Before, these operators read the set in its iteration order. Decision of the
 user, 2026-10-17.
 
+A `Map` or a `Filter` over a collection without positions has none either,
+although its type (`collection<…>` for a `Map` of a dictionary) does not show
+it. The positional views (`Take`, `Drop`, `Rest`, `Most`, `Slice`, `Reverse`,
+the rotations, `Zip`) refuse it, and so does a read by position (`At` with an
+index, a gather or a mask): with `d = {a: 1, b: 6}`, `Take(Map(f, d), 1)` and
+`At(Map(f, d), 1)` are `Error(incompatible-type, …)`, as `Take(d, 1)` is.
+A view whose value is a dictionary or a record (a `Filter` or a `Dedup` of a
+dictionary, a `Join` of dictionaries) is not refused: `At` admits a
+dictionary, and an index reads the entries of the view in the order of its
+walk, so `At(Filter(d, e ↦ e[2] > 1), 1)` is `("b", 6)`. An index into a
+written dictionary leaves `At` unevaluated: `At(d, 1)` stays `At(d, 1)`.
+
 Memoized collection elements record their actual dependencies. A state event
 invalidates only entries whose dependency axes changed. Cyclic lazy views stay
 symbolic rather than recursing without bound.
